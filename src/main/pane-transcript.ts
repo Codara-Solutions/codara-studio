@@ -1,6 +1,6 @@
 import type { PublicAgentRuntime } from "@shared/agent-patterns";
 import {
-  LINE_PARSERS, MAX_MESSAGE_CHARS, type IndexedMessage, type TranscriptState,
+  LINE_PARSERS, MAX_MESSAGE_CHARS, timestampOf, type IndexedMessage, type TranscriptState,
 } from "./session-search/transcript-parsers";
 
 export type FileRuntime = Exclude<PublicAgentRuntime, "antigravity">;
@@ -9,6 +9,8 @@ export interface PaneTranscript {
   complete: boolean;
   removed: IndexedMessage[];
   piFinal?: boolean;
+  lastPromptHasImage?: boolean;
+  imagePromptText?: string;
 }
 
 // Keep links through tools and other non-prose entries. Pi can even switch
@@ -20,6 +22,7 @@ export interface TranscriptEntry {
   rollback?: number;
   linkOnly?: boolean;
   imagePrompt?: boolean;
+  imagePromptText?: string;
   piFinal?: boolean;
 }
 
@@ -63,6 +66,10 @@ export function transcriptEntry(
   if (runtime === "claude") {
     if (row.isSidechain === true) return null;
     if (prose) validateMessage(row.message);
+    if (row.type === "user" && !row.isMeta && !row.isVisibleInTranscriptOnly && record(row.message) &&
+        Array.isArray(row.message.content)) {
+      entry.imagePrompt = row.message.content.some(part => record(part) && part.type === "image");
+    }
     if ("uuid" in row) {
       entry.id = link(row.uuid);
       // System and progress records can be separate roots. They only
@@ -89,8 +96,15 @@ export function transcriptEntry(
     if (payload.type === "message") {
       validateMessage(payload);
       // An image-only prompt still consumes one rollback turn.
-      entry.imagePrompt = payload.role === "user" && Array.isArray(payload.content) &&
-        payload.content.some(part => record(part) && part.type === "input_image");
+      if (payload.role === "user" && Array.isArray(payload.content) &&
+          payload.content.some(part => record(part) && part.type === "input_image")) {
+        entry.imagePrompt = true;
+        // The native picker shows the chips that Chat strips from captions.
+        // Never reconstruct them from attachment paths or the previous prompt.
+        const last = payload.content.at(-1);
+        if (record(last) && last.type === "input_text" && typeof last.text === "string" &&
+            last.text.length <= MAX_MESSAGE_CHARS && /\[Image #\d+\]/.test(last.text)) entry.imagePromptText = last.text;
+      }
     }
   }
   LINE_PARSERS[runtime](/"type"\s+:|"type":\s/.test(line) ? JSON.stringify(row) : line, state, (message) => {
@@ -98,6 +112,11 @@ export function transcriptEntry(
   });
   if ((runtime === "pi" && row.type === "session" || runtime === "codex" && row.type === "session_meta") && !state.sessionId) {
     throw new Error("Missing session ID");
+  }
+  // The text index strips image chips. Keep a visible turn in Chat even
+  // with no caption, without retaining image bytes in the transcript cache.
+  if (entry.imagePrompt && !entry.message) {
+    entry.message = { role: "user", text: "[Image #1]", at: timestampOf(row.timestamp) };
   }
   // A tool result or an empty error can follow the last visible text.
   if (entry.piFinal && !entry.message) entry.piFinal = false;
@@ -137,6 +156,8 @@ export function projectHistory<T extends TranscriptEntry>(
   let parent: string | null | undefined;
   let turns = 0;
   let piFinal: boolean | undefined;
+  let lastPromptHasImage: boolean | undefined;
+  let imagePromptText: string | undefined;
   // Follow the latest leaf backwards. Commit a skipped group only after
   // finding its fork point or the user prompt for the rolled-back turn.
   for (let index = entries.length - 1; index >= 0; index--) {
@@ -160,10 +181,15 @@ export function projectHistory<T extends TranscriptEntry>(
       pending.length = 0;
       visitActive?.(entries[index]);
       piFinal ??= entries[index].piFinal;
+      if (lastPromptHasImage === undefined && (message?.role === "user" || imagePrompt)) {
+        lastPromptHasImage = !!imagePrompt;
+        imagePromptText = entries[index].imagePromptText;
+      }
       if (message) messages.push(message);
       parent = next;
     }
   }
   trim(removed);
-  return { messages, complete: trim(messages) && complete && !parent && !turns, removed, piFinal };
+  return { messages, complete: trim(messages) && complete && !parent && !turns, removed,
+    piFinal, lastPromptHasImage, imagePromptText };
 }

@@ -1481,30 +1481,96 @@ a { color: inherit; }
   background: var(--bg);
 }
 
-/* Pane-controls pill: revealed on pane hover only. At rest it is fully hidden
-   so it never crowds the prompt's right-aligned segment (p10k prints its
-   timestamp into the exact corner the pill occupies). Focus-within keeps it
-   shown for keyboard users; data-menu-open pins it while the add-pane menu is
-   up (the pointer is over the menu, not the pane). */
-/* Solid with glass on or off: it rests on the terminal's top edge while the
-   user types, and a backdrop filter there re-sampled the xterm canvas on
-   every frame the terminal drew. No fade, so it appears at once. Opacity
-   rather than visibility, so the buttons stay in the tab order for keyboard
-   users. */
+/* The status lets selections through to the terminal or transcript. */
+.spark-pane-controls {
+  container: pane-controls / inline-size;
+  position: absolute;
+  top: 3px;
+  left: 8px;
+  right: 8px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  pointer-events: none;
+}
+.spark-pane-agent-status {
+  display: flex;
+  margin-inline-end: auto;
+  min-width: 0;
+  overflow: hidden;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--rule-soft);
+  border-radius: 8px;
+  color: var(--ink-dim);
+  background: color-mix(in oklab, var(--panel-2) 84%, transparent);
+  font: 500 11px/16px var(--font-sans);
+  white-space: nowrap;
+}
+.spark-pane-agent-status > [aria-hidden] {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.spark-pane-agent-status strong {
+  color: var(--ink);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A backdrop filter here would resample xterm on every frame. Only the
+   controls fade, independently of the pane's pointer and typing focus. */
 .spark-pane-toolbar {
-  max-width: calc(100% - 16px);
+  position: relative;
+  display: flex;
   flex-wrap: wrap;
+  flex-shrink: 0;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 2px;
+  gap: 2px;
+  border-radius: 8px;
   background: var(--panel);
   border: 1px solid var(--rule-soft);
   box-shadow: var(--shadow-2), var(--lift-hi);
+  pointer-events: auto;
+  opacity: 0.52;
 }
-.spark-terminal-pane .spark-pane-toolbar {
-  opacity: 0;
+@media (prefers-reduced-motion: no-preference) {
+  .spark-pane-toolbar { transition: opacity var(--motion-fast) var(--ease-out); }
 }
-.spark-terminal-pane:hover .spark-pane-toolbar,
-.spark-terminal-pane .spark-pane-toolbar:focus-within,
-.spark-terminal-pane .spark-pane-toolbar[data-menu-open="true"] {
+.spark-pane-toolbar:is(:hover, :has(:focus-visible, [data-feature-tour-target]), [data-menu-open="true"]) {
   opacity: 1;
+  --pane-tools-opacity: 1;
+  --pane-tools-events: auto;
+}
+.spark-pane-tools { display: contents; }
+
+/* A second row would cover the first message in a narrow Chat split. Keep
+   both the view switch and the close button fixed as the other tools appear. */
+@container pane-controls (width < 400px) {
+  .spark-pane-agent-status + .spark-pane-toolbar .spark-pane-tools {
+    position: absolute;
+    top: 100%;
+    right: -1px;
+    display: flex;
+    width: max-content;
+    max-width: 100cqi;
+    flex-wrap: wrap;
+    gap: inherit;
+    padding: inherit;
+    background: inherit;
+    border: inherit;
+    border-radius: inherit;
+    box-shadow: inherit;
+    opacity: var(--pane-tools-opacity, 0);
+    pointer-events: var(--pane-tools-events, none);
+  }
 }
 
 .xterm-host {
@@ -1529,6 +1595,11 @@ a { color: inherit; }
      so the last row and column fit at fractional cell sizes. */
   padding: 6px 9px;
   container-type: inline-size;
+}
+
+/* Fit the first terminal row below the floating status, even on a full repaint. */
+.spark-terminal-pane:has(.spark-pane-agent-status) .codara-terminal-session {
+  padding-top: 28px;
 }
 
 /* Cora worker terminals open as observation surfaces. The veil makes the
@@ -3557,8 +3628,6 @@ a { color: inherit; }
     border: 1px solid var(--glass-border);
     box-shadow: var(--glass-edge-hi), var(--glass-edge-lo), var(--glass-bloom), var(--glass-shadow);
   }
-  /* (spark-pane-toolbar visibility lives outside this media block — hover
-     reveal applies with glass on OR off.) */
   /* Opt-in faint frost, no lens — for one-off large/always-visible surfaces
      where refraction would read as a rendering bug. (The chrome bands
      themselves don't use this class; they ride the --chrome-* tokens above,

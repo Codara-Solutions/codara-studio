@@ -58,6 +58,14 @@ async function boundary(path: string, offset: number): Promise<string> {
   }
 }
 
+// An image and its caption share one row. Preserve the field opening so a
+// second chunk of the same image can be compacted too. Latin-1 round trips
+// every byte, including a partial UTF-8 character at the edge of a chunk.
+function compactImages(prefix: Buffer): Buffer {
+  const data = /("(?:image_url"\s*:\s*"data:image\/[\w.+-]+;base64,|data"\s*:\s*"))[A-Za-z0-9+/=]+(?="|$)/g;
+  return Buffer.from(prefix.toString("latin1").replace(data, "$1"), "latin1");
+}
+
 async function readHistory(
   path: string, runtime: FileRuntime, sessionId: string, size: number, previous?: History,
   budget = READ_LIMIT, depth = 0, endOrdinal?: number,
@@ -73,6 +81,7 @@ async function readHistory(
   const { offset, skippedLines } = await readJsonlLines(path, start, {
     end: size,
     maxLineBytes: READ_LIMIT,
+    compactPrefix: runtime === "claude" || runtime === "codex" ? compactImages : undefined,
     skipInitialFragment: !append && start > 0 && !(await endsWithNewlineAt(path, start)),
     onLine(line, endOffset) {
       try {

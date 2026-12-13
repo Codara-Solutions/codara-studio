@@ -57,12 +57,14 @@ test("hidden workspace terminal chip keeps receiving agent state", async () => {
     await terminalInput.focus();
     await terminalInput.pressSequentially(fixture.fakeCodex, { delay: 2 });
     await terminalInput.press("Enter");
-    await expect(page.getByRole("status", { name: "CODEX working" })).toBeVisible({
+    await expect(page.getByRole("status", { name: "CODEX working" })).toHaveText("Codex Working", {
       timeout: 15_000,
     });
     await expect(workspaceA).toHaveAttribute("aria-busy", "true");
 
     const visiblePane = page.locator("[data-terminal-pane-id]:visible").first();
+    const shots = process.env.PANE_STATUS_SHOTS;
+    if (shots) await visiblePane.screenshot({ path: join(shots, "codex-working.png") });
     const paneId = await visiblePane.getAttribute("data-terminal-pane-id");
     expect(paneId).toBeTruthy();
     const terminalNode = visiblePane.locator(".xterm").first();
@@ -97,7 +99,7 @@ test("hidden workspace terminal chip keeps receiving agent state", async () => {
       ),
     ).toBe(true);
     const hiddenChip = page.locator(
-      `[data-terminal-pane-id="${paneId}"] [role="status"]`,
+      `[data-terminal-pane-id="${paneId}"] [role="status"][aria-label^="CODEX "]`,
     );
     await expect(hiddenChip).toHaveAttribute("aria-label", "CODEX ready", {
       timeout: 15_000,
@@ -110,7 +112,11 @@ test("hidden workspace terminal chip keeps receiving agent state", async () => {
     await workspaceA.evaluate((row) => {
       (row as HTMLElement).click();
     });
-    await expect(page.getByRole("status", { name: "CODEX ready" })).toBeVisible();
+    await expect(page.getByRole("status", { name: "CODEX ready" })).toHaveText("Codex Waiting");
+    if (shots) {
+      await expect(page.getByTestId("workspace-switch-hud")).toHaveCount(0);
+      await visiblePane.screenshot({ path: join(shots, "codex-waiting.png") });
+    }
     expect(
       await page
         .locator(`[data-terminal-pane-id="${paneId}"]:visible .xterm`)
@@ -444,11 +450,11 @@ async function prepareFixture(): Promise<{
       fakeCodex,
       [
         "#!/bin/sh",
-        "printf '>_ OpenAI Codex (v0.144.1)\\r\\n'",
+        "printf '\\033[2J\\033[H>_ OpenAI Codex (v0.144.1)\\r\\n'",
         "printf '• Working (9m 21s • esc to interrupt)\\r\\n'",
         "sleep 3",
         "printf '\\033[1A\\r\\033[2K› Write tests for @filename\\r\\n'",
-        "printf 'gpt-5.6-sol default · Context 100% left\\r\\n'",
+        "printf 'gpt-5.6-sol default · Context 100%% left\\r\\n'",
         "sleep 30",
       ].join("\n"),
       "utf8",

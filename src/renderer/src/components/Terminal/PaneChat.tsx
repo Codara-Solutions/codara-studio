@@ -8,6 +8,8 @@ import CopyMessageControl from "../chat/CopyMessageControl";
 import SessionAgentMark from "../session-search/SessionAgentMark";
 import { shouldCollapseUserMessage } from "../chat/turn-fold";
 import PaneChatChildren, { sameChildren } from "./PaneChatChildren";
+import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, CHAT_IMAGE_TYPES, IMAGE_LIMIT_MESSAGE } from "@shared/pane-chat-images";
+import { ChatPictures } from "./PaneChatImages";
 import PaneChatComposer, { type ComposerAction } from "./PaneChatComposer";
 import { readTerminalContext } from "./terminalContext";
 import { findRevealRow, TERMINAL_REVEAL_EVENT, type TerminalRevealDetail } from "./terminalReveal";
@@ -37,11 +39,12 @@ const rewindHelp: Record<PaneChatTarget["runtime"], string> = {
   antigravity: "Choose a prompt and press R in transcript mode, or select it in the chat-only picker. Avoid /rewind and /undo, which also revert files.",
 };
 
-function UserMessage({ text }: { text: string }) {
+function UserMessage({ text, pictures }: { text: string; pictures?: File[] }) {
   const [expanded, setExpanded] = useState(false);
   const collapsible = shouldCollapseUserMessage(text);
   return (
     <div className="pane-chat-prompt">
+      {pictures?.length ? <ChatPictures files={pictures} /> : null}
       <div className={collapsible && !expanded ? "cora-user-md is-collapsed" : "cora-user-md"}>
         <Markdown text={text} />
       </div>
@@ -56,12 +59,29 @@ interface Submission {
   identity: string;
   before: string;
   output?: string;
+  pictures?: File[];
+  sentAt: number;
+  recordedAt?: number;
+}
+
+// Native transcripts prefix the caption with numbered chips. Path-based
+// agents record the temporary files as part of the prompt instead.
+function matches(turn: Submission, message: PaneChatSnapshot["messages"][number]) {
+  if (message.role !== "user") return false;
+  if (!turn.pictures?.length) return message.text.trim() === turn.prompt;
+  if (turn.recordedAt !== undefined && message.at !== turn.recordedAt) return false;
+  if (message.at && message.at < turn.sentAt - 1000) return false;
+  return message.text.replace(/^(?:\[Image #\d+\]\s*)+/, "")
+    .replace(/(?:^|\s)\/[^\n]*?\/codara-chat-[\w-]+\/\d+\.(png|jpg|webp)\s*$/gm, "").trim() === turn.prompt;
 }
 
 export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible, active, onTerminal, onUserInput }: Props) {
   const [snapshot, setSnapshot] = useState<PaneChatSnapshot | null>(null);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [output, setOutput] = useState("");
+  const [images, setImages] = useState<File[]>([]);
+  const [sentPictures, setSentPictures] = useState<Submission[]>([]);
+  const [dragging, setDragging] = useState(false);
   const [draft, setDraft] = useState(() => initialDraft?.current ?? "");
   const [error, setError] = useState("");
   const [operation, setOperation] = useState<"send" | "rewind" | null>(null);
@@ -83,14 +103,16 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
   const messages = snapshot?.messages ?? [];
   const working = snapshot?.state === "working";
   const identity = snapshot?.identity;
-  const changed = draft && draftOwner && identity && draftOwner !== identity;
+  const changed = (draft || images.length > 0) && draftOwner && identity && draftOwner !== identity;
   const notice = error || snapshot?.refusal || (changed ? "The session changed. Review your draft before sending." : "");
   const ready = !notice && snapshot?.state === "idle" && !!identity && !sending;
   const canStop = working && !sending && !!identity && !snapshot?.refusal;
   const fallback = !messages.length;
   const lastPrompt = messages.findLast((message) => message.role === "user");
-  const canUndo = !IS_WINDOWS && !!identity && snapshot?.state === "idle" && !notice && !sending && !draft &&
-    (runtime === "antigravity" || !!lastPrompt && !!snapshot.revision);
+  const imageRewind = runtime === "codex" && !!snapshot?.lastPromptHasImage;
+  const chatUndo = runtime === "codex" && !imageRewind;
+  const canUndo = !IS_WINDOWS && !!identity && snapshot?.state === "idle" && !notice && !sending && !draft && !images.length &&
+    (runtime === "antigravity" || imageRewind || !!lastPrompt && !!snapshot.revision);
   const confirming = canUndo && !!confirmUndo && confirmUndo.identity === identity && confirmUndo.revision === snapshot.revision;
   useEffect(() => {
     if (!confirming) setConfirmUndo(null);
@@ -103,6 +125,7 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
     setError("");
     setOutput("");
     setSubmissions([]);
+    setSentPictures([]);
     setPinned(true);
   }, [sessionId]);
 
@@ -119,9 +142,15 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
       // Once the transcript owns a sent message, its optimistic bubble
       // must not return if the user later removes that turn in Terminal.
       if (next?.messages.length) {
+        setSentPictures(previous => {
+          const last = previous.at(-1);
+          if (!last || last.recordedAt !== undefined || last.identity !== next.identity) return previous;
+          const found = next.messages.findLast(message => matches(last, message));
+          return found?.at ? [...previous.slice(0, -1), { ...last, recordedAt: found.at }] : previous;
+        });
         setSubmissions((previous) => {
           const last = previous.at(-1);
-          if (!last || !next.messages.some((m) => m.role === "user" && m.text.trim() === last.prompt)) return previous;
+          if (!last || !next.messages.some((m) => matches(last, m))) return previous;
           return previous.filter((turn) => turn.identity !== last.identity);
         });
       }
@@ -129,7 +158,8 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
       setSnapshot((prior) => {
         if (!prior || !next || next.revision === undefined || next.revision !== prior.revision) return next;
         if (next.state === prior.state && next.identity === prior.identity && next.rewindInput === prior.rewindInput &&
-          next.refusal === prior.refusal && next.activity === prior.activity && sameChildren(next.children, prior.children)) return prior;
+          next.lastPromptHasImage === prior.lastPromptHasImage && next.refusal === prior.refusal &&
+          next.activity === prior.activity && sameChildren(next.children, prior.children)) return prior;
         return { ...next, messages: prior.messages };
       });
       // The PTY includes the agent's prompt, status line and any unsent text.
@@ -190,6 +220,20 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
     return () => window.removeEventListener(TERMINAL_REVEAL_EVENT, reveal, true);
   }, [visible, paneId]);
 
+  function attach(files: File[]) {
+    if (!files.length || sending) return;
+    const batch = [...images, ...files];
+    if (batch.length > CHAT_IMAGE_LIMIT || files.some(file => !file.size || !CHAT_IMAGE_TYPES.includes(file.type)) ||
+        batch.reduce((sum, file) => sum + file.size, 0) > CHAT_IMAGE_BYTES) {
+      setError(IMAGE_LIMIT_MESSAGE);
+      return;
+    }
+    setImages(batch);
+    if (!draftOwner) setDraftOwner(identity ?? null);
+    setError("");
+    composer.current?.focus({ preventScroll: true });
+  }
+
   async function submit(action: ComposerAction) {
     if (!identity || (action.kind === "stop" ? !canStop : !ready)) return;
     const text = action.kind === "command" ? action.text : plainTerminalText(draft).trim();
@@ -197,9 +241,17 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
     request.current++;
     setOperation("send");
     const target = { paneId, runtime, sessionId, identity };
-    const refusal = await window.spark.paneChat.act(action.kind === "stop"
-      ? { ...target, kind: "stop" } : { ...target, kind: action.kind, text })
-      .catch(() => "Delivery could not be confirmed. Check Terminal.");
+    const pictures = action.kind === "send" && images.length ? images : undefined;
+    const sentAt = Date.now();
+    let refusal: string | null;
+    try {
+      const bytes = pictures && await Promise.all(pictures.map(async file => new Uint8Array(await file.arrayBuffer())));
+      refusal = await window.spark.paneChat.act(action.kind === "stop"
+        ? { ...target, kind: "stop" } : action.kind === "command" ? { ...target, kind: "command", text }
+        : { ...target, kind: "send", text, images: bytes });
+    } catch {
+      refusal = "Delivery could not be confirmed. Check Terminal.";
+    }
     setOperation(null);
     setError(refusal ?? "");
     if (refusal) return;
@@ -207,15 +259,28 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
     if (action.kind === "stop") return;
     if (action.kind === "send" || !action.keepDraft) {
       setDraft("");
-      setDraftOwner(null);
+      if (!images.length || pictures) setDraftOwner(null);
     }
     if (action.kind === "command") return onTerminal();
+    const turn = { identity, prompt: text, before, pictures, sentAt };
+    if (pictures) {
+      setImages([]);
+      setSentPictures(previous => {
+        const keep = [...previous.slice(-5), turn];
+        let size = keep.flatMap(item => item.pictures ?? []).reduce((sum, file) => sum + file.size, 0);
+        while (size > CHAT_IMAGE_BYTES) {
+          const oldest = keep.shift()!;
+          for (const file of oldest.pictures ?? []) size -= file.size;
+        }
+        return keep;
+      });
+    }
     setPinned(true);
-    setSubmissions((previous) => [...previous.slice(-19), { identity, prompt: text, before }]);
+    setSubmissions((previous) => [...previous.slice(-19).map(t => t.pictures ? { ...t, pictures: undefined } : t), turn]);
   }
 
   async function undo() {
-    if (!confirming || !confirmUndo || runtime === "codex" && !lastPrompt) return;
+    if (!confirming || !confirmUndo || chatUndo && !lastPrompt) return;
     request.current++;
     setOperation("rewind");
     setConfirmUndo(null);
@@ -224,7 +289,7 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
     setOperation(null);
     setError(refusal ?? "");
     if (refusal) return;
-    if (runtime !== "codex" || !lastPrompt) {
+    if (!chatUndo || !lastPrompt) {
       // Antigravity has no role transcript. A picker repaint isn't a
       // response to any local submission, even if the user cancels.
       if (runtime === "antigravity") setSubmissions(previous => previous.map(turn => ({ ...turn, before: "", output: turn.output ?? "" })));
@@ -247,7 +312,13 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
   if (!open) return null;
   const recent = submissions.filter((turn) => turn.identity === identity);
   const pending = recent.at(-1);
-  const recorded = messages.some((message) => message.role === "user" && message.text.trim() === pending?.prompt);
+  const recorded = pending && messages.some(message => matches(pending, message));
+  const photos = new Map<number, Submission>();
+  for (const turn of sentPictures) {
+    if (turn.identity !== identity) continue;
+    const index = messages.findLastIndex(message => matches(turn, message));
+    if (index >= 0) photos.set(index, turn);
+  }
   const live = fallback && !!output && (!pending?.output || working);
   const undoAction = canUndo && (!pending || runtime === "antigravity") && <button type="button" className="pane-chat-undo"
     aria-expanded={confirming} onClick={() => setConfirmUndo(confirming ? null : { identity, revision: snapshot.revision ?? 0 })}>
@@ -255,10 +326,33 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
       strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
       <path d="M5.5 2.5 2 6l3.5 3.5M2 6h7.5a4 4 0 0 1 4 4v2"/>
     </svg>
-    {runtime === "codex" ? "Undo last turn" : "Rewind in Terminal"}
+    {chatUndo ? "Undo last turn" : "Rewind in Terminal"}
   </button>;
   return (
-    <section className="pane-chat cora-conversation" aria-label={label + " chat"}>
+    <section className={"pane-chat cora-conversation" + (dragging ? " is-dropping" : "")} aria-label={label + " chat"}
+      onPaste={event => {
+        if (IS_WINDOWS || !event.clipboardData.files.length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        attach(Array.from(event.clipboardData.files));
+      }}
+      onDragOver={event => {
+        if (IS_WINDOWS || !event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = sending ? "none" : "copy";
+        setDragging(!sending);
+      }}
+      onDragLeave={event => {
+        if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDragging(false);
+      }}
+      onDrop={event => {
+        setDragging(false);
+        if (IS_WINDOWS || !event.dataTransfer.files.length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        attach(Array.from(event.dataTransfer.files));
+      }}>
       <div className="pane-chat-log" ref={log} onScroll={(event) => {
         const node = event.currentTarget;
         setPinned(node.scrollHeight - node.clientHeight - node.scrollTop < 36);
@@ -267,7 +361,8 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
         <div ref={body} className="pane-chat-body">
           {messages.map((message, index) => (
             <article key={index + ":" + message.at} aria-label={message.role === "user" ? "You" : label}>
-              {message.role === "user" ? <UserMessage text={message.text} /> : <Markdown text={message.text} />}
+              {message.role === "user" ? <UserMessage text={photos.get(index)?.prompt ?? message.text}
+                pictures={photos.get(index)?.pictures} /> : <Markdown text={message.text} />}
               <div className={"pane-chat-author" + (message.role === "user" ? " is-user" : "")}>
                 {message.at != null && Number.isFinite(new Date(message.at).getTime()) &&
                   <time dateTime={new Date(message.at).toISOString()}>{shortTime.format(message.at)}</time>}
@@ -276,11 +371,11 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
               </div>
             </article>
           ))}
-          {!fallback && !recorded && pending && <UserMessage text={pending.prompt} />}
+          {!fallback && !recorded && pending && <UserMessage text={pending.prompt} pictures={pending.pictures} />}
           {fallback && runtime === "antigravity" && pending &&
             <small>Messages sent from Chat. Check Terminal for the current conversation after a rewind.</small>}
           {fallback && recent.map((turn, i) => <React.Fragment key={i}>
-            <article aria-label="You"><UserMessage text={turn.prompt} /></article>
+            <article aria-label="You"><UserMessage text={turn.prompt} pictures={turn.pictures} /></article>
             {turn.output && <article>
               <div className="pane-chat-author"><small>Terminal output</small><CopyMessageControl text={turn.output} /></div>
               <pre>{turn.output}</pre>
@@ -302,9 +397,11 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
       <footer>
         {!pinned && <button className="pane-chat-latest" type="button" onClick={() => setPinned(true)}>↓ Latest</button>}
         {confirming && <div className="pane-chat-notice" role="group" aria-label="Confirm rewind">
-          <span>{rewindHelp[runtime]}</span>
+          <span>{imageRewind
+            ? "Confirm the image and message in Codex’s rewind menu. The restored draft stays in Terminal."
+            : rewindHelp[runtime]}</span>
           <button type="button" onClick={() => setConfirmUndo(null)}>Cancel</button>
-          <button type="button" onClick={() => void undo()}>{runtime === "codex" ? "Undo" : "Open in Terminal"}</button>
+          <button type="button" onClick={() => void undo()}>{chatUndo ? "Undo" : "Open in Terminal"}</button>
         </div>}
         {notice && <div className="pane-chat-notice" role="status"><span>{notice}</span>
           {error && <button type="button" onClick={() => setError("")}>Dismiss</button>}
@@ -319,9 +416,14 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
         </div> : <PaneChatComposer paneId={paneId} sessionId={sessionId} identity={identity} visible={visible}
           revision={snapshot?.revision} onTerminal={onTerminal} composer={composer} runtime={runtime} label={label} draft={draft}
           ready={ready} working={working} canStop={canStop} sending={sending}
+          images={images} addImages={attach} removeImage={index => {
+            setImages(images.filter((_, i) => i !== index));
+            setError("");
+            composer.current?.focus({ preventScroll: true });
+          }}
           onChange={(text) => {
             setDraft(text);
-            setDraftOwner(identity ?? null);
+            if (!images.length || !draftOwner) setDraftOwner(identity ?? null);
             setError("");
           }}
           onEscape={confirming ? () => setConfirmUndo(null) : undefined}

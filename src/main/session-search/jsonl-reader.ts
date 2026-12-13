@@ -22,6 +22,8 @@ export interface JsonlReadOptions {
   /** Read no further than this, even if the file has grown since it was measured. */
   end: number;
   maxLineBytes?: number;
+  /** Optionally compact the buffered prefix before giving up on an oversized row. */
+  compactPrefix?: (prefix: Buffer) => Buffer;
   /**
    * Called with each line and the offset just past it. A promise lets the
    * caller yield (or pause) without the reader holding more than the current
@@ -62,6 +64,11 @@ export async function readJsonlLines(
         const stop = newline === -1 || newline >= bytesRead ? bytesRead : newline;
         if (!skipping) {
           const size = stop - from;
+          if (pieceBytes + size > maxLine && pieceBytes && options.compactPrefix) {
+            const prefix = options.compactPrefix(Buffer.concat(pieces, pieceBytes));
+            pieces = [prefix];
+            pieceBytes = prefix.length;
+          }
           if (pieceBytes + size > maxLine) {
             skipping = true;
             pieces = [];

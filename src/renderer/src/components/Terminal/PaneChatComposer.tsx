@@ -8,6 +8,7 @@ import { chatMenuItems, insertChatCommand, type ChatCommand, type ChatMenu } fro
 import { paneChatDelivery, paneChatEffort } from "@shared/pane-chat-commands";
 import { PANE_CHAT_PICKER_EVENT } from "../../tabs/agentChordTarget";
 import SessionAgentMark from "../session-search/SessionAgentMark";
+import { AttachImages, ChatPictures } from "./PaneChatImages";
 import "./pane-chat-commands.css";
 
 export type ComposerAction = { kind: "send" } | { kind: "stop" }
@@ -20,6 +21,9 @@ interface Props extends PaneChatTarget {
   composer: React.RefObject<HTMLTextAreaElement>;
   label: string;
   draft: string;
+  images: File[];
+  addImages(files: File[]): void;
+  removeImage(index: number): void;
   ready: boolean;
   working: boolean;
   canStop: boolean;
@@ -30,7 +34,8 @@ interface Props extends PaneChatTarget {
 }
 
 export default function PaneChatComposer({
-  paneId, sessionId, identity, revision, visible, onTerminal, composer, runtime, label, draft, ready: canSend, working, canStop, sending, onChange, onEscape, onSubmit,
+  paneId, sessionId, identity, revision, visible, onTerminal, composer, runtime, label, draft, ready: canSend,
+  images, addImages, removeImage, working, canStop, sending, onChange, onEscape, onSubmit,
 }: Props) {
   const [pickerBusy, setPickerBusy] = useState(false);
   const ready = canSend && !pickerBusy;
@@ -140,7 +145,7 @@ export default function PaneChatComposer({
   function submit() {
     if (!ready || panel) return;
     if (selected) return choose(selected, menu !== "typing");
-    if (requireChoice || !text) return;
+    if (requireChoice || !text && !images.length) return;
     if (delivery !== "message") {
       const exact = chatMenuItems(runtime, "button", "", [], null).find(item => item.text === text);
       // A completion inserts a trailing space. Keep that explicit native
@@ -201,6 +206,11 @@ export default function PaneChatComposer({
         </div>
         {delegating && <p>Review and send the request to {label}. It can start a separate session.</p>}
       </div>}
+      {images.length > 0 && <>
+        <ChatPictures files={images} remove={removeImage} disabled={sending} />
+        {runtime !== "codex" && runtime !== "claude" &&
+          <small className="pane-image-hint">{label} receives local image paths.</small>}
+      </>}
       <textarea data-pane-chat-composer="" ref={composer} rows={1}
         title="Enter to send, Shift + Enter for a new line, / for commands" maxLength={32000} readOnly={sending}
         value={draft} aria-label={"Message " + label} placeholder={"Message " + label + "…"}
@@ -255,6 +265,7 @@ export default function PaneChatComposer({
             <path d="m3 5 3 3 3-3" />
           </svg>
         </button>
+        <AttachImages disabled={sending || pickerBusy} add={files => { close(); addImages(files); }} />
         <button type="button" className="pane-command-trigger" title="Slash commands"
           aria-label="Slash commands" aria-haspopup="listbox" aria-expanded={!!selected || requireChoice}
           aria-controls={selected ? listId : undefined} disabled={!ready}
@@ -280,7 +291,7 @@ export default function PaneChatComposer({
         </button>
         {!selected && !working && delivery !== "message" && <span className="pane-command-action">{action}</span>}
         <button type="button" title={action} aria-label={action}
-          disabled={working ? !canStop : !ready || !text || !!panel || requireChoice && !selected}
+          disabled={working ? !canStop : !ready || !text && !images.length || !!panel || requireChoice && !selected}
           onClick={() => working ? onSubmit({ kind: "stop" }) : submit()}>
           <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
             {working ? <rect x="4" y="4" width="10" height="10" rx="2" fill="currentColor" />

@@ -110,11 +110,6 @@
   animation: feature-tour-ring 1.4s var(--ease-out) 3;
 }
 
-/* The pane toolbar shows on hover only; the tour keeps it in view. */
-.spark-terminal-pane .spark-pane-toolbar:has([data-feature-tour-target]) {
-  opacity: 1;
-}
-
 @keyframes feature-tip-in {
   from {
     opacity: 0;

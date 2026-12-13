@@ -158,7 +158,7 @@ process.stdin.on("data", (data) => {
     status("state=idle");
     return;
   }
-  record("user", sent);
+  record("user", process.env.FIXTURE_IMAGES ? sent.replace(/\/[^\r\n]*?\/codara-chat-[\w-]+\/\d\.png/g, "") : sent);
   hook("UserPromptSubmit", { prompt: sent });
   status("state=working");
   waiting += 1;
@@ -260,6 +260,97 @@ async function shot(page: Page, name: string, withTerminal = false): Promise<voi
   await writeFile(join(SHOTS, `${SET}-${name}-2x.png`), Buffer.from(data, "base64"));
   await cdp.detach();
 }
+
+test("Chat attaches, previews and sends pictures without touching the terminal draft", async () => {
+  test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
+  const { root, home, env } = await setup();
+  env.FIXTURE_PIN_SERVER = join(process.cwd(), "resources", "codara-studio-mcp", "server.js");
+  env.FIXTURE_IMAGES = "1";
+  env.TMPDIR = root;
+  const { app, page } = await launch(env);
+  try {
+    await page.keyboard.press("Control+t");
+    const input = page.locator("[data-terminal-pane-id]:visible .xterm-helper-textarea").first();
+    await input.pressSequentially(join(root, "bin", "claude"));
+    await input.press("Enter");
+    const views = page.getByRole("group", { name: "Agent view" });
+    await views.getByRole("button", { name: "Chat" }).click();
+    const composer = page.locator("[data-pane-chat-composer]:visible");
+    await expect(page.getByRole("button", { name: "Change model" })).toBeEnabled({ timeout: 15_000 });
+    const send = page.getByRole("button", { name: "Send message", exact: true });
+    const received = () => readFile(join(home, "heard.log"), "utf8").catch(() => "");
+    const bytes = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 120;
+      canvas.height = 90;
+      const ctx = canvas.getContext("2d")!;
+      const gradient = ctx.createLinearGradient(0, 0, 100, 100);
+      gradient.addColorStop(0, "#6b9dbc");
+      gradient.addColorStop(1, "#385372");
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 120, 90);
+      ctx.fillStyle = "#edd89c";
+      ctx.beginPath();
+      ctx.arc(78, 35, 18, 0, Math.PI * 2);
+      ctx.fill();
+      return canvas.toDataURL().split(",")[1];
+    });
+    const attach = (type: "paste" | "drop") => composer.evaluate((area, { type, bytes }) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], type + ".png", { type: "image/png" }));
+      const config = { bubbles: true, cancelable: true };
+      return area.dispatchEvent(type === "paste" ? new ClipboardEvent(type, { ...config, clipboardData: transfer })
+        : new DragEvent(type, { ...config, dataTransfer: transfer }));
+    }, { type, bytes });
+    expect(await attach("paste")).toBe(false);
+    await expect(send).toBeEnabled();
+    await page.getByRole("button", { name: "Preview paste.png" }).click();
+    await expect(page.getByRole("dialog", { name: "paste.png" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Remove paste.png" }).click();
+    await expect(send).toBeDisabled();
+    // Never claim the host clipboard. Only the private Xvfb display is disposable.
+    if (process.env.CODARA_E2E_DISPLAY && process.env.CODARA_E2E_DISPLAY === process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+      await app.evaluate(({ clipboard, nativeImage }, png) => {
+        clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(png, "base64")));
+      }, bytes);
+      await composer.press("Control+v");
+      await page.getByRole("button", { name: /^Remove .*\.png/ }).click();
+    }
+    await composer.fill("Compare these two images.");
+    expect(await attach("drop")).toBe(false);
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Attach images" }).click();
+    await (await chooser).setFiles({ name: "with spaces.png", mimeType: "image/png", buffer: Buffer.from(bytes, "base64") });
+    await views.getByRole("button", { name: "Terminal" }).click();
+    await views.getByRole("button", { name: "Chat" }).click();
+    await expect(composer).toHaveValue("Compare these two images.");
+    const pictures = page.getByRole("group", { name: "Attached images" });
+    await expect(pictures.getByRole("button", { name: /Preview/ })).toHaveCount(2);
+    expect(await received()).toBe("");
+    await composer.hover();
+    await expect(page.locator(".spark-pane-agent-status:visible")).toHaveText("Claude Waiting");
+    await expect(page.getByTestId("catch-up-running")).toContainText("Nothing running");
+    await expect(page.locator(".spark-pane-toolbar:visible")).toHaveCSS("opacity", "0.52");
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, "images.png") });
+    await composer.press("Enter");
+    await expect.poll(received).toContain("Compare these two images.");
+    const sent = await received();
+    const paths = sent.match(/\/[^\r\n]*?\/codara-chat-[\w-]+\/\d\.png/g) ?? [];
+    expect(paths).toHaveLength(2);
+    for (const file of paths) expect((await readFile(file)).toString("base64")).toBe(bytes);
+    await expect(pictures).toHaveCount(0);
+    await expect(composer).toHaveValue("");
+    await expect(page.locator("article[aria-label=You]")).toHaveCount(1);
+    await expect(page.locator("article[aria-label=You]").getByRole("group", { name: "Sent images" })).toBeVisible();
+    await expect(page.locator(".pane-chat-prompt")).toHaveCount(1);
+  } finally {
+    await app.close();
+    const copies = (await readdir(root)).filter(name => name.startsWith("codara-chat-"));
+    await rm(root, { recursive: true, force: true });
+    expect(copies).toEqual([]);
+  }
+});
 
 test("Chat chooses a model and effort for this session only", async () => {
   test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
@@ -440,28 +531,71 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     const mode = page.getByRole("group", { name: "Agent view" });
     const pane = page.locator(".spark-terminal-pane:visible").first();
     const toolbar = pane.locator(".spark-pane-toolbar");
+    const status = pane.locator(".spark-pane-agent-status");
+    const expectOppositeCorners = async () => {
+      const bounds = await pane.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const label = el.querySelector(".spark-pane-agent-status")!.getBoundingClientRect();
+        const buttons = el.querySelector(".spark-pane-toolbar")!.getBoundingClientRect();
+        return [label.left - box.left, box.right - buttons.right, label.top - box.top, buttons.top - box.top];
+      });
+      for (const inset of bounds) {
+        expect(inset).toBeGreaterThanOrEqual(0);
+        expect(inset).toBeLessThanOrEqual(12);
+      }
+    };
+    const add = toolbar.getByRole("button", { name: "Add pane…" });
+    const faded = () => expect(toolbar).toHaveCSS("opacity", /^0\.[1-6]/);
     await expect(mode.getByRole("button")).toHaveCount(1, { timeout: 15_000 });
     await page.mouse.move(1, 1);
-    await expect(toolbar).toHaveCSS("opacity", "0");
+    await faded();
+    await expect(status).toHaveText("Claude Waiting", { timeout: 15_000 });
     const topGap = await pane.evaluate((el) =>
       el.querySelector(".codara-terminal-session")!.getBoundingClientRect().top - el.getBoundingClientRect().top,
     );
     expect(Math.abs(topGap)).toBeLessThanOrEqual(2);
     await pane.hover();
-    await expect(toolbar).toHaveCSS("opacity", "1");
+    await expect(input).toBeFocused();
+    await faded();
+    await expect(status).toHaveCSS("opacity", "1");
+    await expectOppositeCorners();
+    const terminal = (await pane.locator(".xterm-screen").first().boundingBox())!;
+    const badge = (await status.boundingBox())!;
+    const frame = (await pane.boundingBox())!;
+    expect(terminal.y).toBeGreaterThanOrEqual(badge.y + badge.height);
+    expect(terminal.y + terminal.height).toBeLessThanOrEqual(frame.y + frame.height);
     if (SHOTS) {
       await mkdir(SHOTS, { recursive: true });
       await pane.screenshot({ path: join(SHOTS, `${SET}-floating-controls.png`) });
     }
+    await add.hover();
+    await expect(toolbar).toHaveCSS("opacity", "1");
+    await add.click();
+    await pane.hover();
+    await add.blur();
+    await expect(add).toHaveAttribute("aria-expanded", "true");
+    await expect(toolbar).toHaveCSS("opacity", "1");
+    await page.keyboard.press("Escape");
+    await faded();
+    await add.focus();
+    await page.keyboard.press("Tab");
+    await expect(toolbar.getByRole("button", { name: "Copy terminal context" })).toBeFocused();
+    await expect(toolbar).toHaveCSS("opacity", "1");
     await mode.getByRole("button", { name: "Chat", exact: true }).click({ timeout: 15_000 });
     const composer = page.locator("[data-pane-chat-composer]:visible");
     await composer.fill("Check project order.");
+    await pane.hover();
+    await faded();
+    await expect(status).toHaveText("Claude Waiting");
     await mode.getByRole("button", { name: "Terminal", exact: true }).click();
     await mode.getByRole("button", { name: "Chat", exact: true }).click();
     await expect(composer).toHaveValue("Check project order.");
     await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled({ timeout: 15_000 });
     await composer.press("Enter");
     await expect.poll(() => readFile(join(home, "heard.log"), "utf8").catch(() => "")).toBe("Check project order.\n");
+    await expect(status).toHaveText("Claude Working");
+    await expectOppositeCorners();
+    await expect(page.getByTestId("catch-up-running").locator(".is-working")).toBeVisible();
     const paneId = (await page.locator("[data-terminal-pane-id]:visible").first().getAttribute("data-terminal-pane-id"))!;
     const latest = () => page.evaluate(async (id) => (await window.spark.agentSession.latestStart(id))?.sessionId, paneId);
     const hooks = join(home, "hooks");
@@ -593,6 +727,35 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     await expect(chat.getByRole("button", { name: "Rewind in Terminal" })).toHaveCount(0);
     await expect(composer).toHaveValue("");
     await expect(page.getByRole("button", { name: "Send message" })).toBeDisabled();
+
+    // The first message still fits under a single row in a narrow split.
+    await add.hover();
+    await toolbar.getByRole("button", { name: /Split right/ }).click();
+    await page.setViewportSize({ width: 1160, height: 850 });
+    await expect(page.locator(".spark-terminal-pane:visible")).toHaveCount(2);
+    await pane.hover();
+    await faded();
+    const tools = toolbar.locator(".spark-pane-tools");
+    await expect(tools).toHaveCSS("opacity", "0");
+    const label = (await status.boundingBox())!;
+    const controls = (await toolbar.boundingBox())!;
+    await expectOppositeCorners();
+    const prompt = (await chat.locator(".pane-chat-prompt").first().boundingBox())!;
+    expect(label.x + label.width).toBeLessThanOrEqual(controls.x);
+    expect(Math.max(label.y + label.height, controls.y + controls.height)).toBeLessThan(prompt.y);
+    expect(await status.locator("strong").evaluate((name) => name.scrollWidth <= name.clientWidth)).toBe(true);
+    if (SHOTS) await pane.screenshot({ path: join(SHOTS, `${SET}-floating-split.png`) });
+    await add.hover();
+    await expect(tools).toHaveCSS("opacity", "1");
+    await toolbar.getByRole("button", { name: "Copy terminal context" }).hover();
+    await expect(tools).toHaveCSS("pointer-events", "auto");
+    await expect(toolbar).toHaveCSS("opacity", "1");
+    await pane.hover();
+    await expect(tools).toHaveCSS("pointer-events", "none");
+    await add.focus();
+    await page.keyboard.press("Tab");
+    await expect(toolbar.getByRole("button", { name: "Copy terminal context" })).toBeFocused();
+    await expect(tools).toHaveCSS("opacity", "1");
   } finally {
     await app.close();
     await rm(root, { recursive: true, force: true });

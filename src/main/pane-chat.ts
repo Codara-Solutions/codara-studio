@@ -4,6 +4,8 @@ import { KNOWN_PUBLIC_RUNTIMES, runtimeFromProcessCommand } from "@shared/agent-
 import type { PaneChatInfo, PaneChatInfoTarget } from "@shared/pane-chat-info";
 import type { PaneChatAction, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
 import type { PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
+import { IMAGE_LIMIT_MESSAGE } from "@shared/pane-chat-images";
+import { prepareChatImages } from "./pane-chat-images";
 import { paneChatDelivery } from "@shared/pane-chat-commands";
 import { isSafeSessionId } from "@shared/session-search";
 import { bracketedPaste, plainTerminalText } from "@shared/terminal-text";
@@ -13,7 +15,7 @@ import { antigravityActivityVerdict, antigravityOpenConversations } from "./anti
 import { rewindFrame, waitForRewindFrame } from "./codex-rewind";
 import { openRollouts, sessionFromOpenRollouts } from "./codex-session-tracker";
 import { descendantProcessesWithCommands, parseProcStat } from "./owned-process-tree";
-import { newestResumedRollout, paneChatMessages, paneChatUnchanged } from "./pane-chat-messages";
+import { newestResumedRollout, paneChatMessages, paneChatUnchanged, paneTranscript } from "./pane-chat-messages";
 import * as pty from "./pty-manager";
 import {
   codexRewindScreen, noteCodexRewindTransferred, noteTerminalUserInput, prepareTerminalAgentComposer,
@@ -157,7 +159,11 @@ async function inspect(
     : null;
   const input = handoff && pty.inputRevision(paneId);
   const interacted = (refusal === HANDOFF || refusal === MODEL_PICKER) && input !== handoff?.input;
-  const rewindInput = (refusal === STOPPED || interacted) && state === "idle" ? input : undefined;
+  let rewindInput = (refusal === STOPPED || interacted) && state === "idle" ? input : undefined;
+  if (rewindInput !== undefined && runtime === "codex" && refusal === HANDOFF) {
+    const screen = codexRewindScreen(paneId);
+    if (!screen || rewindFrame(screen, "") !== "empty") rewindInput = undefined;
+  }
   const snapshot = { identity, refusal, rewindInput, activity: live.question ?? live.tool, state, messages: [] };
   commit?.(snapshot, evidence, rollout);
   return snapshot;
@@ -210,7 +216,8 @@ export async function readPaneChatInfo(target: PaneChatInfoTarget): Promise<Pane
 export async function readPaneChat(target: PaneChatTarget): Promise<PaneChatSnapshot> {
   if (!valid(target)) return unavailable;
   const { paneId, runtime, sessionId } = target;
-  const messages = sessionId ? await paneChatMessages(paneId, runtime, sessionId) : [];
+  const transcript = sessionId ? await paneTranscript(paneId, runtime, sessionId, true) : null;
+  const messages = transcript?.messages ?? [];
   const snapshot = await inspect(target).catch(() => unavailable);
   if (snapshot.identity && sessionId) {
     const current = latestSessionStart(paneId);
@@ -221,9 +228,10 @@ export async function readPaneChat(target: PaneChatTarget): Promise<PaneChatSnap
       if (children.length) snapshot.children = children;
     }
   }
-  const revision = messages.length ? revisions.get(messages) ?? ++sequence : 0;
+  const revision = messages.length || transcript?.lastPromptHasImage ? revisions.get(messages) ?? ++sequence : 0;
   if (revision) revisions.set(messages, revision);
-  return { ...snapshot, revision, messages: revision === target.revision ? [] : messages };
+  return { ...snapshot, revision, lastPromptHasImage: transcript?.lastPromptHasImage,
+    messages: revision === target.revision ? [] : messages };
 }
 
 const pending = new Set<string>();
@@ -324,10 +332,12 @@ async function rewind(action: RewindAction): Promise<string | null> {
   if (!sessionId || !revision) return STALE;
   let input = pty.inputRevision(paneId);
   await prepareTerminalAgentComposer(paneId);
-  const messages = await paneChatMessages(paneId, runtime, sessionId);
+  const transcript = await paneTranscript(paneId, runtime, sessionId, true);
+  if (!transcript) return STALE;
+  const { messages, lastPromptHasImage, imagePromptText } = transcript;
   if (revisions.get(messages) !== revision) return STALE;
   const index = messages.map((message) => message.role).lastIndexOf("user");
-  const prompt = messages[index]?.text;
+  const prompt = (lastPromptHasImage ? imagePromptText : messages[index]?.text) ?? "";
   if (!prompt) return STALE;
   const screen = codexRewindScreen(paneId);
   if (!screen) return STALE;
@@ -335,8 +345,8 @@ async function rewind(action: RewindAction): Promise<string | null> {
 
   // Every key needs its own fresh process and screen check. Even a single
   // intervening key (including mouse input) invalidates the selection.
-  async function step(frame: "empty" | "selected" | "reverted", data: string): Promise<boolean> {
-    let sent = false;
+  async function step(frame: "empty" | "selected" | "reverted", data: string | null): Promise<boolean> {
+    let verified = false;
     await inspect(action, (check, evidence, rollout) => {
       const current = latestSessionStart(paneId);
       if (check.identity !== action.identity || check.state !== "idle" || evidence.state !== "idle" ||
@@ -353,16 +363,23 @@ async function rewind(action: RewindAction): Promise<string | null> {
       if (frame === "reverted" && current.transcriptPath !== rollout) {
         recordSessionStart({ ...current, transcriptPath: rollout, source: "process", timestamp: new Date().toISOString() });
       }
-      pty.write(paneId, data);
-      noteTerminalUserInput(paneId, data);
-      input = pty.inputRevision(paneId);
-      sent = true;
+      if (data === null) holdDraft(paneId, action.identity, HANDOFF);
+      else {
+        pty.write(paneId, data);
+        noteTerminalUserInput(paneId, data);
+        input = pty.inputRevision(paneId);
+      }
+      verified = true;
     }, true);
-    return sent;
+    return verified;
   }
 
   if (!await step("empty", "\x1b\x1b")) return STALE;
-  if (!await waitForRewindFrame(screen, prompt, "selected", 1_500) || !await step("selected", "\r")) return PICKER;
+  // Only the native composer can restore image chips. Leave both the
+  // confirmation and the draft to Codex, with Chat input held meanwhile.
+  if (!await waitForRewindFrame(screen, prompt, "selected", 1_500) ||
+      !await step("selected", lastPromptHasImage ? null : "\r")) return PICKER;
+  if (lastPromptHasImage) return null;
   if (!await waitForRewindFrame(screen, prompt, "reverted", 12_000)) {
     return "Codex didn’t confirm the rewind. Check Terminal before trying again.";
   }
@@ -383,6 +400,7 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
   const { paneId } = action;
   if (pending.has(paneId)) return "A message is already on its way.";
   pending.add(paneId);
+  let pictures: Awaited<ReturnType<typeof prepareChatImages>> = null;
   try {
     if (action.kind === "rewind") return await rewind(action);
     if (action.kind === "finish-rewind") {
@@ -394,38 +412,51 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
     }
     const stop = action.kind === "stop";
     const text = !stop && typeof action.text === "string" ? plainTerminalText(action.text).trim() : "";
-    if (!stop && (!text || text.length > 32_000)) return "Send between 1 and 32,000 characters.";
+    const images = action.kind === "send" && action.images;
+    if (!stop && (!text && !images || text.length > 32_000)) return "Send between 1 and 32,000 characters.";
     const delivery = paneChatDelivery(action.runtime, text);
     if ((action.kind === "command") !== (delivery !== "message")) return "Check the command in Terminal.";
     if (action.kind === "command" && (text !== action.text || /[\n\t]/.test(text))) {
       return "Use a single line for a slash command.";
     }
     const input = pty.inputRevision(paneId);
+    if (images) {
+      try {
+        pictures = await prepareChatImages(action.runtime, images, text);
+      } catch {
+        return "Couldn’t prepare the images. Check available disk space and try again.";
+      }
+      if (!pictures) return IMAGE_LIMIT_MESSAGE;
+    }
     const prefill = delivery === "prefill" || delivery === "command" &&
       await paneChatCommandCollision(action, text);
     await prepareTerminalAgentComposer(paneId);
     let result: string | null = CHANGED;
     // A literal slash opens typeahead in CLIs that do not suggest on paste.
     const grokStop = stop && action.runtime === "grok";
-    const data = grokStop ? "\x03" : stop ? "\x1b" : text === "/" ? "/" : bracketedPaste(text) + (prefill ? "" : "\r");
+    const data = grokStop ? "\x03" : stop ? "\x1b" : text === "/" ? "/" : (pictures?.data ?? bracketedPaste(text)) + (prefill ? "" : "\r");
     await inspect(action, (check, evidence) => {
       if (check.identity !== action.identity || check.refusal) return;
       if (stop ? check.state !== "working" : check.state !== "idle") return;
-      if (action.kind === "command" && input !== pty.inputRevision(paneId)) return;
+      if ((pictures || action.kind === "command") && input !== pty.inputRevision(paneId)) return;
       if (grokStop && (evidence.state !== "working" || !evidence.turnActive ||
           evidence.pendingDone || input !== pty.inputRevision(paneId))) return;
       // One write in the same tick as the final check. No deferred Enter.
       pty.write(paneId, data);
+      pictures?.sent();
+      pictures = null;
       // Undefined marks an injected prompt. The user typed this in the Chat composer.
-      noteTerminalUserInput(paneId, data);
+      // File paths start with a slash and would be classified as a command.
+      noteTerminalUserInput(paneId, images ? bracketedPaste(text || "Image") + "\r" : data);
       // Ctrl+C before the first response puts the submitted prompt back.
       if (grokStop) holdDraft(paneId, action.identity, STOPPED);
       result = null;
-    });
+    }, !!images && (action.runtime === "grok" || !!action.sessionId));
     return result;
   } catch {
     return action.kind === "rewind" ? STALE : CHANGED;
   } finally {
+    if (pictures) await pictures.discard();
     pending.delete(paneId);
   }
 }

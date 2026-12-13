@@ -3,6 +3,7 @@ import { _electron as electron } from "playwright";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stubPanes } from "./fixtures/inert-panes";
 import { FEATURE_CATALOG } from "../../src/shared/feature-tips";
 
 // Feature tips as a person meets them. Under the e2e runner tips never show
@@ -84,7 +85,7 @@ test("a tip waits for a calm moment and its tour points at the real control", as
   const fixture = await prepareFixture({ unusedOnly: "split-panes" });
   let app: ElectronApplication | null = null;
   try {
-    app = await launch(fixture, true);
+    app = await launch(fixture, true, { startEmpty: true });
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
     await page.setViewportSize({ width: 1360, height: 860 });
@@ -92,12 +93,14 @@ test("a tip waits for a calm moment and its tour points at the real control", as
     const isMac = await page.evaluate(() => /^Mac/i.test(navigator.platform));
     const tip = page.locator(TIP);
 
-    // The split control is not on screen in the chat view: no tip.
+    // The launcher has no split control, so there is no tip yet.
+    const launcher = page.getByRole("region", { name: "Start a session" });
+    await expect(launcher).toBeVisible();
     await page.waitForTimeout(2_500);
     await expect(tip).toHaveCount(0);
 
     // Typing in a terminal holds the tip back; it comes once typing stops.
-    await openTerminalTab(page);
+    await launcher.getByRole("button", { name: "Open shell" }).click();
     const pane = page.locator(".spark-terminal-pane:visible").first();
     await pane.locator(".xterm-host").dispatchEvent("mousedown", { button: 0 });
     await expect(pane.locator(".xterm-helper-textarea")).toBeFocused();
@@ -172,15 +175,17 @@ test("a tip stays clear of the composer, and Settings controls whether tips show
   const fixture = await prepareFixture({ unusedOnly: "usage-panel" });
   let app: ElectronApplication | null = null;
   try {
-    app = await launch(fixture, true);
+    app = await launch(fixture, true, { startEmpty: true });
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
+    await stubPanes(app);
     // Narrow, with the right sidebar closed: the composer spans the bottom
     // of the window, where a tip would otherwise go.
     await page.setViewportSize({ width: 900, height: 700 });
     await expect(page.locator(".spark-tabbar")).toBeVisible({ timeout: 30_000 });
     await page.getByRole("button", { name: "Toggle right sidebar", exact: true }).click();
-    const composer = page.locator(".composer-shell:visible").first();
+    await page.getByRole("region", { name: "Start a session" }).getByRole("button", { name: "Codex", exact: true }).click();
+    const composer = page.locator(".pane-chat-editor:visible").first();
     await expect(composer).toBeVisible();
     const tip = page.locator(TIP);
 
@@ -303,7 +308,7 @@ async function prepareFixture(options: { unusedOnly?: string } = {}): Promise<Fi
   return fixture;
 }
 
-async function launch(fixture: Fixture, tips: boolean): Promise<ElectronApplication> {
+async function launch(fixture: Fixture, tips: boolean, options: { startEmpty?: boolean } = {}): Promise<ElectronApplication> {
   const env: Record<string, string> = {
     ...(process.env as Record<string, string>),
     HOME: fixture.home,
@@ -317,6 +322,7 @@ async function launch(fixture: Fixture, tips: boolean): Promise<ElectronApplicat
     SPARK_ALLOW_MULTI: "1",
     CODARA_DISABLE_KEYCHAIN: "1",
   };
+  if (options.startEmpty) env.CODARA_E2E_SEED_TERMINAL = "0";
   if (tips) env.CODARA_E2E_FEATURE_TIPS = "1";
   else delete env.CODARA_E2E_FEATURE_TIPS;
   return electron.launch({ args: ["."], env });
