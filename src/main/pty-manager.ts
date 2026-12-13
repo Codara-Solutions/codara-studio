@@ -111,6 +111,7 @@ type PtyHandle = Pick<nodePty.IPty, "pid" | "write" | "resize" | "kill" | "onDat
 
 interface Session {
   releasePiSession?: () => Promise<void>;
+  resourceHomes?: { home: string; claude?: string; codex?: string; grok?: string; pi?: string };
   id: string;
   // Process-generation fence. A same-id respawn receives a new value so a
   // diagnostic sweep can never act on a replacement process using stale data.
@@ -465,6 +466,7 @@ let profileCacheRepairPromise: Promise<void> | null = null;
 
 export interface SpawnOptions {
   releasePiSession?: () => Promise<void>;
+  piAgentDir?: string;
   id: string;
   shell: ShellInfo;
   cwd: string;
@@ -845,7 +847,7 @@ async function spawnWithSessionLock(
       if (extra.includes("--extension")) await writePiIntegration();
       const launch = await piSessionLaunch(id, opts.cwd, opts.shell.family, piArgs, extra, binary);
       resolvedStartup = launch.command;
-      preparedOpts = { ...preparedOpts, releasePiSession: launch.release };
+      preparedOpts = { ...preparedOpts, releasePiSession: launch.release, piAgentDir: launch.agentDir };
     }
   }
   if (parsedStartup) {
@@ -1675,6 +1677,12 @@ function doSpawn(
     nativeGrokProfileId: opts.nativeGrokProfileId,
     releaseNativeGrokProfileLease: opts.releaseNativeGrokProfileLease,
     releasePiSession: opts.releasePiSession,
+    // Keep only the resource paths, never the child environment. A pinned
+    // Pi session may have a private agent directory with no personal skills.
+    resourceHomes: {
+      home: env.HOME || homedir(), claude: env.CLAUDE_CONFIG_DIR, codex: env.CODEX_HOME,
+      grok: env.GROK_HOME, pi: opts.piAgentDir ?? env.PI_CODING_AGENT_DIR,
+    },
     revokePaneAccess: paneAccess?.revoke,
   };
 
@@ -2720,6 +2728,10 @@ export function sessionsUnderCwd(dir: string): string[] {
 // The directory a session was spawned in. The shell may have moved since.
 export function sessionCwd(id: string): string | null {
   return sessions.get(id)?.cwd ?? null;
+}
+
+export function sessionResourceHomes(id: string) {
+  return sessions.get(id)?.resourceHomes;
 }
 
 // Every live session and the directory it was spawned in (the Machines page).

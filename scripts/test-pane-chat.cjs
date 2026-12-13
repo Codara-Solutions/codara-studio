@@ -296,6 +296,8 @@ async function check() {
     }
     const { identity } = await readPaneChat(target);
     assert.ok(identity, runtime);
+    assert.equal(await compiled.exports.paneChatIdentityMatches({ ...target, identity }), true);
+    assert.equal(await compiled.exports.paneChatIdentityMatches({ ...target, identity: "old" }), false);
     await checkCommands(target, identity);
     const send = { ...target, identity, kind: "send", text: "hello\r\nworld\x1b[201~\x03" };
     assert.equal(await actOnPaneChat(send), null);

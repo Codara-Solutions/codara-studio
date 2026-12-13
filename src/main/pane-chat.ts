@@ -155,6 +155,10 @@ async function inspect(
   return snapshot;
 }
 
+export async function paneChatIdentityMatches(target: PaneChatTarget & { identity: string }): Promise<boolean> {
+  return valid(target) && !!target.identity && (await inspect(target)).identity === target.identity;
+}
+
 // The tail reader reuses the same array until it sees new transcript bytes.
 const revisions = new WeakMap<object, number>();
 let sequence = 0;

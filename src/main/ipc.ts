@@ -516,6 +516,7 @@ import { isPiResetCreditId } from "@shared/types";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "../shared/agent-delivery";
 import { agentDelivery } from "./agent-delivery";
 import type { PaneChatAction, PaneChatTarget } from "@shared/pane-chat";
+import type { PaneChatDiscoveryTarget } from "@shared/pane-chat-discovery";
 import { registerCaptureIpc } from "./browser/capture/ipc";
 import { registerPreviewTabsIpc } from "./browser/preview-tabs";
 import { registerChromeLinkIpc } from "./browser/chrome";
@@ -3241,6 +3242,8 @@ export function registerIpc(): void {
     return snapshot;
   });
   handle("paneChat:act", async (_e, action: PaneChatAction) => (await import("./pane-chat")).actOnPaneChat(action));
+  handle("paneChat:discover", async (_e, target: PaneChatDiscoveryTarget) =>
+    (await import("./pane-chat-discovery")).discoverPaneChat(target));
   handle("pty:write", async (_e, args: { id: string; data: string; typed?: boolean }) => {
     await awaitPendingSpawn(args.id);
     pty.write(args.id, args.data, { typed: args.typed === true });

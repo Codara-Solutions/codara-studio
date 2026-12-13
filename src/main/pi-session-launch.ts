@@ -208,6 +208,7 @@ export async function piSessionLaunch(
   argv.push(...program, ...(login?.args ?? []), ...extra, ...userArgs);
   return {
     command: formatManualAgentStartup({ runtime: "pi", childArgv: argv }, "/usr/bin/env", family),
+    agentDir: login?.dir,
     release: login?.release,
   };
 }
