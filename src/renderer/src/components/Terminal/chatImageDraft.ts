@@ -1,6 +1,6 @@
 import { imageLabel } from "@shared/pane-chat-images";
 
-export interface DraftImage { file: File; at: number }
+export interface DraftImage { file: File; at: number; autoSpace?: boolean }
 
 // Only markers inserted by this composer own bytes. Quoting "[Image #1]"
 // in a reply must never cause another attachment or move an existing one.
@@ -18,21 +18,30 @@ export function editImages(
       start = end = right;
       before.push(image);
     } else {
-      start = Math.min(start, image.at);
+      // Backspace and Remove undo the separator we added with the image.
+      const space = !insert && image.autoSpace && text[image.at - 1] === " ";
+      start = Math.min(start, image.at - (space ? 1 : 0));
       end = Math.max(end, right);
     }
   });
   let draft = text.slice(0, start) + insert;
   const next = [...before];
-  const add = (file: File) => {
-    next.push({ file, at: draft.length });
+  const add = (file: File, autoSpace: boolean) => {
+    next.push({ file, at: draft.length, autoSpace });
     draft += imageLabel(next.length - 1);
   };
-  files.forEach(add);
+  for (const file of files) {
+    const autoSpace = /\S$/.test(draft);
+    if (autoSpace) draft += " ";
+    add(file, autoSpace);
+  }
   const caret = draft.length;
   for (const image of after) {
-    draft += text.slice(end, image.at);
-    add(image.file);
+    const between = text.slice(end, image.at);
+    const autoSpace = !!image.autoSpace && between.endsWith(" ");
+    const redundant = autoSpace && between === " " && (!draft || /\s$/.test(draft));
+    if (!redundant) draft += between;
+    add(image.file, autoSpace && !redundant);
     end = image.at + imageLabel(0).length;
   }
   return { draft: draft + text.slice(end), images: next, caret };

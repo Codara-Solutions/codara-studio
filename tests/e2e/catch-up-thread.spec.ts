@@ -550,11 +550,11 @@ test("Chat attaches, previews and sends pictures without touching the terminal d
     await views.getByRole("button", { name: "Chat" }).click();
     await insertAt((await composer.inputValue()).indexOf(" Resume here."));
     expect(await attach("paste")).toBe(false);
-    await expect(composer).toHaveValue("The launcher is here.[Image #1] Search scope here.[Image #2] Resume here.[Image #3]");
+    await expect(composer).toHaveValue("The launcher is here. [Image #1] Search scope here. [Image #2] Resume here. [Image #3]");
     await composer.press("Backspace");
-    await expect(composer).toHaveValue("The launcher is here.[Image #1] Search scope here. Resume here.[Image #2]");
+    await expect(composer).toHaveValue("The launcher is here. [Image #1] Search scope here. Resume here. [Image #2]");
     expect(await attach("paste")).toBe(false);
-    await expect(composer).toHaveValue("The launcher is here.[Image #1] Search scope here.[Image #2] Resume here.[Image #3]");
+    await expect(composer).toHaveValue("The launcher is here. [Image #1] Search scope here. [Image #2] Resume here. [Image #3]");
     const pictures = page.getByRole("group", { name: "Attached images" });
     await expect(pictures.getByRole("button", { name: /Preview/ })).toHaveCount(3);
     expect(await pictures.locator(".pane-picture > button img").evaluateAll(images => images.map(img => img.getAttribute("alt"))))
@@ -570,7 +570,7 @@ test("Chat attaches, previews and sends pictures without touching the terminal d
     const sent = await received();
     const paths = sent.match(/\/[^\r\n]*?\/codara-chat-[\w-]+\/\d\.png/g) ?? [];
     expect(paths).toHaveLength(3);
-    expect(sent.trim()).toEqual("The launcher is here." + paths[0] + " Search scope here." + paths[1] + " Resume here." + paths[2]);
+    expect(sent.trim()).toEqual("The launcher is here. " + paths[0] + " Search scope here. " + paths[1] + " Resume here. " + paths[2]);
     expect(await Promise.all(paths.map(async file => (await readFile(file)).toString("base64")))).toEqual([bytes, scope, resume]);
     await expect(pictures).toHaveCount(0);
     await expect(composer).toHaveValue("");

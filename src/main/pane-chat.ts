@@ -591,6 +591,10 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
       if (check.identity !== action.identity || check.refusal) return;
       if (stop ? check.state !== "working" : check.state !== "idle") return;
       if ((pictures || action.kind === "command") && input !== pty.inputRevision(paneId)) return;
+      if (pictures && action.runtime === "codex" && !action.sessionId && !codexRewindScreen(paneId)?.readyForImages()) {
+        result = "Wait for the Codex model to appear, then retry. Your pictures are still in Chat.";
+        return;
+      }
       if (grokStop && (evidence.state !== "working" || !evidence.turnActive ||
           evidence.pendingDone || input !== pty.inputRevision(paneId))) return;
       // One write in the same tick as the final check. No deferred Enter.

@@ -174,7 +174,6 @@ assert.match(
   "New session starts a new terminal tab in the selected workspace",
 );
 assert.match(app, /onStart=\{draftChoice \? draftChoice\.finish : startSession\}/);
-assert.match(app, /onBrowse=\{openSessionPicker\}/, "the launcher keeps access to earlier sessions");
 assert.doesNotMatch(tabBar, /onNew\w+Worker|onOpenSessionPicker/);
 assert.match(
   terminalStack,

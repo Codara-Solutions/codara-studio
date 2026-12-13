@@ -44,7 +44,6 @@ import {
   setStatusSender,
   trustChangedHostKey,
 } from "./remote/connections";
-import { createMachinesService, readLocalStats } from "./remote/machines";
 import type { MachineAttachment, MachinesSnapshot } from "@shared/machines";
 import type { OpenInAppResult } from "@shared/open-in-app";
 import { isRemotePath } from "@shared/remote";
@@ -4120,22 +4119,26 @@ export function registerIpc(): void {
   setHostKeyPromptClosedSender((requestId) => broadcast("remote:hostKeyPromptClosed", requestId));
   setHostKeyConfirmation(async () => (await loadPreferences()).machinesEnabled === true);
   setStatusSender((status) => broadcast("remote:status", status));
-  const machines = createMachinesService({
-    listHosts,
-    connectionStatus: getConnectionStatus,
-    exec: async (hostId, command, timeoutMs) => {
-      // Never opens a connection: only hosts the snapshot saw connected get
-      // here, and one that drops in between is not reconnected (quiet).
-      const conn = await getConnection(hostId);
-      if (conn.state !== "connected") throw new Error(`${hostId} is not connected.`);
-      return conn.exec(command, { timeoutMs, quiet: true });
-    },
-    agentActivity: terminalAgentActivitySnapshot,
-    sessions: pty.sessionCwds,
-    localStats: (previous) => readLocalStats(previous, () => readSystemCpuTimes().total),
-    now: Date.now,
-  });
-  handle("machines:snapshot", async (): Promise<MachinesSnapshot> => machines.snapshot());
+  let machines: ReturnType<typeof import("./remote/machines").createMachinesService> | undefined;
+  async function getMachines() {
+    const { createMachinesService, readLocalStats } = await import("./remote/machines");
+    return machines ??= createMachinesService({
+      listHosts,
+      connectionStatus: getConnectionStatus,
+      exec: async (hostId, command, timeoutMs) => {
+        // Never opens a connection: only hosts the snapshot saw connected get
+        // here, and one that drops in between is not reconnected (quiet).
+        const conn = await getConnection(hostId);
+        if (conn.state !== "connected") throw new Error(`${hostId} is not connected.`);
+        return conn.exec(command, { timeoutMs, quiet: true });
+      },
+      agentActivity: terminalAgentActivitySnapshot,
+      sessions: pty.sessionCwds,
+      localStats: (previous) => readLocalStats(previous, () => readSystemCpuTimes().total),
+      now: Date.now,
+    });
+  }
+  handle("machines:snapshot", async (): Promise<MachinesSnapshot> => (await getMachines()).snapshot());
   handle("machines:inspect", async (_e, cwd: string) => {
     if (typeof cwd !== "string") throw new Error("Choose a folder.");
     if (!isRemotePath(cwd)) await assertAllowedReadPathResolved(cwd);
@@ -4149,7 +4152,7 @@ export function registerIpc(): void {
   handle(
     "machines:stopSession",
     async (_e, args: { hostId: string; sessionName: string }): Promise<boolean> =>
-      machines.stopSession(String(args?.hostId ?? ""), String(args?.sessionName ?? "")),
+      (await getMachines()).stopSession(String(args?.hostId ?? ""), String(args?.sessionName ?? "")),
   );
   handle(
     "remote:trustChangedHostKey",
