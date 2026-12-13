@@ -9,6 +9,12 @@ import { installPageDialogs } from "./guest/page-dialogs";
 installChordReporter();
 installPageDialogs();
 
+// A controlled input can mirror its value into defaultValue on every edit.
+// Report the edit itself, never a field name or its contents.
+for (const type of ["input", "change"]) {
+  window.addEventListener(type, () => ipcRenderer.sendToHost("spark:page-edited"), { capture: true, once: true });
+}
+
 // Inspector preload — runs inside the embedded <webview> next to the loaded
 // page. The host (BrowserPane) toggles inspect mode via `webview.send`; we
 // listen for that message, attach mouseover/click listeners to the document,

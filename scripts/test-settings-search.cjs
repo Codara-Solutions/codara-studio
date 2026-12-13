@@ -412,6 +412,7 @@ async function main() {
     assert.equal(top("caffeinate"), "Keep awake");
     assert.equal(top("lid closed"), "Keep awake with the lid closed");
     assert.ok(rankOf("sleep", "Keep awake") >= 0 && rankOf("sleep", "Keep awake") <= 1);
+    assert.equal(top("browser tab sleep"), "Free memory from idle browser tabs");
     assert.ok(rankOf("notifications", "In-app toast") >= 0);
     assert.ok(rankOf("accounts", "Accounts") >= 0 || searchSettings("accounts").length > 0);
     assert.ok(searchSettings("runs").some((entry) => entry.tab === "runs"));

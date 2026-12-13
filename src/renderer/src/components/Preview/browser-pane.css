@@ -426,8 +426,9 @@
 }
 .bp-tabs__foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   margin-top: 4px;
   padding: 8px 8px 6px;
   border-top: 1px solid var(--rule-soft);
@@ -438,9 +439,9 @@
   flex: 1;
   min-width: 0;
 }
-.bp-tabs__foot-label strong {
-  color: var(--ink);
-  font-weight: 600;
+.bp-tabs__foot .spark-segmented-item {
+  height: 26px;
+  font-size: 12px;
 }
 .bp-tabs__total {
   flex: 0 0 auto;

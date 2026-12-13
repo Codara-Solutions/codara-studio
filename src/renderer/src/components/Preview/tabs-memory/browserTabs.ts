@@ -4,8 +4,9 @@
 // chip, the tabs popover and the agent bridge (previewRpc.ts) read and wake.
 
 import { useSyncExternalStore } from "react";
+import { AGENT_HIBERNATION_PRESETS } from "@shared/agent-hibernation";
 import { presenceState } from "../agent-presence/store";
-import { sleepBlocker, tabsToAutoSleep, type SleepBlocker, type SleepCandidate } from "./sleepPolicy";
+import { AUTO_SLEEP_AFTER_MS, sleepBlocker, tabsToAutoSleep, type SleepBlocker, type SleepCandidate } from "./sleepPolicy";
 
 export interface BrowserTabRecord {
   id: string;
@@ -20,6 +21,8 @@ export interface BrowserTabRecord {
   snapshot: string | null;
   isolated: boolean;
   recording: boolean;
+  playing: boolean;
+  edited: boolean;
   /** The page process's memory at the last reading; null asleep or unread. */
   memoryBytes: number | null;
 }
@@ -32,14 +35,19 @@ let appMemoryBytes: number | null = null;
 let workspaceNames = new Map<string, string>();
 
 const AUTO_SLEEP_KEY = "codara.browser.autoSleep";
-let autoSleep = readAutoSleep();
+let autoSleepMinutes = readAutoSleep();
 
-function readAutoSleep(): boolean {
+function readAutoSleep(): number {
   try {
-    return window.localStorage.getItem(AUTO_SLEEP_KEY) !== "off";
+    const stored = window.localStorage.getItem(AUTO_SLEEP_KEY);
+    if (stored === "off") return 0;
+    const preset = AGENT_HIBERNATION_PRESETS.find(({ value }) => String(value) === stored);
+    if (preset) return preset.value;
   } catch {
-    return true;
+    /* no local storage */
   }
+  // The old switch stored "on" for the default half hour.
+  return AUTO_SLEEP_AFTER_MS / 60_000;
 }
 
 function emit(): void {
@@ -83,6 +91,8 @@ export function noteBrowserTab(id: string, input: { workspaceId: string | null; 
     snapshot: null,
     isolated: input.isolated,
     recording: false,
+    playing: false,
+    edited: false,
     memoryBytes: null,
   });
   ensureTimer();
@@ -94,6 +104,10 @@ export function forgetBrowserTab(id: string): void {
   wakeUrls.delete(id);
   wakingTabs.delete(id);
   if (records.delete(id)) emit();
+  if (!records.size && timer) {
+    clearInterval(timer);
+    timer = null;
+  }
 }
 
 export function noteTabPage(id: string, page: { title?: string; url?: string }): void {
@@ -109,14 +123,40 @@ export function noteTabPage(id: string, page: { title?: string; url?: string }):
 export function noteTabVisible(id: string, visible: boolean): void {
   const current = records.get(id);
   if (!current) return;
-  // Seen until the moment it leaves the screen, so the 30 minutes count from then.
+  // The idle interval starts when the tab leaves the screen.
   if (current.visible !== visible || visible) patch(id, { visible, lastSeenAt: Date.now() });
   // Switching tabs is a natural moment to check, besides the minute timer.
   if (current.visible !== visible) runAutoSleep();
 }
 
 export function setTabRecording(id: string, recording: boolean): void {
-  patch(id, { recording });
+  if (records.get(id)?.recording !== recording) patch(id, { recording, lastSeenAt: Date.now() });
+}
+
+// These listeners live with the webview, including the time spent taking
+// its last picture. A late edit or playback start must cancel that removal.
+export function watchTabActivity(id: string, page: HTMLElement): void {
+  let players = 0;
+  const active = (change: { playing?: boolean; edited?: boolean }) => {
+    if (page.isConnected) patch(id, { ...change, asleep: false, asleepAt: null, lastSeenAt: Date.now() });
+  };
+  page.addEventListener("media-started-playing", () => {
+    if (++players === 1) active({ playing: true });
+  });
+  page.addEventListener("media-paused", () => {
+    if (players > 0 && --players === 0) active({ playing: false });
+  });
+  page.addEventListener("ipc-message", (event) => {
+    if ("channel" in event && event.channel === "spark:page-edited") active({ edited: true });
+  });
+  // Only a new document clears the edit flag. A site may change its URL
+  // or handle a submit without saving the draft.
+  const reset = () => {
+    players = 0;
+    if (page.isConnected) patch(id, { playing: false, edited: false });
+  };
+  page.addEventListener("did-navigate", reset);
+  page.addEventListener("render-process-gone", reset);
 }
 
 export function setTabMemory(id: string, memoryBytes: number | null): void {
@@ -132,7 +172,9 @@ function candidate(record: BrowserTabRecord): SleepCandidate {
     lastSeenAt: record.lastSeenAt,
     isolated: record.isolated,
     recording: record.recording,
-    agentActiveAt: presence.driver ? presence.activeAt : null,
+    playing: record.playing,
+    edited: record.edited,
+    agentActiveAt: presence.activeAt || null,
   };
 }
 
@@ -205,23 +247,23 @@ export function sleepTabsOutside(workspaceId: string | null): number {
   return count;
 }
 
-export function autoSleepEnabled(): boolean {
-  return autoSleep;
-}
-
-export function setAutoSleepEnabled(enabled: boolean): void {
-  autoSleep = enabled;
+export function setAutoSleepMinutes(minutes: number): void {
+  if (!AGENT_HIBERNATION_PRESETS.some(({ value }) => value === minutes)) return;
+  autoSleepMinutes = minutes;
   try {
-    window.localStorage.setItem(AUTO_SLEEP_KEY, enabled ? "on" : "off");
+    window.localStorage.setItem(AUTO_SLEEP_KEY, minutes ? String(minutes) : "off");
   } catch {
     /* the choice holds for this session only */
   }
   emit();
-  if (enabled) runAutoSleep();
+  if (minutes) runAutoSleep();
 }
 
 export function runAutoSleep(now = Date.now()): string[] {
-  const due = tabsToAutoSleep([...records.values()].map(candidate), now, { enabled: autoSleep });
+  const due = tabsToAutoSleep([...records.values()].map(candidate), now, {
+    enabled: autoSleepMinutes > 0,
+    afterMs: autoSleepMinutes * 60_000,
+  });
   for (const id of due) sleepTab(id);
   return due;
 }
@@ -325,7 +367,6 @@ export function useBrowserTab(id: string | undefined): BrowserTabRecord | null {
   return id ? records.get(id) ?? null : null;
 }
 
-export function useAutoSleep(): boolean {
-  useSyncExternalStore(subscribe, getVersion, getVersion);
-  return autoSleep;
+export function useAutoSleepMinutes(): number {
+  return useSyncExternalStore(subscribe, () => autoSleepMinutes);
 }
