@@ -8,13 +8,14 @@ type Props = Pick<PaneChatTarget, "paneId" | "runtime"> & {
   visible: boolean;
   open: boolean;
   compact?: boolean;
+  paneControls?: React.ReactNode;
   onTerminal?(): void;
   onUserInput?(): void;
 };
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
 
-export default function RemoteChat({ paneId, runtime, visible, open, compact, onTerminal, onUserInput }: Props) {
+export default function RemoteChat({ paneId, runtime, visible, open, compact, paneControls, onTerminal, onUserInput }: Props) {
   const [snapshot, setSnapshot] = useState<PaneChatSnapshot>();
   const [draft, setDraft] = useState("");
   const [owner, setOwner] = useState<string | null>(null);
@@ -111,7 +112,10 @@ export default function RemoteChat({ paneId, runtime, visible, open, compact, on
       <div className="pane-chat-notice" role="status">
         <span>{notice || (submitted ? "Checking delivery…" : "Text only")}</span>
         {changed && <button type="button" onClick={() => setOwner(identity)}>Use draft here</button>}
-        <button type="button" onClick={onTerminal}>{remote?.question ? "Review in Terminal" : "Open Terminal"}</button>
+        {remote?.question || !paneControls
+          ? <button type="button" onClick={onTerminal}>{remote?.question ? "Review in Terminal" : "Open Terminal"}</button>
+          : null}
+        {paneControls}
       </div>
       {(identity || draft) && <div className="pane-chat-editor">
         <textarea data-pane-chat-composer="" readOnly={sending || !!submitted} rows={1} maxLength={8000}

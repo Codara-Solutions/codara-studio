@@ -44,3 +44,29 @@
 @container pane-controls (width < 560px) {
   .pane-delegates summary :is(span, b) { display: none; }
 }
+.pane-chat-tools .pane-delegates { margin: 0; min-width: 0; }
+.pane-chat-tools .pane-delegates summary {
+  gap: 5px; border: 0; padding: 5px 6px; background: transparent; font-size: 12px; white-space: nowrap;
+}
+.pane-chat-tools .pane-delegates summary svg { color: currentColor; flex: none; }
+.pane-chat-tools .pane-delegates:is(:hover, [open]) summary { color: var(--ink); background: var(--hover); }
+.pane-chat-tools .pane-delegates ul {
+  top: auto; bottom: calc(100% + 7px); z-index: 3; max-height: min(360px, 60cqh);
+}
+.pane-chat-tools .pane-chat-children { flex: 0 1 auto; max-width: 42%; }
+.pane-chat-tools .pane-chat-children summary { background: var(--hover); padding-inline: 9px; border-radius: 15px; }
+.pane-agent-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.pane-agent-state { display: inline-flex; align-items: center; gap: 5px; }
+.pane-agent-state::before { content: ""; height: 6px; width: 6px; border-radius: 50%; background: var(--muted); }
+.pane-agent-state:is([data-state="working"], [data-state="starting"])::before { background: var(--accent); }
+.pane-agent-state[data-state="needs_you"]::before { background: var(--warn); }
+.pane-agent-state[data-state="failed"]::before { background: var(--danger); }
+.pane-agent-state[data-state="finished"]::before { background: var(--ok); }
+@container pane-chat (width < 675px) {
+  .pane-chat-controls:has(.pane-chat-children) { flex-wrap: wrap; }
+  .pane-chat-tools .pane-chat-children { order: -1; flex-basis: 100%; max-width: 100%; }
+  .pane-chat-tools .pane-chat-children summary { width: fit-content; max-width: 100%; }
+}
+@container pane-chat (width < 520px) {
+  .pane-chat-tools .pane-delegates:not(.pane-chat-children) summary span { display: none; }
+}
