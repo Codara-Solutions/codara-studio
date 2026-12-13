@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import { useInstalledAgentTools } from "../agent-cli-updates/useInstalledAgentTools";
@@ -7,6 +7,7 @@ import type { PickerHints } from "../../tabs/TabBar";
 import { SESSION_LAUNCHERS } from "../../workers/launch-commands";
 import { CloseIcon } from "../icons";
 import SessionPicker from "./SessionPicker";
+import { agentBrandColor } from "../../lib/agent-brand";
 import { IS_WINDOWS } from "../../shortcuts/platform";
 import { keyBelongsToOtherModal } from "../../shortcuts/modal-keys";
 import { setLaunchView } from "./launch-view";
@@ -115,6 +116,7 @@ export default function SessionLauncher({ cwd, draft, hints, onStart, onShell, o
         style={agents.length ? { gridTemplateColumns: `repeat(${agents.length}, minmax(0, 1fr))` } : undefined}>
         {agents.map(([agent, command], index) => (
           <button type="button" key={agent} ref={index === 0 ? first : null} className="session-choice"
+            style={{ "--choice-tint": agentBrandColor(agent) } as CSSProperties}
             onClick={() => choose(() => onStart(command))}>
             <SessionAgentMark agent={agent} size={22} />
             <span>{LABELS[agent]}</span>
