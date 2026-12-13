@@ -53,6 +53,7 @@ import {
   type WorktreeCleanupDeps,
 } from "./inspect";
 import { describeLeftovers, leftoverFingerprint, shownLeftover, stopLeftovers, type Leftover } from "./leftovers";
+import { changedCheckout, checkoutIdentity, otherWorkspaceUsing, setupUse } from "./ownership";
 import {
   checkCleanupTargets,
   dateStamp,
@@ -161,6 +162,14 @@ async function autoMergedRefusal(
   head: string | null,
 ): Promise<string | null> {
   if (!branch || !head) return "It is not on a branch.";
+  const copy = workspace.copyBranch;
+  if (!copy || copy.branch !== branch) return "The checked-out branch changed. Review it in this workspace.";
+  if (copy.mode === "checkout" || copy.origin || copy.pullRequestCode) return "This checkout needs manual review.";
+  if ((await fsp.lstat(workspace.cwd).catch(() => null))?.isDirectory() !== true) return "The worktree folder changed. Review its path.";
+  if (copy.createdBy?.sessionKey && (!copy.createdBy.checkoutId ||
+      copy.createdBy.checkoutId !== await checkoutIdentity(workspace.cwd).catch(() => undefined))) {
+    return "Studio could not identify the original checkout. Review it in this workspace.";
+  }
   if (fact.state !== "merged" || !fact.target) return "Its branch is not merged.";
   if (isKeptBranch(branch, fact.target)) return "It is on a long-lived branch.";
   if (!(await nameIsRemoteRef(repo.root, fact.target))) return "Its work is merged only locally.";
@@ -168,7 +177,8 @@ async function autoMergedRefusal(
   if (ahead) return `Its branch has ${ahead} unpushed commit${ahead === 1 ? "" : "s"}.`;
   if (fact.proof === "pull-request") return null;
   if (fact.proof === "ancestor") {
-    return (await hasOwnCommits(repo, head, workspace)) ? null : "Nothing was ever committed in it.";
+    const finished = await hasOwnCommits(repo, head, workspace) && await finishedWork(repo.root, fact, head, branch, [workspace]);
+    return finished ? null : "Nothing was ever committed in it.";
   }
   if (fact.proof === "content-in-target") {
     return (await tipOnRemote(repo, branch, head)) ? null : "Its content is in the base, but its last commit cannot be shown to have been pushed.";
@@ -186,22 +196,20 @@ async function quietRefusal(path: string, head: string | null, root: string, now
 // can open this workspace and start typing in a buffer nothing in main can see,
 // or open a file inside it from another workspace (an agent's codara_open_file
 // lands in the agent's own workspace).
-async function lastMomentRefusal(deps: WorktreeCleanupDeps, workspace: Workspace, path: string): Promise<string | null> {
+async function lastMomentRefusal(deps: WorktreeCleanupDeps, workspace: Workspace, path: string, aside?: string): Promise<string | null> {
   const state = await deps.loadState().catch(() => null);
   if (!state || state.activeWorkspaceId === workspace.id) return "It is the workspace on screen.";
-  const paths = [...new Set([path, await canonicalPath(path)])];
+  const current = state.workspaces.find((row) => row.id === workspace.id);
+  const changed = await changedCheckout(workspace, current, aside);
+  if (changed) return changed;
+  if (!aside) {
+    const setup = await setupUse(deps.worktreeSetup, path);
+    if (setup) return setup;
+  }
+  const paths = [...new Set([path, await canonicalPath(path), ...(aside ? [aside] : [])])];
+  if (await otherWorkspaceUsing(state, workspace, paths)) return "Another workspace uses this checkout. Review it before cleanup.";
   const held = await deps.workspaceHeld?.(workspace.id, paths).catch(() => null);
   return held === false ? null : "It has open tabs, a tab shows a file in it, or the window did not answer.";
-}
-
-// A workspace row inside this worktree has tabs and state of its own, which
-// the rail only vouched for on this row.
-async function holdsOtherWorkspace(repo: RepoContext, workspace: Workspace, path: string): Promise<boolean> {
-  const real = await canonicalPath(path);
-  for (const other of repo.workspaces) {
-    if (other.id !== workspace.id && isAtOrUnder(await canonicalPath(other.cwd), real)) return true;
-  }
-  return false;
 }
 
 function isLocalCopy(workspace: Workspace): workspace is Workspace & { copyBranch: NonNullable<Workspace["copyBranch"]> } {
@@ -549,6 +557,8 @@ function inUseText(uses: readonly WorktreeInUse[]): string {
 }
 
 function uncommittedText(work: WorktreeLocalWork): string {
+  if (work.inProgress?.endsWith("autostash")) return `Git still holds a ${work.inProgress}. Recover it before cleanup.`;
+  if (work.inProgress) return `Finish the ${work.inProgress} in this checkout before cleanup.`;
   const shown = work.paths.slice(0, 3);
   const more = work.tracked + work.untracked - shown.length;
   const list = shown.length ? ` (${shown.join(", ")}${more > 0 ? ` and ${more} more` : ""})` : "";
@@ -575,6 +585,7 @@ function railRefusal(
   }
   if (request.mode === "auto-merged") {
     if (check.alreadyRemoved) return "The folder is gone.";
+    if (check.localWork?.inProgress) return uncommittedText(check.localWork);
     // Nobody is here to be asked about ignored files: they go to the archive,
     // or they hold it.
     if (check.localWork && !(canArchive && onlyIgnoredWork(check.localWork))) return "It holds uncommitted or kept files.";
@@ -763,7 +774,7 @@ async function removeChecked(
       ...(makerElsewhereOk ? { makerElsewhereOk } : {}),
       ...(canArchive ? { archiveIgnored: true } : {}),
       ...(requireKnownUsage ? { requireKnownUsage } : {}),
-      ...(request.mode === "auto-merged" ? { beforeRemove: () => lastMomentRefusal(deps, workspace, path) } : {}),
+      ...(request.mode === "auto-merged" ? { beforeRemove: (aside?: string) => lastMomentRefusal(deps, workspace, path, aside) } : {}),
     },
   );
   const outcome = outcomes[0];
@@ -988,7 +999,7 @@ async function cleanUpRailWorkspaceOnce(
     if (missing) return refused("The folder is gone.", workspace.name);
     if (!upLongEnough(autoMerged)) return refused("Codara only just started.", workspace.name);
     if (state.activeWorkspaceId === workspace.id) return refused("It is the workspace on screen.", workspace.name);
-    if (await holdsOtherWorkspace(repo, workspace, workspace.cwd)) return refused("Another workspace sits inside it.", workspace.name);
+    if (await otherWorkspaceUsing(state, workspace, [workspace.cwd])) return refused("Another workspace sits inside it.", workspace.name);
   }
 
   if (normalized.preview) {

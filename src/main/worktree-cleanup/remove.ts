@@ -99,7 +99,7 @@ export interface RemoveOptions {
   /** As in CheckContext.askerPane. */
   askerPane?: string;
   /** Runs under the lock after the last check, right before anything changes: a reason stops the removal. */
-  beforeRemove?: () => Promise<string | null>;
+  beforeRemove?: (aside?: string) => Promise<string | null>;
   forgetSize?: (id: string) => void;
   usageFreshMs?: number;
   /** Who asked, for the audit log; the cleanup screen when absent. */
@@ -339,7 +339,7 @@ async function changedWhileAside(
     (await finishedWork(ctx.repo.root, check.merge, check.head, check.branch, workspaces));
   const uses = found.filter((use) => countsAsUse(use, options) && heldByMaker(use, finished));
   if (uses.length) return `In use: ${[...new Set(uses.map((use) => use.label))].join(", ")}, so it was put back.`;
-  return (await options.beforeRemove?.()) ?? null;
+  return (await options.beforeRemove?.(aside)) ?? null;
 }
 
 async function removeOne(
