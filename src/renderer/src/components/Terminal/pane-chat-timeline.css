@@ -52,7 +52,8 @@
   background: color-mix(in srgb, var(--ink) 4%, var(--bg)); color: var(--ink);
 }
 .chat-changes-bar, .pane-chat .chat-file-toggle, .pane-chat .chat-file-row, .pane-chat .chat-diff-open { display: flex; align-items: center; gap: 8px; }
-.chat-changes-bar { justify-content: space-between; }
+.chat-changes-bar { flex-wrap: wrap; }
+.chat-changes-bar .chat-file-toggle { margin-right: auto; }
 .pane-chat .chat-file-toggle {
   padding: 7px 4px; flex-wrap: wrap; gap: 6px; color: inherit; font-size: 13px; font-weight: 400;
 }

@@ -1476,7 +1476,8 @@ test("an unsent turn is removed on screen, on disk and from the resumed session"
       { role: "user", text: "Yes, use the sprinkler.", at: 3 * MIN },
       { role: "assistant", text: "Sprinkler scheduled.", at: 4 * MIN },
     ];
-    let tail = { messages, complete: true, removed: [] };
+    const turns = [{ index: 2, files: [{ path: "sprinkler.png" }], steps: [] }];
+    let tail = { messages, turns, complete: true, removed: [] };
     const open = async (paneId) => {
       const store = new mod.CatchUpStore({
         file, subscribe: () => () => {}, now: () => 10 * MIN, changed: () => {}, messages: async () => tail,
@@ -1489,6 +1490,9 @@ test("an unsent turn is removed on screen, on disk and from the resumed session"
     const store = await open("a");
     const original = store.list()[0];
     assert.equal(original.asked.length, 2, runtime);
+    assert.deepEqual(original.results[0].items, [{ kind: "image", text: "sprinkler.png" }]);
+    assert.doesNotMatch(fs.readFileSync(file, "utf8"), /sprinkler\.png/, "result references stay in memory");
+    assert.doesNotMatch(JSON.stringify(store.readNotes("a", "garden")), /sprinkler\.png/, "results are not agent context");
     store.gotIt("ws", [{ paneId: "a", asked: [original.asked[0].key], questions: [], finished: [] }]);
     await store.pin("a", "ws", runtime, "garden", { kind: "next", text: "Turn on sprinkler" });
     tail = null;
@@ -1496,10 +1500,12 @@ test("an unsent turn is removed on screen, on disk and from the resumed session"
     tail = { messages: [], complete: false, removed: [] };
     await store.refresh("a");
     assert.equal(store.list()[0].asked.at(-1).answer, "Sprinkler scheduled.", "unavailable or clipped input is not an undo");
+    assert.equal(store.list()[0].results.length, 1);
     tail = { messages: messages.slice(0, 2), complete: true, removed: runtime === "codex" ? messages.slice(2) : [] };
     await store.refresh("a");
     const next = store.list()[0];
     assert.equal(next.asked.length, 0, "an older dismissed question must stay dismissed");
+    assert.deepEqual(next.results, [], "the removed turn no longer offers results");
     assert.equal(next.pin, undefined);
     assert.equal(next.questions[0].answeredAt, undefined, "the unsent reply no longer answers the earlier question");
     assert.doesNotMatch(fs.readFileSync(file, "utf8"), /sprinkler/i);

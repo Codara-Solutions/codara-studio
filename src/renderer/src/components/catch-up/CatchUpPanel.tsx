@@ -1,6 +1,8 @@
 import { catchUpClock, catchUpResultText, catchUpSubjectState } from "@shared/catch-up-summary";
 import type { CatchUpHighlight } from "@shared/catch-up";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
+import { sessionResults } from "@shared/session-results";
+import { parseRemotePath } from "@shared/remote";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { catchUpLiveLines, throttleCatchUpLive, type CatchUpLive, type CatchUpLiveMemo, type CatchUpPane, type CatchUpPin } from "@shared/catch-up";
 import { parseCatchUpInline } from "@shared/catch-up-body";
@@ -9,7 +11,8 @@ import { catchUpRoutes, catchUpScope } from "./catch-up-scope";
 import { catchUpBareText, catchUpThread, type CatchUpMove, type CatchUpThreadItem } from "./catch-up-thread";
 import { SectionHeader, type SectionHeaderDragProps } from "../../panels/SectionHeader";
 import { CatchUpBody, CatchUpInlineText, useCatchUpLinks } from "./CatchUpBody";
-import { getAgentBoardSources, useActivePaneOf, useAgentTabs } from "../agent-board/agentBoardSources";
+import { getAgentBoardSources, useActivePaneOf, useAgentBoardSources, useAgentTabs } from "../agent-board/agentBoardSources";
+import ResultsButton from "./ResultsButton";
 import { TERMINAL_REVEAL_EVENT, type TerminalRevealDetail, type TerminalRevealResult } from "../Terminal/terminalReveal";
 import { catchUpAway, catchUpNewMark, type CatchUpNewMark } from "./catch-up-away";
 import { useCatchUpVisit, type CatchUpVisit } from "./useCatchUpVisit";
@@ -209,6 +212,13 @@ export default function CatchUpPanel({
   }, [terminal, current.key, working, workspaceId]);
 
   const brief = useMemo(() => sessionBrief(scope.pane), [scope.pane]);
+  const groups = useMemo(() => scope.pane?.results ?? sessionResults((scope.pane?.asked ?? []).flatMap(turn => [
+    { role: "user" as const, text: turn.headline, at: turn.lastAt },
+    { role: "assistant" as const, text: [turn.answer, ...(turn.updates ?? []).map(update => update.line)].join("\n"), at: turn.doneAt ?? null },
+  ])), [scope.pane]);
+  const latestGroup = groups.at(-1);
+  const currentResult = !!latestGroup?.at && latestGroup.at >= (brief?.at(-1)?.at ?? 0);
+  const cwd = scope.session ? routes?.get(scope.session)?.cwd ?? null : null;
   const [details, setDetails] = useState(false);
   useLayoutEffect(() => setDetails(false), [scope.key]);
   const canExpand = !!brief && thread.items.length > 0;
@@ -307,6 +317,7 @@ export default function CatchUpPanel({
             </section>
           )}
           <div className="catch-up__scroll" ref={scrollRef} data-testid="catch-up-thread">
+            {compact && scope.pane && <SessionIdentity pane={scope.pane} cwd={cwd} />}
             {!compact && thread.items.length === 0 && thread.moves.length === 0 && !pin ? (
               <div className="catch-up__calm" data-testid="catch-up-calm">
                 <span className="catch-up__calm-mark" aria-hidden>
@@ -338,6 +349,22 @@ export default function CatchUpPanel({
               </>
             )}
             {scope.pane && pin && <Pin key={pin.key} pane={scope.pane} pin={pin} />}
+            {compact && away && <details className="catch-up__missed">
+              <summary>While you were away · {away.span}</summary>
+              {away.lines.map(line => <p key={line.text} className="catch-up__away-line">
+                <span className={`catch-up__dot is-${line.state}`} aria-hidden />
+                <span>{line.text}</span>
+              </p>)}
+            </details>}
+            {latestGroup && <div className="catch-up__results">
+              <ResultsButton key={sessionKey} groups={groups} group={latestGroup} cwd={cwd} workspaceId={workspaceId} />
+              <span>{[...new Set(groups.flatMap(group => group.items.map(item => item.kind === "failed" ? "failed check" : item.kind)))].join(" · ")}</span>
+            </div>}
+            {compact && currentResult && (["blocker", "decision"] as const).map(kind => {
+              const note = latestGroup.items.findLast(item => item.kind === kind);
+              if (!note || pin?.text === note.text || brief?.at(-1)?.text.includes(note.text)) return null;
+              return <div key={kind} className="catch-up__group"><h3>{PIN_LABELS[kind]}</h3>{note.text}</div>;
+            })}
             {compact && brief && (
               <SessionBrief key={sessionKey} lines={brief} since={since} until={visit?.start ?? 0} now={nowRef.current} hint={hint} reveal={reveal} />
             )}
@@ -368,6 +395,18 @@ export default function CatchUpPanel({
 }
 
 type OnLink = ComponentProps<typeof CatchUpBody>["onLink"];
+
+function SessionIdentity({ pane, cwd }: { pane: CatchUpPane; cwd: string | null }) {
+  const { workspaces, branches } = useAgentBoardSources();
+  const workspace = workspaces.find(row => row.id === pane.workspaceId);
+  if (!workspace) return null;
+  const path = cwd ?? workspace.cwd;
+  const host = parseRemotePath(path)?.hostId ?? workspace.remote?.hostId ?? "Local";
+  const branch = path === workspace.cwd ? branches[workspace.id] : null;
+  const folder = path === workspace.cwd ? workspace.name : path.split(/[\\/]/).at(-1);
+  const label = [pane.runtime && SESSION_SEARCH_AGENT_LABEL[pane.runtime], host, folder, branch].filter(Boolean).join(" · ");
+  return <div className="catch-up__identity" title={label + "\n" + path}>{label}</div>;
+}
 
 // Hooks also supply a brief when a harness has no readable transcript.
 function sessionBrief(pane: CatchUpPane | null): CatchUpHighlight[] | null {
@@ -434,7 +473,7 @@ function SessionBrief({ lines, now, since, until, hint, reveal }: {
                 <span className={kind === "update" && catchUpSubjectState(text) === "failed" ? "is-failed" : undefined}>{text}</span>
               </div>
               {checks && <div className="catch-up__extract" {...pressable(() => reveal(key, [checks.replace(/…$/, "")]))}>
-                <strong>Checks</strong> {checks}
+                <strong>Checks</strong> <span className={catchUpSubjectState(checks) === "failed" ? "is-failed" : undefined}>{checks}</span>
               </div>}
               {hint?.key === key && <p className="catch-up__hint" role="status">Outside the visible history</p>}
             </Fragment>
