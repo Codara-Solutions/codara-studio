@@ -79,12 +79,19 @@ export class CodexRolloutTail {
   private readonly background = new Map<string, BackgroundTaskHint>();
 
   private readonly agents = new Map<string, BackgroundTaskHint>();
+  private readonly closedAgents = new Set<string>();
   agentRevision = 0;
 
   constructor(readonly path: string, private readonly openedAt = Date.now() - 2_000) {}
 
   chatTasks(): BackgroundTaskHint[] {
     return [...this.background.values(), ...this.agents.values()];
+  }
+
+  // A file can still be open after Codex closes its thread. Completion
+  // alone leaves the thread available for follow-ups.
+  agentClosed(id: string): boolean {
+    return this.closedAgents.has(id);
   }
 
   // Codex reports these separately from tool results. The thread id survives
@@ -94,7 +101,11 @@ export class CodexRolloutTail {
     try {
       const { timestamp, type, payload } = JSON.parse(line);
       if (type !== "event_msg") return;
-      if (payload?.type === "thread_rolled_back") { this.agents.clear(); return; }
+      if (payload?.type === "thread_rolled_back") {
+        this.agents.clear();
+        this.closedAgents.clear();
+        return;
+      }
       const item = payload?.item;
       if (payload?.type !== "item_completed" || item?.type !== "SubAgentActivity") return;
       const id = item.agent_thread_id;
@@ -103,10 +114,16 @@ export class CodexRolloutTail {
       this.agentRevision++;
       if (["completed", "closed", "failed", "cancelled", "interrupted"].includes(item.kind)) {
         this.agents.delete(id);
+        if (item.kind === "closed") {
+          this.closedAgents.add(id);
+          if (this.closedAgents.size > 64) this.closedAgents.delete(this.closedAgents.values().next().value!);
+        }
         return;
       }
       const since = Date.parse(timestamp);
-      if (item.kind !== "started" || !Number.isFinite(since) || since < this.openedAt) return;
+      if (item.kind !== "started" || !Number.isFinite(since)) return;
+      this.closedAgents.delete(id);
+      if (since < this.openedAt) return;
       const name = item.agent_path;
       const label = typeof name === "string" && /^\/root\/[\w./-]{1,128}$/.test(name) ? name.slice(6) : "Codex agent";
       const model = [item.model, item.reasoning_effort].filter(v => typeof v === "string" && /^[\w.-]{1,80}$/.test(v)).join(" ");
@@ -152,6 +169,7 @@ export class CodexRolloutTail {
         this.pending.clear();
         this.background.clear();
         this.agents.clear();
+        this.closedAgents.clear();
         // Replaced or truncated: start over at the new end.
         this.offset = size;
         this.partial = Buffer.alloc(0);

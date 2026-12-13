@@ -7,6 +7,7 @@ const esbuild = require("esbuild");
 const root = path.join(__dirname, "..");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "studio-pane-chat-"));
 let taskHints = [];
+let closedCodexId;
 const shell = { generationId: "first", pid: 10, createdAt: 10, remote: false };
 const state = { runtime: "claude", state: "idle", attached: true, lastOutputAt: 25, lastSubmitAt: 12 };
 let chip;
@@ -42,6 +43,7 @@ const mocks = {
   },
   "./terminal-agent-notify": {
     terminalAgentTaskHints: () => taskHints,
+    codexAgentClosed: (pane, path, agent) => pane === "demo" && path === record.transcriptPath && agent === closedCodexId,
     terminalPanePlacement: () => ({ workspaceId: "workspace", tabId: "tab" }),
     terminalAgentHibernationEvidence: () => state, terminalAgentSessionLive: () => ({ ...state, state: chip || state.state }),
     noteTerminalUserInput: (...args) => userInput.push(args), prepareTerminalAgentComposer: async () => {},
@@ -499,6 +501,9 @@ async function check() {
         assert.deepEqual((await readPaneChildren(target)).map(row => row.status), ["working"], "one row for the active agent");
         taskHints = [];
         assert.deepEqual((await readPaneChildren(target)).map(row => row.status), ["available"], "finished but still loaded");
+        closedCodexId = "agent-1";
+        assert.deepEqual(await readPaneChildren(target), [], "a closed thread cannot return as available while its file stays open");
+        closedCodexId = undefined;
       }
       if (runtime === "claude") {
         children = [{ id: "as-test", status: "working" }];

@@ -299,8 +299,14 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     await expect(group).toContainText("Check release notes");
     await expect(group).toContainText("Claude · Working");
     await shot(page, "agents-working.png");
+    await group.getByRole("button", { name: "Delegate" }).click();
+    await expect(group.getByLabel("Task for the agent")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(group.locator("ul")).toBeHidden();
+    await group.locator("summary").click();
+    await expect(group.locator('[data-agent-state="working"]')).toContainText("Check release notes");
+    await expect(group.getByLabel("Task for the agent")).toBeHidden();
+    await group.locator("summary").click();
     await page.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Terminal", exact: true }).click();
     await group.locator("summary").click();
     await expect(group.locator("ul")).toBeVisible();
@@ -308,6 +314,7 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     await writeFile(join(logs, "release"), "ok");
     await expect(group).toContainText("All three links work.", { timeout: 15_000 });
     await expect(group).toContainText("Claude · Finished");
+    await expect(group.locator(".roster-head")).toContainText("0 working");
     await shot(page, "chat-delegation.png");
     await group.getByRole("button", { name: "Open Check release notes in its tab" }).click();
     await expect(page.locator(`[data-terminal-pane-id="${child.paneId}"]:visible`)).toBeVisible();
@@ -328,6 +335,7 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     await tab.click();
     await expect(page.locator(`[data-terminal-pane-id="${parent.paneId}"]:visible`)).toBeVisible();
     await expect(group).toHaveCount(0, { timeout: 10_000 });
+    await expect(navigation.locator("summary")).toHaveAccessibleName("Delegate");
     await navigation.locator("summary").click();
     await navigation.getByRole("combobox").selectOption("codex");
     await expect(navigation.locator("ul")).toHaveClass(/spark-glass/);
