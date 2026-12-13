@@ -44,6 +44,7 @@ import {
   takeWakeUrl,
   useBrowserTab,
   wakeTab,
+  watchTabActivity,
 } from "./tabs-memory/browserTabs";
 import type { PointInspection } from "@shared/point-format";
 import type { PreviewTabView } from "../../tabs/types";
@@ -408,10 +409,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       // Must be set before the first navigation; Electron ignores a later
       // change. Any other name could be a `persist:` one that writes to disk.
       if (isFreshPartition(partition)) webview.setAttribute("partition", partition);
-      // The inspector preload runs inside the embedded page's renderer to
-      // capture element picks and report back via `ipcRenderer.sendToHost`.
-      // It listens silently until the host sends `spark:inspector:toggle`,
-      // so attaching it unconditionally is safe.
+      // The inspector preload reports picks and the first edit per page.
       if (inspectorPreloadUrl) {
         webview.setAttribute("preload", inspectorPreloadUrl);
       }
@@ -421,6 +419,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       webview.style.background = "white";
       webview.src = initialUrl;
       appliedUrlRef.current = initialUrl;
+      if (tabIdRef.current) watchTabActivity(tabIdRef.current, webview);
       host.appendChild(webview);
       webviewRef.current = webview;
     }

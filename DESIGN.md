@@ -296,12 +296,17 @@ Simple Browser (a browser that belongs to the editor), the Vercel toolbar
   and the zoom chip sits before View, 100% too). When the pane is narrower
   than 700px the words go and every icon stays, with its name as the
   tooltip and accessible name; View keeps its eye and arrow.
-- A tab sleeps by hand or after 30 minutes unseen (on by default, one switch
-  in the tabs view). It never sleeps while on screen, while recording, within
-  ten minutes of an agent's call, or when it has its own private session
-  (sleeping would lose the session). A sleeping tab keeps its title, URL and
-  last picture, uses no memory, and loads again when shown or when an agent
-  calls it.
+- The tabs view and Settings > Browser share a timer for idle tabs. The
+  choices match those for agents (Off, 15 min, 30 min, 1 hour, 2 hours).
+  The default is 30 minutes. Leaving a tab, an agent using it, and playback
+  or recording ending each restart its timer.
+- A tab stays awake while on screen, playing media or recording, within ten
+  minutes of an agent's call, or when it has its own private session. A page
+  that reports an edit stays awake until the next full navigation because
+  Codara cannot tell whether the site saved the change. These protections
+  also apply when putting tabs to sleep by hand.
+- A sleeping tab keeps its title, URL and last picture. Its page process
+  goes away and the page loads again when shown or when an agent calls it.
 - Full screen fills Codara's window; F11 again takes the whole display. Esc
   always leaves, from the toolbar or from inside the page, and so does
   switching tabs. Only the user's own keys count; an agent's Esc stays in
