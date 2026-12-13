@@ -8,7 +8,7 @@
 // It runs the real thread bundle (src/main/session-search/session-index-worker.ts)
 // in a worker thread with the same heap cap the app uses. Folders default to
 // the personal ones; pass --claude DIR, --codex DIR (repeatable), --grok DIR,
-// --pi DIR, --cora DIR to point elsewhere.
+// --pi DIR, --antigravity DIR to point elsewhere.
 
 const path = require("node:path");
 const fs = require("node:fs");
@@ -24,8 +24,11 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === "--keep") args.keep = true;
     else if (arg === "--pace") args.pace = argv[++i];
-    else if (["--claude", "--codex", "--grok", "--pi", "--cora"].includes(arg)) {
+    else if (["--claude", "--codex", "--grok", "--pi", "--antigravity"].includes(arg)) {
       args.roots.push({ agent: arg.slice(2), dir: path.resolve(argv[++i]) });
+    } else {
+      // An obsolete source flag must never fall back to the personal folders.
+      throw new Error("Unrecognized session index option.");
     }
   }
   if (args.roots.length === 0) {
@@ -36,7 +39,7 @@ function parseArgs(argv) {
       { agent: "codex", dir: path.join(process.env.CODEX_HOME || path.join(home, ".codex"), "archived_sessions") },
       { agent: "grok", dir: path.join(process.env.GROK_HOME || path.join(home, ".grok"), "sessions") },
       { agent: "pi", dir: path.join(process.env.PI_CODING_AGENT_DIR || path.join(home, ".pi", "agent"), "sessions") },
-      { agent: "cora", dir: path.join(process.env.CODARA_HOME_DIR || path.join(home, ".codarastudio"), "runs") },
+      { agent: "antigravity", dir: path.join(home, ".gemini", "antigravity-cli") },
     ];
   }
   return args;
@@ -111,7 +114,7 @@ async function main() {
 
   const pace = args.pace === "interactive" ? "interactive" : "background";
   await call({ type: "open", dbPath, platform: process.platform });
-  const agents = ["claude", "codex", "grok", "pi", "cora"];
+  const agents = ["claude", "codex", "grok", "pi", "antigravity"];
 
   console.log(`Roots:\n${args.roots.map((root) => `  ${root.agent}: ${root.dir}`).join("\n")}`);
   console.log(`Pace: ${args.pace}`);

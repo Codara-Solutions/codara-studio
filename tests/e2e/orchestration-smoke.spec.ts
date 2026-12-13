@@ -514,63 +514,6 @@ test("settings dialog saves default terminal, OpenRouter, commit, and inline set
   }
 });
 
-test("deleting an archived chat from Sessions requires confirmation and removes its run", async () => {
-  const { root, userDataDir, workspaceDir } = await prepareElectronWorkspace("spark-agent-delete-run-e2e-");
-  await writeFile(join(userDataDir, "spark-preferences.json"), JSON.stringify({
-    sessionSearch: { enabled: true, introSeen: true },
-  }));
-
-  let app: ElectronApplication | null = null;
-  try {
-    app = await electron.launch({
-      args: ["."],
-      env: {
-        ...process.env,
-        // Pin every home override the app honors: a shell inside the dev app
-        // exports SPARK_HOME_DIR, which outranks SPARK_USER_DATA_DIR and would
-        // point this instance at the user's real ~/.codarastudio state.
-        HOME: join(userDataDir, "fixture-home"),
-        USERPROFILE: join(userDataDir, "fixture-home"),
-        XDG_CONFIG_HOME: join(userDataDir, "fixture-home", ".config"),
-        CLAUDE_CONFIG_DIR: join(userDataDir, "fixture-home", ".claude"),
-        CODEX_HOME: join(userDataDir, "fixture-home", ".codex"),
-        PI_CODING_AGENT_DIR: join(userDataDir, "pi-agent"),
-        SPARK_USER_DATA_DIR: userDataDir,
-        CODARA_HOME_DIR: userDataDir,
-        SPARK_HOME_DIR: userDataDir,
-        SPARK_SKIP_LEGACY_MIGRATION: "1",
-        CODARA_E2E_SEED_TERMINAL: "0",
-      },
-    });
-    const page = await app.firstWindow();
-    await page.waitForLoadState("domcontentloaded");
-
-    await expect(page.getByRole("region", { name: "Start a session" })).toBeVisible();
-    const runId = await seedChatRun(page, workspaceDir);
-    await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
-    const picker = page.getByTestId("session-picker");
-    await picker.getByRole("tablist", { name: "Sessions from" }).getByRole("tab", { name: "All" }).click();
-    await picker.getByRole("group", { name: "Agent" }).getByRole("button", { name: "Runs" }).click();
-    await picker.getByTestId("session-picker-refresh").click();
-    const row = picker.locator(`[data-session-row="cora:${runId}"]`);
-    await expect(row).toBeVisible({ timeout: 15_000 });
-    await row.click();
-    await picker.getByRole("button", { name: "More actions" }).click();
-    await page.getByRole("menuitem", { name: "Delete…" }).click();
-    const confirm = picker.getByTestId("session-picker-confirm-delete");
-    await expect(confirm).toContainText("Deletes this chat and its saved output");
-    const runsDir = join(userDataDir, "runs");
-    expect(await readdir(runsDir)).toContain(runId);
-    await confirm.getByRole("button", { name: "Delete" }).click();
-    await expect(picker.getByRole("status")).toContainText("Run deleted");
-    await expect(row).toHaveCount(0);
-    await expect.poll(() => readdir(runsDir), { timeout: 10_000 }).not.toContain(runId);
-  } finally {
-    await app?.close();
-    await rm(root, { recursive: true });
-  }
-});
-
 test("run uses the latest selected plan text instead of reusing old worker tasks", async () => {
   const { root, userDataDir, workspaceDir } = await prepareElectronWorkspace("spark-agent-plan-refresh-e2e-");
 
@@ -721,24 +664,6 @@ function fixtureWorkerReport(status: "complete" | "partial"): Record<string, unk
     risks: [],
     followups: status === "partial" ? ["Continue the plan."] : [],
   };
-}
-
-async function seedChatRun(page: Page, cwd: string): Promise<string> {
-  return page.evaluate(async (workspaceCwd) => {
-    const run = await window.spark.orchestration.createRun({
-      workspaceId: "ws-e2e",
-      workspaceName: "workspace",
-      cwd: workspaceCwd,
-      title: "Delete me",
-    });
-    await window.spark.orchestration.addRunMessage({
-      runId: run.id,
-      author: "spark",
-      kind: "note",
-      message: "Archive this result.",
-    });
-    return run.id;
-  }, cwd);
 }
 
 async function readOnlyRun(userDataDir: string): Promise<{

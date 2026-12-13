@@ -58,7 +58,6 @@ import {
   type SessionSearchRequest,
   type WorkerSessionsOffer,
 } from "./components/session-search/sessionSearchStore";
-import { runShownInTab } from "./components/session-search/cora-runs";
 import { isSafeSessionId, normalizeSessionSearchPreferences, type SessionSearchHit } from "@shared/session-search";
 import StatusBar from "./components/StatusBar";
 import ToastHost from "./components/Toast";
@@ -5173,8 +5172,6 @@ export default function App() {
     [resumeAgentSession],
   );
 
-  const refreshGlobalRunsRef = useRef(globalRuns.refresh);
-  refreshGlobalRunsRef.current = globalRuns.refresh;
   // The session picker opens what it found through here. A session already running in a pane is gone to, not resumed
   // a second time: two agents on one transcript would corrupt it.
   const canResumeAntigravity = useCallback(async (id: string) => {
@@ -5191,14 +5188,6 @@ export default function App() {
     async (hit: SessionSearchHit) => {
       // A kept copy has no transcript left to resume; the picker opens it to read.
       if (hit.kept) return;
-      if (hit.agent === "cora") {
-        const select = () => handleSelectRunAnywhere(hit.sessionId, hit.workspaceId ?? undefined);
-        // Where a run opens depends on what it is, so a run this list has not
-        // seen yet would land in an empty chat.
-        if (globalRuns.runsRef.current.some((run) => run.id === hit.sessionId)) select();
-        else void refreshGlobalRunsRef.current().then(select);
-        return;
-      }
       if (!hit.cwd) return;
       if (visitOpenSession(hit.agent, hit.sessionId) || !hit.cwdExists) return;
       if (hit.agent === "antigravity" && !await canResumeAntigravity(hit.sessionId)) return;
@@ -5209,11 +5198,11 @@ export default function App() {
         title: hit.title,
       });
     },
-    [handleSelectRunAnywhere, resumeAgentSession, globalRuns.runsRef, visitOpenSession, canResumeAntigravity],
+    [resumeAgentSession, visitOpenSession, canResumeAntigravity],
   );
   const forkSearchedSession = useCallback(
     (hit: SessionSearchHit) => {
-      if (hit.agent === "cora" || hit.kept || !hit.cwd) return;
+      if (hit.kept || !hit.cwd) return;
       void resumeAgentSession({ runtime: hit.agent, cwd: hit.cwd, sessionId: hit.sessionId, fork: true });
     },
     [resumeAgentSession],
@@ -5223,7 +5212,7 @@ export default function App() {
   // agent starts on it in a new tab of the session's workspace.
   const continueSearchedSession = useCallback(
     async (hit: SessionSearchHit, target: SessionHandoffTarget): Promise<string | null> => {
-      if (hit.agent === "cora" || hit.agent === "antigravity" || hit.agent === target || !isSafeSessionId(hit.sessionId)) {
+      if (hit.agent === "antigravity" || hit.agent === target || !isSafeSessionId(hit.sessionId)) {
         return "Codara cannot continue this session there.";
       }
       const refusal = continueShellRefusal(target, terminalShellRef.current?.family);
@@ -5249,7 +5238,7 @@ export default function App() {
   handleNewWorkerPaneRef.current = handleNewWorkerPane;
   const canSplitSearchedSession = useCallback(
     (hit: SessionSearchHit) => {
-      if (hit.agent === "cora" || hit.kept || !hit.cwd || !hit.cwdExists) return false;
+      if (hit.kept || !hit.cwd || !hit.cwdExists) return false;
       const current = tabsRef.current;
       if (current.tabs.find((tab) => tab.id === current.activeId)?.kind !== "terminal") return false;
       const workspace = workspaceForSessionFolder(workspacesRef.current, hit.cwd, platform);
@@ -5259,7 +5248,7 @@ export default function App() {
   );
   const splitSearchedSession = useCallback(
     async (hit: SessionSearchHit) => {
-      if (hit.agent === "cora" || !hit.cwd || visitOpenSession(hit.agent, hit.sessionId)) return;
+      if (!hit.cwd || visitOpenSession(hit.agent, hit.sessionId)) return;
       if (hit.agent === "antigravity" && !await canResumeAntigravity(hit.sessionId)) return;
       if (!canSplitSearchedSession(hit)) return;
       const launch = sessionResumeLaunch(
@@ -5271,10 +5260,7 @@ export default function App() {
     [canSplitSearchedSession, visitOpenSession, canResumeAntigravity],
   );
   const isSearchedSessionOpen = useCallback(
-    (hit: SessionSearchHit) =>
-      hit.agent === "cora"
-        ? runShownInTab(jumpSourcesRef.current().layouts, hit.sessionId)
-        : !!findOpenSessionPane(jumpSourcesRef.current().layouts, hit.agent, hit.sessionId),
+    (hit: SessionSearchHit) => !!findOpenSessionPane(jumpSourcesRef.current().layouts, hit.agent, hit.sessionId),
     [],
   );
   const sessionSearchCwd = activeWorkspace && !activeWorkspace.remote ? activeWorkspace.cwd : null;

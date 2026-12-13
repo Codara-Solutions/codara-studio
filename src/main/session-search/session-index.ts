@@ -50,9 +50,7 @@ import { endsWithNewlineAt, readJsonlLines } from "./jsonl-reader";
 import {
   LINE_PARSERS,
   applyGrokSummary,
-  coraRunCwd,
   initialTranscriptState,
-  parseCoraRun,
   restoreTranscriptState,
   sessionTitle,
   type IndexedMessage,
@@ -74,7 +72,6 @@ const CHUNK_CHARS = 8_000;
 /** A pass commits and pauses after this many transcript bytes or messages. */
 const SLICE_BYTES = 2 * 1024 * 1024;
 const SLICE_MESSAGES = 400;
-const RUN_JSON_MAX_BYTES = 16 * 1024 * 1024;
 const SUMMARY_MAX_BYTES = 512 * 1024;
 const CODEX_INDEX_MAX_BYTES = 8 * 1024 * 1024;
 /** Closest words a misspelled word may become, tried in turn until one finds sessions. */
@@ -87,7 +84,6 @@ const CANDIDATE_SESSIONS = 300;
 // shapes are indexed: the ids the CLIs themselves mint.
 const UUID_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PI_SESSION_FILE = /_([A-Za-z0-9][A-Za-z0-9_-]{0,127})\.jsonl$/;
-const CORA_RUN_ID = /^run-[A-Za-z0-9_-]{1,128}$/;
 
 // ── node:sqlite, typed to what this file uses ─────────────────────────────
 
@@ -317,8 +313,9 @@ export class SessionIndex {
     }
     const index = new SessionIndex(dbPath, platform, db);
     index.configure();
-    // A Forget that removed the rows but could not rewrite the file finishes now.
-    if (index.meta(VACUUM_PENDING) === "1") index.rewriteWithoutFreed();
+    // Retire old run transcripts before serving any search or count. The
+    // normal pass never sees kept copies and skips unreadable folders.
+    index.eraseSessions("agent = 'cora'", []);
     await index.restrictPermissions();
     return index;
   }
@@ -388,7 +385,7 @@ export class SessionIndex {
       if (keepRemoved) {
         const bySession = new Map<number, string[]>();
         // Antigravity's entries are rows of one database, not files to look for.
-        for (const row of this.db.prepare("SELECT session_row, path FROM old.files WHERE agent != 'antigravity'").all()) {
+        for (const row of this.db.prepare("SELECT session_row, path FROM old.files WHERE agent NOT IN ('antigravity', 'cora')").all()) {
           const list = bySession.get(num(row.session_row)) ?? [];
           list.push(String(row.path));
           bySession.set(num(row.session_row), list);
@@ -402,7 +399,7 @@ export class SessionIndex {
       try {
         this.db.prepare(`
           INSERT INTO main.sessions (${shared}) SELECT ${shared} FROM old.sessions
-          WHERE kept_at IS NOT NULL OR (message_count > 0 AND id IN (SELECT value FROM json_each(?)))
+          WHERE agent != 'cora' AND (kept_at IS NOT NULL OR (message_count > 0 AND id IN (SELECT value FROM json_each(?))))
         `).run(JSON.stringify(gone));
         this.db.prepare("UPDATE main.sessions SET kept_at = COALESCE(kept_at, ?), transcript = NULL").run(Date.now());
         this.db.exec(`
@@ -646,13 +643,6 @@ export class SessionIndex {
           }
         }
         return;
-      case "cora":
-        // runs/<run id>/run.json
-        for (const run of await dirs(root.dir)) {
-          if (!CORA_RUN_ID.test(run.name)) continue;
-          await add(join(root.dir, run.name, "run.json"), run.name);
-        }
-        return;
       case "antigravity": {
         // One database, not a folder of transcripts: each conversation is an
         // entry of its own that changes when its summary row does.
@@ -818,7 +808,6 @@ export class SessionIndex {
     state: TranscriptState,
     file: DiscoveredFile,
     fallbackTitle: string | null,
-    workspaceId: string | null = null,
   ): void {
     this.reviveKept(sessionRow);
     const cwdKey = state.cwd ? sessionCwdKey(state.cwd, this.platform) : null;
@@ -836,7 +825,6 @@ export class SessionIndex {
           WHEN transcript IS NULL OR transcript = ?
             OR ? >= COALESCE((SELECT mtime FROM files WHERE path = transcript), 0)
           THEN ? ELSE transcript END,
-        workspace_id = COALESCE(?, workspace_id),
         message_count = (SELECT COUNT(*) FROM messages WHERE session_row = ? AND part = 0),
         started_at = MIN(
           COALESCE(?, 9e15),
@@ -853,7 +841,6 @@ export class SessionIndex {
       file.path,
       file.mtimeMs,
       file.path,
-      workspaceId,
       sessionRow,
       state.startedAt,
       sessionRow,
@@ -923,7 +910,6 @@ export class SessionIndex {
     const unchanged = row && num(row.size) === file.size && num(row.mtime) === file.mtimeMs && row.ino === file.ino;
     if (unchanged) return { bytes: 0, reset: false, skippedLines: 0 };
 
-    if (file.agent === "cora") return this.indexCoraRun(file, row ?? null);
     if (file.summary) return this.indexAntigravitySummary(file, file.summary, row ?? null);
 
     const sameFile = row !== undefined && row.ino === file.ino;
@@ -1016,48 +1002,6 @@ export class SessionIndex {
     if (raw) applyGrokSummary(raw, state);
   }
 
-  /** run.json is rewritten in place, so a changed run is read again whole. */
-  private async indexCoraRun(file: DiscoveredFile, row: Row | null): Promise<{ bytes: number; reset: boolean; skippedLines: number }> {
-    if (file.size > RUN_JSON_MAX_BYTES) return { bytes: 0, reset: false, skippedLines: 0 };
-    const raw = await fs.readFile(file.path, "utf8").catch(() => null);
-    const run = raw ? parseCoraRun(raw) : null;
-    let cwd: string | null = null;
-    const eventsPath = join(dirname(file.path), "events.jsonl");
-    const eventsSize = (await fs.stat(eventsPath).catch(() => null))?.size ?? 0;
-    if (eventsSize > 0) {
-      await readJsonlLines(eventsPath, 0, {
-        end: Math.min(eventsSize, 256 * 1024),
-        onLine: (line) => {
-          cwd = coraRunCwd(line);
-          return false;
-        },
-      }).catch(() => undefined);
-    }
-    const state = initialTranscriptState();
-    state.cwd = cwd;
-    this.begin();
-    const sessionRow = this.sessionRow("cora", file.sessionId);
-    let fileRow: number | null = row ? num(row.id) : null;
-    if (fileRow !== null) this.deleteFileMessages(fileRow);
-    if (!run) {
-      fileRow = this.saveFile(fileRow, file, sessionRow, file.size, file.size, state, true);
-      this.dropSessionIfEmpty(sessionRow);
-      this.commit();
-      return { bytes: 0, reset: true, skippedLines: 0 };
-    }
-    state.model = run.model;
-    state.title = run.title;
-    for (const message of run.messages) {
-      if (message.role === "user" && state.firstPrompt === null) state.firstPrompt = message.text.slice(0, 300);
-      if (message.at !== null && (state.startedAt === null || message.at < state.startedAt)) state.startedAt = message.at;
-    }
-    fileRow = this.saveFile(fileRow, file, sessionRow, file.size, file.size, state, false);
-    for (const message of run.messages) this.insertMessage(sessionRow, fileRow, message);
-    this.updateSession(sessionRow, state, file, null, run.workspaceId);
-    this.commit();
-    return { bytes: file.size, reset: true, skippedLines: 0 };
-  }
-
   /** A summary row is the whole record: its preview is the one message, read again whenever the row changes. */
   private indexAntigravitySummary(
     file: DiscoveredFile,
@@ -1135,16 +1079,16 @@ export class SessionIndex {
   forget(key: string): boolean {
     const parsed = parseSessionKey(key);
     if (!parsed) return false;
-    return this.eraseKept("agent = ? AND session_id = ?", [parsed.agent, parsed.sessionId]).length > 0;
+    return this.eraseSessions("kept_at IS NOT NULL AND agent = ? AND session_id = ?", [parsed.agent, parsed.sessionId]).length > 0;
   }
 
   /** Removes every kept copy for good; the keys it removed, so their names go too. */
   forgetKept(): string[] {
-    return this.eraseKept("1", []);
+    return this.eraseSessions("kept_at IS NOT NULL", []);
   }
 
-  private eraseKept(where: string, params: SqlValue[]): string[] {
-    const rows = this.db.prepare(`SELECT id, agent, session_id FROM sessions WHERE kept_at IS NOT NULL AND ${where}`).all(...params);
+  private eraseSessions(where: string, params: SqlValue[]): string[] {
+    const rows = this.db.prepare(`SELECT id, agent, session_id FROM sessions WHERE ${where}`).all(...params);
     // A Forget whose rewrite failed is finished by the next one, whatever it finds.
     if (rows.length === 0) {
       if (this.meta(VACUUM_PENDING) === "1") this.rewriteWithoutFreed();
@@ -1459,7 +1403,6 @@ export class SessionIndex {
       messageCount: num(row.message_count),
       startedAt: numOrNull(row.started_at),
       lastAt: numOrNull(row.last_at),
-      workspaceId: strOrNull(row.workspace_id),
       kept: numOrNull(row.kept_at) !== null,
     };
   }

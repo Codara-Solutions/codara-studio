@@ -26,7 +26,7 @@ export interface SessionSearchHost {
 
 /** A worker the user is opening: its past sessions come first, and the picker's default starts it. */
 export interface WorkerSessionsOffer {
-  runtime: Exclude<SessionSearchAgent, "cora">;
+  runtime: SessionSearchAgent;
   cwd: string | null;
   /** Where resuming lands: the surface that was asked decides, as starting new does. */
   placement: "tab" | "pane";

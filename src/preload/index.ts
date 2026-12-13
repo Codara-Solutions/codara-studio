@@ -1164,7 +1164,7 @@ const api = {
       ipcRenderer.invoke("orchestration:launchWorkerAttempt", input),
     readWorkerReport: (path: string): Promise<WorkerReport | null> =>
       ipcRenderer.invoke("orchestration:readWorkerReport", path),
-    // refuseLive: refuse a run that is working or that a Loom still holds (the session picker's cleanup).
+    // refuseLive: refuse a run that is working or that a Loom still holds.
     deleteRun: (runId: string, options?: { refuseLive?: boolean }): Promise<void> =>
       ipcRenderer.invoke("orchestration:deleteRun", runId, options),
     // Main coalesces token-cadence stream events into one IPC message on

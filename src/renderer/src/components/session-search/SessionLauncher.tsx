@@ -31,7 +31,7 @@ function useRecents(cwd: string | null) {
   const { status } = useSessionSearchStatus();
   const revision = useSessionLabelsRevision();
   const [rows, setRows] = useState<SessionSearchHit[]>([]);
-  const agents = prefs.agents.filter((id) => id !== "cora").join(",");
+  const agents = prefs.agents.join(",");
   useEffect(() => {
     let active = true;
     if (!cwd || !prefs.enabled || !agents) return;
@@ -40,7 +40,7 @@ function useRecents(cwd: string | null) {
       query: "", scope: "workspace", cwd, limit: 8,
       agents: AGENTS.map(([id]) => id).filter((id) => enabled.includes(id)),
     }).then(({ hits }) => {
-      if (active) setRows(hits.filter((hit) => hit.agent !== "cora" && !hit.kept && hit.cwd && hit.cwdExists).slice(0, 3));
+      if (active) setRows(hits.filter((hit) => !hit.kept && hit.cwd && hit.cwdExists).slice(0, 3));
     }).catch(() => { if (active) setRows([]); });
     return () => { active = false; };
   }, [agents, cwd, prefs.enabled, revision, status.lastSyncAt]);

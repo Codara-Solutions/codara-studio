@@ -43,7 +43,6 @@ async function load(work) {
         'export * from "./src/main/session-search/antigravity-summaries";',
         'export * from "./src/shared/session-search";',
         'export * from "./src/renderer/src/workers/session-resume";',
-        'export * from "./src/renderer/src/components/session-search/cora-runs";',
         'export * from "./src/shared/run-delete-guard";',
         'export { buildAgentForkCommand, buildAgentResumeCommand, runtimeFromAgentSessionLaunchCommand, workerSessionsRuntime } from "./src/renderer/src/workers/launch-commands";',
       ].join("\n"),
@@ -225,27 +224,6 @@ async function parserTests(m) {
     assert.equal(m.sessionTitle(state), "Wombat census");
   });
 
-  await check("Cora: run.json chat messages and the run's folder", () => {
-    const run = m.parseCoraRun(
-      JSON.stringify({
-        id: "run-abc",
-        workspaceId: "ws-1",
-        title: "Narwhal plan",
-        chatModel: "cora-model",
-        humanMessages: [
-          { author: "user", message: "Draft the narwhal plan", createdAt: at(1) },
-          { author: "spark", message: "Here is the narwhal plan.", createdAt: at(2) },
-          { author: "system", message: "ignored" },
-        ],
-      }),
-    );
-    assert.equal(run.runId, "run-abc");
-    assert.equal(run.workspaceId, "ws-1");
-    assert.deepEqual(run.messages.map((msg) => msg.role), ["user", "assistant"]);
-    assert.equal(m.coraRunCwd(JSON.stringify({ type: "run.started", payload: { cwd: "/work/alpha" } })), "/work/alpha");
-    assert.equal(m.parseCoraRun("{"), null);
-  });
-
   await check("Indexed text never carries control characters (the snippet markers)", () => {
     assert.equal(m.cleanIndexText("a\u0001b\u0002c\u0007d"), "a b c d");
     assert.equal(m.cleanIndexText("x".repeat(m.MAX_MESSAGE_CHARS + 50)).length, m.MAX_MESSAGE_CHARS);
@@ -305,7 +283,10 @@ async function helperTests(m) {
     const prefs = m.normalizeSessionSearchPreferences({ enabled: false, agents: ["codex", "nope"], agentToolScope: "everything" });
     assert.equal(prefs.enabled, false);
     assert.deepEqual(prefs.agents, ["codex", "antigravity"], "a list saved before Antigravity existed never turned it off");
-    const known = m.normalizeSessionSearchPreferences({ agents: ["codex"], knownAgents: m.SESSION_SEARCH_AGENTS });
+    const known = m.normalizeSessionSearchPreferences({ agents: ["codex", "cora"], knownAgents: [...m.SESSION_SEARCH_AGENTS, "cora"] });
+    assert.deepEqual(known.knownAgents, ["claude", "codex", "grok", "pi", "antigravity"]);
+    assert.equal(m.parseSessionKey("cora:run-abc"), null);
+    assert.equal(m.isSessionLabelKey("cora:run-abc"), false);
     assert.deepEqual(known.agents, ["codex"], "once the list could name it, leaving it out turns it off");
     assert.equal(prefs.agentToolScope, "project");
     assert.deepEqual(m.normalizeSessionSearchPreferences(undefined), m.DEFAULT_SESSION_SEARCH_PREFERENCES);
@@ -370,13 +351,11 @@ async function indexTests(m, work) {
   const codexRoot = path.join(codexHome, "sessions");
   const grokRoot = path.join(home, "grok", "sessions");
   const piRoot = path.join(home, "pi", "sessions");
-  const coraRoot = path.join(home, "codara", "runs");
   const roots = [
     { agent: "claude", dir: claudeRoot },
     { agent: "codex", dir: codexRoot },
     { agent: "grok", dir: grokRoot },
     { agent: "pi", dir: piRoot },
-    { agent: "cora", dir: coraRoot },
   ];
   const ids = { alpha: uuid(), alphaTwo: uuid(), alphaUi: uuid(), big: uuid(), partial: uuid(), copy: uuid(), codex: uuid(), codexSub: uuid(), grok: uuid(), pi: uuid() };
 
@@ -432,18 +411,6 @@ async function indexTests(m, work) {
     { type: "message", timestamp: at(2), message: { role: "assistant", content: [{ type: "text", text: "Three wombats." }] } },
   ]));
 
-  write(path.join(coraRoot, "run-abc", "run.json"), JSON.stringify({
-    id: "run-abc",
-    workspaceId: "ws-alpha",
-    title: "Narwhal plan",
-    humanMessages: [
-      { author: "user", message: "Draft the narwhal plan", createdAt: at(1) },
-      { author: "spark", message: "Here is the narwhal plan.", createdAt: at(2) },
-    ],
-  }));
-  write(path.join(coraRoot, "run-abc", "events.jsonl"), jsonl([{ type: "run.started", payload: { cwd: "/work/alpha" } }]));
-  write(path.join(coraRoot, "bad;name", "run.json"), JSON.stringify({ id: "bad;name", humanMessages: [{ author: "user", message: "badrunword" }] }));
-
   const dbPath = path.join(work, "index", "sessions.sqlite");
   const index = await m.SessionIndex.open(dbPath, "linux");
   const allAgents = new Set(m.SESSION_SEARCH_AGENTS);
@@ -461,7 +428,6 @@ async function indexTests(m, work) {
     assert.equal(stats.byAgent.codex.sessions, 1, "the subagent thread is left out");
     assert.equal(stats.byAgent.grok.sessions, 1);
     assert.equal(stats.byAgent.pi.sessions, 1);
-    assert.equal(stats.byAgent.cora.sessions, 1, "a run folder with an unsafe name is left out");
     assert.equal(stats.built, true);
     assert.ok(stats.lastSyncAt > 0);
     assert.deepEqual(progress.at(-1), { filesTotal: summary.filesTotal, filesDone: summary.filesTotal });
@@ -483,14 +449,13 @@ async function indexTests(m, work) {
     assert.equal(search("hunt")[0].snippet, null, "a title-only match repeats no excerpt");
     assert.deepEqual(found("quokka tour"), [ids.codex], "Codex thread names from session_index.jsonl");
     assert.deepEqual(found("capybara"), [ids.codex], "a Codex session's later segment is part of it");
-    for (const word of ["toolsecretword", "codexoutputsecret", "giantlineword", "notindexedword", "subagentword", "subagentquokka", "badrunword"]) {
+    for (const word of ["toolsecretword", "codexoutputsecret", "giantlineword", "notindexedword", "subagentword", "subagentquokka"]) {
       assert.deepEqual(found(word), [], word);
     }
     assert.deepEqual(found("smallword"), [ids.big]);
     assert.deepEqual(found("closingword"), [ids.alpha], "the end of a message split across rows");
     assert.deepEqual(found("wombats"), [ids.pi]);
     assert.deepEqual(found("ocelot"), [ids.grok]);
-    assert.deepEqual(found("narwhal"), ["run-abc"]);
     assert.deepEqual(found("zeb"), [ids.alpha, ids.alphaTwo, ids.alphaUi].sort(), "the last word is a prefix");
     assert.deepEqual(found("zebra unicornword"), [ids.alpha, ids.alphaTwo, ids.alphaUi].sort(), "no session has every word: any word");
     const own = { [ids.alpha]: /zebra parser/i, [ids.alphaTwo]: /prefix trap/i, [ids.alphaUi]: /button zebra/i };
@@ -505,7 +470,7 @@ async function indexTests(m, work) {
     assert.deepEqual(found("zebra", { agents: ["codex"] }), []);
     assert.deepEqual(found("wombats", { agents: ["pi"] }), [ids.pi]);
     const recent = search("");
-    assert.equal(recent.length, 10);
+    assert.equal(recent.length, 9);
     for (let i = 1; i < recent.length; i += 1) assert.ok((recent[i - 1].lastAt ?? 0) >= (recent[i].lastAt ?? 0));
     assert.ok(recent.every((hit) => hit.snippet === null));
     const page = index.search({ query: "", agents: m.SESSION_SEARCH_AGENTS, scopeKeys: null, limit: 4, offset: 0, now: Date.now(), snippetTokens: 10 });
@@ -516,11 +481,10 @@ async function indexTests(m, work) {
   await check("Scope: a folder and the folders under it, never a sibling that shares its name", () => {
     const alpha = m.sessionCwdKey("/work/alpha/", "linux");
     assert.deepEqual(found("zebra", { scopeKeys: [alpha] }), [ids.alpha, ids.alphaUi].sort());
-    assert.deepEqual(found("narwhal", { scopeKeys: [alpha] }), ["run-abc"], "a Cora chat by its run's folder");
     assert.deepEqual(found("zebra", { scopeKeys: [alpha, "/work/alpha-two"] }), [ids.alpha, ids.alphaTwo, ids.alphaUi].sort(), "a project is every worktree folder");
     assert.deepEqual(found("zebra", { scopeKeys: [] }), [], "no folder, no sessions");
     assert.equal(search("", { scopeKeys: ["/work/beta"] }).length, 1);
-    assert.equal(search("", { scopeKeys: ["/"] }).length, 10, "the root folder holds every session");
+    assert.equal(search("", { scopeKeys: ["/"] }).length, 9, "the root folder holds every session");
   });
 
   await check("Copies of one session across homes count once, the fullest copy wins", async () => {
@@ -600,16 +564,12 @@ async function indexTests(m, work) {
     assert.equal(index.transcript(`claude:${ids.alpha}`, 2).messages.length, 2);
     assert.equal(index.transcript("claude:nope", 5), null);
     assert.equal(index.transcript("bogus", 5), null);
-    const cora = search("narwhal")[0];
-    assert.equal(cora.workspaceId, "ws-alpha");
-    assert.equal(cora.cwd, "/work/alpha");
-    assert.equal(index.session("cora:run-abc").transcriptPath, path.join(coraRoot, "run-abc", "run.json"));
   });
 
   await check("Reopening keeps the index; a file from another schema is replaced", async () => {
     index.close();
     const reopened = await m.SessionIndex.open(dbPath, "linux");
-    assert.equal(reopened.stats().sessions, 9);
+    assert.equal(reopened.stats().sessions, 8);
     reopened.close();
     const foreign = path.join(work, "foreign", "sessions.sqlite");
     fs.mkdirSync(path.dirname(foreign), { recursive: true });
@@ -864,73 +824,9 @@ async function pickerTests(m, work) {
     assert.equal(m.findOpenSessionPane(layout(leaf({ hibernation: { at: 1 } })), "codex", id), null);
   });
 
-  await check("a Cora row: what it is, where opening lands, and when it may be deleted", () => {
+  await check("Run deletion refuses live and held jobs, and rejects unsafe ids", () => {
     const run = (extra = {}) => ({ id: "run-a", status: "complete", workerAttempts: [], ...extra });
-    const loom = { automationId: "loom-1", executionMode: "direct" };
     const jobs = (history, currentRunId) => [{ id: "loom-1", history: history.map((runId) => ({ runId })), state: { status: "idle", currentRunId } }];
-    assert.equal(m.coraRunKind(run()), "chat");
-    assert.equal(m.coraRunKind(run(loom)), "loom-pass");
-    assert.equal(m.coraRunKind(run({ automationId: "a" })), "automation-run");
-    assert.equal(m.coraRunKind(run({ workflow: { name: "w" } })), "workflow-run");
-
-    // A chat opens as its chat, and goes to its tab when one shows it.
-    assert.deepEqual(m.coraPrimary(m.coraRunFacts(run(), null, false)), { action: "open-chat", label: "Open transcript" });
-    assert.equal(m.coraPrimary(m.coraRunFacts(run(), null, true)).label, "Go to its tab");
-    // A pass its Loom still lists opens in the hub; one it does not is read here.
-    const listed = m.coraRunFacts(run(loom), jobs(["run-a"]), false);
-    assert.deepEqual(m.coraPrimary(listed), { action: "open-hub", label: "Open pass in Automations" });
-    const orphan = m.coraPrimary(m.coraRunFacts(run(loom), jobs(["run-b"]), false));
-    assert.equal(orphan.action, "view");
-    assert.equal(orphan.label, "View");
-    assert.match(orphan.notice, /Its Loom no longer lists it/);
-    const deleted = m.coraPrimary(m.coraRunFacts(run(loom), [], false));
-    assert.equal(deleted.action, "view");
-    assert.match(deleted.notice, /Its Loom was deleted/);
-    assert.equal(m.coraPrimary(m.coraRunFacts(run({ workflow: { name: "w" } }), null, false)).action, "open-hub");
-    const gone = m.coraRunFacts(null, null, false);
-    assert.equal(m.coraPrimary(gone).action, "view");
-
-    // Delete: finished and closed only.
-    assert.equal(m.coraDeleteBlock(listed), null);
-    assert.equal(m.coraDeleteBlock(m.coraRunFacts(run(), null, false)), null);
-    assert.match(m.coraDeleteBlock(m.coraRunFacts(run(), null, true)), /Open in a tab/);
-    for (const status of ["planning", "running", "reviewing"]) {
-      assert.match(m.coraDeleteBlock(m.coraRunFacts(run({ ...loom, status }), jobs(["run-a"]), false)), /Working now/, status);
-    }
-    const stillWorking = run({ ...loom, status: "paused", workerAttempts: [{ status: "running" }] });
-    assert.match(m.coraDeleteBlock(m.coraRunFacts(stillWorking, null, false)), /Working now/);
-    const settled = run({ status: "paused", workerAttempts: [{ status: "succeeded" }, { status: "failed" }] });
-    assert.equal(m.coraDeleteBlock(m.coraRunFacts(settled, null, false)), null);
-    assert.ok(m.coraDeleteBlock(gone), "nothing left to delete");
-
-    // A Loom adds its next pass to its current run, which reads as finished in between,
-    // and keeps it through a pause or a question: deleting it would stop the Loom.
-    const held = m.coraRunFacts(run(loom), jobs(["run-a"], "run-a"), false);
-    assert.equal(m.coraDeleteBlock(held), "Its Loom is still using this run. Stop the Loom first.");
-    assert.equal(m.coraDeleteBlock(m.coraRunFacts(run(loom), jobs(["run-a"], "run-z"), false)), null);
-    // Looms that could not be listed are not read as "no Loom".
-    const unknown = m.coraRunFacts(run(loom), null, false);
-    assert.match(m.coraDeleteBlock(unknown), /Could not read its Loom/);
-    assert.equal(m.coraPrimary(unknown).action, "view");
-    assert.match(m.coraPrimary(unknown).notice, /could not be read/, "an unread list is not called a deleted Loom");
-    assert.equal(m.coraDeleteBlock(m.coraRunFacts(run(), null, false)), null, "a chat needs no Loom list");
-
-    // The confirm names what goes: every pass that ran in this run, and what Cora learned.
-    assert.equal(
-      m.coraDeleteConfirm(listed),
-      "Deletes this run and its saved output from this computer, including memories saved from it. Its Loom and its other passes stay.",
-    );
-    const shared = m.coraRunFacts(run(loom), jobs(["run-a", "run-b", "run-a", "run-a"]), false);
-    assert.equal(shared.passCount, 3);
-    assert.equal(
-      m.coraDeleteConfirm(shared),
-      "Deletes these 3 passes, which ran in this one run, and their saved output from this computer, including memories saved from them. Its Loom stays.",
-    );
-    assert.match(m.coraDeleteConfirm(m.coraRunFacts(run({ workflow: { name: "w" } }), null, false)), /Its workflow and its other runs stay/);
-    assert.match(m.coraDeleteConfirm(m.coraRunFacts(run(), null, false)), /^Deletes this chat/);
-    assert.match(m.coraDeleteConfirm(m.coraRunFacts(run(loom), [], false)), /memories saved from it\. Its other passes stay\.$/, "a deleted Loom is not said to stay");
-
-    // Main refuses the same shapes under the run's queue.
     assert.equal(m.liveRunDeleteRefusal(run({ status: "running" }), []), m.RUN_IS_WORKING);
     assert.equal(m.liveRunDeleteRefusal(run(), jobs([], "run-a")), m.LOOM_HOLDS_RUN);
     assert.equal(m.liveRunDeleteRefusal(run(), jobs([], undefined)), null);
@@ -938,14 +834,6 @@ async function pickerTests(m, work) {
     for (const bad of ["../run-a", "run-a/..", "run-", "x-run-a", "run-a b", `run-${"a".repeat(129)}`]) {
       assert.equal(m.RUN_ID_SHAPE.test(bad), false, bad);
     }
-  });
-
-  await check("a tab shows a run: its chat, its Runs tab or its workers, in any workspace", () => {
-    const layouts = (tabs) => [{ workspaceId: "w0", tabs: [] }, { workspaceId: "w1", tabs }];
-    assert.equal(m.runShownInTab(layouts([{ id: "run-a", kind: "chat" }]), "run-a"), true);
-    assert.equal(m.runShownInTab(layouts([{ id: "t", kind: "runs", runId: "run-a" }]), "run-a"), true);
-    assert.equal(m.runShownInTab(layouts([{ id: "t", kind: "terminal", scope: { kind: "workers", runId: "run-a" } }]), "run-a"), true);
-    assert.equal(m.runShownInTab(layouts([{ id: "run-b", kind: "chat" }, { id: "t", kind: "terminal" }]), "run-a"), false);
   });
 }
 

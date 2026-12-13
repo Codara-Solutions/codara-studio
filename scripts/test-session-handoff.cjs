@@ -307,7 +307,7 @@ async function run(m, work, home) {
     assert.deepEqual(labels("codex"), ["Continue in Claude", "Continue in Grok", "Continue in Pi"]);
     assert.deepEqual(labels("pi"), ["Continue in Claude", "Continue in Codex", "Continue in Grok"]);
     assert.deepEqual(labels("antigravity"), [], "agy rows are a title and a preview only");
-    assert.deepEqual(labels("cora"), []);
+    assert.deepEqual(labels("grok"), ["Continue in Claude", "Continue in Codex", "Continue in Pi"]);
     assert.deepEqual(labels("claude", false), [], "a session whose folder is gone has nowhere to continue");
   });
 
