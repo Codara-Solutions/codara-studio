@@ -17,6 +17,7 @@ export type ComposerAction = { kind: "send" } | { kind: "stop" }
   | { kind: "command"; text: string; keepDraft: boolean };
 
 interface Props extends PaneChatTarget {
+  paneControls?: React.ReactNode;
   identity?: string | null;
   visible: boolean;
   onTerminal(): void;
@@ -36,7 +37,7 @@ interface Props extends PaneChatTarget {
 }
 
 export default function PaneChatComposer({
-  paneId, sessionId, identity, revision, visible, onTerminal, composer, runtime, label, draft, ready: canSend,
+  paneId, sessionId, identity, revision, visible, onTerminal, paneControls, composer, runtime, label, draft, ready: canSend,
   images, addImages, removeImage, working, canStop, sending, onChange, onEscape, onSubmit,
 }: Props) {
   const [pickerBusy, setPickerBusy] = useState(false);
@@ -121,7 +122,8 @@ export default function PaneChatComposer({
   useEffect(() => {
     if (!panel && !menu) return;
     const dismiss = (event: Event) => {
-      if (!editor.current?.contains(event.target as Node)) {
+      if (!editor.current?.contains(event.target as Node) ||
+          event.target instanceof Element && event.target.closest(".pane-chat-tools")) {
         setMenu(null);
         setPanel(null);
       }
@@ -315,6 +317,7 @@ export default function PaneChatComposer({
           }}>
           <kbd>/</kbd><span>Commands</span>
         </button>
+        {paneControls}
         <button type="button" className="pane-usage-trigger" aria-label="Session details"
           title="Session details and token counts" disabled={!target} aria-expanded={panel === "usage"}
           onClick={() => { setMenu(null); setPanel(panel === "usage" ? null : "usage"); }}>

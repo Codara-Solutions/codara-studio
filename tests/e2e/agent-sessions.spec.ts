@@ -295,19 +295,36 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     await tab.click();
     const group = page.locator(".pane-chat-children:visible");
     await expect(group.locator("summary")).toHaveAccessibleName("1 subagent", { timeout: 15_000 });
+    const pane = page.locator(`[data-terminal-pane-id="${parent.paneId}"]`);
+    await expect(pane.locator(".spark-pane-controls")).toHaveCount(0);
+    await expect(group.locator(".pane-agent-name")).toHaveText("Check release notes");
+    await expect(group.locator(".pane-agent-state")).toHaveText("Working");
+    for (const width of [1550, 380]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(pane.getByRole("button", { name: "Terminal", exact: true })).toBeInViewport();
+      await expect(pane.getByRole("button", { name: "Send message" })).toBeInViewport();
+      const controls = pane.locator(".pane-chat-controls");
+      expect(await controls.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      if (width === 380) expect(await controls.evaluate(el => el.clientWidth)).toBeLessThan(380);
+      if (process.env.CODARA_PROOF_DIR) await pane.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "chat-" + width + ".png") });
+    }
     await group.locator("summary").click();
     await expect(group).toContainText("Check release notes");
     await expect(group).toContainText("Claude · Working");
     await shot(page, "agents-working.png");
     await group.getByRole("button", { name: "Delegate" }).click();
     await expect(group.getByLabel("Task for the agent")).toBeVisible();
+    await expect(group.getByLabel("Task for the agent")).toBeInViewport();
+    await shot(page, "chat-delegate.png");
     await page.keyboard.press("Escape");
     await expect(group.locator("ul")).toBeHidden();
     await group.locator("summary").click();
     await expect(group.locator('[data-agent-state="working"]')).toContainText("Check release notes");
     await expect(group.getByLabel("Task for the agent")).toBeHidden();
     await group.locator("summary").click();
+    await page.setViewportSize({ width: 1280, height: 800 });
     await page.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Terminal", exact: true }).click();
+    await expect(pane.locator(".spark-pane-controls")).toBeVisible();
     await group.locator("summary").click();
     await expect(group.locator("ul")).toBeVisible();
     await expect(group).toContainText("Check release notes");
@@ -335,6 +352,7 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     await tab.click();
     await expect(page.locator(`[data-terminal-pane-id="${parent.paneId}"]:visible`)).toBeVisible();
     await expect(group).toHaveCount(0, { timeout: 10_000 });
+    await expect(pane.locator(".pane-agent-state")).toHaveCount(0);
     await expect(navigation.locator("summary")).toHaveAccessibleName("Delegate");
     await navigation.locator("summary").click();
     await navigation.getByRole("combobox").selectOption("codex");

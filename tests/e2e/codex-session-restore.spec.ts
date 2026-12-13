@@ -77,8 +77,16 @@ test("Codex captures a delayed transcript, follows a session switch, and resumes
     await expect(list.getByText("github_review")).toBeVisible();
     await expect(list.getByText("gpt-6.3-astra xhigh")).toHaveCount(2);
     if (process.env.CODARA_PROOF_DIR) await page.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "native.png") });
+    const view = page.getByRole("group", { name: "Agent view" });
+    await view.getByRole("button", { name: "Chat", exact: true }).click();
+    await expect(list.locator("summary")).toHaveAccessibleName("2 subagents");
+    await expect(list.locator(".pane-agent-name")).toHaveText("browser_sleep");
+    await expect(list.locator("summary")).toContainText("+1");
+    await list.locator("summary").click();
+    await expect(list.locator('[data-agent-state="working"]')).toHaveCount(2);
     await update("completed", "browser_sleep");
     await expect(list.getByText("Codex · Available")).toBeVisible({ timeout: 12_000 });
+    await expect(list.locator(".pane-agent-name")).toHaveText("github_review");
     await expect(list.locator(".roster-head")).toContainText("1 working");
     await expect(list.getByText("browser_sleep")).toBeVisible();
     const active = list.locator("li").filter({ hasText: "browser_sleep" });
@@ -86,6 +94,9 @@ test("Codex captures a delayed transcript, follows a session switch, and resumes
     await expect(active).toContainText("Verified the idle timer.");
     await expect(active).not.toContainText("hidden tool output");
     if (process.env.CODARA_PROOF_DIR) await page.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "native-open.png") });
+    await view.getByRole("button", { name: "Terminal", exact: true }).click();
+    await list.locator("summary").click();
+    await expect(list.getByText("browser_sleep")).toBeVisible();
     await input.press("d");
     await expect(list.getByText("browser_sleep")).toHaveCount(0, { timeout: 10_000 });
     await expect(list.getByText("github_review")).toBeVisible();
