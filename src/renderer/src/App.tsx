@@ -3,7 +3,6 @@ import type { OnboardingProgress, StudioTourFeature } from "@shared/onboarding";
 import type {
   AppSettings,
   AppState,
-  BoardCard,
   FsEntry,
   GitFileChange,
   GitStatus,
@@ -74,7 +73,6 @@ import {
 } from "./components/rail/railFamilyMoves";
 import { playNotificationSound } from "./components/notification-sounds";
 import TabBar, { TAB_GROUP_MENU_EVENT, type PickerHints, type TabGroupActions } from "./tabs/TabBar";
-import { boardBackend } from "./components/board/board-backend";
 import { LazyPartBoundary, lazyPart, preloadWhenIdle, useLatch } from "./lazyParts";
 import InnerTabStrip from "./tabs/InnerTabStrip";
 import TerminalStack from "./tabs/TerminalStack";
@@ -317,8 +315,6 @@ const SearchPanel = SearchPanelPart.Component;
 const FileSearchPanelPart = lazyPart("Quick open", () => import("./components/Search/FileSearchPanel"));
 const FileSearchPanel = FileSearchPanelPart.Component;
 const SshManagerDialog = lazyPart("SSH hosts", () => import("./components/remote/SshManagerDialog")).Component;
-const ChatStackPart = lazyPart("Chat", () => import("./tabs/ChatStack"));
-const ChatStack = ChatStackPart.Component;
 const DiffStack = lazyPart("Diff", () => import("./tabs/DiffStack")).Component;
 const PreviewStack = lazyPart("Preview", () => import("./tabs/PreviewStack")).Component;
 const EditorStack = lazy(() => import("./tabs/EditorStack"));
@@ -7947,7 +7943,6 @@ const Workspace = React.memo(function Workspace({
   activeRunId,
   onSelectRun,
   openDraft,
-  onRunSnapshot,
   onDetectedUrl,
   onSparkOpenFile,
   gitStatus,
@@ -7971,7 +7966,6 @@ const Workspace = React.memo(function Workspace({
   onNewChat,
   onStartSession,
   onOpenRuns,
-  onOpenBoardCardRun,
   onRenameChat,
   onCloseChat,
   onTerminalPaneDrop,
@@ -8016,7 +8010,6 @@ const Workspace = React.memo(function Workspace({
     recolorTabGroup,
     toggleTabGroupCollapsed,
     ungroupTabGroup,
-    setChatTabView,
     setEditorView,
     setTabView,
   } = tabs;
@@ -8128,15 +8121,6 @@ const Workspace = React.memo(function Workspace({
   // A docked tab has no pill: it is visible inside its host's grid, and a
   // second entry point would let the user "select" it into a full-window view
   // that hides the very grid it is sitting in.
-  // The one chat (if any) currently docked into a terminal grid. Its backend
-  // terminal layer follows the cell instead of the workbench.
-  const dockedChatTabId = useMemo(() => {
-    for (const tab of visibleTabs) {
-      if (tab.kind === "chat" && dockIndex.has(tab.id)) return tab.id;
-    }
-    return null;
-  }, [visibleTabs, dockIndex]);
-
   const topStripTabs = useMemo(
     () => visibleTabs.filter((tab) => isTopStripTab(tab) && !dockIndex.has(tab.id)),
     [visibleTabs, dockIndex],
@@ -8239,7 +8223,7 @@ const Workspace = React.memo(function Workspace({
   // two escape effects above keep the raw setter on purpose — they are
   // corrective bounces, not user choices, and must not overwrite what the
   // user actually picked.
-  const { changeChatView, rememberChatView, selectTopStripTab } = useChatSurfaces({
+  const { changeChatView, selectTopStripTab } = useChatSurfaces({
     activeChatTabId,
     activeRunId,
     activeTabForStrip,
@@ -8331,49 +8315,6 @@ const Workspace = React.memo(function Workspace({
     addDraftChatTab,
     changeChatView,
   ]);
-  // "Open chat" from a card of the embedded board: leave the Board sub-view
-  // for the run's conversation ourselves — when the card's run is ALREADY the
-  // active one, activeRunId doesn't change and the run-change restore would
-  // never fire, leaving the user staring at the board they just left. The
-  // TARGET run's memory is pinned to "chat" too (its tab id === run id):
-  // "Open chat" must land on the conversation even when that chat's last
-  // surface was its board or worker grid.
-  const handleOpenBoardCardRunInChat = useCallback(
-    (runId: string) => {
-      rememberChatView(runId, "chat");
-      setChatView("chat");
-      onOpenBoardCardRun(runId);
-    },
-    [onOpenBoardCardRun, rememberChatView],
-  );
-  // First card mutation on a DRAFT chat's board: mint the run WITHOUT starting
-  // autopilot, persist the cards on its board, then promote the draft tab via
-  // the same snapshot path a first message uses. The user is looking at the
-  // board, so the activeRunId-change chatView reset must land back on "board"
-  // (pendingBoardViewRef) instead of bouncing them to the welcome chat.
-  const handleCreateBoardRun = useCallback(
-    async (cards: BoardCard[]) => {
-      if (!workspace) throw new Error("No workspace is active.");
-      const api = boardBackend();
-      if (!api) throw new Error("The board backend isn't available in this build.");
-      const run = await window.spark.orchestration.createRun({
-        workspaceId: workspace.id,
-        workspaceName: workspace.name,
-        cwd: workspace.cwd,
-        title: cards[0]?.title ? cards[0].title.slice(0, 52) : undefined,
-      });
-      await api.update({
-        runId: run.id,
-        baseRevision: 0,
-        cards,
-        workspaceCwd: workspace.cwd,
-      });
-      const fresh = await window.spark.orchestration.getRun(run.id).catch(() => null);
-      pendingBoardViewRef.current = true;
-      onRunSnapshot(fresh ?? run, { select: true, focusRuns: false });
-    },
-    [workspace, onRunSnapshot],
-  );
   // The Whiteboard pill exists only while this chat actually has a board —
   // an unused surface must not clutter the workbench strip.
   const whiteboardAvailable = Boolean(activeRunForStrip?.whiteboard);
@@ -8433,25 +8374,6 @@ const Workspace = React.memo(function Workspace({
     (id: TabId) => setActiveTab(id),
     [setActiveTab],
   );
-  // A docked chat's own sub-navigation, rendered INSIDE its cell by ChatStack.
-  //
-  // The workbench-level strip keys off the active tab, and a docked chat is
-  // never the active tab (its host terminal is) — so docking a chat silently
-  // stripped it of Chat / Kanban / Runs / Terminal and left the conversation
-  // as the only reachable surface. The strip belongs to the chat, so when the
-  // chat moves into a cell it moves with it.
-  //
-  // These handlers deliberately drop the setActiveTab half of their
-  // workbench-level twins: selecting a docked tab would "activate" a tab that
-  // has no workbench slot, blanking the center while the cell keeps painting.
-  // Flipping the view is the whole job here. Runs / preview pills still route
-  // through handleInnerSelectTab — those are real tabs of their own.
-  const handleDockedChatClick = useCallback(() => changeChatView("chat"), [changeChatView]);
-  const handleDockedWhiteboardClick = useCallback(
-    () => changeChatView("whiteboard"),
-    [changeChatView],
-  );
-  const handleDockedBoardClick = useCallback(() => changeChatView("board"), [changeChatView]);
   // Returns whether a pane was actually focused, so callers with their own
   // notice surface (the board's card button) can explain a miss — a finished
   // worker's pane does not survive an app restart. The Runs Inspector ignores
@@ -8694,12 +8616,6 @@ const Workspace = React.memo(function Workspace({
     [tabs.saveWhiteboardTabAs],
   );
 
-  // Load ChatStack on first visible or docked chat tab, then keep it mounted
-  // so every visited workspace retains its chat surface and scroll position.
-  const chatStackMounted = useLatch(
-    visibleTabs.some((tab) => tab.kind === "chat" && (tab.id === effectiveActiveId || dockIndex.has(tab.id))),
-  );
-
   // Keep Preview registry synced with the active workspace even before any
   // preview tab loads PreviewStack.
   const activeLayerHasPreview = visibleTabs.some((tab) => tab.kind === "preview");
@@ -8771,45 +8687,6 @@ const Workspace = React.memo(function Workspace({
               hints={pickerHints}
             />
           </Suspense>
-        )}
-        {chatStackMounted && (
-          <LazyPartBoundary>
-          <Suspense fallback={null}>
-            <ChatStack
-              tabs={visibleTabs}
-              activeId={effectiveActiveId}
-              dockIndex={dockIndex}
-              dockedStrip={
-                dockedChatTabId ? (
-                  <InnerTabStrip
-                    activeId={dockedChatTabId}
-                    activeChatTabId={dockedChatTabId}
-                    chatView={chatView}
-                    whiteboardAvailable={whiteboardAvailable}
-                    whiteboardCreatable={Boolean(activeRunForStrip)}
-                    whiteboardAttention={whiteboardAttention}
-                    runsTab={runOwnedTabs.runs}
-                    onChatClick={handleDockedChatClick}
-                    onWhiteboardClick={handleDockedWhiteboardClick}
-                    onBoardClick={handleDockedBoardClick}
-                    onSelectTab={handleInnerSelectTab}
-                  />
-                ) : null
-              }
-              workspace={workspace}
-              tabsWorkspaceId={tabs.tabsWorkspaceId}
-              validWorkspaceIds={validWorkspaceIds}
-              runs={runs}
-              runsWorkspaceId={runsWorkspaceId}
-              chatView={chatView}
-              onOpenBoardCardRun={handleOpenBoardCardRunInChat}
-              onOpenBoardWorkerTerminal={handleOpenWorkerTerminal}
-              onCreateBoardRun={handleCreateBoardRun}
-              onRunSnapshot={onRunSnapshot}
-              onSaveChatView={setChatTabView}
-            />
-          </Suspense>
-          </LazyPartBoundary>
         )}
         {visibleTabs.some((tab) => tab.kind === "editor") && (
           <Suspense fallback={null}>

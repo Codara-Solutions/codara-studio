@@ -5,7 +5,7 @@ const vm = require("node:vm");
 const ts = require("typescript");
 
 async function main() {
-  for (const relative of ["components/chat/ChatComposer.tsx", "components/AgentCapabilitiesDialog.tsx"]) {
+  for (const relative of ["components/AgentCapabilitiesDialog.tsx"]) {
     const filename = path.join(__dirname, "..", "src/renderer/src", relative);
     const parsed = ts.createSourceFile(filename, fs.readFileSync(filename, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     let effect;

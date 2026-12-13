@@ -32,10 +32,7 @@ const source = [
 ].join("\n");
 
 const settings = rel("src", "renderer", "src", "components", "SettingsDialog.tsx");
-const composer = rel("src", "renderer", "src", "components", "chat", "ChatComposer.tsx");
-const profilePicker = rel("src", "renderer", "src", "components", "chat", "composer", "ProfilePicker.tsx");
 const toolsButton = rel("src", "renderer", "src", "components", "chat", "composer", "CapabilitiesButton.tsx");
-const sidebar = rel("src", "renderer", "src", "components", "OrchestrationSidebar.tsx");
 const app = rel("src", "renderer", "src", "App.tsx");
 const commands = rel("src", "renderer", "src", "shortcuts", "commands.ts");
 const styles = rel("src", "renderer", "src", "styles.css");
@@ -63,16 +60,8 @@ check("sections carry plain-language names, including Profiles", () => {
   assert.match(dialog, /renderedTab === "profiles"/);
   assert.match(workersSection, /aria-label="Cora worker models"/);
   assert.doesNotMatch(settings, /Cora worker models/);
-  // App accepts the new section from the event, and the composer's profile
-  // menu opens it on the chat's own profile.
   assert.match(app, /requested === "profiles"/);
   assert.match(app, /initialProfileId=\{capabilitiesProfileId\}/);
-  assert.match(composer, /tab: "profiles", profileId: frozenProfileId \?\? draftCoraProfileId/);
-  // The Tools button opens on the chat's profile too, so Memory shows and
-  // edits that profile's memory instead of the default one.
-  const openCapabilities = composer.slice(composer.indexOf("const openCapabilities = () => {"));
-  assert.match(openCapabilities.slice(0, 300), /detail: \{ profileId: frozenProfileId \?\? draftCoraProfileId \}/);
-  assert.ok(composer.indexOf("const frozenProfileId") < composer.indexOf("const openCapabilities = () => {"));
 });
 
 check("one save model: settings apply as they change, never through a draft", () => {
@@ -271,7 +260,6 @@ check("retired vocabulary does not come back", () => {
   assert.doesNotMatch(source, /label="Uninstall"/);
   assert.doesNotMatch(source, /"Policy"/);
   assert.doesNotMatch(source, /MCP and skills/);
-  assert.doesNotMatch(composer, /title="MCP and skills"/);
 });
 
 check("memory shows whose it is and why a tier is off", () => {
@@ -293,7 +281,7 @@ check("memory shows whose it is and why a tier is off", () => {
   assert.match(ipc, /ensureMemoryFile\(input\.scope, workspaceId, resolveCoraProfile\(input\.profileId\)\.id\)/);
 });
 
-check("profiles are created, edited and chosen where chats start", () => {
+check("profiles are created and edited through the dialog", () => {
   // Creating a profile does not make it the default behind the user's back.
   assert.match(dialog, /\.create\(\{\s*\n\s*name,\s*\n\s*description: profileDraft\.description\.trim\(\) \|\| undefined,\s*\n\s*instructions:/);
   assert.doesNotMatch(
@@ -305,22 +293,6 @@ check("profiles are created, edited and chosen where chats start", () => {
   assert.match(dialog, /\.saveDocument\(draft\.profileId, draft\.revision, draft\.content\)/);
   assert.match(ipc, /"cora-profiles:readDocument"/);
   assert.match(ipc, /"cora-profiles:saveDocument"/);
-  // The picker is always there: a menu with "New profile" for a draft, a
-  // read-only chip once the chat has started.
-  assert.match(composer, /<ProfilePicker/);
-  assert.match(composer, /locked=\{frozenProfileId !== null\}/);
-  assert.doesNotMatch(composer, /\{!run_ \? \(\s*\n\s*<ProfilePicker/);
-  assert.match(profilePicker, /Profile is fixed for this chat\./);
-  // The chip of a started chat opens that chat's profile (its memory view
-  // included), not the default one.
-  assert.match(profilePicker, /className="composer-pill composer-profile-trigger is-locked"[\s\S]{0,300}?onClick=\{onManage\}/);
-  assert.match(profilePicker, /"New profile…"/);
-  assert.doesNotMatch(profilePicker, /profiles\.length < 2\) return null/);
-  assert.match(composer, /profileId: latestDraft\?\.profileId \?\? draftCoraProfileId/);
-  assert.match(sidebar, /coraProfileId: chatConfig\?\.profileId/);
-  // A board-minted chat still shows the menu, so its first send must carry
-  // the pick onto the reused run (scripts/test-unstarted-run-profile.cjs
-  // drives the behavior).
   assert.match(runStore, /if \(run\) run = await adoptCoraProfileForUnstartedRun\(run, input\.coraProfileId\);/);
 });
 
@@ -347,7 +319,6 @@ check("named profiles have a confirmed delete path at every layer", () => {
   assert.match(ipc, /trashItem: \(path\) => shell\.trashItem\(path\)/);
   assert.match(profiles, /The built-in Cora profile cannot be deleted\./);
   assert.match(runStore, /export async function reassignCoraProfileRuns/);
-  assert.match(composer, /if \(!next\.some\(\(item\) => item\.id === current\)\)/);
 });
 
 check("worker model errors point at the place that fixes them", () => {
@@ -363,8 +334,7 @@ check("worker model errors point at the place that fixes them", () => {
   assert.match(workersSection, /No worker model is usable/);
 });
 
-check("the Capability Center is reachable from the composer, the command list and Settings", () => {
-  assert.match(composer, /<CapabilitiesButton onOpen=\{openCapabilities\} \/>/);
+check("the Capability Center is reachable from the command list and Settings", () => {
   assert.match(toolsButton, /aria-label="MCP & skills"/);
   assert.match(commands, /\| "capabilities\.open"/);
   assert.match(commands, /id: "capabilities\.open",/);
@@ -379,7 +349,6 @@ check("no new em dashes in the redesigned files", () => {
     ["AgentCapabilitiesDialog.tsx", dialog],
     ...fs.readdirSync(capabilitiesDir).map((file) => [file, part(file)]),
     ["CapabilitiesButton.tsx", toolsButton],
-    ["ProfilePicker.tsx", profilePicker],
   ]) {
     assert.ok(!/\u2014/.test(text), `${name} contains an em dash`);
   }

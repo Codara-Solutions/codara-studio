@@ -103,19 +103,6 @@ async function main() {
     "the preference store must preserve valid dynamic model ids",
   );
 
-  const composer = fs.readFileSync(
-    path.join(ROOT, "src/renderer/src/components/chat/ChatComposer.tsx"),
-    "utf8",
-  );
-  assert.match(composer, /restoredDraft\?\.model \?\? preferredDraftModel \?\? DEFAULT_CHAT_MODEL/);
-  assert.match(composer, /persistPreferredChatModel\(baseId\)/);
-  assert.match(composer, /if \(selectorsChosenRef\.current\) return;/);
-  assert.doesNotMatch(
-    composer.match(/if \(!run\) return;[\s\S]*?\}, \[[\s\S]*?\]\);/)?.[0] ?? "",
-    /persistPreferredChatModel/,
-    "restoring an existing run must not rewrite the preference",
-  );
-
   console.log("PASS Cora model ordering, preference persistence, and fallback");
 }
 

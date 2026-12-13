@@ -3,7 +3,7 @@ import type { PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import { plainTerminalText } from "@shared/terminal-text";
 import { IS_WINDOWS } from "../../shortcuts/platform";
-import Markdown from "../chat/Markdown";
+import Markdown, { MarkdownWorkspaceContext } from "../chat/Markdown";
 import CopyMessageControl from "../chat/CopyMessageControl";
 import SessionAgentMark from "../session-search/SessionAgentMark";
 import { shouldCollapseUserMessage } from "../chat/turn-fold";
@@ -12,6 +12,7 @@ import { readTerminalContext } from "./terminalContext";
 import { findRevealRow, TERMINAL_REVEAL_EVENT, type TerminalRevealDetail } from "./terminalReveal";
 
 interface Props extends PaneChatTarget {
+  cwd?: string | null;
   initialDraft?: { current: string; identity?: string | null };
   open: boolean;
   visible: boolean;
@@ -48,7 +49,7 @@ interface Submission {
   output?: string;
 }
 
-export default function PaneChat({ paneId, runtime, sessionId, initialDraft, open, visible, active, onTerminal, onUserInput }: Props) {
+export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible, active, onTerminal, onUserInput }: Props) {
   const [snapshot, setSnapshot] = useState<PaneChatSnapshot | null>(null);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [output, setOutput] = useState("");
@@ -241,6 +242,7 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
         const node = event.currentTarget;
         setPinned(node.scrollHeight - node.clientHeight - node.scrollTop < 36);
       }}>
+        <MarkdownWorkspaceContext.Provider value={cwd || null}>
         <div ref={body} className="pane-chat-body">
           {messages.map((message, index) => (
             <article key={index + ":" + message.at} aria-label={message.role === "user" ? "You" : label}>
@@ -270,6 +272,7 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
           {operation === "rewind" && <div className="pane-chat-progress" role="status">Opening {label}’s rewind menu…</div>}
           {working && <div className="pane-chat-progress" role="status">{snapshot.activity || "Working…"}</div>}
         </div>
+        </MarkdownWorkspaceContext.Provider>
       </div>
       <footer>
         {!pinned && <button className="pane-chat-latest" type="button" onClick={() => setPinned(true)}>↓ Latest</button>}

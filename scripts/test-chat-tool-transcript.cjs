@@ -82,31 +82,6 @@ assert.equal(largeWrite?.additions, MAX_TOOL_DIFF_LINES + 3, "stats cover the fu
 assert.equal(largeWrite?.lines.length, MAX_TOOL_DIFF_LINES, "preview memory remains capped");
 assert.equal(largeWrite?.truncated, true);
 
-const conversationSource = fs.readFileSync(
-  path.join(ROOT, "src/renderer/src/components/chat/ChatConversation.tsx"),
-  "utf8",
-);
-assert.match(
-  conversationSource,
-  /const appliedFileDiff = finished && !failed \? fileDiff : null/,
-  "failed and in-flight edits must not render as applied changes",
-);
-assert.doesNotMatch(conversationSource, /function ToolCluster\(/);
-assert.doesNotMatch(conversationSource, /TOOL_CLUSTER_TOGGLE_STYLE/);
-assert.match(
-  conversationSource,
-  /segments\.push\(\{ kind: "tool", id: block\.id, call: block \}\)/,
-  "each provider tool event remains its own ordered transcript segment",
-);
-
-const panelSource = fs.readFileSync(
-  path.join(ROOT, "src/renderer/src/components/chat/ChatPanel.tsx"),
-  "utf8",
-);
-assert.match(panelSource, /\}, \[run\.id\]\);/);
-assert.doesNotMatch(panelSource, /Measured OpenRouter cost for this chat/);
-assert.match(panelSource, /Estimated OpenRouter usage for this chat/);
-
 const inspectorSource = fs.readFileSync(
   path.join(ROOT, "src/renderer/src/components/SessionInspector.tsx"),
   "utf8",

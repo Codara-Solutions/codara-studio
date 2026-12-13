@@ -3,8 +3,7 @@
 // composer. Text another surface puts there (Unqueue of a queued message an
 // agent sent, Undo, a worker's or the whiteboard's "Ask Cora", a paste) stays
 // text when sent unchanged. Drives the pure rules in
-// src/renderer/src/components/chat/composer/command-provenance.ts and pins how
-// ChatComposer and OrchestrationSidebar use them.
+// src/renderer/src/components/chat/composer/command-provenance.ts.
 //
 //   node scripts/test-composer-command-provenance.cjs
 
@@ -16,7 +15,6 @@ const path = require("node:path");
 const esbuild = require("esbuild");
 
 const ROOT = path.resolve(__dirname, "..");
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 
 let failures = 0;
 function check(name, fn) {
@@ -75,27 +73,6 @@ check("a handover put in front of the user's draft owns the first line", () => {
 check("a message with no command is typed as before", () => {
   need();
   assert.equal(rules.sentAsTyped(rules.prefilledCommandAfter("", "Investigate this bug: ", null), "Investigate this bug: x"), true);
-});
-
-const composer = read("src/renderer/src/components/chat/ChatComposer.tsx");
-const sidebar = read("src/renderer/src/components/OrchestrationSidebar.tsx");
-
-check("the composer stamps typedByUser only through the provenance rule", () => {
-  assert.doesNotMatch(composer, /typedByUser: true,/, "no unconditional typedByUser: true");
-  assert.match(composer, /const typedByUser = sentAsTyped\(prefilledCommandRef\.current, message\);/);
-  assert.equal((composer.match(/\.\.\.\(typedByUser \? \{ typedByUser: true as const \} : \{\}\)/g) ?? []).length, 2);
-});
-
-check("every handover into the draft records its command, and pastes count as handovers", () => {
-  assert.equal((composer.match(/prefilledCommandAfter\(current, next, prefilledCommandRef\.current\)/g) ?? []).length, 2);
-  assert.match(composer, /pasteInFlightRef\.current\s*\?\s*prefilledCommandAfter\(draft, next, prefilledCommandRef\.current\)/);
-  assert.match(composer, /prefilledCommand: prefilledCommandRef\.current,/, "kept across tab switches");
-});
-
-check("the first send carries typed provenance only when the composer says so", () => {
-  assert.match(composer, /profileId: latestDraft\?\.profileId \?\? draftCoraProfileId,\s*typedByUser,/);
-  assert.doesNotMatch(sidebar, /^\s*initialNoteTypedByUser: true,/m);
-  assert.match(sidebar, /chatConfig\?\.typedByUser === true \? \{ initialNoteTypedByUser: true as const \} : \{\}/);
 });
 
 if (failures > 0) {

@@ -130,11 +130,9 @@ async function main() {
     "spark-pane-toolbar",
     "runs-header",
     "automations-list-head",
-    "spark-board__toolbar",
-    "spark-board-lane__head",
-    "cora-jump-latest",
-    "cora-chat-panel",
-    "cora-composer-dock",
+    "pane-chat",
+    "pane-chat-editor",
+    "pane-chat-log",
     "cora-board-inspector",
     "cora-board-editor",
     "loom-flow",
@@ -184,7 +182,6 @@ async function main() {
     [["components", "FileTree.tsx"], /aria-label="Confirm folder move"\s+className="spark-glass--strong spark-overlay-surface"/],
     [["components", "remote", "SshManagerDialog.tsx"], /className="spark-glass--strong spark-overlay-surface"/],
     [["components", "remote", "RemoteAuthPrompt.tsx"], /className="spark-glass--strong spark-overlay-surface"/],
-    [["components", "chat", "ConversationMinimap.tsx"], /cora-timeline-minimap__preview spark-glass--strong spark-overlay-surface/],
   ]) {
     assert.match(source(...parts), pattern, `${parts.join("/")} is not on the read tier`);
   }

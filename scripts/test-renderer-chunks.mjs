@@ -199,7 +199,8 @@ const closedSurfaceModules = [
   "components/jump/jump-model.ts",
   "components/system-activity/SystemActivityPopover.tsx",
   "components/system-activity/model.ts",
-  "components/chat/CoraWhiteboard.tsx",
+  "components/Terminal/PaneChat.tsx",
+  "components/Terminal/PaneChatComposer.tsx",
   "components/whiteboard/CoraWhiteboardCanvas.tsx",
 ];
 const allModuleIds = chunks.flatMap((chunk) => Object.keys(chunk.modules));

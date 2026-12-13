@@ -243,16 +243,6 @@ async function main() {
     "run-store's trigger measures against the shared capacity helper",
     /const windowTokens = chatContextCapacityTokens\(\{/.test(runStore),
   );
-  const composer = fs.readFileSync(
-    path.join(ROOT, "src", "renderer", "src", "components", "chat", "ChatComposer.tsx"),
-    "utf8",
-  );
-  check(
-    "the composer starts from Cora's 256k default and follows the session's reported limit",
-    /useState\(DEFAULT_PI_COMPACT_AT_TOKENS\)/.test(composer) &&
-      /payload\.compactAtTokens/.test(composer) &&
-      /budget=\{compactBudget\}/.test(composer),
-  );
 
   // The user's percentage: every route prices it off the model's window.
   check(
@@ -299,23 +289,6 @@ async function main() {
   );
   check("the context bar clamps overflow", meter.contextMeterRatio(300_000, 256_000) === 1);
   check("the context bar rejects invalid counters", meter.contextMeterRatio(97_000, 0) === 0);
-  check(
-    "image attachments retry blocked file URLs through byte IPC",
-    /window\.spark\.fs[\s\S]{0,80}\.readFileBytes\(sourcePath\)/.test(composer) &&
-      /URL\.createObjectURL/.test(composer),
-  );
-  check(
-    "the composer resets its meter when the conversation epoch changes",
-    /\[run\?\.id, run\?\.conversationEpoch\]/.test(composer),
-  );
-  check(
-    "the composer excludes compaction calls when restoring context usage",
-    /item\.purpose !== "compaction"/.test(composer),
-  );
-  check(
-    "the compaction event resets the live context snapshot",
-    /event\.type === "run\.conversation_compacted"[\s\S]{0,180}setTokensUsed\(0\)/.test(composer),
-  );
 
   // Finding 8: newline-bearing attachment names/paths must not forge markers.
   const evil = backend.buildManagerTurnPrompt(

@@ -16,9 +16,6 @@ const path = require("node:path");
 const esbuild = require("esbuild");
 
 const ROOT = path.resolve(__dirname, "..");
-const CHAT_CONVERSATION = path.join(
-  ROOT, "src", "renderer", "src", "components", "chat", "ChatConversation.tsx",
-);
 const TIMELINE = path.join(ROOT, "src", "renderer", "src", "components", "chat", "timeline.ts");
 const TOOL_LABELS = path.join(ROOT, "src", "renderer", "src", "components", "chat", "tool-labels.ts");
 const RUN_FORMAT = path.join(ROOT, "src", "renderer", "src", "components", "runs", "run-format.ts");
@@ -1574,47 +1571,6 @@ async function main() {
     const maintenance = managerRows(T.buildChatTimeline(state))[0];
     assert.equal(maintenance.title, "Compacting conversation");
     assert.equal(maintenance.maintenance, "compaction");
-  });
-
-  // The component-side wiring the projection cannot see: AssistantLiveTurn
-  // must gate the pulsing "Working for Ns" header on awaitingReply, so the
-  // waiting row renders without a ticker (no WorkingDots, no ElapsedSince).
-  test("AssistantLiveTurn suppresses the working ticker for awaiting-reply rows", () => {
-    const source = fs.readFileSync(CHAT_CONVERSATION, "utf8");
-    const start = source.indexOf("function AssistantLiveTurn");
-    const end = source.indexOf("function liveTurnSegments", start);
-    assert.notEqual(start, -1, "AssistantLiveTurn must exist");
-    assert.notEqual(end, -1, "AssistantLiveTurn boundary must exist");
-    const component = source.slice(start, end);
-    assert.match(component, /item\.awaitingReply \? \(/, "the header must branch on awaitingReply");
-    const awaitingBranch = component.slice(
-      component.indexOf("item.awaitingReply ? ("),
-      component.indexOf(") : compaction ? ("),
-    );
-    assert.doesNotMatch(awaitingBranch, /WorkingDots|ElapsedSince|Working</,
-      "the awaiting branch must not render the working ticker");
-    assert.match(component, /Working<ElapsedSince/, "the ordinary live branch keeps its ticker");
-    assert.match(component, /compaction \? \(/, "compaction gets its own live header");
-    assert.match(component, /\{item\.title\}<ElapsedSince/, "the compaction header uses the explicit title");
-  });
-
-  // A failed manager turn the user already retried must vanish once the
-  // replacement call (same frozen inputMessageIds, same epoch) is running or
-  // done; a retry that itself failed keeps its own failed row.
-  test("a retried turn's failure row is superseded by the replacement call", () => {
-    const source = fs.readFileSync(CHAT_CONVERSATION, "utf8");
-    assert.match(source, /!isSupersededFailedManagerTurn\(item, run\) &&/,
-      "the timeline filter must drop superseded failures");
-    const start = source.indexOf("function isSupersededFailedManagerTurn");
-    const end = source.indexOf("function groupCompletedActivity", start);
-    assert.notEqual(start, -1, "isSupersededFailedManagerTurn must exist");
-    const body = source.slice(start, end);
-    assert.match(body, /call\.status !== "failed"/,
-      "a failed retry must not supersede the original failure");
-    assert.match(body, /call\.purpose !== "compaction"/,
-      "compaction calls never supersede a conversational failure");
-    assert.match(body, /inputMessageIds\.every\(\(id, index\) => id === inputs\[index\]\)/,
-      "supersession must match the exact frozen input messages");
   });
 
   // -- Workspace rail attention dot ---------------------------------------

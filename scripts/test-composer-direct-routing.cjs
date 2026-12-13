@@ -1,14 +1,5 @@
 #!/usr/bin/env node
-// Pins the contract that lets a desktop chat reach Cora's direct lane.
-//
-// startAutopilot routes a first message to the direct lane only when it
-// creates the run itself (no runId). The composer used to pre-create the run
-// to stamp its chip selections, which handed startAutopilot a runId and kept
-// every desktop chat on the full manager path while the same message from the
-// phone went direct. The routing decision itself is covered executably by
-// scripts/test-cora-direct-mode.ts (npm run test:cora-direct-mode).
-//
-//   node scripts/test-composer-direct-routing.cjs
+// Routing decisions for new and existing runs in the direct lane.
 
 "use strict";
 
@@ -33,23 +24,7 @@ function functionBody(source, signature) {
   throw new Error(`unterminated ${signature}`);
 }
 
-// 1. The composer's first send hands chip selections to startAutopilot and
-// never pre-creates the run.
-const sidebar = read("src/renderer/src/components/OrchestrationSidebar.tsx");
-const startChatStart = sidebar.indexOf("const startChat = useCallback(");
-assert.ok(startChatStart >= 0, "startChat exists");
-const startChat = sidebar.slice(startChatStart, sidebar.indexOf("const mutate = useCallback(", startChatStart));
-assert.doesNotMatch(startChat, /orchestration\.createRun\(/, "startChat must not pre-create the run");
-for (const field of ["chatBackend", "chatModel", "chatMode", "chatEffort", "coraProfileId", "title"]) {
-  assert.match(startChat, new RegExp(`\\b${field}:`), `startChat forwards ${field} to startAutopilot`);
-}
-assert.match(
-  startChat,
-  /isUnstartedChatRun\(activeRun\) \? activeRun\.id : undefined/,
-  "a board-minted unstarted run is still reused (and stays managed)",
-);
-
-// 2. startAutopilot routes only runs it creates, and the direct worker runs
+// A new run can use the direct lane, and the direct worker runs
 // a connected model from the user's enabled roster instead of a hard-coded
 // default, while the chip stays the chat's model.
 const runStore = read("src/main/orchestration/run-store.ts");

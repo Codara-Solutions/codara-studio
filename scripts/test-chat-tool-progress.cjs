@@ -146,15 +146,6 @@ async function main() {
     assert.match(automations, /event\.runId === liveRun\?\.id && !isLiveOnlyEvent\(event\)/);
   });
 
-  test("only the live turn's running rows show output and elapsed time", () => {
-    const conversation = read("src/renderer/src/components/chat/ChatConversation.tsx");
-    assert.match(conversation, /const running = live && !finished;/);
-    assert.match(conversation, /\{running && call\.partialOutput \? <LiveToolOutput text=\{call\.partialOutput\} \/> : null\}/);
-    assert.match(conversation, /\{running && \(\s*<span style=\{TOOL_STATS_STYLE\}>\s*<ElapsedSince since=\{call\.at\} \/>/);
-    assert.match(conversation, /<TurnSegments segments=\{segments\} live \/>/);
-    assert.match(conversation, /<LiveToolRow call=\{segment\.call\} live=\{live\} \/>/);
-  });
-
   console.log(`\n${passed} passed`);
 }
 

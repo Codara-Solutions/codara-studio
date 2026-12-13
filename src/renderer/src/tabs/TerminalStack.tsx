@@ -1422,6 +1422,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               <React.Suspense fallback={null}>
                 <PaneChat
                   key={runtime}
+                  cwd={leaf.cwd}
                   paneId={leaf.paneId}
                   runtime={runtime}
                   sessionId={sessionId}

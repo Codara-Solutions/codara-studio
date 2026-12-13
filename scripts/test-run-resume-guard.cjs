@@ -19,8 +19,7 @@
 //      their plain resume (a paused run, a direct Loom run still "blocked"
 //      after its answer was consumed);
 //   3. the source seams — that resumeRun's guard is the FIRST thing it does
-//      (so no earlier branch can bypass it) and that the composer hides its
-//      Resume button off the same condition.
+//      so no earlier branch can bypass it.
 //
 // The two "still resumable" shapes are asserted through the predicate rather
 // than by calling resumeRun for real: a resume that is ALLOWED goes on to
@@ -44,15 +43,6 @@ const esbuild = require("esbuild");
 const ROOT = path.resolve(__dirname, "..");
 const RUN_STORE_TS = path.join(ROOT, "src", "main", "orchestration", "run-store.ts");
 const RUN_QUESTIONS_TS = path.join(ROOT, "src", "shared", "run-questions.ts");
-const COMPOSER_TSX = path.join(
-  ROOT,
-  "src",
-  "renderer",
-  "src",
-  "components",
-  "chat",
-  "ChatComposer.tsx",
-);
 // Bundles live under node_modules so the externalized runtime deps (ssh2 and
 // friends) still resolve from the file that requires them.
 const CACHE = path.join(ROOT, "node_modules", ".cache", "cora-run-resume-guard-test");
@@ -402,27 +392,6 @@ async function main() {
   check(
     "the guard adds no second, hand-rolled blocked check",
     !/\brun\.status === "blocked"/.test(resumeBody),
-  );
-
-  const composerSource = fs.readFileSync(COMPOSER_TSX, "utf8");
-  check(
-    "the composer derives the same blocked-on-a-question condition",
-    /const blockedOnOpenQuestion = status === "blocked" && openQuestion !== null;/.test(
-      composerSource,
-    ),
-  );
-  check(
-    "the composer withholds Resume in exactly that state",
-    /const isPaused =\n\s*\(status === "paused" \|\| status === "blocked"\) && !blockedOnOpenQuestion;/.test(
-      composerSource,
-    ),
-  );
-  // Resume must survive for every OTHER paused/blocked shape — the e2e smoke
-  // spec clicks it on a force-paused run. The one exception is a parked turn
-  // whose failure card in the conversation already offers the same Retry.
-  check(
-    "the Resume button still renders off isPaused",
-    /\{isPaused && !\(isParkedTurn && failureCardOffersRetry\) && \(\n\s*<TextButton onClick=\{resume\}/.test(composerSource),
   );
 
   console.log(
