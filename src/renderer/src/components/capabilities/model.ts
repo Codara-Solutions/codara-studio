@@ -1,6 +1,8 @@
 import type {
   AgentMcpTransport,
   AgentAssetInventoryItem,
+  AgentAssetRuntime,
+  TerminalAgentRuntime,
   AgentMcpServerDetail,
   AgentMcpTarget,
   AgentSyncResult,
@@ -18,11 +20,11 @@ export function isCapabilityTab(value: unknown): value is CapabilityTab {
 }
 
 export type CapabilityKind = "mcp" | "skill";
-export type RuntimeColumn = "codara" | "claude" | "codex" | "grok" | "shared";
-export type CliRuntime = "claude" | "codex" | "grok";
+export type RuntimeColumn = AgentAssetRuntime;
+export type CliRuntime = TerminalAgentRuntime;
 
-export const RUNTIME_COLUMNS: RuntimeColumn[] = ["codara", "claude", "codex", "grok", "shared"];
-export const CLI_RUNTIMES: CliRuntime[] = ["claude", "codex", "grok"];
+export const CLI_RUNTIMES: CliRuntime[] = ["claude", "codex", "grok", "pi", "antigravity"];
+export const RUNTIME_COLUMNS: RuntimeColumn[] = ["codara", ...CLI_RUNTIMES, "shared"];
 export const PAGE_SIZE = 40;
 
 export const RUNTIME_LABEL: Record<RuntimeColumn, string> = {
@@ -30,6 +32,8 @@ export const RUNTIME_LABEL: Record<RuntimeColumn, string> = {
   claude: "Claude",
   codex: "Codex",
   grok: "Grok",
+  pi: "Pi",
+  antigravity: "Antigravity",
   shared: "Shared",
 };
 // What the user calls the external tools. RUNTIME_LABEL names the config
@@ -38,7 +42,14 @@ export const CLI_LABEL: Record<CliRuntime, string> = {
   claude: "Claude CLI",
   codex: "Codex CLI",
   grok: "Grok Build",
+  pi: "Pi",
+  antigravity: "Antigravity",
 };
+
+export function cliName(runtime: CliRuntime): string {
+  const label = CLI_LABEL[runtime];
+  return runtime === "claude" || runtime === "codex" ? `the ${label}` : label;
+}
 
 // codara-studio ships inside Codara itself. It stays at the top of the MCP list
 // with its own install controls and is hidden from the discovered inventory so
@@ -124,10 +135,10 @@ export function errorText(err: unknown): string {
 // The CLIs that load an item's file. Older main processes did not send
 // readBy, so the runtime column stands in for it.
 export function itemReadBy(item: AgentAssetInventoryItem): CliRuntime[] {
-  if (item.readBy) return item.readBy as CliRuntime[];
+  if (item.readBy) return item.readBy;
   if (item.runtime === "codara") return [];
   if (item.runtime === "shared") return ["claude", "codex"];
-  return [item.runtime as CliRuntime];
+  return [item.runtime];
 }
 
 export function groupByName(items: AgentAssetInventoryItem[], kind: CapabilityKind): NameGroup[] {
@@ -140,7 +151,7 @@ export function groupByName(items: AgentAssetInventoryItem[], kind: CapabilityKi
         kind,
         name: item.name,
         sessionKey: item.sessionKey,
-        installs: { codara: [], claude: [], codex: [], grok: [], shared: [] },
+        installs: { codara: [], claude: [], codex: [], grok: [], pi: [], antigravity: [], shared: [] },
         any: item,
         differs: false,
       };
@@ -203,6 +214,12 @@ export function cliState(group: NameGroup, cli: CliRuntime): CliState {
   }
   if (group.kind === "skill" && cli === "grok") {
     return { kind: "blocked", reason: "Grok Build has no skill folder." };
+  }
+  if (group.kind === "mcp" && (cli === "pi" || cli === "antigravity") && group.any.scope === "workspace") {
+    return { kind: "blocked", reason: "Save a private copy before adding a workspace server to every workspace." };
+  }
+  if (cli === "antigravity" && group.any.mcpTransport === "sse") {
+    return { kind: "blocked", reason: "Antigravity supports stdio and HTTP servers." };
   }
   if (!group.any.syncable) {
     return {

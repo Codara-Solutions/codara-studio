@@ -3,13 +3,16 @@ import type {
   AgentAssetInventoryItem,
   AgentMcpImportCandidate,
   AgentMcpProbeResult,
-  SparkBuiltinInstallState,
+  AgentMcpTarget,
+  SparkBuiltinRuntimeStatus,
   SparkBuiltinMcpId,
   SparkBuiltinMcpStatus,
   SparkBuiltinRuntime,
 } from "@shared/types";
 import {
   CLI_LABEL,
+  CLI_RUNTIMES,
+  cliName,
   RUNTIME_COLUMNS,
   RUNTIME_LABEL,
   cliState,
@@ -81,8 +84,8 @@ export type ImportState =
 // column but the first is a fixed width so the two grids resolve identically:
 // an `auto` actions column would size to each row's own buttons and the
 // "table" would stop lining up the moment one row armed its remove confirm.
-export const MCP_GRID = "var(--mcp-grid)";
-const CLI_COLUMNS = ["Claude CLI", "Codex CLI", "Grok Build"];
+const CLI_COLUMNS = CLI_RUNTIMES.map((runtime) => CLI_LABEL[runtime]);
+export const MCP_GRID = `minmax(0, 1fr) repeat(${CLI_COLUMNS.length}, 76px) 168px`;
 
 export interface McpSectionProps {
   loading: boolean;
@@ -99,7 +102,7 @@ export interface McpSectionProps {
   onRetryBuiltins: () => void;
   busy: ReadonlySet<string>;
   probes: Record<string, ProbeState>;
-  canAdd: boolean;
+  targets: AgentMcpTarget[];
   sync: SyncState;
   importState: ImportState;
   onImportOpen: () => void;
@@ -130,6 +133,10 @@ export default function McpSection(props: McpSectionProps) {
     builtins,
     builtinsError,
   } = props;
+  const userTargets = new Map(
+    props.targets.filter((target) => target.scope === "user").map((target) => [target.runtime, target]),
+  );
+  const canAdd = userTargets.has("codara");
   const query = search.trim().toLowerCase();
   // The built-in is pinned above the discovered list, so the filter has to
   // reach it too or a search looks like it left a stray row behind.
@@ -157,7 +164,7 @@ export default function McpSection(props: McpSectionProps) {
               className="spark-btn"
               onClick={props.onImportOpen}
               disabled={props.importState.phase === "loading" || (props.importState.phase === "ready" && props.importState.running)}
-              title="Copy servers from your Claude, Codex and Grok configs into Codara's own list. Those configs are only read."
+              title="Copy servers from your CLI configs into Codara's own list. The original files stay as they are."
             >
               {props.importState.phase === "loading" ? "Reading" : "Import from CLIs"}
             </button>
@@ -165,8 +172,8 @@ export default function McpSection(props: McpSectionProps) {
               type="button"
               className="spark-btn"
               onClick={props.onAdd}
-              disabled={!props.canAdd}
-              title={props.canAdd ? "Add a server by filling in a form or pasting its config" : "No writable MCP config location was found"}
+              disabled={!canAdd}
+              title={canAdd ? "Add a server by filling in a form or pasting its config" : "No writable MCP config location was found"}
             >
               Add server
             </button>
@@ -186,9 +193,7 @@ export default function McpSection(props: McpSectionProps) {
         onDismiss={props.onImportDismiss}
       />
 
-      <div className="agent-capability-list" style={{ ...listStyle,
-        "--mcp-grid": "minmax(0, 1fr) repeat(3, 76px) 168px",
-      } as React.CSSProperties}>
+      <div className="agent-capability-list" style={listStyle}>
         <TableHeader
           template={MCP_GRID}
           variant="mcp"
@@ -208,13 +213,14 @@ export default function McpSection(props: McpSectionProps) {
         {loadError ? (
           <ErrorRow text={`Could not read your MCP configs: ${loadError}`} onRetry={props.onRetry} />
         ) : loading ? (
-          <LoadingRows label="Reading the Claude, Codex and Grok configs" />
+          <LoadingRows label="Reading your CLI configs" />
         ) : (
           <>
             {groups.map((group) => (
               <McpRow
                 key={group.sessionKey}
                 group={group}
+                userTargets={userTargets}
                 busy={props.busy}
                 probe={props.probes[group.sessionKey] ?? null}
                 onEdit={props.onEdit}
@@ -233,7 +239,7 @@ export default function McpSection(props: McpSectionProps) {
                       : "No MCP servers yet. Add one from a form, or paste the config snippet from its README."
                   }
                   action={
-                    props.canAdd ? (
+                    canAdd ? (
                       <button type="button" className="spark-btn" onClick={props.onAdd}>
                         Add server
                       </button>
@@ -256,8 +262,8 @@ export default function McpSection(props: McpSectionProps) {
         )}
       </div>
       <p style={legendStyle}>
-        Each column shows which servers that CLI loads. Adding a server to Studio leaves CLI configs unchanged.
-        Manage Pi and Antigravity in their own settings.
+        Pi loads these servers in sessions started from Studio. Changes to Antigravity apply to all its sessions,
+        including those outside Studio.
       </p>
     </section>
   );
@@ -329,7 +335,7 @@ function ImportPanel({
     <div style={panelStyle} role="group" aria-label="Import servers from your CLIs">
       <div style={{ color: "var(--ink)", fontSize: 12.5, fontWeight: 600 }}>
         {state.candidates.length === 0
-          ? "None of your Claude, Codex or Grok configs holds a server to import."
+          ? "Your CLI configs have no servers to import."
           : "Copy servers into Codara's own list"}
       </div>
       {state.candidates.length > 0 ? (
@@ -345,14 +351,14 @@ function ImportPanel({
                   checked={state.selected.has(candidate.id)}
                   disabled={candidate.alreadyInCodara || state.running}
                   onChange={() => onToggle(candidate.id)}
-                  aria-label={`Import ${candidate.name} from ${RUNTIME_LABEL[candidate.runtime as RuntimeColumn] ?? candidate.runtime}`}
+                  aria-label={`Import ${candidate.name} from ${RUNTIME_LABEL[candidate.runtime]}`}
                 />
                 <span style={{ minWidth: 0 }}>
                   <span style={{ color: "var(--ink)", fontSize: 12.5, fontWeight: 600 }}>{candidate.name}</span>{" "}
                   <span className="spark-badge" style={badgeStyle}>{candidate.transport}</span>{" "}
                   <span style={rowSummaryStyle}>{candidate.summary}</span>
                   <span style={{ ...rowScopeStyle, display: "block" }}>
-                    {RUNTIME_LABEL[candidate.runtime as RuntimeColumn] ?? candidate.runtime} · {shortPath(candidate.path)}
+                    {RUNTIME_LABEL[candidate.runtime]} · {shortPath(candidate.path)}
                     {candidate.alreadyInCodara ? " · already in Codara" : ""}
                   </span>
                 </span>
@@ -404,6 +410,7 @@ export function shortPath(path: string): string {
 
 function McpRow({
   group,
+  userTargets,
   busy,
   probe,
   onEdit,
@@ -413,6 +420,7 @@ function McpRow({
   onDismissProbe,
 }: {
   group: NameGroup;
+  userTargets: ReadonlyMap<RuntimeColumn, AgentMcpTarget>;
   busy: ReadonlySet<string>;
   probe: ProbeState | null;
   onEdit: (group: NameGroup) => void;
@@ -453,9 +461,16 @@ function McpRow({
           <EntryFlags group={group} />
         </div>
       </div>
-      <CliCell group={group} runtime="claude" busy={busy} onInstall={onInstall} />
-      <CliCell group={group} runtime="codex" busy={busy} onInstall={onInstall} />
-      <CliCell group={group} runtime="grok" busy={busy} onInstall={onInstall} />
+      {CLI_RUNTIMES.map((runtime) => (
+        <CliCell
+          key={runtime}
+          group={group}
+          runtime={runtime}
+          target={userTargets.get(runtime)}
+          busy={busy}
+          onInstall={onInstall}
+        />
+      ))}
       <div className="agent-capability-actions" style={rowActionsStyle}>
         <button
           type="button"
@@ -618,11 +633,13 @@ function Cell({
 export function CliCell({
   group,
   runtime,
+  target,
   busy,
   onInstall,
 }: {
   group: NameGroup;
   runtime: CliRuntime;
+  target?: AgentMcpTarget;
   busy: ReadonlySet<string>;
   onInstall: (group: NameGroup, target: CliRuntime) => void;
 }) {
@@ -631,7 +648,7 @@ export function CliCell({
   const state = cliState(group, runtime);
   if (state.kind === "reads") {
     const notes = [...new Set(state.items.map((item) => item.readByNote).filter(Boolean))];
-    const title = [`The ${label} loads this ${noun}.`, ...state.items.map((item) => item.path), ...notes].join("\n");
+    const title = [`Loaded by ${cliName(runtime)}.`, ...state.items.map((item) => item.path), ...notes].join("\n");
     return (
       <Cell label={label} title={title}>
         <CheckGlyph />
@@ -658,16 +675,19 @@ export function CliCell({
     );
   }
   const working = busy.has(`${group.sessionKey}:${runtime}`);
+  const unavailable = group.kind === "mcp" && !target;
   return (
     <Cell label={label}>
       <button
         type="button"
         className="spark-btn"
         style={microBtnStyle}
-        disabled={working}
+        disabled={working || unavailable}
         onClick={() => onInstall(group, runtime)}
-        aria-label={`Add ${group.name} to the ${label}`}
-        title={`Copy this ${noun} into the ${label} config so that tool can use it too`}
+        aria-label={`Add ${group.name} to ${cliName(runtime)}`}
+        title={unavailable
+          ? `No writable config was found for ${cliName(runtime)}.`
+          : target?.hint ?? `Copy this ${noun} into the ${label} config`}
       >
         {working ? "Adding" : "Add"}
       </button>
@@ -842,7 +862,6 @@ function BuiltinRow({
   onInstall: (id: SparkBuiltinMcpId, runtime: SparkBuiltinRuntime) => void;
   onUninstall: (id: SparkBuiltinMcpId, runtime: SparkBuiltinRuntime) => void;
 }) {
-  const runtimes: SparkBuiltinRuntime[] = ["claude", "codex", "grok"];
   return (
     <div className="agent-capability-row agent-capability-row--mcp" style={mcpRowStyle}>
       <div style={{ minWidth: 0 }}>
@@ -864,7 +883,7 @@ function BuiltinRow({
           </span>
         </div>
       </div>
-      {runtimes.map((runtime) => (
+      {CLI_RUNTIMES.map((runtime) => (
         <BuiltinCliCell
           key={runtime}
           runtime={runtime}
@@ -908,9 +927,6 @@ function BuiltinRowPlaceholder() {
   );
 }
 
-// The built-in server in one CLI's config, as a switch: off removes Codara's
-// entry and keeps it out across launches, on writes it back. An entry the user
-// wrote is theirs to change, and a CLI that is not installed has no config.
 function BuiltinCliCell({
   runtime,
   status,
@@ -920,7 +936,7 @@ function BuiltinCliCell({
   onUninstall,
 }: {
   runtime: SparkBuiltinRuntime;
-  status: SparkBuiltinMcpStatus["claude"];
+  status?: SparkBuiltinRuntimeStatus;
   autoManaged: boolean;
   busy: boolean;
   onInstall: () => void;
@@ -933,23 +949,28 @@ function BuiltinCliCell({
   useEffect(() => {
     if (!busy) setTarget(null);
   }, [busy]);
-  if (status.state !== "installed" && status.state !== "available") {
+  if (status?.state === "user-managed") {
     return (
       <Cell label={label} title={status.configPath}>
-        <span style={cellNoteStyle}>{builtinStateLabel(status.state)}</span>
+        <span style={cellNoteStyle}>Set up by you</span>
       </Cell>
     );
   }
-  const installed = status.state === "installed";
-  const title = installed
-    ? `The ${label} can use Codara Studio tools${autoManaged ? " (kept current on launch)" : ""}. Turn off to remove them.\n${status.configPath}`
-    : `Turn on to give the ${label} Codara Studio tools.\n${status.configPath}`;
+  const installed = status?.state === "installed";
+  const unavailable = !status || status.state === "unavailable";
+  const action = installed ? "Turn off" : "Turn on";
+  const title = unavailable
+    ? `${label} is unavailable. Check the CLI installation and its config.`
+    : runtime === "antigravity"
+      ? `${action} Studio tools for all Antigravity sessions, including outside Studio. This updates ${status.configPath}`
+      : `${action} Studio tools for ${label} sessions started from Studio.${autoManaged ? " Applies at launch." : ""}`;
   return (
     <Cell label={label} title={title}>
       <Switch
         checked={target ?? installed}
-        disabled={busy}
-        ariaLabel={`Codara Studio tools for the ${label}`}
+        disabled={busy || unavailable}
+        title={title}
+        ariaLabel={`Codara Studio tools for ${cliName(runtime)}`}
         onChange={(next) => {
           setTarget(next);
           if (next) onInstall();
@@ -958,12 +979,6 @@ function BuiltinCliCell({
       />
     </Cell>
   );
-}
-
-function builtinStateLabel(state: SparkBuiltinInstallState): string {
-  if (state === "user-managed") return "Set up by you";
-  if (state === "unavailable") return "Not detected";
-  return state === "installed" ? "Added" : "Not added";
 }
 
 const legendStyle: React.CSSProperties = {
@@ -986,7 +1001,7 @@ const removeChoiceStyle: React.CSSProperties = {
   gap: 4,
 };
 
-// Wraps: armed, this is up to five nowrap buttons inside a fixed actions
+// Wraps: armed, this can be several nowrap buttons inside a fixed actions
 // track, and the row's `contain: paint` would clip the overflow into buttons
 // that are invisible but still keyboard-reachable. Only column WIDTH has to
 // match across rows, so growing taller costs the table nothing.

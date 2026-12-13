@@ -7,8 +7,8 @@ import { dirname, join } from "node:path";
 // Adding a skill and an MCP server from the Capability Center writes only to
 // Codara's own home: the skill to <home>/skills, the server to
 // <home>/mcp-servers.json. HOME is a throwaway folder, so a write to a CLI
-// config would show up there, and the server is a real stdio MCP server
-// whose tools the Test connection button lists.
+// config would show up there. A separate Add from the list should copy the
+// server to only the selected runtime, and Remove should be scoped there too.
 
 function fixtureServerSource(): string {
   const sdkRoot = dirname(dirname(require.resolve("@modelcontextprotocol/sdk/client/index.js")));
@@ -56,6 +56,8 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     env: {
       ...env,
       HOME: userHome,
+      USERPROFILE: userHome,
+      PI_CODING_AGENT_DIR: join(userHome, ".pi", "agent"),
       CODARA_HOME_DIR: home,
       SPARK_HOME_DIR: home,
       SPARK_USER_DATA_DIR: home,
@@ -134,6 +136,28 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     await walk(userHome);
     expect(mentions).toEqual([]);
     await expect(stat(join(userHome, ".claude.json"))).rejects.toThrow();
+    expect(await assignments()).toEqual(before);
+
+    const pi = join(home, "integrations", "pi", "mcp-servers.json");
+    const antigravity = join(userHome, ".gemini", "config", "mcp_config.json");
+    const addTo = (label: string) => dialog.getByRole("button", { name: `Add tickets to ${label}`, exact: true });
+    for (const label of ["the Claude CLI", "the Codex CLI", "Grok Build", "Pi", "Antigravity"]) {
+      await expect(addTo(label)).toBeEnabled();
+    }
+    await addTo("Pi").click();
+    await expect(dialog.getByText("Pi: set up", { exact: true })).toHaveCount(1);
+    expect(JSON.parse(await readFile(pi, "utf8")).mcpServers.tickets.command).toBe(process.execPath);
+    await expect(stat(antigravity)).rejects.toThrow();
+    await expect(addTo("Antigravity")).toHaveAttribute("title", /outside Studio/);
+    await addTo("Antigravity").click();
+    await expect(dialog.getByText("Antigravity: set up", { exact: true })).toHaveCount(1);
+    expect(JSON.parse(await readFile(antigravity, "utf8")).mcpServers.tickets.command).toBe(process.execPath);
+    await dialog.getByRole("button", { name: "Remove tickets" }).click();
+    await dialog.getByRole("button", { name: "Antigravity", exact: true }).click();
+    await expect(addTo("Antigravity")).toBeEnabled();
+    expect(JSON.parse(await readFile(antigravity, "utf8")).mcpServers.tickets).toBeUndefined();
+    await expect(dialog.getByText("Pi: set up", { exact: true })).toHaveCount(1);
+    expect(JSON.parse(await readFile(pi, "utf8")).mcpServers.tickets.command).toBe(process.execPath);
     expect(await assignments()).toEqual(before);
   } finally {
     await app.close();

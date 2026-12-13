@@ -369,7 +369,11 @@ export default function AgentCapabilitiesDialog({
       : window.spark.agents.uninstallBuiltin(id, runtime);
     void action
       .then((result) => {
-        if (installed) {
+        if (runtime === "antigravity") {
+          setStatus(result.ok
+            ? ok(`Studio tools are ${installed ? "on" : "off"} for all Antigravity sessions, including outside Studio.`)
+            : failure(result.error ?? "Could not update Antigravity's MCP settings."));
+        } else if (installed) {
           setStatus(
             result.ok
               ? ok(`Codara Studio tools are on for the ${CLI_LABEL[runtime]} sessions Codara starts.`)
@@ -873,7 +877,7 @@ export default function AgentCapabilitiesDialog({
                   onRetryBuiltins={refreshBuiltins}
                   busy={busy}
                   probes={probes}
-                  canAdd={targets.length > 0}
+                  targets={targets}
                   sync={sync}
                   importState={importState}
                   onImportOpen={openImport}

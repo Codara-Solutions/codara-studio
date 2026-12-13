@@ -28,7 +28,9 @@ rewind menu, where you choose what to restore. If Studio cannot verify
 the selection, check the native prompt in Terminal before continuing.
 
 **MCP & skills** in New session shows the tools available to each CLI.
-Add a server to a CLI to make it available in new sessions.
+Add a server to a CLI to make it available in new sessions. Pi loads
+these tools when launched by Studio. Changes to Antigravity's MCP
+settings apply to all its sessions, including those outside Studio.
 A note pinned by an agent in Catch-up belongs to the current
 session. **Copy text** copies the displayed text without executing it.
 

@@ -236,7 +236,7 @@ function Availability({
 
 function ReadByLine({ target }: { target: AgentMcpTarget }) {
   if (!target.readBy) return null;
-  const readers = target.readBy.map((cli) => CLI_LABEL[cli as keyof typeof CLI_LABEL] ?? cli);
+  const readers = target.readBy.map((cli) => CLI_LABEL[cli]);
   return (
     <span style={fieldHintStyle}>
       {readers.length > 0 ? `Loaded by ${readers.join(" and ")}.` : "No CLI loads this file directly."}

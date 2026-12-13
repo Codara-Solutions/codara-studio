@@ -108,21 +108,32 @@ check("the built-in server keeps its row, its controls and a placeholder while l
   assert.match(styles, /@container capabilities \(max-width: 760px\) \{\s*\n\s*\.agent-capability-row--mcp \{\s*\n\s*display: flex !important;/);
 });
 
-check("Grok Build is a real copy target through the same install path", () => {
-  assert.match(mcpSection, /<CliCell group=\{group\} runtime="claude" busy=\{busy\} onInstall=\{onInstall\} \/>/);
-  assert.match(mcpSection, /<CliCell group=\{group\} runtime="codex" busy=\{busy\} onInstall=\{onInstall\} \/>/);
-  assert.match(mcpSection, /<CliCell group=\{group\} runtime="grok" busy=\{busy\} onInstall=\{onInstall\} \/>/);
-  assert.doesNotMatch(source, /Third-party MCP copy into Grok Build is not available yet/);
-  assert.match(dialog, /const installToRuntime = \(group: NameGroup, target: CliRuntime\) =>/);
-  assert.match(model, /export type CliRuntime = "claude" \| "codex" \| "grok";/);
-  assert.match(preload, /installAsset: \(id: string, target: "claude" \| "codex" \| "grok"\)/);
-  assert.match(agentSync, /target: "claude" \| "codex" \| "grok";\n\}\): Promise<AgentAssetInstallResult>/);
-  assert.match(agentSync, /\{ runtime: "grok", scope: "user", path: tomlRuntimeConfigPath\("grok"\) \}/);
+check("the built-in and the server list use all five runtime columns", () => {
+  const box = { module: { exports: {} } };
+  const compiled = require("esbuild").transformSync(model, { loader: "ts", format: "cjs" });
+  require("node:vm").runInNewContext(compiled.code, box);
+  const { CLI_RUNTIMES, CLI_LABEL, cliState, groupByName, groupItems } = box.module.exports;
+  assert.deepEqual([...CLI_RUNTIMES].map((id) => CLI_LABEL[id]), ["Claude CLI", "Codex CLI", "Grok Build", "Pi", "Antigravity"]);
+  const item = { name: "tickets", runtime: "codara", scope: "user", syncable: true, compatibility: "both", mcpTransport: "stdio" };
+  const group = (...copies) => groupByName(copies, "mcp")[0];
+  const local = group(item);
+  for (const cli of CLI_RUNTIMES) assert.equal(cliState(local, cli).kind, "ready", cli);
+  for (const cli of ["pi", "antigravity"]) {
+    const installed = group(item, { ...item, runtime: cli, readBy: [cli] });
+    assert.equal(cliState(installed, cli).kind, "reads");
+    assert.equal(groupItems(installed).length, 2);
+    assert.equal(cliState(group({ ...item, scope: "workspace" }), cli).kind, "blocked");
+  }
+  assert.equal(cliState(group({ ...item, mcpTransport: "sse" }), "antigravity").kind, "blocked");
+  assert.match(mcpSection, /CLI_RUNTIMES\.map\(\(runtime\) => \(\s*<BuiltinCliCell/);
+  assert.match(mcpSection, /CLI_RUNTIMES\.map\(\(runtime\) => \(\s*<CliCell/);
+  assert.match(mcpSection, /disabled=\{busy \|\| unavailable\}/);
+  assert.match(dialog, /\.installAsset\(source\.id, target\)/);
 });
 
 check("ticks and copy buttons are readable without the column header", () => {
   assert.match(mcpSection, /<VisuallyHidden>\{`\$\{label\}: set up`\}<\/VisuallyHidden>/);
-  assert.match(mcpSection, /aria-label=\{`Add \$\{group\.name\} to the \$\{label\}`\}/);
+  assert.match(mcpSection, /aria-label=\{\x60Add \$\{group\.name\} to \$\{cliName\(runtime\)\}\x60\}/);
   assert.match(mcpSection, /\{working \? "Adding" : "Add"\}/);
   assert.doesNotMatch(mcpSection, />\s*Copy\s*</);
 });
