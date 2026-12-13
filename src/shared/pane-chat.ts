@@ -13,6 +13,8 @@ export interface PaneChatTarget {
   sessionId: string | null;
   revision?: number;
   incremental?: boolean;
+  /** Terminal checks the foreground agent without reading a transcript. */
+  promptOnly?: boolean;
   /** Opaque cursor issued for this revision. Omit for the live tail. */
   before?: number;
   /** The closed subagent menu needs only titles and statuses. */
