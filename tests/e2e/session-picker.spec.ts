@@ -424,9 +424,14 @@ test("New session starts a fresh terminal or searches and resumes in the same di
     expect(await launchCommands(app)).toEqual([]);
 
     await page.getByRole("button", { name: "New session", exact: true }).click();
+    const agentTint = () => launcher.locator(".session-choice").evaluateAll(buttons =>
+      buttons.filter(button => getComputedStyle(button).boxShadow !== "none").map(button => button.textContent));
+    await page.mouse.move(2, 2);
     await expect(launcher.getByRole("button", { name: "Claude Code", exact: true })).toBeFocused();
+    await expect.poll(agentTint).toEqual(["Claude Code"]);
     await page.keyboard.press("ArrowDown");
     await expect(launcher.getByRole("button", { name: "Codex", exact: true })).toBeFocused();
+    await expect.poll(agentTint).toEqual(["Codex"]);
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("Enter");
     await expect(launcher).toHaveCount(0);
