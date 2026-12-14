@@ -2129,6 +2129,9 @@ workspace colours stay the default and the neutral palette is a choice.
   Indigo is the fixed `--theme-accent`. Folder icons, the working ring
   and the colour editor retain their workspace colours. Menus and
   dialogs keep their glass treatment.
+  Neutral tab faces separate neighbours even within a group. The terminal
+  uses soft charcoal for both its text grid and gutters. Chat uses a darker
+  canvas, with a brighter prompt and composer like the Codex desktop app.
 - No text loses contrast against what it had. The pictures spec in the same
   file (run with `LOOK_SHOTS`) writes the close-ups, the hover and press
   states and a contrast list per set to compare.

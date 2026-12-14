@@ -12,7 +12,7 @@
 .terminal-draft-resume { left: auto; }
 .terminal-draft {
   clip-path: inset(-20px -12px -12px);
-  box-shadow: 0 0 0 20px var(--bg);
+  box-shadow: 0 0 0 20px var(--terminal-bg);
 }
 .terminal-draft:focus-within { border-color: var(--accent); }
 .terminal-draft-row textarea:focus-visible { box-shadow: none; }

@@ -311,6 +311,10 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
       "the strip fits without scrolling",
     ).toBe(true);
 
+    await expect(page.locator('.spark-tabbar-scroll .spark-tab[aria-selected="true"]'))
+      .toHaveCSS("background-color", "rgb(57, 57, 57)");
+    await expect(page.locator('.spark-tabbar-scroll .spark-tab[aria-selected="false"]').first())
+      .toHaveCSS("background-color", "rgb(32, 32, 32)");
     // A new group from the tab menu opens its editor, focused on the name.
     await page.locator(tab(p1)).click({ button: "right" });
     await page.getByRole("button", { name: "Add to new group", exact: true }).click();
@@ -334,6 +338,9 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
     await expect.poll(async () => (await stripGroups(page))[0]?.members).toEqual([p1, p2, term]);
     await expect(page.locator(tab(p2))).toHaveAttribute("aria-describedby", `spark-tab-group-name-${review.id}`);
 
+    await page.mouse.move(4, 4);
+    await expect(page.locator(".spark-tab[data-tab-group]:not(.spark-tab--active)").first())
+      .toHaveCSS("background-color", "rgb(32, 32, 32)");
     // The label is shorter than its tabs. Their group line has to meet
     // across each gap without stepping up or down.
     const line = await page.locator(`[data-tab-group-chip="${review.id}"], [data-tab-group="${review.id}"]`).evaluateAll((nodes) =>

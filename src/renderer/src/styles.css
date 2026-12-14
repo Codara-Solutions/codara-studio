@@ -10,6 +10,7 @@
 
   /* Surfaces — warm-tinted neutrals (h ≈ 85, very low chroma) */
   --bg: #0e0d0b;
+  --terminal-bg: var(--bg);
   --panel: #171513;
   --panel-2: #201e1b;
   --panel-3: #292724;
@@ -461,22 +462,24 @@
   color-scheme: dark;
   --theme-accent: #818cf0;
 
-  --bg: #0f1011;
-  --panel: #090a0b;
-  --panel-2: #1b1c1f;
-  --panel-3: #27282c;
-  --ink: #ececef;
-  --ink-dim: #b5b6be;
-  --muted: #9b9ba5;
-  --muted-2: #93949e;
+  --bg: #181818;
+  --terminal-bg: #1c1d20;
+  --pane-toolbar-idle: 0.68;
+  --panel: #131313;
+  --panel-2: #242424;
+  --panel-3: #303030;
+  --ink: #f0f0f0;
+  --ink-dim: #bdbdbd;
+  --muted: #ababab;
+  --muted-2: #a4a4a4;
   --ok: #74be99;
   --danger: #ed8585;
   --info: #85b7e5;
   --warn: #dcaf70;
 
-  --rule: #232427;
-  --rule-strong: #36383d;
-  --rule-soft: #1b1c1f;
+  --rule: #303030;
+  --rule-strong: #444444;
+  --rule-soft: #292929;
   --hover: color-mix(in oklab, var(--ink) 4%, transparent);
   --hover-strong: color-mix(in oklab, var(--ink) 7%, transparent);
 
@@ -501,11 +504,19 @@
 
 /* Keep tab geometry fixed for the reorder planner. Each group member
    continues the colour line through the gap to its next neighbour. */
-:root[data-theme="graphite"] .spark-tab:not(.spark-tab--active, :hover, :active) {
-  background: transparent;
+:root[data-theme="graphite"] .spark-tab:not(.spark-tab--active, [data-preview-editor]) {
+  background: #202020;
+  border-color: var(--rule-soft);
+  color: var(--ink-dim);
+}
+:root[data-theme="graphite"] .spark-tab:hover:not(.spark-tab--active, [data-preview-editor]) {
+  background: var(--panel-3);
+  border-color: var(--rule-strong);
+  color: var(--ink);
 }
 :root[data-theme="graphite"] .spark-tab--active:not([data-preview-editor]) {
-  background: var(--panel-3);
+  background: #393939;
+  border-color: #505050;
 }
 :root[data-theme="graphite"] .spark-tab-group-chip {
   border-radius: var(--radius-control);
@@ -537,7 +548,7 @@
   text-transform: none;
 }
 :root[data-theme="graphite"] .spark-workspace-folder:not([data-workspace-group-id=""]) {
-  --group-surface: #151619;
+  --group-surface: #1e1e1e;
 }
 :root[data-theme="graphite"] .spark-workspace-folder-label {
   font-size: 11.5px;
@@ -570,12 +581,29 @@
   border-color: transparent;
 }
 :root[data-theme="graphite"] .pane-chat-editor {
-  border-radius: 14px;
+  border-radius: 20px;
+  background: #353535;
   box-shadow: none;
 }
+:root[data-theme="graphite"] .pane-chat-editor:not(:focus-within) { border-color: var(--rule-strong); }
+:root[data-theme="graphite"] .pane-chat-editor:focus-within { border-color: var(--muted-2); }
+:root[data-theme="graphite"] .pane-chat-editor textarea::placeholder { color: var(--ink-dim); }
 :root[data-theme="graphite"] .pane-chat-prompt {
-  border-radius: var(--terminal-pane-radius);
-  background: var(--panel-2);
+  border-radius: 16px;
+  background: var(--panel-3);
+}
+:root[data-theme="graphite"] .spark-pane-controls :is(.spark-pane-agent-status, .pane-delegates summary, .spark-pane-toolbar) {
+  border-radius: var(--radius-control);
+  background: #292a2e;
+  border-color: #404147;
+  box-shadow: none;
+}
+:root[data-theme="graphite"] .spark-pane-controls .spark-pane-toolbar {
+  background: #33343a;
+  border-color: #4c4e55;
+}
+:root[data-theme="graphite"] .spark-pane-controls :is(.pane-delegates summary:hover, .pane-delegates[open] summary) {
+  background: #37383e;
 }
 :root[data-theme="graphite"] :is(.settings-dialog-surface, .agent-capabilities-surface, .st-acct-picker, .st-acct-menu) {
   --st-faint: var(--muted);
@@ -1525,22 +1553,23 @@ a { color: inherit; }
   gap: 5px;
   padding: 0 9px 0 7px;
   margin-right: 2px;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ink-dim);
+  height: 24px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--ink);
   font-family: var(--font-sans);
   font-size: 11px;
   font-weight: 600;
 }
 
 .spark-tabbar-session:hover {
-  background: color-mix(in oklab, var(--accent) 18%, transparent);
-  color: var(--accent-text);
+  background: var(--panel-3);
+  border-color: color-mix(in srgb, var(--ink) 25%, var(--rule-strong));
 }
 
 .spark-tabbar-session:active {
-  background: color-mix(in oklab, var(--accent) 26%, transparent);
-  color: var(--accent-text);
+  background: color-mix(in srgb, var(--ink) 8%, var(--panel-3));
 }
 
 .spark-tabbar-picker {
@@ -1570,7 +1599,7 @@ a { color: inherit; }
   min-height: 0;
   overflow: hidden;
   border-radius: var(--terminal-pane-radius);
-  background: var(--bg);
+  background: var(--terminal-bg);
 }
 
 /* The status lets selections through to the terminal or transcript. */
@@ -1631,7 +1660,7 @@ a { color: inherit; }
   border: 1px solid var(--rule-soft);
   box-shadow: var(--shadow-2), var(--lift-hi);
   pointer-events: auto;
-  opacity: 0.52;
+  opacity: var(--pane-toolbar-idle, 0.52);
 }
 @media (prefers-reduced-motion: no-preference) {
   .spark-pane-toolbar { transition: opacity var(--motion-fast) var(--ease-out); }
@@ -1678,7 +1707,7 @@ a { color: inherit; }
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--bg);
+  background: var(--terminal-bg);
   font-family: var(--font-mono);
 }
 .xterm-host .xterm-viewport,
@@ -1691,6 +1720,7 @@ a { color: inherit; }
   /* FitAddon uses the host's border box. Keep insets outside that box
      so the last row and column fit at fractional cell sizes. */
   padding: 6px 9px;
+  background: var(--terminal-bg);
   container-type: inline-size;
 }
 
