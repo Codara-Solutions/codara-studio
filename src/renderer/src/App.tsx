@@ -190,7 +190,10 @@ import {
 import { createTerminalNotifySync } from "./tabs/terminalNotifySync";
 import {
   resolveEffectiveActiveId,
+  resolveTopStripActiveId,
   runOwnedTabRunId,
+  tabShortcutTarget,
+  workspaceStripTabs,
 } from "./tabs/workbenchRouting";
 import { basename } from "./path-utils";
 import { useGlobalShortcuts, type ShortcutHandlers } from "./shortcuts/useGlobalShortcuts";
@@ -5967,6 +5970,11 @@ export default function App() {
     [targetBrowserTabId],
   );
 
+  const switchTab = useCallback((position: number | "next" | "previous") => {
+    const target = tabShortcutTarget(visibleWorkbenchTabs, activeVisibleTabId, position);
+    if (target) tabs.setActiveTab(target);
+  }, [visibleWorkbenchTabs, activeVisibleTabId, tabs.setActiveTab]);
+
   const shortcutHandlers = useMemo<ShortcutHandlers>(
     () => ({
       "shortcuts.open": () => setShortcutsOpen((open) => !open),
@@ -6066,11 +6074,9 @@ export default function App() {
       "view.zoomOut": () => routeZoom("out") || window.spark.view.zoomBy(-1),
       "view.zoomReset": () => routeZoom("reset") || window.spark.view.setZoomLevel(0),
       "view.selectByIndex": (event) => {
-        const index = Number.parseInt(event.key, 10);
-        if (Number.isFinite(index) && index >= 1) {
-          const target = visibleWorkbenchTabs[index - 1];
-          if (target) tabs.setActiveTab(target.id);
-        }
+        const index = digitFromEvent(event);
+        if (index === null) return;
+        switchTab(index);
         // Keep the legacy event so any listener (e.g. right panel run
         // selector) can also respond.
         window.dispatchEvent(
@@ -6125,25 +6131,8 @@ export default function App() {
           if (tabsRef.current.tabs.some((tab) => tab.id === keepId)) tabs.setActiveTab(keepId);
         });
       },
-      "tab.cycleNext": () => {
-        // Tabs folded into a collapsed group are skipped, as in Chrome.
-        const cycle = visibleWorkbenchTabs.filter(
-          (tab) => !tab.group?.collapsed || tab.id === activeVisibleTabId,
-        );
-        if (!activeVisibleTabId || cycle.length === 0) return;
-        const idx = cycle.findIndex((tab) => tab.id === activeVisibleTabId);
-        const next = cycle[(Math.max(0, idx) + 1) % cycle.length];
-        if (next) tabs.setActiveTab(next.id);
-      },
-      "tab.cyclePrev": () => {
-        const cycle = visibleWorkbenchTabs.filter(
-          (tab) => !tab.group?.collapsed || tab.id === activeVisibleTabId,
-        );
-        if (!activeVisibleTabId || cycle.length === 0) return;
-        const idx = cycle.findIndex((tab) => tab.id === activeVisibleTabId);
-        const prev = cycle[(Math.max(0, idx) - 1 + cycle.length) % cycle.length];
-        if (prev) tabs.setActiveTab(prev.id);
-      },
+      "tab.cycleNext": () => switchTab("next"),
+      "tab.cyclePrev": () => switchTab("previous"),
       "terminal.focusNext": () => focusNextTerminal("workspace"),
       "terminal.focusNextAll": () => focusNextTerminal("all"),
       "tab.group": () => {
@@ -6299,6 +6288,7 @@ export default function App() {
       dispatchBrowserPoint,
       dispatchBrowserAction,
       handleSelectWorkspaceByIndex,
+      switchTab,
       tabs,
       visibleWorkbenchTabs,
       workspaceJump,
@@ -7676,11 +7666,6 @@ function isTabVisibleForRun(tab: Tab, activeRunId: string | null): boolean {
   );
 }
 
-// Each plan has its own tab. Its worker terminals stay inside the plan.
-function isTopStripTab(tab: Tab): boolean {
-  return tab.kind !== "chat" && (tab.kind === "runs" || !isRunOwnedTab(tab));
-}
-
 interface WorkspaceProps {
   tabs: ReturnType<typeof useTabs>;
   workspace: Workspace | null;
@@ -7937,9 +7922,6 @@ const Workspace = React.memo(function Workspace({
       .map((layout) => ({ ...layout, active: false })),
   ];
 
-  // Tabs the top strip renders: chat + workspace-level tabs only. Run-owned
-  // tabs (workers and Runs) are surfaced inside the chat
-  // panel's inner tab strip instead.
   // tabId -> the terminal cell lending it geometry. Derived from the pane
   // trees (the only source of truth), so a docked tab can never drift out of
   // sync with the grid it lives in.
@@ -7949,7 +7931,7 @@ const Workspace = React.memo(function Workspace({
   // second entry point would let the user "select" it into a full-window view
   // that hides the very grid it is sitting in.
   const topStripTabs = useMemo(
-    () => visibleTabs.filter((tab) => isTopStripTab(tab) && !dockIndex.has(tab.id)),
+    () => workspaceStripTabs(visibleTabs, dockIndex),
     [visibleTabs, dockIndex],
   );
   const topStripTabsRef = useRef(topStripTabs);
@@ -8018,14 +8000,10 @@ const Workspace = React.memo(function Workspace({
     },
     [activeRunId, tabs.tabs, setActiveTab, setActiveTerminalPane],
   );
-  const topStripActiveId = useMemo(() => {
-    const active = visibleTabs.find((tab) => tab.id === effectiveActiveId);
-    if (active?.kind === "terminal" && active.scope?.kind === "workers") {
-      const owner = active.scope.runId;
-      return topStripTabs.find((tab) => tab.kind === "runs" && tab.runId === owner)?.id ?? null;
-    }
-    return effectiveActiveId;
-  }, [effectiveActiveId, visibleTabs, topStripTabs]);
+  const topStripActiveId = useMemo(
+    () => resolveTopStripActiveId(effectiveActiveId, visibleTabs, topStripTabs),
+    [effectiveActiveId, visibleTabs, topStripTabs],
+  );
 
   const handleTabSelect = setActiveTab;
   const handleTabClose = useCallback(

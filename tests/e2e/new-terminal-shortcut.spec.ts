@@ -1,4 +1,4 @@
-import { expect, test, type ElectronApplication } from "@playwright/test";
+import { expect, test, type ElectronApplication, type Locator } from "@playwright/test";
 import { _electron as electron } from "playwright";
 import { createServer, type Server } from "node:http";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
@@ -73,6 +73,15 @@ test("Ctrl+T opens a new terminal tab from every part of the workbench", async (
 
     const terminals = page.locator(".spark-terminal-pane");
     const tabs = page.locator('[role="tab"][data-tab-id]');
+    const checkTabSwitch = async (target: Locator) => {
+      await expect(tabs.last()).toHaveAttribute("aria-selected", "true");
+      await page.keyboard.press(modKey("1"));
+      await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+      await page.keyboard.press("Control+PageUp");
+      await expect(tabs.last()).toHaveAttribute("aria-selected", "true");
+      await target.focus();
+      await expect(target).toBeFocused();
+    };
 
     const pressAndCheck = async (context: string, press = () => page.keyboard.press(modKey("t"))) => {
       const before = await terminals.count();
@@ -106,6 +115,7 @@ test("Ctrl+T opens a new terminal tab from every part of the workbench", async (
     await expect(composer).toBeVisible({ timeout: 15_000 });
     await composer.focus();
     await expect(composer).toBeFocused();
+    await checkTabSwitch(composer);
     await pressAndCheck("agent chat composer");
 
     // A file editor.
@@ -116,6 +126,7 @@ test("Ctrl+T opens a new terminal tab from every part of the workbench", async (
     await expect(editor).toBeVisible({ timeout: 15_000 });
     await editor.click();
     await expect(editor).toBeFocused();
+    await checkTabSwitch(editor);
     await pressAndCheck("file editor");
 
     // The workspace rail.
@@ -144,6 +155,11 @@ test("Ctrl+T opens a new terminal tab from every part of the workbench", async (
     await request("preview.navigate", { url: `${pageUrl}plain` });
     await request("preview.wait_for", { selector: "#field" });
     const browserTabId = (await tabIds()).find((id) => !tabsBeforeBrowser.includes(id));
+    await guestPress("Plain page", "1")();
+    await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Control+PageUp");
+    await expect(tabs.last()).toHaveAttribute("data-tab-id", browserTabId ?? "");
+    await expect(tabs.last()).toHaveAttribute("aria-selected", "true");
     await pressAndCheck("browser tab (plain page)", guestPress("Plain page"));
     await request("preview.navigate", { url: pageUrl });
     await request("preview.wait_for", { selector: "#field" });

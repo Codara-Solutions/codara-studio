@@ -130,9 +130,11 @@
   /* Motion */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);          /* expo-ish out  */
   --ease-out-fast: cubic-bezier(0.32, 0.72, 0, 1);     /* swift settle  */
-  --motion-fast: 120ms;
-  --motion: 200ms;
-  --motion-slow: 360ms;
+  --motion-fast: 110ms;
+  --motion: 180ms;
+  --motion-slow: 320ms;
+  --motion-lift: 275ms;
+  --ease-lift: cubic-bezier(0.25, 1.3, 0.35, 1);
 
   /* Surface treatments. Neutral-led blends use OKLab, not OKLCH. Dracula's
      low-chroma purple panels and warm near-white ink sit on opposite sides of
@@ -1918,6 +1920,99 @@ a { color: inherit; }
 }
 @media (prefers-reduced-motion: reduce) {
   .spark-activity-spin { animation: none; }
+}
+
+/* A lift belongs to the item being handled. Keep the terminal, editor
+   and their scrolling content stationary, including on rapid key repeats. */
+@keyframes studio-lift {
+  from { translate: 0 3px; scale: .975; }
+  to { translate: 0 0; scale: 1; }
+}
+
+@keyframes studio-reveal {
+  from { opacity: 0; translate: 0 var(--reveal-from, 5px); scale: .99; }
+  to { opacity: 1; translate: 0 0; scale: 1; }
+}
+
+@keyframes studio-slot {
+  from { scale: .96; }
+  to { scale: 1; }
+}
+
+@keyframes studio-drawer {
+  from { opacity: .6; translate: var(--drawer-from) 0; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .spark-tab--active:not([data-link-flash]),
+  .spark-rail-row[data-active="true"] .spark-workspace-tile,
+  .spark-segmented-item.is-selected {
+    animation: studio-lift var(--motion-lift) var(--ease-lift);
+  }
+
+  /* Keep the drop target and its neighbours in step. The slot itself
+     does not overshoot when the pointer crosses several items. */
+  .spark-tabbar-scroll--reordering,
+  .spark-workspace-list--reordering {
+    --motion: 210ms;
+    --ease-out-fast: cubic-bezier(.2, .8, .2, 1);
+  }
+  .spark-tab-reorder-ghost--visible,
+  .spark-workspace-reorder-ghost--visible {
+    animation: studio-slot var(--motion-lift) var(--ease-lift);
+  }
+  .workspace-folder-chevron {
+    transition: transform var(--motion) var(--ease-lift);
+  }
+
+  .session-choice .ss-mark-icon,
+  :is(.spark-icon-btn, .spark-tab__close, .spark-tabbar-session) > svg {
+    transition: scale var(--motion) var(--ease-lift);
+  }
+  .session-choice:enabled:active .ss-mark-icon,
+  :is(.spark-icon-btn, .spark-tab__close, .spark-tabbar-session):enabled:active > svg {
+    scale: .9;
+    transition-duration: 65ms;
+  }
+
+  .studio-shell [role="separator"] > [aria-hidden] {
+    transition: opacity var(--motion-fast) var(--ease-out), scale var(--motion) var(--ease-lift);
+  }
+  .studio-shell [role="separator"][aria-orientation="horizontal"]:is(:hover, :focus-visible) > [aria-hidden] {
+    scale: 1.15 1;
+  }
+  .studio-shell [role="separator"][aria-orientation="vertical"]:is(:hover, :focus-visible) > [aria-hidden] {
+    scale: 1 1.15;
+  }
+
+  .studio-shell:not([data-docked-left]) [data-responsive-panel="left"] { --drawer-from: -12px; }
+  .studio-shell:not([data-docked-right]) [data-responsive-panel="right"] { --drawer-from: 12px; }
+  .studio-shell:not([data-docked-left]) [data-responsive-panel="left"],
+  .studio-shell:not([data-docked-right]) [data-responsive-panel="right"] {
+    animation: studio-drawer var(--motion) var(--ease-out);
+  }
+
+  /* Backwards fill releases the compositing layer after entry, so glass
+     can sample the window and fixed children use the viewport again. */
+  .ss-dialog-layer > :is(.session-dialog, .ss-dialog),
+  .session-results[open] {
+    animation: studio-reveal var(--motion-lift) var(--ease-lift) backwards;
+  }
+
+  :is(.tab-strip-menu, .spark-tabbar-picker, .nc-panel, .spark-pane-controls .pane-delegates > ul) {
+    --reveal-from: -2px;
+    transform-origin: center top;
+  }
+  :is(.pane-command-menu, .pane-chat .pane-delegates > ul, .keep-awake-popover, .usage-pop, .system-activity) {
+    --reveal-from: 2px;
+    transform-origin: center bottom;
+  }
+  .tab-strip-menu, .spark-tabbar-picker, .nc-panel[role], .pane-delegates > ul,
+  .pane-command-menu, .spark-menu.keep-awake-popover, .usage-pop, .system-activity,
+  .result-request-menu, .pane-chat-notice, .pane-chat-latest {
+    animation: studio-reveal var(--motion) var(--ease-out) backwards;
+  }
 }
 
 /* ── Reduced motion ─────────────────────────────────────────────────────────
@@ -3823,8 +3918,10 @@ a { color: inherit; }
      fine so they're untouched. Opaque mode (data-glass="off" / reduced
      transparency) is outside this gate and keeps its animations — no lens to
      break there. */
+  /* These dialog surfaces use plain blur above. Their entry motion can
+     run on the card, keeping the scrim and the rest of the window still. */
   html:not([data-glass="off"]) .spark-glass,
-  html:not([data-glass="off"]) .spark-glass--strong,
+  html:not([data-glass="off"]) .spark-glass--strong:not(:where(.spark-overlay-surface:is(.ss-dialog, .session-dialog, .session-results, .pane-command-menu))),
   html:not([data-glass="off"]) .spark-menu {
     animation: none !important;
   }

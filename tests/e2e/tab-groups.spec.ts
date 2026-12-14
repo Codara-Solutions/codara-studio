@@ -392,6 +392,13 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
     await expect(chip).toHaveAttribute("aria-expanded", "false");
     await expect(chip.locator(".spark-tab-group-chip__count")).toHaveText("3");
     for (const id of [p1, p2, term]) await expect(page.locator(tab(id))).toHaveCount(0);
+    // Numbers follow the visible tabs, skipping the chip and its members.
+    const visible = await stripIds(page);
+    expect(visible.indexOf(p3)).toBe(1);
+    await page.locator(tab(visible[0])).click();
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+2" : "Control+2");
+    await expect(page.locator(tab(p3))).toHaveAttribute("aria-selected", "true");
+    await expect(chip).toHaveAttribute("aria-expanded", "false");
     await chip.focus();
     await page.keyboard.press("Enter");
     await expect(chip).toHaveAttribute("aria-expanded", "true");

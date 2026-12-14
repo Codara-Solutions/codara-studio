@@ -153,6 +153,10 @@ On a layout without [ and ] keys, rebind back and forward in Keybindings.
 
 ### Tabs
 
+Number shortcuts and Ctrl+PageDown / Ctrl+PageUp follow the visible tabs in the
+current workspace. A split takes one number. Collapsed groups take none.
+Hover a tab to see its shortcut. Ctrl+Tab moves between terminal panes.
+
 | Action | Default | Command id |
 |---|---|---|
 | Switch to tab 1 to 9 | Mod+1 ... Mod+9 (fixed; on macOS Cmd only, since Ctrl+1 ... Ctrl+9 open pinned numbers) | `view.selectByIndex` |
@@ -163,8 +167,8 @@ On a layout without [ and ] keys, rebind back and forward in Keybindings.
 | New whiteboard | Mod+Shift+W | `tab.newWhiteboard` |
 | Close active tab | Mod+W | `tab.close` |
 | Close other tabs | Mod+Alt+T | `tab.closeOthers` |
-| Cycle to next tab | Ctrl+PageDown | `tab.cycleNext` |
-| Cycle to previous tab | Ctrl+PageUp | `tab.cyclePrev` |
+| Next tab in this workspace | Ctrl+PageDown | `tab.cycleNext` |
+| Previous tab in this workspace | Ctrl+PageUp | `tab.cyclePrev` |
 | Group active tab (or edit its group) | (unbound) | `tab.group` |
 | Remove active tab from its group | (unbound) | `tab.ungroup` |
 

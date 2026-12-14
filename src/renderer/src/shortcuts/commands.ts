@@ -444,7 +444,7 @@ export const COMMANDS: Command[] = [
   },
   {
     id: "tab.cycleNext",
-    label: "Cycle to next tab",
+    label: "Next tab in this workspace",
     group: "Tabs",
     // Ctrl+PageDown / Ctrl+PageUp, the tab chords of Chrome, Firefox and
     // VS Code. Ctrl+Tab steps through terminal panes instead.
@@ -452,7 +452,7 @@ export const COMMANDS: Command[] = [
   },
   {
     id: "tab.cyclePrev",
-    label: "Cycle to previous tab",
+    label: "Previous tab in this workspace",
     group: "Tabs",
     defaultChords: [ctrl("PageUp")],
   },

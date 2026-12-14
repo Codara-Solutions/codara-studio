@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { commandAriaKeys, commandKeys } from "../../shortcuts/bindings";
+import { chordToAria, chordToDisplay } from "../../shortcuts/chord";
+import { commandAriaKeys, commandKeys, tabPositionChord } from "../../shortcuts/bindings";
 import { useBindingTable } from "../../shortcuts/BindingTableContext";
 import type { CommandId } from "../../shortcuts/commands";
 import { createTipTimer } from "./tooltip-timing";
@@ -40,6 +41,17 @@ export function useTip(label: string, command?: CommandId): TipProps {
       title: "",
     };
   }, [label, command, table]);
+}
+
+export function useTabTip(label: string, position: number): TipProps {
+  const table = useBindingTable();
+  const chord = useMemo(() => tabPositionChord(table, position), [table, position]);
+  return {
+    [TIP_ATTR]: label,
+    [KEYS_ATTR]: chord && chordToDisplay(chord).join(" "),
+    "aria-keyshortcuts": chord && chordToAria(chord),
+    title: "",
+  };
 }
 
 const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"]);
@@ -166,7 +178,7 @@ export default function TooltipHost() {
   const label = target.getAttribute(TIP_ATTR) ?? "";
   const keys = target.getAttribute(KEYS_ATTR)?.split(" ").filter(Boolean) ?? [];
   return createPortal(
-    <div ref={tipRef} className="spark-tip" aria-hidden data-testid="tooltip">
+    <div ref={tipRef} className="spark-tip" aria-hidden data-testid="tooltip" data-tab-tip={target.hasAttribute("data-tab-id") || undefined}>
       <span className="spark-tip__label">{label}</span>
       {keys.length > 0 && (
         <span className="spark-tip__keys">
