@@ -258,14 +258,18 @@ test("the Firefox extension pairs, shares a tab with agents, and reads, acts on 
     // which asks Firefox for that site at the same click. The user says no:
     // the tab is shared, agents get a plain error, and turning sharing off
     // and on again does not ask again.
+    // A Firefox tab's id says firefox; the chrome: id an extension up to 0.1.6 showed names the same tab.
     await expect(request("preview.snapshot", { tabId: `chrome:${accountTab}` })).rejects.toThrow(/is not shared with agents/);
-    const tabId = `chrome:${accountTab}`;
+    const tabId = `firefox:${accountTab}`;
+    await expect(request("preview.snapshot", { tabId })).rejects.toThrow(/is not shared with agents/);
     await firefox.click(popup, "#share-tab");
     await firefox.answerPermissionQuestion(false);
     await expect.poll(async () => {
       const { tabs } = await request("preview.list");
       return tabs.filter((tab: { kind?: string }) => tab.kind === "chrome").map((tab: { id: string; title: string }) => [tab.id, tab.title]);
     }, { timeout: 15_000 }).toEqual([[tabId, "Page account"]]);
+    // The popup shows the id Codara lists, for the user to copy.
+    await expect.poll(() => firefox!.evaluate<string>(popup, "document.querySelector('#tab-id').textContent"), { timeout: 15_000 }).toBe(tabId);
     await expect(request("preview.snapshot", { tabId })).rejects.toThrow(/The user did not allow Codara to use 127\.0\.0\.1 in Firefox/);
     // Shared, but the site not allowed: the card says it is connected and still names what the popup asks.
     await expect(card).toHaveAttribute("data-chrome-connect", "done");
@@ -493,13 +497,13 @@ test("the Firefox extension pairs, shares a tab with agents, and reads, acts on 
       return tabs.filter((tab: { kind?: string }) => tab.kind === "chrome").map((tab: { id: string }) => tab.id).sort();
     };
     await firefox.evaluate(popup, `browser.runtime.sendMessage({ type: "setReach", reach: "window", tabId: ${accountTab}, windowId: ${windowId} })`);
-    await expect.poll(chromeTabs, { timeout: 15_000 }).toEqual([`chrome:${accountTab}`, `chrome:${elsewhereTab}`].sort());
+    await expect.poll(chromeTabs, { timeout: 15_000 }).toEqual([`firefox:${accountTab}`, `firefox:${elsewhereTab}`].sort());
     await firefox.evaluate(popup, `browser.runtime.sendMessage({ type: "setReach", reach: "all", tabId: ${accountTab}, windowId: ${windowId} })`);
-    await expect.poll(chromeTabs, { timeout: 15_000 }).toEqual([`chrome:${accountTab}`, `chrome:${elsewhereTab}`, `chrome:${otherWindowTab}`].sort());
+    await expect.poll(chromeTabs, { timeout: 15_000 }).toEqual([`firefox:${accountTab}`, `firefox:${elsewhereTab}`, `firefox:${otherWindowTab}`].sort());
     // What the extension sent: the blocked tab only as blocked, with no address or title.
     const received = (await linkState(codara)).browsers[0].tabs as { id: string; url: string; title: string; blocked: boolean }[];
-    expect(received.find((tab) => tab.id === `chrome:${blockedTab}`)).toMatchObject({ blocked: true, url: "", title: "" });
-    expect(received.map((tab) => tab.id).sort()).toEqual([`chrome:${accountTab}`, `chrome:${blockedTab}`, `chrome:${elsewhereTab}`, `chrome:${otherWindowTab}`].sort());
+    expect(received.find((tab) => tab.id === `firefox:${blockedTab}`)).toMatchObject({ blocked: true, url: "", title: "" });
+    expect(received.map((tab) => tab.id).sort()).toEqual([`firefox:${accountTab}`, `firefox:${blockedTab}`, `firefox:${elsewhereTab}`, `firefox:${otherWindowTab}`].sort());
     expect(JSON.stringify(received)).not.toMatch(/localhost|Page bank|moz-extension|about:/);
 
     // A real Firefox restart on the same profile removes the temporary

@@ -90,9 +90,11 @@ export async function resolveBrowserTarget(params: Record<string, unknown>): Pro
   const kind: BrowserTargetKind = ref?.kind ?? "preview";
   const backend = backends.get(kind);
   if (!backend) {
-    if (kind === "chrome") {
+    if (ref?.kind === "chrome") {
       throw new BrowserTabRefError(
-        "No Chrome browser is connected to Codara. Install the Codara extension in Chrome and connect it, then use the chrome: ids codara_preview_list returns.",
+        ref.word === "firefox"
+          ? "Firefox is not connected to Codara. Add the Codara extension to Firefox (Settings, Browser) and connect it, then use the firefox: ids codara_preview_list returns."
+          : "No Chrome browser is connected to Codara. Install the Codara extension in Chrome and connect it, then use the chrome: ids codara_preview_list returns.",
       );
     }
     throw new Error("Codara's browser is not ready yet. Retry in a moment.");

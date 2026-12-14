@@ -172,7 +172,8 @@ workspace on screen.
 
 Every browser tool takes a `tabId`: a Codara tab's id as `codara_preview_list`
 returns it (`preview:<id>` is accepted too), or `chrome:<tabId>` for a tab of
-the user's own Chrome reached through the Codara extension. Without a
+the user's own Chrome reached through the Codara extension (`firefox:<tabId>`
+for a tab of their Firefox; either word finds the tab). Without a
 `tabId` a call uses the caller's own Codara tab, never a Chrome tab, and an
 imported pull request's run may not use Chrome tabs at all. Every result that
 acted on one tab names it in a `tabId` field, so an agent that called without
@@ -290,7 +291,7 @@ works on a tab the user shared from the extension's popup: the snapshot's
 and resize behave as on a Codara tab, with the user's signed-in sessions.
 `codara_preview_list` adds the shared tabs (`kind: "chrome"`) after Codara's
 own. With two browsers paired, ids carry the browser:
-`chrome:<linkId>/<tabId>`.
+`chrome:<linkId>/<tabId>`, or `firefox:<linkId>/<tabId>` for a Firefox tab.
 
 - A tab that is not shared, a tab on the extension's blocked-sites list and
   browser pages are refused with a message saying why; so is navigating a

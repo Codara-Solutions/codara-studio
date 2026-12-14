@@ -24,18 +24,33 @@ const ROOT = path.resolve(__dirname, "..");
   assert.equal(lib.parseTabRef("  "), null);
   assert.deepEqual(lib.parseTabRef("tab-1"), { kind: "preview", tabId: "tab-1" });
   assert.deepEqual(lib.parseTabRef("preview:tab-1"), { kind: "preview", tabId: "tab-1" });
-  assert.deepEqual(lib.parseTabRef("chrome:42"), { kind: "chrome", tabId: 42, linkId: null });
-  assert.deepEqual(lib.parseTabRef("Chrome:Edge-2/42"), { kind: "chrome", tabId: 42, linkId: "edge-2" });
-  for (const bad of ["chrome:", "chrome:abc", "chrome:1/2/3", "chrome:-x/5", "chrome:42abc"]) {
+  assert.deepEqual(lib.parseTabRef("chrome:42"), { kind: "chrome", tabId: 42, linkId: null, word: "chrome" });
+  assert.deepEqual(lib.parseTabRef("Chrome:Edge-2/42"), { kind: "chrome", tabId: 42, linkId: "edge-2", word: "chrome" });
+  // A Firefox tab's id names the same kind of tab under its own word.
+  assert.deepEqual(lib.parseTabRef("firefox:1"), { kind: "chrome", tabId: 1, linkId: null, word: "firefox" });
+  assert.deepEqual(lib.parseTabRef(" Firefox:Home-3/42 "), { kind: "chrome", tabId: 42, linkId: "home-3", word: "firefox" });
+  for (const bad of ["chrome:", "chrome:abc", "chrome:1/2/3", "chrome:-x/5", "chrome:42abc", "firefox:", "firefox:abc", "firefox:1/2/3", "firefox:42abc"]) {
     assert.throws(() => lib.parseTabRef(bad), lib.BrowserTabRefError, bad);
   }
-  for (const ref of [{ kind: "preview", tabId: "tab-1" }, { kind: "chrome", tabId: 42, linkId: null }, { kind: "chrome", tabId: 7, linkId: "brave" }]) {
+  assert.throws(() => lib.parseTabRef("firefox:abc"), /not a Firefox tab id.*firefox:123/);
+  assert.throws(() => lib.parseTabRef("chrome:abc"), /not a Chrome tab id.*chrome:123/);
+  for (const ref of [
+    { kind: "preview", tabId: "tab-1" },
+    { kind: "chrome", tabId: 42, linkId: null, word: "chrome" },
+    { kind: "chrome", tabId: 7, linkId: "brave", word: "chrome" },
+    { kind: "chrome", tabId: 1, linkId: null, word: "firefox" },
+    { kind: "chrome", tabId: 7, linkId: "home", word: "firefox" },
+  ]) {
     assert.deepEqual(lib.parseTabRef(lib.formatTabRef(ref)), ref, "ids round-trip");
   }
+  assert.equal(lib.formatTabRef({ kind: "chrome", tabId: 3, linkId: null }), "chrome:3", "a ref without a word is a Chrome id");
   assert.equal(lib.isChromeTabRef(" chrome:1"), true);
+  assert.equal(lib.isChromeTabRef(" Firefox:1"), true);
+  assert.equal(lib.isChromeTabRef("firefox:not-an-id"), true, "a malformed id of the user's browser is still one");
   assert.equal(lib.isChromeTabRef("tab-1"), false);
 
   await assert.rejects(lib.resolveBrowserTarget({ tabId: "chrome:5" }), /No Chrome browser is connected/);
+  await assert.rejects(lib.resolveBrowserTarget({ tabId: "firefox:5" }), /Firefox is not connected to Codara.*firefox: ids/);
   await assert.rejects(lib.resolveBrowserTarget({}), /not ready/);
   const resolved = [];
   const fakeTarget = (kind, ref) => ({ kind, ref, session: null, workspaceId: null });
@@ -44,7 +59,8 @@ const ROOT = path.resolve(__dirname, "..");
   assert.equal((await lib.resolveBrowserTarget({ workspaceId: "ws" })).ref, "default", "no tabId is the caller's own Codara tab, never Chrome");
   assert.equal((await lib.resolveBrowserTarget({ tabId: "tab-3" })).ref, "tab-3");
   assert.equal((await lib.resolveBrowserTarget({ tabId: "chrome:9" })).ref, "chrome:9");
-  assert.deepEqual(resolved.map(([kind]) => kind), ["preview", "preview", "chrome"]);
+  assert.equal((await lib.resolveBrowserTarget({ tabId: "firefox:9" })).ref, "firefox:9", "a firefox: id goes to the same backend");
+  assert.deepEqual(resolved.map(([kind]) => kind), ["preview", "preview", "chrome", "chrome"]);
   offChrome();
   await assert.rejects(lib.resolveBrowserTarget({ tabId: "chrome:9" }), /No Chrome browser is connected/, "a disconnected link unregisters");
   offPreview();

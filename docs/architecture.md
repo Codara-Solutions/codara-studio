@@ -135,8 +135,9 @@ two ways:
   same caller identity an MCP call carries.
 
 The browser tools address tabs through one interface (`src/main/browser/`):
-`tab-ref.ts` parses the `tabId` (a Codara tab, or `chrome:<tabId>` for a tab
-of the user's Chrome reached through the Codara extension) and `targets.ts`
+`tab-ref.ts` parses the `tabId` (a Codara tab, or `chrome:<tabId>` or
+`firefox:<tabId>` for a tab of the user's own browser reached through the
+Codara extension) and `targets.ts`
 resolves it to a `BrowserTarget` whose backend owns a shared DevTools
 protocol session (`cdp-session.ts`: ref-counted domains, re-attach after
 navigations and renderer swaps, bounded event buffers that record console

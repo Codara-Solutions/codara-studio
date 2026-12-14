@@ -1,0 +1,5 @@
+# The Firefox add-on is assembled from these files, and each version's bytes
+# are recorded (extensions/firefox/versions.json) and patched by exact text
+# (extensions/firefox/shared.json), so a checkout must hold the same bytes on
+# every platform: with core.autocrlf on Windows the assembly failed.
+extensions/** text=auto eol=lf

@@ -17,7 +17,8 @@ Typical first call:
 
 ## browser
 - browser.tab(id?) -> Tab. No id: this session's own tab (opened by the first
-  goto). An id from browser.tabs() or "chrome:<id>" drives that tab.
+  goto). An id from browser.tabs(), "chrome:<id>" or "firefox:<id>" drives
+  that tab.
 - await browser.tabs() -> [{ id, kind, title, url, group, isActive }]
 - await browser.chrome.status(); await browser.chrome.open(url, { group }) -> Tab
   (the user's own Chrome, through the Codara extension; blocked sites refuse)

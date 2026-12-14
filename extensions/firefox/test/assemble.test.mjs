@@ -26,6 +26,10 @@ export function run() {
   const popup = entries.find((entry) => entry.name === "popup.js").data.toString("utf8");
   assert.ok(!popup.includes("Chrome Web Store"), "the popup does not talk about Chrome in Firefox");
   assert.ok(popup.includes("Firefox does not let extensions work on this page"));
+  // A Firefox tab's id says firefox, in the popup and in the errors agents read; Chrome's keeps its own.
+  const policy = entries.find((entry) => entry.name === "lib/policy.js").data.toString("utf8");
+  assert.ok(policy.includes("return `firefox:${tabId}`;") && !policy.includes("return `chrome:${tabId}`;"), "tab ids are firefox:<id> in Firefox");
+  assert.ok(readFileSync(join(CHROME_DIR, "lib", "policy.js"), "utf8").includes("return `chrome:${tabId}`;"), "Chrome's own file is untouched");
 
   // Every file the manifest names and every relative import is there.
   const manifest = JSON.parse(readFileSync(join(FIREFOX_DIR, "manifest.json"), "utf8"));

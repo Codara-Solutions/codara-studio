@@ -81,7 +81,7 @@ export async function chromeLinkTool(params: Record<string, unknown>, _method: s
     case "close":
     case "activate": {
       const ref = parseTabRef(params.tabId);
-      if (ref?.kind !== "chrome") throw new PreviewToolParamsError(`${action} needs the tabId of a Chrome tab, such as chrome:123.`);
+      if (ref?.kind !== "chrome") throw new PreviewToolParamsError(`${action} needs the tabId of a Chrome tab, such as chrome:123, or of a Firefox tab, such as firefox:123.`);
       // A repeated close finds the tab gone, which is what it asked for; a
       // tab that was never there, or is only unshared, is still an error.
       if (action === "close" && backend.goneReason(ref) === "closed") return { ok: true, tabId: formatTabRef(ref), action, alreadyClosed: true };

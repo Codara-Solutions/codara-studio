@@ -8,6 +8,7 @@ import type { PointInspection } from "../../../shared/point-format";
 import type { PointRegionInput } from "../../../shared/preview-point";
 import type { IpcHandle } from "../../ipc";
 import { writeBrowserArtifact } from "../artifacts";
+import { isChromeTabRef } from "../tab-ref";
 import { resolveBrowserTarget } from "../targets";
 import { inspectPage, MAX_INSPECTED_ELEMENTS, MAX_REGIONS, type PointInspectRequest } from "./inspect";
 
@@ -41,7 +42,7 @@ function finiteRegion(value: unknown): PointRegionInput | null {
 export async function inspectFromRenderer(request: PointInspectIpcRequest): Promise<PointInspection> {
   const workspaceId = typeof request?.workspaceId === "string" ? request.workspaceId : "";
   const tabId = typeof request?.tabId === "string" ? request.tabId : "";
-  if (!workspaceId || !tabId || /^chrome:/i.test(tabId)) throw new Error("Pick from a Codara browser tab in an open workspace.");
+  if (!workspaceId || !tabId || isChromeTabRef(tabId)) throw new Error("Pick from a Codara browser tab in an open workspace.");
   const selectors = Array.isArray(request.selectors) ? request.selectors.filter((s): s is string => typeof s === "string").slice(0, MAX_INSPECTED_ELEMENTS) : [];
   const regions = Array.isArray(request.regions)
     ? request.regions.map(finiteRegion).filter((r): r is PointRegionInput => r !== null).slice(0, MAX_REGIONS)

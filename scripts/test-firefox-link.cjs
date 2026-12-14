@@ -164,8 +164,13 @@ function firefoxClient(LinkClient, port, { uuid = UUID, capabilities = { cdp: ["
   const unregister = lib.registerBrowserBackend(backend);
   firefox.client.send({ type: "tabs", allowOpen: false, tabs: [{ tabId: 5, windowId: 1, url: "https://mail.example/", title: "Mail", active: true, attached: false, blocked: false, storage: false, openedByAgent: false }] });
   await until(() => link.tabs.size === 1, "the tab list");
-  assert.deepEqual((await backend.list()).map((tab) => [tab.id, tab.browser]), [["chrome:5", "Firefox"]]);
-  const target = await lib.resolveBrowserTarget({ tabId: "chrome:5" });
+  assert.deepEqual((await backend.list()).map((tab) => [tab.id, tab.browser]), [["firefox:5", "Firefox"]], "a Firefox tab's id says firefox");
+  const target = await lib.resolveBrowserTarget({ tabId: "firefox:5" });
+  assert.equal(target.ref, "firefox:5");
+  // The id an extension up to 0.1.6 showed for the same tab still finds it, and is answered under the tab's own word.
+  assert.equal((await lib.resolveBrowserTarget({ tabId: "chrome:5" })).ref, "firefox:5");
+  assert.equal((await lib.resolveBrowserTarget({ tabId: "chrome:5" })).session, target.session, "one session per tab, whichever word named it");
+  await assert.rejects(lib.resolveBrowserTarget({ tabId: "firefox:77" }), /firefox:77 is not shared with agents, or it is closed\. Shared Firefox tabs: firefox:5 /);
   await assert.rejects(target.evaluate("6 * 7"), /Runtime\.evaluate is not available in Firefox/);
   await assert.rejects(target.session.send("Tracing.start", {}), /Tracing\.start is not available in Firefox/);
   await until(() => firefox.requests.some((request) => request.type === "cdp" && request.method === "Runtime.enable"), "the recorders' domains");
@@ -178,13 +183,13 @@ function firefoxClient(LinkClient, port, { uuid = UUID, capabilities = { cdp: ["
   // tool otherwise answers itself.
   firefox.client.send({ type: "tabs", allowOpen: false, tabs: [5, 6].map((tabId) => ({ tabId, windowId: 1, url: `https://mail.example/${tabId}`, title: "Mail", active: tabId === 5, attached: false, blocked: false, storage: false, openedByAgent: false })) });
   await until(() => link.tabs.size === 2, "the second tab");
-  const refusing = await lib.resolveBrowserTarget({ tabId: "chrome:6" });
+  const refusing = await lib.resolveBrowserTarget({ tabId: "firefox:6" });
   await until(() => firefox.requests.some((request) => request.type === "attach" && request.tabId === 6), "the refused attach");
   await until(() => refusing.session.unavailableReason, "the attach error");
   await assert.rejects(refusing.evaluate("1"), /Runtime\.evaluate is not available in Firefox/);
   await assert.rejects(refusing.session.enable("DOM"), /DOM\.enable is not available in Firefox/);
   const cdpTool = (tabId, method) => lib.cdpPreviewTools["preview.cdp"].run({ tabId, method, params: {}, callerPaneId: "pane-a", workspaceId: "ws-1" }, "preview.cdp", {});
-  for (const tabId of ["chrome:5", "chrome:6"]) {
+  for (const tabId of ["firefox:5", "firefox:6", "chrome:5"]) {
     await assert.rejects(cdpTool(tabId, "DOM.enable"), /DOM\.enable is not available in Firefox/, tabId);
     await assert.rejects(cdpTool(tabId, "DOM.disable"), /DOM\.disable is not available in Firefox/, tabId);
   }
@@ -229,6 +234,21 @@ function firefoxClient(LinkClient, port, { uuid = UUID, capabilities = { cdp: ["
   const chromeLink = await until(() => server.links()[0], "the Chrome link");
   assert.equal(chromeLink.extensionKind, "chromium");
   assert.equal(chromeLink.answers("Tracing.start"), true, "a Chromium extension relays every command");
+
+  // With Chrome and Firefox both connected, each tab's id carries its
+  // browser's link under its own word, and a bare number both have is refused.
+  void firefox.client.connect();
+  await until(() => server.links().length === 2 && chromium.status.state === "connected", "both browsers connected");
+  const firefoxLink = server.links().find((entry) => entry.extensionKind === "firefox");
+  const oneTab = { type: "tabs", allowOpen: false, tabs: [{ tabId: 7, windowId: 1, url: "https://mail.example/", title: "Mail", active: true, attached: false, blocked: false, storage: false, openedByAgent: false }] };
+  firefox.client.send(oneTab);
+  chromium.send(oneTab);
+  await until(() => firefoxLink.tabs.has(7) && chromeLink.tabs.has(7), "both tab lists");
+  assert.deepEqual((await backend.list()).map((tab) => tab.id).sort(), [`chrome:${chromeLink.linkId}/7`, `firefox:${firefoxLink.linkId}/7`].sort());
+  assert.equal((await lib.resolveBrowserTarget({ tabId: `firefox:${firefoxLink.linkId}/7` })).ref, `firefox:${firefoxLink.linkId}/7`);
+  await assert.rejects(lib.resolveBrowserTarget({ tabId: "firefox:7" }), /Several connected browsers have a tab 7\. Use the full id from codara_preview_list, such as (?:chrome|firefox):[a-z0-9-]+\/7\./);
+  await assert.rejects(lib.resolveBrowserTarget({ tabId: `firefox:${firefoxLink.linkId}/99` }), /is not shared with agents, or it is closed\. Shared browser tabs: /);
+  firefox.client.disconnect("idle");
   chromium.disconnect("idle");
 
   unregister();

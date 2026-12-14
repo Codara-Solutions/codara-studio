@@ -96,9 +96,14 @@ export class ChromeTargetBackend implements BrowserTargetBackend {
 
   constructor(private readonly source: ChromeLinkSource) {}
 
-  /** The id agents pass back: the bare tab id while one browser is connected. */
+  /** The id agents pass back: the bare tab id while one browser is connected, under the word of the tab's browser. */
   refFor(link: ChromeLink, tabId: number): string {
-    return formatTabRef({ kind: "chrome", tabId, linkId: this.source.links().length > 1 ? link.linkId : null });
+    return formatTabRef({
+      kind: "chrome",
+      tabId,
+      linkId: this.source.links().length > 1 ? link.linkId : null,
+      word: link.extensionKind === "firefox" ? "firefox" : "chrome",
+    });
   }
 
   async list(): Promise<ChromeTabSummary[]> {
@@ -126,7 +131,7 @@ export class ChromeTargetBackend implements BrowserTargetBackend {
     return out;
   }
 
-  /** The connected browser and shared tab a chrome: id names, or a refusal that says why. */
+  /** The connected browser and shared tab a chrome: or firefox: id names, or a refusal that says why. */
   locate(ref: Extract<BrowserTabRef, { kind: "chrome" }>): { link: ChromeLink; tab: ChromeTabInfo } {
     const links = this.source.links();
     const id = formatTabRef(ref);
@@ -141,7 +146,7 @@ export class ChromeTargetBackend implements BrowserTargetBackend {
     } else {
       candidates = links.length === 1 ? links : links.filter((link) => link.tabs.has(ref.tabId));
       if (candidates.length > 1) {
-        throw new Error(`Several connected browsers have a tab ${ref.tabId}. Use the full id from codara_preview_list, such as chrome:${candidates[0].linkId}/${ref.tabId}.`);
+        throw new Error(`Several connected browsers have a tab ${ref.tabId}. Use the full id from codara_preview_list, such as ${this.refFor(candidates[0], ref.tabId)}.`);
       }
     }
     const link = candidates[0];
@@ -153,14 +158,17 @@ export class ChromeTargetBackend implements BrowserTargetBackend {
       }
       const shared = this.summaries().map((summary) => ({ id: summary.id, title: summary.title, url: summary.url, current: summary.isActive }));
       const gone = this.goneReason(ref);
+      // Named after the connected browsers, so a Firefox user is not sent to Chrome.
+      const firefox = links.filter((entry) => entry.extensionKind === "firefox").length;
+      const where = firefox === 0 ? "Chrome" : firefox === links.length ? "Firefox" : null;
       const head =
         gone === "unshared"
-          ? `${id} is not shared with agents any more (it is still open in Chrome).`
+          ? `${id} is not shared with agents any more (it is still open in ${where ?? "its browser"}).`
           : gone === "closed"
             ? `${id} is closed.`
             : `${id} is not shared with agents, or it is closed.`;
       throw new Error(
-        `${head} Shared Chrome tabs: ${describeTabChoices(shared)}. ` +
+        `${head} Shared ${where ?? "browser"} tabs: ${describeTabChoices(shared)}. ` +
           "codara_preview_chrome open opens a new one; the user shares more from the Codara extension popup.",
       );
     }
