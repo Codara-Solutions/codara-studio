@@ -1295,6 +1295,13 @@ directly. Never for workers or an imported pull request.
 In `studio` outside a Cora chat, in `execute`, and in a Cora chat that answers
 directly. Never for workers or an imported pull request.
 
+Choose the finished files you want to show. Creating a file or mentioning it
+in a reply leaves it closed. To render a local HTML or Markdown result in
+Studio, call `codara_open_file` with `{"path":"report.md","view":"preview"}`.
+This opens a file tab without a browser or a Share prompt. The user's usual
+opening mode stays unchanged. Omit `view` to use that mode or show a source
+line. An unsaved edit stays in the editor.
+
 | Tool | What it does |
 |---|---|
 | `codara_open_file` | Takes `path` (absolute, `~/`, or relative to the agent's working directory) and an optional 1-based `line`. Codara opens the file as a kept editor tab in the agent's own workspace: text shows that line, and an image, PDF, video, recording or Office file opens in the viewer the Explorer uses for it; a `.env` opens as plain editable text. A file outside the workspace folders opens too: Codara lets the editor read that one file. The file's content is never returned. Returns `opened: true` with `onScreen` (false when the user is in another workspace: the tab opens when they go back to it), or `opened: false` with a `reason` (`invalid`, `missing`, `directory`, `binary`, `too_large`, `workspace_closed`, `not_in_codara_workspace`, `codara_offline`); `binary` means no view shows what the file holds under its name, for example text named `.png`, and its `note` says what the file is. |

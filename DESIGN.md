@@ -9,10 +9,12 @@ A list that can grow shows a summary by subject first: one line per thing it
 is about, where that stands now, and how many updates are behind it. The
 details open on a press, in place (the Catch-up panel's Finished is the model).
 
-## At a glance (Studio Next preview, 2026-12-14)
+## Catch-up by request (Studio Next preview, 2026-12-14)
 
-Lead with unanswered questions, pins and one recent outcome. Fold the last
-answered request and reveal earlier updates three at a time. Show a link by
+Etienne chose B. Keep unanswered questions and pins first. Pair each request
+with its latest update, checks and links. Emphasize the newest answer, use a
+quiet inset for the preceding request, and reveal older requests or steps
+three at a time. Show a link by
 its destination and open the browser chooser directly. Reserve comparisons
 for images and reports. The full transcript and command errors belong in Chat.
 
@@ -27,6 +29,13 @@ and conversation stay still.
 Use the shared motion tokens for controls and popovers. Drawers enter from
 their own side and menus open from their trigger. With reduced motion,
 selection and positioning are immediate and the drop slot stays visible.
+
+## Markdown reader (2026-12-14)
+
+The Handbook preview keeps a comfortable reading width and uses the same
+typography as Studio. Give headings space, quotes a soft accent, tables
+horizontal separators and wide examples their own scrolling area. Keep
+these styles in file previews so Chat keeps its compact spacing.
 
 ## Workspace icons and tabs (2026-12-14)
 

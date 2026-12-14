@@ -11,17 +11,23 @@ export interface EditorRevealTarget {
 
 export const EDITOR_REVEAL_EVENT = "spark:editor-reveal";
 
-const pending = new Map<string, EditorRevealTarget>();
+const pending = new Map<string, EditorRevealTarget | "preview">();
 
-export function requestEditorReveal(path: string, target: EditorRevealTarget): void {
+export function requestEditorReveal(path: string, target: EditorRevealTarget | "preview"): void {
   pending.set(path, target);
   window.dispatchEvent(new CustomEvent(EDITOR_REVEAL_EVENT, { detail: { path } }));
+}
+
+/** A source line needs CodeMirror even when this file normally opens in Preview. */
+export function requestedEditorMode(path: string): "preview" | "edit" | undefined {
+  const target = pending.get(path);
+  return target === "preview" ? "preview" : target ? "edit" : undefined;
 }
 
 export function takeEditorReveal(path: string): EditorRevealTarget | undefined {
   const target = pending.get(path);
   pending.delete(path);
-  return target;
+  return target === "preview" ? undefined : target;
 }
 
 /** Document offset for a 1-based line and column, clamped into the text. */

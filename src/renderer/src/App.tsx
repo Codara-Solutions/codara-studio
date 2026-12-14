@@ -5489,6 +5489,7 @@ export default function App() {
   const openEditorRequest = useCallback((request: EditorOpenRequest) => {
     tabsRef.current.openEditorTab(entryFromPath(request.path), { preview: false });
     if (request.line !== undefined) requestEditorReveal(request.path, { line: request.line });
+    else if (request.view === "preview") requestEditorReveal(request.path, "preview");
   }, []);
   useEffect(() => {
     const workspaceId = tabs.tabsWorkspaceId;

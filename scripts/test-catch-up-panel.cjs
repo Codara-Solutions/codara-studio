@@ -305,6 +305,8 @@ test("switching tabs follows focus, an editor gets the workspace overview, press
 
 test("a brief puts the decision first, opens earlier updates on demand and jumps to their source", async (browser, directory) => {
   const highlights = [
+    { kind: "request", text: "Check the old page.", at: now - 9 * MIN },
+    { kind: "update", text: "It still works.", at: now - 8 * MIN },
     { kind: "request", text: "Check the layout.", at: now - 7 * MIN },
     { kind: "update", text: "Found a clipped row.", at: now - 6 * MIN },
     { kind: "request", text: "Please include the split pane.", at: now - 5 * MIN },
@@ -318,11 +320,12 @@ test("a brief puts the decision first, opens earlier updates on demand and jumps
   await brief.waitFor({ timeout: 5000 });
   assert.equal(await page.getByTestId("catch-up-exchange").count(), 0);
   assert.match(await brief.innerText(), /Six sizes passed\./);
-  assert.equal(await brief.getByText("Please include the split pane.").isVisible(), false);
-  assert.doesNotMatch(await brief.innerText(), /Found a clipped row/);
+  const pairs = brief.locator(".catch-up__pair");
+  assert.match(await pairs.first().innerText(), /Please include the split pane[\s\S]*The last row now fits/);
+  assert.match(await pairs.nth(1).innerText(), /Check the layout[\s\S]*Found a clipped row/);
+  assert.doesNotMatch(await brief.innerText(), /old page/);
   assert.ok(await page.getByTestId("catch-up-move").evaluate((node) =>
     node.getBoundingClientRect().top < document.querySelector(".catch-up__brief").getBoundingClientRect().top));
-  await brief.getByRole("button", { name: "Show 1 earlier update" }).click();
   await brief.getByText("Found a clipped row.").click();
   assert.deepEqual(await page.evaluate(() => window.__reveals), [["pane-a", ["Found a clipped row."]]]);
   await page.getByText("Turn details").click();
@@ -331,10 +334,9 @@ test("a brief puts the decision first, opens earlier updates on demand and jumps
   await brief.getByText("Renamed parseRow to readRow in four files.").waitFor({ timeout: 5000 });
   assert.doesNotMatch(await brief.innerText(), /clipped row|split pane/);
   await page.evaluate(() => window.__focus("pane-a"));
-  await brief.locator("summary").click();
   assert.match(await brief.innerText(), /Please include the split pane\./);
   await brief.getByRole("button", { name: "Show 1 earlier request" }).click();
-  await brief.getByText("Check the layout.").waitFor({ timeout: 5000 });
+  await brief.getByText("Check the old page.").waitFor({ timeout: 5000 });
   await page.close();
 });
 
@@ -367,7 +369,7 @@ test("a long catch-up stays short and surfaces a pull request directly", async (
   const items = [{ kind: "failed", text: "head /tmp/test.log" },
     { kind: "pull-request", text: "https://github.com/Test/example/pull/42" }];
   const page = await openPage(browser, directory, [{ ...pane("a", A), runtime: "codex", highlights,
-    results: [{ index: 0, at: now, items, request: "Check it" }] }]);
+    results: [{ index: 0, at: highlights.at(-1).at, items, request: "Check it" }] }]);
   page.setDefaultTimeout(5000);
   const brief = page.getByTestId("catch-up-brief");
   await brief.getByText("Update 32").waitFor();
@@ -378,6 +380,22 @@ test("a long catch-up stays short and surfaces a pull request directly", async (
   assert.equal(await brief.locator(".catch-up__extract").count(), 4);
   await brief.getByText("Show fewer").click();
   assert.equal(await brief.locator(".catch-up__extract").count(), 1);
+  await page.close();
+});
+
+test("a repeat request awaiting an answer never inherits the previous answer or link", async (browser, directory) => {
+  const highlights = [
+    { kind: "request", text: "Run again.", at: now - 4 * MIN },
+    { kind: "update", text: "All checks passed.", at: now - 3 * MIN },
+    { kind: "request", text: "Run again.", at: now - MIN },
+  ];
+  const items = [{ kind: "pull-request", text: "https://github.com/Test/example/pull/42" }];
+  const page = await openPage(browser, directory, [{ ...pane("a", A), runtime: "codex", highlights,
+    results: [{ index: 0, requestAt: highlights[0].at, at: highlights[1].at, items, request: "Run again." }] }]);
+  const pairs = page.locator(".catch-up__pair");
+  await pairs.nth(1).waitFor({ timeout: 5000 });
+  assert.doesNotMatch(await pairs.first().innerText(), /passed|#42/);
+  assert.match(await pairs.nth(1).innerText(), /passed[\s\S]*#42/);
   await page.close();
 });
 
@@ -438,7 +456,7 @@ test("Results compares local images, copies the checked path and follows the ori
   await page.locator(".catch-up__missed summary").click();
   await page.locator(".catch-up__missed p").first().waitFor();
   assert.deepEqual(await page.evaluate(() => window.__requests), []);
-  await page.getByRole("button", { name: /2 images/ }).click();
+  await page.getByRole("button", { name: /1 image · 1 report/ }).click();
   const drawer = page.getByRole("dialog", { name: "Results" });
   await drawer.getByText("Unavailable paths · 1").waitFor();
   assert.equal(await drawer.getByText("missing.md", { exact: true }).first().isVisible(), false);
@@ -466,11 +484,11 @@ test("Results compares local images, copies the checked path and follows the ori
   await drawer.waitFor({ state: "hidden" });
   assert.equal(await page.evaluate(() => window.__file), "/tmp/fake-home/demo/old.png");
   assert.deepEqual(await page.evaluate(() => window.__requests.at(-1)), ["ws-1", null, "old.png", false]);
-  await page.getByRole("button", { name: /2 images/ }).click();
+  await page.getByRole("button", { name: /1 image · 1 report/ }).click();
   await drawer.getByRole("button", { name: "Compare" }).waitFor();
   await page.evaluate(() => window.__focus("pane-b"));
   await drawer.waitFor({ state: "detached" });
-  assert.equal(await page.getByRole("button", { name: /2 images/ }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: /1 image · 1 report/ }).count(), 0);
   await page.close();
 });
 

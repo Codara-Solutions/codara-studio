@@ -13,6 +13,7 @@ export interface SessionResult {
 export interface SessionResultGroup {
   index: number;
   request: string;
+  requestAt?: number | null;
   at: number | null;
   items: SessionResult[];
 }
@@ -127,7 +128,7 @@ export function sessionResults(messages: SessionTranscriptMessage[], turns?: Pan
     const last = messages[index - 1];
     const answers = messages.slice(start, index).filter(row => row.role === "assistant");
     const items = replyResults(answers.map(row => row.text).join("\n").slice(-12000), byIndex.get(start));
-    if (items.length) groups.push({ index: start, at: last.at, items,
+    if (items.length) groups.push({ index: start, at: last.at, items, requestAt: prompt ? messages[start].at : null,
       request: catchUpIsOwnPrompt(prompt) ? catchUpAskedHeadline(prompt) : "" });
   }
   return groups;

@@ -18,6 +18,9 @@ async function openFile(params: Record<string, unknown>, _method: string, host: 
   }
   const checked = await checkOpenFile(params.path, params.line);
   if (!checked.ok) return { opened: false, reason: checked.reason, note: checked.message };
+  if (params.view !== undefined && (params.view !== "preview" || checked.line !== undefined)) {
+    return { opened: false, reason: "invalid", note: "Choose view=preview or a source line." };
+  }
   // The editor reads through the fs sandbox, which only knows the folders
   // open in Codara; the user asked for this one file.
   grantReadFile(checked.path);
@@ -25,6 +28,7 @@ async function openFile(params: Record<string, unknown>, _method: string, host: 
   const result = await requestTerminalOp<{ ok?: boolean; shown?: boolean; reason?: string }>("openFile", {
     workspaceId: located.workspaceId,
     path: checked.path,
+    ...(params.view === "preview" ? { view: "preview" } : {}),
     ...(checked.line !== undefined ? { line: checked.line } : {}),
   });
   if (!result?.ok) {

@@ -1972,7 +1972,9 @@ export function useTerminalSession({
           latestCwd = cwd;
           onCwdRef.current?.(cwd);
         }),
-        registerSparkOpenHandler(term, (input) => onSparkOpenRef.current?.(input)),
+        registerSparkOpenHandler(term, (input) => {
+          if (!readOnlyRef.current) onSparkOpenRef.current?.(input);
+        }),
         registerTerminalReveal(term, sessionId, () => readOnlyRef.current, viewportRecovery.userInput),
         // Tells Claude Code it runs in xterm.js, so it leaves the right-click
         // paste to this pane's quick edit instead of pasting a second time.

@@ -8,6 +8,8 @@ export interface EditorOpenRequest {
   path: string;
   /** 1-based line to show. */
   line?: number;
+  /** Show a rendered result without changing the user's preferred mode. */
+  view?: "preview";
 }
 
 export interface EditorOpenResult {

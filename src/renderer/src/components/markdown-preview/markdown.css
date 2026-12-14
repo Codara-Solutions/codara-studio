@@ -1,8 +1,4 @@
-/* Codara markdown preview — VS Code-style rendered view for .md files.
-   All colors are token-driven so the preview reads identically against the
-   warm-tinted dark theme defined in styles.css (var(--bg)/--panel/--ink etc.).
-   Scoped under .spark-markdown so it can never leak into chat prose. */
-
+/* Keep document typography local to the file viewer. */
 .spark-markdown {
   color: var(--ink);
   font-family: var(
@@ -17,13 +13,15 @@
     "Helvetica Neue",
     sans-serif
   );
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: 15px;
+  line-height: 1.68;
+  --syntax-ink: 12%;
+  --reader-link: var(--accent-text);
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  padding: 24px clamp(12px, 4%, 32px) 80px;
-  max-width: 900px;
+  padding: clamp(20px, 5%, 44px) clamp(16px, 5%, 44px) 80px;
+  max-width: 812px;
   margin: 0 auto;
   word-wrap: break-word;
 }
@@ -37,7 +35,6 @@
   margin-bottom: 0;
 }
 
-/* Headings — VS Code-ish hierarchy. The 1px rule under h1/h2 mirrors GFM. */
 .spark-markdown h1,
 .spark-markdown h2,
 .spark-markdown h3,
@@ -47,21 +44,20 @@
   color: var(--ink);
   font-weight: 600;
   line-height: 1.25;
-  margin-top: 1.6em;
-  margin-bottom: 0.6em;
+  margin: 1.65em 0 0.55em;
+  text-wrap: balance;
+  letter-spacing: -0.015em;
 }
 .spark-markdown h1 {
-  font-size: 2em;
-  padding-bottom: 0.3em;
-  border-bottom: 1px solid var(--rule-soft);
+  font-size: 2.1em;
+  letter-spacing: -0.035em;
 }
 .spark-markdown h2 {
-  font-size: 1.5em;
-  padding-bottom: 0.3em;
-  border-bottom: 1px solid var(--rule-soft);
+  font-size: 1.4em;
+  letter-spacing: -0.022em;
 }
 .spark-markdown h3 {
-  font-size: 1.25em;
+  font-size: 1.15em;
 }
 .spark-markdown h4 {
   font-size: 1em;
@@ -76,7 +72,8 @@
 
 /* Paragraphs and inline content. */
 .spark-markdown p {
-  margin: 0 0 16px;
+  margin: 0 0 1em;
+  text-wrap: pretty;
 }
 .spark-markdown strong {
   font-weight: 700;
@@ -86,14 +83,14 @@
   font-style: italic;
 }
 .spark-markdown a {
-  color: var(--accent-text);
-  text-decoration: none;
+  color: var(--reader-link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
   text-underline-offset: 0.18em;
   transition: color var(--motion-fast) var(--ease-out);
 }
 .spark-markdown a:hover {
-  text-decoration: underline;
-  color: var(--accent-text);
+  text-decoration-color: currentColor;
 }
 .spark-markdown a:focus-visible {
   outline: none;
@@ -130,17 +127,15 @@
 .spark-markdown li.task-list-item input[type="checkbox"] {
   margin: 0 0.5em 0.1em -0.2em;
   vertical-align: middle;
+  accent-color: var(--accent-text);
 }
 
-/* Blockquote — left rail + faint surface tint, slightly muted ink. The rail
-   uses --rule (not accent) so chroma stays rationed for live state. */
 .spark-markdown blockquote {
-  margin: 0 0 16px;
-  padding: 0.4em 1em;
-  color: var(--ink-dim, var(--muted));
-  background: color-mix(in oklab, var(--ink) 3%, transparent);
-  border-left: 3px solid var(--rule);
-  border-radius: 0 5px 5px 0;
+  margin: 1.35em 0;
+  padding: 0.8em 1em;
+  background: color-mix(in oklab, var(--accent-text) 8%, transparent);
+  border-left: 3px solid color-mix(in oklab, var(--accent-text) 80%, transparent);
+  border-radius: 0 9px 9px 0;
 }
 .spark-markdown blockquote > :first-child {
   margin-top: 0;
@@ -149,71 +144,74 @@
   margin-bottom: 0;
 }
 
-/* Inline code — a small mono chip with a hairline edge for definition. */
 .spark-markdown code {
   font-family: var(--font-mono);
-  font-size: 0.85em;
-  background: color-mix(in oklab, var(--ink) 8%, transparent);
-  border: 1px solid var(--rule-soft);
-  padding: 0.15em 0.4em;
+  font-size: 0.89em;
+  background: color-mix(in oklab, var(--ink) 6%, transparent);
+  padding: 0.12em 0.32em;
   border-radius: 4px;
-  color: var(--ink);
+  color: color-mix(in oklab, var(--reader-link) 55%, var(--ink));
 }
 
-/* Code blocks — own scroll, soft border. The inner <code> from
-   react-markdown carries language-* classes that rehype-highlight uses to
-   inject highlight.js token spans. */
 .spark-markdown pre {
-  margin: 0 0 16px;
-  padding: 14px 16px;
-  /* One step below the prose surface + a soft well so the block reads as
-     recessed code, not a floating slab. --well is re-tinted per theme. */
-  background: color-mix(in oklab, var(--ink) 3%, var(--bg));
-  border: 1px solid var(--rule-soft);
-  border-radius: 7px;
-  box-shadow: var(--well);
+  margin: 0 0 1.4em;
+  padding: 14px 18px;
+  background: color-mix(in oklab, black 15%, var(--bg));
+  border-radius: 9px;
   overflow-x: auto;
   font-family: var(--font-mono);
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.7;
+  tab-size: 4;
+}
+:root[data-theme-mode="light"] .spark-markdown {
+  --syntax-ink: 66%;
+  --reader-link: color-mix(in oklab, var(--accent-text) 48%, var(--ink));
+}
+:root[data-theme-mode="light"] .spark-markdown pre {
+  background: color-mix(in oklab, var(--ink) 5%, var(--bg));
 }
 .spark-markdown pre code {
   background: transparent;
   border: 0;
   padding: 0;
   font-size: inherit;
-  color: var(--ink-dim, var(--ink));
+  color: var(--ink);
   white-space: pre;
 }
 
-/* Tables. */
+.spark-markdown__table {
+  margin: 1em 0 1.6em;
+  overflow-x: auto;
+}
 .spark-markdown table {
-  display: block;
   width: 100%;
-  max-width: 100%;
-  overflow: auto;
-  margin: 0 0 16px;
-  border-collapse: collapse;
-  font-size: 13px;
-  /* Align numeric columns the way the rest of the app renders data. */
+  border-spacing: 0;
+  font-size: 0.92em;
+  line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
 .spark-markdown th,
 .spark-markdown td {
-  padding: 6px 13px;
-  border: 1px solid var(--rule-soft);
+  padding: 9px 12px;
+  overflow-wrap: normal;
 }
 .spark-markdown th {
-  background: var(--panel);
+  background: color-mix(in oklab, var(--ink) 6%, transparent);
   font-weight: 600;
-  color: var(--ink);
-  text-align: left;
-  /* Header micro-label cue without shouting — tightened tracking. */
-  letter-spacing: 0.01em;
-  border-bottom-color: var(--rule);
 }
-.spark-markdown tr:nth-child(2n) {
-  background: color-mix(in oklab, var(--panel) 50%, transparent);
+.spark-markdown th:not([align]) {
+  text-align: start;
+}
+.spark-markdown th:first-child {
+  border-radius: 7px 0 0 7px;
+}
+.spark-markdown th:last-child {
+  border-top-right-radius: 7px;
+  border-bottom-right-radius: 7px;
+}
+.spark-markdown tr + tr td {
+  border-top: 1px solid var(--rule-soft);
 }
 
 /* Images — sit on their own line, never overflow the column. */
@@ -250,17 +248,14 @@
   white-space: pre-wrap;
 }
 
-/* highlight.js — minimal GitHub-dark palette adapted to OKLCH tokens.
-   We don't `@import` the full highlight.js theme because its named colors
-   clash with the warm-tinted scheme; this hand-picked set keeps tokens
-   readable while staying inside the project's palette. */
+/* Mix syntax colors toward the theme's foreground, especially on paper. */
 .spark-markdown .hljs {
-  color: var(--ink-dim, var(--ink));
+  color: var(--ink);
   background: transparent;
 }
 .spark-markdown .hljs-comment,
 .spark-markdown .hljs-quote {
-  color: var(--muted);
+  color: var(--ink-dim);
   font-style: italic;
 }
 .spark-markdown .hljs-keyword,
@@ -268,28 +263,28 @@
 .spark-markdown .hljs-literal,
 .spark-markdown .hljs-section,
 .spark-markdown .hljs-link {
-  color: #ff7b72;
+  color: color-mix(in oklab, var(--ink) var(--syntax-ink), #ff7b72);
 }
 .spark-markdown .hljs-built_in,
 .spark-markdown .hljs-type,
 .spark-markdown .hljs-class .hljs-title {
-  color: #ffa657;
+  color: color-mix(in oklab, var(--ink) var(--syntax-ink), #ffa657);
 }
 .spark-markdown .hljs-string,
 .spark-markdown .hljs-attr,
 .spark-markdown .hljs-template-tag,
 .spark-markdown .hljs-template-variable {
-  color: #a5d6ff;
+  color: color-mix(in oklab, var(--ink) var(--syntax-ink), #a5d6ff);
 }
 .spark-markdown .hljs-symbol,
 .spark-markdown .hljs-bullet,
 .spark-markdown .hljs-meta {
-  color: #79c0ff;
+  color: color-mix(in oklab, var(--ink) var(--syntax-ink), #79c0ff);
 }
 .spark-markdown .hljs-number,
 .spark-markdown .hljs-regexp,
 .spark-markdown .hljs-deletion {
-  color: #f2cc60;
+  color: color-mix(in oklab, var(--ink) var(--syntax-ink), #f2cc60);
 }
 .spark-markdown .hljs-name,
 .spark-markdown .hljs-attribute,
@@ -297,13 +292,13 @@
 .spark-markdown .hljs-title.function_,
 .spark-markdown .hljs-title.class_,
 .spark-markdown .hljs-title {
-  color: #d2a8ff;
+  color: color-mix(in oklab, var(--ink) var(--syntax-ink), #d2a8ff);
 }
 .spark-markdown .hljs-tag {
-  color: #7ee787;
+  color: color-mix(in oklab, var(--ink) var(--syntax-ink), #7ee787);
 }
 .spark-markdown .hljs-addition {
-  color: #7ee787;
+  color: color-mix(in oklab, var(--ink) var(--syntax-ink), #7ee787);
   background: color-mix(in oklch, #7ee787 12%, transparent);
 }
 .spark-markdown .hljs-emphasis {
@@ -324,9 +319,8 @@
 .spark-markdown-outline {
   flex: 0 0 clamp(140px, 26%, 220px);
   overflow-y: auto;
-  padding: 16px 6px 24px;
-  border-right: 1px solid var(--rule-soft);
-  background: var(--bg);
+  padding: 24px 8px;
+  background: color-mix(in oklab, var(--ink) 3%, var(--bg));
   font-family: var(--font-sans, sans-serif);
   font-size: 12px;
   line-height: 1.35;
@@ -335,7 +329,7 @@
 .spark-markdown-outline__item {
   display: block;
   width: 100%;
-  padding: 4px 8px 4px 10px;
+  padding: 6px 8px 6px 10px;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;

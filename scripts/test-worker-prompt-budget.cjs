@@ -19,6 +19,7 @@ assert.ok(implementationChars <= 2_500, `implementation preamble is ${implementa
 assert.ok(verifierChars <= 2_500, `verifier preamble is ${verifierChars} chars`);
 assert.match(renderer, /offline\|no web\|without web/);
 assert.match(renderer, /web research\|search the web/);
+assert.match(renderer, /Close temporary browser tabs you opened for testing with `codara_preview_close`.*paths of selected results/);
 assert.doesNotMatch(
   profile.verifierOpening.join("\n"),
   /SYNTHESIZE 3|at most 12 custom probe|20 minutes|200-400 words/,
