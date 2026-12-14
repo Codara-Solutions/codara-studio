@@ -121,16 +121,22 @@ export default function PaneChatComposer({
 
   useEffect(() => {
     if (!panel && !menu) return;
+    const trigger = panel === "usage" ? ".pane-usage-trigger" : ".pane-command-model";
     const dismiss = (event: Event) => {
-      if (!editor.current?.contains(event.target as Node) ||
-          event.target instanceof Element && event.target.closest(".pane-chat-tools")) {
-        setMenu(null);
-        setPanel(null);
+      const target = event.target;
+      if (target instanceof Element && editor.current?.contains(target)) {
+        // The trigger owns the toggle. Dismissing on pointerdown there
+        // would open it again on click. Slash completion needs the editor.
+        if (panel ? target.closest(`.pane-session-menu, ${trigger}`) : !target.closest(".pane-chat-tools")) return;
       }
+      setMenu(null);
+      setPanel(null);
     };
+    window.addEventListener("blur", dismiss);
     document.addEventListener("pointerdown", dismiss, true);
     document.addEventListener("focusin", dismiss, true);
     return () => {
+      window.removeEventListener("blur", dismiss);
       document.removeEventListener("pointerdown", dismiss, true);
       document.removeEventListener("focusin", dismiss, true);
     };
@@ -208,7 +214,7 @@ export default function PaneChatComposer({
       }
     }}>
       {panel && target && <div className="pane-command-menu pane-session-menu spark-glass--strong spark-overlay-surface" role="dialog"
-        aria-label={panel === "model" ? "Session model" : "Session details"}>
+        data-panel={panel} aria-label={panel === "model" ? "Session model" : "Session details"}>
         {panel === "model" ? <PaneChatSettings key={target.identity} target={target} onBusy={setPickerBusy} onClose={close}
           onTerminal={() => { close(); onTerminal(); }}
           onApply={(model, effort) => { setApplied({ model, effort }); close(); }} /> : <>
@@ -296,7 +302,7 @@ export default function PaneChatComposer({
       <div className="pane-chat-controls">
         <AttachImages disabled={sending || pickerBusy} add={files => { close(); addImages(files); }} />
         <button type="button" className="pane-command-model" title={[model || "Change model", effort].filter(Boolean).join(" · ")}
-          aria-label="Change model" aria-expanded={panel === "model"} disabled={!ready}
+          aria-label="Change model" aria-haspopup="dialog" aria-expanded={panel === "model"} disabled={!ready}
           onClick={() => panel === "model" ? close() : openPicker("/model")}>
           <SessionAgentMark agent={runtime} size={15} />
           <span>{model || label}</span>{effort && <small>{effort}</small>}
@@ -318,7 +324,7 @@ export default function PaneChatComposer({
           <kbd>/</kbd><span>Commands</span>
         </button>
         {paneControls}
-        <button type="button" className="pane-usage-trigger" aria-label="Session details"
+        <button type="button" className="pane-usage-trigger" aria-label="Session details" aria-haspopup="dialog"
           title="Session details and token counts" disabled={!target} aria-expanded={panel === "usage"}
           onClick={() => { setMenu(null); setPanel(panel === "usage" ? null : "usage"); }}>
           <svg width="15" height="15" viewBox="0 0 16 16" stroke="currentColor" fill="none" aria-hidden="true">

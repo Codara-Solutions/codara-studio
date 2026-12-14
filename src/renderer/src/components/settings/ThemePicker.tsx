@@ -36,7 +36,7 @@ const APP_THEME_META: Readonly<
   graphite: {
     label: "Graphite",
     mode: "dark",
-    swatches: ["#0f1011", "#090a0b", "#818cf0", "#ececef"],
+    swatches: ["#181818", "#131313", "#818cf0", "#f0f0f0"],
   },
   "codara-daylight": {
     label: "Codara Daylight",

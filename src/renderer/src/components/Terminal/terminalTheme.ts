@@ -80,16 +80,16 @@ export function buildTerminalTheme(): ITheme {
   // the dark palette (light-on-light = the "terminal is unreadable in white
   // mode" report). Deriving from the resolved bg color makes the palette track
   // the surface it's literally drawn on.
-  const bg = parseRgb(t.background);
+  const bg = parseRgb(t.terminalBackground);
   const isLight = bg
     ? luminance(bg) > 0.5
     : document.documentElement.dataset.themeMode === "light";
   const ansi = isLight ? lightAnsi : darkAnsi;
   return {
-    background: t.background,
+    background: t.terminalBackground,
     foreground: t.foreground,
     cursor: t.foreground,
-    cursorAccent: t.background,
+    cursorAccent: t.terminalBackground,
     // Translucent so selected glyphs stay legible: an opaque accent (especially
     // the bright workspace yellow over a light theme) buries the dark text
     // underneath it. xterm keeps the original foreground and washes the accent

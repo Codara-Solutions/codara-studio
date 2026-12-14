@@ -87,6 +87,7 @@
   max-height: min(440px, 60cqh); overflow: auto; overscroll-behavior: contain;
   width: min(350px, 100%);
 }
+.pane-session-menu[data-panel="usage"] { left: auto; right: 0; }
 .pane-session-details {
   display: grid; grid-template-columns: auto 1fr; gap: 5px 16px;
   margin: 2px 9px 9px; font-size: 13px;

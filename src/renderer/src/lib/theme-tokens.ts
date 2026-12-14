@@ -17,6 +17,7 @@
 /** Mapping from a logical key to the underlying CSS variable name. */
 const TOKEN_VARS = {
   background: "bg",
+  terminalBackground: "terminal-bg",
   panel: "panel",
   panel2: "panel-2",
   panel3: "panel-3",

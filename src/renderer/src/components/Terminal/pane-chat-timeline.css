@@ -1,6 +1,10 @@
 .chat-work, .chat-tasks, .chat-working {
   color: var(--ink-dim); font-size: 13px; line-height: 1.55; min-width: 0;
 }
+.chat-activity {
+  margin: 8px 0 -8px; padding-bottom: 7px; color: var(--muted);
+  font-size: 13px; line-height: 20px; border-bottom: 1px solid var(--rule);
+}
 .chat-work-heading {
   padding: 2px 0 9px; margin-bottom: 6px; color: var(--ink); font-weight: 500;
   border-bottom: 1px solid var(--rule-soft); font-size: 14px;
@@ -23,7 +27,13 @@
 .chat-work-fold[open] > summary::after { transform: rotate(225deg); vertical-align: 0; }
 .chat-work-fold[open] > summary { margin-bottom: 5px; }
 .chat-work-fold > summary:hover, .chat-task button { color: var(--ink); }
-.chat-work-fold > summary .chat-step-error { margin-left: 12px; }
+.chat-work.chat-work-fold > summary {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px 7px; max-width: 100%; text-align: left;
+}
+.chat-work.chat-work-fold > summary::after { margin-left: 1px; }
+.chat-work-count { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.chat-work-list { max-height: min(320px, 42cqh); overflow-y: auto; scrollbar-gutter: stable; }
+.chat-work-list .chat-step-title, .chat-work-list .chat-step-label { padding-inline: 0; }
 .chat-work-fold > summary:focus-visible { outline: 1px solid var(--ink-dim); outline-offset: 3px; border-radius: 4px; }
 .pane-chat .chat-step-title, .chat-step-label, .chat-step-current, .chat-step-message, .chat-task {
   display: flex; align-items: center; gap: 8px; padding: 5px 6px; min-height: 31px; min-width: 0;

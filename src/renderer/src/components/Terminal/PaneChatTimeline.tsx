@@ -23,6 +23,17 @@ export function ActivityIcon({ kind }: { kind: keyof typeof paths }) {
     strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.45" aria-hidden="true"><path d={paths[kind]} /></svg>;
 }
 
+const activities = {
+  compact: "compacted context", command: "ran commands", read: "read files",
+  edit: "edited files", search: "searched", tool: "used tools",
+};
+
+function workSummary(steps: PaneChatStep[]) {
+  const kinds = new Set(steps.filter(step => step.status !== "error").map(step => step.kind));
+  const text = [...kinds].map(kind => activities[kind]).join(", ") || "Activity details";
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 function duration(ms: number, precise = false) {
   const seconds = Math.max(0, Math.floor(ms / 1000));
   if (seconds < 60) return (precise ? (Math.max(0, ms) / 1000).toFixed(1) : seconds) + "s";
@@ -113,6 +124,9 @@ export default function PaneChatTimeline({ paneId, messages, turns, live, visibl
     const final = end - 1;
     const first = i + 1;
     const key = offset + i + ":" + user.at;
+    if (!active && (end > first || steps.length)) {
+      rows.push(<div className="chat-activity" key={"activity:" + key}>Activity</div>);
+    }
     const work: React.ReactNode[] = [];
     let cursor = 0;
     let grouped = 0;
@@ -154,9 +168,13 @@ export default function PaneChatTimeline({ paneId, messages, turns, live, visibl
       </div>);
     } else {
       if (count) rows.push(<details className="chat-work chat-work-fold" key={"past" + key}>
-        <summary>{elapsed ? <>Worked for {elapsed}<span> · {label}</span></> : label}
+        <summary>
+          <ActivityIcon kind={steps[0]?.kind ?? "message"} />
+          <span>{steps.length ? workSummary(steps) : "Progress updates"}</span>
+          <span className="chat-work-count">{label}{elapsed && " · " + elapsed}</span>
           {failed > 0 && <span className="chat-step-error">{failed} failed</span>}
-        </summary>{work}
+        </summary>
+        <div className="chat-work-list">{work}</div>
       </details>);
       if (final > i) rows.push(renderMessage(messages[final], final));
     }

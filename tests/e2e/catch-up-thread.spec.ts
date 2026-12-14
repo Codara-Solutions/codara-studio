@@ -489,6 +489,11 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     const opened = () => app.evaluate(() => (globalThis as { __chatLinks?: string[] }).__chatLinks);
     await writeFile(join(home, "release"), "**Drafts now follow the session.** You can switch between Chat and Terminal without losing unsent text.\n\n- Added a round-trip test for switching views.\n- All 14 chat tests passed.\n- Reports [before](before.md) and [after](after.md)\n- Screens [before](empty.png) and [after](with-draft.png)\n- [Preview](" + preview + ")");
     await expect(steps.locator("summary")).toContainText("5 steps", { timeout: 15_000 });
+    await expect(steps.locator("summary")).toContainText("ran commands", { ignoreCase: true });
+    const activity = chat.locator(".chat-activity");
+    await expect(activity).toHaveText("Activity");
+    await expect(activity).toHaveCSS("border-bottom-width", "1px");
+    await expect(chat.locator('article[aria-label="You"] + .chat-activity + article')).toContainText("I’ll trace where");
     // Opening the task, editing a draft and settling must leave a single conversation.
     await expect(chat.getByText(/I’ll trace where/)).toHaveCount(1);
     await expect(chat.getByText(/I’ll trace where/)).toBeVisible();
@@ -1088,6 +1093,23 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     expect(await readFile(join(home, "heard.log"), "utf8")).toBe("Check project order.\n");
     if (SHOTS) await page.screenshot({ path: join(SHOTS, "details.png") });
     await composer.press("Escape");
+    await expect(details).toHaveCount(0);
+    const usage = page.getByRole("button", { name: "Session details", exact: true });
+    await usage.click();
+    await details.locator("dd").first().click();
+    await expect(details).toBeVisible();
+    await composer.click();
+    await expect(details).toHaveCount(0);
+    await expect(composer).toBeFocused();
+    await usage.click();
+    expect(await details.evaluate(dialog => {
+      const trigger = dialog.parentElement!.querySelector(".pane-usage-trigger")!.getBoundingClientRect();
+      return dialog.getBoundingClientRect().right >= trigger.left;
+    })).toBe(true);
+    await usage.click();
+    await expect(details).toHaveCount(0);
+    await usage.click();
+    await page.locator(".pane-chat-editor:visible").click({ position: { x: 8, y: 8 } });
     await expect(details).toHaveCount(0);
     for (const width of [1500, 960]) {
       await page.setViewportSize({ width, height: 850 });

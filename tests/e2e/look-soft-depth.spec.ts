@@ -376,10 +376,15 @@ test("the look shows as much as before, and Graphite survives a restart", async 
     await expect.poll(async () => (await rootTokens(page)).accent).toBe("#818cf0");
     await expect(settings.getByRole("button", { name: "Use Graphite theme" })).toHaveAttribute("aria-pressed", "true");
     await closeSettings(page);
+    await expect(page.locator(".xterm-host:visible").first()).toHaveCSS("background-color", "rgb(28, 29, 32)");
+    const start = page.locator(".spark-tabbar-session:visible").first();
+    await expect(start).toHaveCSS("background-color", "rgb(36, 36, 36)");
+    await start.hover();
+    await expect(start).toHaveCSS("background-color", "rgb(48, 48, 48)");
     const clients = page.locator('[data-workspace-group-id="group-clients"]');
-    await expect(clients).toHaveCSS("background-color", "rgb(21, 22, 25)");
+    await expect(clients).toHaveCSS("background-color", "rgb(30, 30, 30)");
     await expect(page.locator(".spark-workspace-folder-label").first()).toHaveCSS("text-transform", "none");
-    await expect(page.locator('[data-workspace-id="wt-billing"][data-active]')).toHaveCSS("background-color", "rgb(39, 40, 44)");
+    await expect(page.locator('[data-workspace-id="wt-billing"][data-active]')).toHaveCSS("background-color", "rgb(48, 48, 48)");
     await expect(page.locator('[data-workspace-id="ws-orbit"] .spark-workspace-tile'))
       .toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect.poll(() => railRows(page)).toBe(rail);
@@ -394,7 +399,7 @@ test("the look shows as much as before, and Graphite survives a restart", async 
     ({ app, page } = await launch(fixture));
     await expect.poll(async () => (await rootTokens(page)).theme).toBe("graphite");
     await expect.poll(async () => (await rootTokens(page)).accent).toBe("#818cf0");
-    expect((await rootTokens(page)).bg).toBe("#0f1011");
+    expect((await rootTokens(page)).bg).toBe("#181818");
 
     settings = await openAppearance(page);
     await settings.getByRole("button", { name: "Use Dracula theme" }).click();
