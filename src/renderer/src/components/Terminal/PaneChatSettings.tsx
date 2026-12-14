@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { PaneChatInfo } from "@shared/pane-chat-info";
 import type { PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
 
@@ -42,6 +42,7 @@ export function PaneChatSettings({ target, onTerminal, onBusy, onClose, onApply 
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<Promise<PaneChatModels>>();
+  const options = useRef<HTMLDivElement>(null);
   const choice = inventory?.models.find(option => option.id === model);
   const levels = choice?.efforts ?? [];
   const fallback = "Check the model and reasoning in Terminal.";
@@ -62,6 +63,25 @@ export function PaneChatSettings({ target, onTerminal, onBusy, onClose, onApply 
     return () => { current = false; };
   }, [onBusy, target]);
 
+  useLayoutEffect(() => {
+    const list = options.current;
+    if (!list || list.parentElement?.contains(document.activeElement)) return;
+    const current = list.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ?? list.querySelector("button");
+    current?.focus();
+  }, [inventory]);
+
+  function navigate(event: KeyboardEvent<HTMLDivElement>) {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const models = Array.from(event.currentTarget.querySelectorAll("button"));
+    const index = models.findIndex(button => button === event.target);
+    if (index < 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const next = event.key === "Home" ? 0 : event.key === "End" ? models.length - 1
+      : event.key === "ArrowDown" ? Math.min(index + 1, models.length - 1) : Math.max(0, index - 1);
+    models[next].focus();
+  }
+
   async function apply() {
     if (!choice || applying) return;
     setApplying(true);
@@ -77,7 +97,7 @@ export function PaneChatSettings({ target, onTerminal, onBusy, onClose, onApply 
   return <>
     <div className="pane-command-heading">Model for this session <kbd>Esc</kbd></div>
     {error ? <p role="status">{error}</p> : inventory ? <>
-      <div className="pane-model-options" role="group" aria-label="Available models">
+      <div ref={options} className="pane-model-options" role="group" aria-label="Available models" onKeyDown={navigate}>
         {inventory.models.map(item => <button key={item.id} type="button" disabled={applying}
           title={item.id} aria-pressed={item.id === model}
           onClick={() => { setModel(item.id); setEffort(item.efforts.includes(effort ?? "") ? effort : undefined); }}>
@@ -85,6 +105,7 @@ export function PaneChatSettings({ target, onTerminal, onBusy, onClose, onApply 
         </button>)}
       </div>
       {levels.length > 0 && <div className="pane-model-levels" role="group" aria-label="Reasoning">
+        <small>Reasoning</small>
         {levels.map(level => <button key={level} type="button" disabled={applying}
           aria-pressed={level === effort} onClick={() => setEffort(level)}>{level}</button>)}
       </div>}

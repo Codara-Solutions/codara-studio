@@ -1,6 +1,6 @@
 import type { PaneChatModel, PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
 import { bracketedPaste } from "@shared/terminal-text";
-import { readComposer } from "./agent-composer-screen";
+import { codexComposerBox, readComposer } from "./agent-composer-screen";
 import { CodexTerminalScreen } from "./codex-terminal-screen";
 import * as pty from "./pty-manager";
 import { codexRewindScreen } from "./terminal-agent-notify";
@@ -14,8 +14,10 @@ type Menu = {
   current?: string;
   effort?: string;
   subject?: string;
+  above?: boolean;
+  below?: boolean;
 };
-type Idle = { kind: "idle"; lines: string[]; effort?: string };
+type Idle = { kind: "idle"; lines: string[]; model?: string; effort?: string };
 type Frame = Menu | Idle;
 type Guard = (commit: () => void) => Promise<void>;
 
@@ -35,30 +37,46 @@ function menu(kind: Menu["kind"], choices: PaneChatModel[], selected: number, cu
 // reasoning page or Claude's model list changes the user's global default.
 function codexMenu(lines: string[]): Menu | null {
   const footer = lines.at(-1);
-  const model = footer === "enter select · esc back";
-  if (!model && footer !== "enter default · s session · esc back") return null;
+  const selecting = footer === "enter select · esc back";
+  if (!selecting && footer !== "enter default · s session · esc back") return null;
   let header = lines.length - 2;
   while (header >= 0 && lines[header] !== "Select Model and Effort" &&
          !lines[header].startsWith("Select Reasoning Level for ")) header--;
-  if (header < 0 || model !== (lines[header] === "Select Model and Effort")) return null;
+  const model = lines[header] === "Select Model and Effort";
+  if (header < 0 || model && !selecting) return null;
   const choices: PaneChatModel[] = [];
   let selected = -1;
   let current: string | undefined;
-  for (const line of lines.slice(header + 1, -1)) {
-    const row = /^(› )?(\d+)\. (.+?)(?: {2,}|$)/.exec(line);
-    if (!row) continue;
-    const label = row[3].replace(/(?: \((?:current|default)\))+$/, "");
-    if (!model && label === "More reasoning…") continue;
-    if (model ? !/^GPT-\d[\w.-]*(?: [\w.-]+)?$/i.test(label) : !/^(?:Low|Medium|High|Extra high)$/i.test(label)) return null;
-    const id = label === "Extra high" ? "xhigh" : label.toLowerCase().replace(" ", "-");
+  const body = lines.slice(header + 1, -1);
+  for (const line of body) {
+    // Codex leaves the keyboard shortcut column blank after row 9.
+    const row = /^(› +)?(?:\d+\. |(?=GPT-\d))(.+?)(?: {2,}|$)/.exec(line);
+    if (!row) {
+      if (line.startsWith("›")) return null;
+      continue;
+    }
+    const label = row[2].replace(/(?: \((?:current|default)\))+$/, "");
+    // At Max or Ultra the CLI starts on a submenu, not an effort. It
+    // can be navigated away from but must never receive Enter or S.
+    const more = label === "More reasoning…";
+    if (model ? !/^GPT-\d[\w.-]*(?: [\w.-]+)?$/i.test(label) :
+        !more && !/^(?:Low|Medium|High|Extra high)$/i.test(label)) return null;
+    const id = more ? "more" : label === "Extra high" ? "xhigh" : label.toLowerCase().replace(" ", "-");
     if (row[1]) {
-      if (selected !== -1) return null;
+      if (selected !== -1 || !model && selecting !== more) return null;
       selected = choices.length;
     }
-    if (row[3].includes(" (current)")) current = id;
+    if (row[2].includes(" (current)")) {
+      if (current) return null;
+      current = id;
+    }
     choices.push({ id, label, efforts: model ? reasoning : [] });
   }
   const result = menu(model ? "models" : "efforts", choices, selected, current);
+  if (result && model) {
+    result.above = body.includes("↑");
+    result.below = body.includes("↓");
+  }
   if (result && !model) result.subject = lines[header].slice("Select Reasoning Level for ".length);
   return result;
 }
@@ -121,13 +139,23 @@ function parse(view: View, runtime: Runtime): Frame | null {
     }
     return cursorX === 2 ? piMenu(lines, cursorY) : null;
   }
-  if (runtime !== "codex" && runtime !== "claude") return null;
-  if (cursorX === 2 && cursorY >= rows.length - 5 && rule(cursorY - 1) && rule(cursorY + 1) &&
-      lines[cursorY].startsWith(runtime === "codex" ? "›" : "❯") && readComposer(rows, runtime, cols) === "empty") {
-    const effort = lines.slice(cursorY + 2).join(" ").match(/\b(low|medium|high|xhigh|max|ultra) ·/)?.[1];
-    return { kind: "idle", lines, effort };
+  if (runtime === "codex") {
+    const box = codexComposerBox(rows, cols);
+    if (!box) return codexMenu(lines);
+    if (cursorX !== 2 || cursorY !== box.first || rows[cursorY][0].dim ||
+        readComposer(rows, runtime, cols) !== "empty" || lines.includes("Resuming session…")) return null;
+    const footer = lines.slice(cursorY + 2);
+    const status = footer.map(line => /^(.+?) (low|medium|high|xhigh|max|ultra)(?: fast)? ·/.exec(line)).find(Boolean);
+    // Codex animates the empty box between the read and the foreground
+    // process check. Compare the transcript and footer across that check.
+    return { kind: "idle", lines: [...lines.slice(0, cursorY - 1), ...footer], model: status?.[1], effort: status?.[2] };
   }
-  return runtime === "claude" ? claudeMenu(lines, cursorY) : codexMenu(lines);
+  if (runtime !== "claude") return null;
+  if (cursorX === 2 && cursorY >= rows.length - 5 && rule(cursorY - 1) && rule(cursorY + 1) &&
+      lines[cursorY].startsWith("❯") && readComposer(rows, runtime, cols) === "empty") {
+    return { kind: "idle", lines };
+  }
+  return claudeMenu(lines, cursorY);
 }
 
 function waitForFrame(
@@ -206,8 +234,30 @@ function picker(target: PaneChatModelTarget, screen: CodexTerminalScreen, guard:
 
 type Picker = ReturnType<typeof picker>;
 
+// Codex shows a sliding window of models. Move just beyond each visible
+// edge and verify the overlap before adding any newly visible choices.
+async function codexPages(ui: Picker, first: Menu, target?: string) {
+  let page = first;
+  const found = () => target !== undefined && page.choices.some(c => c.id === target);
+  if (page.above && !found()) {
+    page = await ui.press(page, "\x1b[H", f => f.kind === "models" && !f.above && f.selected === 0) as Menu;
+  }
+  const models = [...page.choices];
+  while (page.below && !found() && models.length < 32) {
+    const down = "\x1b[B".repeat(page.choices.length - page.selected);
+    page = await ui.press(page, down, f => f.kind === "models" && !!f.above && f.selected > 0 &&
+      f.choices.slice(0, f.selected).every((item, i) => item.id === models.at(i - f.selected)?.id) &&
+      !models.some(item => item.id === f.choices[f.selected].id)) as Menu;
+    models.push(...page.choices.slice(page.selected));
+  }
+  if (new Set(models.map(c => c.id)).size !== models.length ||
+      !target && first.current && !models.some(c => c.id === first.current)) throw new Error("Ambiguous Codex picker");
+  return { page, models };
+}
+
 async function list(ui: Picker, runtime: Runtime, start: Idle, menu: Menu): Promise<PaneChatModels> {
-  const idle = await ui.close(menu);
+  const { page, models } = runtime === "codex" ? await codexPages(ui, menu) : { page: menu, models: menu.choices };
+  const idle = await ui.close(page);
   let effort = menu.effort ?? start.effort;
   if (runtime === "pi" && menu.current && idle.lines.at(-1)?.includes(" • ")) {
     // Pi exposes the thinking levels for its current model only.
@@ -217,7 +267,7 @@ async function list(ui: Picker, runtime: Runtime, start: Idle, menu: Menu): Prom
     const active = menu.choices.find(c => c.id === menu.current);
     if (active) active.efforts = options.choices.map(c => c.id);
   }
-  return { models: menu.choices, model: menu.current, effort, refusal: null };
+  return { models, model: menu.current, effort, refusal: null };
 }
 
 async function apply(ui: Picker, menu: Menu, change: PaneChatModelChange): Promise<PaneChatModels> {
@@ -243,10 +293,11 @@ async function apply(ui: Picker, menu: Menu, change: PaneChatModelChange): Promi
     active = await ui.press(active, "\r", f => f.kind === "efforts" && f.subject === choice.label) as Menu;
     if (effort) active = await ui.highlight(active, effort);
     const selected = active.choices[active.selected].id;
+    if (!reasoning.includes(selected)) throw new Error("Unverified reasoning level");
     selectedEffort = selected;
     const expected = "• Model changed to " + model + " " + selected + " for this session only";
     await ui.press(active, "s", f => f.kind === "idle" && f.lines.includes(expected) &&
-      f.lines.some(line => line.startsWith(choice.label + " " + selected + " ·")));
+      f.model === choice.label && f.effort === selected);
   } else {
     if (effort && effort !== active.effort) {
       const distance = claudeEfforts.indexOf(effort) - claudeEfforts.indexOf(active.effort!);
@@ -298,12 +349,14 @@ export async function selectPaneChatModel(
     await screen.settled();
     const start = ui.read();
     if (start?.kind !== "idle") return refused;
-    const menu = await ui.open(start, "models");
+    let menu = await ui.open(start, "models");
     opened = true;
     let result: PaneChatModels;
     if (change) {
+      const current = menu.current;
+      if (current === offer?.result.model && runtime === "codex") menu = (await codexPages(ui, menu, change.model)).page;
       const model = menu.choices.find(c => c.id === change.model);
-      if (menu.current !== offer?.result.model || !model ||
+      if (current !== offer?.result.model || !model ||
           model.label !== offer?.result.models.find(c => c.id === change.model)?.label) {
         await ui.close(menu);
         return stale;

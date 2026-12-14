@@ -1,5 +1,5 @@
 import type { Terminal } from "@xterm/xterm";
-import { agentUiPresent, type PublicAgentRuntime } from "@shared/agent-patterns";
+import { agentUiPresent, codexComposerSparkle, type PublicAgentRuntime } from "@shared/agent-patterns";
 
 const terminals = new Map<string, Terminal>();
 
@@ -37,7 +37,24 @@ export function emptyAgentPrompt(term: Terminal, runtime: PublicAgentRuntime): b
   if (runtime === "claude") {
     if (!rule(y - 1) || !rule(y + 1) || !/^❯/.test(line(y))) return false;
   } else if (runtime === "codex") {
-    if (!/^›/.test(line(y)) || (!rule(y + 1) && line(y + 1).replace(/[⠁⠂⠄⠈⠐⠠⡀⢀]/g, "").trim())) return false;
+    if (!/^›/.test(line(y)) || row.getCell(0)?.isDim()) return false;
+    if (rule(y - 1) || rule(y + 1)) {
+      if (!rule(y - 1) || !rule(y + 1)) return false;
+    } else {
+      const shade = row.getCell(0)?.getBgColor() ?? -1;
+      // The first blank continuation of a multi-line draft isn't the
+      // bottom of the box. Its fill continues onto the following row.
+      if (shade >= 0 && b.getLine(baseY + y + 2)?.getCell(0)?.getBgColor() === shade) return false;
+      for (const index of [y - 1, y + 1]) {
+        const padding = b.getLine(baseY + index);
+        if (!padding) return false;
+        const cell = b.getNullCell();
+        for (let col = 0; col < padding.length; col++) {
+          if (!padding.getCell(col, cell) || cell.getBgColor() !== shade ||
+              (cell.getChars().trim() && !codexComposerSparkle(cell.getChars(), cell.getFgColor()))) return false;
+        }
+      }
+    }
   } else if (!/^[›❯>]/.test(line(y)) || !/\?\s*for shortcuts/i.test(hints)) return false;
   // Claude inverts the first character of its dim suggestion under the caret.
   let inverted = false;
@@ -45,6 +62,7 @@ export function emptyAgentPrompt(term: Terminal, runtime: PublicAgentRuntime): b
   for (let col = 1; col < row.length; col++) {
     const cell = row.getCell(col);
     if (!cell?.getChars().trim()) continue;
+    if (runtime === "codex" && codexComposerSparkle(cell.getChars(), cell.getFgColor())) continue;
     if (cell.isDim()) dim = true;
     else if (col === x && cell.isInverse() && runtime === "claude") inverted = true;
     else return false;

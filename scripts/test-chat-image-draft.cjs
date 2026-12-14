@@ -37,3 +37,15 @@ assert.equal(typed.images[1].at, typed.draft.lastIndexOf("[Image #2]"));
 assert.deepEqual(changedImages(typed.draft, typed.images, "new", 3).images, []);
 assert.equal(labelChatImagePaths("left /tmp/codara-chat-abc/1.png right C:\\temp\\codara-chat-id\\2.jpg"), "left [Image #1] right [Image #2]");
 assert.equal(labelChatImagePaths("https://example.com/codara-chat-abc/1.png"), "https://example.com/codara-chat-abc/1.png");
+const files = Array.from({ length: 12 }, (_, i) => "file " + (i + 1));
+const full = editImages("", [], 0, 0, "", files);
+const labels = files.map((_, i) => "[Image #" + (i + 1) + "]");
+assert.equal(full.draft, labels.join(" "));
+assert.equal(labelChatImagePaths("/tmp/codara-chat-abc/12.png"), "[Image #12]");
+const nine = editImages(full.draft, full.images, 0, full.images[3].at, "");
+assert.deepEqual(nine.images.map(image => image.file), files.slice(3));
+assert.equal(nine.draft, labels.slice(0, 9).join(" "));
+const prefixed = editImages(nine.draft, nine.images, 0, 0, "Intro\n", files.slice(0, 3));
+assert.deepEqual(prefixed.images.map(image => image.file), files);
+assert.deepEqual(imageSegments(prefixed.draft, prefixed.images.map(image => image.at)),
+  ["Intro\n", " ", " ", "", " ", " ", " ", " ", " ", " ", " ", " ", ""]);

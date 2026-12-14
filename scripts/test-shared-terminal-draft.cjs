@@ -43,6 +43,26 @@ async function test() {
   }
   await frame("› \x1b[2mExplain this code\x1b[0m", "gpt-6 high", 2, "", "");
   assert.ok(emptyAgentPrompt(term, "codex"), "shaded Codex prompt with a dim suggestion");
+  const sparkle = "\x1b[38;2;98;98;98m⠂\x1b[39m";
+  const suggestion = "›" + sparkle + "\x1b[2mAsk Codex to do anything\x1b[22m  " + sparkle;
+  for (const note of ["⚠ 3 warnings · f2 to view", "tab to queue message"]) {
+    const footer = "GPT-6.3-Astra xhigh fast · ~/project   " + note;
+    await frame(suggestion, footer);
+    assert.ok(emptyAgentPrompt(term, "codex"), "an animated Codex placeholder can start a draft");
+    await frame(suggestion, footer, 2, sparkle, sparkle);
+    assert.ok(emptyAgentPrompt(term, "codex"), "a shaded, animated Codex placeholder can start a draft");
+    for (const native of ["[Image #1]", "⠂", "test"]) {
+      await frame("› " + native + sparkle, footer);
+      assert.ok(!emptyAgentPrompt(term, "codex"), "real input at the beginning of a native prompt is protected");
+    }
+    await frame(suggestion, footer, 2, "native text", rule);
+    assert.ok(!emptyAgentPrompt(term, "codex"));
+    await frame("› ", footer, 2, "", "  ⠂");
+    assert.ok(!emptyAgentPrompt(term, "codex"), "a default-colored dot on the next line is real input");
+    const shade = text => "\x1b[48;2;47;47;49m" + text + " ".repeat(term.cols - text.length) + "\x1b[0m";
+    await frame(shade("› "), footer, 2, shade(""), shade("") + "\r\n" + shade("  later draft text"));
+    assert.ok(!emptyAgentPrompt(term, "codex"), "a blank line in a shaded draft isn't its bottom");
+  }
   await frame("› ", "gpt-6 high", 2, "", "more native text");
   assert.ok(!emptyAgentPrompt(term, "codex"));
   await frame("❯ ", "manual mode on", 2, "one native line");

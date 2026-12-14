@@ -95,7 +95,9 @@
 .pane-session-details div { display: contents; }
 .pane-session-details dt { color: var(--ink-dim); }
 .pane-session-details dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.pane-model-options { overflow: auto; max-height: min(260px, 30cqh); }
+.pane-model-options { overflow: auto; overscroll-behavior: contain; max-height: min(260px, 30cqh); }
+.pane-chat .pane-model-options button:focus-visible { outline: 1px solid var(--ink-dim); outline-offset: -2px; }
+.pane-model-levels > small { width: 100%; padding: 0 7px 3px; }
 .pane-chat .pane-model-options button {
   width: 100%; padding: 7px 9px; display: flex; align-items: baseline;
   text-align: left; gap: 10px; color: var(--ink); font-size: 13px; overflow-wrap: anywhere;
@@ -104,7 +106,12 @@
   border-top: 1px solid var(--rule-soft); padding: 7px 2px 2px; margin-top: 5px;
   display: flex; align-items: center; flex-wrap: wrap; gap: 3px;
 }
-.pane-chat .pane-session-menu button[aria-pressed="true"] { background: var(--hover); color: var(--accent); }
+.pane-chat .pane-session-menu button[aria-pressed="true"] { background: var(--hover-strong); color: var(--ink); }
+.pane-model-options button[aria-pressed="false"]::before { visibility: hidden; }
+.pane-model-options button::before {
+  content: ""; flex: none; width: 5px; height: 9px; margin: 0 3px;
+  transform: rotate(45deg); border: solid var(--accent-text); border-width: 0 1.5px 1.5px 0;
+}
 .pane-chat .pane-session-menu button:disabled { opacity: .5; }
 .pane-model-actions button:first-child { margin-right: auto; }
 .pane-chat .pane-model-actions button:last-child { background: var(--panel-2); color: var(--ink); }

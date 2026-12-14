@@ -428,7 +428,14 @@ test("Results compares local images, copies the checked path and follows the ori
   assert.equal(await drawer.locator("details").getByRole("button", { name: "Open" }).count(), 0);
   assert.equal(await drawer.locator("details").getByRole("button", { name: "Copy path" }).count(), 1);
   assert.match(await drawer.getAttribute("class"), /spark-glass--strong spark-overlay-surface/);
-  assert.equal(await drawer.getByRole("combobox").inputValue(), "2");
+  const request = drawer.getByRole("button", { name: "Request", exact: true });
+  assert.equal(await request.textContent(), "Align the logo.");
+  await request.click();
+  const selected = drawer.getByRole("option", { selected: true });
+  assert.match(await selected.textContent(), /^Align the logo\./);
+  await selected.press("Escape");
+  assert.equal(await request.getAttribute("aria-expanded"), "false");
+  assert.equal(await request.evaluate(element => element === document.activeElement), true);
   assert.equal(await page.evaluate(() => window.__external), undefined);
   await drawer.getByRole("button", { name: "Copy link" }).click();
   assert.equal(await page.evaluate(() => window.__copied), "https://preview.example.org/");

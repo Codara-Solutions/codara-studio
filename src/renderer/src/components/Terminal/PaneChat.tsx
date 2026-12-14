@@ -11,7 +11,7 @@ import PaneChatTimeline, { Working } from "./PaneChatTimeline";
 import PaneChatTasks from "./PaneChatTasks";
 import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, CHAT_IMAGE_TYPES, IMAGE_LIMIT_MESSAGE, imageLabel, imageSegments, labelChatImagePaths } from "@shared/pane-chat-images";
 import { Picture } from "./PaneChatImages";
-import { changedImages, editImages, type DraftImage } from "./chatImageDraft";
+import { changedImages, editImages, pasteDraftImages, type DraftImage } from "./chatImageDraft";
 import PaneChatComposer, { type ComposerAction } from "./PaneChatComposer";
 import TerminalDraft from "./TerminalDraft";
 import { readTerminalContext } from "./terminalContext";
@@ -411,13 +411,14 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
       const next = changedImages(draft, images, text, cursor ?? text.length);
       if (next.draft.length !== text.length || next.caret !== cursor) pendingCaret.current = next.caret;
       setImages(next.images);
-      setDraft(next.draft);
-    } else setDraft(text);
-    if (!images.length || !draftOwner) setDraftOwner(text ? source ?? draftOwner : null);
+      text = next.draft;
+    }
+    setDraft(text);
+    if (!text || !images.length || !draftOwner) setDraftOwner(text ? source ?? draftOwner : null);
     setError("");
   }
 
-  function attach(files: File[]) {
+  function attach(files: File[], source = identity) {
     if (!files.length || sending) return;
     const node = field.current;
     const updated = editImages(draft, images, node?.selectionStart ?? draft.length, node?.selectionEnd ?? draft.length, "", files);
@@ -431,7 +432,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
     setDraft(updated.draft);
     setImages(updated.images);
     pendingCaret.current = updated.caret;
-    if (!draftOwner) setDraftOwner(identity ?? null);
+    if (!draftOwner) setDraftOwner(source ?? null);
     setError("");
     field.current?.focus({ preventScroll: true });
   }
@@ -543,10 +544,8 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
     <section className={"pane-chat cora-conversation" + (dragging ? " is-dropping" : "")} aria-label={label + " chat"}
       style={open ? undefined : { display: "none" }}
       onPaste={event => {
-        if (IS_WINDOWS || !event.clipboardData.files.length || (event.target as Element).closest(".pane-delegates")) return;
-        event.preventDefault();
-        event.stopPropagation();
-        attach(Array.from(event.clipboardData.files));
+        if (IS_WINDOWS || (event.target as Element).closest(".pane-delegates")) return;
+        if (pasteDraftImages(event.nativeEvent, attach)) event.stopPropagation();
       }}
       onDragOver={event => {
         if (IS_WINDOWS || !event.dataTransfer.types.includes("Files")) return;
@@ -644,6 +643,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
             pendingCaret.current = updated.caret;
             setDraft(updated.draft);
             setImages(updated.images);
+            if (!updated.draft) setDraftOwner(null);
             setError("");
             composer.current?.focus({ preventScroll: true });
           }}

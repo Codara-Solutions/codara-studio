@@ -453,7 +453,7 @@ async function checkImages(target, identity) {
       assert.ok(await send([png]), "a second Grok tab makes the destination ambiguous");
       grok = [id];
     }
-    for (const bad of [[], ["/tmp/fake-home/file.png"], [png, new Uint8Array(2)], Array(7).fill(png)]) {
+    for (const bad of [[], ["/tmp/fake-home/file.png"], [png, new Uint8Array(2)], Array(13).fill(png)]) {
       assert.match(await send(bad, "caption"), /images/);
     }
     assert.ok(await send([png], "/model"), "never turn an image into a command");
@@ -1098,6 +1098,104 @@ async function checkModels() {
   assert.equal((await select()).refusal, null);
   assert.ok((await select()).refusal, "an inventory is single-use");
   assert.deepEqual(keys(), [model, esc, model, down, enter, down + down, "s"]);
+
+  // With a background color response, Codex 0.177 shades its input and
+  // animates its padding. A new pane has no saved transcript yet.
+  const fill = text => esc + "[48;2;45;45;45m" + text + esc + "[0m";
+  const shaded = (body = "", draft = "", pad = "⠁", y = 21) => frame({
+    // Astra colors the animated padding dots. A typed dot keeps the default foreground.
+    5: body, 20: fill(esc + "[38;2;95;95;95m" + pad.padEnd(100)),
+    21: fill("› " + (draft ? draft.padEnd(98) : esc + "[2m" + "Ask Codex to do anything".padEnd(98))),
+    22: fill(" ".repeat(100)), 23: "  GPT-6.3-Astra " + (body ? "high" : "low") + " fast · ~/work",
+    24: "  ← for agents · ? for shortcuts",
+  }, y);
+  const fresh = { paneId: "demo", runtime: "codex", sessionId: null };
+  state.lastUserInputAt = 12;
+  record = null;
+  rollout = null;
+  target = { ...fresh, identity: (await readPaneChat(fresh)).identity };
+  const migration = frame({
+    2: "Meet GPT-6 Sol", 7: "› 1. Try new model", 8: "  2. Use existing model",
+    10: "enter/esc confirm · ^c quit",
+  }, 10);
+  for (const content of [shaded("", "foreign draft"), shaded("", "⠁"), shaded("", "", "bad padding"),
+      shaded("", "", "⠁", 20), shaded("Resuming session…"), migration]) {
+    emit(content);
+    assert.ok((await list()).refusal);
+    assert.deepEqual(keys(), [], "an unverified Codex prompt cannot open /model");
+  }
+  const astra = "gpt-6.3-astra";
+  const astraModels = cli().replace("GPT-6.2-Sol", "GPT-6.3-Astra").replace("GPT-6.2-Astra", "GPT-6.2-Sol");
+  const astraLevels = high => levels(high).replace("GPT-6.2-Astra", "GPT-6.3-Astra");
+  respond({
+    [model]: astraModels, [esc]: shaded("", "", "⠂"), [enter]: astraLevels(false),
+    [down + down]: astraLevels(true), s: shaded("• Model changed to gpt-6.3-astra high for this session only"),
+  });
+  emit(shaded());
+  const initial = await list();
+  assert.equal(initial.model, astra);
+  assert.equal(initial.effort, "low");
+  assert.equal((await apply(astra, "high")).refusal, null);
+  assert.deepEqual(keys(), [model, esc, model, enter, down + down, "s"]);
+  assert.deepEqual(await compiled.exports.readPaneChatInfo(target), { model: "GPT-6.3-Astra", effort: "high" });
+
+  const firstPage = frame({
+    12: "Select Model and Effort", 15: "› 1. GPT-6.3-Astra (current)  Original",
+    16: "  2. GPT-6.2-Sol              Another", 23: "↓", 24: "enter select · esc back",
+  }, 24, 24);
+  const lastPage = frame({
+    12: "Select Model and Effort", 14: "↑", 15: "  2. GPT-6.2-Sol  Another",
+    16: "›     GPT-5.5      Older", 24: "enter select · esc back",
+  }, 24, 24);
+  const olderLevels = levels().replace("GPT-6.2-Astra", "GPT-5.5");
+  const scrolledKeys = {
+    [model]: firstPage, [down + down]: lastPage, [esc]: shaded(), [enter]: olderLevels,
+    s: shaded("• Model changed to gpt-5.5 low for this session only").replace("GPT-6.3-Astra high", "GPT-5.5 low"),
+  };
+  respond(scrolledKeys);
+  const full = await list();
+  assert.deepEqual(full.models.map(m => m.id), [astra, "gpt-6.2-sol", "gpt-5.5"]);
+  assert.equal((await apply("gpt-5.5", "low")).refusal, null);
+  assert.deepEqual(keys(), [model, down + down, esc, model, down + down, enter, "s"]);
+  const homeKey = esc + "[H";
+  respond({ ...scrolledKeys, [model]: lastPage.replace("GPT-5.5  ", "GPT-5.5 (current)  "),
+    [homeKey]: firstPage.replace(" (current)", "") });
+  assert.equal((await list()).model, "gpt-5.5", "a picker starting on the last page retains its current model");
+  assert.deepEqual(keys(), [model, homeKey, down + down, esc]);
+
+  const advanced = high => frame({
+    14: "Select Reasoning Level for GPT-6.3-Astra",
+    17: (high ? "› " : "  ") + "1. High  Thorough",
+    18: (high ? "  " : "› ") + "2. More reasoning… (current)  Max and Ultra consume usage limits faster",
+    24: high ? "enter default · s session · esc back" : "enter select · esc back",
+  }, 24, 38);
+  const up = esc + "[A";
+  const max = shaded().replace("low fast", "max");
+  emit(max);
+  let reasoningOpen = false;
+  onKey = data => {
+    if (data === model) return emit(astraModels);
+    if (data === enter && !reasoningOpen) {
+      reasoningOpen = true;
+      return emit(advanced(false));
+    }
+    assert.equal(data, esc);
+    emit(reasoningOpen ? astraModels : max);
+    reasoningOpen = false;
+  };
+  await list();
+  assert.ok((await apply(astra, "max")).refusal);
+  assert.deepEqual(keys(), [model, esc], "advanced levels cannot be requested through Chat");
+  await list();
+  assert.ok((await apply(astra)).refusal);
+  assert.deepEqual(keys(), [model, esc, model, enter, esc, esc], "no implicit choice on a cost warning");
+  respond({
+    [model]: astraModels, [esc]: max, [enter]: advanced(false), [up]: advanced(true),
+    s: shaded("• Model changed to gpt-6.3-astra high for this session only"),
+  });
+  assert.equal((await list()).effort, "max");
+  assert.equal((await apply(astra, "high")).refusal, null);
+  assert.deepEqual(keys(), [model, esc, model, enter, up, "s"], "never enter the advanced reasoning submenu");
   screen.dispose();
   screen = null;
 

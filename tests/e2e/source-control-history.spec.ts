@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { _electron as electron, type ElectronApplication } from "playwright";
 import { rm } from "node:fs/promises";
+import { APP_THEME_IDS } from "../../src/shared/types";
+import { workspaceColorContrast } from "../../src/shared/workspace-colors";
 import { git, prepare, roomy, shots } from "./source-control-fixture";
 
 // The history graph on the Changes tab (DESIGN.md, "Source Control"): open by
@@ -27,6 +29,33 @@ test("History is open by default and a commit opens its files in place", async (
       await expect(page.getByText("No changes, working tree clean.")).toBeVisible({ timeout: 15_000 });
       await expect(page.getByTestId("commit-row")).toHaveCount(2, { timeout: 15_000 });
       await expect(page.getByTestId("commit-row").first()).toContainText("fix(theme): calmer colours");
+    });
+
+    await test.step("branch names stay readable on their tinted badges in every theme", async () => {
+      const row = page.getByTestId("commit-row").first();
+      const badges = row.locator('span[title="main"], span[title="origin/main"]');
+      await expect(badges.first()).toBeVisible();
+      const initial = await page.locator("html").getAttribute("data-theme");
+      const original = APP_THEME_IDS.find(id => id === initial);
+      for (const theme of APP_THEME_IDS) {
+        await page.evaluate(id => window.spark.preferences.set("theme", id), theme);
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+        const colors = await badges.evaluateAll(nodes => nodes.map(node => {
+          const ctx = document.createElement("canvas").getContext("2d")!;
+          const paint = (color: string) => {
+            ctx.fillStyle = color;
+            ctx.fillRect(0, 0, 1, 1);
+            const rgb = ctx.getImageData(0, 0, 1, 1).data.slice(0, 3);
+            return "#" + Array.from(rgb, v => v.toString(16).padStart(2, "0")).join("");
+          };
+          const style = getComputedStyle(node);
+          paint(style.getPropertyValue("--panel"));
+          return [paint(style.backgroundColor), paint(style.color)];
+        }));
+        expect(colors.length).toBeGreaterThan(0);
+        for (const [surface, text] of colors) expect(workspaceColorContrast(surface, text), theme).toBeGreaterThanOrEqual(4.5);
+      }
+      if (original) await page.evaluate(id => window.spark.preferences.set("theme", id), original);
     });
 
     await test.step("a click opens the commit's files under its row", async () => {
