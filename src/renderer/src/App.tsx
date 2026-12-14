@@ -6363,7 +6363,7 @@ export default function App() {
       if (
         id === "markdown.togglePreview" &&
         event.target instanceof Element &&
-        event.target.closest(".codara-terminal-session")
+        event.target.closest(".codara-terminal-session, [data-terminal-draft], [data-pane-chat-composer]")
       ) {
         return true;
       }

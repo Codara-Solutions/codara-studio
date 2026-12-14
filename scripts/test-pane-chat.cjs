@@ -453,7 +453,7 @@ async function checkImages(target, identity) {
       assert.ok(await send([png]), "a second Grok tab makes the destination ambiguous");
       grok = [id];
     }
-    for (const bad of [[], ["/tmp/fake-home/file.png"], [png, new Uint8Array(2)], Array(7).fill(png)]) {
+    for (const bad of [[], ["/tmp/fake-home/file.png"], [png, new Uint8Array(2)], Array(13).fill(png)]) {
       assert.match(await send(bad, "caption"), /images/);
     }
     assert.ok(await send([png], "/model"), "never turn an image into a command");

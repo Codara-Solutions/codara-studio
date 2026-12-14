@@ -1,5 +1,5 @@
 import { Terminal } from "@xterm/headless";
-import { CODEX_LIVE_IDENTITY } from "@shared/agent-patterns";
+import { CODEX_LIVE_IDENTITY, codexComposerSparkle } from "@shared/agent-patterns";
 import { applyUnicode11Widths } from "@shared/terminal-unicode";
 
 // What an agent's input box shows on its screen, read from terminal cells for
@@ -29,6 +29,7 @@ export interface ScreenCell {
   ch: string;
   dim: boolean;
   inverse: boolean;
+  foreground: number;
   background: number;
 }
 export type ScreenRow = ScreenCell[];
@@ -50,8 +51,6 @@ const CLAUDE_GLYPHS = new Set([">", "❯", "›"]);
 // line, a notice.
 const CLAUDE_FOOTER_GAP_ROWS = 4;
 const RULE_ROW_RE = /^[╭╰]?─+[╮╯]?\s*$/;
-// Codex's composer padding can carry its animated sparkles.
-const CODEX_SPARKLES_RE = /[⠁⠂⠄⠈⠐⠠⡀⢀]/;
 
 function rowText(row: ScreenRow): string {
   return row.map((cell) => cell.ch).join("");
@@ -59,6 +58,10 @@ function rowText(row: ScreenRow): string {
 
 function blank(cell: ScreenCell): boolean {
   return cell.ch.trim() === "";
+}
+
+function sparkle(cell: ScreenCell): boolean {
+  return codexComposerSparkle(cell.ch, cell.foreground);
 }
 
 // A rule drawn from the left edge across most of the width.
@@ -131,7 +134,7 @@ function isCodexFooter(row: ScreenRow): boolean {
 function shadedCodexBox(rows: readonly ScreenRow[], bottom: number, cols: number) {
   const background = rows[bottom][0]?.background;
   if (background === undefined || background < 0 || rows[bottom + 1][0]?.background === background) return null;
-  const padding = (row: ScreenRow) => row.length === cols && row.every(cell => blank(cell) || CODEX_SPARKLES_RE.test(cell.ch));
+  const padding = (row: ScreenRow) => row.length === cols && row.every(cell => blank(cell) || sparkle(cell));
   if (!padding(rows[bottom])) return null;
   let first = bottom;
   while (first >= 0 && rows[first].length && rows[first].every(cell => cell.background === background)) first--;
@@ -157,10 +160,11 @@ export function codexComposerBox(rows: readonly ScreenRow[], cols: number): { fi
 }
 
 function readCodex(rows: readonly ScreenRow[], cols: number): ComposerReading | null {
+  const prompt = (row: ScreenRow) => contentReading(row.slice(1).filter(cell => !sparkle(cell)));
   const box = codexComposerBox(rows, cols);
   if (box) {
     if (box.last !== box.first) return "text";
-    return contentReading(rows[box.first].slice(1));
+    return prompt(rows[box.first]);
   }
   let footer = -1;
   for (let i = rows.length - 1; i >= 0; i -= 1) {
@@ -185,8 +189,8 @@ function readCodex(rows: readonly ScreenRow[], cols: number): ComposerReading | 
   if (composer < 0) return null;
   const below = rows
     .slice(composer + 1, footer)
-    .map((row) => row.filter((cell) => !CODEX_SPARKLES_RE.test(cell.ch)));
-  const readings = [contentReading(rows[composer].slice(1)), ...below.map(contentReading)];
+    .map((row) => row.filter((cell) => !sparkle(cell)));
+  const readings = [prompt(rows[composer]), ...below.map(contentReading)];
   if (readings.includes("text")) return "text";
   // One padding row over the footer is the empty box; more blank rows may
   // be a draft of blank lines whose text scrolled out of view.
@@ -211,7 +215,7 @@ export function viewportRows(terminal: Terminal): ScreenRow[] {
       for (let x = 0; x < line.length; x += 1) {
         if (!line.getCell(x, cell) || cell.getWidth() === 0) continue;
         row.push({ ch: cell.getChars() || " ", dim: cell.isDim() !== 0, inverse: cell.isInverse() !== 0,
-          background: cell.getBgColor() });
+          foreground: cell.getFgColor(), background: cell.getBgColor() });
       }
     }
     rows.push(row);

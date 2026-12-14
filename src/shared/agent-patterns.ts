@@ -232,6 +232,12 @@ export const CODEX_LIVE_IDENTITY: RegExp[] = [
   /\bgpt-\d+[\w.-]*\s+(?:xhigh|high|medium|low|minimal|default)\b/i,
 ];
 
+// Astra paints colored dots over the spaces in its dim placeholder.
+// The same Braille characters typed by the user have the default foreground.
+export function codexComposerSparkle(ch: string, foreground: number): boolean {
+  return foreground >= 0 && /^[⠁⠂⠄⠈⠐⠠⡀⢀]$/.test(ch);
+}
+
 const GROK_LIVE_IDENTITY: RegExp[] = [
   /\bGrok\s*Build\b/i,
   /\bxAI\s*Grok\b/i,

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import type { PaneChatTarget } from "@shared/pane-chat";
-import type { DraftImage } from "./chatImageDraft";
+import { pasteDraftImages, type DraftImage } from "./chatImageDraft";
 import { ChatPictures } from "./PaneChatImages";
 import { subscribeTerminalAgentState } from "./terminalAgentEvents";
 import { draftTerminal, emptyAgentPrompt, startsSharedDraft } from "./terminalPrompt";
@@ -17,7 +17,7 @@ interface Props extends PaneChatTarget {
   sending: boolean;
   error: string;
   images: DraftImage[];
-  attach(files: File[]): void;
+  attach(files: File[], identity: string): void;
   change(text: string, cursor: number, identity: string): void;
   send(identity: string): void;
 }
@@ -35,6 +35,9 @@ export default function TerminalDraft({
   const term = draftTerminal(paneId);
   const hasDraft = !!draft || !!images.length;
   const compatible = identity && (!owner || owner === identity);
+  // Codex keeps an editable prompt during a turn. Only an idle prompt
+  // can receive a submission, even when the working footer offers Tab.
+  const canEdit = compatible && (idle || runtime === "codex");
   const first = useRef(true);
 
   useEffect(() => {
@@ -72,12 +75,12 @@ export default function TerminalDraft({
   }
 
   useLayoutEffect(() => {
-    if (!term || !compatible || !idle || sending) return;
+    if (!term || !canEdit || sending) return;
     const read = () => setEmpty(emptyAgentPrompt(term, runtime));
     read();
-    const listener = term.onWriteParsed(read);
-    return () => listener.dispose();
-  }, [term, compatible, runtime, sending, idle]);
+    const listeners = [term.onWriteParsed(read), term.onSelectionChange(read), term.onScroll(read)];
+    return () => listeners.forEach(listener => listener.dispose());
+  }, [term, canEdit, runtime, sending]);
 
   useLayoutEffect(() => {
     const host = term?.textarea;
@@ -88,14 +91,14 @@ export default function TerminalDraft({
   }, [term, editing]);
 
   useLayoutEffect(() => {
-    if (!term?.textarea || !compatible || !identity || !idle || !empty || sending || manual || editing) return;
+    if (!term?.textarea || !canEdit || !identity || !empty || sending || manual || editing) return;
     const host = term.textarea;
     if (first.current && startsSharedDraft(draft) && emptyAgentPrompt(term, runtime) && !document.querySelector('[aria-modal="true"]')) {
       first.current = false;
       setEditing(true);
       return;
     }
-    // Intercept only the first ordinary printable key. Once a key, history
+    // Intercept only the first printable key or paste. Once a key, history
     // recall, or composition goes native the whole line belongs to the CLI.
     const start = (event: Event, text: string) => {
       if (event.defaultPrevented || hasDraft || !startsSharedDraft(text) || !emptyAgentPrompt(term, runtime)) {
@@ -111,8 +114,14 @@ export default function TerminalDraft({
       });
     };
     const key = (event: KeyboardEvent) => {
+      if (event.target !== host) return;
       if (["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(event.key)) return;
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === "v") return;
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "v" && !hasDraft) {
+        // Let Chromium deliver the clipboard to the paste handler before
+        // xterm can forward Ctrl+V or start a separate asynchronous paste.
+        event.stopPropagation();
+        return;
+      }
       if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey ||
           event.key.length !== 1 || event.repeat) {
         setManual(true);
@@ -120,19 +129,35 @@ export default function TerminalDraft({
       }
       start(event, event.key);
     };
+    let listening = true;
+    const startImages = (files: File[]) => {
+      if (!listening || !emptyAgentPrompt(term, runtime)) return;
+      selection.current = null;
+      flushSync(() => {
+        attach(files, identity);
+        setEditing(true);
+      });
+    };
     const paste = (event: ClipboardEvent) => {
-      if (!event.clipboardData?.files.length) start(event, event.clipboardData?.getData("text/plain").replace(/\r\n?/g, "\n") ?? "");
-      else setManual(true);
+      if (event.target !== host || !event.clipboardData) return;
+      const { files } = event.clipboardData;
+      const text = event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
+      if (!text.trim() && !hasDraft && Array.from(files).every(file => file.type.startsWith("image/")) &&
+          emptyAgentPrompt(term, runtime) && pasteDraftImages(event, startImages)) return;
+      start(event, text);
     };
     const compose = () => setManual(true);
     host.dataset.sharedPrompt = runtime;
-    host.addEventListener("keydown", key, true);
-    host.addEventListener("paste", paste, true);
+    // The terminal container captures image pastes before they reach the
+    // textarea. Only handle events belonging to this pane's own input.
+    document.addEventListener("keydown", key, true);
+    document.addEventListener("paste", paste, true);
     host.addEventListener("compositionstart", compose, true);
     return () => {
+      listening = false;
       delete host.dataset.sharedPrompt;
-      host.removeEventListener("keydown", key, true);
-      host.removeEventListener("paste", paste, true);
+      document.removeEventListener("keydown", key, true);
+      document.removeEventListener("paste", paste, true);
       host.removeEventListener("compositionstart", compose, true);
     };
   });
@@ -147,12 +172,12 @@ export default function TerminalDraft({
   }, [editing, compatible, sending, field, selection]);
 
   useLayoutEffect(() => {
-    if (editing && !hasDraft && !sending) {
+    if (editing && !hasDraft && !sending && !error) {
       setEditing(false);
       term?.focus();
       setManual(false);
     }
-  }, [editing, hasDraft, sending, term]);
+  }, [editing, hasDraft, sending, error, term]);
 
   if (!term || !identity || !compatible) return null;
   if (!editing) {
@@ -166,12 +191,10 @@ export default function TerminalDraft({
     if (enabled && identity && term && emptyAgentPrompt(term, runtime)) send(identity);
   }
   return <div className="terminal-draft" onPaste={event => {
-    if (!event.clipboardData.files.length) return;
-    event.preventDefault();
-    event.stopPropagation();
-    attach(Array.from(event.clipboardData.files));
+    if (pasteDraftImages(event.nativeEvent, files => attach(files, identity))) event.stopPropagation();
   }}>
     {error && <span role="status">{error}</span>}
+    {!error && !idle && <span role="status">Send when {label} finishes this turn.</span>}
     {!error && idle && (!empty || !startsSharedDraft(draft)) && <span role="status">Review this draft in Chat before sending.</span>}
     {images.length > 0 && <ChatPictures files={images.map(image => image.file)} />}
     <div className="terminal-draft-row">
