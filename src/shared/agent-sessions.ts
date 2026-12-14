@@ -12,6 +12,14 @@ export type AgentSessionRuntime = (typeof AGENT_SESSION_RUNTIMES)[number];
 
 export const AGENT_SESSION_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 
+// The session command is a shell line. Even quoted, a leading dash would
+// read as a flag. Pi's provider-qualified IDs can include @ and brackets.
+export function validSessionModel(runtime: AgentSessionRuntime, model: string): boolean {
+  if (runtime === "pi") return /^[a-z0-9][a-z0-9._/@+:\[\]-]{0,199}$/i.test(model);
+  return /^[A-Za-z0-9][A-Za-z0-9._:/+[\]-]{0,127}$/.test(model) &&
+    (runtime === "claude" || runtime === "codex" || !/[\[\]]/.test(model));
+}
+
 /** One MCP request is limited to 64 KB, so a brief must fit well inside it. */
 export const AGENT_SESSION_BRIEF_MAX_CHARS = 60_000;
 /** As much of a final message as the agents' hooks hand over. */

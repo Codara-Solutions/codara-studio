@@ -1,3 +1,4 @@
+import { piModelLabel } from "@shared/pi-provider-label";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { PaneChatInfo } from "@shared/pane-chat-info";
 import type { PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
@@ -16,7 +17,7 @@ export function PaneChatUsage({ info, loading }: { info: PaneChatInfo | null; lo
   return <>
     <div className="pane-command-heading">Session details <kbd>Esc</kbd></div>
     <dl className="pane-session-details">
-      {info?.model && <><dt>Model</dt><dd>{info.model}</dd></>}
+      {info?.model && <><dt>Model</dt><dd>{piModelLabel(info.model)}</dd></>}
       {info?.effort && <><dt>Reasoning</dt><dd>{info.effort}</dd></>}
       {rows.map(([name, count]) => count === undefined ? null :
         <div key={name}><dt>{name}</dt><dd>{counts.format(count)}</dd></div>)}
@@ -101,7 +102,7 @@ export function PaneChatSettings({ target, onTerminal, onBusy, onClose, onApply 
         {inventory.models.map(item => <button key={item.id} type="button" disabled={applying}
           title={item.id} aria-pressed={item.id === model}
           onClick={() => { setModel(item.id); setEffort(item.efforts.includes(effort ?? "") ? effort : undefined); }}>
-          {item.label}{item.id === inventory.model && <small>Current</small>}
+          {target.runtime === "pi" ? piModelLabel(item.label) : item.label}{item.id === inventory.model && <small>Current</small>}
         </button>)}
       </div>
       {levels.length > 0 && <div className="pane-model-levels" role="group" aria-label="Reasoning">

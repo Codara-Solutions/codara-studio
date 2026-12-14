@@ -317,6 +317,7 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     await writeFile(join(logs, "finish-task"), "done");
     await expect(processList).toHaveCount(0, { timeout: 8_000 });
     await composer.fill("Delegate");
+    await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeEnabled();
     await composer.press("Enter");
     const childLog = join(logs, "child.json");
     await expect.poll(() => readFile(childLog, "utf8").catch(() => ""), { timeout: 20_000 }).toContain("paneId");
@@ -386,7 +387,48 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     await expect(pane.locator(".pane-agent-state")).toHaveCount(0);
     await expect(navigation.locator("summary")).toHaveAccessibleName("Delegate");
     await navigation.locator("summary").click();
-    await navigation.getByRole("combobox").selectOption("codex");
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("antigravity:models");
+      ipcMain.handle("antigravity:models", () => [
+        { id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)" },
+      ]);
+      ipcMain.removeHandler("pi-providers:automation-models");
+      ipcMain.handle("pi-providers:automation-models", () => [
+        { provider: "anthropic", id: "anthropic/Example", name: "Example", efforts: ["minimal", "high"] },
+        { provider: "openai-codex", id: "openai-codex/Example", name: "Example", efforts: [] },
+      ]);
+    });
+    const agent = navigation.getByRole("combobox", { name: "Agent" });
+    const model = navigation.getByRole("button", { name: "Model", exact: true });
+    const effort = navigation.getByRole("combobox", { name: "Effort" });
+    const search = page.getByRole("textbox", { name: "Search models" });
+    await agent.selectOption("pi");
+    await model.click();
+    await expect(page.getByText("Claude Code", { exact: true }).filter({ visible: true }).first()).toBeVisible();
+    await shot(page, "delegate-pi.png");
+    await search.fill("antigravity");
+    await expect(page.getByRole("button", { name: "Open Accounts" })).toBeVisible();
+    await shot(page, "delegate-google.png");
+    await search.fill("Claude Code example");
+    await page.getByRole("option", { name: /Claude Code · Example/ }).click();
+    await expect(model).toHaveAttribute("title", "anthropic/Example");
+    await effort.selectOption("minimal");
+    await model.click();
+    await search.press("Escape");
+    await expect(search).toBeHidden();
+    await expect(model).toBeFocused();
+    await model.click();
+    await page.getByRole("option", { name: /Codex · Example/ }).click();
+    await expect(effort).toHaveCount(0);
+    await agent.selectOption("antigravity");
+    await model.click();
+    await expect(page.getByRole("option", { name: /Gemini 4 Neon/ })).toBeVisible();
+    await shot(page, "delegate-antigravity.png");
+    await search.fill("neon");
+    await page.getByRole("option", { name: /Gemini 4 Neon/ }).click();
+    await expect(model).toHaveAttribute("title", "gemini-4-neon-xhigh");
+    await agent.selectOption("codex");
+    await expect(model).toHaveText("CLI default");
     await expect(navigation.locator("ul")).toHaveClass(/spark-glass/);
     const refused = await page.evaluate(paneId => window.spark.paneChat.delegate({
       target: { paneId, runtime: "claude", sessionId: null },
@@ -394,14 +436,16 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     }), parent.paneId);
     expect(refused).toContain("conversation changed");
     await navigation.getByLabel("Task for the agent").fill("Check types");
-    const model = navigation.getByLabel("Model");
-    await model.fill("stand-in-codex");
-    await model.press("Enter");
+    await model.click();
+    await search.fill("stand-in-codex");
+    await search.press("Enter");
+    await effort.selectOption("high");
     const codexLog = () => readFile(join(logs, "codex.jsonl"), "utf8").catch(() => "");
     expect(await codexLog()).toBe("");
     await shot(page, "delegate-form.png");
     await navigation.getByRole("button", { name: "Start Codex" }).click({ timeout: 10_000 });
     await expect.poll(codexLog, { timeout: 15_000 }).toContain("Check types");
+    expect(await codexLog()).toContain("model_reasoning_effort=high");
     await expect(group.locator("summary")).toHaveAccessibleName("1 subagent", { timeout: 10_000 });
     await group.locator("summary").click();
     await expect(group).toContainText("stand-in-codex");

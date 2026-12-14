@@ -218,7 +218,7 @@ export function PiSessionAccount({ profiles }: { profiles?: PiSubscriptionProfil
   const active: string[] = [];
   for (const profile of profiles ?? []) {
     if (windows || !piSessionAccountAvailable(profile)) continue;
-    const name = profile.provider === "xai" ? "Grok" : profile.provider === "anthropic" ? "Anthropic" : "ChatGPT";
+    const name = profile.provider === "xai" ? "Grok" : profile.provider === "anthropic" ? "Claude Code" : "Codex";
     if (profile.isDefault) active.push(`${name} · ${profile.label}`);
     options.push({ value: profile.id, label: profile.email || profile.label, group: name });
   }

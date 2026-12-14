@@ -2,7 +2,7 @@ import type { PaneChatFile } from "./pane-chat-files";
 import type { PublicAgentRuntime } from "./agent-patterns";
 import type { AgentSessionRuntime, AgentSessionStatus } from "./agent-sessions";
 import type { SessionTranscriptMessage } from "./session-search";
-import type { RuntimeState } from "./types";
+import type { AgentEffortLevel, RuntimeState } from "./types";
 
 export const REMOTE_DELIVERY_UNKNOWN = "Delivery is unconfirmed. Check Terminal before repeating the message.";
 
@@ -43,6 +43,7 @@ export interface PaneChatDelegate {
   identity: string;
   runtime: AgentSessionRuntime;
   model?: string;
+  effort?: AgentEffortLevel;
   brief: string;
 }
 

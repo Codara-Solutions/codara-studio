@@ -2,7 +2,8 @@
 // binary and their own Google sign-in, started typed into a pane's shell like
 // `pi`. Codara only asks whether the binary is there, so the new-tab menu can
 // show the install command instead of a shell's "command not found". It never
-// starts a conversation itself. Accounts uses agy's status commands.
+// starts a conversation itself. Accounts uses agy's status commands and
+// model pickers read the choices from `agy models`.
 // Of agy's own files it reads one table, read only: the
 // conversation list in conversation_summaries.db, which the session picker
 // offers, marks as open where agy says it is not fully idle, and the restore
@@ -126,6 +127,7 @@ export function releaseAntigravityContinue(paneId: string): void {
 }
 
 export function registerAntigravityIpc(handle: IpcHandle): void {
+  handle("antigravity:models", async () => (await import("./antigravity-account")).antigravityModels());
   handle("antigravity:account", async () => (await import("./antigravity-account")).antigravityAccount());
   handle("antigravity:live-conversations", () => currentLiveAntigravityConversations());
   handle("antigravity:claim-continue", (_e, paneId: unknown, take: unknown, named: unknown, cwd: unknown) =>

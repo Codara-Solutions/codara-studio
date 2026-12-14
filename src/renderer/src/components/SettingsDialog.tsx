@@ -2792,7 +2792,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
               New Chat and Terminal sessions use the Active account for that agent.
             </p>
             <p>
-              Antigravity uses the Google login on this computer. Pi can add active ChatGPT and SuperGrok subscriptions to its own providers in /model.
+              Pi can follow Studio’s active Claude Code, Codex and Grok accounts. Gemini in Pi uses a separate Google AI Ultra connection.
             </p>
             <p>
               An account you add here is used by Codara, and by <code className="spark-mono">claude</code> in other terminals while "Use the Active Claude account in other terminals" is on. A row marked as your own login is the login on this computer: Codara uses it as it is and never changes it.

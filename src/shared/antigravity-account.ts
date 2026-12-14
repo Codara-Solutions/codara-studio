@@ -1,3 +1,8 @@
+export interface AntigravityModel {
+  id: string;
+  label: string;
+}
+
 export interface AntigravityQuota {
   group: string;
   window: "weekly" | "five-hour";

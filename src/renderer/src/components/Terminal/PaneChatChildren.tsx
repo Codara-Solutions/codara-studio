@@ -3,6 +3,10 @@ import "./pane-chat-children.css";
 import type { PaneChatChild, PaneChatTarget } from "@shared/pane-chat";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import { AGENT_SESSION_BRIEF_MAX_CHARS, AGENT_SESSION_RUNTIMES } from "@shared/agent-sessions";
+import { harnessEfforts } from "@shared/automation-harness";
+import { EFFORT_LABELS } from "@shared/chat-models";
+import type { AgentEffortLevel } from "@shared/types";
+import { DelegateModelPicker, useDelegateModels } from "./DelegateModelPicker";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
 import SessionAgentMark from "../session-search/SessionAgentMark";
 
@@ -46,6 +50,11 @@ function NativeReply({ target, id }: { target: PaneChatTarget; id: string }) {
 function Delegate({ target, onEdit, close }: { target: PaneChatTarget; onEdit(): void; close(): void }) {
   const [runtime, setRuntime] = useState(target.runtime);
   const [model, setModel] = useState("");
+  const [effort, setEffort] = useState<AgentEffortLevel | "">("");
+  const catalog = useDelegateModels(runtime);
+  const selected = catalog.models.find(row => row.id === model);
+  const efforts = selected?.efforts ?? (runtime === "pi" ? [] : harnessEfforts(runtime));
+  const unavailable = runtime === "pi" && !!model && !selected;
   const [brief, setBrief] = useState("");
   const [identity, setIdentity] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -59,12 +68,15 @@ function Delegate({ target, onEdit, close }: { target: PaneChatTarget; onEdit():
     });
     return () => { active = false; };
   }, [target.paneId, target.runtime, target.sessionId]);
+  const ready = !!identity && !!brief.trim() && !busy && !unavailable;
   async function launch() {
-    if (!identity || !brief.trim() || busy) return;
+    if (!ready || !identity) return;
     setBusy(true);
     setError("");
-    const refusal = await window.spark.paneChat.delegate({ target, identity, runtime, model: model.trim() || undefined, brief })
-      .catch(() => "Check the open tabs before trying again.");
+    const refusal = await window.spark.paneChat.delegate({
+      target, identity, runtime, model: model || undefined, brief,
+      effort: effort && efforts.includes(effort) ? effort : undefined,
+    }).catch(() => "Check the open tabs before trying again.");
     setBusy(false);
     if (refusal) setError(refusal);
     else close();
@@ -75,19 +87,34 @@ function Delegate({ target, onEdit, close }: { target: PaneChatTarget; onEdit():
         <select value={runtime} onChange={event => {
           setRuntime(event.target.value as typeof runtime);
           setModel("");
+          setEffort("");
         }} disabled={busy}>
           {AGENT_SESSION_RUNTIMES.map(id => <option value={id} key={id}>{SESSION_SEARCH_AGENT_LABEL[id]}</option>)}
         </select>
       </label>
-      <label>Model<input placeholder="CLI default" value={model} maxLength={128}
-        onChange={event => setModel(event.target.value)} disabled={busy} /></label>
+      <label>Model
+        <DelegateModelPicker key={catalog.pinned ? "pinned" : runtime} runtime={runtime} model={model} selected={selected}
+          models={catalog.models} disabled={busy || (catalog.pinned && !model)}
+          onSelect={id => { onEdit(); setModel(id); setEffort(""); }} />
+      </label>
+      {(catalog.status || unavailable) && <p role="status">
+        {catalog.status || "Model unavailable. Choose another model or the CLI default."}
+        {catalog.refresh && <button type="button" onClick={catalog.refresh}>Retry</button>}
+      </p>}
+      {!!efforts.length && <label>Effort
+        <select value={effort && efforts.includes(effort) ? effort : ""}
+          onChange={event => setEffort(event.target.value as typeof effort)} disabled={busy}>
+          <option value="">CLI default</option>
+          {efforts.map(level => <option key={level} value={level}>{EFFORT_LABELS[level]}</option>)}
+        </select>
+      </label>}
       <textarea autoFocus aria-label="Task for the agent" placeholder="What should this agent do?" value={brief} rows={3}
         maxLength={AGENT_SESSION_BRIEF_MAX_CHARS} onChange={event => setBrief(event.target.value)} disabled={busy} />
       <p>Opens a tab in this workspace. Results go to the {SESSION_SEARCH_AGENT_LABEL[target.runtime]} parent’s inbox.</p>
       {error && <p role="alert">{error}</p>}
       <footer>
         <button type="button" onClick={close} disabled={busy}>Cancel</button>
-        <button type="button" disabled={!identity || !brief.trim() || busy} onClick={launch}>
+        <button type="button" disabled={!ready} onClick={launch}>
           {busy ? "Starting…" : "Start " + SESSION_SEARCH_AGENT_LABEL[runtime]}
         </button>
       </footer>
@@ -120,6 +147,8 @@ function PaneChatChildren({ paneId, sessionId, runtime, chat }: PaneChatTarget &
   useEffect(() => {
     if (!expanded) return;
     function leave(event: PointerEvent) {
+      // AnchoredMenu portals the model list to the workbench root.
+      if (event.target instanceof Element && event.target.closest(".pane-delegate-models")) return;
       if (ref.current && !ref.current.contains(event.target as Node)) ref.current.open = false;
     }
     document.addEventListener("pointerdown", leave, true);
@@ -155,6 +184,7 @@ function PaneChatChildren({ paneId, sessionId, runtime, chat }: PaneChatTarget &
       onPointerDown={event => event.stopPropagation()}
       onKeyDown={event => {
         if (event.key === "Escape" && event.currentTarget.open) {
+          if (event.currentTarget.querySelector('.automation-model-trigger[aria-expanded="true"]')) return;
           event.preventDefault();
           event.stopPropagation();
           event.currentTarget.open = false;

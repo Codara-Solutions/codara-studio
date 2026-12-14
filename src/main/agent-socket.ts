@@ -2200,7 +2200,7 @@ export async function delegateFromPane(input: PaneChatDelegate): Promise<string 
   if (!origin || origin.identity !== input.identity) return "The conversation changed. Reopen Delegate.";
   const { pane } = origin;
   const params = {
-    runtime: input.runtime, brief: input.brief, model: input.model,
+    runtime: input.runtime, brief: input.brief, model: input.model, effort: input.effort,
     callerRole: "studio", callerPid: Number(pane.process.split("@")[0]),
   };
   scopedCallers.set(params, { paneId: pane.paneId, sessionId: pane.conversationId, process: null });

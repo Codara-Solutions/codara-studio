@@ -109,6 +109,28 @@ test("a sentence becomes an automation, and can carry on in the flow editor", as
     await page.getByLabel("What it should do").fill("Tidy the readme and fix broken links.");
     await expect(create).toBeEnabled();
 
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("antigravity:models");
+      ipcMain.handle("antigravity:models", () => [
+        { id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)" },
+        { id: "claude-sonnet-5-5-high", label: "Claude Sonnet 5.5 (High)" },
+      ]);
+    });
+    await builder.getByLabel("Harness", { exact: true }).selectOption("antigravity");
+    const agyModel = builder.getByLabel("Model", { exact: true });
+    await agyModel.selectOption({ label: "Gemini 4 Neon (XHigh)" });
+    await expect(agyModel).toHaveValue("gemini-4-neon-xhigh");
+    await expect(builder.getByLabel("Effort", { exact: true })).toHaveValue("xhigh");
+    await agyModel.click();
+    await expect(agyModel).toHaveJSProperty("value", "gemini-4-neon-xhigh");
+    await expect.poll(() => agyModel.evaluate(node => node.matches(":open"))).toBe(true);
+    await shot(app, page, "antigravity-choices");
+    await page.keyboard.press("Escape");
+    await expect(builder).toBeVisible();
+    await agyModel.selectOption({ label: "Custom model ID" });
+    await builder.getByLabel("Model ID", { exact: true }).fill("custom-test-id");
+    await expect(create).toBeEnabled();
+
     await builder.getByLabel("Harness", { exact: true }).selectOption("codex");
     await builder.getByLabel("Model", { exact: true }).selectOption("gpt-5.6-terra");
     await builder.getByLabel("Effort", { exact: true }).selectOption("high");

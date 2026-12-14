@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { piModelLabel, piProviderLabel } from "@shared/pi-provider-label";
 import type { PiAutomationModel } from "@shared/types";
 import AnchoredMenu from "../../chat/composer/AnchoredMenu";
 
@@ -25,6 +26,22 @@ export function usePiCatalog(enabled: boolean) {
   return { models, error, refresh };
 }
 
+export function PiGoogleHint({ models, query, close }: {
+  models: PiAutomationModel[]; query: string; close(): void;
+}) {
+  if (!/google|gemini|antigravity/i.test(query) ||
+      models.some(row => /^(?:google-ai-ultra|google-antigravity)$/.test(row.provider))) return null;
+  return <div className="automation-google-hint">
+    For Gemini in Pi, choose Follow Studio and connect Google AI Ultra. Antigravity has a separate model list.
+    <button type="button" className="spark-btn" onClick={() => {
+      close();
+      window.dispatchEvent(new CustomEvent("spark:open-settings", { detail: { section: "agents", anchor: "Pi session account" } }));
+    }}>
+      Open Accounts
+    </button>
+  </div>;
+}
+
 export function PiModelPicker({ models, selected, model, onSelect }: {
   models: PiAutomationModel[];
   selected?: PiAutomationModel;
@@ -35,7 +52,7 @@ export function PiModelPicker({ models, selected, model, onSelect }: {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const terms = query.toLowerCase().trim().split(/\s+/);
-  const matches = models.filter((row) => terms.every((term) => (row.name + " " + row.id).toLowerCase().includes(term)));
+  const matches = models.filter((row) => terms.every((term) => (row.name + " " + row.id + " " + piProviderLabel(row.provider)).toLowerCase().includes(term)));
   const choose = (row: PiAutomationModel) => {
     onSelect(row);
     setOpen(false);
@@ -66,16 +83,17 @@ export function PiModelPicker({ models, selected, model, onSelect }: {
           {!matches.length && <div className="automation-quiet">No matching models</div>}
           {matches.map((row, i) => (
             <React.Fragment key={row.id}>
-              {matches[i - 1]?.provider !== row.provider && <div className="automation-provider">{row.provider}</div>}
+              {matches[i - 1]?.provider !== row.provider && <div className="automation-provider">{piProviderLabel(row.provider)}</div>}
               <button type="button" role="option" title={row.id} aria-selected={row.id === selected?.id}
                 onClick={() => choose(row)}>
                 <span>{row.name}</span>
                 {row.id === selected?.id && <span aria-hidden>✓</span>}
-                <small>{row.id}</small>
+                <small>{piModelLabel(row.id)}</small>
               </button>
             </React.Fragment>
           ))}
         </div>
+        <PiGoogleHint models={models} query={query} close={() => setOpen(false)} />
       </AnchoredMenu>
     </>
   );

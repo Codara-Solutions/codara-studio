@@ -1,3 +1,4 @@
+import { piModelLabel } from "@shared/pi-provider-label";
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PaneChatTarget } from "@shared/pane-chat";
 import type { PaneChatEntry } from "@shared/pane-chat-discovery";
@@ -82,7 +83,8 @@ export default function PaneChatComposer({
   const selected = options[index];
   const action = working ? "Stop generation" : selected ? "Choose command" : delivery === "message" ? "Send message"
     : delivery === "command" ? "Run in Terminal" : "Continue in Terminal";
-  const model = applied?.model || info?.model;
+  const rawModel = applied?.model || info?.model;
+  const model = runtime === "pi" && rawModel ? piModelLabel(rawModel) : rawModel;
   const effort = applied ? applied.effort : info?.effort;
 
   useLayoutEffect(() => {

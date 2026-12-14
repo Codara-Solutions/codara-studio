@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
-import type { AntigravityAccount, AntigravityQuota } from "@shared/antigravity-account";
+import type { AntigravityAccount, AntigravityModel, AntigravityQuota } from "@shared/antigravity-account";
 import { findBinaryOutsideNpm } from "./binary-resolver";
 import { processEnvWithoutElectronViteDev, sanitizeNestedAgentEnv } from "./env-sanitize";
 
@@ -15,11 +15,37 @@ const probe: Probe = (binary, args) => new Promise((resolve) => {
   }, (error, stdout, stderr) => {
     resolve({
       code: error ? typeof error.code === "number" ? error.code : null : 0,
-      output: args[0] === "usage" ? stdout : stdout + "\n" + stderr,
+      output: args[0] === "login" ? stdout + "\n" + stderr : stdout,
     });
   });
   child.stdin?.end();
 });
+
+// `agy models` prints progress on stderr and tab-separated choices on
+// stdout. Only return IDs both a session and a scheduled task can launch.
+export async function inspectAntigravityModels(binary: string | null, run = probe): Promise<AntigravityModel[]> {
+  if (!binary || !isAbsolute(binary)) return [];
+  const result = await run(binary, ["models"]);
+  if (result.code !== 0) return [];
+  const rows = new Map<string, AntigravityModel>();
+  for (const line of result.output.split(/\r?\n/)) {
+    const [id, label, extra] = line.split("\t").map(part => part.trim());
+    if (extra !== undefined || !id || !label || rows.has(id) || /^id$/i.test(id)) continue;
+    if (!/^[a-z0-9][a-z0-9._+/-]{0,127}$/i.test(id) || !/^[\w .+()[\]/:-]{1,128}$/.test(label)) continue;
+    rows.set(id, { id, label });
+  }
+  return [...rows.values()];
+}
+
+let pendingModels: Promise<AntigravityModel[]> | undefined;
+export function antigravityModels(): Promise<AntigravityModel[]> {
+  const discover = async () => {
+    const binary = process.env.SPARK_E2E_BACKGROUND === "1" ? process.env.CODARA_E2E_BIN_AGY
+      : (await findBinaryOutsideNpm("agy"))?.path;
+    return inspectAntigravityModels(binary || null);
+  };
+  return pendingModels ??= discover().catch(() => []).finally(() => { pendingModels = undefined; });
+}
 
 // Keep command output, conversation identifiers and arbitrary provider text
 // off IPC. A quota endpoint failure does not invalidate a local login.
