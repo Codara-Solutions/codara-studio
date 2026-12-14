@@ -54,7 +54,7 @@ import {
   registerSparkOpenHandler,
   type SparkOpenInput,
 } from "./osc-handlers";
-import { noteTerminalHand, registerTerminalReveal } from "./terminalReveal";
+import { registerTerminalReveal } from "./terminalReveal";
 import { buildTerminalTheme } from "./terminalTheme";
 import {
   ANTIGRAVITY_CONTINUE_SESSION_ID,
@@ -1401,7 +1401,6 @@ export function useTerminalSession({
         if (!sanitized) return;
         const bracketed = termRef.current?.modes.bracketedPasteMode ?? false;
         const payload = bracketed ? `\x1b[200~${sanitized}\x1b[201~` : sanitized;
-        noteTerminalHand(termRef.current);
         void window.spark.pty.write(sessionId, payload);
       };
       const writePasteFromClipboard = () => {
@@ -1415,7 +1414,6 @@ export function useTerminalSession({
           const text = await window.spark.clipboard.readText();
           const sanitized = pasteBody(text ?? "");
           const pasteText = () => {
-            noteTerminalHand(termRef.current);
             void window.spark.pty.write(sessionId, `\x1b[200~${sanitized}\x1b[201~`);
           };
           if (sanitized.trim()) {
@@ -1613,7 +1611,6 @@ export function useTerminalSession({
                 ? "\n"
                 : "\x1b\r"
               : "\\\n";
-            noteTerminalHand(term);
             void window.spark.pty.write(sessionId, payload);
           }
           return false;
@@ -1976,19 +1973,7 @@ export function useTerminalSession({
           onCwdRef.current?.(cwd);
         }),
         registerSparkOpenHandler(term, (input) => onSparkOpenRef.current?.(input)),
-        // The Catch-up panel's press: scroll to where a line was said. Not
-        // typed: a remote pane whose machine dropped refuses it instead of
-        // reconnecting.
-        registerTerminalReveal(
-          term,
-          sessionId,
-          () => readOnlyRef.current,
-          (data) => {
-            if (readOnlyRef.current || inputBlockedRef.current) return false;
-            void window.spark.pty.write(sessionId, data).catch(() => {});
-            return true;
-          },
-        ),
+        registerTerminalReveal(term, sessionId, () => readOnlyRef.current, viewportRecovery.userInput),
         // Tells Claude Code it runs in xterm.js, so it leaves the right-click
         // paste to this pane's quick edit instead of pasting a second time.
         // A mirror stays silent (the owning pane answers), and so does

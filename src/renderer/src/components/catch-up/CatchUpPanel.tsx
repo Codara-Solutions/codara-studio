@@ -17,6 +17,7 @@ import ResultsButton from "./ResultsButton";
 import { TERMINAL_REVEAL_EVENT, type TerminalRevealDetail, type TerminalRevealResult } from "../Terminal/terminalReveal";
 import { catchUpAway, catchUpNewMark, type CatchUpNewMark } from "./catch-up-away";
 import { useCatchUpVisit, type CatchUpVisit } from "./useCatchUpVisit";
+import { requestSessionSearch } from "../session-search/sessionSearchStore";
 import { pressable } from "./catch-up-press";
 import { useWorkspaceAgentLinesWithSteps } from "../workspace-status/agentLinesStore";
 import "./catch-up.css";
@@ -82,9 +83,6 @@ export default function CatchUpPanel({
   const routes = useMemo(() => catchUpRoutes(tabs, workspaceId), [tabs, workspaceId]);
   const previousRoutes = useRef(routes);
   const wanted = useMemo(() => catchUpLiveLines(lines), [lines]);
-  // What the agents show now, never held: a press asks it whether a prompt is up.
-  const wantedRef = useRef(wanted);
-  wantedRef.current = wanted;
   const liveMemo = useRef<CatchUpLiveMemo>({});
   const [liveLatest, setLiveLatest] = useState<CatchUpLive[]>([]);
   const [wake, setWake] = useState(0);
@@ -158,10 +156,7 @@ export default function CatchUpPanel({
     const timer = window.setTimeout(() => setHint(null), 4_000);
     return () => window.clearTimeout(timer);
   }, [hint]);
-  // A full-screen agent answers after turning its view: only the latest press's answer shows.
-  const pressRef = useRef(0);
   useLayoutEffect(() => {
-    pressRef.current++;
     links.close();
     setHint(null);
   }, [scope.key, scope.session, workspaceId]);
@@ -169,22 +164,10 @@ export default function CatchUpPanel({
   const reveal = (key: string, needles: string[]): string | null => {
     const session = scope.session;
     if (!session || !needles.some((needle) => needle.trim())) return null;
-    const press = ++pressRef.current;
-    const send = () => {
-      let answered = false;
-      // No terminal answers (not drawn yet): it said nothing about the words.
-      setHint(null);
-      const reply = (result: TerminalRevealResult) => {
-        if (answered || press !== pressRef.current) return;
-        answered = true;
-        setHint(result === "shown" ? null : { key, offScreen: result === "off-screen" });
-      };
-      // Asked now and at each step, from the live lines: the held thread can miss a prompt raised since.
-      const still = () => wantedRef.current.some((entry) => entry.kind === "asking" && entry.key === `pane:${session}`);
-      const detail: TerminalRevealDetail = { paneId: session, needles, still, reply };
-      window.dispatchEvent(new CustomEvent(TERMINAL_REVEAL_EVENT, { detail }));
-    };
-    send();
+    const response: { result?: TerminalRevealResult } = {};
+    const detail: TerminalRevealDetail = { paneId: session, needles, reply: value => { response.result = value; } };
+    window.dispatchEvent(new CustomEvent(TERMINAL_REVEAL_EVENT, { detail }));
+    setHint(response.result === "shown" ? null : { key, query: needles.find(n => n.trim())!.trim().slice(0, 100) });
     return session;
   };
 
@@ -483,7 +466,7 @@ function SessionBrief({ lines, now, since, until, hint, reveal }: {
               {checks && <div className="catch-up__extract" {...pressable(() => reveal(key, [checks.replace(/…$/, "")]))}>
                 <strong>Checks</strong> <span className={catchUpSubjectState(checks) === "failed" ? "is-failed" : undefined}>{checks}</span>
               </div>}
-              {hint?.key === key && <p className="catch-up__hint" role="status">Outside the visible history</p>}
+              {hint?.key === key && <Hint of={hint} />}
             </Fragment>
           );
         })}
@@ -526,12 +509,16 @@ function Pin({ pane, pin }: { pane: CatchUpPane; pin: CatchUpPin }) {
 }
 
 /** A press that found nothing to show. `offScreen`: an agent that draws its own full screen (Claude Code) keeps what scrolled up inside it. */
-type RevealHint = { key: string; offScreen: boolean };
+type RevealHint = { key: string; query: string };
 
 function Hint({ of }: { of: RevealHint }) {
   return (
     <p className="catch-up__hint" role="status" data-testid="catch-up-hint">
-      {of.offScreen ? "Not on screen: scroll up in the terminal" : "No longer in the terminal"}
+      No unique match in this view.{" "}
+      <button type="button" className="catch-up__switch" onClick={event => {
+        event.stopPropagation();
+        requestSessionSearch(of.query, "workspace");
+      }}>Search sessions</button>
     </p>
   );
 }
