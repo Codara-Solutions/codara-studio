@@ -40,7 +40,7 @@ const NODE_R = 3.5;
 const LANE_NEUTRAL = "#5a5754";
 const LANE_TINTS = ["#7da5cc", "#a890c4", "#7fb6a6", "#c79090", "#b9a36b"];
 const LOCAL_REF_COLOR = "var(--accent)";
-const REMOTE_REF_COLOR = "#a7c0e0";
+const REMOTE_REF_COLOR = "var(--info)";
 const HEAD_COLOR = "var(--accent)";
 
 interface MenuState {
@@ -785,7 +785,7 @@ function GraphLane({
 
 function RefBadge({ refName }: { refName: string }): React.ReactElement {
   const remote = refName.includes("/");
-  const fg = remote ? REMOTE_REF_COLOR : LOCAL_REF_COLOR;
+  const tint = remote ? REMOTE_REF_COLOR : LOCAL_REF_COLOR;
   // Strip noisy prefixes: "origin/HEAD" → "origin", "origin/main" → "main".
   const label =
     refName === "origin/HEAD"
@@ -816,8 +816,8 @@ function RefBadge({ refName }: { refName: string }): React.ReactElement {
         fontSize: 9.5,
         fontWeight: 600,
         letterSpacing: "0.02em",
-        color: fg,
-        background: `color-mix(in oklch, ${fg} 14%, transparent)`,
+        color: `color-mix(in srgb, var(--ink) 80%, ${tint})`,
+        background: `color-mix(in oklch, ${tint} 14%, transparent)`,
       }}
     >
       {label}
