@@ -332,7 +332,7 @@ test("the editor offers pull requests and saves the plain sentence", async () =>
     await clickAttached(page.locator(".react-flow__node-trigger"));
     await expect(page.getByText("CI fails on a pull request", { exact: true })).toBeVisible();
     await expect(page.getByText(/a stranger cannot start a paid run/)).toBeVisible();
-    await page.getByPlaceholder("main").fill("main");
+    await page.getByPlaceholder("main", { exact: true }).fill("main");
     await shot(page, "github-trigger-editor");
     await clickAttached(page.getByRole("button", { name: "Create automation", exact: true }));
     await expect(page.locator(".automation-row", { hasText: "Explain red builds" })).toContainText(

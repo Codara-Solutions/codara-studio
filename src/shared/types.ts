@@ -2265,6 +2265,14 @@ export interface DeleteWorkerSessionResult {
 
 export type AgentEffortLevel = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
+export interface PiAutomationModel {
+  /** Pi's exact provider/model reference. */
+  id: string;
+  provider: string;
+  name: string;
+  efforts: AgentEffortLevel[];
+}
+
 // Capability tier the manager uses to pick a model from a runtime's list.
 // 'top' is the runtime's strongest model (architectural decisions, hard
 // debugging, peak reasoning); 'mid' is the standard implementation pick;

@@ -197,6 +197,7 @@ import type {
   PiSubscriptionAddAccountInput,
   PiRuntimeInstallEvent,
   PiSubscriptionAuthEvent,
+  PiAutomationModel,
   PiCatalogModel,
   WorkerModelCatalog,
   PiSubscriptionDeleteAccountInput,
@@ -472,6 +473,7 @@ const api = {
     },
   },
   piProviders: {
+    automationModels: (): Promise<PiAutomationModel[]> => ipcRenderer.invoke("pi-providers:automation-models"),
     google: (action: import("@shared/pi-google").PiGoogleAction): Promise<import("@shared/pi-google").PiGoogleState> =>
       ipcRenderer.invoke("pi-providers:google", action),
     list: (): Promise<PiProviderList> => ipcRenderer.invoke("pi-providers:list"),

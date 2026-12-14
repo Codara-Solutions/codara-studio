@@ -14,13 +14,12 @@ import { killPrecheckTree } from "./automation-precheck";
 
 const MAX_OUTPUT = 2 * 1024 * 1024;
 
-function argumentsFor(harness: AutomationHarness, model: string, effort: string): string[] {
+function argumentsFor(harness: Exclude<AutomationHarness, "pi">, model: string, effort: string): string[] {
   const options = ["--model", model, "--effort", effort];
   switch (harness) {
     case "claude": return [...options, "--output-format", "json", "--print"];
     case "grok": return [...options, "--output-format", "json", "--single"];
     case "codex": return ["exec", "--model", model, "-c", `model_reasoning_effort=${effort}`, "-"];
-    case "pi": return ["--model", model, "--thinking", effort, "--print"];
     case "antigravity": return [...options, "--input-format", "stream-json", "--output-format", "stream-json"];
   }
 }
@@ -57,8 +56,13 @@ export async function runAutomationCli(
   const problem = nativeWorkerProblem({ harness, model, effort }, task.accessHint, task.blockedToolsHint);
   if (problem || !harness || !model || !effort) throw new Error(problem ?? "Incomplete worker configuration.");
   if (!isAbsolute(cwd)) throw new Error("The automation needs a workspace folder.");
+  if (harness === "pi") {
+    const { runPiAutomation } = await import("./pi-automation");
+    return runPiAutomation(cwd, model, effort, signal, (binary, argv, env) =>
+      execute(binary, "pi", harness, argv, task.description, env, cwd, signal));
+  }
   const name = harness === "antigravity" ? "agy" : harness;
-  let binary = await resolveBinary(name);
+  const binary = await resolveBinary(name);
   let env = processEnvWithoutElectronViteDev();
   sanitizeNestedAgentEnv(env as Record<string, string>);
   injectEnrichedPath(env as Record<string, string>);
@@ -66,14 +70,6 @@ export async function runAutomationCli(
     if (/^SPARK_(RUN|MCP|PANE|AGENT|HOOK)_/.test(key)) delete env[key];
   }
   const argv = argumentsFor(harness, model, effort);
-  if (harness === "pi" && !binary) {
-    // Run the plain CLI entry point under Electron's Node, without the app's
-    // worker extension, settings directory or account routing.
-    const { resolveCodaraPiLibrary, electronAsNodeInterpreter } = await import("./pi-runtime-electron");
-    argv.unshift((await resolveCodaraPiLibrary()).entrypoint);
-    binary = electronAsNodeInterpreter();
-    env.ELECTRON_RUN_AS_NODE = "1";
-  }
   if (!binary) throw new Error(`Install ${HARNESS_LABELS[harness]} (${name}) to run this automation.`);
   // Keep the profile in use until the CLI exits. Two attempts of the same
   // worker can overlap while a cancelled process is shutting down.

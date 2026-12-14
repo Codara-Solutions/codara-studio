@@ -34,6 +34,7 @@ import {
   fmtWhen,
   groupJobs,
   inboxGroup,
+  INBOX_GROUPS,
   isStepsOnly,
   monthStats,
   monthTotals,
@@ -473,12 +474,15 @@ export default function AutomationsPage({
   // The rail: always on screen. What needs the user comes first, then what
   // failed, what is running, what is scheduled and what is paused. The footer
   // swaps the stage to workflows and to the global workers grid.
-  const query = search.trim().toLowerCase();
-  const found = query
-    ? jobs.filter((job) =>
-        `${job.name} ${plainSchedule(job.trigger, names)} ${jobWorkerSummary(job)}`.toLowerCase().includes(query),
-      )
-    : jobs;
+  const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const found = terms.length ? jobs.filter((job) => {
+    const group = INBOX_GROUPS.find(({ id }) => id === inboxGroup(job, nowMs));
+    const workers = job.graph?.nodes.flatMap((node) => node.kind === "worker"
+      ? [node.prompt, node.worker.harness, node.worker.model] : []) ?? [];
+    const text = [job.name, group?.label, plainSchedule(job.trigger, names), jobWorkerSummary(job),
+      job.prompt?.template, ...workers].join(" ").toLowerCase();
+    return terms.every((term) => text.includes(term));
+  }) : jobs;
   const shelves = groupJobs(found, nowMs);
   const rail = (
     <aside className="automation-rail">
@@ -491,7 +495,7 @@ export default function AutomationsPage({
           onKeyDown={(e) => {
             if (e.key === "Escape") setSearch("");
           }}
-          placeholder="Find an automation"
+          placeholder="Find by task, model or status"
           aria-label="Find an automation"
           style={{ flex: 1, minWidth: 0, height: 24 }}
         />
@@ -502,7 +506,7 @@ export default function AutomationsPage({
           disabled={editing}
           onClick={startCreate}
           aria-label="New automation"
-          title={editing ? "The editor is already open" : "Open the flow editor"}
+          title={editing ? "The editor is already open" : "Create an automation"}
         >
           New
         </button>
@@ -949,6 +953,7 @@ const AutomationRow = React.memo(function AutomationRow({
         <span className="automation-row__sub" title={`${schedule} · ${jobWorkerSummary(job)}`}>
           {schedule}
         </span>
+        <span className="automation-row__sub" title={jobWorkerSummary(job)}>{jobWorkerSummary(job)}</span>
         {runs.length > 0 && <RunTicks runs={runs} />}
       </span>
       {/* Quick pause, in the status word's place while the row is hovered or

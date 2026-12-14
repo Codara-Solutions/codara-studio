@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { AutomationHarness } from "@shared/types";
 
 test("automation schedules and Run now execute the saved CLI without a manager", async () => {
@@ -13,6 +13,19 @@ test("automation schedules and Run now execute the saved CLI without a manager",
   const cwd = join(root, "workspace");
   const data = join(root, "user-data");
   for (const dir of [home, cwd, data]) await mkdir(dir);
+  // The fake install uses Pi's real offline model reader. Only the CLI that
+  // would send a prompt is a stub.
+  const pi = resolve("node_modules/@earendil-works/pi-coding-agent");
+  const { name, version } = JSON.parse(await readFile(join(pi, "package.json"), "utf8"));
+  await writeFile(join(root, "package.json"), JSON.stringify({ name, version, bin: { pi: "pi" } }));
+  await symlink(join(pi, "dist"), join(root, "dist"), "dir");
+  await symlink(resolve("node_modules"), join(root, "node_modules"), "dir");
+  const agent = join(home, ".pi", "agent");
+  await mkdir(agent, { recursive: true });
+  await writeFile(join(agent, "models.json"), JSON.stringify({ providers: {
+    custom: { api: "openai-completions", baseUrl: "https://example.invalid", apiKey: "FAKE_local",
+      models: [{ id: "Model-ID", reasoning: true }, { id: "First" }] },
+  } }));
   const binaries: Record<string, string> = {};
   for (const name of ["claude", "codex", "grok", "pi", "agy"]) {
     const file = join(root, name);
@@ -33,12 +46,15 @@ else console.log("answer ${name}");
   }
   const app = await electron.launch({
     args: ["."],
-    env: { ...process.env, ...binaries, HOME: home, SHELL: "/bin/sh", SPARK_E2E_BACKGROUND: "1",
+    env: { ...process.env, ...binaries, HOME: home, PI_CODING_AGENT_DIR: agent, SHELL: "/bin/sh", SPARK_E2E_BACKGROUND: "1",
       SPARK_USER_DATA_DIR: data, SPARK_HOME_DIR: data, CODARA_HOME_DIR: data, SPARK_SKIP_LEGACY_MIGRATION: "1" },
   });
   try {
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
+    const models = await page.evaluate(() => window.spark.piProviders.automationModels());
+    expect(models.find((m) => m.id === "custom/First")?.efforts).toEqual([]);
+    expect(models.find((m) => m.id === "custom/Model-ID")?.efforts).toContain("high");
     const calls = async () => (await readFile(join(cwd, "calls"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
     const create = (harness: AutomationHarness, prompt: string, scheduled = false) =>
       page.evaluate(({ harness, prompt, cwd, scheduled }) => window.spark.scheduler.create({
@@ -78,6 +94,9 @@ else console.log("answer ${name}");
     await run(chain.id);
     await expect.poll(() => history(chain.id)).toMatchObject({ status: "complete", summary: expect.stringContaining("answer grok") });
     expect((await calls()).slice(-2)).toMatchObject([{ name: "pi", prompt: "first" }, { name: "grok", prompt: "then answer pi" }]);
+    const first = (await calls()).at(-2);
+    expect(first.args).toEqual(expect.arrayContaining(["--provider", "custom", "--model", "custom/First"]));
+    expect(first.args).not.toContain("--thinking");
     const failed = await create("claude", "fail");
     await run(failed.id);
     await expect.poll(() => history(failed.id)).toMatchObject({ status: "failed", summary: expect.stringContaining("fixture denied") });
