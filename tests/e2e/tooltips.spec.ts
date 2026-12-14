@@ -115,12 +115,18 @@ test("icon buttons show their name and their command's keys in one shared toolti
     await page.keyboard.press("Escape");
     await expect(tooltip).toHaveCount(0);
 
-    // A tab's × shows only this tooltip: its empty title keeps the tab's own
-    // title (the native tooltip) from showing through.
+    const first = page.locator(".spark-tabbar-scroll [data-tab-id]").first();
+    await expect(first).toHaveAttribute("aria-keyshortcuts", MAC ? "Meta+1" : "Control+1");
+    await first.hover();
+    await expect(tooltip).toBeVisible();
+    expect(await keyCaps(page)).toEqual(MAC ? ["⌘", "1"] : ["Ctrl", "1"]);
+
+    // Moving onto the close button replaces the positional hint.
     const close = page.getByRole("button", { name: /^Close (tab|chat)$/ }).first();
     await close.hover({ force: true });
     await expect(tooltip).toBeVisible({ timeout: 3_000 });
     await expect(close).toHaveAttribute("title", "");
+    await expect(tooltip.locator(".spark-tip__label")).toHaveText(/^Close (tab|chat)$/);
 
     // Keyboard focus shows it too, and a key press hides it.
     await page.mouse.move(400, 400);

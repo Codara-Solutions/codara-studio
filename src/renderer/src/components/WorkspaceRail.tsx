@@ -51,6 +51,7 @@ import {
   type PanelSectionKey,
   type PanelSide,
 } from "../panels/usePanelLayout";
+import { finishListMotion, moveGroupNeighbours, settleDrop } from "../lib/selectionMotion";
 import ResizeHandle from "../panels/ResizeHandle";
 import SectionHeader from "../panels/SectionHeader";
 import AgentsRailSwitch from "./agent-board/AgentsRailSwitch";
@@ -874,6 +875,8 @@ function WorkspaceRail(props: RailProps) {
     // backwards out of the preview offsets.
     clearRailDrag();
     if (!draggedId || beforeItemId === undefined) return;
+    const attr = isGroup ? "data-workspace-group-id" : "data-workspace-id";
+    settleDrop(wsScrollRef.current, `[${attr}="${CSS.escape(draggedId)}"]`);
     if (isGroup) {
       props.onReorderWorkspaceRailItem(draggedId, beforeItemId);
       return;
@@ -902,6 +905,7 @@ function WorkspaceRail(props: RailProps) {
   // the browser's drag-image snapshot.
   const beginRailDrag = (event: React.DragEvent<HTMLElement>, dim: () => void) => {
     event.dataTransfer.effectAllowed = "move";
+    finishListMotion(wsScrollRef.current);
     dragHeightRef.current = railItemBottom(event.currentTarget) - event.currentTarget.getBoundingClientRect().top;
     dragDimFrameRef.current = requestAnimationFrame(() => {
       dragDimFrameRef.current = null;
@@ -1097,7 +1101,10 @@ function WorkspaceRail(props: RailProps) {
                               beginRailDrag(event, () => setGroupDragId(group.id));
                             }}
                             onGroupDragEnd={clearWorkspaceGroupDrag}
-                            onToggle={() => props.onChangeWorkspaceGroup(group.id, { collapsed: !group.collapsed })}
+                            onToggle={() => {
+                              moveGroupNeighbours(wsScrollRef.current, "top");
+                              props.onChangeWorkspaceGroup(group.id, { collapsed: !group.collapsed });
+                            }}
                             onRename={(name) => {
                               props.onChangeWorkspaceGroup(group.id, { name });
                               setEditingGroupId(null);
@@ -1115,7 +1122,10 @@ function WorkspaceRail(props: RailProps) {
                             }}
                             onDropWorkspace={(event) => {
                               const sourceId = draggedWorkspaceId(event);
-                              if (sourceId) props.onMoveWorkspace(sourceId, group.id, null);
+                              if (sourceId) {
+                                props.onMoveWorkspace(sourceId, group.id, null);
+                                settleDrop(wsScrollRef.current, `[data-workspace-id="${CSS.escape(sourceId)}"]`);
+                              }
                               clearWorkspaceDrag();
                             }}
                             dragOffset={reorderPreview?.scope === RAIL_SCOPE_TOP
@@ -1694,7 +1704,7 @@ function WorkspaceFolder({
         // order settles instantly instead of animating backwards out of the
         // offsets it was previewing.
         transition:
-          "background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), transform var(--ws-reorder-motion, 0s) var(--ease-out-fast)",
+          "background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out), transform var(--ws-reorder-motion, 0s) var(--ease-out-fast)",
       }}
       {...dragHandlers}
     >
@@ -2647,7 +2657,7 @@ function WorkspaceRow({
         // inline transition is not something a class or a media query could
         // override.
         transition:
-          "background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), transform var(--ws-reorder-motion, 0s) var(--ease-out-fast)",
+          "background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out), transform var(--ws-reorder-motion, 0s) var(--ease-out-fast)",
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: nested ? 7 : 8, width: "100%", minWidth: 0 }}>
@@ -3521,7 +3531,8 @@ function ChevronGlyph({ collapsed }: { collapsed: boolean }) {
       strokeWidth="1.4"
       strokeLinecap="round"
       strokeLinejoin="round"
-      style={{ transform: collapsed ? "rotate(-90deg)" : "none", transition: "transform 120ms ease" }}
+      className="workspace-folder-chevron"
+      style={{ transform: collapsed ? "rotate(-90deg)" : "none" }}
     >
       <path d="M2 3.5 5 6.5 8 3.5" />
     </svg>

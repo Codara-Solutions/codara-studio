@@ -416,14 +416,18 @@ test("New session starts a fresh terminal or searches and resumes in the same di
     const { page } = launched;
     await page.waitForTimeout(500);
     await recordLaunchCommands(app);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     const launcher = await openTerminalLauncher(page);
+    await expect(launcher).toHaveCSS("animation-name", "studio-reveal");
     await page.evaluate(() => window.spark.sessionSearch.refresh());
     await expect(launcher.getByText("Checkout rollout plan")).toBeVisible({ timeout: 30_000 });
     await page.keyboard.press("Escape");
     await expect(launcher).toHaveCount(0);
     expect(await launchCommands(app)).toEqual([]);
 
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await page.getByRole("button", { name: "New session", exact: true }).click();
+    await expect(launcher).toHaveCSS("animation-name", "none");
     const agentTint = () => launcher.locator(".session-choice").evaluateAll(buttons =>
       buttons.filter(button => getComputedStyle(button).boxShadow !== "none").map(button => button.textContent));
     await page.mouse.move(2, 2);

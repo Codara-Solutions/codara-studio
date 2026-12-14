@@ -141,7 +141,6 @@ export function ResizeHandle({
           borderRadius: 999,
           background: dragging || focused ? accentColor : "var(--muted)",
           opacity: active ? 1 : 0.5,
-          transition: "opacity var(--motion-fast) var(--ease-out)",
           ...(isCol ? { width: 3, height: 32 } : { height: 3, width: 32 }),
         }}
       />

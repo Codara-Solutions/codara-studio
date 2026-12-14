@@ -89,6 +89,16 @@ export function digitRangeHint(table: BindingTable, id: CommandId, digit: number
   return chordToHint({ ...chord, key: String(digit) });
 }
 
+/** A visible tab's shortcut, unless a user binding takes that digit. */
+export function tabPositionChord(table: BindingTable, position: number): Chord | undefined {
+  const key = String(position);
+  if (!isRangeDigit(key)) return undefined;
+  const command = "view.selectByIndex";
+  const base = table.find((binding) => binding.command.id === command)?.chords[0];
+  if (!base || findBinding(table, syntheticEvent(base, key))?.command.id !== command) return undefined;
+  return { ...base, key };
+}
+
 /** The key caps for a command as bound now ("Ctrl", "Shift", "H"); empty when unbound. */
 export function commandKeys(table: BindingTable, id: CommandId, mac: boolean = IS_MAC): string[] {
   const binding = table.find((b) => b.command.id === id);

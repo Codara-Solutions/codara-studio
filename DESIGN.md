@@ -9,6 +9,18 @@ A list that can grow shows a summary by subject first: one line per thing it
 is about, where that stands now, and how many updates are behind it. The
 details open on a press, in place (the Catch-up panel's Finished is the model).
 
+## Motion (2026-12-14)
+
+The chosen motion study is Lift. Tabs and workspace icons rise a few pixels
+on selection and settle with one small spring. The row stays still so its
+menu stays under the pointer. While dragging, neighbours glide to make room.
+On release the moved item settles into that space. The terminal, editor
+and conversation stay still.
+
+Use the shared motion tokens for controls and popovers. Drawers enter from
+their own side and menus open from their trigger. With reduced motion,
+selection and positioning are immediate and the drop slot stays visible.
+
 ## Workspace icons and tabs (2026-12-14)
 
 All nine palettes share the layout of soft charcoal Graphite. The two

@@ -70,6 +70,18 @@ async function main() {
     assert.deepEqual(linux.commandKeys(table, "tab.close", false), ["Ctrl", "Alt", "Enter"]);
   });
 
+  await check("the numbered tab hint follows the platform and yields to a rebound digit", () => {
+    for (const kb of [linux, windows, mac]) {
+      const table = kb.buildBindingTable({});
+      assert.equal(kb.chordToAria(kb.tabPositionChord(table, 9)), kb === mac ? "Meta+9" : "Control+9");
+      assert.equal(kb.tabPositionChord(table, 10), undefined);
+      assert.equal(kb.tabPositionChord(table, 0), undefined);
+    }
+    const custom = linux.buildBindingTable({ "tab.close": "ctrl+2" });
+    assert.equal(linux.tabPositionChord(custom, 2), undefined);
+    assert.deepEqual(linux.chordToDisplay(linux.tabPositionChord(custom, 3)), ["Ctrl", "3"]);
+  });
+
   await check("a rebinding replaces the default keys", () => {
     const table = linux.buildBindingTable({ "sessions.openPicker": "ctrl+alt+r" });
     assert.deepEqual(linux.commandKeys(table, "sessions.openPicker"), ["Ctrl", "Alt", "R"]);

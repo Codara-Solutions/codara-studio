@@ -59,7 +59,7 @@ async function main() {
     outfile,
     logLevel: "silent",
   });
-  const { resolveEffectiveActiveId, resolveTopStripActiveId, runOwnedTabRunId } = require(outfile);
+  const { resolveEffectiveActiveId, resolveTopStripActiveId, runOwnedTabRunId, tabShortcutTarget } = require(outfile);
 
   let failures = 0;
   const check = (name, cond, detail) => {
@@ -141,6 +141,28 @@ async function main() {
     // MAY be the fallback.
     const visible = [preview("p-user")];
     check("a plain preview may be the fallback", resolveEffectiveActiveId(null, visible) === "p-user");
+  }
+
+  // The keyboard follows the top strip even when a plan has focus inside a
+  // worker, a page lives in a split, and a group is collapsed.
+  {
+    const host = plainTerminal("host");
+    host.root.content = { type: "tab", tabId: "page", tabKind: "preview" };
+    const worker = workerTerminal("worker", "run-b");
+    const layout = [
+      host, preview("page"), chat("run-b"), runsB, worker,
+      { ...plainTerminal("hidden"), group: { id: "fold", collapsed: true } }, preview("last"),
+    ];
+    const jump = (from, target) => tabShortcutTarget(layout, from, target);
+    check("tab 2 skips the docked page and the hidden chat", jump("host", 2) === runsB.id);
+    check("tab 3 skips workers and collapsed groups", jump("host", 3) === "last");
+    check("a missing number does nothing", jump("host", 4) === null);
+    check("cycling leaves the docked split", jump("host", "next") === runsB.id);
+    check("cycling from a worker starts at its plan", jump("worker", "previous") === "host");
+    check("cycling skips a worker and a folded group", jump(runsB.id, "next") === "last");
+    check("cycling wraps in either direction", jump("host", "previous") === "last" && jump("last", "next") === "host");
+    check("a single plan keeps its worker focused", tabShortcutTarget([runsB, worker], "worker", "next") === null);
+    check("an empty workspace stays empty", tabShortcutTarget([], null, "previous") === null);
   }
 
   if (failures > 0) {

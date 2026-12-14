@@ -46,7 +46,8 @@ import { TAB_GROUP_NAME_MAX } from "@shared/tab-group-name";
 import { groupLink, tabLink } from "@shared/tab-links";
 import { planTabSplit, type SplitDirection } from "./tabLinks";
 import { tabStripOverflow, type TabStripOverflow } from "./tabStripOverflow";
-import { useTip } from "../components/tooltip/Tooltip";
+import { finishListMotion, moveGroupNeighbours, settleDrop } from "../lib/selectionMotion";
+import { useTabTip, useTip } from "../components/tooltip/Tooltip";
 
 // Delay before a terminal-pane drag hovering over an inactive tab in the strip
 // activates that tab. Long enough that brushing past a tab during a drag
@@ -191,6 +192,7 @@ function TabBar({
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const stripEntries = useMemo(() => tabStripEntries(tabs), [tabs]);
+  let tabPosition = 0;
   const [stripOverflow, setStripOverflow] = useState<TabStripOverflow>({
     left: false,
     right: false,
@@ -521,6 +523,7 @@ function TabBar({
       // Mirror the payload module-side: DataTransfer.getData is empty during
       // dragover, and the strip needs the id on every move to place the marker.
       beginTabReorderDrag({ tabId: id });
+      finishListMotion(scrollRef.current);
       reorderSlotsRef.current = measureSlots();
       reorderPointerRef.current = event.clientX;
       window.requestAnimationFrame(() => {
@@ -554,7 +557,10 @@ function TabBar({
         }
       }
       endReorderDrag();
-      if (drop) groupActions.moveTab(payload.tabId, drop);
+      if (drop) {
+        groupActions.moveTab(payload.tabId, drop);
+        settleDrop(el, `[data-tab-id="${cssEscape(payload.tabId)}"]`);
+      }
     },
     [endReorderDrag, ensureSlots, groupActions],
   );
@@ -894,10 +900,12 @@ function TabBar({
             );
           }
           const t = entry.tab;
+          tabPosition += 1;
           return t.kind === "chat" ? (
             <ChatTabItem
               key={t.id}
               tab={t}
+              position={tabPosition}
               active={t.id === activeId}
               dragging={t.id === draggingTabId}
               dragOffset={reorderPlan?.offsets[t.id] ?? 0}
@@ -919,6 +927,7 @@ function TabBar({
             <TabItem
               key={t.id}
               tab={t}
+              position={tabPosition}
               active={t.id === activeId}
               // Always closable: a workspace is now allowed to empty to zero
               // tabs (→ the empty-workspace state with New chat / New terminal).
@@ -1064,6 +1073,7 @@ function TabBar({
 }
 
 interface TabItemProps {
+  position: number;
   tab: Tab;
   active: boolean;
   canClose: boolean;
@@ -1106,6 +1116,7 @@ interface TabItemProps {
 // repaints tabs A, C, D. Relies on the stable callbacks passed above.
 const TabItem = React.memo(function TabItem({
   tab,
+  position,
   active,
   canClose,
   paneDragHover,
@@ -1159,6 +1170,7 @@ const TabItem = React.memo(function TabItem({
   const tabStyle = tabStyleFor(dragOffset, groupColor);
   const openedBy = openedByName(tab);
   const agents = tab.kind === "terminal" ? terminalTabAgents(tab) : null;
+  const tip = useTabTip(titleFor(tab, agents) || labelFor(tab), position);
 
   return (
     <div
@@ -1280,7 +1292,7 @@ const TabItem = React.memo(function TabItem({
         e.stopPropagation();
         onContextMenu(tab.id, e.clientX, e.clientY);
       }}
-      title={titleFor(tab, agents)}
+      {...tip}
     >
       <KindIcon tab={tab} agents={agents} />
       <span
@@ -1355,6 +1367,7 @@ const TabItem = React.memo(function TabItem({
 // then offers "New chat"). The run stays reachable via the history popover;
 // see closeChatTabForRun + the closedChatRunIds dismissed set in useTabs.
 interface ChatTabItemProps {
+  position: number;
   tab: ChatTab;
   active: boolean;
   // Same strip-owned reorder and group contract as TabItem; see TabItemProps.
@@ -1373,6 +1386,7 @@ interface ChatTabItemProps {
 
 const ChatTabItem = React.memo(function ChatTabItem({
   tab,
+  position,
   active,
   dragging,
   dragOffset,
@@ -1387,6 +1401,7 @@ const ChatTabItem = React.memo(function ChatTabItem({
   closeOnMiddleClick,
 }: ChatTabItemProps) {
   const [editing, setEditing] = useState(false);
+  const tip = useTabTip(tab.tooltip ?? tab.title, position);
   const renameTip = useTip("Rename chat");
   const closeTip = useTip("Close chat", active ? "tab.close" : undefined);
   const [draft, setDraft] = useState(tab.title);
@@ -1482,7 +1497,7 @@ const ChatTabItem = React.memo(function ChatTabItem({
           onClose(tab.id);
         }
       }}
-      title={tab.tooltip ?? tab.title}
+      {...(editing ? {} : tip)}
     >
       <span style={{ display: "inline-flex", flex: "0 0 14px", color: "var(--accent-text)" }}>
         <CodaraMark size={13} />
@@ -1666,6 +1681,7 @@ const TabGroupChip = React.memo(function TabGroupChip({
       }}
       onClick={(e) => {
         e.stopPropagation();
+        moveGroupNeighbours(e.currentTarget.parentElement, "left");
         onToggle(group.id);
       }}
       onContextMenu={(e) => {
