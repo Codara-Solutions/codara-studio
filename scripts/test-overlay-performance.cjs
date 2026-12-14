@@ -93,12 +93,13 @@ async function main() {
   ];
   const rules = styles.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g);
   for (const [, selectorText, body] of rules) {
-    const selectors = selectorText.trim().split(/\s*,\s*/);
+    // Keep commas inside a selector such as :not([multiple], [size]).
+    const selectors = selectorText.trim().split(/\s*,(?![^()]*\))\s*/);
     const classesOf = (selector) => [...selector.matchAll(/\.([\w-]+)/g)].map((m) => m[1]);
     if (/(?:^|[;\s])backdrop-filter:\s*(?!none\b)\S/.test(body)) {
       for (const selector of selectors) {
         assert.ok(
-          classesOf(selector).some((name) => overlayClasses.includes(name)),
+          selector.endsWith("::picker(select)") || classesOf(selector).some((name) => overlayClasses.includes(name)),
           `${selector} frosts something that is not an overlay`,
         );
         assert.match(selector, /:not\(\[data-glass="off"\]\)/, `${selector} frosts with Liquid glass off`);

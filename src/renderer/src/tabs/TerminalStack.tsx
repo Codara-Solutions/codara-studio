@@ -1390,7 +1390,9 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               // when the overlay's command exits hands the focus back, but
               // only to a user who was in the overlay.
               visible={visible && !placeOffScreen && !overlay && !chat}
-              mayAutoFocus={overlayJustClosed ? overlayFocusGate : undefined}
+              // A new split may finish mounting after the user has already
+              // clicked back into its sibling. Only the selected pane may claim focus.
+              mayAutoFocus={overlayJustClosed ? overlayFocusGate : isActive ? undefined : denyAutoFocus}
               // An opened workspace terminal is a live in-memory surface, even
               // while another tab or workspace is selected. Keep feeding its
               // xterm so returning reveals the existing buffer immediately.
@@ -1734,6 +1736,8 @@ const RESIZE_SNAP_RATIOS = [
 ];
 const MIN_RATIO = 0.05;
 const MAX_RATIO = 0.95;
+
+const denyAutoFocus = () => false;
 
 // A pane overlay opens and closes when a program says so, not when the user
 // acts, so it moves the keyboard only for a user who is in that pane: the

@@ -31,6 +31,40 @@ test("History is open by default and a commit opens its files in place", async (
       await expect(page.getByTestId("commit-row").first()).toContainText("fix(theme): calmer colours");
     });
 
+    await test.step("history hashes and dates stay behind the open branch menu", async () => {
+      for (let i = 0; i < 20; i++) git(repo, ["branch", "feature/preview-" + i], env);
+      const trigger = page.locator(".scm-branch-trigger");
+      await trigger.click();
+      const filter = page.getByPlaceholder("Filter branches…");
+      const menu = filter.locator("xpath=ancestor::div[contains(@class,'spark-glass')]");
+      await expect(menu.getByText("feature/preview-19", { exact: true })).toBeVisible();
+      await expect(filter).toBeFocused();
+      const coverage = () => menu.evaluate(el => {
+        const bounds = el.getBoundingClientRect();
+        const hits = [];
+        for (const span of Array.from(document.querySelectorAll('[data-testid="commit-row"] span'))) {
+          if (span.children.length || !span.textContent) continue;
+          const box = span.getBoundingClientRect();
+          const x = box.left + box.width / 2;
+          const y = box.top + box.height / 2;
+          if (x > bounds.left && x < bounds.right && y > bounds.top && y < bounds.bottom) {
+            hits.push(el.contains(document.elementFromPoint(x, y)));
+          }
+        }
+        return hits;
+      });
+      if (process.env.CODARA_PROOF_DIR) await menu.screenshot({ path: process.env.CODARA_PROOF_DIR + "/branches.png", animations: "disabled" });
+      const hits = await coverage();
+      expect(hits.length).toBeGreaterThanOrEqual(4);
+      expect(hits).not.toContain(false);
+      await filter.fill("preview-19");
+      await filter.press("Escape");
+      await expect(filter).toHaveValue("");
+      await filter.press("Escape");
+      await expect(trigger).toBeFocused();
+      await expect(menu).toHaveCount(0);
+    });
+
     await test.step("branch names stay readable on their tinted badges in every theme", async () => {
       const row = page.getByTestId("commit-row").first();
       const badges = row.locator('span[title="main"], span[title="origin/main"]');

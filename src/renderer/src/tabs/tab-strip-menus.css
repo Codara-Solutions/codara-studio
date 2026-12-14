@@ -1,3 +1,45 @@
+/* Electron routes embedded page input out of process. While a strip
+   menu overlaps the page, its first click must stay in the host so the
+   menu can handle the row or dismiss on an outside press. */
+body:has(.spark-tabbar-picker, .tab-search, .tab-strip-menu) webview {
+  pointer-events: none;
+}
+
+.tab-search-trigger {
+  display: grid;
+  place-items: center;
+  flex: 0 0 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--ink) 8%, transparent);
+  color: var(--ink-dim);
+}
+
+.tab-search-trigger:is(:hover, [aria-expanded="true"]) {
+  background: var(--hover-strong);
+  color: var(--ink);
+}
+
+.spark-menu.tab-search {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px;
+  width: min(340px, 100vw - 16px);
+  max-height: min(420px, var(--anchored-menu-room, 420px));
+}
+
+.tab-search .spark-input { flex: none; width: 100%; }
+.tab-search [role="listbox"] { overflow: auto; overscroll-behavior: contain; }
+.tab-search [role="status"] { padding: 12px; color: var(--ink-dim); }
+.tab-search .spark-menu-item { padding: 8px; }
+.tab-search .spark-menu-item[aria-selected="true"] { background: var(--hover-strong); }
+.tab-search-title { flex: 1; min-width: 0; }
+.tab-search-title, .tab-search-title small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tab-search-title small { display: block; color: var(--ink-dim); margin-top: 2px; font-size: 11px; }
+
 .tab-strip-menu {
   min-width: 190px;
   max-width: calc(100vw - 16px);
