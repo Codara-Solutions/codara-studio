@@ -1,0 +1,82 @@
+import React, { useEffect, useRef, useState } from "react";
+import type { PiAutomationModel } from "@shared/types";
+import AnchoredMenu from "../../chat/composer/AnchoredMenu";
+
+export function usePiCatalog(enabled: boolean) {
+  const [models, setModels] = useState<PiAutomationModel[]>();
+  const [error, setError] = useState("");
+  const [revision, refresh] = React.useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    setModels(undefined);
+    setError("");
+    if (!enabled) return;
+    let cancelled = false;
+    const accounts = window.spark.nativeCliAccounts.onChanged(refresh);
+    const preferences = window.spark.preferences.onChanged(({ key }) => {
+      if (key === "piSessionProfileId") refresh();
+    });
+    void window.spark.piProviders.automationModels().then((rows) => {
+      if (!cancelled) setModels(rows.sort((a, b) => a.provider.localeCompare(b.provider) || a.name.localeCompare(b.name)));
+    }, () => {
+      if (!cancelled) setError("Couldn’t load Pi models. Check that Pi is installed and review Settings → Accounts.");
+    });
+    return () => { cancelled = true; accounts(); preferences(); };
+  }, [enabled, revision]);
+  return { models, error, refresh };
+}
+
+export function PiModelPicker({ models, selected, model, onSelect }: {
+  models: PiAutomationModel[];
+  selected?: PiAutomationModel;
+  model: string;
+  onSelect: (row: PiAutomationModel) => void;
+}) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const terms = query.toLowerCase().trim().split(/\s+/);
+  const matches = models.filter((row) => terms.every((term) => (row.name + " " + row.id).toLowerCase().includes(term)));
+  const choose = (row: PiAutomationModel) => {
+    onSelect(row);
+    setOpen(false);
+    ref.current?.focus();
+  };
+  return (
+    <>
+      <button ref={ref} type="button" aria-label="Model" aria-expanded={open} aria-haspopup="dialog"
+        className="spark-select automation-model-trigger" disabled={!models.length}
+        title={selected?.id ?? model} onClick={() => { setOpen(!open); setQuery(""); }}>
+        {selected?.name ?? (model ? model + " (unavailable)" : "Choose model")}
+      </button>
+      <AnchoredMenu anchorRef={ref} open={open} placement="below" role="dialog" ariaLabel="Choose a Pi model"
+        className="spark-menu automation-models" onClose={(reason) => {
+          setOpen(false);
+          if (reason === "escape") ref.current?.focus();
+        }}>
+        <input data-menu-autofocus="" aria-label="Search Pi models" className="spark-input"
+          placeholder="Search models or providers" value={query} onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing && matches.length) {
+              e.preventDefault();
+              e.stopPropagation();
+              choose(matches[0]);
+            }
+          }} />
+        <div role="listbox" aria-label="Pi models">
+          {!matches.length && <div className="automation-quiet">No matching models</div>}
+          {matches.map((row, i) => (
+            <React.Fragment key={row.id}>
+              {matches[i - 1]?.provider !== row.provider && <div className="automation-provider">{row.provider}</div>}
+              <button type="button" role="option" title={row.id} aria-selected={row.id === selected?.id}
+                onClick={() => choose(row)}>
+                <span>{row.name}</span>
+                {row.id === selected?.id && <span aria-hidden>✓</span>}
+                <small>{row.id}</small>
+              </button>
+            </React.Fragment>
+          ))}
+        </div>
+      </AnchoredMenu>
+    </>
+  );
+}

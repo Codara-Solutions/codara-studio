@@ -1,8 +1,9 @@
 import { test, expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { APP_THEME_IDS } from "../../src/shared/types";
 
 // New automation as a sentence, end to end with NO model:
 //
@@ -44,7 +45,22 @@ test("a sentence becomes an automation, and can carry on in the flow editor", as
   const home = join(root, "home");
   await mkdir(userDataDir, { recursive: true });
   await mkdir(workspaceDir, { recursive: true });
-  await mkdir(home, { recursive: true });
+  // The actual resolver deliberately ignores Studio's bundled installation.
+  const pkg = resolve("node_modules/@earendil-works/pi-coding-agent");
+  const { name, version } = JSON.parse(await readFile(join(pkg, "package.json"), "utf8"));
+  await writeFile(join(root, "package.json"), JSON.stringify({ name, version, bin: { pi: "pi" } }));
+  await symlink(join(pkg, "dist"), join(root, "dist"), "dir");
+  await symlink(resolve("node_modules"), join(root, "node_modules"), "dir");
+  await writeFile(join(root, "pi"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+  const pi = join(home, ".pi", "agent");
+  await mkdir(pi, { recursive: true });
+  const catalog = async (includeReview: boolean) => writeFile(join(pi, "models.json"), JSON.stringify({ providers: {
+    sample: { api: "openai-completions", baseUrl: "https://example.invalid", apiKey: "FAKE_local",
+      models: [{ id: "Simple", name: "Quick search" }, ...(includeReview ? [{ id: "CustomModel", name: "Daily review", reasoning: true }] : [])] },
+    other: { api: "openai-completions", baseUrl: "https://example.invalid", apiKey: "FAKE_local",
+      models: [{ id: "CustomModel", name: "Daily review", reasoning: true }] },
+  } }));
+  await catalog(true);
   await writeFile(join(workspaceDir, "README.md"), "# sample\n", "utf8");
   await writeFile(
     join(userDataDir, "spark-state.json"),
@@ -59,6 +75,9 @@ test("a sentence becomes an automation, and can carry on in the flow editor", as
       env: {
         ...process.env,
         HOME: home,
+        PI_CODING_AGENT_DIR: pi,
+        CODARA_E2E_BIN_PI: join(root, "pi"),
+        SPARK_E2E_BACKGROUND: "1",
         SHELL: "/bin/sh",
         SPARK_USER_DATA_DIR: userDataDir,
         CODARA_HOME_DIR: userDataDir,
@@ -138,21 +157,55 @@ test("a sentence becomes an automation, and can carry on in the flow editor", as
     await page.getByLabel("Name", { exact: true }).fill("Carried over");
     await page.getByLabel("What it should do").fill("Review the open issues.");
     await builder.getByLabel("Harness", { exact: true }).selectOption("pi");
-    await builder.getByLabel("Model", { exact: true }).selectOption("");
+    const model = builder.getByRole("button", { name: "Model", exact: true });
+    const search = page.getByLabel("Search Pi models");
     await expect(create).toBeDisabled();
-    await builder.getByLabel("Model ID", { exact: true }).fill("Provider/CustomModel");
+    await expect(builder).toContainText("3 available models");
+    await model.click();
+    await expect(page.getByRole("option", { name: /Daily review/ })).toHaveCount(2);
+    await shot(app, page, "pi-picker");
+    await search.fill("quick");
+    await search.press("Enter");
+    await expect(builder.getByLabel("Effort", { exact: true })).toBeDisabled();
+    await model.click();
+    await search.fill("sample review");
+    await search.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(model).toHaveAttribute("title", "sample/CustomModel");
+    await expect(builder.getByLabel("Effort", { exact: true })).toBeEnabled();
+    await expect(create).toBeEnabled();
+    await catalog(false);
+    await builder.getByText("Refresh models").click();
+    await expect(builder).toContainText("unavailable for the current Pi account");
+    await expect(create).toBeDisabled();
+    await catalog(true);
+    await builder.getByText("Refresh models").click();
+    await expect(create).toBeEnabled();
     await page.getByLabel("When it starts").selectOption("weekdays");
     await page.getByLabel("Only if", { exact: true }).fill("./ready.sh");
     await page.getByLabel("Monthly cap", { exact: true }).fill("12");
     await page.getByLabel("What happens to its work").selectOption("branch");
+    if (SHOTS) {
+      for (const theme of APP_THEME_IDS) {
+        await page.evaluate((id) => window.spark.preferences.set("theme", id), theme);
+        await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
+        await shot(app, page, "pi-" + theme);
+      }
+    }
     await clickAttached(page.getByRole("button", { name: "Open in flow editor", exact: true }));
     await expect(builder).toHaveCount(0);
     await expect(page.getByPlaceholder("What is this automation for?")).toHaveValue("Carried over");
     await shot(app, page, "builder-carried-over");
     await clickAttached(create);
     await expect(page.locator(".automation-row", { hasText: "Carried over" })).toBeVisible();
+    const filter = page.getByLabel("Find an automation");
+    await filter.fill("Pi issues sample/CustomModel");
+    await expect(page.locator(".automation-row")).toHaveCount(1);
+    await expect(page.locator(".automation-row")).toContainText("Carried over");
+    await filter.press("Escape");
+    await expect(page.locator(".automation-row")).toHaveCount(2);
     const carried = await savedJob(userDataDir, "Carried over");
-    expect(carried.worker).toEqual({ harness: "pi", model: "Provider/CustomModel", effort: "medium" });
+    expect(carried.worker).toEqual({ harness: "pi", model: "sample/CustomModel", effort: "medium" });
     expect(carried.trigger).toMatchObject({ kind: "cron", expr: "0 2 * * 1-5" });
     expect(carried.loop).toMatchObject({ kind: "once", stop: { budgetUsd: 2.5 } });
     expect(carried.guard).toEqual({ monthlyCapUsd: 15 });

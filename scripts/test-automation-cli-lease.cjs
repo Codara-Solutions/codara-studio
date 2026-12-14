@@ -14,7 +14,7 @@ const mocks = {
   "../binary-resolver": { resolveBinary: async (name) => name },
   "../env-sanitize": { processEnvWithoutElectronViteDev: () => ({}), sanitizeNestedAgentEnv() {} },
   "../path-reconstruction": { injectEnrichedPath() {} },
-  "./pi-runtime-electron": {},
+  "./pi-automation": {},
   "./automation-precheck": { killPrecheckTree() { events.push("stopping"); } },
   "node:child_process": {
     spawn(name, argv, { env }) {

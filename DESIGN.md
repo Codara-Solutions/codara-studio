@@ -1298,6 +1298,13 @@ rest.
   for each live worker and pushes when it changes. The rail never reads a
   worker's feed.
 
+## New automation (Studio Next preview, 2026-12)
+
+Keep the prompt and its model in one composer. Show next runs under the
+schedule and estimated spend under the limits. Both stay in the same reading
+column on a narrow screen. A Pi model is identified by its provider and ID.
+The picker searches both, including when two providers use the same name.
+
 ## Automations (2026-11)
 
 **Chosen:** variant A, inbox and run history, from four variants built with the
