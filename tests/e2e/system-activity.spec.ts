@@ -3,8 +3,9 @@ import { _electron as electron } from "playwright";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { APP_THEME_IDS } from "../../src/shared/types";
 
-// The System activity popover: pressing a title-bar meter shows what uses
+// The System activity popover: pressing a status-bar meter shows what uses
 // that resource in one list, heaviest first. A script holding memory runs in a
 // terminal pane; its pane's row must carry that memory, list the script when
 // expanded, and take the keyboard to the pane when clicked. CPU is never burned
@@ -15,7 +16,7 @@ import { join } from "node:path";
 // themes, for reviewing the design.
 
 const SHOTS = process.env.CODARA_SHOTS_DIR ?? "";
-// Screenshots wait for the title bar to gather most of a minute of history,
+// Screenshots wait for the status bar to gather most of a minute of history,
 // so the charts are drawn as a user who opens the popover later sees them.
 const SHOT_HISTORY_MS = 45_000;
 const SHOT_CPU_HISTORY_MS = 12_000;
@@ -163,7 +164,7 @@ const runawayMoment = (fixture: Fixture) => ({
  * so nothing has to load the machine. NOTE: `_invokeHandlers` is an Electron
  * internal, as in model-effort-shortcuts.spec.ts.
  */
-async function fakeProcesses(electronApp: ElectronApplication, moment: { cpuPercent: number; groups: unknown[] }): Promise<void> {
+async function fakeProcesses(electronApp: ElectronApplication, moment: { cpuPercent: number; groups: unknown[]; gpuPercent?: number }): Promise<void> {
   // Right after boot a main-process evaluate can fail ("Resulting promise was
   // garbage collected") although its body ran. Repeating this one is harmless:
   // it always wraps the first handler.
@@ -180,7 +181,9 @@ async function fakeProcesses(electronApp: ElectronApplication, moment: { cpuPerc
           ...snapshot,
           cpuPercent: fake.cpuPercent,
           cpuLogicalCores: 24,
-          processes: snapshot.processes ? { ...snapshot.processes, cpuMeasured: true, groups: fake.groups } : null,
+          ...(fake.gpuPercent != null && { gpuPercent: fake.gpuPercent }),
+          processes: snapshot.processes ? { ...snapshot.processes, cpuMeasured: true, groups: fake.groups,
+            ...(fake.gpuPercent != null && { gpuMeasured: true }) } : null,
         };
       });
       return true;
@@ -220,7 +223,7 @@ async function shoot(page: Page, name: string): Promise<void> {
   if (!box) return;
   await page.screenshot({
     path: join(SHOTS, `${name}.png`),
-    clip: { x: Math.max(0, box.x - 24), y: 0, width: Math.min(box.width + 36, 1600), height: box.y + box.height + 14 },
+    clip: { x: Math.max(0, box.x - 16), y: Math.max(0, box.y - 16), width: box.width + 32, height: box.height + 28 },
   });
 }
 
@@ -238,6 +241,9 @@ test("pressing a meter lists what each pane uses and jumps there", async () => {
 
     // RAM: the holder's pane has its ~200 MB, summed with its shell.
     const popover = await openPopover(page, "ram");
+    await expect(popover.locator(".sa-total strong")).toHaveText(/[0-9] [MGT]B/);
+    await expect(popover.locator(".sa-facts")).toContainText("available");
+    await expect(popover.locator(".sa-trend")).toContainText(/(?:Now|Last (?:minute|\d+ s)) · [\d.]+%/);
     await expect(popover.getByRole("tab", { name: /RAM/ })).toHaveAttribute("aria-selected", "true");
     await expect(meter(page, "ram")).toHaveAttribute("aria-expanded", "true");
     const row = popover.locator('.sa-row[data-owner="pane"]', { hasText: "probe-workspace" });
@@ -256,6 +262,11 @@ test("pressing a meter lists what each pane uses and jumps there", async () => {
     const line = popover.locator(".sa-chart svg path").nth(1);
     const first = await line.getAttribute("d");
     await expect.poll(() => line.getAttribute("d"), { timeout: 6_000 }).not.toBe(first);
+    await expect.poll(() => line.evaluate(path => (path as SVGPathElement).getBBox().width)).toBeGreaterThan(250);
+    await popover.locator(".sa-chart svg").hover({ position: { x: 150, y: 25 } });
+    await expect(popover.locator(".sa-chart__readout")).toContainText("s ago");
+    await popover.locator(".sa-total").hover();
+    await expect(popover.locator(".sa-chart__readout")).toBeHidden();
     await page.waitForTimeout(SHOTS ? 2_500 : 0);
     await shoot(page, "dark");
 
@@ -327,6 +338,8 @@ async function cpuList(page: Page, theme: string, fixture: Fixture, electronApp:
   const popover = await openPopover(page, "cpu");
   const rows = popover.locator(".sa-rows .sa-row");
   await expect(rows.first().locator(".sa-row__name")).toHaveText("Codara", { timeout: 8_000 });
+  await expect(popover.locator(".sa-total strong")).toHaveText("19%");
+  await expect(popover.locator(".sa-ranking")).toContainText("CPU ↓");
 
   // The whole list, heaviest first, in the headline's scale, on one line each.
   await expect
@@ -438,6 +451,46 @@ test("a process that outlives its closed pane is traced back, not lost in Other 
         /* already gone */
       }
     }
+    await app.close();
+  }
+});
+
+test("resource tabs fit across themes and distinguish GPU load from video memory", async () => {
+  const fixture = await prepareFixture("dracula");
+  const app = await launch(fixture);
+  try {
+    const page = await app.firstWindow();
+    await widen(app);
+    await expect(meter(page, "ram")).toBeVisible({ timeout: 15_000 });
+    await fakeProcesses(app, {
+      cpuPercent: 19, gpuPercent: 32,
+      groups: [
+        { ...SHARED[1], memoryBytes: 12.9 * 1024 ** 3 },
+        { ...SHARED[0], memoryBytes: 1.7 * 1024 ** 3, gpuMemoryBytes: 512 * 1024 ** 2 },
+        ...busyPanes(91),
+        group({ paneId: "pane-b", workspaceId: "ws-probe", runtime: "codex", memoryBytes: 738 * 1024 ** 2 }),
+      ],
+    });
+    const panel = await openPopover(page, "ram");
+    await expect(panel.locator(".sa-row__value").first()).toHaveText("12.9 GB", { timeout: 8_000 });
+    await expect.poll(() => panel.locator(".sa-chart svg path").nth(1)
+      .evaluate(path => (path as SVGPathElement).getBBox().width)).toBeGreaterThan(250);
+    for (const theme of APP_THEME_IDS) {
+      await page.evaluate(id => window.spark.preferences.set("theme", id), theme);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      const overflow = await panel.locator(".sa-tab, .sa-total, .sa-row__value, .sa-ranking").evaluateAll(nodes =>
+        nodes.filter(node => node.scrollWidth > node.clientWidth).map(node => node.textContent));
+      expect(overflow, theme).toEqual([]);
+      if (SHOTS) await panel.screenshot({ path: join(SHOTS, `activity-${theme}.png`), animations: "disabled" });
+    }
+    await panel.getByRole("tab", { name: "RAM" }).press("ArrowRight");
+    await expect(panel.getByRole("tab", { name: "GPU" })).toBeFocused();
+    await expect(panel.locator(".sa-total strong")).toHaveText("32%");
+    await expect(panel.locator(".sa-ranking")).toContainText("Video memory");
+    await expect(panel.locator(".sa-row__value")).toHaveText("512 MB");
+    await panel.getByRole("tab", { name: "GPU" }).press("ArrowRight");
+    await expect(panel.getByRole("tab", { name: "Swap" })).toBeFocused();
+  } finally {
     await app.close();
   }
 });

@@ -418,6 +418,14 @@ account and the credit.
 - The footer has two links, "Usage details" and "Accounts". The separate Usage
   opener in the status bar shows only when there is no hairline to click.
 
+## System activity (Studio Next preview, 2026-12-14)
+
+The At a glance layout puts the selected total beside the one-minute trend.
+Keep the four resource tabs stable, the numbers aligned, and the single
+ranking from the original monitor. RAM shows available memory next to
+capacity. GPU load and per-app video memory have separate labels because
+the system reports different units for them.
+
 ## System activity (2026-11)
 
 **Chosen:** variant A, one ranked list, without its per-row bars. Pressing a
