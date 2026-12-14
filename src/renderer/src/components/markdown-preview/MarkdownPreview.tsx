@@ -1,5 +1,6 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import ReactMarkdown from "react-markdown";
+import type { MarkdownStyle } from "@shared/types";
 import {
   getHighlightLanguageVersion,
   subscribeHighlightLanguageLoaded,
@@ -58,6 +59,7 @@ interface Props {
   basePath: string;
   /** The outline (the headings) beside the text; the tab keeps it (View, Outline). */
   outline?: boolean;
+  readingStyle?: MarkdownStyle;
 }
 
 interface OutlineEntry {
@@ -181,12 +183,26 @@ function resolveResource(href: string, baseDir: string): string {
   return `file://${baseDir}/${trimmed}`;
 }
 
-function MarkdownPreview({ text, basePath, outline = false }: Props) {
+function MarkdownPreview({ text, basePath, outline = false, readingStyle = "handbook" }: Props) {
   useSyncExternalStore(subscribeHighlightLanguageLoaded, getHighlightLanguageVersion);
   const baseDir = useMemo(() => dirnameOf(basePath), [basePath]);
   const hostRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const zoomRef = useRef<HTMLDivElement>(null);
+  // Measure before applying the new typography so the same paragraph or
+  // heading stays in sight even if earlier lines wrap very differently.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const body = zoomRef.current;
+    if (!root || !body || root.dataset.readingStyle === readingStyle) return;
+    const top = root.getBoundingClientRect().top;
+    const anchor = root.scrollTop > 0
+      ? Array.from(body.children).find(el => el.getBoundingClientRect().bottom > top)
+      : null;
+    const before = anchor?.getBoundingClientRect().top;
+    root.dataset.readingStyle = readingStyle;
+    if (anchor && before !== undefined) root.scrollTop += anchor.getBoundingClientRect().top - before;
+  }, [readingStyle]);
   const { zoom, apply, focus } = useViewerZoom({ rootRef: hostRef, scrollerRef: rootRef, contentRef: zoomRef, min: 0.5, max: 3 });
   // The level and its steps go to the tab's bar (its chip and View menu).
   usePublishViewerControl("zoom", useMemo(() => ({ level: zoom, apply, focus }), [zoom, apply, focus]));
@@ -243,10 +259,10 @@ function MarkdownPreview({ text, basePath, outline = false }: Props) {
           </a>
         );
       },
-      table({ children }: { children?: React.ReactNode }) {
+      table({ node: _node, ...props }: React.ComponentProps<"table"> & { node?: unknown }) {
         return (
           <div className="spark-markdown__table">
-            <table>{children}</table>
+            <table {...props} />
           </div>
         );
       },

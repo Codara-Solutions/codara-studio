@@ -1334,8 +1334,10 @@ export interface NotificationChannelsPref {
 export type EditorWordWrap = "auto" | "on" | "off";
 export const EDITOR_WORD_WRAP_VALUES: readonly EditorWordWrap[] = ["auto", "on", "off"];
 
-// The mode Markdown, HTML and SVG files open in when nothing was set for the
-// file: "auto" opens Markdown in Edit and HTML or SVG in Preview.
+export const MARKDOWN_STYLES = ["handbook", "reader", "technical"] as const;
+export type MarkdownStyle = (typeof MARKDOWN_STYLES)[number];
+
+// With no saved mode, "auto" opens Markdown in Edit and HTML or SVG in Preview.
 export type MarkupOpenMode = "auto" | "preview" | "edit";
 export const MARKUP_OPEN_MODES: readonly MarkupOpenMode[] = ["auto", "preview", "edit"];
 
@@ -1470,6 +1472,7 @@ export interface AppPreferences {
   // What Markdown, HTML and SVG files open in the first time (every time
   // when rememberFileViews is off).
   markupOpenMode: MarkupOpenMode;
+  markdownStyle: MarkdownStyle;
   // "Create copy branch" setup command, keyed by absolute repo cwd. Run live
   // in a terminal in the new worktree after creation. Repos with no entry use
   // DEFAULT_COPY_BRANCH_SETUP_COMMAND.
@@ -1737,6 +1740,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   quickOpenAnywhere: true,
   rememberFileViews: true,
   markupOpenMode: "auto",
+  markdownStyle: "handbook",
   copyBranchSetupCommandByRepo: {},
   quickCommands: [],
   terminalRightClick: "paste",

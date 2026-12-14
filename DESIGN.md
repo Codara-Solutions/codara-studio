@@ -32,6 +32,11 @@ selection and positioning are immediate and the drop slot stays visible.
 
 ## Markdown reader (2026-12-14)
 
+Use View > Reading style in a Markdown preview to choose one style across
+files. Handbook is the default. Reader has serif type and warm notes.
+Technical uses compact rows and stronger section labels. Keep the current
+paragraph in view when changing styles.
+
 The Handbook preview keeps a comfortable reading width and uses the same
 typography as Studio. Give headings space, quotes a soft accent, tables
 horizontal separators and wide examples their own scrolling area. Keep
