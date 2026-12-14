@@ -131,14 +131,14 @@ cat "$file"
     String.raw`
 const out = (text) => process.stdout.write(text);
 const status = (fields) => out("\x1b]7501;app=claude:" + fields + "\x07");
-out("Claude Code v2.1.300\r\n> ");
-status("state=idle");
 process.stdin.setRawMode(true);
 process.stdin.resume();
 process.stdin.on("data", (data) => {
   if (data.includes("\x03")) process.exit(0);
   if (data.includes("\r")) status("state=working");
 });
+status("state=idle");
+out("Claude Code v2.1.300\r\n> ");
 setTimeout(() => process.exit(0), 170000);
 `,
     "utf8",
@@ -253,7 +253,8 @@ test("a worktree stays under its project: folded with it, and nothing lands betw
       }).toPass({ timeout: 10_000 });
       await input.pressSequentially(`"${process.execPath}" "${fixture.claude}"`, { delay: 2 });
       await input.press("Enter");
-      await expect(pane).toContainText(/claude/i, { timeout: 20_000 });
+      // The shell echoes the fake-claude.js path before raw input is ready.
+      await expect(pane).toContainText("Claude Code v2.1.300", { timeout: 20_000 });
       await input.pressSequentially("go", { delay: 2 });
       await input.press("Enter");
       await expect(row(page, "ws-garden")).toHaveAttribute("aria-busy", "true", { timeout: 20_000 });

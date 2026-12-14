@@ -1378,6 +1378,8 @@ export interface AppPreferences {
   // Do Not Disturb: when true, the notify policy mutes delivery on every
   // channel but still records events to the notification center as unread.
   notificationsDnd?: boolean;
+  // Leave inactive workspace icons neutral while keeping folder colors.
+  selectedWorkspaceIconOnly?: boolean;
   // Liquid-glass surfaces (backdrop-filter on popovers/toasts/dialogs/chrome).
   // Off reverts every glass surface to the opaque panel look — also forced
   // off by the OS prefers-reduced-transparency setting.
@@ -1710,6 +1712,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   closeTabsOnMiddleClick: true,
   notificationChannels: { ...DEFAULT_NOTIFICATION_CHANNELS },
   notificationsDnd: false,
+  selectedWorkspaceIconOnly: false,
   glassEffects: true,
   glassVeil: 100,
   glassBlur: 100,

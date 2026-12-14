@@ -2171,6 +2171,8 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
 interface RowProps {
   ws: Workspace;
   active: boolean;
+  // A nested worktree shares its parent's only workspace icon.
+  selectedIcon?: boolean;
   editing: boolean;
   dragging: boolean;
   /** translateY px from the live reorder preview — the row's slide. */
@@ -2298,6 +2300,7 @@ function WorkspaceFamily({
     <>
       <WorkspaceRow
         {...projectProps}
+        selectedIcon={projectProps.active || worktrees.some((tree) => childProps.get(tree.id)?.active)}
         // Folded, the tile's working ring still shows an agent working in a worktree.
         working={projectProps.working || familyCount.working > 0}
         agentTotal={familyCount.total}
@@ -2353,6 +2356,7 @@ function agentWorktreeTitle(
 function WorkspaceRow({
   ws,
   active,
+  selectedIcon = active,
   editing,
   dragging,
   dragOffset = 0,
@@ -2432,6 +2436,11 @@ function WorkspaceRow({
 
   // The live draft (if a pick is in progress) wins over the committed color.
   const accent = draftColor || ws.color || "var(--accent)";
+  const { resolvedTheme } = useTheme();
+  const iconInk = useMemo(() => {
+    if (folderColorManaged || nested) return undefined;
+    return ws.color ? resolveWorkspaceAccent(ws.color).readable : "var(--accent-text)";
+  }, [folderColorManaged, nested, ws.color, resolvedTheme]);
   const agentCreator = ws.copyBranch?.createdBy?.kind === "agent" ? ws.copyBranch.createdBy : null;
   const merged = rowMerged(worktree, missing);
   const canRemoveFromRail = missing && Boolean(onCleanUp);
@@ -2539,16 +2548,10 @@ function WorkspaceRow({
     if (v && v !== ws.name) onChange({ name: v });
   };
 
-  // A flat list at rest — no resting ink wash. Press is the tactile beat
-  // (--press), hover is the first tint step (--hover). The active row's
-  // identity now comes from a SOFT, ROUNDED, COLOR-TINTED FILL in the row's
-  // own color — a calm macOS-sidebar selection, not an outlined box. Editing
-  // shares that color wash (a touch lighter) so a rename never changes the
-  // surface. No left-edge bar, no stacked halo: the color carries it quietly.
   const background = rowPressed
     ? "var(--press, color-mix(in oklab, var(--ink) 12%, transparent))"
     : active
-      ? `var(--workspace-selected, color-mix(in oklab, ${accent} 14%, var(--panel)))`
+      ? "var(--panel-3)"
       : editing
         ? `color-mix(in oklab, ${accent} 9%, var(--panel))`
         : rowHover
@@ -2635,10 +2638,6 @@ function WorkspaceRow({
           : "1px solid transparent",
         // Generous, calm rounding — de-boxed. Surfaces sit at the surface rung.
         borderRadius: nested ? 8 : "var(--radius-surface, 10px)",
-        // ONE soft cue, per the one-hairline elevation law: the tinted fill
-        // does the work; a single faint top highlight lifts active / editing /
-        // hover. No left-edge bar, no border+ring+shadow+inset halo.
-        boxShadow: !nested && (active || editing || rowHover) ? "var(--lift-hi)" : "none",
         marginBottom: nested ? 1 : 4,
         // --ws-reorder-motion is 0s at rest and the reorder curve for the
         // length of a drag; the list owns it (see styles.css), because an
@@ -2671,6 +2670,7 @@ function WorkspaceRow({
         <button
           type="button"
           data-testid="workspace-icon-tile"
+          data-selected={selectedIcon || undefined}
           data-editing={editing || undefined}
           className={working ? "spark-workspace-tile is-working" : "spark-workspace-tile"}
           onClick={(e) => {
@@ -2701,8 +2701,9 @@ function WorkspaceRow({
             display: "grid",
             placeItems: "center",
             boxShadow: editing ? `0 0 0 2px color-mix(in oklab, ${accent} 30%, transparent)` : undefined,
-            ["--tile-ink" as string]: active && accent.startsWith("#") ? workspaceAccentInk(accent) : "var(--accent-ink)",
+            ["--tile-ink" as string]: editing && accent.startsWith("#") ? workspaceAccentInk(accent) : "var(--accent-ink)",
             ["--tile-accent" as string]: accent,
+            ["--tile-color" as string]: iconInk,
             cursor: "default",
             overflow: "visible",
             transition:
@@ -2711,7 +2712,7 @@ function WorkspaceRow({
         >
           <WorkspaceIconGlyph
             icon={ws.icon ?? (ws.copyBranch ? "branch" : undefined)}
-            size={12}
+            size={14}
           />
         </button>
         )}
@@ -2866,7 +2867,7 @@ function WorkspaceRow({
               title={missing ? `${ws.name}: folder not found at ${ws.cwd}` : ws.name}
               style={{
                 fontSize: 12,
-                fontWeight: "var(--workspace-name-weight, 600)",
+                fontWeight: 500,
                 color: missing ? "var(--muted)" : active ? "var(--ink)" : "var(--ink-dim)",
                 whiteSpace: "nowrap",
                 overflow: "hidden",

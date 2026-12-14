@@ -78,12 +78,6 @@ export function SectionHeader({
         background: hover
           ? "color-mix(in oklab, var(--ink) 3%, var(--panel))"
           : "var(--panel)",
-        // 1px top highlight lifts the band; the soft recessed --well cue gives
-        // the body its sunk-below depth without a hand-rolled ink cast (the old
-        // 28% drop shadow banded where headers stacked). --lift-hi + --well are
-        // both token-driven so they re-tint per theme instead of reading as
-        // soot on bright paper.
-        boxShadow: "var(--lift-hi), var(--well)",
         transition: "background var(--motion-fast) var(--ease-out)",
         userSelect: "none",
       }}

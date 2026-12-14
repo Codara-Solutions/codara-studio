@@ -60,7 +60,7 @@ test("workspace folders persist, collapse, move workspaces, and delete without d
     await expect(group.locator('[data-workspace-id]')).toHaveCount(0);
     await expect(page.locator('[data-workspace-group-id=""]')).toHaveCount(0);
     await expect(page.locator('[data-workspace-id]')).toHaveCount(2);
-    const activeNeutralPixel = await renderedBackgroundPixel(page.locator('[data-workspace-id="ws-alpha"]'));
+    const activeNeutralPixel = await renderedPixel(page.locator('[data-workspace-id="ws-alpha"]'));
     expect(activeNeutralPixel.r).toBeLessThanOrEqual(activeNeutralPixel.b);
 
     await page.getByRole("button", { name: "New…", exact: true }).click({ force: true });
@@ -92,7 +92,7 @@ test("workspace folders persist, collapse, move workspaces, and delete without d
     const betaRow = page.locator('[data-workspace-id="ws-beta"]');
     await dispatchWorkspaceDrag(page, betaRow, group.getByText("Drop workspaces here"));
     await expect(group.locator('[data-workspace-id="ws-beta"]')).toBeVisible();
-    const settledFolderPixel = await renderedBackgroundPixel(group);
+    const settledFolderPixel = await renderedPixel(group);
     expect(settledFolderPixel.r).toBeLessThanOrEqual(settledFolderPixel.b);
     await dispatchWorkspaceDrag(
       page,
@@ -117,8 +117,8 @@ test("workspace folders persist, collapse, move workspaces, and delete without d
     await page
       .getByRole("button", { name: "Set Client projects folder color to #FF5C2B" })
       .click({ force: true });
-    // The title is small text, so it renders the contrast-safe variant of the
-    // family color against the active theme rather than the raw hex.
+    // The folder glyph keeps the full readable color. The label and
+    // inactive icon use quieter shades of the same orange.
     const themeTokens = await page.evaluate(() => {
       const tokens = getComputedStyle(document.documentElement);
       return {
@@ -126,12 +126,18 @@ test("workspace folders persist, collapse, move workspaces, and delete without d
         ink: tokens.getPropertyValue("--ink").trim(),
       };
     });
-    await expect(
-      group.getByRole("button", { name: "Client projects", exact: true }),
-    ).toHaveCSS(
-      "color",
-      hexToRgbCss(readableWorkspaceAccent("#FF5C2B", themeTokens.surface, themeTokens.ink)),
-    );
+    const accent = readableWorkspaceAccent("#FF5C2B", themeTokens.surface, themeTokens.ink);
+    const title = group.getByRole("button", { name: "Client projects", exact: true });
+    const selected = group.locator('[data-active] .spark-workspace-tile');
+    const inactive = group.locator('[data-workspace-id]:not([data-active]) .spark-workspace-tile');
+    await expect(selected).toHaveCSS("color", hexToRgbCss(accent));
+    for (const tinted of [title, inactive]) {
+      await expect.poll(async () => {
+        const { r, g, b } = await renderedPixel(tinted, "color");
+        return r > g && g > b;
+      }).toBe(true);
+      await expect(tinted).not.toHaveCSS("color", hexToRgbCss(accent));
+    }
 
     await group.getByTitle("Collapse Client projects").click();
     await expect(group.locator('[data-workspace-id="ws-alpha"]')).toHaveCount(0);
@@ -218,18 +224,18 @@ test("workspace folders persist, collapse, move workspaces, and delete without d
   }
 });
 
-async function renderedBackgroundPixel(locator: Locator): Promise<{ r: number; g: number; b: number }> {
-  return locator.evaluate((element) => {
+async function renderedPixel(locator: Locator, property: "backgroundColor" | "color" = "backgroundColor"): Promise<{ r: number; g: number; b: number }> {
+  return locator.evaluate((element, key) => {
     const canvas = document.createElement("canvas");
     canvas.width = 1;
     canvas.height = 1;
     const context = canvas.getContext("2d", { willReadFrequently: true });
     if (!context) throw new Error("2D canvas unavailable");
-    context.fillStyle = getComputedStyle(element).backgroundColor;
+    context.fillStyle = getComputedStyle(element)[key];
     context.fillRect(0, 0, 1, 1);
     const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
     return { r, g, b };
-  });
+  }, property);
 }
 
 function hexToRgbCss(value: string): string {

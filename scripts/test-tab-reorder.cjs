@@ -479,10 +479,7 @@ async function main() {
       /--tab-h:\s*28px/.test(styles) && /--tabbar-h:\s*36px/.test(styles));
     check("the strip centres its chips instead of standing them on its floor",
       /align-items:\s*center/.test(barRule) && /align-items:\s*center/.test(scrollRule));
-    check("the active tab is a raised chip, not a merged panel",
-      /background:\s*var\(--panel-2\)/.test(activeRule) &&
-        /box-shadow:\s*var\(--lift-hi\)/.test(activeRule) &&
-        !/margin-bottom:\s*-1px/.test(activeRule));
+    check("selection keeps the same gap under the tab", !/margin-bottom:\s*-1px/.test(activeRule));
     check("active and inactive chips are the same box (no reflow on select)",
       !/padding-bottom/.test(activeRule) && !/height/.test(activeRule));
     check("no magic hex in the chip styling",

@@ -768,7 +768,6 @@ export default function NotificationCenter({
             // ButtonFace fill, which painted the bell as a flat grey block.
             background: open ? "var(--hover)" : "transparent",
             border: "none",
-            borderLeft: "1px solid var(--rule-soft)",
             color: open || needsYou > 0 ? "var(--ink)" : "var(--ink-dim)",
             cursor: "default",
             padding: 0,

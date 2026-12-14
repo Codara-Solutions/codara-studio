@@ -1326,13 +1326,9 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               // the wrapper toggles back to "block"/"flex", the parent
               // ResizeObserver fires and xterm reflows to the new size.
               display: isHiddenByZoom ? "none" : workerTerminal ? "flex" : undefined,
-              // Resting card depth: a hairline well-edge plus a 1px top
-              // highlight so each pane reads as a deliberate macOS-like card
-              // with clear seams against its neighbours. The accent focus /
-              // zoom rings overlay this on a higher z-index.
-              boxShadow: placeOffScreen
-                ? undefined
-                : "var(--lift-hi), 0 0 0 1px var(--rule-soft)",
+              boxShadow: !placeOffScreen && renderLeaves.length > 1 && !isZoomed
+                ? "0 0 0 1px var(--rule-soft)"
+                : undefined,
               zIndex: isZoomed ? 6 : isActive ? 5 : 1,
               // Geometry tween while reflowing under a drag; suppressed under
               // prefers-reduced-motion so panes snap instead of sliding, and on
