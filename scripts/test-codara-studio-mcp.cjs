@@ -676,7 +676,11 @@ function sortedEqual(actual, expected, label) {
       "the user-facing paragraphs fit inside the 2,048 characters older Claude Code keeps",
     );
     const byName = (roster, name) => roster.definitions.find((tool) => tool.name === name);
-    assert.deepEqual(byName(studio, "codara_session_start").inputSchema.properties.runtime.enum,
+    const delegate = byName(studio, "codara_session_start");
+    assert.match(studio.init.instructions.slice(0, 2048), /another harness, use codara_session_start.*instead of a shell command.*Omit workspace/);
+    assert.match(delegate.description, /parent’s subagent list/);
+    assert.match(delegate.inputSchema.properties.workspace.description, /inherit the current agent’s folder/);
+    assert.deepEqual(delegate.inputSchema.properties.runtime.enum,
       ["claude", "codex", "grok", "pi", "antigravity"]);
     assert.strictEqual(byName(studio, "codara_terminal_read").annotations.readOnlyHint, true);
     assert.equal(byName(studio, "codara_session_inbox").annotations.destructiveHint, false);

@@ -2267,9 +2267,24 @@ async function handleSessionStart(
     });
     if (modelRefusal) return errorResponse(id, ERR_INVALID_PARAMS, modelRefusal);
   }
-  const workspace = stringParam(params, "workspace") ?? caller.workspaceId;
+  const requested = stringParam(params, "workspace");
+  const workspace = requested ?? caller.workspaceId;
   if (!workspace) {
     return errorResponse(id, ERR_INVALID_PARAMS, "workspace is required");
+  }
+  // A shell may have changed directory before starting the parent. Inherit
+  // only the foreground agent's verified directory, never MCP-supplied cwd.
+  let inherited: { cwd: string; pid: number } | undefined;
+  if (!requested && !params.worktree && caller.workspaceId && pane && address && !caller.run) {
+    const pid = Number(pane.process.split("@")[0]);
+    const cwd = (await processCwds([pid]).catch(() => null))?.get(pid);
+    if (cwd && isAbsolute(cwd)) {
+      const current = await resolveTargetWorkspace(state.workspaces, cwd);
+      if (current.ok && current.workspace.id !== caller.workspaceId) {
+        return errorResponse(id, ERR_INVALID_PARAMS, "The agent is working in a different registered workspace. Specify that workspace to delegate there.");
+      }
+      inherited = { cwd, pid };
+    }
   }
   const shellRefusal = agentSessionShellRefusal((await defaultShell())?.family ?? null);
   if (shellRefusal) return errorResponse(id, ERR_INVALID_PARAMS, shellRefusal);
@@ -2306,6 +2321,7 @@ async function handleSessionStart(
     params.workspace = workspace;
     params.title = request.title;
     delete params.cwd;
+    if (inherited) params.cwd = inherited.cwd;
     delete params.command;
     // A run's temporary terminals close with it, and a session outlives its caller.
     if (caller.run) params.retention = "service";
@@ -2318,7 +2334,11 @@ async function handleSessionStart(
       if ((await workspaceProjectPolicyModeForTerminalCwd(cwd, state.workspaces)) === "untrusted-pull-request") {
         throw new Error("a session cannot start in an imported pull request");
       }
-      if (click && await liveAgentKey(click.pane.paneId) !== click.identity) {
+      if (inherited && pane && (await liveAgentKey(pane.paneId, "create", click ? undefined : params) !== address ||
+          (await processCwds([inherited.pid]))?.get(inherited.pid) !== inherited.cwd)) {
+        throw new Error("The parent conversation or its folder changed. Retry from the current session.");
+      }
+      if (!inherited && click && await liveAgentKey(click.pane.paneId) !== click.identity) {
         throw new Error("The conversation changed. Reopen Delegate.");
       }
       return agentSessionCommand({

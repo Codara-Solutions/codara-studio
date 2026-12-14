@@ -917,6 +917,17 @@ visible tab of any local workspace. The session can outlive the agent that
 started it. Open the tab in the workspace's rail to read the conversation,
 answer a permission prompt or type a message.
 
+Use `codara_session_start` for cross-harness delegation, including a short
+review. Pass the requested runtime, model and effort, a title, and a brief
+with the goal, files and constraints. Omit `workspace` and `worktree` to
+inherit the verified parent agent's working folder in its workspace.
+If that folder belongs to a different registered workspace, name the
+workspace explicitly so Studio can request approval.
+
+A command like `claude -p` runs inside the existing terminal. Studio can
+show a recognized local task under its parent while it runs on Linux or
+macOS. These tasks have no separate tab or Studio inbox reply.
+
 | Tool | What it does |
 |---|---|
 | `codara_session_start` | Takes `brief`, `runtime` (`claude`, `codex`, `grok`, `pi` or `antigravity`), and optionally `model`, `effort`, `workspace`, `title`, `group`, and `worktree` (`branch`, `base`, `purpose`) to run it in a new worktree. Returns the session's `id` and its tab. |
@@ -953,16 +964,12 @@ Rules:
   subscription.
 - Use an installed CLI with bash, zsh or PowerShell. A pinned Studio account
   for Pi requires bash or zsh and supplies its own model. Omit `model` for it.
-- A session keeps running when its caller ends. One started from a Cora chat
-  stays until you close it or delete that chat.
-- A session never wakes its caller: the caller finds out with
-  `codara_session_wait` or `codara_session_status`.
+- A session keeps running when its caller ends. Verified parents can receive
+  replies in the session inbox. Use short `codara_session_wait` calls with
+  the returned id and tell the user when a child needs their input.
 - Workers, Talk chats, automations and agents in an imported pull request
   cannot start sessions, and a session cannot start on a remote workspace or
   inside an imported pull request.
-
-Cora chats get these tools too, but only Claude Code and Codex can run in a
-session: Cora's own chat is not a terminal.
 
 ### Every live session
 
