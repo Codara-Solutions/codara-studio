@@ -53,25 +53,7 @@ test("History is open by default and a commit opens its files in place", async (
         }
         return hits;
       });
-      // Hit testing alone cannot detect icons showing through a glass menu.
-      const initial = await page.locator("html").getAttribute("data-theme");
-      for (const theme of new Set(["dracula" as const, ...APP_THEME_IDS])) {
-        await page.evaluate(id => window.spark.preferences.set("theme", id), theme);
-        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-        if (process.env.CODARA_PROOF_DIR) await menu.screenshot({
-          path: process.env.CODARA_PROOF_DIR + "/branches-" + theme + ".png", animations: "disabled",
-        });
-        const alpha = await menu.evaluate(el => {
-          const ctx = document.createElement("canvas").getContext("2d")!;
-          ctx.fillStyle = getComputedStyle(el).backgroundColor;
-          ctx.fillRect(0, 0, 1, 1);
-          return ctx.getImageData(0, 0, 1, 1).data[3];
-        });
-        expect(alpha, theme + " branch picker must be opaque").toBe(255);
-        await expect(menu).toHaveCSS("backdrop-filter", "none");
-      }
-      const original = APP_THEME_IDS.find(id => id === initial);
-      if (original) await page.evaluate(id => window.spark.preferences.set("theme", id), original);
+      if (process.env.CODARA_PROOF_DIR) await menu.screenshot({ path: process.env.CODARA_PROOF_DIR + "/branches.png", animations: "disabled" });
       const hits = await coverage();
       expect(hits.length).toBeGreaterThanOrEqual(4);
       expect(hits).not.toContain(false);

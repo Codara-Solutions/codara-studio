@@ -128,7 +128,7 @@ test("Source Control shows the repository a pane works in, inside a parent folde
       await line.click();
       await expect(menu.getByRole("menuitemradio")).toHaveText([/^alpha\s*a pane works here$/, /^beta\s*in this folder$/]);
       await shot(page, "after-picker");
-      await expect(menu).toHaveCSS("backdrop-filter", "none");
+      await expect(menu).toHaveCSS("backdrop-filter", /blur\(/);
       // Escape closes it and gives focus back; the keyboard alone picks beta.
       await expect(menu.getByRole("menuitemradio", { name: /^alpha/ })).toBeFocused();
       await page.keyboard.press("Escape");

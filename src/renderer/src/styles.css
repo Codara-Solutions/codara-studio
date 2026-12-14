@@ -3981,11 +3981,7 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   /* Menus nested in either face match its opaque reading pane rather than
      frost it: they open over its dense rows, and inside the nav they would
      be glass on glass. The account and session menus are portalled out of
-     the face but open over the same rows, so they are opaque too.
-     Source Control pickers cover file icons and commit labels. Keep
-     their rim and shadow, but give both lists a solid reading surface. */
-  html:not([data-glass="off"]) .spark-glass.scm-branch-menu,
-  html:not([data-glass="off"]) .spark-menu.scm-repo-menu,
+     the face but open over the same rows, so they are opaque too. */
   html:not([data-glass="off"]) .agent-capabilities-surface .spark-glass,
   html:not([data-glass="off"]) .agent-capabilities-surface .spark-glass--strong,
   html:not([data-glass="off"]) .agent-capabilities-surface .spark-menu,
