@@ -48,6 +48,9 @@ it shares included) change under the same version: raise `version` in
 3. Click the Codara button in the toolbar, **Connect to Codara**, and allow
    the same six-digit code in Codara.
 4. Share a tab with its switch, or pick **This window** or **Everything**.
+   The tab's id (`firefox:<tabId>`) is shown under its title with **Copy tab
+   id**; Codara lists the tab under the same id, and still takes the
+   `chrome:<tabId>` the extension showed up to 0.1.6.
 
 To keep it across restarts, Firefox Developer Edition, Nightly or ESR can
 install it unsigned once `xpinstall.signatures.required` is turned off in

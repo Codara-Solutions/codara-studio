@@ -126,7 +126,7 @@ assert.doesNotMatch(automation, /Call codara_complete/);
 assert.match(deep, /Deep execution policy/);
 assert.match(deep, /actively seek a counterexample/);
 assert.match(execute, /codara_whiteboard_update/);
-assert.match(execute, /Codara Studio's Browser tabs and the tabs\s+the user shared from their own Chrome/);
+assert.match(execute, /Codara Studio's Browser tabs and the tabs\s+the user shared from their own browser \(ids like chrome:123 or firefox:123;/);
 assert.match(execute, /codara_preview_\*/);
 const studioToolNames = new Set(studioBridge.listTools().map((tool) => tool.name));
 assert.equal(studioToolNames.has("codara_whiteboard_get"), true);
@@ -433,6 +433,12 @@ const noInput = {};
   assert.equal(blocked("codara_preview_emulate", { tabId: "chrome:12", device: "iPhone" })?.block, true, "readonly may not set a device on the user's browser");
   assert.equal(blocked("codara_preview_emulate", { tabId: "preview:3", network: "offline" }), undefined, "readonly emulates on Codara tabs");
   assert.equal(blocked("codara_preview_snapshot", { tabId: "chrome:12" }), undefined, "readonly reads the user's shared tab");
+  // A Firefox tab is the user's browser too, under its own word.
+  assert.equal(blocked("codara_preview_navigate", { tabId: "firefox:12", url: "http://x" })?.block, true, "readonly may not navigate the user's Firefox");
+  assert.equal(blocked("codara_preview_close", { tabId: " Firefox:home-1a2b/12" })?.block, true, "readonly may not close the user's Firefox tabs");
+  assert.equal(blocked("codara_preview_resize", { tabId: "firefox:12", width: 400, height: 800 })?.block, true, "readonly may not resize the user's Firefox");
+  assert.equal(blocked("codara_preview_emulate", { tabId: "firefox:12", network: "offline" })?.block, true, "readonly may not emulate on the user's Firefox");
+  assert.equal(blocked("codara_preview_snapshot", { tabId: "firefox:12" }), undefined, "readonly reads the user's shared Firefox tab");
   assert.equal(blocked("codara_ask_user"), undefined, "readonly keeps ask_user");
 }
 {

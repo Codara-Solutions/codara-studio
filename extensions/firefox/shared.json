@@ -14,6 +14,12 @@
     "popup.js"
   ],
   "patches": {
+    "lib/policy.js": [
+      {
+        "find": "  return `chrome:${tabId}`;",
+        "replace": "  return `firefox:${tabId}`;"
+      }
+    ],
     "popup.js": [
       {
         "find": "Chrome does not let extensions work on this page (Chrome Web Store and browser pages). Agents can use any normal website tab.",

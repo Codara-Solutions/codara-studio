@@ -8,6 +8,7 @@ import { newFreshPartition, trackFreshPartition, wipeFreshPartition } from "../b
 import { NetworkParamsError, networkTool } from "../browser/network-detail";
 import { consoleRing } from "../browser/recorders/console";
 import { clearStorage, parseStorageArea, readStorage, setStorageItem, StorageParamsError } from "../browser/storage";
+import { isChromeTabRef } from "../browser/tab-ref";
 import { resolveBrowserTarget, type BrowserTarget } from "../browser/targets";
 import { requestPreviewOp } from "../preview-bridge";
 import { waitForLoopbackPreviewServer } from "../preview-navigation";
@@ -74,7 +75,7 @@ function routing(params: Record<string, unknown>): Record<string, unknown> {
 }
 
 async function openFreshTab(params: Record<string, unknown>): Promise<unknown> {
-  if (typeof params.tabId === "string" && params.tabId.startsWith("chrome:")) {
+  if (isChromeTabRef(params.tabId)) {
     throw new PreviewToolParamsError("A logged-out tab is always a new Codara tab; leave tabId out.");
   }
   const url = typeof params.url === "string" && params.url.trim() ? params.url.trim() : "about:blank";
@@ -104,7 +105,7 @@ async function discardFreshTab(params: Record<string, unknown>): Promise<unknown
   if (typeof params.tabId !== "string" || !params.tabId) {
     throw new PreviewToolParamsError("discard needs the tabId that storage action fresh returned.");
   }
-  if (params.tabId.startsWith("chrome:")) throw new PreviewToolParamsError("Codara never closes a Chrome tab.");
+  if (isChromeTabRef(params.tabId)) throw new PreviewToolParamsError("discard closes only a logged-out Codara tab, never a tab of your own browser.");
   const closed = await requestPreviewOp<{ tabId?: string; partition?: string; closed?: string[] }>("close_isolated", { ...routing(params), tabId: params.tabId });
   if (!isFreshPartition(closed?.partition)) {
     throw new PreviewToolParamsError(`Tab ${params.tabId} is not a logged-out tab; only tabs from storage action fresh can be discarded.`);
