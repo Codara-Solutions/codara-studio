@@ -680,7 +680,8 @@ function sortedEqual(actual, expected, label) {
     );
     const byName = (roster, name) => roster.definitions.find((tool) => tool.name === name);
     const delegate = byName(studio, "codara_session_start");
-    assert.match(studio.init.instructions.slice(0, 2048), /another harness, use codara_session_start.*instead of a shell command.*Omit workspace/);
+    assert.match(studio.init.instructions.slice(0, 2048), /Prefer native subagents.*explicitly requests another harness, use codara_session_start.*userRequestedHarness=true.*instead of a shell command.*Omit workspace/);
+    assert.equal(delegate.inputSchema.properties.userRequestedHarness.type, "boolean");
     assert.match(delegate.description, /parent’s subagent list/);
     assert.match(delegate.inputSchema.properties.workspace.description, /inherit the current agent’s folder/);
     assert.deepEqual(delegate.inputSchema.properties.runtime.enum,

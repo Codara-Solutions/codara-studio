@@ -239,7 +239,9 @@ function PaneChatChildren({ paneId, sessionId, runtime, chat }: PaneChatTarget &
             <div>
               <strong>{title}</strong>
               <span className={status === "needs_you" ? "needs-you" : undefined}>
-                {SESSION_SEARCH_AGENT_LABEL[runtime]} · {parent ? "Parent" : labels[status]}{workspace && " · " + workspace}
+                {SESSION_SEARCH_AGENT_LABEL[runtime]} · {parent ? "Parent" : labels[status]}
+                {id.startsWith("native-") ? " · Native" : tabId && !parent ? " · Studio tab" : null}
+                {workspace && " · " + workspace}
                 {startedAt && <time title={new Date(startedAt).toLocaleString()}> · {elapsed(startedAt, endedAt)}</time>}
               </span>
               {model && <p>{model}</p>}

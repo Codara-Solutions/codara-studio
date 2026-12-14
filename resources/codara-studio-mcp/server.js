@@ -390,12 +390,13 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_start",
     description:
-      "Delegate across harnesses in a tab and the parent’s subagent list. Include goals, files and constraints in brief. Use the returned id with codara_session_wait. Verified parents get inbox results.",
+      "Prefer native subagents. Opens a tab in the parent’s subagent list. Give goals, files and constraints. Wait with codara_session_wait.",
     inputSchema: {
       type: "object",
       required: ["brief", "runtime"],
       properties: {
         brief: { type: "string", maxLength: 60000 },
+        userRequestedHarness: { type: "boolean", description: "True only if the user explicitly asked for this harness." },
         runtime: { type: "string", enum: ["claude", "codex", "grok", "pi", "antigravity"] },
         model: { type: "string", description: "Default the CLI's own." },
         effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
@@ -2369,12 +2370,12 @@ function buildInstructions() {
   }
   if (listed.has("codara_workspace_status")) {
     parts.push(
-      "Your line in the rail shows by itself whether you are working, need the user or are done. At each milestone add a one-line note to it with codara_workspace_status: what you are on, what is left or why you are blocked. For work in a worktree, yours or a subagent's, set worktree to its path: the note shows on its row, status in_review once its pull request is up, blocked when it needs the user.",
+      "Your line in the rail shows by itself whether you are working, need the user or are done. At each milestone add a one-line note to it with codara_workspace_status: what you are on, what is left or why you are blocked. For any worktree, set worktree to its path: the note shows on its row. Use in_review for PRs, blocked for user input.",
     );
   }
   if (listed.has("codara_session_start")) {
     parts.push(
-      "For another harness, use codara_session_start instead of a shell command. Pass runtime, brief, title and requested model/effort. Omit workspace to inherit your folder. Use short codara_session_wait calls. Report needs_you.",
+      "Prefer native subagents. Only if the user explicitly requests another harness, use codara_session_start with userRequestedHarness=true instead of a shell command. Omit workspace to inherit cwd. Pass requested model/effort. Poll codara_session_wait. Report needs_you.",
     );
   }
   if (listed.has("codara_preview_navigate")) {

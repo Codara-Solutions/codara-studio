@@ -49,7 +49,7 @@ export function chatMenuItems(runtime: AgentCliToolId, menu: ChatMenu, text: str
 // retains its instructions, permission checks and ownership of the child.
 export function insertChatCommand(item: ChatCommand, draft: string): string {
   const prefix = item.agent
-    ? `Use codara_session_start with runtime "${item.agent}" and wait for the result with codara_session_wait. Task: `
+    ? `Use codara_session_start with runtime "${item.agent}" and userRequestedHarness=true and wait for the result with codara_session_wait. Task: `
     : item.text + " ";
   return prefix + draft;
 }
