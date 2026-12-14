@@ -390,7 +390,7 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_start",
     description:
-      "Delegate to any supported CLI in a lasting tab. Defaults to your workspace. Another id or folder requires approval once. Use the id with codara_session_wait. Verified parent conversations also receive results in their inbox.",
+      "Delegate across harnesses in a tab and the parent’s subagent list. Include goals, files and constraints in brief. Use the returned id with codara_session_wait. Verified parents get inbox results.",
     inputSchema: {
       type: "object",
       required: ["brief", "runtime"],
@@ -399,7 +399,7 @@ const SESSION_TOOLS = [
         runtime: { type: "string", enum: ["claude", "codex", "grok", "pi", "antigravity"] },
         model: { type: "string", description: "Default the CLI's own." },
         effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
-        workspace: { type: "string" },
+        workspace: { type: "string", description: "Omit to inherit the current agent’s folder. Other workspaces require approval." },
         worktree: {
           type: "object",
           properties: { branch: { type: "string" }, base: { type: "string" }, purpose: { type: "string" } },
@@ -2371,6 +2371,11 @@ function buildInstructions() {
       "Your line in the rail shows by itself whether you are working, need the user or are done. At each milestone add a one-line note to it with codara_workspace_status: what you are on, what is left or why you are blocked. For work in a worktree, yours or a subagent's, set worktree to its path: the note shows on its row, status in_review once its pull request is up, blocked when it needs the user.",
     );
   }
+  if (listed.has("codara_session_start")) {
+    parts.push(
+      "For another harness, use codara_session_start instead of a shell command. Pass runtime, brief, title and requested model/effort. Omit workspace to inherit your folder. Use short codara_session_wait calls. Report needs_you.",
+    );
+  }
   if (listed.has("codara_preview_navigate")) {
     parts.push(
       "Browser: prefer codara_browser_use for multi-step flows. Single steps: codara_preview_navigate, then codara_preview_snapshot and act on its @references. Use the trusted input tools (mouse, key, scroll, hover, drag) when a page ignores synthetic events. Close tabs you opened with codara_preview_close unless the user needs them.",
@@ -2396,11 +2401,6 @@ function buildInstructions() {
   if (listed.has("codara_terminal_servers")) {
     parts.push(
       "Dev servers: codara_terminal_servers keeps them running when you exit or restart and avoids duplicates.",
-    );
-  }
-  if (listed.has("codara_session_start")) {
-    parts.push(
-      "Use codara_session_start for another workspace or work that outlives you. Use short codara_session_wait calls. Tell the user about needs_you.",
     );
   }
   if (listed.has("codara_session_inbox")) {

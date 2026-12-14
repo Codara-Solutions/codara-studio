@@ -19,6 +19,7 @@ import type { CodexTerminalScreen } from "./codex-terminal-screen";
 import { rewindFrame, waitForRewindFrame, waitForTerminalRevert } from "./codex-rewind";
 import { openCodexChildren, openRollouts, sessionFromOpenRollouts } from "./codex-session-tracker";
 import { descendantProcessesWithCommands, parseProcStat } from "./owned-process-tree";
+import { processAgents } from "./pane-process-agents";
 import { newestResumedRollout, paneChatMessages, paneChatPage, paneChatUnchanged, paneTranscript } from "./pane-chat-messages";
 import * as pty from "./pty-manager";
 import {
@@ -261,8 +262,8 @@ export async function readPaneChatInfo(target: PaneChatInfoTarget): Promise<Pane
   }
 }
 
-// Reading the live roster must not materialize a transcript just because
-// a terminal is visible. Check the foreground agent only when there are rows.
+// Only visible panes poll this roster. Skip process discovery for idle
+// sessions and never treat a matching working directory as a parent.
 export async function readPaneChildren(target: PaneChatTarget): Promise<PaneChatChild[]> {
   if (!valid(target)) return [];
   const { paneId, runtime } = target;
@@ -272,8 +273,11 @@ export async function readPaneChildren(target: PaneChatTarget): Promise<PaneChat
   if (!place?.workspaceId) return [];
   const sessions = agentSessions();
   const direct = runtime === "grok" || runtime === "antigravity";
+  const live = terminalAgentSessionLive(paneId);
+  const probe = process.platform !== "win32" && live?.runtime === runtime &&
+    (live.turnActive || live.state === "working" || live.state === "background" || live.state === "stalled");
   if (direct) {
-    if (!sessions.hasRelations(paneId)) return [];
+    if (!probe && !sessions.hasRelations(paneId)) return [];
     const { inboxPanes } = await import("./session-inbox-live");
     const [pane] = await inboxPanes([paneId]);
     if (!pane?.conversationId || pane.runtime !== runtime || pane.workspaceId !== place.workspaceId ||
@@ -335,9 +339,21 @@ export async function readPaneChildren(target: PaneChatTarget): Promise<PaneChat
         depth: agent.name.split("/").length - 1 });
     }
   }
-  if (!children.length) return [];
+  if (!children.length && !probe) return [];
+  let pid = 0;
   const verified = process.platform === "win32" ? terminalAgentSessionLive(paneId)?.runtime === runtime
-    : (await inspect({ ...target, sessionId }, undefined, runtime === "grok").catch(() => unavailable)).identity;
+    : (await inspect({ ...target, sessionId }, (_s, _e, _r, foreground) => { pid = foreground; },
+        runtime === "grok").catch(() => unavailable)).identity;
+  if (verified && probe && pid) {
+    const below = await descendantProcessesWithCommands(pid, 900).catch(() => null);
+    const tasks = processAgents(below ?? []);
+    if (tasks.length) {
+      // The pane can change agent or conversation while the census runs.
+      const check = await inspect({ ...target, sessionId }, undefined, true).catch(() => unavailable);
+      if (check.identity === verified) children.push(...tasks);
+      else if (check.identity) return [];
+    }
+  }
   const latest = latestSessionStart(paneId);
   return verified && (direct || latest?.sessionId === sessionId && latest.runtime === runtime && !latest.restoreOnBoot &&
     latest.active !== false && latest.transcriptPath === current?.transcriptPath) &&

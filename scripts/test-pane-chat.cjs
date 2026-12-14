@@ -25,6 +25,7 @@ let grok;
 let agyIdle = true;
 let onExit;
 let children = [];
+let tasks = [];
 let closed = null;
 const writes = [];
 const userInput = [];
@@ -78,7 +79,10 @@ const mocks = {
     antigravityActivityVerdict: id => ({ ok: agyIdle && agy.includes(id) }),
   },
   "./terminal-foreground": { foregroundProcessGroup: async () => { change(); return group; } },
-  "./owned-process-tree": { descendantProcessesWithCommands: async () => [{ parentPid: 10, pid: 20, startedAt: "now", command }] },
+  "./owned-process-tree": {
+    descendantProcessesWithCommands: async pid => pid === 20 ? tasks : [{ parentPid: 10, pid: 20, startedAt: "now", command }],
+    processStartMs: Date.parse,
+  },
   "./session-search/service": { resolveSessionRoots: async () => [{ agent: state.runtime, dir: fs.realpathSync(dir) }] },
   "./orchestration/grok-sessions": {
     resolveGrokSessionGroupDir: async () => dir, grokHomeDir: () => dir,
@@ -596,6 +600,19 @@ async function check() {
       const { revision } = await readPaneChat(target);
       assert.ok(revision);
       if (runtime === "codex") {
+        tasks = [{ pid: 50, parentPid: 40, startedAt: "Mon Dec 14 12:00:00 2026",
+          command: "python3 /bin/claude-bare --model fable --effort high" }];
+        rollout = record;
+        assert.equal((await readPaneChildren(target)).length, 1, "idle sessions skip the process tree");
+        state.state = "working";
+        const active = await readPaneChildren(target);
+        assert.deepEqual(active.map(row => row.runtime), ["codex", "claude"]);
+        assert.equal(active[1].model, "fable · high");
+        rollout = { sessionId: "other" };
+        assert.deepEqual((await readPaneChildren(target)).map(row => row.runtime), ["codex"], "a different rollout cannot adopt the command");
+        state.state = "idle";
+        rollout = null;
+        tasks = [];
         taskHints = [{ kind: "agent", id: "agent-1", label: "review" }];
         assert.deepEqual((await readPaneChildren(target)).map(row => row.status), ["working"], "one row for the active agent");
         taskHints = [];

@@ -66,6 +66,14 @@ function delegate(collect) {
 }
 let count = 0;
 function turn(text) {
+  if (coordinator && text === "Background review") {
+    status("state=working");
+    const child = require("node:child_process").spawn(process.execPath, [
+      path.join(process.env.FAKE_LOG_DIR, "codex"), "exec", "--model", "gpt-6.3-astra", "hidden prompt",
+    ], { stdio: "ignore" });
+    child.on("exit", () => status("state=idle"));
+    return;
+  }
   if (coordinator) return delegate(text === "Collect");
   count += 1;
   const n = count;
@@ -279,7 +287,10 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
   env.FAKE_CHAT_SERVER = join(process.cwd(), "resources", "codara-studio-mcp", "server.js");
   const { app, page } = await launch(env);
   try {
-    const response = await rpcRaw({ home }, "terminal.create", { cwd: notes, title: "Coordinator", command: "claude coordinate" });
+    // The parent started from an unrelated folder inside the Notes pane.
+    const project = join(root, "other project");
+    await mkdir(project);
+    const response = await rpcRaw({ home }, "terminal.create", { cwd: notes, title: "Coordinator", command: `cd "${project}" && claude coordinate` });
     if (response.error) throw new Error(response.error.message);
     const parent = response.result;
     const tab = page.locator(`[data-tab-id="${parent.tabId}"]`);
@@ -287,11 +298,31 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     await page.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Chat", exact: true }).click();
     await expect(page.locator(".pane-chat-prompt")).toContainText("Check the release notes.", { timeout: 15_000 });
     const composer = page.locator("[data-pane-chat-composer]:visible");
+    await writeFile(join(logs, "codex"), `
+      const fs = require("node:fs");
+      const stop = require("node:path").join(process.env.FAKE_LOG_DIR, "finish-task");
+      fs.watchFile(stop, { interval: 100 }, s => { if (s.size) process.exit(0); });
+      setTimeout(() => process.exit(0), 30000);
+    `);
+    await composer.fill("Background review");
+    await composer.press("Enter");
+    const processList = page.locator(".pane-chat-children:visible");
+    await expect(processList.locator("summary")).toHaveAccessibleName("1 subagent", { timeout: 12_000 });
+    await processList.locator("summary").click();
+    await expect(processList).toContainText("Codex · Working");
+    await expect(processList).toContainText("gpt-6.3-astra");
+    await expect(processList).not.toContainText("hidden prompt");
+    await shot(page, "process-review.png");
+    await processList.locator("summary").click();
+    await writeFile(join(logs, "finish-task"), "done");
+    await expect(processList).toHaveCount(0, { timeout: 8_000 });
     await composer.fill("Delegate");
     await composer.press("Enter");
     const childLog = join(logs, "child.json");
     await expect.poll(() => readFile(childLog, "utf8").catch(() => ""), { timeout: 20_000 }).toContain("paneId");
     const child = JSON.parse(await readFile(childLog, "utf8"));
+    expect(child.cwd).toBe(project);
+    expect(child.workspaceId).toBe("ws-notes");
     await tab.click();
     const group = page.locator(".pane-chat-children:visible");
     await expect(group.locator("summary")).toHaveAccessibleName("1 subagent", { timeout: 15_000 });
@@ -649,7 +680,7 @@ test("a background agent's row says where the work is and opens that session", a
     await row.click();
     await expect(notice).toBeVisible({ timeout: 10_000 });
     // Its row in the Agents view goes to the session too, not to this worktree.
-    await page.getByRole("tab", { name: /^Agents/ }).click();
+    await page.locator("#rail-view-tab-agents").click();
     await page.locator("[data-agent-subagents-chip]").click();
     await page.locator("[data-agent-subagent]", { hasText: /background[ -]row/ }).click();
     await expect(page.locator(`[data-terminal-pane-id="${coordinator.paneId}"]:visible`)).toBeVisible({ timeout: 10_000 });
