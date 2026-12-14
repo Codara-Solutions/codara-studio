@@ -7,7 +7,7 @@ const esbuild = require("esbuild");
 const { chromium } = require("@playwright/test");
 
 const link = "https://github.com/Test/studio/pull/572";
-const reply = "The release includes [PR #572](" + link + ").\n\n```bash\nnpm run check\n```\n\n**All checks passed.** The changes are ready for review.";
+const reply = "The release includes [PR #572](" + link + ").\n\n```bash\nnpm run check\n```\n\n**All checks passed.** The changes are ready for review. See `release.md`.";
 const snapshot = {
   identity: "test", state: "idle", revision: 1,
   messages: [
@@ -56,6 +56,7 @@ async function main() {
     await page.evaluate(snapshot => {
       window.spark = {
         paneChat: { read: async () => snapshot, info: async () => null, tasks: async () => [] },
+        catchUp: { resultFile: async () => null },
         clipboard: { writeText: async text => { window.copied = text; } },
       };
     }, snapshot);
@@ -66,7 +67,7 @@ async function main() {
     };
     const earlier = page.locator("article:has(+ .chat-changes)").first();
     const copy = earlier.getByRole("button", { name: "Copy message" });
-    const results = page.getByRole("button", { name: /Results/ }).first();
+    const results = page.getByRole("button", { name: /1 report/ }).first();
     for (const width of [900, 220, 280]) {
       await page.setViewportSize({ width, height: width < 280 ? 1024 : 860 });
       await earlier.hover();

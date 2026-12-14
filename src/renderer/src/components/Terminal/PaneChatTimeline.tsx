@@ -179,7 +179,8 @@ export default function PaneChatTimeline({ paneId, messages, turns, live, visibl
       if (final > i) rows.push(renderMessage(messages[final], final));
     }
     const group = groups.find(row => row.index === i && row.items.some(item =>
-      item.kind !== "file" || !turn?.files?.some(file => file.path === item.text)));
+      item.kind === "image" || item.kind === "report" ||
+      (item.kind === "file" && !turn?.files?.some(file => file.path === item.text))));
     if (!active && (turn?.files?.length || group)) rows.push(
       <PaneChatFiles key={"files" + key} files={turn?.files ?? []} onDraft={onDraft}>
         {group && <ResultsButton paneId={paneId} groups={groups} group={group} cwd={cwd} />}

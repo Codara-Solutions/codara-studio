@@ -9,6 +9,13 @@ A list that can grow shows a summary by subject first: one line per thing it
 is about, where that stands now, and how many updates are behind it. The
 details open on a press, in place (the Catch-up panel's Finished is the model).
 
+## At a glance (Studio Next preview, 2026-12-14)
+
+Lead with unanswered questions, pins and one recent outcome. Fold the last
+answered request and reveal earlier updates three at a time. Show a link by
+its destination and open the browser chooser directly. Reserve comparisons
+for images and reports. The full transcript and command errors belong in Chat.
+
 ## Motion (2026-12-14)
 
 The chosen motion study is Lift. Tabs and workspace icons rise a few pixels

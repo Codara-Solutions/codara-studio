@@ -318,7 +318,7 @@ test("a brief puts the decision first, opens earlier updates on demand and jumps
   await brief.waitFor({ timeout: 5000 });
   assert.equal(await page.getByTestId("catch-up-exchange").count(), 0);
   assert.match(await brief.innerText(), /Six sizes passed\./);
-  assert.match(await brief.innerText(), /Please include the split pane\./);
+  assert.equal(await brief.getByText("Please include the split pane.").isVisible(), false);
   assert.doesNotMatch(await brief.innerText(), /Found a clipped row/);
   assert.ok(await page.getByTestId("catch-up-move").evaluate((node) =>
     node.getBoundingClientRect().top < document.querySelector(".catch-up__brief").getBoundingClientRect().top));
@@ -328,9 +328,11 @@ test("a brief puts the decision first, opens earlier updates on demand and jumps
   await page.getByText("Turn details").click();
   await page.getByText("Did the release work?").waitFor({ timeout: 5000 });
   await page.evaluate(() => window.__focus("pane-b"));
-  await brief.getByText("Rename parseRow to readRow.").waitFor({ timeout: 5000 });
+  await brief.getByText("Renamed parseRow to readRow in four files.").waitFor({ timeout: 5000 });
   assert.doesNotMatch(await brief.innerText(), /clipped row|split pane/);
   await page.evaluate(() => window.__focus("pane-a"));
+  await brief.locator("summary").click();
+  assert.match(await brief.innerText(), /Please include the split pane\./);
   await brief.getByRole("button", { name: "Show 1 earlier request" }).click();
   await brief.getByText("Check the layout.").waitFor({ timeout: 5000 });
   await page.close();
@@ -346,7 +348,7 @@ test("a split and chat follow focus even while held, including same-pane replace
   await page.evaluate((tabs) => window.__focus("pane-a", tabs), tab(first, second));
   await page.locator('[data-testid="catch-up-thread"]').hover();
   await page.evaluate((tabs) => window.__focus("pane-b", tabs), tab(first, second));
-  await page.getByText("Rename parseRow to readRow.").waitFor({ timeout: 5_000 });
+  await page.getByTestId("catch-up-brief").getByText("Renamed parseRow to readRow in four files.").waitFor({ timeout: 5_000 });
   await page.getByTestId("catch-up-brief").getByText("1 new").first().waitFor({ timeout: 5_000 });
   assert.equal(await page.getByText("Did the release work?").count(), 0);
   await page.evaluate((tabs) => window.__focus("pane-b", tabs), tab(first, leaf("pane-b", "fresh", "terminal")));
@@ -360,7 +362,26 @@ test("a split and chat follow focus even while held, including same-pane replace
   await page.close();
 });
 
-test("Results asks for a browser each time and cancelling keeps Results open", async (browser, directory) => {
+test("a long catch-up stays short and surfaces a pull request directly", async (browser, directory) => {
+  const highlights = Array.from({ length: 33 }, (_, i) => ({ kind: "update", at: now - (34 - i) * MIN, text: "Update " + i }));
+  const items = [{ kind: "failed", text: "head /tmp/test.log" },
+    { kind: "pull-request", text: "https://github.com/Test/example/pull/42" }];
+  const page = await openPage(browser, directory, [{ ...pane("a", A), runtime: "codex", highlights,
+    results: [{ index: 0, at: now, items, request: "Check it" }] }]);
+  page.setDefaultTimeout(5000);
+  const brief = page.getByTestId("catch-up-brief");
+  await brief.getByText("Update 32").waitFor();
+  assert.equal(await brief.locator(".catch-up__extract").count(), 1);
+  assert.equal(await page.getByText("head /tmp/test.log").count(), 0);
+  await page.getByRole("button", { name: "Pull request #42" }).waitFor();
+  await brief.getByText("Show 3 earlier updates").click();
+  assert.equal(await brief.locator(".catch-up__extract").count(), 4);
+  await brief.getByText("Show fewer").click();
+  assert.equal(await brief.locator(".catch-up__extract").count(), 1);
+  await page.close();
+});
+
+test("Brief links ask for a browser each time and restore focus on cancel", async (browser, directory) => {
   const url = "https://preview.example.org/";
   const turns = [exchange("latest", "Where is the preview?", "Live " + url, now - 4 * MIN)];
   const page = await openPage(browser, directory, [{ ...pane("a", turns), runtime: "codex" }]);
@@ -371,11 +392,9 @@ test("Results asks for a browser each time and cancelling keeps Results open", a
     window.spark.openInSystemBrowser = async href => { window.__opens.push(["system", href]); };
     window.addEventListener("spark:open-browser-url", event => { window.__opens.push(["studio", event.detail.url]); });
   });
-  const results = page.getByRole("button", { name: /Results/ });
-  const drawer = page.getByRole("dialog", { name: "Results" });
-  const open = drawer.getByRole("button", { name: "Open", exact: true });
-  const menu = drawer.getByRole("menu", { name: "Link actions" });
-  await results.click();
+  const open = page.getByRole("button", { name: "preview.example.org", exact: true });
+  const menu = page.getByRole("menu", { name: "Link actions" });
+  assert.equal(await page.getByRole("button", { name: /Results/ }).count(), 0);
   await open.press("Enter");
   await menu.waitFor();
   assert.deepEqual(await page.evaluate(() => window.__opens), []);
@@ -388,12 +407,11 @@ test("Results asks for a browser each time and cancelling keeps Results open", a
   assert.deepEqual(await page.evaluate(() => window.__opens), []);
   await open.click({ modifiers: ["Control"] });
   await menu.getByRole("menuitem", { name: "Open in Codara browser" }).click();
-  await drawer.waitFor({ state: "hidden" });
+  await menu.waitFor({ state: "hidden" });
   assert.deepEqual(await page.evaluate(() => window.__opens), [["studio", url]]);
-  await results.click();
   await open.click();
   await menu.getByRole("menuitem", { name: "Open in default browser" }).click();
-  await drawer.waitFor({ state: "hidden" });
+  await menu.waitFor({ state: "hidden" });
   assert.deepEqual(await page.evaluate(() => window.__opens), [["studio", url], ["system", url]]);
   await page.close();
 });
@@ -420,7 +438,7 @@ test("Results compares local images, copies the checked path and follows the ori
   await page.locator(".catch-up__missed summary").click();
   await page.locator(".catch-up__missed p").first().waitFor();
   assert.deepEqual(await page.evaluate(() => window.__requests), []);
-  await page.getByRole("button", { name: /Results/ }).click();
+  await page.getByRole("button", { name: /2 images/ }).click();
   const drawer = page.getByRole("dialog", { name: "Results" });
   await drawer.getByText("Unavailable paths · 1").waitFor();
   assert.equal(await drawer.getByText("missing.md", { exact: true }).first().isVisible(), false);
@@ -437,8 +455,6 @@ test("Results compares local images, copies the checked path and follows the ori
   assert.equal(await request.getAttribute("aria-expanded"), "false");
   assert.equal(await request.evaluate(element => element === document.activeElement), true);
   assert.equal(await page.evaluate(() => window.__external), undefined);
-  await drawer.getByRole("button", { name: "Copy link" }).click();
-  assert.equal(await page.evaluate(() => window.__copied), "https://preview.example.org/");
   await drawer.getByRole("button", { name: "Compare" }).click();
   await drawer.locator("img").nth(1).waitFor();
   assert.deepEqual(await drawer.locator("img").evaluateAll(nodes => nodes.map(node => node.alt)), ["old.png", "new.png"]);
@@ -450,11 +466,11 @@ test("Results compares local images, copies the checked path and follows the ori
   await drawer.waitFor({ state: "hidden" });
   assert.equal(await page.evaluate(() => window.__file), "/tmp/fake-home/demo/old.png");
   assert.deepEqual(await page.evaluate(() => window.__requests.at(-1)), ["ws-1", null, "old.png", false]);
-  await page.getByRole("button", { name: /Results/ }).click();
+  await page.getByRole("button", { name: /2 images/ }).click();
   await drawer.getByRole("button", { name: "Compare" }).waitFor();
   await page.evaluate(() => window.__focus("pane-b"));
   await drawer.waitFor({ state: "detached" });
-  assert.equal(await page.getByRole("button", { name: /Results/ }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: /2 images/ }).count(), 0);
   await page.close();
 });
 

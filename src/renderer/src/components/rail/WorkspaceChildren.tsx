@@ -52,7 +52,7 @@ export function WorkspaceChildren({
       data-testid="workspace-children"
       className="rail-children"
       style={{
-        opacity: dragging ? 0.4 : 1,
+        opacity: dragging ? "var(--ws-drag-opacity)" : 1,
         ...(dragOffset ? { transform: `translate3d(0, ${dragOffset}px, 0)` } : {}),
       }}
     >

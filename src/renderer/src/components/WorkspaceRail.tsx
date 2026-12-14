@@ -51,7 +51,7 @@ import {
   type PanelSectionKey,
   type PanelSide,
 } from "../panels/usePanelLayout";
-import { finishListMotion, moveGroupNeighbours, settleDrop } from "../lib/selectionMotion";
+import { moveGroupNeighbours, useReorderMotion } from "../lib/selectionMotion";
 import ResizeHandle from "../panels/ResizeHandle";
 import SectionHeader from "../panels/SectionHeader";
 import AgentsRailSwitch from "./agent-board/AgentsRailSwitch";
@@ -391,6 +391,7 @@ function WorkspaceRail(props: RailProps) {
   // their flip boundary so a menu near the section's end opens upward instead
   // of overhanging the section stacked below (Source Control / Explorer).
   const wsScrollRef = useRef<HTMLDivElement | null>(null);
+  const { begin: beginLift, settle: settleDrop } = useReorderMotion(wsScrollRef, "top");
   const [railView, setRailView] = useRailView();
   const explorerRoot = useExplorerRoot(
     props.activeWorkspace ?? null,
@@ -870,13 +871,12 @@ function WorkspaceRail(props: RailProps) {
       );
       if (plan) beforeItemId = beforeItemForVerticalPlan(slots, plan);
     }
-    // Tear the preview down BEFORE committing, so the new order lands in a
-    // list with no transforms on it and settles instantly instead of animating
-    // backwards out of the preview offsets.
+    if (draggedId && (beforeItemId !== undefined || reorderPreviewRef.current)) {
+      const attr = isGroup ? "data-workspace-group-id" : "data-workspace-id";
+      settleDrop(`[${attr}="${CSS.escape(draggedId)}"]`, event.clientY);
+    }
     clearRailDrag();
     if (!draggedId || beforeItemId === undefined) return;
-    const attr = isGroup ? "data-workspace-group-id" : "data-workspace-id";
-    settleDrop(wsScrollRef.current, `[${attr}="${CSS.escape(draggedId)}"]`);
     if (isGroup) {
       props.onReorderWorkspaceRailItem(draggedId, beforeItemId);
       return;
@@ -891,9 +891,8 @@ function WorkspaceRail(props: RailProps) {
     props.onMoveWorkspace(draggedId, scope.slice(RAIL_SCOPE_GROUP_PREFIX.length), beforeItemId);
   };
 
-  // One class for both lists: --reordering is what switches the shared slide
-  // duration on, and it is dropped in the same commit that applies the new
-  // order (see styles.css) so the settle is instant.
+  // Both lists must clear their preview transforms before useReorderMotion
+  // measures the committed positions.
   const railListClassName = wsDragId || groupDragId
     ? "spark-workspace-list spark-workspace-list--reordering"
     : "spark-workspace-list";
@@ -905,7 +904,7 @@ function WorkspaceRail(props: RailProps) {
   // the browser's drag-image snapshot.
   const beginRailDrag = (event: React.DragEvent<HTMLElement>, dim: () => void) => {
     event.dataTransfer.effectAllowed = "move";
-    finishListMotion(wsScrollRef.current);
+    beginLift(event.currentTarget, event.clientY);
     dragHeightRef.current = railItemBottom(event.currentTarget) - event.currentTarget.getBoundingClientRect().top;
     dragDimFrameRef.current = requestAnimationFrame(() => {
       dragDimFrameRef.current = null;
@@ -1123,8 +1122,8 @@ function WorkspaceRail(props: RailProps) {
                             onDropWorkspace={(event) => {
                               const sourceId = draggedWorkspaceId(event);
                               if (sourceId) {
+                                settleDrop(`[data-workspace-id="${CSS.escape(sourceId)}"]`, event.clientY);
                                 props.onMoveWorkspace(sourceId, group.id, null);
-                                settleDrop(wsScrollRef.current, `[data-workspace-id="${CSS.escape(sourceId)}"]`);
                               }
                               clearWorkspaceDrag();
                             }}
@@ -1697,14 +1696,11 @@ function WorkspaceFolder({
           ? `color-mix(in oklab, ${accent} 12%, var(--panel))`
           : "var(--group-surface)",
         boxShadow: landing ? `0 0 18px color-mix(in oklab, ${accent} 18%, transparent)` : "var(--group-shadow)",
-        opacity: dragging ? 0.46 : 1,
+        opacity: dragging ? "var(--ws-drag-opacity)" : 1,
         // Compositor-only slide while a top-level reorder is previewing.
         ...(dragOffset ? { transform: `translate3d(0, ${dragOffset}px, 0)` } : {}),
-        // See the row: --ws-reorder-motion is 0s at rest, so the committed
-        // order settles instantly instead of animating backwards out of the
-        // offsets it was previewing.
         transition:
-          "background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out), transform var(--ws-reorder-motion, 0s) var(--ease-out-fast)",
+          "background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), opacity var(--ws-drag-fade, 0s) var(--ease-out), transform var(--ws-reorder-motion, 0s) var(--ease-out-fast)",
       }}
       {...dragHandlers}
     >
@@ -2636,10 +2632,9 @@ function WorkspaceRow({
         padding: nested ? "4px 6px 4px 7px" : "5px 6px 5px 9px",
         background,
         cursor: "default",
-        opacity: dragging ? 0.4 : 1,
-        // Compositor-only slide, so a row opening the landing gap never
-        // reflows the list. The dragged row itself always sits at 0: it stays
-        // put and dims, and the drag image is what follows the cursor.
+        opacity: dragging ? "var(--ws-drag-opacity)" : 1,
+        // The native drag image follows the cursor. Keep the source box
+        // in place so the preview never reflows the list.
         ...(dragOffset ? { transform: `translate3d(0, ${dragOffset}px, 0)` } : {}),
         position: "relative",
         // Border stays 1px in every state — width never changes, so selection
@@ -2657,7 +2652,7 @@ function WorkspaceRow({
         // inline transition is not something a class or a media query could
         // override.
         transition:
-          "background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out), transform var(--ws-reorder-motion, 0s) var(--ease-out-fast)",
+          "background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), opacity var(--ws-drag-fade, 0s) var(--ease-out), transform var(--ws-reorder-motion, 0s) var(--ease-out-fast)",
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: nested ? 7 : 8, width: "100%", minWidth: 0 }}>

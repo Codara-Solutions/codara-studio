@@ -29,6 +29,12 @@ const messages = [
 ];
 const turns = [{ index: 2, files: [{ path: "src/view.ts" }, { path: "layout.css" }, { path: ".env" }],
   steps: [{ kind: "command", status: "error", title: "npm run lint", output: "never retain me" }] }];
+const cmds = ["sed -n 2p scripts/test-agent.cjs; tail /tmp/test.log", "head /tmp/fake-home/agent-test/pi.log",
+  "rg 'npm test' scripts", "npm run typecheck", "npx playwright test spec.ts", "npm run typecheck"];
+const rejected = sessionResults(messages.slice(0, 2), [{ index: 0, steps: cmds.map((title, i) => ({
+  kind: "command", status: i === 5 ? "done" : "error", title,
+})) }])[0].items.filter(item => item.kind === "failed");
+assert.deepEqual(rejected, [{ kind: "failed", text: "npx playwright test spec.ts" }]);
 const groups = sessionResults(messages, turns);
 assert.equal(groups.length, 2);
 assert.equal(groups[1].request, "Adjust spacing.");
