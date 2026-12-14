@@ -1,10 +1,6 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { NavigationTarget, ResolvedRunQuestion } from "@shared/types";
 import NotificationCenter from "../notifications/NotificationCenter";
-import SystemMeters from "./SystemMeters";
-import KeepAwakeControl from "./keep-awake/KeepAwakeControl";
-import { CodaraMark } from "./BrandMarks";
-import UsageMeters from "./UsageMeters";
 import { useTip } from "./tooltip/Tooltip";
 import type { CommandId } from "../shortcuts/commands";
 import type { NavigateTo, NotifyTargetStatus } from "../notifications/routing";
@@ -13,8 +9,6 @@ import type { NotifyWorkspaceMeta } from "../notifications/center-view";
 type AppRegionStyle = React.CSSProperties & {
   WebkitAppRegion?: "drag" | "no-drag";
 };
-
-const BRAND_CLEARANCE_PX = 12;
 
 function GearIcon({ size = 14 }: { size?: number }) {
   // Classic 8-tooth cog with a center hub. Strokes only — matches the chrome's
@@ -199,9 +193,6 @@ interface Props {
   onToggleLeft: () => void;
   onToggleRight: () => void;
   onOpenSettings?: () => void;
-  // Opens the Usage tab from the meter cluster. Optional so the chrome renders
-  // unchanged anywhere the tab surface is not wired up.
-  onOpenUsage?: () => void;
   // Notification-center wiring (bell + popover in the right-side controls).
   notifyNavigateTo?: NavigateTo;
   notifyResolveQuestion?: (runId: string) => ResolvedRunQuestion | null;
@@ -219,7 +210,6 @@ function WindowChrome({
   onToggleLeft,
   onToggleRight,
   onOpenSettings,
-  onOpenUsage,
   notifyNavigateTo,
   notifyResolveQuestion,
   notifyDescribeTarget,
@@ -249,34 +239,6 @@ function WindowChrome({
     };
   }, [isWin]);
 
-  // The centered brand and the trailing cluster are both absolutely placed, so
-  // nothing keeps them apart: account pills, the system meters and, on
-  // Windows, the caption buttons reach the middle of a 1280px window. The brand
-  // is decorative, so it steps aside rather than being painted over.
-  const brandRef = useRef<HTMLSpanElement>(null);
-  const trailingRef = useRef<HTMLDivElement>(null);
-  const [brandCrowded, setBrandCrowded] = useState(false);
-  useLayoutEffect(() => {
-    const brand = brandRef.current;
-    const trailing = trailingRef.current;
-    if (!brand || !trailing) return;
-    const measure = () => {
-      setBrandCrowded(
-        trailing.getBoundingClientRect().left <
-          brand.getBoundingClientRect().right + BRAND_CLEARANCE_PX,
-      );
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(brand);
-    observer.observe(trailing);
-    window.addEventListener("resize", measure);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, []);
-
   const handleMinimize = () => {
     void window.spark.windowControls.minimize().catch(() => undefined);
   };
@@ -289,96 +251,10 @@ function WindowChrome({
     void window.spark.windowControls.close().catch(() => undefined);
   };
 
-  const handleChromeDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
-    const target = event.target;
-    if (target instanceof Element && target.closest("[data-window-control]")) return;
-    handleToggleMaximize();
-  };
-
   return (
-    <div
-      onDoubleClick={handleChromeDoubleClick}
-      style={
-        {
-          height: 30,
-          display: "flex",
-          alignItems: "stretch",
-          background: "var(--panel)",
-          flex: "0 0 auto",
-          userSelect: "none",
-          position: "relative",
-          WebkitAppRegion: "drag",
-        } as AppRegionStyle
-      }
-    >
-      <div
-        style={{
-          position: "absolute",
-          left: 0,
-          top: 0,
-          bottom: 0,
-          display: "flex",
-          alignItems: "stretch",
-        }}
-      >
-        <PanelToggle on={leftOn} side="left" onClick={onToggleLeft} title="Toggle workspaces" command="sidebar.toggleLeft" />
-      </div>
-      <div
-        style={{
-          position: "absolute",
-          inset: 0,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          gap: 6,
-          pointerEvents: "none",
-        }}
-      >
-        <span
-          ref={brandRef}
-          data-titlebar-brand
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-            visibility: brandCrowded ? "hidden" : "visible",
-          }}
-        >
-          {/* The brand mark follows the workspace accent, so the titlebar
-              quietly says which workspace's colour you are living in. */}
-          <span aria-hidden style={{ color: "var(--accent)", display: "inline-flex" }}>
-            <CodaraMark size={11} />
-          </span>
-          <span
-            style={{
-              color: "var(--muted)",
-              fontSize: 10,
-              fontWeight: 700,
-              letterSpacing: "0.14em",
-              textTransform: "uppercase",
-              lineHeight: 1,
-            }}
-          >
-            Codara Studio
-          </span>
-        </span>
-      </div>
-      <div style={{ flex: 1 }} />
-      <div
-        ref={trailingRef}
-        data-titlebar-trailing
-        style={{
-          position: "absolute",
-          right: 0,
-          top: 0,
-          bottom: 0,
-          display: "flex",
-          alignItems: "stretch",
-        }}
-      >
-        <SystemMeters />
-        <KeepAwakeControl />
-        <UsageMeters onOpenUsage={onOpenUsage} />
+    <div className="window-chrome">
+      <PanelToggle on={leftOn} side="left" onClick={onToggleLeft} title="Toggle workspaces" command="sidebar.toggleLeft" />
+      <div data-titlebar-trailing>
         <PanelToggle on={rightOn} side="right" onClick={onToggleRight} title="Toggle right sidebar" command="sidebar.toggleRight" />
         <NotificationCenter
           navigateTo={notifyNavigateTo}

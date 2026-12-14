@@ -185,8 +185,13 @@ async function dragLine(page: Page, dy: number): Promise<void> {
   const line = page.getByRole("separator", { name: "Resize Catch-up" });
   const box = (await line.boundingBox())!;
   const y = box.y + box.height / 2;
-  await line.dispatchEvent("pointerdown", { clientY: y, isPrimary: true });
-  await page.waitForTimeout(150);
+  const grip = line.locator(":scope > [aria-hidden]");
+  await expect(grip).toBeVisible();
+  expect(await grip.evaluate(el => Number(getComputedStyle(el).opacity))).toBeGreaterThan(0);
+  await line.dispatchEvent("pointerdown", { clientY: y, clientX: box.x + 8, isPrimary: true });
+  await expect(grip).toHaveCSS("opacity", "1");
+  await expect(line).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  expect((await grip.boundingBox())!.width).toBeLessThan(box.width / 2);
   await page.evaluate(
     ({ from, to }) => {
       window.dispatchEvent(new PointerEvent("pointermove", { clientY: (from + to) / 2 }));

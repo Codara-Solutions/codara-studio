@@ -12,7 +12,7 @@ import { useKeepAwake } from "./useKeepAwake";
 import { useTip } from "../tooltip/Tooltip";
 import "./keep-awake.css";
 
-// The keep-awake control beside the title bar's system meters. The cup says
+// The keep-awake control beside the status bar's system meters. The cup says
 // at a glance whether Codara is holding the computer awake right now (lit,
 // with steam) or not; a click opens the three modes and, on a Linux laptop,
 // the lid option.
@@ -124,7 +124,9 @@ function KeepAwakePopover({
       style={
         {
           position: "fixed",
-          top: anchor.bottom + 6,
+          bottom: window.innerHeight - anchor.top + 6,
+          maxHeight: anchor.top - 14,
+          overflowY: "auto",
           left,
           width: POPOVER_WIDTH,
           zIndex: 1300,
@@ -229,7 +231,7 @@ export default function KeepAwakeControl() {
     };
     const onResize = () => close(false);
     // The popover handles Escape while focus is inside it; this covers focus
-    // left on the title-bar button.
+    // left on the status-bar button.
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") close(true);
     };

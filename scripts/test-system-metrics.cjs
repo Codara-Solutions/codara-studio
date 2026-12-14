@@ -796,8 +796,8 @@ fs.chmodSync(fakeNvidiaSmi, 0o755);
   assert.equal(gentleDetail.gpus[1].utilizationPercent, 39);
   gentle.stop();
 
-  const chrome = fs.readFileSync(path.join(ROOT, "src/renderer/src/components/WindowChrome.tsx"), "utf8");
-  assert.ok(chrome.indexOf("<SystemMeters") < chrome.indexOf("<UsageMeters"), "system meters must sit to the left of account usage");
+  const statusBar = fs.readFileSync(path.join(ROOT, "src/renderer/src/components/StatusBar.tsx"), "utf8");
+  assert.match(statusBar, /<SystemMeters\b[\s\S]*<UsageMeters\b/, "system meters must sit to the left of account usage");
   const preload = fs.readFileSync(path.join(ROOT, "src/preload/index.ts"), "utf8");
   const ipc = fs.readFileSync(path.join(ROOT, "src/main/ipc.ts"), "utf8");
   assert.match(preload, /system:\s*\{[\s\S]*system:resourceSnapshot", \{ detail: options\?\.detail === true, focus: options\?\.focus \}/);

@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { launchUsageHairlinesApp } from "./usage-hairlines.fixture";
 
-// The title bar's usage hairlines and the panel they open, against a stubbed
+// The status bar's usage hairlines and the panel they open, against a stubbed
 // main in the two states of the mock-up Etienne picked from (DESIGN.md,
 // "Usage in the title bar"). Fine: grey lines, every limit "now -> at
 // reset", a window with too little history says so, two banked ChatGPT
@@ -30,11 +30,11 @@ async function shoot(page: Page, name: string, target: Locator | { x: number; y:
   }
 }
 
-async function titleBar(page: Page) {
+async function statusBar(page: Page) {
   const lines = page.locator("[data-usage-hairline]");
   await expect(lines).toHaveCount(2, { timeout: 30_000 });
   const box = await page.locator(".usage-hairlines").boundingBox();
-  return { lines, clip: { x: Math.max(0, box!.x - 380), y: 0, width: 460 + Math.min(80, box!.width), height: 38 } };
+  return { lines, clip: { x: Math.max(0, box!.x - 380), y: Math.max(0, box!.y - 10), width: 460 + Math.min(80, box!.width), height: 38 } };
 }
 
 test("fine and busy: hairlines, now to at reset, switching and a confirmed reset", async () => {
@@ -43,7 +43,7 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
   const { page } = fixture;
   try {
     // ── Fine ────────────────────────────────────────────────────────────
-    const { lines, clip } = await titleBar(page);
+    const { lines, clip } = await statusBar(page);
     expect(await lines.evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.provider))).toEqual([
       "anthropic",
       "openai-codex",
@@ -60,7 +60,7 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
     await expect(page.locator("[data-usage-pill]")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Usage analytics" })).toHaveCount(0);
     await page.waitForTimeout(400);
-    await shoot(page, "titlebar-fine", clip);
+    await shoot(page, "statusbar-fine", clip);
 
     await claudeLine.click();
     const panel = page.getByRole("dialog", { name: "Usage", exact: true });
@@ -104,7 +104,7 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
     );
 
     const grok = panel.locator('.usage-line[data-provider="xai"]');
-    await expect(grok).toContainText("Grok: limits appear once Cora is signed in");
+    await expect(grok).toContainText("Grok: limits appear once Studio is connected");
     await expect(grok.getByRole("button", { name: "Connect" })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Usage details" })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Accounts" })).toBeVisible();
@@ -132,7 +132,7 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
 
     // ── Busy ────────────────────────────────────────────────────────────
     await fixture.setState("busy");
-    const busyBar = await titleBar(page);
+    const busyBar = await statusBar(page);
     await expect(claudeLine).toHaveAttribute("data-risk", "true");
     await expect(claudeLine).toHaveAttribute(
       "title",
@@ -150,7 +150,7 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
     });
     expect(red).toBe(grey);
     await page.waitForTimeout(400);
-    await shoot(page, "titlebar-busy", busyBar.clip);
+    await shoot(page, "statusbar-busy", busyBar.clip);
 
     await claudeLine.click();
     await expect(panel).toBeVisible();

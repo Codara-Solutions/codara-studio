@@ -524,7 +524,7 @@ export default function SystemActivityPopover({
   const tabsId = useId();
   const width = Math.min(WIDTH, window.innerWidth - 16);
   const left = Math.min(Math.max(8, anchor.right - width), Math.max(8, window.innerWidth - width - 8));
-  const top = anchor.bottom + 6;
+  const bottom = window.innerHeight - anchor.top + 6;
 
   const jump = (target: NavigationTarget) => {
     const navigate = getAgentBoardSources().navigate;
@@ -551,7 +551,7 @@ export default function SystemActivityPopover({
       role="dialog"
       aria-label="System activity"
       data-resource={resource}
-      style={{ position: "fixed", top, left, width, maxHeight: window.innerHeight - top - 10, zIndex: 1300, ...style }}
+      style={{ position: "fixed", bottom, left, width, maxHeight: anchor.top - 16, zIndex: 1300, ...style }}
     >
       <div className="sa-tabs" role="tablist" aria-label="Resource" onKeyDown={onTabKey}>
         {RESOURCES.map((option) => (

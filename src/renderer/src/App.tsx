@@ -6919,6 +6919,10 @@ export default function App() {
     <QuickCommandsProvider value={quickCommandsApi}>
     <BindingTableProvider value={bindingTable}>
     <div
+      className="studio-shell"
+      data-docked-left={(!compactWorkbench && leftPanelVisible) || undefined}
+      data-docked-right={(!compactWorkbench && rightPanelVisible) || undefined}
+      data-caption-buttons={platform === "win32" || undefined}
       style={{
         height: "100%",
         width: "100%",
@@ -6927,10 +6931,6 @@ export default function App() {
         background: "var(--panel)",
       }}
     >
-      {/* Auto-updater banner — position:fixed so the banner sits above
-          WindowChrome without disturbing the existing flex layout. Renders
-          nothing in the resting state, so it's a no-op outside of the
-          packaged-app update lifecycle. */}
       <WindowChrome
         platform={platform}
         leftOn={leftPanelVisible}
@@ -6938,7 +6938,6 @@ export default function App() {
         onToggleLeft={handleToggleLeft}
         onToggleRight={handleToggleRight}
         onOpenSettings={handleOpenSettings}
-        onOpenUsage={handleOpenUsage}
         notifyNavigateTo={navigateToNotifyTarget}
         notifyResolveQuestion={resolveRunQuestion}
         notifyDescribeTarget={describeNotifyTarget}
@@ -6952,10 +6951,11 @@ export default function App() {
             style={{
               display: "flex",
               minHeight: 0,
-              flex: "0 0 auto",
+              flex: "0 1 auto",
+              maxWidth: "100%",
               ...(compactWorkbench ? {
                 position: "absolute" as const,
-                inset: "0 auto 0 0",
+                inset: "var(--tabbar-h) auto 0 0",
                 zIndex: 30,
                 boxShadow: "var(--shadow-float)",
               } : {}),
@@ -7046,12 +7046,17 @@ export default function App() {
             flex: 1,
             display: "flex",
             flexDirection: "column",
-            minWidth: 0,
+            // Give the tab strip room when a wide desktop layout is restored
+            // on a smaller display. Neither saved rail width is overwritten.
+            minWidth: compactWorkbench ? 0 : 340,
             position: "relative",
           }}
         >
           {workspaces.length === 0 ? (
-            <NoWorkspace onCreate={createWs} />
+            <>
+              <div className="empty-window-grip" onDoubleClick={() => void window.spark.windowControls.toggleMaximize().catch(() => undefined)} />
+              <NoWorkspace onCreate={createWs} />
+            </>
           ) : (
             <Workspace
               tabs={tabs}
@@ -7104,10 +7109,11 @@ export default function App() {
             style={{
               display: "flex",
               minHeight: 0,
-              flex: "0 0 auto",
+              flex: "0 1 auto",
+              maxWidth: "100%",
               ...(compactWorkbench ? {
                 position: "absolute" as const,
-                inset: "0 0 0 auto",
+                inset: "var(--tabbar-h) 0 0 auto",
                 zIndex: 30,
                 boxShadow: "var(--shadow-float)",
               } : {}),
@@ -7448,6 +7454,7 @@ export default function App() {
         defaultShell={defaultShell}
         platform={platform}
         workerCount={workerCount}
+        onOpenUsage={handleOpenUsage}
       />
       <QuickCommandsHost api={quickCommandsApi} />
       <TooltipHost />

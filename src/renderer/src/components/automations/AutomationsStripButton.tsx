@@ -34,7 +34,7 @@ export default function AutomationsStripButton({
         ) : (
           <AutomationsGlyph size={12} />
         )}
-        <span>Auto</span>
+        <span className="automation-label">Auto</span>
       </button>
     </div>
   );

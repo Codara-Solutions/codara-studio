@@ -214,13 +214,18 @@ test("a saved Cora prompt opens an unsent draft in the chosen native session", a
   try {
     app = await launch(fixture);
     const page = await app.firstWindow();
+    // Only the fixture's Claude CLI is available for this draft.
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("agentCliUpdates:installed");
+      ipcMain.handle("agentCliUpdates:installed", () => ["claude"]);
+    });
     const open = async () => {
       await page.getByRole("button", { name: "Quick commands", exact: true }).click();
       await page.getByRole("menu", { name: "Quick commands" }).locator('[data-quick-command="qc-chat"]').click();
     };
     const picker = page.getByRole("region", { name: "Choose an agent" });
     await open();
-    await expect(picker.locator(".session-choice")).toHaveText(["Claude Code", "Codex", "Grok", "Pi", "Antigravity"]);
+    await expect(picker.locator(".session-choice")).toHaveText(["Claude Code"]);
     await expect(picker.getByRole("button", { name: /Open shell|Resume a session/ })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(picker).toHaveCount(0);

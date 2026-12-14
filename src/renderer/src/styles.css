@@ -822,8 +822,103 @@ a { color: inherit; }
   to { stroke-dashoffset: 0; }
 }
 
-/* ── Tab strip (macOS-style) ─────────────────────────────────────────────── */
+/* Each edge follows its own scroller (including the virtual file tree).
+   An inactive timeline leaves short lists clear. */
+[data-panel-section]:has(+ [role="separator"][aria-orientation="horizontal"]) {
+  position: relative;
+  timeline-scope: --rail-scroll;
+}
+
+[data-rail-list="top"],
+[data-fs-row-count] > :first-child {
+  scroll-timeline: --rail-scroll block;
+}
+
+:is([data-panel-section="workspaces"], [data-panel-section="explorer"]):has(+ [role="separator"][aria-orientation="horizontal"])::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 18px;
+  pointer-events: none;
+  background: linear-gradient(transparent, var(--panel));
+  opacity: 0;
+  animation: rail-edge linear both;
+  animation-timeline: --rail-scroll;
+  animation-range: calc(100% - 18px) 100%;
+}
+
+@keyframes rail-edge {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+.studio-shell {
+  --left-tools: 30px;
+  --right-tools: 92px;
+  position: relative;
+}
+
+.studio-shell[data-caption-buttons] {
+  --right-tools: 182px;
+}
+
+/* The corners stay put as rails fold, swap sections or become drawers.
+   Only the heading or strip directly underneath gives up that space. */
+.window-chrome {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--tabbar-h);
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+  user-select: none;
+}
+
+.window-chrome > * {
+  position: relative;
+  z-index: 31;
+  pointer-events: auto;
+}
+
+.window-chrome [data-titlebar-trailing] {
+  display: flex;
+}
+
+[data-docked-left] [data-responsive-panel="left"] [data-panel-section]:first-of-type .rail-heading,
+.studio-shell:not([data-docked-left]) :is(.spark-tabbar, .empty-window-grip) {
+  margin-left: var(--left-tools);
+}
+
+[data-docked-right] [data-responsive-panel="right"] [data-panel-section]:first-of-type .rail-heading,
+.studio-shell:not([data-docked-right]) :is(.spark-tabbar, .empty-window-grip) {
+  margin-right: var(--right-tools);
+}
+
+/* Electron consumes pointer events in drag regions. Keep a grip even
+   with overflowing tabs, and give the space back during tab reordering. */
+.empty-window-grip {
+  flex: 0 0 var(--tabbar-h);
+  -webkit-app-region: drag;
+}
+
+.window-drag {
+  flex: 1;
+  align-self: stretch;
+  -webkit-app-region: drag;
+}
+
+.spark-tabbar > .window-drag {
+  flex: 0 0 32px;
+}
+
+.spark-tabbar--drop-active .window-drag,
+.spark-tabbar:has(.spark-tabbar-scroll--reordering) .window-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Tab strip */
 .spark-tabbar {
+  container: tabbar / inline-size;
   flex: 0 0 var(--tabbar-h);
   height: var(--tabbar-h);
   display: flex;
@@ -1455,6 +1550,18 @@ a { color: inherit; }
 
 .spark-tabbar-session:active {
   background: color-mix(in srgb, var(--ink) 8%, var(--panel-3));
+}
+
+@container tabbar (max-width: 480px) {
+  .spark-tabbar-session span,
+  .tab-strip-automations__open .automation-label {
+    display: none;
+  }
+
+  .spark-tabbar-session {
+    margin: 0;
+    padding: 0 6px;
+  }
 }
 
 .spark-tabbar-picker {
@@ -5165,6 +5272,36 @@ a { color: inherit; }
 /* Title-bar system activity. Three quiet live dials share one glass capsule;
    the expanded surface keeps the numbers legible without making the 30px
    chrome itself busy. */
+[data-status-field] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 14px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+@media (max-width: 1320px) {
+  [data-status-field="SHELL"], [data-status-field="OS"] { display: none; }
+}
+
+@media (max-width: 1100px) {
+  [data-status-field="PATH"] { display: none; }
+}
+
+@media (max-width: 960px) {
+  [data-status-field="BRANCH"] { display: none; }
+  [data-status-field="WORKSPACE"] { padding: 0 7px; }
+  [data-status-field="WORKSPACE"] > :first-child { display: none; }
+  .studio-status .status-chip__label { display: none; }
+  .studio-status .status-chip__value {
+    max-width: 21ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
 .system-meters-root {
   position: relative;
   display: flex;
@@ -5289,10 +5426,11 @@ a { color: inherit; }
   }
 }
 
-@media (max-width: 960px) {
-  .system-meters-root {
-    display: none;
-  }
+@media (max-width: 700px) {
+  .studio-status .status-chip__label { display: inline; }
+  .studio-status .status-chip__value { display: none; }
+  .system-meter-mini-label, .system-meter-mini-value { display: none; }
+  .system-meter-mini { min-width: 16px; }
 }
 
 /* Docked panes: a preview/editor/chat tab borrowing a cell in a terminal
@@ -8138,13 +8276,13 @@ button.st-list__row:hover,
 
 .nc-panel {
   position: fixed;
-  top: 34px;
+  top: calc(var(--tabbar-h) + 4px);
   right: 8px;
   z-index: 1300;
   display: flex;
   flex-direction: column;
   width: min(448px, calc(100vw - 16px));
-  max-height: min(760px, calc(100vh - 46px));
+  max-height: min(760px, calc(100vh - var(--tabbar-h) - 16px));
   border: 1px solid var(--rule);
   border-radius: var(--radius-popover, 12px);
   background: var(--panel-2);
@@ -9093,7 +9231,7 @@ button.st-list__row:hover,
 .nc-switch[aria-checked="true"]::after { transform: translateX(12px); background: color-mix(in oklab, var(--bg) 92%, var(--accent)); }
 .nc-switch:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-/* ── Usage in the title bar ───────────────────────────────────────────────
+/* ── Usage in the status bar ───────────────────────────────────────────────
    One hairline per provider (UsageMeters.tsx) and the panel it opens
    (UsagePanel.tsx). DESIGN.md, "Usage in the title bar": grey while fine,
    colour only when a limit runs out before it resets. The panel is
