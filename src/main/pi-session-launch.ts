@@ -6,10 +6,13 @@ import { formatManualAgentStartup } from "./manual-agent-startup";
 import { inspectPiAccountProfileAuthStore } from "./orchestration/pi-account-auth-store";
 import { preparePiLogin } from "./pi-login-snapshot";
 
-export function piLoginArgs(id: string, cwd: string, inspect = inspectPiAccountProfileAuthStore) {
-  return preparePiLogin(id, cwd, inspect, async (id, provider) => {
-    const { refreshPiSubscriptionProfileCredential } = await import("./orchestration/pi-subscription-auth");
-    await refreshPiSubscriptionProfileCredential(id, provider);
+export function piLoginArgs(id: string, cwd: string, inspect = inspectPiAccountProfileAuthStore, follow = false) {
+  return preparePiLogin(id, cwd, inspect, {
+    follow,
+    async refresh(id, provider) {
+      const { refreshPiSubscriptionProfileCredential } = await import("./orchestration/pi-subscription-auth");
+      await refreshPiSubscriptionProfileCredential(id, provider);
+    },
   });
 }
 
@@ -59,7 +62,8 @@ export async function piSessionLaunch(
     };
   }
   const custom = extra.some((arg) => /^--(?:agent-dir|session-dir|api-key)(?:=|$)/.test(arg));
-  const login = posix && !custom ? await piLoginArgs(id, cwd) : null;
+  const follow = !id && extra.includes("--extension");
+  const login = !custom ? await piLoginArgs(id, cwd, undefined, follow) : null;
   const argv = ["env"];
   if (login) {
     // Shell profiles can reintroduce credentials after Studio cleans its env.
@@ -71,12 +75,16 @@ export async function piSessionLaunch(
       ..."OPENAI XAI ANTHROPIC GEMINI GOOGLE GOOGLE_CLOUD OPENROUTER AZURE_OPENAI MISTRAL DEEPSEEK GROQ".split(" ")
         .map((provider) => provider + "_API_KEY"),
     ] : []);
+    if (login.added.includes("anthropic")) {
+      for (const key of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_BASE_URL"]) keys.add(key);
+    }
     if (login.added.includes("xai")) {
       keys.add("XAI_BASE_URL");
       keys.add("XAI_API_KEY");
     }
     for (const key of keys) argv.push("-u", key);
     argv.push("PI_CODING_AGENT_DIR=" + login.dir);
+    if (follow) argv.push("SPARK_PI_FOLLOW_PROVIDERS=" + login.added.join(","));
   }
   if ((id || custom) && extra.includes("--extension")) argv.push("SPARK_PI_ISOLATED=1");
   argv.push(...program, ...(login?.args ?? []), ...extra, ...userArgs);

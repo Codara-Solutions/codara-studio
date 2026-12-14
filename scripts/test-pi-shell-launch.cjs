@@ -19,7 +19,7 @@ const extension = path.join(home, "pi-cora", "studio.ts");
 const flags = path.join(integration, "pi", "args.txt");
 const settings = path.join(studio, "spark-preferences.json");
 const bin = path.join(home, "bin");
-const nativePi = path.join(root, "node_modules", ".bin");
+const nativePi = process.env.CODARA_TEST_PI_CLI ? path.dirname(process.env.CODARA_TEST_PI_CLI) : path.join(root, "node_modules", ".bin");
 const profile = randomUUID();
 const grok = randomUUID();
 const provider = "openai-codex";
@@ -89,8 +89,8 @@ async function main() {
     const stored = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
     const login = stored["openai-codex"];
     fs.writeFileSync(process.env.REPORT, JSON.stringify({
-      dir, args: process.argv.slice(2), selected: login?.access === "FAKE_access" && login?.refresh === "",
-      terminal: stored.xai?.access.startsWith("FAKE.") && stored.xai.refresh === "",
+      dir, args: process.argv.slice(2), selected: login?.studioFollow && !login.access && !login.refresh,
+      terminal: stored.xai?.studioFollow && !stored.xai.access && !stored.xai.refresh,
       model: typeof ctx === "undefined" ? undefined : ctx.model?.provider,
     }));
   `;
@@ -103,13 +103,6 @@ async function main() {
   fs.mkdirSync(installed, { recursive: true });
   fs.symlinkSync(process.execPath, path.join(installed, "node"));
   fs.symlinkSync(path.join(bin, "pi"), path.join(installed, "pi"));
-  write(extension, `import fs from "node:fs";
-    export default function (pi) {
-      pi.on("session_start", (_event, ctx) => {
-        ${report}
-        setImmediate(() => ctx.shutdown());
-      });
-    }`);
 
   for (const shell of ["bash", "zsh"]) {
     if (!fs.existsSync("/bin/" + shell)) continue;
@@ -143,13 +136,96 @@ async function main() {
   const built = "out/shell-integration/pi-launch.cjs";
   assert.ok(require("../package.json").build.asarUnpack.includes(built));
   const helper = fs.existsSync(path.join(root, "out/main/index.js")) ? path.join(root, built) : launcher;
+  // Resolve auth through the real Pi API without sending a model request.
+  const second = randomUUID();
+  const accounts = JSON.parse(original[0]);
+  accounts.profiles.push({ ...accounts.profiles[0], id: second, label: "Second", identityFingerprint: hash("FAKE_second") });
+  write(path.join(studio, "pi-agent", "accounts", second, "auth.json"), {
+    [provider]: { ...auth[provider], accountId: "FAKE_second", access: "FAKE_next" },
+  });
+  const otherGrok = randomUUID();
+  accounts.profiles.push({ ...accounts.profiles[1], id: otherGrok, label: "Second Grok", cli: { kind: "none" },
+    cora: "own", identityFingerprint: hash("FAKE_second_grok") });
+  write(path.join(studio, "pi-agent", "accounts", otherGrok, "auth.json"), {
+    xai: { ...auth[provider], accountId: "FAKE_second_grok", access: "FAKE_grok_next" },
+  });
+  const anthropic = [randomUUID(), randomUUID()];
+  const google = { profiles: anthropic.map((id, i) => ({ id, label: "Google " + i })), active: anthropic[0] };
+  const selection = path.join(integration, "pi", "google", "profiles.json");
+  for (const [i, id] of anthropic.entries()) {
+    accounts.profiles.push({ ...accounts.profiles[0], id, provider: "anthropic",
+      label: "Anthropic " + i, identityFingerprint: hash(id) });
+    write(path.join(studio, "pi-agent", "accounts", id, "auth.json"), {
+      anthropic: { type: "oauth", access: "FAKE_claude_" + i, expires: Date.now() + 3600000, refresh: "FAKE_refresh" },
+    });
+    write(path.join(path.dirname(selection), id, "auth.json"), {
+      "google-ai-ultra": { type: "oauth", access: "FAKE_google_" + i, expires: Date.now() + 3600000,
+        refresh: "FAKE_refresh", dpopKey: "FAKE_dpop" },
+    });
+  }
+  accounts.defaults.anthropic = anthropic[0];
+  write(selection, google);
+  write(table, accounts);
+  write(extension, `import fs from "node:fs";
+    import studio from ${JSON.stringify(path.join(root, "resources/pi-cora/studio.ts"))};
+    export default function (pi) {
+      studio(pi);
+      pi.on("session_start", async (_event, ctx) => {
+        const table = ${JSON.stringify(table)};
+        const accounts = JSON.parse(fs.readFileSync(table, "utf8"));
+        const models = ctx.modelRegistry.getAvailable();
+        const codex = models.find(m => m.provider === "openai-codex");
+        const xai = models.find(m => m.provider === "xai");
+        const resolve = (model) => ctx.modelRegistry.getApiKeyAndHeaders(model);
+        const claude = models.find(m => m.provider === "anthropic");
+        const gemini = models.find(m => m.provider === "google-ai-ultra");
+        const google = ${JSON.stringify(google)};
+        const choose = active => fs.writeFileSync(${JSON.stringify(selection)}, JSON.stringify({ ...google, active }));
+        const googleKey = async () => (await resolve(gemini)).headers?.Authorization;
+        const claude1 = await resolve(claude);
+        const google1 = gemini && await googleKey();
+        const first = await resolve(codex);
+        const grok = await resolve(xai);
+        accounts.defaults["openai-codex"] = ${JSON.stringify(second)};
+        accounts.defaults.xai = ${JSON.stringify(otherGrok)};
+        accounts.defaults.anthropic = ${JSON.stringify(anthropic[1])};
+        choose(google.profiles[1].id);
+        fs.writeFileSync(table, JSON.stringify(accounts));
+        const next = await resolve(codex);
+        const nextGrok = await resolve(xai);
+        const claude2 = await resolve(claude);
+        const google2 = gemini && await googleKey();
+        accounts.profiles[2].identityFingerprint = accounts.profiles[0].identityFingerprint;
+        fs.writeFileSync(table, JSON.stringify(accounts));
+        const mismatch = !(await resolve(codex)).ok;
+        accounts.defaults = {};
+        choose(undefined);
+        fs.writeFileSync(table, JSON.stringify(accounts));
+        const stopped = !(await resolve(codex)).ok && !(await resolve(xai)).ok && !(await resolve(claude)).ok &&
+          (!gemini || !(await resolve(gemini)).ok);
+        fs.writeFileSync(process.env.REPORT, JSON.stringify({
+          dir: process.env.PI_CODING_AGENT_DIR, model: ctx.model?.provider,
+          anthropic: claude1.apiKey === "FAKE_claude_0" && claude2.apiKey === "FAKE_claude_1",
+          google: gemini ? google1 === "Bearer FAKE_google_0" && google2 === "Bearer FAKE_google_1" : null,
+          selected: first.apiKey === "FAKE_access", terminal: grok.apiKey?.startsWith("FAKE."),
+          switched: next.apiKey === "FAKE_next" && nextGrok.apiKey === "FAKE_grok_next", mismatch, stopped,
+        }));
+        setImmediate(() => ctx.shutdown());
+      });
+    }`);
   const real = await run("bash", "pi", { SPARK_PI_LAUNCHER: helper }, true);
-  assert.equal(real.selected, true);
+  write(table, original[0]);
+  assert.equal(real.selected, true, JSON.stringify(real));
   assert.equal(real.terminal, true);
-  assert.ok([provider, "xai"].includes(real.model), real.model);
+  assert.equal(real.switched, true);
+  assert.equal(real.anthropic, true);
+  if (real.google !== null || process.env.CODARA_TEST_PI_CLI) assert.equal(real.google, true, JSON.stringify(real));
+  assert.equal(real.mismatch, true);
+  assert.equal(real.stopped, true);
+  assert.ok([provider, "xai", "anthropic", "google-ai-ultra"].includes(real.model), real.model);
   assert.equal(fs.existsSync(real.dir), false);
   assert.deepEqual(source(), original);
-  console.log("PASS offline Pi opened with the temporary login and left the selected account unchanged");
+  console.log("PASS offline Pi followed account switches and refused mismatched and disconnected accounts");
 }
 
 main().catch((error) => {

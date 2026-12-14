@@ -10,6 +10,7 @@ import { ActionButton, CardOverflowMenu, ConnectionLine } from "../AccountCardPr
 import { RuntimeMark } from "../BrandMarks";
 import { UsageMeterGrid, UsagePlaceholder } from "../SubscriptionUsage";
 import { formatResetDuration } from "../usage/usage-roster";
+import { PiGoogle } from "./PiGoogle";
 import { SelectRow } from "./SettingsPrimitives";
 import type { CustomSelectOption } from "./CustomSelect";
 import "./antigravity-account.css";
@@ -211,13 +212,15 @@ export function PiSessionAccount({ profiles }: { profiles?: PiSubscriptionProfil
   const id = preferences.piSessionProfileId ?? "";
   const windows = /Win/i.test(navigator.platform);
   const options: CustomSelectOption[] = [
-    { value: "", label: windows ? "Pi providers" : "Automatic" },
+    { value: "", label: windows ? "Pi providers" : "Follow Studio" },
     { value: PI_PROVIDERS_ONLY, label: "Pi providers only" },
   ];
+  const active: string[] = [];
   for (const profile of profiles ?? []) {
     if (windows || !piSessionAccountAvailable(profile)) continue;
-    options.push({ value: profile.id, label: profile.email || profile.label,
-      group: profile.provider === "xai" ? "SuperGrok / X Premium" : "ChatGPT" });
+    const name = profile.provider === "xai" ? "Grok" : profile.provider === "anthropic" ? "Anthropic" : "ChatGPT";
+    if (profile.isDefault) active.push(`${name} · ${profile.label}`);
+    options.push({ value: profile.id, label: profile.email || profile.label, group: name });
   }
   const stale = id && !options.some((option) => option.value === id);
   if (stale) options.push({ value: id, label: "Account unavailable" });
@@ -230,15 +233,10 @@ export function PiSessionAccount({ profiles }: { profiles?: PiSubscriptionProfil
           : stale ? "Reconnect this account or choose another before starting Pi."
           : id === PI_PROVIDERS_ONLY ? "Use Pi’s own logins, settings and custom models. Sign in with /login in Pi."
           : id ? "Start new Pi sessions with only this Studio account. Reopen the session when the temporary login expires."
-          : "Start Pi from Studio, then use /model for active ChatGPT and Grok subscriptions. Pi’s own providers take priority. Changes to shared sign-ins last for this session."} />
-      {!windows && !id && <details className="st-acct-confirm st-agy-setup">
-        <summary>Using Claude Code and Google with Pi</summary>
-        <p>In Pi’s terminal, open the installed Claude Code with its own sign-in. Exit it to return to Pi. Each conversation keeps its own history.</p>
-        <Command command="/claude" />
-        <Command command="/claude resume" />
-        <p>Google AI Ultra requires its own Pi sign-in, even if you use Antigravity. Run this in a shell, then start a new Pi session and choose a model with /model.</p>
-        <Command command="pi auth login google-ai-ultra" />
-      </details>}
+          : !active.length ? "Connect a Pi provider below or select an active subscription above, then reopen Pi."
+          : <>Use <code>/model</code> in Pi. When you switch accounts in Studio, Pi follows on its next request.
+            <span className="st-pi-active">{active.join("  /  ")}</span></>} />
+      {!windows && !id && <PiGoogle />}
     </>
   );
 }

@@ -2,6 +2,8 @@ import { mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PI_PROVIDERS_ONLY, piSessionAccountAvailable } from "@shared/pi-session-account";
+import { activePiGoogleDir } from "./pi-google-profile";
+import { codaraHomeDir } from "./orchestration/codara-managed-cli-roots";
 import { terminalPiGrant } from "./pi-terminal-grant";
 import { piAgentDir, piSessionBucket } from "./pi-session-tracker";
 import {
@@ -40,7 +42,11 @@ type Refresh = (id: string, provider: PiAccountProfile["provider"]) => Promise<u
 
 async function studioGrant(profile: PiAccountProfile, state: PiAccountProfileAuthStatus, refresh?: Refresh) {
   const { id, provider } = profile;
-  if (profile.identityFingerprint && state.accountFingerprint !== profile.identityFingerprint) return null;
+  // Pi's Anthropic OAuth grants are opaque. The account ID is bound to
+  // the Pi profile at sign-in, never inferred from another CLI's login.
+  if (provider === "anthropic") {
+    if (!profile.identityFingerprint || (state.accountFingerprint && state.accountFingerprint !== profile.identityFingerprint)) return null;
+  } else if (profile.identityFingerprint && state.accountFingerprint !== profile.identityFingerprint) return null;
   if (refresh && state.canRefresh && (state.expiresAt ?? 0) <= Date.now() + 10 * 60_000) {
     await refresh(id, provider);
   }
@@ -49,7 +55,7 @@ async function studioGrant(profile: PiAccountProfile, state: PiAccountProfileAut
   if (!isRecord(grant) || grant.type !== "oauth" || typeof grant.access !== "string" || !grant.access ||
       typeof grant.expires !== "number" || !Number.isFinite(grant.expires) || grant.expires <= Date.now()) return null;
   // A concurrent reconnect must not switch the selected account's billing.
-  if (state.accountFingerprint && piAccountCredentialIdentityFingerprint(provider, grant) !== state.accountFingerprint) return null;
+  if (provider !== "anthropic" && state.accountFingerprint && piAccountCredentialIdentityFingerprint(provider, grant) !== state.accountFingerprint) return null;
   const { type, access, accountId, expires } = grant;
   return { type, access, accountId, expires, refresh: "" };
 }
@@ -59,7 +65,7 @@ function localCredentials(stored: JsonObject): JsonObject {
   for (const [provider, value] of Object.entries(stored)) {
     if (!isRecord(value)) continue;
     if (value.type === "api_key") result[provider] = value;
-    if (value.type === "oauth" && provider !== "anthropic") {
+    if (value.type === "oauth") {
       // Retain provider-specific fields (for example Google's DPoP key).
       // A temporary copy must never rotate a personal account's refresh token.
       result[provider] = { ...value, refresh: "", refreshToken: undefined, refresh_token: undefined };
@@ -86,14 +92,12 @@ async function copyResources(dir: string, home: string, pinned: boolean) {
   }
 }
 
-export async function preparePiLogin(
-  id: string, cwd: string, inspect: () => Promise<Pick<PiAccountAuthInspection, "snapshot" | "statuses">>, refresh?: Refresh,
-) {
-  if (id === PI_PROVIDERS_ONLY) return null;
-  const { snapshot, statuses } = await inspect();
+type Inspection = Pick<PiAccountAuthInspection, "snapshot" | "statuses">;
+
+function selectedProfiles(id: string, { snapshot, statuses }: Inspection) {
   // Pi has one credential per provider. An inactive account is never a
   // substitute for a missing or disconnected active one.
-  const candidates = snapshot.profiles.flatMap<{ profile: PiAccountProfile; state?: PiAccountProfileAuthStatus }>((profile) => {
+  return snapshot.profiles.flatMap<{ profile: PiAccountProfile; state?: PiAccountProfileAuthStatus }>((profile) => {
     if (profile.id !== (id || snapshot.defaults[profile.provider])) return [];
     const state = statuses.find((p) => p.profileId === profile.id);
     if (profile.cora === "none" && profile.cli?.kind === "managed" && profile.identityFingerprint &&
@@ -101,7 +105,22 @@ export async function preparePiLogin(
     return state && profile.provider === state.provider && piSessionAccountAvailable({ ...state, coraHalf: profile.cora })
       ? [{ profile, state }] : [];
   });
-  if (!candidates.length) {
+}
+
+export async function currentPiGrant(provider: string, inspection: Inspection) {
+  const match = selectedProfiles("", inspection).find(({ profile }) => profile.provider === provider);
+  if (!match?.profile.identityFingerprint) return null;
+  return match.state ? studioGrant(match.profile, match.state) : terminalPiGrant(match.profile);
+}
+
+export async function preparePiLogin(
+  id: string, cwd: string, inspect: () => Promise<Inspection>, options: { refresh?: Refresh; follow?: boolean } = {},
+) {
+  if (id === PI_PROVIDERS_ONLY) return null;
+  const follow = !id && options.follow;
+  const candidates = selectedProfiles(id, await inspect());
+  const google = follow && await activePiGoogleDir(codaraHomeDir());
+  if (!candidates.length && !google) {
     if (id) throw new Error(unavailable);
     return null;
   }
@@ -112,15 +131,29 @@ export async function preparePiLogin(
   const providers = isRecord(models?.providers) ? models.providers : {};
   const auth = localCredentials(personal);
   const added: string[] = [];
+  // An empty slot keeps a missing extension from using an old token.
+  const slot = { type: "oauth", studioFollow: true, access: "", refresh: "", expires: Date.UTC(9999, 0, 1) };
+  const ultra = "google-ai-ultra";
+  if (google && !Object.hasOwn(providers, ultra) &&
+      !(isRecord(personal[ultra]) && personal[ultra].type === "api_key")) {
+    const credential = (await readObject(join(google, "auth.json")))?.[ultra];
+    if (isRecord(credential) && credential.type === "oauth" && credential.access && credential.dpopKey) {
+      auth[ultra] = slot;
+      added.push(ultra);
+    }
+  }
   for (const { profile, state } of candidates) {
     const { provider } = profile;
-    // Pi's own login wins, and an overridden provider could route a Studio
-    // grant to a different endpoint. Copy exactly the models we checked.
-    if (!id && (Object.hasOwn(personal, provider) || Object.hasOwn(providers, provider) ||
-        (provider === "xai" && process.env.XAI_API_KEY))) continue;
-    const grant = await (state ? studioGrant(profile, state, refresh) : terminalPiGrant(profile)).catch(() => null);
+    // Never redirect a Studio grant to a custom endpoint or replace an explicit API key.
+    const local = personal[provider];
+    if (follow && !profile.identityFingerprint) continue;
+    if (!id && provider === "anthropic" && (!follow || process.env.ANTHROPIC_API_KEY ||
+        process.env.ANTHROPIC_BASE_URL || process.env.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_OAUTH_TOKEN)) continue;
+    if (!id && (Object.hasOwn(providers, provider) || (provider === "xai" && process.env.XAI_API_KEY))) continue;
+    if (local && !(follow && isRecord(local) && local.type === "oauth")) continue;
+    const grant = await (state ? studioGrant(profile, state, options.refresh) : terminalPiGrant(profile)).catch(() => null);
     if (grant) {
-      auth[provider] = grant;
+      auth[provider] = follow ? slot : grant;
       added.push(provider);
     }
   }
@@ -141,8 +174,9 @@ export async function preparePiLogin(
     if (id) {
       // --models controls cycling only. Resume must honor the explicit pin too.
       const provider = added[0];
-      const model = provider === "xai" ? "grok-4.7" : "gpt-6.1-sol";
-      args.push("--model", provider + "/" + model, "--models", provider + "/*");
+      if (provider === "anthropic") args.push("--provider", provider);
+      else args.push("--model", provider + "/" + (provider === "xai" ? "grok-4.7" : "gpt-6.1-sol"));
+      args.push("--models", provider + "/*");
     }
     return { dir, args, release, added };
   } catch (error) {

@@ -134,10 +134,17 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" "$@" > "$HOME/launch"
     await expect(setup).not.toBeVisible();
     await expect(readFile(join(home, "unexpected"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     const piAccount = dialog.getByRole("button", { name: "Pi session account" });
-    await expect(piAccount).toContainText("Automatic");
+    await expect(piAccount).toContainText("Follow Studio");
+    await expect(dialog.getByText("ChatGPT · Test plan")).toBeVisible();
+    const native = dialog.getByText("Google AI Ultra in Pi", { exact: true });
+    await expect(native).toBeVisible();
+    await expect(dialog.getByText("/claude", { exact: true })).toHaveCount(0);
+    await native.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await page.screenshot({ path: testInfo.outputPath("follow-studio.png") });
     await piAccount.click();
     await page.getByRole("option", { name: "Pi providers only" }).click();
     await expect.poll(() => page.evaluate(async () => (await window.spark.preferences.load()).piSessionProfileId)).toBe("personal");
+    await expect(native).not.toBeVisible();
     await piAccount.click();
     await page.getByRole("option", { name: email }).click();
     await expect.poll(() => page.evaluate(async () => (await window.spark.preferences.load()).piSessionProfileId)).toBe(id);
