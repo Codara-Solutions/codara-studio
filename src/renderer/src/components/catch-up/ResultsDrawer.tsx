@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { isResultLink, type ResultFile, type SessionResult, type SessionResultGroup } from "@shared/session-results";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
+import { HistoryIcon } from "../icons";
+import { CheckIcon, ChevronDownIcon } from "../Preview/toolbar/icons";
 import { useConversationLinks } from "../Terminal/TerminalLinkMenu";
 import "./results.css";
 
@@ -24,13 +26,105 @@ const comparable = (item: SessionResult) => item.kind === "image" ||
   item.kind === "report" && /\.(?:mdx?|txt|html?|log|csv|json)$/i.test(item.text);
 const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
-function title(group: SessionResultGroup) {
+function resultTime(group: SessionResultGroup) {
+  return group.at && Number.isFinite(new Date(group.at).getTime()) ? clock.format(group.at) : "";
+}
+
+function title(group: SessionResultGroup, includeTime = true) {
   const request = group.request.trim();
   if (request && !/^(?:ok(?:ay)?|sure|yes|go|go ahead|do it|continue|done|please|[,.!?\s])+$/i.test(request)) return request;
   const outputs = group.items.filter(item => item.kind === "report" || item.kind === "image");
   const name = outputs.length > 1 ? outputs.length + " documents and images"
     : outputs.length ? basename(outputs[0].text) : LABELS[group.items[0].kind];
-  return group.at && Number.isFinite(new Date(group.at).getTime()) ? name + " · " + clock.format(group.at) : name;
+  const time = includeTime && resultTime(group);
+  return time ? name + " · " + time : name;
+}
+
+function RequestPicker({ groups, group, onSelect }: {
+  groups: SessionResultGroup[]; group: SessionResultGroup; onSelect(index: number): void;
+}) {
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const value = title(group);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    // A portal to body would be inert behind the modal. A popover stays in
+    // the dialog's DOM but escapes its clipping and anchors to the button.
+    const menu = list.current!;
+    menu.popover = "manual";
+    menu.showPopover();
+    menu.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+    const resize = new ResizeObserver(() => {
+      menu.querySelector('[role="option"]:focus')?.scrollIntoView({ block: "nearest" });
+    });
+    resize.observe(menu);
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !menu.contains(event.target) && !trigger.current?.contains(event.target)) setOpen(false);
+    };
+    const dismiss = () => setOpen(false);
+    document.addEventListener("pointerdown", outside, true);
+    window.addEventListener("blur", dismiss);
+    return () => {
+      resize.disconnect();
+      document.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("blur", dismiss);
+    };
+  }, [open]);
+
+  function close() {
+    setOpen(false);
+    trigger.current?.focus();
+  }
+
+  function navigate(event: KeyboardEvent<HTMLDivElement>) {
+    const menu = event.currentTarget;
+    if (event.key === "Escape" || event.key === "Tab") {
+      if (event.key === "Escape") event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const rows = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+    const index = rows.findIndex(row => row === document.activeElement);
+    const next = event.key === "ArrowDown" ? (index + 1) % rows.length
+      : event.key === "ArrowUp" ? (index + rows.length - 1) % rows.length
+      : event.key === "Home" ? 0 : rows.length - 1;
+    rows[next].focus();
+  }
+
+  return <>
+    <button ref={trigger} type="button" className="result-request-trigger" aria-label="Request"
+      aria-describedby={id + "-value"} aria-haspopup="listbox" aria-controls={open ? id : undefined} aria-expanded={open}
+      title={value} onClick={() => setOpen(!open)} onKeyDown={event => {
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          setOpen(true);
+        }
+      }}>
+      <HistoryIcon size={16} />
+      <span id={id + "-value"} dir="auto">{value}</span>
+      <ChevronDownIcon size={13} />
+    </button>
+    {open && <div ref={list} id={id} role="listbox" tabIndex={-1} aria-label="Request" className="spark-menu result-request-menu"
+      onKeyDown={navigate}>
+      {[...groups].reverse().map(row => {
+        const selected = row.index === group.index;
+        const label = title(row, false);
+        return <button key={row.index} type="button" role="option" aria-selected={selected} tabIndex={-1}
+          className={"spark-menu-item" + (selected ? " is-active" : "")} title={label}
+          onClick={() => { close(); if (!selected) onSelect(row.index); }}>
+          <CheckIcon size={16} />
+          <span dir="auto">{label}</span>
+          <small>{resultTime(row)}</small>
+        </button>;
+      })}
+    </div>}
+  </>;
 }
 
 function read(ctx: Context, item: SessionResult, preview: boolean) {
@@ -196,10 +290,9 @@ export default function ResultsDrawer({ groups, initial, ...context }: Context &
       <button type="button" aria-label="Close results" onClick={context.close}>Close</button>
     </div>
     <div className="result-request">
-      {groups.length > 1 ? <select aria-label="Request" value={group.index}
-        onChange={event => { setSelected(Number(event.target.value)); setCompare(null); }}>
-        {[...groups].reverse().map(row => <option value={row.index} key={row.index}>{title(row)}</option>)}
-      </select> : group.request && title(group) === group.request.trim() && <strong>{title(group)}</strong>}
+      {groups.length > 1 ? <RequestPicker groups={groups} group={group}
+        onSelect={index => { setSelected(index); setCompare(null); }} />
+        : group.request && title(group) === group.request.trim() && <strong>{title(group)}</strong>}
       {ready.some(local) && <small>{split ? "Comparing two files as they are now" : "Files show their current contents"}</small>}
     </div>
     <div className="result-list" key={group.index + ":" + compare}>

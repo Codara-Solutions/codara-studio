@@ -31,9 +31,11 @@ async function main() {
       import "./components/Terminal/pane-chat.css";
       import PaneChat from "./components/Terminal/PaneChat";
       import ResultsDrawer from "./components/catch-up/ResultsDrawer";
+      import { applyWorkspaceAccent } from "./lib/workspace-accent";
       import { getAgentBoardSources, publishAgentBoardSources } from "./components/agent-board/agentBoardSources";
       const root = createRoot(document.querySelector("main"));
       window.testResults = groups => {
+        applyWorkspaceAccent("#2AA298");
         publishAgentBoardSources({ ...getAgentBoardSources(), workspaces: [{ id: "ws", cwd: "/tmp/fake-home/start" }] });
         root.render(<ResultsDrawer groups={groups} initial={2} workspaceId="ws" cwd="/tmp/fake-home/start"
           paneId="p" close={() => root.unmount()} />);
@@ -135,6 +137,96 @@ async function main() {
     await page.setViewportSize({ width: 290, height: 530 });
     assert.ok(await drawer.evaluate(node => node.scrollWidth <= node.clientWidth));
     assert.equal(await drawer.locator("pre").count(), 2);
+
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = "graphite";
+      const groups = Array.from({ length: 60 }, (_, index) => ({
+        index, at: new Date(2026, 11, 12, 9, index * 6).getTime(),
+        request: "Review iteration " + (index + 1),
+        items: [{ kind: "decision", text: "Decision " + (index + 1) }],
+      }));
+      groups[2].request = "Compare the two reports for this quarter";
+      groups[2].items = ["PROTOCOL.md", "score.md"].map(name =>
+        ({ kind: "report", text: "/tmp/fake-home/Atlas Plan 2/" + name }));
+      groups.at(-1).request = "Check " + "x".repeat(600);
+      window.testResults(groups);
+    });
+    const request = drawer.getByRole("button", { name: "Request", exact: true });
+    const picker = drawer.getByRole("listbox", { name: "Request" });
+    const current = picker.getByRole("option", { selected: true });
+    const checkBounds = async (focusedIsSelected = true) => {
+      await current.waitFor();
+      const bounds = await picker.evaluate(el => {
+        const { top, right, bottom, left, height } = el.getBoundingClientRect();
+        return { top, right: innerWidth - right, bottom: innerHeight - bottom, left, height,
+          scrollable: el.scrollHeight > el.clientHeight, overflow: el.scrollWidth - el.clientWidth };
+      });
+      assert.ok(Math.min(bounds.top, bounds.right, bounds.bottom, bounds.left) >= 7, JSON.stringify(bounds));
+      assert.ok(bounds.scrollable && !bounds.overflow, JSON.stringify(bounds));
+      await page.waitForFunction(selected => {
+        const row = document.querySelector('[role="option"]:focus');
+        if (row?.getAttribute("aria-selected") !== String(selected)) return false;
+        const option = row.getBoundingClientRect();
+        const list = row.closest('[role="listbox"]').getBoundingClientRect();
+        return option.top >= list.top && option.bottom <= list.bottom;
+      }, focusedIsSelected);
+    };
+    await drawer.getByRole("button", { name: "Back to results" }).waitFor();
+    await request.focus();
+    await page.keyboard.press("ArrowDown");
+    await checkBounds();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Escape");
+    await picker.waitFor({ state: "hidden" });
+    assert.ok(await request.evaluate(el => el === document.activeElement));
+    assert.equal(await drawer.locator("pre").count(), 2);
+    await request.click();
+    await current.click();
+    assert.equal(await drawer.locator("pre").count(), 2);
+    await request.click();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await drawer.getByText("Decision 59").waitFor();
+    assert.equal(await drawer.getByRole("button", { name: "Back to results" }).count(), 0);
+    await request.click();
+    await current.waitFor();
+    await drawer.getByRole("heading").click();
+    await picker.waitFor({ state: "hidden" });
+    await request.click();
+    await page.setViewportSize({ width: 235, height: 245 });
+    await checkBounds();
+    await page.keyboard.press("End");
+    await page.keyboard.press("ArrowUp");
+    // Resizing mid-navigation must keep the candidate in view, even when
+    // the selected request is at the other end of the list.
+    await page.setViewportSize({ width: 240, height: 150 });
+    await checkBounds(false);
+    await page.keyboard.press("Space");
+    await drawer.getByText("Decision 2").waitFor();
+    await request.click();
+    await checkBounds();
+    const [menuBox, triggerBox] = await Promise.all([picker.boundingBox(), request.boundingBox()]);
+    assert.ok(menuBox.y + menuBox.height < triggerBox.y, "flip above the trigger in a short window");
+    await picker.getByRole("option").first().click();
+    await page.setViewportSize({ width: 235, height: 245 });
+    await drawer.getByText("Decision 60").waitFor();
+    assert.ok(await drawer.evaluate(node => node.scrollWidth <= node.clientWidth));
+    await request.click();
+    await current.waitFor();
+    await request.click();
+    await picker.waitFor({ state: "hidden" });
+    await page.keyboard.press("ArrowUp");
+    await current.waitFor();
+    await page.keyboard.press("Shift+Tab");
+    await picker.waitFor({ state: "hidden" });
+    assert.ok(await drawer.getByRole("button", { name: "Close results" }).evaluate(el => el === document.activeElement));
+    await request.click();
+    await current.waitFor();
+    await page.keyboard.press("Tab");
+    await picker.waitFor({ state: "hidden" });
+    assert.ok(await drawer.isVisible());
+    console.log("Results request picker fits a short viewport and supports pointer, keyboard and comparison changes");
     console.log("Chat spacing and keyboard, web choices, pane-specific Results, access, copy and compare passed");
   } finally {
     await browser.close();
