@@ -243,6 +243,13 @@ function MarkdownPreview({ text, basePath, outline = false }: Props) {
           </a>
         );
       },
+      table({ children }: { children?: React.ReactNode }) {
+        return (
+          <div className="spark-markdown__table">
+            <table>{children}</table>
+          </div>
+        );
+      },
       img(props: { src?: string; alt?: string }) {
         const { src, alt, ...rest } = props;
         const resolved = src ? resolveResource(src, baseDir) : src;

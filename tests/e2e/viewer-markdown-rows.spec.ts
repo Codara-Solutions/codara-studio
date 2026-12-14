@@ -17,7 +17,10 @@ const filler = (topic: string) =>
   Array.from({ length: 8 }, (_, i) => `${topic} paragraph ${i + 1}: some words to read so the page scrolls well past one screen.`).join("\n\n");
 const MARKDOWN = [
   "# Guide",
-  "Start here, with **bold** words and a [link](https://example.com).",
+  "Use **bold** for the step that matters and a [link](https://example.com) for extra context.",
+  "> Keep notes in `docs/`. Open the finished page in Studio when it’s ready for review.",
+  "| View | Best for |\n| --- | --- |\n| Preview | Reading the finished document |\n| Edit | Changing the Markdown source |\n| Outline | Jumping to a section |",
+  "```ts\nconst guide = { name: 'Guide', view: 'preview' };\n```",
   "## Install",
   filler("Install"),
   "### From source",
@@ -183,6 +186,13 @@ test("Markdown Outline: headings beside the preview, click scrolls, current mark
     await page.keyboard.press("Escape");
 
     await toPreview(page);
+    await shot(page, "markdown-reader");
+    await page.setViewportSize({ width: 980, height: 900 });
+    const doc = preview(page);
+    await expect(doc.locator("blockquote")).toBeVisible();
+    await expect(doc.locator("table").first()).toBeVisible();
+    expect(await doc.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.setViewportSize({ width: 1400, height: 900 });
     await expect(outline(page)).toHaveCount(0);
     await b.open();
     await expect(b.toggle("Outline")).toHaveAttribute("aria-checked", "false");

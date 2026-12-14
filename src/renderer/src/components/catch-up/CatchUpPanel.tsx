@@ -1,7 +1,7 @@
 import { catchUpClock, catchUpResultText, catchUpSubjectState } from "@shared/catch-up-summary";
 import type { CatchUpHighlight } from "@shared/catch-up";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
-import { isResultLink, sessionResults, type SessionResult } from "@shared/session-results";
+import { isResultLink, sessionResults, type SessionResult, type SessionResultGroup } from "@shared/session-results";
 import { parseRemotePath } from "@shared/remote";
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { catchUpLiveLines, throttleCatchUpLive, type CatchUpLive, type CatchUpLiveMemo, type CatchUpPane, type CatchUpPin } from "@shared/catch-up";
@@ -204,19 +204,9 @@ export default function CatchUpPanel({
     { role: "assistant" as const, text: [turn.answer, ...(turn.updates ?? []).map(update => update.line)].join("\n"), at: turn.doneAt ?? null },
   ])), [scope.pane]);
   const latestGroup = groups.at(-1);
-  const recentLinks = useMemo(() => {
-    const unique = new Map<string, SessionResult>();
-    for (const group of groups) for (const item of group.items) {
-      if (!isResultLink(item)) continue;
-      unique.delete(item.text);
-      unique.set(item.text, item);
-    }
-    return [...unique.values()].reverse();
-  }, [groups]);
   const files = useMemo(() => groups.map(group => ({ ...group,
     items: group.items.filter(item => item.kind === "report" || item.kind === "image"),
   })).filter(group => group.items.length), [groups]);
-  const latestFiles = files.at(-1);
   const currentResult = !!latestGroup?.at && latestGroup.at >= (brief?.at(-1)?.at ?? 0);
   const cwd = scope.session ? routes?.get(scope.session)?.cwd ?? null : null;
   const [details, setDetails] = useState(false);
@@ -227,6 +217,19 @@ export default function CatchUpPanel({
   // The newest exchange is at the bottom: the thread opens there, and follows
   // it as it grows, unless the user is in the panel.
   const sessionKey = scope.key ?? "";
+  const outputs = (related: SessionResultGroup[]) => {
+    const urls = new Map<string, SessionResult>();
+    for (const group of related) for (const item of group.items) {
+      if (isResultLink(item)) urls.set(item.text, item);
+    }
+    const selected = files.findLast(file => related.some(group => group.index === file.index));
+    if (!selected && !urls.size) return null;
+    return <div className="catch-up__results">
+      <BriefLinks key={sessionKey} items={[...urls.values()].reverse()} onLink={links.onLink} />
+      {selected && <ResultsButton key={"files-" + sessionKey} paneId={scope.session ?? undefined}
+        groups={files} group={selected} cwd={cwd} workspaceId={workspaceId} />}
+    </div>;
+  };
   const lastItem = thread.items[thread.items.length - 1];
   // The cards end the scroll: a new or longer ask moves it too, even with the
   // count unchanged. Not their age (meta), which changes with nothing new to show.
@@ -364,14 +367,10 @@ export default function CatchUpPanel({
               if (!note || pin?.text === note.text || brief?.at(-1)?.text.includes(note.text)) return null;
               return <div key={kind} className="catch-up__group"><h3>{PIN_LABELS[kind]}</h3>{note.text}</div>;
             })}
-            {compact && brief && (
-              <SessionBrief key={sessionKey} lines={brief} since={since} until={visit?.start ?? 0} now={nowRef.current} hint={hint} reveal={reveal} />
-            )}
-            {(recentLinks.length > 0 || latestFiles) && <div className="catch-up__results">
-              <BriefLinks key={sessionKey} items={recentLinks} onLink={links.onLink} />
-              {latestFiles && <ResultsButton key={"files-" + sessionKey} paneId={scope.session ?? undefined}
-                groups={files} group={latestFiles} cwd={cwd} workspaceId={workspaceId} />}
-            </div>}
+            {compact && brief ?
+              <SessionBrief key={sessionKey} lines={brief} since={since} until={visit?.start ?? 0}
+                now={nowRef.current} hint={hint} reveal={reveal} groups={groups} outputs={outputs} /> :
+              outputs(groups)}
           </div>
           {links.menuNode}
           <div className="catch-up__strip" data-testid="catch-up-running">
@@ -448,62 +447,95 @@ function sessionBrief(pane: CatchUpPane | null): CatchUpHighlight[] | null {
   return lines.length ? lines : null;
 }
 
-function SessionBrief({ lines, now, since, until, hint, reveal }: {
+interface BriefPair {
+  request?: CatchUpHighlight;
+  updates: CatchUpHighlight[];
+  groups: SessionResultGroup[];
+}
+
+// Use transcript order, even when two adjacent messages have the same timestamp.
+// A clipped transcript may begin halfway through a reply.
+function byRequest(lines: CatchUpHighlight[], groups: SessionResultGroup[]) {
+  const pairs: BriefPair[] = [];
+  for (const line of lines) {
+    if (line.kind === "request") pairs.push({ request: line, updates: [], groups: [] });
+    else {
+      if (!pairs.length) pairs.push({ updates: [], groups: [] });
+      pairs.at(-1)!.updates.push(line);
+    }
+  }
+  const unmatched: SessionResultGroup[] = [];
+  for (const group of groups) {
+    const matches = pairs.filter(pair => group.requestAt != null
+      ? pair.request?.at === group.requestAt
+      : pair.updates.some(update => update.at === group.at));
+    if (matches.length === 1) matches[0].groups.push(group);
+    else unmatched.push(group);
+  }
+  return { pairs: pairs.reverse(), unmatched };
+}
+
+function SessionBrief({ lines, now, since, until, hint, reveal, groups, outputs }: {
   lines: CatchUpHighlight[];
   now: number;
   since: number | null;
   until: number;
   hint: RevealHint | null;
   reveal: (key: string, needles: string[]) => string | null;
+  groups: SessionResultGroup[];
+  outputs: (related: SessionResultGroup[]) => React.ReactNode;
 }) {
-  const newest = [...lines].reverse();
-  const updates = newest.filter((line) => line.kind === "update" && line.text);
-  const requests = newest.filter((line) => line.kind === "request");
-  const [limit, setLimit] = useState({ update: 1, request: 1 });
-  const group = (rows: CatchUpHighlight[], label: string) => {
-    const first = rows[0];
-    if (!first) return null;
-    const { kind } = first;
-    const fresh = since === null ? 0 : rows.filter(row => row.at > since && row.at <= until).length;
-    const remaining = rows.length - limit[kind];
-    const section = <>
-      {rows.slice(0, limit[kind]).map(({ at, text, checks }, index) => {
-        const key = kind + at + "." + index;
-        return (
-          <Fragment key={key}>
-            <div className="catch-up__extract" {...pressable(() => reveal(key, [text.replace(/…$/, "")]))}
-              title="Show in conversation">
-              {index > 0 && <time>{catchUpClock(at, now)}</time>}
-              <span className={kind === "update" && catchUpSubjectState(text) === "failed" ? "is-failed" : undefined}>{text}</span>
-            </div>
-            {checks && <div className="catch-up__extract" {...pressable(() => reveal(key, [checks.replace(/…$/, "")]))}>
-              <strong>Checks</strong> <span className={catchUpSubjectState(checks) === "failed" ? "is-failed" : undefined}>{checks}</span>
-            </div>}
-            {hint?.key === key && <Hint of={hint} />}
-          </Fragment>
-        );
-      })}
-      {remaining > 0 && <button className="catch-up__switch" type="button" onClick={() =>
-        setLimit({ ...limit, [kind]: limit[kind] + 3 })}>
-        Show {Math.min(3, remaining)} earlier {kind}{remaining > 1 ? "s" : ""}
-      </button>}
-      {limit[kind] > 1 && <button className="catch-up__switch" type="button" onClick={() =>
-        setLimit({ ...limit, [kind]: 1 })}>Show fewer</button>}
-    </>;
-    const title = <>
-      <h3>{label}</h3>
-      {fresh > 0 && <span className="catch-up__unread" title="Since you looked">{fresh} new</span>}
-      <time>{catchUpClock(first.at, now)}</time>
-    </>;
-    return kind === "request" && updates.length && newest[0].kind !== "request" ?
-      <details className="catch-up__group" key={kind}><summary>{title}</summary>{section}</details> :
-      <section key={kind} aria-label={label} className="catch-up__group"><header>{title}</header>{section}</section>;
-  };
-  const progress = group(updates, "Latest update");
-  const intent = group(requests, "Last request");
+  const { pairs, unmatched } = useMemo(() => byRequest(lines, groups), [lines, groups]);
+  const [limit, setLimit] = useState(2);
+  const [steps, setSteps] = useState<Record<string, number>>({});
+  const fresh = since === null ? 0 : pairs.filter(pair => {
+    const at = (pair.updates.at(-1) ?? pair.request)!.at;
+    return at > since && at <= until;
+  }).length;
+  function excerpt(line: CatchUpHighlight, key: string, phase: "request" | "reply" | "step") {
+    const failed = phase !== "request" && catchUpSubjectState(line.text) === "failed";
+    return <Fragment key={key}>
+      <div className={"catch-up__extract is-" + phase} title="Show in conversation"
+        {...pressable(() => reveal(key, [line.text.replace(/…$/, "")]))}>
+        {phase === "step" && <time>{catchUpClock(line.at, now)}</time>}
+        <span className={failed ? "is-failed" : undefined}>{line.text}</span>
+      </div>
+      {line.checks && <div className="catch-up__extract is-check"
+        {...pressable(() => reveal(key, [line.checks!.replace(/…$/, "")]))}>
+        <span className={catchUpSubjectState(line.checks) === "failed" ? "is-failed" : undefined}>{line.checks}</span>
+      </div>}
+      {hint?.key === key && <Hint of={hint} />}
+    </Fragment>;
+  }
+  const more = (count: number, kind: string, onClick: () => void) => count > 0 &&
+    <button className="catch-up__switch" type="button" onClick={onClick}>
+      Show {Math.min(3, count)} earlier {kind}{count > 1 ? "s" : ""}
+    </button>;
+  const other = outputs(unmatched);
   return (
     <div className="catch-up__brief" data-testid="catch-up-brief">
-      {newest[0].kind === "request" ? [intent, progress] : [progress, intent]}
+      {pairs.slice(0, limit).map(({ request, updates, groups: related }, index) => {
+        const last = updates.at(-1);
+        const first = request ?? updates[0];
+        const id = first.kind + first.at + "." + (pairs.length - index);
+        const shown = steps[id] ?? 0;
+        return <section key={id} className="catch-up__group catch-up__pair">
+          <div className="catch-up__when">
+            {index === 0 && fresh > 0 && <span className="catch-up__unread" title="Since you looked">{fresh} new</span>}
+            <time>{catchUpClock((last ?? first).at, now)}</time>
+          </div>
+          {request && excerpt(request, id + "q", "request")}
+          {last && excerpt(last, id + "a", "reply")}
+          {outputs(related)}
+          {updates.slice(0, -1).reverse().slice(0, shown).map((line, i) => excerpt(line, id + "s" + i, "step"))}
+          {more(updates.length - 1 - shown, "update", () => setSteps({ ...steps, [id]: shown + 3 }))}
+          {shown > 0 && <button className="catch-up__switch" type="button"
+            onClick={() => setSteps({ ...steps, [id]: 0 })}>Show fewer</button>}
+        </section>;
+      })}
+      {more(pairs.length - limit, "request", () => setLimit(limit + 3))}
+      {limit > 2 && <button className="catch-up__switch" type="button" onClick={() => setLimit(2)}>Show fewer requests</button>}
+      {other && <details className="catch-up__missed"><summary>Other session links and files</summary>{other}</details>}
     </div>
   );
 }

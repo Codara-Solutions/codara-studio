@@ -342,6 +342,9 @@ function sortedEqual(actual, expected, label) {
       fs.rmSync(offHome, { recursive: true, force: true });
     }
     assert.match(studio.init.instructions, /"open X".*codara_open_file/, "a terminal agent learns to open a file the user names in Codara's editor");
+    assert.match(studio.init.instructions, /Open only selected files.*view=preview for HTML or Markdown in Studio without a browser tab/);
+    assert.match(studio.init.instructions, /Only when asked to share.*codara_share_offer/);
+    assert.deepEqual(studio.definitions.find(tool => tool.name === "codara_open_file").inputSchema.properties.view.enum, ["preview"]);
     assert.match(studio.init.instructions, /codara_worktree_remove/, "a terminal agent learns the worktree lifecycle");
     assert.match(studio.init.instructions, /Linked folders are shared with the main checkout/);
     // Work on another repository shows on that repository's rail, whoever
@@ -1164,6 +1167,9 @@ function sortedEqual(actual, expected, label) {
     assert.strictEqual(received.at(-1).params.line, 3);
     assert.strictEqual(received.at(-1).params.callerPaneId, "pane-caller");
     assert.ok(!("workspaceId" in received.at(-1).params), "the tool never names a workspace");
+    await terminalAgentBridge.callToolByName("codara_open_file", { path: "report.html", view: "preview" });
+    assert.strictEqual(received.at(-1).method, "file.open");
+    assert.strictEqual(received.at(-1).params.view, "preview");
     await terminalAgentBridge.callToolByName("codara_open_file", { path: "~/Codara SL/.env" });
     assert.strictEqual(received.at(-1).params.path, path.join(os.homedir(), "Codara SL/.env"));
     // Worktree calls carry who is asking from the launch environment only:

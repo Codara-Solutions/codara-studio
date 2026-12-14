@@ -52,6 +52,12 @@ async function main() {
   assert.equal(events[0].type, reveal.EDITOR_REVEAL_EVENT);
   assert.deepEqual(reveal.takeEditorReveal("/w/a.ts"), { line: 40 });
   assert.equal(reveal.takeEditorReveal("/w/a.ts"), undefined, "a reveal applies once");
+  reveal.requestEditorReveal("/w/guide.md", "preview");
+  assert.equal(reveal.requestedEditorMode("/w/guide.md"), "preview");
+  reveal.requestEditorReveal("/w/guide.md", { line: 2 });
+  assert.equal(reveal.requestedEditorMode("/w/guide.md"), "edit");
+  assert.deepEqual(reveal.takeEditorReveal("/w/guide.md"), { line: 2 });
+  assert.equal(reveal.requestedEditorMode("/w/guide.md"), undefined);
   delete globalThis.window;
   delete globalThis.CustomEvent;
 

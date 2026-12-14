@@ -12,7 +12,7 @@ export default function ResultsButton({ groups, group, cwd, workspaceId, paneId 
   paneId?: string;
 }) {
   const [open, setOpen] = useState<{ workspaceId: string | null } | null>(null);
-  const items = workspaceId ? groups.flatMap(entry => entry.items) : group.items;
+  const items = group.items;
   const label = (["image", "report"] as const).map(kind => {
     const count = new Set(items.filter(item => item.kind === kind).map(item => item.text)).size;
     return count ? count + " " + kind + (count > 1 ? "s" : "") : "";

@@ -524,6 +524,9 @@ async function main() {
     assert.equal(result.opened, true);
     assert.equal(result.onScreen, true);
     assert.ok(!JSON.stringify(result).includes("do-not-print"), "the file's text is never returned");
+    const report = path.join(views, "sample.html");
+    assert.equal((await run({ path: report, view: "preview" })).opened, true);
+    assert.deepEqual(harness.ops.at(-1), { op: "openFile", params: { workspaceId: "ws-caller", path: report, view: "preview" } });
     harness.opResult = { ok: true, shown: false };
     assert.equal((await run({ path: path.join(dir, "notes.txt") })).onScreen, false);
   });
@@ -531,6 +534,8 @@ async function main() {
   await check("file.open refuses without touching the tabs or the sandbox", async () => {
     harness.ops.length = 0;
     harness.grants.length = 0;
+    assert.equal((await run({ path: path.join(dir, "empty.md"), view: "preview", line: 2 })).reason, "invalid");
+    assert.equal((await run({ path: path.join(dir, "empty.md"), view: "browser" })).reason, "invalid");
     assert.deepEqual(await run({ path: path.join(dir, "folder") }), { opened: false, reason: "directory", note: "that path is a folder, not a file" });
     assert.equal((await run({ path: path.join(dir, "blob.bin") })).reason, "binary");
     assert.equal((await run({ path: path.join(dir, "missing.txt") })).reason, "missing");

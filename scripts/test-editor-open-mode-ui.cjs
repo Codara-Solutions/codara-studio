@@ -46,6 +46,10 @@ async function main() {
         contents: `import React, { useState } from "react";
           import { createRoot } from "react-dom/client";
           import EditorPane from "./src/renderer/src/components/EditorPane";
+          import { requestEditorReveal, requestedEditorMode } from "./src/renderer/src/components/editor-cm/reveal";
+          window.requestedMode = requestedEditorMode;
+          window.showResult = path => requestEditorReveal(path, "preview");
+          window.showSource = path => requestEditorReveal(path, { line: 1 });
           window.spark = {
             preferences: {
               // Never answers: the pane only knows the choice it is handed.
@@ -120,6 +124,27 @@ async function main() {
     await expect(page.locator(".cm-editor")).toBeVisible();
     await page.waitForTimeout(200);
     assert.equal((await seen()).preview, false, "Automatic still opens Markdown in Edit");
+
+    await page.evaluate(() => window.showResult("/workspace/guide.md"));
+    await expect(page.locator("[data-stub-preview]")).toBeVisible();
+    await page.evaluate(() => window.showResult("/workspace/report.html"));
+    await openFile("/workspace/report.html", "edit");
+    await expect(page.locator("[data-stub-preview]")).toBeVisible();
+    assert.equal((await seen()).editor, false, "the selected result opens directly in Preview");
+    await page.evaluate(() => window.showSource("/workspace/report.html"));
+    await expect(page.locator(".cm-editor")).toBeVisible();
+    await page.locator(".cm-content").click();
+    await page.keyboard.type("edited");
+    await page.evaluate(() => window.showResult("/workspace/report.html"));
+    await page.waitForFunction(() => !window.requestedMode("/workspace/report.html"));
+    await expect(page.locator(".cm-content")).toContainText("edited");
+    assert.equal(await page.locator("[data-stub-preview]").count(), 0, "an unsaved edit stays open");
+    await openFile("/workspace/guide.md", "auto");
+    await expect(page.locator(".cm-content")).not.toContainText("edited");
+    await expect(page.locator(".cm-editor")).toBeVisible();
+    await openFile("/workspace/report.html", "edit");
+    await expect(page.locator(".cm-editor")).toBeVisible();
+    assert.equal((await seen()).preview, false, "the one-time preview leaves everyday opens unchanged");
 
     assert.deepEqual(errors, []);
     console.log("PASS editor open mode: a new pane opens Markdown and HTML straight in the chosen mode, with no flash of the other");

@@ -211,7 +211,11 @@ async function openFile(params: Record<string, unknown>): Promise<unknown> {
   const path = typeof params.path === "string" ? params.path : null;
   if (!workspaceId || !path) throw new Error("openFile requires workspaceId and path");
   const line = typeof params.line === "number" && Number.isInteger(params.line) && params.line > 0 ? params.line : undefined;
-  return editorOpenBridge().open({ workspaceId, path, ...(line !== undefined ? { line } : {}) });
+  return editorOpenBridge().open({
+    workspaceId, path,
+    ...(line !== undefined ? { line } : {}),
+    ...(params.view === "preview" ? { view: "preview" } : {}),
+  });
 }
 
 async function overlay(params: Record<string, unknown>): Promise<unknown> {

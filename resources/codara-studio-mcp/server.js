@@ -592,13 +592,14 @@ const SHARE_TOOL = {
 const OPEN_FILE_TOOL = {
   name: "codara_open_file",
   description:
-    "Open a text, image or PDF file in an editor tab of your workspace for the user (\"open X\"). path: absolute, ~/ or cwd-relative.",
+    "Show a selected file in Studio. Use view=preview to render HTML or Markdown. Path can be absolute, ~/ or cwd-relative.",
   inputSchema: {
     type: "object",
     required: ["path"],
     properties: {
       path: { type: "string" },
       line: { type: "integer", minimum: 1 },
+      view: { type: "string", enum: ["preview"] },
     },
     additionalProperties: false,
   },
@@ -2353,12 +2354,12 @@ function buildInstructions() {
   ];
   if (listed.has("codara_open_file")) {
     parts.push(
-      "When the user says \"open X\" or asks to see or edit a file, call codara_open_file (path, and line if one matters) instead of printing the file.",
+      "For \"open X\" or a result to show, call codara_open_file with its path. Open only selected files. Use view=preview for HTML or Markdown in Studio without a browser tab, or line for source.",
     );
   }
   if (listed.has("codara_share_offer")) {
     parts.push(
-      "For an HTML or Markdown page you wrote for someone else, call codara_share_offer once with its path: it only shows the user a Share prompt, nothing uploads unless they choose Share.",
+      "Only when asked to share an HTML or Markdown page, call codara_share_offer once. It only shows the user a Share prompt. Nothing uploads unless they choose Share.",
     );
   }
   if (listed.has("codara_notify_user")) {
