@@ -1,29 +1,10 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect } from "@playwright/test";
 import { _electron as electron } from "playwright";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// The centered brand and the trailing cluster (system meters, account usage,
-// panel toggles and, on Windows, the caption buttons) are both absolutely
-// placed, so on a 1280px window with two accounts the cluster reached the
-// brand and painted over it. The brand must step aside whenever the cluster
-// comes within clearance of it, and come back once there is room again.
-
-const CLEARANCE_PX = 12;
-
-async function brandState(page: Page): Promise<{ gap: number; hidden: boolean }> {
-  return page.evaluate(() => {
-    const brand = document.querySelector("[data-titlebar-brand]") as HTMLElement;
-    const trailing = document.querySelector("[data-titlebar-trailing]") as HTMLElement;
-    return {
-      gap: trailing.getBoundingClientRect().left - brand.getBoundingClientRect().right,
-      hidden: getComputedStyle(brand).visibility === "hidden",
-    };
-  });
-}
-
-test("the title-bar brand steps aside for a crowded right cluster", async () => {
+test("tabs and desktop controls share one row, even with both panels and a crowded window", async () => {
   test.setTimeout(60_000);
   const root = await mkdtemp(join(tmpdir(), "spark-titlebar-layout-"));
   const userDataDir = join(root, "user-data");
@@ -54,23 +35,114 @@ test("the title-bar brand steps aside for a crowded right cluster", async () => 
     await page.waitForLoadState("domcontentloaded");
     await expect(page.locator(".system-meters-pill")).toBeVisible({ timeout: 15_000 });
 
-    const initial = await brandState(page);
-    expect(initial.hidden || initial.gap >= CLEARANCE_PX, "a visible brand overlaps the cluster").toBe(true);
-
-    // Widen the cluster the way two account pills and caption buttons do.
-    await page.evaluate(() => {
-      const filler = document.createElement("div");
-      filler.id = "__titlebar-crowd";
-      filler.style.flex = "0 0 auto";
-      filler.style.width = `${Math.round(window.innerWidth * 0.45)}px`;
-      document.querySelector("[data-titlebar-trailing]")?.prepend(filler);
+    const strip = page.locator(".spark-tabbar");
+    const grip = strip.locator(":scope > .window-drag");
+    const add = strip.getByRole("button", { name: "New tab", exact: true });
+    const left = page.getByRole("button", { name: "Toggle workspaces", exact: true });
+    const right = page.getByRole("button", { name: "Toggle right sidebar", exact: true });
+    const controls = page.locator("[data-titlebar-trailing]");
+    const tabs = strip.locator("[data-tab-id]");
+    await page.setViewportSize({ width: 1660, height: 900 });
+    await expect(strip).toBeVisible();
+    await expect(page.locator("[data-titlebar-brand]")).toHaveCount(0);
+    const checkRow = async () => {
+      const row = (await strip.boundingBox())!;
+      expect(row.y).toBe(0);
+      expect(row.x).toBeGreaterThanOrEqual((await left.boundingBox())!.width);
+      const end = (await controls.boundingBox())!;
+      expect(end.x).toBeGreaterThanOrEqual(row.x + row.width - 1);
+      expect(end.x + end.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+      expect(end.y).toBe(row.y);
+      expect(end.height).toBe(row.height);
+      expect((await page.locator("main").boundingBox())!.y).toBe(0);
+      const meters = (await page.locator(".system-meters-pill").boundingBox())!;
+      expect(meters.y).toBeGreaterThanOrEqual(page.viewportSize()!.height - 24);
+      expect(meters.y + meters.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+      expect((await grip.boundingBox())!.width).toBeGreaterThanOrEqual(32);
+      await expect(grip).toHaveCSS("-webkit-app-region", "drag");
+      await expect(add).toHaveCSS("-webkit-app-region", "none");
+    };
+    await checkRow();
+    const workspaces = page.locator('[data-panel-section="workspaces"]');
+    const list = workspaces.locator('[data-rail-list="top"]');
+    const edge = () => workspaces.evaluate(el => getComputedStyle(el, "::after").opacity);
+    await expect(list).toBeVisible();
+    await expect.poll(edge).toBe("0");
+    await list.evaluate(el => {
+      const spacer = document.createElement("div");
+      spacer.style.height = "1200px";
+      el.appendChild(spacer);
     });
-    await expect.poll(async () => (await brandState(page)).hidden).toBe(true);
+    await expect.poll(edge).toBe("1");
+    await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await expect.poll(edge).toBe("0");
 
-    await page.evaluate(() => document.getElementById("__titlebar-crowd")?.remove());
-    await expect.poll(async () => (await brandState(page)).hidden).toBe(initial.hidden);
-    const restored = await brandState(page);
-    expect(restored.hidden || restored.gap >= CLEARANCE_PX).toBe(true);
+    const main = (await page.locator("main").boundingBox())!;
+    expect((await strip.boundingBox())!.x).toBe(main.x);
+    const leftHeader = page.locator('[data-responsive-panel="left"] .rail-heading').first();
+    const rightHeader = page.locator('[data-responsive-panel="right"] .rail-heading').first();
+    expect((await leftHeader.boundingBox())!.x).toBeGreaterThanOrEqual((await left.boundingBox())!.width);
+    const explorer = (await rightHeader.boundingBox())!;
+    expect(explorer.x + explorer.width).toBeLessThanOrEqual((await controls.boundingBox())!.x);
+    for (const toggle of [left, right]) {
+      await toggle.click();
+      await expect.poll(async () => (await strip.boundingBox())!.width).toBeGreaterThan(main.width);
+      await checkRow();
+      await toggle.click();
+    }
+
+    // Exercise Windows caption buttons on every CI host without changing the OS.
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("app:platform");
+      ipcMain.handle("app:platform", () => "win32");
+    });
+    await page.evaluate(() => {
+      const key = "spark.panels:v1";
+      const saved = JSON.parse(localStorage.getItem(key) ?? "{}");
+      localStorage.setItem(key, JSON.stringify({ ...saved, leftWidth: 460, rightWidth: 640 }));
+    });
+    await page.reload();
+    await page.setViewportSize({ width: 1052, height: 720 });
+    await expect(controls.getByRole("button", { name: "Minimize" })).toBeVisible();
+    await expect.poll(async () => (await strip.boundingBox())!.width).toBeGreaterThanOrEqual(340);
+    await checkRow();
+    await page.setViewportSize({ width: 720, height: 600 });
+    for (let i = 0; i < 6; i++) await page.keyboard.press("Control+t");
+    await expect.poll(() => tabs.count()).toBeGreaterThanOrEqual(6);
+    await checkRow();
+    const scroller = strip.locator(".spark-tabbar-scroll");
+    expect(await scroller.evaluate(el => el.scrollWidth > el.clientWidth && el.clientWidth >= 100)).toBe(true);
+    await expect(tabs.last()).toBeInViewport();
+    for (const side of ["left", "right"]) {
+      const toggle = side === "left" ? left : right;
+      const drawer = page.locator(`[data-responsive-panel="${side}"]`);
+      await toggle.click();
+      await expect(drawer).toBeVisible();
+      expect((await drawer.boundingBox())!.y).toBe((await strip.boundingBox())!.height);
+      await toggle.click();
+      await expect(drawer).toBeHidden();
+    }
+    await add.click();
+    await expect(page.getByRole("menu", { name: "New tab" })).toBeInViewport();
+    await page.keyboard.press("Escape");
+    await controls.locator(".nc-bell").click();
+    const panel = page.locator(".nc-panel");
+    await expect(panel).toBeInViewport({ ratio: 1 });
+    expect((await panel.boundingBox())!.y).toBeGreaterThan((await strip.boundingBox())!.height);
+    await page.keyboard.press("Escape");
+    for (const [trigger, popup] of [
+      ['.system-meter-mini[data-metric="cpu"]', ".system-activity"],
+      [".keep-awake-button", ".keep-awake-popover"],
+    ]) {
+      const button = page.locator(trigger);
+      await button.click();
+      const menu = page.locator(popup);
+      await expect(menu).toBeInViewport({ ratio: 1 });
+      const rect = (await menu.boundingBox())!;
+      expect(rect.y + rect.height).toBeLessThan((await button.boundingBox())!.y);
+      await page.keyboard.press("Escape");
+      await expect(menu).toBeHidden();
+    }
   } finally {
     await app.close();
   }

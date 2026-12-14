@@ -153,6 +153,16 @@ interface ReorderPreview {
   groupColor: TabGroupColor | null;
 }
 
+function WindowGrip() {
+  return (
+    <div
+      className="window-drag"
+      aria-hidden
+      onDoubleClick={() => void window.spark.windowControls.toggleMaximize().catch(() => undefined)}
+    />
+  );
+}
+
 // React.memo: TabBar's props from App.tsx are referentially stable (the
 // callbacks are useCallback-backed and, since the useTabs API object is now
 // memoized, `tabs`/`activeId` only change when the tab list actually does).
@@ -934,6 +944,7 @@ function TabBar({
           );
         })}
         {newTabDropActive && <NewTabDropZone />}
+        <WindowGrip />
       </div>
       {tabMenu && (() => {
         const menuTab = tabs.find((t) => t.id === tabMenu.id);
@@ -992,6 +1003,7 @@ function TabBar({
           />
         );
       })()}
+      <WindowGrip />
       <button
         type="button"
         className="spark-tabbar-new spark-tabbar-session"

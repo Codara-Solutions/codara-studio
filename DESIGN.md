@@ -12,9 +12,14 @@ details open on a press, in place (the Catch-up panel's Finished is the model).
 ## Workspace icons and tabs (2026-12-14)
 
 All nine palettes share the layout of soft charcoal Graphite. The two
-sidebars and title bar form a continuous surface. A change in tone sets off
-the terminal. A short grip appears when the pointer or keyboard reaches a
-resize handle. Keep the full drag target even when the grip is hidden.
+sidebars and tabs share one row with the desktop controls. System meters,
+Keep Awake and account usage sit in the status bar and open upward.
+A change in tone sets off the terminal.
+
+Keep a short grip visible at every adjustable split. Brighten just the grip
+on hover, focus and drag. The full width or height remains draggable.
+Workspace and file lists fade at the lower edge when more rows follow.
+The last row stays clear when the list reaches the end.
 
 The workspace rail follows option A from the Graphite and Dracula comparison.
 Each folder has a tinted heading and its own background. Workspace icons
@@ -310,7 +315,7 @@ Simple Browser (a browser that belongs to the editor), the Vercel toolbar
 ## Usage in the title bar (2026-10)
 
 **Chosen:** title bar option 3, hairlines, with popover option C, now → at
-reset. Each provider in the title bar is its glyph and one thin 26px line:
+reset. Each provider in the status bar is its glyph and one thin 26px line:
 the solid part is what the active account has used of the limit that matters
 most, the faint part is where the forecast says it ends at the reset. Clicking
 one opens a single panel where every limit reads "NOW 82% → AT RESET out
@@ -378,7 +383,7 @@ account and the credit.
 - Providers keep the Accounts order (Claude, ChatGPT, Grok) whatever the
   numbers say, so nothing jumps place between two looks.
 - The footer has two links, "Usage details" and "Accounts". The separate Usage
-  opener in the title bar shows only when there is no hairline to click.
+  opener in the status bar shows only when there is no hairline to click.
 
 ## System activity (2026-11)
 

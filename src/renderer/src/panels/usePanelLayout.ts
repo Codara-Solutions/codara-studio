@@ -18,8 +18,7 @@ const PERSIST_DEBOUNCE_MS = 300;
 // SectionHeader agree on one number.
 export const PANEL_HEADER_H = 34;
 
-// Hit-area thickness of the draggable dividers. The visible rule is a hairline
-// centred inside this wider invisible target.
+// The short grip is centered inside a wider invisible drag target.
 export const WIDTH_HANDLE = 7;
 export const SPLIT_HANDLE = 9;
 

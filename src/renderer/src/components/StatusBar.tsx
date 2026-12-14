@@ -1,5 +1,8 @@
 import React from "react";
 import type { GitStatus, ShellInfo, Workspace } from "@shared/types";
+import SystemMeters from "./SystemMeters";
+import KeepAwakeControl from "./keep-awake/KeepAwakeControl";
+import UsageMeters from "./UsageMeters";
 import UpdateChip from "./UpdateChip";
 import DevUpdateItem from "./DevUpdateItem";
 import StatusChip from "./status/StatusChip";
@@ -12,6 +15,7 @@ interface Props {
   defaultShell: ShellInfo | null;
   platform: string;
   workerCount: number;
+  onOpenUsage: () => void;
 }
 
 // The same two-dot-fork branch glyph as Source Control's BranchIcon, drawn
@@ -45,7 +49,7 @@ function BranchGlyph(): React.ReactElement {
 // status bar only re-renders when one of those genuinely changes — not on
 // every App re-render driven by unrelated state (run polls, color drags,
 // orchestration events).
-function StatusBar({ workspace, gitStatus, defaultShell, platform, workerCount }: Props) {
+function StatusBar({ workspace, gitStatus, defaultShell, platform, workerCount, onOpenUsage }: Props) {
   // Branch of the active workspace's repo. Detached HEAD shows the short hash
   // (GitStatus.branch already carries it) marked "detached"; a non-repo or
   // still-loading workspace shows no branch segment at all rather than "—".
@@ -87,6 +91,7 @@ function StatusBar({ workspace, gitStatus, defaultShell, platform, workerCount }
   ];
   return (
     <div
+      className="studio-status"
       style={{
         flex: "0 0 auto",
         height: 24,
@@ -110,13 +115,7 @@ function StatusBar({ workspace, gitStatus, defaultShell, platform, workerCount }
       {items.map((it, i) => (
         <div
           key={i}
-          style={{
-            padding: "0 14px",
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            minWidth: 0,
-          }}
+          data-status-field={it.l}
         >
           {it.icon ?? (
             <span
@@ -151,6 +150,9 @@ function StatusBar({ workspace, gitStatus, defaultShell, platform, workerCount }
         </div>
       ))}
       <div style={{ flex: 1 }} />
+      <SystemMeters />
+      <KeepAwakeControl />
+      <UsageMeters onOpenUsage={onOpenUsage} />
       <DevUpdateItem />
       {/* Update control: invisible until a new version exists, then the
           download glyph with progress ring / ready badge, one click to

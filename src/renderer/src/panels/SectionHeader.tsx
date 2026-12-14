@@ -61,6 +61,7 @@ export function SectionHeader({
   const leadSlots = !(compactLead && !draggable && !collapsible);
   return (
     <div
+      className="rail-heading"
       style={{
         flex: `0 0 ${PANEL_HEADER_H}px`,
         height: PANEL_HEADER_H,

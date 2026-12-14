@@ -1087,7 +1087,7 @@ async function main() {
   });
 
   await check("the control sits beside the system meters and its chrome stays solid", () => {
-    assert.match(read("src", "renderer", "src", "components", "WindowChrome.tsx"), /<SystemMeters \/>\n\s*<KeepAwakeControl \/>/);
+    assert.match(read("src", "renderer", "src", "components", "StatusBar.tsx"), /<SystemMeters \/>\n\s*<KeepAwakeControl \/>/);
     const css = read("src", "renderer", "src", "components", "keep-awake", "keep-awake.css");
     assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ""), /backdrop-filter/);
     const control = read("src", "renderer", "src", "components", "keep-awake", "KeepAwakeControl.tsx");

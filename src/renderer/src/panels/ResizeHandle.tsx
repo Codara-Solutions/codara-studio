@@ -133,10 +133,6 @@ export function ResizeHandle({
         touchAction: "none",
         outline: "none",
         zIndex: 6,
-        background: dragging
-          ? `color-mix(in oklch, ${accentColor} 9%, transparent)`
-          : "transparent",
-        transition: "background var(--motion-fast) var(--ease-out)",
       }}
     >
       <div
@@ -144,7 +140,7 @@ export function ResizeHandle({
         style={{
           borderRadius: 999,
           background: dragging || focused ? accentColor : "var(--muted)",
-          opacity: active ? 1 : 0,
+          opacity: active ? 1 : 0.5,
           transition: "opacity var(--motion-fast) var(--ease-out)",
           ...(isCol ? { width: 3, height: 32 } : { height: 3, width: 32 }),
         }}

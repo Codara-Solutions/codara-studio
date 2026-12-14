@@ -35,6 +35,12 @@ test("a new workspace opens with no chat and no terminal", async () => {
   const app = await electron.launch({ args: ["."], env });
   try {
     const page = await app.firstWindow();
+    // Discovery depends on the developer's PATH. Exercise a fully populated launcher.
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("agentCliUpdates:installed");
+      ipcMain.handle("agentCliUpdates:installed", () => ["claude", "codex", "grok", "pi", "antigravity"]);
+    });
+    await page.reload();
     await page.setViewportSize({ width: 1360, height: 900 });
     await expect(page.locator('[data-workspace-id="ws-new"]')).toBeVisible({ timeout: 30_000 });
     const launcher = page.getByRole("region", { name: "Start a session" });

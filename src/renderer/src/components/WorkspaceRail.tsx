@@ -46,6 +46,8 @@ import {
   catchUpMaxHeight,
   clampCatchUpHeight,
   panelStackStyles,
+  LEFT_WIDTH_RANGE,
+  RIGHT_WIDTH_RANGE,
   type PanelSectionKey,
   type PanelSide,
 } from "../panels/usePanelLayout";
@@ -1362,7 +1364,8 @@ function WorkspaceRail(props: RailProps) {
       }}
       style={{
         width,
-        flex: `0 0 ${width}px`,
+        minWidth: side === "left" ? LEFT_WIDTH_RANGE.min : RIGHT_WIDTH_RANGE.min,
+        flex: `0 1 ${width}px`,
         background: "var(--panel)",
         display: "flex",
         flexDirection: "column",
