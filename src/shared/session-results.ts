@@ -54,6 +54,12 @@ function resultLink(value: string, line: string): SessionResult | null {
   }
 }
 
+function isCheckCommand(title: string): boolean {
+  const cmd = title.trim().replace(/^(?:[\w]+=\S+\s+|capped\s+|sandboxed\s+)+/, "");
+  return /^(?:npm|pnpm|yarn|bun)(?:\s+run)?\s+(?:test|check|typecheck|lint|build)(?:[:\s]|$)/.test(cmd) ||
+    /^(?:(?:npx|pnpm exec|bunx)\s+)?(?:playwright test|vitest|jest|tsc|eslint|pytest|python3? -m pytest|node --test|go test|cargo (?:test|check|build))(\s|$)/.test(cmd);
+}
+
 function replyResults(text: string, turn?: PaneChatTurn): SessionResult[] {
   const items = new Map<string, SessionResult>();
   const add = (kind: SessionResult["kind"], value: string) => {
@@ -99,7 +105,8 @@ function replyResults(text: string, turn?: PaneChatTurn): SessionResult[] {
   }
   const checks = new Map<string, boolean>();
   for (const step of turn?.steps ?? []) {
-    if (step.kind === "command" && /\b(?:test|typecheck|lint|build|pytest|playwright|vitest|tsc)\b/i.test(step.title)) {
+    // An argument like scripts/test-layout.cjs is not evidence that a check ran.
+    if (step.kind === "command" && isCheckCommand(step.title)) {
       checks.set(step.title, step.status === "error");
     }
   }

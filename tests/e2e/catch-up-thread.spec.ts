@@ -516,9 +516,9 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await expect.poll(opened).toEqual([preview]);
     await shot("reply");
     await composer.fill("Preserve my note.");
-    await expect(page.getByTestId("catch-up-panel").getByRole("button", { name: /Results/ })).toBeVisible();
+    await expect(page.getByTestId("catch-up-panel").getByRole("button", { name: /images?|reports?/ })).toBeVisible();
     if (SHOTS) await page.screenshot({ path: join(SHOTS, SET + "-session.png"), scale: "css" });
-    await files.getByRole("button", { name: /Results/ }).click();
+    await files.getByRole("button", { name: /images?|reports?/ }).click();
     const results = page.getByRole("dialog", { name: "Results" });
     await expect(results).toContainText("Keep my draft");
     await expect(results.locator("img")).toHaveCount(2);

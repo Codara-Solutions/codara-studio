@@ -1027,8 +1027,7 @@ a { color: inherit; }
   transition:
     background var(--motion-fast) var(--ease-out),
     color var(--motion-fast) var(--ease-out),
-    box-shadow var(--motion-fast) var(--ease-out),
-    opacity var(--motion-fast) var(--ease-out);
+    box-shadow var(--motion-fast) var(--ease-out);
 }
 
 .spark-tab:hover:not(.spark-tab--active) {
@@ -1051,6 +1050,12 @@ a { color: inherit; }
 
 .spark-tab--dragging {
   opacity: 0.45;
+}
+
+/* Once another item takes the original space, only the native drag
+   image should show the source. Keep its layout box for hit testing. */
+.spark-tab-reorder-ghost--visible ~ .spark-tab--dragging {
+  opacity: 0;
 }
 
 .spark-tab--drop-target {
@@ -1364,10 +1369,8 @@ a { color: inherit; }
   opacity: 1;
 }
 
-/* While a reorder drag is live, tabs slide to open the landing gap instead of
-   snapping into a new layout at drop time. The modifier is dropped in the same
-   commit that applies the new order, so the settle is instant — the committed
-   layout never animates backwards out of the preview offsets. */
+/* Remove the preview transforms in the same commit as the reorder.
+   useReorderMotion bridges the remaining distance with translate. */
 .spark-tabbar-scroll--reordering .spark-tab-group-chip,
 .spark-tabbar-scroll--reordering .spark-tab {
   transition:
@@ -1424,22 +1427,21 @@ a { color: inherit; }
   opacity: 1;
 }
 
-/* Rail rows and folder cards are styled inline (as the whole rail is), so an
-   inline `transition` shorthand is what wins on them — a media query or a
-   modifier class could never override it. The DURATION is therefore handed
-   down as a variable instead: the list owns it, the items read it.
-
-   At rest it is 0s, because transform on a rail item means one thing only —
-   the reorder preview — and a committed order must settle instantly rather
-   than animate backwards out of the offsets it was previewing. The modifier
-   is added for the length of a drag and dropped in the SAME commit that
-   applies the new order, so the slide is live exactly while it is wanted. */
+/* Rows and folder cards set transitions inline. Clear the preview when
+   the order commits so useReorderMotion measures the final positions.
+   A cross-folder drop leaves room for a dimmed source in the old list. */
 .spark-workspace-list {
   --ws-reorder-motion: 0s;
+  --ws-drag-opacity: .4;
+}
+
+.spark-workspace-list:has(> .spark-workspace-reorder-ghost--visible) {
+  --ws-drag-opacity: 0;
 }
 
 .spark-workspace-list--reordering {
   --ws-reorder-motion: var(--motion);
+  --ws-drag-fade: var(--motion-fast);
 }
 
 .spark-workspace-list--reordering > * {
@@ -1951,12 +1953,12 @@ a { color: inherit; }
     animation: studio-lift var(--motion-lift) var(--ease-lift);
   }
 
-  /* Keep the drop target and its neighbours in step. The slot itself
-     does not overshoot when the pointer crosses several items. */
+  /* The slot and its neighbours track quick changes of direction
+     without overshooting. The spring belongs to the release. */
   .spark-tabbar-scroll--reordering,
   .spark-workspace-list--reordering {
-    --motion: 210ms;
-    --ease-out-fast: cubic-bezier(.2, .8, .2, 1);
+    --motion: 165ms;
+    --ease-out-fast: cubic-bezier(.18, .72, .24, 1);
   }
   .spark-tab-reorder-ghost--visible,
   .spark-workspace-reorder-ghost--visible {

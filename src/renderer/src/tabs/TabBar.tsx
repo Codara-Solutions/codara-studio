@@ -46,7 +46,7 @@ import { TAB_GROUP_NAME_MAX } from "@shared/tab-group-name";
 import { groupLink, tabLink } from "@shared/tab-links";
 import { planTabSplit, type SplitDirection } from "./tabLinks";
 import { tabStripOverflow, type TabStripOverflow } from "./tabStripOverflow";
-import { finishListMotion, moveGroupNeighbours, settleDrop } from "../lib/selectionMotion";
+import { moveGroupNeighbours, useReorderMotion } from "../lib/selectionMotion";
 import { useTabTip, useTip } from "../components/tooltip/Tooltip";
 
 // Delay before a terminal-pane drag hovering over an inactive tab in the strip
@@ -189,6 +189,7 @@ function TabBar({
   workspaceId,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const { begin: beginLift, settle: settleDrop } = useReorderMotion(scrollRef, "left");
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const stripEntries = useMemo(() => tabStripEntries(tabs), [tabs]);
@@ -523,7 +524,7 @@ function TabBar({
       // Mirror the payload module-side: DataTransfer.getData is empty during
       // dragover, and the strip needs the id on every move to place the marker.
       beginTabReorderDrag({ tabId: id });
-      finishListMotion(scrollRef.current);
+      beginLift(event.currentTarget, event.clientX);
       reorderSlotsRef.current = measureSlots();
       reorderPointerRef.current = event.clientX;
       window.requestAnimationFrame(() => {
@@ -532,7 +533,7 @@ function TabBar({
       });
       startAutoScroll();
     },
-    [measureSlots, startAutoScroll],
+    [beginLift, measureSlots, startAutoScroll],
   );
 
   // Resolve the drop from the release position rather than trusting the last
@@ -556,13 +557,13 @@ function TabBar({
           });
         }
       }
-      endReorderDrag();
-      if (drop) {
-        groupActions.moveTab(payload.tabId, drop);
-        settleDrop(el, `[data-tab-id="${cssEscape(payload.tabId)}"]`);
+      if (drop || reorderPlanRef.current) {
+        settleDrop(`[data-tab-id="${cssEscape(payload.tabId)}"]`, event.clientX);
       }
+      endReorderDrag();
+      if (drop) groupActions.moveTab(payload.tabId, drop);
     },
-    [endReorderDrag, ensureSlots, groupActions],
+    [endReorderDrag, ensureSlots, groupActions, settleDrop],
   );
 
   // A tab closed mid-drag (agents can close tabs) never fires dragend on its
@@ -849,10 +850,7 @@ function TabBar({
     >
       <div
         ref={scrollRef}
-        // The --reordering modifier is what turns the transform transition on,
-        // and it is removed in the SAME commit that applies the new order — so
-        // the tabs slide while dragging and settle instantly on drop, with no
-        // reverse animation from the preview offsets to the committed layout.
+        // The preview transforms must clear in the same commit as the order.
         className={[
           "spark-tabbar-scroll",
           stripOverflow.left && "spark-tabbar-scroll--overflow-left",
