@@ -1449,7 +1449,7 @@ test("back after a while: what came meanwhile, New since you looked, and a press
 
     await test.step("an ask that is not in the terminal: a quiet hint", async () => {
       await panel.getByTestId("catch-up-move").click();
-      await expect(panel.getByTestId("catch-up-hint")).toHaveText("No longer in the terminal");
+      await expect(panel.getByTestId("catch-up-hint")).toHaveText("No unique match in this view. Search sessions");
     });
     await shot(page, "7-no-longer-in-terminal");
   } finally {

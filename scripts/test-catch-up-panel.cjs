@@ -587,13 +587,13 @@ test("pressing a prompt, an answer, a + New line or an ask asks that pane's term
   await page.locator('[data-testid="catch-up-prompt"]', { hasText: "Is the cache per user?" }).click();
   const hint = page.locator('[data-testid="catch-up-hint"]');
   await hint.waitFor({ timeout: 5_000 });
-  assert.equal(await hint.textContent(), "No longer in the terminal");
+  assert.equal(await hint.textContent(), "No unique match in this view. Search sessions");
   assert.equal(await page.locator('[data-testid="catch-up-exchange"]').nth(1).locator('[data-testid="catch-up-hint"]').count(), 1);
   await hint.waitFor({ state: "detached", timeout: 6_000 });
   // A full-screen agent (Claude Code) keeps what scrolled up inside itself: the hint says where to look.
   await page.evaluate(() => (window.__revealFound = "off-screen"));
   await page.locator('[data-testid="catch-up-prompt"]', { hasText: "Is the cache per user?" }).click();
-  assert.equal(await hint.textContent(), "Not on screen: scroll up in the terminal");
+  assert.equal(await hint.textContent(), "No unique match in this view. Search sessions");
   await hint.waitFor({ state: "detached", timeout: 6_000 });
   // The other tab: its own pane.
   await page.evaluate(() => window.__focus("pane-b"));

@@ -14,7 +14,7 @@ import { Picture } from "./PaneChatImages";
 import { changedImages, editImages, pasteDraftImages, type DraftImage } from "./chatImageDraft";
 import PaneChatComposer, { type ComposerAction } from "./PaneChatComposer";
 import { readTerminalContext } from "./terminalContext";
-import { findRevealRow, TERMINAL_REVEAL_EVENT, type TerminalRevealDetail } from "./terminalReveal";
+import { findRevealRow, TERMINAL_REVEAL_EVENT, TERMINAL_REVEAL_FLASH_MS, type TerminalRevealDetail } from "./terminalReveal";
 
 interface Props extends PaneChatTarget {
   cwd?: string | null;
@@ -83,6 +83,10 @@ function caption(text: string) {
     .replace(/\s+/g, " ").trim();
 }
 
+// The rendered article also includes timestamps and action labels. Use
+// the original message for Catch-up, including text hidden behind a fold.
+const messageText = new WeakMap<HTMLElement, string>();
+
 const ChatMessage = React.memo(function ChatMessage({ message, label, photo, latest, undo }: {
   message: PaneChatSnapshot["messages"][number];
   label: string;
@@ -90,7 +94,8 @@ const ChatMessage = React.memo(function ChatMessage({ message, label, photo, lat
   latest?: boolean;
   undo?: React.ReactNode;
 }) {
-  return <article className={latest ? "is-latest" : undefined} aria-label={message.role === "user" ? "You" : label}>
+  return <article className={latest ? "is-latest" : undefined} aria-label={message.role === "user" ? "You" : label}
+    ref={(node) => { if (node) messageText.set(node, photo?.prompt ?? message.text); }}>
     {message.role === "user" ? <UserMessage text={photo?.prompt ?? message.text} pictures={photo?.pictures} />
       : <Markdown text={message.text} />}
     <div className={"pane-chat-author" + (message.role === "user" ? " is-user" : "")}>
@@ -377,24 +382,29 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
 
   useEffect(() => {
     if (!visible) return;
+    let flash: Animation | undefined;
     const reveal = (event: Event) => {
       const detail = (event as CustomEvent<TerminalRevealDetail>).detail;
       if (detail?.paneId !== paneId) return;
       event.stopImmediatePropagation();
+      flash?.cancel();
       const nodes = [...(body.current?.querySelectorAll<HTMLElement>("article") ?? [])];
-      const row = findRevealRow(nodes.map((node) => ({ text: node.textContent ?? "", wrapped: false })), detail.needles);
+      const row = findRevealRow(nodes.map((node) => ({ text: messageText.get(node) ?? "", wrapped: false })), detail.needles, "chat");
       const match = row && nodes[row.row];
       if (!match) return detail.reply("off-screen");
       setPinned(false);
       const fold = match.closest("details");
       if (fold) fold.open = true;
       match.querySelector<HTMLButtonElement>('.cora-user-more[aria-expanded="false"]')?.click();
-      match.scrollIntoView({ block: "center" });
-      match.animate([{ background: "var(--accent-glow)" }, { background: "transparent" }], 1400);
+      match.scrollIntoView({ block: "nearest", behavior: "instant" });
+      flash = match.animate([{ background: "var(--accent-glow)" }, { background: "transparent" }], TERMINAL_REVEAL_FLASH_MS);
       detail.reply("shown");
     };
     window.addEventListener(TERMINAL_REVEAL_EVENT, reveal, true);
-    return () => window.removeEventListener(TERMINAL_REVEAL_EVENT, reveal, true);
+    return () => {
+      flash?.cancel();
+      window.removeEventListener(TERMINAL_REVEAL_EVENT, reveal, true);
+    };
   }, [visible, paneId]);
 
   function change(text: string, cursor?: number) {
