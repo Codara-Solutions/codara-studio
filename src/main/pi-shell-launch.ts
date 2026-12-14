@@ -6,19 +6,25 @@ import { isAbsolute, join } from "node:path";
 import { codaraPiAccountRootDir, inspectPiProfileStatus } from "./orchestration/pi-account-auth-store";
 import { PiAccountProfileRegistry } from "./orchestration/pi-account-profiles";
 import { piPackageRootsForBinary, resolveInstalledPiRuntime } from "./orchestration/pi-runtime";
-import { preparePiLogin, readObject } from "./pi-login-snapshot";
+import { currentPiGrant, preparePiLogin, readObject } from "./pi-login-snapshot";
 
 // The app's full inspection can also reconcile deletions and expired grants.
 // The shell may only read the selected accounts, never repair or renew them.
-async function activeProfiles() {
+async function activeProfiles(only?: string) {
   const root = codaraPiAccountRootDir();
   const snapshot = await new PiAccountProfileRegistry(root).snapshot();
   snapshot.profiles = snapshot.profiles.filter((profile) =>
-    (profile.provider === "openai-codex" || profile.provider === "xai") &&
+    (!only || profile.provider === only) && (profile.provider === "openai-codex" || profile.provider === "xai") &&
     profile.id === snapshot.defaults[profile.provider] && profile.identityFingerprint);
   const statuses = await Promise.all(snapshot.profiles.filter((profile) => profile.cora !== "none")
     .map((profile) => inspectPiProfileStatus(root, profile)));
   return { snapshot, statuses };
+}
+
+// Loaded by the bundled Pi extension. Keep account reads in one place
+// so Studio launches and interactive shell launches enforce the same checks.
+export async function activePiGrant(provider: string) {
+  return currentPiGrant(provider, await activeProfiles(provider));
 }
 
 async function automaticLogin(binary: string) {
@@ -33,7 +39,7 @@ async function automaticLogin(binary: string) {
   // A local executable with the same name must not receive a Studio grant.
   const installed = await resolveInstalledPiRuntime(await piPackageRootsForBinary(binary));
   if (await realpath(installed.entrypoint) !== await realpath(binary)) return null;
-  return preparePiLogin("", process.cwd(), activeProfiles);
+  return preparePiLogin("", process.cwd(), activeProfiles, { follow: true });
 }
 
 async function run() {
@@ -55,7 +61,10 @@ async function run() {
   try {
     if (interrupted) return interrupted;
     const env = { ...process.env };
-    if (login) env.PI_CODING_AGENT_DIR = login.dir;
+    if (login) {
+      env.PI_CODING_AGENT_DIR = login.dir;
+      env.SPARK_PI_FOLLOW_PROVIDERS = login.added.join(",");
+    }
     const args = [...(login?.args ?? []), ...extension];
     if (mode === "node") args.unshift(binary);
     child = spawn(mode === "node" ? process.execPath : binary, args, { env, stdio: "inherit" });
@@ -66,7 +75,7 @@ async function run() {
   }
 }
 
-run().then((code) => { process.exitCode = code; }, () => {
+if (require.main === module) run().then((code) => { process.exitCode = code; }, () => {
   console.error("Could not start Pi.");
   process.exitCode = 1;
 });

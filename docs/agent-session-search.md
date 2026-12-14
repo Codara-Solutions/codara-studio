@@ -86,12 +86,16 @@ Antigravity CLI. To switch, choose **Change Google account** from the
 card's menu, run `agy logout` and `agy login` in a terminal, then refresh.
 
 **Pi session account** applies the next time Studio starts or resumes Pi in
-a local bash, zsh, sh or fish shell. Open panes keep their current login.
+a local bash, zsh, sh or fish shell.
 
-- **Automatic** adds active ChatGPT and SuperGrok or X Premium plans
-  when Studio has a valid Pi grant. Use `/model` to see them alongside
-  Pi’s own models. A Pi login or custom endpoint for the same provider
-  takes priority. The provider you were using stays selected.
+- **Follow Studio** is the default. Choose a ChatGPT or SuperGrok/X Premium
+  model with `/model`. When you switch the active account for that provider
+  in Studio, the next request in an open Pi session uses the new sign-in.
+  A disconnected or expired account stops working until a compatible sign-in
+  is available again. Reopen Pi to pick up a newly added provider.
+  Studio leaves custom endpoints and explicit API keys alone. A supported
+  Studio subscription takes priority over a personal Pi subscription for
+  the same provider without changing your Pi files.
 - **Pi providers only** uses your own Pi login files. Choose this for
   persistent `/login` changes. **Show models** can fetch a custom
   provider's catalog. Removing a local provider requires confirmation
@@ -101,11 +105,17 @@ a local bash, zsh, sh or fish shell. Open panes keep their current login.
   Studio keeps the refresh token. The pane uses a private copy and
   keeps its usual session history.
 
-Claude Code and Antigravity sign-ins do not grant Pi access. See the
+With **Follow Studio**, type `/claude` or `/agy` in Pi's terminal to open
+the installed Claude Code or Antigravity app. Claude Code checks Studio's
+selected account each time you open it. Antigravity uses the current Google
+sign-in. Exit either app to return to Pi. Each app keeps its own history.
+These sign-ins cannot be used directly in Pi's model picker. See the
 [Pi subscription list](https://docs.pi.dev/latest/subscriptions) and
 [Claude Code credential rules](https://code.claude.com/docs/en/legal-and-compliance).
 
-Shell commands you enter yourself, Windows and SSH use their own Pi login.
+Typing plain `pi` in Studio's local bash or zsh terminal also supports
+**Follow Studio**. Custom shell invocations, Windows and SSH keep their
+own Pi login.
 Studio discovers installed tools and checks for updates. **Update automatically**
 applies to supported installations of all five CLIs while idle. Missing tools
 stay uninstalled. Package-manager installations may require a manual upgrade.

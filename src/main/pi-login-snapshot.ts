@@ -86,14 +86,12 @@ async function copyResources(dir: string, home: string, pinned: boolean) {
   }
 }
 
-export async function preparePiLogin(
-  id: string, cwd: string, inspect: () => Promise<Pick<PiAccountAuthInspection, "snapshot" | "statuses">>, refresh?: Refresh,
-) {
-  if (id === PI_PROVIDERS_ONLY) return null;
-  const { snapshot, statuses } = await inspect();
+type Inspection = Pick<PiAccountAuthInspection, "snapshot" | "statuses">;
+
+function selectedProfiles(id: string, { snapshot, statuses }: Inspection) {
   // Pi has one credential per provider. An inactive account is never a
   // substitute for a missing or disconnected active one.
-  const candidates = snapshot.profiles.flatMap<{ profile: PiAccountProfile; state?: PiAccountProfileAuthStatus }>((profile) => {
+  return snapshot.profiles.flatMap<{ profile: PiAccountProfile; state?: PiAccountProfileAuthStatus }>((profile) => {
     if (profile.id !== (id || snapshot.defaults[profile.provider])) return [];
     const state = statuses.find((p) => p.profileId === profile.id);
     if (profile.cora === "none" && profile.cli?.kind === "managed" && profile.identityFingerprint &&
@@ -101,6 +99,20 @@ export async function preparePiLogin(
     return state && profile.provider === state.provider && piSessionAccountAvailable({ ...state, coraHalf: profile.cora })
       ? [{ profile, state }] : [];
   });
+}
+
+export async function currentPiGrant(provider: string, inspection: Inspection) {
+  const match = selectedProfiles("", inspection).find(({ profile }) => profile.provider === provider);
+  if (!match?.profile.identityFingerprint) return null;
+  return match.state ? studioGrant(match.profile, match.state) : terminalPiGrant(match.profile);
+}
+
+export async function preparePiLogin(
+  id: string, cwd: string, inspect: () => Promise<Inspection>, options: { refresh?: Refresh; follow?: boolean } = {},
+) {
+  if (id === PI_PROVIDERS_ONLY) return null;
+  const follow = !id && options.follow;
+  const candidates = selectedProfiles(id, await inspect());
   if (!candidates.length) {
     if (id) throw new Error(unavailable);
     return null;
@@ -114,13 +126,18 @@ export async function preparePiLogin(
   const added: string[] = [];
   for (const { profile, state } of candidates) {
     const { provider } = profile;
-    // Pi's own login wins, and an overridden provider could route a Studio
-    // grant to a different endpoint. Copy exactly the models we checked.
-    if (!id && (Object.hasOwn(personal, provider) || Object.hasOwn(providers, provider) ||
-        (provider === "xai" && process.env.XAI_API_KEY))) continue;
-    const grant = await (state ? studioGrant(profile, state, refresh) : terminalPiGrant(profile)).catch(() => null);
+    // Never redirect a Studio grant to a custom endpoint or replace an explicit API key.
+    const local = personal[provider];
+    if (follow && !profile.identityFingerprint) continue;
+    if (!id && (Object.hasOwn(providers, provider) || (provider === "xai" && process.env.XAI_API_KEY))) continue;
+    if (local && !(follow && isRecord(local) && local.type === "oauth")) continue;
+    const grant = await (state ? studioGrant(profile, state, options.refresh) : terminalPiGrant(profile)).catch(() => null);
     if (grant) {
-      auth[provider] = grant;
+      // The extension resolves this slot at request time. If it fails to
+      // load, Pi must never fall back to charging the previous account.
+      auth[provider] = follow
+        ? { type: "oauth", studioFollow: true, access: "", refresh: "", expires: Date.UTC(9999, 0, 1) }
+        : grant;
       added.push(provider);
     }
   }

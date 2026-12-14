@@ -19,6 +19,12 @@
 .st-agy .st-meter__reset {
   white-space: normal;
 }
+.st-pi-active {
+  display: block;
+  margin-top: 6px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
 .st-agy-setup {
   color: var(--st-desc);
   font-size: 12.5px;

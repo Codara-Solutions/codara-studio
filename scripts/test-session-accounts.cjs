@@ -325,6 +325,37 @@ async function testAutomatic({ fixture, home, guard, id, cwd, entry, env, piLogi
     assert.equal(await piLoginArgs("", cwd, async () => ({ snapshot, statuses: unavailable })), null);
     await assert.rejects(piLoginArgs(xai, cwd, async () => ({ snapshot, statuses: unavailable })), /unavailable/);
   }
+  // A normal Studio launch must bind the slot even when Pi already has
+  // a personal OAuth login. Neither login belongs in this pane's file.
+  const fp = require("node:crypto").createHash("sha256").update("FAKE_account").digest("hex");
+  const account = JSON.parse(original);
+  account["openai-codex"].accountId = "FAKE_account";
+  profiles[0].identityFingerprint = fp;
+  const config = path.join(studio, "accounts", id, "auth.json");
+  await fs.writeFile(config, JSON.stringify(account));
+  await fs.writeFile(path.join(studio, "account-profiles.json"), JSON.stringify(snapshot));
+  const live = await piSessionLaunch("", cwd, "zsh", [], ["--extension", "studio.ts"], pi);
+  try {
+    assert.match(live.command, /SPARK_PI_FOLLOW_PROVIDERS=openai-codex'/);
+    assert.doesNotMatch(live.command, /FAKE_/);
+    const slot = JSON.parse(await fs.readFile(path.join(live.agentDir, "auth.json"), "utf8"))["openai-codex"];
+    assert.equal(slot.studioFollow, true);
+    assert.equal(slot.access, "");
+    assert.equal(slot.refresh, "");
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(agent, "auth.json"), "utf8")), personalAuth);
+  } finally {
+    await live.release?.();
+  }
+  statuses[0].accountFingerprint = fp;
+  for (const [personalLogin, providers] of [
+    [{ type: "api_key", key: "FAKE_custom" }, {}],
+    [personalAuth["openai-codex"], { "openai-codex": { baseUrl: "https://example.test" } }],
+  ]) {
+    await fs.writeFile(path.join(agent, "auth.json"), JSON.stringify({ "openai-codex": personalLogin }));
+    await fs.writeFile(path.join(agent, "models.json"), JSON.stringify({ providers }));
+    const restricted = await piLoginArgs("", cwd, inspect, true);
+    assert.equal(restricted, null);
+  }
   await fs.writeFile(path.join(agent, "auth.json"), "FAKE_malformed");
   await assert.rejects(piLoginArgs("", cwd, inspect), (error) =>
     /Cannot read Pi/.test(error.message) && !error.message.includes("FAKE_"));

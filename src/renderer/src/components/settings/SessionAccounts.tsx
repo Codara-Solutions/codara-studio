@@ -211,11 +211,13 @@ export function PiSessionAccount({ profiles }: { profiles?: PiSubscriptionProfil
   const id = preferences.piSessionProfileId ?? "";
   const windows = /Win/i.test(navigator.platform);
   const options: CustomSelectOption[] = [
-    { value: "", label: windows ? "Pi providers" : "Automatic" },
+    { value: "", label: windows ? "Pi providers" : "Follow Studio" },
     { value: PI_PROVIDERS_ONLY, label: "Pi providers only" },
   ];
+  const active: string[] = [];
   for (const profile of profiles ?? []) {
     if (windows || !piSessionAccountAvailable(profile)) continue;
+    if (profile.isDefault) active.push(`${profile.provider === "xai" ? "Grok" : "ChatGPT"} · ${profile.label}`);
     options.push({ value: profile.id, label: profile.email || profile.label,
       group: profile.provider === "xai" ? "SuperGrok / X Premium" : "ChatGPT" });
   }
@@ -230,14 +232,16 @@ export function PiSessionAccount({ profiles }: { profiles?: PiSubscriptionProfil
           : stale ? "Reconnect this account or choose another before starting Pi."
           : id === PI_PROVIDERS_ONLY ? "Use Pi’s own logins, settings and custom models. Sign in with /login in Pi."
           : id ? "Start new Pi sessions with only this Studio account. Reopen the session when the temporary login expires."
-          : "Start Pi from Studio, then use /model for active ChatGPT and Grok subscriptions. Pi’s own providers take priority. Changes to shared sign-ins last for this session."} />
+          : !active.length ? "Pi uses its own providers. Connect a ChatGPT or Grok subscription in Studio, then reopen Pi."
+          : <>Use <code>/model</code> in Pi. When you switch accounts in Studio, Pi follows on its next request.
+            <span className="st-pi-active">{active.join("  /  ")}</span></>} />
       {!windows && !id && <details className="st-acct-confirm st-agy-setup">
-        <summary>Using Claude Code and Google with Pi</summary>
-        <p>In Pi’s terminal, open the installed Claude Code with its own sign-in. Exit it to return to Pi. Each conversation keeps its own history.</p>
+        <summary>Claude Code and Antigravity</summary>
+        <p>Open either app from Pi’s terminal. Each keeps its own history. Exit to return to Pi.</p>
+        <p>Claude Code uses the account selected in Studio when you open it.</p>
         <Command command="/claude" />
-        <Command command="/claude resume" />
-        <p>Google AI Ultra requires its own Pi sign-in, even if you use Antigravity. Run this in a shell, then start a new Pi session and choose a model with /model.</p>
-        <Command command="pi auth login google-ai-ultra" />
+        <p>Antigravity uses your current Google sign-in.</p>
+        <Command command="/agy" />
       </details>}
     </>
   );
