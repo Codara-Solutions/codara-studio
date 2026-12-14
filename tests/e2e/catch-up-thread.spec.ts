@@ -824,7 +824,14 @@ test("Chat chooses a model and effort for this session only", async () => {
     await model.click();
     const dialog = page.getByRole("dialog", { name: "Session model" });
     await expect(dialog.getByRole("button", { name: "Sonnet 5.5" })).toBeVisible();
-    await dialog.getByRole("button", { name: "Sonnet 5.5" }).click();
+    const current = dialog.getByRole("button", { name: /Opus 5.5/ });
+    const sonnet = dialog.getByRole("button", { name: "Sonnet 5.5" });
+    await expect(current).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(sonnet).toBeFocused();
+    await expect(current).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Enter");
+    await expect(sonnet).toHaveAttribute("aria-pressed", "true");
     await dialog.getByRole("button", { name: "high", exact: true }).click();
     if (SHOTS) await page.screenshot({ path: join(SHOTS, "model.png") });
     await dialog.getByRole("button", { name: "Apply" }).click();
