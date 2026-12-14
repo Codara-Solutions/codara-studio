@@ -100,17 +100,10 @@
 
   /* Tab strip */
   --tabbar-h: 36px;
-  --tab-radius: var(--radius-control);
-  --tab-face: color-mix(in oklab, var(--ink) 7%, var(--panel));
-  --tab-edge: color-mix(in oklab, var(--ink) 12%, var(--panel));
-  --tab-selected: color-mix(in oklab, var(--ink) 17%, var(--panel));
-  --tab-selected-edge: color-mix(in oklab, var(--ink) 27%, var(--panel));
-  --tab-pad-x: 12px;
-  /* Tab chip height. The strip stays --tabbar-h; the chip is deliberately
-     shorter so it floats with equal breathing room above and below
-     ((36 - 28) / 2 = 4px) instead of being welded to the strip's bottom edge.
-     The ghost slot the reorder preview drops into shares this height, so the
-     placeholder and a real tab are the same object. */
+  --tab-radius: 9px;
+  --tab-selected: color-mix(in oklab, var(--ink) 14%, var(--panel));
+  --tab-pad-x: 9px;
+  /* The drag slot and every tab keep the same hit box. */
   --tab-h: 28px;
 
   /* Tab group colors, Chrome's nine. Each is the group label's text and the
@@ -484,10 +477,7 @@
   --hover: color-mix(in oklab, var(--ink) 4%, transparent);
   --hover-strong: color-mix(in oklab, var(--ink) 7%, transparent);
 
-  --tab-face: #202020;
-  --tab-edge: var(--rule-soft);
   --tab-selected: #393939;
-  --tab-selected-edge: #505050;
   --group-surface: var(--panel);
   --workspace-folder: #1e1e1e;
   --chat-field: #353535;
@@ -924,22 +914,15 @@ a { color: inherit; }
   flex: 0 0 var(--tabbar-h);
   height: var(--tabbar-h);
   display: flex;
-  /* Centred, not flex-end: tabs are floating chips inset from both edges of
-     the strip rather than panels standing on its floor. */
   align-items: center;
   gap: 8px;
   padding: 0 10px;
   background: var(--panel);
-  /* No line under the strip: the pane below is its own surface. The 1px
-     stays, transparent, so the strip keeps its height and the drop state
-     can still colour it. */
-  border-bottom: 1px solid transparent;
   position: relative;
   box-sizing: border-box;
 }
 
 .spark-tabbar--drop-active {
-  border-bottom-color: color-mix(in oklch, var(--accent) 45%, var(--rule-soft));
   box-shadow: inset 0 -1px 0 color-mix(in oklch, var(--accent) 35%, transparent);
 }
 
@@ -952,10 +935,10 @@ a { color: inherit; }
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
-  /* Full bar height with centred children: that is what gives every chip its
-     equal top/bottom inset, and it leaves the ((36 - 28) / 2 = 4px) of slack
-     the drop-target outline needs — a scroller sized exactly to the chip band
-     would clip it, since overflow-x: auto clips the cross axis too. */
+  /* Room for the curved feet at both ends of a scrolled strip. */
+  padding-inline: 8px;
+  margin-inline: -8px;
+  scroll-padding-inline: 10px;
   align-self: stretch;
   /* Containing block for the reorder ghost slot, which is positioned in strip
      CONTENT coordinates so it scrolls with the tabs. */
@@ -1016,9 +999,9 @@ a { color: inherit; }
   max-width: 200px;
   min-width: 0;
   padding: 0 var(--tab-pad-x);
-  border: 1px solid var(--tab-edge);
+  border: 1px solid transparent;
   border-radius: var(--tab-radius);
-  background: var(--tab-face);
+  background: transparent;
   color: var(--ink-dim);
   font-family: var(--font-sans);
   font-size: 12px;
@@ -1031,8 +1014,7 @@ a { color: inherit; }
 }
 
 .spark-tab:hover:not(.spark-tab--active) {
-  background: color-mix(in oklab, var(--ink) 11%, var(--panel));
-  border-color: var(--rule-strong);
+  background: color-mix(in oklab, var(--ink) 9%, var(--panel));
   color: var(--ink);
 }
 
@@ -1044,8 +1026,31 @@ a { color: inherit; }
 .spark-tab--active {
   z-index: 2;
   background: var(--tab-selected);
-  border-color: var(--tab-selected-edge);
+  border-radius: var(--tab-radius) var(--tab-radius) 0 0;
   color: var(--ink);
+}
+
+/* Paint into the lower inset without moving a single drag target. */
+.spark-tab--active::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: auto -9px -5px;
+  height: 8px;
+  background:
+    radial-gradient(circle at top left, transparent 7.5px, var(--tab-selected) 8px) left / 8px 8px no-repeat,
+    radial-gradient(circle at top right, transparent 7.5px, var(--tab-selected) 8px) right / 8px 8px no-repeat,
+    linear-gradient(var(--tab-selected) 0 0) bottom / calc(100% - 16px) 4px no-repeat;
+}
+
+.spark-tab:not(.spark-tab--active, :hover):has(+ .spark-tab:not(.spark-tab--active, :hover))::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  right: -3px;
+  height: 15px;
+  width: 1px;
+  background: color-mix(in oklab, var(--ink) 23%, transparent);
 }
 
 .spark-tab--dragging {
@@ -1063,31 +1068,18 @@ a { color: inherit; }
   outline-offset: 1px;
 }
 
-/* Group members move independently during reorder. Each carries its own
-   line through the 4px gap. Member offsets include the 1px tab border. */
-.spark-tab-group-chip::before,
-.spark-tab[data-tab-group]::before {
-  content: "";
+.spark-tab-group-line {
   position: absolute;
+  bottom: 0;
+  z-index: 3;
   height: 2px;
-  background: color-mix(in oklab, var(--tab-group-color) 65%, transparent);
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--tab-group-color) 76%, var(--panel));
   pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-out);
 }
-.spark-tab-group-chip::before {
-  bottom: calc((22px - var(--tab-h)) / 2 - 3px);
-  left: -4px;
-  right: -4px;
-  border-radius: 2px 0 0 2px;
-}
-.spark-tab[data-tab-group]::before {
-  bottom: -4px;
-  left: -1px;
-  right: -5px;
-}
-.spark-tab[data-group-last="true"]::before,
-.spark-tab-group-chip[data-collapsed="true"]::before {
-  border-top-right-radius: 2px;
-  border-bottom-right-radius: 2px;
+.spark-tabbar-scroll--reordering .spark-tab-group-line {
+  opacity: 0;
 }
 .spark-tab[data-tab-group][data-group-last="true"],
 .spark-tab-group-chip[data-collapsed="true"] {
@@ -1107,7 +1099,7 @@ a { color: inherit; }
   padding: 0 6px 0 8px;
   border: 0;
   border-radius: var(--radius-control);
-  background: transparent;
+  background: color-mix(in oklab, var(--tab-group-color) 9%, transparent);
   color: var(--tab-group-color);
   font-family: var(--font-sans);
   font-size: 11.5px;
@@ -1309,22 +1301,10 @@ a { color: inherit; }
   font-synthesis: style;
 }
 
-/* Preview (unpinned) editor tab: the italic label alone was too easy to miss,
-   so the whole chip signals the transient state — dashed edge, slightly
-   dimmed. Double-clicking the tab or editing the file pins it, and the chip
-   snaps to the solid resting/raised look. */
-.spark-tab[data-preview-editor="true"] {
-  border-style: dashed;
-  border-color: color-mix(in oklab, var(--ink) 24%, transparent);
-  background: transparent;
-}
-.spark-tab[data-preview-editor="true"]:hover:not(.spark-tab--active) {
-  border-color: color-mix(in oklab, var(--ink) 34%, transparent);
-}
-.spark-tab[data-preview-editor="true"].spark-tab--active {
-  border-style: dashed;
-  border-color: color-mix(in oklch, var(--accent) 55%, transparent);
-  background: color-mix(in oklch, var(--accent) 6%, var(--panel-2));
+/* Keep the temporary editor indicator clear of the group underline. */
+.spark-tab[data-preview-editor="true"] .spark-tab__label {
+  text-decoration: underline dashed var(--muted);
+  text-underline-offset: 3px;
 }
 
 /* Off-screen slides skip layout/paint entirely; `auto` remembers each slide's
@@ -1469,7 +1449,7 @@ a { color: inherit; }
   background: transparent;
   color: var(--muted);
   cursor: default;
-  opacity: 0;
+  opacity: .8;
   /* The tab row is draggable; its controls are not. Without this, a press that
      wobbles a pixel on the × starts a tab reorder instead of closing the tab. */
   -webkit-user-drag: none;
@@ -2756,6 +2736,9 @@ a { color: inherit; }
 .automation-models [role="listbox"] { overflow: auto; overscroll-behavior: contain; }
 .automation-models .automation-provider, .automation-models .automation-quiet { padding: 8px; font-size: 11px; color: var(--ink-dim); }
 .automation-models .automation-provider { font-weight: 600; padding-top: 12px; }
+/* A white page can sit directly below the tab strip even in dark themes. */
+html:not([data-glass="off"]) .spark-menu.tab-search,
+html:not([data-glass="off"]) .spark-tabbar-picker.spark-glass,
 html:not([data-glass="off"]) .spark-menu.automation-models,
 html:not([data-glass="off"]) .spark-menu.st-select-menu {
   background-color: color-mix(in srgb, var(--panel-2) 85%, transparent);

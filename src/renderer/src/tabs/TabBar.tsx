@@ -55,6 +55,13 @@ import { useTabTip, useTip } from "../components/tooltip/Tooltip";
 // the user genuinely lingers to drop "into" the target tab.
 const HOVER_ACTIVATE_MS = 350;
 
+// A guest finishing navigation can take focus while a menu is open.
+// Electron fires window blur even though the window is still focused.
+// Outside presses reach the host while the picker covers the guest.
+function guestFocusChange(event?: Event): boolean {
+  return event?.type === "blur" && document.hasFocus() && document.activeElement?.tagName === "WEBVIEW";
+}
+
 // TabBar is the strip at the top of the workspace pane. Visually similar
 // to a code editor's tab strip but with a kind-icon-prefixed label so it's
 // obvious at a glance that you're switching between Codara chat, an editor,
@@ -267,7 +274,9 @@ function TabBar({
   }, [openGroupMenuAtChip]);
   useEffect(() => {
     if (!groupMenu) return;
-    const close = () => closeGroupMenu(false);
+    const close = (event: Event) => {
+      if (!guestFocusChange(event)) closeGroupMenu(false);
+    };
     document.addEventListener("mousedown", close);
     window.addEventListener("blur", close);
     return () => {
@@ -284,7 +293,9 @@ function TabBar({
   // right-click elsewhere (the new contextmenu event replaces the state).
   useEffect(() => {
     if (!tabMenu) return;
-    const close = () => setTabMenu(null);
+    const close = (event?: Event) => {
+      if (!guestFocusChange(event)) setTabMenu(null);
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
     };
@@ -739,13 +750,17 @@ function TabBar({
     const el = scrollRef.current;
     if (!el) return;
     const onScroll = () => updateStripOverflow();
-    const resizeObserver = new ResizeObserver(updateStripOverflow);
+    const updateLayout = () => {
+      placeGroupLines(el);
+      updateStripOverflow();
+    };
+    const resizeObserver = new ResizeObserver(updateLayout);
     el.addEventListener("scroll", onScroll, { passive: true });
     resizeObserver.observe(el);
     for (const tab of el.querySelectorAll<HTMLElement>(STRIP_SLOT_SELECTOR)) {
       resizeObserver.observe(tab);
     }
-    updateStripOverflow();
+    updateLayout();
     const frame = window.requestAnimationFrame(updateStripOverflow);
     return () => {
       window.cancelAnimationFrame(frame);
@@ -780,7 +795,7 @@ function TabBar({
     updateStripOverflow();
     const frame = window.requestAnimationFrame(updateStripOverflow);
     return () => window.cancelAnimationFrame(frame);
-  }, [activeId, tabs.length, updateStripOverflow]);
+  }, [activeId, tabs.length, stripEntries.length, updateStripOverflow]);
 
   return (
     <div
@@ -848,6 +863,7 @@ function TabBar({
           : "spark-tabbar"
       }
     >
+      {tabs.length > 1 && <TabSearch key={workspaceId} tabs={tabs} activeId={activeId} onSelect={onSelect} />}
       <div
         ref={scrollRef}
         // The preview transforms must clear in the same commit as the order.
@@ -950,6 +966,10 @@ function TabBar({
             />
           );
         })}
+        {stripEntries.map((entry) => entry.kind === "group" && (
+          <span key={entry.group.id} data-group-line={entry.group.id} aria-hidden="true"
+            className="spark-tab-group-line" style={groupColorStyle(entry.group.color)} />
+        ))}
         {newTabDropActive && <NewTabDropZone />}
         <WindowGrip />
       </div>
@@ -1596,6 +1616,26 @@ function groupColorStyle(color: TabGroupColor | null): React.CSSProperties {
 
 const STRIP_SLOT_SELECTOR = "[data-tab-id], [data-tab-group-chip]";
 
+// Measure in scroll content coordinates. The active tab lifts and scales,
+// but its group line must stay still, including under the curved corners.
+function placeGroupLines(strip: HTMLElement) {
+  const lines = strip.querySelectorAll<HTMLElement>("[data-group-line]");
+  if (!lines.length) return;
+  const ends = new Map(Array.from(strip.querySelectorAll<HTMLElement>('[data-group-last="true"]'),
+    (tab) => [tab.dataset.tabGroup, tab]));
+  const bounds = new Map(Array.from(strip.querySelectorAll<HTMLElement>("[data-tab-group-chip]"), (chip) => {
+    const id = chip.dataset.tabGroupChip;
+    const end = ends.get(id) ?? chip;
+    return [id, { left: chip.offsetLeft - 4, right: end.offsetLeft + end.offsetWidth + 4 }];
+  }));
+  for (const line of lines) {
+    const box = bounds.get(line.dataset.groupLine);
+    if (!box) continue;
+    line.style.left = box.left + "px";
+    line.style.width = box.right - box.left + "px";
+  }
+}
+
 function chipSlotId(groupId: string): string {
   return `group:${groupId}`;
 }
@@ -1942,7 +1982,9 @@ function KindIcon({ tab, agents }: { tab: Tab; agents: TabAgents | null }) {
     }
     return <GlyphIcon glyph="❯" color={tab.color ?? "var(--accent-text)"} />;
   }
-  if (tab.kind === "preview") return <GlyphIcon glyph="◉" color="var(--accent-text)" />;
+  if (tab.kind === "preview") return <span style={{ display: "inline-flex", flex: "0 0 14px" }}>
+    <GlobeIcon size={13} />
+  </span>;
   if (tab.kind === "automations") {
     return (
       <span
@@ -2033,7 +2075,80 @@ function GlyphIcon({ glyph, color }: { glyph: string; color: string }) {
   );
 }
 
+function TabSearch({ tabs, activeId, onSelect }: Pick<Props, "tabs" | "activeId" | "onSelect">) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [cursor, setCursor] = useState(0);
+  const listId = React.useId();
+  const needle = query.trim().toLowerCase();
+  const matches = open ? tabs.filter(tab => !needle ||
+    [labelFor(tab), titleFor(tab, null), tab.group?.name].some(value => value?.toLowerCase().includes(needle))) : [];
+  const selected = Math.min(cursor, matches.length - 1);
+  const optionId = listId + "-" + selected;
+  useLayoutEffect(() => {
+    if (open && selected >= 0) document.getElementById(optionId)?.scrollIntoView({ block: "nearest" });
+  }, [open, optionId, query]);
+  function choose(tab: Tab) {
+    setOpen(false);
+    onSelect(tab.id);
+  }
+  return <>
+    <button ref={trigger} type="button" className="tab-search-trigger" title="Search tabs"
+      aria-label="Search tabs" aria-haspopup="dialog" aria-expanded={open}
+      onClick={() => { setOpen(!open); setQuery(""); setCursor(0); }}>
+      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </button>
+    <AnchoredMenu anchorRef={trigger} open={open} placement="below" className="spark-menu tab-search"
+      role="dialog" ariaLabel="Workspace tabs" onClose={reason => {
+        setOpen(false);
+        if (reason === "escape") trigger.current?.focus();
+      }}>
+      <input className="spark-input" data-menu-autofocus="" role="combobox" aria-label="Search open tabs"
+        aria-expanded="true" aria-controls={listId} aria-activedescendant={selected >= 0 ? optionId : undefined}
+        placeholder="Search tabs or groups…" value={query} onChange={event => {
+          setQuery(event.target.value);
+          setCursor(0);
+        }} onKeyDown={event => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === "Tab") { setOpen(false); trigger.current?.focus(); return; }
+          if (event.key === "Home" || event.key === "End") { event.stopPropagation(); return; }
+          if (!["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (!matches.length) return;
+          if (event.key === "Enter") choose(matches[selected]);
+          else setCursor((selected + (event.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length);
+        }} />
+      <div role="listbox" id={listId} aria-label="Open tabs">
+        {matches.map((tab, index) => {
+          const agents = tab.kind === "terminal" ? terminalTabAgents(tab) : null;
+          const label = labelFor(tab);
+          const title = titleFor(tab, agents);
+          const detail = [tab.group?.name, title !== label && title].filter(Boolean).join(" · ");
+          return <button key={tab.id} type="button" role="option" tabIndex={-1} id={listId + "-" + index}
+            className="spark-menu-item" aria-selected={index === selected} aria-current={tab.id === activeId}
+            onClick={() => choose(tab)}>
+            <KindIcon tab={tab} agents={agents} />
+            <span className="tab-search-title">{label}{detail && <small>{detail}</small>}</span>
+            {tab.id === activeId && <span aria-hidden="true">✓</span>}
+          </button>;
+        })}
+      </div>
+      {!matches.length && <div role="status">No matching tabs</div>}
+    </AnchoredMenu>
+  </>;
+}
+
 function labelFor(t: Tab): string {
+  // Local pages often share a long path prefix. Keep the full URL in search and the text tooltip.
+  if (t.kind === "preview" && t.title.startsWith("file://") && t.url.startsWith("file://")) {
+    try {
+      return decodeURIComponent(new URL(t.url).pathname.split("/").pop() || t.title);
+    } catch { return t.title; }
+  }
   if (t.kind === "terminal") return t.title || "terminals";
   if (t.kind === "automations") return t.title || "Automations";
   if (t.kind === "usage") return t.title || "Usage";

@@ -16,7 +16,7 @@ test("Source Control keeps work in place across Changes, Agents and GitHub", asy
   try {
     await writeFile(join(fixture.repo, "README.md"), "# widgets\n\nNotes.\n");
     // Enough loose new files for the Changes tab to scroll.
-    for (let i = 1; i <= 30; i += 1) {
+    for (let i = 1; i <= 50; i += 1) {
       await writeFile(join(fixture.repo, `note-${String(i).padStart(2, "0")}.md`), `${i}\n`);
     }
     app = await electron.launch({ args: ["."], env: fixture.env });
@@ -28,7 +28,7 @@ test("Source Control keeps work in place across Changes, Agents and GitHub", asy
 
     await test.step("Changes is the first tab and holds the files and the commit box", async () => {
       await expect(tab(page, "Changes")).toHaveAttribute("aria-selected", "true");
-      await expect(tab(page, "Changes")).toHaveAccessibleName("Changes, 31", { timeout: 15_000 });
+      await expect(tab(page, "Changes")).toHaveAccessibleName("Changes, 51", { timeout: 15_000 });
       await expect(page.getByTitle(/README\.md/).first()).toBeVisible();
       await expect(page.getByTestId("commit-box")).toBeVisible();
       await expect(page.getByTestId("git-sync-note")).toHaveText(/in sync/);

@@ -417,6 +417,8 @@ export default function AnchoredMenu({
     const observer =
       typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => measure());
     if (anchor && observer) observer.observe(anchor);
+    // Filtering or loading rows can change which side has enough room.
+    if (placement === "below" && menuRef.current) observer?.observe(menuRef.current);
     const boundary = boundaryRef?.current;
     if (boundary && observer) observer.observe(boundary);
 
@@ -437,7 +439,7 @@ export default function AnchoredMenu({
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", onScroll, true);
     };
-  }, [open, onClose, measure, anchorRef, boundaryRef, rows]);
+  }, [open, onClose, measure, anchorRef, boundaryRef, rows, placement]);
 
   if (!open) return null;
 

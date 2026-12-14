@@ -389,7 +389,13 @@ test("HTML file: chip and menu zoom, reload, developer tools, open in browser, c
     await expect(b.chip).toHaveText("100%", { timeout: 20_000 });
     await b.open();
     await b.row("Open in browser").click();
-    await expect(page.getByRole("tab").filter({ hasText: "file://" })).toBeVisible({ timeout: 15_000 });
+    const browserTab = page.locator('.spark-tab[aria-selected="true"]');
+    await expect(browserTab.locator(".spark-tab__label")).toHaveText("page.html", { timeout: 15_000 });
+    await page.getByRole("button", { name: "Search tabs", exact: true }).click();
+    await page.getByRole("combobox", { name: "Search open tabs" }).fill("file://");
+    const result = page.locator('.tab-search [aria-current="true"]');
+    await expect(result).toContainText("page.html");
+    await expect(result.locator("small")).toContainText("file://");
   } finally {
     await app.close();
   }

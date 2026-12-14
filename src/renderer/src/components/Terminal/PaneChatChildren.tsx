@@ -16,10 +16,14 @@ const labels: Record<PaneChatChild["status"], string> = {
   finished: "Finished", failed: "Failed", closed: "Closed",
 };
 
+function liveChild(row: PaneChatChild): boolean {
+  return !row.parent && (row.status === "starting" || row.status === "working" || row.status === "needs_you");
+}
+
 function sameChildren(a?: PaneChatChild[], b?: PaneChatChild[]): boolean {
   return a === b || !!a && !!b && a.length === b.length && a.every((row, i) => {
     const next = b[i];
-    return row.id === next.id && row.status === next.status && row.runtime === next.runtime && row.title === next.title &&
+    return row.id === next.id && row.parent === next.parent && row.status === next.status && row.runtime === next.runtime && row.title === next.title &&
       row.summary === next.summary && row.tabId === next.tabId && row.workspace === next.workspace &&
       row.paneId === next.paneId && row.workspaceId === next.workspaceId && row.depth === next.depth && row.model === next.model &&
       row.startedAt === next.startedAt && row.endedAt === next.endedAt;
@@ -128,6 +132,7 @@ function PaneChatChildren({ paneId, sessionId, runtime, chat }: PaneChatTarget &
   const [menu, setMenu] = useState<"roster" | "empty" | "delegate" | null>(null);
   const expanded = menu !== null;
   const delegating = menu === "delegate" || menu === "empty";
+  const [showRecent, setShowRecent] = useState(false);
   const [inspecting, setInspecting] = useState("");
   useEffect(() => {
     let cancelled = false;
@@ -138,8 +143,10 @@ function PaneChatChildren({ paneId, sessionId, runtime, chat }: PaneChatTarget &
       setSessions(previous => sameChildren(previous, current) ? previous : current);
       // Only an untouched empty form gives way to new arrivals. Closing
       // the last agent must not reopen that form or steal keyboard focus.
-      if (expanded && current.length) setMenu(view => view === "empty" ? "roster" : view);
-      timer = setTimeout(read, current.length ? 1200 : 2400);
+      if (expanded && current.some(row => row.parent || liveChild(row))) {
+        setMenu(view => view === "empty" ? "roster" : view);
+      }
+      timer = setTimeout(read, expanded || current.some(liveChild) ? 1200 : 2400);
     }
     void read();
     return () => { cancelled = true; clearTimeout(timer); };
@@ -160,7 +167,14 @@ function PaneChatChildren({ paneId, sessionId, runtime, chat }: PaneChatTarget &
     return () => clearInterval(timer);
   }, [expanded]);
   const parent = sessions.find(row => row.parent);
-  const count = sessions.length - Number(!!parent);
+  const live = sessions.filter(liveChild);
+  const recent = sessions.filter(row => !row.parent && !liveChild(row) && row.status !== "closed");
+  const count = live.length;
+  const roster = parent ? [parent, ...live] : live;
+  useEffect(() => {
+    if (!recent.length) setShowRecent(false);
+    if (menu === "roster" && !count && !parent && !(showRecent && recent.length) && ref.current) ref.current.open = false;
+  }, [menu, count, parent, showRecent, recent.length]);
   const label = count ? count + (count === 1 ? " subagent" : " subagents") : parent ? "Parent agent" : "Delegate";
   async function visit(id: string) {
     const roster = await window.spark.paneChat.children({ paneId, sessionId, runtime }).catch(() => []);
@@ -169,16 +183,14 @@ function PaneChatChildren({ paneId, sessionId, runtime, chat }: PaneChatTarget &
       getAgentBoardSources().navigate?.({ type: "terminal", workspaceId: row.workspaceId, tabId: row.tabId, paneId: row.paneId });
     }
   }
-  const active = sessions.filter(row => row.status === "starting" || row.status === "working").length;
-  const waiting = sessions.filter(row => row.status === "needs_you").length;
-  const failed = sessions.filter(row => row.status === "failed").length;
-  const current = chat && count ? sessions.find(row => row.status === "needs_you")
-    ?? sessions.find(row => row.status === "working" || row.status === "starting")
-    ?? sessions.find(row => !row.parent) : null;
+  const waiting = live.filter(row => row.status === "needs_you").length;
+  const active = count - waiting;
+  const current = chat ? live.find(row => row.status === "needs_you") ?? live[0] : null;
   return (
     <details className={"pane-delegates" + (count ? " pane-chat-children" : "")} ref={ref} onToggle={event => {
-      setMenu(event.currentTarget.open ? (sessions.length ? "roster" : "empty") : null);
+      setMenu(event.currentTarget.open ? (roster.length ? "roster" : "empty") : null);
       setInspecting("");
+      setShowRecent(false);
     }}
       onMouseDown={event => event.stopPropagation()}
       onPointerDown={event => event.stopPropagation()}
@@ -192,7 +204,7 @@ function PaneChatChildren({ paneId, sessionId, runtime, chat }: PaneChatTarget &
         }
       }}>
       <summary aria-label={label} aria-description={current ? current.title + " · " + labels[current.status] : undefined}
-        title={sessions.map(row => row.title + " · " + (row.parent ? "Parent" : labels[row.status])).join("\n") || label}>
+        title={roster.map(row => row.title + " · " + (row.parent ? "Parent" : labels[row.status])).join("\n") || label}>
         <svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" fill="none" strokeWidth="1.25" aria-hidden>
           <circle cx="4" cy="3" r="2" /><circle cx="12" cy="8" r="2" /><circle cx="4" cy="13" r="2" />
           <path d="M4 5v6M4 6q0 2 3 2h3" />
@@ -208,15 +220,19 @@ function PaneChatChildren({ paneId, sessionId, runtime, chat }: PaneChatTarget &
       </summary>
       {expanded && <ul className={chat ? "spark-glass--strong spark-overlay-surface" : "spark-glass"}>
         <li className="roster-head">{delegating ? "Delegate task" : "Agents"}
-          {!delegating && <><span>{active} working{failed ? " · " + failed + " failed" : ""}</span>
+          {!delegating && <><span>{[active && active + " working", waiting && waiting + " waiting"].filter(Boolean).join(" · ")}</span>
             <button type="button" onClick={() => setMenu("delegate")}>Delegate</button></>}
         </li>
-        {!delegating && !sessions.length && <li>No open subagents.</li>}
         {!delegating && (active > 0 || waiting > 0) && <li>Active subagents keep this session awake.</li>}
         {delegating && <Delegate target={{ paneId, sessionId, runtime }} onEdit={() => setMenu("delegate")} close={() => {
           if (ref.current) ref.current.open = false;
         }} />}
-        {sessions.map(({ id, runtime, title, status, summary, tabId, workspace, workspaceId, model,
+        {!!recent.length && <li>
+          <button type="button" aria-expanded={showRecent} onClick={() => setShowRecent(value => !value)}>
+            {showRecent ? "Hide recent tasks" : "Recent tasks"}
+          </button>
+        </li>}
+        {(showRecent ? [...roster, ...recent] : roster).map(({ id, runtime, title, status, summary, tabId, workspace, workspaceId, model,
           startedAt, endedAt, depth, parent }) => (
           <li key={id} data-agent-state={status} style={depth ? { marginInlineStart: Math.min(depth, 5) * 14 } : undefined}>
             <SessionAgentMark agent={runtime} size={14} />

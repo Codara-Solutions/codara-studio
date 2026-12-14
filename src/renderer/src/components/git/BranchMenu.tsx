@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { GitBranch, GitBranchList, GitOpResult } from "@shared/types";
+import AnchoredMenu from "../chat/composer/AnchoredMenu";
 import { InlineInput } from "../file-icons/InlineInput";
 import { BranchIcon, Caret, Count, Empty, GroupLabel, IconButton, Spinner } from "./git-ui";
 import "./source-control.css";
@@ -83,25 +84,6 @@ export default function BranchMenu({
     setBusy(null);
     setError(null);
   }, [cwd]);
-
-  // Dismiss the popover on outside click / Escape — same pattern the commit
-  // history menu uses. The opening click is stopped at the trigger so it never
-  // reaches this listener.
-  useEffect(() => {
-    if (!open) return undefined;
-    const onPointer = (e: MouseEvent): void => {
-      if (!rootRef.current?.contains(e.target as Node)) closeMenu();
-    };
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") closeMenu();
-    };
-    window.addEventListener("mousedown", onPointer);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", onPointer);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open, closeMenu]);
 
   // Run one branch mutation: lock the menu, surface failures inline, refresh on
   // success (which also bumps the panel-wide version via onChanged).
@@ -237,6 +219,7 @@ export default function BranchMenu({
       <button
         type="button"
         className="scm-branch-trigger"
+        aria-haspopup="dialog"
         aria-expanded={open}
         title={
           list.detached
@@ -287,26 +270,24 @@ export default function BranchMenu({
       {trailing}
       </div>
 
-      {open && (
-        <div
-          className="spark-glass"
-          style={{
-            position: "absolute",
-            top: "calc(100% + 4px)",
-            left: 6,
-            right: 6,
-            zIndex: 60,
-            borderRadius: 8,
-            overflow: "hidden",
-            display: "flex",
-            flexDirection: "column",
-            maxHeight: 420,
-          }}
-        >
+      <AnchoredMenu
+        open={open}
+        anchorRef={rootRef}
+        placement="below"
+        className="spark-glass scm-branch-menu"
+        role="dialog"
+        ariaLabel="Branches"
+        zIndex={200}
+        onClose={reason => {
+          closeMenu();
+          if (reason === "escape") rootRef.current?.querySelector<HTMLButtonElement>(".scm-branch-trigger")?.focus({ preventScroll: true });
+        }}
+      >
           {/* Filter / search */}
           <div style={{ padding: 8, borderBottom: "1px solid var(--rule)" }}>
             <input
-              autoFocus
+              data-menu-autofocus
+              aria-label="Filter branches"
               value={filter}
               placeholder="Filter branches…"
               spellCheck={false}
@@ -459,8 +440,7 @@ export default function BranchMenu({
               </FooterButton>
             )}
           </div>
-        </div>
-      )}
+      </AnchoredMenu>
     </div>
   );
 }

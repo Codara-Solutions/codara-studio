@@ -4,9 +4,10 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
 import { APP_THEME_IDS } from "../../src/shared/types";
-import { dispatchDrag, waitForStableLayout } from "./drag";
+import { dispatchDrag, settle, waitForStableLayout } from "./drag";
 import { mcpToolInPane, runInPane } from "./in-pane-mcp";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
@@ -289,6 +290,48 @@ test("an agent's tabs join its named group in its own workspace, across a reload
   }
 });
 
+test("tab search reaches an offscreen local page and stays inside a narrow window", async () => {
+  const fixture = await setup("codara-tab-search-", false);
+  let app: ElectronApplication | null = null;
+  try {
+    let page: Page;
+    ({ app, page } = await fixture.launch());
+    await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
+    await page.locator('button[aria-label="Toggle workspaces"]').click();
+    await page.locator('button[aria-label="Toggle right sidebar"]').click();
+    const names = ["Overview", "Typography", "Colors", "Release notes", "Shortcuts", "Account", "Settings",
+      "Activity", "Report", "Changes", "History", "Dashboard"];
+    const urls = await Promise.all(names.map(async name => {
+      const file = join(fixture.cwdA, name + ".html");
+      await writeFile(file, "<title>" + name + "</title>");
+      return pathToFileURL(file).href;
+    }));
+    await page.evaluate(urls => {
+      for (const url of urls) window.dispatchEvent(new CustomEvent("spark:open-browser-url", {
+        detail: { url, forceNew: true, background: true },
+      }));
+    }, urls);
+    const tabs = page.locator(".spark-tabbar-scroll .spark-tab");
+    await expect(tabs).toHaveCount(names.length + 1);
+    await tabs.filter({ hasText: "Release notes.html" }).click();
+    await page.mouse.move(10, 200);
+    if (process.env.CODARA_PROOF_DIR) await page.locator(".spark-tabbar").screenshot({
+      path: join(process.env.CODARA_PROOF_DIR, "busy.png"), animations: "disabled",
+    });
+    await page.setViewportSize({ width: 510, height: 380 });
+    const target = tabs.filter({ hasText: "Dashboard.html" });
+    await expect(target).not.toBeInViewport();
+    await page.getByRole("button", { name: "Search tabs", exact: true }).click();
+    await expect(page.locator(".tab-search")).toBeInViewport({ ratio: 1 });
+    await page.getByRole("combobox", { name: "Search open tabs" }).fill("dashboard");
+    await page.getByRole("option", { name: /Dashboard.html/ }).click();
+    await expect(target).toHaveAttribute("aria-selected", "true");
+    await expect(target).toBeInViewport({ ratio: 1 });
+  } finally {
+    await teardown(fixture, app);
+  }
+});
+
 test("the user groups, recolors, renames, folds, drags, ungroups and closes tab groups", async () => {
   test.setTimeout(150_000);
   const fixture = await setup("codara-tab-groups-user-", false);
@@ -315,7 +358,7 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
     await expect(page.locator('.spark-tabbar-scroll .spark-tab[aria-selected="true"]'))
       .toHaveCSS("background-color", "rgb(57, 57, 57)");
     await expect(page.locator('.spark-tabbar-scroll .spark-tab[aria-selected="false"]').first())
-      .toHaveCSS("background-color", "rgb(32, 32, 32)");
+      .toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     // A new group from the tab menu opens its editor, focused on the name.
     await page.locator(tab(p1)).click({ button: "right" });
     await page.getByRole("button", { name: "Add to new group", exact: true }).click();
@@ -341,40 +384,56 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
 
     await page.mouse.move(4, 4);
     await expect(page.locator(".spark-tab[data-tab-group]:not(.spark-tab--active)").first())
-      .toHaveCSS("background-color", "rgb(32, 32, 32)");
-    // The label is shorter than its tabs. Their group line has to meet
-    // across each gap without stepping up or down.
+      .toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    const line = page.locator(`[data-group-line="${review.id}"]`);
+    const checkLine = async () => {
+      await expect(line).toHaveCount(1);
+      await expect.poll(() => line.evaluate((el) => {
+        const strip = el.parentElement!;
+        const box = el.getBoundingClientRect();
+        const chip = strip.querySelector<HTMLElement>("[data-tab-group-chip]")!;
+        const last = strip.querySelector<HTMLElement>('[data-group-last="true"]') ?? chip;
+        const style = getComputedStyle(el);
+        return (el as HTMLElement).offsetLeft === chip.offsetLeft - 4 &&
+          (el as HTMLElement).offsetLeft + box.width === last.offsetLeft + last.offsetWidth + 4 &&
+          box.height === 2 && box.bottom === strip.getBoundingClientRect().bottom &&
+          style.pointerEvents === "none" && style.opacity === "1" &&
+          Number(style.zIndex) > Number(getComputedStyle(strip.querySelector(".spark-tab--active")!).zIndex);
+      })).toBe(true);
+    };
     for (const theme of APP_THEME_IDS) {
       await page.evaluate((id) => window.spark.preferences.set("theme", id), theme);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       const inactive = page.locator(".spark-tab[data-tab-group]:not(.spark-tab--active)").first();
-      await expect(inactive).toHaveCSS("border-radius", "6px");
+      await expect(inactive).toHaveCSS("border-radius", "9px");
       await expect.poll(() => page.locator(".spark-tabbar-scroll").evaluate((strip) => {
         const color = (selector: string) => getComputedStyle(strip.querySelector(selector)!).backgroundColor;
         const idle = color(".spark-tab[data-tab-group]:not(.spark-tab--active)");
-        return idle !== "rgba(0, 0, 0, 0)" && idle === color(".spark-tab:not([data-tab-group], .spark-tab--active)") &&
+        const active = strip.querySelector(".spark-tab--active")!;
+        const foot = getComputedStyle(active, "::after");
+        const separator = strip.querySelector(".spark-tab:not(.spark-tab--active):has(+ .spark-tab:not(.spark-tab--active))")!;
+        return getComputedStyle(separator, "::after").width === "1px" &&
+          foot.backgroundImage.includes("radial-gradient") && foot.pointerEvents === "none" &&
+          idle === "rgba(0, 0, 0, 0)" && idle === color(".spark-tab:not([data-tab-group], .spark-tab--active)") &&
           idle !== color(".spark-tab--active");
       }), { message: theme + " keeps each tab distinct inside the group" }).toBe(true);
-      const line = await page.locator(`[data-tab-group-chip="${review.id}"], [data-tab-group="${review.id}"]`).evaluateAll((nodes) =>
-        nodes.map((node) => {
-          const box = node.getBoundingClientRect();
-          const face = getComputedStyle(node);
-          const mark = getComputedStyle(node, "::before");
-          return {
-            left: box.left + parseFloat(face.borderLeftWidth) + parseFloat(mark.left),
-            right: box.right - parseFloat(face.borderRightWidth) - parseFloat(mark.right),
-            bottom: box.bottom - parseFloat(face.borderBottomWidth) - parseFloat(mark.bottom),
-            height: parseFloat(mark.height),
-          };
-        }),
-      );
-      expect(line).toHaveLength(4);
-      for (const [i, segment] of line.entries()) {
-        expect(segment.height).toBe(2);
-        expect(segment.bottom).toBe(line[0].bottom);
-        if (i > 0) expect(segment.left).toBeCloseTo(line[i - 1].right);
-      }
+      await checkLine();
+      if (process.env.CODARA_PROOF_DIR) await page.locator(".spark-tabbar").screenshot({
+        path: join(process.env.CODARA_PROOF_DIR, "tabs-" + theme + ".png"), animations: "disabled",
+      });
     }
+    await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
+    const original = await page.locator(".spark-tab--active").getAttribute("data-tab-id");
+    for (const [position, id] of Object.entries({ first: p1, middle: p2, last: term })) {
+      await page.locator(tab(id)).click();
+      await expect(page.locator(tab(id))).toHaveAttribute("aria-selected", "true");
+      await page.mouse.move(4, 4);
+      await checkLine();
+      if (process.env.CODARA_PROOF_DIR) await page.locator(".spark-tabbar").screenshot({
+        path: join(process.env.CODARA_PROOF_DIR, "selected-" + position + ".png"), animations: "disabled",
+      });
+    }
+    await page.locator(tab(original!)).click();
 
     // Recolor and rename from the chip's menu; both apply as they are made.
     await chip.click({ button: "right" });
@@ -391,6 +450,7 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
     await chip.click();
     await expect(chip).toHaveAttribute("aria-expanded", "false");
     await expect(chip.locator(".spark-tab-group-chip__count")).toHaveText("3");
+    await checkLine();
     for (const id of [p1, p2, term]) await expect(page.locator(tab(id))).toHaveCount(0);
     // Numbers follow the visible tabs, skipping the chip and its members.
     const visible = await stripIds(page);
@@ -398,6 +458,26 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
     await page.locator(tab(visible[0])).click();
     await page.keyboard.press(process.platform === "darwin" ? "Meta+2" : "Control+2");
     await expect(page.locator(tab(p3))).toHaveAttribute("aria-selected", "true");
+    await expect(chip).toHaveAttribute("aria-expanded", "false");
+    const search = page.getByRole("button", { name: "Search tabs", exact: true });
+    const input = page.getByRole("combobox", { name: "Search open tabs" });
+    await search.click();
+    await expect(input).toBeFocused();
+    await input.fill("no tab named this");
+    await expect(page.getByText("No matching tabs")).toBeVisible();
+    await input.press("Escape");
+    await expect(search).toBeFocused();
+    await search.click();
+    await input.fill("CODE REVIEW");
+    await expect(page.locator(".tab-search [role=option]")).toHaveCount(3);
+    await input.press("ArrowDown");
+    if (process.env.CODARA_PROOF_DIR) await page.locator(".tab-search").screenshot({
+      path: join(process.env.CODARA_PROOF_DIR, "search.png"),
+    });
+    await input.press("Enter");
+    await expect(input).toBeHidden();
+    await expect(page.locator(tab(p2))).toHaveAttribute("aria-selected", "true");
+    await chip.click();
     await expect(chip).toHaveAttribute("aria-expanded", "false");
     await chip.focus();
     await page.keyboard.press("Enter");
@@ -420,9 +500,12 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
     expect(review.members).toEqual([p1, p3, term]);
     await expectGroupsAdjacent(page);
 
+    await checkLine();
     // Ungroup keeps every tab where it was.
     const beforeUngroup = await stripIds(page);
     await chip.click({ button: "right" });
+    // The browser guest receives its hit-test regions on a compositor frame.
+    await settle(page);
     await page.getByRole("button", { name: /^Ungroup/ }).click();
     await expect(page.locator(".spark-tabbar-scroll [data-tab-group-chip]")).toHaveCount(0);
     expect(await stripIds(page)).toEqual(beforeUngroup);
@@ -434,9 +517,15 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
     await page.keyboard.type("Temp");
     await page.keyboard.press("Enter");
     await page.locator(tab(term)).click({ button: "right" });
+    await settle(page);
     await page.getByRole("button", { name: 'Add to "Temp"', exact: true }).click();
+    await expect(page.locator(tab(term))).toHaveAttribute("data-tab-group", /.+/);
     const temp = page.locator(".spark-tabbar-scroll [data-tab-group-chip]");
     await temp.click({ button: "right" });
+    // The guest page must not claim a press through the group menu.
+    const guest = page.locator("webview:visible").first();
+    await expect(guest).toHaveCSS("pointer-events", "none");
+    await settle(page);
     await page.getByRole("button", { name: "Close group", exact: true }).click();
     await expect(page.getByRole("alert")).toContainText("1 running terminal");
     await expect(page.locator(tab(term))).toBeVisible();
@@ -445,6 +534,7 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
     await expect(page.locator(tab(term))).toHaveCount(0);
     await expect(page.locator(".spark-tabbar-scroll [data-tab-group-chip]")).toHaveCount(0);
     for (const id of [p2, p3]) await expect(page.locator(tab(id))).toBeVisible();
+    await expect(guest).toHaveCSS("pointer-events", "auto");
   } finally {
     await teardown(fixture, app);
   }

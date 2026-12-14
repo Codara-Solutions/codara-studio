@@ -405,11 +405,37 @@
   white-space: nowrap;
 }
 
+.scm-repo-branch {
+  min-width: 0;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scm-repo-menu .spark-menu-item > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.scm-repo-menu,
+.scm-branch-menu {
+  width: max(248px, var(--anchored-trigger-width));
+  max-width: calc(100vw - 16px);
+  max-height: min(420px, var(--anchored-menu-room, 420px));
+  overscroll-behavior: contain;
+}
+
 .scm-repo-menu {
-  position: absolute;
-  top: 26px;
-  left: 8px;
-  z-index: 200;
+  overflow-y: auto;
+}
+
+.scm-branch-menu {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--radius-popover, 12px);
 }
 
 .scm-repo-note {
@@ -463,6 +489,8 @@
    adding room. */
 .scm-own-commit {
   position: relative;
+  /* The commit actions popover must paint above the translucent history labels. */
+  z-index: 1;
   isolation: isolate;
 }
 
