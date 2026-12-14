@@ -167,6 +167,7 @@ export default function AnchoredMenu({
     const anchor = anchorRef.current;
     if (!anchor) return;
     const rect = anchor.getBoundingClientRect();
+    menuRef.current?.style.setProperty("--anchored-trigger-width", rect.width + "px");
     placedAnchorRef.current = { top: rect.top, left: rect.left };
     // A boundary anchor can leave the boundary's box entirely without a scroll
     // or a window resize: dragging the rail's section divider shrinks the

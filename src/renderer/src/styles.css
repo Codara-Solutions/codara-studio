@@ -2750,11 +2750,26 @@ a { color: inherit; }
 }
 .spark-menu.automation-models {
   width: min(360px, calc(100vw - 24px)); display: flex; flex-direction: column;
-  max-height: min(420px, 45vh); padding: 7px; gap: 5px;
+  max-height: min(420px, var(--anchored-menu-room, 45vh)); padding: 7px; gap: 5px;
 }
 .automation-models input { flex-shrink: 0; width: 100%; height: 32px; }
 .automation-models [role="listbox"] { overflow: auto; overscroll-behavior: contain; }
 .automation-models .automation-provider, .automation-models .automation-quiet { padding: 8px; font-size: 11px; color: var(--ink-dim); }
+.automation-models .automation-provider { font-weight: 600; padding-top: 12px; }
+html:not([data-glass="off"]) .spark-menu.automation-models,
+html:not([data-glass="off"]) .spark-menu.st-select-menu {
+  background-color: color-mix(in srgb, var(--panel-2) 85%, transparent);
+}
+.automation-google-hint {
+  padding: 8px;
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-dim);
+  overflow: auto;
+}
+.automation-google-hint button { justify-self: start; color: var(--accent-text); }
 .automation-models [role="option"] {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 6px; width: 100%; padding: 8px;
   text-align: left; border: 0; font: inherit; font-size: 13px; color: var(--ink); border-radius: 7px;
@@ -3533,7 +3548,73 @@ a { color: inherit; }
 
 /* ── Text input & select shells ──────────────────────────────────────────────
    A recessed well (--well) reading as an inset field, with an accent focus
-   edge. The select keeps native chrome but normalizes the shell. */
+   edge. Single choice menus keep native selection and keyboard handling. */
+@supports (appearance: base-select) {
+  :where(select:not([multiple], [size])),
+  :where(select:not([multiple], [size]))::picker(select) {
+    appearance: base-select;
+  }
+  :where(select:not([multiple], [size])) {
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  :where(select:not([multiple], [size]))::picker-icon {
+    content: "";
+    flex: none;
+    width: 5px;
+    height: 5px;
+    border: solid var(--ink-dim);
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-1px) rotate(45deg);
+    margin-inline: auto 2px;
+  }
+  :where(select:not([multiple], [size]))::picker(select) {
+    min-width: min(anchor-size(width), calc(100vw - 20px));
+    max-width: min(460px, calc(100vw - 20px));
+    max-height: min(360px, 46vh);
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 5px;
+    margin-block: 4px;
+    border-radius: var(--radius-popover, 12px);
+    border: 1px solid var(--rule);
+    background: var(--panel-2);
+    color: var(--ink);
+    box-shadow: var(--shadow-2);
+    font: 12.5px/1.35 var(--font-sans);
+  }
+  html:not([data-glass="off"]) :where(select:not([multiple], [size]))::picker(select) {
+    background: var(--glass-specular), color-mix(in srgb, var(--panel-2) 85%, transparent);
+    backdrop-filter: blur(var(--glass-blur-read)) saturate(var(--glass-saturate-read));
+    border-color: var(--glass-border);
+    box-shadow: var(--glass-edge-lo), var(--glass-shadow);
+  }
+  :where(select:not([multiple], [size])) option {
+    gap: 10px;
+    padding: 7px 9px;
+    border-radius: var(--radius-control, 7px);
+    cursor: pointer;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  :where(select:not([multiple], [size])) option::checkmark {
+    order: 1;
+    margin-left: auto;
+    color: var(--accent-text);
+  }
+  :where(select:not([multiple], [size])) option:checked {
+    background: color-mix(in srgb, var(--accent-text) 10%, transparent);
+  }
+  :where(select:not([multiple], [size])) option:enabled:is(:hover, :focus-visible) {
+    background: color-mix(in srgb, var(--ink) 12%, transparent);
+    outline-offset: -2px;
+  }
+}
+
 .spark-input,
 .spark-select {
   height: 26px;
@@ -6987,9 +7068,13 @@ a { color: inherit; }
   font-family: var(--font-mono);
   font-size: 11.5px;
 }
-.st-select-option__label {
-  flex: none;
+.st-select-menu :is(.st-select-option__label, .st-select__detail) {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+.st-select-tick { margin-left: auto; color: var(--accent-text); }
 .st-select-trigger.is-open,
 .st-select-trigger:focus-visible {
   outline: none;
@@ -7011,20 +7096,22 @@ a { color: inherit; }
 .st-select__chevron.is-open {
   transform: rotate(180deg);
 }
-.st-select-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 20;
+.spark-menu.st-select-menu {
+  --st-faint: var(--ink-dim);
+  --st-line: var(--rule-soft);
+  min-width: min(max(180px, var(--anchored-trigger-width, 0px)), calc(100vw - 16px));
+  width: max-content;
+  max-width: min(440px, calc(100vw - 16px));
   display: flex;
   flex-direction: column;
   gap: 1px;
-  max-height: 300px;
+  max-height: min(340px, var(--anchored-menu-room, 45vh));
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .st-select-menu .spark-menu-item {
-  min-height: 28px;
+  flex-shrink: 0;
+  min-height: 30px;
   font-size: 12.5px;
 }
 .st-select-menu__group {

@@ -32,7 +32,13 @@
 .pane-delegates .agent-replies { white-space: pre-wrap; color: var(--ink); }
 .pane-delegates .agent-replies p { margin-top: 8px; }
 .pane-delegates [data-agent-state="failed"] strong, .pane-delegates [role="alert"] { color: var(--warn); }
-.pane-delegates .delegate-form label { display: grid; grid-template-columns: 56px 1fr; align-items: center; }
+.pane-delegates .delegate-form label { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center; }
+.pane-delegates .automation-model-trigger {
+  position: relative; text-align: left; text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
+  padding: 5px 24px 5px 8px; margin-bottom: 6px;
+}
+.pane-delegates .delegate-form [role="status"] { margin: 0 0 8px 56px; }
+.pane-delegates .delegate-form [role="status"] button { margin-left: 6px; }
 .pane-delegates :is(input, select, textarea) {
   font: inherit; margin-bottom: 6px; border-radius: 6px; padding: 5px 8px; color: var(--ink);
   background: var(--panel-2); border: 1px solid var(--rule); width: 100%; min-width: 0; box-sizing: border-box;

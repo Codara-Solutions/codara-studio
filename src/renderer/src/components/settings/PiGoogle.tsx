@@ -36,7 +36,7 @@ export function PiGoogle() {
   return (
     <SettingsSection
       title="Google AI Ultra in Pi"
-      description="Choose a Google profile for local Pi sessions that follow Studio accounts. Pick a Gemini model with /model in Pi. Reconnect after 7 days."
+      description="Antigravity and Pi use separate Google sign-ins. Connect an eligible Google AI Ultra account here for Gemini in Pi. Reconnect after 7 days."
       actions={<ActionButton quiet onClick={reload} disabled={!!busy}>Refresh</ActionButton>}
     >
       {state?.error && <InlineMessage role="alert" tone="danger">{state.error}</InlineMessage>}

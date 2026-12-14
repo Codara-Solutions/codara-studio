@@ -1,17 +1,19 @@
 import React from "react";
+import { piProviderLabel } from "@shared/pi-provider-label";
 import { HARNESS_LABELS, harnessEfforts, resolvePiModel } from "@shared/automation-harness";
 import type { AutomationHarness, LoomWorkerConfig, PiAutomationModel } from "@shared/types";
 import { PiModelPicker, usePiCatalog } from "./PiModelPicker";
+import { useAntigravityModels } from "../useAntigravityModels";
 import { Field } from "../FormKit";
 import { EFFORT_LABELS, WORKER_MODELS, workerEffortsFor } from "../worker-models";
 
 function modelsFor(harness?: AutomationHarness): Array<{ id: string; label: string }> {
   switch (harness) {
-    case "pi": return [];
+    case "pi":
+    case "antigravity": return [];
     case "claude": return WORKER_MODELS.filter((m) => m.id.startsWith("claude-"));
     case "codex": return WORKER_MODELS.filter((m) => m.id.startsWith("gpt-"));
     case "grok": return [{ id: "grok-4.6", label: "Grok 4.6" }];
-    case "antigravity": return [{ id: "gemini-4-hydrogen-medium", label: "Gemini 4 Hydrogen Medium" }];
     default: return WORKER_MODELS;
   }
 }
@@ -22,10 +24,13 @@ export function WorkerSettings({ worker, onChange, onPiModel }: {
   onChange: (patch: Partial<LoomWorkerConfig>) => void;
 }): React.ReactElement {
   const { harness, model, effort } = worker;
-  const models = modelsFor(harness);
+  const antigravity = harness === "antigravity";
+  const agy = useAntigravityModels(antigravity);
+  const models = antigravity ? agy.models : modelsFor(harness);
   // A custom ID may share a prefix with a suggestion. Keep the text box
   // mounted as that prefix is typed.
   const [custom, setCustom] = React.useState(false);
+  const choosing = antigravity && !model && !custom;
   const known = !custom && models.some((m) => m.id === model);
   const pi = harness === "pi";
   const catalog = usePiCatalog(pi);
@@ -58,10 +63,13 @@ export function WorkerSettings({ worker, onChange, onPiModel }: {
               effort: !row.efforts.length ? "medium" : row.efforts.includes(effort) ? effort
                 : row.efforts.includes("medium") ? "medium" : row.efforts[0],
             })} /> :
-          <select aria-label="Model" className="spark-select" value={known || !harness ? model : ""} onChange={(e) => {
-            setCustom(!e.target.value);
-            onChange({ model: e.target.value });
+          <select aria-label="Model" className="spark-select" value={choosing ? "choose" : known || !harness ? model : ""} onChange={(e) => {
+            const id = e.target.value;
+            setCustom(!id);
+            const level = antigravity && harnessEfforts("antigravity").find(level => id.endsWith("-" + level));
+            onChange({ model: id, ...(level ? { effort: level } : {}) });
           }}>
+            {choosing && <option value="choose" disabled>Choose model</option>}
             {!known && !harness && <option value={model}>{model}</option>}
             {models.map((m) => <option key={m.id} value={m.id} title={m.id}>{m.label}</option>)}
             {harness && <option value="">Custom model ID</option>}
@@ -76,18 +84,22 @@ export function WorkerSettings({ worker, onChange, onPiModel }: {
           </select>
         </Field>
       </div>
-      {!pi && !known && harness && (
+      {!pi && !known && !choosing && harness && (
         <Field label="Model ID">
           <input className="spark-input spark-mono" aria-label="Model ID" value={model}
             placeholder="Exact CLI model ID"
             onChange={(e) => { setCustom(true); onChange({ model: e.target.value }); }} />
         </Field>
       )}
+      {antigravity && agy.status && <div className="automation-quiet automation-worker__status">
+        <span role="status">{agy.status}</span>
+        {agy.refresh && <button type="button" className="spark-btn" onClick={agy.refresh}>Retry</button>}
+      </div>}
       {pi ? <div className="automation-quiet automation-worker__status">
         <span role="status">{catalog.error || (!catalog.models ? "Checking Pi models…"
           : !catalog.models.length ? "No models found. Connect a provider in Settings → Accounts."
           : model && !selected ? "This model is unavailable for the current Pi account."
-          : [selected?.provider, catalog.models.length === 1 ? "1 available model" : catalog.models.length + " available models"].filter(Boolean).join(" · "))}</span>
+          : [selected && piProviderLabel(selected.provider), catalog.models.length === 1 ? "1 available model" : catalog.models.length + " available models"].filter(Boolean).join(" · "))}</span>
         <button type="button" className="spark-btn" disabled={!catalog.models && !catalog.error} onClick={catalog.refresh}>Refresh models</button>
       </div> : <span className="automation-quiet">
         {harness === "antigravity" && known ? `${model}. ` : ""}

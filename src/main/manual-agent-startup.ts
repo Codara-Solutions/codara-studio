@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { validSessionModel } from "../shared/agent-sessions";
 import type { ShellInfo } from "@shared/types";
 
 const MAX_STARTUP_COMMAND_LENGTH = 8_192;
@@ -136,7 +137,8 @@ function delegatedStartup(tokens: string[]) {
     if (tokens[i++] !== "--session-id" || tokens[i++] !== marker[1]) return null;
   }
   if (tokens[i] === "--model") {
-    if (!SAFE_VALUE.test(tokens[i + 1] ?? "")) return null;
+    const model = tokens[i + 1] ?? "";
+    if (binary === "pi" ? !validSessionModel("pi", model) : !SAFE_VALUE.test(model)) return null;
     i += 2;
   }
   if (tokens[i] === (binary === "pi" ? "--thinking" : "--effort")) {

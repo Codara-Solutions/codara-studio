@@ -55,6 +55,7 @@ async function load() {
         'export * from "./src/main/session-inbox";',
         'export * from "./src/main/manual-agent-startup";',
         'export * from "./src/shared/pi-session-account";',
+        'export * from "./src/renderer/src/components/Terminal/delegate-models";',
       ].join("\n"),
     },
     bundle: true,
@@ -291,6 +292,31 @@ function tempDir() {
     assert.equal(sessions.parseDelegatedStartup(line + " && echo extra"), null);
     assert.throws(() => sessions.agentSessionCommand({ ...request, briefPath: privatePath + "\n" }), /safely/);
   }
+  const piModel = { id: "anthropic/Team/Example@v2[1m]:free", name: "Example", provider: "anthropic", efforts: ["minimal"] };
+  const piMatches = sessions.delegateMatches("pi", [piModel], "Claude Code example");
+  assert.deepEqual(piMatches.matches, [piModel]);
+  assert.equal(sessions.delegateMatches("pi", [piModel], "unknown-id").custom, false);
+  const piRequest = sessions.parseAgentSessionStart({ brief: "x", runtime: "pi", model: piModel.id, effort: "minimal" });
+  assert.equal(piRequest.model, piModel.id);
+  const piLine = sessions.agentSessionCommand({ ...piRequest, briefPath: privatePath, codexTrust: null });
+  assert.deepEqual(sessions.parsePiStartup(piLine).slice(0, 4), ["--model", piModel.id, "--thinking", "minimal"]);
+  for (const model of ["--flag", "provider/$(id)", "provider/model;other", "x".repeat(201)]) {
+    assert.match(sessions.parseAgentSessionStart({ brief: "x", runtime: "pi", model }), /plain model/);
+  }
+  assert.match(sessions.parseAgentSessionStart({ brief: "x", runtime: "claude", effort: "minimal" }), /effort must be/);
+  const codexRows = sessions.nativeDelegateModels("codex", [
+    { id: "claude-test", label: "Claude", provider: "anthropic" },
+    { id: "gpt-test", label: "Test", provider: "openai-codex", reasoning: true, thinkingLevels: ["minimal", "high"] },
+  ], []);
+  assert.deepEqual(codexRows.map(row => [row.id, row.efforts]), [["gpt-test", ["high"]]]);
+  const agyRows = sessions.nativeDelegateModels("antigravity", [], [
+    { id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)" },
+    { id: "claude-sonnet-5-5-high", label: "Claude Sonnet 5.5 (High)" },
+  ]);
+  assert.equal(sessions.delegateMatches("antigravity", agyRows, "4 neon").matches[0].id, "gemini-4-neon-xhigh");
+  assert.equal(sessions.delegateMatches("antigravity", agyRows, "sonnet 5.5").matches[0].id, "claude-sonnet-5-5-high");
+  assert.equal(sessions.delegateMatches("codex", codexRows, "stand-in-codex").custom, true);
+  assert.equal(sessions.delegateMatches("codex", codexRows, "--flag").custom, false);
   assert.match(sessions.parseAgentSessionStart({ brief: "x", runtime: "claude", effort: "huge" }), /effort must be/);
   for (const model of ["--dangerously-skip-permissions", "a b", "a;b", "$(x)", "a'b", ""]) {
     assert.equal(typeof sessions.parseAgentSessionStart({ brief: "x", runtime: "claude", model }), "string", model);

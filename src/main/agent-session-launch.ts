@@ -1,13 +1,10 @@
 import { win32 } from "node:path";
 import {
-  AGENT_SESSION_BRIEF_MAX_CHARS, AGENT_SESSION_EFFORTS, AGENT_SESSION_RUNTIMES, type AgentSessionRuntime,
+  AGENT_SESSION_BRIEF_MAX_CHARS, AGENT_SESSION_EFFORTS, AGENT_SESSION_RUNTIMES, validSessionModel, type AgentSessionRuntime,
 } from "@shared/agent-sessions";
 import { agentSessionBriefPrompt, AGENT_SESSION_TITLE_MAX } from "./agent-sessions";
 import { parseDelegatedStartup } from "./manual-agent-startup";
 import { standingTerminalArgv } from "./orchestration/standing-terminals";
-
-// The value lands in a shell line, quoted: a leading dash would still read as a flag.
-const SAFE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/+[\]-]{0,127}$/;
 
 export interface AgentSessionStartRequest {
   brief: string;
@@ -28,18 +25,12 @@ export function parseAgentSessionStart(params: Record<string, unknown>): AgentSe
   if (!AGENT_SESSION_RUNTIMES.includes(runtime as AgentSessionRuntime)) {
     return `runtime must be one of ${AGENT_SESSION_RUNTIMES.join(", ")}`;
   }
-  if (model !== undefined && model !== null && (typeof model !== "string" || !SAFE_MODEL.test(model))) {
+  if (model != null && (typeof model !== "string" || !validSessionModel(runtime as AgentSessionRuntime, model))) {
     return "model must be a plain model name";
   }
-  if (typeof model === "string" && runtime !== "claude" && runtime !== "codex" && /[\[\]]/.test(model)) {
-    return "model must be a plain model name";
-  }
-  if (
-    effort !== undefined &&
-    effort !== null &&
-    !AGENT_SESSION_EFFORTS.includes(effort as (typeof AGENT_SESSION_EFFORTS)[number])
-  ) {
-    return `effort must be one of ${AGENT_SESSION_EFFORTS.join(", ")}`;
+  const efforts: readonly string[] = runtime === "pi" ? ["minimal", ...AGENT_SESSION_EFFORTS] : AGENT_SESSION_EFFORTS;
+  if (effort != null && (typeof effort !== "string" || !efforts.includes(effort))) {
+    return `effort must be one of ${efforts.join(", ")}`;
   }
   if (runtime === "grok" && (effort === "xhigh" || effort === "max")) {
     return "Grok accepts low, medium or high effort";
@@ -100,7 +91,7 @@ export function agentSessionCommand(input: {
     const { runtime, model, effort, briefPath } = input;
     const args = [runtime === "antigravity" ? "agy" : runtime];
     if (runtime === "grok") args.push("--session-id", win32.basename(briefPath, ".md").slice(3));
-    if (model) args.push("--model", model);
+    if (model) args.push("--model", shellWord(model, "linux"));
     if (effort) args.push(runtime === "pi" ? "--thinking" : "--effort", effort);
     args.push(runtime === "antigravity" ? "-i" : "--", shellQuote(agentSessionBriefPrompt(briefPath), "linux"));
     const command = args.join(" ");

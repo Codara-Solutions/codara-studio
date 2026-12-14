@@ -54,6 +54,53 @@ async function main() {
     const cli = require(outfile);
     const A = globalThis.__AGY;
 
+    // The model probe shares the CLI's read-only status path. No workspace,
+    // stdin, stderr or arbitrary output becomes a model choice.
+    if (process.platform !== "win32") {
+      const agy = path.join(dir, "fake agy");
+      const handlers = new Map();
+      cli.registerAntigravityIpc((channel, handle) => handlers.set(channel, handle));
+      const models = handlers.get("antigravity:models");
+      const before = { ...process.env };
+      try {
+        process.env.SPARK_E2E_BACKGROUND = "1";
+        process.env.HOME = dir;
+        delete process.env.CODARA_E2E_BIN_AGY;
+        assert.deepEqual(await models(), []);
+        process.env.CODARA_E2E_BIN_AGY = "relative/agy";
+        assert.deepEqual(await models(), []);
+        process.env.CODARA_E2E_BIN_AGY = agy;
+        fs.writeFileSync(agy, `#!/usr/bin/env node
+const fs = require("node:fs");
+if (process.cwd() !== fs.realpathSync(process.env.HOME) ||
+    JSON.stringify(process.argv.slice(2)) !== '["models"]' || fs.readFileSync(0, "utf8")) process.exit(1);
+fs.appendFileSync("probes", "1");
+console.error("stderr\\tNot a model");
+console.log("gemini-4-neon-xhigh\\tGemini 4 Neon (XHigh)\\r");
+console.log("gemini-4-neon-xhigh\\tDuplicate");
+console.log("claude-sonnet-5-5-high\\tClaude Sonnet 5.5 (High)");
+console.log("unexpected output");
+console.log("unknown\\tUnexpected\\tcolumn");
+console.log("--flag\\tInvalid");
+console.log("other\\tUnreadable\\x1b[2K");
+`, { mode: 0o700 });
+        const [first, second] = await Promise.all([models(), models()]);
+        assert.deepEqual(first, [
+          { id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)" },
+          { id: "claude-sonnet-5-5-high", label: "Claude Sonnet 5.5 (High)" },
+        ]);
+        assert.deepEqual(first, second);
+        assert.equal(fs.readFileSync(path.join(dir, "probes"), "utf8"), "1");
+        fs.writeFileSync(agy, "#!/usr/bin/env node\nconsole.log('unavailable\\tUnavailable'); process.exitCode = 1;");
+        assert.deepEqual(await models(), []);
+      } finally {
+        for (const key of ["HOME", "SPARK_E2E_BACKGROUND", "CODARA_E2E_BIN_AGY"]) {
+          if (before[key] === undefined) delete process.env[key];
+          else process.env[key] = before[key];
+        }
+      }
+    }
+
     // ── Install lookup ──
     assert.deepEqual(await cli.antigravityStatus(), { installed: false, onPath: false, dir: null });
     assert.equal(A.lookups, 1);
