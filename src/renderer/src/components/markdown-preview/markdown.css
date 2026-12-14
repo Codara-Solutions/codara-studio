@@ -308,6 +308,65 @@
   font-weight: 700;
 }
 
+.spark-markdown[data-reading-style="reader"] {
+  --reader-link: color-mix(in oklab, var(--ink) 57%, var(--warn));
+  font: 18px/1.72 Georgia, "Liberation Serif", serif;
+  max-width: 760px;
+}
+.spark-markdown[data-reading-style="reader"] :is(h1, h2, h3) {
+  font-weight: 400;
+  letter-spacing: -0.02em;
+}
+.spark-markdown[data-reading-style="reader"] blockquote {
+  background: transparent;
+  padding: 0.1em 1em;
+  border-left: 2px solid var(--reader-link);
+  color: var(--reader-link);
+  font-style: italic;
+}
+.spark-markdown[data-reading-style="reader"] th {
+  border-radius: 0;
+  background: transparent;
+  border-bottom: 1px solid var(--rule);
+}
+
+.spark-markdown[data-reading-style="technical"] {
+  --reader-link: color-mix(in oklab, var(--ink) 50%, var(--ok));
+  font-size: 13.5px;
+  line-height: 1.55;
+  max-width: 940px;
+}
+.spark-markdown[data-reading-style="technical"] h1 {
+  font-size: 1.85em;
+  padding-bottom: 0.55em;
+  border-bottom: 1px solid var(--rule-soft);
+}
+.spark-markdown[data-reading-style="technical"] h2 {
+  margin: 2em 0 0.85em;
+  font-size: 0.94em;
+  color: var(--reader-link);
+  text-transform: uppercase;
+  letter-spacing: 0.075em;
+}
+.spark-markdown[data-reading-style="technical"] blockquote {
+  background: transparent;
+  padding: 0.75em 0;
+  border: 0;
+  border-block: 1px solid color-mix(in oklab, var(--reader-link) 30%, transparent);
+  border-radius: 0;
+  color: var(--reader-link);
+}
+.spark-markdown[data-reading-style="technical"] :is(pre, table) {
+  border: 1px solid var(--rule-soft);
+  border-radius: 7px;
+}
+.spark-markdown[data-reading-style="technical"] :is(th, td) {
+  padding: 6px 9px;
+}
+.spark-markdown[data-reading-style="technical"] tbody tr:nth-child(even) {
+  background: color-mix(in oklab, var(--ink) 3%, transparent);
+}
+
 /* The frame holds the outline (View, Outline) beside the scrolling text. */
 .spark-markdown-frame {
   display: flex;

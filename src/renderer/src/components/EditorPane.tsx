@@ -837,6 +837,10 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     fullscreen: fullscreenOffered ? fullscreen : null,
     wrap: codeVisible ? { on: wrapOn, chord: wrapChord } : null,
     outline: isMarkdown && previewVisible ? outlineOn : null,
+    readingStyle: isMarkdown && previewVisible ? {
+      value: preferences.markdownStyle,
+      set: style => void setPreference("markdownStyle", style),
+    } : undefined,
     // A page over SSH has no preview to show at other widths.
     responsive: htmlResponsiveOffered ? responsiveOn : null,
     findChord: FIND_CHORD,
@@ -1060,7 +1064,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         )}
         {doc.status === "ready" && isMarkdown && secretKnown && viewMode === "preview" && (
           <Suspense fallback={null}>
-            <MarkdownPreview key={path} text={doc.content} basePath={path} outline={outlineOn} />
+            <MarkdownPreview key={path} text={doc.content} basePath={path} outline={outlineOn} readingStyle={preferences.markdownStyle} />
           </Suspense>
         )}
         {doc.status === "ready" && isCsv && secretKnown && (
