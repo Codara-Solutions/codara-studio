@@ -1,4 +1,4 @@
-// The small dial the status-bar meters and the popover's cards share.
+// The small dial in each status-bar meter.
 export function MiniRing({ value, color }: { value: number | null; color: string }) {
   const radius = 5;
   const circumference = 2 * Math.PI * radius;

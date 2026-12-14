@@ -4,7 +4,6 @@ import { getAgentBoardSources, useAgentBoardSources } from "../agent-board/agent
 import { RuntimeMark, CodaraMark, type BrandRuntime } from "../BrandMarks";
 import { focusJumpTargetWhenReady } from "../jump/focus-target";
 import { paneOverlaysSnapshot } from "../Terminal/paneOverlays";
-import { MiniRing } from "./MiniRing";
 import {
   describeGroup,
   formatBytes,
@@ -33,11 +32,11 @@ import "./system-activity.css";
 // What is using the machine: one list, heaviest first, of Codara's panes, what
 // closed panes left running, Codara itself and other apps. CPU reads as a share
 // of the whole machine, the scale of the total, so the rows add up to it. The
-// title-bar meter that was pressed picks the resource; the machine totals sit
-// small in the tabs. The meters own polling and history, so this only draws.
+// status-bar meter that was pressed picks the resource. The meters own
+// polling and history, so this only draws.
 
-const WIDTH = 420;
-const CHART_HEIGHT = 30;
+const WIDTH = 446;
+const CHART_HEIGHT = 50;
 const HISTORY_GAP_MS = 6_000;
 const PROCESSES_SHOWN = 4;
 const APPS_SHOWN = 5;
@@ -92,7 +91,6 @@ function factsFor(snapshot: SystemResourceSnapshot, resource: SystemResource): s
   if (resource === "memory") {
     return [
       join([
-        `of ${formatBytes(snapshot.ramTotalBytes)}`,
         `${formatBytes(snapshot.ramAvailableBytes)} available`,
         snapshot.ramCachedBytes !== null && `${formatBytes(snapshot.ramCachedBytes)} cache`,
         (snapshot.memoryPressurePercent ?? 0) >= 1 && `${formatPercent(snapshot.memoryPressurePercent)} stalled`,
@@ -103,11 +101,11 @@ function factsFor(snapshot: SystemResourceSnapshot, resource: SystemResource): s
     if (snapshot.swapTotalBytes === null) return ["Swap is not reported on this system"];
     return [
       join([
-        `of ${formatBytes(snapshot.swapTotalBytes)}`,
+        snapshot.swapTotalBytes === 0 && "Swap is disabled",
         snapshot.swapInBytesPerSecond !== null && `in ${formatRate(snapshot.swapInBytesPerSecond)}`,
         snapshot.swapOutBytesPerSecond !== null && `out ${formatRate(snapshot.swapOutBytesPerSecond)}`,
       ]),
-    ];
+    ].filter(Boolean);
   }
   if (snapshot.gpus.length === 0) return [snapshot.gpuUnavailableReason ?? "No GPU found"];
   return snapshot.gpus.map((gpu) =>
@@ -139,68 +137,84 @@ function segmentsOf(series: SeriesPoint[]): SeriesPoint[][] {
   return segments;
 }
 
-/** The last minute of the resource's machine total, newest at the right. */
-function Chart({ series, now, color, label }: { series: SeriesPoint[]; now: number; color: string; label: string }) {
+/** Fill the chart with the history collected so far, up to a minute. */
+function Chart({ series, now, color, label, percent }: {
+  series: SeriesPoint[]; now: number; color: string; label: string; percent: number | null;
+}) {
   const width = 300;
+  const gradient = useId();
   const height = CHART_HEIGHT;
-  const [hover, setHover] = useState<SeriesPoint | null>(null);
-  const start = now - HISTORY_WINDOW_MS;
-  const x = (at: number) => ((at - start) / HISTORY_WINDOW_MS) * width;
-  const y = (value: number) => height - 1 - (Math.min(100, Math.max(0, value)) / 100) * (height - 3);
+  const [cursor, setCursor] = useState<number | null>(null);
+  const duration = Math.max(1, Math.min(HISTORY_WINDOW_MS, now - series[0].at));
+  const period = duration === HISTORY_WINDOW_MS ? "Last minute" : duration < 1000 ? "Now" : `Last ${Math.round(duration / 1000)} s`;
+  const start = now - duration;
+  const x = (at: number) => ((at - start) / duration) * (width - 6);
+  const y = (value: number) => height - 3 - (Math.min(100, Math.max(0, value)) / 100) * (height - 6);
   const paths = segmentsOf(series.filter((point) => point.at >= start - 2_000)).map((segment) => {
     const line = segment.map((point, index) => `${index === 0 ? "M" : "L"}${x(point.at).toFixed(1)},${y(point.value).toFixed(1)}`).join("");
     const first = segment[0];
     const last = segment[segment.length - 1];
     return { line, area: `${line}L${x(last.at).toFixed(1)},${height}L${x(first.at).toFixed(1)},${height}Z` };
   });
-  const values = series.map((point) => point.value);
-  const summary =
-    values.length > 0
-      ? `${label} over the last minute: ${Math.round(Math.min(...values))}% to ${Math.round(Math.max(...values))}%`
-      : `${label}: no readings yet`;
+  const current = series[series.length - 1];
+  const values = series.filter(point => point.at >= start).map(point => point.value);
+  const summary = `${label} · ${period} · ${formatPercent(Math.min(...values))} to ${formatPercent(Math.max(...values))}`;
+  let hover: SeriesPoint | null = null;
+  if (cursor !== null) {
+    const at = start + cursor * duration;
+    for (const point of series) {
+      const distance = Math.abs(point.at - at);
+      if (point.at >= start && distance < 3_000 && (!hover || distance < Math.abs(hover.at - at))) hover = point;
+    }
+  }
   const onPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
-    const at = start + ((event.clientX - box.left) / box.width) * HISTORY_WINDOW_MS;
-    let nearest: SeriesPoint | null = null;
-    for (const point of series) {
-      if (!nearest || Math.abs(point.at - at) < Math.abs(nearest.at - at)) nearest = point;
-    }
-    setHover(nearest && Math.abs(nearest.at - at) < 3_000 ? nearest : null);
+    setCursor(Math.min(1, ((event.clientX - box.left) / box.width) * width / (width - 6)));
   };
   return (
-    <div className="sa-chart" style={{ height }}>
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        preserveAspectRatio="none"
-        role="img"
-        aria-label={summary}
-        onPointerMove={onPointerMove}
-        onPointerLeave={() => setHover(null)}
-      >
-        <line className="sa-chart__base" x1="0" x2={width} y1={height - 0.5} y2={height - 0.5} />
-        {paths.map((path, index) => (
-          <g key={index}>
-            <path d={path.area} fill={color} opacity={0.12} />
-            <path
-              d={path.line}
-              fill="none"
-              stroke={color}
-              strokeWidth={1.75}
-              strokeLinejoin="round"
-              strokeLinecap="round"
-              vectorEffect="non-scaling-stroke"
-            />
-          </g>
-        ))}
+    <div className="sa-trend">
+      <div className="sa-chart" style={{ height }}>
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          preserveAspectRatio="none"
+          role="img"
+          aria-label={summary}
+          onPointerMove={onPointerMove}
+          onPointerLeave={() => setCursor(null)}
+        >
+          <defs>
+            <linearGradient id={gradient} x2="0%" y2="100%">
+              <stop stopColor={color} stopOpacity=".35" />
+              <stop offset="1" stopColor={color} stopOpacity=".02" />
+            </linearGradient>
+          </defs>
+          <line x2={width} y1={height / 2} y2={height / 2} stroke="currentColor" strokeDasharray="4 6" opacity=".22" />
+          {paths.map((path, index) => (
+            <g key={index}>
+              <path d={path.area} fill={`url(#${gradient})`} />
+              <path
+                d={path.line}
+                fill="none"
+                stroke={color}
+                strokeWidth={1.75}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            </g>
+          ))}
+          <ellipse cx={x(current.at)} cy={y(current.value)} rx="5" ry="2.75" fill={color} />
+          {hover ? (
+            <line className="sa-chart__cursor" x1={x(hover.at)} x2={x(hover.at)} y1={0} y2={height} vectorEffect="non-scaling-stroke" />
+          ) : null}
+        </svg>
         {hover ? (
-          <line className="sa-chart__cursor" x1={x(hover.at)} x2={x(hover.at)} y1={0} y2={height} vectorEffect="non-scaling-stroke" />
+          <span className="sa-chart__readout">
+            {Math.round(hover.value)}% · {Math.max(0, Math.round((now - hover.at) / 1000))} s ago
+          </span>
         ) : null}
-      </svg>
-      {hover ? (
-        <span className="sa-chart__readout">
-          {Math.round(hover.value)}% · {Math.max(0, Math.round((now - hover.at) / 1000))} s ago
-        </span>
-      ) : null}
+      </div>
+      <span>{period}{percent != null && ` · ${formatPercent(percent)}`}</span>
     </div>
   );
 }
@@ -460,9 +474,15 @@ function Rows({
   return (
     <>
       {busy.length > 0 ? (
-        <ul className="sa-rows" aria-label={`Everything by ${label}`}>
-          {busy.map(row)}
-        </ul>
+        <>
+          <div className="sa-ranking">
+            <span>Apps and sessions</span>
+            <span>{resource === "gpu" ? "Video memory" : label} ↓</span>
+          </div>
+          <ul className="sa-rows" aria-label={`Everything by ${label}`}>
+            {busy.map(row)}
+          </ul>
+        </>
       ) : NOTHING_USES[resource] ? (
         <p className="sa-note">{NOTHING_USES[resource]}</p>
       ) : null}
@@ -522,6 +542,9 @@ export default function SystemActivityPopover({
     [snapshot.processes, panes, sources.workspaces],
   );
   const tabsId = useId();
+  const capacity = resource === "memory" ? snapshot.ramTotalBytes : resource === "swap" ? snapshot.swapTotalBytes : null;
+  const percent = totalPercent(snapshot, resource);
+  const series = seriesOf(history, HISTORY[resource]);
   const width = Math.min(WIDTH, window.innerWidth - 16);
   const left = Math.min(Math.max(8, anchor.right - width), Math.max(8, window.innerWidth - width - 8));
   const bottom = window.innerHeight - anchor.top + 6;
@@ -562,30 +585,30 @@ export default function SystemActivityPopover({
             role="tab"
             className="sa-tab"
             data-resource={option}
+            title={`${RESOURCE_LABELS[option]} · ${totalText(snapshot, option)}`}
             aria-selected={resource === option}
             aria-controls={`${tabsId}-panel`}
             tabIndex={resource === option ? 0 : -1}
             onClick={() => onResource(option)}
           >
-            <MiniRing value={totalPercent(snapshot, option)} color={COLORS[option]} />
             <span className="sa-tab__label">{RESOURCE_LABELS[option]}</span>
-            <span className="sa-tab__value sa-num">{totalText(snapshot, option)}</span>
           </button>
         ))}
       </div>
       <div id={`${tabsId}-panel`} className="system-activity__panel" role="tabpanel" aria-labelledby={`${tabsId}-${resource}`}>
         <div className="sa-overview">
-          <Chart
-            series={seriesOf(history, HISTORY[resource])}
-            now={snapshot.sampledAt}
-            color={COLORS[resource]}
-            label={`${RESOURCE_LABELS[resource]} total`}
-          />
-          {factsFor(snapshot, resource).map((line, index) => (
-            <p key={index} className="sa-facts">
-              {line}
-            </p>
-          ))}
+          <div className="sa-total">
+            <strong>{totalText(snapshot, resource)}</strong>
+            {capacity != null && capacity > 0 && <span> / {formatBytes(capacity)}</span>}
+            {resource === "gpu" && percent != null && <span> GPU load</span>}
+            {factsFor(snapshot, resource).map((line, index) => (
+              <p key={index} className="sa-facts" title={line}>{line}</p>
+            ))}
+          </div>
+          {percent != null && series.length > 0 && <Chart
+            series={series} now={snapshot.sampledAt} color={COLORS[resource]}
+            label={`${RESOURCE_LABELS[resource]} total`} percent={capacity ? percent : null}
+          />}
         </div>
         <MemoryWarning snapshot={snapshot} resource={resource} onResource={onResource} />
         <div className="system-activity__rows">
