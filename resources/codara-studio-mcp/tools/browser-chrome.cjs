@@ -14,7 +14,7 @@ module.exports = {
       rpc: "preview.chrome",
       annotations: { openWorld: true },
       description:
-        "The user's own browser via the Codara extension: status (connection, shared tabs), open a URL in a grouped new tab, close a tab an agent opened or the user shared, or activate a shared tab. All tools take chrome: and firefox: tabIds.",
+        "The user's own browser via the Codara extension: status (connection, shared tabs), open a URL in a grouped new tab, close a tab an agent opened or the user shared, or activate a shared tab. All tools take chrome:/firefox: tabIds.",
       inputSchema: {
         type: "object",
         required: ["action"],
