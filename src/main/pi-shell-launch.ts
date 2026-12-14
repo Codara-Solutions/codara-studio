@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { realpath } from "node:fs/promises";
 import { constants } from "node:os";
@@ -6,6 +6,9 @@ import { isAbsolute, join } from "node:path";
 import { codaraPiAccountRootDir, inspectPiProfileStatus } from "./orchestration/pi-account-auth-store";
 import { PiAccountProfileRegistry } from "./orchestration/pi-account-profiles";
 import { piPackageRootsForBinary, resolveInstalledPiRuntime } from "./orchestration/pi-runtime";
+import { promisify } from "node:util";
+import { activePiGoogleDir } from "./pi-google-profile";
+import { codaraHomeDir } from "./orchestration/codara-managed-cli-roots";
 import { currentPiGrant, preparePiLogin, readObject } from "./pi-login-snapshot";
 
 // The app's full inspection can also reconcile deletions and expired grants.
@@ -14,16 +17,42 @@ async function activeProfiles(only?: string) {
   const root = codaraPiAccountRootDir();
   const snapshot = await new PiAccountProfileRegistry(root).snapshot();
   snapshot.profiles = snapshot.profiles.filter((profile) =>
-    (!only || profile.provider === only) && (profile.provider === "openai-codex" || profile.provider === "xai") &&
+    (!only || profile.provider === only) &&
     profile.id === snapshot.defaults[profile.provider] && profile.identityFingerprint);
   const statuses = await Promise.all(snapshot.profiles.filter((profile) => profile.cora !== "none")
     .map((profile) => inspectPiProfileStatus(root, profile)));
   return { snapshot, statuses };
 }
 
+async function googleGrant() {
+  const dir = await activePiGoogleDir(codaraHomeDir());
+  if (!dir) return null;
+  const read = async () => {
+    const value = (await readObject(join(dir, "auth.json")))?.["google-ai-ultra"];
+    if (!value || typeof value !== "object" || !("type" in value) || value.type !== "oauth" ||
+        !("access" in value) || typeof value.access !== "string" || !value.access ||
+        !("expires" in value) || typeof value.expires !== "number" || !("dpopKey" in value) || !value.dpopKey) return null;
+    return { type: "oauth", access: value.access, expires: value.expires, refresh: "" };
+  };
+  let grant = await read();
+  if (grant && grant.expires <= Date.now() + 300_000) {
+    // Only the installed Pi knows its Google client and proof key. Let it
+    // refresh under its own credential lock, keeping those out of the pane.
+    const entry = process.argv[1];
+    if (!entry || !isAbsolute(entry)) return null;
+    await promisify(execFile)(process.execPath, [entry, "auth", "check", "--provider", "google-ai-ultra"], {
+      cwd: dir, env: { ...process.env, PI_CODING_AGENT_DIR: dir }, timeout: 20_000, windowsHide: true,
+    });
+    if (await activePiGoogleDir(codaraHomeDir()) !== dir) return null;
+    grant = await read();
+  }
+  return grant && grant.expires > Date.now() ? grant : null;
+}
+
 // Loaded by the bundled Pi extension. Keep account reads in one place
 // so Studio launches and interactive shell launches enforce the same checks.
 export async function activePiGrant(provider: string) {
+  if (provider === "google-ai-ultra") return googleGrant();
   return currentPiGrant(provider, await activeProfiles(provider));
 }
 

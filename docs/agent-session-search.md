@@ -88,8 +88,7 @@ card's menu, run `agy logout` and `agy login` in a terminal, then refresh.
 **Pi session account** applies the next time Studio starts or resumes Pi in
 a local bash, zsh, sh or fish shell.
 
-- **Follow Studio** is the default. Choose a ChatGPT or SuperGrok/X Premium
-  model with `/model`. When you switch the active account for that provider
+- **Follow Studio** is the default. Choose a connected model with `/model` in Pi. When you switch the active account for that provider
   in Studio, the next request in an open Pi session uses the new sign-in.
   A disconnected or expired account stops working until a compatible sign-in
   is available again. Reopen Pi to pick up a newly added provider.
@@ -105,13 +104,17 @@ a local bash, zsh, sh or fish shell.
   Studio keeps the refresh token. The pane uses a private copy and
   keeps its usual session history.
 
-With **Follow Studio**, type `/claude` or `/agy` in Pi's terminal to open
-the installed Claude Code or Antigravity app. Claude Code checks Studio's
-selected account each time you open it. Antigravity uses the current Google
-sign-in. Exit either app to return to Pi. Each app keeps its own history.
-These sign-ins cannot be used directly in Pi's model picker. See the
-[Pi subscription list](https://docs.pi.dev/latest/subscriptions) and
-[Claude Code credential rules](https://code.claude.com/docs/en/legal-and-compliance).
+Use **Settings > Accounts > Google AI Ultra in Pi** to sign in once for
+each eligible Google profile. Choose **Use** to switch, or **Reconnect**
+when the grant expires. Google requires separate consent from Antigravity.
+See [Google's pilot](https://ai.dev/connect) for eligibility and limits.
+
+Anthropic requires an existing Pi connection in the Studio account.
+A Claude Code login alone does not supply a Pi grant. Studio never opens
+Claude Code or Antigravity on Pi's behalf. Check the
+[Pi provider list](https://docs.pi.dev/latest/subscriptions) and
+[Anthropic's third-party credential rules](https://code.claude.com/docs/en/legal-and-compliance)
+before choosing a provider.
 
 Typing plain `pi` in Studio's local bash or zsh terminal also supports
 **Follow Studio**. Custom shell invocations, Windows and SSH keep their

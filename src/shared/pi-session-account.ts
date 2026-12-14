@@ -17,6 +17,10 @@ export function piSessionAccountAvailable(
   profile: Pick<PiSubscriptionProfileConnection, "provider" | "connected" | "expired" | "canRefresh" | "coraHalf" |
     "builtIn" | "cliProfileId" | "terminal">,
 ): boolean {
+  if (profile.provider === "anthropic") {
+    return (profile.coraHalf === "own" || profile.coraHalf === "linked") &&
+      profile.connected && (!profile.expired || profile.canRefresh);
+  }
   if (profile.provider !== "openai-codex" && profile.provider !== "xai") return false;
   if (profile.coraHalf === "none") {
     return !!profile.cliProfileId && profile.cliProfileId !== "personal" && !profile.builtIn &&

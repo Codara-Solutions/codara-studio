@@ -1217,6 +1217,11 @@ export function registerIpc(): void {
   // The chat and manager pickers read the same discovered list as the worker
   // models page, so a model the provider lists for the account is pickable
   // everywhere at once.
+  handle("pi-providers:google", async (_, action) => {
+    const result = await (await import("./pi-google")).piGoogle(action);
+    if (!result.error && action.kind !== "list" && action.kind !== "cancel") broadcastNativeCliAccountsChanged();
+    return result;
+  });
   handle("pi-providers:list", async () => (await import("./pi-providers")).piProviders.list());
   handle("pi-providers:refresh", async (_, input) => (await import("./pi-providers")).piProviders.refresh(input));
   handle("pi-providers:edit", async (_, input) => (await import("./pi-providers")).piProviders.edit(input));

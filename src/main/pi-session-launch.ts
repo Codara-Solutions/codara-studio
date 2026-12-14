@@ -75,6 +75,9 @@ export async function piSessionLaunch(
       ..."OPENAI XAI ANTHROPIC GEMINI GOOGLE GOOGLE_CLOUD OPENROUTER AZURE_OPENAI MISTRAL DEEPSEEK GROQ".split(" ")
         .map((provider) => provider + "_API_KEY"),
     ] : []);
+    if (login.added.includes("anthropic")) {
+      for (const key of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_BASE_URL"]) keys.add(key);
+    }
     if (login.added.includes("xai")) {
       keys.add("XAI_BASE_URL");
       keys.add("XAI_API_KEY");

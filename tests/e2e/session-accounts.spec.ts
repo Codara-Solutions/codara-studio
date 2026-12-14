@@ -136,9 +136,9 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" "$@" > "$HOME/launch"
     const piAccount = dialog.getByRole("button", { name: "Pi session account" });
     await expect(piAccount).toContainText("Follow Studio");
     await expect(dialog.getByText("ChatGPT · Test plan")).toBeVisible();
-    const native = dialog.locator("details").filter({ hasText: "Claude Code and Antigravity" });
-    await native.locator("summary").click();
-    for (const route of ["/claude", "/agy"]) await expect(native.getByText(route, { exact: true })).toBeVisible();
+    const native = dialog.getByText("Google AI Ultra in Pi", { exact: true });
+    await expect(native).toBeVisible();
+    await expect(dialog.getByText("/claude", { exact: true })).toHaveCount(0);
     await native.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
     await page.screenshot({ path: testInfo.outputPath("follow-studio.png") });
     await piAccount.click();

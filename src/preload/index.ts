@@ -472,6 +472,8 @@ const api = {
     },
   },
   piProviders: {
+    google: (action: import("@shared/pi-google").PiGoogleAction): Promise<import("@shared/pi-google").PiGoogleState> =>
+      ipcRenderer.invoke("pi-providers:google", action),
     list: (): Promise<PiProviderList> => ipcRenderer.invoke("pi-providers:list"),
     refresh: (input: PiProviderTarget): Promise<PiProviderList> =>
       ipcRenderer.invoke("pi-providers:refresh", input),
