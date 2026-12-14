@@ -13,7 +13,6 @@ import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, CHAT_IMAGE_TYPES, IMAGE_LIMIT_MESSA
 import { Picture } from "./PaneChatImages";
 import { changedImages, editImages, pasteDraftImages, type DraftImage } from "./chatImageDraft";
 import PaneChatComposer, { type ComposerAction } from "./PaneChatComposer";
-import TerminalDraft from "./TerminalDraft";
 import { readTerminalContext } from "./terminalContext";
 import { findRevealRow, TERMINAL_REVEAL_EVENT, type TerminalRevealDetail } from "./terminalReveal";
 
@@ -23,7 +22,6 @@ interface Props extends PaneChatTarget {
   open: boolean;
   visible: boolean;
   active: boolean;
-  terminalVisible?: boolean;
   paneControls?: React.ReactNode;
   onUserInput(): void;
   onPaneAgentView(paneId: string, view: "terminal"): void;
@@ -211,13 +209,8 @@ function matches(turn: Submission, message: PaneChatSnapshot["messages"][number]
 // never a draft, send permission or rewind confirmation, across that gap.
 const cached = new Map<string, PaneChatSnapshot>();
 
-function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible, active, terminalVisible, paneControls, onPaneAgentView, onUserInput }: Props) {
-  const native = useRef(false);
-  useLayoutEffect(() => { if (open) native.current = false; }, [open]);
-  const onTerminal = useCallback(() => {
-    native.current = true;
-    onPaneAgentView(paneId, "terminal");
-  }, [paneId, onPaneAgentView]);
+function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible, active, paneControls, onPaneAgentView, onUserInput }: Props) {
+  const onTerminal = useCallback(() => onPaneAgentView(paneId, "terminal"), [paneId, onPaneAgentView]);
   const cacheKey = JSON.stringify([paneId, runtime, sessionId]);
   const current = useRef<PaneChatSnapshot | null>(null);
   const [snapshot, setSnapshot] = useState<PaneChatSnapshot | null>(null);
@@ -240,16 +233,14 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
       : { ...previous, pinned: value, prefix: undefined, generation: previous.generation + (value ? 1 : 0) });
   }, []);
   const composer = useRef<HTMLTextAreaElement>(null);
-  const terminalField = useRef<HTMLTextAreaElement>(null);
   const selection = useRef<[number, number] | null>(null);
-  const field = open ? composer : terminalField;
   const log = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (pendingCaret.current === null) return;
-    field.current?.setSelectionRange(pendingCaret.current, pendingCaret.current);
+    composer.current?.setSelectionRange(pendingCaret.current, pendingCaret.current);
     pendingCaret.current = null;
-  }, [draft, images, field]);
+  }, [draft, images]);
 
   const [draftOwner, setDraftOwner] = useState<string | null>(initialDraft?.identity ?? null);
   useLayoutEffect(() => {
@@ -406,7 +397,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
     return () => window.removeEventListener(TERMINAL_REVEAL_EVENT, reveal, true);
   }, [visible, paneId]);
 
-  function change(text: string, cursor?: number, source = identity) {
+  function change(text: string, cursor?: number) {
     if (images.length) {
       const next = changedImages(draft, images, text, cursor ?? text.length);
       if (next.draft.length !== text.length || next.caret !== cursor) pendingCaret.current = next.caret;
@@ -414,13 +405,13 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
       text = next.draft;
     }
     setDraft(text);
-    if (!text || !images.length || !draftOwner) setDraftOwner(text ? source ?? draftOwner : null);
+    if (!text || !images.length || !draftOwner) setDraftOwner(text ? identity ?? draftOwner : null);
     setError("");
   }
 
-  function attach(files: File[], source = identity) {
+  function attach(files: File[]) {
     if (!files.length || sending) return;
-    const node = field.current;
+    const node = composer.current;
     const updated = editImages(draft, images, node?.selectionStart ?? draft.length, node?.selectionEnd ?? draft.length, "", files);
     if (updated.draft.length > 32_000) return setError("Shorten the message to make room for an image.");
     const batch = updated.images.map(image => image.file);
@@ -432,19 +423,18 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
     setDraft(updated.draft);
     setImages(updated.images);
     pendingCaret.current = updated.caret;
-    if (!draftOwner) setDraftOwner(source ?? null);
+    if (!draftOwner) setDraftOwner(identity ?? null);
     setError("");
-    field.current?.focus({ preventScroll: true });
+    composer.current?.focus({ preventScroll: true });
   }
 
-  async function submit(action: ComposerAction, terminalIdentity?: string) {
-    const sender = terminalIdentity ?? identity;
-    if (!sender || sending || (!terminalIdentity && (action.kind === "stop" ? !canStop : !ready))) return;
+  async function submit(action: ComposerAction) {
+    if (!identity || (action.kind === "stop" ? !canStop : !ready)) return;
     const text = action.kind === "command" ? action.text : plainTerminalText(draft).trim();
     const before = action.kind === "send" && runtime === "antigravity" ? screen(paneId) : "";
     request.current++;
     setOperation("send");
-    const target = { paneId, runtime, sessionId, identity: sender };
+    const target = { paneId, runtime, sessionId, identity };
     const pictures = action.kind === "send" && images.length ? images.map(image => ({
       file: image.file, at: plainTerminalText(draft.slice(0, image.at)).trimStart().length,
     })) : undefined;
@@ -468,7 +458,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
       if (!images.length || pictures) setDraftOwner(null);
     }
     if (action.kind === "command") return onTerminal();
-    const turn = { identity: sender, prompt: text, before, pictures, sentAt };
+    const turn = { identity, prompt: text, before, pictures, sentAt };
     if (pictures) {
       setImages([]);
       setSentPictures(previous => {
@@ -515,10 +505,6 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
     setError(refusal ?? "");
   }
 
-  const overlay = terminalVisible && !IS_WINDOWS && !open ? <TerminalDraft key={cacheKey}
-    paneId={paneId} runtime={runtime} sessionId={sessionId} label={label} native={native.current}
-    draft={draft} owner={draftOwner} field={terminalField} selection={selection} images={images} attach={attach} change={change}
-    sending={sending} error={error} send={sender => void submit({ kind: "send" }, sender)} /> : null;
   const recent = submissions.filter((turn) => turn.identity === identity);
   const pending = recent.at(-1);
   const recorded = pending && messages.some(message => matches(pending, message));
@@ -539,8 +525,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
     {chatUndo ? "Undo last turn" : "Rewind in Terminal"}
   </button>;
   // Keep the log, disclosures and draft selection on the same DOM nodes.
-  return <>
-    {overlay}
+  return (
     <section className={"pane-chat cora-conversation" + (dragging ? " is-dropping" : "")} aria-label={label + " chat"}
       style={open ? undefined : { display: "none" }}
       onPaste={event => {
@@ -653,7 +638,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
         {IS_WINDOWS && <div className="pane-chat-transcript-controls">{paneControls}</div>}
       </footer>
     </section>
-  </>;
+  );
 }
 
 export default React.memo(PaneChat);

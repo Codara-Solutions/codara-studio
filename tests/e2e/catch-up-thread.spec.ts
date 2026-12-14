@@ -773,7 +773,7 @@ test("Chat attaches, previews and sends pictures without touching the terminal d
     await expect(composer).toHaveValue("The launcher is here. [Image #1] Search scope here. [Image #2] Resume here. [Image #3]");
     const pictures = page.getByRole("group", { name: "Attached images" });
     await expect(pictures.getByRole("button", { name: /Preview/ })).toHaveCount(3);
-    expect(await pictures.locator(".pane-picture > button img").evaluateAll(images => images.map(img => img.getAttribute("alt"))))
+    await expect.poll(() => pictures.locator(".pane-picture > button img").evaluateAll(images => images.map(img => img.getAttribute("alt"))))
       .toEqual(["drop.png", "paste.png", "with spaces.png"]);
     expect(await received()).toBe("");
     await composer.hover();
@@ -975,7 +975,7 @@ test("Chat slash commands open the same Terminal and keep an unrelated draft", a
   }
 });
 
-test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin", async () => {
+test("Chat keeps its draft across view switches and shares the session transcript and MCP pin with Terminal", async () => {
   test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
   test.setTimeout(90_000);
   const { root, home, env } = await setup();
