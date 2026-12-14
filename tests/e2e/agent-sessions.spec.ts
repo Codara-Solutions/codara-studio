@@ -55,7 +55,7 @@ function delegate(collect) {
   require("node:readline").createInterface({ input: server.stdout }).on("line", line => {
     const reply = JSON.parse(line);
     if (reply.id === 1) send(2, "tools/call", collect ? { name: "codara_session_inbox", arguments: {} } : {
-      name: "codara_session_start", arguments: { runtime: "claude", title: "Check release notes", brief: "Check release notes" },
+      name: "codara_session_start", arguments: { runtime: "claude", userRequestedHarness: true, title: "Check release notes", brief: "Check release notes" },
     });
     if (reply.id === 2) {
       fs.writeFileSync(path.join(process.env.FAKE_LOG_DIR, collect ? "inbox.json" : "child.json"), reply.result.content[0].text);
@@ -169,7 +169,10 @@ async function turn() {
       await client.call("initialize", { clientInfo: { name: "codex-mcp-client", version: "0" } });
       const tools = (await client.call("tools/list", {})).result.tools.map((tool) => tool.name);
       log({ tools });
-      const started = await client.tool("codara_session_start", { brief: "from codex", runtime: "claude" });
+      const refused = await client.tool("codara_session_start", { brief: "from codex", runtime: "claude" })
+        .then(() => "", error => error.message);
+      if (!refused.includes("userRequestedHarness")) throw new Error("Missing cross-harness guard");
+      const started = await client.tool("codara_session_start", { brief: "from codex", runtime: "claude", userRequestedHarness: true });
       log({ started });
       const waited = await client.tool("codara_session_wait", { ids: [started.id], timeoutSeconds: 60 });
       answer = waited.sessions[0].status + ": " + waited.sessions[0].finalMessage;
@@ -667,6 +670,7 @@ test("a Codex session reports its turn, and from inside it starts a Claude sessi
       workspace: "ws-repo",
       brief: "Start a Claude session and report what it says",
       runtime: "codex",
+      userRequestedHarness: true,
       model: "stand-in-codex",
       effort: "high",
     });

@@ -1727,7 +1727,7 @@ export function noteTerminalHookEvent(
     case "PostToolUseFailure":
       w.pendingToolCalls = Math.max(0, w.pendingToolCalls - 1);
       if (hookName === "PostToolUse" && hookToolName(payload) === "Bash" && sessionId && sessionId === w.backgroundSessionId) {
-        w.background.noteShellLaunch(payload?.tool_input, payload?.tool_response, now);
+        w.background.noteShellLaunch(payload?.tool_input ?? payload?.toolInput, payload?.tool_response ?? payload?.toolResponse, now);
       }
       {
         const scheduledNote = w.scheduled.toolFinished(
@@ -2408,12 +2408,11 @@ function blockedBody(kind: string | null, msg: string | null): string {
 
 function handleProgramStatus(w: PaneWatcher, report: ProgramStatusReport, now: number): void {
   if (report.state === "done" && !report.id && report.msg) w.finalMessage = report.msg;
-  // Child records describe background tasks (agents, teammates, workflows;
-  // not shells): they run on after the parent reports its turn done.
+  // Child tasks can run on after the parent reports its turn done.
   if (report.id) {
     if (report.state === "clear") w.background.end(report.id, now);
     else if (report.state === "working" || report.state === "blocked") {
-      w.background.applyStatusChild(report.id, report.title ?? report.msg, now);
+      w.background.applyStatusChild(report.id, report.title ?? report.msg, now, report.kind);
     }
     syncBackground(w, now);
     return;

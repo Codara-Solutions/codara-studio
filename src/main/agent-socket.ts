@@ -2255,6 +2255,13 @@ async function handleSessionStart(
     ? (await inboxPanes([caller.paneId], { paneId: caller.paneId, pid: params.callerPid }))[0] : undefined);
   const address = pane && pane.workspaceId === caller.workspaceId ? (await getInbox()).key(pane, "create") : undefined;
   if (click && address !== click.identity) return errorResponse(id, ERR_FORBIDDEN, "Reopen Delegate in the current conversation.");
+  // Prefer the foreground session. A client name is only a fallback for
+  // sessions without a native id. The flag is the agent's declaration of intent.
+  const source = pane?.runtime ?? caller.parent?.runtime ?? stringParam(params, "callerClient")?.toLowerCase().split(/[-_ ]/)[0];
+  if (!click && !userSessionStarts.has(params) && source !== request.runtime && params.userRequestedHarness !== true) {
+    return errorResponse(id, ERR_INVALID_PARAMS,
+      "Use native subagents by default. Only set userRequestedHarness to true when the user explicitly requested this harness.");
+  }
   if (pane && address) {
     const sessionId = pane.conversationId ?? (caller.parent?.runtime === pane.runtime ? caller.parent.sessionId : "");
     caller.parent = { paneId: pane.paneId, runtime: pane.runtime, sessionId };

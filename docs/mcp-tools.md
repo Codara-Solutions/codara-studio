@@ -917,8 +917,11 @@ visible tab of any local workspace. The session can outlive the agent that
 started it. Open the tab in the workspace's rail to read the conversation,
 answer a permission prompt or type a message.
 
-Use `codara_session_start` for cross-harness delegation, including a short
-review. Pass the requested runtime, model and effort, a title, and a brief
+Prefer the current harness's native subagents. Only when the user explicitly
+requests a different harness, use `codara_session_start` with
+`userRequestedHarness: true`. Studio requires this declaration when switching
+harnesses or when it cannot identify the caller. A direct click on Delegate
+already specifies the harness. Pass the requested runtime, model and effort, a title, and a brief
 with the goal, files and constraints. Omit `workspace` and `worktree` to
 inherit the verified parent agent's working folder in its workspace.
 If that folder belongs to a different registered workspace, name the

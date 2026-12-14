@@ -130,6 +130,23 @@ async function main() {
   // ── OSC 7501 child records ──
   {
     const work = new BackgroundWork();
+    work.noteShellLaunch({ description: "Health check" }, { backgroundTaskId: "first" }, 10);
+    work.applyStatusChild("first", null, 20);
+    work.applyStatusChild("second", "Watch rollout", 25);
+    work.noteShellLaunch({}, { backgroundTaskId: "second" }, 30);
+    work.applyStatusChild("second", null, 35, "agent");
+    work.applyStatusChild("review", "Review", 40);
+    const hints = work.chatTasks(45);
+    check("both event orders keep just one entry per shell", hints.length === 3 && work.summary(45).shells === 2);
+    check("only the reviewer is an agent", hints.filter(h => h.kind === "agent").map(h => h.id).join() === "review");
+    check("status preserves the launch", hints.some(h => h.label === "Health check" && h.since === 10));
+    work.end("first", 50);
+    work.end("second", 50);
+    work.applyStatusChild("third", "Watch", 60, "local_bash");
+    check("typed shell status needs no separate hook", work.summary(65).shells === 1 && work.size === 2);
+  }
+  {
+    const work = new BackgroundWork();
     work.applyStatusChild("t1", "Review the parser", 0);
     check("a child record is an agent", work.size === 1 && work.all()[0].kind === "agent" && work.isActive(0));
     work.applyHookList([], 1_000);
