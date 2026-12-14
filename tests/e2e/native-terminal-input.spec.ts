@@ -32,7 +32,7 @@ function draw() {
   tty.write("\x1b[2J" + at(2) + "Claude Code v2.1.300" + at(y-1) + rule + at(y) + "❯ "
     + at(y+1) + rule + at(y+2) + "manual mode on · ? for shortcuts" + "\x1b[" + y + ";3H");
 }
-tty.write("\x1b[?1049h");
+tty.write("\x1b[?1049h\x1b[?2004h");
 draw();
 tty.on("resize", draw);
 if (codex) {
@@ -47,10 +47,10 @@ if (codex) {
 process.stdin.on("data", data => fs.appendFileSync(process.env.TEST_INPUT, data));
 `;
 
-for (const runtime of ["claude", "codex"] as const) test(runtime + " shares an unsent prompt across Terminal and Chat", async () => {
+for (const runtime of ["claude", "codex"] as const) test(runtime + " keeps native Terminal input separate from the Chat draft", async () => {
   test.skip(process.platform !== "linux", "The foreground-process check uses a Linux PTY.");
   test.setTimeout(75_000);
-  const root = await mkdtemp(join(tmpdir(), "studio-shared-draft-"));
+  const root = await mkdtemp(join(tmpdir(), "studio-native-input-"));
   const home = join(root, "studio");
   const bin = join(root, "bin");
   const project = join(root, "project");
@@ -64,7 +64,7 @@ for (const runtime of ["claude", "codex"] as const) test(runtime + " shares an u
   }));
   const app = await electron.launch({
     args: ["."],
-    env: { ...process.env, HOME: root, USERPROFILE: root, SHELL: join(bin, "bash"), TEST_INPUT: heard,
+    env: { ...process.env, HOME: root, USERPROFILE: root, TMPDIR: root, SHELL: join(bin, "bash"), TEST_INPUT: heard,
       SPARK_USER_DATA_DIR: home, CODARA_HOME_DIR: home, SPARK_HOME_DIR: home, SPARK_ALLOW_MULTI: "1",
       SPARK_SKIP_LEGACY_MIGRATION: "1", PATH: bin + ":" + process.env.PATH },
   });
@@ -78,49 +78,50 @@ for (const runtime of ["claude", "codex"] as const) test(runtime + " shares an u
     const mode = pane.getByRole("group", { name: "Agent view" });
     const chat = () => mode.getByRole("button", { name: "Chat", exact: true }).click();
     const consoleView = () => mode.getByRole("button", { name: "Terminal", exact: true }).click();
-    const shared = pane.locator("[data-terminal-draft]");
     const composer = pane.locator("[data-pane-chat-composer]:visible");
     const received = () => readFile(heard, "utf8");
+    const status = pane.locator(".spark-pane-agent-status");
+    const copyImage = (width: number) => app.evaluate(({ clipboard, nativeImage }, w) => {
+      const pixels = Buffer.alloc(w * 4, Buffer.from([36, 90, 200, 255]));
+      clipboard.writeImage(nativeImage.createFromBitmap(pixels, { width: w, height: 1 }));
+    }, width);
     await terminal.focus();
     await terminal.pressSequentially(join(bin, runtime));
     await terminal.press("Enter");
+    await expect(status).toContainText(runtime === "codex" ? "Working" : "Waiting", { timeout: 15_000 });
+    await expect(terminal).toBeFocused();
     if (runtime === "codex") {
-      await expect(terminal).toHaveAttribute("data-shared-prompt", "codex", { timeout: 15_000 });
-      // Give each picture a different width to verify the outgoing files,
-      // even if the labels and filenames look correctly numbered.
-      const copyImage = (width: number) => app.evaluate(({ clipboard, nativeImage }, w) => {
-        const colors = ["396bd5", "27a0c9", "2eb69f", "7cbe75", "f9cc62", "f69953", "ed7369", "dd76a7", "906ed2"];
-        const pixel = Buffer.from(colors[w - 1], "hex").reverse();
-        const pixels = Buffer.alloc(w * 4, Buffer.concat([pixel, Buffer.from([255])]));
-        clipboard.writeImage(nativeImage.createFromBitmap(pixels, { width: w, height: 1 }));
-      }, width);
-      const shot = async (name: string) => {
-        if (process.env.CODEX_DRAFT_SHOTS) {
-          await pane.screenshot({ path: join(process.env.CODEX_DRAFT_SHOTS, name + ".png") });
-        }
-      };
+      // Paste first into Codex's empty, shaded prompt during a turn.
+      await copyImage(12);
+      await page.keyboard.press("Control+Shift+v");
+      const imagePaste = /^\x1b\[200~(\/[^\x1b]+\.png)\x1b\[201~$/;
+      await expect.poll(received).toMatch(imagePaste);
+      const pasted = await received();
+      const [, path] = pasted.match(imagePaste)!;
+      expect((await readFile(path)).readUInt32BE(16)).toBe(12);
+      await page.keyboard.type("review");
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Escape");
+      const queued = pasted + "review\t\x1b";
+      await expect.poll(received).toBe(queued);
+      await expect(terminal).toBeFocused();
+      await chat();
+      await expect(composer).toHaveValue("");
       await copyImage(1);
-      await terminal.press("Control+Shift+v");
-      await expect(shared).toHaveValue("[Image #1]");
-      await expect(shared).toBeFocused();
-      await shared.press("Enter");
-      await expect(pane.locator(".terminal-draft").getByText("Send", { exact: true })).toBeDisabled();
+      await composer.press("Control+Shift+v");
       let value = "[Image #1]";
+      await expect(composer).toHaveValue(value);
+      // Different widths prove the outgoing pictures arrive in order.
       for (let i = 2; i <= 9; i++) {
         await copyImage(i);
         const newline = i === 4 || i === 7;
-        if (newline) await shared.press("Shift+Enter");
+        if (newline) await composer.press("Shift+Enter");
         const label = (newline ? "" : "   ") + "Step " + i;
         await page.keyboard.type(label);
-        await shared.press(i === 2 ? "Control+Shift+v" : "Control+v");
+        await composer.press("Control+v");
         value += (newline ? "\n" : "") + label + " [Image #" + i + "]";
-        await expect(shared).toHaveValue(value);
+        await expect(composer).toHaveValue(value);
       }
-      await shot("01-terminal");
-      await chat();
-      await expect(composer).toHaveValue(value);
-      await expect(pane.locator(".pane-chat-editor .pane-picture")).toHaveCount(9);
-      await shot("02-chat");
       await composer.press("Control+Shift+v");
       await expect(composer).toHaveValue(value + " [Image #10]");
       await composer.press("Backspace");
@@ -128,21 +129,21 @@ for (const runtime of ["claude", "codex"] as const) test(runtime + " shares an u
       await composer.press("Control+Home");
       await page.keyboard.type("Review ");
       await consoleView();
-      await expect(shared).toHaveValue("Review " + value);
-      await expect(shared).toBeFocused();
-      expect(await shared.evaluate((node: HTMLTextAreaElement) => node.selectionStart)).toBe("Review ".length);
-      await page.keyboard.type("this ");
-      await shot("03-terminal-edited");
+      await expect(terminal).toBeFocused();
       await writeFile(heard + ".idle", "ready");
-      await expect(pane.locator(".terminal-draft").getByText("Send", { exact: true })).toBeEnabled();
+      await expect(status).toContainText("Waiting");
+      await expect(terminal).toBeFocused();
       await chat();
-      await expect(composer).toHaveValue("Review this " + value);
+      await expect(composer).toBeFocused();
+      await expect(composer).toHaveValue("Review " + value);
+      await expect(pane.locator(".pane-chat-editor .pane-picture")).toHaveCount(9);
+      expect(await composer.evaluate((node: HTMLTextAreaElement) => node.selectionStart)).toBe("Review ".length);
+      await page.keyboard.type("this ");
       await expect(pane.getByRole("button", { name: "Send message" })).toBeEnabled();
-      await shot("04-chat-ready");
-      expect(await received()).toBe("");
+      expect(await received()).toBe(queued);
       await composer.press("Enter");
       await expect.poll(received).toMatch(/\r$/);
-      const raw = await received();
+      const raw = (await received()).slice(queued.length);
       const paths = [...raw.matchAll(/\x1b\[200~(\/[^\x1b\n]*?\/codara-chat-[\w-]+\/\d\.png)\x1b\[201~/g)];
       expect(await Promise.all(paths.map(async ([, path]) => (await readFile(path)).readUInt32BE(16))))
         .toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
@@ -150,61 +151,29 @@ for (const runtime of ["claude", "codex"] as const) test(runtime + " shares an u
       expect(sent).toBe("Review this " + value + "\r");
       return;
     }
-    await expect(pane.locator(".spark-pane-agent-status")).toContainText("Waiting", { timeout: 15_000 });
-    await expect(terminal).toBeFocused();
-    await expect(terminal).toHaveAttribute("data-shared-prompt", "claude");
     await page.keyboard.type("Plan v1");
-    await expect(shared).toHaveValue("Plan v1");
-    await shared.press("End");
-    await shared.press("Shift+Enter");
-    await page.keyboard.insertText("Bring café notes");
-    await shared.dispatchEvent("keydown", { key: "Enter", isComposing: true });
-    await chat();
-    await expect(composer).toHaveValue("Plan v1\nBring café notes");
-    await composer.evaluate(async node => {
-      const source = document.createElement("canvas");
-      const blob = await new Promise<Blob>(resolve => source.toBlob(value => resolve(value!)));
-      const data = new DataTransfer();
-      data.items.add(new File([blob], "draft.png", { type: blob.type }));
-      node.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
-    });
-    await consoleView();
-    await expect(shared).toHaveValue("Plan v1\nBring café notes [Image #1]");
-    await expect(pane.getByRole("button", { name: "Preview draft.png" })).toBeVisible();
-    await chat();
-    await pane.getByRole("button", { name: "Remove draft.png" }).click();
-    await expect(composer).toHaveValue("Plan v1\nBring café notes");
-    await composer.press("Control+Home");
-    await composer.press("End");
-    await composer.press("Backspace");
-    await page.keyboard.type("2");
-    await consoleView();
-    await expect(shared).toBeFocused();
-    await expect(shared).toHaveValue("Plan v2\nBring café notes");
-    expect(await shared.evaluate((node: HTMLTextAreaElement) => node.selectionStart)).toBe("Plan v2".length);
-    await shared.press("Control+End");
-    await page.keyboard.type(".");
-    if (process.env.SHARED_DRAFT_SHOT) await pane.screenshot({ path: process.env.SHARED_DRAFT_SHOT });
-    await chat();
-    await expect(composer).toHaveValue("Plan v2\nBring café notes.");
-    expect(await received()).toBe("");
-    await consoleView();
-    await expect(shared).toBeFocused();
-    await shared.press("Escape");
+    await expect.poll(received).toBe("Plan v1");
     await expect(terminal).toBeFocused();
-    await pane.getByRole("button", { name: "Edit draft" }).click();
-    await expect(shared).toHaveValue("Plan v2\nBring café notes.");
-    expect(await received()).toBe("");
-    await shared.press("Enter");
-    await expect.poll(received).toBe("\x1b[200~Plan v2\nBring café notes.\x1b[201~\r");
-    await expect(terminal).toBeFocused();
-    await expect(terminal).toHaveAttribute("data-shared-prompt", "claude");
-    await terminal.press("ArrowUp");
-    await terminal.pressSequentially("/model");
-    await expect.poll(received).toMatch(/\x1b(?:\[|O)A\/model$/);
+    await app.evaluate(({ clipboard }) => clipboard.writeText(" café notes"));
+    await page.keyboard.press("Control+Shift+v");
+    const typed = "Plan v1\x1b[200~ café notes\x1b[201~";
+    await expect.poll(received).toBe(typed);
     await chat();
     await expect(composer).toHaveValue("");
-    await expect(pane.locator(".pane-chat-notice")).toContainText("draft in Terminal");
+    await composer.fill("Stay in Chat");
+    await composer.press("Control+Home");
+    await composer.press("Shift+End");
+    await consoleView();
+    await expect(terminal).toBeFocused();
+    expect(await received()).toBe(typed);
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Escape");
+    await expect.poll(received).toBe(typed + "\r\x1b[A\x1b");
+    await chat();
+    await expect(composer).toHaveValue("Stay in Chat");
+    expect(await composer.evaluate((node: HTMLTextAreaElement) => [node.selectionStart, node.selectionEnd]))
+      .toEqual([0, "Stay in Chat".length]);
   } finally {
     await app.close();
     await rm(root, { force: true, recursive: true });

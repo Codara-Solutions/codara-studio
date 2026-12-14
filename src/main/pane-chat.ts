@@ -352,7 +352,6 @@ export async function readPaneChat(target: PaneChatTarget): Promise<PaneChatSnap
     const { remoteChat } = await import("./remote/agent-chat");
     return remoteChat(pty, target)?.read() ?? unavailable;
   }
-  if (target.promptOnly) return inspect(target).catch(() => unavailable);
   const transcript = sessionId ? await paneTranscript(paneId, runtime, sessionId, true) : null;
   const messages = transcript?.messages ?? [];
   const snapshot = await inspect(target).catch(() => unavailable);

@@ -1116,17 +1116,12 @@ conversation (your words in a bubble, the reply without one).
   renaming, pinning and Forget. Resume, fork, split, reveal and delete are not
   offered, because there is no transcript behind it.
 
-## An unsent message in Chat and Terminal (2026-12-13)
+## Input in Chat and Terminal (2026-12-14)
 
-Chat and Terminal share one draft in the local agent pane. Switching views
-keeps the text, selection and pictures. Enter or Send delivers it once
-through Chat's foreground-session check. Escape puts the keyboard back in
-the native prompt and leaves an Edit draft button.
-
-Terminal starts the editor only on ordinary text at a recognized empty
-agent prompt. The CLI keeps its own commands, history, pickers and any
-existing native input. Studio never copies text out of the terminal into
-the editor or sends keystrokes to synchronize the two views.
+Both views use the same agent session. In Terminal, the CLI owns its prompt,
+including typing, paste, history, queueing and Escape. Chat keeps its own
+unsent text, selection and pictures across view switches. Sending from Chat
+checks the foreground session and protects any input already in Terminal.
 
 ## Cora chat (2026-11)
 
