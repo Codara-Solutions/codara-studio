@@ -1103,7 +1103,8 @@ async function checkModels() {
   // animates its padding. A new pane has no saved transcript yet.
   const fill = text => esc + "[48;2;45;45;45m" + text + esc + "[0m";
   const shaded = (body = "", draft = "", pad = "⠁", y = 21) => frame({
-    5: body, 20: fill(pad.padEnd(100)),
+    // Astra colors the animated padding dots. A typed dot keeps the default foreground.
+    5: body, 20: fill(esc + "[38;2;95;95;95m" + pad.padEnd(100)),
     21: fill("› " + (draft ? draft.padEnd(98) : esc + "[2m" + "Ask Codex to do anything".padEnd(98))),
     22: fill(" ".repeat(100)), 23: "  GPT-6.3-Astra " + (body ? "high" : "low") + " fast · ~/work",
     24: "  ← for agents · ? for shortcuts",
