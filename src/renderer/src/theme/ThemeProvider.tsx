@@ -146,6 +146,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       const next = normalizeTheme(p.theme);
       setThemeState(next);
       writeFastShadow(next);
+      document.documentElement.toggleAttribute("data-selected-icon-only", p.selectedWorkspaceIconOnly === true);
       applyGlassAttr(p.glassEffects !== false);
       for (const key of GLASS_TUNING_KEYS) {
         const v = p[key];
@@ -154,6 +155,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       applyGlassTuning();
     });
     const off = window.spark.preferences.onChanged((change) => {
+      if (change.key === "selectedWorkspaceIconOnly") {
+        document.documentElement.toggleAttribute("data-selected-icon-only", change.value === true);
+        return;
+      }
       if (change.key === "glassEffects") {
         applyGlassAttr(change.value !== false);
         return;

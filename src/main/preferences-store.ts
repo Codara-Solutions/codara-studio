@@ -296,6 +296,7 @@ function normalize(
       typeof src.notificationsDnd === "boolean"
         ? src.notificationsDnd
         : DEFAULT_PREFERENCES.notificationsDnd,
+    selectedWorkspaceIconOnly: src.selectedWorkspaceIconOnly === true,
     glassEffects:
       typeof src.glassEffects === "boolean"
         ? src.glassEffects

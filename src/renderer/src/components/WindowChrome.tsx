@@ -81,10 +81,9 @@ interface PanelToggleProps {
   onClick: () => void;
   title: string;
   command: CommandId;
-  edge?: "left" | "right";
 }
 
-function PanelToggle({ on, side, onClick, title, command, edge }: PanelToggleProps) {
+function PanelToggle({ on, side, onClick, title, command }: PanelToggleProps) {
   const fillColor = on ? "var(--accent)" : "currentColor";
   const fillOpacity = on ? 1 : 0.55;
   const [hover, setHover] = useState(false);
@@ -108,8 +107,6 @@ function PanelToggle({ on, side, onClick, title, command, edge }: PanelTogglePro
           justifyContent: "center",
           background: hover ? "var(--hover)" : "transparent",
           border: "none",
-          borderLeft: edge === "right" ? "1px solid var(--rule-soft)" : "none",
-          borderRight: edge === "left" ? "1px solid var(--rule-soft)" : "none",
           color: on ? "var(--ink)" : "var(--ink-dim)",
           cursor: "default",
           padding: 0,
@@ -148,14 +145,12 @@ function ChromeButton({
   onClick,
   danger,
   children,
-  borderLeft,
 }: {
   title: string;
   command?: CommandId;
   onClick: () => void;
   danger?: boolean;
   children: React.ReactNode;
-  borderLeft?: boolean;
 }) {
   const [hover, setHover] = useState(false);
   // Close uses the Windows 11 red affordance; express it via the --danger
@@ -183,7 +178,6 @@ function ChromeButton({
           justifyContent: "center",
           background: hover ? hoverBg : "transparent",
           border: "none",
-          borderLeft: borderLeft ? "1px solid var(--rule-soft)" : "none",
           color: hover ? hoverFg : "var(--ink-dim)",
           cursor: "default",
           padding: 0,
@@ -309,9 +303,7 @@ function WindowChrome({
           height: 30,
           display: "flex",
           alignItems: "stretch",
-          borderBottom: "1px solid var(--rule)",
-          background: "color-mix(in oklab, var(--panel) 70%, var(--bg))",
-          boxShadow: "var(--lift-hi)",
+          background: "var(--panel)",
           flex: "0 0 auto",
           userSelect: "none",
           position: "relative",
@@ -329,7 +321,7 @@ function WindowChrome({
           alignItems: "stretch",
         }}
       >
-        <PanelToggle on={leftOn} side="left" onClick={onToggleLeft} title="Toggle workspaces" command="sidebar.toggleLeft" edge="left" />
+        <PanelToggle on={leftOn} side="left" onClick={onToggleLeft} title="Toggle workspaces" command="sidebar.toggleLeft" />
       </div>
       <div
         style={{
@@ -387,19 +379,19 @@ function WindowChrome({
         <SystemMeters />
         <KeepAwakeControl />
         <UsageMeters onOpenUsage={onOpenUsage} />
-        <PanelToggle on={rightOn} side="right" onClick={onToggleRight} title="Toggle right sidebar" command="sidebar.toggleRight" edge="right" />
+        <PanelToggle on={rightOn} side="right" onClick={onToggleRight} title="Toggle right sidebar" command="sidebar.toggleRight" />
         <NotificationCenter
           navigateTo={notifyNavigateTo}
           resolveQuestion={notifyResolveQuestion}
           describeTarget={notifyDescribeTarget}
           workspaces={notifyWorkspaces}
         />
-        <ChromeButton title="Settings" command="settings.open" onClick={() => onOpenSettings?.()} borderLeft>
+        <ChromeButton title="Settings" command="settings.open" onClick={() => onOpenSettings?.()}>
           <GearIcon size={12} />
         </ChromeButton>
         {isWin && (
           <>
-            <ChromeButton title="Minimize" onClick={handleMinimize} borderLeft>
+            <ChromeButton title="Minimize" onClick={handleMinimize}>
               <MinimizeIcon />
             </ChromeButton>
             <ChromeButton

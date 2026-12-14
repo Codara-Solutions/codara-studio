@@ -44,7 +44,10 @@ test("Agent chat drafts survive editor and workspace navigation", async () => {
       window.dispatchEvent(new CustomEvent("spark:open-file", { detail: { path } }));
     }, fixture.workspaceAFile);
     await expect(page.getByRole("tab", { name: /README\.md/ })).toBeVisible();
-    await expect(page.locator("[data-pane-chat-composer]")).toHaveCount(1);
+    // The routing hook belongs only to a visible composer. Probe the
+    // retained node directly while the editor covers it.
+    await expect(page.locator('[data-retained-draft-probe="workspace-a"]')).toHaveValue("Workspace A keeps this unfinished prompt.");
+    await expect(page.locator("[data-pane-chat-composer]")).toHaveCount(0);
     await expect(composer).toHaveCount(0);
 
     await agentTab.click();

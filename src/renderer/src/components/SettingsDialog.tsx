@@ -1315,6 +1315,13 @@ function AppearanceSettings() {
         <div className="st-card__pad">
           <ThemePicker value={theme} onChange={setTheme} />
         </div>
+        {hydrated && (
+          <ToggleRow
+            title="Color only the selected workspace icon"
+            desc="Keep other workspace icons neutral. Folder colors stay visible."
+            {...bindToggle("selectedWorkspaceIconOnly", preferences, setPreference)}
+          />
+        )}
       </SettingsSection>
 
       {hydrated ? (

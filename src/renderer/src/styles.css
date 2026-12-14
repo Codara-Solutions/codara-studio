@@ -94,13 +94,17 @@
   --font-size: 13px;
 
   /* Terminal panes — macOS-like rounded cards with a soft gutter */
-  --terminal-pane-radius: 14px;
+  --terminal-pane-radius: 12px;
   --terminal-pane-pad: 8px;
   --terminal-pane-gap: 3px;
 
-  /* Tab strip — rounded tops, active tab joins the content area */
+  /* Tab strip */
   --tabbar-h: 36px;
-  --tab-radius: 12px;
+  --tab-radius: var(--radius-control);
+  --tab-face: color-mix(in oklab, var(--ink) 7%, var(--panel));
+  --tab-edge: color-mix(in oklab, var(--ink) 12%, var(--panel));
+  --tab-selected: color-mix(in oklab, var(--ink) 17%, var(--panel));
+  --tab-selected-edge: color-mix(in oklab, var(--ink) 27%, var(--panel));
   --tab-pad-x: 12px;
   /* Tab chip height. The strip stays --tabbar-h; the chip is deliberately
      shorter so it floats with equal breathing room above and below
@@ -110,7 +114,7 @@
   --tab-h: 28px;
 
   /* Tab group colors, Chrome's nine. Each is the group label's text and the
-     tint of its pocket on the strip, so dark themes take the light tones (at
+     line under the group, so dark themes take the light tones (at
      least 4.5:1 on every dark panel); the light palettes swap in deep ones
      below. */
   --tab-group-grey: #dadce0;
@@ -158,13 +162,9 @@
   --lift-hi: inset 0 1px 0 oklch(1 0 0 / 0.05);
   --well: inset 0 1px 2px oklch(0 0 0 / 0.22);
 
-  /* ── Refinement tokens (append-only) ──────────────────────────────────────
-     One radius ladder, one seam highlight, one press tint, and the
-     notification/status vocabulary, all referenced app-wide. Small controls
-     nest at 5px inside 9px popovers; surfaces sit at 7px; the active-tab seam
-     and press beat are ink-based so they re-tint per theme. */
-  --radius-control: 9px;   /* icon buttons, chips, menu items, swatches, closes */
-  --radius-surface: 14px;  /* rows, cards, bubbles, inputs, toasts */
+  /* Shape stays constant when the palette changes. */
+  --radius-control: 6px;
+  --radius-surface: 8px;
   --radius-popover: 16px;  /* every menu / dropdown / popover (the .spark-menu standard) */
   --radius-dialog: 20px;   /* Settings, the session picker */
 
@@ -464,7 +464,6 @@
 
   --bg: #181818;
   --terminal-bg: #1c1d20;
-  --pane-toolbar-idle: 0.68;
   --panel: #131313;
   --panel-2: #242424;
   --panel-3: #303030;
@@ -483,15 +482,18 @@
   --hover: color-mix(in oklab, var(--ink) 4%, transparent);
   --hover-strong: color-mix(in oklab, var(--ink) 7%, transparent);
 
-  --radius-control: 6px;
-  --radius-surface: 8px;
-  --tab-radius: var(--radius-control);
-  --terminal-pane-radius: 10px;
+  --tab-face: #202020;
+  --tab-edge: var(--rule-soft);
+  --tab-selected: #393939;
+  --tab-selected-edge: #505050;
   --group-surface: var(--panel);
-  --segment-track: var(--panel);
-  --segment-face: var(--panel-2);
-  --workspace-name-weight: 500;
-  --workspace-selected: var(--panel-3);
+  --workspace-folder: #1e1e1e;
+  --chat-field: #353535;
+  --pane-badge: #292a2e;
+  --pane-badge-edge: #404147;
+  --pane-tools: #33343a;
+  --pane-tools-edge: #4c4e55;
+  --pane-badge-hover: #37383e;
   --pane-focus-edge: var(--rule-strong);
   --shadow-1: 0 3px 8px rgb(0 0 0 / 0.13);
   --shadow-2: 0 18px 44px rgb(0 0 0 / 0.6);
@@ -502,108 +504,54 @@
   --group-shadow: 0 0 transparent;
 }
 
-/* Keep tab geometry fixed for the reorder planner. Each group member
-   continues the colour line through the gap to its next neighbour. */
-:root[data-theme="graphite"] .spark-tab:not(.spark-tab--active, [data-preview-editor]) {
-  background: #202020;
-  border-color: var(--rule-soft);
-  color: var(--ink-dim);
+/* Keep the permanent controls on the same surface as the sidebars. */
+.spark-segmented.rail-view-switch__track {
+  border-color: transparent;
+  background: var(--panel);
+  box-shadow: none;
 }
-:root[data-theme="graphite"] .spark-tab:hover:not(.spark-tab--active, [data-preview-editor]) {
-  background: var(--panel-3);
-  border-color: var(--rule-strong);
-  color: var(--ink);
-}
-:root[data-theme="graphite"] .spark-tab--active:not([data-preview-editor]) {
-  background: #393939;
-  border-color: #505050;
-}
-:root[data-theme="graphite"] .spark-tab-group-chip {
-  border-radius: var(--radius-control);
-}
-:root[data-theme="graphite"] :is(.spark-tab-group-chip, .spark-tab[data-tab-group])::before {
-  top: auto;
-  height: 2px;
-  background: color-mix(in oklab, var(--tab-group-color) 65%, transparent);
-  border: none;
-  border-radius: 0;
-}
-:root[data-theme="graphite"] .spark-tab-group-chip::before {
-  bottom: calc((22px - var(--tab-h)) / 2 - 3px);
-  border-start-start-radius: 2px;
-  border-end-start-radius: 2px;
-}
-:root[data-theme="graphite"] .spark-tab[data-tab-group]::before {
-  bottom: -4px;
-}
-:root[data-theme="graphite"] :is(.spark-tab[data-group-last="true"], .spark-tab-group-chip[data-collapsed="true"])::before {
-  border-start-end-radius: 2px;
-  border-end-end-radius: 2px;
+.rail-view-switch__track .spark-segmented-item.is-selected {
+  background: var(--panel-2);
+  box-shadow: none;
 }
 
-:root[data-theme="graphite"] :is(.spark-section-label, .spark-workspace-folder-label) {
-  font-size: 12px;
-  font-weight: 550;
-  letter-spacing: -0.01em;
-  text-transform: none;
-}
-:root[data-theme="graphite"] .spark-workspace-folder:not([data-workspace-group-id=""]) {
-  --group-surface: #1e1e1e;
-}
-:root[data-theme="graphite"] .spark-workspace-folder-label {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: color-mix(in oklab, var(--folder-ink, var(--ink-dim)) 68%, var(--ink-dim));
-}
-:root[data-theme="graphite"] .rail-view-switch__track {
-  border-color: transparent;
-}
-:root[data-theme="graphite"] .spark-workspace-tile:not([data-editing]) {
-  color: var(--muted);
-  background: transparent;
-  box-shadow: none;
-}
-:root[data-theme="graphite"] .spark-rail-row[data-active] .spark-workspace-tile:not([data-editing]) {
-  color: var(--folder-ink, var(--ink));
-}
-:root[data-theme="graphite"] .spark-workspace-tile > svg { width: 14px; height: 14px; }
-:root[data-theme="graphite"] .system-meters-pill:not(:hover, [data-open]) {
+:root .system-meters-pill:not(:hover, [data-open]) {
   border-color: transparent;
   background: transparent;
   box-shadow: none;
 }
-:root[data-theme="graphite"] .catch-up__pin {
+:root .catch-up__pin {
   border-color: transparent;
   padding-inline: 0;
 }
-:root[data-theme="graphite"] .catch-up__pin button:not(:hover) {
+:root .catch-up__pin button:not(:hover) {
   background: transparent;
   border-color: transparent;
 }
-:root[data-theme="graphite"] .pane-chat-editor {
+:root .pane-chat-editor {
   border-radius: 20px;
-  background: #353535;
+  background: var(--chat-field, var(--panel-2));
   box-shadow: none;
 }
-:root[data-theme="graphite"] .pane-chat-editor:not(:focus-within) { border-color: var(--rule-strong); }
-:root[data-theme="graphite"] .pane-chat-editor:focus-within { border-color: var(--muted-2); }
-:root[data-theme="graphite"] .pane-chat-editor textarea::placeholder { color: var(--ink-dim); }
-:root[data-theme="graphite"] .pane-chat-prompt {
+:root .pane-chat-editor:not(:focus-within) { border-color: var(--rule-strong); }
+:root .pane-chat-editor:focus-within { border-color: var(--muted-2); }
+:root .pane-chat-editor textarea::placeholder { color: var(--ink-dim); }
+:root .pane-chat-prompt {
   border-radius: 16px;
   background: var(--panel-3);
 }
-:root[data-theme="graphite"] .spark-pane-controls :is(.spark-pane-agent-status, .pane-delegates summary, .spark-pane-toolbar) {
+:root .spark-pane-controls :is(.spark-pane-agent-status, .pane-delegates summary, .spark-pane-toolbar) {
   border-radius: var(--radius-control);
-  background: #292a2e;
-  border-color: #404147;
+  background: var(--pane-badge, var(--panel-2));
+  border-color: var(--pane-badge-edge, var(--rule-strong));
   box-shadow: none;
 }
-:root[data-theme="graphite"] .spark-pane-controls .spark-pane-toolbar {
-  background: #33343a;
-  border-color: #4c4e55;
+:root .spark-pane-controls .spark-pane-toolbar {
+  background: var(--pane-tools, var(--panel-2));
+  border-color: var(--pane-tools-edge, var(--rule-strong));
 }
-:root[data-theme="graphite"] .spark-pane-controls :is(.pane-delegates summary:hover, .pane-delegates[open] summary) {
-  background: #37383e;
+:root .spark-pane-controls :is(.pane-delegates summary:hover, .pane-delegates[open] summary) {
+  background: var(--pane-badge-hover, var(--panel-3));
 }
 :root[data-theme="graphite"] :is(.settings-dialog-surface, .agent-capabilities-surface, .st-acct-picker, .st-acct-menu) {
   --st-faint: var(--muted);
@@ -915,8 +863,7 @@ a { color: inherit; }
   /* Containing block for the reorder ghost slot, which is positioned in strip
      CONTENT coordinates so it scrolls with the tabs. */
   position: relative;
-  /* The stacking context the tab group pockets (z-index: -1) paint in, so
-     they sit behind the tabs and in front of the bar. */
+  /* Keep the active tab and reorder preview inside the strip. */
   isolation: isolate;
 }
 
@@ -961,13 +908,7 @@ a { color: inherit; }
   display: none;
 }
 
-/* A tab is a floating chip: rounded on all four corners, full height of the
-   chip band, and never touching the strip's edges. It used to be a panel with
-   a square bottom that merged into the content area below (negative bottom
-   margin, no bottom border, a seam highlight patching the join). Nothing
-   merges any more, so the shape is simply a chip and the active state carries
-   its emphasis the way every other selected chip does — see
-   .spark-segmented-item.is-selected: a --panel-2 face plus --lift-hi. */
+/* Keep the same border box in every state for the reorder planner. */
 .spark-tab {
   position: relative;
   display: inline-flex;
@@ -978,12 +919,10 @@ a { color: inherit; }
   max-width: 200px;
   min-width: 0;
   padding: 0 var(--tab-pad-x);
-  border: 1px solid transparent;
+  border: 1px solid var(--tab-edge);
   border-radius: var(--tab-radius);
-  background: color-mix(in oklab, var(--ink) 3%, var(--panel));
-  /* Inactive tabs rest a step dimmer (--muted) so the active tab clearly leads
-     by ink alone, without spending any color. */
-  color: var(--muted);
+  background: var(--tab-face);
+  color: var(--ink-dim);
   font-family: var(--font-sans);
   font-size: 12px;
   font-weight: 500;
@@ -996,30 +935,21 @@ a { color: inherit; }
 }
 
 .spark-tab:hover:not(.spark-tab--active) {
-  background: color-mix(in oklab, var(--ink) 6%, var(--panel));
-  color: var(--ink-dim);
-}
-
-/* Tactile press: a momentary darker fill only. No translateY — the chips sit
-   on one centreline in a tight row, where a lifting neighbour reads as jitter
-   (and the reorder preview already owns transform on these elements).
-   Composite the full --press tint (ink 12%) over the panel so it reads a clear
-   step below the hover fill (ink 6%). */
-.spark-tab:active:not(.spark-tab--active) {
-  background: color-mix(in oklab, var(--ink) 12%, var(--panel));
+  background: color-mix(in oklab, var(--ink) 11%, var(--panel));
+  border-color: var(--rule-strong);
   color: var(--ink);
 }
 
-/* Raised chip: the --panel-2 face reads a step above the strip, a soft drop
-   (--raise-shadow) gives it its edge instead of a hairline, and --lift-hi is
-   the same 1px top highlight that lifts every other raised surface. No geometry changes between states, so
-   activating a tab never nudges its neighbours. */
+.spark-tab:active:not(.spark-tab--active) {
+  background: color-mix(in oklab, var(--ink) 14%, var(--panel));
+  color: var(--ink);
+}
+
 .spark-tab--active {
   z-index: 2;
-  background: var(--panel-2);
+  background: var(--tab-selected);
+  border-color: var(--tab-selected-edge);
   color: var(--ink);
-  border-color: transparent;
-  box-shadow: var(--lift-hi), var(--raise-shadow);
 }
 
 .spark-tab--dragging {
@@ -1031,61 +961,32 @@ a { color: inherit; }
   outline-offset: 1px;
 }
 
-/* Tab groups. A group is a tinted pocket around its label and its tabs, so
-   it reads as one place rather than tabs with a decoration (DESIGN.md, "Tab
-   groups"). There is no wrapper element: the label and each member paint
-   their own slice of the pocket, through the strip gap after them, so the
-   pocket follows the offsets its tabs move by during a reorder. The slices
-   sit behind the tabs in the strip's isolated stacking context. The strip
-   stays solid: the group's only floating layer is its editor. */
+/* Group members move independently during reorder. Each carries its own
+   line through the 4px gap. Member offsets include the 1px tab border. */
 .spark-tab-group-chip::before,
 .spark-tab[data-tab-group]::before {
   content: "";
   position: absolute;
-  z-index: -1;
-  border: 1px solid color-mix(in oklab, var(--tab-group-color) 32%, transparent);
-  border-inline-width: 0;
-  background: color-mix(in oklab, var(--tab-group-color) 10%, transparent);
+  height: 2px;
+  background: color-mix(in oklab, var(--tab-group-color) 65%, transparent);
   pointer-events: none;
 }
-
-/* 1px outside the member's border box, and on through the gap after it. */
+.spark-tab-group-chip::before {
+  bottom: calc((22px - var(--tab-h)) / 2 - 3px);
+  left: -4px;
+  right: -4px;
+  border-radius: 2px 0 0 2px;
+}
 .spark-tab[data-tab-group]::before {
-  top: -2px;
-  bottom: -2px;
+  bottom: -4px;
   left: -1px;
   right: -5px;
 }
-
-.spark-tab[data-tab-group][data-group-last="true"]::before {
-  border-right-width: 1px;
-  border-radius: 0 calc(var(--tab-radius) + 3px) calc(var(--tab-radius) + 3px) 0;
+.spark-tab[data-group-last="true"]::before,
+.spark-tab-group-chip[data-collapsed="true"]::before {
+  border-top-right-radius: 2px;
+  border-bottom-right-radius: 2px;
 }
-
-/* As a stacking context of its own, the active tab would paint its slice
-   over its face instead of behind it. Floating tabs never overlap at rest,
-   so it gives up the z-index it has outside a group. */
-.spark-tab--active[data-tab-group] {
-  z-index: auto;
-}
-
-/* Members show the pocket through their face; hover and press keep the
-   strip's ink steps on top of it. */
-.spark-tab[data-tab-group]:not(.spark-tab--active) {
-  background: transparent;
-}
-
-.spark-tab[data-tab-group]:hover:not(.spark-tab--active) {
-  background: color-mix(in oklab, var(--ink) 6%, transparent);
-}
-
-.spark-tab[data-tab-group]:active:not(.spark-tab--active) {
-  background: color-mix(in oklab, var(--ink) 12%, transparent);
-}
-
-/* Air between a pocket and the tabs beside it. The reorder planner reads the
-   strip gap as the narrowest space between neighbours, so these margins never
-   widen the hole a drag opens (tabReorder.ts, stripGap). */
 .spark-tab[data-tab-group][data-group-last="true"],
 .spark-tab-group-chip[data-collapsed="true"] {
   margin-right: 10px;
@@ -1103,7 +1004,7 @@ a { color: inherit; }
   margin-left: 10px;
   padding: 0 6px 0 8px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--tab-group-color);
   font-family: var(--font-sans);
@@ -1117,28 +1018,12 @@ a { color: inherit; }
     box-shadow var(--motion-fast) var(--ease-out);
 }
 
-/* The deep tones alone fall to 3.75:1 on a light pocket (orange on Rosé
+/* The deep tones alone fall to 3.75:1 on a light strip (orange on Rosé
    Pine Dawn); a share of the theme's ink keeps every label at 4.5:1. */
 :root[data-theme-mode="light"] .spark-tab-group-chip {
   color: color-mix(in oklab, var(--tab-group-color) 60%, var(--ink));
 }
 
-/* The label's slice opens the pocket: from 4px before it, as tall as the
-   members' slices, through the gap to the first member. Collapsed, it is the
-   whole pocket. */
-.spark-tab-group-chip::before {
-  top: calc((22px - var(--tab-h)) / 2 - 1px);
-  bottom: calc((22px - var(--tab-h)) / 2 - 1px);
-  left: -4px;
-  right: -4px;
-  border-left-width: 1px;
-  border-radius: calc(var(--tab-radius) + 3px) 0 0 calc(var(--tab-radius) + 3px);
-}
-
-.spark-tab-group-chip[data-collapsed="true"]::before {
-  border-right-width: 1px;
-  border-radius: calc(var(--tab-radius) + 3px);
-}
 
 .spark-tab-group-chip:hover {
   background: color-mix(in oklab, var(--tab-group-color) 14%, transparent);
@@ -1660,7 +1545,7 @@ a { color: inherit; }
   border: 1px solid var(--rule-soft);
   box-shadow: var(--shadow-2), var(--lift-hi);
   pointer-events: auto;
-  opacity: var(--pane-toolbar-idle, 0.52);
+  opacity: 0.68;
 }
 @media (prefers-reduced-motion: no-preference) {
   .spark-pane-toolbar { transition: opacity var(--motion-fast) var(--ease-out); }
@@ -5669,28 +5554,43 @@ a { color: inherit; }
   }
 }
 
-.spark-section-label {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.15em;
-  text-transform: uppercase;
+.spark-section-label,
+.spark-workspace-folder-label {
+  font-size: 12px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  text-transform: none;
+}
+.spark-workspace-folder {
+  --group-shadow: none;
+}
+.spark-workspace-folder[data-workspace-group-id=""] {
+  --group-surface: var(--panel);
+}
+.spark-workspace-folder:not([data-workspace-group-id=""]) {
+  --group-surface: var(--workspace-folder, color-mix(in oklab, var(--ink) 5%, var(--panel)));
+}
+:root[data-theme-mode="light"] .spark-workspace-folder:not([data-workspace-group-id=""]) {
+  --group-surface: color-mix(in oklab, var(--panel) 30%, white);
 }
 .spark-workspace-folder-label {
-  font-size: 10px;
-  font-weight: 750;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--folder-ink, var(--ink-dim));
+  font-size: 11.5px;
+  font-weight: 600;
+  color: color-mix(in oklab, var(--folder-ink, var(--ink-dim)) 68%, var(--ink-dim));
 }
 .spark-workspace-tile {
-  color: var(--tile-accent);
-  background: color-mix(in oklab, var(--tile-accent) 14%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tile-accent) 24%, transparent);
+  color: var(--folder-ink, var(--tile-color, var(--tile-accent)));
+  background: transparent;
 }
-.spark-rail-row[data-active] .spark-workspace-tile {
+.spark-workspace-tile:not([data-selected], [data-editing]) {
+  color: color-mix(in oklab, var(--folder-ink, var(--tile-color, var(--tile-accent))) 75%, var(--ink-dim));
+}
+:root[data-selected-icon-only] .spark-workspace-tile:not([data-selected], [data-editing]) {
+  color: var(--muted);
+}
+.spark-workspace-tile[data-editing] {
   color: var(--tile-ink);
   background: var(--tile-accent);
-  box-shadow: none;
 }
 
 /* ── Workspace rail icon tile ────────────────────────────────────────────────

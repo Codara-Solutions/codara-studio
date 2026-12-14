@@ -229,7 +229,7 @@ import { publishAntigravityLayouts } from "./workers/antigravity-panes";
 import { agentBrandColor, agentBrandRuntime } from "./lib/agent-brand";
 import { applyWorkspaceAccent } from "./lib/workspace-accent";
 import { useTheme } from "./theme/theme-context";
-import { usePanelLayout, type PanelSectionKey, type PanelSide } from "./panels/usePanelLayout";
+import { LEFT_WIDTH_RANGE, RIGHT_WIDTH_RANGE, usePanelLayout, type PanelSectionKey, type PanelSide } from "./panels/usePanelLayout";
 import ResizeHandle from "./panels/ResizeHandle";
 import { SelectionRoutingProvider } from "./routing/SelectionRoutingContext";
 import { useSelectionRoutingApi } from "./routing/useSelectionRoutingApi";
@@ -6924,7 +6924,7 @@ export default function App() {
         width: "100%",
         display: "flex",
         flexDirection: "column",
-        background: "var(--bg)",
+        background: "var(--panel)",
       }}
     >
       {/* Auto-updater banner — position:fixed so the banner sits above
@@ -7032,6 +7032,11 @@ export default function App() {
             ariaLabel="Resize the workspaces panel"
             onResizeStart={handleLeftWidthStart}
             onResize={handleLeftWidthResize}
+            keyboard={{
+              ...LEFT_WIDTH_RANGE,
+              value: panels.leftWidth,
+              onStep: (delta) => panels.setLeftWidth(panels.leftWidth + delta),
+            }}
           />
           </div>
         )}
@@ -7114,6 +7119,11 @@ export default function App() {
               ariaLabel="Resize the right panel"
               onResizeStart={handleRightWidthStart}
               onResize={handleRightWidthResize}
+              keyboard={{
+                ...RIGHT_WIDTH_RANGE,
+                value: panels.rightWidth,
+                onStep: (delta) => panels.setRightWidth(panels.rightWidth - delta),
+              }}
             />
           <WorkspaceRail
             side="right"

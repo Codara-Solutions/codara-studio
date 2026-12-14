@@ -9,34 +9,27 @@ A list that can grow shows a summary by subject first: one line per thing it
 is about, where that stands now, and how many updates are behind it. The
 details open on a press, in place (the Catch-up panel's Finished is the model).
 
-## Tab groups (2026-10)
+## Workspace icons and tabs (2026-12-14)
 
-**Chosen:** the pocket. A tab group is one softly tinted container around its
-label and its tabs. The label is plain text in the group's color, with no pill,
-dot or fill of its own. Picked from four variants built on the real strip
-(Chrome-style solid label, pocket, uppercase section label, tinted tabs).
+All nine palettes share the layout of soft charcoal Graphite. The two
+sidebars and title bar form a continuous surface. A change in tone sets off
+the terminal. A short grip appears when the pointer or keyboard reaches a
+resize handle. Keep the full drag target even when the grip is hidden.
 
-**Why:** the Chrome-style design it replaced felt off. The label was a round
-pill next to rectangular tabs and was the loudest thing in the strip. The only
-link between the label and its tabs was a 2px line on the floor of the strip,
-so a grouped tab looked like an ungrouped one, and nothing marked where a
-group started or ended. A pocket groups by space instead of decoration.
+The workspace rail follows option A from the Graphite and Dracula comparison.
+Each folder has a tinted heading and its own background. Workspace icons
+use a quiet shade of their group color. The selected row has a neutral fill
+and the stronger icon color. In Settings under Appearance, **Color only the
+selected workspace icon** switches to option B. It keeps inactive icons
+neutral across theme changes. Both options leave folder colors, working
+rings and the color editor intact.
 
-**References:** Arc and Safari tab groups (a group is a place). Chrome tab
-groups were the starting point and are what this moved away from.
+Tabs keep a visible face and a small gap in every theme. A group has a
+colored name and one continuous 2px line under the name and its tabs. Keep
+10px clear on either side of the group. When collapsed, the name and plain
+count stay above the shortened line. Mix light-theme labels with the theme
+ink to keep them readable.
 
-**Rules:**
-
-- A group's color appears in two places only: its label's text and its
-  pocket (a 10% tint with a 32% hairline). Member tabs keep the normal tab
-  face; they show the pocket through it. No underlines, dots on named groups,
-  or solid color fills.
-- The pocket has 10px of clear space on both sides, so a group visibly starts
-  and ends.
-- Collapsed, the pocket shrinks to a pill around the label, with the number of
-  hidden tabs as plain text. A solid colored count looks like an unread badge.
-- A label stays readable as text: dark themes use the light group tones as
-  they are, and light themes mix in 40% of the theme's ink to reach 4.5:1.
 - A group with one tab keeps its label. The agent or user named it, and the
   name is the point.
 - A tab an agent opened from another workspace shows a small ↗ after its
@@ -2044,6 +2037,9 @@ Turn the panel off under Settings, Sessions to stop recording.
   neighbour under 140px), saved with the panel layout.
 
 ## Soft depth, edge to edge (2026-11)
+
+The December workspace and tab decision above supersedes the earlier rules
+for the window edges, workspace rail and tab surfaces.
 
 **Chosen:** the shapes and depth of "Soft depth" (look C of five, A to E,
 rendered on a real window with made-up projects on 2026-11-30), without its

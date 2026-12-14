@@ -90,9 +90,7 @@ function StatusBar({ workspace, gitStatus, defaultShell, platform, workerCount }
       style={{
         flex: "0 0 auto",
         height: 24,
-        background: "var(--bg)",
-        borderTop: "1px solid var(--rule)",
-        boxShadow: "var(--lift-hi)",
+        background: "var(--panel)",
         display: "flex",
         alignItems: "stretch",
         color: "var(--ink-dim)",
@@ -100,13 +98,12 @@ function StatusBar({ workspace, gitStatus, defaultShell, platform, workerCount }
     >
       <div
         style={{
-          width: 6,
-          background: workspace?.color || "var(--accent)",
-          // Soft inner highlight so the workspace-color chip reads as a
-          // deliberate state marker, not a raw stripe. Token-mix keeps the
-          // sheen legible on light themes.
-          boxShadow: "inset 0 1px 0 color-mix(in oklab, var(--bg) 35%, transparent)",
           flex: "0 0 6px",
+          height: 6,
+          marginLeft: 10,
+          borderRadius: "50%",
+          alignSelf: "center",
+          background: workspace?.color || "var(--accent)",
         }}
         title={workspace?.name ? `Workspace: ${workspace.name}` : "No workspace"}
       />
@@ -118,7 +115,6 @@ function StatusBar({ workspace, gitStatus, defaultShell, platform, workerCount }
             display: "flex",
             alignItems: "center",
             gap: 8,
-            borderRight: "1px solid var(--rule-soft)",
             minWidth: 0,
           }}
         >
@@ -171,7 +167,6 @@ function StatusBar({ workspace, gitStatus, defaultShell, platform, workerCount }
             display: "flex",
             alignItems: "center",
             gap: 8,
-            borderLeft: "1px solid var(--rule-soft)",
           }}
         >
           <span

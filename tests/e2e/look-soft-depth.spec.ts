@@ -387,6 +387,22 @@ test("the look shows as much as before, and Graphite survives a restart", async 
     await expect(page.locator('[data-workspace-id="wt-billing"][data-active]')).toHaveCSS("background-color", "rgb(48, 48, 48)");
     await expect(page.locator('[data-workspace-id="ws-orbit"] .spark-workspace-tile'))
       .toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    const selectedIcon = '[data-workspace-id="ws-orbit"] .spark-workspace-tile';
+    const selectedColor = await page.locator(selectedIcon).evaluate((icon) => getComputedStyle(icon).color);
+    const coloredIcon = '[data-workspace-id="ws-harbor"] .spark-workspace-tile';
+    const iconColor = () => page.locator(coloredIcon).evaluate((icon) => getComputedStyle(icon).color);
+    const tinted = await iconColor();
+    const label = "Color only the selected workspace icon";
+    settings = await openAppearance(page);
+    const toggle = settings.getByRole("switch", { name: label });
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    await closeSettings(page);
+    await expect(page.locator(coloredIcon)).toHaveCSS("color", "rgb(171, 171, 171)");
+    expect(await iconColor()).not.toBe(tinted);
+    await expect(page.locator(selectedIcon)).toHaveCSS("color", selectedColor);
+    expect(await iconColor()).not.toBe(selectedColor);
     await expect.poll(() => railRows(page)).toBe(rail);
     await input.focus();
     await expect.poll(sttySize).toBe(last);
@@ -401,13 +417,35 @@ test("the look shows as much as before, and Graphite survives a restart", async 
     await expect.poll(async () => (await rootTokens(page)).accent).toBe("#818cf0");
     expect((await rootTokens(page)).bg).toBe("#181818");
 
+    await expect(page.locator(coloredIcon)).toHaveCSS("color", "rgb(171, 171, 171)");
     settings = await openAppearance(page);
+    const restored = settings.getByRole("switch", { name: label });
+    await expect(restored).toBeChecked();
     await settings.getByRole("button", { name: "Use Dracula theme" }).click();
     await expect.poll(async () => (await rootTokens(page)).theme).toBe("dracula");
     await expect.poll(async () => (await rootTokens(page)).accent).toBe(workspaceAccent);
+    await expect(restored).toBeChecked();
+    await expect(page.locator(coloredIcon)).toHaveCSS("color", "rgb(185, 192, 218)");
+    await restored.click();
+    await expect(restored).not.toBeChecked();
     await closeSettings(page);
-    await expect(page.locator(".spark-workspace-folder").first()).not.toHaveCSS("box-shadow", "none");
-    await expect(page.locator(".spark-workspace-folder-label").first()).toHaveCSS("text-transform", "uppercase");
+    await expect(page.locator(coloredIcon)).not.toHaveCSS("color", "rgb(185, 192, 218)");
+    await expect(page.locator(".spark-workspace-folder").first()).toHaveCSS("box-shadow", "none");
+    await expect(page.locator(".spark-workspace-folder-label").first()).toHaveCSS("text-transform", "none");
+
+    for (const [name, step] of [["Resize the workspaces panel", 16], ["Resize the right panel", -16]] as const) {
+      const resize = page.getByRole("separator", { name });
+      const grip = resize.locator("div").first();
+      await expect(grip).toHaveCSS("opacity", "0");
+      await resize.hover();
+      await expect(grip).toHaveCSS("opacity", "1");
+      await page.mouse.move(4, 4);
+      const width = Number(await resize.getAttribute("aria-valuenow"));
+      await resize.press("ArrowRight");
+      await expect(resize).toHaveAttribute("aria-valuenow", String(width + step));
+      await resize.press("ArrowLeft");
+      await expect(resize).toHaveAttribute("aria-valuenow", String(width));
+    }
   } finally {
     await app?.close().catch(() => undefined);
     await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);

@@ -37,6 +37,7 @@ function channel(name: keyof AppPreferences["notificationChannels"]): Preference
 }
 
 export const PREFERENCE_TOGGLES = {
+  selectedWorkspaceIconOnly: defaultOff("selectedWorkspaceIconOnly"),
   glassEffects: defaultOn("glassEffects"),
   keepRunningInBackground: defaultOn("keepRunningInBackground"),
   autoOpenPreview: defaultOff("autoOpenPreview"),

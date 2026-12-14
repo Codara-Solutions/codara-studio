@@ -5,6 +5,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { APP_THEME_IDS } from "../../src/shared/types";
 import { dispatchDrag, waitForStableLayout } from "./drag";
 import { mcpToolInPane, runInPane } from "./in-pane-mcp";
 
@@ -343,24 +344,36 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
       .toHaveCSS("background-color", "rgb(32, 32, 32)");
     // The label is shorter than its tabs. Their group line has to meet
     // across each gap without stepping up or down.
-    const line = await page.locator(`[data-tab-group-chip="${review.id}"], [data-tab-group="${review.id}"]`).evaluateAll((nodes) =>
-      nodes.map((node) => {
-        const box = node.getBoundingClientRect();
-        const face = getComputedStyle(node);
-        const mark = getComputedStyle(node, "::before");
-        return {
-          left: box.left + parseFloat(face.borderLeftWidth) + parseFloat(mark.left),
-          right: box.right - parseFloat(face.borderRightWidth) - parseFloat(mark.right),
-          bottom: box.bottom - parseFloat(face.borderBottomWidth) - parseFloat(mark.bottom),
-          height: parseFloat(mark.height),
-        };
-      }),
-    );
-    expect(line).toHaveLength(4);
-    for (const [i, segment] of line.entries()) {
-      expect(segment.height).toBe(2);
-      expect(segment.bottom).toBe(line[0].bottom);
-      if (i > 0) expect(segment.left).toBeCloseTo(line[i - 1].right);
+    for (const theme of APP_THEME_IDS) {
+      await page.evaluate((id) => window.spark.preferences.set("theme", id), theme);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      const inactive = page.locator(".spark-tab[data-tab-group]:not(.spark-tab--active)").first();
+      await expect(inactive).toHaveCSS("border-radius", "6px");
+      await expect.poll(() => page.locator(".spark-tabbar-scroll").evaluate((strip) => {
+        const color = (selector: string) => getComputedStyle(strip.querySelector(selector)!).backgroundColor;
+        const idle = color(".spark-tab[data-tab-group]:not(.spark-tab--active)");
+        return idle !== "rgba(0, 0, 0, 0)" && idle === color(".spark-tab:not([data-tab-group], .spark-tab--active)") &&
+          idle !== color(".spark-tab--active");
+      }), { message: theme + " keeps each tab distinct inside the group" }).toBe(true);
+      const line = await page.locator(`[data-tab-group-chip="${review.id}"], [data-tab-group="${review.id}"]`).evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const box = node.getBoundingClientRect();
+          const face = getComputedStyle(node);
+          const mark = getComputedStyle(node, "::before");
+          return {
+            left: box.left + parseFloat(face.borderLeftWidth) + parseFloat(mark.left),
+            right: box.right - parseFloat(face.borderRightWidth) - parseFloat(mark.right),
+            bottom: box.bottom - parseFloat(face.borderBottomWidth) - parseFloat(mark.bottom),
+            height: parseFloat(mark.height),
+          };
+        }),
+      );
+      expect(line).toHaveLength(4);
+      for (const [i, segment] of line.entries()) {
+        expect(segment.height).toBe(2);
+        expect(segment.bottom).toBe(line[0].bottom);
+        if (i > 0) expect(segment.left).toBeCloseTo(line[i - 1].right);
+      }
     }
 
     // Recolor and rename from the chip's menu; both apply as they are made.

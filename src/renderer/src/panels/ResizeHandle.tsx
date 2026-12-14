@@ -11,8 +11,7 @@ interface ResizeHandleProps {
   // against a value snapshotted in onResizeStart, so there is no drift.
   onResize: (delta: number) => void;
   onResizeEnd?: () => void;
-  // Renders an inert hairline with the same footprint — used when a split is
-  // meaningless because one of its sections is collapsed.
+  // Preserve the hit area's footprint when a section is collapsed.
   disabled?: boolean;
   // Workspace accent, used for the dragging state only.
   accent?: string;
@@ -27,10 +26,6 @@ interface ResizeHandleProps {
   };
 }
 
-// A draggable divider. The visible part is a hairline rule centred inside a
-// wider invisible hit target; it brightens on hover and picks up the workspace
-// accent while dragging.
-//
 // During a drag we listen on `window` and drop a fixed full-viewport overlay,
 // so the pointer stream survives the cursor crossing an iframe (the preview
 // tab) or an xterm canvas, and the resize cursor holds for the whole gesture.
@@ -93,37 +88,9 @@ export function ResizeHandle({
     };
   }, [dragging, isCol]);
 
-  if (disabled) {
-    return (
-      <div
-        aria-hidden
-        style={{
-          flex: `0 0 ${hitSize}px`,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <div
-          style={
-            isCol
-              ? { width: 1, height: "100%", background: "var(--rule-soft)" }
-              : { height: 1, width: "100%", background: "var(--rule-soft)" }
-          }
-        />
-      </div>
-    );
-  }
+  if (disabled) return <div aria-hidden style={{ flex: `0 0 ${hitSize}px` }} />;
 
   const active = dragging || hover || focused;
-  const lineColor = dragging || focused
-    ? accentColor
-    : hover
-      ? "var(--rule-strong)"
-      : isCol
-        ? "var(--rule)"
-        : "var(--rule-soft)";
-  const lineThickness = dragging ? 2 : 1;
 
   return (
     <div
@@ -172,28 +139,14 @@ export function ResizeHandle({
         transition: "background var(--motion-fast) var(--ease-out)",
       }}
     >
-      {/* Hairline rule. */}
-      <div
-        style={{
-          background: lineColor,
-          boxShadow: dragging ? `0 0 8px ${accentColor}` : "none",
-          transition:
-            "background var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out)",
-          ...(isCol
-            ? { width: lineThickness, height: "100%" }
-            : { height: lineThickness, width: "100%" }),
-        }}
-      />
-      {/* Grip — fades in on hover, accent-lit while dragging. */}
       <div
         aria-hidden
         style={{
-          position: "absolute",
           borderRadius: 999,
-          background: dragging ? accentColor : "var(--rule-strong)",
+          background: dragging || focused ? accentColor : "var(--muted)",
           opacity: active ? 1 : 0,
           transition: "opacity var(--motion-fast) var(--ease-out)",
-          ...(isCol ? { width: 3, height: 26 } : { height: 3, width: 26 }),
+          ...(isCol ? { width: 3, height: 32 } : { height: 3, width: 32 }),
         }}
       />
       {/* Full-viewport overlay so the drag survives iframes / xterm canvases. */}
