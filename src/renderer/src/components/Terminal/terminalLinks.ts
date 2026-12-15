@@ -18,6 +18,53 @@ export function resolveTerminalLinkClick(input: TerminalLinkClickInput): Termina
   return input.isTabLink ? "open" : "menu";
 }
 
+// Full-screen Codex also opens links on SGR mouse input, outside Electron.
+// Keep xterm's focus and link handling, but give each left-button gesture
+// to just one owner, even if the pointer leaves the link before release.
+export function createWebLinkMouseFilter(activate: (event: MouseEvent, uri: string) => void) {
+  let hovered: { event: MouseEvent; uri: string } | undefined;
+  let held: { uri: string; position: string; dragged: boolean; handled: boolean } | undefined;
+  return {
+    hover(event: MouseEvent, uri: string) {
+      hovered = /^https?:\/\//i.test(uri) ? { event, uri } : undefined;
+    },
+    leave() {
+      hovered = undefined;
+    },
+    activate(event: MouseEvent, uri: string) {
+      if (held && event.button === 0) {
+        if (held.dragged || held.uri !== uri) return;
+        held.handled = true;
+      }
+      activate(event, uri);
+    },
+    consumes(data: string): boolean {
+      const report = /^\x1b\[<(\d+);(\d+;\d+)([Mm])$/.exec(data);
+      if (!report) return false;
+      const button = Number(report[1]);
+      // Ignore modifiers and motion, but keep wheel and extra buttons distinct.
+      if ((button & 0b1100_0011) !== 0) return false;
+      const position = report[2];
+      if (report[3] === "m") {
+        const press = held;
+        held = undefined;
+        // A repaint replaces xterm's link object between down and up, so
+        // its normal activation (before this report) can miss a click.
+        if (press && !press.handled && !press.dragged && press.position === position && hovered?.uri === press.uri) {
+          activate(hovered.event, press.uri);
+        }
+        return !!press;
+      }
+      if (button & 32) {
+        if (held && held.position !== position) held.dragged = true;
+      } else {
+        held = hovered && { uri: hovered.uri, position, dragged: false, handled: false };
+      }
+      return !!held;
+    },
+  };
+}
+
 /**
  * Whether an OSC 8 hyperlink may be followed. Its visible text can be
  * anything while the target stays hidden, so only web pages and Codara's
