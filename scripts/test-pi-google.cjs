@@ -57,6 +57,7 @@ async function main() {
     };
     const active = () => activePiGoogleDir(studio);
     const login = (label) => run({ kind: "login", label });
+    const remove = (id) => run({ kind: "remove", id });
     assert.equal(await active(), undefined);
     assert.ok((await run(null)).error);
     assert.ok((await login("../user")).error);
@@ -117,9 +118,48 @@ async function main() {
       await fs.symlink(moved, join(dir, "auth.json"));
       assert.equal(await active(), undefined);
       assert.ok((await run({ kind: "use", id: work })).error);
+      assert.ok((await remove(work)).error);
+      assert.match(await fs.readFile(moved, "utf8"), /FAKE_updated/);
+      await fs.unlink(join(dir, "auth.json"));
+      await fs.rename(moved, join(dir, "auth.json"));
+
+      const personal = join(home, "personal-pi");
+      await fs.rename(dir, personal);
+      await fs.symlink(personal, dir, "dir");
+      assert.ok((await remove(work)).error);
+      assert.match(await fs.readFile(join(personal, "auth.json"), "utf8"), /FAKE_updated/);
+      await fs.unlink(dir);
+      await fs.rename(personal, dir);
     }
     await run({ kind: "use", id: null });
     assert.equal(await active(), undefined);
+    await run({ kind: "use", id: work });
+    const foreignId = "00000000-0000-0000-0000-000000000001";
+    await fs.mkdir(join(root, foreignId));
+    assert.ok((await remove(foreignId)).error);
+    assert.ok((await fs.stat(join(root, foreignId))).isDirectory());
+    assert.ok((await remove("../user")).error);
+    assert.equal((await run({ kind: "list" })).profiles.length, 2);
+    assert.equal(await active(), dir);
+
+    process.env.FAKE_SOURCE = "bundled";
+    const remaining = await remove(second.active);
+    assert.equal(remaining.error, undefined);
+    assert.equal(remaining.available, false);
+    assert.deepEqual(remaining.profiles, [{ id: work, label: "Work" }]);
+    assert.equal(remaining.active, work);
+    assert.equal(await active(), dir);
+    await assert.rejects(fs.stat(join(root, second.active)), { code: "ENOENT" });
+    delete process.env.FAKE_SOURCE;
+    const third = await login("Other");
+    const unselected = await remove(third.active);
+    assert.equal(unselected.error, undefined);
+    assert.equal(unselected.active, undefined);
+    assert.deepEqual(unselected.profiles, remaining.profiles);
+    assert.equal(await active(), undefined);
+    await assert.rejects(fs.stat(join(root, third.active)), { code: "ENOENT" });
+    assert.ok((await remove(third.active)).error);
+    console.log("PASS selected and unselected removal, unknown profiles and unsafe paths");
     await assert.rejects(fs.stat(process.env.PI_CODING_AGENT_DIR), { code: "ENOENT" });
     await fs.writeFile(join(root, "profiles.json"), '{"active":"../user", "profiles":[]}');
     assert.equal(await active(), undefined);

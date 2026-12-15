@@ -2792,7 +2792,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
               New Chat and Terminal sessions use the Active account for that agent.
             </p>
             <p>
-              Pi can follow Studio’s active Claude Code, Codex and Grok accounts. Gemini in Pi uses a separate Google AI Ultra connection.
+              Pi can follow Studio’s active Claude Code, Codex and Grok accounts. Gemini in Pi uses a separate Google AI Ultra connection. Changing or removing Antigravity’s login signs it out across this computer.
             </p>
             <p>
               An account you add here is used by Codara, and by <code className="spark-mono">claude</code> in other terminals while "Use the Active Claude account in other terminals" is on. A row marked as your own login is the login on this computer: Codara uses it as it is and never changes it.

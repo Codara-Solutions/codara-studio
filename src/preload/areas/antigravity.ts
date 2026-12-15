@@ -3,11 +3,12 @@
 // owner adds calls here only.
 
 import { ipcRenderer } from "electron";
-import type { AntigravityAccount, AntigravityModel } from "@shared/antigravity-account";
+import type { AntigravityAccount, AntigravityLoginAction, AntigravityModel } from "@shared/antigravity-account";
 
 export const antigravityApi = {
   models: (): Promise<AntigravityModel[]> => ipcRenderer.invoke("antigravity:models"),
   account: (): Promise<AntigravityAccount> => ipcRenderer.invoke("antigravity:account"),
+  changeLogin: (action: AntigravityLoginAction): Promise<string | null> => ipcRenderer.invoke("antigravity:change-login", action),
   /** Whether agy is installed; `fresh` skips the short cache of a miss. */
   status: (fresh = false): Promise<{ installed: boolean; onPath: boolean; dir: string | null }> =>
     ipcRenderer.invoke("antigravity:status", fresh),

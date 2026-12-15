@@ -53,10 +53,39 @@ async function change(action: PiGoogleAction, signal?: AbortSignal): Promise<PiG
     Object.assign(state, saved);
     if (action?.kind === "list") return { ...state, signingIn: !!pending?.login };
     if (action?.kind === "cancel") return state;
-    if (action?.kind !== "login" && action?.kind !== "reconnect" && action?.kind !== "use") {
+    if (action?.kind !== "login" && action?.kind !== "reconnect" && action?.kind !== "use" && action?.kind !== "remove") {
       throw new LoginIssue("Unknown Pi account action.");
     }
     assertCodaraOwnedWrite(root);
+    const writeSelection = (profiles: PiGoogleState["profiles"], active?: string) =>
+      writeFileAtomic(join(root, "profiles.json"), JSON.stringify({ profiles, active }), { mode: 0o600 });
+    const updateSavedLogin = (id: string, replacement: string | null) => withAccountSelectionLock(root, async () => {
+      // Another Studio process may have removed the profile during browser consent.
+      const current = await googleProfiles(root);
+      if (!current.profiles.some((p) => p.id === id)) throw new LoginIssue("Unknown Pi profile.");
+      const dir = await googleProfileDir(root, id, true);
+      const target = join(dir, "auth.json");
+      assertCodaraOwnedWrite(dir);
+      // Pi refreshes under this lock, which lives inside the profile directory.
+      const release = await lock(target, { realpath: false, stale: 30_000, retries: { retries: 5, minTimeout: 100 } });
+      try {
+        signal?.throwIfAborted();
+        if (replacement !== null) {
+          await rename(replacement, target);
+          return { ...current, available };
+        }
+        await rm(target, { force: true });
+      } finally {
+        await release().catch(() => undefined);
+      }
+      // Keep the entry retryable until all its local files have been removed.
+      await rm(dir, { recursive: true, force: true });
+      const profiles = current.profiles.filter((p) => p.id !== id);
+      const active = current.active === id ? undefined : current.active;
+      await writeSelection(profiles, active);
+      return { profiles, active, available };
+    });
+    if (action.kind === "remove") return await updateSavedLogin(action.id, null);
     const save = (active?: string, label?: string) => withAccountSelectionLock(root, async () => {
       // Another Studio process may have added a profile during browser consent.
       const { profiles } = await googleProfiles(root);
@@ -68,7 +97,7 @@ async function change(action: PiGoogleAction, signal?: AbortSignal): Promise<PiG
         await googleProfileDir(root, active);
       }
       signal?.throwIfAborted();
-      await writeFileAtomic(join(root, "profiles.json"), JSON.stringify({ profiles, active }), { mode: 0o600 });
+      await writeSelection(profiles, active);
       return { profiles, active, available };
     });
     if (action.kind === "use" && action.id === null) return saved.active ? await save() : state;
@@ -91,18 +120,7 @@ async function change(action: PiGoogleAction, signal?: AbortSignal): Promise<PiG
       if (grant?.type !== "oauth" || !grant.access || !grant.refresh || !grant.dpopKey || !Number.isFinite(grant.expires)) {
         throw new LoginIssue("Pi didn’t save a Google login.");
       }
-      if (action.kind === "reconnect") {
-        // Take Pi’s own lock so a concurrent native refresh cannot overwrite the new login.
-        const target = join(await googleProfileDir(root, action.id, true), "auth.json");
-        const release = await lock(target, { realpath: false, stale: 30_000, retries: { retries: 5, minTimeout: 100 } });
-        try {
-          signal.throwIfAborted();
-          await rename(auth, target);
-        } finally {
-          await release().catch(() => undefined);
-        }
-        return state;
-      }
+      if (action.kind === "reconnect") return await updateSavedLogin(action.id, auth);
       const result = await save(id, action.label);
       keep = true;
       return result;
