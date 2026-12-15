@@ -13,3 +13,8 @@ export interface AntigravityQuota {
 export type AntigravityAccount =
   | { state: "missing" | "unknown" | "signed-out" }
   | { state: "signed-in"; email?: string; quotas: AntigravityQuota[] };
+
+export type AntigravityLoginAction =
+  | { kind: "login" }
+  | { kind: "cancel" }
+  | { kind: "logout" | "switch"; email?: string };

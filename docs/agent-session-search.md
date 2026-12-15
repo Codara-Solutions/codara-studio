@@ -79,11 +79,13 @@ The **+** menu opens a **Terminal** or **Browser** tab.
 
 ## Accounts in local sessions
 
-Choose **Settings > Accounts > Add account > Antigravity** for Google
-sign-in instructions. The Google card shows the login on this computer and
-the percentage used for each model group. **Refresh** checks both with the
-Antigravity CLI. To switch, choose **Change Google account** from the
-card's menu, run `agy logout` and `agy login` in a terminal, then refresh.
+In **Settings > Accounts > Google**, use **Sign in with Google** for
+Antigravity. Its card shows the login on this computer and usage for each
+model group. Choose **Change Google account** or **Remove account** from
+the card menu. Confirming either signs out of Antigravity across this
+computer, including other terminals. Switching then opens Google in your
+browser. Cancelling there leaves Antigravity signed out. The Google account
+itself and Pi profiles stay intact.
 
 **Pi session account** applies the next time Studio starts or resumes Pi in
 a local bash, zsh, sh or fish shell.
@@ -104,9 +106,11 @@ a local bash, zsh, sh or fish shell.
   Studio keeps the refresh token. The pane uses a private copy and
   keeps its usual session history.
 
-Use **Settings > Accounts > Google AI Ultra in Pi** to sign in once for
-each eligible Google profile. Choose **Use** to switch, or **Reconnect**
-when the grant expires. Google requires separate consent from Antigravity.
+On macOS and Linux, choose **Google > Add Google account > Pi · Google AI
+Ultra** for each eligible Google profile. Choose **Use** to switch,
+**Reconnect** to renew access or **Remove** to forget a profile and its
+saved Pi sign-in on this computer. Choose **Follow Studio** and reopen Pi
+to pick up Gemini. Pi needs separate Google consent from Antigravity.
 See [Google's pilot](https://ai.dev/connect) for eligibility and limits.
 
 Anthropic requires an existing Pi connection in the Studio account.

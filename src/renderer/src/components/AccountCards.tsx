@@ -240,10 +240,20 @@ export function AccountAddPicker({
                   />
                 );
               })}
+              {!/Win/i.test(navigator.platform) && <AccountOption
+                runtime="pi"
+                name="Pi"
+                subtitle="Google AI Ultra · Add a Gemini profile"
+                onClick={() => {
+                  finish();
+                  actions.antigravity.openPi();
+                }}
+              />}
               <AccountOption
                 runtime="antigravity"
                 name="Antigravity"
-                subtitle="Google · Login on this computer"
+                subtitle="Google · One login on this computer"
+                disabled={!!actions.antigravity.busy}
                 onClick={() => {
                   finish();
                   actions.antigravity.manage();

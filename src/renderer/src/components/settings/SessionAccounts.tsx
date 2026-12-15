@@ -11,7 +11,7 @@ import { RuntimeMark } from "../BrandMarks";
 import { UsageMeterGrid, UsagePlaceholder } from "../SubscriptionUsage";
 import { formatResetDuration } from "../usage/usage-roster";
 import { PiGoogle } from "./PiGoogle";
-import { SelectRow } from "./SettingsPrimitives";
+import { InlineMessage, SelectRow } from "./SettingsPrimitives";
 import type { CustomSelectOption } from "./CustomSelect";
 import "./antigravity-account.css";
 
@@ -20,6 +20,10 @@ export function useAntigravityAccount(enabled: boolean) {
   const [checking, setChecking] = useState(false);
   const [epoch, setEpoch] = useState(0);
   const [setup, setSetup] = useState(0);
+  const [piSetup, setPiSetup] = useState(0);
+  const [intent, setIntent] = useState<"change" | "remove" | "add">("change");
+  const [busy, setBusy] = useState<"login" | "logout" | "switch">();
+  const [error, setError] = useState("");
   useEffect(() => {
     if (!enabled) return;
     let current = true;
@@ -34,12 +38,37 @@ export function useAntigravityAccount(enabled: boolean) {
     return () => { current = false; };
   }, [enabled, epoch]);
 
+  const close = () => setSetup(0);
+  function open(next: typeof intent) {
+    setError("");
+    setIntent(next);
+    setSetup((v) => v + 1);
+  }
+  async function change(kind: NonNullable<typeof busy>) {
+    if (busy || checking || !account) return;
+    setBusy(kind);
+    setError("");
+    close();
+    try {
+      const result = await window.spark.antigravity.changeLogin(kind === "login"
+        ? { kind } : { kind, email: account.state === "signed-in" ? account.email : undefined });
+      setError(result ?? "");
+    } catch {
+      setError("Couldn’t change the Antigravity login. Refresh to check the account.");
+    } finally {
+      setBusy(undefined);
+      setEpoch((v) => v + 1);
+    }
+  }
+
   return {
-    account, checking, setup,
-    refresh: () => setEpoch((v) => v + 1),
+    account, checking: checking || !!busy, setup, busy, error, intent, change, piSetup,
+    openPi: () => { close(); setPiSetup((v) => v + 1); },
+    add: () => open("add"),
+    remove: () => open("remove"),
+    refresh: () => { setError(""); setEpoch((v) => v + 1); },
     // Picking Google again should bring an already open panel back into view.
-    manage: () => setSetup((v) => v + 1),
-    close: () => setSetup(0),
+    manage: () => open("change"), close,
   };
 }
 
@@ -115,20 +144,15 @@ function GoogleSetup({ account }: { account: AntigravityAccount }) {
           <Command command={antigravityInstallCommand(windows ? "win32" : navigator.platform)} />
         </>
       )}
-      {account.state === "signed-in" && (
-        <>
-          Antigravity uses one Google account on this computer. To switch, sign out in a local terminal.
-          <Command command="agy logout" />
-        </>
-      )}
-      {account.state === "signed-out" ? "Run this in a local terminal" : "Then run this command"}, sign in with Google in your browser, then refresh.
-      <Command command="agy login" />
+      {account.state === "missing" ? "Then sign in with Google and refresh." : "Antigravity opens Google in your browser."}
+      {account.state === "missing" && <Command command="agy login" />}
     </>
   );
 }
 
 export function AntigravityAccountGroup({ view }: { view: AntigravityAccountView }) {
-  const { account, checking, setup, manage, refresh, close } = view;
+  const { account, checking, setup, manage, refresh, close, intent, busy, error, change } = view;
+  const supportsPi = !/Win/i.test(navigator.platform);
   const panel = useRef<HTMLDivElement>(null);
   const section = useRef<HTMLElement>(null);
   const wasOpen = useRef(false);
@@ -153,8 +177,8 @@ export function AntigravityAccountGroup({ view }: { view: AntigravityAccountView
           Google
         </span>
         <span className="st-acct__actions">
-          {!setup && <ActionButton quiet onClick={refresh} disabled={checking}>{checking ? "Checking…" : "Refresh"}</ActionButton>}
-          {signedIn && <span className="st-provider__count">1 of 1 ready</span>}
+          {!setup && !busy && <ActionButton quiet onClick={refresh} disabled={checking}>{checking ? "Checking…" : "Refresh"}</ActionButton>}
+          {!setup && !busy && supportsPi && <ActionButton onClick={view.add} disabled={checking}>Add Google account</ActionButton>}
         </span>
       </div>
       <div className="st-list st-acct-list" aria-busy={checking} aria-live="polite">
@@ -168,7 +192,10 @@ export function AntigravityAccountGroup({ view }: { view: AntigravityAccountView
             menu={
               <CardOverflowMenu
                 label="More actions for Antigravity"
-                groups={[[{ id: "manage", label: "Change Google account", disabled: checking, run: manage }]]}
+                groups={[
+                  [{ id: "manage", label: "Change Google account", disabled: checking, run: manage }],
+                  [{ id: "remove", label: "Remove account", danger: true, disabled: checking, run: view.remove }],
+                ]}
                 onClose={() => undefined}
               />
             }
@@ -187,22 +214,64 @@ export function AntigravityAccountGroup({ view }: { view: AntigravityAccountView
                   : "Sign in with Google on this computer."}
               </span>
             </span>
-            {account && <ActionButton disabled={checking} onClick={manage}>
+            {account && !setup && !busy && <ActionButton disabled={checking} onClick={account.state === "signed-out" ? () => void change("login") : manage}>
               {account.state === "missing" ? "Set up Antigravity"
                 : account.state === "unknown" ? "Check login" : "Sign in with Google"}
             </ActionButton>}
           </div>
         )}
       </div>
-      {setup > 0 && account && (
+      {busy && <InlineMessage tone="info" role="status" action={busy !== "logout" &&
+        <ActionButton onClick={() => void window.spark.antigravity.changeLogin({ kind: "cancel" }).catch(() => undefined)}>Cancel</ActionButton>}>
+        {busy === "logout" ? "Signing out of Antigravity…" : "Finish signing in to Antigravity in your browser."}
+      </InlineMessage>}
+      {error && <InlineMessage tone="danger" role="alert">{error}</InlineMessage>}
+      {setup > 0 && account && !busy && (
         <div className="st-acct-confirm st-agy-setup" ref={panel} tabIndex={-1} role="group" aria-label="Manage Google login">
-          <GoogleSetup account={account} key={account.state} />
-          <div className="st-acct-confirm__buttons">
-            <ActionButton onClick={close}>Close</ActionButton>
-            <ActionButton onClick={refresh} disabled={checking}>{checking ? "Checking…" : "Refresh"}</ActionButton>
-          </div>
+          {intent === "add" ? <>
+            <strong>Where do you want to use Google?</strong>
+            <div className="st-agy-choices">
+              <button type="button" className="spark-btn" onClick={view.openPi}>
+                <strong>Pi · Google AI Ultra</strong>
+                <span>Save a Gemini profile separately.</span>
+              </button>
+              <button type="button" className="spark-btn" onClick={manage}>
+                <strong>Antigravity</strong>
+                <span>{signedIn ? "Replace the one login on this computer." : "Use a Google account on this computer."}</span>
+              </button>
+            </div>
+            <div className="st-acct-confirm__buttons"><ActionButton quiet onClick={close}>Cancel</ActionButton></div>
+          </> : signedIn && !account.email ? <>
+            <span>Studio couldn’t verify the account name. Check the login before signing out in a local terminal.</span>
+            <Command command="agy login --status" />
+            <Command command="agy logout" />
+            {intent === "change" && <Command command="agy login" />}
+            <div className="st-acct-confirm__buttons">
+              <ActionButton onClick={close}>Close</ActionButton>
+              <ActionButton disabled={checking} onClick={refresh}>Refresh</ActionButton>
+            </div>
+          </> : signedIn ? <>
+            <strong>{intent === "remove" ? "Remove this account from Antigravity?" : "Change the Antigravity account?"}</strong>
+            <span>This signs {account.email} out of Antigravity across this computer, including other terminals.
+              {intent === "change" && " Then Google opens in your browser. Cancelling there leaves you signed out."}
+              {" "}Your Google account and Pi profiles stay intact.</span>
+            <div className="st-acct-confirm__buttons">
+              <ActionButton onClick={close}>Cancel</ActionButton>
+              <ActionButton primary disabled={checking} onClick={() => void change(intent === "remove" ? "logout" : "switch")}>
+                {intent === "remove" ? "Sign out of Antigravity" : "Sign out and switch"}
+              </ActionButton>
+            </div>
+          </> : <>
+            <GoogleSetup account={account} key={account.state} />
+            <div className="st-acct-confirm__buttons">
+              <ActionButton onClick={close}>Close</ActionButton>
+              {account.state === "signed-out" && <ActionButton primary disabled={checking} onClick={() => void change("login")}>Open Google sign-in</ActionButton>}
+              <ActionButton onClick={refresh} disabled={checking}>{checking ? "Checking…" : "Refresh"}</ActionButton>
+            </div>
+          </>}
         </div>
       )}
+      {supportsPi && <PiGoogle request={view.piSetup} />}
     </section>
   );
 }
@@ -236,7 +305,6 @@ export function PiSessionAccount({ profiles }: { profiles?: PiSubscriptionProfil
           : !active.length ? "Connect a Pi provider below or select an active subscription above, then reopen Pi."
           : <>Use <code>/model</code> in Pi. When you switch accounts in Studio, Pi follows on its next request.
             <span className="st-pi-active">{active.join("  /  ")}</span></>} />
-      {!windows && !id && <PiGoogle />}
     </>
   );
 }

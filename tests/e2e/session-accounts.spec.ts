@@ -45,9 +45,16 @@ case "$1 $2" in
   'login --status')
     case "$(cat "$HOME/google-state" 2>/dev/null)" in
       signed-out) exit 1 ;;
+      fail-login) exit 1 ;;
+      nameless) echo "Signed in"; exit 0 ;;
       unknown) exit 2 ;;
+      other) echo 'Signed in as other@example.com (Google OAuth).'; exit 0 ;;
     esac
     echo 'Signed in as google@example.com (Google OAuth).' ;;
+  'logout ') echo signed-out > "$HOME/google-state" ;;
+  'login ')
+    if [ "$(cat "$HOME/google-state")" = "fail-login" ]; then echo "FAKE_private_url" >&2; exit 1; fi
+    echo other > "$HOME/google-state" ;;
   'usage --json')
     if [ "$(cat "$HOME/google-state" 2>/dev/null)" = "offline" ]; then exit 2; fi
     echo '${usage}' ;;
@@ -55,6 +62,17 @@ case "$1 $2" in
 esac
 `, { mode: 0o755 });
     const pi = join(bin, "pi");
+    const pkg = join(root, "lib", "node_modules", "@earendil-works", "pi-coding-agent");
+    await mkdir(pkg, { recursive: true });
+    await writeFile(join(pkg, "package.json"), JSON.stringify({
+      name: "@earendil-works/pi-coding-agent", version: "1.10.0", bin: { pi: "cli.cjs" },
+    }));
+    await writeFile(join(pkg, "cli.cjs"), `
+      if (process.argv.slice(2).join(" ") !== "auth login google-ai-ultra") process.exit(1);
+      require("node:fs").writeFileSync("auth.json", JSON.stringify({
+        "google-ai-ultra": { type: "oauth", access: "FAKE_local", refresh: "FAKE_refresh", dpopKey: {}, expires: 1 }
+      }));
+    `);
     await writeFile(pi, `#!/bin/sh
 if [ "$1" = "--version" ]; then echo 1.7.0; exit 0; fi
 if [ -n "$OPENAI_API_KEY$XAI_API_KEY" ]; then echo "key leaked" > "$HOME/launch"; exit 1; fi
@@ -95,21 +113,74 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" "$@" > "$HOME/launch"
     await page.keyboard.press("Enter");
     const setup = google.getByRole("group", { name: "Manage Google login" });
     await expect(setup).toBeFocused();
-    await expect(setup.getByText("agy logout", { exact: true })).toBeVisible();
-    await expect(setup.getByText("agy login", { exact: true })).toBeVisible();
+    await expect(setup.getByText(/other terminals/)).toBeVisible();
     await google.screenshot({ path: testInfo.outputPath("google-manage.png") });
-    await setup.getByRole("button", { name: "Close" }).click();
+    await setup.getByRole("button", { name: "Cancel" }).click();
     await card.getByRole("button", { name: "More actions for Antigravity" }).click();
     await expect(page.getByRole("menuitem", { name: "Change Google account" })).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(setup).toBeVisible();
-    await setup.getByRole("button", { name: "Close" }).click();
+    await setup.getByRole("button", { name: "Sign out and switch" }).click();
+    await expect(card.getByText("other@example.com")).toBeVisible();
+    const removeGoogle = async () => {
+      await card.getByRole("button", { name: "More actions for Antigravity" }).click();
+      await page.getByRole("menuitem", { name: "Remove account" }).click();
+    };
+    await removeGoogle();
+    await google.screenshot({ path: testInfo.outputPath("google-remove.png") });
+    await setup.getByRole("button", { name: "Cancel" }).click();
+    expect((await readFile(state, "utf8")).trim()).toBe("other");
+    await removeGoogle();
+    await writeFile(state, "signed-in");
+    await setup.getByRole("button", { name: "Sign out of Antigravity" }).click();
+    await expect(google.getByRole("alert")).toContainText("login changed");
+    await expect(card.getByText("google@example.com")).toBeVisible();
+    expect(await readFile(state, "utf8")).toBe("signed-in");
+    await removeGoogle();
+    await setup.getByRole("button", { name: "Sign out of Antigravity" }).click();
+    const signIn = google.getByRole("button", { name: "Sign in with Google", exact: true });
+    await expect(signIn).toBeEnabled();
+    await writeFile(state, "fail-login");
+    await signIn.click();
+    await expect(google.getByRole("alert")).toContainText("Couldn’t complete sign-in");
+    await expect(dialog).not.toContainText("FAKE_private_url");
+    await writeFile(state, "signed-out");
+    await google.getByRole("button", { name: "Sign in with Google", exact: true }).click();
+    await expect(card.getByText("other@example.com")).toBeVisible();
+    await google.getByRole("button", { name: "Add Google account" }).click();
+    await google.screenshot({ path: testInfo.outputPath("google-choices.png") });
+    await setup.getByRole("button", { name: /Pi · Google AI Ultra/ }).click();
+    const piGoogle = google.getByRole("region", { name: "Google AI Ultra in Pi" });
+    const name = piGoogle.getByRole("textbox");
+    await expect(name).toBeFocused();
+    await name.fill("Personal");
+    await google.screenshot({ path: testInfo.outputPath("google-add.png") });
+    await piGoogle.getByRole("button", { name: "Sign in with Google" }).click();
+    await expect(piGoogle.getByText("Personal", { exact: true })).toBeVisible();
+    await piGoogle.getByRole("button", { name: "Remove", exact: true }).click();
+    const confirm = piGoogle.getByRole("group", { name: "Remove Pi profile" });
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirm).toBeHidden();
     await google.screenshot({ path: testInfo.outputPath("google.png") });
     await page.setViewportSize({ width: 660, height: 760 });
     await expect.poll(() => google.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     await google.screenshot({ path: testInfo.outputPath("google-narrow.png") });
+    await piGoogle.getByRole("button", { name: "Remove", exact: true }).click();
+    await confirm.getByRole("button", { name: "Remove profile" }).click();
+    await expect(piGoogle.getByText("Personal", { exact: true })).toHaveCount(0);
+    await expect(card.getByText("other@example.com")).toBeVisible();
+    const saved = join(root, "integrations", "pi", "google", "profiles.json");
+    expect(JSON.parse(await readFile(saved, "utf8"))).toEqual({ profiles: [] });
     await page.setViewportSize({ width: 1200, height: 900 });
     const refresh = google.getByRole("button", { name: "Refresh", exact: true });
+    await writeFile(state, "nameless");
+    await refresh.click();
+    await expect(card.getByText("other@example.com")).toHaveCount(0);
+    await removeGoogle();
+    await expect(setup.getByText("agy login --status")).toBeVisible();
+    await expect(setup.getByRole("button", { name: "Sign out of Antigravity" })).toHaveCount(0);
+    await setup.getByRole("button", { name: "Close" }).click();
+    expect(await readFile(state, "utf8")).toBe("nameless");
     await writeFile(state, "offline");
     await refresh.click();
     await expect(card.getByText(/Unavailable/)).toBeVisible();
@@ -125,9 +196,8 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" "$@" > "$HOME/launch"
     await expect(setup.getByText("agy login --status")).toBeVisible();
     await writeFile(state, "signed-out");
     await setup.getByRole("button", { name: "Refresh" }).click();
-    await expect(google.getByRole("button", { name: "Sign in with Google" })).toBeVisible();
+    await expect(setup.getByRole("button", { name: "Open Google sign-in" })).toBeVisible();
     await expect(setup.getByText("agy logout")).toHaveCount(0);
-    await expect(setup.getByText("agy login", { exact: true })).toBeVisible();
     await writeFile(state, "signed-in");
     await setup.getByRole("button", { name: "Refresh" }).click();
     await expect(card.getByRole("meter")).toHaveCount(4);
@@ -153,7 +223,8 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" "$@" > "$HOME/launch"
     await piAccount.click();
     await page.getByRole("option", { name: "Pi providers only" }).click();
     await expect.poll(() => page.evaluate(async () => (await window.spark.preferences.load()).piSessionProfileId)).toBe("personal");
-    await expect(native).not.toBeVisible();
+    await expect(native).toBeVisible();
+    await expect(piGoogle.getByText(/different account setting/)).toBeVisible();
     await piAccount.click();
     await page.getByRole("option", { name: email }).click();
     await expect.poll(() => page.evaluate(async () => (await window.spark.preferences.load()).piSessionProfileId)).toBe(id);

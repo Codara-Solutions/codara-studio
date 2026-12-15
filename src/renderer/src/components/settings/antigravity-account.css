@@ -26,10 +26,50 @@
   overflow-wrap: anywhere;
 }
 .st-agy-setup {
+  overflow-wrap: anywhere;
   color: var(--st-desc);
   font-size: 12.5px;
   line-height: 1.5;
   scroll-margin: 12px;
+}
+.st-agy .st-provider__head,
+.st-agy .st-acct-confirm__buttons,
+.st-agy .st-row__control {
+  flex-wrap: wrap;
+}
+.st-agy-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 8px;
+}
+.st-agy-choices .spark-btn {
+  display: grid;
+  justify-content: stretch;
+  justify-items: start;
+  align-content: start;
+  line-height: 1.4;
+  gap: 4px;
+  padding: 10px 12px;
+  white-space: normal;
+  text-align: left;
+  height: auto;
+}
+.st-agy-choices span {
+  color: var(--st-desc);
+  font-weight: normal;
+}
+.st-pi-google {
+  margin-top: 6px;
+  scroll-margin: 12px;
+}
+.st-pi-google .st-card:empty {
+  display: none;
+}
+.st-pi-google .st-row__control {
+  flex-shrink: 1;
+}
+.st-pi-google .st-acct-confirm {
+  overflow-wrap: anywhere;
 }
 .st-agy-command {
   display: flex;
