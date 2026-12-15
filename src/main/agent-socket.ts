@@ -40,6 +40,7 @@ import {
   noteTerminalAgentPrompt,
   noteTerminalUserInput,
   terminalAgentHibernationEvidence,
+  onTerminalAgentTurnEnded,
   onTerminalPaneRemoved,
   terminalAgentStateSnapshot,
   terminalAgentTurnsSignaled,
@@ -55,7 +56,7 @@ import {
 } from "./agent-sessions";
 import { agentSessions } from "./agent-session-store";
 import { disabledWorkerModels, hasQueuedUserInput, managerSessionModelRefusal } from "./session-model-policy";
-import { buildLiveSessions, resolveSessionTarget, type SessionTabPane } from "@shared/live-sessions";
+import { buildLiveSessions, resolveInboxTab, resolveSessionTarget, type SessionTabPane } from "@shared/live-sessions";
 import { agentBoardActivity } from "./agent-board";
 import type { InboxPane, SessionInbox } from "./session-inbox";
 import type { PaneChatDelegate, PaneChatTarget } from "@shared/pane-chat";
@@ -2611,6 +2612,16 @@ export async function getInbox(): Promise<SessionInbox> {
   return inbox ??= new SessionInbox();
 }
 onTerminalPaneRemoved((paneId) => inbox?.forget(paneId));
+onTerminalAgentTurnEnded(({ paneId, failed }) => {
+  const current = inbox;
+  const notice = current?.takeNotice(paneId);
+  if (!current || !notice || failed) return;
+  void inboxPanes([paneId]).then(async ([pane]) => {
+    if (pane && pane.lastInput === notice.lastInput && current.key(pane) === notice.address) {
+      await (await import("./pane-chat")).wakeInboxRecipient(current, pane, notice.address);
+    }
+  }).catch(() => { /* Keep the note available for the next inbox read. */ });
+});
 
 async function inboxHint(paneId: string | null | undefined) {
   if (!paneId || !inbox?.hasPending(paneId)) return {};
@@ -2644,8 +2655,18 @@ async function handleSessionInbox(params: Record<string, unknown>, id: JsonRpcId
   const refusal = await agentSessionCallerRefusal(params, workspaceId, caller.run, state);
   if (refusal) return errorResponse(id, ERR_FORBIDDEN, refusal.replace("start sessions", "use session inboxes"));
   const sessionInbox = await getInbox();
-  const target = sessionInbox.recipient(params.target);
-  const panes = await inboxPanes(target ? [paneId, target] : [paneId], { paneId, pid: params.callerPid });
+  if (params.wake !== undefined && typeof params.wake !== "boolean") {
+    return errorResponse(id, ERR_INVALID_PARAMS, "wake must be a boolean");
+  }
+  const tab = typeof params.target === "string" && /^codara:/i.test(params.target.trim()) ? params.target : null;
+  const target = tab ? resolveInboxTab(tab, workspaceId, agentBoardActivity()) : sessionInbox.recipient(params.target);
+  if (tab && !target) {
+    return errorResponse(id, ERR_INVALID_PARAMS, "The tab link must name one live agent in your workspace. For a split with multiple agents, use the intended agent's inbox address.");
+  }
+  const [panes, catchUp] = await Promise.all([
+    inboxPanes(target ? [paneId, target] : [paneId], { paneId, pid: params.callerPid }),
+    import("./catch-up-ipc"),
+  ]);
   if (typeof params.target === "string" && params.target.startsWith("as-")) {
     const { inboxText } = await import("./session-inbox");
     const checked = inboxText(params.text);
@@ -2656,8 +2677,38 @@ async function handleSessionInbox(params: Record<string, unknown>, id: JsonRpcId
     }
     return successResponse(id, { recorded: true });
   }
-  const result = sessionInbox.call({ paneId, workspaceId }, params, panes);
-  return typeof result === "string" ? errorResponse(id, ERR_INVALID_PARAMS, result) : successResponse(id, result);
+  if (tab && target) {
+    // A tab can close, split or move while the peer processes are verified.
+    const pane = panes.find(entry => entry.paneId === target && entry.workspaceId === workspaceId);
+    const address = pane && resolveInboxTab(tab, workspaceId, agentBoardActivity()) === target && sessionInbox.key(pane);
+    if (!address) return errorResponse(id, ERR_INVALID_PARAMS, "The linked tab no longer identifies a verified inbox in your workspace.");
+    params = { ...params, target: address };
+  }
+  const result = sessionInbox.call({ paneId, workspaceId }, params, panes, {
+    activity: agentBoardActivity,
+    catchUpInboxSent: catchUp.catchUpInboxSent,
+    catchUpInboxCollected: catchUp.catchUpInboxCollected,
+  });
+  if (typeof result === "string") return errorResponse(id, ERR_INVALID_PARAMS, result);
+  if (result.queued && typeof result.target === "string") {
+    const peer = panes.find(entry => entry.paneId === target);
+    const address = result.target;
+    if (params.wake !== false && peer && terminalAgentHibernationEvidence(peer.paneId)?.turnActive &&
+        sessionInbox.deferNotice(peer, address)) {
+      return successResponse(id, { ...result, wakeSent: false,
+        note: "Queued while the agent is busy. Studio will check again when this turn finishes." });
+    }
+    // A failed prompt check must never turn a queued note into a send error
+    // that causes the sender to retry and duplicate it.
+    const reason = params.wake === false ? "Quiet delivery requested."
+      : !peer ? "The recipient is unavailable."
+      : await import("./pane-chat").then(m => m.wakeInboxRecipient(sessionInbox, peer, address))
+        .catch(() => "Studio couldn’t send the notice.");
+    result.wakeSent = reason === null;
+    result.note = reason ? `Queued without waking the agent. ${reason}`
+      : "Sent an inbox notice. Reading is unconfirmed.";
+  }
+  return successResponse(id, result);
 }
 
 // Every agent session the rail shows, with inbox addresses for live peers.

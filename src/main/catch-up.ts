@@ -39,6 +39,7 @@ import { CATCH_UP_EXPLAIN_REPEAT_MS, catchUpExplainText, catchUpReadView, type C
 import { studioTypedMessage } from "@shared/studio-message";
 import type { TerminalAgentReport, TerminalNotifyPaneEntry } from "./terminal-agent-notify";
 import type { PaneTranscript } from "./pane-transcript";
+import { CatchUpInboxReceipts, type CatchUpInboxSender } from "./catch-up-inbox";
 
 type BoundSession = Pick<TerminalAgentReport, "workspaceId" | "paneId" | "tabId" | "tabTitle"> & CatchUpSession & { requestedId?: string };
 
@@ -241,6 +242,7 @@ export function parseCatchUpNoteRefs(value: unknown): CatchUpNoteRef[] {
 }
 
 export class CatchUpStore {
+  private readonly inboxReceipts = new CatchUpInboxReceipts();
   private panes = new Map<string, CatchUpPane>();
   /** Detached sessions are invisible to the panel, agent board, and agent read tool. */
   private saved = new Map<string, CatchUpPane>();
@@ -267,6 +269,23 @@ export class CatchUpStore {
     return this.off !== null;
   }
 
+  inboxSent(paneId: string, recipient: CatchUpInboxSender["runtime"]): void {
+    this.inboxReceipts.clear(paneId, recipient);
+  }
+
+  inboxCollected(sender: CatchUpInboxSender, recipient: CatchUpInboxSender["runtime"], sentAt: number, consumedAt: number): void {
+    if (!this.enabled) return;
+    const now = this.now();
+    this.inboxReceipts.collected(sender, recipient, sentAt, consumedAt, now);
+    const pane = this.panes.get(sender.paneId);
+    if (!pane) return;
+    const next = this.inboxReceipts.apply(pane, now);
+    if (pane === next) return;
+    this.panes.set(pane.paneId, next);
+    this.save();
+    this.deps.changed(pane.workspaceId);
+  }
+
   setEnabled(on: boolean): void {
     if (on === this.enabled) return;
     if (!on) {
@@ -274,6 +293,7 @@ export class CatchUpStore {
       this.off = null;
       for (const timer of this.pendingInput.values()) clearTimeout(timer);
       this.pendingInput.clear();
+      this.inboxReceipts.clear();
       this.refreshes.clear();
       return;
     }
@@ -460,6 +480,7 @@ export class CatchUpStore {
   }
 
   private detach(pane: CatchUpPane): void {
+    this.inboxReceipts.clear(pane.paneId);
     this.panes.delete(pane.paneId);
     this.lastReport.delete(pane.paneId);
     this.explained.delete(pane.paneId);
@@ -478,6 +499,7 @@ export class CatchUpStore {
   }
 
   private unbind(paneId: string, changed: Set<string>): void {
+    this.inboxReceipts.clear(paneId);
     this.load();
     this.bindings.delete(paneId);
     this.refreshes.delete(paneId);
@@ -663,6 +685,7 @@ export class CatchUpStore {
       return;
     }
     if (kind === "prompt" && this.ownPrompt(event)) return;
+    if (kind === "prompt") this.inboxReceipts.clear(paneId);
     if (changed) this.detach(known);
     if (binding && (binding.workspaceId !== workspaceId || binding.runtime !== runtime || binding.sessionId !== sessionId)) this.bindings.delete(paneId);
     const key = catchUpSessionKey({ workspaceId, runtime, sessionId });
@@ -705,11 +728,12 @@ export class CatchUpStore {
     // as well, unless it is a work report with Finished lines of its own.
     const answer = applyCatchUpAnswer(base, message, base.sessionId, at);
     const report = parseCatchUpReport(message);
-    return applyCatchUpReport(
+    const next = applyCatchUpReport(
       answer.pane,
       answer.answered && !(report.structured && report.finished.length) ? { ...report, finished: [], md: { ...report.md, finished: [], verified: [] }, body: null, onAnswerRow: true } : report,
       at,
     );
+    return this.inboxReceipts.apply(next, this.now());
   }
 
   /** The Got it record of the pane's agent session, for the agent to read. */

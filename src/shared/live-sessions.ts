@@ -88,6 +88,19 @@ export type SessionTargetRef = { kind: "plain" } | { kind: "pane"; paneId: strin
 const BARE_TAB_ID = /^[A-Za-z0-9_.:-]{1,120}$/;
 const SESSION_LIST_HINT = "codara_session_list_all lists the live sessions";
 
+/** An inbox link names exactly one agent in the sender's workspace. */
+export function resolveInboxTab(
+  link: string,
+  workspaceId: string,
+  activity: readonly Pick<TerminalAgentActivity, "workspaceId" | "tabId" | "paneId" | "tabTitle" | "runtime">[],
+): string | undefined {
+  if (!/^codara:/i.test(link.trim())) return undefined;
+  const panes = activity.filter(pane => pane.workspaceId === workspaceId)
+    .map(({ workspaceId, tabId, paneId, tabTitle, runtime }) => ({ workspaceId, tabId, paneId, title: tabTitle, runtime }));
+  const target = resolveSessionTarget(link, panes);
+  return target.kind === "pane" ? target.paneId : undefined;
+}
+
 function describePane(pane: SessionTabPane): string {
   const title = agentBoardLine(pane.title, 60);
   const runtime = pane.runtime ? agentBoardRuntimeLabel(pane.runtime as TerminalAgentActivity["runtime"]) : "no agent";

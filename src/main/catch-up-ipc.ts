@@ -38,6 +38,14 @@ export function syncCatchUpPanes(workspaceId: string, entries: readonly Terminal
   store?.sync(workspaceId, entries);
 }
 
+export function catchUpInboxCollected(...args: Parameters<CatchUpStore["inboxCollected"]>): void {
+  store?.inboxCollected(...args);
+}
+
+export function catchUpInboxSent(...args: Parameters<CatchUpStore["inboxSent"]>): void {
+  store?.inboxSent(...args);
+}
+
 const deliver = createAgentPaneDelivery({
   mailbox: leaveInPaneMailbox,
   type: createAgentPaneTyper({

@@ -9,6 +9,7 @@ import AutomationsStripButton from "../components/automations/AutomationsStripBu
 import QuickCommandsButton from "../quick-commands/QuickCommandsButton";
 import { CodaraMark, RuntimeMark, type BrandRuntime } from "../components/BrandMarks";
 import { terminalTabAgents } from "./terminalAgentState";
+import { tabPicked } from "./tabPick";
 import { MoonIcon } from "../components/Terminal/AgentSleepControls";
 import { runtimeLabel } from "../routing/agent-destinations";
 import { collectLeaves } from "./paneTree";
@@ -863,7 +864,7 @@ function TabBar({
           : "spark-tabbar"
       }
     >
-      {tabs.length > 1 && <TabSearch key={workspaceId} tabs={tabs} activeId={activeId} onSelect={onSelect} />}
+      {tabs.length > 1 && <TabSearch key={workspaceId} workspaceId={workspaceId} tabs={tabs} activeId={activeId} onSelect={onSelect} />}
       <div
         ref={scrollRef}
         // The preview transforms must clear in the same commit as the order.
@@ -940,6 +941,7 @@ function TabBar({
             // TabItem calls onSelect(tab.id) itself.
             <TabItem
               key={t.id}
+              workspaceId={workspaceId}
               tab={t}
               position={tabPosition}
               active={t.id === activeId}
@@ -1091,6 +1093,7 @@ function TabBar({
 }
 
 interface TabItemProps {
+  workspaceId: string | null;
   position: number;
   tab: Tab;
   active: boolean;
@@ -1133,6 +1136,7 @@ interface TabItemProps {
 // flipping, dirty dot, title) re-renders — selecting tab B no longer
 // repaints tabs A, C, D. Relies on the stable callbacks passed above.
 const TabItem = React.memo(function TabItem({
+  workspaceId,
   tab,
   position,
   active,
@@ -1290,6 +1294,7 @@ const TabItem = React.memo(function TabItem({
       onClick={(e) => {
         e.stopPropagation();
         onSelect(tab.id);
+        if (e.isTrusted) tabPicked(workspaceId, tab);
       }}
       onDoubleClick={(e) => {
         e.stopPropagation();
@@ -2075,7 +2080,7 @@ function GlyphIcon({ glyph, color }: { glyph: string; color: string }) {
   );
 }
 
-function TabSearch({ tabs, activeId, onSelect }: Pick<Props, "tabs" | "activeId" | "onSelect">) {
+function TabSearch({ workspaceId, tabs, activeId, onSelect }: Pick<Props, "workspaceId" | "tabs" | "activeId" | "onSelect">) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -2092,6 +2097,7 @@ function TabSearch({ tabs, activeId, onSelect }: Pick<Props, "tabs" | "activeId"
   function choose(tab: Tab) {
     setOpen(false);
     onSelect(tab.id);
+    tabPicked(workspaceId, tab);
   }
   return <>
     <button ref={trigger} type="button" className="tab-search-trigger" title="Search tabs"

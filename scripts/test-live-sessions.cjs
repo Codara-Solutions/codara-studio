@@ -57,7 +57,7 @@ function pane(paneId, workspaceId, state, stateSince, extra = {}) {
 }
 
 (async () => {
-  const { liveSessionState, buildLiveSessions, resolveSessionTarget } = await load();
+  const { liveSessionState, buildLiveSessions, resolveSessionTarget, resolveInboxTab } = await load();
 
   // 4. A target given as a codara://tab link or a tab id names the one agent
   //    session of that tab, or is refused with what the tab holds.
@@ -71,6 +71,13 @@ function pane(paneId, workspaceId, state, stateSince, extra = {}) {
       { paneId: "pane-far", workspaceId: "ws-garden", tabId: "tab-far", title: "Elsewhere", runtime: "claude" },
     ];
     const resolve = (raw) => resolveSessionTarget(raw, tabs);
+    const activity = tabs.filter(pane => pane.runtime).map(pane => ({ ...pane, tabTitle: pane.title }));
+    const inboxPane = (link) => resolveInboxTab(link, "ws-notes", activity);
+    assert.equal(inboxPane("codara://tab/ws-notes/tab-solo"), "pane-solo", "a tab with one agent and a shell");
+    for (const link of [
+      "", "tab-solo", "codara://tab/ws-notes", "codara://group/ws-notes/tab-solo", "codara://tab/ws-garden/tab-far",
+      "codara://tab/ws-notes/tab-empty", "codara://tab/ws-notes/tab-closed", "codara://tab/ws-notes/tab-pair",
+    ]) assert.equal(inboxPane(link), undefined, link);
     assert.deepEqual(resolve("codara://tab/ws-notes/tab-solo"), { kind: "pane", paneId: "pane-solo" }, "a tab link");
     assert.deepEqual(resolve("  codara://tab/ws-notes/tab-solo/ "), { kind: "pane", paneId: "pane-solo" }, "with a trailing slash and spaces");
     assert.deepEqual(resolve("tab-solo"), { kind: "pane", paneId: "pane-solo" }, "a bare tab id");

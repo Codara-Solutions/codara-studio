@@ -4,7 +4,10 @@ import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import { isResultLink, sessionResults, type SessionResult, type SessionResultGroup } from "@shared/session-results";
 import { parseRemotePath } from "@shared/remote";
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
-import { catchUpLiveLines, throttleCatchUpLive, type CatchUpLive, type CatchUpLiveMemo, type CatchUpPane, type CatchUpPin } from "@shared/catch-up";
+import { catchUpListedQuestions, catchUpLiveLines, throttleCatchUpLive, type CatchUpLive, type CatchUpLiveMemo, type CatchUpPane, type CatchUpPin } from "@shared/catch-up";
+import { tabLink } from "@shared/tab-links";
+import { onTabPick } from "../../tabs/tabPick";
+import { CloseIcon } from "../icons";
 import { parseCatchUpInline } from "@shared/catch-up-body";
 import { formatAgentSpan } from "@shared/agent-board";
 import { catchUpRoutes, catchUpScope } from "./catch-up-scope";
@@ -77,6 +80,20 @@ export default function CatchUpPanel({
     };
   }, [workspaceId]);
 
+  useEffect(() => onTabPick((workspace, tab) => {
+    if (workspace !== workspaceId) return;
+    const link = tabLink(workspace, tab.id);
+    const notes = latest.flatMap(pane => catchUpListedQuestions(pane).flatMap(question => {
+      // Only a request whose entire action was opening this exact destination.
+      const ask = (question.body ?? question.text).trim();
+      const target = /^(?:please )?(?:open|visit|switch to) (?:\[[^\]\n]+\]\((\S+)\)|(\S+?))\.?$/i.exec(ask);
+      const url = target?.[1] ?? target?.[2];
+      return url && (url === link || (tab.kind === "preview" && url === tab.url && /^(?:https?|file):\/\//i.test(url)))
+        ? [{ paneId: pane.paneId, key: question.key }] : [];
+    }));
+    if (notes.length) void window.spark.catchUp.noteGotIt(workspaceId, notes).catch(() => {});
+  }), [workspaceId, latest]);
+
   const lines = useWorkspaceAgentLinesWithSteps(workspaceId);
   const focusPane = useActivePaneOf(workspaceId);
   const tabs = useAgentTabs(workspaceId);
@@ -135,7 +152,12 @@ export default function CatchUpPanel({
   // own, and while the panel is held they do not move at all.
   const nowRef = useRef(Date.now());
   if (!holding) nowRef.current = Date.now();
-  const thread = useMemo(() => catchUpThread(scope.pane, scope.live, nowRef.current), [scope]);
+  const thread = useMemo(() => {
+    const shown = catchUpThread(scope.pane, scope.live, nowRef.current);
+    if (!holding || !current.pane) return shown;
+    const open = new Set(catchUpListedQuestions(current.pane).map(q => "q:" + q.key));
+    return { ...shown, moves: shown.moves.filter(move => !move.key.startsWith("q:") || open.has(move.key)) };
+  }, [scope, holding, current.pane]);
   const asks = thread.moves.length + scope.overview.reduce((sum, row) => sum + row.asks, 0);
 
   // When he last looked at this tab: held with the rest while he is in the panel.
@@ -344,7 +366,7 @@ export default function CatchUpPanel({
                 {thread.moves.length > 0 ? (
                   <section className="catch-up__moves" aria-label="Your move">
                     {thread.moves.map((move) => (
-                      <MoveCard key={move.key} move={move} hint={hint?.key === move.key ? hint : null} onPress={() => reveal(move.key, [move.title])} />
+                      <MoveCard key={move.key} move={move} pane={scope.pane} hint={hint?.key === move.key ? hint : null} onPress={() => reveal(move.key, [move.title])} />
                     ))}
                   </section>
                 ) : pin || compact ? null : (
@@ -582,18 +604,29 @@ function Hint({ of }: { of: RevealHint }) {
 }
 
 /** One open ask: the question, then the rest of its own words. Answered in the terminal, never here. */
-function MoveCard({ move, hint, onPress }: { move: CatchUpMove; hint: RevealHint | null; onPress: () => string | null }) {
+function MoveCard({ move, pane, hint, onPress }: { move: CatchUpMove; pane: CatchUpPane | null; hint: RevealHint | null; onPress: () => string | null }) {
+  const [failed, setFailed] = useState(false);
   return (
-    <article className="catch-up__move" data-testid="catch-up-move" {...pressable(onPress)}>
-      <h3 className="catch-up__move-label">Your move</h3>
-      <p className="catch-up__move-title">{move.title}</p>
-      {move.lines.map((line, index) => (
-        <p key={index} className="catch-up__move-line">
-          {line}
-        </p>
-      ))}
-      {move.pick && <p className="catch-up__move-pick">{move.pick}</p>}
-      <p className="catch-up__move-meta">{move.meta}</p>
+    <article className="catch-up__move" data-testid="catch-up-move">
+      {pane && move.key.startsWith("q:") && (
+        <button type="button" className="catch-up__dismiss" title="Dismiss without replying" aria-label="Dismiss reminder"
+          onClick={() => void window.spark.catchUp.noteGotIt(pane.workspaceId, [{ paneId: pane.paneId, key: move.key.slice(2) }])
+            .catch(() => setFailed(true))}>
+          <CloseIcon size={12} />
+        </button>
+      )}
+      <div {...pressable(onPress)}>
+        <h3 className="catch-up__move-label">Your move</h3>
+        <p className="catch-up__move-title">{move.title}</p>
+        {move.lines.map((line, index) => (
+          <p key={index} className="catch-up__move-line">
+            {line}
+          </p>
+        ))}
+        {move.pick && <p className="catch-up__move-pick">{move.pick}</p>}
+        <p className="catch-up__move-meta">{move.meta}</p>
+      </div>
+      {failed && <span role="alert">Couldn’t dismiss. Try again.</span>}
       {hint && <Hint of={hint} />}
     </article>
   );

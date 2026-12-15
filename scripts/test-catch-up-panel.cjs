@@ -76,6 +76,8 @@ async function bundle(directory) {
       contents: `import React from "react";
         import { createRoot } from "react-dom/client";
         import CatchUpPanel from "./src/renderer/src/components/catch-up/CatchUpPanel";
+        import { tabPicked } from "./src/renderer/src/tabs/tabPick";
+        window.__pick = tabPicked;
         import { publishAgentBoardSources } from "./src/renderer/src/components/agent-board/agentBoardSources";
         // The pane in front, as App publishes it; null is a file or a page.
         window.__focus = (paneId, tabs) => publishAgentBoardSources({ workspaces: [{ id: "ws-1", name: "Release", cwd: "/tmp/fake-home/demo" }], runs: [], layouts: tabs ? [{workspaceId: "ws-1", tabs}] : [], attention: {}, activeWorkspaceId: "ws-1", activePaneId: paneId, navigate: (target) => { window.__target = target; window.__focus(target.paneId); }, branches: { "ws-1": "topic" }, closePane: null, worktreeStates: {} });
@@ -116,9 +118,14 @@ function fakeSpark() {
   window.spark = {
     clipboard: { writeText: async (literal) => { window.__copied = literal; } },
     catchUp: {
-      noteGotIt: async (workspace, [note]) => {
+      noteGotIt: async (workspace, notes) => {
+        const [note] = notes;
         window.__dismissed = [workspace, note];
-        window.__push(window.__panes.map((pane) => pane.paneId === note.paneId ? { ...pane, pin: undefined } : pane));
+        window.__push(window.__panes.map(pane => {
+          const keys = notes.filter(n => n.paneId === pane.paneId).map(n => n.key);
+          return { ...pane, pin: keys.includes(pane.pin?.key) ? undefined : pane.pin,
+            questions: pane.questions.filter(q => !keys.includes(q.key)) };
+        }));
       },
       list: async () => window.__panes,
       onChanged: (listener) => {
@@ -215,8 +222,8 @@ test("the focused tab's thread: Your move, his words right, one answer left with
   // The prompt is on the right, the answer on the left.
   const [me, ai] = await Promise.all([page.locator(".catch-up__me").first().boundingBox(), page.locator(".catch-up__ai").first().boundingBox()]);
   assert.ok(me.x + me.width > ai.x + ai.width - 1 && me.x > ai.x, "his words hug the right edge, the answer the left");
-  // Read, never answered from here: not one button under the header.
-  assert.equal(await page.locator(".catch-up__body button, .catch-up__body textarea, .catch-up__body input").count(), 0);
+  // A reminder may be dismissed, never answered here.
+  assert.equal(await page.locator(".catch-up__body button:not(.catch-up__dismiss), .catch-up__body textarea, .catch-up__body input").count(), 0);
   // Another tab's thread and asks are nowhere.
   assert.equal(await page.getByText("Rename parseRow").count(), 0);
   // Its agent works: Working on its newest answer, and the strip says what runs.
@@ -489,6 +496,30 @@ test("Results compares local images, copies the checked path and follows the ori
   await page.evaluate(() => window.__focus("pane-b"));
   await drawer.waitFor({ state: "detached" });
   assert.equal(await page.getByRole("button", { name: /1 image · 1 report/ }).count(), 0);
+  await page.close();
+});
+
+test("picking a page clears only its open request, and dismissing another sends no reply", async (browser, directory) => {
+  const url = "https://example.test/preview?run=1";
+  const page = await openPage(browser, directory, [pane("a", [], [
+    { ...ASK, key: "visit", text: "Open " + url },
+    { ...ASK, key: "review", text: "Open " + url + " and approve the release." },
+  ])]);
+  const moves = page.getByTestId("catch-up-move");
+  await moves.last().waitFor();
+  await page.evaluate(url => {
+    window.__pick("other", { kind: "preview", url });
+    window.__pick("ws-1", { kind: "preview", url: url + "2" });
+  }, url);
+  assert.equal(await page.evaluate(() => window.__dismissed), undefined);
+  await moves.first().hover();
+  await page.evaluate(url => window.__pick("ws-1", { kind: "preview", url }), url);
+  await moves.filter({ hasText: "approve" }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll(".catch-up__move").length === 1);
+  assert.deepEqual(await page.evaluate(() => window.__dismissed), ["ws-1", { paneId: "pane-a", key: "visit" }]);
+  await page.getByRole("button", { name: "Dismiss reminder" }).click();
+  await moves.waitFor({ state: "hidden" });
+  assert.deepEqual(await page.evaluate(() => window.__reveals), []);
   await page.close();
 });
 

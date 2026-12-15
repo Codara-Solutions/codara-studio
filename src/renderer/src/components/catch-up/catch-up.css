@@ -183,13 +183,13 @@
   min-width: 70px;
 }
 
-/* Your move: one card per open ask, the question first. Nothing to press:
-   he answers in the terminal. */
+/* Dismissing a reminder never answers the agent. */
 .catch-up__moves > * + * {
   margin-top: 8px;
 }
 
 .catch-up__move {
+  position: relative;
   padding: 8px 10px;
   border: 1px solid color-mix(in oklab, var(--warn) 38%, transparent);
   border-radius: 8px;
@@ -201,12 +201,32 @@
 }
 
 .catch-up__move-label {
-  margin: 0 0 3px;
+  margin: 0 22px 3px 0;
   color: var(--warn);
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+
+.catch-up__dismiss {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-dim);
+  cursor: pointer;
+}
+
+.catch-up__dismiss:hover, .catch-up__dismiss:focus-visible {
+  background: color-mix(in oklab, var(--ink) 10%, transparent);
+  color: var(--ink);
 }
 
 .catch-up__move-title {
@@ -805,7 +825,7 @@
 
 .catch-up__me[role="button"]:hover,
 .catch-up__ai[role="button"]:hover,
-.catch-up__move[role="button"]:hover {
+.catch-up__move:hover {
   border-color: color-mix(in oklab, var(--ink) 30%, transparent);
 }
 
