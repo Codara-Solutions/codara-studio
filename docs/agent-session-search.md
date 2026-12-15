@@ -213,34 +213,6 @@ as Settings, Sessions. A session that list does not have (an archived Codex
 session, one in another account's home) says it can't be deleted from here
 before asking anything.
 
-### Continue in another agent
-
-The **...** menu of a Claude, Codex, Grok or Pi session whose folder is still
-here also offers **Continue in Claude**, **Continue in Codex**, **Continue in
-Grok** and **Continue in Pi** (every agent but its own). Antigravity rows
-have only a title and a preview, so they offer no handoff. The conversation
-goes to the other agent's provider only on that click.
-
-Codara writes a handoff note from what the index holds: the session's title,
-folder and branch, what you and the agent said in order, and the path of the
-original transcript so the new agent can read more. Tool calls and their
-output are not carried; the files they changed are on disk. The note keeps the
-first thing you said and the latest messages, up to 60,000 characters (8,000
-per message), and says how many messages it left out. Strings shaped like
-credentials are replaced with `[redacted]` (the credential rules of the
-diagnostics export, `redactCredentials` in `src/main/diagnostics/redact.ts`).
-
-The note is a file of Codara's own, `session-handoffs/<id>.md` in the Codara
-home (folder 0700, file 0600), never anything in the agents' homes or
-transcripts. Notes older than a week are removed when the next one is written.
-
-A new tab opens in the session's folder with the other agent. Its first
-prompt (the CLI's own prompt argument after `--`) tells it to read the note
-and wait for you. Only the note's path
-is on the command line, never its text. Continue in Pi refuses a Command
-Prompt shell (Pi's line is typed in single quotes), and every target refuses
-WSL, which cannot open the note's Windows path.
-
 ### Continue on another machine
 
 In a session’s **More actions** menu, select **Continue on another machine**.
@@ -250,8 +222,9 @@ once. A lost code requires saving a new file from the original computer.
 
 On the other computer, open the project. Open session search, choose **Open
 handoff**, enter the code and select the file. Check the destination branch
-and edit the text. **Open as draft** starts a fresh local session with the
-installed agent you choose. Read the draft before sending it.
+and edit the text. **Open as draft** starts a fresh session with the same
+agent on the destination computer. If that agent is missing, you can still
+read the draft. Studio never selects a different agent for you.
 
 A handoff carries the first request, recent text excerpts, your next step
 and available project and Git details. Antigravity supplies a summary only.

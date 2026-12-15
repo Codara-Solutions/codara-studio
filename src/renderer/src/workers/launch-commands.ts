@@ -70,11 +70,6 @@ export interface AgentSessionResumeRequest {
   fork?: boolean;
   /** The tab's name, when the session has one the person gave it. */
   title?: string;
-  /**
-   * Continue in another agent: `runtime` starts fresh on this note main
-   * wrote, and `sessionId` is the session it continues, of agent `from`.
-   */
-  handoff?: { notePath: string; from: "claude" | "codex" | "grok" | "pi" };
 }
 
 // Fresh Claude launch with a Codara-minted session id. Forcing `--session-id`

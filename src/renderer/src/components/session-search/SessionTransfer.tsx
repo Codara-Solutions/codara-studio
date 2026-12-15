@@ -24,11 +24,10 @@ export default function SessionTransfer({ source, cwd, back, start }: Props) {
   const [follow, setFollow] = useState(false);
   const [instruction, setInstruction] = useState("");
   const [draft, setDraft] = useState("");
-  const [agent, setAgent] = useState<AgentCliToolId>();
   const [confirmed, setConfirmed] = useState(false);
   const tools = useInstalledAgentTools(!source);
   const { active, note, destination, version } = reply;
-  const target = tools?.find(id => id === (agent ?? note?.agent)) ?? tools?.[0];
+  const target = tools?.find(id => id === note?.agent);
   const mismatch = destination && note && (!note.commit || note.commit !== destination.commit ||
     note.branch !== destination.branch || note.project !== cwd?.split(/[\\/]/).pop());
   useEffect(() => {
@@ -104,15 +103,15 @@ export default function SessionTransfer({ source, cwd, back, start }: Props) {
         <footer><button type="button" className="spark-btn is-primary" disabled={busy}
           onClick={() => void act({ kind: "save", key: source, version, follow, instruction })}>Save encrypted file…</button></footer>
       </> : <>
-        <p>Check the context before sharing it with a new agent. The original process stays on its machine.</p>
+        <p>Review the draft for {AGENT_CLI_LABELS[note.agent]}. The original session stays on its machine.</p>
         <textarea aria-label="Handoff draft" value={draft} maxLength={32000} onChange={event => setDraft(event.target.value)} />
         <p className="transfer-path">{cwd} · {destination?.branch || "Unknown branch"} {destination?.commit.slice(0, 9)}</p>
         {mismatch && <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
           The checkout differs or couldn’t be verified. I’ve checked this folder.</label>}
         <footer>
-          {target ? <select aria-label="Agent for handoff" value={target} onChange={event => setAgent(event.target.value as AgentCliToolId)}>
-            {tools?.map(id => <option key={id} value={id}>{AGENT_CLI_LABELS[id]}</option>)}
-          </select> : <span>{tools ? "No local agents found." : "Checking agents…"}</span>}
+          {!target && <span role="status">{tools
+            ? `Studio couldn’t find ${AGENT_CLI_LABELS[note.agent]} on this computer.`
+            : "Checking installed agents…"}</span>}
           <button type="button" className="spark-btn is-primary"
             disabled={!target || !draft.trim() || busy || (mismatch && !confirmed)}
             onClick={() => target && start(target, draft)}>Open as draft</button>

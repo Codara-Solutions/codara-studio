@@ -26,7 +26,7 @@
 }
 .session-transfer footer { margin-top: auto; justify-content: flex-end; }
 .transfer-status { justify-content: space-between; border-block: 1px solid var(--rule-soft); padding-block: 10px; }
-.session-transfer :is(input:not([type=checkbox]), textarea, select) {
+.session-transfer :is(input:not([type=checkbox]), textarea) {
   min-width: 0;
   font: inherit;
   color: var(--ink);
@@ -36,7 +36,7 @@
   padding: 8px 11px;
 }
 .session-transfer textarea { resize: none; flex: 1 0 112px; }
-.session-transfer :is(input, textarea, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.session-transfer :is(input, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .session-transfer .transfer-code input { flex: 1; font-family: var(--font-mono); }
 .session-transfer .transfer-path { overflow-wrap: anywhere; }
 .session-transfer [role=alert] { color: var(--red, var(--ink)); }

@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from "react";
-import type { SessionHandoffTarget } from "@shared/session-handoff";
 import type { SessionSearchAgent, SessionSearchHit, SessionSearchScope } from "@shared/session-search";
 
 // What App hands the session picker (the active workspace and how to open a
@@ -14,8 +13,6 @@ export interface SessionSearchHost {
   startTransfer: ((agent: SessionSearchAgent, draft: string) => void) | null;
   /** A new session from this one's history, in a new tab. */
   forkSession: ((hit: SessionSearchHit) => void) | null;
-  /** Starts another agent on a handoff note of this session; resolves with why not, or null. */
-  continueSession: ((hit: SessionSearchHit, target: SessionHandoffTarget) => Promise<string | null>) | null;
   /** Resumes it in a new pane beside the focused one. */
   splitSession: ((hit: SessionSearchHit) => void) | null;
   /** The session's folder belongs to the workspace on screen, in a terminal tab. */
@@ -43,7 +40,6 @@ const EMPTY_HOST: SessionSearchHost = {
   workspaceCwd: null,
   openSession: null,
   forkSession: null,
-  continueSession: null,
   startTransfer: null,
   splitSession: null,
   canSplitSession: null,

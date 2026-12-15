@@ -110,11 +110,7 @@ const OTHER_HOMES: Array<[RegExp, string]> = [
 const OPAQUE = /\b(?=[A-Za-z0-9_]*[0-9])(?=[A-Za-z0-9_]*[A-Za-z])[A-Za-z0-9_]{32,}\b/g;
 const COMMIT_HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-/**
- * Only the credential rules: token shapes and named secrets. For text that
- * stays on this computer but moves to another program (a session handoff
- * note), where emails, paths and long ids are what the reader needs.
- */
+/** Mask credentials while keeping paths, email addresses and identifiers readable. */
 export function redactCredentials(text: string): string {
   let out = String(text);
   for (const shape of TOKEN_SHAPES) out = out.replace(shape, REDACTED);

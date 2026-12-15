@@ -195,7 +195,7 @@ export interface IndexSessionRecord {
   transcriptPath: string | null;
 }
 
-/** What a handoff note is built from (handoff-note.ts). */
+/** The bounded session excerpt used for an encrypted transfer to another machine. */
 export interface IndexHandoffSource {
   agent: SessionSearchAgent;
   sessionId: string;
