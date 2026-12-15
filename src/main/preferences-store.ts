@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import {
   APP_THEME_IDS,
+  DEFAULT_AGENT_WORKTREE_LIMIT,
   DEFAULT_AUTOSAVE_DELAY_MS,
   DEFAULT_GIT_AUTO_FETCH_INTERVAL_MINUTES,
   DEFAULT_TOAST_DURATION_MS,
@@ -381,6 +382,12 @@ function normalize(
       typeof src.agentWorktreesEnabled === "boolean"
         ? src.agentWorktreesEnabled
         : DEFAULT_PREFERENCES.agentWorktreesEnabled,
+    agentWorktreeLimit:
+      typeof src.agentWorktreeLimit === "number" &&
+      Number.isSafeInteger(src.agentWorktreeLimit) &&
+      src.agentWorktreeLimit >= 0
+        ? src.agentWorktreeLimit
+        : DEFAULT_AGENT_WORKTREE_LIMIT,
     agentsMayRemoveUserWorktrees:
       typeof src.agentsMayRemoveUserWorktrees === "boolean"
         ? src.agentsMayRemoveUserWorktrees

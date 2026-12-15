@@ -110,6 +110,19 @@ test("Settings search finds, opens and flips settings from the keyboard", async 
       .toHaveAttribute("aria-checked", "true");
     if (process.env.CODARA_PROOF_DIR) await page.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "live-github.png") });
 
+    await page.keyboard.press(findChord);
+    await search.fill("agent worktrees per repository");
+    await expect(first).toHaveAttribute("data-search-result", "Agent worktrees per repository");
+    await search.press("Enter");
+    const limit = settings.getByRole("textbox", { name: "Agent worktrees per repository" });
+    await expect(limit).toHaveValue("20");
+    await limit.fill("0");
+    await limit.blur();
+    await expect(limit).toHaveValue("Unlimited");
+    await limit.fill("35");
+    await limit.blur();
+    await expect(limit).toHaveValue("35");
+
     // Nothing found: the empty state names the query and offers a way out.
     await page.keyboard.press(findChord);
     await search.fill("zzqxv");

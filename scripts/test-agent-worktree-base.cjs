@@ -126,7 +126,7 @@ async function main() {
     const agent = { role: "studio", client: "claude-code", paneId: "pane-1" };
     const create = async (input) => {
       // Only the newest row is read; dropping the rest keeps the suite under
-      // the 20 agent worktrees a repository may have.
+      // the default cap of 20 agent worktrees per repository.
       h.state.workspaces = h.state.workspaces.filter((workspace) => workspace.id === "ws-repo");
       const made = await aw.createAgentWorktree(agent, input, deps);
       assert.equal(made.ok, true, JSON.stringify(made));

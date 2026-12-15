@@ -1488,6 +1488,8 @@ export interface AppPreferences {
   // Agent worktrees (codara_worktree_* MCP tools, src/main/agent-worktrees.ts).
   // Off turns create and remove away; list keeps working. Default on.
   agentWorktreesEnabled?: boolean;
+  // Maximum agent-created worktrees in each repository. Zero means unlimited.
+  agentWorktreeLimit?: number;
   // Lets agents remove merged worktrees the user created too. Default off:
   // agents remove only worktrees an agent created.
   agentsMayRemoveUserWorktrees?: boolean;
@@ -1607,6 +1609,7 @@ export const TOAST_DURATION_PRESETS: ReadonlyArray<{
 ];
 
 export const DEFAULT_GIT_AUTO_FETCH_INTERVAL_MINUTES = 3;
+export const DEFAULT_AGENT_WORKTREE_LIMIT = 20;
 
 export const GIT_AUTO_FETCH_INTERVAL_PRESETS: ReadonlyArray<{
   value: number;
@@ -1745,6 +1748,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   quickCommands: [],
   terminalRightClick: "paste",
   agentWorktreesEnabled: true,
+  agentWorktreeLimit: DEFAULT_AGENT_WORKTREE_LIMIT,
   agentsMayRemoveUserWorktrees: false,
   askBeforeAgentFeedback: true,
   worktreeAutoRemoveMerged: true,

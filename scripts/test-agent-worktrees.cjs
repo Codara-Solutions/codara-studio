@@ -1978,7 +1978,23 @@ async function main() {
     h.state.workspaces = [...h.state.workspaces, ...fakes];
     const limited = await aw.createAgentWorktree(terminalAgent, { branch: "agent/one-too-many" }, deps);
     assert.equal(limited.code, "WORKTREE_LIMIT");
+    assert.equal(limited.limit, 20);
+    assert.match(limited.error, /limit 20/);
+    assert.match(limited.hint, /Settings > Git > Worktrees/);
     assert.equal(limited.oldest[0].workspaceId, "ws-fake-0");
+    h.prefs.agentWorktreeLimit = 1;
+    const lowered = await aw.createAgentWorktree(terminalAgent, { branch: "agent/one-too-many" }, deps);
+    assert.equal(lowered.code, "WORKTREE_LIMIT");
+    assert.match(lowered.error, /limit 1\)/);
+    h.prefs.agentWorktreeLimit = h.state.workspaces.length + 1;
+    const raised = await aw.createAgentWorktree(terminalAgent, { branch: "agent/raised-limit" }, deps);
+    assert.equal(raised.ok, true, JSON.stringify(raised));
+    h.prefs.agentWorktreeLimit = 1;
+    const existing = await aw.createAgentWorktree(terminalAgent, { branch: "agent/raised-limit" }, deps);
+    assert.equal(existing.workspaceId, raised.workspaceId, "the cap still permits returning an existing worktree");
+    h.prefs.agentWorktreeLimit = 0;
+    const unlimited = await aw.createAgentWorktree(terminalAgent, { branch: "agent/unlimited" }, deps);
+    assert.equal(unlimited.ok, true, JSON.stringify(unlimited));
     h.state.workspaces = h.state.workspaces.filter((workspace) => !workspace.id.startsWith("ws-fake-"));
 
     // ── Branch compare-and-delete ──────────────────────────────────────────

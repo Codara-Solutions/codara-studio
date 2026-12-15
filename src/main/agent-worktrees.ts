@@ -7,6 +7,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { isRemotePath } from "@shared/remote";
 import {
   COPY_BRANCH_CREATOR_LIMITS,
+  DEFAULT_AGENT_WORKTREE_LIMIT,
   type AgentWorktreeEvent,
   type AppPreferences,
   type AppState,
@@ -290,7 +291,6 @@ export const SETUP_WAIT_MAX_SECONDS = 540;
 const SETUP_LOG_LINES_DEFAULT = 40;
 const SETUP_LOG_LINES_MAX = 200;
 
-const AGENT_WORKTREE_LIMIT = 20;
 const FETCH_TIMEOUT_MS = 30_000;
 // A rolled-back terminal worktree waits this long for its setup to stop; the
 // MCP server's TERMINAL_WORKTREE_TIMEOUT_MS counts it in.
@@ -355,7 +355,7 @@ export const WORKTREE_MESSAGES: Record<WorktreeCode, string> = {
   WORKTREE_BRANCH_NOT_FOUND: "the branch does not exist locally or on origin",
   WORKTREE_BRANCH_BUSY: "the branch is checked out in another worktree",
   WORKTREE_BASE_NOT_FOUND: "the base does not resolve to a commit",
-  WORKTREE_LIMIT: `${AGENT_WORKTREE_LIMIT} agent worktrees already exist for this repo`,
+  WORKTREE_LIMIT: "the repository has reached its agent worktree limit",
   WORKTREE_GIT_FAILED: "git failed",
   WORKTREE_STATE_FAILED: "could not add the worktree to Codara; it was rolled back",
   WORKTREE_NOT_FOUND: "no Codara-managed worktree with that id or path in your repository",
@@ -416,7 +416,7 @@ export const WORKTREE_HINTS: Partial<Record<WorktreeCode, string>> = {
   WORKTREE_INVALID_BRANCH: "choose another name",
   WORKTREE_RESERVED_BRANCH: "choose another name",
   WORKTREE_BRANCH_EXISTS: "pass checkout:true or choose another name",
-  WORKTREE_LIMIT: "remove merged ones (oldest listed)",
+  WORKTREE_LIMIT: "remove a merged worktree or change Agent worktrees per repository in Settings > Git > Worktrees",
   WORKTREE_USER_CREATED: "ask the user",
   WORKTREE_ORIGIN_MANAGED: "remove it from the rail",
   WORKTREE_DIRTY: "commit or discard them yourself",
@@ -2042,7 +2042,8 @@ async function createAgentWorktreeInner(
         });
       }
       const agentCount = managed.filter((workspace) => workspace.copyBranch?.createdBy?.kind === "agent");
-      if (agentCount.length >= AGENT_WORKTREE_LIMIT) {
+      const limit = (await deps.loadPreferences()).agentWorktreeLimit ?? DEFAULT_AGENT_WORKTREE_LIMIT;
+      if (limit > 0 && agentCount.length >= limit) {
         const oldest = agentCount
           .slice()
           .sort((a, b) => (a.copyBranch!.createdAt < b.copyBranch!.createdAt ? -1 : 1))
@@ -2052,7 +2053,9 @@ async function createAgentWorktreeInner(
             branch: workspace.copyBranch!.branch,
             createdAt: workspace.copyBranch!.createdAt,
           }));
-        return refusal("WORKTREE_LIMIT", undefined, { oldest, repoCwd });
+        return refusal("WORKTREE_LIMIT", `this repository has ${agentCount.length} agent worktrees (limit ${limit})`, {
+          limit, oldest, repoCwd,
+        });
       }
 
       let created: GitCopyWorktreeResult;
