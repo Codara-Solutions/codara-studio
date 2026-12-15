@@ -176,6 +176,47 @@ async function main() {
   }
   console.log("ok 4 web links always ask, tab links open, a drag does nothing");
 
+  {
+    const opened = [];
+    const filter = links.createWebLinkMouseFilter((event, uri) => opened.push(uri));
+    const send = (button, end = "M") => filter.consumes("\x1b[<" + button + ";4;8" + end);
+    filter.hover({}, "https://example.test");
+    for (const button of [1, 2, 35, 64, 65, 128]) assert.equal(send(button), false);
+    assert.equal(filter.consumes("typed input"), false);
+    assert.equal(send(16), true, "Ctrl-click on a web link");
+    filter.leave();
+    assert.equal(send(32), true, "drag off the link");
+    assert.equal(send(0, "m"), true, "release after leaving the link");
+    assert.equal(send(0), false);
+    filter.hover({}, "http://localhost:3000");
+    assert.equal(send(32), false, "drag started outside the link");
+    assert.equal(send(0, "m"), false);
+    const url = "https://example.test";
+    filter.hover({}, url);
+    assert.equal(send(0), true);
+    filter.leave();
+    filter.hover({}, url);
+    assert.equal(send(0, "m"), true);
+    assert.deepEqual(opened, [url], "repainted link");
+    send(0);
+    filter.activate({ button: 0 }, url);
+    send(0, "m");
+    assert.deepEqual(opened, [url, url], "xterm already activated it");
+    send(0);
+    filter.consumes("\x1b[<32;7;8M");
+    filter.activate({ button: 0 }, url);
+    send(0, "m");
+    send(0);
+    filter.hover({}, "https://different.test");
+    send(0, "m");
+    assert.deepEqual(opened, [url, url], "ignore drags and changed targets");
+    for (const uri of ["file:///tmp/notes.md", "codara://tab/ws/tab", "mailto:a@example.com"]) {
+      filter.hover({}, uri);
+      assert.equal(send(0), false);
+      assert.equal(send(0, "m"), false);
+    }
+  }
+
   // 5. Menu rows.
   {
     const ids = (url) => links.terminalLinkActions(url).map((action) => action.id);
@@ -198,10 +239,10 @@ async function main() {
 
   // The pane and its toolbar are wired to these rules.
   const session = fs.readFileSync(path.join(TERMINAL, "useTerminalSession.ts"), "utf8");
-  assert.match(session, /new WebLinksAddon\(\(event, uri\) => activateTerminalLink\(event, uri\)\)/, "plain URLs");
+  assert.match(session, /new WebLinksAddon\(webMouse.activate, webMouse\)/, "plain URLs");
   assert.match(
     session,
-    /activate: \(event, uri\) => \{\s*const fileTarget = fileLinkTarget\(uri\);\s*if \(fileTarget\) activateFileLink\(event, fileTarget\);\s*else if \(followsHiddenTargetLink\(uri\)\) activateTerminalLink\(event, uri\);/,
+    /activate: \(event, uri\) => \{\s*const fileTarget = fileLinkTarget\(uri\);\s*if \(fileTarget\) activateFileLink\(event, fileTarget\);\s*else if \(followsHiddenTargetLink\(uri\)\) webMouse.activate\(event, uri\);/,
     "OSC 8 hyperlinks: a local file opens in the editor, otherwise web and tab targets only",
   );
   assert.match(

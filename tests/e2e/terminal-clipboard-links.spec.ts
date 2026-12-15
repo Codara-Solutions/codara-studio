@@ -23,7 +23,7 @@ const MARKER = "CONTEXT-MARKER-4821";
 const PROGRAM = String.raw`
 const fs = require("node:fs");
 const [statsFile, mode, payload] = process.argv.slice(2);
-const stats = { mode, cpr: null, answered: false, cols: process.stdout.columns, rows: process.stdout.rows };
+const stats = { mode, cpr: null, answered: false, cols: process.stdout.columns, rows: process.stdout.rows, buttons: [] };
 const save = () => fs.writeFileSync(statsFile, JSON.stringify(stats));
 const b64 = (text) => Buffer.from(text, "utf8").toString("base64");
 let input = "";
@@ -31,13 +31,26 @@ process.stdin.setRawMode(true);
 process.stdin.resume();
 process.stdin.on("data", (data) => {
   input += data.toString("latin1");
+  if (mode === "capture" && data.includes("r")) {
+    process.stdout.write("\x1b[5;1H\x1b]8;;${HIDDEN_LINK}\x07Open report\x1b]8;;\x07");
+    stats.repainted = true;
+  }
   const cpr = /\x1b\[(\d+);(\d+)R/.exec(input);
   if (cpr && stats.cpr === null) stats.cpr = Number(cpr[2]);
   if (input.includes("]52;")) stats.answered = true;
+  stats.buttons = [...input.matchAll(/\x1b\[<(\d+);\d+;(\d+)([Mm])/g)]
+    .filter(([, button]) => (Number(button) & 195) === 0)
+    .map(([, , row, state]) => row + state);
   save();
 });
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 (async () => {
+  if (mode === "capture") {
+    process.stdout.write("\x1b[?1003h\x1b[?1006h\x1b[2J\x1b[H\r\n\r\n");
+    process.stdout.write("${LINK}\r\n\r\n\x1b]8;;${HIDDEN_LINK}\x1b\\Open report\x1b]8;;\x1b\\\r\n\r\nNormal button");
+    save();
+    return;
+  }
   if (mode === "full") {
     process.stdout.write("\x1b[2J\x1b[H");
     process.stdout.write("\u{1F600}X\x1b[6n");
@@ -54,6 +67,8 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 `;
 
 interface Stats {
+  repainted?: boolean;
+  buttons: string[];
   mode: string;
   cpr: number | null;
   answered: boolean;
@@ -180,6 +195,38 @@ test("emoji widths, OSC 52 copies, the link menu and terminal context", async ()
     await waitForStats(fixture, "osc52");
     await expect(page.getByText("Terminal copy blocked").first()).toBeVisible();
     expect((await calls(app!)).clipboard).not.toContain("blocked copy");
+
+    // A live TUI can open links through its own desktop handler. Checking
+    // Studio's IPC alone misses the duplicate click delivered to the PTY.
+    await runProgram(pane, fixture, "capture", "mouse");
+    await expect.poll(async () => (await readStats(fixture))?.mode).toBe("capture");
+    const live = (await readStats(fixture))!;
+    await clickAt(page, await cellCenter(pane, live, 2, 2));
+    await expect(menu).toContainText(LINK);
+    await page.keyboard.press("Escape");
+    await clickAt(page, await cellCenter(pane, live, 4, 2), "Control");
+    await expect(menu).toContainText(HIDDEN_LINK);
+    if (process.env.CODARA_PROOF_DIR) await menu.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "browser-choice.png") });
+    await page.keyboard.press("Escape");
+    const label = await cellCenter(pane, live, 4, 4);
+    await page.mouse.move(label.x, label.y);
+    await page.mouse.down();
+    await page.keyboard.press("r");
+    await expect.poll(async () => (await readStats(fixture))?.repainted).toBe(true);
+    await page.mouse.up();
+    await expect(menu).toContainText(HIDDEN_LINK);
+    await page.keyboard.press("Escape");
+    await page.mouse.move(label.x, label.y);
+    await page.mouse.down();
+    await page.mouse.move(label.x + 18, label.y, { steps: 3 });
+    await page.mouse.up();
+    await expect(menu).toHaveCount(0);
+    const normal = await cellCenter(pane, live, 6, 2);
+    await page.mouse.click(normal.x, normal.y);
+    await expect.poll(async () => (await readStats(fixture))?.buttons).toContain("7m");
+    expect((await readStats(fixture))?.buttons).toEqual(["7M", "7m"]);
+    expect((await calls(app)).system).toEqual([LINK, HIDDEN_LINK]);
+    expect((await calls(app)).links).toEqual([]);
   } finally {
     await app?.close();
     await rm(fixture.root, { recursive: true, force: true });

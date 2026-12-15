@@ -91,7 +91,7 @@ import { isParsingReplay, writeAsReplay } from "./osc52";
 import { registerOsc52Clipboard } from "./terminalClipboard";
 import { registerXtversionReply } from "./terminalVersion";
 import { readRecentOutput, registerTerminalContextSource } from "./terminalContext";
-import { fileLinkTarget, followsHiddenTargetLink, resolveTerminalLinkClick } from "./terminalLinks";
+import { createWebLinkMouseFilter, fileLinkTarget, followsHiddenTargetLink, resolveTerminalLinkClick } from "./terminalLinks";
 import { isTabLink, TAB_LINK_TEXT_PATTERN } from "@shared/tab-links";
 import { openTabLink } from "../../tabs/tabLinkBridge";
 import type { TerminalLinkMenuRequest } from "./TerminalLinkMenu";
@@ -1091,6 +1091,7 @@ export function useTerminalSession({
           onLinkMenuRef.current({ url: uri, x: event.clientX, y: event.clientY });
         }
       };
+      const webMouse = createWebLinkMouseFilter(activateTerminalLink);
       // A path in the output or a file:// hyperlink: Ctrl+click (Cmd+click on
       // a Mac) opens it in the editor, as in VS Code; a plain click is left to
       // xterm's selection. Only a file the read sandbox lets the editor open
@@ -1144,10 +1145,12 @@ export function useTerminalSession({
         // shows a scary dialog and opens nothing. Handle it ourselves so these
         // links open like plain-text URLs do.
         linkHandler: {
+          hover: webMouse.hover,
+          leave: webMouse.leave,
           activate: (event, uri) => {
             const fileTarget = fileLinkTarget(uri);
             if (fileTarget) activateFileLink(event, fileTarget);
-            else if (followsHiddenTargetLink(uri)) activateTerminalLink(event, uri);
+            else if (followsHiddenTargetLink(uri)) webMouse.activate(event, uri);
           },
           // An agent's markdown link to a tab arrives as an OSC 8 codara://
           // link, and one to a file (Claude Code's) as a file:// link, which
@@ -1193,7 +1196,7 @@ export function useTerminalSession({
       const search = new SearchAddon();
       term.loadAddon(search);
 
-      term.loadAddon(new WebLinksAddon((event, uri) => activateTerminalLink(event, uri)));
+      term.loadAddon(new WebLinksAddon(webMouse.activate, webMouse));
       // codara://tab and codara://group links an agent printed as plain text.
       term.loadAddon(
         new WebLinksAddon((event, uri) => activateTerminalLink(event, uri), {
@@ -3618,6 +3621,7 @@ export function useTerminalSession({
         }
         // The right button is Codara's quick edit (terminalRightClick.ts).
         if (isRightButtonReport(data)) return;
+        if (webMouse.consumes(data)) return;
         void window.spark.pty.write(sessionId, data, { typed: true });
         if (data === "\r") {
           finishRewind?.();
