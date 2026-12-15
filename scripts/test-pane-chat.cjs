@@ -721,7 +721,33 @@ async function check() {
     chip = "launching";
     assert.equal((await readPaneChat(target)).state, "idle", "restored idle agent before first message");
     chip = null;
+    const inbox = { notifyIdle: (_pane, _address, notify) => { notify(); return true; } };
+    const peer = { ...target, process: "20@1000", conversationId: id, lastInput: 12 };
+    const wake = () => compiled.exports.wakeInboxRecipient(inbox, peer, "in-test");
+    Object.assign(state, { chipState: "idle", lastUserInputAt: 12, lastSubmitAt: 12 });
+    const previousRollout = rollout;
+    if (runtime === "codex") {
+      assert.ok(await wake(), "cannot verify the active rollout");
+      rollout = record;
+    }
+    state.lastComposerEditAt = 30;
+    assert.ok(await wake(), "leave terminal drafts alone");
+    state.lastComposerEditAt = 0;
+    state.screenDialog = true;
+    assert.ok(await wake(), "do not submit into an approval dialog");
+    state.screenDialog = false;
+    change = () => { input++; };
+    assert.ok(await wake(), "the user started typing during the check");
+    change = () => {};
+    assert.deepEqual(writes, []);
+    assert.equal(await wake(), null, runtime + " accepts idle notice");
+    const notice = userInput.pop();
+    assert.equal(notice[1], undefined, "a notice is not a user reply");
+    assert.match(notice[2], /^Studio inbox:/);
+    assert.deepEqual(writes.pop(), ["demo", "\x1b[200~" + notice[2] + "\x1b[201~\r"]);
     state.state = "working";
+    assert.ok(await wake(), "busy turns are left alone");
+    rollout = previousRollout;
     if (runtime === "grok") {
       const stop = { ...target, identity, kind: "stop" };
       assert.ok(await actOnPaneChat(stop), "no active turn");

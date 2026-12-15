@@ -323,6 +323,7 @@ function sortedEqual(actual, expected, label) {
     assert.match(studio.init.instructions, /codara_terminal_run/, "initialize carries shared tool guidance");
     assert.match(studio.init.instructions, /codara_notify_user/);
     assert.match(studio.init.instructions, /codara_session_inbox.*sessionInbox.unread.*codara-tool session_inbox/);
+    assert.match(studio.init.instructions, /copied codara:\/\/tab link\? call codara_session_inbox\(\{target: link, text\}\) directly/i);
     assert.match(studio.init.instructions, /codara_share_offer.*only shows the user a Share prompt/, "a terminal agent learns the share offer is a prompt, not an upload");
     // A Codara with no share service (src/main/share/availability.ts) says
     // so in its handshake: the offer and its guidance are left out, and so
@@ -688,7 +689,10 @@ function sortedEqual(actual, expected, label) {
       ["claude", "codex", "grok", "pi", "antigravity"]);
     assert.strictEqual(byName(studio, "codara_terminal_read").annotations.readOnlyHint, true);
     assert.equal(byName(studio, "codara_session_inbox").annotations.destructiveHint, false);
-    assert.deepEqual(Object.keys(byName(studio, "codara_session_inbox").inputSchema.properties), ["target", "text", "peek"]);
+    const inboxArgs = byName(studio, "codara_session_inbox").inputSchema.properties;
+    assert.deepEqual(Object.keys(inboxArgs), ["target", "text", "peek", "wake"]);
+    assert.equal(inboxArgs.wake.type, "boolean");
+    assert.equal(inboxArgs.wake.default, true);
     assert.strictEqual(byName(studio, "codara_terminal_close").annotations.destructiveHint, true);
     assert.strictEqual(byName(studio, "codara_preview_navigate").annotations.openWorldHint, true);
     assert.strictEqual(byName(studio, "codara_preview_close").annotations.destructiveHint, true);

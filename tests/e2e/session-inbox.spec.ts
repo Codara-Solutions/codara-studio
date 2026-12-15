@@ -2,12 +2,13 @@ import { expect, test } from "@playwright/test";
 import { _electron as electron } from "playwright";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { cleanEnv } from "./agent-env";
+import { tabLink } from "../../src/shared/tab-links";
 import { MCP_SERVER } from "./in-pane-mcp";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
@@ -52,6 +53,10 @@ function bind(source) {
   } else {
     const lock = (key) => fs.openSync(save(join(user, ".gemini", "antigravity-cli", "presence", key + ".lock")), "a");
     held = lock(id);
+    const db = new (require("node:sqlite").DatabaseSync)(join(user, ".gemini", "antigravity-cli", "conversation_summaries.db"));
+    db.exec("CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id TEXT PRIMARY KEY, parent_conversation_id TEXT, nesting_depth INTEGER, not_fully_idle INTEGER)");
+    db.prepare("INSERT INTO conversation_summaries VALUES (?, NULL, 0, 0)").run(id);
+    db.close();
     extra = source === "multiple" && lock(randomUUID());
   }
 }
@@ -59,7 +64,7 @@ if (runtime !== "codex" && runtime !== "pi") bind("startup");
 const link = require("node:net").connect(__PIPE__);
 process.stdout.write(__BANNER__ + "\r\n");
 process.stdin.setRawMode(true);
-process.stdin.on("data", () => require("node:fs").writeFileSync(__PASTE__, "unexpected input"));
+process.stdin.on("data", data => fs.appendFileSync(__PASTE__, runtime + " " + data));
 const mcp = __CLI__ ? null : spawn(process.execPath, [__SERVER__]);
 if (mcp) {
   link.write(JSON.stringify({ pid: mcp.pid }) + "\n");
@@ -78,7 +83,7 @@ createInterface({ input: link }).on("line", (line) => {
 });
 `;
 
-test("the five agent CLIs can exchange inbox messages without entering a prompt", async () => {
+test("the five agent CLIs exchange quiet notes and wake idle peers by tab link", async () => {
   test.skip(process.platform !== "linux", "the verified caller check reads the Linux socket owner");
   test.setTimeout(120_000);
   const root = await mkdtemp(join(tmpdir(), "inbox-"));
@@ -104,6 +109,7 @@ test("the five agent CLIs can exchange inbox messages without entering a prompt"
   const pipe = join(root, "ipc");
   const links: Socket[] = [];
   const paste = join(root, "paste");
+  const tabIds = new Map<string, string>();
   const tools = new Map<string, (name: string, args?: Record<string, unknown>) => Promise<any>>();
   const bind = new Map<string, (source?: string) => Promise<void>>();
   let serverPid: number | undefined;
@@ -126,6 +132,7 @@ test("the five agent CLIs can exchange inbox messages without entering a prompt"
       const connected = once(server, "connection");
       const created = await rpcRaw({ home }, "terminal.create", { cwd, title: runtime, command: JSON.stringify(agent) });
       expect(created.error).toBeUndefined();
+      tabIds.set(runtime, created.result.tabId);
       const [link] = await connected;
       links.push(link);
       const lines = createInterface({ input: link });
@@ -144,10 +151,19 @@ test("the five agent CLIs can exchange inbox messages without entering a prompt"
       });
     }
 
+    await expect.poll(() => page.evaluate(async () => {
+      const panes = await window.spark.agentBoard.activity();
+      return panes.some(pane => pane.runtime === "claude" && !!pane.conversationId) && panes.some(pane => pane.runtime === "grok");
+    }), { timeout: 20_000 }).toBe(true);
+    const inbox = (target: string) => tools.get("claude")!("session_inbox", { target, text: "Direct by tab", wake: false });
+    const link = tabLink("notes", tabIds.get("grok")!);
+    expect(await inbox(link)).toMatchObject({ queued: true, wakeSent: false });
+    expect((await tools.get("grok")!("session_inbox")).messages).toEqual([expect.objectContaining({ text: "Direct by tab" })]);
+    await expect(inbox(tabLink("wrong-workspace", tabIds.get("grok")!))).rejects.toThrow(/one live agent in your workspace/);
+    await expect(inbox(tabLink("notes", "closed-tab"))).rejects.toThrow(/one live agent in your workspace/);
+    await expect(inbox(tabLink("notes", tabIds.get("claude")!))).rejects.toThrow(/choose another agent/);
+
     const list = () => tools.get("claude")!("session_list_all");
-    await expect.poll(() => page.evaluate(async () =>
-      (await window.spark.agentBoard.activity()).some((pane) => pane.runtime === "claude" && !!pane.conversationId),
-    ), { timeout: 20_000 }).toBe(true);
     await expect.poll(async () => (await list()).sessions.filter((s: any) => s.inbox).length, { timeout: 20_000 }).toBe(5);
     const { sessions } = await list();
     const owner = tools.get("pi")!;
@@ -159,7 +175,7 @@ test("the five agent CLIs can exchange inbox messages without entering a prompt"
       const target = sessions.find((s: any) => s.runtime === recipient).inbox;
       const from = sessions.find((s: any) => s.runtime === runtime).inbox;
       const text = "Reply from " + runtime + "\n$(printf untrusted)";
-      const sent = await tools.get(runtime)!("session_inbox", { target, text, callerPaneId: "forged", callerPid: 1, workspaceId: "elsewhere" });
+      const sent = await tools.get(runtime)!("session_inbox", { target, text, wake: false, callerPaneId: "forged", callerPid: 1, workspaceId: "elsewhere" });
       expect(sent).toMatchObject({ queued: true, from });
       const receive = tools.get(recipient)!;
       if (recipient === "pi" || recipient === "codex") await bind.get(recipient)!();
@@ -197,6 +213,17 @@ test("the five agent CLIs can exchange inbox messages without entering a prompt"
     expect(cleaned.results[0]).toMatchObject({ removed: true, branchDeleted: false });
     await expect(stat(made.path)).rejects.toMatchObject({ code: "ENOENT" });
     git(cwd, "show-ref", "--verify", "refs/heads/" + made.branch);
+    await expect(stat(paste)).rejects.toMatchObject({ code: "ENOENT" });
+    for (const [index, runtime] of runtimes.entries()) {
+      const peer = runtimes[(index + 1) % runtimes.length]!;
+      const target = tabLink("notes", tabIds.get(peer)!);
+      const text = "Private peer message from " + runtime;
+      const sent = await tools.get(runtime)!("session_inbox", { target, text });
+      expect(sent, runtime + " to " + peer + " " + sent.note).toMatchObject({ queued: true, wakeSent: true });
+      await expect.poll(() => readFile(paste, "utf8").catch(() => "")).toContain(peer + " \x1b[200~Studio inbox:");
+      expect((await tools.get(peer)!("session_inbox")).messages).toEqual([expect.objectContaining({ text, runtime })]);
+    }
+    expect(await readFile(paste, "utf8")).not.toContain("Private peer message");
     for (const runtime of runtimes) {
       const target = sessions.find((session: any) => session.runtime === runtime).inbox;
       const sender = tools.get(runtime === "claude" ? "codex" : "claude")!;
@@ -204,7 +231,7 @@ test("the five agent CLIs can exchange inbox messages without entering a prompt"
       const owned = runtime === "antigravity" || runtime === "grok"
         ? await receive("worktree_create", { branch: "feature/" + runtime, base: "main", fetch: false }) : null;
       if (owned) expect(owned.next).toContain('action:"mine"');
-      await sender("session_inbox", { target, text: "for the old conversation" });
+      await sender("session_inbox", { target, text: "for the old conversation", wake: false });
       if (owned) {
         await bind.get(runtime)!("multiple");
         const ambiguous = (await list()).sessions.find((session: any) => session.runtime === runtime);
@@ -221,7 +248,6 @@ test("the five agent CLIs can exchange inbox messages without entering a prompt"
       }, { timeout: 10_000, message: runtime + " switched conversations" }).toBe(true);
       expect((await receive("session_inbox")).messages).toEqual([]);
     }
-    await expect(stat(paste)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     for (const link of links) link.destroy();
     server.close();

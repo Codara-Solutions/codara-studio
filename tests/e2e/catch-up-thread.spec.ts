@@ -1348,7 +1348,8 @@ test("the focused tab's thread: one answer per question, + New for a wake-up, Yo
       await expect(panel.getByTestId("catch-up-count")).toHaveText("1");
       await expect(answers.last()).toHaveAttribute("data-state", "asked");
       await expect(answers.last().locator(".catch-up__verdict strong")).toHaveText("Built version 2.5 and ran the checks");
-      await expect(panel.locator(".catch-up__move button, .catch-up__body textarea, .catch-up__body input")).toHaveCount(0);
+      await expect(panel.getByRole("button", { name: "Dismiss reminder" })).toHaveCount(1);
+      await expect(panel.locator(".catch-up__move button:not(.catch-up__dismiss), .catch-up__body textarea, .catch-up__body input")).toHaveCount(0);
       await expect(panel.getByRole("button", { name: "Back to brief" })).toHaveCount(1);
     });
     await shot(page, "2-open-ask");

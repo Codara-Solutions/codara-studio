@@ -65,6 +65,51 @@ for (const from of panes) {
   }
 }
 
+{
+  const sent = [], collected = [];
+  const receipts = {
+    activity: () => live,
+    catchUpInboxSent: (...args) => sent.push(args),
+    catchUpInboxCollected: (...args) => collected.push(args),
+  };
+  const target = address(reader);
+  const write = () => sessions.call(sender, { target, text: "note" }, [sender, reader], receipts);
+  const read = (params = {}) => sessions.call(reader, params, [reader], receipts);
+  const at = now;
+  write();
+  now++;
+  write();
+  assert.deepEqual(sent, [[sender.paneId, reader.runtime], [sender.paneId, reader.runtime]]);
+  read({ peek: true });
+  assert.deepEqual(collected, []);
+  read();
+  assert.deepEqual(collected, [[sender, reader.runtime, at, now]]);
+  write();
+  live.push({ ...reader, paneId: "also-codex" });
+  read();
+  live.pop();
+  write();
+  sender.conversationId += "-new";
+  read();
+  address(sender);
+  read();
+  assert.equal(collected.length, 1, "ambiguous readers and replaced senders cannot close an ask");
+  write();
+  assert.equal(sessions.deferNotice(reader, target), true);
+  read({ peek: true });
+  assert.deepEqual(sessions.takeNotice(reader.paneId), { address: target, lastInput: reader.lastInput });
+  assert.equal(sessions.takeNotice(reader.paneId), undefined, "try once per busy turn");
+  assert.equal(sessions.deferNotice(reader, target), true);
+  read();
+  write();
+  assert.equal(sessions.takeNotice(reader.paneId), undefined, "a later quiet note cannot revive a collected notice");
+  assert.equal(sessions.deferNotice(reader, target), true);
+  reader.lastInput++;
+  address(reader);
+  assert.equal(sessions.takeNotice(reader.paneId), undefined, "typing while busy cancels the notice");
+  read();
+}
+
 for (const pane of panes.slice(1)) {
   const first = address(pane);
   assert.equal(send(sender, first).queued, true);
@@ -130,6 +175,27 @@ for (const change of [{ process: "22@2000" }, { sessionSince: 2_000 }, { convers
   assert.deepEqual(inbox.call(reader, {}).messages, []);
 }
 reader.workspaceId = "one";
+for (const peer of panes.slice(1)) {
+  peer.conversationId = "verified-" + peer.runtime;
+  const to = address(peer);
+  for (let n = 0; n < 3; n++) {
+    assert.equal(send(sender, to).queued, true);
+    assert.equal(sessions.notifyIdle(peer, to, () => ++peer.lastInput), true);
+    assert.equal(inbox.call(peer, {}).messages.length, 1, peer.runtime + " keeps its address after a notice");
+  }
+  const never = () => assert.fail("unexpected notice");
+  assert.equal(send(sender, to).queued, true);
+  assert.equal(sessions.notifyIdle(peer, to, never), false, "stop endless replies");
+  assert.equal(inbox.call(peer, {}).messages.length, 1);
+  peer.lastInput++;
+  const current = address(peer);
+  assert.equal(sessions.notifyIdle(peer, current, never), false, "nothing unread");
+  assert.equal(send(sender, current).queued, true);
+  assert.equal(sessions.notifyIdle(peer, current, () => ++peer.lastInput), true);
+  peer.conversationId += "-new";
+  assert.deepEqual(inbox.call(peer, {}).messages, []);
+  assert.equal(sessions.notifyIdle(peer, current, never), false, "new conversation");
+}
 const target = address(reader);
 for (let i = 0; i < 5; i++) assert.equal(send(sender, target).queued, true);
 assert.match(send(sender, target), /full/);

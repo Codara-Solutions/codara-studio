@@ -987,12 +987,27 @@ outside a Cora chat get it, and an agent in an imported pull request is refused.
 
 ### Agent inbox
 
-Claude Code, Codex, Grok, Pi and Antigravity can exchange notes while they
-work in the same local workspace. In a verified agent pane,
-`codara_session_list_all` marks your session with `isCaller` and gives each
-eligible session an `inbox`. Send its address as `target` with `text` (up to
-4,000 characters) to `codara_session_inbox`. A queued note waits for the
-recipient to collect it. It never wakes an idle agent or types in a terminal.
+Claude Code, Codex, Grok, Pi and Antigravity can exchange notes in the same
+local workspace. Right-click a tab and choose **Copy link**. Give the agent
+that link and the message. It can call `codara_session_inbox` directly
+with the link as `target` and up to 4,000 characters of `text`. A tab link
+addresses the single live agent currently in that tab. For a split with
+several agents, use the intended pane’s `inbox` from `codara_session_list_all`.
+
+Studio queues the text and tries to start a turn in an idle, verified
+conversation with a fixed notice to check the inbox. The sender’s text
+stays out of the terminal prompt. Set `wake: false` for quiet delivery.
+`queued` confirms storage and `wakeSent` confirms the notice was submitted.
+Neither confirms the recipient read it. During a turn Studio checks once
+more after it finishes successfully, unless the agent collected the note
+or the user typed. Dialogs and unsent drafts keep notes queued for collection.
+Studio does not restart
+closed or sleeping processes. After three automatic notices to a conversation,
+further notes wait for collection until the pane receives other input.
+
+Catch-up clears a matching request to nudge the recipient when that agent
+collects the note. A peek, an ambiguous recipient or a separate question
+about the work leaves the request open.
 
 When `sessionInbox.unread` appears on a workspace status, terminal list or
 session list response, call `codara_session_inbox` with no arguments to

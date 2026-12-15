@@ -857,6 +857,56 @@ function storeFixture(mod, temp, now = { at: 10 * MIN }) {
   return { store, listeners, changed, file, emit };
 }
 
+const inboxNudge = 'When you want the Codex agent to pick up its inbox, type anything in its tab, for example "check your inbox". Your message makes it read the hello now and the prompt later.';
+const inboxSender = { workspaceId: "ws-1", paneId: "pane-1", runtime: "claude", sessionSince: MIN, conversationId: "s-1" };
+
+test("collecting an inbox resolves only that sender's whole request to nudge the named peer", ({ store: mod, temp }) => {
+  const now = { at: 8 * MIN };
+  const fx = storeFixture(mod, temp, now);
+  fx.store.setEnabled(true);
+  const other = ["Approve the release?", "Ask Grok to check its inbox.", "Ask Codex to check its inbox and review the patch."];
+  const reportAsks = (asks) => fx.emit({ kind: "report", message: report(asks) });
+  const questions = () => fx.store.list("ws-1")[0].questions.map(q => q.text);
+  reportAsks([inboxNudge, ...other]);
+  now.at += MIN;
+  reportAsks([]);
+  assert.ok(questions().includes(inboxNudge), "a newer Nothing report alone closes nothing");
+  fx.store.inboxCollected(inboxSender, "codex", now.at - 1_000, now.at);
+  assert.ok(questions().includes(inboxNudge), "a newer note cannot close a request made before it was sent");
+  for (const mismatch of [{ workspaceId: "other" }, { paneId: "other" }, { runtime: "grok" },
+    { conversationId: "other" }, { conversationId: undefined }, { sessionSince: now.at }]) {
+    fx.store.inboxCollected({ ...inboxSender, ...mismatch }, "codex", 7 * MIN, now.at);
+    assert.ok(questions().includes(inboxNudge));
+  }
+  fx.store.inboxCollected(inboxSender, "codex", 7 * MIN, now.at);
+  assert.deepEqual(questions(), other);
+  const reopened = storeFixture(mod, temp, now);
+  reopened.store.setEnabled(true);
+  assert.deepEqual(reopened.store.list("ws-1")[0].questions.map(q => q.text), other);
+});
+
+test("a late report can refer to an already collected note until another send, prompt or expiry", ({ store: mod, temp }) => {
+  const now = { at: 10 * MIN };
+  const fx = storeFixture(mod, temp, now);
+  fx.store.setEnabled(true);
+  const collect = () => fx.store.inboxCollected(inboxSender, "codex", now.at - 1_000, now.at);
+  const reportNudge = () => {
+    now.at += 11_000;
+    fx.emit({ kind: "report", message: report([inboxNudge]) });
+    return fx.store.list("ws-1")[0].questions.length;
+  };
+  collect();
+  assert.equal(reportNudge(), 0, "the very first report can follow the collection");
+  fx.store.inboxSent("pane-1", "codex");
+  assert.equal(reportNudge(), 1, "an older receipt cannot satisfy a new send");
+  collect();
+  fx.emit({ kind: "prompt" });
+  assert.equal(reportNudge(), 1, "a new turn needs fresh evidence");
+  collect();
+  now.at += 3 * MIN;
+  assert.equal(reportNudge(), 1, "a stale receipt cannot satisfy another report");
+});
+
 test("off: no listener on the notifier, nothing written, nothing sent", ({ store: mod, temp }) => {
   const fx = storeFixture(mod, temp);
   assert.equal(fx.listeners.size, 0, "a new store listens to nothing");
