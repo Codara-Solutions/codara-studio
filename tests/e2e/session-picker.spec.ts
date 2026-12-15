@@ -1010,7 +1010,10 @@ test("an encrypted handoff survives shutdown and becomes an unsent draft on a di
     await showAll(picker);
     await row(picker, IDS.rollout).click();
     await picker.getByRole("button", { name: "More actions" }).click();
-    await source.page.getByRole("menuitem", { name: "Continue on another machine…" }).click();
+    const menu = source.page.getByRole("menu", { name: "Session actions" });
+    await expect(menu.getByRole("menuitem", { name: /^Continue in / })).toHaveCount(0);
+    expect(await source.page.evaluate(() => "handoff" in window.spark.sessionSearch)).toBe(false);
+    await menu.getByRole("menuitem", { name: "Continue on another machine…" }).click();
     await expect(picker.getByLabel("Session excerpts")).toHaveValue(/Plan the checkout rollout/);
     await picker.getByLabel("Next step").fill(instruction);
     await picker.getByRole("checkbox").check();
@@ -1039,50 +1042,19 @@ test("an encrypted handoff survives shutdown and becomes an unsent draft on a di
     const open = destination.getByRole("button", { name: "Open as draft" });
     await expect(open).toBeDisabled();
     await draft.fill("Check the empty cart on a small screen.");
-    await destination.getByLabel("Agent for handoff").selectOption("codex");
+    await expect(destination.getByText(/Review the draft for Claude Code/)).toBeVisible();
+    await expect(destination.getByRole("combobox")).toHaveCount(0);
     await destination.getByRole("checkbox").check();
     await expect(open).toBeEnabled();
     if (SHOTS) await destination.screenshot({ path: join(SHOTS, "handoff-import.png") });
     await open.click();
     await expect(page.locator("[data-pane-chat-composer]:visible")).toHaveValue("Check the empty cart on a small screen.", { timeout: 15_000 });
-    await expect.poll(() => launches(b)).toContainEqual(expect.stringMatching(/\|codex .*--yolo$/));
+    await expect.poll(() => launches(b)).toContainEqual(expect.stringMatching(/\|claude .*--dangerously-skip-permissions/));
+    expect((await launches(b)).join(" ")).not.toContain("|codex ");
     expect((await launches(b)).join(" ")).not.toContain("Check the empty cart");
   } finally {
     await app?.close().catch(() => undefined);
     await Promise.all([a, b].map(f => rm(f.root, { recursive: true, force: true })));
-  }
-});
-
-test("Continue in another agent starts it on a handoff note in Codara's own folder", async () => {
-  test.setTimeout(120_000);
-  const fixture = await prepareFixture();
-  let app: ElectronApplication | null = null;
-  try {
-    const launched = await launch(fixture);
-    app = launched.app;
-    const { page } = launched;
-    await page.waitForTimeout(500);
-    await recordLaunchCommands(app);
-    const picker = await openWithChord(page);
-    await showAll(picker);
-    await row(picker, IDS.rollout).click();
-    await picker.getByRole("button", { name: "More actions" }).click();
-    const menu = page.getByRole("menu", { name: "Session actions" });
-    await expect(menu.getByRole("menuitem", { name: /^Continue in / })).toHaveText(["Continue in Codex", "Continue in Grok", "Continue in Pi"]);
-    if (SHOTS) await page.screenshot({ path: join(SHOTS, "continue-menu.png") });
-    await menu.getByRole("menuitem", { name: "Continue in Codex" }).click();
-    await expect(picker).toHaveCount(0);
-    const started = async () => (await launchCommands(app!)).find((line) => line.startsWith("codex --yolo -- 'Read the handoff note "));
-    await expect.poll(started, { timeout: 30_000 }).toBeTruthy();
-    const notePath = /Read the handoff note (\S+\.md)\. /.exec((await started())!)![1];
-    expect(notePath.startsWith(join(fixture.userDataDir, "session-handoffs"))).toBe(true);
-    const note = await readFile(notePath, "utf8");
-    expect(note).toContain("an earlier Claude session here, in Codex");
-    expect(note).toContain("> Plan the checkout rollout for the sample shop");
-    if (process.platform !== "win32") expect((await stat(notePath)).mode & 0o777).toBe(0o600);
-  } finally {
-    await app?.close().catch(() => undefined);
-    await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);
   }
 });
 
