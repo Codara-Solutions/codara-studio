@@ -42,6 +42,7 @@ import {
   TERMINAL_SCROLLBACK_LINE_LIMIT_MAX,
   TERMINAL_SCROLLBACK_LINE_LIMIT_MIN,
   AUTOSAVE_DELAY_PRESETS,
+  DEFAULT_AGENT_WORKTREE_LIMIT,
   DEFAULT_GIT_AUTO_FETCH_INTERVAL_MINUTES,
   DEFAULT_TOAST_DURATION_MS,
   DEFAULT_WORKSPACE_SWITCH_HUD_MS,
@@ -1549,6 +1550,15 @@ function GitSettings({ workspaceCwd }: { workspaceCwd?: string | null }) {
           title="Let agents create and remove worktrees"
           desc="Removal needs a merged branch, no local changes and nothing running. It never forces, and the last commit stays recoverable for 30 days. Off still lets agents list worktrees."
           {...bindToggle("agentWorktreesEnabled", preferences, setPreference)}
+        />
+        <NumberRow
+          title="Agent worktrees per repository"
+          desc="How many agent-created worktrees each repository can have at once. Enter 0 for unlimited."
+          min={1}
+          max={Number.MAX_SAFE_INTEGER}
+          zeroLabel="Unlimited"
+          value={preferences.agentWorktreeLimit ?? DEFAULT_AGENT_WORKTREE_LIMIT}
+          onChange={(next) => void setPreference("agentWorktreeLimit", next)}
         />
         <ToggleRow
           title="Let agents remove worktrees I created"
@@ -3161,6 +3171,7 @@ function NumberRow({
   desc,
   min,
   max,
+  zeroLabel,
   value,
   disabled,
   onChange,
@@ -3169,6 +3180,7 @@ function NumberRow({
   desc: string;
   min: number;
   max: number;
+  zeroLabel?: string;
   value: number;
   disabled?: boolean;
   onChange: (next: number) => void;
@@ -3187,10 +3199,12 @@ function NumberRow({
       setDraft(String(value));
       return;
     }
-    const clamped = Math.min(max, Math.max(min, Math.trunc(next)));
+    const unlimited = zeroLabel && /^0+$/.test(raw.trim());
+    const clamped = unlimited ? 0 : Math.min(max, Math.max(min, Math.trunc(next)));
     setDraft(String(clamped));
     if (clamped !== value) onChange(clamped);
   };
+  const displayValue = value === 0 && zeroLabel ? zeroLabel : value.toLocaleString();
   return (
     <SettingRow
       title={title}
@@ -3202,7 +3216,7 @@ function NumberRow({
           aria-label={title}
           type="text"
           inputMode="numeric"
-          value={editing ? draft : value.toLocaleString()}
+          value={editing ? draft : displayValue}
           disabled={disabled}
           onChange={(e) => setDraft(e.target.value)}
           onFocus={() => {
