@@ -404,6 +404,10 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     await navigation.locator("summary").click();
     await app.evaluate(({ ipcMain }) => {
       ipcMain.removeHandler("antigravity:models");
+      ipcMain.removeHandler("servers:launchArgs:get");
+      ipcMain.handle("servers:launchArgs:get", () => ({
+        args: { antigravity: "--model=gemini-4-neon-xhigh --effort=high" }, claudeChrome: false,
+      }));
       ipcMain.handle("antigravity:models", () => [
         { id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)" },
       ]);
@@ -436,14 +440,17 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     await page.getByRole("option", { name: /Codex · Example/ }).click();
     await expect(effort).toHaveCount(0);
     await agent.selectOption("antigravity");
+    await expect(model).toHaveText("Automatic · Gemini 4 Neon (XHigh)");
+    await expect(effort.locator("option:checked")).toHaveText("Automatic · High");
     await model.click();
-    await expect(page.getByRole("option", { name: /Gemini 4 Neon/ })).toBeVisible();
+    await expect(page.getByRole("option", { name: /^Gemini 4 Neon/ })).toBeVisible();
     await shot(page, "delegate-antigravity.png");
     await search.fill("neon");
-    await page.getByRole("option", { name: /Gemini 4 Neon/ }).click();
+    await page.getByRole("option", { name: /^Gemini 4 Neon/ }).click();
     await expect(model).toHaveAttribute("title", "gemini-4-neon-xhigh");
     await agent.selectOption("codex");
-    await expect(model).toHaveText("CLI default");
+    await expect(model).toHaveText("Automatic");
+    await expect(effort.locator("option:checked")).toHaveText("Automatic");
     await expect(navigation.locator("ul")).toHaveClass(/spark-glass/);
     const refused = await page.evaluate(paneId => window.spark.paneChat.delegate({
       target: { paneId, runtime: "claude", sessionId: null },

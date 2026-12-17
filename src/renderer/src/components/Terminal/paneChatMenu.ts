@@ -6,7 +6,8 @@ export type ChatMenu = "button" | "typing" | "skills" | "delegate";
 export type ChatCommand = {
   text: string;
   description: string;
-  action: "model" | "usage" | "mcp" | "delegate" | "skills" | "insert" | "terminal";
+  action: "model" | "usage" | "mcp" | "delegate" | "skills" | "insert" | "terminal" | "file";
+  path?: string;
   agent?: AgentCliToolId;
   hint?: string;
 };

@@ -73,6 +73,12 @@
 .pane-command-menu code { flex: 0 0 auto; min-width: 90px; max-width: 50%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 500 13px/18px var(--font-mono); color: var(--ink); }
 .pane-command-menu button[aria-selected="true"] { background: var(--hover); color: var(--ink); }
 .pane-command-menu button[aria-selected="true"] code { color: var(--accent); }
+.pane-command-menu button.pane-file-choice { align-items: center; flex-wrap: nowrap; gap: 7px; }
+.pane-command-menu button.pane-file-choice code {
+  min-width: 0; max-width: 65%; color: var(--ink); font-family: var(--font-sans);
+}
+.pane-command-menu .pane-file-choice > span { color: var(--ink-dim); }
+.pane-command-menu button[role="option"]:disabled { opacity: .6; }
 .pane-command-menu button[role="option"] > span:not(.ss-mark-icon) {
   min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
 }

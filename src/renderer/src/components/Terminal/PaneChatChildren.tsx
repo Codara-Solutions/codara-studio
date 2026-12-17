@@ -98,17 +98,18 @@ function Delegate({ target, onEdit, close }: { target: PaneChatTarget; onEdit():
       </label>
       <label>Model
         <DelegateModelPicker key={catalog.pinned ? "pinned" : runtime} runtime={runtime} model={model} selected={selected}
+          automaticLabel={catalog.automaticModelLabel}
           models={catalog.models} disabled={busy || (catalog.pinned && !model)}
           onSelect={id => { onEdit(); setModel(id); setEffort(""); }} />
       </label>
       {(catalog.status || unavailable) && <p role="status">
-        {catalog.status || "Model unavailable. Choose another model or the CLI default."}
+        {catalog.status || "Model unavailable. Choose another model or select Automatic."}
         {catalog.refresh && <button type="button" onClick={catalog.refresh}>Retry</button>}
       </p>}
       {!!efforts.length && <label>Effort
         <select value={effort && efforts.includes(effort) ? effort : ""}
           onChange={event => setEffort(event.target.value as typeof effort)} disabled={busy}>
-          <option value="">CLI default</option>
+          <option value="">{catalog.automaticEffort ? "Automatic · " + EFFORT_LABELS[catalog.automaticEffort] : "Automatic"}</option>
           {efforts.map(level => <option key={level} value={level}>{EFFORT_LABELS[level]}</option>)}
         </select>
       </label>}
