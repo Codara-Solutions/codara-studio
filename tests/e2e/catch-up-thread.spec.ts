@@ -1061,7 +1061,7 @@ test("Chat keeps its draft across view switches and shares the session transcrip
     await expect(mode.getByRole("button")).toHaveCount(1, { timeout: 15_000 });
     await page.mouse.move(1, 1);
     await faded();
-    await expect(status).toHaveText("Claude Waiting", { timeout: 15_000 });
+    await expect(status).toHaveText("Claude Ready", { timeout: 15_000 });
     const topGap = await pane.evaluate((el) =>
       el.querySelector(".codara-terminal-session")!.getBoundingClientRect().top - el.getBoundingClientRect().top,
     );
@@ -1406,6 +1406,13 @@ test("the focused tab's thread: one answer per question, + New for a wake-up, Yo
       await expect(panel.getByRole("button", { name: "Back to brief" })).toHaveCount(1);
     });
     await shot(page, "2-open-ask");
+
+    await test.step("a list of questions for a supplier leaves only the release decision open", async () => {
+      await wake("The three things I'd ask the supplier before building:\n- **API:** does it still work?\n- **Price:** is it fixed?\n- **Delivery:** can you ship to Spain?");
+      await letGo(page);
+      await expect(panel.getByTestId("catch-up-move")).toHaveCount(1);
+      await expect(panel.getByTestId("catch-up-move").locator(".catch-up__move-title")).toHaveText("Approve the release of 2.5?");
+    });
 
     await test.step("he answers in the terminal: the card goes; a failed release is red", async () => {
       await type("1 yes");

@@ -112,10 +112,10 @@ test("hidden workspace terminal chip keeps receiving agent state", async () => {
     await workspaceA.evaluate((row) => {
       (row as HTMLElement).click();
     });
-    await expect(page.getByRole("status", { name: "CODEX ready" })).toHaveText("Codex Waiting");
+    await expect(page.getByRole("status", { name: "CODEX ready" })).toHaveText("Codex Ready");
     if (shots) {
       await expect(page.getByTestId("workspace-switch-hud")).toHaveCount(0);
-      await visiblePane.screenshot({ path: join(shots, "codex-waiting.png") });
+      await visiblePane.screenshot({ path: join(shots, "codex-ready.png") });
     }
     expect(
       await page
@@ -208,7 +208,7 @@ test("Codex stays ready during draft editing and working through partial repaint
     await expect.poll(() => readFile(launcher + ".ready", "utf8").catch(() => "")).toBe("ready");
     await input.press("Enter");
     await expect(page.getByRole("status", { name: "CODEX rewinding" })).toHaveText("Codex Rewinding");
-    await expect(ready).toHaveText("Codex Waiting");
+    await expect(ready).toHaveText("Codex Ready");
     await input.pressSequentially("Working (9m 21s • esc to interrupt)", { delay: 30 });
     await page.waitForTimeout(3000);
     await expect(ready).toBeVisible();
@@ -301,14 +301,14 @@ test("Claude completion stays ready through status-line repaints and workspace c
     await input.pressSequentially(`"${process.execPath}" "${script}"`, { delay: 2 });
     await input.press("Enter");
     await expect(page.getByRole("status", { name: "CLAUDE working" })).toBeVisible();
-    await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("status", { name: "CLAUDE ready" })).toHaveText("Claude Ready", { timeout: 10_000 });
     const row = page.locator('[data-workspace-id="ws-a"]');
     await expect(row).toHaveAttribute("data-agent-count", "1");
     await page.locator('[data-workspace-id="ws-b"]').evaluate(element => (element as HTMLElement).click());
     await page.waitForTimeout(4000);
     await expect(row).toHaveAttribute("data-agent-count", "1");
     await row.evaluate(element => (element as HTMLElement).click());
-    await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible();
+    await expect(page.getByRole("status", { name: "CLAUDE ready" })).toHaveText("Claude Ready");
     await expect(page.getByRole("status", { name: "CLAUDE working" })).toHaveCount(0);
   } finally {
     await app.close();

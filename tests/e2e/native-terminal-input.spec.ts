@@ -88,7 +88,7 @@ for (const runtime of ["claude", "codex"] as const) test(runtime + " keeps nativ
     await terminal.focus();
     await terminal.pressSequentially(join(bin, runtime));
     await terminal.press("Enter");
-    await expect(status).toContainText(runtime === "codex" ? "Working" : "Waiting", { timeout: 15_000 });
+    await expect(status).toContainText(runtime === "codex" ? "Working" : "Ready", { timeout: 15_000 });
     await expect(terminal).toBeFocused();
     if (runtime === "codex") {
       // Paste first into Codex's empty, shaded prompt during a turn.
@@ -131,7 +131,7 @@ for (const runtime of ["claude", "codex"] as const) test(runtime + " keeps nativ
       await consoleView();
       await expect(terminal).toBeFocused();
       await writeFile(heard + ".idle", "ready");
-      await expect(status).toContainText("Waiting");
+      await expect(status).toContainText("Ready");
       await expect(terminal).toBeFocused();
       await chat();
       await expect(composer).toBeFocused();
