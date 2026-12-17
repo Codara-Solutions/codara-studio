@@ -1399,6 +1399,8 @@ test("the focused tab's thread: one answer per question, + New for a wake-up, Yo
       await expect(panel.getByTestId("catch-up-move")).toHaveCount(1, { timeout: 20_000 });
       await expect(panel.getByTestId("catch-up-move").locator(".catch-up__move-title")).toHaveText("Approve the release of 2.5?");
       await expect(panel.getByTestId("catch-up-count")).toHaveText("1");
+      await expect(page.locator("#rail-view-tab-agents")).toHaveAccessibleName("Agents, 1 needs you");
+      await expect(page.locator('[data-testid="workspace-agents-summary"][data-needs-you="true"]')).toHaveCount(1);
       await expect(answers.last()).toHaveAttribute("data-state", "asked");
       await expect(answers.last().locator(".catch-up__verdict strong")).toHaveText("Built version 2.5 and ran the checks");
       await expect(panel.getByRole("button", { name: "Dismiss reminder" })).toHaveCount(1);
@@ -1418,6 +1420,8 @@ test("the focused tab's thread: one answer per question, + New for a wake-up, Yo
       await type("1 yes");
       await letGo(page);
       await expect(panel.getByTestId("catch-up-move")).toHaveCount(0, { timeout: 20_000 });
+      await expect(page.locator("#rail-view-tab-agents")).toHaveAccessibleName("Agents");
+      await expect(page.locator('[data-testid="workspace-agents-summary"][data-needs-you="true"]')).toHaveCount(0);
       await answer("Releasing 2.5 now.");
       await expect(answers).toHaveCount(5, { timeout: 20_000 });
       await wake("The release failed: the upload timed out. Nothing is down, version 2.4 still runs, and I am retrying.");
@@ -1436,6 +1440,16 @@ test("the focused tab's thread: one answer per question, + New for a wake-up, Yo
       await expect(panel.getByTestId("catch-up-calm")).toContainText("Nothing needs you in this tab.");
     });
     await shot(page, "4-nothing-needs-you");
+    await test.step("a completed cleanup leaves no reminder anywhere", async () => {
+      await type("Verify and clean up.");
+      await letGo(page);
+      await answer("**Changed** \u2014 Removed the duplicates.\n\n**Verified** \u2014 The backups matched.\n\n**Still running** \u2014 Nothing.\n\n**Need from you** \u2014 Nothing for this cleanup.");
+      await expect(answers.last()).toContainText("Removed the duplicates.", { timeout: 20_000 });
+      await expect(answers.last()).toHaveAttribute("data-state", "done");
+      await expect(panel.getByTestId("catch-up-move")).toHaveCount(0);
+      await expect(page.locator("#rail-view-tab-agents")).toHaveAccessibleName("Agents");
+      await expect(page.locator('[data-testid="workspace-agents-summary"][data-needs-you="true"]')).toHaveCount(0);
+    });
   } finally {
     await app.close();
     await rm(root, { recursive: true, force: true });

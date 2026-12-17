@@ -74,6 +74,8 @@ export interface Task {
   state: TaskState;
   /** One plain sentence, present only while the state is needs_you. */
   needsYouReason?: string;
+  /** A verification prerequisite, distinct from a request written by an agent. */
+  needsYouFromGate?: true;
   source: TaskSource;
   assignee?: TaskAssignee;
   attempts: TaskAttempt[];

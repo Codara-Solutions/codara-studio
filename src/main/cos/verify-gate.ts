@@ -21,7 +21,7 @@ import type { Task, TaskEvidence } from "@shared/cos-tasks";
 import { isRemotePath } from "@shared/remote";
 import { processEnvWithoutElectronViteDev } from "../env-sanitize";
 import { gitChildEnv } from "../git-env";
-import type { TaskStore } from "./task-store";
+import { originConfirmationReason, type TaskStore } from "./task-store";
 
 export const VERIFY_CONFIG_PATH = join(".codara", "verify.json");
 const REMOTE = "origin";
@@ -464,9 +464,7 @@ async function recordedOrigin(
     const found = await originUrl(home, git);
     if (!found) return { blocked: `Codara cannot reach ${REMOTE} to find the base branch the repository's checks are read from.` };
     await origins.propose(workspaceId, found);
-    return {
-      blocked: `Confirm ${found} as this workspace's ${REMOTE} under its name in the sidebar; until you do, no task here can close.`,
-    };
+    return { blocked: originConfirmationReason(found) };
   }
   if (recorded !== current) {
     return {

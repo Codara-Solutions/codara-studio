@@ -261,6 +261,27 @@ test("past 20 asks, one the user dismissed goes before one still open", ({ mod }
   assert.deepEqual(mod.catchUpListedQuestions(state).map((q) => q.text), ["Pick a name for the bucket?"]);
 });
 
+test("inline report separators do not turn a completed cleanup into a request", ({ mod }) => {
+  for (const separator of ["\u2014", "\u2013", "-"]) {
+    const empty = separator + " Nothing for this cleanup.";
+    const parsed = mod.parseCatchUpReport([
+      "**Changed** " + separator + " Cleaned up.",
+      "**Verified** " + separator + " Restored.",
+      "**Still running** " + separator + " Nothing.",
+      "**Need from you** " + empty,
+    ].join("\n\n"));
+    assert.deepEqual(parsed.running, []);
+    assert.deepEqual(parsed.needs, []);
+    assert.deepEqual(parsed.asks, []);
+    const saved = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report(["Approve?"])), MIN);
+    saved.questions[0].text = empty;
+    assert.deepEqual(mod.catchUpListedQuestions(saved), []);
+    assert.deepEqual(mod.catchUpOpenQuestions([saved]), {});
+    assert.equal(mod.catchUpAskLead(empty + " Can you approve the release?"), "Can you approve the release?");
+    assert.match(mod.catchUpAskLead(separator + " Nothing for this cleanup, but please approve the release."), /please approve/);
+  }
+});
+
 test("review round 1: shapes agents really write", ({ mod }) => {
   // "Nothing right now." under Need from you is no question.
   for (const none of ["Nothing right now.", "None for now.", "No, all clear", "nothing"]) {

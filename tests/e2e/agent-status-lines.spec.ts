@@ -189,6 +189,43 @@ async function shot(page: Page, name: string): Promise<void> {
   await test.info().attach(name, { path, contentType: "image/png" });
 }
 
+test("confirmed repositories release old task reminders at launch and on click", async () => {
+  const fixture = await prepare();
+  const root = join(fixture.env.CODARA_HOME_DIR, "cos");
+  const url = "https://example.test/work.git";
+  const at = new Date().toISOString();
+  for (const workspaceId of ["ws-a", "ws-b"]) {
+    const task = {
+      id: "T1", workspaceId, title: "Verify changes", state: "dispatched", kind: "code",
+      doneWhen: ["Checks pass"], attempts: [], evidence: [], createdAt: at, updatedAt: at,
+    };
+    const events = [
+      { type: "task.added", task },
+      { type: "task.moved", taskId: task.id, to: "verifying", runId: "v1" },
+      { type: "verify.finished", taskId: task.id, runId: "v1", evidence: [],
+        blocked: "Confirm " + url + " as this workspace's origin under its name in the sidebar; until you do, no task here can close." },
+    ];
+    await mkdir(join(root, workspaceId), { recursive: true });
+    await writeFile(join(root, workspaceId, "tasks.jsonl"), events.map((event, i) =>
+      JSON.stringify({ ...event, v: 1, seq: i + 1, at, by: { kind: i === 2 ? "gate" : "agent" } })).join("\n") + "\n");
+  }
+  await writeFile(join(root, "workspace-origins.json"), JSON.stringify({ "ws-a": url, "ws-b": { pending: url } }));
+  const { app, page } = await launch(fixture);
+  try {
+    await expect(row(page, "ws-a").getByTestId("workspace-agents-summary")).toHaveText("1 task ready");
+    const pending = row(page, "ws-b");
+    await expect(pending.getByTestId("workspace-agents-summary")).toHaveText("1 task needs you");
+    await expect(page.locator("#rail-view-tab-agents")).toHaveAccessibleName("Agents");
+    await shot(page, "origin-task");
+    await pending.getByTestId("workspace-tasks-confirm-origin").click();
+    await expect(pending.getByTestId("workspace-agents-summary")).toHaveText("1 task ready");
+    await expect(pending.getByTestId("workspace-tasks-confirm-origin")).toHaveCount(0);
+  } finally {
+    await app.close().catch(() => undefined);
+    await rm(fixture.root, { recursive: true, force: true });
+  }
+});
+
 test("a workspace counts its agents in its number, says what needs you in one line and lists each agent's own state and note", async () => {
   test.skip(process.platform === "win32", "the fake agents are started from a POSIX shell");
   test.setTimeout(150_000);
@@ -230,8 +267,8 @@ test("a workspace counts its agents in its number, says what needs you in one li
       await row(page, "ws-b").evaluate((element) => (element as HTMLElement).click());
       await expect(row(page, "ws-b")).toHaveAttribute("data-active", "true");
       await expect(row(page, "ws-a")).toHaveAttribute("data-agent-count", "2/3", { timeout: 20_000 });
-      await expect(summary).toHaveText("1 needs you", { timeout: 20_000 });
-      await expect(summary.locator('[data-part="needs-you"]')).toHaveText("1 needs you");
+      await expect(summary).toHaveText("1 agent needs you", { timeout: 20_000 });
+      await expect(summary.locator('[data-part="needs-you"]')).toHaveText("1 agent needs you");
       await expect(summary).toHaveAttribute("data-needs-you", "true");
       // Hover says who needs you and why; it never tallies agents.
       await expect(summary).toHaveAttribute("title", /needs you: Allow npm test\?/);
