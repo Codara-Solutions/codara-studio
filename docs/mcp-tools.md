@@ -922,7 +922,14 @@ requests a different harness, use `codara_session_start` with
 `userRequestedHarness: true`. Studio requires this declaration when switching
 harnesses or when it cannot identify the caller. A direct click on Delegate
 already specifies the harness. Pass the requested runtime, model and effort, a title, and a brief
-with the goal, files and constraints. Omit `workspace` and `worktree` to
+that starts with the task. Name the relevant files, limits and expected
+result once. For example, “Review the rollout plan in PLAN.md. Read only.
+Return a verdict and cite the strongest evidence against it.”
+
+If a local hook requires a launch justification such as `tab-ok: <reason>`,
+put it in `launchReason`. The child receives only the assignment. Older
+callers can still put a separate `tab-ok:` line above the assignment.
+Omit `workspace` and `worktree` to
 inherit the verified parent agent's working folder in its workspace.
 If that folder belongs to a different registered workspace, name the
 workspace explicitly so Studio can request approval.
@@ -937,6 +944,10 @@ macOS. These tasks have no separate tab or Studio inbox reply.
 | `codara_session_wait` | Waits until a session in `ids` finishes or needs you (`mode: "any"`, the default) or all of them do (`mode: "all"`). It also returns on `timeoutSeconds` (default 120, at most 540) with `reason: "timeout"`, so a caller waits in short steps. |
 | `codara_session_status` | One session with `id`, with its whole final message, or the list of the workspace's sessions, newest first, with each message cut to 500 characters. `id` also takes a pane id, a `codara://tab` link or a tab id (see [Naming a session by its tab](#naming-a-session-by-its-tab)); a session you did not start reads as `codara_session_list_all` shows it. |
 | `codara_session_message` | Sends a follow-up to a session you started, as a new turn, and clears its previous answer. |
+
+Use `codara_session_wait` when you need the answer and wait again on
+timeout. A completed turn queues a result in the verified parent’s inbox.
+That result alone does not wake an idle parent.
 
 A session's `status` is `starting`, `working`, `needs_you` (it stopped for you
 in its tab, and `detail` says why), `finished`, `failed` or `closed`. When a

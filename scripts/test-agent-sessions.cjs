@@ -262,6 +262,28 @@ function tempDir() {
   const ok = sessions.parseAgentSessionStart({ brief: "First line\nmore", runtime: "codex" });
   assert.equal(ok.title, "First line");
   assert.equal(ok.model, null);
+  const launchReason = "tab-ok: User requested a visible review tab";
+  const taskTitle = "Review the session parser";
+  const assignment = [
+    taskTitle,
+    "",
+    "Stay read-only. Check how this example is handled:",
+    "tab-ok: example from the documentation",
+    "  Return a PASS or FAIL verdict with evidence.",
+    "",
+  ].join("\n");
+  const legacy = launchReason + "\r\nfable-ok: Requested model\r\n\r\n" + assignment;
+  assert.equal(sessions.parseAgentSessionStart({ brief: legacy, runtime: "claude" }).brief, assignment);
+  assert.equal(sessions.parseAgentSessionStart({ brief: legacy, runtime: "claude" }, true).brief, legacy,
+    "a user typing into Delegate controls the entire assignment");
+  for (const runtime of ["claude", "codex", "grok", "pi", "antigravity"]) {
+    for (const params of [{ brief: assignment, launchReason }, { brief: launchReason + "\n\n" + assignment }]) {
+      const request = sessions.parseAgentSessionStart({ runtime, ...params });
+      assert.equal(request.brief, assignment, runtime + " receives the full assignment");
+      assert.equal(request.title, taskTitle);
+    }
+    assert.match(sessions.parseAgentSessionStart({ runtime, brief: launchReason }), /brief/i);
+  }
   assert.match(sessions.parseAgentSessionStart({ runtime: "claude" }), /brief is required/);
   assert.match(sessions.parseAgentSessionStart({ brief: "x", runtime: "other" }), /runtime must be/);
   assert.match(sessions.parseAgentSessionStart({ brief: "x", runtime: "grok", effort: "max" }), /Grok accepts/);
@@ -396,7 +418,7 @@ function tempDir() {
   // question. The launch captures it once, before a very fast turn ends.
   for (const runtime of ["claude", "codex", "grok", "pi", "antigravity"]) {
     const dir = tempDir();
-    const parent = { paneId: "parent", runtime: "codex", sessionId: "original" };
+    const parent = { paneId: "parent", runtime: runtime === "codex" ? "claude" : "codex", sessionId: "original" };
     const owner = { ...parent, conversationId: parent.sessionId, workspaceId: "ws-caller", process: "10@1000" };
     const inbox = new sessions.SessionInbox();
     const address = inbox.key(owner);

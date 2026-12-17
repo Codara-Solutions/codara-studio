@@ -14,14 +14,27 @@ export interface AgentSessionStartRequest {
   title: string;
 }
 
+// Older agents put launch justifications at the top of the assignment.
+// Stop at the first task line so examples and instructions stay verbatim.
+function agentAssignment(raw: string): string {
+  const lines = raw.split("\n");
+  let start = 0;
+  while (start < lines.length && !lines[start].trim()) start++;
+  if (!/^\s*tab-ok:/i.test(lines[start] ?? "")) return raw;
+  while (start < lines.length && (!lines[start].trim() || /^\s*(?:tab|fable|effort)-ok:/i.test(lines[start]))) start++;
+  return lines.slice(start).join("\n");
+}
+
 /** The request, or why it is refused. */
-export function parseAgentSessionStart(params: Record<string, unknown>): AgentSessionStartRequest | string {
-  const { brief, runtime, model, effort, title } = params;
-  if (typeof brief !== "string" || !brief.trim()) return "brief is required";
-  if (brief.length > AGENT_SESSION_BRIEF_MAX_CHARS) {
+export function parseAgentSessionStart(params: Record<string, unknown>, fromUser = false): AgentSessionStartRequest | string {
+  const { brief: raw, runtime, model, effort, title } = params;
+  if (typeof raw !== "string" || !raw.trim()) return "brief is required";
+  if (raw.length > AGENT_SESSION_BRIEF_MAX_CHARS) {
     return `brief is limited to ${AGENT_SESSION_BRIEF_MAX_CHARS} characters; put the rest in a file and name it in the brief`;
   }
-  if (brief.includes("\0")) return "brief cannot contain NUL characters";
+  if (raw.includes("\0")) return "brief cannot contain NUL characters";
+  const brief = fromUser ? raw : agentAssignment(raw);
+  if (!brief) return "Put the task in brief and the tab justification in launchReason.";
   if (!AGENT_SESSION_RUNTIMES.includes(runtime as AgentSessionRuntime)) {
     return `runtime must be one of ${AGENT_SESSION_RUNTIMES.join(", ")}`;
   }
