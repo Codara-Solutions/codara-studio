@@ -56,8 +56,9 @@ function Delegate({ target, onEdit, close }: { target: PaneChatTarget; onEdit():
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState<AgentEffortLevel | "">("");
   const catalog = useDelegateModels(runtime);
-  const selected = catalog.models.find(row => row.id === model);
+  const selected = catalog.models.find(row => row.id === (model || catalog.defaultModel));
   const efforts = selected?.efforts ?? (runtime === "pi" ? [] : harnessEfforts(runtime));
+  const defaultEffort = catalog.defaultEffort && efforts.includes(catalog.defaultEffort) ? catalog.defaultEffort : "";
   const unavailable = runtime === "pi" && !!model && !selected;
   const [brief, setBrief] = useState("");
   const [identity, setIdentity] = useState<string | null>(null);
@@ -98,18 +99,18 @@ function Delegate({ target, onEdit, close }: { target: PaneChatTarget; onEdit():
       </label>
       <label>Model
         <DelegateModelPicker key={catalog.pinned ? "pinned" : runtime} runtime={runtime} model={model} selected={selected}
-          automaticLabel={catalog.automaticModelLabel}
+          defaultModel={catalog.defaultModel}
           models={catalog.models} disabled={busy || (catalog.pinned && !model)}
           onSelect={id => { onEdit(); setModel(id); setEffort(""); }} />
       </label>
       {(catalog.status || unavailable) && <p role="status">
-        {catalog.status || "Model unavailable. Choose another model or select Automatic."}
+        {catalog.status || "Model unavailable. Choose another model or reset it."}
         {catalog.refresh && <button type="button" onClick={catalog.refresh}>Retry</button>}
       </p>}
       {!!efforts.length && <label>Effort
-        <select value={effort && efforts.includes(effort) ? effort : ""}
-          onChange={event => setEffort(event.target.value as typeof effort)} disabled={busy}>
-          <option value="">{catalog.automaticEffort ? "Automatic · " + EFFORT_LABELS[catalog.automaticEffort] : "Automatic"}</option>
+        <select value={effort && efforts.includes(effort) ? effort : defaultEffort}
+          onChange={event => setEffort(event.target.value === defaultEffort ? "" : event.target.value as typeof effort)} disabled={busy}>
+          {!defaultEffort && <option value="">Choose effort</option>}
           {efforts.map(level => <option key={level} value={level}>{EFFORT_LABELS[level]}</option>)}
         </select>
       </label>}

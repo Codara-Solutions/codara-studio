@@ -293,6 +293,9 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
   test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
   test.setTimeout(90_000);
   const { root, home, logs, notes, env } = await workspaces("codara-chat-delegation-");
+  env.CODEX_HOME = join(env.HOME, ".codex");
+  await mkdir(env.CODEX_HOME, { recursive: true });
+  await writeFile(join(env.CODEX_HOME, "config.toml"), 'model = "gpt-6.3-astra"\nmodel_reasoning_effort = "medium"\n');
   env.FAKE_CHAT_SERVER = join(process.cwd(), "resources", "codara-studio-mcp", "server.js");
   const { app, page } = await launch(env);
   try {
@@ -404,6 +407,11 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     await navigation.locator("summary").click();
     await app.evaluate(({ ipcMain }) => {
       ipcMain.removeHandler("antigravity:models");
+      ipcMain.removeHandler("worker-models:catalog");
+      ipcMain.handle("worker-models:catalog", () => ({ models: [{
+        provider: "openai-codex", id: "gpt-6.3-astra", label: "GPT-6.3-Astra",
+        reasoning: true, thinkingLevels: ["low", "medium", "high", "xhigh"],
+      }] }));
       ipcMain.removeHandler("servers:launchArgs:get");
       ipcMain.handle("servers:launchArgs:get", () => ({
         args: { antigravity: "--model=gemini-4-neon-xhigh --effort=high" }, claudeChrome: false,
@@ -440,8 +448,8 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     await page.getByRole("option", { name: /Codex · Example/ }).click();
     await expect(effort).toHaveCount(0);
     await agent.selectOption("antigravity");
-    await expect(model).toHaveText("Automatic · Gemini 4 Neon (XHigh)");
-    await expect(effort.locator("option:checked")).toHaveText("Automatic · High");
+    await expect(model).toHaveText("Gemini 4 Neon (XHigh)");
+    await expect(effort.locator("option:checked")).toHaveText("High");
     await model.click();
     await expect(page.getByRole("option", { name: /^Gemini 4 Neon/ })).toBeVisible();
     await shot(page, "delegate-antigravity.png");
@@ -449,8 +457,15 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     await page.getByRole("option", { name: /^Gemini 4 Neon/ }).click();
     await expect(model).toHaveAttribute("title", "gemini-4-neon-xhigh");
     await agent.selectOption("codex");
-    await expect(model).toHaveText("Automatic");
-    await expect(effort.locator("option:checked")).toHaveText("Automatic");
+    await expect(model).toHaveText("GPT-6.3-Astra");
+    await expect(effort.locator("option:checked")).toHaveText("Medium");
+    await expect(navigation).not.toContainText("Automatic");
+    await shot(page, "delegate-defaults.png");
+    await model.click();
+    const models = page.getByRole("listbox", { name: "Models" });
+    await expect(models.getByRole("option", { selected: true })).toContainText("GPT-6.3-Astra");
+    await expect(models.getByRole("option")).toHaveCount(1);
+    await search.press("Escape");
     await expect(navigation.locator("ul")).toHaveClass(/spark-glass/);
     const refused = await page.evaluate(paneId => window.spark.paneChat.delegate({
       target: { paneId, runtime: "claude", sessionId: null },
