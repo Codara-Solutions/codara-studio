@@ -388,8 +388,7 @@ test("a waiting workflow opens from its row, by keyboard, and the view is rememb
       await expect(chat.locator("[data-agent-card-open]")).toHaveAttribute("aria-label", /, needs your input,/);
       await expect(chat.locator("[data-agent-card-open]")).toHaveAttribute("title", "Postgres or SQLite for the session store?");
       await expect(chat).toContainText("Pick a database");
-      // Workflows keep their own mark regardless of the default agent.
-      await expect(chat.locator('[data-agent-runtime="cora"]')).toHaveAttribute("aria-label", "Automation");
+      await expect(chat.locator("[data-agent-card-open]")).toHaveAccessibleName(/Automation in beta/);
       await expect(chat).toContainText("beta");
     });
 
@@ -493,14 +492,10 @@ test("opening a row from another workspace goes there and says where you are", a
       await expect(card(page, `run:${RUN_ID}`).locator("[data-agent-card-open]")).toHaveAttribute("aria-label", /, needs your input,/);
     });
 
-    await test.step("each project tile wears its workspace's colour", async () => {
-      const tileColor = async (workspaceId: string) =>
-        page
-          .locator(`[data-agent-workspace="${workspaceId}"] .agent-inbox-row__tile`)
-          .first()
-          .evaluate((node) => getComputedStyle(node).color);
-      expect(await tileColor("ws-a")).toBe("rgb(52, 211, 195)");
-      expect(await tileColor("ws-b")).toBe("rgb(120, 168, 255)");
+    await test.step("active rows name their workspace without relying on colour", async () => {
+      for (const [id, name] of [["ws-a", "alpha"], ["ws-b", "beta"]]) {
+        await expect(page.locator(`[data-agent-workspace="${id}"] .agent-inbox-row__ws`).first()).toHaveText(name);
+      }
     });
 
     await test.step("opening the beta row switches workspace and names it", async () => {
