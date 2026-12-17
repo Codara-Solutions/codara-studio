@@ -390,15 +390,16 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_start",
     description:
-      "Prefer native subagents. Opens a tab in the parent’s subagent list. Give goals, files and constraints. Wait with codara_session_wait.",
+      "Opens a tab in the parent’s subagent list. Results won’t wake an idle parent.",
     inputSchema: {
       type: "object",
       required: ["brief", "runtime"],
       properties: {
-        brief: { type: "string", maxLength: 60000 },
-        userRequestedHarness: { type: "boolean", description: "True only if the user explicitly asked for this harness." },
+        brief: { type: "string", maxLength: 60000, description: "Lead with the task. Include files, limits and expected result once." },
+        launchReason: { type: "string", description: "Local hooks only, e.g. tab-ok: <reason>" },
+        userRequestedHarness: { type: "boolean", description: "Only for an explicit user request." },
         runtime: { type: "string", enum: ["claude", "codex", "grok", "pi", "antigravity"] },
-        model: { type: "string", description: "Default the CLI's own." },
+        model: { type: "string" },
         effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
         workspace: { type: "string", description: "Omit to inherit the current agent’s folder. Other workspaces require approval." },
         worktree: {
@@ -406,7 +407,7 @@ const SESSION_TOOLS = [
           properties: { branch: { type: "string" }, base: { type: "string" }, purpose: { type: "string" } },
         },
         title: { type: "string" },
-        group: { type: "string", description: "Tab group, named after your task." },
+        group: { type: "string", description: "Tab group." },
       },
       additionalProperties: false,
     },
@@ -443,7 +444,7 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_wait",
     description:
-      "Wait for completion, failure or needs_you. Returns status and replies. Timeout leaves sessions running.",
+      "Wait for results or needs_you. Timeout leaves sessions running.",
     inputSchema: {
       type: "object",
       required: ["ids"],
@@ -468,7 +469,7 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_message",
     description:
-      "Send a follow-up to a finished or failed session you started when its conversation is still verified. For Antigravity use its tab. Then codara_session_wait waits for the new turn.",
+      "Follow up on a verified finished or failed session you started, then codara_session_wait. Use Antigravity’s tab.",
     inputSchema: {
       type: "object",
       required: ["id", "text"],
@@ -2380,7 +2381,7 @@ function buildInstructions() {
   }
   if (listed.has("codara_session_start")) {
     parts.push(
-      "Prefer native subagents. Only if the user explicitly requests another harness, use codara_session_start with userRequestedHarness=true instead of a shell command. Omit workspace to inherit cwd. Pass requested model/effort. Poll codara_session_wait. Report needs_you.",
+      "Prefer native subagents. If the user explicitly requests another harness, use codara_session_start with userRequestedHarness=true instead of a shell command. Omit workspace to inherit cwd. Pass model/effort. Put tab-ok in launchReason. Await codara_session_wait. Report needs_you.",
     );
   }
   if (listed.has("codara_preview_navigate")) {

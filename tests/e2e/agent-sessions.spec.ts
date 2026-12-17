@@ -172,7 +172,9 @@ async function turn() {
       const refused = await client.tool("codara_session_start", { brief: "from codex", runtime: "claude" })
         .then(() => "", error => error.message);
       if (!refused.includes("userRequestedHarness")) throw new Error("Missing cross-harness guard");
-      const started = await client.tool("codara_session_start", { brief: "from codex", runtime: "claude", userRequestedHarness: true });
+      const started = await client.tool("codara_session_start", {
+        brief: "from codex", launchReason: "tab-ok: requested review", runtime: "claude", userRequestedHarness: true,
+      });
       log({ started });
       const waited = await client.tool("codara_session_wait", { ids: [started.id], timeoutSeconds: 60 });
       answer = waited.sessions[0].status + ": " + waited.sessions[0].finalMessage;
@@ -690,7 +692,7 @@ test("a Codex session reports its turn, and from inside it starts a Claude sessi
     const started = await request("session.start", {
       ...caller,
       workspace: "ws-repo",
-      brief: "Start a Claude session and report what it says",
+      brief: "tab-ok: the user asked for a Codex review\n\nStart a Claude session and report what it says",
       runtime: "codex",
       userRequestedHarness: true,
       model: "stand-in-codex",

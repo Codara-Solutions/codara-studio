@@ -2240,7 +2240,8 @@ async function handleSessionStart(
   click?: { pane: InboxPane; identity: string },
 ): Promise<JsonRpcResponse> {
   const { agentSessionCommand, agentSessionShellRefusal, parseAgentSessionStart } = await import("./agent-session-launch");
-  const request = parseAgentSessionStart(params);
+  const fromUser = !!click || userSessionStarts.has(params);
+  const request = parseAgentSessionStart(params, fromUser);
   if (typeof request === "string") return errorResponse(id, ERR_INVALID_PARAMS, request);
   const role = stringParam(params, "callerRole");
   if (role && role !== "studio" && role !== "manager") {
@@ -2259,7 +2260,7 @@ async function handleSessionStart(
   // Prefer the foreground session. A client name is only a fallback for
   // sessions without a native id. The flag is the agent's declaration of intent.
   const source = pane?.runtime ?? caller.parent?.runtime ?? stringParam(params, "callerClient")?.toLowerCase().split(/[-_ ]/)[0];
-  if (!click && !userSessionStarts.has(params) && source !== request.runtime && params.userRequestedHarness !== true) {
+  if (!fromUser && source !== request.runtime && params.userRequestedHarness !== true) {
     return errorResponse(id, ERR_INVALID_PARAMS,
       "Use native subagents by default. Only set userRequestedHarness to true when the user explicitly requested this harness.");
   }
