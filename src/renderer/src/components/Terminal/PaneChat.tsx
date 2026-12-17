@@ -408,6 +408,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
   }, [visible, paneId]);
 
   function change(text: string, cursor?: number) {
+    if (cursor !== undefined && composer.current?.value !== text) pendingCaret.current = cursor;
     if (images.length) {
       const next = changedImages(draft, images, text, cursor ?? text.length);
       if (next.draft.length !== text.length || next.caret !== cursor) pendingCaret.current = next.caret;
@@ -628,7 +629,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
         {IS_WINDOWS ? draft && <div className="pane-chat-editor">
           <textarea readOnly value={draft} aria-label="Draft for Terminal" rows={3} />
           <div className="pane-chat-author">Copy draft to Terminal<CopyMessageControl text={draft} /></div>
-        </div> : <PaneChatComposer paneId={paneId} sessionId={sessionId} identity={identity} visible={visible}
+        </div> : <PaneChatComposer paneId={paneId} sessionId={sessionId} identity={identity} visible={visible} cwd={cwd}
           paneControls={paneControls}
           revision={snapshot?.revision} onTerminal={onTerminal} composer={composer} runtime={runtime} label={label} draft={draft}
           ready={ready} working={working} canStop={canStop} sending={sending}

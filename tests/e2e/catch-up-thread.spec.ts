@@ -852,6 +852,59 @@ test("Chat chooses a model and effort for this session only", async () => {
   }
 });
 
+test("Chat suggests commands and project files during a turn without sending or stopping", async () => {
+  test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
+  test.setTimeout(60_000);
+  const { root, home, project, env } = await setup();
+  env.FIXTURE_PIN_SERVER = join(process.cwd(), "resources", "codara-studio-mcp", "server.js");
+  await mkdir(join(project, "docs"));
+  await writeFile(join(project, "docs", "Release notes.md"), "Only the path belongs in Chat.");
+  const { app, page } = await launch(env);
+  try {
+    await page.keyboard.press("Control+t");
+    const pane = page.locator("[data-terminal-pane-id]:visible").first();
+    const input = pane.locator(".xterm-helper-textarea");
+    await input.pressSequentially(join(root, "bin", "claude"));
+    await input.press("Enter");
+    await pane.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Chat", exact: true }).click({ timeout: 15_000 });
+    const composer = pane.locator("[data-pane-chat-composer]");
+    await expect(pane.getByRole("button", { name: "Change model" })).toBeEnabled({ timeout: 15_000 });
+    await composer.fill("Review the project");
+    await composer.press("Enter");
+    const stop = pane.getByRole("button", { name: "Stop generation" });
+    await expect(stop).toBeEnabled();
+    await composer.press("/");
+    await expect(pane.getByRole("option", { selected: true })).toContainText("/model");
+    await composer.press("Enter");
+    await expect(composer).toHaveValue("/model");
+    await pane.getByRole("button", { name: "Slash commands" }).click();
+    await expect(pane.getByRole("option", { selected: true })).toContainText("/model");
+    await composer.press("Escape");
+    await composer.fill("Look at  next");
+    await composer.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(8, 8));
+    await composer.pressSequentially("@docs/rel");
+    const list = pane.getByRole("listbox", { name: "Project files" });
+    await expect(list.getByRole("option", { selected: true })).toContainText("Release notes.md");
+    if (SHOTS) await pane.locator(".pane-chat").screenshot({ path: join(SHOTS, "working-files.png") });
+    await composer.press("Tab");
+    await expect(composer).toHaveValue('Look at @"docs/Release notes.md" next');
+    await composer.pressSequentially(" and @read");
+    await list.getByRole("option", { name: /README.md/ }).click();
+    await expect(composer).toHaveValue('Look at @"docs/Release notes.md" and @README.md next');
+    await expect(stop).toBeEnabled();
+    const heard = () => readFile(join(home, "heard.log"), "utf8");
+    expect(await heard()).toBe("Review the project\n");
+    await writeFile(join(home, "release"), "Ready for the next file.");
+    await expect(pane.getByRole("button", { name: "Send message" })).toBeEnabled({ timeout: 15_000 });
+    expect(await heard()).toBe("Review the project\n");
+    await composer.press("Enter");
+    await expect.poll(heard).toBe('Review the project\nLook at @"docs/Release notes.md" and @README.md next\n');
+  } finally {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("Chat slash commands open the same Terminal and keep an unrelated draft", async () => {
   test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
   test.setTimeout(90_000);
@@ -908,7 +961,7 @@ test("Chat slash commands open the same Terminal and keep an unrelated draft", a
       expect(await heard()).toBe("");
     }
     await composer.fill("@cl");
-    await list.getByRole("option", { name: /@claude/ }).click();
+    await page.getByRole("option", { name: /@claude/ }).click();
     await expect(composer).toHaveValue(/codara_session_start.*"claude".*codara_session_wait/);
     await composer.fill("Preserve this draft");
     const native = page.getByRole("dialog", { name: "Session model" }).getByRole("button", { name: "Open Terminal" });

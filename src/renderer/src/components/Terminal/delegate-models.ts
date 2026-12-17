@@ -7,6 +7,36 @@ import { piProviderLabel } from "@shared/pi-provider-label";
 import type { PiAutomationModel, WorkerCatalogModel } from "@shared/types";
 import { CORA_WORKER_MODEL_CHOICES, runtimeForWorkerModelId } from "@shared/worker-model-roster";
 
+// A catalog entry is a choice, not necessarily what the CLI will launch.
+// Only report defaults explicitly present in Studio's validated startup flags.
+export function delegateStartupDefaults(runtime: AgentSessionRuntime, argv: string[]) {
+  let model = "";
+  let effort = "";
+  let configModel = "";
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--") break;
+    const equals = arg.indexOf("=");
+    const flag = equals < 0 ? arg : arg.slice(0, equals);
+    const value = () => equals < 0 ? argv[++i] ?? "" : arg.slice(equals + 1);
+    if (flag === "--model" || runtime === "codex" && flag === "-m" || runtime === "antigravity" && flag === "-model") {
+      model = value();
+    } else if (runtime !== "codex" && flag === (runtime === "pi" ? "--thinking" : "--effort") ||
+      runtime === "antigravity" && flag === "-effort") {
+      effort = value();
+    } else if (runtime === "codex" && (flag === "-c" || flag === "--config")) {
+      const config = /^(model|model_reasoning_effort)\s*=\s*(["']?)([a-z0-9._/+:-]+)\2$/i.exec(value().trim());
+      if (config?.[1] === "model") configModel = config[3];
+      if (config?.[1] === "model_reasoning_effort") effort = config[3];
+    }
+  }
+  model ||= configModel;
+  return {
+    model: validSessionModel(runtime, model) ? model : undefined,
+    effort: harnessEfforts(runtime).find(level => level === effort),
+  };
+}
+
 export function nativeDelegateModels(
   runtime: Exclude<AgentSessionRuntime, "pi">, catalog: WorkerCatalogModel[], antigravity: AntigravityModel[],
 ): PiAutomationModel[] {

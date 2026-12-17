@@ -7,7 +7,7 @@ import { usePreferences } from "../../preferences/usePreferences";
 import { PiGoogleHint, usePiCatalog } from "../automations/flow/PiModelPicker";
 import { useAntigravityModels } from "../automations/useAntigravityModels";
 import AnchoredMenu from "../chat/composer/AnchoredMenu";
-import { delegateMatches, nativeDelegateModels } from "./delegate-models";
+import { delegateMatches, delegateStartupDefaults, nativeDelegateModels } from "./delegate-models";
 
 export function useDelegateModels(runtime: AgentSessionRuntime) {
   const { preferences, hydrated } = usePreferences();
@@ -15,6 +15,20 @@ export function useDelegateModels(runtime: AgentSessionRuntime) {
   const pi = usePiCatalog(runtime === "pi" && hydrated && !pinned);
   const agy = useAntigravityModels(runtime === "antigravity");
   const [native, setNative] = useState<WorkerCatalogModel[]>([]);
+  const [startup, setStartup] = useState<{ runtime: AgentSessionRuntime } & ReturnType<typeof delegateStartupDefaults>>();
+  useEffect(() => {
+    let active = true;
+    const flags = window.spark.servers.launchArgs;
+    void flags.get().then(async ({ args }) => {
+      const text = args[runtime];
+      if (!text) return [];
+      const check = await flags.check(runtime, text);
+      return check.ok ? check.argv : [];
+    }).catch(() => []).then(argv => {
+      if (active) setStartup({ runtime, ...delegateStartupDefaults(runtime, argv) });
+    });
+    return () => { active = false; };
+  }, [runtime]);
   const needsNative = runtime !== "pi" && runtime !== "antigravity";
   useEffect(() => {
     if (!needsNative) return;
@@ -24,8 +38,13 @@ export function useDelegateModels(runtime: AgentSessionRuntime) {
     }).catch(() => {});
     return () => { active = false; };
   }, [needsNative]);
+  const models = runtime === "pi" ? (pinned ? [] : pi.models ?? []) : nativeDelegateModels(runtime, native, agy.models);
+  const defaults = startup?.runtime === runtime ? startup : undefined;
+  const modelName = models.find(row => row.id === defaults?.model)?.name ?? defaults?.model;
   return {
-    models: runtime === "pi" ? (pinned ? [] : pi.models ?? []) : nativeDelegateModels(runtime, native, agy.models),
+    models,
+    automaticModelLabel: pinned ? "Pinned account" : modelName ? "Automatic · " + modelName : "Automatic",
+    automaticEffort: defaults?.effort,
     pinned,
     status: runtime === "antigravity" ? agy.status : runtime !== "pi" ? "" : pinned ? "Your pinned Pi account sets the model."
       : pi.error || (!pi.models ? "Checking Pi models…" : !pi.models.length ? "No Pi models found. Check Settings → Accounts." : ""),
@@ -33,11 +52,12 @@ export function useDelegateModels(runtime: AgentSessionRuntime) {
   };
 }
 
-export function DelegateModelPicker({ runtime, model, models, selected, disabled, onSelect }: {
+export function DelegateModelPicker({ runtime, model, models, selected, automaticLabel, disabled, onSelect }: {
   runtime: AgentSessionRuntime;
   model: string;
   models: PiAutomationModel[];
   selected?: PiAutomationModel;
+  automaticLabel: string;
   disabled: boolean;
   onSelect(id: string): void;
 }) {
@@ -52,7 +72,7 @@ export function DelegateModelPicker({ runtime, model, models, selected, disabled
     anchor.current?.focus();
   };
   const label = pi && selected ? piProviderLabel(selected.provider) + " · " + selected.name
-    : selected?.name ?? (model || "CLI default");
+    : selected?.name ?? (model || automaticLabel);
   return <>
     <button ref={anchor} type="button" className="automation-model-trigger" aria-label="Model" aria-haspopup="dialog"
       aria-expanded={open} title={model || label} disabled={disabled}
@@ -72,7 +92,7 @@ export function DelegateModelPicker({ runtime, model, models, selected, disabled
         }} />
       <div role="listbox" aria-label="Models">
         {!query.trim() && <button type="button" role="option" aria-selected={!model} onClick={() => choose("")}>
-          <span>CLI default</span>{!model && <span aria-hidden>✓</span>}
+          <span>{automaticLabel}</span>{!model && <span aria-hidden>✓</span>}
         </button>}
         {matches.map((row, i) => <Fragment key={row.id}>
           {pi && matches[i - 1]?.provider !== row.provider &&
