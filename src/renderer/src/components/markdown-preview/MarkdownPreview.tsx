@@ -5,6 +5,7 @@ import {
   getHighlightLanguageVersion,
   subscribeHighlightLanguageLoaded,
 } from "../../lib/rehype-highlight-shared";
+import { MarkdownImage, previewUrlTransform } from "./MarkdownImage";
 import MermaidBlock from "./MermaidBlock";
 import MarkdownReviewLayer from "../review/MarkdownReviewLayer";
 import FindBar from "../find/FindBar";
@@ -51,8 +52,7 @@ const previewRehypePlugins = markdownRehypePipeline([rehypeSourceLines]);
 // 600KB mermaid bundle never touches the eager path.
 //
 // `basePath` is the absolute path of the markdown file on disk; we use its
-// directory to resolve relative image / link references to file:// URLs so
-// `![](./diagram.png)` shows the actual image instead of a broken icon.
+// directory to resolve relative image and link references.
 
 interface Props {
   text: string;
@@ -266,13 +266,11 @@ function MarkdownPreview({ text, basePath, outline = false, readingStyle = "hand
           </div>
         );
       },
-      img(props: { src?: string; alt?: string }) {
-        const { src, alt, ...rest } = props;
-        const resolved = src ? resolveResource(src, baseDir) : src;
-        return <img src={resolved} alt={alt ?? ""} {...rest} />;
+      img(props: React.ComponentProps<"img">) {
+        return <MarkdownImage {...props} documentPath={basePath} key={props.src} />;
       },
     }),
-    [baseDir],
+    [baseDir, basePath],
   );
 
   return (
@@ -298,6 +296,7 @@ function MarkdownPreview({ text, basePath, outline = false, readingStyle = "hand
             <ReactMarkdown
               remarkPlugins={markdownRemarkPlugins}
               rehypePlugins={previewRehypePlugins}
+              urlTransform={previewUrlTransform}
               components={components}
             >
               {text}
