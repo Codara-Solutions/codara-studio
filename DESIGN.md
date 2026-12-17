@@ -903,21 +903,14 @@ finished.
 - Worktree rows under a project keep their own agent line (state dot and
   word): it names one agent, it is not a count.
 
-## Agents tab (2026-10)
+## Agents tab (2026-12-17)
 
-**Chosen:** D′, "straight T3 Code, a bit nicer and more minimal". The Agents
-tab is an inbox after T3 Code's thread sidebar: Needs you, Working, Done and
-Settled sections with plain counts (the order and the missing Snoozed shelf
-are from 2026-11, see "Order, no snooze, coloured icons" below). Each row has
-no box and three lines: the project, then the title,
-then the branch and pull request. A status word sits top right (Input,
-Failed, Done, Working with a live timer) and gives way to the age once the
-row is seen. Etienne picked D from four variants on the real rows (D straight
-T3 Code, E T3 in Studio's colours, F grouped by workspace, G one line per
-agent), asking for it a bit nicer and more minimal; D′ is that refinement,
-recorded next to D in the mock-up before it was built.
+**C, By workspace.** Etienne chose C after comparing the compact, per-row
+context and grouped versions in Dracula and Graphite. Needs you and Working
+keep one list each so urgent work is easy to find. Done groups sessions by
+workspace. Settled stays folded until opened.
 
-**Credit:** the design, its words and its behaviour come from T3 Code
+**Credit** the design, its words and its behaviour come from T3 Code
 (github.com/pingdotgg/t3code, MIT, by Theo / Ping Labs). The code is Codara's
 own; the header of `AgentInboxList.tsx` names the source too.
 
@@ -932,18 +925,24 @@ section headers and the undo notice in the footer).
 
 **Rules:**
 
-- Fewer marks per row than T3 Code: the agent's mark only when it is not
-  Claude Code, +/- line counts only on a finished agent's pull request, the
-  check as Studio's ✓ ✕ or a dot.
-- The project tile at the left of a row wears its workspace's colour, drawn
-  as the rail's resting workspace tile draws it (the glyph in the colour on
-  a 14% well of it with a 24% inset edge); a workspace with no colour keeps
-  the muted tile. Otherwise colour is for state only: the status word and
-  its icon (`--warn` Input, `--danger` Failed, `--ok` Done, `--info`
-  Working), the check glyph, +/-. A seen row's title is dimmed
-  (`--ink-dim`); only the open row gets a surface (`--hover-strong`).
-- Hover, or keyboard focus, turns the status slot into ✓ Settle. E settles
-  the focused row.
+- A quiet folder heading names each workspace in Done. Group by ID so two
+  workspaces with the same name stay separate. Show the branch for
+  repeated names when it is available. The first session in the
+  previous order determines each group's place. Pins lead their group.
+  The arrow keys follow the displayed order and skip headings.
+- State headings use plain counts. Leave the background open between
+  sections. Working has a blue dot and Needs you uses amber when occupied.
+  Only the current row and hover have a surface.
+- Put titles first. Keep workspace colours in Workspaces. The accessible
+  name and title tooltip include the agent and workspace. Needs you and
+  Working have a second line for the current question or activity and
+  workspace. Keep Failed explicit and a moon beside the age of a sleeping
+  session.
+- Done uses one 32px line per session. Unread titles have stronger ink.
+  Keep the report and branch in the tooltip and the pull request diff
+  on its number. A pin occupies the indent so titles stay aligned.
+- Hover or keyboard focus replaces the age with a check to settle the
+  session. E settles the focused row.
 - A settled agent comes back when it does something new (starts working,
   asks, or finishes a turn the user has not seen).
 - A merged pull request settles its workspace's finished agents once. Undo,
@@ -971,8 +970,8 @@ section headers and the undo notice in the footer).
   it became the Needs you and Done sections, open by default. Needs you's
   count is the switch's badge.
 - Main agents only (2026-11, option A of four): a background subagent whose
-  starting session is on the tab is no row of its own but a "1 subagent"
-  chip on that session's third line (a `--info` dot while one works,
+  starting session is on the tab is no row of its own but a branch icon
+  and count beside the age (a `--info` dot while one works,
   `--warn` while one waits). The chip opens one muted line per subagent in
   place: title and time, the branch on hover. An orphan (its session
   closed) stays a normal row; every count is main agents only. A subagent
@@ -998,44 +997,6 @@ left should have the colour of their workspace like the workspace does!"
   preferences that still hold a `snoozed` map load as before; the map is
   ignored and gone on the next save, and a card that was snoozed shows in
   its normal section again.
-- The workspace tile takes the workspace's colour, the rail's way (see the
-  first rules above), replacing the muted-ink tiles of 2026-10.
-
-**State lanes (2026-12-03).** The owner, about the list: "I have no idea
-which one I which here and the division between needs you working and done
-is so hard to see where it is... we need to re design this re think this".
-Of four looks drawn from the real tokens he picked B, state lanes: "I like B
-no need for that much colour our the colour bar to the left", and of its
-calmer version: "3 yes B prime seems right". B′ is what is built.
-
-- One surface per state. Each section is a lane: one raised group surface
-  (`--group-surface`, `--group-shadow`, `--radius-surface`, no outline)
-  holding its heading and its rows, 14px of air between lanes, so where one
-  state ends and the next begins shows at a glance. A folded or empty lane
-  is its heading alone.
-- Colour only in the heading icon: Needs you's in `--warn`, Working's in
-  `--info`, Done's in `--ok`, Settled's grey. No tinted lane, no coloured
-  bar on the left. The heading is 38px, 13.5px at weight 650 in `--ink`,
-  its count in the mono font, a `--group-hair` line under it when rows
-  follow.
-- Rows are grey. The heading says the state, so a row's right side is its
-  age only (a working row its live timer), no state word, icon or colour,
-  and the line under the name is the text alone, with no "Asks:" or
-  "Working:" (replacing the coloured words of 2026-11 and of "Session
-  names" below). The state stays in the row's spoken name. One exception:
-  a failed agent keeps "Failed" with its icon in `--danger`, because Needs
-  you also holds the agents that ask and its heading cannot tell the two
-  apart. A sleeping agent keeps its moon.
-- Rows: the tile (or the pin's key cap, 18px, `--panel-3` face,
-  `--rule-strong` edge, the digit in `--ink`) beside two lines, the name
-  with its age on the right, then what it asks or does and its workspace.
-  Small grey text on a lane is the app's lifted grey (`--muted` 55% toward
-  `--ink`), which clears 4.5:1 where `--muted` does not.
-- Done is one line per row, 32px, seen or not. Unread, the name is in the
-  strong ink and weight; seen, in `--ink-dim`. The last report and the
-  branch are the row's tooltip and spoken name, the workspace's name the
-  tile's (or the key cap's) tooltip, the +/- counts the pull request
-  number's. A row with subagents keeps its chip line, in any lane.
 
 ## Merged worktrees leave on their own (2026-11)
 

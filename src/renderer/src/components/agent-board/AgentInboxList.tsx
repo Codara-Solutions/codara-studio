@@ -2,20 +2,16 @@
  * The Agents tab, as an inbox.
  *
  * Design source: T3 Code's thread sidebar (github.com/pingdotgg/t3code, MIT,
- * by Theo / Ping Labs): three-line rows with no box, a status word top right,
- * Working and Settled shelves, Settle on hover, a merged pull request that
- * settles itself, and undo as one quiet line in the footer. The look and the
- * behaviour follow T3 Code; this code is Codara's own. Merge PR in the menu
- * is our addition, and so are the Needs you and Done headings: every row
- * sits under a heading whose count is its rows. Each section is drawn as a
- * state lane, one raised surface per state (2026-12). See DESIGN.md,
- * "Agents tab" and its "State lanes".
+ * by Theo / Ping Labs) for settle, auto-settle and undo. Studio splits
+ * the list by state, then by workspace within Done. The same groups drive
+ * rendering and keyboard navigation. See DESIGN.md, "Agents tab".
  */
 
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import {
   AGENT_INBOX_SECTIONS,
+  groupDoneByWorkspace,
   pinAgentAs,
   renameAgent,
   setAgentUnread,
@@ -27,6 +23,7 @@ import {
   type AgentInboxView,
 } from "@shared/agent-inbox";
 import type { GitHubMergeResult } from "@shared/github";
+import { WorkspaceIconGlyph } from "../workspace-icons";
 import AgentInboxRow, { type AgentInboxShelf } from "./AgentInboxRow";
 import AgentInboxMenu, { type AgentInboxMenuActions, type AgentInboxMenuView } from "./AgentInboxMenu";
 import {
@@ -118,7 +115,13 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
 
   const sections = useMemo(
-    () => SHELVES.map((section) => ({ id: section.id, shelf: section.shelf, rows: view[section.id] })),
+    () => SHELVES.map((section) => {
+      const rows = view[section.id];
+      const groups = section.id === "done"
+        ? groupDoneByWorkspace(rows)
+        : [{ workspaceId: null, label: null, rows }];
+      return { ...section, rows, groups };
+    }),
     [view],
   );
   const byKey = useMemo(() => {
@@ -145,7 +148,10 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
   const latestRow = useCallback((key: string) => byKeyRef.current.get(key)?.row ?? null, []);
   const visible = useMemo(() => {
     const out: Row[] = [];
-    for (const section of sections) if (shelves[section.id]) out.push(...section.rows);
+    for (const section of sections) {
+      if (!shelves[section.id]) continue;
+      for (const group of section.groups) out.push(...group.rows);
+    }
     return out;
   }, [sections, shelves]);
   const tabStop =
@@ -298,8 +304,8 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
 
   const menuEntry = menu ? byKey.get(menu.key) ?? null : null;
 
-  const renderRows = (id: ShelfId, shelf: AgentInboxShelf, rows: Row[]) => (
-    <ul className={`agent-inbox__rows is-${shelf}`}>
+  const renderRows = (id: ShelfId, shelf: AgentInboxShelf, rows: Row[], workspaceName: string | null) => (
+    <ul className={`agent-inbox__rows is-${shelf}`} aria-label={workspaceName ?? undefined}>
       {rows.map((row) => (
         <AgentInboxRow
           key={row.key}
@@ -355,15 +361,15 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
           </p>
         ) : (
           <>
-            {SHELVES.map((shelf) => {
-              const rows = view[shelf.id];
+            {sections.map((shelf) => {
+              const { rows, groups } = shelf;
               const open = shelves[shelf.id];
               const headingId = `agent-inbox-shelf-${shelf.id}`;
               const LaneIcon = LANE_ICON[shelf.id];
               return (
                 <section
                   key={shelf.id}
-                  className={`agent-inbox__shelf is-${shelf.id}`}
+                  className={`agent-inbox__shelf is-${shelf.id}${rows.length ? "" : " is-empty"}`}
                   aria-labelledby={headingId}
                   data-agent-section={shelf.id}
                 >
@@ -386,7 +392,21 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
                       </span>
                     </button>
                   </h3>
-                  {open && rows.length > 0 && renderRows(shelf.id, shelf.shelf, rows)}
+                  {open && rows.length > 0 && groups.map((group) => (
+                    <Fragment key={group.workspaceId ?? shelf.id}>
+                      {group.workspaceId !== null && (
+                        <h4
+                          className="agent-inbox__workspace"
+                          data-workspace-group={group.workspaceId}
+                          title={group.label}
+                        >
+                          <WorkspaceIconGlyph icon="folder" size={13} />
+                          <span>{group.label}</span>
+                        </h4>
+                      )}
+                      {renderRows(shelf.id, shelf.shelf, group.rows, group.label)}
+                    </Fragment>
+                  ))}
                 </section>
               );
             })}
