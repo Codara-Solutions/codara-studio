@@ -345,6 +345,44 @@ test("no blocks at all: first sentence finished, a closing question asked", ({ m
   assert.equal(mod.parseCatchUpReport("").finished.length, 0);
 });
 
+test("questions addressed to a third party stay in the answer and leave no Your move card", ({ mod }) => {
+  const intro = "The three things I'd ask HyroTrader before building:";
+  const list = [
+    "- **API:** does it still work once you've passed?",
+    "- **Total loss limit:** is it fixed, or does it rise as you make profit?",
+    "- **Spain:** can you use Bybit's version there, or would it have to be BloFin?",
+  ];
+  const message = [intro, ...list].join("\n");
+  const report = mod.parseCatchUpReport(message);
+  assert.deepEqual(report.finished, [intro]);
+  assert.equal(report.body, list.join("\n"));
+  assert.deepEqual(report.asks, []);
+  assert.deepEqual(mod.catchUpOpenQuestions([mod.applyCatchUpReport(pane(mod), report, MIN)]), {});
+  assert.equal(mod.catchUpAnswerMarkdown(message), message);
+  assert.equal(mod.catchUpExternalQuestion(message), "Spain: can you use Bybit's version there, or would it have to be BloFin?");
+  for (const other of [
+    "Questions for the vendor:\n1. Can you export logs?\n\n2. Do you offer refunds?",
+    "**Questions to ask the maintainer**\n\n> Is the plugin supported?",
+    "Here is what I’d ask Contoso:\nDoes the quota reset on renewal?",
+    "**Changed**\n- Prepared the notes.\n\nQuestions for their support team:\n- Could you send a new quote?",
+  ]) {
+    assert.deepEqual(mod.parseCatchUpReport(other).asks, [], other);
+    assert.ok(mod.catchUpExternalQuestion(other), other);
+  }
+  const direct = "Should I send these to support?";
+  for (const text of [
+    message + "\n\n" + direct,
+    "Questions I'd ask you before building:\n- " + direct,
+    "Questions for the release:\n- " + direct,
+  ]) {
+    assert.deepEqual(mod.parseCatchUpReport(text).asks, [direct], text);
+    assert.equal(mod.catchUpExternalQuestion(text), null);
+  }
+  const needs = mod.parseCatchUpReport(message + "\n\n**Need from you**\n- " + direct);
+  assert.deepEqual(needs.needs, [direct]);
+  assert.equal(needs.externalQuestion, undefined);
+});
+
 test("a message the user sends takes the asks off the panel; the next real report keeps those it asks again; an ended session takes its asks", ({ mod }) => {
   const apply = (state, message, at) => mod.applyCatchUpReport(state, mod.parseCatchUpReport(message), at);
   let state = apply(pane(mod), FOUR_BLOCKS, MIN);
@@ -1489,6 +1527,37 @@ test("a resumed Codex prompt is not counted twice on completion, even a minute l
   assert.equal(rows()[0].answer, report.message);
   emit({ ...report, at: 5 * MIN, promptStartedAt: 4 * MIN, message: "The raised ones." });
   assert.deepEqual(rows().map((q) => [q.text, q.answer]), [["Which beds?", report.message], ["Which beds?", "The raised ones."]]);
+});
+
+test("a saved third-party question needs its exact source before the reminder goes away", async ({ store: mod, temp }) => {
+  const file = path.join(temp, "old-question.json");
+  const target = { paneId: "p", workspaceId: "ws", tabId: "t", tabTitle: "Garden", runtime: "claude", sessionId: "garden" };
+  const messages = [];
+  let emit;
+  const makeStore = () => {
+    const store = new mod.CatchUpStore({
+      file, subscribe: fn => { emit = fn; return () => {}; }, now: () => 10 * MIN, changed: () => {},
+      messages: async () => ({ messages, complete: false, removed: [] }),
+    });
+    store.setEnabled(true);
+    store.sync("ws", [{ ...target, catchUpSession: { runtime: "claude", sessionId: "garden" } }]);
+    return store;
+  };
+  const first = makeStore();
+  const decision = "May I contact the supplier?";
+  const question = "Delivery: can you ship to Spain?";
+  const text = "The things I'd ask the supplier:\n- **Delivery:** can you ship to Spain?";
+  emit({ ...target, kind: "report", at: 2 * MIN, message: report([decision]) });
+  emit({ ...target, kind: "report", at: 3 * MIN, message: question });
+  assert.equal(first.list()[0].questions.length, 2);
+  first.setEnabled(false);
+  const resumed = makeStore();
+  messages.push({ at: MIN, role: "assistant", text });
+  await resumed.refresh("p");
+  assert.equal(resumed.list()[0].questions.length, 2);
+  messages.push({ at: 3 * MIN - 40, role: "assistant", text });
+  await resumed.refresh("p");
+  assert.deepEqual(resumed.list()[0].questions.map(q => q.text), [decision]);
 });
 
 test("a persisted Codex echo needs transcript evidence, including the absence of a second send", async ({ store: mod, temp }) => {

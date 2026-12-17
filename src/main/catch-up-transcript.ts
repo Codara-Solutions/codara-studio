@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { applyCatchUpPrompt, catchUpLeadSentence, catchUpNoResult, catchUpRoutine, FINISHED_MAX,
+import { applyCatchUpPrompt, catchUpExternalQuestion, catchUpLeadSentence, catchUpNoResult, catchUpRoutine, FINISHED_MAX,
   parseCatchUpReport, type CatchUpHighlight, type CatchUpPane } from "@shared/catch-up";
 import { catchUpResultText } from "@shared/catch-up-summary";
 import { sessionResults } from "@shared/session-results";
@@ -143,6 +143,17 @@ export function projectTranscript(
     });
     if (asked.some((entry, index) => entry !== next?.asked?.[index])) next = { ...next, asked };
   }
+  const turnChanged = next !== before;
+  // An old hook can have saved the last bullet of a third-party checklist
+  // as a question. Only repair an exact, single occurrence when we have
+  // its source turn. A clipped tail alone cannot clear an open decision.
+  if (next.questions.length) {
+    const questions = next.questions.filter(q =>
+      q.asked !== 1 || q.body || q.answeredAt !== undefined || q.gotItAt !== undefined ||
+      !tail.some(m => m.role === "assistant" && m.at !== null && Math.abs(m.at - q.lastAt) <= 2_000 &&
+        m.text.length <= 6_000 && catchUpExternalQuestion(m.text) === q.text));
+    if (questions.length !== next.questions.length) next = { ...next, questions };
+  }
   const visible = next !== before;
   const unchanged = JSON.stringify(before?.transcriptMarks ?? []) === JSON.stringify(marks);
   const earlier = !transcript.complete && !rewind
@@ -156,6 +167,6 @@ export function projectTranscript(
     ? before?.highlights?.filter((line) => line.at < (tail[0]?.at ?? Infinity)) ?? [] : [];
   const highlights = [...prefix, ...highlightsFor(tail)].slice(-40);
   const changed = JSON.stringify(before?.highlights ?? []) !== JSON.stringify(highlights);
-  return { pane: { ...next, transcriptMarks: marks, highlights, results, ...(visible ? { running: [] } : {}) },
+  return { pane: { ...next, transcriptMarks: marks, highlights, results, ...(turnChanged ? { running: [] } : {}) },
     rewind, visible: visible || changed || resultsChanged };
 }

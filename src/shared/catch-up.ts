@@ -23,6 +23,8 @@ export interface CatchUpReport {
   needs: string[] | null;
   /** Asks that add to the open ones without closing any ("Still waiting:"). */
   asks: string[];
+  /** A question to a named third party that older versions counted as a closing ask. */
+  externalQuestion?: string;
   /** What still runs; null when the message does not say. */
   running: string[] | null;
   /**
@@ -757,15 +759,38 @@ function bounded(rest: string): string | null {
   return rest.length > BODY_MAX_CHARS ? `${rest.slice(0, BODY_MAX_CHARS - 1).trimEnd()}…` : rest;
 }
 
-function lastQuestion(message: string): string | null {
-  const lines = message.split(/\r?\n/).map((entry) => entry.trim()).filter(Boolean);
-  const last = lines[lines.length - 1];
-  if (!last || !/\?\s*(?:\*\*|_)?\s*$/.test(last)) return null;
+// Only an introduction naming another recipient owns the questions below it.
+// "Questions for this release" and "Questions I'd ask you" still ask the user.
+function introducesExternalQuestions(line: string): boolean {
+  const lead = wholeText(line);
+  if (!lead.endsWith(":") && !catchUpIsTitle(line)) return false;
+  const target = /\b(?:ask|questions?\s+for)\s+([^:?!]+):?$/i.exec(lead)?.[1]?.trim();
+  if (!target || /^(?:you|yourself|us|ourselves|myself|what|which|whether|how|when|who|why|the following)\b/i.test(target)) return false;
+  return /^\p{Lu}/u.test(target) ||
+    /^(?:(?:the|their|your|our|a|an)\s+)?(?:them|him|her|support|sales|legal|customers?|clients?|vendors?|providers?|suppliers?|partners?|maintainers?|teams?|owners?|reviewers?|recruiters?)\b/i.test(target);
+}
+
+function lastQuestion(lines: readonly string[], index = lines.length - 1): { ask?: string; externalQuestion?: string } {
+  while (index >= 0 && !lines[index].trim()) index -= 1;
+  const last = lines[index]?.trim();
+  if (!last || !/\?\s*(?:\*\*|_)?\s*$/.test(last)) return {};
   const text = cleanText(last.replace(ITEM_RE, "$1"));
   // The question is the last sentence of the line, from its subject.
   const sentences = text.match(/[^.!?]+[.!?]+/g);
   const question = (sentences ? sentences[sentences.length - 1] : text).trim();
-  return question ? catchUpAskLead(question) : null;
+  const ask = catchUpAskLead(question);
+  if (!ask) return {};
+  // An introduction can name the recipient of the following line or list.
+  // A separate closing sentence after the list belongs to the user again.
+  const listed = (line: string) => ITEM_RE.test(line) || /^\s*(?:>|\+\s)/.test(line);
+  const inList = listed(last);
+  for (let before = index - 1; before >= 0; before -= 1) {
+    const line = lines[before];
+    if (!line.trim()) continue;
+    if (introducesExternalQuestions(line) && !/^(?:for you|your (?:call|decision))\s*:/i.test(text)) return { externalQuestion: ask };
+    if (!inList || !(listed(line) || /^\s/.test(line))) break;
+  }
+  return { ask };
 }
 
 /**
@@ -781,6 +806,11 @@ export function parseCatchUpReport(written: string): CatchUpReport {
   if (!withdrawn.length) return report;
   // A message that only withdraws asks reports no result.
   return { ...report, withdrawn, ...(rest.trim() ? {} : { noResult: true }) };
+}
+
+/** The exact closing ask to retire from older transcripts when it was addressed to someone else. */
+export function catchUpExternalQuestion(raw: string): string | null {
+  return parseCatchUpReport(raw).externalQuestion ?? null;
 }
 
 function parseReportBlocks(written: string): CatchUpReport {
@@ -825,7 +855,7 @@ function parseReportBlocks(written: string): CatchUpReport {
   // last line outside any block (a closing question after the report).
   let filled = false;
   let blank = false;
-  let outside: string | null = null;
+  let outside = -1;
   let fenced = false;
   const source = message.split(/\r?\n/);
   const tables = tableLines(source);
@@ -861,7 +891,7 @@ function parseReportBlocks(written: string): CatchUpReport {
       block = head.block;
       filled = Boolean(head.rest.trim());
       blank = false;
-      outside = null;
+      outside = -1;
       if (head.strong) seen.add(block);
       else weak.add(block);
       if (head.rest.trim()) {
@@ -885,10 +915,10 @@ function parseReportBlocks(written: string): CatchUpReport {
     if (block && blank && !item && indent === 0 && filled && !asksOn) block = null;
     blank = false;
     if (!block) {
-      outside = line;
+      outside = index;
       continue;
     }
-    outside = null;
+    outside = -1;
     filled = true;
     if (item && open !== null && indent > openIndent) {
       // An indented bullet under an item is part of it (its options, say).
@@ -918,7 +948,7 @@ function parseReportBlocks(written: string): CatchUpReport {
       asks.push(...items.needs);
       asksMd.push(...md.needs);
     }
-    const question = lastQuestion(message);
+    const { ask: question, ...external } = lastQuestion(source);
     if (question && !asks.some((entry) => questionKey(entry) === questionKey(question))) {
       asks.push(question);
       asksMd.push(question);
@@ -946,6 +976,7 @@ function parseReportBlocks(written: string): CatchUpReport {
     const finished = summary && !asking && !noResult && !routine ? [summary] : [];
     return {
       structured: false,
+      ...external,
       ...(noResult || routine ? { noResult: true } : {}),
       finished,
       needs: null,
@@ -956,14 +987,15 @@ function parseReportBlocks(written: string): CatchUpReport {
       body: finished.length ? afterFirstSentence(message, finished[0]) : null,
     };
   }
-  const closing = outside ? lastQuestion(outside) : null;
-  const closes = closing !== null && !asks.some((entry) => questionKey(entry) === questionKey(closing));
+  const { ask: closing, ...external } = lastQuestion(source, outside);
+  const closes = closing !== undefined && !asks.some((entry) => questionKey(entry) === questionKey(closing));
   if (closes) {
     asks.push(closing);
     asksMd.push(closing);
   }
   return {
     structured: true,
+    ...external,
     finished: items.finished,
     needs: seen.has("needs") ? items.needs : null,
     asks,
@@ -1058,7 +1090,7 @@ export function catchUpAnswerMarkdown(written: string): string {
   // The closing question, when it became an ask: its sentence goes, the rest of its line stays.
   let last = out.length - 1;
   while (last >= 0 && !out[last].trim()) last -= 1;
-  const closing = last >= 0 ? lastQuestion(out[last]) : null;
+  const { ask: closing } = lastQuestion(out, last);
   if (closing && askKeys.has(questionKey(closing))) {
     const line = out[last];
     let kept = "";

@@ -3508,7 +3508,7 @@ function PaneAgentStatus({ worker, paneId, announceOnly }: { worker: TerminalLea
   const rewinding = useSyncExternalStore(subscribeRewindStatus, () => worker.runtime === "codex" && isRewinding(paneId));
   const tone = deriveChipTone(worker);
   const agent = worker.runtime ? SESSION_SEARCH_AGENT_LABEL[worker.runtime] : "Agent";
-  const status = rewinding ? "Rewinding" : worker.runtimeState === "idle" ? "Waiting"
+  const status = rewinding ? "Rewinding"
     : worker.runtimeState === "background" ? "In background"
     : tone.status[0].toUpperCase() + tone.status.slice(1);
   return (
