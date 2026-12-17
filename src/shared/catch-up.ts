@@ -354,11 +354,14 @@ function noActionSentence(sentence: string): boolean {
   const plain = sentence.replace(/\*\*|__|`/g, "").trim();
   if (plain.includes("?")) return false;
   const clause = plain.split(/[;:,.!]|\s[-–—]\s/)[0];
-  if (!NO_ACTION_CLAUSE_RE.test(clause.trim())) return false;
+  const subject = clause.trim().replace(/\s+for (?:this|the) (?:cleanup|task|change|update|fix|request|step|round|turn|session|report)$/i, "");
+  if (!NO_ACTION_CLAUSE_RE.test(subject)) return false;
   // "Nothing new, but please approve #41." asks in the rest of its sentence.
   const rest = plain.slice(clause.length).replace(/^\s*(?:[;,.!]|[-–—])\s*/, "").trim();
   return !rest || !asksInRest(rest);
 }
+
+const INLINE_SEPARATOR = /^[-\u2013\u2014]\s+/;
 
 /**
  * An ask as the user should read it, or null when it asks nothing: a no-action
@@ -369,7 +372,8 @@ function noActionSentence(sentence: string): boolean {
  * the ask as written (Markdown) and on its plain line alike.
  */
 export function catchUpAskLead(raw: string): string | null {
-  let rest = raw.trim();
+  // Saved questions may still include the separator after the report heading.
+  let rest = raw.trim().replace(INLINE_SEPARATOR, "");
   let passive = false;
   // A no-action opening is one clause up to ";" or one sentence; there can be two.
   for (let guard = 0; guard < 4 && rest; guard += 1) {
@@ -652,7 +656,7 @@ function heading(line: string): Heading | null {
     // A bold phrase opening a sentence is emphasis, not a heading, unless
     // its words are a known heading.
     const block = HEADINGS[headingWord(bold[1])];
-    if (block) return { block, rest: bold[2], strong: true, label: false };
+    if (block) return { block, rest: bold[2].replace(INLINE_SEPARATOR, ""), strong: true, label: false };
     if (!bold[2].trim() || /^\s*#/.test(line)) return { block: "other", rest: bold[2], strong: true, label: false };
     if (/^\s*(?:\*\*|__)/.test(line) || /:\s*(?:\*\*|__)|(?:\*\*|__)\s*:/.test(line)) {
       return { block: "other", rest: bold[2], strong: true, label: true };
@@ -664,7 +668,7 @@ function heading(line: string): Heading | null {
   const plain = PLAIN_HEADING_RE.exec(line);
   if (plain) {
     const block = HEADINGS[headingWord(plain[1])];
-    if (block) return { block, rest: plain[2], strong: !plain[2].trim(), label: false };
+    if (block) return { block, rest: plain[2].replace(INLINE_SEPARATOR, ""), strong: !plain[2].trim(), label: false };
   }
   return null;
 }

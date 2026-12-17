@@ -263,7 +263,7 @@ function railSummarySpeaksOnlyWhenNeeded(mod) {
   })["ws-a"];
   // The row's number counts the agents; the line names only what needs the user.
   const agentsOnly = summarize(a, null, rail);
-  assert.equal(agentsOnly.line, "1 needs you", "no agent count on the line");
+  assert.equal(agentsOnly.line, "1 agent needs you");
   assert.deepEqual(agentsOnly.parts.map((part) => part.kind), ["needs-you"]);
   assert.equal(agentsOnly.needsYou, 1);
   assert.match(agentsOnly.description, /^Claude Code · n1 needs you: Allow npm test\?$/, "the tooltip says who needs you and why");
@@ -276,7 +276,9 @@ function railSummarySpeaksOnlyWhenNeeded(mod) {
     updatedAt: NOW,
   };
   const merged = summarize(a, tasks, rail);
-  assert.equal(merged.line, "2 needs you · 2 ready · 1 in inbox · 3 done today · 1 task running");
+  assert.equal(merged.line, "1 agent and 1 task need you · 2 tasks ready · 1 in inbox · 3 done today · 1 task running");
+  assert.equal(summarize([], tasks, rail).parts[0].text, "1 task needs you");
+  assert.equal(summarize(a, { ...tasks, counts: { ...tasks.counts, needsYou: 2 } }, rail).parts[0].text, "1 agent and 2 tasks need you");
   assert.deepEqual(merged.parts.map((part) => part.kind), ["needs-you", "ready", "inbox", "done", "running"]);
   assert.match(merged.description, /Tasks: 1 running/);
   assert.match(merged.description, /T4 Ship it needs you: Approve the deploy/);
@@ -421,7 +423,7 @@ function sleepingAgents(mod) {
   ]);
   assert.equal(rowMark(twoAsk), "needs-you");
   const twoAskSummary = summarize(twoAsk, null, rail);
-  assert.equal(twoAskSummary.line, "1 needs you", "the sleeper is not counted");
+  assert.equal(twoAskSummary.line, "1 agent needs you", "the sleeper is not counted");
   assert.equal(twoAskSummary.needsYou, 1);
   assert.match(twoAskSummary.description, /n1 needs you: Allow npm test\?/, "the tooltip names the awake agent");
 
@@ -464,7 +466,7 @@ function sleepingAgents(mod) {
   assert.equal(mark(awakeAsked[0]), "needs-you");
   assert.equal(awakeAsked[0].since, NOW - 90 * MIN);
   assert.equal(rowMark(awakeAsked), "needs-you");
-  assert.equal(summarize(awakeAsked, null, rail).line, "1 needs you");
+  assert.equal(summarize(awakeAsked, null, rail).line, "1 agent needs you");
 
   // The rail tile's dot from unseen alerts: a sleeper's alert lights nothing.
   const tile = mod.railTerminalAttention;
@@ -482,7 +484,7 @@ function sleepingAgents(mod) {
     needsYou: { taskId: "T4", title: "Ship it", reason: "Approve the deploy" },
     updatedAt: NOW,
   };
-  assert.equal(summarize(both, tasks, rail).line, "1 needs you · asleep · 1 task running");
+  assert.equal(summarize(both, tasks, rail).line, "1 task needs you · asleep · 1 task running");
   // The full line elsewhere is unchanged.
   assert.equal(summarize(both, null).line, "2 agents idle");
 }

@@ -293,6 +293,12 @@ function tempDir() {
     assert.throws(() => sessions.agentSessionCommand({ ...request, briefPath: privatePath + "\n" }), /safely/);
   }
   const piModel = { id: "anthropic/Team/Example@v2[1m]:free", name: "Example", provider: "anthropic", efforts: ["minimal"] };
+  const profile = { model: "profile-model", effort: "medium" };
+  assert.deepEqual(sessions.delegateStartupDefaults("codex", [], profile), profile);
+  assert.deepEqual(sessions.delegateStartupDefaults("codex", ["-m", "flag-model"], profile),
+    { model: "flag-model", effort: "medium" });
+  assert.deepEqual(sessions.delegateStartupDefaults("codex", ["-c", "model_reasoning_effort=high"], profile),
+    { model: "profile-model", effort: "high" });
   assert.deepEqual(sessions.delegateStartupDefaults("codex", []), { model: undefined, effort: undefined });
   assert.deepEqual(sessions.delegateStartupDefaults("codex", ["-m", "test-model", "-c", 'model_reasoning_effort="high"']),
     { model: "test-model", effort: "high" });

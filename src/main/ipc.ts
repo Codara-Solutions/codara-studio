@@ -513,6 +513,7 @@ import { isPiSubscriptionProvider } from "../shared/agent-families";
 import { isPiResetCreditId } from "@shared/types";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "../shared/agent-delivery";
 import { agentDelivery } from "./agent-delivery";
+import { AGENT_SESSION_RUNTIMES } from "@shared/agent-sessions";
 import type { PaneChatInfoTarget } from "@shared/pane-chat-info";
 import type { PaneChatAction, PaneChatDelegate, PaneChatTarget } from "@shared/pane-chat";
 import type { PaneChatDiscoveryTarget } from "@shared/pane-chat-discovery";
@@ -3253,6 +3254,10 @@ export function registerIpc(): void {
   handle("paneChat:children", async (_e, target: PaneChatTarget) => (await paneChat()).readPaneChildren(target));
   handle("paneChat:inspectChild", async (_e, target: PaneChatTarget, id: string) =>
     (await import("./pane-chat-child")).inspectNativeChild(target, id));
+  handle("paneChat:delegateDefaults", async (_e, runtime: PaneChatDelegate["runtime"]) => {
+    if (!AGENT_SESSION_RUNTIMES.includes(runtime)) return {};
+    return (await import("./delegate-defaults")).readDelegateDefaults(runtime);
+  });
   handle("paneChat:delegateIdentity", async (_e, target: PaneChatTarget) =>
     (await import("./agent-socket")).paneDelegateIdentity(target));
   handle("paneChat:delegate", async (_e, input: PaneChatDelegate) =>

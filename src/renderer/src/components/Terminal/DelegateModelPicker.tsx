@@ -19,16 +19,18 @@ export function useDelegateModels(runtime: AgentSessionRuntime) {
   useEffect(() => {
     let active = true;
     const flags = window.spark.servers.launchArgs;
-    void flags.get().then(async ({ args }) => {
+    const launch = flags.get().then(async ({ args }) => {
       const text = args[runtime];
       if (!text) return [];
       const check = await flags.check(runtime, text);
       return check.ok ? check.argv : [];
-    }).catch(() => []).then(argv => {
-      if (active) setStartup({ runtime, ...delegateStartupDefaults(runtime, argv) });
+    }).catch(() => []);
+    const profile = window.spark.paneChat.delegateDefaults(runtime).catch(() => ({}));
+    void Promise.all([launch, profile]).then(([argv, settings]) => {
+      if (active) setStartup({ runtime, ...delegateStartupDefaults(runtime, argv, settings) });
     });
     return () => { active = false; };
-  }, [runtime]);
+  }, [runtime, pinned]);
   const needsNative = runtime !== "pi" && runtime !== "antigravity";
   useEffect(() => {
     if (!needsNative) return;
@@ -40,11 +42,12 @@ export function useDelegateModels(runtime: AgentSessionRuntime) {
   }, [needsNative]);
   const models = runtime === "pi" ? (pinned ? [] : pi.models ?? []) : nativeDelegateModels(runtime, native, agy.models);
   const defaults = startup?.runtime === runtime ? startup : undefined;
-  const modelName = models.find(row => row.id === defaults?.model)?.name ?? defaults?.model;
+  const defaultRow = models.find(row => row.id === defaults?.model)
+    ?? models.find(row => row.name === defaults?.model);
   return {
     models,
-    automaticModelLabel: pinned ? "Pinned account" : modelName ? "Automatic · " + modelName : "Automatic",
-    automaticEffort: defaults?.effort,
+    defaultModel: defaultRow?.id ?? defaults?.model,
+    defaultEffort: defaults?.effort,
     pinned,
     status: runtime === "antigravity" ? agy.status : runtime !== "pi" ? "" : pinned ? "Your pinned Pi account sets the model."
       : pi.error || (!pi.models ? "Checking Pi models…" : !pi.models.length ? "No Pi models found. Check Settings → Accounts." : ""),
@@ -52,12 +55,12 @@ export function useDelegateModels(runtime: AgentSessionRuntime) {
   };
 }
 
-export function DelegateModelPicker({ runtime, model, models, selected, automaticLabel, disabled, onSelect }: {
+export function DelegateModelPicker({ runtime, model, models, selected, defaultModel, disabled, onSelect }: {
   runtime: AgentSessionRuntime;
   model: string;
   models: PiAutomationModel[];
   selected?: PiAutomationModel;
-  automaticLabel: string;
+  defaultModel?: string;
   disabled: boolean;
   onSelect(id: string): void;
 }) {
@@ -66,16 +69,17 @@ export function DelegateModelPicker({ runtime, model, models, selected, automati
   const [query, setQuery] = useState("");
   const { matches, custom } = delegateMatches(runtime, models, query);
   const pi = runtime === "pi";
+  const current = model || defaultModel;
   const choose = (id: string) => {
-    onSelect(id);
+    onSelect(id === defaultModel ? "" : id);
     setOpen(false);
     anchor.current?.focus();
   };
   const label = pi && selected ? piProviderLabel(selected.provider) + " · " + selected.name
-    : selected?.name ?? (model || automaticLabel);
+    : selected?.name ?? (current || (pi && disabled ? "Pinned account" : "Choose model"));
   return <>
     <button ref={anchor} type="button" className="automation-model-trigger" aria-label="Model" aria-haspopup="dialog"
-      aria-expanded={open} title={model || label} disabled={disabled}
+      aria-expanded={open} title={current || label} disabled={disabled}
       onClick={() => { setOpen(!open); setQuery(""); }}>{label}</button>
     <AnchoredMenu anchorRef={anchor} open={open && !disabled} placement="below" role="dialog"
       ariaLabel="Choose a model" className="spark-menu automation-models pane-delegate-models"
@@ -91,14 +95,15 @@ export function DelegateModelPicker({ runtime, model, models, selected, automati
           else if (custom) choose(query.trim());
         }} />
       <div role="listbox" aria-label="Models">
-        {!query.trim() && <button type="button" role="option" aria-selected={!model} onClick={() => choose("")}>
-          <span>{automaticLabel}</span>{!model && <span aria-hidden>✓</span>}
+        {!query.trim() && (defaultModel || model) && !models.some(row => row.id === defaultModel) &&
+          <button type="button" role="option" aria-selected={!model} onClick={() => choose("")}>
+          <span>{defaultModel || "Reset model"}</span>{!model && <span aria-hidden>✓</span>}
         </button>}
         {matches.map((row, i) => <Fragment key={row.id}>
           {pi && matches[i - 1]?.provider !== row.provider &&
             <div className="automation-provider">{piProviderLabel(row.provider)}</div>}
-          <button type="button" role="option" aria-selected={row.id === model} title={row.id} onClick={() => choose(row.id)}>
-            <span>{row.name}</span>{row.id === model && <span aria-hidden>✓</span>}
+          <button type="button" role="option" aria-selected={row.id === current} title={row.id} onClick={() => choose(row.id)}>
+            <span>{row.name}</span>{row.id === current && <span aria-hidden>✓</span>}
             <small>{pi ? piModelLabel(row.id) : row.id}</small>
           </button>
         </Fragment>)}

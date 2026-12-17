@@ -4,12 +4,14 @@ import type { AntigravityModel } from "@shared/antigravity-account";
 import { harnessEfforts } from "@shared/automation-harness";
 import { findOptionInCatalog } from "@shared/chat-models";
 import { piProviderLabel } from "@shared/pi-provider-label";
-import type { PiAutomationModel, WorkerCatalogModel } from "@shared/types";
+import type { AgentEffortLevel, PiAutomationModel, WorkerCatalogModel } from "@shared/types";
 import { CORA_WORKER_MODEL_CHOICES, runtimeForWorkerModelId } from "@shared/worker-model-roster";
 
 // A catalog entry is a choice, not necessarily what the CLI will launch.
-// Only report defaults explicitly present in Studio's validated startup flags.
-export function delegateStartupDefaults(runtime: AgentSessionRuntime, argv: string[]) {
+// Validated launch flags override the active profile one field at a time.
+export function delegateStartupDefaults(
+  runtime: AgentSessionRuntime, argv: string[], profile: { model?: string; effort?: AgentEffortLevel } = {},
+) {
   let model = "";
   let effort = "";
   let configModel = "";
@@ -32,8 +34,8 @@ export function delegateStartupDefaults(runtime: AgentSessionRuntime, argv: stri
   }
   model ||= configModel;
   return {
-    model: validSessionModel(runtime, model) ? model : undefined,
-    effort: harnessEfforts(runtime).find(level => level === effort),
+    model: validSessionModel(runtime, model) ? model : profile.model,
+    effort: harnessEfforts(runtime).find(level => level === (effort || profile.effort)),
   };
 }
 

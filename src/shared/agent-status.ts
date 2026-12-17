@@ -391,8 +391,10 @@ export function summarizeWorkspace(
   const done = agents.done + t.doneToday;
   const rail = options.variant === "rail";
   if (!rail) add("working", working, `${working} working`);
-  add("needs-you", needsYou, `${needsYou} needs you`);
-  add("ready", t.ready, `${t.ready} ready`);
+  const waiting = [agents["needs-you"] && plural(agents["needs-you"], "agent"), t.needsYou && plural(t.needsYou, "task")]
+    .filter(Boolean).join(" and ");
+  add("needs-you", needsYou, rail ? `${waiting} ${needsYou === 1 ? "needs" : "need"} you` : `${needsYou} needs you`);
+  add("ready", t.ready, rail ? `${plural(t.ready, "task")} ready` : `${t.ready} ready`);
   add("inbox", t.inbox, `${t.inbox} in inbox`);
   add("done", done, t.doneToday > 0 ? `${done} done today` : `${done} done`);
   const allAsleep = rail && workspaceAgentsMark(lines) === "asleep";

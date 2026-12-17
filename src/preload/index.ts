@@ -1202,6 +1202,8 @@ const api = {
   paneChat: {
     children: (target: PaneChatTarget): Promise<PaneChatChild[]> => ipcRenderer.invoke("paneChat:children", target),
     inspectChild: (target: PaneChatTarget, id: string): Promise<string[]> => ipcRenderer.invoke("paneChat:inspectChild", target, id),
+    delegateDefaults: (runtime: PaneChatDelegate["runtime"]): Promise<Pick<PaneChatDelegate, "model" | "effort">> =>
+      ipcRenderer.invoke("paneChat:delegateDefaults", runtime),
     delegateIdentity: (target: PaneChatTarget): Promise<string | null> => ipcRenderer.invoke("paneChat:delegateIdentity", target),
     delegate: (input: PaneChatDelegate): Promise<string | null> => ipcRenderer.invoke("paneChat:delegate", input),
     info: (target: PaneChatInfoTarget): Promise<PaneChatInfo | null> => ipcRenderer.invoke("paneChat:info", target),

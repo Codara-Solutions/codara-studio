@@ -81,6 +81,14 @@ function originRecords(): OriginRecords {
 // The rail's summary, with the origin URL waiting for the user's word when
 // there is one.
 async function summaryOf(workspaceId: string): Promise<TaskSummary | null> {
+  // Reconcile on startup too. Older versions saved the confirmation without
+  // clearing the verification request, and the two writes can be interrupted.
+  const recorded = await originRecords().get(workspaceId).catch(() => null);
+  if (recorded) {
+    await taskStore().releaseOriginWaits(workspaceId, recorded)
+      .catch(() => logMain("cos", "Could not update tasks after origin confirmation"));
+    return taskStore().summary(workspaceId);
+  }
   const summary = await taskStore().summary(workspaceId);
   if (!summary) return null;
   const url = await originRecords()
