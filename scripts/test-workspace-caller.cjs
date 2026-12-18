@@ -9,7 +9,7 @@ async function main() {
   const result = await esbuild.build({
     stdin: {
       contents: [
-        'export { windowsWorkspaceCaller } from "./src/main/windows-workspace-caller"',
+        'export { windowsWorkspaceCaller, readWindowsCaller } from "./src/main/windows-workspace-caller"',
         'export { holdsCallerSocket } from "./src/main/session-relay/caller-peer"',
         'export { runtimeFromProcessCommand } from "./src/shared/agent-patterns"',
       ].join("\n"),
@@ -55,7 +55,10 @@ async function main() {
     const clientPort = socket.remotePort;
     if (process.platform === "win32") {
       const ownerPane = (pid) => pid === process.ppid ? "test parent" : null;
-      assert.equal((await windowsWorkspaceCaller(process.pid, clientPort, serverPort, ownerPane))?.paneId, "test parent");
+      const read = mod.exports.readWindowsCaller;
+      const evidence = await read(process.pid, clientPort, serverPort);
+      const result = await windowsWorkspaceCaller(process.pid, clientPort, serverPort, ownerPane, async () => evidence);
+      assert.equal(result?.paneId, "test parent", "socket verified but the live parent was not identified");
       assert.equal(await windowsWorkspaceCaller(process.ppid, clientPort, serverPort, ownerPane), null);
     } else if (process.platform === "linux" || process.platform === "darwin") {
       assert.equal(await holdsCallerSocket(process.pid, clientPort, serverPort), true);

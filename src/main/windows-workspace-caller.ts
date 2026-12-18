@@ -6,24 +6,26 @@ import { normalizeCommandForMatch, parseWindowsCensusList } from "./agent-hibern
 const exec = promisify(execFile);
 let activeProbes = 0;
 
-async function readWindowsCaller(pid: number, clientPort: number, serverPort: number): Promise<string> {
+export async function readWindowsCaller(pid: number, clientPort: number, serverPort: number): Promise<string> {
+  if (!Number.isSafeInteger(pid) || pid <= 0 || !isPort(clientPort) || !isPort(serverPort)) throw new Error("Invalid caller.");
   const shell = win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const script = [
     "$ErrorActionPreference = 'Stop'",
     "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
-    `$peer = @(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort ${clientPort} -RemoteAddress 127.0.0.1 -RemotePort ${serverPort} -State Established -OwningProcess ${pid})`,
-    "if ($peer.Count -ne 1) { exit 1 }",
-    "$rows = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,CommandLine | Select-Object ProcessId,ParentProcessId,CreationDate,CommandLine)",
-    `$owner = @($rows | Where-Object ProcessId -eq ${pid})`,
-    // The TCP table records its original owner. Reject a newer process
-    // reusing that pid, even when both OS queries name the same number.
-    "if ($owner.Count -ne 1 -or !$owner[0].CreationDate -or !$peer[0].CreationTime -or $owner[0].CreationDate -gt $peer[0].CreationTime) { exit 1 }",
+    `$peer = @(Get-NetTCPConnection -LocalPort ${clientPort} | Where-Object { $_.RemotePort -eq ${serverPort} -and $_.OwningProcess -eq ${pid} -and $_.LocalAddress -eq '127.0.0.1' -and $_.RemoteAddress -eq '127.0.0.1' -and $_.State -eq 'Established' })`,
+    "if ($peer.Count -ne 1) { throw 'No matching local connection' }",
+    "$rows = @(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CreationDate,CommandLine)",
+    `$owner = @($rows | Where-Object { $_.ProcessId -eq ${pid} })`,
+    // Compare the two providers' timestamps as UTC. A newer process
+    // reusing the TCP owner's pid cannot vouch for the original connection.
+    "if ($owner.Count -ne 1 -or !$owner[0].CreationDate -or !$peer[0].CreationTime) { throw 'Missing owner timestamps' }",
+    "if ($owner[0].CreationDate.ToUniversalTime() -gt $peer[0].CreationTime.ToUniversalTime()) { throw 'Stale connection' }",
     "$rows | ConvertTo-Json -Compress",
   ].join("\n");
   const { stdout } = await exec(shell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], {
     encoding: "utf8", timeout: 10_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true,
   });
-  return stdout;
+  return stdout.trim();
 }
 
 function isPort(value: number | undefined): value is number {
