@@ -14,13 +14,7 @@ export async function readWindowsCaller(pid: number, clientPort: number, serverP
     "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
     `$peer = @(Get-NetTCPConnection -LocalPort ${clientPort} | Where-Object { $_.RemotePort -eq ${serverPort} -and $_.OwningProcess -eq ${pid} -and $_.LocalAddress -eq '127.0.0.1' -and $_.RemoteAddress -eq '127.0.0.1' -and $_.State -eq 'Established' })`,
     "if ($peer.Count -ne 1) { throw 'No matching local connection' }",
-    "$rows = @(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CreationDate,CommandLine)",
-    `$owner = @($rows | Where-Object { $_.ProcessId -eq ${pid} })`,
-    // Compare the two providers' timestamps as UTC. A newer process
-    // reusing the TCP owner's pid cannot vouch for the original connection.
-    "if ($owner.Count -ne 1 -or !$owner[0].CreationDate -or !$peer[0].CreationTime) { throw 'Missing owner timestamps' }",
-    "if ($owner[0].CreationDate.ToUniversalTime() -gt $peer[0].CreationTime.ToUniversalTime()) { throw 'Stale connection' }",
-    "$rows | ConvertTo-Json -Compress",
+    "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CreationDate,CommandLine | ConvertTo-Json -Compress",
   ].join("\n");
   const { stdout } = await exec(shell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], {
     encoding: "utf8", timeout: 10_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true,
@@ -36,9 +30,11 @@ function isPort(value: number | undefined): value is number {
 // times on every link up to Studio's live PTY to exclude recycled parents.
 export async function windowsWorkspaceCaller(
   pid: unknown, clientPort: number | undefined, serverPort: number | undefined,
+  acceptedAt: number | undefined,
   paneForPid: (pid: number) => string | null, read = readWindowsCaller,
 ) {
   if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0 ||
+      acceptedAt === undefined || !Number.isSafeInteger(acceptedAt) || acceptedAt <= 0 ||
       !isPort(clientPort) || !isPort(serverPort) || activeProbes >= 2) return null;
   activeProbes++;
   try {
@@ -46,7 +42,9 @@ export async function windowsWorkspaceCaller(
     if (!listed) return null;
     const byPid = new Map(listed.map((entry) => [entry.pid, entry]));
     if (listed.length !== byPid.size) return null;
-    let childStart = Infinity;
+    // Get-NetTCPConnection can report an older CreationTime for a live
+    // loopback peer. Use Studio's accept time, including on approval rechecks.
+    let childStart = acceptedAt;
     let current = byPid.get(pid);
     const seen = new Set<number>();
     while (current && seen.size < 128 && !seen.has(current.pid)) {

@@ -388,6 +388,7 @@ interface ServerHandle {
 }
 
 let currentHandle: ServerHandle | null = null;
+const acceptedAt = new WeakMap<Socket, number>();
 
 /**
  * Start the JSON-RPC server. Binds 127.0.0.1 on a random ephemeral port and
@@ -417,6 +418,7 @@ export async function startAgentSocket(): Promise<ServerHandle> {
 
   // Stop the server from leaking handles when sockets idle.
   server.on("connection", (socket) => {
+    if (process.platform === "win32") acceptedAt.set(socket, Date.now());
     socket.setKeepAlive(false);
     socket.setTimeout(30_000, () => {
       socket.destroy();
@@ -2145,7 +2147,9 @@ async function trustedLocalPane(params: Record<string, unknown>, res: ServerResp
   let verifiedProcesses;
   if (workspaceAction && process.platform === "win32") {
     const { windowsWorkspaceCaller } = await import("./windows-workspace-caller");
-    const caller = await windowsWorkspaceCaller(params.callerPid, res.socket?.remotePort, res.socket?.localPort,
+    const socket = res.socket;
+    if (!socket) return null;
+    const caller = await windowsWorkspaceCaller(params.callerPid, socket.remotePort, socket.localPort, acceptedAt.get(socket),
       (pid) => pty.sessionForProcessChain([pid]));
     if (!caller) return null;
     paneId = caller.paneId;

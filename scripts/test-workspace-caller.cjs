@@ -29,8 +29,11 @@ async function main() {
     CreationDate: new Date(1700000000000 + row.startOffsetMs).toISOString(),
   }));
   const paneForPid = (pid) => pid === 19492 ? "pane" : null;
-  const check = (entries, peer = mainMcp.pid) =>
-    windowsWorkspaceCaller(peer, 50000, 50100, paneForPid, async () => JSON.stringify(entries));
+  const acceptedAt = 1700000000000 + mainMcp.startOffsetMs;
+  const check = (entries, peer = mainMcp.pid, accepted = acceptedAt) =>
+    windowsWorkspaceCaller(peer, 50000, 50100, accepted, paneForPid, async () => JSON.stringify(entries));
+  assert.equal(await check(rows, mainMcp.pid, acceptedAt - 1), null, "a recycled owner started after accept");
+  assert.equal(await check(rows, mainMcp.pid, NaN), null, "missing acceptance time");
   const bound = await check(rows);
   assert.equal(bound.paneId, "pane");
   const agent = bound.processes.find((entry) => entry.pid === 39924);
@@ -42,7 +45,7 @@ async function main() {
   assert.equal(await check(changedParent(null)), null);
   assert.equal(await check(changedParent(new Date(1800000000000).toISOString())), null);
   assert.equal(await check([...rows, rows[0]]), null);
-  assert.equal(await windowsWorkspaceCaller(2, 1, 2, paneForPid, async () => { throw Error("peer lookup failed"); }), null);
+  assert.equal(await windowsWorkspaceCaller(2, 1, 2, acceptedAt, paneForPid, async () => { throw Error("peer lookup failed"); }), null);
 
   const server = net.createServer();
   server.listen(0, "127.0.0.1");
@@ -51,15 +54,16 @@ async function main() {
   const serverPort = server.address().port;
   const client = net.connect(serverPort, "127.0.0.1");
   const [socket] = await accepted;
+  const connectedAt = Date.now();
   try {
     const clientPort = socket.remotePort;
     if (process.platform === "win32") {
       const ownerPane = (pid) => pid === process.ppid ? "test parent" : null;
       const read = mod.exports.readWindowsCaller;
       const evidence = await read(process.pid, clientPort, serverPort);
-      const result = await windowsWorkspaceCaller(process.pid, clientPort, serverPort, ownerPane, async () => evidence);
+      const result = await windowsWorkspaceCaller(process.pid, clientPort, serverPort, connectedAt, ownerPane, async () => evidence);
       assert.equal(result?.paneId, "test parent", "socket verified but the live parent was not identified");
-      assert.equal(await windowsWorkspaceCaller(process.ppid, clientPort, serverPort, ownerPane), null);
+      assert.equal(await windowsWorkspaceCaller(process.ppid, clientPort, serverPort, connectedAt, ownerPane), null);
     } else if (process.platform === "linux" || process.platform === "darwin") {
       assert.equal(await holdsCallerSocket(process.pid, clientPort, serverPort), true);
       assert.equal(await holdsCallerSocket(process.ppid, clientPort, serverPort), false);
