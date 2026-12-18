@@ -691,7 +691,9 @@ test("navigates on an agent's sleeping tab: url-only reuses and guards it, group
 
     // group-only: the tab joins the group and stays asleep at its own page.
     await ensureAsleep();
-    const grouped = (await request("preview.navigate", { runId, tabId, group: "Research" }).catch((error) => ({ error: String(error) }))) as { url?: string; group?: string };
+    const groupingStarted = Date.now();
+    const grouped = await request("preview.navigate", { runId, tabId, group: "Research" });
+    expect(Date.now() - groupingStarted, "grouping must not wait for a sleeping page to load").toBeLessThan(5_000);
     expect.soft(grouped.group, "the tab joins the group").toBe("Research");
     expect.soft(grouped.url, "the result keeps the tab's own page").toBe(`${fixture.url}alert`);
     await page.waitForTimeout(1_000);
