@@ -63,7 +63,6 @@ test("terminal content stays inside the pane after a WebGL→DOM renderer swap",
     await page.waitForLoadState("domcontentloaded");
     await expect(page.getByText("workspace").first()).toBeVisible();
 
-    // Surface the auto-opened terminal (chat tab is foreground on launch).
     await page.getByText("terminals", { exact: false }).first().click();
     await expect(page.locator(".xterm-host").first()).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(1200);
@@ -162,7 +161,20 @@ async function rendererHealth(page: Page): Promise<{
   });
 }
 
-test("terminal renderer survives repeated chat↔terminal tab switches", async () => {
+// Fresh workspaces can open with only a terminal. Select a distinct tab
+// and prove the terminal actually hides before testing reveal recovery.
+async function openFileAndTerminal(page: Page) {
+  const terminalTab = page.locator(".spark-tab", { hasText: "terminals" }).first();
+  await expect(terminalTab).toBeVisible();
+  await page.getByText("README.md", { exact: true }).dblclick();
+  const fileTab = page.locator(".spark-tab", { hasText: "README.md" }).first();
+  await expect(fileTab).toHaveClass(/spark-tab--active/);
+  await terminalTab.click();
+  await expect(page.locator(".xterm-host").first()).toBeVisible({ timeout: 15_000 });
+  return { fileTab, terminalTab };
+}
+
+test("terminal renderer survives repeated file and terminal tab switches", async () => {
   const { userDataDir } = await prepareWorkspace();
 
   let app: ElectronApplication | null = null;
@@ -175,20 +187,7 @@ test("terminal renderer survives repeated chat↔terminal tab switches", async (
     await page.waitForLoadState("domcontentloaded");
     await expect(page.getByText("workspace").first()).toBeVisible();
 
-    // The chat tab is foreground on launch — capture it by its stable
-    // data-tab-id (not its label) so we can switch back to it reliably.
-    await expect(page.locator(".spark-tab--active").first()).toBeVisible();
-    const chatTabId = await page
-      .locator(".spark-tab--active")
-      .first()
-      .getAttribute("data-tab-id");
-    expect(chatTabId, "expected an active chat tab on launch").toBeTruthy();
-    const chatTab = page.locator(`.spark-tab[data-tab-id="${chatTabId}"]`).first();
-    const terminalTab = page.locator(".spark-tab", { hasText: "terminals" }).first();
-
-    // Surface the terminal (chat is foreground on launch) and let WebGL settle.
-    await terminalTab.click();
-    await expect(page.locator(".xterm-host").first()).toBeVisible({ timeout: 15_000 });
+    const { fileTab, terminalTab } = await openFileAndTerminal(page);
     await page.waitForTimeout(1200);
 
     const before = await rendererHealth(page);
@@ -196,14 +195,16 @@ test("terminal renderer survives repeated chat↔terminal tab switches", async (
     test.skip(before!.renderer !== "webgl", "Electron started this run without a WebGL terminal renderer");
     expect(before!.contextLost).toBe(false);
 
-    // Cycle chat → terminal several times, exactly the reported repro. After
+    // Cycle file → terminal several times. After
     // each re-show the pane must stay on the live WebGL renderer (no thrash to
     // DOM), keep a non-lost context, and still fit the pane.
     for (let i = 0; i < 4; i++) {
-      await chatTab.click();
-      await expect(chatTab).toHaveClass(/spark-tab--active/);
+      await fileTab.click();
+      await expect(page.locator(".xterm-host").first()).toBeHidden();
+      await expect(fileTab).toHaveClass(/spark-tab--active/);
       await page.waitForTimeout(300);
       await terminalTab.click();
+      await expect(page.locator(".xterm-host").first()).toBeVisible();
       await expect(terminalTab).toHaveClass(/spark-tab--active/);
       await page.waitForTimeout(400);
 
@@ -234,12 +235,7 @@ test("a pane whose WebGL context is evicted keeps painting and gets WebGL back o
     });
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.locator(".spark-tab--active").first()).toBeVisible();
-    const chatTabId = await page.locator(".spark-tab--active").first().getAttribute("data-tab-id");
-    const chatTab = page.locator(`.spark-tab[data-tab-id="${chatTabId}"]`).first();
-    const terminalTab = page.locator(".spark-tab", { hasText: "terminals" }).first();
-    await terminalTab.click();
-    await expect(page.locator(".xterm-host").first()).toBeVisible({ timeout: 15_000 });
+    const { fileTab, terminalTab } = await openFileAndTerminal(page);
     const input = page.locator(".xterm-helper-textarea:visible").first();
     await input.focus();
     await input.pressSequentially("for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo evicted-context-row-$i-xxxxxxxxxxxxxxxxxxxxxxxx; done", { delay: 2 });
@@ -269,9 +265,11 @@ test("a pane whose WebGL context is evicted keeps painting and gets WebGL back o
     }).toBe("DOM");
     await expect.poll(() => xtermInk(app!, page), { timeout: 3_000 }).toBeGreaterThan(inked * 0.5);
 
-    await chatTab.click();
+    await fileTab.click();
+    await expect(page.locator(".xterm-host").first()).toBeHidden();
     await page.waitForTimeout(300);
     await terminalTab.click();
+    await expect(page.locator(".xterm-host").first()).toBeVisible();
     await expect.poll(async () => (await rendererHealth(page))?.renderer, { timeout: 3_000 }).toBe("webgl");
     await expect.poll(() => xtermInk(app!, page), { timeout: 3_000 }).toBeGreaterThan(inked * 0.5);
   } finally {
