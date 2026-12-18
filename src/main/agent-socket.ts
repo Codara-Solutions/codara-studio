@@ -71,7 +71,6 @@ import {
   planCodexLaunch,
 } from "./agent-launch-integration";
 import { standingTerminalCompaction } from "./orchestration/cli-autocompact";
-import { projectContext } from "./project-catalog";
 import { workspaceProjectPolicyModeForTerminalCwd } from "./orchestration/project-policy";
 import { paneAgentRuntime } from "./pane-agent-runtime";
 import {
@@ -2150,6 +2149,7 @@ async function handleProjectContext(params: Record<string, unknown>, id: JsonRpc
   const pid = Number(pane.process.split("@")[0]);
   const agentCwd = (await processCwds([pid]))?.get(pid);
   if (!agentCwd) return successResponse(id, { project: null });
+  const { projectContext } = await import("./project-catalog");
   const project = await projectContext(workspace.cwd, agentCwd);
   if (!project) return successResponse(id, { project: null });
   const { name, folder, documents, provider, scope } = project;

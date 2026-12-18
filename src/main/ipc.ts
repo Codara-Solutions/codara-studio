@@ -18,7 +18,6 @@ import {
   showPaneFolder,
 } from "./fs-sandbox";
 import type { PaneFolderAnswer } from "@shared/explorer-follow";
-import { createHomeSearchService } from "./quick-open-anywhere";
 import { createPathQueryService } from "./quick-open-path";
 import { deleteManualHost, listHosts, saveCodaraHost, saveManualHost } from "./remote/ssh-hosts";
 import { codaraBoxConnectInfo, isBoxId, listCodaraBoxes } from "./remote/codara-boxes";
@@ -46,7 +45,6 @@ import {
 import type { MachineAttachment, MachinesSnapshot } from "@shared/machines";
 import type { OpenInAppResult } from "@shared/open-in-app";
 import { isRemotePath } from "@shared/remote";
-import { openInDefaultApp } from "./open-in-app";
 import { RUN_ID_SHAPE } from "@shared/run-delete-guard";
 import type { LaneChanges } from "@shared/source-lanes";
 import type { SourceRepoScan } from "@shared/source-repo";
@@ -81,7 +79,6 @@ import { loadSettings, loadState, saveSettings, saveState } from "./storage";
 import { workspaceAllowedRoots } from "./workspace-state-edits";
 import { loadOnboardingProgress, saveOnboardingProgress, setupService } from "./onboarding";
 import { codaraHome } from "./codara-home";
-import { prepareProject, projectCatalog } from "./project-catalog";
 import type { MoneyRate } from "@shared/money";
 import { logMain } from "./file-log";
 import { isTrustedOnSender, requireTrustedSender } from "./main-window-trust";
@@ -1550,8 +1547,10 @@ export function registerIpc(): void {
     };
   });
 
-  handle("projects:list", () => projectCatalog());
-  handle("projects:prepare", (_event, project, action, attach) => prepareProject(project, action, attach));
+  handle("projects:list", async () => (await import("./project-catalog")).projectCatalog());
+  handle("projects:prepare", async (_event, project, action, attach) =>
+    (await import("./project-catalog")).prepareProject(project, action, attach),
+  );
   handle("dialog:openDirectory", async (e, defaultPath?: string): Promise<string | null> => {
     const win = BrowserWindow.fromWebContents(e.sender);
     const result = await dialog.showOpenDialog(win!, {
@@ -1787,7 +1786,7 @@ export function registerIpc(): void {
   // Quick Open's "Elsewhere on this computer": file names under the home
   // folder. One search per window at a time; the pick grants the read sandbox
   // that one file, and only when the window's last search returned it.
-  const homeSearch = createHomeSearchService({
+  const loadHomeSearch = async () => (await import("./quick-open-anywhere")).createHomeSearchService({
     home: homedir,
     enabled: () => getPreferenceCached("quickOpenAnywhere") !== false,
     grantReadFile,
@@ -1798,6 +1797,8 @@ export function registerIpc(): void {
       return rel && !rel.startsWith("..") && !isAbsolute(rel) ? [rel] : [];
     },
   });
+  // Share the first load so searches, cancellation and window cleanup run in arrival order.
+  let homeSearch: ReturnType<typeof loadHomeSearch> | undefined;
   // Quick Open's path mode: the names in the one folder a typed path names.
   const pathQuery = createPathQueryService({
     home: homedir,
@@ -1812,17 +1813,26 @@ export function registerIpc(): void {
       homeSearchSenders.add(id);
       sender.once("destroyed", () => {
         homeSearchSenders.delete(id);
-        homeSearch.forget(id);
+        void homeSearch?.then((service) => service.forget(id), () => {});
         pathQuery.forget(id);
       });
     }
     return id;
   };
-  handle("fs:searchHome", async (e, query: unknown, excludeRoot: unknown): Promise<HomeFileSearchResult> =>
-    homeSearch.search(trackHomeSearchSender(e.sender), query, excludeRoot),
-  );
-  handle("fs:cancelHomeSearch", async (e): Promise<void> => homeSearch.cancel(e.sender.id));
-  handle("fs:openHomeSearchPick", async (e, file: unknown): Promise<HomePickResult> => homeSearch.pick(e.sender.id, file));
+  handle("fs:searchHome", async (e, query: unknown, excludeRoot: unknown): Promise<HomeFileSearchResult> => {
+    const id = trackHomeSearchSender(e.sender);
+    homeSearch ??= loadHomeSearch();
+    return (await homeSearch).search(id, query, excludeRoot);
+  });
+  handle("fs:cancelHomeSearch", async (e): Promise<void> => {
+    const id = e.sender.id;
+    (await homeSearch)?.cancel(id);
+  });
+  handle("fs:openHomeSearchPick", async (e, file: unknown): Promise<HomePickResult> => {
+    const id = e.sender.id;
+    if (!homeSearch) return { ok: false, message: "Pick the file from the Quick Open list." };
+    return (await homeSearch).pick(id, file);
+  });
   handle("fs:searchPath", async (e, query: unknown, cwd: unknown): Promise<PathQueryResult> =>
     pathQuery.search(trackHomeSearchSender(e.sender), query, cwd),
   );
@@ -2060,9 +2070,10 @@ export function registerIpc(): void {
 
   // The View menu's "Open in default app". Every check lives in
   // open-in-app.ts: a file that could run as a program is never opened.
-  handle("fs:openInDefaultApp", async (_e, path: unknown): Promise<OpenInAppResult> =>
-    openInDefaultApp(path, { open: (target) => shell.openPath(target), gate: assertAllowedReadPathResolved }),
-  );
+  handle("fs:openInDefaultApp", async (_e, path: unknown): Promise<OpenInAppResult> => {
+    const { openInDefaultApp } = await import("./open-in-app");
+    return openInDefaultApp(path, { open: (target) => shell.openPath(target), gate: assertAllowedReadPathResolved });
+  });
 
   handle("git:status", async (_e, cwd: string): Promise<GitStatus> => {
     const { getGitStatus } = await getGitOps();
