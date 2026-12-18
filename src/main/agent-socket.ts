@@ -2260,7 +2260,8 @@ async function handleSessionStart(
   // Prefer the foreground session. A client name is only a fallback for
   // sessions without a native id. The flag is the agent's declaration of intent.
   const source = pane?.runtime ?? caller.parent?.runtime ?? stringParam(params, "callerClient")?.toLowerCase().split(/[-_ ]/)[0];
-  if (!fromUser && source !== request.runtime && params.userRequestedHarness !== true) {
+  const crossHarness = !fromUser && source !== request.runtime;
+  if (crossHarness && params.userRequestedHarness !== true) {
     return errorResponse(id, ERR_INVALID_PARAMS,
       "Use native subagents by default. Only set userRequestedHarness to true when the user explicitly requested this harness.");
   }
@@ -2413,6 +2414,10 @@ async function handleSessionStart(
     return successResponse(id, {
       ...sessions.view(record),
       ...(opened.group ? { group: opened.group } : {}),
+      ...(crossHarness ? {
+        next: "Once this cross-harness child is finished and you have collected its answer, call codara_terminal_close with this paneId. " +
+          "Leave the pane open if it is active, has changed conversations or is still needed by the user or for follow-up.",
+      } : {}),
     });
   } finally {
     release();

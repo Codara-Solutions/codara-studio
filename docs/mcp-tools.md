@@ -949,6 +949,14 @@ Use `codara_session_wait` when you need the answer and wait again on
 timeout. A completed turn queues a result in the verified parent’s inbox.
 That result alone does not wake an idle parent.
 
+When you start a child in another harness, the start result includes a
+`next` reminder. Once its status is `finished` and you have collected the
+answer, call `codara_terminal_close` with the child's `paneId`. Studio keeps
+the recorded answer available through `codara_session_status`. Leave the
+pane open if it is active, has changed conversations or is still needed
+for follow-up or by the user. This guidance applies only to children you
+launched, never to tabs opened by the user.
+
 A session's `status` is `starting`, `working`, `needs_you` (it stopped for you
 in its tab, and `detail` says why), `finished`, `failed` or `closed`. When a
 turn ends, `finalMessage` holds up to 16,000 characters of the answer when

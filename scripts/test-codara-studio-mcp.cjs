@@ -682,6 +682,7 @@ function sortedEqual(actual, expected, label) {
     const byName = (roster, name) => roster.definitions.find((tool) => tool.name === name);
     const delegate = byName(studio, "codara_session_start");
     assert.match(studio.init.instructions.slice(0, 2048), /Prefer native subagents.*explicitly requests another harness, use codara_session_start.*userRequestedHarness=true.*instead of a shell command.*Omit workspace/);
+    assert.match(byName(studio, "codara_session_wait").description, /finished cross-harness child’s answer before codara_terminal_close/);
     assert.equal(delegate.inputSchema.properties.userRequestedHarness.type, "boolean");
     assert.match(delegate.inputSchema.properties.launchReason.description, /tab-ok/);
     assert.match(delegate.inputSchema.properties.brief.description, /Lead with the task/);

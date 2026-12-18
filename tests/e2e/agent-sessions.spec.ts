@@ -177,7 +177,13 @@ async function turn() {
       });
       log({ started });
       const waited = await client.tool("codara_session_wait", { ids: [started.id], timeoutSeconds: 60 });
-      answer = waited.sessions[0].status + ": " + waited.sessions[0].finalMessage;
+      const child = waited.sessions[0];
+      answer = child.status + ": " + child.finalMessage;
+      if (child.status === "finished" && child.finalMessage && started.next?.includes("codara_terminal_close")) {
+        const closed = await client.tool("codara_terminal_close", { paneId: started.paneId });
+        const saved = await client.tool("codara_session_status", { id: started.id });
+        log({ closed, saved });
+      }
     } catch (error) {
       answer = "error: " + error.message;
     }
@@ -338,6 +344,7 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     const child = JSON.parse(await readFile(childLog, "utf8"));
     expect(child.cwd).toBe(project);
     expect(child.workspaceId).toBe("ws-notes");
+    expect(child).not.toHaveProperty("next");
     await tab.click();
     const group = page.locator(".pane-chat-children:visible");
     await expect(group.locator("summary")).toHaveAccessibleName("1 subagent", { timeout: 15_000 });
@@ -668,7 +675,7 @@ test("an agent starts a session in another workspace, gets its answer back, and 
   }
 });
 
-test("a Codex session reports its turn, and from inside it starts a Claude session and hears back", async () => {
+test("a Codex session reports its turn after collecting a Claude answer and closing the child pane", async () => {
   test.skip(process.platform === "win32", "the stand-in agents are started from a POSIX shell");
   test.setTimeout(180_000);
   const { root, home, repo, notes, logs, env } = await workspaces("codara-codex-sessions-");
@@ -682,7 +689,7 @@ test("a Codex session reports its turn, and from inside it starts a Claude sessi
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line) as Record<string, any>);
-  const { app } = await launch(env);
+  const { app, page } = await launch(env);
   try {
     const pidFile = join(root, "caller.pid");
     await request("terminal.create", { cwd: notes, title: "caller", command: `sh -c 'echo $$ > "${pidFile}"; exec sleep 600'` });
@@ -719,6 +726,13 @@ test("a Codex session reports its turn, and from inside it starts a Claude sessi
     const inner = entries.find((entry) => entry.started)!.started;
     expect(inner.workspaceId).toBe("ws-repo");
     expect(inner.cwd).toBe(repo);
+    expect(inner.next).toMatch(/finished.*collected its answer.*codara_terminal_close.*paneId/);
+    const cleanup = entries.find((entry) => entry.closed)!;
+    expect(cleanup.closed).toMatchObject({ ok: true, paneId: inner.paneId, alreadyClosed: false });
+    expect(cleanup.saved).toMatchObject({ id: inner.id, finalMessage: "Answer 1 to: from codex" });
+    await page.locator('[data-workspace-id="ws-repo"]').click();
+    await expect(page.locator(`[data-tab-id="${inner.tabId}"]`)).toHaveCount(0);
+    await expect(page.locator(`[data-tab-id="${started.tabId}"]`)).toBeVisible();
   } finally {
     await app.close().catch(() => undefined);
     await rm(root, { recursive: true, force: true }).catch(() => undefined);
