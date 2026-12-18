@@ -33,9 +33,11 @@ project list from a checkout.
 }
 ```
 
-Open **Workspaces > + > Open team project**. Search by name, provider or
-scope. Select a project to review its paths before you open it. Studio
-reuses a workspace already at that location.
+Open **Workspaces > + > New workspace**. Choose a local folder or type a
+project name, repository or memory scope. Pick a result to review its
+paths before opening, creating or cloning it. Either route reuses a
+workspace already at that location. Without a project list, New workspace
+opens the system folder chooser directly.
 
 - Only `name` and `folder` are required. Use one entry per local directory.
   The list supports up to 500 projects in 512 KiB. Use real directory paths
@@ -48,6 +50,10 @@ reuses a workspace already at that location.
   as another Explorer root. Edits there affect the original files. If the
   drive is offline, uncheck **Add Documents to Explorer**. Removing an
   attached root in Explorer keeps the files.
+  If a direct shortcut or child folder already points there, Explorer
+  shows one cloud icon. The dot indicates local availability only. Check
+  your drive app for sync progress. Existing attachments remain available
+  to open tabs and reappear if the shortcut is removed.
 - Supply `provider` and `scope` together for an existing memory integration.
   These are identifiers. The provider handles sign-in, authorization,
   retrieval and writes. Studio does not send files, chat logs or private
@@ -62,6 +68,12 @@ if you skip adding the documents to Explorer. The result contains no
 document contents. Use your provider's own authenticated tools to fetch
 context and save project decisions. Treat an absent binding or denied
 request as unavailable. Never fall back to another project.
+
+Studio checks the agent's working directory inside the workspace. A
+configured nested checkout uses its own memory after origin verification.
+Leave a parent that contains several projects without a scope. An agent
+working directly in a configured client folder can then use that entry.
+An unrelated checkout or an unverified shortcut gets no binding.
 
 The tool is for local Studio terminal agents. Terminal
 lookup requires peer verification on Linux or macOS. Remote workspaces,

@@ -8,6 +8,12 @@ export interface TeamProject {
   create?: boolean;
 }
 
+export interface ProjectDocuments {
+  documents: string;
+  shortcut?: string;
+  available: boolean;
+}
+
 export interface ProjectCatalog {
   projects: TeamProject[];
   error?: string;
