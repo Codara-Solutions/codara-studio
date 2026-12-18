@@ -122,7 +122,7 @@ assert.match(anchored, /const OPTION_ROWS = '\[role="option"\]';/);
 assert.match(anchored, /`\$\{row\}:not\(\[disabled\]\)`/);
 assert.match(anchored, /querySelectorAll<HTMLElement>\(enabledRows\(rows\)\)/);
 assert.match(anchored, /\[role="option"\]\[aria-selected="true"\]/);
-assert.match(anchored, /\[open, focusSignal, rows\]/);
+assert.match(anchored, /\[positioned, focusSignal, rows\]/);
 
 // ── Local toasts bypass the viewed-suppression policy ──────────────────────
 assert.match(toast, /window\.addEventListener\("spark:local-toast", handler\)/);

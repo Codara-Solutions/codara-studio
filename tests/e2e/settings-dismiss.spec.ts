@@ -30,7 +30,15 @@ test("a click outside Settings or the Capability Center never closes them", asyn
     await page.keyboard.press("Escape");
     await expect(settings).toHaveCount(0);
 
-    await openSettings(page);
+    const browserSettings = await openSettings(page);
+    await browserSettings.locator("nav").getByRole("button", { name: "Browser", exact: true }).click();
+    const zoom = browserSettings.getByRole("button", { name: "Default zoom", exact: true });
+    for (const key of ["ArrowDown", "ArrowUp"]) {
+      await zoom.press(key);
+      await expect(page.getByRole("listbox", { name: "Default zoom" }).getByRole("option", { selected: true })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(zoom).toBeFocused();
+    }
     await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
 

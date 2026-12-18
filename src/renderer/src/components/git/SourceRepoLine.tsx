@@ -64,6 +64,9 @@ export default function SourceRepoLine({
           onKeyDown={(event) => {
             if (event.key === "ArrowDown" && !open) {
               event.preventDefault();
+              // The menu installs its document listener during this keydown.
+              // Let its initial focus land before it handles the next arrow.
+              event.stopPropagation();
               setOpen(true);
             }
           }}
