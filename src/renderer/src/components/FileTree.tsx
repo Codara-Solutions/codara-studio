@@ -2490,7 +2490,7 @@ async function reloadDirInPlace(dir: DirNode & { kind: "dir" }): Promise<void> {
   dir.children = entries.map((e): Node => {
     if (e.isDir) {
       const old = oldByPath.get(e.path);
-      if (old?.kind === "dir") return old;
+      if (old?.kind === "dir" && old.entry.shortcutTo === e.shortcutTo) return old;
       return makeDir(e, false);
     }
     return { kind: "file", entry: e };
@@ -2765,15 +2765,15 @@ const Row = React.memo(function Row({
                     ? "var(--ink)"
                     : "var(--ink-dim)",
           }}
-          title={node.entry.path}
+          title={node.entry.shortcutTo ? `Shortcut to ${node.entry.shortcutTo}\nChanges affect the original folder.` : node.entry.path}
         >
           {node.entry.name}
         </span>
       )}
-      {externalRoot && !renaming && (
+      {(externalRoot || node.entry.shortcutTo) && !renaming && (
         <span
           aria-hidden
-          title="Attached folder (outside the workspace)"
+          title={node.entry.shortcutTo ? `Opens ${node.entry.shortcutTo}. Changes affect the original folder.` : "Attached folder (outside the workspace)"}
           style={{
             flex: "0 0 auto",
             display: "inline-flex",
@@ -2798,7 +2798,7 @@ const Row = React.memo(function Row({
               strokeLinecap="round"
             />
           </svg>
-          LINKED
+          {node.entry.shortcutTo ? "SHORTCUT" : "LINKED"}
         </span>
       )}
       {!renaming && gitFileStatus && (

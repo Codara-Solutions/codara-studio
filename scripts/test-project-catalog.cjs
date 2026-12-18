@@ -7,7 +7,9 @@ const os = require("node:os");
 const esbuild = require("esbuild");
 
 async function main() {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "project-catalog-")));
+  // Windows TEMP may use a short name. The catalog checks canonical paths
+  // with the native realpath implementation, including for parent folders.
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "project-catalog-")));
   const file = path.join(home, "projects.json");
   const save = (...projects) => fs.writeFileSync(file, JSON.stringify({ version: 1, projects }));
   const built = esbuild.buildSync({
@@ -40,7 +42,17 @@ async function main() {
       assert.ok((await projectCatalog()).error);
     }
     save(project);
-    assert.equal((await prepareProject(project)).action, "create");
+    const listed = await projectCatalog();
+    assert.deepEqual(listed.projects, [project], listed.error);
+    const preview = await prepareProject(project);
+    assert.equal(preview.action, "create", preview.error);
+    if (process.platform === "win32") {
+      save({ ...project, folder: folder.replaceAll("\\", "/") });
+      assert.equal((await prepareProject(project)).action, "create");
+      save(project, { ...project, folder: folder.toUpperCase() });
+      assert.ok((await projectCatalog()).error);
+      save(project);
+    }
     assert.ok((await prepareProject(project, "create", true)).error);
     assert.ok((await prepareProject({ ...project, scope: "client:b" }, "create")).error);
     assert.equal(fs.existsSync(folder), false);

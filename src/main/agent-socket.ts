@@ -1561,18 +1561,20 @@ function resolveCallerPaneId(params: Record<string, unknown>): Promise<string | 
 // Where the caller's processes are right now, from its MCP server up to its
 // pane's shell: a pane's recorded folder is only where its shell started.
 // Null when they cannot be read.
-async function callerProcessCwds(params: Record<string, unknown>): Promise<string[] | null> {
+async function callerProcessCwds(params: Record<string, unknown>, requireComplete = false): Promise<string[] | null> {
   const callerPid = params.callerPid;
   if (typeof callerPid !== "number" || !Number.isSafeInteger(callerPid)) return null;
-  const chain =
-    (await processChain(callerPid, CALLER_PROCESS_LIST_MAX_AGE_MS).catch(() => null)) ??
+  const cachedChain = requireComplete ? null : await processChain(callerPid, CALLER_PROCESS_LIST_MAX_AGE_MS).catch(() => null);
+  const chain = cachedChain ??
     (await processChain(callerPid).catch(() => null));
   if (!chain) return null;
   const pids = callerProcessesToInspect(chain, {
     isPaneShell: (pid) => pty.sessionForProcessChain([pid]) !== null,
     appPid: process.pid,
   });
+  if (requireComplete && !pty.sessionForProcessChain(pids)) return null;
   const cwds = await processCwds(pids).catch(() => null);
+  if (requireComplete && pids.some((pid) => !cwds?.get(pid))) return null;
   return cwds ? [...cwds.values()] : null;
 }
 
@@ -2136,23 +2138,36 @@ async function agentSessionCaller(
   };
 }
 
-async function trustedLocalPane(params: Record<string, unknown>, res: ServerResponse) {
+async function trustedLocalPane(params: Record<string, unknown>, res: ServerResponse, workspaceAction = false) {
   // A root socket credential alone cannot vouch for a supplied run id.
-  if (params.runId || !await verifiedToolProcess(params, res)) return null;
-  const caller = await agentSessionCaller(params);
-  const state = await loadState();
-  const workspace = state.workspaces.find((entry) => entry.id === caller.workspaceId);
-  if (!workspace || workspace.remote || isRemotePath(workspace.cwd) || workspace.copyBranch?.pullRequestCode ||
-      !caller.paneId || !caller.process || caller.process === ROOT_CALLER_PROCESS ||
-      await agentSessionCallerRefusal(params, caller.workspaceId, null, state)) {
-    return null;
+  if (params.runId) return null;
+  let paneId: string | null;
+  let verifiedProcesses;
+  if (workspaceAction && process.platform === "win32") {
+    const { windowsWorkspaceCaller } = await import("./windows-workspace-caller");
+    const caller = await windowsWorkspaceCaller(params.callerPid, res.socket?.remotePort, res.socket?.localPort,
+      (pid) => pty.sessionForProcessChain([pid]));
+    if (!caller) return null;
+    paneId = caller.paneId;
+    verifiedProcesses = caller.processes;
+  } else {
+    if (!await verifiedToolProcess(params, res)) return null;
+    const caller = await resolveAgentCaller(params);
+    if (!caller.process || caller.process === ROOT_CALLER_PROCESS) return null;
+    paneId = caller.paneId;
   }
-  const [pane] = await inboxPanes([caller.paneId], { paneId: caller.paneId, pid: params.callerPid });
+  if (!paneId) return null;
+  const workspaceId = await paneWorkspaceId(paneId);
+  const state = await loadState();
+  const workspace = state.workspaces.find((entry) => entry.id === workspaceId);
+  if (!workspace || workspace.remote || isRemotePath(workspace.cwd) || workspace.copyBranch?.pullRequestCode ||
+      await agentSessionCallerRefusal(params, workspaceId, null, state, workspaceAction)) return null;
+  const [pane] = await inboxPanes([paneId], { paneId, pid: params.callerPid }, verifiedProcesses);
   return pane?.workspaceId === workspace.id ? { pane, workspace } : null;
 }
 
 async function handleWorkspaceAction(params: Record<string, unknown>, id: JsonRpcId, res: ServerResponse): Promise<JsonRpcResponse> {
-  const source = await trustedLocalPane(params, res);
+  const source = await trustedLocalPane(params, res, true);
   if (!source || res.destroyed) return errorResponse(id, ERR_FORBIDDEN, "Use a trusted local Studio agent pane.");
   const controller = new AbortController();
   const cancel = () => controller.abort();
@@ -2160,7 +2175,7 @@ async function handleWorkspaceAction(params: Record<string, unknown>, id: JsonRp
   try {
     const { runWorkspaceAction } = await import("./workspace-action");
     const result = await runWorkspaceAction(params, source.workspace.name, controller.signal, async () => {
-      const current = await trustedLocalPane(params, res);
+      const current = await trustedLocalPane(params, res, true);
       return current?.pane.paneId === source.pane.paneId && current.pane.process === source.pane.process &&
         current.pane.sessionSince === source.pane.sessionSince && current.pane.conversationId === source.pane.conversationId &&
         current.workspace.id === source.workspace.id;
@@ -2193,13 +2208,14 @@ async function agentSessionCallerRefusal(
   callerWorkspaceId: string | null,
   run: RunState | null,
   state: AppState,
+  requireCompleteCwds = false,
 ): Promise<string | null> {
   if (run) return runProjectPolicyMode(run) === "untrusted-pull-request" ? "an imported pull-request run cannot start sessions" : null;
   const caller = state.workspaces.find((workspace) => workspace.id === callerWorkspaceId);
   if (!caller) return null;
   const trust = await callerPullRequestTrust({
     caller,
-    processCwds: await callerProcessCwds(params),
+    processCwds: await callerProcessCwds(params, requireCompleteCwds),
     workspaces: state.workspaces,
   });
   return trust === "trusted" ? null : "an agent in an imported pull request cannot start sessions";

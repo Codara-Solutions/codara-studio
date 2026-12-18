@@ -97,7 +97,8 @@ import {
 } from "./components/Terminal/terminalRegistry";
 import { setPaneOverlayHostLocator } from "./components/Terminal/paneOverlays";
 import { setTabFilesProbe, setWorkspaceHeldProbe, setWorkspaceActionHandler } from "./components/Terminal/terminalRpc";
-import { normalizedWorkspaceRailOrder, workspaceAction } from "./components/rail/workspaceAction";
+import { normalizedWorkspaceRailOrder } from "./components/rail/workspaceAction";
+import { useWorkspaceReview } from "./components/rail/WorkspaceReview";
 import { flushSync } from "react-dom";
 import { pathIsInside, tabFilePaths } from "./tabs/tabsShowingPath";
 import { deliverablePanes } from "./routing/agent-destinations";
@@ -2343,6 +2344,7 @@ export default function App() {
   // — runs trigger updates).
   const workspacesRef = useRef(workspaces);
   workspacesRef.current = workspaces;
+  const { handle: workspaceAction, dialog: workspaceReview } = useWorkspaceReview();
   React.useLayoutEffect(() => {
     if (!booted) return;
     setWorkspaceActionHandler(request => workspaceAction({
@@ -2355,7 +2357,7 @@ export default function App() {
       setWorkspaceRailOrder(next.workspaceRailOrder);
     })));
     return () => setWorkspaceActionHandler(null);
-  }, [booted, platform]);
+  }, [booted, platform, workspaceAction]);
   useEffect(() => {
     setBrowserWorkspaceNames(workspaces.map((workspace) => [workspace.id, workspace.name] as const));
   }, [workspaces]);
@@ -6893,6 +6895,7 @@ export default function App() {
     <SelectionRoutingProvider value={routingApi}>
     <QuickCommandsProvider value={quickCommandsApi}>
     <BindingTableProvider value={bindingTable}>
+    {workspaceReview}
     {projectsOpen && <ProjectPicker platform={platform} onClose={() => setProjectsOpen(false)} onOpen={openProject} />}
     <div
       className="studio-shell"

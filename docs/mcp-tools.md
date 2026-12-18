@@ -1206,8 +1206,12 @@ Only in `studio` outside a Cora chat (a Cora run announces its own outcome).
 
 ## Organizing workspaces
 
-On Linux and macOS, a terminal agent in a trusted local Studio pane can use `codara_workspace` to
-organize the workspace rail. Studio asks for approval before each change.
+On Linux, macOS and Windows, a terminal agent in a trusted local Studio pane can use `codara_workspace` to
+organize the workspace rail. For multiple edits send a single batch. Studio shows
+one review where the user can skip individual changes or cancel everything.
+Do not retry skipped rows. The review expires after two minutes.
+On Windows, workspace actions are unavailable while an imported pull request
+is open because Studio cannot check process working directories there.
 Creating a workspace adds its existing local folder to the rail without
 starting a session. Worktrees move with their parent workspace.
 
@@ -1215,6 +1219,7 @@ starting a session. Worktrees move with their parent workspace.
 | --- | --- |
 | `list` | Returns workspace and group IDs, names and icons. Folder paths are private. |
 | `icons` | Returns icon IDs. Supply `query` to search by keyword. |
+| `batch` | Supply `changes` with 1 to 100 create or update actions for workspaces or groups. Returns `applied` entries and a `skipped` count. |
 | `create` | Supply `path`, the absolute path to an existing local directory. |
 | `update` | Supply the workspace `id` and the fields to change, such as `name`, `icon` or `groupId`. |
 | `createGroup` | Supply `name` for the new group. |
