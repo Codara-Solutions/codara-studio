@@ -263,6 +263,27 @@ const NOTIFY_TOOL = {
   },
 };
 
+const WORKSPACE_TOOL = {
+  name: "codara_workspace",
+  description: "Organize Studio's workspace rail. List workspace and group IDs or search icons. Each change needs user approval.",
+  inputSchema: {
+    type: "object",
+    required: ["action"],
+    properties: {
+      action: { type: "string", enum: ["list", "icons", "create", "update", "createGroup", "updateGroup"] },
+      id: { type: "string", description: "Target ID for update or updateGroup." },
+      name: { type: "string" },
+      icon: { type: "string", description: "Icon ID from icons." },
+      path: { type: "string", description: "Existing absolute local directory for create." },
+      groupId: { type: "string", description: "Destination group for a workspace. Empty ungroups it." },
+      beforeId: { type: "string", description: "Place before this sibling ID. Empty moves to the end." },
+      color: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" },
+      query: { type: "string", description: "Icon search keyword." },
+    },
+    additionalProperties: false,
+  },
+};
+
 // The workspace's status and one-line progress note, shown under its name in
 // the rail. Only the terminal agent roster carries it: a Cora chat already
 // shows its own state on the workspace's row. The workspace is always the
@@ -2197,6 +2218,13 @@ if (IS_AUTOMATION_MODE) {
     codara_feedback_send: "feedback.send",
     ...FEEDBACK_ADMIN_TOOL_TO_RPC,
   };
+  // The rail belongs to the interactive terminal roster. Scripts that load
+  // the bridge in-process and processes with a scoped capability omit it.
+  if (require.main === module && ["linux", "darwin"].includes(process.platform) &&
+      (!SPARK_MCP_MODE || SPARK_MCP_MODE === "studio") && !process.env.SPARK_AGENT_CAPABILITY && worktreeCallerRole() === "studio") {
+    TOOLS.push(WORKSPACE_TOOL);
+    TOOL_TO_RPC.codara_workspace = "workspace.action";
+  }
   OFFERS_FEEDBACK_ADMIN = true;
 }
 if (IS_UNTRUSTED_PULL_REQUEST) {
@@ -2547,6 +2575,7 @@ const CALLER_LOCATED_RPCS = new Set([
   "terminal.servers",
   "agent.notify",
   "workspace.status",
+  "workspace.action",
   "project.context",
   "session.search",
   "catchUp.read",
@@ -2631,7 +2660,7 @@ function stampWorktreeCaller(rpc, args, ctx) {
 
 // Which agent wrote a workspace status, when Codara cannot tell from the pane.
 function stampWorkspaceStatusCaller(rpc, args, ctx) {
-  if (rpc !== "workspace.status" && rpc !== "feedback.send" && rpc !== "feedback.delete" && !Object.values(TASK_TOOL_TO_RPC).includes(rpc)) return;
+  if (rpc !== "workspace.status" && rpc !== "workspace.action" && rpc !== "feedback.send" && rpc !== "feedback.delete" && !Object.values(TASK_TOOL_TO_RPC).includes(rpc)) return;
   args.callerClient = (ctx && ctx.client) || CLIENT_NAME || "agent";
 }
 
@@ -3350,6 +3379,7 @@ function toolManifest() {
     terminal: names(TERMINAL_TOOLS),
     notify: names([NOTIFY_TOOL]),
     status: names([WORKSPACE_STATUS_TOOL]),
+    workspace: names([WORKSPACE_TOOL]),
     tasks: names(TASK_TOOLS),
     share: names([SHARE_TOOL]),
     files: names(offersProjectContext() ? [OPEN_FILE_TOOL, PROJECT_CONTEXT_TOOL] : [OPEN_FILE_TOOL]),

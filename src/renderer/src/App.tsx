@@ -66,7 +66,6 @@ import { openWorktreeCleanup } from "./components/worktree-cleanup/open-worktree
 import type { RailCleanUpAnswer } from "./components/rail/RailCleanUp";
 import {
   moveWorkspaceWithFamily,
-  placeNewRailEntries,
   reorderRailEntry,
   repairRailFamilies,
 } from "./components/rail/railFamilyMoves";
@@ -97,7 +96,9 @@ import {
   type ShareableStudioTerminal,
 } from "./components/Terminal/terminalRegistry";
 import { setPaneOverlayHostLocator } from "./components/Terminal/paneOverlays";
-import { setTabFilesProbe, setWorkspaceHeldProbe } from "./components/Terminal/terminalRpc";
+import { setTabFilesProbe, setWorkspaceHeldProbe, setWorkspaceActionHandler } from "./components/Terminal/terminalRpc";
+import { normalizedWorkspaceRailOrder, workspaceAction } from "./components/rail/workspaceAction";
+import { flushSync } from "react-dom";
 import { pathIsInside, tabFilePaths } from "./tabs/tabsShowingPath";
 import { deliverablePanes } from "./routing/agent-destinations";
 import { forgetTerminalSessionMemory } from "./components/Terminal/useTerminalSession";
@@ -559,26 +560,6 @@ function hasAlternateScreenTerminal(tabs: Tab[]): boolean {
     if (alternate) return true;
   }
   return false;
-}
-
-function normalizedWorkspaceRailOrder(
-  order: readonly string[],
-  workspaces: readonly Workspace[],
-  groups: readonly WorkspaceGroup[],
-): string[] {
-  const eligible = new Set([
-    ...workspaces.filter((workspace) => !workspace.groupId).map((workspace) => workspace.id),
-    ...groups.map((group) => group.id),
-  ]);
-  const seen = new Set<string>();
-  const result: string[] = [];
-  for (const id of order) {
-    if (!eligible.has(id) || seen.has(id)) continue;
-    seen.add(id);
-    result.push(id);
-  }
-  const added = [...eligible].filter((id) => !seen.has(id));
-  return [...placeNewRailEntries(result, added, workspaces)];
 }
 
 export default function App() {
@@ -2362,6 +2343,19 @@ export default function App() {
   // — runs trigger updates).
   const workspacesRef = useRef(workspaces);
   workspacesRef.current = workspaces;
+  React.useLayoutEffect(() => {
+    if (!booted) return;
+    setWorkspaceActionHandler(request => workspaceAction({
+      workspaces: workspacesRef.current,
+      workspaceGroups: workspaceGroupsRef.current,
+      workspaceRailOrder: workspaceRailOrderRef.current,
+    }, request, platform, next => flushSync(() => {
+      setWorkspaces(next.workspaces);
+      setWorkspaceGroups(next.workspaceGroups);
+      setWorkspaceRailOrder(next.workspaceRailOrder);
+    })));
+    return () => setWorkspaceActionHandler(null);
+  }, [booted, platform]);
   useEffect(() => {
     setBrowserWorkspaceNames(workspaces.map((workspace) => [workspace.id, workspace.name] as const));
   }, [workspaces]);
