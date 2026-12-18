@@ -2,7 +2,7 @@ import { useMemo, type ReactNode } from "react";
 import type { RootContent } from "hast";
 import type { PaneChatFile } from "@shared/pane-chat-files";
 import { getLowlight } from "../../lib/rehype-highlight-shared";
-import { editBlocks, quoteLine, type EditLine } from "./recordedDiff";
+import { editBlocks, quoteLine, type EditLine } from "./recordedDiffModel";
 
 function codeTokens(line: EditLine, lang: string): ReactNode {
   let offset = 0;

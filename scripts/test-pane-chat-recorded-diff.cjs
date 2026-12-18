@@ -5,7 +5,7 @@ const path = require("node:path");
 const esbuild = require("esbuild");
 
 const out = esbuild.buildSync({
-  entryPoints: [path.resolve(__dirname, "../src/renderer/src/components/Terminal/recordedDiff.ts")],
+  entryPoints: [path.resolve(__dirname, "../src/renderer/src/components/Terminal/recordedDiffModel.ts")],
   bundle: true, write: false, format: "cjs", platform: "node",
 });
 const mod = { exports: {} };
