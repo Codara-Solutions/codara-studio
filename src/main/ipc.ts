@@ -7,7 +7,6 @@ import { homedir, tmpdir } from "node:os";
 import { isSecretFileOnDisk } from "./secret-file-check";
 import { kernelPath } from "./open-file";
 import { listShells, defaultShell } from "./shells";
-import { buildIntegratedShellLaunch } from "./shell-init";
 import { createFile, createFolder, deleteFile, deleteToStash, importEntries, listDir, listFiles, moveEntries, purgeDeleteStash, readFileBytes, readFileEx, readTextFile, readTextFileTail, renameFile, statFile, undoDeleteFromStash, writeTextFile } from "./fs-tree";
 import {
   assertAllowedReadPathResolved,
@@ -1536,6 +1535,7 @@ export function registerIpc(): void {
     // args/env wire the shell to dot-source them on startup. Used by the
     // bottom-strip terminal so a fresh interactive pane gets cwd/prompt/
     // open-file markers without modifying the orchestration shell list.
+    const { buildIntegratedShellLaunch } = await import("./shell-init");
     const launch = await buildIntegratedShellLaunch();
     return {
       id: launch.exe,
