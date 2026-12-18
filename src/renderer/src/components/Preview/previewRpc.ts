@@ -712,6 +712,11 @@ async function getWebContentsId(params: Record<string, unknown>): Promise<unknow
     wake: !navigating || wakeBlank,
     wakeUrl: wakeBlank ? "about:blank" : undefined,
   });
+  // A sleeping tab has no guest until it wakes. A group move deliberately
+  // leaves it asleep, so there is no page to attach a dialog guard to.
+  if (params.lookupWake === "none" && isTabAsleep(tab.id)) {
+    throw new Error(`Browser tab ${tab.id} is asleep.`);
+  }
   // Keyboard dispatch needs the embedder iframe focused as well as its guest field.
   if (params.focus === true) tab.handle.focusContent();
   const webContentsId = await waitWebContentsId(tab.handle, WEB_CONTENTS_ID_WAIT_MS);
