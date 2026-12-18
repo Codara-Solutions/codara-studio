@@ -107,7 +107,7 @@ export function SectionHeader({
           minWidth: 0,
           display: "flex",
           alignItems: "center",
-          gap: 7,
+          gap: "var(--heading-gap, 7px)",
           cursor: "default",
           color: "inherit",
           opacity: dragging ? 0.55 : 1,
@@ -182,7 +182,7 @@ export function SectionHeader({
             textOverflow: "ellipsis",
             // Next to a meta node the label is a short section name that
             // must stay legible; the meta is what gives way.
-            flex: meta != null ? "0 0 auto" : "0 1 auto",
+            flex: meta != null ? "0 var(--heading-shrink, 0) auto" : "0 1 auto",
             transition: "color var(--motion-fast) var(--ease-out)",
           }}
         >
@@ -190,9 +190,9 @@ export function SectionHeader({
         </span>
         {meta != null && (
           <span
+            className="rail-heading-meta"
             style={{
               minWidth: 0,
-              display: "flex",
               alignItems: "center",
               overflow: "hidden",
             }}

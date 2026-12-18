@@ -444,7 +444,7 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_wait",
     description:
-      "Wait for results or needs_you. Timeout leaves sessions running.",
+      "Wait for results or needs_you. Timeout keeps work running. Read your finished cross-harness child’s answer before codara_terminal_close.",
     inputSchema: {
       type: "object",
       required: ["ids"],
@@ -2381,7 +2381,7 @@ function buildInstructions() {
   }
   if (listed.has("codara_session_start")) {
     parts.push(
-      "Prefer native subagents. If the user explicitly requests another harness, use codara_session_start with userRequestedHarness=true instead of a shell command. Omit workspace to inherit cwd. Pass model/effort. Put tab-ok in launchReason. Await codara_session_wait. Report needs_you.",
+      "Prefer native subagents. If the user explicitly requests another harness, use codara_session_start with userRequestedHarness=true instead of a shell command. Omit workspace to inherit cwd. Pass model/effort, tab-ok in launchReason. Await codara_session_wait. Report needs_you. Close per start result.",
     );
   }
   if (listed.has("codara_preview_navigate")) {
