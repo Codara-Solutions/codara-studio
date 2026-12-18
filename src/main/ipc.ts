@@ -111,6 +111,7 @@ import type {
 } from "@shared/workflow";
 import {
   claudeSessionTranscriptPath,
+  claudeTranscriptHasUser,
   discoverClaudeSessionForCwd,
   inspectClaudeTranscriptTail,
   locateClaudeTranscript,
@@ -3656,8 +3657,7 @@ export function registerIpc(): void {
   // Existence alone isn't enough: a session that was killed at birth leaves a
   // ~2KB .jsonl with no user message, and `claude --resume` refuses those with
   // "No conversation found with session ID" — stranding the pane on an error.
-  // `resumable: false` → the renderer self-heals (fresh forced-id Claude, or a
-  // plain shell for codex) instead of delivering a doomed resume.
+  // An unsuccessful check leaves the original conversation id available.
   handle(
     "agentSession:probe",
     async (
@@ -3758,21 +3758,7 @@ export function registerIpc(): void {
         if (!path) return { exists: false, transcriptPath: expectedPath };
         if (!exists) return { exists: false, transcriptPath: path };
         const where = relocatedCwd ? { cwd: relocatedCwd } : {};
-        // Resumability: the transcript must contain at least one real user
-        // message line. Scan only the head — a genuine conversation has its
-        // first user message within the first few KB.
-        const resumable = await fs
-          .open(path, "r")
-          .then(async (handle) => {
-            try {
-              const buf = Buffer.alloc(65_536);
-              const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
-              return buf.subarray(0, bytesRead).toString("utf8").includes('"type":"user"');
-            } finally {
-              await handle.close().catch(() => undefined);
-            }
-          })
-          .catch(() => true); // unreadable head → don't block the resume attempt
+        const resumable = await claudeTranscriptHasUser(path);
         if (!resumable) return { exists: true, resumable: false, transcriptPath: path, ...where };
         // The head scan passes even when a sleep/crash cut the writer mid-line,
         // leaving a truncated LAST record that `claude --resume` may refuse.

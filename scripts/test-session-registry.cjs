@@ -271,6 +271,17 @@ async function main() {
     check("quit snapshot restores a live Pi pane", latestSessionStart("live-pi")?.restoreOnBoot === true && latestSessionStart("live-pi")?.runtime === "pi");
     check("quit snapshot closes a stale Claude pointer", latestSessionStart("closed-claude")?.active === false);
     check("quit snapshot cannot restore the wrong runtime", latestSessionStart("replaced-claude")?.active === false);
+    // Quit a second time before the background workspace has mounted.
+    const before = latestSessionStart("live-codex");
+    snapshotAgentSessionsForQuit(new Map(), new Set(["live-pi"]));
+    await flushAgentSessionRegistry();
+    __resetAgentSessionRegistryForTest();
+    await initAgentSessionRegistry({ dir: quitDir });
+    check("cold Codex pane survives a second quit", latestSessionStart("live-codex")?.restoreOnBoot === true &&
+      latestSessionStart("live-codex")?.timestamp === before.timestamp);
+    check("cold Claude pane survives a second quit", latestSessionStart("live-claude")?.restoreOnBoot === true);
+    check("observed shell stays closed", latestSessionStart("live-pi")?.active === false);
+    check("previously closed pane stays closed", latestSessionStart("closed-claude")?.active === false);
     fs.rmSync(quitDir, { recursive: true, force: true });
   }
 

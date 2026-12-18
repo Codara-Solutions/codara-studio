@@ -115,20 +115,20 @@ async function main() {
     ["active ptr, no hook, repairable → repair-resume",
       { pointer: "active", hook: "none", probe: "repairable", prefsOn: true },
       { entered: true, action: "repair-resume", targetId: "ptr-id" }],
-    ["active ptr, no hook, missing → fresh self-heal",
+    ["active ptr, no hook, missing → keep",
       { pointer: "active", hook: "none", probe: "missing", prefsOn: true },
-      { entered: true, action: "fresh", targetId: "ptr-id" }],
-    ["active ptr, no hook, stillborn → fresh self-heal",
+      { entered: true, action: "keep", targetId: "ptr-id" }],
+    ["active ptr, no hook, stillborn → keep",
       { pointer: "active", hook: "none", probe: "stillborn", prefsOn: true },
-      { entered: true, action: "fresh", targetId: "ptr-id" }],
+      { entered: true, action: "keep", targetId: "ptr-id" }],
 
     // THE bug class: user /resume'd or /clear'ed → hook holds the real id.
     ["active ptr, newer-diff hook, healthy → resume HOOK id",
       { pointer: "active", hook: "newerDiff", probe: "healthy", prefsOn: true },
       { entered: true, action: "resume", targetId: "hook-id" }],
-    ["active ptr, newer-diff hook, missing → fresh (hook id was never messaged)",
+    ["active ptr, newer-diff hook, missing → keep",
       { pointer: "active", hook: "newerDiff", probe: "missing", prefsOn: true },
-      { entered: true, action: "fresh", targetId: "hook-id" }],
+      { entered: true, action: "keep", targetId: "hook-id" }],
     ["active ptr, newer-diff hook, repairable → repair-resume on HOOK id",
       { pointer: "active", hook: "newerDiff", probe: "repairable", prefsOn: true },
       { entered: true, action: "repair-resume", targetId: "hook-id" }],
@@ -173,13 +173,13 @@ async function main() {
       { pointer: "inactive", hook: "newerDiff", probe: "healthy", prefsOn: false },
       { entered: false, action: "none", hintId: null }],
 
-    // Codex: no hooks fire for it; dead rollout clears, never "fresh".
+    // Codex: no hooks fire for it; a missing rollout keeps its id.
     ["codex ptr, no hook, healthy → resume rollout",
       { pointer: "codexActive", hook: "none", probe: "healthy", prefsOn: true },
       { entered: true, action: "resume", targetId: "roll-id" }],
-    ["codex ptr, no hook, missing → clear (no deterministic relaunch)",
+    ["codex ptr, no hook, missing → keep",
       { pointer: "codexActive", hook: "none", probe: "missing", prefsOn: true },
-      { entered: true, action: "clear", targetId: "roll-id" }],
+      { entered: true, action: "keep", targetId: "roll-id" }],
     // A claude hook in a codex pane = the user ran claude there last → heal.
     ["codex ptr, newer claude hook → resume claude session",
       { pointer: "codexActive", hook: "newerDiff", probe: "healthy", prefsOn: true },
@@ -228,16 +228,10 @@ async function main() {
           if (hookStale && got.entered) {
             count(`I4 ${label}: stale hook ignored`, got.targetId === pointer.sessionId);
           }
-          // I5: codex never self-heals to "fresh"; claude never "clear"s.
-          if (got.entered && pointer.runtime === "codex" && (!hook || !hookWins)) {
-            count(`I5 ${label}: codex → resume|clear only`, got.action === "resume" || got.action === "clear");
-          }
-          if (got.entered && (pointer.runtime === "claude" || hookWins)) {
-            count(`I5 ${label}: claude never clears`, got.action !== "clear");
-          }
-          // I6: unhealthy transcripts never produce a plain resume.
-          if (got.entered && (prName === "missing" || prName === "stillborn")) {
-            count(`I6 ${label}: dead transcript never resumes`, got.action === "fresh" || got.action === "clear");
+          if (got.entered) {
+            count(`I5 ${label}: preserve conversation`, ["resume", "repair-resume", "keep"].includes(got.action));
+            const unavailable = prName === "missing" || prName === "stillborn";
+            count(`I6 ${label}: keep only unavailable transcripts`, (got.action === "keep") === unavailable);
           }
           // I7: mount paths never invent a pointer for pointer-less panes.
           if (!pointer) {

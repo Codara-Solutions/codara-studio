@@ -1037,7 +1037,10 @@ export function markTerminalAgentSessionsActive(
     const session = validatedTerminalAgentSession(node.agentSession);
     // A sleeping pane's agent was stopped by Codara, not by the user: it is
     // still the running session the relaunch restore should bring back.
-    const active = paneIds.has(node.paneId) || Boolean(node.hibernation);
+    // Both quit notifications can arrive before a cold pane gets to spawn.
+    // Keep an outstanding resume eligible without reviving an inactive one.
+    const active = paneIds.has(node.paneId) || Boolean(node.hibernation) ||
+      (node.bootResume === true && session?.active === true);
     if (!session || session.active === active) return node;
     return { ...node, agentSession: { ...session, active } };
   }

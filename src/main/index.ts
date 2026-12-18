@@ -1568,6 +1568,10 @@ app.whenReady().then(async () => {
     console.warn("[main] hook RPC failed to start:", err);
   }
 
+  // A quit during startup needs the restore preference as soon as the
+  // session registry is loaded, even before there is a window to close.
+  await loadPreferences().catch(() => undefined);
+
   // Pane → session-identity registry, fed by SessionStart hook events. Must
   // be initialized (persisted map loaded) BEFORE the hook watcher below
   // replays its boot backlog, so backlog records merge newest-wins against
@@ -1604,11 +1608,6 @@ app.whenReady().then(async () => {
   } catch (err) {
     console.warn("[main] hook watcher failed to start:", err);
   }
-
-  // Warm the async preferences cache so the window `close` handler can read
-  // keepRunningInBackground synchronously via getPreferenceCached(). Awaited
-  // (best-effort) so the value is live before the window can be closed.
-  await loadPreferences().catch(() => undefined);
 
   createWindow();
   startServers();
@@ -2232,10 +2231,12 @@ app.on("before-quit", (event) => {
       ]);
       if (censusDeadline) clearTimeout(censusDeadline);
       const live = processes ? new Map<string, string>() : null;
+      const inspected = new Set<string>();
       if (processes && live) {
         const manual = manualTerminalPaneIds();
         for (const session of pty.resourceSnapshot().sessions) {
           if (!manual.has(session.id) || session.remote) continue;
+          inspected.add(session.id);
           const agent = agentProcessForPane(session.pid, processes);
           if (agent) live.set(session.id, agent.runtime);
         }
@@ -2243,7 +2244,7 @@ app.on("before-quit", (event) => {
         // sessions too: the relaunch restore must bring them back.
         for (const [paneId, runtime] of sleepingAgentPanes()) live.set(paneId, runtime);
       }
-      snapshotAgentSessionsForQuit(live);
+      snapshotAgentSessionsForQuit(live, getPreferenceCached("restoreAgentSessions") ? inspected : undefined);
       if (live) signalRendererBeforeQuit([...live.keys()]);
       await flushAgentSessionRegistry();
       // Each pane's output, saved as it stands now. Not awaited: the writes
