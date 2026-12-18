@@ -166,12 +166,16 @@ test("the five agent CLIs exchange quiet notes and wake idle peers by tab link",
     const list = () => tools.get("claude")!("session_list_all");
     await expect.poll(async () => (await list()).sessions.filter((s: any) => s.inbox).length, { timeout: 20_000 }).toBe(5);
     const { sessions } = await list();
+    const repository = "https://example.invalid/team/notes.git";
     await writeFile(join(home, "projects.json"), JSON.stringify({
-      version: 1, projects: [{ name: "Notes", folder: cwd, provider: "example", scope: "client:example" }],
+      version: 1, projects: [{ name: "Notes", folder: cwd, repository, provider: "example", scope: "client:example" }],
     }));
+    expect(await tools.get("claude")!("project_context")).toMatchObject({ project: null });
+    git(cwd, "remote", "add", "origin", repository);
     for (const runtime of ["claude", "codex"]) {
       expect(await tools.get(runtime)!("project_context")).toMatchObject({ project: { scope: "client:example" } });
     }
+    git(cwd, "remote", "remove", "origin");
     await rm(join(home, "projects.json"));
     const owner = tools.get("pi")!;
     const made = await owner("worktree_create", { branch: "feature/inbox", base: "main", fetch: false });

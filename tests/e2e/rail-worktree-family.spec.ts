@@ -253,8 +253,9 @@ test("a worktree stays under its project: folded with it, and nothing lands betw
       }).toPass({ timeout: 10_000 });
       await input.pressSequentially(`"${process.execPath}" "${fixture.claude}"`, { delay: 2 });
       await input.press("Enter");
-      // The shell echoes the fake-claude.js path before raw input is ready.
-      await expect(pane).toContainText("Claude Code v2.1.300", { timeout: 20_000 });
+      // The fixture signals idle only after installing its raw input handler.
+      // The terminal banner itself can be painted on a canvas.
+      await expect(pane).toContainText("Claude Ready", { timeout: 20_000 });
       await input.pressSequentially("go", { delay: 2 });
       await input.press("Enter");
       await expect(row(page, "ws-garden")).toHaveAttribute("aria-busy", "true", { timeout: 20_000 });
