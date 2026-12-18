@@ -239,7 +239,6 @@ import { useSelectionRoutingApi } from "./routing/useSelectionRoutingApi";
 import { setFixAgentHost } from "./components/git/fix/agent-launcher";
 import { useQuickCommandsApi } from "./quick-commands/useQuickCommandsApi";
 import type { TeamProject } from "@shared/project-catalog";
-import { ProjectPicker } from "./components/ProjectPicker";
 import { QuickCommandsProvider } from "./quick-commands/QuickCommandsContext";
 import QuickCommandsHost from "./quick-commands/QuickCommandsHost";
 import { requestQuickCommands } from "./quick-commands/events";
@@ -3703,8 +3702,6 @@ export default function App() {
     if (options?.rename !== false) setEditingId(ws.id);
   }, [workspaces]);
 
-  const [projectsOpen, setProjectsOpen] = useState(false);
-
   const openProject = async (project: TeamProject, attach: boolean) => {
     const list = workspacesRef.current;
     const existing = list.find((w) => !w.remote && hasWorkspaceFolder([w], project.folder, platform));
@@ -3718,13 +3715,15 @@ export default function App() {
       }
       handleActivateWorkspace(existing.id);
     }
-    setProjectsOpen(false);
   };
 
   const createWs = useCallback(async (groupId?: string) => {
     const path = await window.spark.dialog.openDirectory(activeWorkspace?.cwd || home);
-    if (path) await addWorkspaceAt(path, { groupId });
-  }, [activeWorkspace, home, addWorkspaceAt]);
+    if (!path) return;
+    const existing = workspacesRef.current.find((w) => !w.remote && hasWorkspaceFolder([w], path, platform));
+    if (existing) handleActivateWorkspace(existing.id);
+    else await addWorkspaceAt(path, { groupId });
+  }, [activeWorkspace, home, addWorkspaceAt, handleActivateWorkspace, platform]);
 
   // A folder picked by its path, in Quick Open or from the file manager: the
   // workspace already on it, or a new one, ready to use without a rename.
@@ -6896,7 +6895,6 @@ export default function App() {
     <QuickCommandsProvider value={quickCommandsApi}>
     <BindingTableProvider value={bindingTable}>
     {workspaceReview}
-    {projectsOpen && <ProjectPicker platform={platform} onClose={() => setProjectsOpen(false)} onOpen={openProject} />}
     <div
       className="studio-shell"
       data-docked-left={(!compactWorkbench && leftPanelVisible) || undefined}
@@ -6983,7 +6981,7 @@ export default function App() {
             onDeleteWorkspaceGroup={deleteWorkspaceGroup}
             onCloseEditor={handleCloseWorkspaceEditor}
             onCreate={createWs}
-            onOpenProject={() => setProjectsOpen(true)}
+            onOpenProject={openProject}
             onCreateRemote={handleCreateRemote}
             onCreateCopyBranch={handleCreateCopyBranch}
             onSplitChange={panels.setLeftSplit}
@@ -7154,7 +7152,7 @@ export default function App() {
             onDeleteWorkspaceGroup={deleteWorkspaceGroup}
             onCloseEditor={handleCloseWorkspaceEditor}
             onCreate={createWs}
-            onOpenProject={() => setProjectsOpen(true)}
+            onOpenProject={openProject}
             onCreateRemote={handleCreateRemote}
             onCreateCopyBranch={handleCreateCopyBranch}
             onSplitChange={panels.setRightSplit}

@@ -3,6 +3,8 @@ import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import type { FsEntry, GitFileStatus, GitStatus } from "@shared/types";
 import { statusColor, statusGlyph } from "./git/git-ui";
 import { ChevronIcon } from "./icons";
+import type { ProjectDocuments } from "@shared/project-catalog";
+import { WorkspaceIconGlyph } from "./workspace-icons";
 import FileNodeIcon from "./file-icons/LazyFileNodeIcon";
 import { InlineInput } from "./file-icons/InlineInput";
 import { basename, dirname } from "../path-utils";
@@ -265,6 +267,7 @@ function rememberFileTree(cwd: string, root: DirNode & { kind: "dir" }): void {
 }
 
 interface Props {
+  sharedFolder?: ProjectDocuments | null;
   cwd: string;
   activePath?: string | null;
   onOpenFile: (entry: FsEntry, options?: { preview?: boolean; toSide?: boolean }) => void;
@@ -328,6 +331,7 @@ interface MarqueeSelection {
 }
 
 export default function FileTree({
+  sharedFolder,
   cwd,
   activePath,
   onOpenFile,
@@ -1698,6 +1702,8 @@ export default function FileTree({
     return (
       <Row
         node={row.node}
+        sharedAvailable={sharedFolder && (row.node.entry.path === sharedFolder.shortcut ||
+          (variant === "external" && row.node.entry.path === sharedFolder.documents)) ? sharedFolder.available : undefined}
         depth={row.depth}
         externalRoot={variant === "external" && row.node.entry.path === cwd}
         active={row.node.entry.path === activePath}
@@ -2569,6 +2575,7 @@ const PlaceholderRow = React.memo(function PlaceholderRow({
 // Props for a single tree row. Declared as a named type so the custom
 // `React.memo` comparator below can be typed against it.
 interface RowProps {
+  sharedAvailable?: boolean;
   node: Node;
   depth: number;
   // The root row of an ATTACHED external folder — styled as a linked source
@@ -2610,6 +2617,7 @@ function rowPropsEqual(prev: RowProps, next: RowProps): boolean {
   return !(
     prev.node !== next.node ||
     prev.depth !== next.depth ||
+    prev.sharedAvailable !== next.sharedAvailable ||
     prev.externalRoot !== next.externalRoot ||
     prev.active !== next.active ||
     prev.selected !== next.selected ||
@@ -2639,6 +2647,7 @@ function rowPropsEqual(prev: RowProps, next: RowProps): boolean {
 const Row = React.memo(function Row({
   node,
   depth,
+  sharedAvailable,
   externalRoot = false,
   active,
   selected,
@@ -2743,7 +2752,17 @@ const Row = React.memo(function Row({
         {isDir && <ChevronIcon open={dirOpen} />}
       </span>
 
-      <FileNodeIcon name={node.entry.name} isDir={isDir} isOpen={dirOpen} />
+      {sharedAvailable === undefined ? (
+        <FileNodeIcon name={node.entry.name} isDir={isDir} isOpen={dirOpen} />
+      ) : (
+        <span role="img" aria-label={sharedAvailable ? "Shared folder available" : "Shared folder unavailable"}
+          title={sharedAvailable ? "Shared folder available locally. Changes affect the original files." : "Shared folder unavailable. Check your drive."}
+          style={{ display: "inline-flex", position: "relative", color: "var(--accent)" }}>
+          <WorkspaceIconGlyph icon="cloud" size={15} />
+          <span style={{ position: "absolute", bottom: 0, right: -1, width: 5, height: 5, borderRadius: "50%",
+            background: sharedAvailable ? "var(--success, #46b892)" : "var(--danger)" }} />
+        </span>
+      )}
 
       {renaming ? (
         <InlineInput
@@ -2770,7 +2789,7 @@ const Row = React.memo(function Row({
           {node.entry.name}
         </span>
       )}
-      {(externalRoot || node.entry.shortcutTo) && !renaming && (
+      {sharedAvailable === undefined && (externalRoot || node.entry.shortcutTo) && !renaming && (
         <span
           aria-hidden
           title={node.entry.shortcutTo ? `Opens ${node.entry.shortcutTo}. Changes affect the original folder.` : "Attached folder (outside the workspace)"}

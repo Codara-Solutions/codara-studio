@@ -15,6 +15,8 @@ import type { ChatStatusTone } from "./chat/timeline";
 import { statusToneColor, toneWantsAttention } from "./chat/timeline";
 import { PlusIcon, SparkIcon } from "./icons";
 import { agentClientLabel } from "../notifications/agent-worktree-toast";
+import type { ProjectCatalog, ProjectDocuments, TeamProject } from "@shared/project-catalog";
+import { WorkspaceSetup } from "./WorkspaceSetup";
 import FileTree from "./FileTree";
 import ExplorerFollowRow, { useExplorerRoot } from "./ExplorerFollowRow";
 import AnchoredMenu from "./chat/composer/AnchoredMenu";
@@ -231,7 +233,7 @@ interface RailProps {
   onCloseEditor: () => void;
   // Optional folder id: the new workspace lands inside that folder.
   onCreate: (groupId?: string) => void;
-  onOpenProject?: () => void;
+  onOpenProject?: (project: TeamProject, attach: boolean) => Promise<void>;
   // Opens the SSH connect dialog to add a remote (VPS) workspace, optionally
   // straight into a folder.
   onCreateRemote: (groupId?: string) => void;
@@ -387,15 +389,24 @@ function WorkspaceRail(props: RailProps) {
   const groupDragIdRef = useRef<string | null>(null);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
-  const [hasProjects, setHasProjects] = useState(false);
-  useEffect(() => {
-    if (!createMenuOpen) return;
-    let active = true;
-    void window.spark.projects.list().then(({ projects, error }) => {
-      if (active) setHasProjects(!!error || projects.length > 0);
-    }).catch(() => { if (active) setHasProjects(false); });
-    return () => { active = false; };
-  }, [createMenuOpen]);
+  const [catalog, setCatalog] = useState<ProjectCatalog | null>(null);
+  const menuRequest = useRef(0);
+  const closeCreateMenu = () => {
+    menuRequest.current++;
+    setCreateMenuOpen(false);
+    setCatalog(null);
+  };
+  const chooseLocal = () => {
+    closeCreateMenu();
+    onCreate();
+  };
+  const newWorkspace = async () => {
+    const request = ++menuRequest.current;
+    const list = await window.spark.projects.list().catch(() => null);
+    if (request !== menuRequest.current) return;
+    if (props.onOpenProject && list && (list.error || list.projects.length)) setCatalog(list);
+    else chooseLocal();
+  };
   const createBtnRef = useRef<HTMLButtonElement>(null);
   // The workspaces scroll container — passed to the rail's AnchoredMenus as
   // their flip boundary so a menu near the section's end opens upward instead
@@ -409,6 +420,42 @@ function WorkspaceRail(props: RailProps) {
     props.sourceRepo.activeFolder,
     props.sourceRepo.activeRepo,
   );
+  const projectRoot = !sections.includes("explorer") || props.activeWorkspace?.remote || props.activeWorkspace?.copyBranch
+    ? undefined : props.activeWorkspace?.cwd;
+  const [shared, setShared] = useState(() => new Map<string, ProjectDocuments>());
+  useEffect(() => {
+    if (!projectRoot || explorerRoot.root !== projectRoot) return;
+    let version = 0;
+    let watching = false;
+    let pending: number | undefined;
+    const refresh = async () => {
+      const current = ++version;
+      const info = await window.spark.projects.documents(projectRoot).catch(() => null);
+      if (current !== version) return;
+      watching = !!info;
+      setShared((previous) => {
+        const old = previous.get(projectRoot);
+        if (old?.documents === info?.documents && old?.available === info?.available && old?.shortcut === info?.shortcut) return previous;
+        const next = new Map(previous);
+        if (info) next.set(projectRoot, info);
+        else next.delete(projectRoot);
+        return next;
+      });
+    };
+    void refresh();
+    window.addEventListener("focus", refresh);
+    const unsubscribe = window.spark.fs.onChanged(({ root, dirs }) => {
+      if (!watching || root !== projectRoot || !dirs.includes(root)) return;
+      window.clearTimeout(pending);
+      pending = window.setTimeout(refresh, 150);
+    });
+    return () => {
+      version++;
+      window.clearTimeout(pending);
+      window.removeEventListener("focus", refresh);
+      unsubscribe();
+    };
+  }, [projectRoot, explorerRoot.root]);
   // A workspace being named (a new one, a rename) is named in the list.
   useEffect(() => {
     if (props.editingId) setRailView("workspaces");
@@ -994,55 +1041,45 @@ function WorkspaceRail(props: RailProps) {
                   <RailIconButton
                     ref={createBtnRef}
                     title="New…"
-                    onClick={() => setCreateMenuOpen((o) => !o)}
+                    onClick={() => createMenuOpen ? closeCreateMenu() : setCreateMenuOpen(true)}
                   >
                     <PlusIcon size={11} />
                   </RailIconButton>
                   <AnchoredMenu
                     anchorRef={createBtnRef}
                     open={createMenuOpen}
-                    onClose={() => setCreateMenuOpen(false)}
+                    onClose={closeCreateMenu}
                     className="spark-menu"
-                    role="menu"
-                    ariaLabel="Create"
+                    role={catalog ? "dialog" : "menu"}
+                    ariaLabel={catalog ? "New workspace" : "Create"}
                     placement="below"
                     boundaryRef={wsScrollRef}
                     align="end"
                   >
-                    <div style={{ minWidth: 200, padding: 4, display: "grid", gap: 2 }}>
-                      <RowMenuItem
-                        label="New workspace…"
-                        onClick={() => {
-                          setCreateMenuOpen(false);
-                          onCreate();
-                        }}
-                      />
-                      {hasProjects && props.onOpenProject && (
+                    {catalog && props.onOpenProject ? (
+                      <WorkspaceSetup catalog={catalog} onBack={() => setCatalog(null)}
+                        onLocal={chooseLocal} onOpen={props.onOpenProject} onClose={closeCreateMenu} />
+                    ) : (
+                      <div style={{ minWidth: 200, padding: 4, display: "grid", gap: 2 }}>
+                        <RowMenuItem label="New workspace…" onClick={() => void newWorkspace()} />
                         <RowMenuItem
-                          label="Open team project…"
+                          label="New folder"
                           onClick={() => {
-                            setCreateMenuOpen(false);
-                            props.onOpenProject?.();
+                            closeCreateMenu();
+                            // The new folder is named in the list, so show it.
+                            setRailView("workspaces");
+                            setEditingGroupId(props.onCreateWorkspaceGroup());
                           }}
                         />
-                      )}
-                      <RowMenuItem
-                        label="New folder"
-                        onClick={() => {
-                          setCreateMenuOpen(false);
-                          // The new folder is named in the list, so show it.
-                          setRailView("workspaces");
-                          setEditingGroupId(props.onCreateWorkspaceGroup());
-                        }}
-                      />
-                      <RowMenuItem
-                        label="New remote workspace (SSH)…"
-                        onClick={() => {
-                          setCreateMenuOpen(false);
-                          props.onCreateRemote();
-                        }}
-                      />
-                    </div>
+                        <RowMenuItem
+                          label="New remote workspace (SSH)…"
+                          onClick={() => {
+                            closeCreateMenu();
+                            props.onCreateRemote();
+                          }}
+                        />
+                      </div>
+                    )}
                   </AnchoredMenu>
                 </>
               }
@@ -1241,6 +1278,7 @@ function WorkspaceRail(props: RailProps) {
       case "explorer": {
         const ws = props.activeWorkspace;
         const cwd = explorerRoot.root;
+        const docs = cwd && cwd === projectRoot ? shared.get(cwd) : null;
         if (!cwd || !ws) {
           return (
             <>
@@ -1266,6 +1304,7 @@ function WorkspaceRail(props: RailProps) {
               // effect already resets internal state, this just guarantees no
               // stale scroll or partial mutation survives a fast switch.
               key={cwd}
+              sharedFolder={docs}
               cwd={cwd}
               activePath={props.activePath}
               onOpenFile={props.onOpenFileEntry}
@@ -1293,7 +1332,10 @@ function WorkspaceRail(props: RailProps) {
                 Explorer section's collapse state. No gitStatus — decorations
                 would resolve against the wrong repo root. The divider above
                 each tree drags its height; the choice persists per folder. */}
-            {(ws.extraFolders ?? []).map((folder) => (
+            {/* Keep the original root available to open tabs and restore its panel if the shortcut disappears. */}
+            {(ws.extraFolders ?? []).filter((folder) =>
+              !(docs?.available && docs.shortcut && docs.documents === folder)
+            ).map((folder) => (
               <React.Fragment key={folder}>
                 {!collapsed.explorer && (
                   <ResizeHandle
@@ -1351,6 +1393,7 @@ function WorkspaceRail(props: RailProps) {
                 )}
                 <FileTree
                   cwd={folder}
+                  sharedFolder={docs}
                   variant="external"
                   activePath={props.activePath}
                   onOpenFile={props.onOpenFileEntry}

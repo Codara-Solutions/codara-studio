@@ -1,6 +1,6 @@
-import { lstat, mkdir, open, realpath } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { ProjectCatalog, ProjectResult, TeamProject } from "@shared/project-catalog";
+import { lstat, mkdir, open, readdir, readlink, realpath } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { ProjectCatalog, ProjectDocuments, ProjectResult, TeamProject } from "@shared/project-catalog";
 import { codaraHome } from "./codara-home";
 import { runGit } from "./git-exec";
 
@@ -65,6 +65,13 @@ export async function projectCatalog(): Promise<ProjectCatalog> {
   }
 }
 
+function entryAt(path: string) {
+  return lstat(path).catch((error) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+}
+
 async function directory(path: string): Promise<boolean> {
   const info = await lstat(path);
   return info.isDirectory() && relative(path, await realpath(path)) === "";
@@ -72,33 +79,72 @@ async function directory(path: string): Promise<boolean> {
 
 async function matchesRepository(project: TeamProject): Promise<boolean> {
   if (!project.repository) return true;
-  const { stdout } = await runGit(project.folder, ["config", "--local", "--get", "remote.origin.url"]);
-  return stdout.trim() === project.repository && await directory(join(project.folder, ".git"));
+  if (!await directory(join(project.folder, ".git"))) return false;
+  const { stdout } = await runGit(project.folder, ["--git-dir=.git", "config", "--local", "--get-all", "remote.origin.url"]);
+  return stdout.trim() === project.repository;
 }
 
-export async function projectContext(cwd: string, agentCwd?: string): Promise<TeamProject | null> {
+function contains(parent: string, folder: string): boolean {
+  const path = relative(parent, folder);
+  return path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
+}
+
+export async function projectContext(cwd: string, agentCwd = cwd): Promise<TeamProject | null> {
   try {
     const { projects } = await projectCatalog();
-    const project = projects.find((item) => relative(item.folder, cwd) === "");
-    if (!project || !await directory(project.folder)) return null;
-    if (agentCwd !== undefined) {
-      const current = await realpath(agentCwd);
-      const containing = projects.filter(({ folder }) => {
-        const path = relative(folder, current);
-        return path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
-      });
-      if (!containing.includes(project) || containing.some(({ folder }) => folder.length > project.folder.length)) return null;
-      // A repository inside a shared project folder has its own memory.
-      for (let dir = current; relative(project.folder, dir); dir = dirname(dir)) {
-        if (await lstat(join(dir, ".git")).catch((error) => {
-          if (error.code !== "ENOENT") throw error;
-          return null;
-        })) return null;
-      }
+    const root = local(cwd);
+    const current = local(agentCwd);
+    if (!contains(root, current)) return null;
+    // The nearest entry wins even if it has no memory or fails verification.
+    const project = projects.filter(({ folder }) => contains(folder, current))
+      .sort((a, b) => b.folder.length - a.folder.length)[0];
+    if (!project) return null;
+    const workspace = projects.find(({ folder }) => relative(folder, root) === "");
+    if (workspace !== project) {
+      if (workspace?.repository) return null;
+      // An unscoped hub may contain a declared client folder. Do not
+      // switch between two client scopes by walking into a subdirectory.
+      if (!project.repository && (workspace?.scope || relative(project.folder, current))) return null;
+    }
+
+    for (const folder of new Set([root, current, project.folder])) {
+      if (!await directory(folder)) return null;
+    }
+    // A Git boundary anywhere else on the path (including a worktree
+    // pointer) makes the workspace or agent belong to a different checkout.
+    const top = contains(root, project.folder) ? root : project.folder;
+    for (let dir = current; ; dir = dirname(dir)) {
+      const expectedCheckout = project.repository && relative(project.folder, dir) === "";
+      if (!expectedCheckout && await entryAt(join(dir, ".git"))) return null;
+      if (!relative(top, dir)) break;
     }
     if (await matchesRepository(project)) return project;
   } catch { /* Missing or replaced folders have no binding. */ }
   return null;
+}
+
+// Resolve only direct entries in a configured folder. A matching name alone
+// cannot establish that an attached root and a shortcut are the same folder.
+export async function projectDocuments(cwd: string): Promise<ProjectDocuments | null> {
+  const { projects } = await projectCatalog();
+  if (typeof cwd !== "string" || !isAbsolute(cwd)) return null;
+  const project = projects.find(({ folder }) => !relative(folder, cwd));
+  if (!project?.documents) return null;
+  const { folder, documents } = project;
+  const available = await directory(documents).catch(() => false);
+  const result = { documents, available };
+  if (!await directory(folder).catch(() => false)) return result;
+  if (available && !relative(dirname(documents), folder)) return { ...result, shortcut: join(cwd, basename(documents)) };
+  for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
+    if (!entry.isSymbolicLink()) continue;
+    const shortcut = join(cwd, entry.name);
+    const target = await realpath(shortcut).catch(async () => {
+      const link = await readlink(shortcut).catch(() => null);
+      return link && resolve(folder, link);
+    });
+    if (target && !relative(documents, target)) return { ...result, shortcut };
+  }
+  return result;
 }
 
 export async function prepareProject(selection: TeamProject, confirm?: string, attach = false): Promise<ProjectResult> {
@@ -114,10 +160,7 @@ export async function prepareProject(selection: TeamProject, confirm?: string, a
     if (attach && documents && !await directory(documents).catch(() => false)) {
       return { error: "Documents are unavailable. Reconnect the drive or uncheck Documents to continue." };
     }
-    const exists = await lstat(folder).catch((e) => {
-      if (e.code === "ENOENT") return null;
-      throw e;
-    });
+    const exists = await entryAt(folder);
     const action = exists ? "open" : repository ? "clone" : "create";
     if (!exists && !repository && !project.create) return { error: "The project folder is missing. Check its location." };
     if (exists && (!await directory(folder) || !await matchesRepository(project).catch(() => false))) {
@@ -128,8 +171,7 @@ export async function prepareProject(selection: TeamProject, confirm?: string, a
     if (!exists) {
       for (const entry of projects) {
         if (!entry.documents) continue;
-        const path = relative(entry.documents, folder);
-        if (!isAbsolute(path) && path !== ".." && !path.startsWith(".." + sep)) return { error: "Choose a folder outside shared documents." };
+        if (contains(entry.documents, folder)) return { error: "Choose a folder outside shared documents." };
       }
       if (repository) {
         await runGit(parent, ["-c", "protocol.allow=never", "-c", "protocol.https.allow=always",

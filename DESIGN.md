@@ -2613,3 +2613,12 @@ rotate or a key for this row (none is bound, so none is shown).
   browser pane's; `scripts/test-editor-view.cjs` and
   `scripts/test-file-views.cjs` the saved field;
   `tests/e2e/viewer-html-sizes.spec.ts` runs it in the built app.
+
+## New workspace
+
+Keep optional project setup in the existing + menu. Use one local folder
+action and a searchable list of names with a quiet type label. Reserve
+paths and memory details for the selected project. Keep the system folder
+chooser one click away for people without a catalog. In Explorer, a cloud
+and a small availability dot identify shared documents. Show one tree per
+destination and keep unrelated attachments separate.
