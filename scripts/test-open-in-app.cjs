@@ -293,7 +293,7 @@ async function main() {
       assert.match(pane, /const offerOpenInApp = !isRemotePath\(path\) && openInAppAllowed\(path\);/);
       assert.equal((pane.match(/openInApp: offerOpenInApp \? openInApp : (undefined|null)/g) ?? []).length, 3, "code, documents and the viewers' tab");
       const ipc = fs.readFileSync(path.join(SRC, "main", "ipc.ts"), "utf8");
-      assert.match(ipc, /handle\("fs:openInDefaultApp", async \(_e, path: unknown\): Promise<OpenInAppResult> =>\s*openInDefaultApp\(path, \{ open: \(target\) => shell\.openPath\(target\), gate: assertAllowedReadPathResolved \}\)/);
+      assert.match(ipc, /handle\("fs:openInDefaultApp", async \(_e, path: unknown\): Promise<OpenInAppResult> => \{\s*const \{ openInDefaultApp \} = await import\("\.\/open-in-app"\);\s*return openInDefaultApp\(path, \{ open: \(target\) => shell\.openPath\(target\), gate: assertAllowedReadPathResolved \}\)/);
       // The only shell.openPath on a file goes through the check; the other is reveal's folder.
       assert.equal((ipc.match(/shell\.openPath\(/g) ?? []).length, 2);
     });

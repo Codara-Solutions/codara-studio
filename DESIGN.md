@@ -11,7 +11,7 @@ details open on a press, in place (the Catch-up panel's Finished is the model).
 
 ## Catch-up by request (Studio Next preview, 2026-12-14)
 
-Etienne chose B. Keep unanswered questions and pins first. Pair each request
+Keep unanswered questions and pins first. Pair each request
 with its latest update, checks and links. Emphasize the newest answer, use a
 quiet inset for the preceding request, and reveal older requests or steps
 three at a time. Show a link by
@@ -911,8 +911,7 @@ finished.
 
 ## Agents tab (2026-12-18)
 
-**B, Icons only.** Etienne chose B after comparing the workspace colors,
-neutral labels and tree layouts in Dracula and Graphite. The Workspaces
+**Icons only.** The Workspaces
 folders set the background and spacing for each status. Group sessions
 by workspace within Needs you, Working, Done and Settled. Settled starts
 folded.
@@ -1050,8 +1049,7 @@ Worktrees, Remove merged worktrees on their own** turns it off (on by default).
 
 ## Starting an agent session (2026-12)
 
-The New session dialog uses the Resume surface and typography. Etienne picked
-layout A for the launcher on 13 December. Agent buttons sit above a search
+The New session dialog uses the Resume surface and typography. Agent buttons sit above a search
 across conversation titles and messages. The scope starts at Workspace, with
 Project and All alongside it. The tab strip's plus menu opens a terminal or
 a browser. Auto opens the automation list directly.

@@ -337,20 +337,12 @@ const api = {
     // Main-side clients such as the `cora` CLI can create a workspace while
     // the renderer is already open. Push the authoritative state immediately
     // so the new Cora session appears without requiring an app restart.
-    onChanged: (handler: (state: AppState) => void): (() => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, state: AppState) => handler(state);
-      ipcRenderer.on("state:changed", listener);
-      return () => ipcRenderer.off("state:changed", listener);
-    },
+    onChanged: (handler: (state: AppState) => void) => onPayload("state:changed", handler),
   },
   workspace: {
     // An agent created or removed a worktree through the Codara Studio MCP.
     // The rail itself follows state:changed; this only carries the toast.
-    onAgentEvent: (handler: (event: AgentWorktreeEvent) => void): (() => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, payload: AgentWorktreeEvent) => handler(payload);
-      ipcRenderer.on("workspace:agentEvent", listener);
-      return () => ipcRenderer.off("workspace:agentEvent", listener);
-    },
+    onAgentEvent: (handler: (event: AgentWorktreeEvent) => void) => onPayload("workspace:agentEvent", handler),
   },
   settings: {
     load: (): Promise<AppSettings> => ipcRenderer.invoke("settings:load"),
@@ -821,11 +813,7 @@ const api = {
     revealInOS: (path: string): Promise<void> => ipcRenderer.invoke("fs:revealInOS", path),
     // Opens the file in the system's app for its type; main refuses anything that could run.
     openInDefaultApp: (path: string): Promise<OpenInAppResult> => ipcRenderer.invoke("fs:openInDefaultApp", path),
-    onChanged: (handler: FsChangeHandler): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, event: FsChangeEvent) => handler(event);
-      ipcRenderer.on("fs:changed", listener);
-      return () => ipcRenderer.off("fs:changed", listener);
-    },
+    onChanged: (handler: FsChangeHandler) => onPayload("fs:changed", handler),
   },
   git: {
     status: (cwd: string): Promise<GitStatus> => ipcRenderer.invoke("git:status", cwd),
@@ -868,14 +856,7 @@ const api = {
     fetch: (cwd: string): Promise<GitOpResult> => ipcRenderer.invoke("git:fetch", cwd),
     // Main→renderer push: the background auto-fetcher moved remote refs for
     // the listed workspace roots (see git-auto-fetch.ts).
-    onRemoteUpdated: (
-      handler: (payload: GitRemoteUpdatedPayload) => void,
-    ): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, payload: GitRemoteUpdatedPayload) =>
-        handler(payload);
-      ipcRenderer.on("git:remote-updated", listener);
-      return () => ipcRenderer.off("git:remote-updated", listener);
-    },
+    onRemoteUpdated: (handler: (payload: GitRemoteUpdatedPayload) => void) => onPayload("git:remote-updated", handler),
     undoLastCommit: (cwd: string): Promise<GitOpResult> =>
       ipcRenderer.invoke("git:undoLastCommit", cwd),
     checkout: (cwd: string, ref: string): Promise<GitOpResult> =>
@@ -1404,12 +1385,7 @@ const api = {
       ipcRenderer.invoke("agentSession:latestStart", { paneId }),
     // Live SessionStart events, fired as Claude sessions start / resume /
     // clear inside Codara panes. Returns an unsubscribe.
-    onStarted: (handler: (rec: AgentSessionStartRecord) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, rec: AgentSessionStartRecord) =>
-        handler(rec);
-      ipcRenderer.on("agentSession:started", listener);
-      return () => ipcRenderer.off("agentSession:started", listener);
-    },
+    onStarted: (handler: (rec: AgentSessionStartRecord) => void) => onPayload("agentSession:started", handler),
   },
   terminalState: {
     /**
@@ -1489,11 +1465,7 @@ const api = {
     // Hide the window to the system tray without quitting (close-to-tray).
     setTitleBarTheme: (theme: { color: string; symbolColor: string }): Promise<void> =>
       ipcRenderer.invoke("window:setTitleBarTheme", theme),
-    onStateChanged: (handler: WindowStateHandler): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, state: { maximized: boolean }) => handler(state);
-      ipcRenderer.on("window:state-changed", listener);
-      return () => ipcRenderer.off("window:state-changed", listener);
-    },
+    onStateChanged: (handler: WindowStateHandler) => onPayload("window:state-changed", handler),
     // Fired by the tray menu's "Open Automations" item and the global
     // CommandOrControl+Shift+A accelerator so the renderer can switch to the
     // Automations view. Returns an unsubscribe function.
@@ -1752,11 +1724,7 @@ const api = {
     // Subscribe to electron-updater lifecycle events. The returned function
     // unsubscribes the listener; callers should invoke it in a useEffect
     // cleanup so the banner component doesn't leak listeners on remount.
-    onEvent: (handler: UpdaterEventHandler): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, event: UpdaterEvent) => handler(event);
-      ipcRenderer.on("updater:event", listener);
-      return () => ipcRenderer.off("updater:event", listener);
-    },
+    onEvent: (handler: UpdaterEventHandler) => onPayload("updater:event", handler),
     // Triggered by the "Restart and install" button after the
     // update-downloaded event. Main quits and runs the installer, or first
     // waits while an agent is in the middle of a turn.

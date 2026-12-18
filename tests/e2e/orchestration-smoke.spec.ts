@@ -365,9 +365,12 @@ test("settings dialog saves default terminal, OpenRouter, commit, and inline set
     await expect(page.getByText("No OpenAI account yet.")).toBeVisible();
     await expect(page.getByText("ChatGPT Plus / Pro", { exact: true })).toHaveCount(0);
     await expect(page.getByText("Claude Pro / Max", { exact: true })).toHaveCount(0);
-    await expect(page.getByText(/Antigravity uses the Google login.*Pi can add active ChatGPT and SuperGrok/)).toHaveCount(0);
+    const piAccounts = page.getByText(/Pi can follow Studio.*Claude Code, Codex and Grok accounts/);
+    await expect(piAccounts).toHaveCount(0);
     await clickAttached(page.getByRole("button", { name: "How switching works" }));
-    await expect(page.getByText(/Antigravity uses the Google login.*Pi can add active ChatGPT and SuperGrok/)).toBeVisible();
+    await expect(piAccounts).toBeVisible();
+    await expect(piAccounts).toContainText("Gemini in Pi uses a separate Google AI Ultra connection");
+    await expect(piAccounts).toContainText("Antigravity’s login signs it out across this computer");
     await expect(page.getByText(/Running Claude Code sessions switch on their next request/)).toBeVisible();
     await expect(page.getByText(/New Codex sessions use the new account/)).toBeVisible();
     // The fake OAuth strings deliberately cannot pass the current provider
