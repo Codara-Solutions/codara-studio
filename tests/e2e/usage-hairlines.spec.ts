@@ -53,7 +53,7 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
     // One plain sentence, and the faint part drawn to the forecast end.
     await expect(claudeLine).toHaveAttribute(
       "title",
-      /^Claude · Main: 5-hour at 0%, ends around 35% when it resets at \d\d:\d\d\.$/,
+      /^Claude · Main: 5-hour at 0%, ends around 35% when it resets at (?:tomorrow )?\d\d:\d\d\.$/,
     );
     await expect(claudeLine.locator(".usage-hairline__ahead")).toHaveAttribute("style", /width: 35%/);
     // No text chips and no Usage opener beside the lines: the panel has "Usage details".
@@ -75,7 +75,7 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
     const claude = panel.locator('.usage-prov[data-provider="anthropic"]');
     await expect(claude.locator(".usage-prov__acct")).toHaveText("Main");
     const fiveHour = claude.locator('.usage-limit[data-limit="five_hour"]');
-    await expect(fiveHour.locator(".usage-limit__lab")).toHaveText(/^5-hourresets \d\d:\d\d$/);
+    await expect(fiveHour.locator(".usage-limit__lab")).toHaveText(/^5-hourresets (?:tomorrow )?\d\d:\d\d$/);
     await expect(fiveHour.locator(".usage-limit__now")).toHaveText("0%");
     await expect(fiveHour.locator(".usage-limit__end")).toHaveText("35%at reset");
     await expect(fiveHour.locator(".usage-limit__ring")).toHaveCount(1);
@@ -136,7 +136,7 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
     await expect(claudeLine).toHaveAttribute("data-risk", "true");
     await expect(claudeLine).toHaveAttribute(
       "title",
-      /^Claude · Main runs out at \d\d:\d\d, 2h 50m before the 5-hour limit resets\.$/,
+      /^Claude · Main runs out at (?:tomorrow )?\d\d:\d\d, 2h 50m before the 5-hour limit resets\.$/,
     );
     await expect(page.locator('[data-usage-hairline][data-provider="openai-codex"]')).toHaveAttribute("data-risk", "true");
     const red = await claudeLine.evaluate((el) => getComputedStyle(el).color);
@@ -157,10 +157,10 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
     const busyFive = claude.locator('.usage-limit[data-limit="five_hour"]');
     await expect(busyFive).toHaveAttribute("data-outlook", "out");
     await expect(busyFive.locator(".usage-limit__now")).toHaveText("82%");
-    await expect(busyFive.locator(".usage-limit__end")).toHaveText(/^out \d\d:\d\d2h 50m early$/);
+    await expect(busyFive.locator(".usage-limit__end")).toHaveText(/^out (?:tomorrow )?\d\d:\d\d2h 50m early$/);
     await expect(claude.locator('.usage-limit[data-limit="limit_fable"] .usage-limit__end')).toHaveText("30%at reset");
     await expect(claude.locator(".usage-nudge")).toHaveText(/^Main 2 has 98% left\. Use it for new sessions\.Switch$/);
-    await expect(chatgpt.locator('.usage-limit[data-limit="secondary"] .usage-limit__end')).toHaveText(/^out \w{3} \d\d:\d\d3d 21h early$/);
+    await expect(chatgpt.locator('.usage-limit[data-limit="secondary"] .usage-limit__end')).toHaveText(/^out (?:tomorrow|\w{3}) \d\d:\d\d3d 21h early$/);
 
     // A reset is spent only after the question, which names the reset.
     await resets.getByRole("button", { name: "Use a reset" }).click();
