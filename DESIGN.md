@@ -44,6 +44,11 @@ these styles in file previews so Chat keeps its compact spacing.
 
 ## Workspace icons and tabs (2026-12-14)
 
+Use recognizable outlines for common kinds of work. Draw them on the
+same 24-unit grid as the existing glyphs and check them at sidebar size.
+Give the icon picker search terms for the activity as well as the object.
+For example, searching for trading finds the candlesticks.
+
 All nine palettes share the layout of soft charcoal Graphite. The two
 sidebars and tabs share one row with the desktop controls. System meters,
 Keep Awake and account usage sit in the status bar and open upward.

@@ -34,7 +34,8 @@ async function load() {
   };
   const moves = await bundle(["src", "renderer", "src", "components", "rail", "railFamilyMoves.ts"], "moves");
   const order = await bundle(["src", "renderer", "src", "components", "jump", "rail-order.ts"], "rail-order");
-  return { moves, order, cleanup: () => fs.rmSync(temp, { recursive: true, force: true }) };
+  const { workspaceAction } = await bundle(["src", "renderer", "src", "components", "rail", "workspaceAction.ts"], "actions");
+  return { moves, order, workspaceAction, cleanup: () => fs.rmSync(temp, { recursive: true, force: true }) };
 }
 
 const project = (id, cwd, extra = {}) => ({ id, name: id, cwd, color: "#111111", workers: [], ...extra });
@@ -177,12 +178,44 @@ test("rail-position shortcuts count rows as before; a repaired order counts as t
   assert.deepEqual(ids(order.workspaceRailSequence(repaired.workspaces, groups, repaired.railOrder)), ["garden", "parser", "notes", "shop"]);
 });
 
+test("workspace tools preserve worktrees, reject stale approval and respect group colors", ({ workspaceAction }) => {
+  let state = {
+    workspaces: [garden, parser, notes, { ...shop, groupId: "g" }],
+    workspaceGroups: [{ id: "g", name: "Group", color: "#ff8800", collapsed: false }],
+    workspaceRailOrder: ["garden", "parser", "notes", "g"],
+  };
+  const run = request => workspaceAction(state, request, "linux", next => { state = next; });
+  const apply = request => run({ ...request, approved: run(request).snapshot, until: Date.now() + 1000 });
+  const move = { action: "update", id: "garden", groupId: "g", beforeId: "shop", icon: "candidate" };
+  const preview = run(move);
+  assert.equal(state.workspaces[0].groupId, undefined);
+  assert.throws(() => run({ ...move, approved: preview.snapshot, until: 0 }), /expired/);
+  assert.throws(() => run({ ...move, id: "parser" }), /parent/);
+  assert.throws(() => run({ ...move, beforeId: "notes" }), /destination/);
+  assert.throws(() => run({ ...move, icon: "<svg>" }), /Unknown icon/);
+  assert.throws(() => run({ ...move, color: "#aa3333" }), /folder color/);
+  assert.throws(() => run({ action: "create", id: "fresh", name: "Fresh", path: garden.cwd }), /already/);
+  apply({ action: "updateGroup", id: "g", beforeId: "garden", color: "#abcdef", name: "Tools" });
+  assert.throws(() => run({ ...move, approved: preview.snapshot, until: Date.now() + 1000 }), /changed/);
+  apply(move);
+  assert.deepEqual(ids(state.workspaces.filter(w => w.groupId === "g")), ["garden", "parser", "shop"]);
+  assert.deepEqual(state.workspaceRailOrder, ["g", "notes"]);
+  apply({ action: "update", id: "garden", groupId: "", beforeId: "g" });
+  assert.deepEqual(state.workspaceRailOrder, ["garden", "parser", "g", "notes"]);
+  const publicRows = run({ action: "list" });
+  assert.equal(publicRows.workspaces.find(w => w.id === "garden").icon, "candidate");
+  assert.ok(!JSON.stringify(publicRows).includes(garden.cwd));
+  const icons = run({ action: "icons" }).icons;
+  assert.equal(icons.length, new Set(ids(icons)).size);
+  assert.ok(run({ action: "icons", query: "hiring" }).icons.some(i => i.id === "candidate"));
+});
+
 (async () => {
-  const { moves, order, cleanup } = await load();
+  const { moves, order, workspaceAction, cleanup } = await load();
   let failed = 0;
   for (const { name, fn } of TESTS) {
     try {
-      await fn({ moves, order });
+      await fn({ moves, order, workspaceAction });
       console.log(`PASS ${name}`);
     } catch (err) {
       failed += 1;

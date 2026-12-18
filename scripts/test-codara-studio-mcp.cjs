@@ -92,10 +92,12 @@ const STUDIO_TOOLS = [...PREVIEW_TOOLS, ...TERMINAL_TOOLS, ...WHITEBOARD_TOOLS, 
 // The workspace's task list and inbox: a terminal agent and Cora's manager
 // file into it; chat workers report to their manager instead.
 const TASK_TOOLS = ["codara_task_add", "codara_task_update", "codara_task_list", "codara_inbox_add"];
+const hasWorkspaceTool = ["linux", "darwin"].includes(process.platform);
 const TERMINAL_STUDIO_TOOLS = [
   ...PREVIEW_TOOLS,
   ...TERMINAL_TOOLS,
   "codara_notify_user",
+  ...(hasWorkspaceTool ? ["codara_workspace"] : []),
   "codara_workspace_status",
   ...TASK_TOOLS,
   ...WORKTREE_TOOLS,
@@ -148,7 +150,8 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // so the removal dialog shows the rule the user approved; studio by 400 for
 // codara_catch_up_read, about 380, so an agent can see what the user already
 // acknowledged before it repeats it). Pins, inbox and owned cleanup fit within that budget.
-const LIST_BUDGET = { studio: 40_550, run: 39_000, worker: 35_000, execute: 104_950, automation: 69_000 };
+// The terminal roster adds the workspace rail's actions and arguments.
+const LIST_BUDGET = { studio: 41_550, run: 39_000, worker: 35_000, execute: 104_950, automation: 69_000 };
 const EXECUTE_TOOLS = [
   "codara_spawn_terminals",
   "codara_spawn_workers",
@@ -264,6 +267,7 @@ function stdioSession(extraEnv = {}) {
   });
   return {
     messages,
+    pid: child.pid,
     send(msg) {
       child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
     },
@@ -336,6 +340,15 @@ function sortedEqual(actual, expected, label) {
     }
     fs.unlinkSync(path.join(HOME, "projects.json"));
     sortedEqual(studio.tools, TERMINAL_STUDIO_TOOLS, "studio (unset SPARK_MCP_MODE) roster mismatch");
+    const workspaceTool = studio.definitions.find((tool) => tool.name === "codara_workspace");
+    if (hasWorkspaceTool) {
+      assert.deepEqual(workspaceTool.inputSchema.properties.action.enum, ["list", "icons", "create", "update", "createGroup", "updateGroup"]);
+      assert.deepEqual(workspaceTool.inputSchema.required, ["action"]);
+      assert.equal(workspaceTool.inputSchema.additionalProperties, false);
+    }
+    for (const [mode, env] of [[undefined, { SPARK_AGENT_CAPABILITY: "scoped" }], ["script", {}], [undefined, { CODARA_PI_PROJECT_POLICY: "untrusted-pull-request" }]]) {
+      assert.ok(!(await listTools(mode, env)).tools.includes("codara_workspace"));
+    }
     assert.strictEqual(studio.init.protocolVersion, "2025-06-18", "initialize echoes a supported client version");
     assert.match(studio.init.instructions, /codara_terminal_run/, "initialize carries shared tool guidance");
     assert.match(studio.init.instructions, /codara_notify_user/);
@@ -1145,6 +1158,28 @@ function sortedEqual(actual, expected, label) {
     assert.match(noChat.content[0].text, /only works inside a Cora chat/);
     delete require.cache[require.resolve(SERVER)];
     const terminalAgentBridge = require(SERVER);
+    assert.ok(!terminalAgentBridge.listTools().some((tool) => tool.name === "codara_workspace"));
+    await assert.rejects(terminalAgentBridge.callToolByName("codara_workspace", { action: "list" }), /unknown tool/);
+    // Codex can clear the pane environment. Studio can still locate the
+    // calling process by PID. User-supplied caller fields cannot select it.
+    for (const pane of hasWorkspaceTool ? ["pane-caller", ""] : []) {
+      const session = stdioSession({ SPARK_AGENT_PANE_ID: pane, SPARK_PANE_ID: "" });
+      try {
+        session.send({ id: 1, method: "tools/call", params: { name: "codara_workspace", arguments: {
+          action: "update", id: "ws-2", groupId: "", beforeId: "", callerPaneId: "other", callerPid: 1, workspaceId: "other",
+        } } });
+        const reply = await session.next((msg) => msg.id === 1);
+        assert.ok(reply.result && !reply.result.isError);
+        const call = received.at(-1);
+        assert.equal(call.method, "workspace.action");
+        assert.deepEqual(call.params, {
+          action: "update", id: "ws-2", groupId: "", beforeId: "", callerPid: session.pid,
+          ...(pane ? { callerPaneId: pane } : {}), callerClient: "agent",
+        });
+      } finally {
+        session.close();
+      }
+    }
     fs.writeFileSync(path.join(HOME, "projects.json"), JSON.stringify({ version: 1, projects: [] }));
     if (["linux", "darwin"].includes(process.platform)) {
       assert.ok(terminalAgentBridge.listTools().some((tool) => tool.name === projectTool));

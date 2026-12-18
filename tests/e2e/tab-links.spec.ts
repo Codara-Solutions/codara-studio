@@ -235,6 +235,59 @@ async function startAgent(
   };
 }
 
+test("workspace MCP organizes the live sidebar only after consent", async () => {
+  test.skip(process.platform !== "linux", "Verify the socket owner in a Linux agent pane");
+  test.setTimeout(60_000);
+  const fixture = await setup();
+  let app: ElectronApplication | null = null;
+  try {
+    const launched = await fixture.launch();
+    app = launched.app;
+    const paneId = await agentPane(fixture, "Agent");
+    const agent = await startAgent(fixture, paneId, "claude", { background: false });
+    const hooks = join(fixture.home, "hooks");
+    await mkdir(hooks, { recursive: true });
+    await writeFile(join(hooks, "workspace-agent.json"), JSON.stringify({
+      hookName: "SessionStart", timestamp: new Date().toISOString(), paneId,
+      payload: { session_id: "c08d168d-968a-4a56-a59b-31bc31a0aa1f", source: "startup", cwd: fixture.cwd },
+    }));
+    await expect.poll(() => launched.page.evaluate(async () =>
+      (await window.spark.agentBoard.activity()).some(p => p.runtime === "claude" && !!p.conversationId),
+    ), { timeout: 15_000 }).toBe(true);
+    const act = (args: Record<string, unknown>) => agent.call("codara_workspace", args);
+    const initial = await act({ action: "list" });
+    expect(initial.workspaces).toHaveLength(1);
+    expect(JSON.stringify(initial)).not.toContain(fixture.cwd);
+    expect((await act({ action: "icons", query: "trading" })).icons).toContainEqual(expect.objectContaining({ id: "candles" }));
+    await app.evaluate(({ dialog }) => {
+      let first = true;
+      dialog.showMessageBox = (async (_win: unknown, options: { detail?: string }) => {
+        if (!options?.detail) throw new Error("Missing workspace preview");
+        const response = first ? 0 : 1;
+        first = false;
+        return { response, checkboxChecked: false };
+      }) as typeof dialog.showMessageBox;
+    });
+    const folder = { action: "createGroup", name: "Design" };
+    expect(await act(folder)).toMatchObject({ ok: false, reason: "cancelled" });
+    expect((await act({ action: "list" })).groups).toHaveLength(0);
+    const { id } = await act(folder);
+    expect(id).toBeTruthy();
+    await act({ action: "update", id: "ws-a", groupId: id, icon: "candles" });
+    const dir = join(fixture.root, "drafts");
+    await mkdir(dir);
+    const created = await act({ action: "create", path: dir, groupId: id, beforeId: "ws-a" });
+    await expect(launched.page.locator(`[data-workspace-id="${created.id}"]`)).toBeVisible();
+    const expected = [expect.objectContaining({ id: created.id, name: "drafts" }),
+      expect.objectContaining({ id: "ws-a", groupId: id, icon: "candles" })];
+    expect((await act({ action: "list" })).workspaces).toEqual(expected);
+    await expect.poll(async () => JSON.parse(await readFile(join(fixture.home, "spark-state.json"), "utf8")))
+      .toMatchObject({ activeWorkspaceId: "ws-a", workspaces: expected });
+  } finally {
+    await teardown(fixture, app);
+  }
+});
+
 // A call left waiting on the card. If a step fails first, its rejection must
 // not hide that step's error.
 function waiting<T>(call: Promise<T>): Promise<T> {

@@ -96,7 +96,7 @@ environment variable that Codara sets for the agent:
 
 | Set | Who sees it | What it adds |
 |---|---|---|
-| `studio` (default) | Agents you run yourself in any terminal | Browser, terminals, sessions, `codara_tab`, `codara_notify_user`, `codara_workspace_status`, the task list tools, `codara_session_search`, `codara_catch_up_read`, `codara_catch_up_pin`, `codara_share_offer`, `codara_open_file`, `codara_feedback_send` and the worktree tools. Whiteboard and board are available inside a Cora chat. |
+| `studio` (default) | Agents you run yourself in any terminal | Browser, terminals, sessions, `codara_tab`, `codara_notify_user`, `codara_workspace_status`, `codara_workspace` in a Studio pane, the task list tools, `codara_session_search`, `codara_catch_up_read`, `codara_catch_up_pin`, `codara_share_offer`, `codara_open_file`, `codara_feedback_send` and the worktree tools. Whiteboard and board are available inside a Cora chat. |
 | `worker` | Workers in automation passes | `studio` with the whiteboard and board read-only and without `codara_tab` or the session tools, plus `codara_ask_user` and `codara_request_next_iteration` |
 | `execute` | A Cora chat that orchestrates work | `studio`, plus orchestration, automation management, the task list tools, `codara_session_search`, the worktree tools, `codara_share_offer`, `codara_open_file` and `codara_feedback_send` |
 | `automation` | The chat that designs automations | `studio`, plus automation management, `codara_ask_user` and `codara_name_chat` |
@@ -1203,6 +1203,26 @@ Only in `studio` outside a Cora chat (a Cora run announces its own outcome).
 | Tool | What it does |
 |---|---|
 | `codara_notify_user` | Sends a Codara notification from the agent's own pane: `done` when it finished a long task, `needs_input` when it is blocked on you. Clicking it opens the pane, and nothing shows while you are already looking at that pane. When Codara already reads the agent's own turn signals in that pane (Claude Code hooks or status reports, the Codex notify program or its session file), the call returns `published: false` with `reason: "announced_by_codara"`, because an alert sent mid-turn would arrive before the real end and displace the exact one. Otherwise it shares the pane's notification key with Codara's own end-of-turn alert, so the two arrive as one. At most one per kind every 5 seconds. An agent outside a Codara terminal, or with Codara closed, gets `published: false` back rather than an error. |
+
+## Organizing workspaces
+
+On Linux and macOS, a terminal agent in a trusted local Studio pane can use `codara_workspace` to
+organize the workspace rail. Studio asks for approval before each change.
+Creating a workspace adds its existing local folder to the rail without
+starting a session. Worktrees move with their parent workspace.
+
+| Action | Arguments and result |
+| --- | --- |
+| `list` | Returns workspace and group IDs, names and icons. Folder paths are private. |
+| `icons` | Returns icon IDs. Supply `query` to search by keyword. |
+| `create` | Supply `path`, the absolute path to an existing local directory. |
+| `update` | Supply the workspace `id` and the fields to change, such as `name`, `icon` or `groupId`. |
+| `createGroup` | Supply `name` for the new group. |
+| `updateGroup` | Supply the group `id` and the fields to change, such as `name` or `color` (`#rrggbb`). |
+
+Use `beforeId` to place a workspace or group before a sibling. An empty
+`beforeId` places it last. On workspace creation or update, `groupId` names
+the destination group and an empty `groupId` puts it outside all groups.
 
 ## Workspace status
 

@@ -39,6 +39,11 @@ interface BridgeResponse {
 }
 
 let registered = false;
+let workspaceActionHandler: ((request: Record<string, unknown>) => unknown) | null = null;
+
+export function setWorkspaceActionHandler(handler: typeof workspaceActionHandler): void {
+  workspaceActionHandler = handler;
+}
 
 export function registerTerminalRpcHandler(): void {
   if (registered) return;
@@ -116,6 +121,9 @@ async function dispatch(req: BridgeRequest): Promise<unknown> {
       return tabs(req.params);
     case "tabAct":
       return tabAct(req.params);
+    case "workspaceAction":
+      if (!workspaceActionHandler) throw new Error("Workspace layout is still loading.");
+      return workspaceActionHandler(req.params);
     case "openFile":
       return openFile(req.params);
     default:

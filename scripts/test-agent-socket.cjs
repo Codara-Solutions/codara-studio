@@ -599,6 +599,8 @@ async function main() {
     check("project.context refuses a supplied run id", project.result?.project === null, JSON.stringify(project));
     const unplaced = await rpc(handshake, "project.context", { workspaceId: created.result?.workspace?.id });
     check("project.context ignores a supplied workspace", unplaced.result?.project === null);
+    const outsider = await rpc(handshake, "workspace.action", { action: "list", callerPaneId: "made-up", approved: true });
+    check("workspace.action refuses an unverified caller", !!outsider.error && !outsider.result);
     fabricateRun("run-project-stale", {
       workspaceId: created.result?.workspace?.id,
       settingsSnapshot: { workspaceCwd: path.join(HOME, "previous-folder") },
@@ -973,6 +975,7 @@ async function main() {
       ["terminal.list", { runId: "run-untrusted-pr" }],
       ["agent.notify", { runId: "run-untrusted-pr", kind: "done" }],
       ["project.context", { runId: "run-untrusted-pr" }],
+      ["workspace.action", { runId: "run-untrusted-pr", action: "list" }],
       ["share.offer", { runId: "run-untrusted-pr", path: "/tmp/page.html" }],
       ["orchestrator.spawn_terminals", { runId: "run-untrusted-pr", terminals: [] }],
       ["orchestrator.remember", {

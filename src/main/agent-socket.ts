@@ -696,6 +696,7 @@ const UNTRUSTED_PULL_REQUEST_BLOCKED_METHODS = new Set<string>([
   "terminal.list",
   "agent.notify",
   "project.context",
+  "workspace.action",
   "share.offer",
   "orchestrator.spawn_terminals",
   "orchestrator.remember",
@@ -805,6 +806,8 @@ async function dispatch(
         return await handleSessionStart(params, id, auth.kind, res);
       case "project.context":
         return await handleProjectContext(params, id, res);
+      case "workspace.action":
+        return await handleWorkspaceAction(params, id, res);
       case "review.findings":
         return await handleReviewFindings(params, id);
       case "session.status":
@@ -2133,19 +2136,45 @@ async function agentSessionCaller(
   };
 }
 
-async function handleProjectContext(params: Record<string, unknown>, id: JsonRpcId, res: ServerResponse): Promise<JsonRpcResponse> {
+async function trustedLocalPane(params: Record<string, unknown>, res: ServerResponse) {
   // A root socket credential alone cannot vouch for a supplied run id.
-  if (params.runId || !await verifiedToolProcess(params, res)) return successResponse(id, { project: null });
+  if (params.runId || !await verifiedToolProcess(params, res)) return null;
   const caller = await agentSessionCaller(params);
   const state = await loadState();
   const workspace = state.workspaces.find((entry) => entry.id === caller.workspaceId);
   if (!workspace || workspace.remote || isRemotePath(workspace.cwd) || workspace.copyBranch?.pullRequestCode ||
       !caller.paneId || !caller.process || caller.process === ROOT_CALLER_PROCESS ||
       await agentSessionCallerRefusal(params, caller.workspaceId, null, state)) {
-    return successResponse(id, { project: null });
+    return null;
   }
   const [pane] = await inboxPanes([caller.paneId], { paneId: caller.paneId, pid: params.callerPid });
-  if (pane?.workspaceId !== workspace.id) return successResponse(id, { project: null });
+  return pane?.workspaceId === workspace.id ? { pane, workspace } : null;
+}
+
+async function handleWorkspaceAction(params: Record<string, unknown>, id: JsonRpcId, res: ServerResponse): Promise<JsonRpcResponse> {
+  const source = await trustedLocalPane(params, res);
+  if (!source || res.destroyed) return errorResponse(id, ERR_FORBIDDEN, "Use a trusted local Studio agent pane.");
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  res.once("close", cancel);
+  try {
+    const { runWorkspaceAction } = await import("./workspace-action");
+    const result = await runWorkspaceAction(params, source.workspace.name, controller.signal, async () => {
+      const current = await trustedLocalPane(params, res);
+      return current?.pane.paneId === source.pane.paneId && current.pane.process === source.pane.process &&
+        current.pane.sessionSince === source.pane.sessionSince && current.pane.conversationId === source.pane.conversationId &&
+        current.workspace.id === source.workspace.id;
+    });
+    return successResponse(id, result);
+  } finally {
+    res.removeListener("close", cancel);
+  }
+}
+
+async function handleProjectContext(params: Record<string, unknown>, id: JsonRpcId, res: ServerResponse): Promise<JsonRpcResponse> {
+  const source = await trustedLocalPane(params, res);
+  if (!source) return successResponse(id, { project: null });
+  const { pane, workspace } = source;
   const pid = Number(pane.process.split("@")[0]);
   const agentCwd = (await processCwds([pid]))?.get(pid);
   if (!agentCwd) return successResponse(id, { project: null });
