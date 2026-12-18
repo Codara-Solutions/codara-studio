@@ -470,11 +470,13 @@ function WorkspaceRail(props: RailProps) {
   const externalDragStart = useRef({ startH: 0, maxH: 0 });
 
   const accent = props.activeWorkspace?.color || "var(--accent)";
-  const workspaceGroupIds = new Set(props.workspaceGroups.map((group) => group.id));
+  const workspaceGroupById = useMemo(
+    () => new Map(props.workspaceGroups.map((group) => [group.id, group])),
+    [props.workspaceGroups],
+  );
   const unfiledWorkspaces = workspaces.filter((workspace) =>
-    (!workspace.groupId || !workspaceGroupIds.has(workspace.groupId)) && !railTree.parentOf.has(workspace.id));
+    (!workspace.groupId || !workspaceGroupById.has(workspace.groupId)) && !railTree.parentOf.has(workspace.id));
   const unfiledWorkspaceById = new Map(unfiledWorkspaces.map((workspace) => [workspace.id, workspace]));
-  const workspaceGroupById = new Map(props.workspaceGroups.map((group) => [group.id, group]));
   const eligibleRailIds = new Set([...unfiledWorkspaceById.keys(), ...workspaceGroupById.keys()]);
   const topLevelItemIds: string[] = [];
   const seenRailIds = new Set<string>();
@@ -1026,7 +1028,14 @@ function WorkspaceRail(props: RailProps) {
                 </>
               }
             />
-            {!collapsed.workspaces && <AgentsRailSwitch view={railView} onChange={setRailView} />}
+            {!collapsed.workspaces && (
+              <AgentsRailSwitch
+                view={railView}
+                onChange={setRailView}
+                workspaces={workspaces}
+                workspaceGroupById={workspaceGroupById}
+              />
+            )}
             {!collapsed.workspaces && railView === "workspaces" && (
               <div
                 ref={wsScrollRef}

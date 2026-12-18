@@ -3,7 +3,7 @@
  *
  * Design source: T3 Code's thread sidebar (github.com/pingdotgg/t3code, MIT,
  * by Theo / Ping Labs) for settle, auto-settle and undo. Studio splits
- * the list by state, then by workspace within Done. The same groups drive
+ * the list by state, then by workspace. The same groups drive
  * rendering and keyboard navigation. See DESIGN.md, "Agents tab".
  */
 
@@ -11,7 +11,7 @@ import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useS
 import type { KeyboardEvent } from "react";
 import {
   AGENT_INBOX_SECTIONS,
-  groupDoneByWorkspace,
+  groupInboxByWorkspace,
   pinAgentAs,
   renameAgent,
   setAgentUnread,
@@ -90,6 +90,7 @@ const UNDO_KEYS = /mac/i.test(navigator.platform) ? "⌘Z" : "Ctrl+Z";
 
 interface Props extends AgentBoardState {
   view: AgentInboxView;
+  workspaceInks: ReadonlyMap<string, string>;
 }
 
 interface MenuState {
@@ -97,7 +98,7 @@ interface MenuState {
   view: AgentInboxMenuView;
 }
 
-export default function AgentInboxList({ view, activeKey, navigate }: Props) {
+export default function AgentInboxList({ view, activeKey, navigate, workspaceInks }: Props) {
   const [shelves, setShelves] = useState(readShelves);
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -117,10 +118,7 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
   const sections = useMemo(
     () => SHELVES.map((section) => {
       const rows = view[section.id];
-      const groups = section.id === "done"
-        ? groupDoneByWorkspace(rows)
-        : [{ workspaceId: null, label: null, rows }];
-      return { ...section, rows, groups };
+      return { ...section, rows, groups: groupInboxByWorkspace(rows) };
     }),
     [view],
   );
@@ -304,8 +302,8 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
 
   const menuEntry = menu ? byKey.get(menu.key) ?? null : null;
 
-  const renderRows = (id: ShelfId, shelf: AgentInboxShelf, rows: Row[], workspaceName: string | null) => (
-    <ul className={`agent-inbox__rows is-${shelf}`} aria-label={workspaceName ?? undefined}>
+  const renderRows = (id: ShelfId, shelf: AgentInboxShelf, rows: Row[], workspaceName: string) => (
+    <ul className={`agent-inbox__rows is-${shelf}`} aria-label={workspaceName}>
       {rows.map((row) => (
         <AgentInboxRow
           key={row.key}
@@ -392,18 +390,18 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
                       </span>
                     </button>
                   </h3>
-                  {open && rows.length > 0 && groups.map((group) => (
-                    <Fragment key={group.workspaceId ?? shelf.id}>
-                      {group.workspaceId !== null && (
-                        <h4
-                          className="agent-inbox__workspace"
-                          data-workspace-group={group.workspaceId}
-                          title={group.label}
-                        >
-                          <WorkspaceIconGlyph icon="folder" size={13} />
-                          <span>{group.label}</span>
-                        </h4>
-                      )}
+                  {open && groups.map((group) => (
+                    <Fragment key={group.workspaceId}>
+                      <h4
+                        className="agent-inbox__workspace"
+                        data-workspace-group={group.workspaceId}
+                        data-selected={group.workspaceId === boardSources.activeWorkspaceId || undefined}
+                        style={{ ["--folder-ink" as string]: workspaceInks.get(group.workspaceId) ?? "var(--accent-text)" }}
+                        title={group.label}
+                      >
+                        <WorkspaceIconGlyph icon={group.rows[0].card.workspaceIcon} size={14} />
+                        <span>{group.label}</span>
+                      </h4>
                       {renderRows(shelf.id, shelf.shelf, group.rows, group.label)}
                     </Fragment>
                   ))}

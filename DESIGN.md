@@ -909,12 +909,13 @@ finished.
 - Worktree rows under a project keep their own agent line (state dot and
   word): it names one agent, it is not a count.
 
-## Agents tab (2026-12-17)
+## Agents tab (2026-12-18)
 
-**C, By workspace.** Etienne chose C after comparing the compact, per-row
-context and grouped versions in Dracula and Graphite. Needs you and Working
-keep one list each so urgent work is easy to find. Done groups sessions by
-workspace. Settled stays folded until opened.
+**B, Icons only.** Etienne chose B after comparing the workspace colors,
+neutral labels and tree layouts in Dracula and Graphite. The Workspaces
+folders set the background and spacing for each status. Group sessions
+by workspace within Needs you, Working, Done and Settled. Settled starts
+folded.
 
 **Credit** the design, its words and its behaviour come from T3 Code
 (github.com/pingdotgg/t3code, MIT, by Theo / Ping Labs). The code is Codara's
@@ -931,18 +932,19 @@ section headers and the undo notice in the footer).
 
 **Rules:**
 
-- A quiet folder heading names each workspace in Done. Group by ID so two
-  workspaces with the same name stay separate. Show the branch for
+- Each workspace heading uses the same glyph and tint as Workspaces.
+  Keep the name neutral. Respect the selected-icon-only setting.
+  Group by ID so workspaces with the same name stay separate. Show the branch for
   repeated names when it is available. The first session in the
   previous order determines each group's place. Pins lead their group.
   The arrow keys follow the displayed order and skip headings.
-- State headings use plain counts. Leave the background open between
-  sections. Working has a blue dot and Needs you uses amber when occupied.
-  Only the current row and hover have a surface.
-- Put titles first. Keep workspace colours in Workspaces. The accessible
-  name and title tooltip include the agent and workspace. Needs you and
-  Working have a second line for the current question or activity and
-  workspace. Keep Failed explicit and a moon beside the age of a sleeping
+- Use 14px status titles with a small count beside each title and a
+  chevron on the right. Leave an 8px gap between rounded groups.
+  Working has a blue dot and Needs you uses amber when occupied.
+- Put titles first. The accessible name and title tooltip include the
+  agent and workspace. Needs you and
+  Working have a second line for the current question or activity when
+  available. Keep Failed explicit and a moon beside the age of a sleeping
   session.
 - Done uses one 32px line per session. Unread titles have stronger ink.
   Keep the report and branch in the tooltip and the pull request diff
