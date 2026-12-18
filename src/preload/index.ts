@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
+import type { ProjectAction, ProjectCatalog, ProjectResult, TeamProject } from "@shared/project-catalog";
 import { scopedEvents, type EventScope } from "@shared/live-events";
 import type { DiscardCheckpoint } from "@shared/git-discard-checkpoints";
 import type { ActionsCommand, ActionsWatch } from "@shared/actions-watch";
@@ -687,6 +688,11 @@ const api = {
     // markers without touching the orchestration shell list.
     integratedDefault: (): Promise<ShellInfo> =>
       ipcRenderer.invoke("shells:integratedDefault"),
+  },
+  projects: {
+    list: (): Promise<ProjectCatalog> => ipcRenderer.invoke("projects:list"),
+    prepare: (project: TeamProject, action?: ProjectAction, attach?: boolean): Promise<ProjectResult> =>
+      ipcRenderer.invoke("projects:prepare", project, action, attach),
   },
   dialog: {
     openDirectory: (defaultPath?: string): Promise<string | null> =>

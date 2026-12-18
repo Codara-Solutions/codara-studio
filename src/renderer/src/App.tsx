@@ -236,6 +236,8 @@ import { SelectionRoutingProvider } from "./routing/SelectionRoutingContext";
 import { useSelectionRoutingApi } from "./routing/useSelectionRoutingApi";
 import { setFixAgentHost } from "./components/git/fix/agent-launcher";
 import { useQuickCommandsApi } from "./quick-commands/useQuickCommandsApi";
+import type { TeamProject } from "@shared/project-catalog";
+import { ProjectPicker } from "./components/ProjectPicker";
 import { QuickCommandsProvider } from "./quick-commands/QuickCommandsContext";
 import QuickCommandsHost from "./quick-commands/QuickCommandsHost";
 import { requestQuickCommands } from "./quick-commands/events";
@@ -3663,7 +3665,9 @@ export default function App() {
   // `groupId` (from a folder's "Add workspace here…") files the new workspace
   // straight into that folder; its shade is then assigned by the folder
   // family like any other member.
-  const addWorkspaceAt = useCallback(async (path: string, options?: { groupId?: string; rename?: boolean }) => {
+  const addWorkspaceAt = useCallback(async (path: string, options?: {
+    groupId?: string; rename?: boolean; name?: string; documents?: string;
+  }) => {
     const groupId = options?.groupId;
     const targetGroupId =
       typeof groupId === "string" && workspaceGroupsRef.current.some((g) => g.id === groupId)
@@ -3672,7 +3676,8 @@ export default function App() {
     const color = pickWorkspaceColor(workspaces.map((workspace) => workspace.color), path);
     const ws: Workspace = {
       id: makeId("ws"),
-      name: basename(path) || "workspace",
+      name: options?.name || basename(path) || "workspace",
+      ...(options?.documents ? { extraFolders: [options.documents] } : {}),
       cwd: path,
       color,
       workers: [],
@@ -3687,9 +3692,9 @@ export default function App() {
     // uses (current workspace cwds + the new one) closes that race. Best-effort:
     // a failure only restricts reads, and the parent effect re-sends anyway.
     const existingCwds = workspaces
-      .map((w) => w.cwd)
+      .flatMap((w) => [w.cwd, ...(w.extraFolders ?? [])])
       .filter((cwd): cwd is string => typeof cwd === "string" && cwd.length > 0);
-    await window.spark.ui?.setAllowedRoots([...existingCwds, ws.cwd]).catch(() => {
+    await window.spark.ui?.setAllowedRoots([...existingCwds, ws.cwd, ...(ws.extraFolders ?? [])]).catch(() => {
       /* sandbox push is best-effort; the parent effect re-sends on state change */
     });
     setWorkspaces((list) =>
@@ -3701,6 +3706,24 @@ export default function App() {
     setActiveId(ws.id);
     if (options?.rename !== false) setEditingId(ws.id);
   }, [workspaces]);
+
+  const [projectsOpen, setProjectsOpen] = useState(false);
+
+  const openProject = async (project: TeamProject, attach: boolean) => {
+    const list = workspacesRef.current;
+    const existing = list.find((w) => !w.remote && hasWorkspaceFolder([w], project.folder, platform));
+    const documents = attach && project.documents !== project.folder ? project.documents : undefined;
+    if (!existing) {
+      await addWorkspaceAt(project.folder, { name: project.name, rename: false, documents });
+    } else {
+      if (documents && !existing.extraFolders?.includes(documents)) {
+        await window.spark.ui.setAllowedRoots([...list.flatMap((w) => [w.cwd, ...(w.extraFolders ?? [])]), documents]);
+        updateWs(existing.id, { extraFolders: [...(existing.extraFolders ?? []), documents] });
+      }
+      handleActivateWorkspace(existing.id);
+    }
+    setProjectsOpen(false);
+  };
 
   const createWs = useCallback(async (groupId?: string) => {
     const path = await window.spark.dialog.openDirectory(activeWorkspace?.cwd || home);
@@ -6876,6 +6899,7 @@ export default function App() {
     <SelectionRoutingProvider value={routingApi}>
     <QuickCommandsProvider value={quickCommandsApi}>
     <BindingTableProvider value={bindingTable}>
+    {projectsOpen && <ProjectPicker platform={platform} onClose={() => setProjectsOpen(false)} onOpen={openProject} />}
     <div
       className="studio-shell"
       data-docked-left={(!compactWorkbench && leftPanelVisible) || undefined}
@@ -6962,6 +6986,7 @@ export default function App() {
             onDeleteWorkspaceGroup={deleteWorkspaceGroup}
             onCloseEditor={handleCloseWorkspaceEditor}
             onCreate={createWs}
+            onOpenProject={() => setProjectsOpen(true)}
             onCreateRemote={handleCreateRemote}
             onCreateCopyBranch={handleCreateCopyBranch}
             onSplitChange={panels.setLeftSplit}
@@ -7132,6 +7157,7 @@ export default function App() {
             onDeleteWorkspaceGroup={deleteWorkspaceGroup}
             onCloseEditor={handleCloseWorkspaceEditor}
             onCreate={createWs}
+            onOpenProject={() => setProjectsOpen(true)}
             onCreateRemote={handleCreateRemote}
             onCreateCopyBranch={handleCreateCopyBranch}
             onSplitChange={panels.setRightSplit}

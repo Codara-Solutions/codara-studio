@@ -21,7 +21,9 @@ place to run several of them side by side, across projects and accounts.
 - **Terminals and workspaces.** Tabs and split panes, grouped into one
   workspace per project folder, local or over SSH. Shell integration for zsh,
   bash and PowerShell lets Codara tell when a command or an agent turn starts
-  and ends. Your shell startup files are never edited.
+  and ends. Your shell startup files are never edited. An optional
+  [team project list](docs/team-projects.md) connects local workspaces to
+  shared documents and an existing memory provider.
 - **Chat and Terminal.** Start or resume an agent from **New session**.
   Both views follow the same process, account and working directory.
   Use Terminal for sign-in, permissions and interactive prompts.

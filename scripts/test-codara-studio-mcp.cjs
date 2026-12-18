@@ -318,6 +318,23 @@ function sortedEqual(actual, expected, label) {
     // the whiteboard and board, which can only fail there, are not listed.
     const studio = await listTools(undefined, {}, { protocolVersion: "2025-06-18" });
     assert.strictEqual(studio.serverName, "codara-studio", "serverInfo.name must be codara-studio");
+    const projectTool = "codara_project_context";
+    assert.ok(!studio.tools.includes(projectTool));
+    fs.writeFileSync(path.join(HOME, "projects.json"), JSON.stringify({ version: 1, projects: [] }));
+    for (const [mode, env, offered] of [
+      [undefined, {}, ["linux", "darwin"].includes(process.platform)], ["execute", RUN, false], ["talk", { ...RUN, CODARA_PI_DIRECT_TASK: "1" }, false],
+      ["worker", RUN, false], ["automation", RUN, false], ["talk", RUN, false],
+      ["execute", { ...RUN, CODARA_PI_PROJECT_POLICY: "untrusted-pull-request" }, false],
+    ]) {
+      const { definitions } = await listTools(mode, env);
+      const definition = definitions.find((tool) => tool.name === projectTool);
+      assert.equal(Boolean(definition), offered, `project context in ${mode || "terminal"}`);
+      if (offered) {
+        assert.deepEqual(definition.inputSchema.properties, {});
+        assert.equal(definition.annotations.readOnlyHint, true);
+      }
+    }
+    fs.unlinkSync(path.join(HOME, "projects.json"));
     sortedEqual(studio.tools, TERMINAL_STUDIO_TOOLS, "studio (unset SPARK_MCP_MODE) roster mismatch");
     assert.strictEqual(studio.init.protocolVersion, "2025-06-18", "initialize echoes a supported client version");
     assert.match(studio.init.instructions, /codara_terminal_run/, "initialize carries shared tool guidance");
@@ -1128,6 +1145,18 @@ function sortedEqual(actual, expected, label) {
     assert.match(noChat.content[0].text, /only works inside a Cora chat/);
     delete require.cache[require.resolve(SERVER)];
     const terminalAgentBridge = require(SERVER);
+    fs.writeFileSync(path.join(HOME, "projects.json"), JSON.stringify({ version: 1, projects: [] }));
+    if (["linux", "darwin"].includes(process.platform)) {
+      assert.ok(terminalAgentBridge.listTools().some((tool) => tool.name === projectTool));
+      assert.equal((await terminalAgentBridge.callToolByName(projectTool, { workspaceId: "another" })).isError, true);
+      await terminalAgentBridge.callToolByName(projectTool, {});
+      assert.equal(received.at(-1).method, "project.context");
+      assert.equal(received.at(-1).params.callerPid, process.pid);
+      assert.equal(received.at(-1).params.callerPaneId, "pane-caller");
+    }
+    fs.unlinkSync(path.join(HOME, "projects.json"));
+    assert.ok(!terminalAgentBridge.listTools().some((tool) => tool.name === projectTool));
+    await assert.rejects(terminalAgentBridge.callToolByName(projectTool, {}), /unknown tool/);
     assert.ok(
       terminalAgentBridge.listTools().some((tool) => tool.name === "codara_notify_user"),
       "a terminal agent can notify the user",
