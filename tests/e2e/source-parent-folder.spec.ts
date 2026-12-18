@@ -158,7 +158,8 @@ test("Source Control shows the repository a pane works in, inside a parent folde
 
     await test.step("the pick is remembered; Follow the active pane goes back", async () => {
       expect(await page.evaluate(() => localStorage.getItem("codara.sourceRepo:ws-work"))).toBe(beta);
-      await line.click();
+      await line.press("ArrowDown");
+      await expect(menu.getByRole("menuitemradio", { name: /^beta/ })).toBeFocused();
       await menu.getByRole("menuitem", { name: "Follow the active pane" }).click();
       await expect(line).toHaveAccessibleName("Repository shown: alpha on main. Pick another", { timeout: 20_000 });
       expect(await page.evaluate(() => localStorage.getItem("codara.sourceRepo:ws-work"))).toBeNull();
