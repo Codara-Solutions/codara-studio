@@ -244,11 +244,19 @@ test("a native chat opens in its own tab beside a shell on compact screens", asy
     await page.setViewportSize({ width: 900, height: 747 });
     await page.waitForLoadState("domcontentloaded");
     await stubPanes(app);
+    // The launcher only shows installed tools. CI has no Codex executable.
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("agentCliUpdates:installed");
+      ipcMain.handle("agentCliUpdates:installed", () => ["codex"]);
+    });
     const launcher = page.getByRole("region", { name: "Start a session" });
     await launcher.getByRole("button", { name: "Open shell" }).click();
     await expect(page.getByRole("tab", { name: /terminals/ })).toBeVisible();
+    await expect(launcher).toHaveCount(0);
     await page.getByRole("button", { name: "New session", exact: true }).click();
-    await launcher.getByRole("button", { name: "Codex", exact: true }).click();
+    const codex = launcher.getByRole("button", { name: "Codex", exact: true });
+    await expect(codex).toBeVisible();
+    await codex.click();
     await expect(page.getByRole("textbox", { name: "Message Codex" })).toBeVisible();
     await expect(page.locator('[role="tab"][data-tab-id]')).toHaveCount(2);
     // The rail header button's accessible name is "Explorer <workspace name>";
