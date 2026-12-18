@@ -293,20 +293,17 @@ export default function AnchoredMenu({
   // @-mention popover is anchored to the composer and keeps its selection in
   // the TEXTAREA (the user is still typing a path), so stealing focus there
   // would break it — it renders no [role="option"], and this no-ops.
-  useEffect(() => {
-    if (!open) return;
-    const raf = window.requestAnimationFrame(() => {
-      const menu = menuRef.current;
-      if (!menu) return;
-      // `data-menu-autofocus` names the row to start on when it is not the
-      // first (the Agents tab's Pin as grid starts on the row's own number).
-      const selected = menu.querySelector<HTMLElement>(
-        '[data-menu-autofocus], [role="option"][aria-selected="true"]',
-      );
-      (selected ?? menu.querySelector<HTMLElement>(enabledRows(rows)))?.focus();
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [open, focusSignal, rows]);
+  // Focus when the portal becomes visible. Waiting another frame can reset
+  // a keyboard selection made immediately after opening the menu.
+  const positioned = open && position !== null;
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!positioned || !menu) return;
+    const selected = menu.querySelector<HTMLElement>(
+      '[data-menu-autofocus], [role="option"][aria-selected="true"]',
+    );
+    (selected ?? menu.querySelector<HTMLElement>(enabledRows(rows)))?.focus();
+  }, [positioned, focusSignal, rows]);
 
   useEffect(() => {
     if (!open) return;

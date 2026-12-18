@@ -134,6 +134,18 @@ test("Source Control shows the repository a pane works in, inside a parent folde
       await page.keyboard.press("Escape");
       await expect(menu).toHaveCount(0);
       await expect(line).toBeFocused();
+      // Deliver both keys within a frame. A delayed opening focus used to
+      // reset the second key's selection to the current repository.
+      await line.evaluate(async (trigger) => {
+        const down = () => new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+        trigger.dispatchEvent(down());
+        await Promise.resolve();
+        document.activeElement!.dispatchEvent(down());
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      });
+      await expect(menu.getByRole("menuitemradio", { name: /^beta/ })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(line).toBeFocused();
       await page.keyboard.press("ArrowDown");
       await expect(menu.getByRole("menuitemradio", { name: /^alpha/ })).toBeFocused();
       await page.keyboard.press("ArrowDown");
