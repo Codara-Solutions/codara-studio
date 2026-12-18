@@ -243,11 +243,13 @@ async function test(name, fn) {
     assert.equal(prefs.rememberFileViews, true);
     assert.equal(prefs.markupOpenMode, "auto");
     assert.equal(prefs.markdownStyle, "handbook");
-    fs.writeFileSync(PREFS, JSON.stringify({ rememberFileViews: "no", markupOpenMode: "sideways", markdownStyle: "invalid" }));
+    assert.equal(prefs.readerBackground, "paper");
+    fs.writeFileSync(PREFS, JSON.stringify({ rememberFileViews: "no", markupOpenMode: "sideways", markdownStyle: "invalid", readerBackground: "invalid" }));
     prefs = await (await store()).loadPreferences();
     assert.equal(prefs.rememberFileViews, true);
     assert.equal(prefs.markupOpenMode, "auto");
     assert.equal(prefs.markdownStyle, "handbook");
+    assert.equal(prefs.readerBackground, "paper");
     fs.writeFileSync(PREFS, JSON.stringify({ rememberFileViews: false, markupOpenMode: "preview", markdownStyle: "reader" }));
     prefs = await (await store()).loadPreferences();
     assert.equal(prefs.rememberFileViews, false);
@@ -255,6 +257,10 @@ async function test(name, fn) {
     assert.equal(prefs.markdownStyle, "reader");
     await (await store()).setPreference("markdownStyle", "technical");
     assert.equal((await (await store()).loadPreferences()).markdownStyle, "technical");
+    for (const background of ["paper", "charcoal", "theme"]) {
+      await (await store()).setPreference("readerBackground", background);
+      assert.equal((await (await store()).loadPreferences()).readerBackground, background);
+    }
   });
 
   console.log(`\n${passed} passed`);

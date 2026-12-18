@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import ReactMarkdown from "react-markdown";
-import type { MarkdownStyle } from "@shared/types";
+import { DEFAULT_PREFERENCES, type MarkdownStyle, type ReaderBackground } from "@shared/types";
+import "../file-preview/reader.css";
 import {
   getHighlightLanguageVersion,
   subscribeHighlightLanguageLoaded,
@@ -60,6 +61,7 @@ interface Props {
   /** The outline (the headings) beside the text; the tab keeps it (View, Outline). */
   outline?: boolean;
   readingStyle?: MarkdownStyle;
+  background?: ReaderBackground;
 }
 
 interface OutlineEntry {
@@ -183,7 +185,7 @@ function resolveResource(href: string, baseDir: string): string {
   return `file://${baseDir}/${trimmed}`;
 }
 
-function MarkdownPreview({ text, basePath, outline = false, readingStyle = "handbook" }: Props) {
+function MarkdownPreview({ text, basePath, outline = false, readingStyle = "handbook", background = DEFAULT_PREFERENCES.readerBackground }: Props) {
   useSyncExternalStore(subscribeHighlightLanguageLoaded, getHighlightLanguageVersion);
   const baseDir = useMemo(() => dirnameOf(basePath), [basePath]);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -275,7 +277,7 @@ function MarkdownPreview({ text, basePath, outline = false, readingStyle = "hand
 
   return (
     <div ref={hostRef} className="codara-find-host" onKeyDown={find.onKeyDown}>
-      <div className="spark-markdown-frame">
+      <div className="spark-markdown-frame" data-reader-background={background}>
         {outline && <MarkdownOutline text={text} scrollerRef={rootRef} contentRef={zoomRef} />}
         <div
           ref={rootRef}

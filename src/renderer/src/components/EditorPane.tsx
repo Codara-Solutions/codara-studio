@@ -831,7 +831,12 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     [path, focusEditor],
   );
 
+  const background: FileTabBar["background"] = {
+    value: preferences.readerBackground,
+    set: value => void setPreference("readerBackground", value),
+  };
   const menuInput: Omit<FileMenuInput, "zoom" | "reload" | "devTools"> | null = barKind && {
+    background,
     kind: barKind,
     preview: previewVisible,
     fullscreen: fullscreenOffered ? fullscreen : null,
@@ -869,6 +874,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   };
   // What the tab gives a viewer that draws its own bar (fileTabBar.tsx).
   const fileTab: FileTabBar = {
+    background,
     path,
     platform: navigator.platform,
     shown: active,
@@ -1064,13 +1070,14 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         )}
         {doc.status === "ready" && isMarkdown && secretKnown && viewMode === "preview" && (
           <Suspense fallback={null}>
-            <MarkdownPreview key={path} text={doc.content} basePath={path} outline={outlineOn} readingStyle={preferences.markdownStyle} />
+            <MarkdownPreview key={path} text={doc.content} basePath={path} outline={outlineOn} readingStyle={preferences.markdownStyle} background={background.value} />
           </Suspense>
         )}
         {doc.status === "ready" && isCsv && secretKnown && (
           <div style={{ display: viewMode === "preview" ? "flex" : "none", flex: 1, minHeight: 0, minWidth: 0 }}>
             <Suspense fallback={<EditorMessage text="Preparing table..." />}>
               <CsvPreview
+                background={background.value}
                 key={path}
                 path={path}
                 text={doc.content}

@@ -2,7 +2,7 @@ import { createContext, useContext, type ReactNode, type RefObject } from "react
 import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
 import { FIND_CHORD } from "../find/find-router";
 import { zoomPercent } from "../zoom/zoom-math";
-import { openInAppRow, revealLabel } from "./fileMenus";
+import { openInAppRow, revealLabel, type BackgroundChoice } from "./fileMenus";
 import { FolderIcon, LinkIcon, SearchIcon } from "./icons";
 import { ESCAPE, type MenuItemRow, type ViewMenuSpec, type ZoomRowSpec } from "./menuModel";
 import ViewerBar, { ZoomChip, type BarNotice } from "./ViewerBar";
@@ -15,6 +15,7 @@ import "./file-tab-bar.css";
 // adds what only it knows: what the file is, its zoom, its own control.
 
 export interface FileTabBar {
+  background: BackgroundChoice;
   path: string;
   platform: string;
   /** The tab is on screen; its menu closes as it hides. */

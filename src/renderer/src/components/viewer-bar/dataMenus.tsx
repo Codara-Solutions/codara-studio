@@ -13,6 +13,7 @@ import {
   type FileTabBar,
 } from "./fileTabBar";
 import { WrapIcon } from "./icons";
+import { backgroundRow } from "./fileMenus";
 import { MARKDOWN_TABLE_ROW_LIMIT, markdownTableLimitValue } from "./markdownCopy";
 import type { MenuItemRow, ViewMenuSpec } from "./menuModel";
 import { useViewerControls, type ViewerControlsStore, type ViewerZoomHandle } from "./viewerControls";
@@ -161,6 +162,7 @@ export function csvViewMenu({ table, csv, zoom, tab, wrap, toggleWrap }: CsvMenu
         })),
       },
       { id: "fit-columns", icon: <FitColumnsIcon />, label: "Fit columns", onSelect: csv.fitColumns },
+      backgroundRow(tab.background),
       fullscreenRow(tab.fullscreen, tab.toggleFullscreen),
     ],
     extra: { title: "Data", rows: data },
@@ -169,7 +171,7 @@ export function csvViewMenu({ table, csv, zoom, tab, wrap, toggleWrap }: CsvMenu
       findRow(tab.find),
       { id: "reset", icon: <ResetIcon />, label: "Reset view settings", disabled: csv.editing, onSelect: csv.reset },
     ],
-    note: "Saved for this file. Display only: the file is not changed.",
+    note: "Background applies to all Markdown and table previews. Other view settings are saved for this file.",
   };
 }
 
@@ -247,6 +249,7 @@ export function sheetViewMenu({ zoom, tab, table }: SheetMenuInput): ViewMenuSpe
       keepOpen: true,
       onSelect: table.toggleFreezeTopRow,
     });
+    view.push(backgroundRow(tab.background));
   }
   view.push(fullscreenRow(tab.fullscreen, tab.toggleFullscreen));
   const share: MenuItemRow[] = table ? [copyTableRow(table.rows, () => tab.copyText(table.markdown()))] : [];

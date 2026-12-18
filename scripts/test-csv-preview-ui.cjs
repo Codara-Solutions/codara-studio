@@ -46,6 +46,7 @@ async function main() {
           function Harness() {
             const [text, setText] = useState(${JSON.stringify(fixture)});
             const [visible, setVisible] = useState(true);
+            const [background, setBackground] = useState("paper");
             const controls = useMemo(() => createViewerControlsStore(), []);
             const paneRef = useRef(null);
             window.changeCsv = setText;
@@ -53,11 +54,12 @@ async function main() {
             window.showCsv = setVisible;
             // The table's settings live on the tab's View menu, as in a file tab.
             const tab = { path: "/workspace/project-overview.csv", platform: "Linux", shown: true, fullscreen: false, toggleFullscreen: () => {}, boundsRef: paneRef, notice: null, copyPath: () => {}, reveal: () => {}, find: () => {} };
+            tab.background = { value: background, set: setBackground };
             return (
               <ViewerControlsContext.Provider value={controls}>
                 <div ref={paneRef} style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0 }}>
                   <CsvBar tab={tab} controls={controls} table control={null} wrap={null} toggleWrap={() => {}} />
-                  {visible ? <CsvPreview path="/workspace/project-overview.csv" text={text} onChange={setText} dirty={false} onSave={async () => {}} /> : null}
+                  {visible ? <CsvPreview path="/workspace/project-overview.csv" text={text} onChange={setText} dirty={false} background={background} onSave={async () => {}} /> : null}
                 </div>
               </ViewerControlsContext.Provider>
             );
@@ -73,6 +75,26 @@ async function main() {
     browser = await launchBrowser();
     const page = await browser.newPage({ viewport: { width: 1180, height: 800 } });
     const errors = [];
+    // Let Chromium resolve color-mix() before measuring text against its surface.
+    const contrast = async (label, text, surface) => {
+      const ratio = await page.evaluate(([text, surface]) => {
+        const ctx = document.createElement('canvas').getContext('2d');
+        const luminance = color => {
+          ctx.fillStyle = color;
+          ctx.fillRect(0, 0, 1, 1);
+          const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, byte => {
+            const v = byte / 255;
+            return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const fg = luminance(getComputedStyle(text).color);
+        const bg = luminance(getComputedStyle(surface).backgroundColor);
+        return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+      }, [await text.elementHandle(), await surface.elementHandle()]);
+      assert.ok(ratio >= 4.5, label + ' text contrast ' + ratio);
+      console.log(label, ratio.toFixed(2));
+    };
     page.on("pageerror", (error) => errors.push(error.message));
     await page.addInitScript(() => {
       window.spark = { clipboard: { writeText: async (value) => { window.copiedValue = value; } } };
@@ -222,8 +244,22 @@ async function main() {
     await expect(page.locator('.csv-view')).toHaveAttribute('style', /--csv-font-size: 12px/);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const screenshots = process.env.CSV_PREVIEW_SCREENSHOTS;
+    await page.evaluate(() => document.documentElement.dataset.theme = 'dracula');
+    await page.locator('[data-cell="0:5"]').click();
+    const csvValue = page.locator('.csv-inspector-value');
+    await expect(csvValue).toContainText('Research complete.');
+    await contrast('CSV full value', csvValue, page.locator('.csv-inspector'));
+    assert.ok((await csvValue.boundingBox()).y > (await grid.boundingBox()).y + (await grid.boundingBox()).height);
+    await expect(page.locator('.csv-footer')).toBeInViewport();
     if (screenshots) {
       fs.mkdirSync(screenshots, { recursive: true });
+      await page.mouse.move(2, 2);
+      await page.screenshot({ path: path.join(screenshots, 'csv-paper.png') });
+    }
+    await page.getByRole('button', { name: 'Close cell inspector' }).click();
+    await pick('Background', 'Theme');
+    if (screenshots) {
+      await page.mouse.move(2, 2);
       await page.screenshot({ path: path.join(screenshots, 'csv-dark.png') });
       await openView();
       await page.screenshot({ path: path.join(screenshots, 'csv-menu.png') });
@@ -354,9 +390,14 @@ async function main() {
           window.spark = {
             preferences: {
               load: async () => ({ ...DEFAULT_PREFERENCES, inlineAutocompleteEnabled: false }),
+              set: async (key, value) => window.changePreference({ key, value }),
               onChanged: (listener) => { window.changePreference = listener; return () => {}; },
             },
             fs: {
+              statFile: async () => ({ size: 1024, mtimeMs: 1 }),
+              watchPreviewFile: async () => {},
+              unwatchPreviewFile: async () => {},
+              readFileBytes: async () => new Uint8Array(),
               readEx: async (path) => ({ kind: "text", path, content: window.diskText, size: window.diskText.length, mtimeMs: 1 }),
               isSecretFile: async () => false,
               onChanged: () => () => {},
@@ -367,6 +408,7 @@ async function main() {
               },
             },
             clipboard: { writeText: async () => {} },
+            share: { status: async () => ({ available: false }) },
           };
           function Harness() {
             const [path, setPath] = useState("/workspace/editable.csv");
@@ -381,13 +423,19 @@ async function main() {
       bundle: true, platform: "browser", format: "iife", outfile: path.join(directory, "editor.js"),
       jsx: "automatic", logLevel: "silent", define: { "process.env.NODE_ENV": '\"production\"' },
       plugins: [{ name: 'unused-previewers', setup(build) {
-        build.onResolve({ filter: /(?:\/FilePreview|\/markdown-preview\/MarkdownPreview)$/ }, (args) => ({ path: args.path, namespace: 'unused-preview' }));
+        build.onResolve({ filter: /\/(Pdf|Html|Docx|Pptx|WhiteboardFile|Image|Media)Preview$/ }, (args) => ({ path: args.path, namespace: 'unused-preview' }));
+        build.onResolve({ filter: /^read-excel-file\/browser$/ }, () => ({ path: 'sheet', namespace: 'sheet' }));
+        build.onLoad({ filter: /.*/, namespace: 'sheet' }, () => ({ contents: 'export default async () => window.sheets', loader: 'js' }));
         build.onLoad({ filter: /.*/, namespace: 'unused-preview' }, () => ({ contents: 'export default function UnusedPreview() { return null; }', loader: 'js' }));
         build.onResolve({ filter: /^@shared\// }, (args) => ({ path: path.join(ROOT, 'src/shared', args.path.slice('@shared/'.length) + '.ts') }));
       } }],
     });
     fs.writeFileSync(path.join(directory, "editor.html"), '<!doctype html><html><head><link rel="stylesheet" href="editor.css"><style>html,body,#root{width:100%;height:100%;margin:0}#root{display:flex}</style></head><body><div id="root"></div><script src="editor.js"></script></body></html>');
     await page.goto('file://' + path.join(directory, 'editor.html'));
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = 'dracula';
+      document.documentElement.dataset.themeMode = 'dark';
+    });
     await expect(page.locator('[data-cell="0:1"]')).toHaveText('1');
     await expect(page.getByRole('button', { name: 'Copy source', exact: true })).toHaveCount(0);
     await page.locator('[data-cell="0:1"]').dblclick();
@@ -433,6 +481,7 @@ async function main() {
     await page.evaluate(() => window.switchPath('/workspace/another.csv'));
     await expect(page.getByRole('heading', { name: 'another.csv' })).toBeVisible();
     await expect(page.locator('[data-cell="0:1"]')).toHaveText('autosaved');
+    await expect(page.locator('.csv-view')).toHaveCSS('background-color', 'rgb(248, 246, 241)');
     if (screenshots) {
       await page.getByRole('button', { name: 'View', exact: true }).click();
       await page.screenshot({ path: path.join(screenshots, 'csv-editor.png') });
@@ -440,8 +489,139 @@ async function main() {
       await page.locator('[data-cell="0:1"]').dblclick();
       await page.screenshot({ path: path.join(screenshots, 'csv-edit-cell.png') });
     }
+    // Exercise the same EditorPane, replacing only the workbook parser with synthetic rows.
+    await page.setViewportSize({ width: 820, height: 490 });
+    const note = 'Built a TypeScript dashboard with accessible charts, filters and full keyboard navigation.\nThe team used it to review weekly reports.';
+    await page.evaluate(note => {
+      const rows = [
+        ['Role', 'Name', 'Year', 'Notes', 'Stage'],
+        ['Data', 'Ada Moreno', 2027, 'Python, SQL, DuckDB and dashboards', 'Interview'],
+        ['Data', 'Noah Cruz', 2028, 'Reporting and quality checks', 'Review'],
+        ['Software', 'Clara Vega', 2027, note, 'Interview'],
+        ['Software', 'Eli Ruiz', 2027, 'React, Node and Playwright', 'Review'],
+        ['Growth', 'Nora Campos', 2028, 'Market research and analytics', 'Interview'],
+        ['Growth', 'Leo Silva', 2027, 'Interviews, CRM and partnerships', 'Review'],
+      ];
+      window.sheets = [
+        { sheet: 'Applications', data: rows },
+        { sheet: 'Archive', data: Array.from({ length: 2400 }, (_, i) => [i + 1, 'Archived', false, null, '', '', 'Overdue', i ? '' : 'x'.repeat(10000)]) },
+      ];
+      window.switchPath('/workspace/applications.xlsx');
+    }, note);
+    const surface = page.locator('.sheet-reader');
+    const notes = surface.locator('[data-cell="3:3"]');
+    await notes.click();
+    await expect(surface.locator('.sheet-inspector strong')).toHaveText('D4');
+    await expect(surface.locator('.sheet-value')).toHaveText(note);
+    const handle = page.getByRole('separator', { name: 'Resize column D' });
+    await handle.press('ArrowRight');
+    await expect(notes).toHaveCSS('width', '160px');
+    await handle.press('Enter');
+    await expect(notes).toHaveCSS('width', '144px');
+    const edge = await handle.boundingBox();
+    await page.mouse.move(edge.x + 3, edge.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(edge.x + 53, edge.y + 10);
+    await page.mouse.up();
+    await expect(notes).toHaveCSS('width', '194px');
+    await notes.click();
+    await page.mouse.move(2, 2);
+    await expect(surface).toHaveCSS('background-color', 'rgb(248, 246, 241)');
+    await contrast('Paper cell', notes, notes);
+    await contrast('Paper address', surface.locator('.sheet-inspector strong'), surface);
+    const header = surface.locator('thead th[scope="col"]').first();
+    await contrast('Paper column heading', header, header);
+    const sheetGrid = await surface.locator('[data-virtuoso-scroller]').boundingBox();
+    assert.ok((await surface.locator('.sheet-value').boundingBox()).y >= sheetGrid.y + sheetGrid.height);
+    if (screenshots) {
+      await page.screenshot({ path: path.join(screenshots, 'sheet-paper.png') });
+      await openView();
+      await listRow('Background').click();
+      await expect(page.getByRole('menu', { name: 'Background' })).toBeVisible();
+      await page.mouse.move(2, 2);
+      await page.screenshot({ path: path.join(screenshots, 'sheet-background.png') });
+      await closeView();
+    }
+    await pick('Background', 'Theme');
+    await expect(surface).toHaveAttribute('data-reader-background', 'theme');
+    await expect(surface.locator('.sheet-value')).toHaveText(note);
+    await page.mouse.move(2, 2);
+    if (screenshots) await page.screenshot({ path: path.join(screenshots, 'sheet-theme.png') });
+    await pick('Background', 'Paper');
+    await openView();
+    await viewMenu.getByRole('menuitem', { name: 'Zoom in', exact: true }).click();
+    await closeView();
+    await expect(notes).toHaveCSS('width', '213px');
+    await expect(surface.locator('.sheet-value')).toHaveText(note);
+    await chip.click();
+    const picker = page.getByLabel('Spreadsheet sheet');
+    await picker.selectOption('1');
+    await expect(surface.locator('.sheet-value')).toHaveCount(0);
+    assert.ok(await surface.locator('tbody tr').count() < 100);
+    await flag('Freeze top row', true);
+    await closeView();
+    await surface.locator('thead [data-cell="0:2"]').click();
+    await expect(surface.locator('.sheet-value')).toHaveText('FALSE');
+    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight');
+    await expect(surface.locator('.sheet-value')).toHaveText('x'.repeat(10000));
+    await page.keyboard.press('Enter');
+    await expect(surface.locator('.sheet-value')).toBeFocused();
+    await page.keyboard.press('End');
+    await expect.poll(() => surface.locator('.sheet-value').evaluate(value => value.scrollTop)).toBeGreaterThan(0);
+    await page.keyboard.press('Escape');
+    await expect(surface).toBeFocused();
+    await expect(surface.locator('.sheet-selected')).toBeInViewport();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 820);
+    await page.setViewportSize({ width: 440, height: 310 });
+    await openView();
+    const zoomIn = viewMenu.getByRole('menuitem', { name: 'Zoom in', exact: true });
+    await zoomIn.click();
+    await zoomIn.click();
+    await closeView();
+    await expect(chip).toHaveText('125%');
+    assert.ok(await surface.locator('.sheet-value').evaluate(value => {
+      const box = value.getBoundingClientRect();
+      return box.bottom <= value.parentElement.getBoundingClientRect().bottom && value.scrollHeight > value.clientHeight;
+    }), 'large cell scrolls inside the inspector on a small screen');
+    await chip.click();
+    await page.setViewportSize({ width: 820, height: 490 });
+    await surface.focus();
+    for (let i = 0; i < 30; i++) await page.keyboard.press('ArrowDown');
+    await expect(surface.locator('.sheet-selected')).toHaveAttribute('data-cell', '30:7');
+    await expect(surface.locator('.sheet-selected')).toBeInViewport();
+    await picker.selectOption('0');
+    await expect(notes).toHaveCSS('width', '194px');
+    await handle.dblclick();
+    await expect(notes).toHaveCSS('width', '144px');
+    await notes.click();
+    await surface.getByRole('button', { name: 'Close cell inspector' }).click();
+    await expect(surface).toBeFocused();
+    await expect(surface.locator('.sheet-value')).toHaveCount(0);
+    await page.evaluate(() => {
+      window.diskText = '# Interview schedule\n\nEach interview starts with a short introduction and a walkthrough of a recent project.\n\n> Allow 15 minutes between sessions to compare notes.\n\n## Review\n\n- Check the application\n- Record feedback in the team workbook';
+      window.switchPath('/workspace/notes.md');
+    });
+    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    const markdown = page.locator('.spark-markdown');
+    await expect(markdown).toHaveCSS('background-color', 'rgb(248, 246, 241)');
+    await expect(markdown).toHaveAttribute('data-reading-style', 'handbook');
+    await contrast('Paper Markdown', markdown, markdown);
+    if (screenshots) await page.screenshot({ path: path.join(screenshots, 'markdown-handbook.png') });
+    await pick('Reading style', 'Reader');
+    await openView();
+    await viewMenu.getByRole('menuitemcheckbox', { name: 'Outline' }).click();
+    await expect(page.getByRole('navigation', { name: 'Outline' })).toContainText('Review');
+    await page.mouse.move(2, 2);
+    if (screenshots) await page.screenshot({ path: path.join(screenshots, 'markdown-paper.png') });
+    await pick('Background', 'Charcoal');
+    await expect(markdown).toHaveCSS('background-color', 'rgb(32, 32, 32)');
+    await expect(markdown).toHaveAttribute('data-reading-style', 'reader');
+    await contrast('Charcoal Markdown', markdown, markdown);
+    await expect(page.getByRole('navigation', { name: 'Outline' })).toBeVisible();
+    await page.mouse.move(2, 2);
+    if (screenshots) await page.screenshot({ path: path.join(screenshots, 'markdown-charcoal.png') });
     assert.deepEqual(errors, []);
-    console.log('PASS CSV virtualized grid, resizing, search, sorting, cell navigation/copy, View menu settings and parsing rows, persistence, zoom chip, narrow layout, source integration, manual save, and autosave');
+    console.log('PASS CSV editing and layout, spreadsheet resize, freeze, zoom and keyboard navigation, shared reader backgrounds and Markdown outline');
   } finally {
     await browser?.close();
     fs.rmSync(directory, { recursive: true, force: true });
