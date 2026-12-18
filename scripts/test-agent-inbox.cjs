@@ -201,7 +201,7 @@ function testDoneWorkspaceGroups(I) {
   const prefs = I.emptyAgentInboxPrefs();
   prefs.pins = { "pane:a-pin": 2, "pane:b-pin": 1, "pane:a-other-pin": 3 };
   const view = I.buildAgentInbox(model(cards), prefs, { now: NOW, pullRequests: {} });
-  const groups = I.groupDoneByWorkspace(view.done);
+  const groups = I.groupInboxByWorkspace(view.done);
   const actual = groups.map(({ workspaceId, label, rows }) => [workspaceId, label, keys(rows)]);
   const expected = [
     ["ws-b", "alpha", ["pane:b-pin", "pane:b"]],
@@ -210,7 +210,7 @@ function testDoneWorkspaceGroups(I) {
   ];
   check("Done groups by workspace ID in first-seen order and preserves pin and board order within each group",
     JSON.stringify(actual) === JSON.stringify(expected), actual);
-  check("empty Done has no workspace headings", I.groupDoneByWorkspace([]).length === 0);
+  check("empty sections have no workspace headings", I.groupInboxByWorkspace([]).length === 0);
 }
 
 function testShelvesOverTime(I) {

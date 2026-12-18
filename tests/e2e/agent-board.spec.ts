@@ -305,7 +305,7 @@ test("a terminal agent in another workspace is answered from the Agents view", a
       await expect(agent.locator(".agent-inbox-row__status")).toHaveCount(0);
       await expect(open).toHaveAttribute("aria-label", /, needs your input,/);
       await expect(open).toHaveAttribute("title", "Deploy to production?");
-      await expect(agent).toContainText("alpha");
+      await expect(page.getByRole("list", { name: "alpha", exact: true }).filter({ has: agent })).toBeVisible();
       // Claude Code is the default agent: no mark, and its name is not
       // repeated as text; a screen reader still hears it.
       await expect(agent.locator("[data-agent-runtime]")).toHaveCount(0);
@@ -389,7 +389,7 @@ test("a waiting workflow opens from its row, by keyboard, and the view is rememb
       await expect(chat.locator("[data-agent-card-open]")).toHaveAttribute("title", "Postgres or SQLite for the session store?");
       await expect(chat).toContainText("Pick a database");
       await expect(chat.locator("[data-agent-card-open]")).toHaveAccessibleName(/Automation in beta/);
-      await expect(chat).toContainText("beta");
+      await expect(page.getByRole("list", { name: "beta", exact: true }).filter({ has: chat })).toBeVisible();
     });
 
     await test.step("Tab reaches the row and Enter opens its chat in its workspace", async () => {
@@ -494,7 +494,7 @@ test("opening a row from another workspace goes there and says where you are", a
 
     await test.step("active rows name their workspace without relying on colour", async () => {
       for (const [id, name] of [["ws-a", "alpha"], ["ws-b", "beta"]]) {
-        await expect(page.locator(`[data-agent-workspace="${id}"] .agent-inbox-row__ws`).first()).toHaveText(name);
+        await expect(page.locator(`[data-workspace-group="${id}"]`).first()).toHaveText(name);
       }
     });
 

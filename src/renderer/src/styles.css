@@ -5944,10 +5944,11 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
 .spark-workspace-folder[data-workspace-group-id=""] {
   --group-surface: var(--panel);
 }
-.spark-workspace-folder:not([data-workspace-group-id=""]) {
+.spark-workspace-folder:not([data-workspace-group-id=""]),
+.agent-inbox__shelf {
   --group-surface: var(--workspace-folder, color-mix(in oklab, var(--ink) 5%, var(--panel)));
 }
-:root[data-theme-mode="light"] .spark-workspace-folder:not([data-workspace-group-id=""]) {
+:root[data-theme-mode="light"] :is(.spark-workspace-folder:not([data-workspace-group-id=""]), .agent-inbox__shelf) {
   --group-surface: color-mix(in oklab, var(--panel) 30%, white);
 }
 .spark-workspace-folder-label {
@@ -5955,14 +5956,17 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   font-weight: 600;
   color: color-mix(in oklab, var(--folder-ink, var(--ink-dim)) 68%, var(--ink-dim));
 }
-.spark-workspace-tile {
+.spark-workspace-tile,
+.agent-inbox__workspace svg {
   color: var(--folder-ink, var(--tile-color, var(--tile-accent)));
   background: transparent;
 }
-.spark-workspace-tile:not([data-selected], [data-editing]) {
+.spark-workspace-tile:not([data-selected], [data-editing]),
+.agent-inbox__workspace:not([data-selected]) svg {
   color: color-mix(in oklab, var(--folder-ink, var(--tile-color, var(--tile-accent))) 75%, var(--ink-dim));
 }
-:root[data-selected-icon-only] .spark-workspace-tile:not([data-selected], [data-editing]) {
+:root[data-selected-icon-only] .spark-workspace-tile:not([data-selected], [data-editing]),
+:root[data-selected-icon-only] .agent-inbox__workspace:not([data-selected]) svg {
   color: var(--muted);
 }
 .spark-workspace-tile[data-editing] {

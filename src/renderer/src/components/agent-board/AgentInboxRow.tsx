@@ -226,7 +226,9 @@ function AgentInboxRowView({
   // A settled row is one line and out of the way: no chip.
   const chip = settled ? null : agentInboxSubagentChip(row.subagents);
   const kidsOpen = Boolean(chip) && subagentsOpen;
-  const oneLine = settled || compact;
+  const says = row.card.says ?? null;
+  const third = row.branch ?? row.card.tool ?? row.card.detail ?? row.card.message;
+  const oneLine = settled || compact || !(says || third || row.pullRequest);
   const metaLine = !oneLine;
   const tip = agentInboxRowTip(row, oneLine);
   const titleTip = [
@@ -241,9 +243,7 @@ function AgentInboxRowView({
   );
   // What it asks, does or said last; the branch when nothing is known. The
   // lane says the state, so the line has no Asks or Working word of its own.
-  const says = row.card.says ?? null;
   const saysLabel = says ? AGENT_SAYS_LABEL[says.kind] : null;
-  const third = row.branch ?? row.card.tool ?? row.card.detail ?? row.card.message;
   const pinChord = usePinChord(row.pin);
   const spoken = [
     row.title,
@@ -323,12 +323,6 @@ function AgentInboxRowView({
               ) : third ? (
                 <span className="agent-inbox-row__branch">{third}</span>
               ) : null}
-              {says || third ? (
-                <span className="agent-inbox-row__sep" aria-hidden>
-                  ·
-                </span>
-              ) : null}
-              <span className="agent-inbox-row__ws">{row.card.workspaceName}</span>
               <PullRequestBits row={row} diffs="shown" />
             </span>
           )}

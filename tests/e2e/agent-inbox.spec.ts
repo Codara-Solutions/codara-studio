@@ -4,12 +4,13 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { APP_THEME_IDS } from "../../src/shared/types";
 
 // The Agents tab as an inbox (after T3 Code) against a throwaway Codara
 // home. Main's per-pane activity, the pull request watcher and GitHub are
 // stood in for from the main process, so the rows are a fixed, realistic day
 // with no real agent, account or network: every row under its heading
-// (Needs you, Working, Done, Settled), finished sessions grouped by
+// (Needs you, Working, Done, Settled), sessions grouped by
 // workspace, hover actions, the menu, settle with undo, one-click merge into a
 // non-main base, the confirmation for main, and a merged pull request that
 // settles itself. A pin is a number: Pin as 3 from the grid, the row's key
@@ -27,7 +28,7 @@ const SHOTS = process.env.AGENT_INBOX_SHOTS;
 const WORKSPACES = [
   { id: "ws-cos", name: "Finance", branch: "main", icon: "layers", color: "#FF5C2B" },
   { id: "ws-sub", name: "Gateway", branch: "fix/model-fallback", icon: "cloud", color: "#7FB3FF" },
-  { id: "ws-studio", name: "Codara Studio", branch: "usage-panel-hairlines", icon: "code", color: "#2AA298" },
+  { id: "ws-studio", name: "Codara Studio", branch: "usage-panel-hairlines", icon: "monitor", color: "#2AA298" },
   { id: "ws-trading", name: "Research", branch: "funding-rate-backtest", icon: "package", color: "#C99BFF" },
   { id: "ws-cora", name: "Codara Studio", branch: "Cora", icon: "code", color: "#2AA298" },
   { id: "ws-aici", name: "Kitchen", branch: "main", icon: "brain", color: "" },
@@ -41,7 +42,7 @@ interface Fixture {
   cwd: Record<string, string>;
 }
 
-async function prepare(): Promise<Fixture> {
+async function prepare(withFolder = false): Promise<Fixture> {
   const root = await mkdtemp(join(tmpdir(), "codara-agent-inbox-"));
   const home = join(root, "codara-home");
   const userHome = join(root, "user-home");
@@ -66,8 +67,10 @@ async function prepare(): Promise<Fixture> {
         cwd: cwd[workspace.id],
         color: workspace.color,
         icon: workspace.icon,
+        groupId: withFolder && workspace.id === "ws-studio" ? "studio" : undefined,
         workers: [],
       })),
+      workspaceGroups: withFolder ? [{ id: "studio", name: "Studio", color: "#E5C553", collapsed: false }] : [],
       activeWorkspaceId: "ws-cora",
     }),
     "utf8",
@@ -402,7 +405,7 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
     const sourceControl = page.getByTitle(/^Collapse source control$/i);
     if (await sourceControl.count()) await sourceControl.first().click();
 
-    // Workspaces keeps its own icon treatment.
+    // Both views use the same workspace glyph and resting tint.
     const railTile = page.locator('[data-workspace-id="ws-cos"] [data-testid="workspace-icon-tile"]').first();
     await expect(railTile).toBeVisible({ timeout: 15_000 });
     const restingColor = await railTile.evaluate((tile) => {
@@ -414,6 +417,7 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
       return color;
     });
     await expect(railTile).toHaveCSS("color", restingColor);
+    const glyph = await railTile.locator("svg").evaluate((icon) => icon.innerHTML);
 
     await test.step("the switch counts what waits on you", async () => {
       await expect(viewTab(page, "Agents")).toHaveAccessibleName("Agents, 2 need you", { timeout: 15_000 });
@@ -461,10 +465,22 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
       await expect(row(page, "p-invoice").locator("[data-agent-card-open]")).toHaveAttribute("title", /October hosting invoice/);
     });
 
-    await test.step("Done names each workspace once and keeps its sessions under that heading", async () => {
+    await test.step("each status groups sessions under the same icons as Workspaces", async () => {
       const done = page.locator('[data-agent-section="done"]');
       await expect(page.locator(".agent-inbox-row__tile, .agent-inbox-row__agent")).toHaveCount(0);
-      await expect(page.locator('[data-agent-section]:not(.is-done) [data-workspace-group]')).toHaveCount(0);
+      const finance = page.locator('[data-agent-section="needs"] [data-workspace-group="ws-cos"]');
+      await expect(finance).toHaveText("Finance");
+      await expect(finance.locator("svg")).toHaveCSS("color", restingColor);
+      expect(await finance.locator("svg").evaluate((icon) => icon.innerHTML)).toBe(glyph);
+      await expect(page.locator('[data-agent-section="working"] [data-workspace-group]')).toHaveCount(2);
+      await expect(shelf(page, "Working")).toHaveCSS("font-size", "14px");
+      const labelColor = await finance.evaluate((el) => getComputedStyle(el).color);
+      expect(labelColor).not.toBe(restingColor);
+      await page.evaluate(() => document.documentElement.setAttribute("data-selected-icon-only", ""));
+      await expect(finance.locator("svg")).not.toHaveCSS("color", restingColor);
+      await expect(finance).toHaveCSS("color", labelColor);
+      await page.evaluate(() => document.documentElement.removeAttribute("data-selected-icon-only"));
+      await expect(finance.locator("svg")).toHaveCSS("color", restingColor);
       await expect(done.locator('[data-workspace-group="ws-trading"]')).toHaveText("Research");
       await expect(done.getByRole("list", { name: "Research" }).locator('[data-agent-card="pane:p-forge"]')).toBeVisible();
       await expect(done.locator('[data-workspace-group="ws-studio"] + ul [data-agent-card="pane:p-usage"]')).toBeVisible();
@@ -835,7 +851,7 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
 });
 
 test("Done keeps interleaved sessions together in visual and keyboard order", async () => {
-  const fixture = await prepare();
+  const fixture = await prepare(true);
   const app = await electron.launch({ args: ["."], env: fixture.env });
   try {
     const page = await app.firstWindow();
@@ -853,9 +869,15 @@ test("Done keeps interleaved sessions together in visual and keyboard order", as
       extra("p-shortcuts", "Keyboard shortcuts", 60),
     ]);
     await boardChanged(app);
+    const tile = page.locator('[data-workspace-id="ws-studio"] [data-testid="workspace-icon-tile"]');
+    const folderColor = await tile.evaluate(el => getComputedStyle(el).color);
+    const monitor = await tile.locator("svg").evaluate(el => el.innerHTML);
     await viewTab(page, "Agents").click();
     const done = page.locator('[data-agent-section="done"]');
     await expect(done.locator('[data-workspace-group="ws-studio"]')).toHaveCount(1);
+    const groupIcon = done.locator('[data-workspace-group="ws-studio"] svg');
+    await expect(groupIcon).toHaveCSS("color", folderColor);
+    expect(await groupIcon.evaluate(el => el.innerHTML)).toBe(monitor);
     const group = done.locator('[data-workspace-group="ws-studio"] + ul');
     await expect(group.locator(".agent-inbox-row__title")).toHaveText([
       "Usage panel (hairlines)", "Keep draft attachments after reopening a session", "Keyboard shortcuts",
@@ -872,6 +894,7 @@ test("Done keeps interleaved sessions together in visual and keyboard order", as
     }
     await setRailWidth(page, 196);
     await expect.poll(() => done.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    await expect.poll(() => page.locator(".agent-inbox__scroll").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
     if (process.env.CODARA_PROOF_DIR) {
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 1100));
       const sourceControl = page.getByTitle(/^Collapse source control$/i);
@@ -880,8 +903,20 @@ test("Done keeps interleaved sessions together in visual and keyboard order", as
       await page.locator(".agent-inbox__scroll").evaluate((el) => { el.scrollTop = 0; });
       await page.mouse.move(900, 600);
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-      for (const theme of ["dracula", "graphite"]) {
-        await page.evaluate((id) => { document.documentElement.dataset.theme = id; }, theme);
+      for (const theme of APP_THEME_IDS) {
+        await page.evaluate((id) => window.spark.preferences.set("theme", id), theme);
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+        await expect.poll(() => page.locator(".agent-inbox__scroll").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+        const colors = await done.evaluate(el => {
+          const sample = document.createElement("span");
+          sample.style.backgroundColor = "var(--panel)";
+          el.append(sample);
+          const panel = getComputedStyle(sample).backgroundColor;
+          sample.remove();
+          return { group: getComputedStyle(el).backgroundColor, panel };
+        });
+        expect(colors.group).not.toBe("rgba(0, 0, 0, 0)");
+        expect(colors.group).not.toBe(colors.panel);
         const box = (await page.locator(".agent-inbox").boundingBox())!;
         await page.screenshot({
           path: join(process.env.CODARA_PROOF_DIR, theme + ".png"),

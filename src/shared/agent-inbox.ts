@@ -365,7 +365,7 @@ interface AgentInboxWorkspaceGroup {
 }
 
 /** The first row from a workspace sets its position. Each group keeps the shelf's row order. */
-export function groupDoneByWorkspace(rows: readonly AgentInboxRow[]): AgentInboxWorkspaceGroup[] {
+export function groupInboxByWorkspace(rows: readonly AgentInboxRow[]): AgentInboxWorkspaceGroup[] {
   const groups = new Map<string, AgentInboxWorkspaceGroup>();
   const names = new Set<string>();
   const repeated = new Set<string>();
