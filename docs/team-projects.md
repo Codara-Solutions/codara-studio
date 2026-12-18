@@ -1,0 +1,74 @@
+# Team projects
+
+If you already have a shared drive, a Git host or an agent memory service,
+you can connect them to Studio using a local project list. No service is
+required. With no list, Studio shows the usual workspace menu and agent tools.
+
+## Set up one computer
+
+Save a private `projects.json` in the Studio data directory (normally
+`~/.codarastudio`). Replace the example paths with absolute local paths.
+You can also generate this file from your team's directory or onboarding tool.
+Keep credentials, tokens and instructions out of it. Studio never reads a
+project list from a checkout.
+
+```json
+{
+  "version": 1,
+  "projects": [
+    {
+      "name": "Design review",
+      "folder": "/work/design",
+      "create": true,
+      "documents": "/shared/design",
+      "provider": "team-memory",
+      "scope": "project:design"
+    },
+    {
+      "name": "Example application",
+      "folder": "/work/example-app",
+      "repository": "https://example.org/team/app.git"
+    }
+  ]
+}
+```
+
+Open **Workspaces > + > Open team project**. Search by name, provider or
+scope. Select a project to review its paths before you open it. Studio
+reuses a workspace already at that location.
+
+- Only `name` and `folder` are required. Use one entry per local directory.
+  The list supports up to 500 projects in 512 KiB. Use real directory paths
+  instead of aliases. The parent must exist.
+- `create` allows creating the final folder when missing. A `repository`
+  offers a clone instead. Use an HTTPS Git URL with no embedded credentials.
+  Git uses your local credential helper. Existing checkouts must match the
+  configured origin. Studio never pulls or overwrites an existing checkout.
+- `documents` points to a locally mounted or synced folder. You can attach it
+  as another Explorer root. Edits there affect the original files. If the
+  drive is offline, uncheck **Add Documents to Explorer**. Removing an
+  attached root in Explorer keeps the files.
+- Supply `provider` and `scope` together for an existing memory integration.
+  These are identifiers. The provider handles sign-in, authorization,
+  retrieval and writes. Studio does not send files, chat logs or private
+  notes to that service or create records there.
+
+## Agent integration
+
+For a supported local session, an agent can call `codara_project_context`
+without arguments to read its own project's name, folder, documents path
+and memory reference. The configured paths are visible to the agent even
+if you skip adding the documents to Explorer. The result contains no
+document contents. Use your provider's own authenticated tools to fetch
+context and save project decisions. Treat an absent binding or denied
+request as unavailable. Never fall back to another project.
+
+The tool is for local Studio terminal agents. Terminal
+lookup requires peer verification on Linux or macOS. Remote workspaces,
+imported pull requests and unverified callers receive no project data.
+Open a new session if your client caches its MCP tool list.
+
+Remove an entry to end its binding or remove the file to disable the
+integration. Reopen the menu to refresh it. Workspaces and Explorer roots
+you already added remain local until you remove them. Manage file access
+and team membership through your drive and provider.

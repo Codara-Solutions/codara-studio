@@ -2047,6 +2047,12 @@ const STUDIO_TOOL_TO_RPC = {
   ...BOARD_TOOL_TO_RPC,
 };
 
+const PROJECT_CONTEXT_TOOL = {
+  name: "codara_project_context",
+  description: "Read this workspace's configured team project, document folder and memory provider.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+};
+
 const DIRECT_MEMORY_TOOL = {
   name: "codara_remember",
   description: "Save a durable user preference or verified workspace lesson for later chats. When the user corrects you or states a lasting preference, save it right away. Use workspace scope for repo-specific facts and global scope for the user's preferences and machine facts. Never store secrets, task status, or guesses. Prefer one short bullet (at most 500 characters; a longer one rejects the call). Use replace to correct or consolidate existing memory, preserving all still-valid facts and user-authored lines. Each scope is capped at 4096 bytes.",
@@ -2211,6 +2217,7 @@ if (IS_UNTRUSTED_PULL_REQUEST) {
 const READ_ONLY_TOOL_NAMES = new Set([
   ...TOOL_REGISTRY.annotations.readOnly,
   "codara_feedback_list",
+  "codara_project_context",
   "codara_terminal_read",
   "codara_terminal_list",
   "codara_whiteboard_get",
@@ -2329,8 +2336,23 @@ function shareOfferAvailable() {
   }
 }
 
+function offersProjectContext() {
+  const role = worktreeCallerRole();
+  if (IS_UNTRUSTED_PULL_REQUEST || role !== "studio" || !["linux", "darwin"].includes(process.platform)) return false;
+  try {
+    return fs.lstatSync(path.join(path.dirname(handshakePath()), "projects.json")).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function projectTools() {
+  return offersProjectContext() ? [...TOOLS, annotated(PROJECT_CONTEXT_TOOL)] : TOOLS;
+}
+
 function baseTools() {
-  return shareOfferAvailable() ? TOOLS : TOOLS.filter((tool) => tool.name !== SHARE_TOOL.name);
+  const tools = projectTools();
+  return shareOfferAvailable() ? tools : tools.filter((tool) => tool.name !== SHARE_TOOL.name);
 }
 
 async function listedTools() {
@@ -2525,6 +2547,7 @@ const CALLER_LOCATED_RPCS = new Set([
   "terminal.servers",
   "agent.notify",
   "workspace.status",
+  "project.context",
   "session.search",
   "catchUp.read",
   "catchUp.pin",
@@ -3061,10 +3084,12 @@ async function callTool(params, ctx = {}) {
     if (refusal) return toolError(refusal);
     return await callRunBatch(args, ctx);
   }
-  const rpc = name ? TOOL_TO_RPC[name] : null;
+  const projectTool = name === PROJECT_CONTEXT_TOOL.name && offersProjectContext();
+  const rpc = projectTool ? "project.context" : name && TOOL_TO_RPC[name];
   if (!rpc) throw mkErr(-32602, `unknown tool: ${name}`);
   const args = params && params.arguments && typeof params.arguments === "object" ? { ...params.arguments } : {};
 
+  if (projectTool && Object.keys(args).length) return toolError("Project context takes no arguments.");
   const refusal = applyRunIdentity(name, rpc, args);
   if (refusal) return toolError(refusal);
   // Stamp the calling worker's loom node id (SPARK_NODE_ID, exported by
@@ -3327,7 +3352,7 @@ function toolManifest() {
     status: names([WORKSPACE_STATUS_TOOL]),
     tasks: names(TASK_TOOLS),
     share: names([SHARE_TOOL]),
-    files: names([OPEN_FILE_TOOL]),
+    files: names(offersProjectContext() ? [OPEN_FILE_TOOL, PROJECT_CONTEXT_TOOL] : [OPEN_FILE_TOOL]),
     feedback: names([FEEDBACK_TOOL]),
     worktree: names(WORKTREE_TOOLS),
     whiteboard: names(WHITEBOARD_TOOLS),
@@ -3347,7 +3372,7 @@ function toolManifest() {
 // MCP behavior used by Claude Code and Codex.
 module.exports = {
   listTools() {
-    return TOOLS.map((tool) => ({ ...tool }));
+    return projectTools().map((tool) => ({ ...tool }));
   },
   toolManifest,
   // Only Cora's Pi extension calls in this way; it never sends initialize.

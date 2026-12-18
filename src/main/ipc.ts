@@ -81,6 +81,7 @@ import { loadSettings, loadState, saveSettings, saveState } from "./storage";
 import { workspaceAllowedRoots } from "./workspace-state-edits";
 import { loadOnboardingProgress, saveOnboardingProgress, setupService } from "./onboarding";
 import { codaraHome } from "./codara-home";
+import { prepareProject, projectCatalog } from "./project-catalog";
 import type { MoneyRate } from "@shared/money";
 import { logMain } from "./file-log";
 import { isTrustedOnSender, requireTrustedSender } from "./main-window-trust";
@@ -1549,6 +1550,8 @@ export function registerIpc(): void {
     };
   });
 
+  handle("projects:list", () => projectCatalog());
+  handle("projects:prepare", (_event, project, action, attach) => prepareProject(project, action, attach));
   handle("dialog:openDirectory", async (e, defaultPath?: string): Promise<string | null> => {
     const win = BrowserWindow.fromWebContents(e.sender);
     const result = await dialog.showOpenDialog(win!, {

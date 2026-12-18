@@ -591,6 +591,23 @@ async function main() {
         created.result?.run?.coraProfileId === "socket-reviewer",
       JSON.stringify(created).slice(0, 180),
     );
+    const projectFile = path.join(HOME, "projects.json");
+    fs.writeFileSync(projectFile, JSON.stringify({
+      version: 1, projects: [{ name: "Example project", folder: cliWorkspaceCanonical, provider: "example", scope: "one" }],
+    }));
+    const project = await rpc(handshake, "project.context", { runId: created.result?.run?.id });
+    check("project.context refuses a supplied run id", project.result?.project === null, JSON.stringify(project));
+    const unplaced = await rpc(handshake, "project.context", { workspaceId: created.result?.workspace?.id });
+    check("project.context ignores a supplied workspace", unplaced.result?.project === null);
+    fabricateRun("run-project-stale", {
+      workspaceId: created.result?.workspace?.id,
+      settingsSnapshot: { workspaceCwd: path.join(HOME, "previous-folder") },
+    });
+    const staleProject = await rpc(handshake, "project.context", { runId: "run-project-stale" });
+    check("project.context refuses a run whose workspace has moved", staleProject.result?.project === null);
+    fs.unlinkSync(projectFile);
+    const unbound = await rpc(handshake, "project.context", { runId: created.result?.run?.id });
+    check("project.context honors removing the binding", unbound.result?.project === null);
     const configured = await rpc(handshake, "chat.configure", {
       runId: created.result?.run?.id.slice(0, 12),
       model: "gpt-5.6-sol",
@@ -955,6 +972,7 @@ async function main() {
       ["terminal.run", { runId: "run-untrusted-pr", command: "id" }],
       ["terminal.list", { runId: "run-untrusted-pr" }],
       ["agent.notify", { runId: "run-untrusted-pr", kind: "done" }],
+      ["project.context", { runId: "run-untrusted-pr" }],
       ["share.offer", { runId: "run-untrusted-pr", path: "/tmp/page.html" }],
       ["orchestrator.spawn_terminals", { runId: "run-untrusted-pr", terminals: [] }],
       ["orchestrator.remember", {

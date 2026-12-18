@@ -71,6 +71,7 @@ import {
   planCodexLaunch,
 } from "./agent-launch-integration";
 import { standingTerminalCompaction } from "./orchestration/cli-autocompact";
+import { projectContext } from "./project-catalog";
 import { workspaceProjectPolicyModeForTerminalCwd } from "./orchestration/project-policy";
 import { paneAgentRuntime } from "./pane-agent-runtime";
 import {
@@ -695,6 +696,7 @@ const UNTRUSTED_PULL_REQUEST_BLOCKED_METHODS = new Set<string>([
   "terminal.run",
   "terminal.list",
   "agent.notify",
+  "project.context",
   "share.offer",
   "orchestrator.spawn_terminals",
   "orchestrator.remember",
@@ -802,6 +804,8 @@ async function dispatch(
         return await handleTerminalCreate(params, id, auth.kind, res);
       case "session.start":
         return await handleSessionStart(params, id, auth.kind, res);
+      case "project.context":
+        return await handleProjectContext(params, id, res);
       case "review.findings":
         return await handleReviewFindings(params, id);
       case "session.status":
@@ -2128,6 +2132,28 @@ async function agentSessionCaller(
       ? { paneId: agent.paneId, runtime: start.runtime, sessionId: start.sessionId } : undefined,
     run: null,
   };
+}
+
+async function handleProjectContext(params: Record<string, unknown>, id: JsonRpcId, res: ServerResponse): Promise<JsonRpcResponse> {
+  // A root socket credential alone cannot vouch for a supplied run id.
+  if (params.runId || !await verifiedToolProcess(params, res)) return successResponse(id, { project: null });
+  const caller = await agentSessionCaller(params);
+  const state = await loadState();
+  const workspace = state.workspaces.find((entry) => entry.id === caller.workspaceId);
+  if (!workspace || workspace.remote || isRemotePath(workspace.cwd) || workspace.copyBranch?.pullRequestCode ||
+      !caller.paneId || !caller.process || caller.process === ROOT_CALLER_PROCESS ||
+      await agentSessionCallerRefusal(params, caller.workspaceId, null, state)) {
+    return successResponse(id, { project: null });
+  }
+  const [pane] = await inboxPanes([caller.paneId], { paneId: caller.paneId, pid: params.callerPid });
+  if (pane?.workspaceId !== workspace.id) return successResponse(id, { project: null });
+  const pid = Number(pane.process.split("@")[0]);
+  const agentCwd = (await processCwds([pid]))?.get(pid);
+  if (!agentCwd) return successResponse(id, { project: null });
+  const project = await projectContext(workspace.cwd, agentCwd);
+  if (!project) return successResponse(id, { project: null });
+  const { name, folder, documents, provider, scope } = project;
+  return successResponse(id, { project: { name, folder, documents, provider, scope } });
 }
 
 // An agent in an imported pull request may not start agents anywhere: what it

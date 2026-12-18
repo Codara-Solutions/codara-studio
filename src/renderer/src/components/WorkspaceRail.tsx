@@ -231,6 +231,7 @@ interface RailProps {
   onCloseEditor: () => void;
   // Optional folder id: the new workspace lands inside that folder.
   onCreate: (groupId?: string) => void;
+  onOpenProject?: () => void;
   // Opens the SSH connect dialog to add a remote (VPS) workspace, optionally
   // straight into a folder.
   onCreateRemote: (groupId?: string) => void;
@@ -386,6 +387,15 @@ function WorkspaceRail(props: RailProps) {
   const groupDragIdRef = useRef<string | null>(null);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const [hasProjects, setHasProjects] = useState(false);
+  useEffect(() => {
+    if (!createMenuOpen) return;
+    let active = true;
+    void window.spark.projects.list().then(({ projects, error }) => {
+      if (active) setHasProjects(!!error || projects.length > 0);
+    }).catch(() => { if (active) setHasProjects(false); });
+    return () => { active = false; };
+  }, [createMenuOpen]);
   const createBtnRef = useRef<HTMLButtonElement>(null);
   // The workspaces scroll container — passed to the rail's AnchoredMenus as
   // their flip boundary so a menu near the section's end opens upward instead
@@ -1007,6 +1017,15 @@ function WorkspaceRail(props: RailProps) {
                           onCreate();
                         }}
                       />
+                      {hasProjects && props.onOpenProject && (
+                        <RowMenuItem
+                          label="Open team project…"
+                          onClick={() => {
+                            setCreateMenuOpen(false);
+                            props.onOpenProject?.();
+                          }}
+                        />
+                      )}
                       <RowMenuItem
                         label="New folder"
                         onClick={() => {
