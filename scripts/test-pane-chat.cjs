@@ -5,7 +5,8 @@ const os = require("node:os");
 const esbuild = require("esbuild");
 
 const root = path.join(__dirname, "..");
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "studio-pane-chat-"));
+// The session lookup resolves symlinks, including /var on macOS.
+const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "studio-pane-chat-")));
 let taskHints = [];
 let closedCodexId;
 const shell = { generationId: "first", pid: 10, createdAt: 10, remote: false };

@@ -157,7 +157,9 @@ async function main() {
     const current = picker.getByRole("option", { selected: true });
     const checkBounds = async (focusedIsSelected = true) => {
       await current.waitFor();
-      const bounds = await picker.evaluate(el => {
+      const bounds = await picker.evaluate(async el => {
+        // The reveal transform moves the edges while the menu opens.
+        await Promise.all(el.getAnimations().map(animation => animation.finished));
         const { top, right, bottom, left, height } = el.getBoundingClientRect();
         return { top, right: innerWidth - right, bottom: innerHeight - bottom, left, height,
           scrollable: el.scrollHeight > el.clientHeight, overflow: el.scrollWidth - el.clientWidth };
