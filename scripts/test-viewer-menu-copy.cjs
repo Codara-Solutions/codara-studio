@@ -57,6 +57,7 @@ function tab(calls) {
   const run = (name) => () => calls.push(name);
   return {
     path: "/work/people.csv",
+    background: { value: "theme", set: noop },
     platform: "Linux x86_64",
     shown: true,
     fullscreen: false,
@@ -296,7 +297,7 @@ async function main() {
       markdown: () => "| a |\n| --- |\n",
     };
     const spec = M.sheetViewMenu({ zoom: null, tab: tab(calls), table });
-    assert.deepEqual(ids(spec.view), ["freeze-top-row", "fullscreen"]);
+    assert.deepEqual(ids(spec.view), ["freeze-top-row", "background", "fullscreen"]);
     assert.deepEqual(ids(spec.share), ["copy-markdown-table", "copy-path", "reveal"]);
     const freeze = spec.view[0];
     assert.equal(freeze.label, "Freeze top row");

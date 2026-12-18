@@ -239,6 +239,7 @@ async function main() {
     const calls = [];
     const run = (name) => () => calls.push(name);
     const tab = (openInApp) => ({
+      background: { value: "theme", set: noop },
       path: "/w/file", platform: "Linux x86_64", shown: true, fullscreen: false, toggleFullscreen: noop, boundsRef: { current: null },
       notice: null, say: noop, copyPath: noop, copyText: noop, openInApp, reveal: noop, find: noop,
     });

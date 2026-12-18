@@ -1,5 +1,6 @@
-import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import readExcelFile, { type SheetData } from "read-excel-file/browser";
+import { DEFAULT_PREFERENCES } from "@shared/types";
 import {
   TableVirtuoso,
   type IndexLocationWithAlign,
@@ -13,6 +14,11 @@ import { SheetBar, sheetFacts, type SheetTableHandle } from "../viewer-bar/dataM
 import { markdownTable } from "../viewer-bar/markdownCopy";
 import type { ViewerZoomHandle } from "../viewer-bar/viewerControls";
 import { useViewerMemory } from "../viewerMemory";
+import { useFileTabBar } from "../viewer-bar/fileTabBar";
+import { CloseIcon } from "../icons";
+import ColumnResize from "./ColumnResize";
+import "./reader.css";
+import "./spreadsheet.css";
 
 interface Props {
   path: string;
@@ -29,6 +35,9 @@ interface SheetView {
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_VISIBLE_ROWS = 10_000;
 const MAX_VISIBLE_COLUMNS = 256;
+const DEFAULT_WIDTH = 144;
+const ROW_NUMBER_WIDTH = 48;
+const ROW_HEIGHT = 36;
 
 // OOXML spreadsheets can contain hundreds of thousands of rows. Only visible
 // rows are mounted, so scrolling remains light even when the workbook is not.
@@ -40,6 +49,9 @@ export default function SpreadsheetPreview({
 }: Props) {
   const [sheets, setSheets] = useState<SheetView[]>([]);
   const [activeSheet, setActiveSheet] = useState(0);
+  const background = useFileTabBar()?.background.value ?? DEFAULT_PREFERENCES.readerBackground;
+  const [widths, setWidths] = useState<Record<number, Record<number, number>>>({});
+  const [selection, setSelection] = useState<{ row: number; column: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -47,6 +59,8 @@ export default function SpreadsheetPreview({
     let cancelled = false;
     setSheets([]);
     setActiveSheet(0);
+    setWidths({});
+    setSelection(null);
     setLoading(true);
     setError(null);
 
@@ -100,6 +114,8 @@ export default function SpreadsheetPreview({
     (sheet.sourceRows > MAX_VISIBLE_ROWS || sheet.sourceColumns > MAX_VISIBLE_COLUMNS);
 
   const rootRef = useRef<HTMLDivElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const valueRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<TableVirtuosoHandle>(null);
   const scrollerRef = useRef<HTMLElement | null>(null);
   const findGrid = useMemo<GridSource | null>(
@@ -115,6 +131,7 @@ export default function SpreadsheetPreview({
     [sheet, visibleColumns],
   );
   const find = useGridFind({
+    anchorCell: () => selection,
     hostRef: rootRef,
     scrollerRef,
     grid: loading || error ? null : findGrid,
@@ -136,6 +153,9 @@ export default function SpreadsheetPreview({
     keepPoint: false,
   });
   const cells = useMemo(() => scaledCells(zoom), [zoom]);
+  const widthFor = (column: number) => widths[activeSheet]?.[column] ?? DEFAULT_WIDTH;
+  const columnWidths = columnIndexes.map(column => Math.round(widthFor(column) * zoom));
+  const tableWidth = columnWidths.reduce((sum, width) => sum + width, Math.round(ROW_NUMBER_WIDTH * zoom));
   const zoomHandle = useMemo<ViewerZoomHandle | null>(
     () => (!loading && !error && sheet ? { level: zoom, apply, focus } : null),
     [loading, error, sheet, zoom, apply, focus],
@@ -235,13 +255,33 @@ export default function SpreadsheetPreview({
     if (scroller && left !== null) scroller.scrollLeft = left;
   }, [zoom, frozen]);
 
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller || !selection) return;
+    const { row, column } = selection;
+    // Both axes have a fixed leading edge. Account for the frozen row once.
+    const left = columnWidths.slice(0, column).reduce((sum, width) => sum + width, 0);
+    const available = scroller.clientWidth - Math.round(ROW_NUMBER_WIDTH * zoom);
+    const reveal = (offset: number, start: number, size: number, space: number) =>
+      Math.min(start, Math.max(offset, start + size - space));
+    scroller.scrollLeft = reveal(scroller.scrollLeft, left, columnWidths[column], available);
+    if (!frozen || row > 0) {
+      const start = (row - (frozen ? 1 : 0)) * cells.rowHeight;
+      const height = scroller.clientHeight - (frozen ? 2 : 1) * cells.rowHeight;
+      scroller.scrollTop = reveal(scroller.scrollTop, start, cells.rowHeight, height);
+    }
+  }, [selection]);
+
   return (
     <div ref={rootRef} tabIndex={-1} style={{ ...hostStyle, outline: "none" }} onKeyDown={find.onKeyDown}>
       <SheetBar
         left={loading ? "Loading workbook…" : sheet ? sheetFacts(sheet.sourceRows, sheet.sourceColumns) : "Workbook"}
         sheets={sheets.map((candidate) => candidate.name)}
         active={activeSheet}
-        onPick={setActiveSheet}
+        onPick={index => {
+          setSelection(null);
+          setActiveSheet(index);
+        }}
         zoom={zoomHandle}
         table={tableHandle}
       />
@@ -261,7 +301,36 @@ export default function SpreadsheetPreview({
             </div>
           )}
           <div
-            className="codara-find-host"
+            className="sheet-reader codara-find-host"
+            ref={gridRef}
+            data-reader-background={background}
+            role="group"
+            tabIndex={0}
+            aria-label="Spreadsheet. Use arrow keys to select cells and Enter to read the full value."
+            onClick={event => {
+              if (event.target instanceof HTMLElement && event.target.matches("td[data-cell]")) {
+                event.currentTarget.focus({ preventScroll: true });
+              }
+            }}
+            onKeyDown={event => {
+              if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey || event.altKey) return;
+              if (event.key === "Enter" && valueRef.current) {
+                event.preventDefault();
+                valueRef.current.focus({ preventScroll: true });
+                return;
+              }
+              let { row, column } = selection ?? { row: 0, column: 0 };
+              if (event.key === "ArrowDown") row++;
+              else if (event.key === "ArrowUp") row--;
+              else if (event.key === "ArrowRight") column++;
+              else if (event.key === "ArrowLeft") column--;
+              else if (event.key !== "Enter") return;
+              event.preventDefault();
+              setSelection({
+                row: Math.min(sheet.rows.length - 1, Math.max(0, row)),
+                column: Math.min(visibleColumns - 1, Math.max(0, column)),
+              });
+            }}
             onPointerMove={(event) => {
               pointer.current = { x: event.clientX, y: event.clientY };
             }}
@@ -284,23 +353,62 @@ export default function SpreadsheetPreview({
                       aria-label="Row number"
                     />
                     {columnIndexes.map((column) => (
-                      <th key={column} style={cells.header}>
+                      <th key={column} scope="col" style={{ ...cells.header, width: columnWidths[column] }}>
                         {columnLabel(column)}
+                        <ColumnResize
+                          label={`column ${columnLabel(column)}`}
+                          width={widthFor(column)}
+                          defaultWidth={DEFAULT_WIDTH}
+                          zoom={zoom}
+                          onResize={width => setWidths(current => ({
+                            ...current,
+                            [activeSheet]: { ...current[activeSheet], [column]: width },
+                          }))}
+                        />
                       </th>
                     ))}
                   </tr>
                   {frozen && (
                     <tr data-frozen-row="">
-                      <SheetRow index={0} row={sheet.rows[0]} columns={columnIndexes} cells={cells} frozen />
+                      <SheetRow index={0} row={sheet.rows[0]} columns={columnIndexes} cells={cells} frozen
+                        selected={selection?.row === 0 ? selection.column : null} onSelect={setSelection} />
                     </tr>
                   )}
                 </>
               )}
-              itemContent={(rowIndex, row) => (
-                <SheetRow index={rowIndex + (frozen ? 1 : 0)} row={row} columns={columnIndexes} cells={cells} />
-              )}
-              style={{ flex: 1, minHeight: 0 }}
+              itemContent={(rowIndex, row) => {
+                const index = rowIndex + (frozen ? 1 : 0);
+                return <SheetRow index={index} row={row} columns={columnIndexes} cells={cells}
+                  selected={selection?.row === index ? selection.column : null} onSelect={setSelection} />;
+              }}
+              style={{ flex: 1, minHeight: 0, "--sheet-width": `${tableWidth}px` } as React.CSSProperties}
             />
+            {selection && (
+              <div className="sheet-inspector" style={{ fontSize: Math.max(12, Math.round(13 * zoom)) }}>
+                <div className="sheet-readout" role="status" aria-atomic="true">
+                  <strong>{columnLabel(selection.column)}{selection.row + 1}</strong>
+                  <div
+                    className="sheet-value"
+                    ref={valueRef}
+                    tabIndex={0}
+                    key={`${selection.row}:${selection.column}`}
+                    onKeyDown={event => {
+                      if (event.key !== "Escape") return;
+                      event.stopPropagation();
+                      gridRef.current?.focus({ preventScroll: true });
+                    }}
+                  >
+                    {formatCell(sheet.rows[selection.row]?.[selection.column]) || <em>Empty cell</em>}
+                  </div>
+                </div>
+                <button type="button" aria-label="Close cell inspector" onClick={() => {
+                  gridRef.current?.focus({ preventScroll: true });
+                  setSelection(null);
+                }}>
+                  <CloseIcon />
+                </button>
+              </div>
+            )}
             {find.bar && <FindBar {...find.bar} />}
           </div>
         </>
@@ -310,18 +418,22 @@ export default function SpreadsheetPreview({
 }
 
 /** One sheet row's cells; the frozen first row draws a firmer line under it. */
-function SheetRow({
+const SheetRow = memo(function SheetRow({
   index,
   row,
   columns,
   cells,
   frozen = false,
+  selected,
+  onSelect,
 }: {
   index: number;
   row: SheetData[number];
   columns: number[];
   cells: ReturnType<typeof scaledCells>;
   frozen?: boolean;
+  selected: number | null;
+  onSelect: (selection: { row: number; column: number }) => void;
 }) {
   const edge: React.CSSProperties | undefined = frozen ? { borderBottom: "1px solid var(--rule)" } : undefined;
   return (
@@ -332,14 +444,22 @@ function SheetRow({
       {columns.map((column) => {
         const display = formatCell(row[column]);
         return (
-          <td key={column} data-cell={`${index}:${column}`} style={{ ...cells.data, ...edge }} title={display}>
+          <td
+            key={column}
+            data-cell={`${index}:${column}`}
+            className={selected === column ? "sheet-selected" : undefined}
+            data-striped={index % 2 === 1 || undefined}
+            onClick={() => onSelect({ row: index, column })}
+            style={{ ...cells.data, ...edge }}
+            title={display}
+          >
             {display}
           </td>
         );
       })}
     </>
   );
-}
+});
 
 const SpreadsheetTable = forwardRef<
   HTMLTableElement,
@@ -351,8 +471,7 @@ const SpreadsheetTable = forwardRef<
       ref={ref}
       style={{
         ...style,
-        width: "max-content",
-        minWidth: "100%",
+        width: "var(--sheet-width)",
         borderCollapse: "separate",
         borderSpacing: 0,
         tableLayout: "fixed",
@@ -436,8 +555,7 @@ const headerCell: React.CSSProperties = {
   top: 0,
   zIndex: 2,
   boxSizing: "border-box",
-  width: 144,
-  height: 31,
+  height: ROW_HEIGHT,
   padding: "0 9px",
   color: "var(--muted)",
   background: "var(--panel-2)",
@@ -454,9 +572,9 @@ const rowNumberCell: React.CSSProperties = {
   left: 0,
   zIndex: 1,
   boxSizing: "border-box",
-  width: 48,
-  minWidth: 48,
-  height: 31,
+  width: ROW_NUMBER_WIDTH,
+  minWidth: ROW_NUMBER_WIDTH,
+  height: ROW_HEIGHT,
   padding: "0 8px",
   color: "var(--muted)",
   background: "var(--panel-2)",
@@ -470,17 +588,13 @@ const rowNumberCell: React.CSSProperties = {
 
 const dataCell: React.CSSProperties = {
   boxSizing: "border-box",
-  width: 144,
-  maxWidth: 144,
-  height: 31,
-  padding: "0 9px",
+  height: ROW_HEIGHT,
+  padding: "0 12px",
   overflow: "hidden",
-  color: "var(--ink-dim)",
-  background: "var(--bg)",
-  borderRight: "1px solid var(--rule-soft)",
+  color: "var(--ink)",
+  borderRight: "1px solid var(--reader-column-rule)",
   borderBottom: "1px solid var(--rule-soft)",
-  fontSize: 11,
-  lineHeight: "30px",
+  fontSize: 13,
   textOverflow: "ellipsis",
   whiteSpace: "nowrap",
 };
@@ -500,9 +614,9 @@ function scaledCells(zoom: number) {
     return out;
   };
   return {
-    rowHeight: px(31),
+    rowHeight: px(ROW_HEIGHT),
     header: scale(headerCell),
     rowNumber: scale(rowNumberCell),
-    data: { ...scale(dataCell), lineHeight: `${px(31) - 1}px` },
+    data: { ...scale(dataCell), lineHeight: `${px(ROW_HEIGHT) - 1}px` },
   };
 }

@@ -52,6 +52,7 @@ function tab(calls) {
   const run = (name) => () => calls.push(name);
   return {
     path: "/work/people.csv",
+    background: { value: "theme", set: (value) => calls.push(value) },
     platform: "Linux x86_64",
     shown: true,
     fullscreen: false,
@@ -102,11 +103,11 @@ async function main() {
     const spec = M.csvViewMenu({ table: true, csv: csv([]), zoom, tab: tab([]), wrap: null, toggleWrap: noop });
     assert.deepEqual(M.menuSections(spec).map((section) => section.title ?? section.id), ["zoom", "View", "Data", "Share", "Tools"]);
     assert.equal(spec.zoom.text, "108%");
-    assert.deepEqual(ids(spec.view), ["wrap", "rowNumbers", "stripes", "freeze", "density", "fit-columns", "fullscreen"]);
+    assert.deepEqual(ids(spec.view), ["wrap", "rowNumbers", "stripes", "freeze", "density", "fit-columns", "background", "fullscreen"]);
     assert.deepEqual(ids(spec.extra.rows), ["header", "separator", "columns"]);
     assert.deepEqual(ids(spec.share), ["copy-markdown-table", "copy-path", "reveal"]);
     assert.deepEqual(ids(spec.tools), ["find", "reset"]);
-    assert.equal(spec.note, "Saved for this file. Display only: the file is not changed.");
+    assert.match(spec.note, /Background applies to all Markdown and table previews/);
   });
 
   test("each row reaches the table: toggles stay open, lists pick, Fit and Reset run", () => {
