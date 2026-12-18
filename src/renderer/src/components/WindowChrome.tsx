@@ -3,6 +3,7 @@ import type { NavigationTarget, ResolvedRunQuestion } from "@shared/types";
 import NotificationCenter from "../notifications/NotificationCenter";
 import { useTip } from "./tooltip/Tooltip";
 import type { CommandId } from "../shortcuts/commands";
+import { IS_MAC } from "../shortcuts/platform";
 import type { NavigateTo, NotifyTargetStatus } from "../notifications/routing";
 import type { NotifyWorkspaceMeta } from "../notifications/center-view";
 
@@ -200,6 +201,53 @@ interface Props {
   notifyWorkspaces?: readonly NotifyWorkspaceMeta[];
 }
 
+function CaptionButtons() {
+  const [maximized, setMaximized] = useState(false);
+  useEffect(() => {
+    let pending = true;
+    const controls = window.spark.windowControls;
+    const off = controls.onStateChanged((state) => {
+      pending = false;
+      setMaximized(state.maximized);
+    });
+    void controls.isMaximized().then((value) => {
+      if (pending) setMaximized(value);
+    }).catch(() => undefined);
+    return () => {
+      pending = false;
+      off();
+    };
+  }, []);
+
+  const controls = window.spark.windowControls;
+  return (
+    <div className="window-caption-buttons">
+      <ChromeButton title="Minimize" onClick={() => void controls.minimize().catch(() => undefined)}>
+        <MinimizeIcon />
+      </ChromeButton>
+      <ChromeButton
+        title={maximized ? "Restore" : "Maximize"}
+        onClick={() => void controls.toggleMaximize().catch(() => undefined)}
+      >
+        {maximized ? <RestoreIcon /> : <MaximizeIcon />}
+      </ChromeButton>
+      <ChromeButton title="Close window" onClick={() => void controls.close().catch(() => undefined)} danger>
+        <CloseIcon />
+      </ChromeButton>
+    </div>
+  );
+}
+
+// The main shell may never mount if workspace loading fails.
+export function StartupChrome() {
+  return (
+    <div className="window-chrome">
+      <div className="window-drag" />
+      {!IS_MAC && <CaptionButtons />}
+    </div>
+  );
+}
+
 // Memoized: App passes the `platform` state value, the two visibility
 // booleans, and hoisted stable callbacks. So the title-bar chrome only
 // re-renders when a panel is toggled — not on every unrelated App re-render.
@@ -215,41 +263,18 @@ function WindowChrome({
   notifyDescribeTarget,
   notifyWorkspaces,
 }: Props) {
-  const isWin = platform === "win32";
-  const [maximized, setMaximized] = useState(false);
-
-  // Custom min/max/close are only rendered on Windows; macOS still uses
-  // native traffic lights at the top-left. Track maximized state so the
-  // middle button can swap between maximize / restore glyphs.
-  useEffect(() => {
-    if (!isWin) return;
-    let alive = true;
-    void window.spark.windowControls
-      .isMaximized()
-      .then((v) => {
-        if (alive) setMaximized(v);
-      })
-      .catch(() => undefined);
-    const off = window.spark.windowControls.onStateChanged((state) => {
-      setMaximized(state.maximized);
-    });
+  // The native buttons stay the same physical size when the UI zooms.
+  React.useLayoutEffect(() => {
+    if (platform !== "darwin") return;
+    const style = document.documentElement.style;
+    const reserve = () => style.setProperty("--mac-inset", `${82 / window.spark.view.getZoomFactor()}px`);
+    reserve();
+    window.addEventListener("resize", reserve);
     return () => {
-      alive = false;
-      off();
+      window.removeEventListener("resize", reserve);
+      style.removeProperty("--mac-inset");
     };
-  }, [isWin]);
-
-  const handleMinimize = () => {
-    void window.spark.windowControls.minimize().catch(() => undefined);
-  };
-
-  const handleToggleMaximize = () => {
-    void window.spark.windowControls.toggleMaximize().catch(() => undefined);
-  };
-
-  const handleClose = () => {
-    void window.spark.windowControls.close().catch(() => undefined);
-  };
+  }, [platform]);
 
   return (
     <div className="window-chrome">
@@ -265,22 +290,7 @@ function WindowChrome({
         <ChromeButton title="Settings" command="settings.open" onClick={() => onOpenSettings?.()}>
           <GearIcon size={12} />
         </ChromeButton>
-        {isWin && (
-          <>
-            <ChromeButton title="Minimize" onClick={handleMinimize}>
-              <MinimizeIcon />
-            </ChromeButton>
-            <ChromeButton
-              title={maximized ? "Restore" : "Maximize"}
-              onClick={handleToggleMaximize}
-            >
-              {maximized ? <RestoreIcon /> : <MaximizeIcon />}
-            </ChromeButton>
-            <ChromeButton title="Close" onClick={handleClose} danger>
-              <CloseIcon />
-            </ChromeButton>
-          </>
-        )}
+        {platform !== "darwin" && <CaptionButtons />}
       </div>
     </div>
   );

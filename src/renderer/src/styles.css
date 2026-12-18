@@ -845,13 +845,13 @@ a { color: inherit; }
 }
 
 .studio-shell {
-  --left-tools: 30px;
+  --left-tools: calc(30px + var(--mac-inset, 0px));
   --right-tools: 92px;
   position: relative;
 }
 
 .studio-shell[data-caption-buttons] {
-  --right-tools: 182px;
+  --right-tools: 190px;
 }
 
 /* The corners stay put as rails fold, swap sections or become drawers.
@@ -859,6 +859,7 @@ a { color: inherit; }
 .window-chrome {
   position: absolute;
   inset: 0 0 auto;
+  padding-left: var(--mac-inset, 0px);
   height: var(--tabbar-h);
   display: flex;
   justify-content: space-between;
@@ -874,6 +875,36 @@ a { color: inherit; }
 
 .window-chrome [data-titlebar-trailing] {
   display: flex;
+}
+
+.window-caption-buttons {
+  display: flex;
+  margin-left: 8px;
+  -webkit-app-region: no-drag;
+}
+
+/* Preserve the section actions when the caption leaves little space. */
+[data-panel-section]:first-of-type .rail-heading {
+  container: rail-heading / inline-size;
+}
+
+.rail-heading-meta {
+  display: flex;
+}
+
+@container rail-heading (max-width: 180px) {
+  [data-panel-section="explorer"] .rail-heading-meta {
+    display: none;
+  }
+  .spark-section-label {
+    --heading-shrink: 1;
+  }
+}
+
+@container rail-heading (max-width: 120px) {
+  .rail-heading > button:first-child {
+    --heading-gap: 3px;
+  }
 }
 
 [data-docked-left] [data-responsive-panel="left"] [data-panel-section]:first-of-type .rail-heading,
@@ -1545,6 +1576,26 @@ a { color: inherit; }
   .spark-tabbar-session {
     margin: 0;
     padding: 0 6px;
+  }
+}
+
+/* At high zoom a single tab can be wider than the scroll viewport.
+   Keep both the title and its close button inside the visible slot. */
+@container tabbar (max-width: 400px) {
+  .spark-tab {
+    max-width: min(200px, 100%);
+    padding-inline: 5px;
+    gap: 4px;
+  }
+  .spark-tab__label {
+    flex-shrink: 1;
+  }
+}
+
+@media (max-width: 640px) {
+  .spark-tabbar {
+    gap: 3px;
+    padding-inline: 6px;
   }
 }
 

@@ -41,7 +41,7 @@ import {
   normalizeWorkspaceColor,
   pickWorkspaceColor,
 } from "@shared/workspace-colors";
-import WindowChrome from "./components/WindowChrome";
+import WindowChrome, { StartupChrome } from "./components/WindowChrome";
 import { requestAutomationFocus, requestWorkflowRunFocus } from "./components/automations/focus-request";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import { launchView } from "./components/session-search/launch-view";
@@ -6829,6 +6829,7 @@ export default function App() {
           textAlign: "center",
         }}
       >
+        <StartupChrome />
         <div className="spark-eyebrow" style={{ color: "var(--danger)" }}>
           Startup failed
         </div>
@@ -6859,6 +6860,7 @@ export default function App() {
           background: "var(--bg)",
         }}
       >
+        <StartupChrome />
         <div className="spark-eyebrow" style={{ color: "var(--muted)" }}>
           Loading
         </div>
@@ -6878,7 +6880,7 @@ export default function App() {
       className="studio-shell"
       data-docked-left={(!compactWorkbench && leftPanelVisible) || undefined}
       data-docked-right={(!compactWorkbench && rightPanelVisible) || undefined}
-      data-caption-buttons={platform === "win32" || undefined}
+      data-caption-buttons={platform !== "darwin" || undefined}
       style={{
         height: "100%",
         width: "100%",

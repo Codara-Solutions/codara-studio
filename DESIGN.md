@@ -49,6 +49,12 @@ sidebars and tabs share one row with the desktop controls. System meters,
 Keep Awake and account usage sit in the status bar and open upward.
 A change in tone sets off the terminal.
 
+The tab row doubles as the window title bar. Keep the system window title
+for desktop switchers. Linux and Windows share the inline controls at the
+right, with a small gap after Settings. macOS keeps the native traffic
+lights to the left of the workspace toggle. Leave a draggable area even
+when the tabs overflow.
+
 Keep a short grip visible at every adjustable split. Brighten just the grip
 on hover, focus and drag. The full width or height remains draggable.
 Workspace and file lists fade at the lower edge when more rows follow.

@@ -63,6 +63,17 @@ test("tabs and desktop controls share one row, even with both panels and a crowd
       await expect(add).toHaveCSS("-webkit-app-region", "none");
     };
     await checkRow();
+    const captions = controls.locator(".window-caption-buttons");
+    if (process.platform === "darwin") {
+      await expect(captions).toHaveCount(0);
+    } else {
+      await expect(captions.getByRole("button", { name: "Minimize" })).toBeVisible();
+      await expect(captions.getByRole("button", { name: /Maximize|Restore/ })).toBeVisible();
+      await expect(captions.getByRole("button", { name: "Close window" })).toBeVisible();
+      await expect(captions).toHaveCSS("-webkit-app-region", "no-drag");
+      const buttons = (await captions.boundingBox())!;
+      expect(buttons.x + buttons.width).toBe(page.viewportSize()!.width);
+    }
     const workspaces = page.locator('[data-panel-section="workspaces"]');
     const list = workspaces.locator('[data-rail-list="top"]');
     const edge = () => workspaces.evaluate(el => getComputedStyle(el, "::after").opacity);
@@ -90,6 +101,22 @@ test("tabs and desktop controls share one row, even with both panels and a crowd
       await checkRow();
       await toggle.click();
     }
+
+    // macOS keeps native traffic lights, including when the sidebar folds.
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("app:platform");
+      ipcMain.handle("app:platform", () => "darwin");
+    });
+    await page.reload();
+    await expect(left).toBeVisible();
+    await expect(captions).toHaveCount(0);
+    expect((await left.boundingBox())!.x).toBeGreaterThanOrEqual(80);
+    await left.click();
+    await expect(leftHeader).toBeHidden();
+    await checkRow();
+    const toggle = (await left.boundingBox())!;
+    expect((await strip.boundingBox())!.x).toBeGreaterThanOrEqual(toggle.x + toggle.width);
+    await left.click();
 
     // Exercise Windows caption buttons on every CI host without changing the OS.
     await app.evaluate(({ ipcMain }) => {
