@@ -18,14 +18,14 @@ import { delimiter, join } from "node:path";
 const WIDTH = 2000;
 const HEIGHT = 1126;
 
-// Measured on main before the look (5569c7e8) at WIDTH x HEIGHT with this
-// fixture: the rail list and the shell's own `stty size`. Cell counts depend
-// on the machine's mono font, so another machine measures main with
-// LOOK_BASELINE=1 and passes its own numbers as LOOK_BEFORE="rail,rows,cols".
-const BEFORE = (() => {
-  const [railRows, termRows, termCols] = (process.env.LOOK_BEFORE ?? "10,51,195").split(",").map(Number);
+// Measured on main (fd104419) at WIDTH x HEIGHT with this fixture. WebGL
+// floors cell widths (195 columns), DOM keeps fractional widths (175).
+// Both grids occupied 1365px. For a different font, measure main with
+// LOOK_BASELINE=1 and pass the counts as LOOK_BEFORE="rail,rows,cols".
+function baseline(dom: boolean) {
+  const [railRows, termRows, termCols] = (process.env.LOOK_BEFORE ?? (dom ? "10,51,175" : "10,51,195")).split(",").map(Number);
   return { railRows, termRows, termCols };
-})();
+}
 
 interface Fixture {
   root: string;
@@ -361,11 +361,21 @@ test("the look shows as much as before, and Graphite survives a restart", async 
     }
     const [termRows, termCols] = last.split(/\s+/).map(Number);
     const rail = await railRows(page);
-    console.log(`content counts: rail rows ${rail}, terminal ${termRows} rows x ${termCols} cols (before: ${BEFORE.railRows}, ${BEFORE.termRows} x ${BEFORE.termCols})`);
+    const pane = page.locator("[data-terminal-pane-id]:visible").first();
+    const { dom, clearance } = await pane.locator(".xterm-viewport").evaluate((viewport) => {
+      const screen = viewport.parentElement!.querySelector(".xterm-screen")!;
+      return {
+        dom: !!screen.closest('[class*="xterm-dom-renderer-"]'),
+        clearance: viewport.getBoundingClientRect().left + viewport.clientWidth - screen.getBoundingClientRect().right,
+      };
+    });
+    const before = baseline(dom);
+    console.log(`content counts: rail rows ${rail}, terminal ${dom ? "DOM" : "WebGL"} ${termRows} rows x ${termCols} cols (before: ${before.railRows}, ${before.termRows} x ${before.termCols})`);
     if (process.env.LOOK_BASELINE) return;
-    expect(rail).toBeGreaterThanOrEqual(BEFORE.railRows);
-    expect(termRows).toBeGreaterThanOrEqual(BEFORE.termRows);
-    expect(termCols).toBeGreaterThanOrEqual(BEFORE.termCols);
+    expect(rail).toBeGreaterThanOrEqual(before.railRows);
+    expect(termRows).toBeGreaterThanOrEqual(before.termRows);
+    expect(termCols).toBeGreaterThanOrEqual(before.termCols);
+    expect(clearance, "last column clears the scrollbar").toBeGreaterThanOrEqual(-0.5);
 
     // The rail, folder and selected worktree each have their own tone.
     const workspaceAccent = (await rootTokens(page)).accent;
@@ -436,7 +446,8 @@ test("the look shows as much as before, and Graphite survives a restart", async 
     for (const [name, step] of [["Resize the workspaces panel", 16], ["Resize the right panel", -16]] as const) {
       const resize = page.getByRole("separator", { name });
       const grip = resize.locator("div").first();
-      await expect(grip).toHaveCSS("opacity", "0");
+      await expect(grip).toHaveCSS("opacity", "0.5");
+      await expect(grip).toHaveCSS("height", "32px");
       await resize.hover();
       await expect(grip).toHaveCSS("opacity", "1");
       await page.mouse.move(4, 4);

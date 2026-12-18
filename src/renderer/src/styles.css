@@ -1741,12 +1741,17 @@ a { color: inherit; }
 .xterm-host .xterm {
   background: transparent !important;
 }
+.xterm-host .xterm {
+  width: 100%;
+  min-width: 0;
+}
+.xterm-host .xterm-viewport::-webkit-scrollbar { width: 8px; }
 .xterm .xterm-screen { background: transparent; }
 
 .codara-terminal-session {
-  /* FitAddon uses the host's border box. Keep insets outside that box
-     so the last row and column fit at fractional cell sizes. */
-  padding: 6px 9px;
+  /* FitAddon already reserves the scrollbar on the right. Keep the
+     other insets outside the measured host so every cell fits. */
+  padding: 6px 0 6px 7px;
   background: var(--terminal-bg);
   container-type: inline-size;
 }
@@ -7308,6 +7313,7 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
 .st-empty__action {
   margin-top: 8px;
 }
+.st-card > .st-loading { padding-inline: var(--st-row-x); }
 .st-loading {
   padding: 18px 0;
   color: var(--st-faint);
