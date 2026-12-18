@@ -1,5 +1,5 @@
 import { Terminal } from "@xterm/headless";
-import { classifyCodexScreen, classifyCodexTurnScreen } from "@shared/agent-patterns";
+import { classifyCodexScreen, classifyCodexTurnScreen, codexScreenActivity, isCodexRewindFooter } from "@shared/agent-patterns";
 import { applyUnicode11Widths } from "@shared/terminal-unicode";
 import { readComposer, viewportRows, type ComposerReading } from "./agent-composer-screen";
 
@@ -13,6 +13,7 @@ export class CodexTerminalScreen {
   private completionRevision = 0;
   private completionPending = false;
   private completedFrame: string | null = null;
+  private readonly frameListeners = new Set<(closed: boolean) => void>();
 
   constructor(cols: number, rows: number, private readonly onIdleFrame?: () => void) {
     this.terminal = new Terminal({ cols, rows, scrollback: 0, allowProposedApi: true });
@@ -26,7 +27,8 @@ export class CodexTerminalScreen {
     this.terminal.write(data, () => {
       if (revision !== this.revision) return;
       this.pending -= 1;
-      if (this.readState() === "idle") this.onIdleFrame?.();
+      if (this.onIdleFrame && this.readState() === "idle") this.onIdleFrame();
+      if (!this.pending) for (const listener of this.frameListeners) listener(false);
     });
   }
 
@@ -37,6 +39,10 @@ export class CodexTerminalScreen {
   state(): "working" | "idle" | null {
     if (this.disposed || this.pending > 0) return null;
     return this.readState();
+  }
+
+  compacting(): boolean {
+    return !this.disposed && !this.pending && codexScreenActivity(this.readFrame()) === "compacting";
   }
 
   /** state(), except that a busy line for MCP servers starting reads idle. */
@@ -50,6 +56,43 @@ export class CodexTerminalScreen {
     if (this.disposed || this.pending > 0) return null;
     if (cols !== this.terminal.cols || rows !== this.terminal.rows) return null;
     return readComposer(viewportRows(this.terminal), "codex", cols);
+  }
+
+  // Codex accepts text before its model is ready. Image paths pasted in
+  // that first shortcut-only prompt are submitted as literal file names.
+  readyForImages(): boolean {
+    if (this.disposed || this.pending) return false;
+    const lines = this.readFrame().split("\n");
+    let prompt = lines.length - 1;
+    while (prompt >= 0 && !/^\s*›/.test(lines[prompt])) prompt--;
+    if (prompt < 0) return false;
+    const footer = lines.slice(prompt + 1).join("\n");
+    return /\bcontext\s+\d+%\s+(?:used|left)|\b(?:xhigh|high|medium|low|minimal|default|fast)\s*[·•]|←\s*for\s*agents/i.test(footer);
+  }
+
+  inRewindPicker(): boolean {
+    if (this.disposed || this.pending) return false;
+    const buffer = this.terminal.buffer.active;
+    return buffer.type === "alternate" && isCodexRewindFooter(buffer.getLine(buffer.baseY + this.terminal.rows - 1)?.translateToString(true));
+  }
+
+  matchesSize(cols: number, rows: number): boolean {
+    return !this.disposed && this.terminal.cols === cols && this.terminal.rows === rows;
+  }
+
+  idleAlternateFrame() {
+    return this.state() === "idle" ? this.alternateFrame() : null;
+  }
+
+  alternateFrame() {
+    if (this.pending || this.disposed || this.terminal.buffer.active.type !== "alternate") return null;
+    const { cursorX, cursorY } = this.terminal.buffer.active;
+    return { cursorX, cursorY, cols: this.terminal.cols, rows: viewportRows(this.terminal) };
+  }
+
+  onFrame(listener: (closed: boolean) => void): () => void {
+    this.frameListeners.add(listener);
+    return () => this.frameListeners.delete(listener);
   }
 
   settled(): Promise<void> {
@@ -108,6 +151,7 @@ export class CodexTerminalScreen {
 
   dispose(): void {
     this.disposed = true;
+    for (const listener of this.frameListeners) listener(true);
     this.revision += 1;
     this.terminal.dispose();
   }

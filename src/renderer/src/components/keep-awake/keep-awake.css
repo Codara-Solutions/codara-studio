@@ -1,7 +1,7 @@
-/* Keep awake: the cup beside the title-bar system meters, and its popover.
+/* Keep awake: the cup beside the status-bar system meters, and its popover.
    The button is window chrome, so it stays solid like the meters pill; the
    popover is a floating layer and takes its glass from .spark-menu. Nothing
-   here animates while closed: a tween in the title bar re-composites every
+   here animates while closed: a tween in the status bar re-composites every
    glass surface on screen each frame (system-meters-idle.spec.ts). */
 
 .keep-awake-root {

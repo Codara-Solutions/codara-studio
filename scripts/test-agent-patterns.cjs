@@ -293,6 +293,16 @@ check(
   true,
 );
 check(
+  "Grok Build 1.0.112 cancel toolbar is working",
+  ap.classifyTail("grok", "Shift+Tab:mode │ Ctrl+c:cancelCtrl+x:shortcuts"),
+  "working",
+);
+check(
+  "Grok idle toolbar is not an interrupt target",
+  ap.classifyTail("grok", "Shift+Tab:mode │ Ctrl+x:shortcuts"),
+  null,
+);
+check(
   "grok Responding… chrome is working",
   ap.classifyTail("grok", "Responding…  esc to cancel"),
   "working",

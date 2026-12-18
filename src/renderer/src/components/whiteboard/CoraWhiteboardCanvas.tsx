@@ -64,7 +64,6 @@ interface Props {
   visible?: boolean;
   onCommit?: (board: CoraWhiteboard) => void;
   onReady?: () => void;
-  onAskCora?: (prompt: string) => void;
   // Opens on this view instead of fitting the board (a chat tab coming back).
   initialViewport?: Viewport | null;
   // Called on unmount with the view the person left, or null when it is the
@@ -515,7 +514,6 @@ function WhiteboardCanvasInner({
   editable = false,
   visible = true,
   onCommit,
-  onAskCora,
   onReady,
   initialViewport = null,
   onLeaveViewport,
@@ -1690,19 +1688,6 @@ function WhiteboardCanvasInner({
             <span className="cora-board-editor__btn-label">Fit board</span>
           </button>
         )}
-        {onAskCora && (
-          <button
-            type="button"
-            onClick={() => onAskCora(
-              "Review and improve this whiteboard. Read my edits first, verify its claims and connections against the project, inspect the rendered board, fix issues, then review the final revision without overwriting my choices.",
-            )}
-            title="Ask Cora about this board in chat"
-            aria-label="Ask Cora"
-          >
-            <ToolbarIcon path="M7 1.8 8.3 5.7 12.2 7 8.3 8.3 7 12.2 5.7 8.3 1.8 7 5.7 5.7z" />
-            <span className="cora-board-editor__btn-label">Ask Cora</span>
-          </button>
-        )}
       </div>
 
       <div ref={canvasRef} className="cora-board-editor__flow">
@@ -1786,7 +1771,7 @@ function WhiteboardCanvasInner({
       {nodes.length === 0 && (
         <div className="cora-board-editor__empty">
           <strong>Blank whiteboard</strong>
-          <span>Add a card, or ask Cora to sketch the picture for you.</span>
+          <span>Add a card to start your whiteboard.</span>
           {editable && <button type="button" onClick={() => addNode("topic")}>Create first card</button>}
         </div>
       )}

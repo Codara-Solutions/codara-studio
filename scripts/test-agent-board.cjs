@@ -428,7 +428,7 @@ async function testBuilder() {
   check("a Cora question shows the question", coraQuestion.message === "Postgres or SQLite?");
   check("a Cora question measures from when it was asked", coraQuestion.since === NOW - 30 * MIN);
   check("a Cora card opens its chat", coraQuestion.target.type === "run" && coraQuestion.target.runId === "r-blocked");
-  check("a Cora card is Cora", coraQuestion.runtime === "cora" && coraQuestion.agentLabel === "Cora");
+  check("an automation has a readable label", coraQuestion.runtime === "cora" && coraQuestion.agentLabel === "Automation");
 
   const paused = find("run:r-paused");
   check("a paused chat takes a message", paused.reply.kind === "message" && paused.status === "Paused");
@@ -465,6 +465,19 @@ async function testBuilder() {
 
 async function testRendererHelpers(board) {
   console.log("renderer helpers");
+  const { WorkspaceListeners } = await bundle(
+    path.join(ROOT, "src/renderer/src/components/workspace-status/agentLinesStore.ts"), "agent-lines",
+  );
+  const listeners = new WorkspaceListeners();
+  const stable = [];
+  let group = 0, unrelated = 0;
+  const stop = listeners.watch(["a", "b"], () => group++);
+  listeners.watch(["c"], () => unrelated++);
+  listeners.emit({ a: [], b: [], c: stable }, { a: [], c: stable });
+  check("a group updates once, unrelated workspaces receive nothing", group === 1 && unrelated === 0);
+  stop();
+  listeners.emit({ a: [], c: stable }, {});
+  check("a removed workspace signals its remaining listeners", group === 1 && unrelated === 1);
   const helpers = await bundle(
     path.join(ROOT, "src", "renderer", "src", "components", "agent-board", "useAgentBoard.ts"),
     "use-agent-board",

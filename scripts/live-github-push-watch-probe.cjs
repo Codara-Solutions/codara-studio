@@ -34,8 +34,11 @@ async function loadModule() {
     "./notify": `
       export function publish() {}
       export function rearm() {}
+      export async function endCenterSource() {}
     `,
-    "./preferences-store": `export function getPreferenceCached() { return undefined; }`,
+    "./preferences-store": `export function getPreferenceCached() { return undefined; }
+      export function onPreferenceChange() { return () => {}; }`,
+    "./github-webhooks": `export function listenForGitHubWebhooks() { throw new Error("direct polling only"); }`,
     // Pulls in run-store / github-cli, which drag the whole orchestration and
     // ssh graph in. Both helpers we need from it are a few lines.
     "./github-work-queue": `

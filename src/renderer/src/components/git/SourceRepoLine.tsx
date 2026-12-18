@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
+import AnchoredMenu from "../chat/composer/AnchoredMenu";
+import React, { useRef, useState } from "react";
 import { repoLineVisible, type SourceRepoChoice } from "@shared/source-repo";
 import type { SourceRepo } from "../../git/useSourceRepo";
 
@@ -31,48 +32,10 @@ export default function SourceRepoLine({
   branch: string | null;
 }): React.ReactElement | null {
   const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
   const close = (refocus: boolean) => {
     setOpen(false);
     if (refocus) triggerRef.current?.focus();
-  };
-  useEffect(() => {
-    if (!open) return undefined;
-    const onDown = (event: MouseEvent) => {
-      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    // Keyboard users land on the repository shown.
-    const items = menuRef.current?.querySelectorAll<HTMLElement>("[role^='menuitem']");
-    const checked = menuRef.current?.querySelector<HTMLElement>("[aria-checked='true']");
-    (checked ?? items?.[0])?.focus();
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open]);
-  const onMenuKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    const items = [...(menuRef.current?.querySelectorAll<HTMLElement>("[role^='menuitem']") ?? [])];
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const move = (to: number) => items[(to + items.length) % items.length]?.focus();
-    if (event.key === "Escape" || event.key === "Tab") {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-      close(event.key === "Escape");
-    } else if (event.key === "ArrowDown") {
-      event.preventDefault();
-      move(at + 1);
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      move(at - 1);
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      move(0);
-    } else if (event.key === "End") {
-      event.preventDefault();
-      move(items.length - 1);
-    }
   };
 
   const visible = sourceRepoLineVisible(repo, workspaceCwd);
@@ -84,7 +47,9 @@ export default function SourceRepoLine({
     repo.pick(path);
   };
   return (
-    <div ref={wrapRef} className="scm-repo" data-testid="scm-repo">
+    <div className="scm-repo" data-testid="scm-repo" onKeyDown={event => {
+      if (open && event.key === "Tab") close(false);
+    }}>
       {visible ? (
         <button
           ref={triggerRef}
@@ -99,6 +64,9 @@ export default function SourceRepoLine({
           onKeyDown={(event) => {
             if (event.key === "ArrowDown" && !open) {
               event.preventDefault();
+              // The menu installs its document listener during this keydown.
+              // Let its initial focus land before it handles the next arrow.
+              event.stopPropagation();
               setOpen(true);
             }
           }}
@@ -108,8 +76,9 @@ export default function SourceRepoLine({
           <span aria-hidden className="scm-repo-caret">▾</span>
         </button>
       ) : null}
-      {open ? (
-        <div ref={menuRef} role="menu" aria-label="Repositories" className="spark-menu scm-repo-menu" onKeyDown={onMenuKey}>
+      <AnchoredMenu open={open && visible} anchorRef={triggerRef} placement="below" menuItems
+        className="spark-menu scm-repo-menu" role="menu" ariaLabel="Repositories" zIndex={200}
+        onClose={reason => close(reason === "escape")}>
           {repo.choices.map((choice) => (
             <button
               key={choice.path}
@@ -117,6 +86,7 @@ export default function SourceRepoLine({
               role="menuitemradio"
               tabIndex={-1}
               aria-checked={choice.path === repo.shown}
+              data-menu-autofocus={choice.path === repo.shown || undefined}
               className={choice.path === repo.shown ? "spark-menu-item is-active" : "spark-menu-item"}
               title={choice.path}
               onClick={() => pick(choice.path)}
@@ -135,8 +105,7 @@ export default function SourceRepoLine({
               Not every folder was searched.
             </div>
           ) : null}
-        </div>
-      ) : null}
+      </AnchoredMenu>
       {repo.elsewhere ? (
         <div className="scm-repo-hint" data-testid="scm-repo-hint">
           <span>

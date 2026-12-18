@@ -34,6 +34,7 @@ import { serversService } from "../servers/service";
 import { loadState, updateState } from "../storage";
 import { requestTerminalOp } from "../terminal-bridge";
 import { windowHoldsFolder } from "../window-held";
+import { worktreeSetupService } from "../worktree-setup";
 import { publishState } from "../workspace-state-publish";
 import type { AgentCleanupDeps, ApprovalAsker } from "./agent-tool";
 import { pruneWorktreeArchive, worktreeArchiveRoot } from "./archive";
@@ -104,6 +105,7 @@ function deps(invalidateGitCache: (cwd: string) => void): WorktreeCleanupDeps {
     processesUnderCwds: (dirs) =>
       scanProcessesUnderCwds(dirs, { appPid: process.pid, sessionPids: pty.sessionPids(), timeoutMs: 5_000 }),
     runningServers: (workspaceId) => serversService().keeper().runningCount(workspaceId),
+    worktreeSetup: { get: (path) => worktreeSetupService().get(path) },
     pullRequests,
     regenerableIgnored: async (paths) => {
       const byRepo = (await loadPreferences()).agentWorktreeRegenerableIgnoredByRepo ?? {};

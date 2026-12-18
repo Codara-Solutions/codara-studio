@@ -32,11 +32,60 @@ out("Claude Code v2.1.300\r\n> ");
 status("state=idle");
 process.stdin.setRawMode(true);
 process.stdin.resume();
+const coordinator = process.env.FAKE_CHAT_SERVER && brief === "coordinate";
+if (process.env.FAKE_CHAT_HOOKS) {
+  const session_id = require("node:crypto").randomUUID();
+  const transcript_path = path.join(process.env.CLAUDE_CONFIG_DIR, "projects", "-project", session_id + ".jsonl");
+  fs.mkdirSync(path.dirname(transcript_path), { recursive: true });
+  fs.writeFileSync(transcript_path, JSON.stringify({
+    type: "user", sessionId: session_id, message: { role: "user", content: "Check the release notes." }
+  }) + "\n");
+  const hooks = process.env.FAKE_CHAT_HOOKS;
+  fs.mkdirSync(hooks, { recursive: true });
+  fs.writeFileSync(path.join(hooks, session_id + ".json"), JSON.stringify({
+    hookName: "SessionStart", timestamp: new Date().toISOString(), paneId: process.env.SPARK_PANE_ID,
+    payload: { session_id, transcript_path, cwd: process.cwd(), source: "startup" },
+  }));
+}
+function delegate(collect) {
+  const server = require("node:child_process").spawn(process.execPath, [process.env.FAKE_CHAT_SERVER], {
+    env: { ...process.env, SPARK_MCP_MODE: "studio" }, stdio: ["pipe", "pipe", "ignore"],
+  });
+  const send = (id, method, params) => server.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+  require("node:readline").createInterface({ input: server.stdout }).on("line", line => {
+    const reply = JSON.parse(line);
+    if (reply.id === 1) send(2, "tools/call", collect ? { name: "codara_session_inbox", arguments: {} } : {
+      name: "codara_session_start", arguments: { runtime: "claude", userRequestedHarness: true, title: "Check release notes", brief: "Check release notes" },
+    });
+    if (reply.id === 2) {
+      fs.writeFileSync(path.join(process.env.FAKE_LOG_DIR, collect ? "inbox.json" : "child.json"), reply.result.content[0].text);
+      server.stdin.end();
+    }
+  });
+  send(1, "initialize", { clientInfo: { name: "claude-code", version: "0" } });
+}
 let count = 0;
 function turn(text) {
+  if (coordinator && text === "Background review") {
+    status("state=working");
+    const child = require("node:child_process").spawn(process.execPath, [
+      path.join(process.env.FAKE_LOG_DIR, "codex"), "exec", "--model", "gpt-6.3-astra", "hidden prompt",
+    ], { stdio: "ignore" });
+    child.on("exit", () => status("state=idle"));
+    return;
+  }
+  if (coordinator) return delegate(text === "Collect");
   count += 1;
   const n = count;
   status("state=working");
+  if (process.env.FAKE_CHAT_SERVER) {
+    const watcher = fs.watch(process.env.FAKE_LOG_DIR, (_, name) => {
+      if (name !== "release") return;
+      watcher.close();
+      status("state=done:msg=" + b64("All three links work."));
+    });
+    return;
+  }
   if (/permission/.test(text)) {
     setTimeout(() => status("state=blocked:kind=permission:msg=" + b64("Allow npm test?")), 300);
     return;
@@ -44,7 +93,7 @@ function turn(text) {
   const delay = /slow/.test(text) ? 4000 : 800;
   setTimeout(() => status("state=done:msg=" + b64("Answer " + n + " to: " + text.slice(0, 40).replace(/\s+/g, " "))), delay);
 }
-setTimeout(() => turn(brief), 600);
+if (!coordinator) setTimeout(() => turn(brief), 600);
 let line = "";
 process.stdin.on("data", (data) => {
   const text = data.toString();
@@ -114,16 +163,27 @@ function mcp(server) {
 }
 async function turn() {
   let answer = "no server";
-  if (serverValue) {
+  if (serverValue && brief !== "Check types") {
     const client = mcp(parse(serverValue)["mcp_servers"]["codara-studio"]);
     try {
       await client.call("initialize", { clientInfo: { name: "codex-mcp-client", version: "0" } });
       const tools = (await client.call("tools/list", {})).result.tools.map((tool) => tool.name);
       log({ tools });
-      const started = await client.tool("codara_session_start", { brief: "from codex", runtime: "claude" });
+      const refused = await client.tool("codara_session_start", { brief: "from codex", runtime: "claude" })
+        .then(() => "", error => error.message);
+      if (!refused.includes("userRequestedHarness")) throw new Error("Missing cross-harness guard");
+      const started = await client.tool("codara_session_start", {
+        brief: "from codex", launchReason: "tab-ok: requested review", runtime: "claude", userRequestedHarness: true,
+      });
       log({ started });
       const waited = await client.tool("codara_session_wait", { ids: [started.id], timeoutSeconds: 60 });
-      answer = waited.sessions[0].status + ": " + waited.sessions[0].finalMessage;
+      const child = waited.sessions[0];
+      answer = child.status + ": " + child.finalMessage;
+      if (child.status === "finished" && child.finalMessage && started.next?.includes("codara_terminal_close")) {
+        const closed = await client.tool("codara_terminal_close", { paneId: started.paneId });
+        const saved = await client.tool("codara_session_status", { id: started.id });
+        log({ closed, saved });
+      }
     } catch (error) {
       answer = "error: " + error.message;
     }
@@ -135,7 +195,13 @@ async function turn() {
   const payload = { type: "agent-turn-complete", "turn-id": "t1", "input-messages": [brief], "last-assistant-message": "Codex heard back. " + answer };
   spawnSync(program[0], [...program.slice(1), JSON.stringify(payload)], { stdio: "ignore" });
 }
-setTimeout(() => void turn(), 300);
+// Hold the delegated turn until the UI has observed it, independent of poll timing.
+if (brief === "Check types") {
+  const release = path.join(process.env.FAKE_LOG_DIR, "finish-codex");
+  fs.watchFile(release, { interval: 100 }, s => {
+    if (s.size) { fs.unwatchFile(release); void turn(); }
+  });
+} else setTimeout(() => void turn(), 300);
 process.stdin.resume();
 setTimeout(() => process.exit(0), 170000);
 `;
@@ -187,6 +253,7 @@ async function workspaces(prefix: string) {
     USERPROFILE: userHome,
     SHELL: shell,
     FAKE_LOG_DIR: logs,
+    FAKE_CHAT_HOOKS: join(home, "hooks"),
     FAKE_TOML: require.resolve("smol-toml"),
     GIT_CONFIG_GLOBAL: gitConfig,
     GIT_CONFIG_NOSYSTEM: "1",
@@ -229,6 +296,216 @@ async function workspaces(prefix: string) {
   );
   return { root, home, repo, notes, logs, env };
 }
+
+test("Chat follows a delegated MCP session while its own transcript stays still", async () => {
+  test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
+  test.setTimeout(90_000);
+  const { root, home, logs, notes, env } = await workspaces("codara-chat-delegation-");
+  env.CODEX_HOME = join(env.HOME, ".codex");
+  await mkdir(env.CODEX_HOME, { recursive: true });
+  await writeFile(join(env.CODEX_HOME, "config.toml"), 'model = "gpt-6.3-astra"\nmodel_reasoning_effort = "medium"\n');
+  env.FAKE_CHAT_SERVER = join(process.cwd(), "resources", "codara-studio-mcp", "server.js");
+  const { app, page } = await launch(env);
+  try {
+    // The parent started from an unrelated folder inside the Notes pane.
+    const project = join(root, "other project");
+    await mkdir(project);
+    const response = await rpcRaw({ home }, "terminal.create", { cwd: notes, title: "Coordinator", command: `cd "${project}" && claude coordinate` });
+    if (response.error) throw new Error(response.error.message);
+    const parent = response.result;
+    const tab = page.locator(`[data-tab-id="${parent.tabId}"]`);
+    await tab.click();
+    await page.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Chat", exact: true }).click();
+    await expect(page.locator(".pane-chat-prompt")).toContainText("Check the release notes.", { timeout: 15_000 });
+    const composer = page.locator("[data-pane-chat-composer]:visible");
+    await writeFile(join(logs, "codex"), `
+      const fs = require("node:fs");
+      const stop = require("node:path").join(process.env.FAKE_LOG_DIR, "finish-task");
+      fs.watchFile(stop, { interval: 100 }, s => { if (s.size) process.exit(0); });
+      setTimeout(() => process.exit(0), 30000);
+    `);
+    await composer.fill("Background review");
+    await composer.press("Enter");
+    const processList = page.locator(".pane-chat-children:visible");
+    await expect(processList.locator("summary")).toHaveAccessibleName("1 subagent", { timeout: 12_000 });
+    await processList.locator("summary").click();
+    await expect(processList).toContainText("Codex · Working");
+    await expect(processList).toContainText("gpt-6.3-astra");
+    await expect(processList).not.toContainText("hidden prompt");
+    await shot(page, "process-review.png");
+    await processList.locator("summary").click();
+    await writeFile(join(logs, "finish-task"), "done");
+    await expect(processList).toHaveCount(0, { timeout: 8_000 });
+    await composer.fill("Delegate");
+    await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeEnabled();
+    await composer.press("Enter");
+    const childLog = join(logs, "child.json");
+    await expect.poll(() => readFile(childLog, "utf8").catch(() => ""), { timeout: 20_000 }).toContain("paneId");
+    const child = JSON.parse(await readFile(childLog, "utf8"));
+    expect(child.cwd).toBe(project);
+    expect(child.workspaceId).toBe("ws-notes");
+    expect(child).not.toHaveProperty("next");
+    await tab.click();
+    const group = page.locator(".pane-chat-children:visible");
+    await expect(group.locator("summary")).toHaveAccessibleName("1 subagent", { timeout: 15_000 });
+    const pane = page.locator(`[data-terminal-pane-id="${parent.paneId}"]`);
+    await expect(pane.locator(".spark-pane-controls")).toHaveCount(0);
+    await expect(group.locator(".pane-agent-name")).toHaveText("Check release notes");
+    await expect(group.locator(".pane-agent-state")).toHaveText("Working");
+    for (const width of [1550, 380]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(pane.getByRole("button", { name: "Terminal", exact: true })).toBeInViewport();
+      await expect(pane.getByRole("button", { name: "Send message" })).toBeInViewport();
+      const controls = pane.locator(".pane-chat-controls");
+      expect(await controls.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      if (width === 380) expect(await controls.evaluate(el => el.clientWidth)).toBeLessThan(380);
+      if (process.env.CODARA_PROOF_DIR) await pane.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "chat-" + width + ".png") });
+    }
+    await group.locator("summary").click();
+    await expect(group).toContainText("Check release notes");
+    await expect(group).toContainText("Claude · Working");
+    await shot(page, "agents-working.png");
+    await group.getByRole("button", { name: "Delegate" }).click();
+    await expect(group.getByLabel("Task for the agent")).toBeVisible();
+    await expect(group.getByLabel("Task for the agent")).toBeInViewport();
+    await shot(page, "chat-delegate.png");
+    await page.keyboard.press("Escape");
+    await expect(group.locator("ul")).toBeHidden();
+    await group.locator("summary").click();
+    await expect(group.locator('[data-agent-state="working"]')).toContainText("Check release notes");
+    await expect(group.getByLabel("Task for the agent")).toBeHidden();
+    await group.locator("summary").click();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Terminal", exact: true }).click();
+    await expect(pane.locator(".spark-pane-controls")).toBeVisible();
+    await group.locator("summary").click();
+    await expect(group.locator("ul")).toBeVisible();
+    await expect(group).toContainText("Check release notes");
+    await writeFile(join(logs, "release"), "ok");
+    const navigation = page.locator(".pane-delegates:visible");
+    await expect(group).toHaveCount(0, { timeout: 15_000 });
+    await expect(navigation.locator("summary")).toHaveAccessibleName("Delegate");
+    await expect(navigation.locator("ul")).toBeHidden();
+    await navigation.locator("summary").click();
+    await expect(navigation).not.toContainText("Claude · Finished");
+    await navigation.getByRole("button", { name: "Recent tasks" }).click();
+    await expect(navigation).toContainText("All three links work.");
+    await expect(navigation).toContainText("Claude · Finished");
+    await shot(page, "chat-delegation.png");
+    await navigation.getByRole("button", { name: "Open Check release notes in its tab" }).click();
+    await expect(page.locator(`[data-terminal-pane-id="${child.paneId}"]:visible`)).toBeVisible();
+    await navigation.locator("summary").filter({ hasText: "Parent agent" }).click({ timeout: 15_000 });
+    await navigation.getByRole("button", { name: "Return to parent agent" }).click();
+    await expect(page.locator(`[data-terminal-pane-id="${parent.paneId}"]:visible`)).toBeVisible();
+    await page.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Chat", exact: true }).click();
+    await composer.fill("Collect");
+    await composer.press("Enter");
+    await expect.poll(() => readFile(join(logs, "inbox.json"), "utf8").catch(() => ""), { timeout: 15_000 })
+      .toContain("All three links work.");
+    await navigation.locator("summary").click();
+    await navigation.getByRole("button", { name: "Recent tasks" }).click();
+    await navigation.getByRole("button", { name: "Open Check release notes in its tab" }).click();
+    const childTab = page.locator(`[data-tab-id="${child.tabId}"]`);
+    await expect(childTab).toHaveAttribute("aria-selected", "true");
+    await childTab.getByRole("button", { name: "Close tab" }).click({ timeout: 5000 });
+    await tab.click();
+    await expect(page.locator(`[data-terminal-pane-id="${parent.paneId}"]:visible`)).toBeVisible();
+    await expect(group).toHaveCount(0, { timeout: 10_000 });
+    await expect(pane.locator(".pane-agent-state")).toHaveCount(0);
+    await expect(navigation.locator("summary")).toHaveAccessibleName("Delegate");
+    await navigation.locator("summary").click();
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("antigravity:models");
+      ipcMain.removeHandler("worker-models:catalog");
+      ipcMain.handle("worker-models:catalog", () => ({ models: [{
+        provider: "openai-codex", id: "gpt-6.3-astra", label: "GPT-6.3-Astra",
+        reasoning: true, thinkingLevels: ["low", "medium", "high", "xhigh"],
+      }] }));
+      ipcMain.removeHandler("servers:launchArgs:get");
+      ipcMain.handle("servers:launchArgs:get", () => ({
+        args: { antigravity: "--model=gemini-4-neon-xhigh --effort=high" }, claudeChrome: false,
+      }));
+      ipcMain.handle("antigravity:models", () => [
+        { id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)" },
+      ]);
+      ipcMain.removeHandler("pi-providers:automation-models");
+      ipcMain.handle("pi-providers:automation-models", () => [
+        { provider: "anthropic", id: "anthropic/Example", name: "Example", efforts: ["minimal", "high"] },
+        { provider: "openai-codex", id: "openai-codex/Example", name: "Example", efforts: [] },
+      ]);
+    });
+    const agent = navigation.getByRole("combobox", { name: "Agent" });
+    const model = navigation.getByRole("button", { name: "Model", exact: true });
+    const effort = navigation.getByRole("combobox", { name: "Effort" });
+    const search = page.getByRole("textbox", { name: "Search models" });
+    await agent.selectOption("pi");
+    await model.click();
+    await expect(page.getByText("Claude Code", { exact: true }).filter({ visible: true }).first()).toBeVisible();
+    await shot(page, "delegate-pi.png");
+    await search.fill("antigravity");
+    await expect(page.getByRole("button", { name: "Open Accounts" })).toBeVisible();
+    await shot(page, "delegate-google.png");
+    await search.fill("Claude Code example");
+    await page.getByRole("option", { name: /Claude Code · Example/ }).click();
+    await expect(model).toHaveAttribute("title", "anthropic/Example");
+    await effort.selectOption("minimal");
+    await model.click();
+    await search.press("Escape");
+    await expect(search).toBeHidden();
+    await expect(model).toBeFocused();
+    await model.click();
+    await page.getByRole("option", { name: /Codex · Example/ }).click();
+    await expect(effort).toHaveCount(0);
+    await agent.selectOption("antigravity");
+    await expect(model).toHaveText("Gemini 4 Neon (XHigh)");
+    await expect(effort.locator("option:checked")).toHaveText("High");
+    await model.click();
+    await expect(page.getByRole("option", { name: /^Gemini 4 Neon/ })).toBeVisible();
+    await shot(page, "delegate-antigravity.png");
+    await search.fill("neon");
+    await page.getByRole("option", { name: /^Gemini 4 Neon/ }).click();
+    await expect(model).toHaveAttribute("title", "gemini-4-neon-xhigh");
+    await agent.selectOption("codex");
+    await expect(model).toHaveText("GPT-6.3-Astra");
+    await expect(effort.locator("option:checked")).toHaveText("Medium");
+    await expect(navigation).not.toContainText("Automatic");
+    await shot(page, "delegate-defaults.png");
+    await model.click();
+    const models = page.getByRole("listbox", { name: "Models" });
+    await expect(models.getByRole("option", { selected: true })).toContainText("GPT-6.3-Astra");
+    await expect(models.getByRole("option")).toHaveCount(1);
+    await search.press("Escape");
+    await expect(navigation.locator("ul")).toHaveClass(/spark-glass/);
+    const refused = await page.evaluate(paneId => window.spark.paneChat.delegate({
+      target: { paneId, runtime: "claude", sessionId: null },
+      identity: "stale", runtime: "codex", brief: "Do not send",
+    }), parent.paneId);
+    expect(refused).toContain("conversation changed");
+    await navigation.getByLabel("Task for the agent").fill("Check types");
+    await model.click();
+    await search.fill("stand-in-codex");
+    await search.press("Enter");
+    await effort.selectOption("high");
+    const codexLog = () => readFile(join(logs, "codex.jsonl"), "utf8").catch(() => "");
+    expect(await codexLog()).toBe("");
+    await shot(page, "delegate-form.png");
+    await navigation.getByRole("button", { name: "Start Codex" }).click({ timeout: 10_000 });
+    await expect.poll(codexLog, { timeout: 15_000 }).toContain("Check types");
+    expect(await codexLog()).toContain("model_reasoning_effort=high");
+    await expect(group.locator("summary")).toHaveAccessibleName("1 subagent", { timeout: 10_000 });
+    await group.locator("summary").click();
+    await expect(group).toContainText("stand-in-codex");
+    await writeFile(join(logs, "finish-codex"), "ok");
+    await expect(navigation.locator("summary")).toHaveAccessibleName("Delegate", { timeout: 10_000 });
+    await expect(navigation.locator("ul")).toBeHidden();
+    await navigation.locator("summary").click();
+    await navigation.getByRole("button", { name: "Recent tasks" }).click();
+    await expect(navigation).toContainText("stand-in-codex");
+  } finally {
+    await app.close().catch(() => undefined);
+    await rm(root, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
 
 test("an agent starts a session in another workspace, gets its answer back, and the session outlives it", async () => {
   test.skip(process.platform === "win32", "the stand-in agent is started from a POSIX shell");
@@ -331,6 +608,21 @@ test("an agent starts a session in another workspace, gets its answer back, and 
       expect(refused.error?.message).toMatch(/only the agent that started/);
     });
 
+    await test.step("a different conversation in the same tab cannot receive a follow-up", async () => {
+      const session_id = crypto.randomUUID();
+      await writeFile(join(home, "hooks", session_id + ".json"), JSON.stringify({
+        hookName: "SessionStart", timestamp: new Date().toISOString(), paneId: started.paneId,
+        payload: { session_id, cwd: repo, source: "resume" },
+      }));
+      await expect.poll(async () => {
+        const saved = JSON.parse(await readFile(join(home, "agent-sessions.json"), "utf8"));
+        return saved.sessions.find((item: { id: string }) => item.id === started.id)?.closedAt;
+      }).toBeGreaterThan(0);
+      const refused = await call("session.message", { ...caller, id: started.id, text: "private follow up" });
+      expect(refused.error?.message).toContain("left its tab");
+      expect((await request("session.status", { ...caller, id: started.id })).finalMessage).toContain("Answer 2");
+    });
+
     let asking: any;
     await test.step("a session in a new worktree that needs the user stops the wait", async () => {
       asking = await request("session.start", {
@@ -383,7 +675,7 @@ test("an agent starts a session in another workspace, gets its answer back, and 
   }
 });
 
-test("a Codex session reports its turn, and from inside it starts a Claude session and hears back", async () => {
+test("a Codex session reports its turn after collecting a Claude answer and closing the child pane", async () => {
   test.skip(process.platform === "win32", "the stand-in agents are started from a POSIX shell");
   test.setTimeout(180_000);
   const { root, home, repo, notes, logs, env } = await workspaces("codara-codex-sessions-");
@@ -397,7 +689,7 @@ test("a Codex session reports its turn, and from inside it starts a Claude sessi
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line) as Record<string, any>);
-  const { app } = await launch(env);
+  const { app, page } = await launch(env);
   try {
     const pidFile = join(root, "caller.pid");
     await request("terminal.create", { cwd: notes, title: "caller", command: `sh -c 'echo $$ > "${pidFile}"; exec sleep 600'` });
@@ -407,8 +699,9 @@ test("a Codex session reports its turn, and from inside it starts a Claude sessi
     const started = await request("session.start", {
       ...caller,
       workspace: "ws-repo",
-      brief: "Start a Claude session and report what it says",
+      brief: "tab-ok: the user asked for a Codex review\n\nStart a Claude session and report what it says",
       runtime: "codex",
+      userRequestedHarness: true,
       model: "stand-in-codex",
       effort: "high",
     });
@@ -433,6 +726,13 @@ test("a Codex session reports its turn, and from inside it starts a Claude sessi
     const inner = entries.find((entry) => entry.started)!.started;
     expect(inner.workspaceId).toBe("ws-repo");
     expect(inner.cwd).toBe(repo);
+    expect(inner.next).toMatch(/finished.*collected its answer.*codara_terminal_close.*paneId/);
+    const cleanup = entries.find((entry) => entry.closed)!;
+    expect(cleanup.closed).toMatchObject({ ok: true, paneId: inner.paneId, alreadyClosed: false });
+    expect(cleanup.saved).toMatchObject({ id: inner.id, finalMessage: "Answer 1 to: from codex" });
+    await page.locator('[data-workspace-id="ws-repo"]').click();
+    await expect(page.locator(`[data-tab-id="${inner.tabId}"]`)).toHaveCount(0);
+    await expect(page.locator(`[data-tab-id="${started.tabId}"]`)).toBeVisible();
   } finally {
     await app.close().catch(() => undefined);
     await rm(root, { recursive: true, force: true }).catch(() => undefined);
@@ -484,8 +784,9 @@ test("a background agent's row says where the work is and opens that session", a
     await row.click();
     await expect(notice).toBeVisible({ timeout: 10_000 });
     // Its row in the Agents view goes to the session too, not to this worktree.
-    await page.getByRole("tab", { name: /^Agents/ }).click();
-    await page.locator(".agent-inbox-row", { hasText: "background row" }).first().click();
+    await page.locator("#rail-view-tab-agents").click();
+    await page.locator("[data-agent-subagents-chip]").click();
+    await page.locator("[data-agent-subagent]", { hasText: /background[ -]row/ }).click();
     await expect(page.locator(`[data-terminal-pane-id="${coordinator.paneId}"]:visible`)).toBeVisible({ timeout: 10_000 });
   } finally {
     await app.close().catch(() => undefined);

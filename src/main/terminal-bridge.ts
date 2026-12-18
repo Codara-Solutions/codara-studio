@@ -54,6 +54,7 @@ export type TerminalOpName =
   | "group"
   | "tabs"
   | "tabAct"
+  | "workspaceAction"
   | "openFile";
 
 export interface TerminalOpParams {

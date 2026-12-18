@@ -7,7 +7,7 @@ import {
 } from "../../../routing/SelectionRoutingContext";
 
 // The footer every send from a browser tab shares: where it goes (any agent
-// pane, a Cora chat, the inbox), and Copy / Paste / Send. Paste puts the text
+// pane, a Chat draft, the inbox), and Copy / Paste / Send. Paste puts the text
 // in the agent's prompt without pressing Enter, so the user can add to it
 // there; Send presses Enter. A chat or the inbox has no prompt to leave
 // half-written, so they only offer Send.
@@ -34,7 +34,7 @@ let lastDestinationId: string | null = null;
 
 const GROUP_TITLES: Record<RoutingDestination["group"], string> = {
   agents: "Agents",
-  chat: "Cora",
+  chat: "Draft",
   inbox: "Inbox",
 };
 
@@ -73,9 +73,10 @@ export default function SendControls({ tabId, disabled, prepare, onDone, sendRef
       try {
         const payload = await prepare("deliver");
         const result = await routing.route(payload, selected.id, { submit });
+        if (result.outcome === "cancelled") return;
         const verb = result.outcome === "pasted"
           ? submit ? "Sent to" : "Pasted into"
-          : result.outcome === "queued" ? "Queued in" : result.outcome === "started" ? "Started" : "Sent to";
+          : result.outcome === "queued" ? "Queued in" : result.outcome === "draft" ? "Drafted in" : "Sent to";
         onDone({ message: `${verb} ${result.label}` });
       } catch (error) {
         setStatus({ tone: "error", text: error instanceof Error ? error.message : String(error) });
@@ -153,9 +154,9 @@ export default function SendControls({ tabId, disabled, prepare, onDone, sendRef
             className="spark-btn is-primary cp-btn"
             disabled={disabled || busy !== null || !selected}
             onClick={() => void deliver(true)}
-            title={promptTarget ? "Paste and press Enter (Ctrl/Cmd+Enter)" : "Send (Ctrl/Cmd+Enter)"}
+            title={selected?.kind === "chat-new" ? "Review a draft in Chat" : promptTarget ? "Paste and press Enter (Ctrl/Cmd+Enter)" : "Send (Ctrl/Cmd+Enter)"}
           >
-            {busy === "send" ? "Sending…" : selected?.kind === "inbox" ? "Queue" : "Send"}
+            {selected?.kind === "chat-new" ? "Draft…" : busy === "send" ? "Sending…" : selected?.kind === "inbox" ? "Queue" : "Send"}
           </button>
         ) : null}
       </div>

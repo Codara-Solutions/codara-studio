@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
+import AnchoredMenu from "../chat/composer/AnchoredMenu";
 
 // The one dropdown both Settings and the Capability Center use, so a picker
 // looks and behaves the same in either dialog.
@@ -38,11 +39,7 @@ function ChevronIcon({ open }: { open: boolean }) {
   );
 }
 
-// Replaces the native <select> dropdown: Chromium's OS-rendered popup on
-// Windows ignores our theme variables, so unselected options render with
-// near-zero contrast in dark mode. This in-app dropdown is an absolutely
-// positioned panel anchored to the trigger, themed with the dialog's
-// tokens, and dismissed on outside-click / Escape / blur.
+// A portal keeps grouped labels and account details visible outside scrolled settings panes.
 export default function CustomSelect({
   value,
   options,
@@ -62,49 +59,12 @@ export default function CustomSelect({
   disabled?: boolean;
   /** Fixed trigger width when the select sits in a row's control slot. */
   width?: number;
-  /** Mounts open with the keyboard on the trigger: a row just added to pick a value for. */
+  /** Mounts open with the keyboard in the menu: a row just added to pick a value for. */
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const popupRef = useRef<HTMLDivElement | null>(null);
   const current = options.find((o) => o.value === value);
-
-  useEffect(() => {
-    if (defaultOpen) triggerRef.current?.focus();
-    // Mount only: a later change of the prop must not steal the focus.
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (event: MouseEvent) => {
-      if (
-        event.target instanceof Node &&
-        !triggerRef.current?.contains(event.target) &&
-        !popupRef.current?.contains(event.target)
-      ) {
-        setOpen(false);
-      }
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        // Capture + stopPropagation so Escape dismisses just the dropdown
-        // instead of also closing the whole Settings dialog.
-        event.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    // Capture, as in AnchoredMenu: dialog surfaces such as the Capability
-    // Center stop mousedown from bubbling, and a bubble-phase listener never
-    // heard a click elsewhere in them, so the list stayed open.
-    document.addEventListener("mousedown", onDown, { capture: true });
-    document.addEventListener("keydown", onKey, { capture: true });
-    return () => {
-      document.removeEventListener("mousedown", onDown, { capture: true });
-      document.removeEventListener("keydown", onKey, { capture: true });
-    };
-  }, [open]);
 
   return (
     <div className="st-select-wrap" style={width ? { width } : undefined}>
@@ -117,6 +77,12 @@ export default function CustomSelect({
         aria-describedby={describedBy}
         disabled={disabled}
         className={`st-select-trigger${open ? " is-open" : ""}`}
+        onKeyDown={event => {
+          if (!open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}
         onClick={() => setOpen((o) => !o)}
       >
         <span className="st-select-trigger__value">
@@ -125,33 +91,36 @@ export default function CustomSelect({
         </span>
         <ChevronIcon open={open} />
       </button>
-      {open && (
-        <div ref={popupRef} role="listbox" className="spark-menu st-select-menu">
-          {options.map((opt, index) => {
-            const previous = index > 0 ? options[index - 1] : undefined;
-            const showHeader = Boolean(opt.group) && opt.group !== previous?.group;
-            return (
-              <React.Fragment key={opt.value}>
-                {showHeader && (
-                  <div role="presentation" className={`st-select-menu__group${index > 0 ? " has-rule" : ""}`}>
-                    {opt.group}
-                  </div>
-                )}
-                <SelectOption
-                  label={opt.label}
-                  detail={opt.detail}
-                  active={opt.value === value}
-                  onClick={() => {
-                    onChange(opt.value);
-                    setOpen(false);
-                    triggerRef.current?.focus();
-                  }}
-                />
-              </React.Fragment>
-            );
-          })}
-        </div>
-      )}
+      <AnchoredMenu anchorRef={triggerRef} open={open && !disabled} placement="below"
+        className="spark-menu st-select-menu" role="listbox" ariaLabel={ariaLabel} zIndex={140}
+        onClose={reason => {
+          setOpen(false);
+          if (reason === "escape") triggerRef.current?.focus();
+        }}>
+        {options.map((opt, index) => {
+          const previous = index > 0 ? options[index - 1] : undefined;
+          const showHeader = Boolean(opt.group) && opt.group !== previous?.group;
+          return (
+            <React.Fragment key={opt.value}>
+              {showHeader && (
+                <div role="presentation" className={`st-select-menu__group${index > 0 ? " has-rule" : ""}`}>
+                  {opt.group}
+                </div>
+              )}
+              <SelectOption
+                label={opt.label}
+                detail={opt.detail}
+                active={opt.value === value}
+                onClick={() => {
+                  onChange(opt.value);
+                  setOpen(false);
+                  triggerRef.current?.focus();
+                }}
+              />
+            </React.Fragment>
+          );
+        })}
+      </AnchoredMenu>
     </div>
   );
 }
@@ -172,11 +141,13 @@ function SelectOption({
       type="button"
       role="option"
       aria-selected={active}
+      title={detail ? label + " · " + detail : label}
       className={active ? "spark-menu-item is-active" : "spark-menu-item"}
       onClick={onClick}
     >
       <span className="st-select-option__label">{label}</span>
       {detail ? <span className="st-select__detail">{detail}</span> : null}
+      {active && <span className="st-select-tick" aria-hidden>✓</span>}
     </button>
   );
 }

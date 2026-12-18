@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 // When the user last had each agent pane in front of him, for "While you were
 // away" and "New since you looked" (DESIGN.md, "Catch-up panel"). A pane is
 // looked at while it is the focused pane and the window has focus; the moment
-// that ends is saved per pane in localStorage, so it outlives a restart.
+// that ends is saved by session key in localStorage. Only an agent with no
+// durable session yet uses the pane id itself.
 
 const KEY = "codara.catchUp.seen:v1";
 const MAX_PANES = 200;

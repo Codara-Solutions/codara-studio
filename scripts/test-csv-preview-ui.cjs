@@ -66,6 +66,7 @@ async function main() {
         resolveDir: ROOT, sourcefile: "csv-preview-harness.tsx", loader: "tsx",
       },
       bundle: true, platform: "browser", format: "iife", outfile: path.join(directory, "view.js"),
+      alias: { "@shared": path.join(ROOT, "src", "shared") },
       jsx: "automatic", logLevel: "silent", define: { "process.env.NODE_ENV": '"production"' },
     });
     fs.writeFileSync(path.join(directory, "index.html"), '<!doctype html><html><head><link rel="stylesheet" href="view.css"><style>html,body,#root{width:100%;height:100%;margin:0}#root{display:flex}</style></head><body><div id="root"></div><script src="view.js"></script></body></html>');

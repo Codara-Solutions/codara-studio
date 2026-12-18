@@ -92,18 +92,22 @@ const STUDIO_TOOLS = [...PREVIEW_TOOLS, ...TERMINAL_TOOLS, ...WHITEBOARD_TOOLS, 
 // The workspace's task list and inbox: a terminal agent and Cora's manager
 // file into it; chat workers report to their manager instead.
 const TASK_TOOLS = ["codara_task_add", "codara_task_update", "codara_task_list", "codara_inbox_add"];
+const hasWorkspaceTool = ["linux", "darwin", "win32"].includes(process.platform);
 const TERMINAL_STUDIO_TOOLS = [
   ...PREVIEW_TOOLS,
   ...TERMINAL_TOOLS,
   "codara_notify_user",
+  ...(hasWorkspaceTool ? ["codara_workspace"] : []),
   "codara_workspace_status",
   ...TASK_TOOLS,
   ...WORKTREE_TOOLS,
   ...SESSION_TOOLS,
   "codara_session_list_all",
+  "codara_session_inbox",
   "codara_session_relay",
   "codara_session_search",
   "codara_catch_up_read",
+  "codara_catch_up_pin",
   "codara_share_offer",
   "codara_open_file",
   "codara_feedback_send",
@@ -145,8 +149,9 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // codara_worktree_cleanup's reason, about 105 after a shorter description,
 // so the removal dialog shows the rule the user approved; studio by 400 for
 // codara_catch_up_read, about 380, so an agent can see what the user already
-// acknowledged before it repeats it).
-const LIST_BUDGET = { studio: 40_550, run: 39_000, worker: 35_000, execute: 104_950, automation: 69_000 };
+// acknowledged before it repeats it). Pins, inbox and owned cleanup fit within that budget.
+// The terminal roster adds the workspace rail's actions and arguments.
+const LIST_BUDGET = { studio: 41_550, run: 39_000, worker: 35_000, execute: 104_950, automation: 69_000 };
 const EXECUTE_TOOLS = [
   "codara_spawn_terminals",
   "codara_spawn_workers",
@@ -262,6 +267,7 @@ function stdioSession(extraEnv = {}) {
   });
   return {
     messages,
+    pid: child.pid,
     send(msg) {
       child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
     },
@@ -316,10 +322,40 @@ function sortedEqual(actual, expected, label) {
     // the whiteboard and board, which can only fail there, are not listed.
     const studio = await listTools(undefined, {}, { protocolVersion: "2025-06-18" });
     assert.strictEqual(studio.serverName, "codara-studio", "serverInfo.name must be codara-studio");
+    const projectTool = "codara_project_context";
+    assert.ok(!studio.tools.includes(projectTool));
+    fs.writeFileSync(path.join(HOME, "projects.json"), JSON.stringify({ version: 1, projects: [] }));
+    for (const [mode, env, offered] of [
+      [undefined, {}, ["linux", "darwin"].includes(process.platform)], ["execute", RUN, false], ["talk", { ...RUN, CODARA_PI_DIRECT_TASK: "1" }, false],
+      ["worker", RUN, false], ["automation", RUN, false], ["talk", RUN, false],
+      ["execute", { ...RUN, CODARA_PI_PROJECT_POLICY: "untrusted-pull-request" }, false],
+    ]) {
+      const { definitions } = await listTools(mode, env);
+      const definition = definitions.find((tool) => tool.name === projectTool);
+      assert.equal(Boolean(definition), offered, `project context in ${mode || "terminal"}`);
+      if (offered) {
+        assert.deepEqual(definition.inputSchema.properties, {});
+        assert.equal(definition.annotations.readOnlyHint, true);
+      }
+    }
+    fs.unlinkSync(path.join(HOME, "projects.json"));
     sortedEqual(studio.tools, TERMINAL_STUDIO_TOOLS, "studio (unset SPARK_MCP_MODE) roster mismatch");
+    const workspaceTool = studio.definitions.find((tool) => tool.name === "codara_workspace");
+    if (hasWorkspaceTool) {
+      assert.deepEqual(workspaceTool.inputSchema.properties.action.enum, ["list", "icons", "create", "update", "createGroup", "updateGroup", "batch"]);
+      assert.deepEqual(workspaceTool.inputSchema.properties.changes.items.properties.action.enum,
+        ["create", "update", "createGroup", "updateGroup"]);
+      assert.deepEqual(workspaceTool.inputSchema.required, ["action"]);
+      assert.equal(workspaceTool.inputSchema.additionalProperties, false);
+    }
+    for (const [mode, env] of [[undefined, { SPARK_AGENT_CAPABILITY: "scoped" }], ["script", {}], [undefined, { CODARA_PI_PROJECT_POLICY: "untrusted-pull-request" }]]) {
+      assert.ok(!(await listTools(mode, env)).tools.includes("codara_workspace"));
+    }
     assert.strictEqual(studio.init.protocolVersion, "2025-06-18", "initialize echoes a supported client version");
     assert.match(studio.init.instructions, /codara_terminal_run/, "initialize carries shared tool guidance");
     assert.match(studio.init.instructions, /codara_notify_user/);
+    assert.match(studio.init.instructions, /codara_session_inbox.*sessionInbox.unread.*codara-tool session_inbox/);
+    assert.match(studio.init.instructions, /copied codara:\/\/tab link\? call codara_session_inbox\(\{target: link, text\}\) directly/i);
     assert.match(studio.init.instructions, /codara_share_offer.*only shows the user a Share prompt/, "a terminal agent learns the share offer is a prompt, not an upload");
     // A Codara with no share service (src/main/share/availability.ts) says
     // so in its handshake: the offer and its guidance are left out, and so
@@ -339,6 +375,9 @@ function sortedEqual(actual, expected, label) {
       fs.rmSync(offHome, { recursive: true, force: true });
     }
     assert.match(studio.init.instructions, /"open X".*codara_open_file/, "a terminal agent learns to open a file the user names in Codara's editor");
+    assert.match(studio.init.instructions, /Open only selected files.*view=preview for HTML or Markdown in Studio without a browser tab/);
+    assert.match(studio.init.instructions, /Only when asked to share.*codara_share_offer/);
+    assert.deepEqual(studio.definitions.find(tool => tool.name === "codara_open_file").inputSchema.properties.view.enum, ["preview"]);
     assert.match(studio.init.instructions, /codara_worktree_remove/, "a terminal agent learns the worktree lifecycle");
     assert.match(studio.init.instructions, /Linked folders are shared with the main checkout/);
     // Work on another repository shows on that repository's rail, whoever
@@ -385,6 +424,7 @@ function sortedEqual(actual, expected, label) {
     assert.match(studio.init.instructions, /use their Chrome: codara_preview_chrome open \(the tab joins this workspace's tab group\)/);
     assert.match(studio.init.instructions, /in-app browser for local dev servers and whenever Chrome is not connected/);
     assert.match(studio.init.instructions, /read any pane but write only to terminals you created/);
+    assert.match(studio.init.instructions, /codara_terminal_close when done/);
     assert.match(studio.init.instructions, /Never launch a separate browser or Chrome window: no chrome-devtools-mcp, Playwright or puppeteer windows, no google-chrome or xdg-open/);
     assert.notStrictEqual(studio.init.serverInfo.version, "0.1.0", "serverInfo reports Codara's version");
     const legacyClient = await listTools(undefined, {}, { protocolVersion: "2024-11-05" });
@@ -569,8 +609,7 @@ function sortedEqual(actual, expected, label) {
     const automation = await listTools("automation", RUN);
     sortedEqual(automation.tools, [...STUDIO_TOOLS, ...AUTOMATION_TOOLS], "automation roster mismatch");
 
-    // Looms on Pi: the worker schema is model + effort only. No engine choice
-    // exists anywhere in the automation surface.
+    // Every new worker pins a native harness.
     const createAutomation = automation.definitions.find(
       (tool) => tool.name === "codara_create_automation",
     );
@@ -584,8 +623,8 @@ function sortedEqual(actual, expected, label) {
     const workerSchema = createAutomation.inputSchema.properties.worker;
     sortedEqual(
       workerSchema.required,
-      ["model", "effort"],
-      "worker schema must require exactly model + effort",
+      ["harness", "model", "effort"],
+      "worker schema must require harness, model and effort",
     );
     assert.ok(
       !("engine" in workerSchema.properties),
@@ -593,20 +632,10 @@ function sortedEqual(actual, expected, label) {
     );
     sortedEqual(
       Object.keys(workerSchema.properties),
-      ["model", "effort", "timeoutMinutes"],
+      ["harness", "model", "effort", "timeoutMinutes"],
       "worker schema property set mismatch",
     );
-    assert.match(
-      workerSchema.description,
-      /run on Cora's Pi runtime/,
-      "worker schema must state that automation workers run on Cora's Pi runtime",
-    );
-    for (const modelId of ["claude-opus-5", "claude-fable-5", "gpt-5.6-sol"]) {
-      assert.ok(
-        workerSchema.properties.model.description.includes(modelId),
-        `worker model description must name ${modelId}`,
-      );
-    }
+    sortedEqual(workerSchema.properties.harness.enum, ["claude", "codex", "grok", "pi", "antigravity"], "harness choices");
     assert.deepStrictEqual(
       workerSchema.properties.effort.enum,
       ["minimal", "low", "medium", "high", "xhigh", "max"],
@@ -683,7 +712,22 @@ function sortedEqual(actual, expected, label) {
       "the user-facing paragraphs fit inside the 2,048 characters older Claude Code keeps",
     );
     const byName = (roster, name) => roster.definitions.find((tool) => tool.name === name);
+    const delegate = byName(studio, "codara_session_start");
+    assert.match(studio.init.instructions.slice(0, 2048), /Prefer native subagents.*explicitly requests another harness, use codara_session_start.*userRequestedHarness=true.*instead of a shell command.*Omit workspace/);
+    assert.match(byName(studio, "codara_session_wait").description, /finished cross-harness child’s answer before codara_terminal_close/);
+    assert.equal(delegate.inputSchema.properties.userRequestedHarness.type, "boolean");
+    assert.match(delegate.inputSchema.properties.launchReason.description, /tab-ok/);
+    assert.match(delegate.inputSchema.properties.brief.description, /Lead with the task/);
+    assert.match(delegate.description, /parent’s subagent list/);
+    assert.match(delegate.inputSchema.properties.workspace.description, /inherit the current agent’s folder/);
+    assert.deepEqual(delegate.inputSchema.properties.runtime.enum,
+      ["claude", "codex", "grok", "pi", "antigravity"]);
     assert.strictEqual(byName(studio, "codara_terminal_read").annotations.readOnlyHint, true);
+    assert.equal(byName(studio, "codara_session_inbox").annotations.destructiveHint, false);
+    const inboxArgs = byName(studio, "codara_session_inbox").inputSchema.properties;
+    assert.deepEqual(Object.keys(inboxArgs), ["target", "text", "peek", "wake"]);
+    assert.equal(inboxArgs.wake.type, "boolean");
+    assert.equal(inboxArgs.wake.default, true);
     assert.strictEqual(byName(studio, "codara_terminal_close").annotations.destructiveHint, true);
     assert.strictEqual(byName(studio, "codara_preview_navigate").annotations.openWorldHint, true);
     assert.strictEqual(byName(studio, "codara_preview_close").annotations.destructiveHint, true);
@@ -705,7 +749,10 @@ function sortedEqual(actual, expected, label) {
     // Its remove action deletes worktrees and, when ticked, remote branches.
     assert.strictEqual(byName(studio, "codara_worktree_cleanup").annotations.destructiveHint, true);
     assert.strictEqual(byName(studio, "codara_worktree_cleanup").annotations.openWorldHint, true);
-    assert.match(studio.init.instructions, /codara_worktree_cleanup/);
+    assert.match(studio.init.instructions, /codara_worktree_cleanup action mine/);
+    const cleanup = byName(studio, "codara_worktree_cleanup").inputSchema.properties;
+    assert.ok(cleanup.action.enum.includes("mine"));
+    assert.equal(cleanup.dryRun.type, "boolean");
     // A move to verifying runs the repository's check commands and fetches
     // the base branch from origin.
     assert.strictEqual(byName(studio, "codara_task_update").annotations.destructiveHint, true);
@@ -1113,6 +1160,40 @@ function sortedEqual(actual, expected, label) {
     assert.match(noChat.content[0].text, /only works inside a Cora chat/);
     delete require.cache[require.resolve(SERVER)];
     const terminalAgentBridge = require(SERVER);
+    assert.ok(!terminalAgentBridge.listTools().some((tool) => tool.name === "codara_workspace"));
+    await assert.rejects(terminalAgentBridge.callToolByName("codara_workspace", { action: "list" }), /unknown tool/);
+    // Codex can clear the pane environment. Studio can still locate the
+    // calling process by PID. User-supplied caller fields cannot select it.
+    for (const pane of hasWorkspaceTool ? ["pane-caller", ""] : []) {
+      const session = stdioSession({ SPARK_AGENT_PANE_ID: pane, SPARK_PANE_ID: "" });
+      try {
+        session.send({ id: 1, method: "tools/call", params: { name: "codara_workspace", arguments: {
+          action: "update", id: "ws-2", groupId: "", beforeId: "", callerPaneId: "other", callerPid: 1, workspaceId: "other",
+        } } });
+        const reply = await session.next((msg) => msg.id === 1);
+        assert.ok(reply.result && !reply.result.isError);
+        const call = received.at(-1);
+        assert.equal(call.method, "workspace.action");
+        assert.deepEqual(call.params, {
+          action: "update", id: "ws-2", groupId: "", beforeId: "", callerPid: session.pid,
+          ...(pane ? { callerPaneId: pane } : {}), callerClient: "agent",
+        });
+      } finally {
+        session.close();
+      }
+    }
+    fs.writeFileSync(path.join(HOME, "projects.json"), JSON.stringify({ version: 1, projects: [] }));
+    if (["linux", "darwin"].includes(process.platform)) {
+      assert.ok(terminalAgentBridge.listTools().some((tool) => tool.name === projectTool));
+      assert.equal((await terminalAgentBridge.callToolByName(projectTool, { workspaceId: "another" })).isError, true);
+      await terminalAgentBridge.callToolByName(projectTool, {});
+      assert.equal(received.at(-1).method, "project.context");
+      assert.equal(received.at(-1).params.callerPid, process.pid);
+      assert.equal(received.at(-1).params.callerPaneId, "pane-caller");
+    }
+    fs.unlinkSync(path.join(HOME, "projects.json"));
+    assert.ok(!terminalAgentBridge.listTools().some((tool) => tool.name === projectTool));
+    await assert.rejects(terminalAgentBridge.callToolByName(projectTool, {}), /unknown tool/);
     assert.ok(
       terminalAgentBridge.listTools().some((tool) => tool.name === "codara_notify_user"),
       "a terminal agent can notify the user",
@@ -1121,6 +1202,13 @@ function sortedEqual(actual, expected, label) {
     assert.strictEqual(received.at(-1).method, "agent.notify");
     assert.strictEqual(received.at(-1).params.callerPaneId, "pane-caller");
     assert.strictEqual(received.at(-1).params.kind, "done");
+    await terminalAgentBridge.callToolByName("codara_catch_up_pin", {
+      kind: "next", text: "Check the output.", callerPid: 1, callerPaneId: "pane-spoofed", workspaceId: "ws-other",
+    });
+    assert.strictEqual(received.at(-1).method, "catchUp.pin");
+    assert.strictEqual(received.at(-1).params.callerPaneId, "pane-caller");
+    assert.strictEqual(received.at(-1).params.callerPid, process.pid);
+    assert.ok(!("workspaceId" in received.at(-1).params));
     // The workspace status follows the caller's pane as well: a workspace or
     // client the call names is never the one used.
     await terminalAgentBridge.callToolByName("codara_workspace_status", {
@@ -1153,6 +1241,9 @@ function sortedEqual(actual, expected, label) {
     assert.strictEqual(received.at(-1).params.line, 3);
     assert.strictEqual(received.at(-1).params.callerPaneId, "pane-caller");
     assert.ok(!("workspaceId" in received.at(-1).params), "the tool never names a workspace");
+    await terminalAgentBridge.callToolByName("codara_open_file", { path: "report.html", view: "preview" });
+    assert.strictEqual(received.at(-1).method, "file.open");
+    assert.strictEqual(received.at(-1).params.view, "preview");
     await terminalAgentBridge.callToolByName("codara_open_file", { path: "~/Codara SL/.env" });
     assert.strictEqual(received.at(-1).params.path, path.join(os.homedir(), "Codara SL/.env"));
     // Worktree calls carry who is asking from the launch environment only:

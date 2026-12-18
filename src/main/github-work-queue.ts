@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
+import { gitHubQueueSource } from "@shared/github";
 import type {
   GitHubIssueSummary,
   GitHubPullRequestSummary,
@@ -580,21 +581,7 @@ function sourceWorkspacesForScope(
   const selected = workspaces.find(
     (workspace) => workspace.id === sourceWorkspaceId,
   );
-  if (!selected) return [];
-
-  const originSourceId = selected.copyBranch?.origin?.sourceWorkspaceId;
-  const originSource = originSourceId
-    ? workspaces.find((workspace) => workspace.id === originSourceId)
-    : undefined;
-  if (originSource) return [originSource];
-
-  const repoCwd = selected.copyBranch?.repoCwd;
-  const repositorySource = repoCwd
-    ? workspaces.find(
-        (workspace) => workspace.cwd === repoCwd && !workspace.copyBranch,
-      )
-    : undefined;
-  return [repositorySource ?? selected];
+  return selected ? [gitHubQueueSource(selected, workspaces)] : [];
 }
 
 async function canonicalWorkspaceRoots(

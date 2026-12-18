@@ -4,7 +4,6 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const esbuild = require("esbuild");
 
 const ROOT = path.resolve(__dirname, "..");
 const renderer = (...parts) => path.join(ROOT, "src", "renderer", "src", ...parts);
@@ -13,51 +12,8 @@ function source(...parts) {
   return fs.readFileSync(renderer(...parts), "utf8");
 }
 
-async function loadRunSelector() {
-  const runSwitcher = renderer("components", "RunSwitcher.tsx");
-  const output = await esbuild.build({
-    stdin: {
-      contents: `export { selectRunSwitcherRows } from ${JSON.stringify(runSwitcher)};`,
-      resolveDir: ROOT,
-      loader: "ts",
-    },
-    bundle: true,
-    format: "cjs",
-    platform: "node",
-    write: false,
-    logLevel: "silent",
-    tsconfig: path.join(ROOT, "tsconfig.node.json"),
-  });
-  const mod = { exports: {} };
-  // eslint-disable-next-line no-new-func
-  new Function("module", "exports", "require", output.outputFiles[0].text)(
-    mod,
-    mod.exports,
-    require,
-  );
-  return mod.exports.selectRunSwitcherRows;
-}
-
-function run(id, workspaceId, status, updatedAt) {
-  return {
-    id,
-    workspaceId,
-    title: id,
-    status,
-    createdAt: updatedAt,
-    updatedAt,
-    seen: true,
-    steps: [],
-    workerTasks: [],
-    workerAttempts: [],
-    sparkCalls: [],
-    humanMessages: [],
-  };
-}
-
 async function main() {
   const overlayFiles = [
-    ["components", "RunSwitcher.tsx"],
     ["components", "SessionInspector.tsx"],
     ["components", "Search", "SearchPanel.tsx"],
     ["components", "Search", "FileSearchPanel.tsx"],
@@ -84,8 +40,6 @@ async function main() {
   assert.match(quickOpen, /!keyboardMoveRef\.current/);
 
   const app = source("App.tsx");
-  assert.match(app, /!isHubOwnedRun\(r\) && !isBoardCardRun\(r\)/);
-  assert.doesNotMatch(app, /!isBoardCardRun\(r\)\) \|\| r\.status === "blocked"/);
   const awayDigest = app.slice(app.indexOf("function AwayDigestCard"));
   // The digest is a plain toast surface; extra classes (its status mark) are fine.
   assert.match(awayDigest, /className="spark-toast(?: [\w-]+)*"/);
@@ -130,23 +84,22 @@ async function main() {
     "spark-pane-toolbar",
     "runs-header",
     "automations-list-head",
-    "spark-board__toolbar",
-    "spark-board-lane__head",
-    "cora-jump-latest",
-    "cora-chat-panel",
-    "cora-composer-dock",
+    "pane-chat",
+    "pane-chat-editor",
+    "pane-chat-log",
     "cora-board-inspector",
     "cora-board-editor",
     "loom-flow",
   ];
   const rules = styles.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g);
   for (const [, selectorText, body] of rules) {
-    const selectors = selectorText.trim().split(/\s*,\s*/);
+    // Keep commas inside a selector such as :not([multiple], [size]).
+    const selectors = selectorText.trim().split(/\s*,(?![^()]*\))\s*/);
     const classesOf = (selector) => [...selector.matchAll(/\.([\w-]+)/g)].map((m) => m[1]);
     if (/(?:^|[;\s])backdrop-filter:\s*(?!none\b)\S/.test(body)) {
       for (const selector of selectors) {
         assert.ok(
-          classesOf(selector).some((name) => overlayClasses.includes(name)),
+          selector.endsWith("::picker(select)") || classesOf(selector).some((name) => overlayClasses.includes(name)),
           `${selector} frosts something that is not an overlay`,
         );
         assert.match(selector, /:not\(\[data-glass="off"\]\)/, `${selector} frosts with Liquid glass off`);
@@ -184,7 +137,6 @@ async function main() {
     [["components", "FileTree.tsx"], /aria-label="Confirm folder move"\s+className="spark-glass--strong spark-overlay-surface"/],
     [["components", "remote", "SshManagerDialog.tsx"], /className="spark-glass--strong spark-overlay-surface"/],
     [["components", "remote", "RemoteAuthPrompt.tsx"], /className="spark-glass--strong spark-overlay-surface"/],
-    [["components", "chat", "ConversationMinimap.tsx"], /cora-timeline-minimap__preview spark-glass--strong spark-overlay-surface/],
   ]) {
     assert.match(source(...parts), pattern, `${parts.join("/")} is not on the read tier`);
   }
@@ -217,34 +169,7 @@ async function main() {
     assert.match(match[1], /container-type: scroll-state;/, "a glass section head must report when it is stuck");
   }
 
-  const selectRows = await loadRunSelector();
-  const workspaces = [
-    { id: "ws-a", name: "Alpha" },
-    { id: "ws-b", name: "Beta" },
-  ];
-  const rows = selectRows(
-    [
-      run("orphan", "deleted", "blocked", "2026-08-18T12:00:00.000Z"),
-      run("done", "ws-a", "complete", "2026-08-18T11:00:00.000Z"),
-      run("working", "ws-b", "running", "2026-08-18T10:00:00.000Z"),
-      run("needs-you", "ws-a", "blocked", "2026-08-18T09:00:00.000Z"),
-    ],
-    workspaces,
-    "",
-    2,
-  );
-  assert.deepEqual(rows.map((row) => row.run.id), ["needs-you", "working"]);
-  assert.equal(rows.some((row) => row.run.id === "orphan"), false);
-  assert.deepEqual(
-    selectRows(
-      [run("find-me", "ws-b", "complete", "2026-08-18T09:00:00.000Z")],
-      workspaces,
-      "beta",
-    ).map((row) => row.run.id),
-    ["find-me"],
-  );
-
-  console.log("PASS overlays keep glass local, bound their work, and hide stale runs");
+  console.log("PASS overlays keep glass local and bound their work");
 }
 
 main().catch((error) => {

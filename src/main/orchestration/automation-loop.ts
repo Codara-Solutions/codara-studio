@@ -4,7 +4,6 @@ import type {
   AutomationBranchResult,
   AutomationOwnBranchState,
   PreResolvedNode,
-  AgentEffortLevel,
   AgentLoopSignal,
   AutomationContinuationSource,
   AutomationLoopKind,
@@ -658,8 +657,7 @@ export async function startIteration(id: string, opts: StartIterationOpts): Prom
           runId: job.state.currentRunId as string,
           clientMessageId: `loop-${id}-${passIter}`,
           prompt,
-          model: resolved.model,
-          effort: resolved.effort,
+          ...resolved,
           loomNodeId: entryNodeId,
           access,
           blockedTools,
@@ -677,8 +675,7 @@ export async function startIteration(id: string, opts: StartIterationOpts): Prom
           automationId: id,
           title: `Loom: ${job.name} — pass ${passIter + 1}`,
           prompt,
-          model: resolved.model,
-          effort: resolved.effort,
+          ...resolved,
           loomNodeId: entryNodeId,
           access,
           blockedTools,
@@ -910,7 +907,7 @@ export async function startIteration(id: string, opts: StartIterationOpts): Prom
         launches.push({
           nodeId: node.id,
           template: rendered,
-          worker: { model: resolved.model, effort: resolved.effort },
+          worker: resolved,
           label: node.label,
           access: node.access,
           blockedTools: node.blockedTools,
@@ -1360,7 +1357,11 @@ export function recordAgentSignal(runId: string, signal: AgentLoopSignal): void 
 function resolveWorker(
   job: ScheduledJob,
   workerConfig: import("@shared/types").LoomWorkerConfig = job.worker,
-): { model: string; effort: AgentEffortLevel } {
+): import("@shared/types").LoomWorkerConfig {
+  if (workerConfig.harness !== undefined) {
+    const { harness, model, effort } = workerConfig;
+    return { harness, model, effort };
+  }
   const handoff = workerConfig === job.worker ? job.state.pendingNextWorker : undefined;
   let model = handoff?.model?.trim() || workerConfig.model?.trim() || DEFAULT_LOOM_WORKER_MODEL;
   if (loomRuntimeForModel(model) === "codex") model = normalizeCodexModelId(model);
@@ -1595,6 +1596,9 @@ export function previousPassHandoff(
 
 function agentLoopFooter(job: ScheduledJob, steerable = true): string {
   if (job.loop.kind !== "agent") return "";
+  if (job.worker.harness !== undefined) {
+    return `\n\nEnd your reply with ${SPARK_LOOP_CONTINUE} on its own line for another pass or ${SPARK_LOOP_DONE} to stop. Without a signal this loop stops.`;
+  }
   const handoffNote = steerable
     ? ` You may also pass nextModel (claude-opus-5, claude-fable-5, gpt-5.6-sol, gpt-5.6-terra, or gpt-5.6-luna) and nextEffort to codara_request_next_iteration to pick the next pass's worker, and a prompt to hand the next pass its exact instructions.`
     : "";
@@ -1704,7 +1708,6 @@ async function maybeResumeAnsweredPass(id: string, run: RunState): Promise<void>
       const job = await getJob(id);
       if (!job || job.state.status === "paused" || job.state.status === "stopped") return;
       if (job.state.currentRunId !== run.id) return;
-      const resolved = resolveWorker(job);
       // The resumed attempt is a continuation of the SAME node, so it must
       // keep the node's tool-access fence — dropping access/blockedTools here
       // would let a fenced worker run its answer-resume unfenced.
@@ -1723,8 +1726,7 @@ async function maybeResumeAnsweredPass(id: string, run: RunState): Promise<void>
         runId: run.id,
         clientMessageId: `loop-${id}-answer-${nodeId ?? "w"}-${run.workerAttempts.length}`,
         prompt,
-        model: resolved.model,
-        effort: resolved.effort,
+        ...resolveWorker(job, resumeNode?.kind === "worker" ? resumeNode.worker : job.worker),
         loomNodeId: nodeId,
         access,
         blockedTools,

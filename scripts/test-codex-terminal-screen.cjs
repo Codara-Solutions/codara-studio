@@ -40,6 +40,18 @@ const esbuild = require("esbuild");
     // Codex rust-v0.154.0 draws these eight Braille dots on the Astra composer.
     // Source: codex-rs/tui/src/bottom_pane/chat_composer/sparkle.rs (DOTS).
     const stars = "⠁ ⠂ ⠄ ⠈ ⠐ ⠠ ⡀ ⢀";
+    const rule = "─".repeat(100);
+    const sparkle = "\x1b[38;2;95;95;95m⠐\x1b[39m";
+    const prompt = body => paint("\x1b[2J\x1b[16H" + rule + "\r\n›" + sparkle + body + "    " + sparkle +
+      "\r\n" + rule + "\r\n  gpt-6.3-astra xhigh · ~/work\r\n  ⚠ 2 warnings · f2 to view\x1b[17;3H");
+    await prompt("\x1b[2mAsk Codex to do anything\x1b[22m");
+    assert.equal(screen.composer(100, 20), "empty", "painted dots do not turn a dim suggestion into a draft");
+    for (const draft of ["[Image #1]", "⠁", "native draft"]) {
+      await prompt(draft);
+      assert.equal(screen.composer(100, 20), "text");
+    }
+    await paint("\x1b[2J\x1b[15H› \r\n  ⠁\r\n  GPT-6.3-Astra xhigh fast · ~/work");
+    assert.equal(screen.composer(100, 20), "text", "a typed dot on the next line is native input");
     for (const status of ["• Working (5s • esc to interrupt)", "• Working"]) {
       await paint(`\x1b[2J\x1b[HOpenAI Codex (v0.154.0)\x1b[5;1H${status}\x1b[6;8H${stars}\x1b[7;1H› Ask Codex to do anything    ${stars}\x1b[8;10H${stars}\x1b[9;1Hgpt-6-astra xhigh · ~/project · Respond to greeting`);
       assert.equal(screen.state(), "working", "sparkles on the composer padding must not hide the live status");

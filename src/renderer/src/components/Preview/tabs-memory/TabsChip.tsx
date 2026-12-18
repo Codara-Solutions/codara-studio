@@ -2,21 +2,19 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { tabLink } from "@shared/tab-links";
 import AnchoredMenu from "../../chat/composer/AnchoredMenu";
-import { Switch } from "../../capabilities/controls";
 import { CloseIcon, ReloadIcon } from "../../icons";
 import { MoonIcon } from "../../Terminal/AgentSleepControls";
 import { presenceState } from "../agent-presence/store";
 import { closePreviewTab } from "../registry";
 import { openTabLink } from "../../../tabs/tabLinkBridge";
 import { TabsIcon } from "../toolbar/icons";
+import BrowserSleepPicker from "./BrowserSleepPicker";
 import {
   appMemory,
   browserWorkspaceName,
-  setAutoSleepEnabled,
   sleepTab,
   sleepTabsOutside,
   tabSleepBlocker,
-  useAutoSleep,
   useBrowserTabs,
   wakeTab,
   watchTabMemory,
@@ -27,7 +25,7 @@ import { BROWSER_MENU_Z } from "../fullScreen";
 
 // The toolbar's "7 · 348 MB" chip and the view it opens: every browser tab in
 // every workspace with the memory its page uses, a way to put it to sleep or
-// close it, and the auto-sleep switch. A sleeping tab keeps its title, URL
+// close it, and the idle time picker. A sleeping tab keeps its title, URL
 // and last picture and loads again when it is shown.
 
 interface Props {
@@ -63,7 +61,6 @@ export function totalMemory(tabs: readonly BrowserTabRecord[]): number {
 
 export default function TabsChip({ tabId, workspaceId }: Props) {
   const tabs = useBrowserTabs();
-  const autoSleep = useAutoSleep();
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement | null>(null);
 
@@ -97,7 +94,7 @@ export default function TabsChip({ tabId, workspaceId }: Props) {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Browser tabs and memory: ${summary}`}
-        title={`${summary}. Open the list to put tabs to sleep and free memory.`}
+        title={`${summary}. Manage tabs and choose when idle tabs sleep.`}
         onClick={() => setOpen((value) => !value)}
       >
         <TabsIcon size={13} />
@@ -159,15 +156,10 @@ export default function TabsChip({ tabId, workspaceId }: Props) {
             </div>
           ) : null}
           <div className="bp-tabs__foot">
-            <Switch
-              checked={autoSleep}
-              onChange={setAutoSleepEnabled}
-              ariaLabel="Sleep tabs I have not looked at for 30 minutes"
-            />
-            <span className="bp-tabs__foot-label">
-              Sleep tabs I have not looked at for <strong>30 min</strong>
-            </span>
+            <MoonIcon size={12} />
+            <span className="bp-tabs__foot-label">Sleep idle tabs after</span>
             <span className="bp-tabs__total">{memoryText}</span>
+            <BrowserSleepPicker />
           </div>
         </div>
       </AnchoredMenu>

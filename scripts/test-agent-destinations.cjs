@@ -4,7 +4,7 @@
 // focused one leading), that a Cora worker is addressed by its attempt id,
 // that an agent which quit is no longer called an agent, that docked browser
 // cells are never offered, and the order of the default: the focused agent,
-// then the tab's owner, then the only agent, then the open chat, then the
+// then the tab's owner, then an agent, then the
 // inbox.
 //
 //   node scripts/test-agent-destinations.cjs
@@ -68,16 +68,15 @@ const ROOT = path.resolve(__dirname, "..");
   const focusedAgent = paneDestinations(tabs, runs, state, "p-unknown");
   assert.equal(focusedAgent[0].paneId, "p-unknown", "the focused agent leads its group");
 
-  const chats = chatDestinations(runs, "run-1", ["run-2", "run-1", "missing"], true);
-  assert.deepEqual(chats.map((d) => d.id), ["chat:run-1", "chat:run-2", "chat-new"]);
-  assert.equal(chats[0].sublabel, "open");
-  assert.equal(chatDestinations([], null, [], false).at(-1).disabled, true, "a new chat needs a workspace");
+  const chats = chatDestinations(true);
+  assert.deepEqual(chats.map((d) => d.id), ["chat-new"]);
+  assert.equal(chats[0].sublabel, "draft");
+  assert.deepEqual(chatDestinations(false), [], "Chat drafts require a local workspace");
 
   const all = (focused) => [...paneDestinations(tabs, runs, state, focused), ...chats, INBOX_DESTINATION];
   assert.equal(defaultDestination(all("p-codex"), { runId: "run-2", paneId: null }, "run-1"), "pane:p-codex", "the focused agent wins");
   assert.equal(defaultDestination(all("p-shell"), { runId: null, paneId: "p-unknown" }, "run-1"), "pane:p-unknown", "then the agent that opened the tab");
-  assert.equal(defaultDestination(all("p-shell"), { runId: "run-2", paneId: null }, "run-1"), "chat:run-2", "then the run that owns the tab");
-  assert.equal(defaultDestination(all("p-shell"), null, "run-1"), "chat:run-1", "several agents and an open chat: the chat");
+  assert.equal(defaultDestination(all("p-shell"), { runId: "run-2", paneId: null }), "pane:p-codex", "an archived owner never receives prompts");
   assert.equal(defaultDestination(all("p-shell"), null, null), "pane:p-codex", "several agents and no chat: the first agent");
   const oneAgent = [...paneDestinations([tabs[1]], runs, state, null), INBOX_DESTINATION];
   assert.equal(defaultDestination(oneAgent, null, null), "pane:p-unknown", "the only agent");

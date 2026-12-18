@@ -1,4 +1,5 @@
 import {
+  isSessionSearchAgent,
   sessionSearchProgressLine,
   type SessionSearchAgent,
   type SessionSearchScope,
@@ -29,7 +30,7 @@ export function readSessionScope(): SessionSearchScope {
 export function readSessionAgents(): SessionSearchAgent[] {
   try {
     const value = JSON.parse(window.localStorage.getItem(SESSION_AGENTS_KEY) ?? "[]");
-    return Array.isArray(value) ? value.filter((item): item is SessionSearchAgent => typeof item === "string") : [];
+    return Array.isArray(value) ? value.filter(isSessionSearchAgent) : [];
   } catch {
     return [];
   }

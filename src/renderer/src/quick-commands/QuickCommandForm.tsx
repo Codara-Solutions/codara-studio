@@ -267,7 +267,7 @@ export default function QuickCommandForm({ initial, mode, repoOptions, onSave, o
                 value={draft.promptTarget}
                 options={[
                   { value: "focused", label: "Focused agent" },
-                  { value: "cora", label: "Cora" },
+                  { value: "cora", label: "Chat draft" },
                   { value: "new", label: "New agent" },
                 ]}
                 onChange={(target) => set("promptTarget", target)}
@@ -288,7 +288,7 @@ export default function QuickCommandForm({ initial, mode, repoOptions, onSave, o
             </div>
             <span style={fieldHint}>
               {draft.promptTarget === "cora"
-                ? "Goes to the Cora chat open in this workspace, or starts a new chat."
+                ? "Choose an agent and review the draft in Chat before sending."
                 : draft.promptTarget === "new"
                   ? "Opens a terminal with this agent and sends the prompt once it is ready."
                   : "Goes to the agent in the terminal you were last in: Claude Code, Codex, Grok or Pi."}

@@ -9,7 +9,7 @@ import { join } from "node:path";
 // same rows through mutes and closed panes; pinned rows keep their workspace
 // when grouped by workspace; Escape peels the mute menu, then the panel, and
 // returns focus to the bell; Delete is undoable; closing a pane drops its
-// question from the badge. A blocked Cora run answered in place keeps its
+// question from the badge. A blocked automation answered in place keeps its
 // card, its confirmation and the focus until the panel closes. Nothing here
 // reads or writes the real ~/.codarastudio.
 
@@ -105,7 +105,7 @@ async function seedBlockedRun(home: string, cwd: string): Promise<void> {
     createdAt: at,
     updatedAt: at,
     conversationEpoch: 0,
-    plans: [],
+    plans: [{ id: "plan-migration", title: "Session store migration", markdown: "# Migration", createdAt: at }],
     steps: [],
     workerTasks: [],
     workerAttempts: [],
@@ -332,9 +332,93 @@ test("notification center counts, keyboard, undo and closed panes", async () => 
   }
 });
 
-test("answering a pinned question in place keeps the card and the focus", async () => {
-  test.setTimeout(120_000);
+test("search reaches history, scopes bulk actions and works with the Failed tab", async ({}, testInfo) => {
+  const shots = process.env.SPARK_NC_SHOTS || testInfo.outputPath("shots");
+  await mkdir(shots, { recursive: true });
+  const failure = entry("failed", 6, {
+    kind: "git.ci-failed",
+    sourceKey: "github-ci:acme/web-app#42",
+    tone: "danger",
+    soundKind: "failed",
+    title: "Checks failed on #42 · Checkout flow",
+    body: "Two browser tests failed on Linux",
+    target: { type: "workspace", workspaceId: "ws-web", panel: "git" },
+    url: "https://github.com/acme/web-app/pull/42/checks",
+  });
+  const previous = {
+    ...DISK_ROWS[1], id: "older", sourceKey: "github-push:acme/api", read: true,
+    body: "1 commit to main · Fix session expiry",
+  };
+  const live = [
+    { ...LIVE_ROWS[0], title: "Claude Code needs you · Session store", body: "Keep the old cache until the migration finishes?" },
+    { ...LIVE_ROWS[1], title: "Codex needs you · Checkout", body: "Should I update the snapshots for the new cart?" },
+  ];
+  const { app, page, root } = await launch({ disk: [failure, ...DISK_ROWS, previous], live });
+  try {
+    await expectCounts(page, 2);
+    const search = panel(page).getByRole("searchbox", { name: "Search notifications" });
+    const failed = panel(page).getByRole("tab", { name: /^Failed/ });
+    await expect(row(page, "failed").getByRole("button", { name: "View checks" })).toBeVisible();
+    await panel(page).screenshot({ path: join(shots, "5-triage.png"), animations: "disabled" });
+    await page.keyboard.press("/");
+    await expect(search).toBeFocused();
+    await search.fill("API-server Session");
+    await expect(row(page, "older")).toBeVisible();
+    await expect(row(page, "older").locator(".nc-body mark")).toHaveText("session");
+    await expect(row(page, "done-1")).toBeVisible();
+    await expect(row(page, "failed")).toHaveCount(0);
+    await page.evaluate(() => window.spark.preferences.set("theme", "codara-daylight"));
+    await expect(page.locator("html")).toHaveAttribute("data-theme-mode", "light");
+    await panel(page).screenshot({ path: join(shots, "6-search.png"), animations: "disabled" });
+    await search.press("ArrowDown");
+    await expect(row(page, "q-api")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(search).toHaveValue("");
+    await expect(row(page, "older")).toHaveCount(0);
+    await expectCounts(page, 2);
+    await needsYouTab(page).press("ArrowRight");
+    await expect(failed).toHaveAttribute("aria-selected", "true");
+    await expect(failed).toBeFocused();
+    await expect(row(page, "q-api")).toHaveCount(0);
+    await panel(page).getByRole("button", { name: "Clear 1" }).click();
+    await expect(row(page, "failed")).toHaveCount(0);
+    await failed.press("Home");
+    await expectCounts(page, 2);
+    await expect(row(page, "done-1")).toHaveAttribute("data-unread", "true");
+    await expect(row(page, "push-1")).toBeVisible();
+  } finally {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a question from a workspace plan opens Runs without an inline reply", async () => {
   const { app, page, root } = await launch({ disk: [RUN_QUESTION], live: [], blockedRun: true });
+  try {
+    await openPanel(page);
+    const card = row(page, "q-run");
+    await expect(card.getByRole("button", { name: "Open run" })).toBeVisible();
+    await expect(card.getByRole("textbox")).toHaveCount(0);
+    await expect(card.getByRole("button", { name: "Drop it now" })).toHaveCount(0);
+    await card.getByRole("button", { name: "Open run" }).click();
+    await expect(panel(page)).toBeHidden();
+    await expect(page.getByRole("tab", { name: /Runs/ })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByText("Session store migration", { exact: true }).first()).toBeVisible();
+  } finally {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("answering a pinned automation question in place keeps the card and the focus", async () => {
+  test.setTimeout(120_000);
+  const automation: Entry = {
+    ...RUN_QUESTION,
+    kind: "automation.blocked",
+    sourceKey: "automation:test",
+    target: { type: "automation", jobId: "test", runId: BLOCKED_RUN, workspaceId: "ws-api" },
+  };
+  const { app, page, root } = await launch({ disk: [automation], live: [], blockedRun: true });
   try {
     // The real answer path resumes the run on a backend this throwaway home
     // does not have. The stub records the call and answers after a beat, so
@@ -355,12 +439,22 @@ test("answering a pinned question in place keeps the card and the focus", async 
     await test.step("the question offers its answers in place", async () => {
       await expectCounts(page, 1);
       await expect(card.getByRole("button", { name: "Drop it now" })).toBeVisible({ timeout: 10_000 });
-      await expect(card.getByRole("textbox", { name: "Reply to Cora" })).toBeVisible();
+      await expect(card.getByRole("textbox", { name: "Reply to automation" })).toBeVisible();
+    });
+
+    await test.step("filtering away a question keeps its unsent reply", async () => {
+      const reply = card.getByRole("textbox", { name: "Reply to automation" });
+      await reply.fill("Keep /legacy for now");
+      const search = panel(page).getByRole("searchbox");
+      await search.fill("no matches");
+      await expect(card).toHaveCount(0);
+      await search.press("Escape");
+      await expect(reply).toHaveValue("Keep /legacy for now");
     });
 
     await test.step("the answer is confirmed on the same card, which keeps focus", async () => {
       await card.getByRole("button", { name: "Drop it now" }).click();
-      await expect(card).toContainText("Answer sent. Cora picks it up from here.");
+      await expect(card).toContainText("Answer sent to the automation.");
       await expect(card).toBeFocused();
       await expect(pinned.locator('[data-entry-id="q-run"]')).toHaveCount(1);
       await expect(card).toHaveAttribute("data-answer", "sent");

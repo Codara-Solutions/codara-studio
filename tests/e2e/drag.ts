@@ -61,6 +61,8 @@ export interface DragOptions {
    * — before letting go.
    */
   hold?: boolean;
+  /** Keep the pointer still while the preview slides the target out of its way. */
+  stationaryDrop?: boolean;
 }
 
 /**
@@ -71,18 +73,18 @@ export async function dispatchDrag(
   page: Page,
   sourceSelector: string,
   to: DragTo,
-  { hold = false }: DragOptions = {},
+  { hold = false, stationaryDrop = false }: DragOptions = {},
 ): Promise<() => Promise<void>> {
   const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
   await dispatchOn(page, dataTransfer, "dragstart", sourceSelector);
   // Drag sources dim their element a frame after dragstart, so the drag image
   // the browser snapshots is not caught already faded. Give that frame back.
   await settle(page);
-  await dispatchAt(page, dataTransfer, ["dragenter", "dragover"], to);
+  const point = await dispatchAt(page, dataTransfer, ["dragenter", "dragover"], to);
   await settle(page);
 
   const release = async () => {
-    await dispatchAt(page, dataTransfer, ["drop"], to);
+    await dispatchAt(page, dataTransfer, ["drop"], stationaryDrop ? point : to);
     await dispatchOn(page, dataTransfer, "dragend", sourceSelector);
     await settle(page);
     await dataTransfer.dispose();
@@ -92,12 +94,12 @@ export async function dispatchDrag(
 }
 
 /** Move a live drag to a new point without releasing it. */
-export function dispatchDragOver(
+export async function dispatchDragOver(
   page: Page,
   dataTransfer: JSHandle<DataTransfer>,
   to: DragTo,
 ): Promise<void> {
-  return dispatchAt(page, dataTransfer, ["dragover"], to);
+  await dispatchAt(page, dataTransfer, ["dragover"], to);
 }
 
 /**
@@ -143,7 +145,7 @@ function dispatchAt(
   dataTransfer: JSHandle<DataTransfer>,
   types: string[],
   to: DragTo,
-): Promise<void> {
+): Promise<DragPoint> {
   return page.evaluate(
     ({ transfer, eventTypes, target }) => {
       // An anchor is resolved HERE, one statement before it is used, so no
@@ -185,6 +187,7 @@ function dispatchAt(
           }),
         );
       }
+      return { x: clientX, y: clientY };
     },
     { transfer: dataTransfer, eventTypes: types, target: to },
   );

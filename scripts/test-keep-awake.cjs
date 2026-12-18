@@ -253,7 +253,7 @@ async function main() {
     );
     assert.equal(
       shared.keepAwakeSummary(status({ activity: { terminalAgents: 2, chats: 1, automations: 0, workers: 3 } })),
-      "Keeping this computer awake: 2 terminal agents, 1 Cora chat and 3 workers are working.",
+      "Keeping this computer awake: 2 terminal agents, 1 plan and 3 workers are working.",
     );
     assert.equal(shared.keepAwakeSummary(status({ holding: false })), "Nothing is working, so this computer can sleep.");
     assert.equal(shared.keepAwakeSummary(status({ mode: "off", holding: false })), "Off. This computer sleeps as usual.");
@@ -1087,7 +1087,7 @@ async function main() {
   });
 
   await check("the control sits beside the system meters and its chrome stays solid", () => {
-    assert.match(read("src", "renderer", "src", "components", "WindowChrome.tsx"), /<SystemMeters \/>\n\s*<KeepAwakeControl \/>/);
+    assert.match(read("src", "renderer", "src", "components", "StatusBar.tsx"), /<SystemMeters \/>\n\s*<KeepAwakeControl \/>/);
     const css = read("src", "renderer", "src", "components", "keep-awake", "keep-awake.css");
     assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ""), /backdrop-filter/);
     const control = read("src", "renderer", "src", "components", "keep-awake", "KeepAwakeControl.tsx");

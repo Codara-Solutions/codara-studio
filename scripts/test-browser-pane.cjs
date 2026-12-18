@@ -2,8 +2,8 @@
 // The browser pane's pure rules (DESIGN.md, "Browser pane (2026-10)"):
 // - which tabs may sleep (src/renderer/src/components/Preview/tabs-memory/
 //   sleepPolicy.ts): never one on screen, recording, used by an agent in the
-//   last 10 minutes, or logged out; auto-sleep after 30 minutes unseen, and
-//   nothing when it is off;
+//   last 10 minutes, logged out, edited or playing media. Auto-sleep after
+//   the selected time since last use, and nothing when it is off.
 // - the words of the tabs view: memory, "asleep 25 min", short URLs;
 // - full screen steps: the button and F11 fill the window, F11 again takes
 //   the display, Esc always leaves;
@@ -62,7 +62,8 @@ const MIN = 60_000;
 const NOW = 1_800_000_000_000;
 
 function tab(id, extra = {}) {
-  return { id, asleep: false, visible: false, lastSeenAt: NOW - 31 * MIN, isolated: false, recording: false, agentActiveAt: null, ...extra };
+  return { id, asleep: false, visible: false, lastSeenAt: NOW - 31 * MIN, isolated: false,
+    recording: false, playing: false, edited: false, agentActiveAt: null, ...extra };
 }
 
 function blockers() {
@@ -74,7 +75,9 @@ function blockers() {
   assert.equal(sleepBlocker(tab("a", { agentActiveAt: NOW - 11 * MIN }), NOW), null, "an agent that left 11 minutes ago no longer holds the tab");
   assert.equal(sleepBlocker(tab("a", { isolated: true }), NOW), "isolated");
   assert.equal(sleepBlocker(tab("a", { visible: true, recording: true }), NOW), "visible", "the first reason wins");
-  for (const reason of ["visible", "recording", "agent", "isolated"]) assert.ok(sleepBlockerText(reason).length > 0);
+  assert.equal(sleepBlocker(tab("a", { playing: true }), NOW), "media");
+  assert.equal(sleepBlocker(tab("a", { edited: true }), NOW), "edited");
+  for (const reason of ["visible", "recording", "agent", "isolated", "media", "edited"]) assert.ok(sleepBlockerText(reason).length > 0);
 }
 
 function autoSleep() {
@@ -87,13 +90,69 @@ function autoSleep() {
     tab("shown", { visible: true, lastSeenAt: NOW - 90 * MIN }),
     tab("rec", { recording: true }),
     tab("agent", { agentActiveAt: NOW - MIN }),
+    tab("agentLeft", { agentActiveAt: NOW - 11 * MIN }),
+    tab("media", { playing: true }),
+    tab("draft", { edited: true }),
     tab("logged-out", { isolated: true }),
     tab("already", { asleep: true }),
   ];
   assert.deepEqual(tabsToAutoSleep(tabs, NOW, { enabled: true }), ["old", "exactly"]);
   assert.deepEqual(tabsToAutoSleep(tabs, NOW, { enabled: false }), [], "off means off");
-  assert.deepEqual(tabsToAutoSleep(tabs, NOW, { enabled: true, afterMs: 10 * MIN }), ["old", "recent", "exactly"]);
+  assert.deepEqual(tabsToAutoSleep(tabs, NOW, { enabled: true, afterMs: 10 * MIN }), ["old", "recent", "exactly", "agentLeft"]);
+  assert.deepEqual(tabsToAutoSleep(tabs, NOW, { enabled: true, afterMs: 60 * MIN }), []);
   assert.deepEqual(tabsToAutoSleep([], NOW, { enabled: true }), []);
+}
+
+function sleepPreferences() {
+  let stored;
+  const loadTab = () => {
+    globalThis.window = { localStorage: { getItem: () => stored, setItem: (_, value) => { stored = value; } } };
+    const tabs = bundle(`export * from "./tabs-memory/browserTabs";`);
+    tabs.noteBrowserTab("idle", { workspaceId: "ws", url: "about:blank", isolated: false });
+    return tabs;
+  };
+  for (const [value, minutes] of [["off", 0], ["on", 30], [null, 30], ["invalid", 30], ["1", 30], ["15", 15], ["60", 60], ["120", 120]]) {
+    stored = value;
+    const tabs = loadTab();
+    try {
+      assert.deepEqual(tabs.runAutoSleep(Date.now() + (minutes || 1440) * MIN - 1000), [], String(value));
+      if (minutes) assert.deepEqual(tabs.runAutoSleep(Date.now() + minutes * MIN), ["idle"], String(value));
+      tabs.setAutoSleepMinutes(120);
+      assert.equal(stored, "120");
+      tabs.setAutoSleepMinutes(0);
+      assert.equal(stored, "off");
+    } finally {
+      tabs.forgetBrowserTab("idle");
+    }
+  }
+}
+
+function pageActivity() {
+  const tabs = bundle(`export * from "./tabs-memory/browserTabs";`);
+  const page = Object.assign(new EventTarget(), { isConnected: true });
+  const send = (type, channel) => page.dispatchEvent(Object.assign(new Event(type), { channel }));
+  tabs.noteBrowserTab("page", { workspaceId: "ws", url: "about:blank", isolated: false });
+  tabs.watchTabActivity("page", page);
+  try {
+    assert.ok(tabs.sleepTab("page"));
+    send("media-started-playing");
+    assert.equal(tabs.isTabAsleep("page"), false, "late playback cancels removal");
+    send("media-started-playing");
+    send("media-paused");
+    assert.equal(tabs.tabSleepBlocker("page"), "media", "a second player is still active");
+    send("media-paused");
+    assert.equal(tabs.tabSleepBlocker("page"), null);
+    send("ipc-message", "spark:page-edited");
+    send("did-navigate-in-page");
+    assert.equal(tabs.sleepTabsOutside("other"), 0, "an in-page move keeps edits safe during bulk sleep");
+    assert.equal(tabs.tabSleepBlocker("page"), "edited");
+    send("did-navigate");
+    page.isConnected = false;
+    send("ipc-message", "spark:page-edited");
+    assert.ok(tabs.sleepTab("page"), "a detached page cannot block a new one");
+  } finally {
+    tabs.forgetBrowserTab("page");
+  }
 }
 
 function words() {
@@ -184,11 +243,8 @@ function waking() {
   globalThis.window ??= { localStorage: { getItem: () => null, setItem() {} } };
   const tabs = bundle(`export * from "./tabs-memory/browserTabs";`);
   const realNow = Date.now;
-  const realSetInterval = globalThis.setInterval;
   let now = NOW;
   Date.now = () => now;
-  // The auto-sleep timer runs for the app's life; here it must not hold the process.
-  globalThis.setInterval = (...args) => realSetInterval(...args).unref();
   try {
     tabs.noteBrowserTab("w", { workspaceId: "ws", url: "http://localhost:3000/", isolated: false });
     assert.ok(tabs.sleepTab("w"));
@@ -204,14 +260,16 @@ function waking() {
     assert.equal(tabs.isTabWaking("w"), false, "ready ends waking");
   } finally {
     Date.now = realNow;
-    globalThis.setInterval = realSetInterval;
+    tabs.forgetBrowserTab("w");
   }
 }
 
 blockers();
 autoSleep();
+sleepPreferences();
+pageActivity();
 words();
 fullScreen();
 address();
 waking();
-console.log("browser pane: sleep blockers, auto-sleep after 30 min, tabs view words, full screen steps, ports and dev servers in the address pill, waking ends within 15 s");
+console.log("browser pane: sleep blockers, idle times, edits and media, tabs view words, full screen steps, address pill, waking ends within 15 s");

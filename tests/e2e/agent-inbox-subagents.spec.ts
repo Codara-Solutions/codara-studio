@@ -205,7 +205,14 @@ test("subagents sit behind a count chip on their coordinator's row; an orphan st
 
     await test.step("the coordinator's row carries '3 subagents'; the subagents are no rows", async () => {
       await expect(coordinator).toBeVisible({ timeout: 30_000 });
-      await expect(chip).toHaveText("3 subagents", { timeout: 15_000 });
+      await expect(chip).toHaveText("3", { timeout: 15_000 });
+      await expect(chip).toHaveAccessibleName(/3 subagents/);
+      const before = (await chip.boundingBox())!;
+      const title = (await coordinator.locator(".agent-inbox-row__title").boundingBox())!;
+      expect(title.x + title.width).toBeLessThanOrEqual(before.x + 1);
+      expect(Math.abs(title.y + title.height / 2 - before.y - before.height / 2)).toBeLessThan(2);
+      await chip.hover();
+      expect(await chip.boundingBox()).toEqual(before);
       await expect(chip).toHaveAttribute("aria-expanded", "false");
       await expect(chip.locator(".agent-inbox-row__chip-dot.is-info")).toHaveCount(1);
       for (const id of ["wt-zoom", "wt-chip", "wt-docs"]) {

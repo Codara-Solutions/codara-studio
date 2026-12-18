@@ -31,7 +31,7 @@ const AREAS: Area[] = [
   { name: "Settings", selector: '[role="dialog"][aria-label="Settings"]' },
   { name: "Jump palette", selector: '[data-testid="jump-palette"]' },
   { name: "Menu", selector: '.spark-menu, [role="menu"], [role="listbox"]' },
-  { name: "Dialog", selector: '[role="dialog"], [role="alertdialog"]' },
+  { name: "Dialog", selector: 'dialog, [role="dialog"], [role="alertdialog"]' },
 ];
 
 // Findings the guard lets pass, each with its reason. Keep it short: a new
@@ -190,7 +190,7 @@ cat "$file"
 `,
   );
 
-  // A Cora chat waiting on a question, so the rail and the Agents list have
+  // An automation waiting on a question, so the rail and the Agents list have
   // something that needs the user.
   const runDir = join(home, "runs", "run-palette");
   await mkdir(runDir, { recursive: true });
@@ -198,7 +198,7 @@ cat "$file"
   await writeFile(
     join(runDir, "run.json"),
     JSON.stringify({
-      id: "run-palette", workspaceId: "wt-charts", title: "Pick a chart palette", status: "blocked",
+      id: "run-palette", automationId: "test-job", workspaceId: "wt-charts", title: "Pick a chart palette", status: "blocked",
       settingsSnapshot: { workspaceCwd: charts }, artifactDir: runDir, createdAt: asked, updatedAt: asked, conversationEpoch: 0,
       plans: [], steps: [], workerTasks: [], workerAttempts: [], checkpoints: [], assumptions: [], sparkCalls: [],
       humanMessages: [
@@ -356,6 +356,7 @@ test("text keeps its room from the edge of its surface", async () => {
       await page.reload();
       await expect.poll(() => panelWidth("left"), { timeout: 20_000 }).toBe(width.left);
       await expect.poll(() => panelWidth("right")).toBe(width.right);
+      await page.locator("#source-control-tab-agents").click({ timeout: 45_000 });
       await expect(page.getByTestId("source-lanes")).toBeVisible({ timeout: 45_000 });
       await expect(lane("feat/idle").getByTestId("source-lane-size")).toBeVisible({ timeout: 20_000 });
       await expect(page.getByText("README.md", { exact: true })).toBeVisible();
@@ -371,9 +372,14 @@ test("text keeps its room from the edge of its surface", async () => {
       await page.mouse.move(640, 4);
       await both(`${width.name} panels`, "body");
       // Each view with what shows it has loaded.
-      const views = { Issues: "Chart legend overlaps", "Pull request|PR": "Share for review", Stashes: "" };
-      for (const [view, loaded] of Object.entries(views)) {
-        await page.getByRole("tablist", { name: "Source Control views" }).getByRole("tab", { name: new RegExp(`^(${view})(,|$)`) }).click();
+      const views = [
+        ["GitHub", page.locator("#source-control-tab-github"), "Share for review"],
+        ["Issues", page.getByRole("button", { name: /^Issues & PRs/ }), "Chart legend overlaps"],
+        ["Changes", page.locator("#source-control-tab-changes"), ""],
+        ["Stashes", page.getByRole("button", { name: /^Stashes/ }), ""],
+      ] as const;
+      for (const [view, target, loaded] of views) {
+        await target.click();
         if (loaded) await expect(page.locator('[data-panel-section="graph"]').getByText(loaded).first()).toBeVisible({ timeout: 10_000 });
         await page.waitForTimeout(150);
         await both(`${width.name} source control ${view}`, '[data-panel-section="graph"]');
@@ -406,9 +412,10 @@ test("text keeps its room from the edge of its surface", async () => {
     await overlay("jump palette", () => page.keyboard.press("Control+Shift+J"));
     await overlay("quick open", () => page.keyboard.press("Control+P"));
     await overlay("quick commands", () => page.keyboard.press("Control+Shift+P"));
+    await overlay("new session", () => page.getByRole("button", { name: "New session", exact: true }).click(), '[role="dialog"][aria-label="New session"]');
     await overlay("new tab menu", () => page.getByRole("button", { name: "New tab", exact: true }).first().click());
     // The button toggles its menu: press it only while the menu is closed.
-    const more = lane("feat/settings-search-keyboard").getByRole("button", { name: "More commit options" });
+    const more = page.getByTestId("commit-box").getByRole("button", { name: "More commit options" });
     await overlay("commit options", async () => {
       // This menu closes on any scroll, and a press scrolls its arrow into
       // view first: let that scroll end before the press.
@@ -417,6 +424,7 @@ test("text keeps its room from the edge of its surface", async () => {
       if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
     });
     await overlay("explorer menu", () => page.getByText("README.md", { exact: true }).click({ button: "right" }), '.spark-glass[style*="position: fixed"]');
+    await page.locator("#source-control-tab-agents").click();
     await overlay("new agent", () => page.getByTestId("source-lanes").getByRole("button", { name: "New agent", exact: true }).click());
     await overlay("session picker", () => page.getByTestId("rail-sessions-button").click());
 

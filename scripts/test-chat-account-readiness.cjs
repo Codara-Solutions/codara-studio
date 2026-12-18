@@ -1,6 +1,4 @@
-// First-run account readiness in the chat: which subscriptions can serve a
-// Cora turn, the welcome card that says when none can, and the model picker
-// marking unconnected vendors without hiding their rows.
+// Which subscriptions can serve Cora and how account settings open.
 //
 //   node scripts/test-chat-account-readiness.cjs
 
@@ -122,28 +120,6 @@ async function main() {
       R.needsCoraAccount({ usableProviders: new Set(), runtimeMissing: false, openRouterReady: false, settled: false }),
       false,
     );
-  });
-
-  test("the welcome card only claims no account after a settled, successful read", () => {
-    const panel = fs.readFileSync(path.join(CHAT, "ChatPanel.tsx"), "utf8");
-    assert.match(panel, /const needsAccount = needsCoraAccount\(accounts\);/);
-    assert.match(panel, /Connect an account to start/);
-    // Starters no longer replace a half-typed draft.
-    assert.match(panel, /detail: \{ text, prepend: true \}/);
-    assert.doesNotMatch(panel, /detail: \{ text, replace: true \}/);
-  });
-
-  test("the picker marks unconnected vendors but keeps their rows pickable", () => {
-    const picker = fs.readFileSync(path.join(CHAT, "composer", "ModelThinkingPicker.tsx"), "utf8");
-    assert.match(picker, /usableProviders !== null && provider !== null && !usableProviders\.has\(provider\)/);
-    assert.match(picker, /Not connected · Connect/);
-    assert.match(picker, /onClick=\{\(\) => onPick\(model\)\}/);
-  });
-
-  test("a new draft resolves its default against connected accounts", () => {
-    const composer = fs.readFileSync(path.join(CHAT, "ChatComposer.tsx"), "utf8");
-    assert.match(composer, /loadCoraAccountReadiness\(\)/);
-    assert.match(composer, /resolvePreferredChatModel\(\s*groups,\s*preferredModel,\s*accounts\.usableProviders \?\? undefined,\s*\)/);
   });
 
   // An account connected while no chat was mounted must reach the next new

@@ -1,3 +1,4 @@
+import { MARKDOWN_STYLES, type MarkdownStyle } from "@shared/types";
 import { DevToolsIcon, ExternalLinkIcon, ReloadIcon } from "../icons";
 import { DevicesIcon } from "../Preview/capture/icons";
 import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
@@ -37,6 +38,7 @@ export interface FileMenuInput {
   wrap: { on: boolean; chord?: Chord } | null;
   /** The Markdown preview's outline beside the text: null where it is not offered. */
   outline?: boolean | null;
+  readingStyle?: { value: MarkdownStyle; set: (style: MarkdownStyle) => void };
   /** An HTML preview at phone, tablet and desktop widths (the browser's sizes view): null where it is not offered. */
   responsive?: boolean | null;
   /** Find's bound keys; none when the user unbound them. */
@@ -113,6 +115,20 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
       chord: input.wrap.chord,
       checked: input.wrap.on,
       onSelect: run.toggleWrap,
+    });
+  }
+  const reading = input.readingStyle;
+  if (kind === "markdown" && input.preview && reading) {
+    const labels = { handbook: "Handbook", reader: "Reader", technical: "Technical" };
+    view.push({
+      id: "reading-style",
+      icon: <RichTextIcon />,
+      label: "Reading style",
+      value: labels[reading.value],
+      title: "Use this style for all Markdown previews",
+      options: MARKDOWN_STYLES.map(id => ({
+        id, label: labels[id], selected: id === reading.value, onSelect: () => reading.set(id),
+      })),
     });
   }
   if (kind === "markdown" && input.preview && input.outline != null) {

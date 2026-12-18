@@ -41,9 +41,8 @@ import { onSessionDeleted } from "./deleted-sessions";
 import type { IpcHandle } from "../ipc";
 import { getPreferenceCached, loadPreferences, onPreferenceChange, setPreference } from "../preferences-store";
 import { provideAgentSessionSearch, type AgentSessionSearch } from "../preview-tools/session-search";
+import type { TransferAction } from "@shared/session-transfer";
 import { antigravityCliDir } from "./antigravity-summaries";
-import { isSessionHandoffTarget, canHandOffFrom, type SessionHandoffResult } from "@shared/session-handoff";
-import { buildHandoffNote, HANDOFF_BUDGET_CHARS, HANDOFF_DIR, HANDOFF_MESSAGE_CHARS, writeHandoffNote } from "./handoff-note";
 import type {
   IndexHandoffSource,
   IndexSearchResult,
@@ -142,7 +141,6 @@ export async function resolveSessionRoots(): Promise<SessionSourceRoot[]> {
   candidates.push({ agent: "pi", dir: join(piAgentDir(), "sessions") });
   // The folder of agy's summary database; the index reads that one file.
   candidates.push({ agent: "antigravity", dir: antigravityCliDir() });
-  candidates.push({ agent: "cora", dir: join(codaraHome(), "runs") });
 
   const roots: SessionSourceRoot[] = [];
   const seen = new Set<string>();
@@ -486,6 +484,7 @@ interface RunningPass {
 
 let pass: RunningPass | null = null;
 let lastPassAt = 0;
+let transferModule: typeof import("./transfer") | undefined;
 /** A pass is due before the usual interval (the agents to index changed). */
 let passWanted = false;
 let tickTimer: NodeJS.Timeout | null = null;
@@ -560,6 +559,7 @@ function runPass(pace: IndexPace): Promise<void> {
       lastPassAt = Date.now();
       applyStats(await call<IndexStats>({ type: "stats" }));
       setStatus({ phase: "idle", pausedReason: null });
+      if (!current.stopped) transferModule?.updateTransfer(transferSource);
     } catch (err) {
       const failed = (err as { aborted?: boolean }).aborted !== true && preferences().enabled;
       setStatus({ phase: failed ? "error" : "idle", pausedReason: null, error: failed ? messageOf(err) : null });
@@ -616,6 +616,7 @@ async function refreshSourcesFound(): Promise<void> {
 
 function onPreferencesChanged(previous: SessionSearchPreferences, next: SessionSearchPreferences): void {
   if (previous.enabled && !next.enabled) {
+    transferModule?.forgetTransfer();
     void stopPass().then(() => stopWorker());
     if (tickTimer) clearTimeout(tickTimer);
     tickTimer = null;
@@ -667,6 +668,7 @@ export async function startSessionSearch(): Promise<void> {
 
 /** Quit: abandon a pass and close the index. Bounded. */
 export async function stopSessionSearch(): Promise<void> {
+  transferModule?.forgetTransfer();
   if (tickTimer) clearTimeout(tickTimer);
   tickTimer = null;
   if (pauseTimer) clearInterval(pauseTimer);
@@ -799,6 +801,19 @@ async function verifiedTranscriptPath(record: IndexSessionRecord): Promise<strin
   return roots.some((root) => root.agent === record.agent && isUnder(real, root.dir)) ? real : null;
 }
 
+async function transferSource(key: string, refresh: boolean): Promise<IndexHandoffSource | null> {
+  if (typeof key !== "string" || key.length > 300 || !preferences().enabled) return null;
+  if (refresh) await runPass("interactive");
+  if (!preferences().enabled || status.phase === "error" || quitting) return null;
+  await ensureOpen();
+  const source = await call<IndexHandoffSource | null>({ type: "handoff", key, budget: 12_000, clipChars: 3_000 });
+  // Kept sessions have no transcript. Antigravity stores a database row,
+  // so its path ends in a synthetic fragment instead of a real file name.
+  if (!source?.transcriptPath || !preferences().enabled || !preferences().agents.includes(source.agent)) return null;
+  if (source.agent === "antigravity") return source;
+  return await verifiedTranscriptPath(source) ? source : null;
+}
+
 export async function sessionTranscript(key: unknown): Promise<SessionTranscript | null> {
   if (typeof key !== "string" || key.length > 300 || !preferences().enabled) return null;
   await ensureOpen();
@@ -828,39 +843,6 @@ export async function setSessionLabel(key: unknown, patch: unknown): Promise<Ses
     await sendLabels();
   }
   return label;
-}
-
-/**
- * Continue in another agent: writes the session's handoff note in Codara's
- * own folder and answers where it is and the folder to start in. The text
- * leaves for another provider only when the person clicks, and the note is
- * read by that agent, never typed into a shell.
- */
-export async function sessionHandoff(key: unknown, target: unknown): Promise<SessionHandoffResult> {
-  if (!isSessionHandoffTarget(target)) return { error: "Codara cannot start that agent." };
-  if (typeof key !== "string" || key.length > 300 || !preferences().enabled) {
-    return { error: "Agent session search is off, so Codara has no text to hand over." };
-  }
-  await ensureOpen();
-  const source = await call<IndexHandoffSource | null>({
-    type: "handoff",
-    key,
-    budget: HANDOFF_BUDGET_CHARS,
-    clipChars: HANDOFF_MESSAGE_CHARS,
-  });
-  if (!source || !canHandOffFrom(source.agent) || source.agent === target) {
-    return { error: "Codara does not hold this session's conversation." };
-  }
-  if (!source.cwd || !(await folderExists(source.cwd, new Map()))) {
-    return { error: "This session's folder is gone, so there is nowhere to continue it." };
-  }
-  const transcriptPath = await verifiedTranscriptPath(source);
-  const note = buildHandoffNote({ ...source, transcriptPath }, target);
-  try {
-    return { notePath: await writeHandoffNote(join(codaraHome(), HANDOFF_DIR), note), cwd: source.cwd };
-  } catch (err) {
-    return { error: `Could not write the handoff note: ${messageOf(err)}` };
-  }
 }
 
 export async function revealSessionTranscript(key: unknown): Promise<boolean> {
@@ -993,10 +975,6 @@ async function flushDrops(): Promise<void> {
 }
 
 onSessionDeleted((agent, sessionId) => void dropDeletedSession(agent, sessionId));
-void import("../orchestration/run-store").then(
-  ({ onRunDeleted }) => onRunDeleted(({ runId }) => dropDeletedSession("cora", runId)),
-  () => undefined,
-);
 
 /** Removes every kept copy; works with search off, where they otherwise wait to be told. */
 export async function forgetKeptSessions(): Promise<SessionSearchStatus> {
@@ -1035,6 +1013,7 @@ export async function deleteSessionIndex(): Promise<SessionSearchStatus> {
 }
 
 async function deleteIndexNow(): Promise<SessionSearchStatus> {
+  transferModule?.forgetTransfer();
   await stopPass();
   await stopWorker();
   pendingDrops.clear();
@@ -1096,6 +1075,10 @@ provideAgentSessionSearch(searchSessionsForAgent);
 // ── Channels ──────────────────────────────────────────────────────────────
 
 export function registerSessionSearchIpc(handle: IpcHandle): void {
+  handle("sessionSearch:transfer", async (_event, action: TransferAction) => {
+    transferModule ??= await import("./transfer");
+    return transferModule.transfer(action, transferSource);
+  });
   handle("sessionSearch:status", (_event, load: unknown) => sessionSearchStatus(load === true));
   handle("sessionSearch:search", (_event, request: SessionSearchRequest) =>
     searchSessions(request, request?.wideSnippets === true ? WIDE_SNIPPET_TOKENS : RAIL_SNIPPET_TOKENS),
@@ -1105,7 +1088,6 @@ export function registerSessionSearchIpc(handle: IpcHandle): void {
   handle("sessionSearch:preview", (_event, key: unknown) => sessionPreview(key));
   handle("sessionSearch:set-label", (_event, key: unknown, patch: unknown) => setSessionLabel(key, patch));
   handle("sessionSearch:reveal", (_event, key: unknown) => revealSessionTranscript(key));
-  handle("sessionSearch:handoff", (_event, key: unknown, target: unknown) => sessionHandoff(key, target));
   handle("sessionSearch:rebuild", () => rebuildSessionIndex());
   handle("sessionSearch:forget", (_event, key: unknown) => forgetKeptSession(key));
   handle("sessionSearch:forget-kept", () => forgetKeptSessions());

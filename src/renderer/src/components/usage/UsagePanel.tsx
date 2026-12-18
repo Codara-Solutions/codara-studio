@@ -1,10 +1,10 @@
-// The title bar's usage panel: one surface, no flyout. Per provider, each
+// The status bar's usage panel: one surface, no flyout. Per provider, each
 // limit as "now → at reset" (or when it runs out first) on a dot-and-circle
 // track, the active account with a Switch menu, a nudge to another account
 // only when a limit runs out and that account has room, and ChatGPT's banked
 // resets with a confirm before one is spent. What it says comes from
 // usage-glance.ts; who the accounts are from usage-roster.ts. DESIGN.md,
-// "Usage in the title bar", has the rules.
+// "Usage in the status bar", has the rules.
 //
 // Escape peels one layer at a time: the Switch menu, the reset question,
 // then the panel. It is taken in the capture phase so the terminal under
@@ -573,7 +573,7 @@ export default function UsagePanel({
     Math.max(EDGE, anchor.right - PANEL_WIDTH),
     Math.max(EDGE, window.innerWidth - PANEL_WIDTH - EDGE),
   );
-  const top = anchor.bottom + GAP;
+  const bottom = window.innerHeight - anchor.top + GAP;
 
   return (
     <div
@@ -585,10 +585,10 @@ export default function UsagePanel({
       onPointerDown={onPanelPointerDown}
       style={
         {
-          top,
+          bottom,
           left,
           width: PANEL_WIDTH,
-          maxHeight: `calc(100vh - ${top + EDGE}px)`,
+          maxHeight: `calc(100vh - ${bottom + EDGE}px)`,
           WebkitAppRegion: "no-drag",
         } as AppRegionStyle
       }

@@ -32,6 +32,14 @@
   text-overflow: ellipsis;
 }
 
+.spark-tip[data-tab-tip] .spark-tip__label {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+}
+
 .spark-tip__keys {
   display: inline-flex;
   flex: 0 0 auto;

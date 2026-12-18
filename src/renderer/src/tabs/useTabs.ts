@@ -28,7 +28,6 @@ import {
 import type {
   AutomationsTab,
   ChatTab,
-  ChatTabView,
   DiffTab,
   DockableTabKind,
   EditorTab,
@@ -52,7 +51,6 @@ import type {
   WhiteboardTab,
 } from "./types";
 import { isRunOwnedTab } from "./types";
-import { mergeChatTabView } from "./chatTabView";
 import { createManualAgentLaunchWorker } from "./terminalAgentState";
 import { openEditor, type OpenEditorOptions } from "./openEditor";
 import { moveTabInList } from "./tabReorder";
@@ -91,7 +89,8 @@ import {
 import { resolveBootActiveTabId } from "./bootSelection";
 import { mergeSessionStart, type SessionStartRecord } from "../components/Terminal/resume-policy";
 import { mergePreviewView } from "../components/Preview/site-zoom";
-import { runtimeFromAgentSessionLaunchCommand } from "../workers/launch-commands";
+import { workerSessionsRuntime } from "../workers/launch-commands";
+import { launchView } from "../components/session-search/launch-view";
 import {
   DOCKABLE_KINDS,
   buildDockIndex,
@@ -376,7 +375,7 @@ function createDraftChatTab(): ChatTab {
   return {
     id: `${DRAFT_CHAT_PREFIX}${makeId("chat")}`,
     kind: "chat",
-    title: "New chat",
+    title: "Board",
   };
 }
 
@@ -384,7 +383,7 @@ function createChatTabForRun(runId: string, title: string): ChatTab {
   return {
     id: runId,
     kind: "chat",
-    title: title?.trim() || "Cora",
+    title: title?.trim() || "Run",
   };
 }
 
@@ -392,17 +391,8 @@ export function isDraftChatTabId(id: TabId): boolean {
   return id.startsWith(DRAFT_CHAT_PREFIX);
 }
 
-// First-run seed for a brand-new workspace (nothing persisted): no tabs at all.
-// The workspace opens on the empty-workbench state, where the user picks Cora,
-// a terminal or an agent. Chat tabs are otherwise derived from the run store;
-// once any tab state is persisted, restores honor exactly what was saved.
 function defaultTabs(cwd?: string): Tab[] {
-  // The e2e suite alone seeds the old first-run pair (draft chat plus
-  // terminal), so specs that predate the empty default keep surfaces to
-  // drive; see playwright.config.ts.
-  return window.spark?.app?.e2eSeedTerminal
-    ? [createDraftChatTab(), createTerminalTab(cwd)]
-    : [];
+  return window.spark?.app?.e2eSeedTerminal ? [createTerminalTab(cwd)] : [];
 }
 
 // Run ids of the chat tabs found in each workspace's persisted blob, captured
@@ -727,6 +717,7 @@ export function cleanupTransientTerminalState(node: PaneNode): void {
   if (node.kind === "leaf") {
     delete node.worker;
     delete node.autorun;
+    delete node.chatDraft;
     delete node.origin;
     delete node.openedBy;
     delete node.nativeClaudeProfileId;
@@ -736,6 +727,7 @@ export function cleanupTransientTerminalState(node: PaneNode): void {
     const restoreAsleep = validatedRestoreAsleep(node.restoreAsleep);
     delete node.restoreAsleep;
     if (node.keepAwake !== true) delete node.keepAwake;
+    if (node.agentView !== "chat") delete node.agentView;
     // Scrollback is durable here: when the restore preference is off,
     // persist() already stripped it, so whatever survived to hydration is
     // meant to replay.
@@ -895,6 +887,7 @@ export function stripTransientPaneState(node: PaneNode, keepAgentState = false):
     if (
       !("worker" in node) &&
       !("autorun" in node) &&
+      !("chatDraft" in node) &&
       !("origin" in node) &&
       !("openedBy" in node) &&
       !("nativeClaudeProfileId" in node) &&
@@ -908,6 +901,7 @@ export function stripTransientPaneState(node: PaneNode, keepAgentState = false):
     const {
       worker: _worker,
       autorun: _autorun,
+      chatDraft: _chatDraft,
       origin: _origin,
       openedBy: _openedBy,
       nativeClaudeProfileId: _nativeClaudeProfileId,
@@ -1043,7 +1037,10 @@ export function markTerminalAgentSessionsActive(
     const session = validatedTerminalAgentSession(node.agentSession);
     // A sleeping pane's agent was stopped by Codara, not by the user: it is
     // still the running session the relaunch restore should bring back.
-    const active = paneIds.has(node.paneId) || Boolean(node.hibernation);
+    // Both quit notifications can arrive before a cold pane gets to spawn.
+    // Keep an outstanding resume eligible without reviving an inactive one.
+    const active = paneIds.has(node.paneId) || Boolean(node.hibernation) ||
+      (node.bootResume === true && session?.active === true);
     if (!session || session.active === active) return node;
     return { ...node, agentSession: { ...session, active } };
   }
@@ -1452,6 +1449,8 @@ export interface UseTabsApi {
     autorun?: string,
     options?: {
       focus?: boolean;
+      agentView?: TerminalLeaf["agentView"];
+      machineAttachment?: TerminalLeaf["machineAttachment"];
       agentSession?: TerminalAgentSession | null;
       nativeCodexProfileId?: string;
       nativeClaudeProfileId?: string;
@@ -1459,6 +1458,7 @@ export interface UseTabsApi {
       title?: string;
       color?: string;
       manualAgentRuntime?: TerminalAgentSession["runtime"];
+      chatDraft?: string;
     },
   ) => TabId;
   // Create a terminal tab owned by a bridge caller (agent-socket
@@ -1635,6 +1635,7 @@ export interface UseTabsApi {
   // the visible workspace only): an Antigravity pane going to sleep names
   // the conversation its agy holds open.
   setPaneAgentSession: (paneId: string, session: TerminalAgentSession) => void;
+  setPaneAgentView: (paneId: string, view: "terminal" | "chat") => void;
   // The pane's "Keep running" pin: agent hibernation never stops a pinned pane.
   setLeafKeepAwake: (tabId: TabId, paneId: string, keepAwake: boolean) => void;
   // Rename a leaf's paneId. The caller must dispose the old PTY when it is
@@ -1649,6 +1650,7 @@ export interface UseTabsApi {
     tabId: TabId,
     paneId: string,
     options?: {
+      agentView?: TerminalLeaf["agentView"];
       rootWidth?: number;
       rootHeight?: number;
       cwd?: string;
@@ -1682,9 +1684,6 @@ export interface UseTabsApi {
   // gives an immediate visual update without waiting for the run snapshot
   // to round-trip back.
   renameChatTab: (id: TabId, title: string) => void;
-  // Record where a chat tab was left (ChatTab.view). Ignored when `workspaceId`
-  // no longer owns the store or the tab is gone.
-  setChatTabView: (workspaceId: string, id: TabId, patch: Partial<ChatTabView>) => void;
   // Open a preview tab. `focus` defaults to true so explicit user opens
   // ("+ New preview", openInSparkBrowser) select the new tab. Automated
   // openers (dev-server URL auto-detect, the MCP preview bridge) pass
@@ -2433,6 +2432,8 @@ export function useTabs(
       autorun?: string,
       options?: {
         focus?: boolean;
+        agentView?: TerminalLeaf["agentView"];
+        machineAttachment?: TerminalLeaf["machineAttachment"];
         agentSession?: TerminalAgentSession | null;
         nativeCodexProfileId?: string;
         nativeClaudeProfileId?: string;
@@ -2440,15 +2441,19 @@ export function useTabs(
         title?: string;
         color?: string;
         manualAgentRuntime?: TerminalAgentSession["runtime"];
+        chatDraft?: string;
       },
     ): TabId => {
       const id = makeId("term");
       const paneId = makeId("pane");
       const root = leaf(paneId, cwd, autorun);
+      if (options?.machineAttachment) root.machineAttachment = options.machineAttachment;
       // Durable resume pointer (Claude launches only) — set at creation so it is
       // persisted immediately, independent of post-hoc discovery.
       if (options?.agentSession) root.agentSession = options.agentSession;
+      if (options?.agentView === "chat") root.agentView = "chat";
       if (options?.manualAgentRuntime) {
+        if (options.chatDraft) root.chatDraft = { runtime: options.manualAgentRuntime, current: options.chatDraft };
         root.worker = createManualAgentLaunchWorker(options.manualAgentRuntime, paneId);
       }
       if (root.worker && options?.nativeCodexProfileId) {
@@ -2935,9 +2940,10 @@ export function useTabs(
           const newLeaf = leaf(fresh, inheritedCwd, autorun);
           if (agentSession) newLeaf.agentSession = agentSession;
           const launchRuntime =
-            agentSession?.runtime ?? runtimeFromAgentSessionLaunchCommand(autorun);
+            agentSession?.runtime ?? workerSessionsRuntime(autorun);
           if (launchRuntime) {
             newLeaf.worker = createManualAgentLaunchWorker(launchRuntime, fresh);
+            if (launchView(inheritedCwd) === "chat") newLeaf.agentView = "chat";
           }
           const root = splitAtLeaf(
             t.root,
@@ -3555,7 +3561,7 @@ export function useTabs(
   );
 
   const updatePaneLeaf = useCallback(
-    <K extends "hibernation" | "agentSession">(paneId: string, key: K, next: (leaf: TerminalLeaf) => TerminalLeaf[K]) => {
+    <K extends "hibernation" | "agentSession" | "agentView">(paneId: string, key: K, next: (leaf: TerminalLeaf) => TerminalLeaf[K]) => {
       const updateTabs = (currentTabs: Tab[]): Tab[] => {
         let changed = false;
         const nextTabs = currentTabs.map((tab) => {
@@ -3603,6 +3609,11 @@ export function useTabs(
 
   const setPaneAgentSession = useCallback(
     (paneId: string, session: TerminalAgentSession) => updatePaneLeaf(paneId, "agentSession", () => session),
+    [updatePaneLeaf],
+  );
+
+  const setPaneAgentView = useCallback(
+    (paneId: string, view: "terminal" | "chat") => updatePaneLeaf(paneId, "agentView", () => view),
     [updatePaneLeaf],
   );
 
@@ -3667,6 +3678,7 @@ export function useTabs(
       tabId: TabId,
       paneId: string,
       options?: {
+        agentView?: TerminalLeaf["agentView"];
         rootWidth?: number;
         rootHeight?: number;
         cwd?: string;
@@ -3692,6 +3704,7 @@ export function useTabs(
           const newLeaf = leaf(paneId, options?.cwd, options?.autorun);
           if (options?.worker !== undefined) newLeaf.worker = options.worker;
           if (options?.agentSession) newLeaf.agentSession = options.agentSession;
+          if (options?.agentView === "chat") newLeaf.agentView = "chat";
           const root = splitAtLeaf(t.root, target.paneId, target.direction, newLeaf);
           return { ...t, root, activePaneId: paneId };
         }),
@@ -3726,10 +3739,7 @@ export function useTabs(
             if (focus) setActiveId(existingDraft.id);
             return curr;
           }
-          // "Cora" matches the stable label App.tsx forces onto every
-          // run-backed chat tab (CHAT_TAB_LABEL), so the user never sees the
-          // "New chat" → first-message truncation when a draft promotes.
-          const draft: ChatTab = { id: fallback, kind: "chat", title: "Cora" };
+          const draft: ChatTab = { id: fallback, kind: "chat", title: "Board" };
           if (focus) setActiveId(draft.id);
           return [...curr, draft];
         });
@@ -3751,7 +3761,7 @@ export function useTabs(
         // when handleSelectRun fires before the runs[]-sync effect catches
         // up. Seed a placeholder tab; the sync effect will refresh the
         // title.
-        const placeholder = createChatTabForRun(runId, "Cora");
+        const placeholder = createChatTabForRun(runId, "Run");
         if (focus) setActiveId(placeholder.id);
         return withRestoredChatGroup(curr, placeholder, tabsWorkspaceIdRef.current);
       });
@@ -3783,7 +3793,7 @@ export function useTabs(
         }
       }
       setTabs((curr) => {
-        const titleByRun = new Map(runList.map((r) => [r.id, r.title?.trim() || "Cora"]));
+        const titleByRun = new Map(runList.map((r) => [r.id, r.title?.trim() || "Run"]));
         const tooltipByRun = new Map(runList.map((r) => [r.id, r.tooltip]));
         let changed = false;
         // Drop chat tabs whose run has been deleted; keep drafts.
@@ -3963,20 +3973,6 @@ export function useTabs(
     });
   }, []);
 
-  const setChatTabView = useCallback((workspaceId: string, id: TabId, patch: Partial<ChatTabView>) => {
-    if (tabsWorkspaceIdRef.current !== workspaceId) return;
-    setTabs((curr) => {
-      const index = curr.findIndex((t) => t.id === id && t.kind === "chat");
-      if (index < 0) return curr;
-      const target = curr[index] as ChatTab;
-      const view = mergeChatTabView(target.view, patch);
-      if (view === target.view) return curr;
-      const next = curr.slice();
-      next[index] = { ...target, view };
-      return next;
-    });
-  }, []);
-
   const newPreviewTab = useCallback(
     (url: string, options?: { runId?: string | null; workspaceId?: string | null; focus?: boolean; partition?: string; group?: string }): TabId => {
       const id = makeId("preview");
@@ -4034,7 +4030,10 @@ export function useTabs(
           (t): t is RunsTab => t.kind === "runs" && t.runId === runId,
         );
         if (existing) {
-          if (existing.title === title && scoped.length === curr.length) return curr;
+          if (existing.title === title && scoped.length === curr.length) {
+            if (focus) setActiveId(existing.id);
+            return curr;
+          }
           const next = scoped.map((t) => (t.id === existing.id ? { ...t, title } : t));
           setActiveId((active) =>
             focus || !active || !next.some((tab) => tab.id === active) ? resultId : active,
@@ -4837,6 +4836,7 @@ export function useTabs(
       patchPaneHibernation,
       updatePaneHibernation,
       setPaneAgentSession,
+      setPaneAgentView,
       setLeafKeepAwake,
       renameLeaf,
       addPaneInTab,
@@ -4846,7 +4846,6 @@ export function useTabs(
       promoteDraftChatTab,
       closeChatTabForRun,
       renameChatTab,
-      setChatTabView,
       newPreviewTab,
       openRunsTab,
       hideRunsTabs,

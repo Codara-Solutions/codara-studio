@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { isRewinding, subscribeRewindStatus } from "../components/Terminal/codexRewindStatus";
+import { isRemotePath } from "@shared/remote";
+import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
+import { IS_WINDOWS } from "../shortcuts/platform";
 import { TerminalPane, type TerminalPaneHandle } from "../components/Terminal/TerminalPane";
+import "../components/Terminal/pane-chat.css";
 import { KeepAwakeButton, SleepingPaneChip, SleepNowAnnouncer, SleepNowButton, SleepNowNotice } from "../components/Terminal/AgentSleepControls";
 import { isAgentHibernationRuntime, sleepNowRefusalMessage } from "@shared/agent-hibernation";
 import { requestAgentSleep } from "../lib/requestAgentSleep";
@@ -49,7 +54,6 @@ import { workerModelLabel } from "../components/runs/run-format";
 import { RuntimeMark, type BrandRuntime } from "../components/BrandMarks";
 import { agentBrandColor, agentBrandRuntime, agentBrandTone } from "../lib/agent-brand";
 import { visibleWorkerChip, workerFault } from "./terminalAgentState";
-import { useWhereChoices, whereCwd } from "../components/machines/whereChoices";
 import {
   TERMINAL_PANE_DRAG_MIME,
   beginTerminalPaneDrag,
@@ -72,6 +76,7 @@ import {
   type TerminalPaneDragState,
 } from "./terminalDrag";
 import {
+  ANTIGRAVITY_LAUNCH_COMMAND,
   CLAUDE_LAUNCH_COMMAND,
   CODEX_LAUNCH_COMMAND,
   GROK_LAUNCH_COMMAND,
@@ -79,6 +84,8 @@ import {
   workerSessionsRuntime,
 } from "../workers/launch-commands";
 import { offerWorkerSessions } from "../components/session-search/sessionSearchStore";
+
+const WhereLaunch = React.lazy(() => import("../components/machines/WhereLaunch"));
 
 // Only a sleeping pane shows it, so it stays out of the startup bundle.
 const SleepingPaneCard = React.lazy(() => import("../components/Terminal/SleepingPaneCard"));
@@ -116,6 +123,10 @@ const PI_WORKER_DISPLAY_SHELL: ShellInfo = {
   args: [],
   family: "other",
 };
+
+const PaneChatChildren = React.lazy(() => import("../components/Terminal/PaneChatChildren"));
+const PaneChat = React.lazy(() => import("../components/Terminal/PaneChat"));
+const RemoteChat = React.lazy(() => import("../components/Terminal/RemoteChat"));
 
 interface Props {
   tabs: Tab[];
@@ -214,6 +225,7 @@ interface Props {
   // A pane's session pointer wherever its workspace is now (Sleep now's
   // Antigravity pointer, which must land even if the user switched away).
   onPaneSessionAdopt?: (paneId: string, session: TerminalAgentSession) => void;
+  onPaneAgentView: (paneId: string, view: "chat" | "terminal") => void;
   // Run-owned worker terminals are an observation surface by default. This
   // returns to the owning run canvas without tearing down the xterm or its PTY.
   onBackToRuns: () => void;
@@ -294,6 +306,7 @@ function TerminalStack({
   onPaneResumeRequest,
   onPaneWakeFailed,
   onPaneSessionAdopt,
+  onPaneAgentView,
   onBackToRuns,
 }: Props) {
   // Memoize the filtered list so it keeps a stable identity when an
@@ -693,6 +706,7 @@ function TerminalStack({
           onDockTabDrop={handleDockTabDrop}
           onUndockTab={handleUndockTab}
           onCloseDockedTab={handleCloseDockedTab}
+          onPaneAgentView={onPaneAgentView}
           onBackToRuns={onBackToRuns}
         />
       ))}
@@ -703,6 +717,7 @@ function TerminalStack({
 export default React.memo(TerminalStack);
 
 interface TerminalTabPaneProps {
+  onPaneAgentView: Props["onPaneAgentView"];
   tab: TerminalTab;
   visible: boolean;
   shell: ShellInfo;
@@ -743,6 +758,7 @@ interface TerminalTabPaneProps {
 // referentially stable except `tab` and `visible`, so the memo only lets a
 // render through when this specific tab actually changed.
 const TerminalTabPane = React.memo(function TerminalTabPane({
+  onPaneAgentView,
   tab,
   visible,
   shell,
@@ -1112,11 +1128,18 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
             tabRootRef.current?.querySelector(`[data-terminal-pane-id="${CSS.escape(leaf.paneId)}"]`) ?? null,
           );
         const workerChip = visibleWorkerChip(leaf.worker);
+        // Keep the draft recoverable if the CLI is missing or exits at sign-in.
+        const pending = leaf.chatDraft?.current ? leaf.chatDraft : undefined;
+        const runtime = !workerTerminal && workerChip?.source === "manual" ? workerChip.runtime : pending?.runtime;
+        const remote = isRemotePath(leaf.cwd);
+        const switchable = runtime && !overlay && !leaf.hibernation && (!remote || runtime !== "antigravity");
+        const chat = !!switchable && leaf.agentView === "chat";
+        const sessionId = leaf.agentSession?.runtime === runtime ? leaf.agentSession?.sessionId || null : null;
         const isZoomed = zoomedPaneId === leaf.paneId;
         const isHiddenByZoom = zoomedPaneId !== null && !isZoomed;
         // Labelled once this tab is a real split: see the paddingTop note on
         // the pane below. Worker panes carry WorkerPaneHeader instead.
-        const labelled = renderLeaves.length > 1 && !workerTerminal && !leaf.worker;
+        const labelled = renderLeaves.length > 1 && !switchable && !workerTerminal && !leaf.worker;
         // Dock cell: the content itself is mounted by its own Stack and merely
         // positioned at this rect (dockGeometry), so all the grid renders here
         // is the card well behind it. Deliberately carries neither
@@ -1166,6 +1189,36 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
         // leaf is in displayRoot unless it's the removed drag source); guard
         // anyway so a transient mismatch parks rather than throws.
         const placeOffScreen = isParkedDragged || (!flowRect && !isZoomed);
+        const paneControls = !placeOffScreen && !workerTerminal ? (
+          <PaneToolbar
+            dragPayload={{ tabId: tab.id, paneId: leaf.paneId }}
+            viewSwitch={switchable ? {
+              chat,
+              agents: !remote && visible && !isHiddenByZoom && (sessionId || runtime === "antigravity" || runtime === "grok")
+                ? { paneId: leaf.paneId, sessionId, runtime } : null,
+              worker: workerChip ?? null,
+              toggle: () => {
+                bundle.onActivate();
+                onPaneAgentView(leaf.paneId, chat ? "terminal" : "chat");
+              },
+            } : null}
+            onSmartAdd={bundle.onSmartAdd}
+            paneCwd={leaf.cwd}
+            onSplitRight={bundle.onSplitRight}
+            onSplitDown={bundle.onSplitDown}
+            onCopyContext={() => void copyTerminalContext(leaf.paneId)}
+            onClose={bundle.onClose}
+            onToggleZoom={bundle.onToggleZoom}
+            isZoomed={isZoomed}
+            visible={visible && !isHiddenByZoom}
+            keepAwake={
+              leaf.agentSession?.sessionId || workerChip
+                ? { pinned: leaf.keepAwake === true, onToggle: () => bundle.onKeepAwake(leaf.keepAwake !== true) }
+                : null
+            }
+            sleepNow={sleepNowFor(leaf, bundle)}
+          />
+        ) : null;
         // Zoomed pane occupies the full tab area; everything else stays
         // mounted but is hidden so its xterm/PTY survives the toggle.
         const renderRect = isZoomed ? FULL_RECT : (flowRect ?? FULL_RECT);
@@ -1273,13 +1326,9 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               // the wrapper toggles back to "block"/"flex", the parent
               // ResizeObserver fires and xterm reflows to the new size.
               display: isHiddenByZoom ? "none" : workerTerminal ? "flex" : undefined,
-              // Resting card depth: a hairline well-edge plus a 1px top
-              // highlight so each pane reads as a deliberate macOS-like card
-              // with clear seams against its neighbours. The accent focus /
-              // zoom rings overlay this on a higher z-index.
-              boxShadow: placeOffScreen
-                ? undefined
-                : "var(--lift-hi), 0 0 0 1px var(--rule-soft)",
+              boxShadow: !placeOffScreen && renderLeaves.length > 1 && !isZoomed
+                ? "0 0 0 1px var(--rule-soft)"
+                : undefined,
               zIndex: isZoomed ? 6 : isActive ? 5 : 1,
               // Geometry tween while reflowing under a drag; suppressed under
               // prefers-reduced-motion so panes snap instead of sliding, and on
@@ -1290,7 +1339,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                   : undefined,
             }}
           >
-            {!placeOffScreen && isActive ? <PaneFocusRing /> : null}
+            {!placeOffScreen && isActive && renderLeaves.length > 1 ? <PaneFocusRing /> : null}
             {!placeOffScreen && isZoomed ? <PaneZoomedRing /> : null}
             {labelled ? <PaneKindLabel label="Terminal" /> : null}
             {workerTerminal && leaf.worker ? (
@@ -1315,6 +1364,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               shell={leaf.worker?.harness === "pi" ? PI_WORKER_DISPLAY_SHELL : shell}
               initialCwd={leaf.cwd}
               initialCommand={leaf.autorun}
+              machineAttachment={leaf.machineAttachment}
               agentSession={leaf.agentSession}
               nativeCodexProfileId={
                 leaf.agentSession?.nativeCodexProfileId ??
@@ -1339,8 +1389,10 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               // neither take the keyboard nor refit, and revealing it again
               // when the overlay's command exits hands the focus back, but
               // only to a user who was in the overlay.
-              visible={visible && !placeOffScreen && !overlay}
-              mayAutoFocus={overlayJustClosed ? overlayFocusGate : undefined}
+              visible={visible && !placeOffScreen && !overlay && !chat}
+              // A new split may finish mounting after the user has already
+              // clicked back into its sibling. Only the selected pane may claim focus.
+              mayAutoFocus={overlayJustClosed ? overlayFocusGate : isActive ? undefined : denyAutoFocus}
               // An opened workspace terminal is a live in-memory surface, even
               // while another tab or workspace is selected. Keep feeding its
               // xterm so returning reveals the existing buffer immediately.
@@ -1391,31 +1443,34 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                 />
               </div>
             ) : null}
+            {runtime && leaf.agentView ? (
+              <React.Suspense fallback={null}>
+                {remote ? <RemoteChat key={runtime} runtime={runtime} paneId={leaf.paneId}
+                  paneControls={chat ? paneControls : null}
+                  visible={chat && visible && !placeOffScreen && !isHiddenByZoom} open={chat}
+                  onUserInput={bundle.onUserInput} onTerminal={() => onPaneAgentView(leaf.paneId, "terminal")} />
+                : <PaneChat
+                  key={runtime}
+                  paneControls={chat ? paneControls : null}
+                  cwd={leaf.cwd}
+                  paneId={leaf.paneId}
+                  runtime={runtime}
+                  sessionId={sessionId}
+                  initialDraft={pending?.runtime === runtime ? pending : undefined}
+                  open={chat}
+                  visible={chat && visible && !placeOffScreen && !isHiddenByZoom}
+                  active={isActive}
+                  onUserInput={bundle.onUserInput}
+                  onPaneAgentView={onPaneAgentView}
+                />}
+              </React.Suspense>
+            ) : null}
             {!placeOffScreen && !workerTerminal && leaf.hibernation ? (
               <SleepingPaneChip hibernation={leaf.hibernation} waking={leaf.hibernation.resumeRequested === true} />
-            ) : !placeOffScreen && !workerTerminal && workerChip ? (
+            ) : !placeOffScreen && !workerTerminal && !switchable && workerChip ? (
               <WorkerChip worker={workerChip} />
             ) : null}
-            {!placeOffScreen && !workerTerminal ? (
-              <PaneToolbar
-                dragPayload={{ tabId: tab.id, paneId: leaf.paneId }}
-                onSmartAdd={bundle.onSmartAdd}
-                paneCwd={leaf.cwd}
-                onSplitRight={bundle.onSplitRight}
-                onSplitDown={bundle.onSplitDown}
-                onCopyContext={() => void copyTerminalContext(leaf.paneId)}
-                onClose={bundle.onClose}
-                onToggleZoom={bundle.onToggleZoom}
-                isZoomed={isZoomed}
-                visible={visible && !placeOffScreen}
-                keepAwake={
-                  leaf.agentSession?.sessionId || workerChip
-                    ? { pinned: leaf.keepAwake === true, onToggle: () => bundle.onKeepAwake(leaf.keepAwake !== true) }
-                    : null
-                }
-                sleepNow={sleepNowFor(leaf, bundle)}
-              />
-            ) : null}
+            {!chat && paneControls}
             {!placeOffScreen && !workerTerminal && !overlay && leaf.hibernation ? (
               <React.Suspense fallback={null}>
                 <SleepingPaneCard
@@ -1681,6 +1736,8 @@ const RESIZE_SNAP_RATIOS = [
 ];
 const MIN_RATIO = 0.05;
 const MAX_RATIO = 0.95;
+
+const denyAutoFocus = () => false;
 
 // A pane overlay opens and closes when a program says so, not when the user
 // acts, so it moves the keyboard only for a user who is in that pane: the
@@ -2427,7 +2484,7 @@ function ResizeIntersectionGrip({
 
 /**
  * Sleep now for a pane holding a resumable session of an agent hibernation
- * supports that is not asleep yet (a Cora worker and a phone pane never sleep
+ * supports that is not asleep yet (a worker and a phone pane never sleep
  * by hand either). A pane pinned Keep running may be put to sleep too: the
  * user asked, and the pin stays for when it is resumed. Resolves with the
  * refusal in words, or null once the pane sleeps.
@@ -2478,6 +2535,7 @@ function focusResumeWhenShown(pane: HTMLElement): void {
 const SLEEP_NOW_NOTICE_MS = 6_000;
 
 interface PaneToolbarProps {
+  viewSwitch: { chat: boolean; agents: import("@shared/pane-chat").PaneChatTarget | null; worker: TerminalLeafWorker | null; toggle: () => void } | null;
   dragPayload: TerminalPaneDragPayload;
   onSmartAdd: (autorun?: string, agentSession?: TerminalAgentSession | null, cwd?: string) => void;
   /** The pane's folder, so the Where picker knows which machine it is on. */
@@ -2496,6 +2554,7 @@ interface PaneToolbarProps {
 }
 
 function PaneToolbar({
+  viewSwitch,
   dragPayload,
   onSmartAdd,
   paneCwd,
@@ -2535,16 +2594,19 @@ function PaneToolbar({
       });
   }, []);
   const [menuOpen, setMenuOpen] = useState(false);
-  // Declarative hover state drives the toolbar's rest/hover opacity from one
-  // Pill visibility is CSS-owned (.spark-pane-toolbar hover-reveal); no
-  // React hover state needed here any more.
   const [menuPosition, setMenuPosition] = useState<{ top: number; left: number } | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const plusRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const moreRef = useRef<HTMLButtonElement | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const chat = viewSwitch?.chat;
 
   useEffect(() => {
-    if (!visible) setMenuOpen(false);
+    if (!visible) {
+      setMenuOpen(false);
+      setMoreOpen(false);
+    }
   }, [visible]);
 
   useEffect(() => {
@@ -2569,65 +2631,93 @@ function PaneToolbar({
     };
     updatePosition();
     const frame = window.requestAnimationFrame(updatePosition);
+    const observer = new ResizeObserver(updatePosition);
+    if (menuRef.current) observer.observe(menuRef.current);
     window.addEventListener("resize", updatePosition);
     window.addEventListener("scroll", updatePosition, true);
     return () => {
       window.cancelAnimationFrame(frame);
+      observer.disconnect();
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
     };
-  }, [menuOpen]);
+  }, [menuOpen, Boolean(menuPosition)]);
 
-  // Close on outside click / Escape. The menu is portaled out of the filtered
+  // Close on outside click / Escape. The menu is portaled out of the floating
   // toolbar, so both DOM islands count as inside.
   useEffect(() => {
-    if (!menuOpen) return;
-    const onDown = (e: MouseEvent) => {
+    if (!menuOpen && !moreOpen) return;
+    const onDown = (e: Event) => {
       if (
         e.target instanceof Node &&
         !wrapRef.current?.contains(e.target) &&
+        !moreRef.current?.contains(e.target) &&
         !menuRef.current?.contains(e.target)
       ) {
         setMenuOpen(false);
+        setMoreOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenuOpen(false);
+      if (e.key !== "Escape") return;
+      if (menuOpen) {
+        setMenuOpen(false);
+        if (moreOpen) plusRef.current?.focus();
+      } else {
+        setMoreOpen(false);
+        moreRef.current?.focus();
+      }
     };
-    document.addEventListener("mousedown", onDown);
+    document.addEventListener("pointerdown", onDown, true);
+    if (moreOpen) document.addEventListener("focusin", onDown, true);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("focusin", onDown, true);
       document.removeEventListener("keydown", onKey);
     };
-  }, [menuOpen]);
+  }, [menuOpen, moreOpen]);
 
+  const switchButton = viewSwitch && (
+    <span role="group" aria-label="Agent view" className="pane-view-switch" style={{ display: "flex", alignItems: "center" }}>
+      <ToolbarButton title={viewSwitch.chat ? "Terminal" : IS_WINDOWS ? "Transcript" : "Chat"} onClick={viewSwitch.toggle}>
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+          strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.35" aria-hidden>
+          {viewSwitch.chat ? (
+            <>
+              <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+              <path d="m4.5 6 2 2-2 2m4.5 0h2.5" />
+            </>
+          ) : <path d="M5 12.25 1.75 14V5A2.5 2.5 0 0 1 4.25 2.5h7.5a2.5 2.5 0 0 1 2.5 2.5v4.75a2.5 2.5 0 0 1-2.5 2.5Z" />}
+        </svg>
+        {viewSwitch.chat && <span>Terminal</span>}
+      </ToolbarButton>
+    </span>
+  );
   return (
-    <>
-      <div
+    <div className={chat ? "pane-chat-tools" : "spark-pane-controls"}>
+      {viewSwitch?.worker && <PaneAgentStatus worker={viewSwitch.worker} paneId={dragPayload.paneId} announceOnly={chat} />}
+      {viewSwitch?.agents && <React.Suspense fallback={null}>
+        <PaneChatChildren key={JSON.stringify(viewSwitch.agents)} {...viewSwitch.agents} chat={chat} />
+      </React.Suspense>}
+      {chat && <>
+        {switchButton}
+        <button ref={moreRef} type="button" className="spark-icon-btn" title="More pane actions"
+          aria-label="More pane actions" aria-expanded={moreOpen}
+          onClick={() => { setMenuOpen(false); setMoreOpen(open => !open); }}>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
+            <circle cx="3" cy="8" r="1.25" /><circle cx="8" cy="8" r="1.25" /><circle cx="13" cy="8" r="1.25" />
+          </svg>
+        </button>
+      </>}
+      {(!chat || moreOpen) && <div
         ref={wrapRef}
         onMouseDown={stop}
         onPointerDown={stop}
-        // Solid in every mode (.spark-pane-toolbar): it is part of the pane,
-        // not a layer opened over it, and a backdrop filter here re-sampled the
-        // terminal on every frame. Visibility is CSS-owned too: hidden at rest,
-        // revealed while the pane is hovered / a button holds focus / the
-        // add-pane menu is open, so the pill never crowds a prompt's
-        // right-aligned segment while the user is just reading or typing.
-        className="spark-pane-toolbar"
+        role={chat ? "group" : undefined}
+        aria-label={chat ? "Pane actions" : undefined}
+        className={chat ? "pane-chat-actions spark-glass--strong spark-overlay-surface" : "spark-pane-toolbar"}
         data-menu-open={menuOpen ? "true" : undefined}
-        style={{
-          position: "absolute",
-          top: 6,
-          right: 8,
-          display: "flex",
-          gap: 2,
-          padding: 2,
-          // 8px pill, concentric with the 10px pane card and the 6px chrome
-          // buttons it groups.
-          borderRadius: 8,
-          zIndex: 5,
-        }}
       >
         <PaneDragHandle payload={dragPayload} />
         <span
@@ -2639,6 +2729,7 @@ function PaneToolbar({
             background: "color-mix(in oklab, var(--rule-soft) 70%, transparent)",
           }}
         />
+        {!chat && switchButton}
         <ToolbarButton
           ref={plusRef}
           title="Add pane…"
@@ -2657,24 +2748,26 @@ function PaneToolbar({
             background: "color-mix(in oklab, var(--rule-soft) 70%, transparent)",
           }}
         />
-        <ToolbarButton title="Copy terminal context" onClick={onCopyContext}>
-          <TerminalContextGlyph size={12} />
-        </ToolbarButton>
-        <ToolbarButton title="Split right (Ctrl+\\)" onClick={onSplitRight}>
-          <SplitRightIcon size={12} />
-        </ToolbarButton>
-        <ToolbarButton title="Split down (Ctrl+Shift+\\)" onClick={onSplitDown}>
-          <SplitDownIcon size={12} />
-        </ToolbarButton>
-        <ToolbarButton
-          title={isZoomed ? "Restore pane (Ctrl+Shift+Z)" : "Zoom pane (Ctrl+Shift+Z)"}
-          onClick={onToggleZoom}
-          active={isZoomed}
-        >
-          <ZoomPaneIcon size={12} zoomed={isZoomed} />
-        </ToolbarButton>
-        {sleepNow ? <SleepNowButton busy={sleeping} refusal={refusal} onSleep={onSleepNow} /> : null}
-        {keepAwake ? <KeepAwakeButton pinned={keepAwake.pinned} onToggle={keepAwake.onToggle} /> : null}
+        <div className="spark-pane-tools">
+          <ToolbarButton title="Copy terminal context" onClick={onCopyContext}>
+            <TerminalContextGlyph size={12} />
+          </ToolbarButton>
+          <ToolbarButton title="Split right (Ctrl+\\)" onClick={onSplitRight}>
+            <SplitRightIcon size={12} />
+          </ToolbarButton>
+          <ToolbarButton title="Split down (Ctrl+Shift+\\)" onClick={onSplitDown}>
+            <SplitDownIcon size={12} />
+          </ToolbarButton>
+          <ToolbarButton
+            title={isZoomed ? "Restore pane (Ctrl+Shift+Z)" : "Zoom pane (Ctrl+Shift+Z)"}
+            onClick={onToggleZoom}
+            active={isZoomed}
+          >
+            <ZoomPaneIcon size={12} zoomed={isZoomed} />
+          </ToolbarButton>
+          {sleepNow ? <SleepNowButton busy={sleeping} refusal={refusal} onSleep={onSleepNow} /> : null}
+          {keepAwake ? <KeepAwakeButton pinned={keepAwake.pinned} onToggle={keepAwake.onToggle} /> : null}
+        </div>
         <ToolbarButton title="Close pane" onClick={onClose} danger>
           <CloseIcon size={12} />
         </ToolbarButton>
@@ -2686,7 +2779,7 @@ function PaneToolbar({
             onPick={(command, cwd) => {
               setMenuOpen(false);
               const runtime = workerSessionsRuntime(command);
-              if (runtime) {
+              if (runtime && !isRemotePath(cwd ?? paneCwd)) {
                 offerWorkerSessions({
                   runtime,
                   cwd: cwd ?? paneCwd ?? null,
@@ -2700,10 +2793,10 @@ function PaneToolbar({
           />,
           document.body,
         )}
-      </div>
-      {refusal && !sleeping ? <SleepNowNotice message={refusal} onDismiss={() => setRefusal(null)} /> : null}
+      </div>}
+      {refusal && !sleeping ? <SleepNowNotice message={refusal} above={chat} onDismiss={() => setRefusal(null)} /> : null}
       <SleepNowAnnouncer message={sleeping ? null : refusal} />
-    </>
+    </div>
   );
 }
 
@@ -2770,7 +2863,7 @@ export function PaneDragHandle({ payload }: { payload: TerminalPaneDragPayload }
   );
 }
 
-type AddPaneKind = "shell" | "claude" | "codex" | "grok" | "pi";
+type AddPaneKind = "shell" | BrandRuntime;
 
 // Polished popover anchored to the toolbar's + button. The shell entry is the
 // default smart-add behavior (split the most spacious leaf); the worker
@@ -2784,22 +2877,12 @@ const AddPaneMenu = React.forwardRef<
     paneCwd?: string;
   }
 >(function AddPaneMenu({ onPick, position, paneCwd }, ref) {
-  const whereChoices = useWhereChoices(paneCwd);
-  const [whereId, setWhereId] = useState("here");
-  const where = whereChoices.find((choice) => choice.id === whereId) ?? null;
-  const pick = (command: string | undefined) => {
-    if (!where || where.id === "here") {
-      onPick(command);
-      return;
-    }
-    void whereCwd(where).then((cwd) => onPick(command, cwd));
-  };
   const items: Array<{
     kind: AddPaneKind;
     title: string;
     hint: string;
     command?: string;
-    accent: "shell" | "claude" | "codex" | "grok" | "pi";
+    accent: AddPaneKind;
     glyph: React.ReactNode;
   }> = [
     {
@@ -2841,6 +2924,14 @@ const AddPaneMenu = React.forwardRef<
       accent: "pi",
       glyph: <RuntimeGlyph runtime="pi" />,
     },
+    {
+      kind: "antigravity",
+      title: "Antigravity agent",
+      hint: "agent",
+      command: ANTIGRAVITY_LAUNCH_COMMAND,
+      accent: "antigravity",
+      glyph: <RuntimeGlyph runtime="antigravity" />,
+    },
   ];
 
   return (
@@ -2858,44 +2949,31 @@ const AddPaneMenu = React.forwardRef<
         left: position.left,
         zIndex: 50,
         minWidth: 238,
+        maxHeight: "calc(100vh - 16px)",
+        overflowY: "auto",
       }}
     >
-      {whereChoices.length > 0 ? (
-        <div
-          role="radiogroup"
-          aria-label="Where"
-          style={{ display: "flex", flexWrap: "wrap", gap: 4, padding: "4px 6px 6px", alignItems: "center" }}
-        >
-          <span style={{ fontSize: 10.5, color: "var(--muted)", marginRight: 2 }}>Where</span>
-          {whereChoices.map((choice) => (
-            <button
-              key={choice.id}
-              type="button"
-              role="radio"
-              aria-checked={whereId === choice.id}
-              className={`spark-btn${whereId === choice.id ? " is-primary" : ""}`}
-              style={{ fontSize: 11, padding: "1px 8px" }}
-              onClick={() => setWhereId(choice.id)}
-            >
-              {choice.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
-      <div style={{ display: "grid", gap: 1 }}>
-        {items.map((item) => (
-          <AddPaneMenuItem
-            key={item.kind}
-            title={item.title}
-            hint={item.hint}
-            command={item.command}
-            detail={where && where.id !== "here" ? `on ${where.label}` : undefined}
-            accent={item.accent}
-            glyph={item.glyph}
-            onClick={() => pick(item.command)}
-          />
-        ))}
-      </div>
+      <React.Suspense fallback={null}>
+        <WhereLaunch key={paneCwd} paneCwd={paneCwd} onPick={onPick}>
+          {({ available, disabled, detail, pick }) => (
+            <div style={{ display: "grid", gap: 1 }}>
+              {items.filter(({ kind }) => kind === "shell" || available.includes(kind)).map((item) => (
+                <AddPaneMenuItem
+                  key={item.kind}
+                  title={item.title}
+                  hint={item.hint}
+                  command={item.command}
+                  detail={detail(item.kind)}
+                  accent={item.accent}
+                  glyph={item.glyph}
+                  disabled={disabled}
+                  onClick={() => pick(item.command)}
+                />
+              ))}
+            </div>
+          )}
+        </WhereLaunch>
+      </React.Suspense>
     </div>
   );
 });
@@ -2907,6 +2985,7 @@ function AddPaneMenuItem({
   detail: detailOverride,
   glyph,
   accent,
+  disabled,
   onClick,
 }: {
   title: string;
@@ -2914,7 +2993,8 @@ function AddPaneMenuItem({
   command?: string;
   detail?: string;
   glyph: React.ReactNode;
-  accent: "shell" | "claude" | "codex" | "grok" | "pi";
+  accent: AddPaneKind;
+  disabled: boolean;
   onClick: () => void;
 }) {
   const [hover, setHover] = useState(false);
@@ -2931,6 +3011,7 @@ function AddPaneMenuItem({
       type="button"
       role="menuitem"
       className="spark-menu-item"
+      disabled={disabled}
       onClick={onClick}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
@@ -3028,7 +3109,7 @@ function AddPaneMenuItem({
   );
 }
 
-function menuItemTone(accent: "shell" | "claude" | "codex" | "grok" | "pi"): {
+function menuItemTone(accent: AddPaneKind): {
   color: string;
   background: string;
   border: string;
@@ -3206,7 +3287,7 @@ function deriveChipTone(worker: TerminalLeafWorker): ChipTone {
   if (fault) {
     // Unsanctioned pty death / spawn failure: the agent CRASHED. Red danger
     // frame with a steady dot; the chip stays visible until the pane is closed.
-    // Labelled "crashed", not "exited": only Cora is allowed to end a worker,
+    // Labelled "crashed", not "exited": only the scheduler is allowed to end a worker,
     // so "exited" read as a routine, sanctioned shutdown and hid the fact that
     // this pane died on its own. The word has to name the fault, so a live
     // agent whose turn failed (a usage limit) reads "stopped" instead.
@@ -3296,13 +3377,13 @@ function useWorkerElapsed(startedAt: string | undefined): string | null {
   return `${seconds}s`;
 }
 
-// Per-pane header row for Cora worker terminals: names the worker (task
+// Per-pane header row for worker terminals: names the worker (task
 // title), shows attempt ordinal / runtime / live elapsed, and carries the
 // status word that used to float on the WorkerChip overlay. Restrained on
 // purpose — hairline bottom rule, muted metadata, tone color reserved for the
 // status word — and it sits in normal flow above the terminal so it never
 // covers output. Clicks bubble to the pane wrapper, so the header also
-// selects its pane; the aria-label keeps the "… Cora <status>" phrasing the
+// selects its pane; the aria-label keeps the "… worker <status>" phrasing the
 // chip announced.
 function WorkerPaneHeader({
   worker,
@@ -3312,7 +3393,7 @@ function WorkerPaneHeader({
   reserveControlsSpace?: boolean;
 }) {
   const tone = deriveChipTone(worker);
-  const title = worker.title?.trim() || "Cora worker";
+  const title = worker.title?.trim() || "Automation worker";
   const elapsed = useWorkerElapsed(worker.state === "running" ? worker.startedAt : undefined);
   const runtimeLabel =
     worker.runtime === "claude"
@@ -3414,12 +3495,28 @@ function WorkerPaneHeader({
         role="status"
         aria-live="polite"
         aria-atomic="true"
-        aria-label={`${title}, Cora ${tone.status}`}
+        aria-label={`${title}, worker ${tone.status}`}
         style={{ flex: "0 0 auto", color: statusColor }}
       >
         {tone.status}
       </span>
     </div>
+  );
+}
+
+function PaneAgentStatus({ worker, paneId, announceOnly }: { worker: TerminalLeafWorker; paneId: string; announceOnly?: boolean }) {
+  const rewinding = useSyncExternalStore(subscribeRewindStatus, () => worker.runtime === "codex" && isRewinding(paneId));
+  const tone = deriveChipTone(worker);
+  const agent = worker.runtime ? SESSION_SEARCH_AGENT_LABEL[worker.runtime] : "Agent";
+  const status = rewinding ? "Rewinding"
+    : worker.runtimeState === "background" ? "In background"
+    : tone.status[0].toUpperCase() + tone.status.slice(1);
+  return (
+    <span className={announceOnly ? "spark-sr-only" : "spark-pane-agent-status"} role="status"
+      aria-label={`${agent.toUpperCase()} ${rewinding ? "rewinding" : tone.status}`}>
+      <span aria-hidden style={{ background: tone.dot, boxShadow: tone.dotGlow }} />
+      <strong>{agent}</strong> <span className="spark-pane-state">{status}</span>
+    </span>
   );
 }
 
@@ -3429,10 +3526,8 @@ function WorkerPaneHeader({
 // as "done" after the attempt-finished event, then disappear once the
 // foreground agent has returned to the shell prompt.
 function WorkerChip({ worker }: { worker: TerminalLeafWorker }) {
-  // A Cora-owned PI pane is a Cora worker, not an interactive provider
-  // session. Keep Claude/Codex labels only for terminals the user launched.
   const label = worker.source === "spark"
-    ? "CORA"
+    ? "WORKER"
     : worker.runtime
       ? worker.runtime.toUpperCase()
       : "WORKER";

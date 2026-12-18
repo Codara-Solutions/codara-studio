@@ -37,7 +37,6 @@ export default function DevUpdateItem(): React.ReactElement | null {
         padding: "0 14px",
         display: "flex",
         alignItems: "center",
-        borderLeft: "1px solid var(--rule-soft)",
         minWidth: 0,
         cursor: "default",
       }}

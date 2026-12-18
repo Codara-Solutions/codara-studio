@@ -2,21 +2,8 @@ import type { AgentEffortLevel } from "@shared/types";
 import { CODEX_MODEL_CATALOG, DEFAULT_LOOM_WORKER_MODEL } from "@shared/model-catalog";
 import { ALL_EFFORTS, EFFORT_LABELS } from "../chat/composer/types";
 
-// Single source of truth for the automation worker model roster. Workers run
-// on the bundled Pi runtime, so the knobs are MODEL and EFFORT only — there is
-// no engine choice and no install/auth gating to render. The effort ladder and
-// its labels are shared with the chat composer so the same word means the same
-// thing on both surfaces.
-//
-// This roster is deliberately WIDER than the one Cora uses for the workers it
-// spawns mid-chat (see worker-model-hint.ts, where anything off-roster is
-// coerced). An automation is configured once, by hand, for a job whose shape
-// the user already knows, so the cheaper Codex tiers are a real choice here:
-// a nightly file-shuffle does not need the frontier model. Nothing downstream
-// filters these, the automation path passes a pinned model through verbatim
-// (run-store's piModelForWorker) and validation is a shape check, not an
-// allowlist (agent-socket's validateConcreteWorker).
-
+// The native pickers suggest these IDs and also accept the CLI's own IDs.
+// Legacy jobs retain the original bundled roster and effort levels.
 export interface WorkerModelOption {
   id: string;
   label: string;

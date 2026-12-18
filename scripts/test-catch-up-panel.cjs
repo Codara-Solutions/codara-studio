@@ -7,10 +7,9 @@
 //   - the focused tab's thread alone: Your move on top, his prompts on the
 //     right, one answer per exchange on the left with its label, its verdict
 //     in bold and a "+ New" line, what still runs and the quiet updates;
-//   - nothing in it is a button: it is read, never answered from here;
-//   - switching tab switches the panel; a tab with no agent keeps the last
-//     agent tab, named in the header;
-//   - nothing on it changes while the pointer is in it.
+//   - an agent can leave one copyable pin. The user replies in the session.
+//   - switching tabs or splits follows the session. A file gets an overview.
+//   - within one session, the thread stays put while the pointer is in it.
 // The app's bridge (window.spark) and the rail's agent lines are fakes the
 // test drives. Every text here is invented. Temporary files only.
 //
@@ -77,9 +76,11 @@ async function bundle(directory) {
       contents: `import React from "react";
         import { createRoot } from "react-dom/client";
         import CatchUpPanel from "./src/renderer/src/components/catch-up/CatchUpPanel";
+        import { tabPicked } from "./src/renderer/src/tabs/tabPick";
+        window.__pick = tabPicked;
         import { publishAgentBoardSources } from "./src/renderer/src/components/agent-board/agentBoardSources";
         // The pane in front, as App publishes it; null is a file or a page.
-        window.__focus = (paneId) => publishAgentBoardSources({ workspaces: [], runs: [], layouts: [], attention: {}, activeWorkspaceId: "ws-1", activePaneId: paneId, navigate: null, branches: {}, closePane: null, worktreeStates: {} });
+        window.__focus = (paneId, tabs) => publishAgentBoardSources({ workspaces: [{ id: "ws-1", name: "Release", cwd: "/tmp/fake-home/demo" }], runs: [], layouts: tabs ? [{workspaceId: "ws-1", tabs}] : [], attention: {}, activeWorkspaceId: "ws-1", activePaneId: paneId, navigate: (target) => { window.__target = target; window.__focus(target.paneId); }, branches: { "ws-1": "topic" }, closePane: null, worktreeStates: {} });
         window.__focus("pane-a");
         createRoot(document.getElementById("root")).render(
           <CatchUpPanel workspaceId="ws-1" workspaceName="Release" collapsed={false} onToggleCollapse={() => {}} headerDrag={{}} onEmptyChange={() => {}} />,
@@ -115,7 +116,17 @@ function fakeSpark() {
     for (const listener of window.__listeners) listener("ws-1");
   };
   window.spark = {
+    clipboard: { writeText: async (literal) => { window.__copied = literal; } },
     catchUp: {
+      noteGotIt: async (workspace, notes) => {
+        const [note] = notes;
+        window.__dismissed = [workspace, note];
+        window.__push(window.__panes.map(pane => {
+          const keys = notes.filter(n => n.paneId === pane.paneId).map(n => n.key);
+          return { ...pane, pin: keys.includes(pane.pin?.key) ? undefined : pane.pin,
+            questions: pane.questions.filter(q => !keys.includes(q.key)) };
+        }));
+      },
       list: async () => window.__panes,
       onChanged: (listener) => {
         window.__listeners.push(listener);
@@ -204,15 +215,15 @@ test("the focused tab's thread: Your move, his words right, one answer left with
   assert.deepEqual(await page.locator('[data-testid="catch-up-prompt"]').allTextContents(), ["Did the release work?", "Is the cache per user?"]);
   assert.deepEqual(await page.locator('[data-testid="catch-up-answer"]').evaluateAll((nodes) => nodes.map((node) => node.dataset.state)), ["done", "answered"]);
   assert.deepEqual(await page.locator(".catch-up__verdict strong").allTextContents(), ["Releasing now.", "No, it is shared."]);
-  assert.deepEqual(await page.locator('[data-testid="catch-up-new"]').allTextContents(), ["+ NewIt's live and healthy: three checks pass."]);
+  assert.deepEqual(await page.locator('[data-testid="catch-up-new"]').allTextContents(), ["UpdateIt's live and healthy: three checks pass."]);
   assert.equal(await page.locator('[data-testid="catch-up-quiet"]').textContent(), "2 quiet updates");
   assert.equal(await page.locator('[data-testid="catch-up-running"] .catch-up__strip-text').textContent(), "Nothing running");
   assert.equal(await page.locator('[data-testid="catch-up-count"]').textContent(), "1");
   // The prompt is on the right, the answer on the left.
   const [me, ai] = await Promise.all([page.locator(".catch-up__me").first().boundingBox(), page.locator(".catch-up__ai").first().boundingBox()]);
   assert.ok(me.x + me.width > ai.x + ai.width - 1 && me.x > ai.x, "his words hug the right edge, the answer the left");
-  // Read, never answered from here: not one button under the header.
-  assert.equal(await page.locator(".catch-up__body button, .catch-up__body textarea, .catch-up__body input").count(), 0);
+  // A reminder may be dismissed, never answered here.
+  assert.equal(await page.locator(".catch-up__body button:not(.catch-up__dismiss), .catch-up__body textarea, .catch-up__body input").count(), 0);
   // Another tab's thread and asks are nowhere.
   assert.equal(await page.getByText("Rename parseRow").count(), 0);
   // Its agent works: Working on its newest answer, and the strip says what runs.
@@ -262,26 +273,26 @@ test("one scroll: an ask swapped for a longer one, the count unchanged, still br
   await page.close();
 });
 
-test("a Failed answer: the + New line that failed is in the danger colour, the one before it stays green", async (browser, directory) => {
+test("a Failed answer: only the failing update has a danger marker", async (browser, directory) => {
   const updates = [
     { at: now - 6 * MIN, line: "The search index is built too." },
     { at: now - 4 * MIN, line: "The link check failed on two pages." },
   ];
   const page = await openPage(browser, directory, [pane("a", [exchange("ask@9", "Deploy the docs site.", "Deployed the docs site; the pages load.", now - 9 * MIN, { updates })])]);
-  await page.addStyleTag({ content: ":root { --ok: rgb(0, 160, 0); --danger: rgb(220, 0, 0); }" });
+  await page.addStyleTag({ content: ":root { --rule: rgb(90, 90, 90); --danger: rgb(220, 0, 0); }" });
   await page.locator('[data-testid="catch-up-new"]').first().waitFor({ timeout: 5_000 });
   assert.equal(await page.locator('[data-testid="catch-up-answer"]').getAttribute("data-state"), "failed");
   const colours = await page.locator('[data-testid="catch-up-new"]').evaluateAll((nodes) =>
-    nodes.map((node) => [getComputedStyle(node).borderLeftColor, getComputedStyle(node.querySelector(".catch-up__new-mark")).color]),
+    nodes.map((node) => getComputedStyle(node).borderLeftColor),
   );
   assert.deepEqual(colours, [
-    ["rgb(0, 160, 0)", "rgb(0, 160, 0)"],
-    ["rgb(220, 0, 0)", "rgb(220, 0, 0)"],
+    "rgb(90, 90, 90)",
+    "rgb(220, 0, 0)",
   ]);
   await page.close();
 });
 
-test("switching tab switches the panel; a tab with no agent keeps the last agent tab, named", async (browser, directory) => {
+test("switching tabs follows focus, an editor gets the workspace overview, pressing a row returns to its pane", async (browser, directory) => {
   const page = await openPage(browser, directory, [pane("a", A), pane("b", B)]);
   await page.evaluate(([a, b]) => window.__setLines([a, b]), [line("a", "done", "", now), line("b", "done", "", now)]);
   await page.locator('[data-testid="catch-up-prompt"]', { hasText: "Did the release work?" }).waitFor({ timeout: 5_000 });
@@ -289,10 +300,253 @@ test("switching tab switches the panel; a tab with no agent keeps the last agent
   await page.evaluate(() => window.__focus("pane-b"));
   await page.locator('[data-testid="catch-up-prompt"]', { hasText: "Rename parseRow to readRow." }).waitFor({ timeout: 5_000 });
   assert.equal(await page.getByText("Did the release work?").count(), 0);
-  // An editor in front: b stays, named in the header.
   await page.evaluate(() => window.__focus(null));
-  await page.locator('[data-testid="catch-up-scope"]', { hasText: "Claude Code · b" }).waitFor({ timeout: 5_000 });
-  assert.equal(await page.locator('[data-testid="catch-up-prompt"]').allTextContents().then((texts) => texts.join("|")), "Rename parseRow to readRow.");
+  await page.locator('[data-testid="catch-up-scope"]', { hasText: "All sessions" }).waitFor({ timeout: 5_000 });
+  assert.equal(await page.locator('[data-testid="catch-up-prompt"]').count(), 0);
+  assert.equal(await page.locator(".catch-up__session").count(), 2);
+  await page.locator(".catch-up__session", { hasText: "Claude Code · a" }).click();
+  assert.deepEqual(await page.evaluate(() => window.__target), { type: "terminal", workspaceId: "ws-1", tabId: "tab-a", paneId: "pane-a" });
+  await page.getByText("Did the release work?").waitFor({ timeout: 5_000 });
+  await page.close();
+});
+
+test("a brief puts the decision first, opens earlier updates on demand and jumps to their source", async (browser, directory) => {
+  const highlights = [
+    { kind: "request", text: "Check the old page.", at: now - 9 * MIN },
+    { kind: "update", text: "It still works.", at: now - 8 * MIN },
+    { kind: "request", text: "Check the layout.", at: now - 7 * MIN },
+    { kind: "update", text: "Found a clipped row.", at: now - 6 * MIN },
+    { kind: "request", text: "Please include the split pane.", at: now - 5 * MIN },
+    { kind: "update", text: "The last row now fits.", checks: "Six sizes passed.", at: now - 4 * MIN },
+  ];
+  const page = await openPage(browser, directory, [
+    { ...pane("a", A, [ASK]), runtime: "codex", highlights },
+    { ...pane("b", B), runtime: "antigravity" },
+  ]);
+  const brief = page.getByTestId("catch-up-brief");
+  await brief.waitFor({ timeout: 5000 });
+  assert.equal(await page.getByTestId("catch-up-exchange").count(), 0);
+  assert.match(await brief.innerText(), /Six sizes passed\./);
+  const pairs = brief.locator(".catch-up__pair");
+  assert.match(await pairs.first().innerText(), /Please include the split pane[\s\S]*The last row now fits/);
+  assert.match(await pairs.nth(1).innerText(), /Check the layout[\s\S]*Found a clipped row/);
+  assert.doesNotMatch(await brief.innerText(), /old page/);
+  assert.ok(await page.getByTestId("catch-up-move").evaluate((node) =>
+    node.getBoundingClientRect().top < document.querySelector(".catch-up__brief").getBoundingClientRect().top));
+  await brief.getByText("Found a clipped row.").click();
+  assert.deepEqual(await page.evaluate(() => window.__reveals), [["pane-a", ["Found a clipped row."]]]);
+  await page.getByText("Turn details").click();
+  await page.getByText("Did the release work?").waitFor({ timeout: 5000 });
+  await page.evaluate(() => window.__focus("pane-b"));
+  await brief.getByText("Renamed parseRow to readRow in four files.").waitFor({ timeout: 5000 });
+  assert.doesNotMatch(await brief.innerText(), /clipped row|split pane/);
+  await page.evaluate(() => window.__focus("pane-a"));
+  assert.match(await brief.innerText(), /Please include the split pane\./);
+  await brief.getByRole("button", { name: "Show 1 earlier request" }).click();
+  await brief.getByText("Check the old page.").waitFor({ timeout: 5000 });
+  await page.close();
+});
+
+test("a split and chat follow focus even while held, including same-pane replacement and a moved session's visit", async (browser, directory) => {
+  const leaf = (id, session, view) => ({ kind: "leaf", paneId: id, agentView: view, agentSession: { runtime: "pi", sessionId: session, active: true } });
+  const tab = (a, b) => [{ kind: "terminal", id: "split", title: "Work", root: { kind: "split", a, b } }];
+  const first = leaf("pane-a", "session-a", "terminal");
+  const second = leaf("pane-b", "session-b", "chat");
+  const page = await openPage(browser, directory, [{ ...pane("a", A), runtime: "pi" }, { ...pane("b", B), runtime: "pi" }],
+    { [JSON.stringify(["ws-1", "pi", "session-b"])]: now - 30 * MIN });
+  await page.evaluate((tabs) => window.__focus("pane-a", tabs), tab(first, second));
+  await page.locator('[data-testid="catch-up-thread"]').hover();
+  await page.evaluate((tabs) => window.__focus("pane-b", tabs), tab(first, second));
+  await page.getByTestId("catch-up-brief").getByText("Renamed parseRow to readRow in four files.").waitFor({ timeout: 5_000 });
+  await page.getByTestId("catch-up-brief").getByText("1 new").first().waitFor({ timeout: 5_000 });
+  assert.equal(await page.getByText("Did the release work?").count(), 0);
+  await page.evaluate((tabs) => window.__focus("pane-b", tabs), tab(first, leaf("pane-b", "fresh", "terminal")));
+  await page.locator('[data-testid="catch-up-calm"]').waitFor({ timeout: 5_000 });
+  assert.equal(await page.locator('[data-testid="catch-up-exchange"]').count(), 0);
+  assert.equal(await page.locator('[data-testid="catch-up-away"]').count(), 0);
+  const shell = { ...second, autorun: "pi", agentSession: { ...second.agentSession, active: false } };
+  await page.evaluate((tabs) => window.__focus("pane-b", tabs), tab(first, shell));
+  await page.getByTestId("catch-up-overview").waitFor({ timeout: 5_000 });
+  assert.equal(await page.locator(".catch-up__session").count(), 1, "an exited CLI is a shell even with the original autorun");
+  await page.close();
+});
+
+test("a long catch-up stays short and surfaces a pull request directly", async (browser, directory) => {
+  const highlights = Array.from({ length: 33 }, (_, i) => ({ kind: "update", at: now - (34 - i) * MIN, text: "Update " + i }));
+  const items = [{ kind: "failed", text: "head /tmp/test.log" },
+    { kind: "pull-request", text: "https://github.com/Test/example/pull/42" }];
+  const page = await openPage(browser, directory, [{ ...pane("a", A), runtime: "codex", highlights,
+    results: [{ index: 0, at: highlights.at(-1).at, items, request: "Check it" }] }]);
+  page.setDefaultTimeout(5000);
+  const brief = page.getByTestId("catch-up-brief");
+  await brief.getByText("Update 32").waitFor();
+  assert.equal(await brief.locator(".catch-up__extract").count(), 1);
+  assert.equal(await page.getByText("head /tmp/test.log").count(), 0);
+  await page.getByRole("button", { name: "Pull request #42" }).waitFor();
+  await brief.getByText("Show 3 earlier updates").click();
+  assert.equal(await brief.locator(".catch-up__extract").count(), 4);
+  await brief.getByText("Show fewer").click();
+  assert.equal(await brief.locator(".catch-up__extract").count(), 1);
+  await page.close();
+});
+
+test("a repeat request awaiting an answer never inherits the previous answer or link", async (browser, directory) => {
+  const highlights = [
+    { kind: "request", text: "Run again.", at: now - 4 * MIN },
+    { kind: "update", text: "All checks passed.", at: now - 3 * MIN },
+    { kind: "request", text: "Run again.", at: now - MIN },
+  ];
+  const items = [{ kind: "pull-request", text: "https://github.com/Test/example/pull/42" }];
+  const page = await openPage(browser, directory, [{ ...pane("a", A), runtime: "codex", highlights,
+    results: [{ index: 0, requestAt: highlights[0].at, at: highlights[1].at, items, request: "Run again." }] }]);
+  const pairs = page.locator(".catch-up__pair");
+  await pairs.nth(1).waitFor({ timeout: 5000 });
+  assert.doesNotMatch(await pairs.first().innerText(), /passed|#42/);
+  assert.match(await pairs.nth(1).innerText(), /passed[\s\S]*#42/);
+  await page.close();
+});
+
+test("Brief links ask for a browser each time and restore focus on cancel", async (browser, directory) => {
+  const url = "https://preview.example.org/";
+  const turns = [exchange("latest", "Where is the preview?", "Live " + url, now - 4 * MIN)];
+  const page = await openPage(browser, directory, [{ ...pane("a", turns), runtime: "codex" }]);
+  page.setDefaultTimeout(5000);
+  await page.evaluate(() => {
+    window.__opens = [];
+    window.spark.openExternal = async href => { window.__opens.push(["automatic", href]); };
+    window.spark.openInSystemBrowser = async href => { window.__opens.push(["system", href]); };
+    window.addEventListener("spark:open-browser-url", event => { window.__opens.push(["studio", event.detail.url]); });
+  });
+  const open = page.getByRole("button", { name: "preview.example.org", exact: true });
+  const menu = page.getByRole("menu", { name: "Link actions" });
+  assert.equal(await page.getByRole("button", { name: /Results/ }).count(), 0);
+  await open.press("Enter");
+  await menu.waitFor();
+  assert.deepEqual(await page.evaluate(() => window.__opens), []);
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+  assert.ok(await open.evaluate(node => node === document.activeElement));
+  await open.click();
+  await menu.getByRole("menuitem", { name: "Copy link" }).click();
+  assert.equal(await page.evaluate(() => window.__copied), url);
+  assert.deepEqual(await page.evaluate(() => window.__opens), []);
+  await open.click({ modifiers: ["Control"] });
+  await menu.getByRole("menuitem", { name: "Open in Codara browser" }).click();
+  await menu.waitFor({ state: "hidden" });
+  assert.deepEqual(await page.evaluate(() => window.__opens), [["studio", url]]);
+  await open.click();
+  await menu.getByRole("menuitem", { name: "Open in default browser" }).click();
+  await menu.waitFor({ state: "hidden" });
+  assert.deepEqual(await page.evaluate(() => window.__opens), [["studio", url], ["system", url]]);
+  await page.close();
+});
+
+test("Results compares local images, copies the checked path and follows the original request", async (browser, directory) => {
+  const turns = [
+    exchange("old", "Show the old layout.", "Saved `old.png`.", now - 7 * MIN),
+    exchange("new", "Align the logo.", "Updated ![logo](new.png). Live https://preview.example.org/\nSee `missing.md`.", now - 4 * MIN),
+  ];
+  const page = await openPage(browser, directory, [{ ...pane("a", turns), runtime: "codex" }, pane("b", B)],
+    { [JSON.stringify(["ws-1", "codex", "session-a"])]: now - 30 * MIN });
+  page.setDefaultTimeout(5000);
+  await page.evaluate(() => {
+    window.__requests = [];
+    window.spark.catchUp.resultFile = async (id, cwd, target, preview) => {
+      window.__requests.push([id, cwd, target, preview]);
+      if (target === "missing.md") return null;
+      return { path: "/tmp/fake-home/demo/" + target, image: document.createElement("canvas").toDataURL() };
+    };
+    window.spark.openExternal = async href => { window.__external = href; };
+    window.addEventListener("spark:open-file", event => { window.__file = event.detail.path; });
+  });
+  await page.getByText("Codex · Local · Release · topic").waitFor();
+  await page.locator(".catch-up__missed summary").click();
+  await page.locator(".catch-up__missed p").first().waitFor();
+  assert.deepEqual(await page.evaluate(() => window.__requests), []);
+  await page.getByRole("button", { name: /1 image · 1 report/ }).click();
+  const drawer = page.getByRole("dialog", { name: "Results" });
+  await drawer.getByText("Unavailable paths · 1").waitFor();
+  assert.equal(await drawer.getByText("missing.md", { exact: true }).first().isVisible(), false);
+  await drawer.locator("summary").click();
+  assert.equal(await drawer.locator("details").getByRole("button", { name: "Open" }).count(), 0);
+  assert.equal(await drawer.locator("details").getByRole("button", { name: "Copy path" }).count(), 1);
+  assert.match(await drawer.getAttribute("class"), /spark-glass--strong spark-overlay-surface/);
+  const request = drawer.getByRole("button", { name: "Request", exact: true });
+  assert.equal(await request.textContent(), "Align the logo.");
+  await request.click();
+  const selected = drawer.getByRole("option", { selected: true });
+  assert.match(await selected.textContent(), /^Align the logo\./);
+  await selected.press("Escape");
+  assert.equal(await request.getAttribute("aria-expanded"), "false");
+  assert.equal(await request.evaluate(element => element === document.activeElement), true);
+  assert.equal(await page.evaluate(() => window.__external), undefined);
+  await drawer.getByRole("button", { name: "Compare" }).click();
+  await drawer.locator("img").nth(1).waitFor();
+  assert.deepEqual(await drawer.locator("img").evaluateAll(nodes => nodes.map(node => node.alt)), ["old.png", "new.png"]);
+  const cards = await drawer.locator("article").evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()));
+  assert.ok(cards[0].right < cards[1].left);
+  await drawer.getByRole("button", { name: "Copy path" }).last().click();
+  assert.equal(await page.evaluate(() => window.__copied), "/tmp/fake-home/demo/new.png");
+  await drawer.getByRole("button", { name: "Open" }).first().click();
+  await drawer.waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => window.__file), "/tmp/fake-home/demo/old.png");
+  assert.deepEqual(await page.evaluate(() => window.__requests.at(-1)), ["ws-1", null, "old.png", false]);
+  await page.getByRole("button", { name: /1 image · 1 report/ }).click();
+  await drawer.getByRole("button", { name: "Compare" }).waitFor();
+  await page.evaluate(() => window.__focus("pane-b"));
+  await drawer.waitFor({ state: "detached" });
+  assert.equal(await page.getByRole("button", { name: /1 image · 1 report/ }).count(), 0);
+  await page.close();
+});
+
+test("picking a page clears only its open request, and dismissing another sends no reply", async (browser, directory) => {
+  const url = "https://example.test/preview?run=1";
+  const page = await openPage(browser, directory, [pane("a", [], [
+    { ...ASK, key: "visit", text: "Open " + url },
+    { ...ASK, key: "review", text: "Open " + url + " and approve the release." },
+  ])]);
+  const moves = page.getByTestId("catch-up-move");
+  await moves.last().waitFor();
+  await page.evaluate(url => {
+    window.__pick("other", { kind: "preview", url });
+    window.__pick("ws-1", { kind: "preview", url: url + "2" });
+  }, url);
+  assert.equal(await page.evaluate(() => window.__dismissed), undefined);
+  await moves.first().hover();
+  await page.evaluate(url => window.__pick("ws-1", { kind: "preview", url }), url);
+  await moves.filter({ hasText: "approve" }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll(".catch-up__move").length === 1);
+  assert.deepEqual(await page.evaluate(() => window.__dismissed), ["ws-1", { paneId: "pane-a", key: "visit" }]);
+  await page.getByRole("button", { name: "Dismiss reminder" }).click();
+  await moves.waitFor({ state: "hidden" });
+  assert.deepEqual(await page.evaluate(() => window.__reveals), []);
+  await page.close();
+});
+
+test("a pin copies only the displayed literal on click and dismisses without sending input", async (browser, directory) => {
+  const pin = { key: "pin:one", kind: "snippet", text: "Run the focused checks", copy: "npm test -- catch-up\n  # local only" };
+  const page = await openPage(browser, directory, [{ ...pane("a", A, [ASK]), title: "Release checks", pin }, { ...pane("b", B), title: "Parser cleanup" }]);
+  const card = page.getByTestId("catch-up-pin");
+  await card.waitFor({ timeout: 5_000 });
+  assert.equal(await card.locator("pre").textContent(), pin.copy);
+  assert.equal(await page.evaluate(() => window.__copied), undefined);
+  if (process.env.CATCH_UP_SHOTS) {
+    await page.addStyleTag({ path: path.join(ROOT, "src/renderer/src/styles.css") });
+    await page.addStyleTag({ content: "#root { background:var(--panel); }" });
+    await page.locator("#root").screenshot({ path: path.join(process.env.CATCH_UP_SHOTS, "session.png") });
+  }
+  const height = await card.evaluate((node) => node.offsetHeight);
+  await card.getByRole("button", { name: "Copy text", exact: true }).click();
+  assert.equal(await page.evaluate(() => window.__copied), pin.copy);
+  await card.getByRole("button", { name: "Copied", exact: true }).waitFor({ timeout: 5_000 });
+  assert.equal(await card.evaluate((node) => node.offsetHeight), height, "copying must not push the pin under the status strip");
+  await card.getByRole("button", { name: "Dismiss" }).click();
+  await card.waitFor({ state: "detached", timeout: 5_000 });
+  assert.deepEqual(await page.evaluate(() => window.__dismissed), ["ws-1", { paneId: "pane-a", key: pin.key }]);
+  assert.deepEqual(await page.evaluate(() => window.__reveals), []);
+  await page.evaluate(() => window.__focus(null));
+  await page.getByTestId("catch-up-overview").waitFor({ timeout: 5_000 });
+  if (process.env.CATCH_UP_SHOTS) await page.locator("#root").screenshot({ path: path.join(process.env.CATCH_UP_SHOTS, "overview.png") });
   await page.close();
 });
 
@@ -340,8 +594,7 @@ test("nothing needs him: the calm card, and the header alone with no agent tab y
   const page = await openPage(browser, directory, [pane("a", [])]);
   await page.locator('[data-testid="catch-up-calm"]', { hasText: "Nothing needs you in this tab." }).waitFor({ timeout: 5_000 });
   await page.evaluate(() => window.__focus("pane-editor"));
-  // pane-a was focused: it stays.
-  await page.locator('[data-testid="catch-up-scope"]').waitFor({ timeout: 5_000 });
+  await page.getByText("Nothing new").waitFor({ timeout: 5_000 });
   await page.close();
   const none = await browser.newPage();
   await none.addInitScript(fakeSpark);
@@ -399,13 +652,13 @@ test("pressing a prompt, an answer, a + New line or an ask asks that pane's term
   await page.locator('[data-testid="catch-up-prompt"]', { hasText: "Is the cache per user?" }).click();
   const hint = page.locator('[data-testid="catch-up-hint"]');
   await hint.waitFor({ timeout: 5_000 });
-  assert.equal(await hint.textContent(), "No longer in the terminal");
+  assert.equal(await hint.textContent(), "No unique match in this view. Search sessions");
   assert.equal(await page.locator('[data-testid="catch-up-exchange"]').nth(1).locator('[data-testid="catch-up-hint"]').count(), 1);
   await hint.waitFor({ state: "detached", timeout: 6_000 });
   // A full-screen agent (Claude Code) keeps what scrolled up inside itself: the hint says where to look.
   await page.evaluate(() => (window.__revealFound = "off-screen"));
   await page.locator('[data-testid="catch-up-prompt"]', { hasText: "Is the cache per user?" }).click();
-  assert.equal(await hint.textContent(), "Not on screen: scroll up in the terminal");
+  assert.equal(await hint.textContent(), "No unique match in this view. Search sessions");
   await hint.waitFor({ state: "detached", timeout: 6_000 });
   // The other tab: its own pane.
   await page.evaluate(() => window.__focus("pane-b"));
@@ -414,13 +667,32 @@ test("pressing a prompt, an answer, a + New line or an ask asks that pane's term
   await page.close();
 });
 
+test("the focused SSH pane shows its host, usage and request without approval controls", async (browser, directory) => {
+  const page = await openPage(browser, directory, [pane("a", A)]);
+  await page.evaluate(() => {
+    window.spark.paneChat = { read: async t => t.remote && t.sessionId === null && ({
+      messages: [{ role: "assistant", text: "Ready to review." }], state: "blocked",
+      remote: { host: "devbox", usage: "100 input · 20 output tokens", question: "Allow edits?", updated: Date.now() },
+    }) };
+    window.__focus("away", [{ kind: "terminal", id: "remote", title: "Work", root: {
+      kind: "leaf", paneId: "away", cwd: "ssh://devbox/tmp/fake-home/demo", worker: { source: "manual", runtime: "codex" },
+    } }]);
+  });
+  const brief = page.locator(".remote-chat-brief");
+  await brief.getByText("Allow edits?", { exact: false }).waitFor({ timeout: 5000 });
+  assert.match(await brief.innerText(), /devbox[\s\S]*Ready to review[\s\S]*20 output tokens/);
+  assert.equal(await brief.locator("button, textarea, input").count(), 0);
+  await page.close();
+});
+
 test("a link in an answer opens and does not scroll the terminal", async (browser, directory) => {
   const linked = [exchange("ask@7", "Where is the release log?", "It is [in the docs](https://example.com/release-log). Read it first.", now - 4 * MIN)];
   const page = await openPage(browser, directory, [pane("a", linked)]);
   const link = page.locator('[data-testid="catch-up-answer"] a', { hasText: "in the docs" });
   await link.waitFor({ timeout: 5_000 });
-  await link.click();
-  await page.waitForTimeout(200);
+  await link.click({ modifiers: ["Control"] });
+  await page.getByRole("menuitem", { name: "Open in Codara browser" }).waitFor({ timeout: 5000 });
+  await page.keyboard.press("Escape");
   assert.deepEqual(await page.evaluate(() => window.__reveals), []);
   await page.close();
 });

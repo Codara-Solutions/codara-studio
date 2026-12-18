@@ -53,6 +53,10 @@ const REF_MAX = 500;
 const AUTHOR_MAX = 40;
 const DONE_SHOWN_IN_MARKDOWN = 20;
 
+export function originConfirmationReason(url: string): string {
+  return `Confirm ${url} as this workspace's origin under its name in the sidebar; until you do, no task here can close.`;
+}
+
 export interface TaskAuthor {
   kind: "agent" | "user" | "gate";
   label: string;
@@ -231,6 +235,7 @@ export function applyTaskEvent(state: TaskListState, event: TaskLogEvent): TaskL
       }
       const next: Task = { ...task, state: event.to, updatedAt: at };
       delete next.needsYouReason;
+      delete next.needsYouFromGate;
       if (event.to === "needs_you") next.needsYouReason = event.reason;
       const failures = fromUser ? 0 : (task.verify?.failures ?? 0);
       if (event.to === "verifying") {
@@ -272,6 +277,7 @@ export function applyTaskEvent(state: TaskListState, event: TaskLogEvent): TaskL
       } else if (event.blocked) {
         next.state = "needs_you";
         next.needsYouReason = event.blocked;
+        next.needsYouFromGate = true;
       } else if (failures >= VERIFY_MAX_FAILURES) {
         next.state = "needs_you";
         next.needsYouReason = event.reason || `The checks failed ${failures} times in a row.`;
@@ -432,6 +438,7 @@ export interface TaskStore {
   paths(workspaceId: string): TaskListPaths;
   read(workspaceId: string): Promise<TaskListState>;
   summary(workspaceId: string): Promise<TaskSummary | null>;
+  releaseOriginWaits(workspaceId: string, recordedUrl: string): Promise<void>;
   addTask(workspaceId: string, input: NewTaskInput, by: TaskAuthor): Promise<Task>;
   updateTask(workspaceId: string, taskId: string, input: TaskUpdateInput, by: TaskAuthor): Promise<TaskUpdateResult>;
   addInboxItem(workspaceId: string, input: NewInboxInput, by: TaskAuthor): Promise<InboxItem>;
@@ -586,6 +593,17 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       const state = await this.read(workspaceId);
       if (!state.tasks.length && !state.inbox.length) return null;
       return summarizeTasks(state.tasks, state.inbox, now());
+    },
+    releaseOriginWaits(workspaceId, recordedUrl) {
+      return enqueue(workspaceId, async () => {
+        const state = await load(workspaceId);
+        const reason = originConfirmationReason(recordedUrl);
+        const moves: TaskLogEventBody[] = state.tasks
+          .filter(task => task.state === "needs_you" && task.needsYouFromGate && task.needsYouReason === reason)
+          .map(task => ({ type: "task.moved", taskId: task.id, to: "ready" }));
+        // Confirming the repository does not authorize running checks or closing the task.
+        if (moves.length) await commit(workspaceId, moves, { kind: "gate", label: "Origin confirmed" });
+      });
     },
     addTask(workspaceId, input, by) {
       return enqueue(workspaceId, async () => {

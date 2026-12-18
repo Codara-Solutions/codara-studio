@@ -67,7 +67,7 @@ function main() {
     ),
     "utf8",
   );
-  assert.match(workQueue, /Start worktree/);
+  assert.match(workQueue, /Draft in Chat/);
   assert.match(workspaceRail, /label="Create isolated worktree…"/);
   assert.match(
     createCopyDialog,

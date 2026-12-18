@@ -204,6 +204,11 @@ async function main() {
     const tools = spawnSync(cora, ["tool", "list"], { encoding: "utf8", env: { PATH: process.env.PATH, CODARA_HOME_DIR: TMP } });
     assert.equal(tools.status, 0, tools.stderr);
     assert.match(tools.stdout, /^codara_preview_snapshot +Read the page/m, "`cora tool list` lists the browser tools");
+    const inbox = spawnSync(path.join(dir, "codara-tool"), ["help", "session_inbox"], {
+      encoding: "utf8", env: { PATH: process.env.PATH, CODARA_HOME_DIR: TMP },
+    });
+    assert.equal(inbox.status, 0, inbox.stderr);
+    assert.match(inbox.stdout, /codara_session_inbox[\s\S]*codara_session_list_all[\s\S]*--target/);
   }
 
   const env2 = { PATH: ["/usr/bin", dir, "/bin"].join(path.delimiter) };

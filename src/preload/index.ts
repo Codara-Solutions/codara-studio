@@ -1,4 +1,9 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
+import type { ProjectAction, ProjectCatalog, ProjectDocuments, ProjectResult, TeamProject } from "@shared/project-catalog";
+import { scopedEvents, type EventScope } from "@shared/live-events";
+import type { DiscardCheckpoint } from "@shared/git-discard-checkpoints";
+import type { ActionsCommand, ActionsWatch } from "@shared/actions-watch";
+import type { PiProviderEdit, PiProviderList, PiProviderTarget } from "@shared/pi-providers";
 import type {
   CodaraBoxConnectInfoResult,
   CodaraBoxesListResult,
@@ -26,6 +31,7 @@ import type {
   GitHubMergeResult,
   GitHubPullRequestDetails,
   GitHubWorkspaceStatus,
+  GitHubWebhookStatus,
   GitHubWorkQueueStatus,
   StartGitHubIssueInput,
   StartGitHubIssueResult,
@@ -47,6 +53,11 @@ import type { MoneyRate } from "@shared/money";
 import type { NativeCliShellProfileLeftover } from "@shared/native-cli-shell-leftover";
 import type { ClaudeFollowStatus } from "@shared/claude-follow";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "@shared/agent-delivery";
+import type { PaneChatInfo, PaneChatInfoTarget } from "@shared/pane-chat-info";
+import type { PaneChatAction, PaneChatChild, PaneChatDelegate, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
+import type { PaneChatDiscoveryTarget, PaneChatEntry } from "@shared/pane-chat-discovery";
+import type { PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
+import type { PaneChatTask, PaneChatTaskStop } from "@shared/pane-chat-tasks";
 import { agentBoardApi } from "./areas/agent-board";
 import { catchUpApi } from "./areas/catch-up";
 import { sessionRelayApi } from "./areas/session-relay";
@@ -78,16 +89,8 @@ import { worktreeSetupApi } from "./areas/worktree-setup";
 import { workerFeedApi } from "./areas/worker-feed";
 import { portsApi } from "./areas/ports";
 import { shareApi } from "./areas/share";
-import type {
-  CoraMemoryItem,
-  MemoryItemKind,
-  MemoryItemPatch,
-  MemoryItemScope,
-  MemoryItemsView,
-  MemoryLearningSettings,
-} from "@shared/memory-items";
 import type { SshKeyImportResult, SshKeyInfo } from "@shared/ssh-keys";
-import type { MachinesSnapshot } from "@shared/machines";
+import type { MachineAttachment, MachineFolder, MachinesSnapshot } from "@shared/machines";
 import type { UsageSummary, UsageSummaryInput } from "@shared/usage-analytics";
 import type { UsageForecastReport } from "@shared/usage-forecast";
 import type {
@@ -105,6 +108,7 @@ import type {
   CancelQueuedMessageResult,
   AgentAssetDeleteResult,
   AgentAssetInstallResult,
+  TerminalAgentRuntime,
   AgentAssetInventory,
   AgentMcpSaveResult,
   AgentMcpServerDetail,
@@ -137,12 +141,6 @@ import type {
   RunBoardChangedPayload,
   RunBoardUpdateInput,
   RunBoardUpdateResult,
-  CoraMemoryScope,
-  CoraMemoryStatus,
-  CoraProfile,
-  CoraProfileCreateInput,
-  CoraProfileDeleteResult,
-  CoraProfileDocumentView,
   CreateEntryInput,
   CreateStepInput,
   CreateRunInput,
@@ -200,6 +198,7 @@ import type {
   PiSubscriptionAddAccountInput,
   PiRuntimeInstallEvent,
   PiSubscriptionAuthEvent,
+  PiAutomationModel,
   PiCatalogModel,
   WorkerModelCatalog,
   PiSubscriptionDeleteAccountInput,
@@ -318,6 +317,12 @@ interface AgentSessionStartRecord {
   timestamp: string;
 }
 
+function onPayload<T>(channel: string, handler: (value: T) => void): () => void {
+  const listener = (_event: Electron.IpcRendererEvent, value: T) => handler(value);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.off(channel, listener);
+}
+
 const api = {
   onboarding: {
     load: (): Promise<import("@shared/onboarding").OnboardingProgress> => ipcRenderer.invoke("onboarding:load"),
@@ -332,20 +337,12 @@ const api = {
     // Main-side clients such as the `cora` CLI can create a workspace while
     // the renderer is already open. Push the authoritative state immediately
     // so the new Cora session appears without requiring an app restart.
-    onChanged: (handler: (state: AppState) => void): (() => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, state: AppState) => handler(state);
-      ipcRenderer.on("state:changed", listener);
-      return () => ipcRenderer.off("state:changed", listener);
-    },
+    onChanged: (handler: (state: AppState) => void) => onPayload("state:changed", handler),
   },
   workspace: {
     // An agent created or removed a worktree through the Codara Studio MCP.
     // The rail itself follows state:changed; this only carries the toast.
-    onAgentEvent: (handler: (event: AgentWorktreeEvent) => void): (() => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, payload: AgentWorktreeEvent) => handler(payload);
-      ipcRenderer.on("workspace:agentEvent", listener);
-      return () => ipcRenderer.off("workspace:agentEvent", listener);
-    },
+    onAgentEvent: (handler: (event: AgentWorktreeEvent) => void) => onPayload("workspace:agentEvent", handler),
   },
   settings: {
     load: (): Promise<AppSettings> => ipcRenderer.invoke("settings:load"),
@@ -443,12 +440,8 @@ const api = {
     // Re-sends this window's open sign-in as events; resolves to its request.
     resumeLogin: (): Promise<PiSubscriptionProfileLoginRequest | null> =>
       ipcRenderer.invoke("pi-subscriptions:resume-login"),
-    onEvent: (handler: (event: PiSubscriptionAuthEvent) => void): (() => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, authEvent: PiSubscriptionAuthEvent) =>
-        handler(authEvent);
-      ipcRenderer.on("pi-subscriptions:event", listener);
-      return () => ipcRenderer.off("pi-subscriptions:event", listener);
-    },
+    onEvent: (handler: (event: PiSubscriptionAuthEvent) => void) =>
+      onPayload("pi-subscriptions:event", handler),
     installRuntime: (): Promise<PiSubscriptionOverview> =>
       ipcRenderer.invoke("pi-runtime:install"),
     usage: (force = false): Promise<PiUsageOverview> =>
@@ -461,12 +454,18 @@ const api = {
     // back to its curated rows instead of failing to render.
     catalog: (force = false): Promise<PiCatalogModel[]> =>
       ipcRenderer.invoke("pi-models:catalog", { force }).catch(() => []),
-    onRuntimeInstallEvent: (handler: (event: PiRuntimeInstallEvent) => void): (() => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, installEvent: PiRuntimeInstallEvent) =>
-        handler(installEvent);
-      ipcRenderer.on("pi-runtime:install-event", listener);
-      return () => ipcRenderer.off("pi-runtime:install-event", listener);
-    },
+    onRuntimeInstallEvent: (handler: (event: PiRuntimeInstallEvent) => void) =>
+      onPayload("pi-runtime:install-event", handler),
+  },
+  piProviders: {
+    automationModels: (): Promise<PiAutomationModel[]> => ipcRenderer.invoke("pi-providers:automation-models"),
+    google: (action: import("@shared/pi-google").PiGoogleAction): Promise<import("@shared/pi-google").PiGoogleState> =>
+      ipcRenderer.invoke("pi-providers:google", action),
+    list: (): Promise<PiProviderList> => ipcRenderer.invoke("pi-providers:list"),
+    refresh: (input: PiProviderTarget): Promise<PiProviderList> =>
+      ipcRenderer.invoke("pi-providers:refresh", input),
+    edit: (input: PiProviderEdit & { confirmed: true }): Promise<PiProviderList> =>
+      ipcRenderer.invoke("pi-providers:edit", input),
   },
   workerModels: {
     catalog: (force = false): Promise<WorkerModelCatalog> =>
@@ -507,7 +506,7 @@ const api = {
         }
         throw err;
       }),
-    installAsset: (id: string, target: "claude" | "codex" | "grok"): Promise<AgentAssetInstallResult> =>
+    installAsset: (id: string, target: TerminalAgentRuntime): Promise<AgentAssetInstallResult> =>
       ipcRenderer.invoke("agents:installAsset", { id, target }).catch((err: unknown) => {
         if (isMissingIpcHandlerError(err, "agents:installAsset")) {
           return { ok: false, installed: [], error: "Restart Codara to enable installing to another runtime." };
@@ -598,125 +597,23 @@ const api = {
         throw err;
       }),
   },
-  // Cora's writable memory files. Reads and mutations both resolve to the
-  // fresh status pair for both tiers, so a toggle or a clear needs no follow-up
-  // read. Content is edited in the editor, not through this bridge.
-  // `profileId` picks whose memory; leaving it out means the default profile
-  // for new chats.
-  memory: {
-    get: (workspaceId: string | null, profileId?: string): Promise<CoraMemoryStatus> =>
-      ipcRenderer.invoke("memory:get", { workspaceId, profileId }),
-    setEnabled: (
-      scope: CoraMemoryScope,
-      workspaceId: string | null,
-      enabled: boolean,
-      profileId?: string,
-    ): Promise<CoraMemoryStatus> =>
-      ipcRenderer.invoke("memory:setEnabled", { scope, workspaceId, enabled, profileId }),
-    clear: (
-      scope: CoraMemoryScope,
-      workspaceId: string | null,
-      includeUserLines: boolean,
-      profileId?: string,
-    ): Promise<CoraMemoryStatus> =>
-      ipcRenderer.invoke("memory:clear", { scope, workspaceId, includeUserLines, profileId }),
-    ensureFile: (
-      scope: CoraMemoryScope,
-      workspaceId: string | null,
-      profileId?: string,
-    ): Promise<string> =>
-      ipcRenderer.invoke("memory:ensureFile", { scope, workspaceId, profileId }),
-    // What Cora learned by itself, under the two files. Each mutation
-    // resolves to the fresh view.
-    items: (workspaceId: string | null, profileId?: string): Promise<MemoryItemsView> =>
-      ipcRenderer.invoke("memory:items", { workspaceId, profileId }),
-    updateItem: (
-      workspaceId: string | null,
-      id: string,
-      patch: MemoryItemPatch,
-      profileId?: string,
-    ): Promise<MemoryItemsView> =>
-      ipcRenderer.invoke("memory:items:update", { workspaceId, id, patch, profileId }),
-    deleteItem: (workspaceId: string | null, id: string, profileId?: string): Promise<MemoryItemsView> =>
-      ipcRenderer.invoke("memory:items:delete", { workspaceId, id, profileId }),
-    addItem: (
-      workspaceId: string | null,
-      input: { scope: MemoryItemScope; kind?: MemoryItemKind; text: string },
-      profileId?: string,
-    ): Promise<MemoryItemsView> =>
-      ipcRenderer.invoke("memory:items:add", { workspaceId, profileId, ...input }),
-    setLearning: (
-      workspaceId: string | null,
-      patch: Partial<MemoryLearningSettings>,
-      profileId?: string,
-    ): Promise<MemoryItemsView> =>
-      ipcRenderer.invoke("memory:learning:set", { workspaceId, patch, profileId }),
-    clearRunHistory: (workspaceId: string, profileId?: string): Promise<MemoryItemsView> =>
-      ipcRenderer.invoke("memory:runHistory:clear", { workspaceId, profileId }),
-    runItems: (runId: string): Promise<{ profileId: string; items: CoraMemoryItem[] }> =>
-      ipcRenderer.invoke("memory:runItems", { runId }),
-    onItemsChanged: (handler: (event: { profileId: string }) => void): (() => void) => {
-      const listener = (_event: unknown, payload: { profileId: string }) => handler(payload);
-      ipcRenderer.on("memory:items-changed", listener);
-      return () => ipcRenderer.off("memory:items-changed", listener);
-    },
-  },
-  coraProfiles: {
-    onChanged: (handler: () => void): (() => void) => {
-      const listener = () => handler();
-      ipcRenderer.on("cora-profiles:changed", listener);
-      return () => ipcRenderer.off("cora-profiles:changed", listener);
-    },
-    list: (): Promise<CoraProfile[]> => ipcRenderer.invoke("cora-profiles:list"),
-    create: (input: CoraProfileCreateInput): Promise<CoraProfile[]> =>
-      ipcRenderer.invoke("cora-profiles:create", input),
-    use: (reference: string): Promise<CoraProfile[]> =>
-      ipcRenderer.invoke("cora-profiles:use", reference),
-    delete: (reference: string): Promise<CoraProfileDeleteResult> =>
-      ipcRenderer.invoke("cora-profiles:delete", reference),
-    readDocument: (reference: string): Promise<CoraProfileDocumentView> =>
-      ipcRenderer.invoke("cora-profiles:readDocument", reference),
-    saveDocument: (
-      reference: string,
-      revision: string,
-      content: string,
-    ): Promise<CoraProfileDocumentView> =>
-      ipcRenderer.invoke("cora-profiles:saveDocument", { reference, revision, content }),
-  },
   preferences: {
     load: (): Promise<AppPreferences> => ipcRenderer.invoke("preferences:load"),
     set: <K extends PrefKey>(
       key: K,
       value: AppPreferences[K],
     ): Promise<AppPreferences> => ipcRenderer.invoke("preferences:set", { key, value }),
-    onChanged: (handler: PreferencesChangeHandler): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, change: PreferencesChange) =>
-        handler(change);
-      ipcRenderer.on("preferences:changed", listener);
-      return () => ipcRenderer.off("preferences:changed", listener);
-    },
+    onChanged: (handler: PreferencesChangeHandler): (() => void) => onPayload("preferences:changed", handler),
   },
   // Renderer surface of the unified notifications pipeline: the two
   // renderer-side delivery channels (in-app toast + embedded sound clip),
   // the click-routing target push ("notify:focus", fired by native
   // notification clicks for every kind), and the notification-center store.
   notifications: {
-    onInAppNotification: (handler: InAppNotificationHandler): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        payload: NotifyEvent,
-      ) => handler(payload);
-      ipcRenderer.on("notification:in-app", listener);
-      return () => ipcRenderer.off("notification:in-app", listener);
-    },
-    onNotificationSound: (handler: NotificationSoundHandler): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        info: { kind: NotificationSoundKind },
-      ) => handler(info);
-      ipcRenderer.on("notification:sound", listener);
-      return () => ipcRenderer.off("notification:sound", listener);
-    },
+    actions: (cmd: ActionsCommand): Promise<ActionsWatch[]> => ipcRenderer.invoke("notify:actions", cmd),
+    onActionsChanged: (handler: () => void): (() => void) => onPayload("notify:actionsChanged", handler),
+    onInAppNotification: (handler: InAppNotificationHandler): (() => void) => onPayload("notification:in-app", handler),
+    onNotificationSound: (handler: NotificationSoundHandler): (() => void) => onPayload("notification:sound", handler),
     // Where a clicked notification should navigate. Main sends this after
     // focusing the window (native-notification clicks); the renderer's
     // single routing listener dispatches on the target type. entryId is the
@@ -775,6 +672,12 @@ const api = {
     // markers without touching the orchestration shell list.
     integratedDefault: (): Promise<ShellInfo> =>
       ipcRenderer.invoke("shells:integratedDefault"),
+  },
+  projects: {
+    documents: (cwd: string): Promise<ProjectDocuments | null> => ipcRenderer.invoke("projects:documents", cwd),
+    list: (): Promise<ProjectCatalog> => ipcRenderer.invoke("projects:list"),
+    prepare: (project: TeamProject, action?: ProjectAction, attach?: boolean): Promise<ProjectResult> =>
+      ipcRenderer.invoke("projects:prepare", project, action, attach),
   },
   dialog: {
     openDirectory: (defaultPath?: string): Promise<string | null> =>
@@ -903,11 +806,7 @@ const api = {
     revealInOS: (path: string): Promise<void> => ipcRenderer.invoke("fs:revealInOS", path),
     // Opens the file in the system's app for its type; main refuses anything that could run.
     openInDefaultApp: (path: string): Promise<OpenInAppResult> => ipcRenderer.invoke("fs:openInDefaultApp", path),
-    onChanged: (handler: FsChangeHandler): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, event: FsChangeEvent) => handler(event);
-      ipcRenderer.on("fs:changed", listener);
-      return () => ipcRenderer.off("fs:changed", listener);
-    },
+    onChanged: (handler: FsChangeHandler) => onPayload("fs:changed", handler),
   },
   git: {
     status: (cwd: string): Promise<GitStatus> => ipcRenderer.invoke("git:status", cwd),
@@ -936,6 +835,11 @@ const api = {
     /** Deletes a folded folder's new files, only if they are still exactly `files`. */
     discardFolder: (cwd: string, dir: string, files: string[]): Promise<GitOpResult> =>
       ipcRenderer.invoke("git:discardFolder", { cwd, dir, files }),
+    hasDiscardCheckpointTool: (): Promise<boolean> => ipcRenderer.invoke("git:hasDiscardCheckpointTool"),
+    listDiscardCheckpoints: (cwd: string): Promise<DiscardCheckpoint[] | null> =>
+      ipcRenderer.invoke("git:listDiscardCheckpoints", cwd),
+    restoreDiscardCheckpoint: (cwd: string, id: string): Promise<GitOpResult> =>
+      ipcRenderer.invoke("git:restoreDiscardCheckpoint", cwd, id),
     commit: (cwd: string, message: string, amend?: boolean): Promise<GitOpResult> =>
       ipcRenderer.invoke("git:commit", { cwd, message, amend }),
     generateCommitMessage: (cwd: string): Promise<GitCommitMessageResult> =>
@@ -945,14 +849,7 @@ const api = {
     fetch: (cwd: string): Promise<GitOpResult> => ipcRenderer.invoke("git:fetch", cwd),
     // Main→renderer push: the background auto-fetcher moved remote refs for
     // the listed workspace roots (see git-auto-fetch.ts).
-    onRemoteUpdated: (
-      handler: (payload: GitRemoteUpdatedPayload) => void,
-    ): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, payload: GitRemoteUpdatedPayload) =>
-        handler(payload);
-      ipcRenderer.on("git:remote-updated", listener);
-      return () => ipcRenderer.off("git:remote-updated", listener);
-    },
+    onRemoteUpdated: (handler: (payload: GitRemoteUpdatedPayload) => void) => onPayload("git:remote-updated", handler),
     undoLastCommit: (cwd: string): Promise<GitOpResult> =>
       ipcRenderer.invoke("git:undoLastCommit", cwd),
     checkout: (cwd: string, ref: string): Promise<GitOpResult> =>
@@ -1066,6 +963,8 @@ const api = {
       ipcRenderer.invoke("git:resolveConflict", { cwd, path, side }),
   },
   github: {
+    webhookStatus: (): Promise<GitHubWebhookStatus> => ipcRenderer.invoke("github:webhookStatus"),
+    copyWebhookSecret: (key: string): Promise<boolean> => ipcRenderer.invoke("github:copyWebhookSecret", key),
     workQueue: (
       sourceWorkspaceId: string,
       refresh = false,
@@ -1166,17 +1065,18 @@ const api = {
       ipcRenderer.invoke("orchestration:launchWorkerAttempt", input),
     readWorkerReport: (path: string): Promise<WorkerReport | null> =>
       ipcRenderer.invoke("orchestration:readWorkerReport", path),
-    // refuseLive: refuse a run that is working or that a Loom still holds (the session picker's cleanup).
+    // refuseLive: refuse a run that is working or that a Loom still holds.
     deleteRun: (runId: string, options?: { refuseLive?: boolean }): Promise<void> =>
       ipcRenderer.invoke("orchestration:deleteRun", runId, options),
     // Main coalesces token-cadence stream events into one IPC message on
     // "orchestration:events-batch" (see event-log.ts broadcast). Fan it back out
     // one event at a time, in journal order, so subscribers keep the same
     // per-event contract regardless of how the events crossed the boundary.
-    onEvent: (handler: OrchestrationEventHandler): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, event: SparkEvent) => handler(event);
+    onEvent: (handler: OrchestrationEventHandler, scope?: EventScope): (() => void) => {
+      const receive = scopedEvents(handler, scope);
+      const listener = (_e: Electron.IpcRendererEvent, event: SparkEvent) => receive(event);
       const batchListener = (_e: Electron.IpcRendererEvent, events: SparkEvent[]) => {
-        for (const event of events) handler(event);
+        for (const event of events) receive(event);
       };
       ipcRenderer.on("orchestration:event", listener);
       ipcRenderer.on("orchestration:events-batch", batchListener);
@@ -1198,12 +1098,8 @@ const api = {
     update: (
       input: RunBoardUpdateInput & { workspaceCwd?: string },
     ): Promise<RunBoardUpdateResult> => ipcRenderer.invoke("board:update", input),
-    onChanged: (handler: (payload: RunBoardChangedPayload) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, payload: RunBoardChangedPayload) =>
-        handler(payload);
-      ipcRenderer.on("board:changed", listener);
-      return () => ipcRenderer.off("board:changed", listener);
-    },
+    onChanged: (handler: (payload: RunBoardChangedPayload) => void) =>
+      onPayload("board:changed", handler),
   },
   // Scheduler registry: cron-style jobs that enqueue autopilot runs on a
   // schedule. Channels registered in main (T4); backed by the scheduler
@@ -1279,6 +1175,22 @@ const api = {
     deliver: (request: AgentDeliveryRequest): Promise<AgentDeliveryResult> =>
       ipcRenderer.invoke("agent:deliver", request),
   },
+  paneChat: {
+    children: (target: PaneChatTarget): Promise<PaneChatChild[]> => ipcRenderer.invoke("paneChat:children", target),
+    inspectChild: (target: PaneChatTarget, id: string): Promise<string[]> => ipcRenderer.invoke("paneChat:inspectChild", target, id),
+    delegateDefaults: (runtime: PaneChatDelegate["runtime"]): Promise<Pick<PaneChatDelegate, "model" | "effort">> =>
+      ipcRenderer.invoke("paneChat:delegateDefaults", runtime),
+    delegateIdentity: (target: PaneChatTarget): Promise<string | null> => ipcRenderer.invoke("paneChat:delegateIdentity", target),
+    delegate: (input: PaneChatDelegate): Promise<string | null> => ipcRenderer.invoke("paneChat:delegate", input),
+    info: (target: PaneChatInfoTarget): Promise<PaneChatInfo | null> => ipcRenderer.invoke("paneChat:info", target),
+    read: (target: PaneChatTarget): Promise<PaneChatSnapshot> => ipcRenderer.invoke("paneChat:read", target),
+    act: (action: PaneChatAction): Promise<string | null> => ipcRenderer.invoke("paneChat:act", action),
+    discover: (target: PaneChatDiscoveryTarget): Promise<PaneChatEntry[]> => ipcRenderer.invoke("paneChat:discover", target),
+    models: (target: PaneChatModelTarget): Promise<PaneChatModels> => ipcRenderer.invoke("paneChat:models", target),
+    applyModel: (change: PaneChatModelChange): Promise<string | null> => ipcRenderer.invoke("paneChat:applyModel", change),
+    tasks: (target: PaneChatInfoTarget): Promise<PaneChatTask[]> => ipcRenderer.invoke("paneChat:tasks", target),
+    stopTask: (target: PaneChatTaskStop): Promise<string | null> => ipcRenderer.invoke("paneChat:stopTask", target),
+  },
   pty: {
     spawn: (args: {
       id: string;
@@ -1288,6 +1200,7 @@ const api = {
       rows: number;
       env?: Record<string, string>;
       startupCommand?: string;
+      machineAttachment?: MachineAttachment;
       nativeCodexProfileId?: string;
       nativeClaudeProfileId?: string;
       nativeGrokProfileId?: string;
@@ -1461,12 +1374,7 @@ const api = {
       ipcRenderer.invoke("agentSession:latestStart", { paneId }),
     // Live SessionStart events, fired as Claude sessions start / resume /
     // clear inside Codara panes. Returns an unsubscribe.
-    onStarted: (handler: (rec: AgentSessionStartRecord) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, rec: AgentSessionStartRecord) =>
-        handler(rec);
-      ipcRenderer.on("agentSession:started", listener);
-      return () => ipcRenderer.off("agentSession:started", listener);
-    },
+    onStarted: (handler: (rec: AgentSessionStartRecord) => void) => onPayload("agentSession:started", handler),
   },
   terminalState: {
     /**
@@ -1496,14 +1404,15 @@ const api = {
         tabId: string;
         tabTitle: string;
         excluded: boolean;
+        catchUpSession?: import("@shared/catch-up").CatchUpSession | null;
         runtimeHint?: "claude" | "codex" | "grok" | "pi" | "antigravity" | null;
       }>;
     }): Promise<TerminalAgentStatePayload[]> => ipcRenderer.invoke("terminalNotify:sync", input),
     // Level-triggered recovery for renderer reload/cold hydration. Live events
     // stay the fast path; this snapshot repairs any transition emitted before
     // the listener or restored worker chip existed.
-    snapshot: (): Promise<TerminalAgentStatePayload[]> =>
-      ipcRenderer.invoke("terminalNotify:snapshot"),
+    snapshot: (paneId?: string): Promise<TerminalAgentStatePayload[]> =>
+      ipcRenderer.invoke("terminalNotify:snapshot", paneId),
     // Fires alongside every terminal-agent alert (regardless of channel
     // settings) so the workspace rail can mark the owning workspace as
     // needing attention until the user visits the pane's tab.
@@ -1545,11 +1454,7 @@ const api = {
     // Hide the window to the system tray without quitting (close-to-tray).
     setTitleBarTheme: (theme: { color: string; symbolColor: string }): Promise<void> =>
       ipcRenderer.invoke("window:setTitleBarTheme", theme),
-    onStateChanged: (handler: WindowStateHandler): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, state: { maximized: boolean }) => handler(state);
-      ipcRenderer.on("window:state-changed", listener);
-      return () => ipcRenderer.off("window:state-changed", listener);
-    },
+    onStateChanged: (handler: WindowStateHandler) => onPayload("window:state-changed", handler),
     // Fired by the tray menu's "Open Automations" item and the global
     // CommandOrControl+Shift+A accelerator so the renderer can switch to the
     // Automations view. Returns an unsubscribe function.
@@ -1687,34 +1592,16 @@ const api = {
     answerAuthPrompt: (answer: RemoteAuthPromptAnswer): void => {
       ipcRenderer.send("remote:authPromptAnswer", answer);
     },
-    onAuthPrompt: (handler: (request: RemoteAuthPromptRequest) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, request: RemoteAuthPromptRequest) =>
-        handler(request);
-      ipcRenderer.on("remote:authPrompt", listener);
-      return () => ipcRenderer.off("remote:authPrompt", listener);
-    },
-    onStatus: (handler: (status: RemoteConnectionStatus) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, status: RemoteConnectionStatus) =>
-        handler(status);
-      ipcRenderer.on("remote:status", listener);
-      return () => ipcRenderer.off("remote:status", listener);
-    },
+    onAuthPrompt: (handler: (request: RemoteAuthPromptRequest) => void): (() => void) => onPayload("remote:authPrompt", handler),
+    onStatus: (handler: (status: RemoteConnectionStatus) => void): (() => void) => onPayload("remote:status", handler),
     // Which agent CLIs (claude/codex) are installed on the host — used to
     // hint before launching a remote agent terminal.
     answerHostKeyPrompt: (answer: HostKeyPromptAnswer): void => {
       ipcRenderer.send("remote:hostKeyPromptAnswer", answer);
     },
-    onHostKeyPrompt: (handler: (request: HostKeyPromptRequest) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, request: HostKeyPromptRequest) => handler(request);
-      ipcRenderer.on("remote:hostKeyPrompt", listener);
-      return () => ipcRenderer.off("remote:hostKeyPrompt", listener);
-    },
+    onHostKeyPrompt: (handler: (request: HostKeyPromptRequest) => void): (() => void) => onPayload("remote:hostKeyPrompt", handler),
     /** A prompt ended (answered here or in another window, cancelled, or timed out). */
-    onHostKeyPromptClosed: (handler: (requestId: string) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, requestId: string) => handler(requestId);
-      ipcRenderer.on("remote:hostKeyPromptClosed", listener);
-      return () => ipcRenderer.off("remote:hostKeyPromptClosed", listener);
-    },
+    onHostKeyPromptClosed: (handler: (requestId: string) => void): (() => void) => onPayload("remote:hostKeyPromptClosed", handler),
     /** Trusts the changed key only if it is still `fingerprint`, the one the user was shown. */
     trustChangedHostKey: (hostId: string, fingerprint: string): Promise<RemoteConnectionStatus> =>
       ipcRenderer.invoke("remote:trustChangedHostKey", hostId, fingerprint),
@@ -1722,6 +1609,7 @@ const api = {
   // The Machines page: this computer and SSH hosts, their load and agents.
   machines: {
     snapshot: (): Promise<MachinesSnapshot> => ipcRenderer.invoke("machines:snapshot"),
+    inspect: (cwd: string): Promise<MachineFolder> => ipcRenderer.invoke("machines:inspect", cwd),
     stopSession: (hostId: string, sessionName: string): Promise<boolean> =>
       ipcRenderer.invoke("machines:stopSession", { hostId, sessionName }),
   },
@@ -1755,18 +1643,8 @@ const api = {
     // decides. Nothing reaches the trust store without an approve.
     approvePairing: (): Promise<void> => ipcRenderer.invoke("remoteAccess:approvePairing"),
     denyPairing: (): Promise<void> => ipcRenderer.invoke("remoteAccess:denyPairing"),
-    onStatusChanged: (handler: (status: RemoteAccessStatus) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, status: RemoteAccessStatus) =>
-        handler(status);
-      ipcRenderer.on("remoteAccess:statusChanged", listener);
-      return () => ipcRenderer.off("remoteAccess:statusChanged", listener);
-    },
-    onPairingChanged: (handler: (state: RemotePairingState) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, state: RemotePairingState) =>
-        handler(state);
-      ipcRenderer.on("remoteAccess:pairingChanged", listener);
-      return () => ipcRenderer.off("remoteAccess:pairingChanged", listener);
-    },
+    onStatusChanged: (handler: (status: RemoteAccessStatus) => void): (() => void) => onPayload("remoteAccess:statusChanged", handler),
+    onPairingChanged: (handler: (state: RemotePairingState) => void): (() => void) => onPayload("remoteAccess:pairingChanged", handler),
   },
   // cora-preview MCP bridge: main forwards preview-tool requests here, the
   // renderer dispatches against the picked preview tab and sends a response
@@ -1835,11 +1713,7 @@ const api = {
     // Subscribe to electron-updater lifecycle events. The returned function
     // unsubscribes the listener; callers should invoke it in a useEffect
     // cleanup so the banner component doesn't leak listeners on remount.
-    onEvent: (handler: UpdaterEventHandler): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, event: UpdaterEvent) => handler(event);
-      ipcRenderer.on("updater:event", listener);
-      return () => ipcRenderer.off("updater:event", listener);
-    },
+    onEvent: (handler: UpdaterEventHandler) => onPayload("updater:event", handler),
     // Triggered by the "Restart and install" button after the
     // update-downloaded event. Main quits and runs the installer, or first
     // waits while an agent is in the middle of a turn.

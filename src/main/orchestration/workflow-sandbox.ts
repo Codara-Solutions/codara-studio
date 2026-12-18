@@ -55,7 +55,7 @@ export function setWorkflowSandboxWorkerCode(code: string | null): void {
 function sandboxWorkerCode(): string {
   if (workerCodeOverride) return workerCodeOverride;
   if (cachedWorkerCode) return cachedWorkerCode;
-  const candidates = [__dirname, dirname(__dirname)].map((dir) => join(dir, "workflow-sandbox-worker.js"));
+  const candidates = [__dirname, dirname(__dirname)].map((dir) => join(dir, "quickjs-worker.js"));
   for (const candidate of candidates) {
     try {
       cachedWorkerCode = readFileSync(candidate, "utf8");
@@ -71,6 +71,7 @@ export function startWorkflowSandbox(options: WorkflowSandboxOptions): WorkflowS
   const limits: SandboxLimits = { ...DEFAULT_SANDBOX_LIMITS, ...options.limits };
   const worker = new Worker(sandboxWorkerCode(), {
     eval: true,
+    workerData: "workflow",
     resourceLimits: THREAD_RESOURCE_LIMITS,
     env: {},
   });

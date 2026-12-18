@@ -12,7 +12,7 @@ import {
 } from "@shared/machines";
 import { isRemotePath, parseRemotePath, type RemoteConnectionStatus, type RemoteHostConfig } from "@shared/remote";
 import type { CpuTimes } from "../system-metrics-linux";
-import { buildMachineProbe, machineStatsFrom, parseMachineProbe, type CpuSample } from "./machine-probe";
+import type { CpuSample } from "./machine-probe";
 import { SESSION_STOPPED, buildRemoteAgentSessionKill, remoteAgentSessionName } from "./remote-agents";
 
 // The Machines page: this computer and every SSH host, with size, load, the
@@ -32,7 +32,7 @@ export interface MachinesDeps {
   exec(hostId: string, command: string, timeoutMs: number): Promise<{ stdout: string; code: number | null }>;
   agentActivity(): TerminalAgentActivity[];
   /** Live terminal sessions and their cwd. */
-  sessions(): Array<{ id: string; cwd: string | null }>;
+  sessions(): Array<{ id: string; cwd: string | null; remoteSessionName?: string }>;
   localStats(previous: CpuTimes | null): Promise<{ stats: MachineStats; cpu: CpuTimes }>;
   now(): number;
 }
@@ -46,6 +46,7 @@ interface HostReading {
 
 export function createMachinesService(deps: MachinesDeps) {
   const readings = new Map<string, HostReading>();
+  const lastSeen = new Map<string, number>();
   const inFlight = new Map<string, Promise<HostReading | null>>();
   let localCpu: CpuTimes | null = null;
 
@@ -56,6 +57,7 @@ export function createMachinesService(deps: MachinesDeps) {
     if (running) return running;
     const run = (async () => {
       try {
+        const { buildMachineProbe, machineStatsFrom, parseMachineProbe } = await import("./machine-probe");
         const { stdout } = await deps.exec(hostId, buildMachineProbe(), PROBE_TIMEOUT_MS);
         const reading = parseMachineProbe(stdout);
         if (!reading.complete) return readings.get(hostId) ?? null;
@@ -68,6 +70,7 @@ export function createMachinesService(deps: MachinesDeps) {
           at: now,
         };
         readings.set(hostId, next);
+        lastSeen.set(hostId, now);
         return next;
       } catch {
         return readings.get(hostId) ?? null;
@@ -110,6 +113,7 @@ export function createMachinesService(deps: MachinesDeps) {
 
     const known = new Set(hosts.map((h) => h.id));
     for (const hostId of [...readings.keys()]) if (!known.has(hostId)) readings.delete(hostId);
+    for (const hostId of lastSeen.keys()) if (!known.has(hostId)) lastSeen.delete(hostId);
 
     const hostRows = await Promise.all(
       hosts.map(async (host): Promise<MachineRow> => {
@@ -119,13 +123,15 @@ export function createMachinesService(deps: MachinesDeps) {
         // Sessions of this host's live panes, by the tmux name each would use.
         const paneBySession = new Map<string, string>();
         for (const s of sessions) {
-          if (s.cwd && hostOf(s.id) === host.id) paneBySession.set(remoteAgentSessionName(s.id), s.id);
+          if (s.cwd && hostOf(s.id) === host.id) paneBySession.set(s.remoteSessionName ?? remoteAgentSessionName(s.id), s.id);
         }
         return {
           id: host.id,
           kind: host.source === "codara-cloud" ? "codara-cloud" : "ssh",
           label: host.id,
           address: `${host.username}@${host.host}:${host.port}`,
+          tailscaleSsh: host.tailscaleSsh,
+          lastSeen: lastSeen.get(host.id),
           source: host.source,
           state: status.state,
           error: status.error ?? null,
@@ -151,7 +157,7 @@ export function createMachinesService(deps: MachinesDeps) {
     if (!command || deps.connectionStatus(hostId).state !== "connected") return false;
     const attached = deps.sessions().some((s) => {
       const parts = s.cwd && isRemotePath(s.cwd) ? parseRemotePath(s.cwd) : null;
-      return parts?.hostId === hostId && remoteAgentSessionName(s.id) === sessionName;
+      return parts?.hostId === hostId && (s.remoteSessionName ?? remoteAgentSessionName(s.id)) === sessionName;
     });
     // A session a pane still shows is ended by closing that pane.
     if (attached) return false;

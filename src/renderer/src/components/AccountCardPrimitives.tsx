@@ -147,6 +147,7 @@ export function CardOverflowMenu({
         onClose={close}
         className="spark-menu"
         role="menu"
+        menuItems
         ariaLabel={label}
         placement="below"
         align="end"

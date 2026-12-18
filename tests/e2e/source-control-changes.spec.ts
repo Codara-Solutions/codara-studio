@@ -3,6 +3,7 @@ import { _electron as electron, type ElectronApplication } from "playwright";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { APP_THEME_IDS } from "../../src/shared/types";
 import { git, prepare, roomy, shots } from "./source-control-fixture";
 
 // The Changes tab's compact lists (DESIGN.md, "Source Control"): the commit
@@ -12,6 +13,61 @@ import { git, prepare, roomy, shots } from "./source-control-fixture";
 
 const row = (page: Page, path: string) => page.locator(`[data-testid="change-row"][data-path="${path}"]`);
 const folder = (page: Page, path: string) => page.locator(`[data-testid="change-folder"][data-path="${path}"]`);
+
+test("the glass branch picker covers translucent folder icons", async () => {
+  test.skip(process.platform === "win32", "the fake gh is a POSIX script");
+  const { repo, env } = await prepare();
+  for (const dir of ["bin", "dist", "lib", "modules", "resources", "src-new", "vendor", "web"]) {
+    await mkdir(join(repo, dir));
+    for (const name of ["index.js", "index.d.ts"]) await writeFile(join(repo, dir, name), "export {};\n");
+  }
+  for (let i = 0; i < 18; i++) git(repo, ["branch", "studio-next/feature-" + i], env);
+  const app = await electron.launch({ args: ["."], env });
+  try {
+    const page = await app.firstWindow();
+    await expect(page.getByRole("tablist", { name: "Source Control views" })).toBeVisible({ timeout: 45_000 });
+    await roomy(app, page);
+    const icons = page.getByTestId("change-folder").locator("img");
+    await expect(icons).toHaveCount(8);
+    await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dracula");
+    const trigger = page.locator(".scm-branch-trigger");
+    const panel = page.getByRole("tablist", { name: "Source Control views" }).locator("..");
+    const proof = process.env.CODARA_PROOF_DIR;
+    if (proof) await panel.screenshot({ path: join(proof, "folders.png") });
+    await trigger.click();
+    const menu = page.getByRole("dialog", { name: "Branches" });
+    await expect(menu.getByText("studio-next/feature-17", { exact: true })).toBeVisible();
+    // Translucent icons form their own stacking contexts. Check actual
+    // points over the icons, not just the text in the same rows.
+    for (const theme of APP_THEME_IDS) {
+      await page.evaluate(id => window.spark.preferences.set("theme", id), theme);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      if (proof) await menu.screenshot({ path: join(proof, "glass-" + theme + ".png") });
+      const covered = await menu.evaluate(el => {
+        const bounds = el.getBoundingClientRect();
+        return Array.from(document.querySelectorAll('[data-testid="change-folder"] img')).flatMap(icon => {
+          const box = icon.getBoundingClientRect();
+          const x = box.left + box.width / 2;
+          const y = box.top + box.height / 2;
+          if (x <= bounds.left || x >= bounds.right || y <= bounds.top || y >= bounds.bottom) return [];
+          return [el.contains(document.elementFromPoint(x, y))];
+        });
+      });
+      expect(covered).toHaveLength(8);
+      expect(covered, theme).not.toContain(false);
+      await expect(menu).toHaveCSS("backdrop-filter", /blur\(/);
+    }
+    await page.evaluate(() => window.spark.preferences.set("glassEffects", false));
+    await expect(menu).toHaveCSS("backdrop-filter", "none");
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await folder(page, "bin").click();
+    await expect(folder(page, "bin")).toHaveAttribute("aria-expanded", "true");
+  } finally {
+    await app.close();
+  }
+});
 
 test("Changes lists files compactly, folds new folders and acts on hover", async () => {
   test.skip(process.platform === "win32", "the fake gh is a POSIX script");

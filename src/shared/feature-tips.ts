@@ -359,44 +359,14 @@ export const FEATURE_CATALOG: readonly FeatureCatalogEntry[] = [
     name: "Capability Center",
     used: "The Capability Center was opened.",
     signals: {
-      clicks: [".composer-tools-trigger"],
       commands: ["capabilities.open"],
       events: ["spark:open-capabilities"],
       visible: ['[role="dialog"][aria-label="Capability Center"]'],
     },
     tip: {
-      title: "Give Cora more tools",
-      body: "The Capability Center adds MCP servers and skills, keeps what Cora remembers and picks the models workers may use.",
-      tour: [
-        {
-          target: ".composer-tools-trigger",
-          title: "Tools, skills and memory",
-          body: "Open the Capability Center from here.",
-          placement: "top",
-        },
-      ],
-    },
-  },
-  {
-    id: "cora-board",
-    name: "Cora Board",
-    used: "A chat's board was opened.",
-    signals: {
-      clicks: ['button[aria-label="Kanban"]'],
-      commands: ["board.open"],
-      events: ["spark:open-cora-board"],
-    },
-    tip: {
-      title: "Queue work for Cora",
-      body: "Each chat has a board. Add cards and Cora works through them one by one while you do something else.",
-      tour: [
-        {
-          target: 'button[aria-label="Kanban"]',
-          title: "The chat's board",
-          body: "Open the board here, or with {shortcut:board.open}.",
-          placement: "bottom",
-        },
-      ],
+      title: "Give your agents more tools",
+      body: "Use the Capability Center to set up MCP servers and skills for your agents.",
+      open: { event: "spark:open-capabilities", label: "Open Capability Center" },
     },
   },
   {
@@ -424,15 +394,15 @@ export const FEATURE_CATALOG: readonly FeatureCatalogEntry[] = [
   },
   {
     id: "run-switcher",
-    name: "Run switcher",
-    used: "The run switcher was opened.",
+    name: "Session switcher",
+    used: "The session switcher was opened.",
     signals: {
       commands: ["runSwitcher.open"],
-      visible: ['[role="dialog"][aria-label="Switch Cora run"]'],
+      visible: ['[role="dialog"][aria-label="Resume a session"]'],
     },
     tip: {
-      title: "Jump between Cora runs",
-      body: "Press {shortcut:runSwitcher.open} to find a recent Cora run in any workspace and open it.",
+      title: "Switch agent sessions",
+      body: "Press {shortcut:runSwitcher.open} to search sessions across workspaces.",
     },
   },
   {
@@ -537,39 +507,6 @@ export const FEATURE_CATALOG: readonly FeatureCatalogEntry[] = [
           title: "New folder",
           body: "Choose New folder here, then drag workspaces into it.",
           placement: "right",
-        },
-      ],
-    },
-  },
-  {
-    id: "whiteboard",
-    name: "Whiteboard",
-    used: "A whiteboard was opened.",
-    signals: {
-      commands: ["tab.newWhiteboard"],
-      visible: [".cora-whiteboard-surface"],
-    },
-    tip: {
-      title: "Sketch it on a whiteboard",
-      body: "Press {shortcut:tab.newWhiteboard} for a whiteboard tab. Sketch a flow, then ask Cora about it.",
-    },
-  },
-  {
-    id: "chat-history",
-    name: "Chat history",
-    used: "The chat history was opened.",
-    signals: {
-      clicks: ['button[aria-label="Open chat history"]'],
-    },
-    tip: {
-      title: "Pick up an older chat",
-      body: "Every chat with Cora is kept. Open the history to find one and carry on where you left off.",
-      tour: [
-        {
-          target: 'button[aria-label="Open chat history"]',
-          title: "Chat history",
-          body: "Your earlier chats in this workspace are here.",
-          placement: "bottom",
         },
       ],
     },

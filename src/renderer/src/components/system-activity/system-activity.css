@@ -8,20 +8,19 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 8px;
+  padding: 12px;
+  container-type: inline-size;
   overflow: hidden;
   font-family: var(--font-sans);
   color: var(--ink);
 }
 
 .sa-num {
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
   white-space: nowrap;
 }
 
-/* Resource tabs, each with its machine total. */
+/* Keep the resource selector stable as readings change. */
 
 .sa-tabs {
   display: grid;
@@ -35,16 +34,16 @@
 .sa-tab {
   display: flex;
   align-items: center;
-  gap: 5px;
+  justify-content: center;
   min-width: 0;
-  height: 26px;
+  height: 30px;
   padding: 0 7px;
   border: 0;
   border-radius: calc(var(--radius-control) - 2px);
   background: none;
   color: var(--muted);
   font: inherit;
-  font-size: 10.5px;
+  font-size: 12px;
   cursor: default;
 }
 
@@ -53,7 +52,7 @@
 }
 
 .sa-tab[aria-selected="true"] {
-  background: var(--panel);
+  background: color-mix(in oklab, var(--ink) 9%, transparent);
   box-shadow: 0 0 0 1px var(--rule-soft), 0 1px 2px color-mix(in oklab, black 12%, transparent);
   color: var(--ink);
 }
@@ -63,22 +62,8 @@
   box-shadow: var(--focus-ring);
 }
 
-.sa-tab svg {
-  flex: none;
-}
-
 .sa-tab__label {
   font-weight: 600;
-}
-
-.sa-tab__value {
-  margin-left: auto;
-  color: var(--ink-dim);
-  font-size: 10.5px;
-}
-
-.sa-tab[aria-selected="true"] .sa-tab__value {
-  color: var(--ink);
 }
 
 .system-activity__panel {
@@ -92,8 +77,29 @@
 
 .sa-overview {
   display: grid;
-  gap: 4px;
-  padding: 0 2px;
+  grid-template-columns: minmax(0, 1fr) 40%;
+  align-items: center;
+  gap: 14px;
+  padding: 4px 6px 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sa-total:only-child {
+  grid-column: 1 / -1;
+}
+
+.sa-total strong {
+  font-size: 26px;
+  letter-spacing: -0.035em;
+  font-weight: 550;
+  color: var(--ink);
+}
+
+.sa-trend {
+  text-align: right;
+  font-size: 11px;
 }
 
 .sa-chart {
@@ -104,13 +110,7 @@
   display: block;
   width: 100%;
   height: 100%;
-  overflow: visible;
-}
-
-.sa-chart__base {
-  stroke: var(--rule);
-  stroke-width: 1;
-  vector-effect: non-scaling-stroke;
+  overflow: hidden;
 }
 
 .sa-chart__cursor {
@@ -134,13 +134,20 @@
 }
 
 .sa-facts {
-  margin: 0;
-  overflow: hidden;
+  margin: 3px 0 0;
   color: var(--muted);
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.sa-ranking {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 6px 1px;
+  border-top: 1px solid var(--rule-soft);
+  font-size: 11px;
+  color: var(--muted);
 }
 
 /* Low memory. Status colour with an icon and words, never colour alone. */
@@ -244,7 +251,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding: 4px 4px 4px 6px;
+  padding: 6px 4px 6px 6px;
   border: 0;
   border-radius: var(--radius-control);
   background: none;
@@ -296,7 +303,7 @@
 }
 
 .sa-row__name {
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 550;
 }
 
@@ -306,7 +313,7 @@
   gap: 5px;
   min-width: 0;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .sa-row__dot {
@@ -319,7 +326,7 @@
 .sa-row__value {
   min-width: 58px;
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   text-align: right;
 }
@@ -445,6 +452,14 @@
   padding: 0 6px;
   font-size: 9.5px;
   text-align: right;
+}
+
+@container (max-width: 365px) {
+  .sa-total strong { font-size: 21px; }
+}
+
+@media (max-height: 500px) {
+  .sa-overview { max-height: 26vh; overflow-y: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {

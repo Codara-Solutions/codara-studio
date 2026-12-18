@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import type { CreateScheduledJobInput, ScheduledJob } from "@shared/types";
+import type { CreateScheduledJobInput, PiAutomationModel, ScheduledJob } from "@shared/types";
 import { costForecast } from "../cost-forecast";
 import { MoneyText } from "../MoneyText";
 import { fmtDollar, moneyRate, rateNote, usdFromEurField } from "@shared/money";
 import { fmtWhen } from "../inbox-model";
-import { WORKER_MODELS } from "../worker-models";
+import { WorkerSettings } from "./WorkerSettings";
 import { PRESETS, type LoomPreset } from "./presets";
 import {
   emptySentence,
@@ -21,29 +21,25 @@ import {
   type WhenKind,
 } from "./sentence-model";
 
-// New automation, written as a sentence: When, Do, Stop, Then, with what it will
-// do and cost beside it. The flow editor stays for branches, steps and other
-// triggers, and a sentence can be carried on there.
-
 const WHEN_OPTIONS: Array<{ value: WhenKind; label: string }> = [
-  { value: "manual", label: "only when you run it" },
-  { value: "daily", label: "every day at" },
-  { value: "weekdays", label: "every weekday at" },
-  { value: "every", label: "every so many minutes" },
-  { value: "prOpened", label: "when a pull request opens" },
-  { value: "ciFailed", label: "when CI fails on a pull request" },
+  { value: "manual", label: "Manual" },
+  { value: "daily", label: "Daily at" },
+  { value: "weekdays", label: "Weekdays at" },
+  { value: "every", label: "Every" },
+  { value: "prOpened", label: "On pull request opened" },
+  { value: "ciFailed", label: "On failed pull request checks" },
 ];
 
 const STOP_OPTIONS: Array<{ value: StopKind; label: string }> = [
-  { value: "once", label: "after one run" },
-  { value: "tests", label: "when the tests pass" },
-  { value: "agent", label: "when it says it is done" },
+  { value: "once", label: "After one run" },
+  { value: "tests", label: "When tests pass" },
+  { value: "agent", label: "When the agent finishes" },
 ];
 
 const THEN_OPTIONS: Array<{ value: ThenKind; label: string }> = [
-  { value: "folder", label: "leave its changes in this folder" },
-  { value: "branch", label: "keep its changes on their own branch" },
-  { value: "draftPr", label: "open a draft pull request" },
+  { value: "folder", label: "In this folder" },
+  { value: "branch", label: "Separate branch" },
+  { value: "draftPr", label: "Draft pull request" },
 ];
 
 export default function SentenceBuilder({
@@ -74,10 +70,19 @@ export default function SentenceBuilder({
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const set = (patch: Partial<SentenceDraft>): void => setDraft((d) => ({ ...d, ...patch }));
   const ctx = { workspaceId, workspaceName, cwd };
-  const problem = sentenceProblem(draft);
-  const mistake = sentenceMistake(draft);
+  const [piModel, setPiModel] = useState<PiAutomationModel>();
+  const piProblem = draft.harness !== "pi" ? null
+    : !piModel ? "Choose an available Pi model."
+    : (piModel.efforts.length ? piModel.efforts.includes(draft.effort) : draft.effort === "medium")
+      ? null : "Choose a supported effort.";
+  const problem = piProblem ?? sentenceProblem(draft);
+  const mistake = piProblem ?? sentenceMistake(draft);
   const trigger = useMemo(() => sentenceTrigger(draft), [draft]);
-  const nowMs = useMemo(() => Date.now(), [trigger]);
+  const [nowMs, setNowMs] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const starts = useMemo(() => nextStarts(trigger, nowMs, 3), [trigger, nowMs]);
   const forecast = useMemo(
     () =>
@@ -119,7 +124,7 @@ export default function SentenceBuilder({
       }}
     >
       <div className="automation-builder__main">
-        <div className="automation-builder__eyebrow">New automation</div>
+        <div className="automation-builder__eyebrow">{workspaceName} <span aria-hidden>/</span> New automation</div>
         <input
           className="spark-input automation-builder__name"
           aria-label="Name"
@@ -128,94 +133,99 @@ export default function SentenceBuilder({
           onChange={(e) => set({ name: e.target.value })}
         />
 
-        <section className="automation-builder__part">
-          <h3>When</h3>
-          <div className="automation-builder__line">
-            <span>Start</span>
-            <Choice label="When it starts" value={draft.when} options={WHEN_OPTIONS} onChange={(when) => set({ when })} />
-            {usesTime && <Typed label="Time" value={draft.time} width={64} onChange={(time) => set({ time })} />}
-            {draft.when === "every" && (
-              <>
-                <Typed label="Minutes between runs" value={draft.everyMin} width={56} onChange={(everyMin) => set({ everyMin })} />
-                <span>minutes</span>
-              </>
-            )}
-          </div>
-          {draft.when !== "manual" && (
-            <div className="automation-builder__line">
-              <span>but only if this command passes</span>
-              <Typed label="Only if" mono value={draft.onlyIf} placeholder="optional" grow onChange={(onlyIf) => set({ onlyIf })} />
-            </div>
-          )}
-        </section>
-
-        <section className="automation-builder__part">
-          <h3>Do</h3>
-          <div className="automation-builder__line">
-            <Choice
-              label="Who works on it"
-              value={draft.model}
-              options={WORKER_MODELS.map((m) => ({ value: m.id, label: m.label }))}
-              onChange={(model) => set({ model })}
-            />
-            <span>
-              works in <b>{workspaceName}</b> on this:
-            </span>
-          </div>
+        <div className="automation-builder__task">
           <textarea
             className="spark-input automation-builder__prompt"
             aria-label="What it should do"
             rows={4}
-            placeholder="Say what it should do, as you would to a colleague."
+            placeholder="Describe the task, what to check and what to report back."
             value={draft.prompt}
             onChange={(e) => set({ prompt: e.target.value })}
           />
-        </section>
+          <WorkerSettings worker={draft} onChange={set} onPiModel={setPiModel} />
+        </div>
 
-        <section className="automation-builder__part">
-          <h3>Stop</h3>
-          <div className="automation-builder__line">
-            <span>Stop</span>
-            <Choice label="When it stops" value={draft.stop} options={STOP_OPTIONS} onChange={(stop) => set({ stop })} />
-            {draft.stop === "tests" && <Typed label="Test command" mono value={draft.testCommand} width={120} onChange={(testCommand) => set({ testCommand })} />}
-            {draft.stop !== "once" && (
-              <>
+        <div className="automation-builder__plan" data-testid="automation-builder-preview">
+          <section className="automation-builder__part">
+            <h3>Schedule</h3>
+            <div className="automation-builder__line">
+              <Choice label="When it starts" value={draft.when} options={WHEN_OPTIONS} onChange={(when) => set({ when })} />
+              {usesTime && <>
+                <Typed label="Time" value={draft.time} width={66} onChange={(time) => set({ time })} />
+                <span>{Intl.DateTimeFormat().resolvedOptions().timeZone}</span>
+              </>}
+              {draft.when === "every" && <>
+                <Typed label="Minutes between runs" value={draft.everyMin} width={56} onChange={(everyMin) => set({ everyMin })} />
+                <span>minutes</span>
+              </>}
+            </div>
+            <div className="automation-builder__preview">
+              {starts.length > 0 ? (
+                <div className="automation-builder__times">
+                  <span>Next runs</span>
+                  {starts.map((at) => (
+                    <div key={at}>{fmtWhen(at, nowMs)}</div>
+                  ))}
+                </div>
+              ) : (
+                <p>{draft.when === "manual" ? "Only when you run it." : trigger ? "Whenever that happens, while Codara is open." : "Finish the schedule to see them."}</p>
+              )}
+            </div>
+            {draft.when !== "manual" && (
+              <div className="automation-builder__line">
+                <span>Run only if</span>
+                <Typed label="Only if" mono value={draft.onlyIf} placeholder="Optional check command" grow onChange={(onlyIf) => set({ onlyIf })} />
+              </div>
+            )}
+          </section>
+
+          <section className="automation-builder__part">
+            <h3>Finish</h3>
+            <div className="automation-builder__line">
+              <Choice label="When it stops" value={draft.stop} options={STOP_OPTIONS} onChange={(stop) => set({ stop })} />
+              {draft.stop === "tests" && <Typed label="Test command" mono value={draft.testCommand} width={120} onChange={(testCommand) => set({ testCommand })} />}
+              {draft.stop !== "once" && <>
                 <span>or after</span>
                 <Typed label="Tries" value={draft.maxTries} width={48} onChange={(maxTries) => set({ maxTries })} />
                 <span>tries</span>
-              </>
-            )}
-            <span>or at €</span>
-            <Typed label="Budget" value={draft.budget} width={56} placeholder="none" onChange={(budget) => set({ budget })} />
-            <UsdUnder value={sentenceBudget(draft)} />
-          </div>
-          <div className="automation-builder__line">
-            <span>No new run past €</span>
-            <Typed label="Monthly cap" value={draft.monthlyCap} width={56} placeholder="none" onChange={(monthlyCap) => set({ monthlyCap })} />
-            <UsdUnder value={usdFromEurField(draft.monthlyCap)} />
-            <span>a month, and pause after</span>
-            <Typed label="Pause after" value={draft.pauseAfter} width={48} placeholder="none" onChange={(pauseAfter) => set({ pauseAfter })} />
-            <span>failed runs in a row.</span>
-          </div>
-        </section>
+              </>}
+              <Choice label="What happens to its work" value={draft.then} options={THEN_OPTIONS} onChange={(then) => set({ then })} />
+            </div>
+            <div className="automation-builder__preview">
+              <p>
+                Runs with the CLI’s permissions in {draft.then === "folder" ? <b>{workspaceName}</b> : <>a separate copy of <b>{workspaceName}</b></>}.
+                {draft.then === "draftPr" ? " When a run goes well it pushes a new branch and opens a draft pull request." : ""}
+              </p>
+            </div>
+          </section>
 
-        <section className="automation-builder__part">
-          <h3>Then</h3>
-          <div className="automation-builder__line">
-            <span>Then</span>
-            <Choice label="What happens to its work" value={draft.then} options={THEN_OPTIONS} onChange={(then) => set({ then })} />
-          </div>
-        </section>
+          <section className="automation-builder__part">
+            <h3>Limits</h3>
+            <div className="automation-builder__line">
+              <label>Per run €
+                <Typed label="Budget" value={draft.budget} width={62} placeholder="None" onChange={(budget) => set({ budget })} />
+                <UsdUnder value={sentenceBudget(draft)} />
+              </label>
+              <label>Monthly €
+                <Typed label="Monthly cap" value={draft.monthlyCap} width={62} placeholder="None" onChange={(monthlyCap) => set({ monthlyCap })} />
+                <UsdUnder value={usdFromEurField(draft.monthlyCap)} />
+              </label>
+              <label>Pause after
+                <Typed label="Pause after" value={draft.pauseAfter} width={52} placeholder="Off" onChange={(pauseAfter) => set({ pauseAfter })} />
+                consecutive failures
+              </label>
+            </div>
+            <div className="automation-builder__preview">
+              <p className={forecast.open ? "is-open" : undefined}>
+                <b><MoneyText text={forecast.headline} /></b>
+              </p>
+              {forecast.detail && <p><MoneyText text={forecast.detail} /></p>}
+              <p>Limits use estimates when a CLI does not report its cost.</p>
+            </div>
+          </section>
+        </div>
 
         <div className="automation-builder__foot">
-          <button type="button" className="spark-btn is-primary" disabled={Boolean(problem)} onClick={submit} title="Cmd/Ctrl+Enter">
-            Create automation
-          </button>
-          <button type="button" className="spark-btn" onClick={cancel}>
-            {confirmDiscard ? "Discard changes?" : "Cancel"}
-          </button>
-          {problem && <span className="automation-builder__problem">{problem}</span>}
-          <span style={{ flex: 1 }} />
           <button
             type="button"
             className="spark-btn"
@@ -227,6 +237,14 @@ export default function SentenceBuilder({
             }}
           >
             Open in flow editor
+          </button>
+          <span style={{ flex: 1 }} />
+          {problem && <span className="automation-builder__problem" role="status">{problem}</span>}
+          <button type="button" className="spark-btn" onClick={cancel}>
+            {confirmDiscard ? "Discard changes?" : "Cancel"}
+          </button>
+          <button type="button" className="spark-btn is-primary" disabled={Boolean(problem)} onClick={submit} title="Cmd/Ctrl+Enter">
+            Create automation
           </button>
         </div>
 
@@ -242,36 +260,12 @@ export default function SentenceBuilder({
                 aria-label={`${preset.title}. ${preset.blurb}`}
                 onClick={() => onOpenFlow({ preset, name: draft.name })}
               >
-                {preset.title}
+                {preset.title}<span aria-hidden>↗</span>
               </button>
             ))}
           </div>
         </div>
       </div>
-
-      <aside className="automation-builder__preview" data-testid="automation-builder-preview">
-        <div className="automation-builder__eyebrow">What will happen</div>
-        <h4>Next runs</h4>
-        {starts.length > 0 ? (
-          <div className="spark-mono automation-builder__times">
-            {starts.map((at) => (
-              <div key={at}>{fmtWhen(at, nowMs)}</div>
-            ))}
-          </div>
-        ) : (
-          <p>{draft.when === "manual" ? "Only when you run it." : trigger ? "Whenever that happens, while Codara is open." : "Finish the schedule to see them."}</p>
-        )}
-        <h4>Cost</h4>
-        <p className={forecast.open ? "is-open" : undefined}>
-          <b><MoneyText text={forecast.headline} /></b>
-        </p>
-        {forecast.detail && <p><MoneyText text={forecast.detail} /></p>}
-        <h4>It can</h4>
-        <p>
-          Edit files and run commands in {draft.then === "folder" ? <b>{workspaceName}</b> : <>a separate copy of <b>{workspaceName}</b></>}.
-          {draft.then === "draftPr" ? " When a run goes well it pushes a new branch and opens a draft pull request." : ""}
-        </p>
-      </aside>
     </div>
   );
 }

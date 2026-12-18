@@ -1,15 +1,12 @@
-// Who can review a lane's work: a new Claude Code or Codex session, a new Cora
-// chat, or an agent already running. Pure, so scripts/test-agent-review.cjs pins
-// the default: what the user picked last, unless that is a new agent of the
-// family that wrote the work, because a second opinion comes from the other one.
+// A review starts immediately. Drafts cannot promise to submit findings.
 
 import { agentFamilyOf, type AgentFamily } from "@shared/agent-review";
 import type { RoutingDestination } from "../../../routing/SelectionRoutingContext";
 
 export interface ReviewerTarget {
-  /** "agent-new:<runtime>", "chat-new", "pane:<id>" or "chat:<runId>". */
+  /** "agent-new:<runtime>" or "pane:<id>". */
   id: string;
-  kind: "agent-new" | "chat-new" | "pane" | "chat";
+  kind: "agent-new" | "pane";
   label: string;
   sublabel?: string;
   /** How the findings name it. */
@@ -33,26 +30,7 @@ export function reviewerTargets(routing: readonly RoutingDestination[]): Reviewe
     group: "new",
   }));
   for (const destination of routing) {
-    if (destination.kind === "chat-new") {
-      out.push({
-        id: destination.id,
-        kind: "chat-new",
-        label: "New Cora chat",
-        sublabel: "spends usage",
-        name: "Cora",
-        group: "new",
-        ...(destination.disabled ? { disabled: true, disabledReason: destination.disabledReason } : {}),
-      });
-    } else if (destination.kind === "chat") {
-      out.push({
-        id: destination.id,
-        kind: "chat",
-        label: destination.label,
-        name: "Cora",
-        group: "running",
-        ...(destination.disabled ? { disabled: true, disabledReason: destination.disabledReason } : {}),
-      });
-    } else if (destination.kind === "pane" && (destination as RoutingDestination & { agent?: boolean }).agent === true) {
+    if (destination.kind === "pane" && (destination as RoutingDestination & { agent?: boolean }).agent === true) {
       out.push({
         id: destination.id,
         kind: "pane",

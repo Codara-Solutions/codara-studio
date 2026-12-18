@@ -232,6 +232,12 @@ export const CODEX_LIVE_IDENTITY: RegExp[] = [
   /\bgpt-\d+[\w.-]*\s+(?:xhigh|high|medium|low|minimal|default)\b/i,
 ];
 
+// Astra paints colored dots over the spaces in its dim placeholder.
+// The same Braille characters typed by the user have the default foreground.
+export function codexComposerSparkle(ch: string, foreground: number): boolean {
+  return foreground >= 0 && /^[⠁⠂⠄⠈⠐⠠⡀⢀]$/.test(ch);
+}
+
 const GROK_LIVE_IDENTITY: RegExp[] = [
   /\bGrok\s*Build\b/i,
   /\bxAI\s*Grok\b/i,
@@ -626,6 +632,7 @@ export const RUNTIME_PATTERNS: Record<PublicAgentRuntime, RuntimePatterns> = {
   // absence-reset is safe.
   grok: {
     working: [
+      /Ctrl\s*\+\s*c\s*:\s*cancel\s*Ctrl\s*\+\s*x\s*:\s*shortcuts/i,
       /esc\s*to\s*(?:interrupt|cancel)/i,
       /Responding…/i,
       /Writing (?:file|edit)/i,
@@ -783,7 +790,16 @@ export function classifyCodexTurnScreen(tail: string): "working" | "idle" | null
   return classifyCodexScreen(stripAnsi(tail).replace(CODEX_STARTUP_STATUS_RE, "•"));
 }
 
+export function isCodexRewindFooter(footer?: string): boolean {
+  return !!footer && /^Browsing(?: transcript)? · .*↵ rewind · esc back$/.test(footer.trim());
+}
+
 export function classifyCodexScreen(tail: string): "working" | "idle" | null {
+  const activity = codexScreenActivity(tail);
+  return activity === "compacting" ? "working" : activity;
+}
+
+export function codexScreenActivity(tail: string): "working" | "compacting" | "idle" | null {
   const lines = stripAnsi(tail).split(/\r?\n/);
   let composer = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -815,7 +831,7 @@ export function classifyCodexScreen(tail: string): "working" | "idle" | null {
     if (
       (i === above.length - 1 || /^\s*•?\s*(?:Waiting for background terminal|Compacting context)\b/i.test(status)) &&
       RUNTIME_PATTERNS.codex.working.some((pattern) => pattern.test(status))
-    ) return "working";
+    ) return /^\s*•?\s*Compacting context\b/i.test(status) ? "compacting" : "working";
     // Background waits, compaction and queued messages include indented detail
     // below the timer. A transcript paragraph ends the live block, so an older
     // timer cannot override a completed response.

@@ -2,7 +2,7 @@ import React from "react";
 import { BaseEdge, getBezierPath, Handle, Position } from "@xyflow/react";
 import type { EdgeProps, NodeProps } from "@xyflow/react";
 import type { GuardPredicate, LoomStepAction, LoomWorkerConfig } from "@shared/types";
-import { workerModelLabel } from "../worker-models";
+import { workerSummary } from "../presentation";
 import type { FlowNodeData } from "./model";
 import { STEP_META, STEP_TONE, stepActionLine, stepTitle } from "./step-meta";
 
@@ -370,9 +370,7 @@ export function TriggerNode({ id, data, selected }: NodeProps): React.ReactEleme
 // ── worker node — one agent pass ─────────────────────────────────────────────
 
 function workerLine(w: LoomWorkerConfig): string {
-  const parts = [workerModelLabel(w.model)];
-  if (w.effort) parts.push(w.effort);
-  return parts.join(" · ");
+  return workerSummary(w);
 }
 
 export function WorkerNode({ id, data, selected }: NodeProps): React.ReactElement {

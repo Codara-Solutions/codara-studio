@@ -1,11 +1,8 @@
 #!/usr/bin/env node
 "use strict";
 
-// The agents a user opens as tabs are called agents everywhere they are
-// offered: the tab strip's + menu (an AGENTS section with "<Name> agent"
-// rows), a pane's + menu, the command palette and keybindings, the status bar
-// counter and the messages that point back at the + menu. "Worker" stays the
-// word for Cora's own sub-agents inside a run, which these surfaces never show.
+// The tab strip offers agent launches through New session. The pane menu,
+// commands and status bar continue to call them agents.
 //
 //   node scripts/test-agent-labels.cjs
 //
@@ -26,21 +23,20 @@ const sessionResume = read("src/renderer/src/workers/session-resume.ts");
 const launchCommands = read("src/renderer/src/workers/launch-commands.ts");
 
 // ── The tab strip's + menu ─────────────────────────────────────────────────
-const pickerStart = tabBar.indexOf('className="spark-tabbar-picker');
+const pickerStart = tabBar.indexOf('ariaLabel="New tab"');
 assert.ok(pickerStart > 0, "the tab strip's + menu is gone from TabBar.tsx");
-const picker = tabBar.slice(pickerStart, tabBar.indexOf("interface TabItemProps", pickerStart));
-const sections = [...picker.matchAll(/<PickerSectionLabel label="([^"]+)" \/>/g)].map((m) => m[1]);
-assert.deepEqual(sections, ["Workspace", "Agents", "Sessions"], "the + menu's sections");
-
-const agentsBlock = picker.slice(picker.indexOf('label="Agents"'), picker.indexOf('label="Sessions"'));
-const rows = [...agentsBlock.matchAll(/<PickerItem\s+label="([^"]+)"/g)].map((m) => m[1]);
-assert.deepEqual(rows, ["Claude agent", "Codex agent", "Grok agent", "Pi agent"], "the + menu's agent rows");
-assert.match(agentsBlock, /<AntigravityPickerRow\b/, "the Antigravity row sits in the Agents section");
-const antigravityRow = tabBar.slice(tabBar.indexOf("function AntigravityPickerRow"));
-assert.match(antigravityRow, /<PickerItem\s+label="Antigravity agent"/, "the Antigravity row's label");
-
-for (const [, label] of picker.matchAll(/label="([^"]+)"/g)) {
-  assert.doesNotMatch(label, /worker/i, `the + menu calls an agent a worker: "${label}"`);
+const picker = tabBar.slice(pickerStart, tabBar.indexOf("</AnchoredMenu>", pickerStart));
+const rows = [...picker.matchAll(/role="menuitem" aria-label="([^"]+)"/g)].map((m) => m[1]);
+assert.deepEqual(rows, ["Terminal", "Browser"], "the tab strip's + menu is for workspace tabs");
+assert.match(tabBar, /aria-label="New session"/);
+const launcher = read("src/renderer/src/components/session-search/SessionLauncher.tsx");
+assert.match(launcher, /SESSION_LAUNCHERS\.filter/);
+const compiled = { exports: {} };
+new Function("module", require("esbuild").transformSync(launchCommands, { loader: "ts", format: "cjs" }).code)(compiled);
+const { SESSION_LAUNCHERS, workerSessionsRuntime, ANTIGRAVITY_LAUNCH_COMMAND } = compiled.exports;
+assert.deepEqual(SESSION_LAUNCHERS.map(([runtime]) => runtime), ["claude", "codex", "grok", "pi", "antigravity"]);
+for (const [runtime, command] of SESSION_LAUNCHERS) {
+  assert.equal(command === ANTIGRAVITY_LAUNCH_COMMAND ? "antigravity" : workerSessionsRuntime(command), runtime);
 }
 
 // ── A pane's + menu ────────────────────────────────────────────────────────
@@ -54,6 +50,7 @@ assert.deepEqual(
     ["Codex agent", "agent"],
     ["Grok agent", "agent"],
     ["Pi agent", "agent"],
+    ["Antigravity agent", "agent"],
   ],
   "the pane's + menu rows",
 );
@@ -82,10 +79,10 @@ for (const [, label] of commands.matchAll(/label: "([^"]+)"/g)) {
 // ── Status bar counter and the messages that point at the + menu ───────────
 assert.match(statusBar, /\{ l: "AGENTS", v: String\(workerCount\)/);
 assert.doesNotMatch(statusBar, /"WORKERS"/);
-assert.match(sessionResume, /reopen the conversation from \+ > Antigravity agent\./);
-assert.match(launchCommands, /pick it from \+ > Antigravity agent"/);
+assert.match(sessionResume, /reopen the conversation from Sessions\./);
+assert.match(launchCommands, /find it in Sessions\./);
 for (const source of [sessionResume, launchCommands]) {
-  assert.doesNotMatch(source, /\+ > \w+ worker/, "a message points at a + menu row that no longer exists");
+  assert.doesNotMatch(source, /\+ > \w+ (?:agent|worker)/, "a message points at a removed + menu row");
 }
 
-console.log("PASS agents opened as tabs are called agents in the + menus, commands, status bar and messages");
+console.log("PASS New session offers the agents and + only opens a Terminal or Browser");

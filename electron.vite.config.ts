@@ -33,12 +33,14 @@ function developmentVersion(): string {
 // app's executable as plain Node (package.json unpacks it from the asar), and
 // so does the helper that relaunches Studio after a lost display connection.
 const THREAD_WORKERS: ReadonlyArray<{ entry: string; outfile: string }> = [
-  { entry: "src/main/orchestration/workflow-sandbox-worker.ts", outfile: "workflow-sandbox-worker.js" },
-  { entry: "src/main/browser/code/kernel-worker.ts", outfile: "browser-code-worker.js" },
+  { entry: "src/main/quickjs-worker.ts", outfile: "quickjs-worker.js" },
   { entry: "src/main/usage-scan-worker.ts", outfile: "usage-scan-worker.js" },
   { entry: "src/main/session-search/session-index-worker.ts", outfile: "session-index-worker.js" },
   { entry: "src/main/claude-follow/uninstall-entry.ts", outfile: "claude-follow-uninstall.js" },
   { entry: "src/main/session-loss-relauncher.ts", outfile: "session-loss-relauncher.js" },
+  // The pane's Node runs this shell integration independently of Electron.
+  { entry: "src/main/pi-shell-launch.ts", outfile: "../shell-integration/pi-launch.cjs" },
+  { entry: "src/main/pi-mcp-sdk.ts", outfile: "../shell-integration/pi-mcp-sdk.cjs" },
 ];
 
 function threadWorkersPlugin(): Plugin {
@@ -113,6 +115,9 @@ export default defineConfig(({ command }) => ({
       sourcemap: process.env.CODARA_MAIN_SOURCEMAP === "1",
       rollupOptions: {
         input: { index: resolve(__dirname, "src/main/index.ts") },
+        // CommonJS keeps descriptive import aliases by default. These names
+        // travel only between chunks of this same build.
+        output: { minifyInternalExports: true },
       },
     },
   },

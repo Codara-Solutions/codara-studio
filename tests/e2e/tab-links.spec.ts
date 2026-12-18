@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { _electron as electron, type ElectronApplication } from "playwright";
 import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, writeFile, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -234,6 +234,73 @@ async function startAgent(
     },
   };
 }
+
+test("workspace MCP organizes the live sidebar only after consent", async () => {
+  test.skip(process.platform !== "linux", "Verify the socket owner in a Linux agent pane");
+  test.setTimeout(60_000);
+  const fixture = await setup();
+  let app: ElectronApplication | null = null;
+  try {
+    const launched = await fixture.launch();
+    app = launched.app;
+    const paneId = await agentPane(fixture, "Agent");
+    const agent = await startAgent(fixture, paneId, "claude", { background: false });
+    const hooks = join(fixture.home, "hooks");
+    await mkdir(hooks, { recursive: true });
+    await writeFile(join(hooks, "workspace-agent.json"), JSON.stringify({
+      hookName: "SessionStart", timestamp: new Date().toISOString(), paneId,
+      payload: { session_id: "c08d168d-968a-4a56-a59b-31bc31a0aa1f", source: "startup", cwd: fixture.cwd },
+    }));
+    await expect.poll(() => launched.page.evaluate(async () =>
+      (await window.spark.agentBoard.activity()).some(p => p.runtime === "claude" && !!p.conversationId),
+    ), { timeout: 15_000 }).toBe(true);
+    const act = (args: Record<string, unknown>) => agent.call("codara_workspace", args);
+    const initial = await act({ action: "list" });
+    expect(initial.workspaces).toHaveLength(1);
+    expect(JSON.stringify(initial)).not.toContain(fixture.cwd);
+    expect((await act({ action: "icons", query: "trading" })).icons).toContainEqual(expect.objectContaining({ id: "candles" }));
+    const review = launched.page.getByRole("dialog", { name: "Review workspace changes" });
+    const folder = { action: "createGroup", name: "Design" };
+    const denied = waiting(act({ ...folder, approved: true, phase: "apply" }));
+    await expect(review).toContainText("Design");
+    await launched.page.keyboard.press("Escape");
+    expect(await denied).toMatchObject({ ok: false, reason: "cancelled" });
+    expect((await act({ action: "list" })).groups).toHaveLength(0);
+    const add = waiting(act(folder));
+    await review.getByRole("button", { name: "Apply change" }).click();
+    const { id } = await add;
+    expect(id).toBeTruthy();
+    const dir = join(await realpath(fixture.root), "drafts");
+    await mkdir(dir);
+    const batch = waiting(act({ action: "batch", changes: [
+      { action: "update", id: "ws-a", groupId: id, icon: "candles" },
+      { action: "create", path: dir, groupId: id, beforeId: "ws-a" },
+      { action: "createGroup", name: "Optional" },
+    ] }));
+    await expect(review.getByRole("checkbox")).toHaveCount(3);
+    await expect(review).toContainText(dir);
+    await review.getByText("Clear all").click();
+    await expect(review.getByRole("button", { name: /^Apply/ })).toBeDisabled();
+    await review.getByText("Select all").click();
+    await review.getByRole("checkbox").last().uncheck();
+    await shot(review, "workspace-review.png");
+    await review.getByRole("button", { name: "Apply 2 changes" }).click();
+    const result = await batch;
+    expect(result.skipped).toBe(1);
+    expect(result.applied).toHaveLength(2);
+    expect(JSON.stringify(result)).not.toContain(dir);
+    const created = result.applied[1];
+    expect((await act({ action: "list" })).groups).toHaveLength(1);
+    await expect(launched.page.locator(`[data-workspace-id="${created.id}"]`)).toBeVisible();
+    const expected = [expect.objectContaining({ id: created.id, name: "drafts" }),
+      expect.objectContaining({ id: "ws-a", groupId: id, icon: "candles" })];
+    expect((await act({ action: "list" })).workspaces).toEqual(expected);
+    await expect.poll(async () => JSON.parse(await readFile(join(fixture.home, "spark-state.json"), "utf8")))
+      .toMatchObject({ activeWorkspaceId: "ws-a", workspaces: expected });
+  } finally {
+    await teardown(fixture, app);
+  }
+});
 
 // A call left waiting on the card. If a step fails first, its rejection must
 // not hide that step's error.

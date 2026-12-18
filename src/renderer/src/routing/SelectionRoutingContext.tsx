@@ -2,16 +2,16 @@ import React, { createContext, useContext } from "react";
 
 // Where something the user sends from a browser tab (picked elements, a
 // comment drawn on the page, a tab reference) can land: the agent in any
-// terminal pane, a Cora chat, a new Cora chat, or the workspace inbox that
+// terminal pane, a new Chat draft, or the workspace inbox that
 // any agent pulls with codara_preview_inbox. App.tsx builds the list and the
-// route; sends to a pane, chat or inbox go through main's delivery service
+// route; sends to a pane or inbox go through main's delivery service
 // (src/main/agent-delivery.ts), so every runtime gets the same text and
 // file paths.
 
-export type RoutingDestinationKind = "pane" | "chat" | "chat-new" | "inbox";
+export type RoutingDestinationKind = "pane" | "chat-new" | "inbox";
 
 export interface RoutingDestination {
-  // "pane:<paneId>", "chat:<runId>", "chat-new" or "inbox".
+  // "pane:<paneId>", "chat-new" or "inbox".
   id: string;
   kind: RoutingDestinationKind;
   label: string;
@@ -21,7 +21,6 @@ export interface RoutingDestination {
   disabledReason?: string;
   group: "agents" | "chat" | "inbox";
   paneId?: string;
-  runId?: string;
 }
 
 export interface SelectionAttachment {
@@ -53,18 +52,18 @@ export interface RouteOptions {
 }
 
 export interface RouteResult {
-  outcome: "pasted" | "chat" | "queued" | "started";
+  outcome: "pasted" | "chat" | "queued" | "draft" | "cancelled";
   // The destination's label, for a confirmation.
   label: string;
 }
 
 export interface SelectionRoutingApi {
   workspaceId: string | null;
-  // The menu for a send from this browser tab: every pane and chat, the
-  // chat of the run that owns the tab, the inbox, and the default pick.
+  // The menu for a send from this browser tab: every pane, the
+  // new draft option, the inbox, and the default pick.
   destinationsFor: (tabId: string | null) => { destinations: RoutingDestination[]; defaultId: string };
   route: (payload: SelectionPayload, destinationId: string, options?: RouteOptions) => Promise<RouteResult>;
-  // Who drives the tab, in words ("Codex · Terminal 2", "Cora chat · Fix nav").
+  // Who drives the tab, in words ("Codex · Terminal 2", "Archived run · Fix nav").
   tabSession: (tabId: string) => string | null;
 }
 

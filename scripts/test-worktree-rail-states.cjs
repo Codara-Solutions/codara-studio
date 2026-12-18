@@ -37,7 +37,7 @@ async function launchBrowser() {
 
 async function main() {
   // The three window capture handlers that claim Escape leave it to a modal.
-  for (const file of ["board/BoardView.tsx", "automations/WorkersView.tsx", "automations/LiveBoard.tsx"]) {
+  for (const file of ["automations/WorkersView.tsx", "automations/LiveBoard.tsx"]) {
     const source = fs.readFileSync(path.join(ROOT, "src", "renderer", "src", "components", file), "utf8");
     assert.match(source, /keyInsideModal\(/, `${file} leaves a modal's keys to it`);
   }

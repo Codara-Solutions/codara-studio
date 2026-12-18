@@ -24,6 +24,7 @@ import type {
   StopConditions,
 } from "@shared/types";
 import type { Edge, Node } from "@xyflow/react";
+import { nativeWorkerProblem } from "@shared/automation-harness";
 import { DEFAULT_WORKER_EFFORT, DEFAULT_WORKER_MODEL } from "../worker-models";
 import { defaultStepAction, stepTitle, validateStepAction, type StepType } from "./step-meta";
 import { emptyGateDraft, gateDraftFromJob, type GateDraft } from "./gate-model";
@@ -100,7 +101,7 @@ export function concreteWorker(worker: Partial<LoomWorkerConfig>): ConcreteWorke
 
 /** The concrete default worker for a fresh node/loom. */
 export function defaultWorker(): ConcreteWorkerConfig {
-  return { model: DEFAULT_WORKER_MODEL, effort: DEFAULT_WORKER_EFFORT };
+  return { harness: "claude", model: DEFAULT_WORKER_MODEL, effort: DEFAULT_WORKER_EFFORT };
 }
 
 function workerDraftFrom(worker: Partial<LoomWorkerConfig>): Pick<WorkerDraft, "model" | "effort"> {
@@ -751,6 +752,10 @@ export function validateGraph(
 
   // Every worker needs a non-empty prompt.
   for (const n of workerNodes) {
+    if (n.data.kind === "worker" && n.data.worker.harness !== undefined) {
+      const problem = nativeWorkerProblem(n.data.worker, n.data.access, n.data.blockedTools);
+      if (problem) return { message: problem, focusNodeId: n.id };
+    }
     if (n.data.kind === "worker" && !n.data.prompt.trim()) {
       return { message: `Worker "${n.data.label}" needs a prompt.`, focusNodeId: n.id };
     }

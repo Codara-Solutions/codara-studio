@@ -217,17 +217,20 @@ function stageChange(state: State, base: string, filename: string): void {
   state.pendingDirs.add(dirname(absolute));
 }
 
+function flushChanges(state: State, webContents: WebContents): void {
+  if (!state.pendingDirs.size || webContents.isDestroyed()) return;
+  const event: FsChangeEvent = { root: state.root, dirs: Array.from(state.pendingDirs) };
+  state.pendingDirs.clear();
+  webContents.send(CHANNEL, event);
+}
+
 // Schedule (or no-op if already scheduled) the debounced flush that ships the
 // coalesced set of changed directories to the renderer in one event.
 function scheduleFlush(state: State, webContents: WebContents): void {
   if (state.flushTimer) return;
   state.flushTimer = setTimeout(() => {
     state.flushTimer = null;
-    const dirs = Array.from(state.pendingDirs);
-    state.pendingDirs.clear();
-    if (webContents.isDestroyed()) return;
-    const event: FsChangeEvent = { root: state.root, dirs };
-    webContents.send(CHANNEL, event);
+    flushChanges(state, webContents);
   }, DEBOUNCE_MS);
 }
 
@@ -628,14 +631,19 @@ export async function addWatchRoot(webContents: WebContents, root: string): Prom
   }
   if (rootWatcher) {
     rootWatcher.on("error", (err) => {
-      if (fsErrorCode(err) === "EINTR" && getState(id, root) === state) {
+      if (getState(id, root) !== state || webContents.isDestroyed()) return;
+      if (fsErrorCode(err) === "EINTR") {
         console.warn(`[fs-watcher] watch interrupted for ${root}; retrying`);
+        // Re-arming cancels this watcher's debounce timer. Deliver any names
+        // already reported by the OS even if the replacement fails to open.
+        flushChanges(state, webContents);
         void addWatchRoot(webContents, root);
         return;
       }
       console.warn(`[fs-watcher] watch error for ${root}: ${fsErrorMessage(err)}`);
     });
     rootWatcher.on("change", (eventType, filename) => {
+      if (getState(id, root) !== state || webContents.isDestroyed()) return;
       // See per-directory watcher above: only 'rename' indicates create/delete/
       // rename; content writes ('change') must not trigger refreshes.
       if (eventType !== "rename" || !filename) return;

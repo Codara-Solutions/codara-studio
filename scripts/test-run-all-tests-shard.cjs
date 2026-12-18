@@ -7,6 +7,7 @@
 //
 //   node scripts/test-run-all-tests-shard.cjs
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const yaml = require("js-yaml");
@@ -39,6 +40,14 @@ check("a malformed shard is refused", () => {
   for (const raw of ["0/2", "3/2", "1/0", "2", "a/b", "1/2/3"]) {
     assert.throws(() => shardFromEnv({ CODARA_TEST_SHARD: raw }), /CODARA_TEST_SHARD must be/, raw);
   }
+});
+
+check("an unmatched suite filter cannot produce a passing run", () => {
+  const result = spawnSync(process.execPath, [require.resolve("./run-all-tests.cjs"), "^no-such-suite$"], {
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /No test suites matched.*no-such-suite/);
 });
 
 check("the shards of this repo's pool cover every suite exactly once", () => {

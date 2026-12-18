@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 test("terminal defaults split in the expected direction and Cmd/Ctrl+W closes only the active pane", async () => {
-  // Covers two worker launches (the shortcut and the tab strip's "+") on top
+  // Covers two worker launches (the shortcut and New session) on top
   // of the split/close/search assertions, so the default 30s is too tight.
   test.setTimeout(60_000);
   const fixture = await prepareFixture();
@@ -111,10 +111,6 @@ test("terminal defaults split in the expected direction and Cmd/Ctrl+W closes on
     }]);
     await expect(page.getByRole("dialog")).toHaveCount(0);
 
-    // The tab strip's "+" carries the worker rows beside Terminal and
-    // Browser. Picking one shows that agent's past sessions, and Enter starts
-    // a new session of it in a new tab.
-    //
     // Watch both launch channels: a new tab's command travels as its pane's
     // startupCommand, and this pins the command, not the channel.
     await app.evaluate(({ ipcMain }) => {
@@ -134,16 +130,11 @@ test("terminal defaults split in the expected direction and Cmd/Ctrl+W closes on
       });
     });
     const tabsBefore = await page.locator(".spark-tab").count();
-    await page.getByRole("button", { name: "New tab", exact: true }).dispatchEvent("click");
-    const tabPicker = page.locator(".spark-tabbar-picker");
-    await expect(tabPicker.getByRole("button", { name: "Claude agent" })).toBeVisible();
-    const codexRow = tabPicker.getByRole("button", { name: "Codex agent" });
-    await expect(codexRow).toBeVisible();
-    await codexRow.dispatchEvent("click");
-    const codexSessions = page.getByRole("dialog", { name: "Codex sessions" });
-    await expect(codexSessions).toBeVisible();
-    await expect(codexSessions.getByRole("combobox")).toBeFocused();
-    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    const launcher = page.getByRole("dialog", { name: "New session" });
+    await expect(launcher.getByText("Claude Code", { exact: true })).toBeVisible();
+    if (process.platform !== "win32") await launcher.getByRole("button", { name: "Terminal", exact: true }).click();
+    await launcher.getByText("Codex", { exact: true }).click();
     await expect(page.locator(".spark-tab")).toHaveCount(tabsBefore + 1);
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect.poll(

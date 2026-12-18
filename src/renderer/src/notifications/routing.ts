@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import type { NavigationTarget, TerminalAgentTarget } from "@shared/types";
-import { targetWorkspaceId } from "@shared/notify-center";
+import { notificationLink, targetWorkspaceId } from "@shared/notify-center";
 
 // Click-routing for the unified notifications pipeline: one navigateTo()
 // shared by the toast cards, the notification center, and native
@@ -49,9 +49,35 @@ export const GONE_LABEL: Record<NotifyGoneReason, string> = {
 };
 
 export function createNavigateTo(handlers: NavigationHandlers): NavigateTo {
+  let latest = 0;
   return (target) => {
     if (!target || typeof target !== "object") return "gone";
+    const request = ++latest;
+    // Native and toast clicks receive just the target. Opening the panel
+    // and marking a completion read would immediately hide it in History.
+    const url = target.type === "workspace" && notificationLink(target.actionsUrl);
+    if (url && url.startsWith("https://github.com/")) {
+      void window.spark.openExternal(url);
+      return "opened";
+    }
     const status = handlers.describeTarget(target);
+    // A /resume can put a different conversation in a still-live pane.
+    // Follow a moved session only when its new location is unambiguous.
+    if (target.type === "terminal" && target.conversationId && !target.resume &&
+        !(status.state === "gone" && status.reason === "workspace")) {
+      void window.spark.agentBoard.activity().catch(() => []).then(panes => {
+        if (request !== latest) return;
+        const same = panes.filter(p => p.workspaceId === target.workspaceId && p.conversationId === target.conversationId);
+        const pane = same.find(p => p.paneId === target.paneId) ?? (same.length === 1 ? same[0] : null);
+        if (pane) {
+          handlers.focusTerminal({ workspaceId: pane.workspaceId, tabId: pane.tabId, paneId: pane.paneId });
+        } else {
+          handlers.openWorkspace(target.workspaceId);
+          handlers.explain("Conversation no longer open", "Opened its workspace instead.");
+        }
+      });
+      return "opened";
+    }
     if (status.state === "gone") {
       const workspaceId = targetWorkspaceId(target);
       if (status.reason === "workspace" || !workspaceId) {

@@ -15,7 +15,7 @@ import {
   type TerminalRightClickPref,
 } from "@shared/quick-commands";
 import { isRemotePath } from "@shared/remote";
-import type { RunState, ShellInfo, Workspace } from "@shared/types";
+import type { ShellInfo, Workspace } from "@shared/types";
 import { emitLocalToast } from "../notifications/local-toast";
 import { recordFeatureUse } from "../components/feature-tips/feature-usage";
 import { usePreferences } from "../preferences/usePreferences";
@@ -57,8 +57,6 @@ const AGENT_READY_SETTLE_MS = 400;
 export interface QuickCommandsInputs {
   activeWorkspace: Workspace | null;
   workspaces: readonly Workspace[];
-  runs: readonly RunState[];
-  activeRunId: string | null;
   tabsRef: { readonly current: UseTabsApi };
   activeTab: Tab | null;
   activePaneId: string | null;
@@ -281,8 +279,7 @@ export function useQuickCommandsApi(inputs: QuickCommandsInputs): QuickCommandsA
         ? resolveFocusedPane(current.tabs, current.activeId, lastPaneId.current, options?.paneId)
         : null;
       const activity = focused ? paneActivity(focused.leaf, state.paneRuntime.current.get(focused.leaf.paneId), state.detectedAgents) : null;
-      const openChat = state.runs.find((run) => run.id === state.activeRunId && run.workspaceId === workspace.id)?.id ?? null;
-      const plan = planPrompt(command, focused, activity, openChat);
+      const plan = planPrompt(command, focused, activity);
       switch (plan.kind) {
         case "refuse":
           warn("No agent in the focused terminal", "Click into a terminal running Claude Code, Codex, Grok or Pi, then run it again.");
@@ -303,18 +300,6 @@ export function useQuickCommandsApi(inputs: QuickCommandsInputs): QuickCommandsA
           await deliverToPane(workspace, plan.pane, text, command.submit);
           return;
         }
-        case "chat": {
-          const text = await expand(command, shellFolder(workspace.cwd), "prompt");
-          if (text === null) return;
-          await window.spark.agentDelivery.deliver({
-            workspaceId: workspace.id,
-            target: { kind: "chat", runId: plan.runId },
-            text,
-            source: "quick-command",
-          });
-          tabsRef.current.openChatTab({ runId: plan.runId, focus: true });
-          return;
-        }
         case "new-chat": {
           const text = await expand(command, shellFolder(workspace.cwd), "prompt");
           if (text === null) return;
@@ -326,7 +311,7 @@ export function useQuickCommandsApi(inputs: QuickCommandsInputs): QuickCommandsA
           return;
       }
     },
-    [deliverToPane, expand, focusPane, sendToNewAgent, tabsRef],
+    [deliverToPane, expand, focusPane, sendToNewAgent],
   );
 
   const run = useCallback(

@@ -61,6 +61,18 @@ export function isInsideDir(root: string, target: string): boolean {
   return t === r || t.startsWith(`${r}/`) || r === "";
 }
 
+// Local files a page may embed: its own folder and the workspace it is in.
+// A file outside every workspace embeds from its own folder only.
+export function allowedRootsFor(path: string, workspaceRoots: readonly string[]): string[] {
+  if (!isAbsoluteFsPath(path)) return [];
+  const roots = [dirnameOf(path)];
+  const workspace = workspaceRoots
+    .filter((root) => isAbsoluteFsPath(root) && isInsideDir(root, path))
+    .sort((a, b) => b.length - a.length)[0];
+  if (workspace) roots.push(workspace);
+  return roots;
+}
+
 /** Path relative to `root` for display, or the full path when it is outside. */
 export function relativeTo(root: string, target: string): string {
   const r = normalizeAbsolute(root).replace(/\/+$/, "");

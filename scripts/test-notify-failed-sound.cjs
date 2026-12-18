@@ -104,6 +104,7 @@ const FAILURE_EMITTERS = [
   { file: "src/main/orchestration/automation-loop.ts", kind: "automation.failed", what: "an automation paused after repeated failures", suite: "test-automation-catchup" },
   { file: "src/main/orchestration/automation-loop.ts", kind: "automation.failed", what: "an automation failed", suite: "test-automation-loop" },
   { file: "src/main/github-ci-watch.ts", kind: "git.ci-failed", what: "CI failed on a pull request", suite: "test-github-ci-watch" },
+  { file: "src/main/notify/actions-watch.ts", kind: "git.actions-failed", what: "a watched Actions run failed", suite: "test-notify-actions" },
   { file: "src/main/agent-socket.ts", kind: "(any, from app.notify)", what: "a test notification with tone danger", suite: "source check below" },
 ];
 

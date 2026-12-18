@@ -1,6 +1,6 @@
 import { expect, test, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,20 +9,21 @@ import { join } from "node:path";
 //   to the program (the same answer a TUI lays itself out by)
 // - an OSC 52 copy reaches the clipboard, a clipboard read is never answered,
 //   and the Terminal setting turns copies off
-// - a plain click on a link opens the link menu, Ctrl or Cmd+click opens it
-//   directly, and the General setting turns the menu off
+// - raw URLs and OSC 8 links ask for a browser even with Ctrl/Cmd held
+//   or the old terminal link preference off
 // - "Copy terminal context" copies the recent output and working directory
 //
 // The clipboard and both browser routes are stubbed in main, so nothing here
 // touches the real clipboard or opens a browser.
 
 const LINK = "https://example.test/codara-link";
+const HIDDEN_LINK = "https://example.test/codex-osc8";
 const MARKER = "CONTEXT-MARKER-4821";
 
 const PROGRAM = String.raw`
 const fs = require("node:fs");
 const [statsFile, mode, payload] = process.argv.slice(2);
-const stats = { mode, cpr: null, answered: false, cols: process.stdout.columns, rows: process.stdout.rows };
+const stats = { mode, cpr: null, answered: false, cols: process.stdout.columns, rows: process.stdout.rows, buttons: [] };
 const save = () => fs.writeFileSync(statsFile, JSON.stringify(stats));
 const b64 = (text) => Buffer.from(text, "utf8").toString("base64");
 let input = "";
@@ -30,18 +31,32 @@ process.stdin.setRawMode(true);
 process.stdin.resume();
 process.stdin.on("data", (data) => {
   input += data.toString("latin1");
+  if (mode === "capture" && data.includes("r")) {
+    process.stdout.write("\x1b[5;1H\x1b]8;;${HIDDEN_LINK}\x07Open report\x1b]8;;\x07");
+    stats.repainted = true;
+  }
   const cpr = /\x1b\[(\d+);(\d+)R/.exec(input);
   if (cpr && stats.cpr === null) stats.cpr = Number(cpr[2]);
   if (input.includes("]52;")) stats.answered = true;
+  stats.buttons = [...input.matchAll(/\x1b\[<(\d+);\d+;(\d+)([Mm])/g)]
+    .filter(([, button]) => (Number(button) & 195) === 0)
+    .map(([, , row, state]) => row + state);
   save();
 });
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 (async () => {
+  if (mode === "capture") {
+    process.stdout.write("\x1b[?1003h\x1b[?1006h\x1b[2J\x1b[H\r\n\r\n");
+    process.stdout.write("${LINK}\r\n\r\n\x1b]8;;${HIDDEN_LINK}\x1b\\Open report\x1b]8;;\x1b\\\r\n\r\nNormal button");
+    save();
+    return;
+  }
   if (mode === "full") {
     process.stdout.write("\x1b[2J\x1b[H");
     process.stdout.write("\u{1F600}X\x1b[6n");
     await wait(400);
     process.stdout.write("\r\n\r\n" + "${LINK}" + "\r\n${MARKER}\r\n");
+    process.stdout.write("\x1b]8;;${HIDDEN_LINK}\x07Open report\x1b]8;;\x07\r\n");
   }
   process.stdout.write("\x1b]52;c;?\x07");
   process.stdout.write("\x1b]52;c;" + b64(payload) + "\x07");
@@ -52,6 +67,8 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 `;
 
 interface Stats {
+  repainted?: boolean;
+  buttons: string[];
   mode: string;
   cpr: number | null;
   answered: boolean;
@@ -132,9 +149,12 @@ test("emoji widths, OSC 52 copies, the link menu and terminal context", async ()
     await expect(menu).toHaveCount(0);
     await expect(pane.locator(".xterm-helper-textarea")).toBeFocused();
 
-    // Ctrl or Cmd+click opens the link where links open, with no menu.
+    // A modifier cannot bypass the chooser.
     await clickAt(page, link, process.platform === "darwin" ? "Meta" : "Control");
-    await expect.poll(async () => (await calls(app!)).links).toEqual([LINK]);
+    await expect(menu).toBeVisible();
+    await expect(menu).not.toContainText("+click opens links right away");
+    expect((await calls(app)).links).toEqual([]);
+    await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
 
     // Copy terminal context.
@@ -147,10 +167,14 @@ test("emoji widths, OSC 52 copies, the link menu and terminal context", async ()
     expect(copied).toMatch(/\n```text\n[\s\S]*\n```\n$/);
     await expect(page.getByText("Terminal context copied").first()).toBeVisible();
 
-    // The link menu setting off: a plain click opens the link.
+    // An existing preference cannot bypass the menu for an OSC 8 target.
     await page.evaluate(() => window.spark.preferences.set("terminalLinkMenu", false));
-    await clickAt(page, link);
-    await expect.poll(async () => (await calls(app!)).links).toEqual([LINK, LINK]);
+    await clickAt(page, await cellCenter(pane, stats, 4, 2));
+    await expect(menu).toContainText(HIDDEN_LINK);
+    expect((await calls(app)).links).toEqual([]);
+    expect((await calls(app)).system).toEqual([LINK]);
+    await menu.getByRole("menuitem", { name: "Open in default browser" }).click();
+    await expect.poll(async () => (await calls(app!)).system).toEqual([LINK, HIDDEN_LINK]);
     await expect(menu).toHaveCount(0);
     await page.evaluate(() => window.spark.preferences.set("terminalLinkMenu", true));
 
@@ -171,8 +195,41 @@ test("emoji widths, OSC 52 copies, the link menu and terminal context", async ()
     await waitForStats(fixture, "osc52");
     await expect(page.getByText("Terminal copy blocked").first()).toBeVisible();
     expect((await calls(app!)).clipboard).not.toContain("blocked copy");
+
+    // A live TUI can open links through its own desktop handler. Checking
+    // Studio's IPC alone misses the duplicate click delivered to the PTY.
+    await runProgram(pane, fixture, "capture", "mouse");
+    await expect.poll(async () => (await readStats(fixture))?.mode).toBe("capture");
+    const live = (await readStats(fixture))!;
+    await clickAt(page, await cellCenter(pane, live, 2, 2));
+    await expect(menu).toContainText(LINK);
+    await page.keyboard.press("Escape");
+    await clickAt(page, await cellCenter(pane, live, 4, 2), "Control");
+    await expect(menu).toContainText(HIDDEN_LINK);
+    if (process.env.CODARA_PROOF_DIR) await menu.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "browser-choice.png") });
+    await page.keyboard.press("Escape");
+    const label = await cellCenter(pane, live, 4, 4);
+    await page.mouse.move(label.x, label.y);
+    await page.mouse.down();
+    await page.keyboard.press("r");
+    await expect.poll(async () => (await readStats(fixture))?.repainted).toBe(true);
+    await page.mouse.up();
+    await expect(menu).toContainText(HIDDEN_LINK);
+    await page.keyboard.press("Escape");
+    await page.mouse.move(label.x, label.y);
+    await page.mouse.down();
+    await page.mouse.move(label.x + 18, label.y, { steps: 3 });
+    await page.mouse.up();
+    await expect(menu).toHaveCount(0);
+    const normal = await cellCenter(pane, live, 6, 2);
+    await page.mouse.click(normal.x, normal.y);
+    await expect.poll(async () => (await readStats(fixture))?.buttons).toContain("7m");
+    expect((await readStats(fixture))?.buttons).toEqual(["7M", "7m"]);
+    expect((await calls(app)).system).toEqual([LINK, HIDDEN_LINK]);
+    expect((await calls(app)).links).toEqual([]);
   } finally {
     await app?.close();
+    await rm(fixture.root, { recursive: true, force: true });
   }
 });
 
@@ -231,20 +288,20 @@ async function waitForStats(fixture: Fixture, mode: string): Promise<Stats> {
 }
 
 // The center of a cell, from the screen's size and the grid the program saw.
-async function cellCenter(pane: Locator, stats: Stats, row: number, col: number): Promise<{ x: number; y: number }> {
+async function cellCenter(pane: Locator, stats: Stats, row: number, col: number) {
   const box = await pane.locator(".xterm-screen").first().boundingBox();
   expect(box).toBeTruthy();
   const cellWidth = box!.width / stats.cols;
   const cellHeight = box!.height / stats.rows;
-  return { x: box!.x + (col + 0.5) * cellWidth, y: box!.y + (row + 0.5) * cellHeight };
+  return { x: box!.x + (col + 0.5) * cellWidth, y: box!.y + (row + 0.5) * cellHeight, cellHeight };
 }
 
-async function clickAt(page: Page, point: { x: number; y: number }, modifier?: "Control" | "Meta"): Promise<void> {
-  // xterm finds the link under the pointer on mouse move, then activates it
-  // when the button goes down and up on it.
-  await page.mouse.move(point.x - 3, point.y);
+async function clickAt(page: Page, point: Awaited<ReturnType<typeof cellCenter>>, modifier?: "Control" | "Meta"): Promise<void> {
+  // Leaving for the menu clears xterm's link but keeps its last cell.
+  // Approach through another cell, then wait for the provider to resolve.
+  await page.mouse.move(point.x, point.y - point.cellHeight);
   await page.mouse.move(point.x, point.y);
-  await page.waitForTimeout(150);
+  await expect(page.locator("[data-terminal-pane-id]:visible .xterm-screen").first()).toHaveClass(/xterm-cursor-pointer/);
   if (modifier) await page.keyboard.down(modifier);
   await page.mouse.down();
   await page.mouse.up();
@@ -252,6 +309,7 @@ async function clickAt(page: Page, point: { x: number; y: number }, modifier?: "
 }
 
 interface Fixture {
+  root: string;
   userDataDir: string;
   workspaceDir: string;
   program: string;
@@ -278,5 +336,5 @@ async function prepareFixture(): Promise<Fixture> {
     ),
     "utf8",
   );
-  return { userDataDir, workspaceDir, program, statsFile: join(root, "stats.json") };
+  return { root, userDataDir, workspaceDir, program, statsFile: join(root, "stats.json") };
 }

@@ -1,16 +1,15 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AgentCliToolId } from "@shared/agent-cli-updates";
-import { agentCliMark, requestAgentCliUpdate, useAgentCliRequest, useAgentCliTool } from "../components/agent-cli-updates/agentCliUpdatesStore";
+import AnchoredMenu from "../components/chat/composer/AnchoredMenu";
+import "./tab-strip-menus.css";
 import type { ChatTab, Tab, TabGroup, TabGroupColor, TabId, TerminalTab } from "./types";
 import { buildDockIndex, canDockTab, isDockLeaf } from "./dock";
-import { CloseIcon, FileIcon, GlobeIcon, HistoryIcon, PhoneIcon, PlusIcon } from "../components/icons";
+import { CloseIcon, FileIcon, GlobeIcon, PhoneIcon, PlusIcon } from "../components/icons";
 import { AutomationsGlyph } from "../components/automations/AutomationsGlyph";
 import AutomationsStripButton from "../components/automations/AutomationsStripButton";
 import QuickCommandsButton from "../quick-commands/QuickCommandsButton";
 import { CodaraMark, RuntimeMark, type BrandRuntime } from "../components/BrandMarks";
-import { agentBrandTone } from "../lib/agent-brand";
-import { antigravityInstallCommand } from "../workers/launch-commands";
 import { terminalTabAgents } from "./terminalAgentState";
+import { tabPicked } from "./tabPick";
 import { MoonIcon } from "../components/Terminal/AgentSleepControls";
 import { runtimeLabel } from "../routing/agent-destinations";
 import { collectLeaves } from "./paneTree";
@@ -48,13 +47,21 @@ import { TAB_GROUP_NAME_MAX } from "@shared/tab-group-name";
 import { groupLink, tabLink } from "@shared/tab-links";
 import { planTabSplit, type SplitDirection } from "./tabLinks";
 import { tabStripOverflow, type TabStripOverflow } from "./tabStripOverflow";
-import { useTip } from "../components/tooltip/Tooltip";
+import { moveGroupNeighbours, useReorderMotion } from "../lib/selectionMotion";
+import { useTabTip, useTip } from "../components/tooltip/Tooltip";
 
 // Delay before a terminal-pane drag hovering over an inactive tab in the strip
 // activates that tab. Long enough that brushing past a tab during a drag
 // doesn't accidentally switch context; short enough to feel responsive when
 // the user genuinely lingers to drop "into" the target tab.
 const HOVER_ACTIVATE_MS = 350;
+
+// A guest finishing navigation can take focus while a menu is open.
+// Electron fires window blur even though the window is still focused.
+// Outside presses reach the host while the picker covers the guest.
+function guestFocusChange(event?: Event): boolean {
+  return event?.type === "blur" && document.hasFocus() && document.activeElement?.tagName === "WEBVIEW";
+}
 
 // TabBar is the strip at the top of the workspace pane. Visually similar
 // to a code editor's tab strip but with a kind-icon-prefixed label so it's
@@ -78,16 +85,6 @@ interface Props {
   onClose: (id: TabId) => void;
   onNewTerminal: () => void;
   onNewPreview: () => void;
-  // Each starts a new session of that agent in its own terminal tab.
-  // Earlier sessions are resumed from the session picker.
-  onNewClaudeWorker: () => void;
-  onNewCodexWorker: () => void;
-  onNewGrokWorker: () => void;
-  onNewPiWorker: () => void;
-  onNewAntigravityWorker: () => void;
-  onOpenSessionPicker: () => void;
-  // Starts a new draft Cora chat — the ✦ Cora button's action (identical to
-  // the chat.new chord). The new-chat welcome surface is Cora's landing page.
   onNewChat: () => void;
   // Chat-tab-specific affordances: hover-revealed rename and close. Generic
   // tabs continue to use the existing onClose path.
@@ -116,16 +113,13 @@ interface Props {
   // When true, a middle-click (mouse wheel button) anywhere on a tab closes
   // it. User-configurable via Settings → General (closeTabsOnMiddleClick pref).
   closeOnMiddleClick: boolean;
-  // Active workspace id for the icon-only Automations door beside the ✦ Cora
-  // button (its live cue is workspace-scoped). Null hides the affordance.
+  // The Automations status is scoped to the current workspace.
   workspaceId: string | null;
 }
 
 export interface PickerHints {
-  chat?: string;
   terminal?: string;
   preview?: string;
-  sessions?: string;
 }
 
 export interface TabGroupActions {
@@ -168,6 +162,16 @@ interface ReorderPreview {
   groupColor: TabGroupColor | null;
 }
 
+function WindowGrip() {
+  return (
+    <div
+      className="window-drag"
+      aria-hidden
+      onDoubleClick={() => void window.spark.windowControls.toggleMaximize().catch(() => undefined)}
+    />
+  );
+}
+
 // React.memo: TabBar's props from App.tsx are referentially stable (the
 // callbacks are useCallback-backed and, since the useTabs API object is now
 // memoized, `tabs`/`activeId` only change when the tab list actually does).
@@ -179,12 +183,6 @@ function TabBar({
   onClose,
   onNewTerminal,
   onNewPreview,
-  onNewClaudeWorker,
-  onNewCodexWorker,
-  onNewGrokWorker,
-  onNewPiWorker,
-  onNewAntigravityWorker,
-  onOpenSessionPicker,
   onNewChat,
   onRenameChat,
   onCloseChat,
@@ -199,9 +197,11 @@ function TabBar({
   workspaceId,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const { begin: beginLift, settle: settleDrop } = useReorderMotion(scrollRef, "left");
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const stripEntries = useMemo(() => tabStripEntries(tabs), [tabs]);
+  let tabPosition = 0;
   const [stripOverflow, setStripOverflow] = useState<TabStripOverflow>({
     left: false,
     right: false,
@@ -215,8 +215,8 @@ function TabBar({
     );
   }, []);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const pickerRef = useRef<HTMLDivElement | null>(null);
-  const coraTip = useTip("Cora: start a new chat", "chat.new");
+  const pickerRef = useRef<HTMLButtonElement>(null);
+  const launchTip = useTip("Start a session", "chat.new");
   const newTabTip = useTip("New tab");
   const [terminalDropActive, setTerminalDropActive] = useState(false);
   // Right-click context menu on a file-backed tab (editor). Stored by tab id
@@ -275,7 +275,9 @@ function TabBar({
   }, [openGroupMenuAtChip]);
   useEffect(() => {
     if (!groupMenu) return;
-    const close = () => closeGroupMenu(false);
+    const close = (event: Event) => {
+      if (!guestFocusChange(event)) closeGroupMenu(false);
+    };
     document.addEventListener("mousedown", close);
     window.addEventListener("blur", close);
     return () => {
@@ -288,33 +290,13 @@ function TabBar({
     if (groupMenu && !tabs.some((tab) => tab.group?.id === groupMenu.groupId)) setGroupMenu(null);
   }, [tabs, groupMenu]);
 
-  // Close the new-tab picker on outside click / Escape.
-  useEffect(() => {
-    if (!pickerOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (
-        pickerRef.current &&
-        e.target instanceof Node &&
-        !pickerRef.current.contains(e.target)
-      ) {
-        setPickerOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPickerOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [pickerOpen]);
   // Close the tab context menu on any outside click, Escape, or a second
   // right-click elsewhere (the new contextmenu event replaces the state).
   useEffect(() => {
     if (!tabMenu) return;
-    const close = () => setTabMenu(null);
+    const close = (event?: Event) => {
+      if (!guestFocusChange(event)) setTabMenu(null);
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
     };
@@ -554,6 +536,7 @@ function TabBar({
       // Mirror the payload module-side: DataTransfer.getData is empty during
       // dragover, and the strip needs the id on every move to place the marker.
       beginTabReorderDrag({ tabId: id });
+      beginLift(event.currentTarget, event.clientX);
       reorderSlotsRef.current = measureSlots();
       reorderPointerRef.current = event.clientX;
       window.requestAnimationFrame(() => {
@@ -562,7 +545,7 @@ function TabBar({
       });
       startAutoScroll();
     },
-    [measureSlots, startAutoScroll],
+    [beginLift, measureSlots, startAutoScroll],
   );
 
   // Resolve the drop from the release position rather than trusting the last
@@ -586,10 +569,13 @@ function TabBar({
           });
         }
       }
+      if (drop || reorderPlanRef.current) {
+        settleDrop(`[data-tab-id="${cssEscape(payload.tabId)}"]`, event.clientX);
+      }
       endReorderDrag();
       if (drop) groupActions.moveTab(payload.tabId, drop);
     },
-    [endReorderDrag, ensureSlots, groupActions],
+    [endReorderDrag, ensureSlots, groupActions, settleDrop],
   );
 
   // A tab closed mid-drag (agents can close tabs) never fires dragend on its
@@ -765,13 +751,17 @@ function TabBar({
     const el = scrollRef.current;
     if (!el) return;
     const onScroll = () => updateStripOverflow();
-    const resizeObserver = new ResizeObserver(updateStripOverflow);
+    const updateLayout = () => {
+      placeGroupLines(el);
+      updateStripOverflow();
+    };
+    const resizeObserver = new ResizeObserver(updateLayout);
     el.addEventListener("scroll", onScroll, { passive: true });
     resizeObserver.observe(el);
     for (const tab of el.querySelectorAll<HTMLElement>(STRIP_SLOT_SELECTOR)) {
       resizeObserver.observe(tab);
     }
-    updateStripOverflow();
+    updateLayout();
     const frame = window.requestAnimationFrame(updateStripOverflow);
     return () => {
       window.cancelAnimationFrame(frame);
@@ -806,7 +796,7 @@ function TabBar({
     updateStripOverflow();
     const frame = window.requestAnimationFrame(updateStripOverflow);
     return () => window.cancelAnimationFrame(frame);
-  }, [activeId, tabs.length, updateStripOverflow]);
+  }, [activeId, tabs.length, stripEntries.length, updateStripOverflow]);
 
   return (
     <div
@@ -874,12 +864,10 @@ function TabBar({
           : "spark-tabbar"
       }
     >
+      {tabs.length > 1 && <TabSearch key={workspaceId} workspaceId={workspaceId} tabs={tabs} activeId={activeId} onSelect={onSelect} />}
       <div
         ref={scrollRef}
-        // The --reordering modifier is what turns the transform transition on,
-        // and it is removed in the SAME commit that applies the new order — so
-        // the tabs slide while dragging and settle instantly on drop, with no
-        // reverse animation from the preview offsets to the committed layout.
+        // The preview transforms must clear in the same commit as the order.
         className={[
           "spark-tabbar-scroll",
           stripOverflow.left && "spark-tabbar-scroll--overflow-left",
@@ -927,10 +915,12 @@ function TabBar({
             );
           }
           const t = entry.tab;
+          tabPosition += 1;
           return t.kind === "chat" ? (
             <ChatTabItem
               key={t.id}
               tab={t}
+              position={tabPosition}
               active={t.id === activeId}
               dragging={t.id === draggingTabId}
               dragOffset={reorderPlan?.offsets[t.id] ?? 0}
@@ -951,7 +941,9 @@ function TabBar({
             // TabItem calls onSelect(tab.id) itself.
             <TabItem
               key={t.id}
+              workspaceId={workspaceId}
               tab={t}
+              position={tabPosition}
               active={t.id === activeId}
               // Always closable: a workspace is now allowed to empty to zero
               // tabs (→ the empty-workspace state with New chat / New terminal).
@@ -976,7 +968,12 @@ function TabBar({
             />
           );
         })}
+        {stripEntries.map((entry) => entry.kind === "group" && (
+          <span key={entry.group.id} data-group-line={entry.group.id} aria-hidden="true"
+            className="spark-tab-group-line" style={groupColorStyle(entry.group.color)} />
+        ))}
         {newTabDropActive && <NewTabDropZone />}
+        <WindowGrip />
       </div>
       {tabMenu && (() => {
         const menuTab = tabs.find((t) => t.id === tabMenu.id);
@@ -1035,128 +1032,69 @@ function TabBar({
           />
         );
       })()}
-      {/* ✦ Cora — starts a new chat: Cora's landing surface is the new-chat
-          welcome (which also carries the door to Automations). */}
+      <WindowGrip />
       <button
         type="button"
-        className="spark-tabbar-new spark-tabbar-cora"
+        className="spark-tabbar-new spark-tabbar-session"
         onClick={onNewChat}
-        {...coraTip}
-        aria-label="New Cora chat"
+        {...launchTip}
+        aria-label="New session"
       >
-        <CodaraMark size={11} />
-        <span>Cora</span>
+        <CodaraMark size={12} />
+        <span>New session</span>
       </button>
-      {/* Icon-only Automations door, a first-class neighbor of ✦ Cora rather
-          than a sub-tab affordance. Quiet loop glyph when idle; live cue
-          (spinner / needs-you dot + name) while an automation runs. */}
       {workspaceId && <AutomationsStripButton workspaceId={workspaceId} />}
       {/* Saved shell commands and agent prompts, one click away. */}
       {workspaceId && <QuickCommandsButton />}
-      <div ref={pickerRef} style={{ position: "relative" }}>
-        <button
-          type="button"
-          className="spark-tabbar-new"
-          onClick={() => setPickerOpen((open) => !open)}
-          {...newTabTip}
-          aria-label="New tab"
-          aria-haspopup="menu"
-          aria-expanded={pickerOpen}
-        >
-          <PlusIcon size={12} />
+      <button
+        ref={pickerRef}
+        type="button"
+        className="spark-tabbar-new"
+        onClick={() => setPickerOpen((open) => !open)}
+        {...newTabTip}
+        aria-label="New tab"
+        aria-haspopup="menu"
+        aria-expanded={pickerOpen}
+      >
+        <PlusIcon size={12} />
+      </button>
+      <AnchoredMenu
+        anchorRef={pickerRef}
+        open={pickerOpen}
+        onClose={(reason) => {
+          setPickerOpen(false);
+          if (reason === "escape") pickerRef.current?.focus();
+        }}
+        className="tab-strip-menu"
+        role="menu"
+        ariaLabel="New tab"
+        menuItems
+        placement="below"
+        align="end"
+      >
+        <button type="button" className="spark-menu-item" role="menuitem" aria-label="Terminal"
+          onClick={() => { setPickerOpen(false); onNewTerminal(); }}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+            strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="m2 3 5 5-5 5m6 0h6" />
+          </svg>
+          <span>Terminal</span>
+          {pickerHints?.terminal && <kbd>{pickerHints.terminal}</kbd>}
         </button>
-        {pickerOpen && (
-          <div className="spark-tabbar-picker spark-glass">
-            {/* Workspace tab kinds only — everything Cora (new chat,
-                automations, older chats) lives in the Cora Hub tab, opened
-                from the dedicated ✦ Cora button to the left. */}
-            <PickerSectionLabel label="Workspace" />
-            <PickerItem
-              label="Terminal"
-              hint={pickerHints?.terminal}
-              glyph={<PlusIcon size={11} />}
-              accent="shell"
-              onClick={() => {
-                setPickerOpen(false);
-                onNewTerminal();
-              }}
-            />
-            <PickerItem
-              label="Browser"
-              hint={pickerHints?.preview}
-              glyph={<GlobeIcon size={11} />}
-              accent="shell"
-              onClick={() => {
-                setPickerOpen(false);
-                onNewPreview();
-              }}
-            />
-            <PickerSectionLabel label="Agents" />
-            <PickerItem
-              label="Claude agent"
-              glyph={<RuntimeGlyph runtime="claude" />}
-              accent="claude"
-              trailing={<AgentCliMark id="claude" onOpenSettings={() => setPickerOpen(false)} />}
-              onClick={() => {
-                setPickerOpen(false);
-                onNewClaudeWorker();
-              }}
-            />
-            <PickerItem
-              label="Codex agent"
-              glyph={<RuntimeGlyph runtime="codex" />}
-              accent="codex"
-              trailing={<AgentCliMark id="codex" onOpenSettings={() => setPickerOpen(false)} />}
-              onClick={() => {
-                setPickerOpen(false);
-                onNewCodexWorker();
-              }}
-            />
-            <PickerItem
-              label="Grok agent"
-              glyph={<RuntimeGlyph runtime="grok" />}
-              accent="grok"
-              trailing={<AgentCliMark id="grok" onOpenSettings={() => setPickerOpen(false)} />}
-              onClick={() => {
-                setPickerOpen(false);
-                onNewGrokWorker();
-              }}
-            />
-            <PickerItem
-              label="Pi agent"
-              glyph={<RuntimeGlyph runtime="pi" />}
-              accent="pi"
-              trailing={<AgentCliMark id="pi" onOpenSettings={() => setPickerOpen(false)} />}
-              onClick={() => {
-                setPickerOpen(false);
-                onNewPiWorker();
-              }}
-            />
-            <AntigravityPickerRow
-              onLaunch={() => {
-                setPickerOpen(false);
-                onNewAntigravityWorker();
-              }}
-            />
-            <PickerSectionLabel label="Sessions" />
-            <PickerItem
-              label="Resume a session…"
-              hint={pickerHints?.sessions}
-              glyph={<HistoryIcon size={11} />}
-              accent="shell"
-              onClick={() => {
-                setPickerOpen(false);
-                onOpenSessionPicker();
-              }}
-            />
-          </div>
-        )}
-      </div>
+        <button type="button" className="spark-menu-item" role="menuitem" aria-label="Browser"
+          onClick={() => { setPickerOpen(false); onNewPreview(); }}>
+          <GlobeIcon size={14} />
+          <span>Browser</span>
+          {pickerHints?.preview && <kbd>{pickerHints.preview}</kbd>}
+        </button>
+      </AnchoredMenu>
     </div>
   );
 }
 
 interface TabItemProps {
+  workspaceId: string | null;
+  position: number;
   tab: Tab;
   active: boolean;
   canClose: boolean;
@@ -1198,7 +1136,9 @@ interface TabItemProps {
 // flipping, dirty dot, title) re-renders — selecting tab B no longer
 // repaints tabs A, C, D. Relies on the stable callbacks passed above.
 const TabItem = React.memo(function TabItem({
+  workspaceId,
   tab,
+  position,
   active,
   canClose,
   paneDragHover,
@@ -1252,6 +1192,7 @@ const TabItem = React.memo(function TabItem({
   const tabStyle = tabStyleFor(dragOffset, groupColor);
   const openedBy = openedByName(tab);
   const agents = tab.kind === "terminal" ? terminalTabAgents(tab) : null;
+  const tip = useTabTip(titleFor(tab, agents) || labelFor(tab), position);
 
   return (
     <div
@@ -1353,6 +1294,7 @@ const TabItem = React.memo(function TabItem({
       onClick={(e) => {
         e.stopPropagation();
         onSelect(tab.id);
+        if (e.isTrusted) tabPicked(workspaceId, tab);
       }}
       onDoubleClick={(e) => {
         e.stopPropagation();
@@ -1373,7 +1315,7 @@ const TabItem = React.memo(function TabItem({
         e.stopPropagation();
         onContextMenu(tab.id, e.clientX, e.clientY);
       }}
-      title={titleFor(tab, agents)}
+      {...tip}
     >
       <KindIcon tab={tab} agents={agents} />
       <span
@@ -1448,6 +1390,7 @@ const TabItem = React.memo(function TabItem({
 // then offers "New chat"). The run stays reachable via the history popover;
 // see closeChatTabForRun + the closedChatRunIds dismissed set in useTabs.
 interface ChatTabItemProps {
+  position: number;
   tab: ChatTab;
   active: boolean;
   // Same strip-owned reorder and group contract as TabItem; see TabItemProps.
@@ -1466,6 +1409,7 @@ interface ChatTabItemProps {
 
 const ChatTabItem = React.memo(function ChatTabItem({
   tab,
+  position,
   active,
   dragging,
   dragOffset,
@@ -1480,6 +1424,7 @@ const ChatTabItem = React.memo(function ChatTabItem({
   closeOnMiddleClick,
 }: ChatTabItemProps) {
   const [editing, setEditing] = useState(false);
+  const tip = useTabTip(tab.tooltip ?? tab.title, position);
   const renameTip = useTip("Rename chat");
   const closeTip = useTip("Close chat", active ? "tab.close" : undefined);
   const [draft, setDraft] = useState(tab.title);
@@ -1575,7 +1520,7 @@ const ChatTabItem = React.memo(function ChatTabItem({
           onClose(tab.id);
         }
       }}
-      title={tab.tooltip ?? tab.title}
+      {...(editing ? {} : tip)}
     >
       <span style={{ display: "inline-flex", flex: "0 0 14px", color: "var(--accent-text)" }}>
         <CodaraMark size={13} />
@@ -1676,6 +1621,26 @@ function groupColorStyle(color: TabGroupColor | null): React.CSSProperties {
 
 const STRIP_SLOT_SELECTOR = "[data-tab-id], [data-tab-group-chip]";
 
+// Measure in scroll content coordinates. The active tab lifts and scales,
+// but its group line must stay still, including under the curved corners.
+function placeGroupLines(strip: HTMLElement) {
+  const lines = strip.querySelectorAll<HTMLElement>("[data-group-line]");
+  if (!lines.length) return;
+  const ends = new Map(Array.from(strip.querySelectorAll<HTMLElement>('[data-group-last="true"]'),
+    (tab) => [tab.dataset.tabGroup, tab]));
+  const bounds = new Map(Array.from(strip.querySelectorAll<HTMLElement>("[data-tab-group-chip]"), (chip) => {
+    const id = chip.dataset.tabGroupChip;
+    const end = ends.get(id) ?? chip;
+    return [id, { left: chip.offsetLeft - 4, right: end.offsetLeft + end.offsetWidth + 4 }];
+  }));
+  for (const line of lines) {
+    const box = bounds.get(line.dataset.groupLine);
+    if (!box) continue;
+    line.style.left = box.left + "px";
+    line.style.width = box.right - box.left + "px";
+  }
+}
+
 function chipSlotId(groupId: string): string {
   return `group:${groupId}`;
 }
@@ -1759,6 +1724,7 @@ const TabGroupChip = React.memo(function TabGroupChip({
       }}
       onClick={(e) => {
         e.stopPropagation();
+        moveGroupNeighbours(e.currentTarget.parentElement, "left");
         onToggle(group.id);
       }}
       onContextMenu={(e) => {
@@ -2021,7 +1987,9 @@ function KindIcon({ tab, agents }: { tab: Tab; agents: TabAgents | null }) {
     }
     return <GlyphIcon glyph="❯" color={tab.color ?? "var(--accent-text)"} />;
   }
-  if (tab.kind === "preview") return <GlyphIcon glyph="◉" color="var(--accent-text)" />;
+  if (tab.kind === "preview") return <span style={{ display: "inline-flex", flex: "0 0 14px" }}>
+    <GlobeIcon size={13} />
+  </span>;
   if (tab.kind === "automations") {
     return (
       <span
@@ -2112,7 +2080,81 @@ function GlyphIcon({ glyph, color }: { glyph: string; color: string }) {
   );
 }
 
+function TabSearch({ workspaceId, tabs, activeId, onSelect }: Pick<Props, "workspaceId" | "tabs" | "activeId" | "onSelect">) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [cursor, setCursor] = useState(0);
+  const listId = React.useId();
+  const needle = query.trim().toLowerCase();
+  const matches = open ? tabs.filter(tab => !needle ||
+    [labelFor(tab), titleFor(tab, null), tab.group?.name].some(value => value?.toLowerCase().includes(needle))) : [];
+  const selected = Math.min(cursor, matches.length - 1);
+  const optionId = listId + "-" + selected;
+  useLayoutEffect(() => {
+    if (open && selected >= 0) document.getElementById(optionId)?.scrollIntoView({ block: "nearest" });
+  }, [open, optionId, query]);
+  function choose(tab: Tab) {
+    setOpen(false);
+    onSelect(tab.id);
+    tabPicked(workspaceId, tab);
+  }
+  return <>
+    <button ref={trigger} type="button" className="tab-search-trigger" title="Search tabs"
+      aria-label="Search tabs" aria-haspopup="dialog" aria-expanded={open}
+      onClick={() => { setOpen(!open); setQuery(""); setCursor(0); }}>
+      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </button>
+    <AnchoredMenu anchorRef={trigger} open={open} placement="below" className="spark-menu tab-search"
+      role="dialog" ariaLabel="Workspace tabs" onClose={reason => {
+        setOpen(false);
+        if (reason === "escape") trigger.current?.focus();
+      }}>
+      <input className="spark-input" data-menu-autofocus="" role="combobox" aria-label="Search open tabs"
+        aria-expanded="true" aria-controls={listId} aria-activedescendant={selected >= 0 ? optionId : undefined}
+        placeholder="Search tabs or groups…" value={query} onChange={event => {
+          setQuery(event.target.value);
+          setCursor(0);
+        }} onKeyDown={event => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === "Tab") { setOpen(false); trigger.current?.focus(); return; }
+          if (event.key === "Home" || event.key === "End") { event.stopPropagation(); return; }
+          if (!["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (!matches.length) return;
+          if (event.key === "Enter") choose(matches[selected]);
+          else setCursor((selected + (event.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length);
+        }} />
+      <div role="listbox" id={listId} aria-label="Open tabs">
+        {matches.map((tab, index) => {
+          const agents = tab.kind === "terminal" ? terminalTabAgents(tab) : null;
+          const label = labelFor(tab);
+          const title = titleFor(tab, agents);
+          const detail = [tab.group?.name, title !== label && title].filter(Boolean).join(" · ");
+          return <button key={tab.id} type="button" role="option" tabIndex={-1} id={listId + "-" + index}
+            className="spark-menu-item" aria-selected={index === selected} aria-current={tab.id === activeId}
+            onClick={() => choose(tab)}>
+            <KindIcon tab={tab} agents={agents} />
+            <span className="tab-search-title">{label}{detail && <small>{detail}</small>}</span>
+            {tab.id === activeId && <span aria-hidden="true">✓</span>}
+          </button>;
+        })}
+      </div>
+      {!matches.length && <div role="status">No matching tabs</div>}
+    </AnchoredMenu>
+  </>;
+}
+
 function labelFor(t: Tab): string {
+  // Local pages often share a long path prefix. Keep the full URL in search and the text tooltip.
+  if (t.kind === "preview" && t.title.startsWith("file://") && t.url.startsWith("file://")) {
+    try {
+      return decodeURIComponent(new URL(t.url).pathname.split("/").pop() || t.title);
+    } catch { return t.title; }
+  }
   if (t.kind === "terminal") return t.title || "terminals";
   if (t.kind === "automations") return t.title || "Automations";
   if (t.kind === "usage") return t.title || "Usage";
@@ -2173,56 +2215,21 @@ function cssEscape(value: string): string {
   return value.replace(/[^a-zA-Z0-9_-]/g, "\\$&");
 }
 
-// Small muted uppercase section header inside the "+" picker — groups the
-// Cora-owned surfaces apart from the plain workspace tab kinds.
-function PickerSectionLabel({ label }: { label: string }) {
-  return (
-    <div
-      aria-hidden
-      style={{
-        padding: "6px 12px 2px",
-        color: "var(--muted)",
-        fontFamily: "var(--font-sans)",
-        fontSize: 11,
-        fontWeight: 600,
-        letterSpacing: "0.08em",
-        textTransform: "uppercase",
-        userSelect: "none",
-      }}
-    >
-      {label}
-    </div>
-  );
-}
-
 function PickerItem({
   label,
   hint,
-  glyph,
   swatch,
-  accent = "shell",
-  primary = false,
   danger = false,
-  trailing,
   onClick,
 }: {
   label: string;
   hint?: string;
-  /** A control beside the row (its own button, so never nested in the row's). */
-  trailing?: React.ReactNode;
   // A tab group's color dot, for the rows that name a group.
   swatch?: TabGroupColor;
   danger?: boolean;
-  // Optional leading swatch. Rows that carry one share the pane toolbar's
-  // add-pane menu vocabulary (22px tinted square, provider letter or icon);
-  // rows without one — the file context menu — keep the plain text layout.
-  glyph?: React.ReactNode;
-  accent?: PickerAccent;
-  primary?: boolean;
   onClick: () => void;
 }) {
-  const tone = glyph ? pickerItemTone(accent) : null;
-  const row = (
+  return (
     <button
       type="button"
       onClick={onClick}
@@ -2235,37 +2242,18 @@ function PickerItem({
         background: "transparent",
         border: "none",
         padding: "8px 12px",
-        color: danger ? "var(--danger)" : primary ? "var(--accent-text)" : "var(--ink)",
+        color: danger ? "var(--danger)" : "var(--ink)",
         fontFamily: "var(--font-sans)",
         fontSize: 12,
-        fontWeight: primary ? 600 : 500,
+        fontWeight: 500,
         cursor: "default",
         display: "flex",
         alignItems: "center",
         gap: 10,
       }}
-      onMouseEnter={trailing ? undefined : (e) => (e.currentTarget.style.background = "var(--hover-strong)")}
-      onMouseLeave={trailing ? undefined : (e) => (e.currentTarget.style.background = "transparent")}
+      onMouseEnter={(e) => (e.currentTarget.style.background = "var(--hover-strong)")}
+      onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
     >
-      {tone && (
-        <span
-          aria-hidden
-          style={{
-            width: 22,
-            height: 22,
-            flex: "0 0 22px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            borderRadius: "var(--radius-control, 5px)",
-            background: tone.background,
-            color: tone.color,
-            border: `1px solid ${tone.border}`,
-          }}
-        >
-          {glyph}
-        </span>
-      )}
       {swatch && <span aria-hidden className="spark-tab-group-dot" style={groupColorStyle(swatch)} />}
       <span style={{ flex: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{label}</span>
       {hint && (
@@ -2275,166 +2263,6 @@ function PickerItem({
       )}
     </button>
   );
-  if (!trailing) return row;
-  return (
-    <div
-      style={{ display: "flex", alignItems: "center", paddingRight: 10 }}
-      onMouseEnter={(e) => (e.currentTarget.style.background = "var(--hover-strong)")}
-      onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-    >
-      {row}
-      {trailing}
-    </div>
-  );
-}
-
-// The worker row's update mark (agent-cli-updates/): an Update button when a
-// newer version can be installed, the update's progress, or Pi's pinned
-// version. Anything that needs reading opens Settings at Agent tools.
-function AgentCliMark({ id, onOpenSettings }: { id: AgentCliToolId; onOpenSettings: () => void }) {
-  const request = useAgentCliRequest(id);
-  const mark = agentCliMark(useAgentCliTool(id), request.error, request.pending);
-  if (!mark) return null;
-  const openSettings = () => {
-    onOpenSettings();
-    window.dispatchEvent(new CustomEvent("spark:open-settings", { detail: { section: "agents", anchor: "Agent tools" } }));
-  };
-  const className = `spark-badge agent-cli-mark${mark.tone === "muted" ? "" : ` is-${mark.tone}`}`;
-  if (!mark.action) {
-    return (
-      <span className={className} title={mark.title} data-testid={`agent-cli-mark-${id}`}>
-        {mark.label}
-      </span>
-    );
-  }
-  return (
-    <button
-      type="button"
-      className={className}
-      title={mark.title}
-      disabled={request.pending}
-      data-testid={`agent-cli-mark-${id}`}
-      onClick={() => {
-        if (mark.action !== "update") {
-          openSettings();
-          return;
-        }
-        // A refusal opens Settings at Agent tools, where it is explained.
-        void requestAgentCliUpdate(id).then((error) => {
-          if (error) openSettings();
-        });
-      }}
-    >
-      {mark.label}
-    </button>
-  );
-}
-
-type PickerAccent = "shell" | "claude" | "codex" | "grok" | "pi" | "antigravity";
-
-// The user's own Antigravity CLI (`agy`). Asked each time the menu opens, so
-// an install made meanwhile shows up. While `agy` is missing the row shows
-// the install command and a click copies it, instead of starting a shell
-// that cannot find the command.
-function AntigravityPickerRow({ onLaunch }: { onLaunch: () => void }) {
-  const [status, setStatus] = useState<{ installed: boolean; onPath: boolean; dir: string | null } | null>(null);
-  const [copied, setCopied] = useState(false);
-  // The row unmounts when the menu closes; a lookup that ends after that
-  // (Escape while waiting) opens nothing, and a second click waits its turn.
-  const mounted = useRef(true);
-  const checking = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  useEffect(() => {
-    let live = true;
-    window.spark.antigravity
-      ?.status()
-      .then((value) => {
-        if (live) setStatus(value);
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, []);
-  const command = antigravityInstallCommand(/Win/i.test(navigator.platform) ? "win32" : navigator.platform);
-  const missing = status?.installed === false;
-  const offPath = status?.installed === true && !status.onPath;
-  const noteStyle = { padding: "0 12px 8px 44px", fontSize: 11, lineHeight: 1.45, color: "var(--ink-dim)" } as const;
-  return (
-    <div data-testid="antigravity-worker-row" data-installed={status === null ? "unknown" : String(status.installed)}>
-      <PickerItem
-        label="Antigravity agent"
-        glyph={<RuntimeGlyph runtime="antigravity" />}
-        accent="antigravity"
-        trailing={
-          missing ? (
-            <span className="spark-badge is-warn" title={`Install it with: ${command}`}>
-              {copied ? "Copied" : "Not installed"}
-            </span>
-          ) : undefined
-        }
-        onClick={() => {
-          if (!missing) {
-            onLaunch();
-            return;
-          }
-          // Installed since the menu opened? Ask again before copying.
-          if (checking.current) return;
-          checking.current = true;
-          void window.spark.antigravity
-            ?.status(true)
-            .then((fresh) => {
-              if (!mounted.current) return;
-              setStatus(fresh);
-              if (fresh.installed) {
-                onLaunch();
-                return;
-              }
-              return navigator.clipboard?.writeText(command).then(() => {
-                if (mounted.current) setCopied(true);
-              });
-            })
-            .catch(() => undefined)
-            .finally(() => {
-              checking.current = false;
-            });
-        }}
-      />
-      {missing && (
-        <div role="note" style={noteStyle}>
-          Antigravity's <code className="spark-mono">agy</code> is not on this computer. Install it in a terminal
-          with:
-          <code
-            className="spark-mono"
-            style={{ display: "block", marginTop: 4, userSelect: "text", overflowWrap: "anywhere", color: "var(--ink)" }}
-          >
-            {command}
-          </code>
-        </div>
-      )}
-      {offPath && (
-        <div role="note" style={noteStyle}>
-          <code className="spark-mono">agy</code> is in {status.dir}, which your shell's PATH does not include. If
-          the tab says command not found, add that folder to PATH.
-        </div>
-      )}
-    </div>
-  );
-}
-
-// Same three tints the pane toolbar's add-pane menu uses, so a Claude row
-// reads identically whether it is spawned from the strip or from a pane.
-function pickerItemTone(accent: PickerAccent): {
-  color: string;
-  background: string;
-  border: string;
-} {
-  return agentBrandTone(accent);
 }
 
 /** "Codex asleep", for a tab whose agents all sleep. */
@@ -2471,14 +2299,6 @@ function SplitAgentsMark({ runtimes, asleep }: { runtimes: BrandRuntime[]; aslee
           }}
         />
       ))}
-    </span>
-  );
-}
-
-function RuntimeGlyph({ runtime }: { runtime: BrandRuntime }) {
-  return (
-    <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
-      <RuntimeMark runtime={runtime} size={13} />
     </span>
   );
 }

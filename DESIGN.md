@@ -9,34 +9,76 @@ A list that can grow shows a summary by subject first: one line per thing it
 is about, where that stands now, and how many updates are behind it. The
 details open on a press, in place (the Catch-up panel's Finished is the model).
 
-## Tab groups (2026-10)
+## Catch-up by request (Studio Next preview, 2026-12-14)
 
-**Chosen:** the pocket. A tab group is one softly tinted container around its
-label and its tabs. The label is plain text in the group's color, with no pill,
-dot or fill of its own. Picked from four variants built on the real strip
-(Chrome-style solid label, pocket, uppercase section label, tinted tabs).
+Keep unanswered questions and pins first. Pair each request
+with its latest update, checks and links. Emphasize the newest answer, use a
+quiet inset for the preceding request, and reveal older requests or steps
+three at a time. Show a link by
+its destination and open the browser chooser directly. Reserve comparisons
+for images and reports. The full transcript and command errors belong in Chat.
 
-**Why:** the Chrome-style design it replaced felt off. The label was a round
-pill next to rectangular tabs and was the loudest thing in the strip. The only
-link between the label and its tabs was a 2px line on the floor of the strip,
-so a grouped tab looked like an ungrouped one, and nothing marked where a
-group started or ended. A pocket groups by space instead of decoration.
+## Motion (2026-12-14)
 
-**References:** Arc and Safari tab groups (a group is a place). Chrome tab
-groups were the starting point and are what this moved away from.
+The chosen motion study is Lift. Tabs and workspace icons rise a few pixels
+on selection and settle with one small spring. The row stays still so its
+menu stays under the pointer. While dragging, neighbours glide to make room.
+On release the moved item settles into that space. The terminal, editor
+and conversation stay still.
 
-**Rules:**
+Use the shared motion tokens for controls and popovers. Drawers enter from
+their own side and menus open from their trigger. With reduced motion,
+selection and positioning are immediate and the drop slot stays visible.
 
-- A group's color appears in two places only: its label's text and its
-  pocket (a 10% tint with a 32% hairline). Member tabs keep the normal tab
-  face; they show the pocket through it. No underlines, dots on named groups,
-  or solid color fills.
-- The pocket has 10px of clear space on both sides, so a group visibly starts
-  and ends.
-- Collapsed, the pocket shrinks to a pill around the label, with the number of
-  hidden tabs as plain text. A solid colored count looks like an unread badge.
-- A label stays readable as text: dark themes use the light group tones as
-  they are, and light themes mix in 40% of the theme's ink to reach 4.5:1.
+## Markdown reader (2026-12-14)
+
+Use View > Reading style in a Markdown preview to choose one style across
+files. Handbook is the default. Reader has serif type and warm notes.
+Technical uses compact rows and stronger section labels. Keep the current
+paragraph in view when changing styles.
+
+The Handbook preview keeps a comfortable reading width and uses the same
+typography as Studio. Give headings space, quotes a soft accent, tables
+horizontal separators and wide examples their own scrolling area. Keep
+these styles in file previews so Chat keeps its compact spacing.
+
+## Workspace icons and tabs (2026-12-14)
+
+Use recognizable outlines for common kinds of work. Draw them on the
+same 24-unit grid as the existing glyphs and check them at sidebar size.
+Give the icon picker search terms for the activity as well as the object.
+For example, searching for trading finds the candlesticks.
+
+All nine palettes share the layout of soft charcoal Graphite. The two
+sidebars and tabs share one row with the desktop controls. System meters,
+Keep Awake and account usage sit in the status bar and open upward.
+A change in tone sets off the terminal.
+
+The tab row doubles as the window title bar. Keep the system window title
+for desktop switchers. Linux and Windows share the inline controls at the
+right, with a small gap after Settings. macOS keeps the native traffic
+lights to the left of the workspace toggle. Leave a draggable area even
+when the tabs overflow.
+
+Keep a short grip visible at every adjustable split. Brighten just the grip
+on hover, focus and drag. The full width or height remains draggable.
+Workspace and file lists fade at the lower edge when more rows follow.
+The last row stays clear when the list reaches the end.
+
+The workspace rail follows option A from the Graphite and Dracula comparison.
+Each folder has a tinted heading and its own background. Workspace icons
+use a quiet shade of their group color. The selected row has a neutral fill
+and the stronger icon color. In Settings under Appearance, **Color only the
+selected workspace icon** switches to option B. It keeps inactive icons
+neutral across theme changes. Both options leave folder colors, working
+rings and the color editor intact.
+
+Tabs keep a visible face and a small gap in every theme. A group has a
+colored name and one continuous 2px line under the name and its tabs. Keep
+10px clear on either side of the group. When collapsed, the name and plain
+count stay above the shortened line. Mix light-theme labels with the theme
+ink to keep them readable.
+
 - A group with one tab keeps its label. The agent or user named it, and the
   name is the point.
 - A tab an agent opened from another workspace shows a small ↗ after its
@@ -296,12 +338,17 @@ Simple Browser (a browser that belongs to the editor), the Vercel toolbar
   and the zoom chip sits before View, 100% too). When the pane is narrower
   than 700px the words go and every icon stays, with its name as the
   tooltip and accessible name; View keeps its eye and arrow.
-- A tab sleeps by hand or after 30 minutes unseen (on by default, one switch
-  in the tabs view). It never sleeps while on screen, while recording, within
-  ten minutes of an agent's call, or when it has its own private session
-  (sleeping would lose the session). A sleeping tab keeps its title, URL and
-  last picture, uses no memory, and loads again when shown or when an agent
-  calls it.
+- The tabs view and Settings > Browser share a timer for idle tabs. The
+  choices match those for agents (Off, 15 min, 30 min, 1 hour, 2 hours).
+  The default is 30 minutes. Leaving a tab, an agent using it, and playback
+  or recording ending each restart its timer.
+- A tab stays awake while on screen, playing media or recording, within ten
+  minutes of an agent's call, or when it has its own private session. A page
+  that reports an edit stays awake until the next full navigation because
+  Codara cannot tell whether the site saved the change. These protections
+  also apply when putting tabs to sleep by hand.
+- A sleeping tab keeps its title, URL and last picture. Its page process
+  goes away and the page loads again when shown or when an agent calls it.
 - Full screen fills Codara's window; F11 again takes the whole display. Esc
   always leaves, from the toolbar or from inside the page, and so does
   switching tabs. Only the user's own keys count; an agent's Esc stays in
@@ -312,7 +359,7 @@ Simple Browser (a browser that belongs to the editor), the Vercel toolbar
 ## Usage in the title bar (2026-10)
 
 **Chosen:** title bar option 3, hairlines, with popover option C, now → at
-reset. Each provider in the title bar is its glyph and one thin 26px line:
+reset. Each provider in the status bar is its glyph and one thin 26px line:
 the solid part is what the active account has used of the limit that matters
 most, the faint part is where the forecast says it ends at the reset. Clicking
 one opens a single panel where every limit reads "NOW 82% → AT RESET out
@@ -380,7 +427,15 @@ account and the credit.
 - Providers keep the Accounts order (Claude, ChatGPT, Grok) whatever the
   numbers say, so nothing jumps place between two looks.
 - The footer has two links, "Usage details" and "Accounts". The separate Usage
-  opener in the title bar shows only when there is no hairline to click.
+  opener in the status bar shows only when there is no hairline to click.
+
+## System activity (Studio Next preview, 2026-12-14)
+
+The At a glance layout puts the selected total beside the one-minute trend.
+Keep the four resource tabs stable, the numbers aligned, and the single
+ranking from the original monitor. RAM shows available memory next to
+capacity. GPU load and per-app video memory have separate labels because
+the system reports different units for them.
 
 ## System activity (2026-11)
 
@@ -859,21 +914,14 @@ finished.
 - Worktree rows under a project keep their own agent line (state dot and
   word): it names one agent, it is not a count.
 
-## Agents tab (2026-10)
+## Agents tab (2026-12-18)
 
-**Chosen:** D′, "straight T3 Code, a bit nicer and more minimal". The Agents
-tab is an inbox after T3 Code's thread sidebar: Needs you, Working, Done and
-Settled sections with plain counts (the order and the missing Snoozed shelf
-are from 2026-11, see "Order, no snooze, coloured icons" below). Each row has
-no box and three lines: the project, then the title,
-then the branch and pull request. A status word sits top right (Input,
-Failed, Done, Working with a live timer) and gives way to the age once the
-row is seen. Etienne picked D from four variants on the real rows (D straight
-T3 Code, E T3 in Studio's colours, F grouped by workspace, G one line per
-agent), asking for it a bit nicer and more minimal; D′ is that refinement,
-recorded next to D in the mock-up before it was built.
+**Icons only.** The Workspaces
+folders set the background and spacing for each status. Group sessions
+by workspace within Needs you, Working, Done and Settled. Settled starts
+folded.
 
-**Credit:** the design, its words and its behaviour come from T3 Code
+**Credit** the design, its words and its behaviour come from T3 Code
 (github.com/pingdotgg/t3code, MIT, by Theo / Ping Labs). The code is Codara's
 own; the header of `AgentInboxList.tsx` names the source too.
 
@@ -888,18 +936,25 @@ section headers and the undo notice in the footer).
 
 **Rules:**
 
-- Fewer marks per row than T3 Code: the agent's mark only when it is not
-  Claude Code, +/- line counts only on a finished agent's pull request, the
-  check as Studio's ✓ ✕ or a dot.
-- The project tile at the left of a row wears its workspace's colour, drawn
-  as the rail's resting workspace tile draws it (the glyph in the colour on
-  a 14% well of it with a 24% inset edge); a workspace with no colour keeps
-  the muted tile. Otherwise colour is for state only: the status word and
-  its icon (`--warn` Input, `--danger` Failed, `--ok` Done, `--info`
-  Working), the check glyph, +/-. A seen row's title is dimmed
-  (`--ink-dim`); only the open row gets a surface (`--hover-strong`).
-- Hover, or keyboard focus, turns the status slot into ✓ Settle. E settles
-  the focused row.
+- Each workspace heading uses the same glyph and tint as Workspaces.
+  Keep the name neutral. Respect the selected-icon-only setting.
+  Group by ID so workspaces with the same name stay separate. Show the branch for
+  repeated names when it is available. The first session in the
+  previous order determines each group's place. Pins lead their group.
+  The arrow keys follow the displayed order and skip headings.
+- Use 14px status titles with a small count beside each title and a
+  chevron on the right. Leave an 8px gap between rounded groups.
+  Working has a blue dot and Needs you uses amber when occupied.
+- Put titles first. The accessible name and title tooltip include the
+  agent and workspace. Needs you and
+  Working have a second line for the current question or activity when
+  available. Keep Failed explicit and a moon beside the age of a sleeping
+  session.
+- Done uses one 32px line per session. Unread titles have stronger ink.
+  Keep the report and branch in the tooltip and the pull request diff
+  on its number. A pin occupies the indent so titles stay aligned.
+- Hover or keyboard focus replaces the age with a check to settle the
+  session. E settles the focused row.
 - A settled agent comes back when it does something new (starts working,
   asks, or finishes a turn the user has not seen).
 - A merged pull request settles its workspace's finished agents once. Undo,
@@ -927,8 +982,8 @@ section headers and the undo notice in the footer).
   it became the Needs you and Done sections, open by default. Needs you's
   count is the switch's badge.
 - Main agents only (2026-11, option A of four): a background subagent whose
-  starting session is on the tab is no row of its own but a "1 subagent"
-  chip on that session's third line (a `--info` dot while one works,
+  starting session is on the tab is no row of its own but a branch icon
+  and count beside the age (a `--info` dot while one works,
   `--warn` while one waits). The chip opens one muted line per subagent in
   place: title and time, the branch on hover. An orphan (its session
   closed) stays a normal row; every count is main agents only. A subagent
@@ -954,44 +1009,6 @@ left should have the colour of their workspace like the workspace does!"
   preferences that still hold a `snoozed` map load as before; the map is
   ignored and gone on the next save, and a card that was snoozed shows in
   its normal section again.
-- The workspace tile takes the workspace's colour, the rail's way (see the
-  first rules above), replacing the muted-ink tiles of 2026-10.
-
-**State lanes (2026-12-03).** The owner, about the list: "I have no idea
-which one I which here and the division between needs you working and done
-is so hard to see where it is... we need to re design this re think this".
-Of four looks drawn from the real tokens he picked B, state lanes: "I like B
-no need for that much colour our the colour bar to the left", and of its
-calmer version: "3 yes B prime seems right". B′ is what is built.
-
-- One surface per state. Each section is a lane: one raised group surface
-  (`--group-surface`, `--group-shadow`, `--radius-surface`, no outline)
-  holding its heading and its rows, 14px of air between lanes, so where one
-  state ends and the next begins shows at a glance. A folded or empty lane
-  is its heading alone.
-- Colour only in the heading icon: Needs you's in `--warn`, Working's in
-  `--info`, Done's in `--ok`, Settled's grey. No tinted lane, no coloured
-  bar on the left. The heading is 38px, 13.5px at weight 650 in `--ink`,
-  its count in the mono font, a `--group-hair` line under it when rows
-  follow.
-- Rows are grey. The heading says the state, so a row's right side is its
-  age only (a working row its live timer), no state word, icon or colour,
-  and the line under the name is the text alone, with no "Asks:" or
-  "Working:" (replacing the coloured words of 2026-11 and of "Session
-  names" below). The state stays in the row's spoken name. One exception:
-  a failed agent keeps "Failed" with its icon in `--danger`, because Needs
-  you also holds the agents that ask and its heading cannot tell the two
-  apart. A sleeping agent keeps its moon.
-- Rows: the tile (or the pin's key cap, 18px, `--panel-3` face,
-  `--rule-strong` edge, the digit in `--ink`) beside two lines, the name
-  with its age on the right, then what it asks or does and its workspace.
-  Small grey text on a lane is the app's lifted grey (`--muted` 55% toward
-  `--ink`), which clears 4.5:1 where `--muted` does not.
-- Done is one line per row, 32px, seen or not. Unread, the name is in the
-  strong ink and weight; seen, in `--ink-dim`. The last report and the
-  branch are the row's tooltip and spoken name, the workspace's name the
-  tile's (or the key cap's) tooltip, the +/- counts the pull request
-  number's. A row with subagents keeps its chip line, in any lane.
 
 ## Merged worktrees leave on their own (2026-11)
 
@@ -1035,6 +1052,26 @@ Worktrees, Remove merged worktrees on their own** turns it off (on by default).
   "1.6 GB freed, data archived for 30 days (click to open it)". The existing
   local toast, success tone; a click opens the archive folder. No dialog.
 
+## Starting an agent session (2026-12)
+
+The New session dialog uses the Resume surface and typography. Agent buttons sit above a search
+across conversation titles and messages. The scope starts at Workspace, with
+Project and All alongside it. The tab strip's plus menu opens a terminal or
+a browser. Auto opens the automation list directly.
+
+Chat starts under the tabs. Prompts sit on the right and replies use the open
+page. Keep work and its results with the reply. Put reports and links ahead
+of missing paths, which share one disclosure. A draft warning never repeats
+the terminal screen.
+
+Keep Terminal, Delegate and More pane actions in the Chat composer. When
+there are subagents, show a task in place of Delegate, with its status and
+the number of other tasks. Prioritize a request for input over work in
+progress. Open the list to inspect a task or delegate another one. Terminal
+keeps its floating controls and visible status at the top of the pane.
+The deeper sidebar variant of Dracula keeps the blue-purple center. Use the
+workspace accent for selections and reserve status colors for information.
+
 ## Session picker (2026-11)
 
 **Chosen:** B, "Browser". A list beside the end of the highlighted conversation,
@@ -1058,12 +1095,9 @@ conversation (your words in a bubble, the reply without one).
   so typing never needs a click back into the box.
 - The end of the conversation shows first, pinned to the bottom of the pane: it
   is what tells you whether this is the session you meant.
-- Every agent row in a + menu (Claude, Codex, Grok, Pi, Antigravity) opens the
-  picker for that agent first, because seeing past sessions when opening an agent
-  is the point. **New session** is the default: Enter starts one, so it costs one
-  key, and a session is only resumed on purpose. A chord bound to "New ... agent
-  pane" never shows it. A new agent row follows the same rule;
-  `scripts/test-native-cli-account-wiring.cjs` checks the tab strip's rows.
+- New session starts the selected agent directly. Selecting a recent
+  conversation resumes it. View all opens the full picker. The pane's split
+  controls stay local to the tab.
 - Antigravity keeps no transcript Codara reads. Its rows come from agy's own
   summary table, read only: a title, a preview and a folder. The box says it
   searches titles and previews, and a row offers no transcript, fork or delete.
@@ -1092,6 +1126,13 @@ conversation (your words in a bubble, the reply without one).
   by color alone, and offers only what still exists: reading its text,
   renaming, pinning and Forget. Resume, fork, split, reveal and delete are not
   offered, because there is no transcript behind it.
+
+## Input in Chat and Terminal (2026-12-14)
+
+Both views use the same agent session. In Terminal, the CLI owns its prompt,
+including typing, paste, history, queueing and Escape. Chat keeps its own
+unsent text, selection and pictures across view switches. Sending from Chat
+checks the foreground session and protects any input already in Terminal.
 
 ## Cora chat (2026-11)
 
@@ -1258,6 +1299,13 @@ rest.
   for each live worker and pushes when it changes. The rail never reads a
   worker's feed.
 
+## New automation (Studio Next preview, 2026-12)
+
+Keep the prompt and its model in one composer. Show next runs under the
+schedule and estimated spend under the limits. Both stay in the same reading
+column on a narrow screen. A Pi model is identified by its provider and ID.
+The picker searches both, including when two providers use the same name.
+
 ## Automations (2026-11)
 
 **Chosen:** variant A, inbox and run history, from four variants built with the
@@ -1337,12 +1385,11 @@ silent, so the Sound setting is the only switch for sound.
 
 ## Notification links (2026-11)
 
-**Chosen:** a notification about something on the web (a pull request, a
-push, a CI result) opens it the way a terminal link does. A plain press
-shows the terminal link menu itself (`TerminalLinkMenu`: Codara browser,
-default browser, copy); Ctrl or Cmd+press opens it where links open
-(`linkOpenTarget`); with the link menu setting (`terminalLinkMenu`) off a
-plain press opens it at once. Enter on a row is a plain press.
+**Chosen** A notification about a pull request, push or CI result offers
+the same menu as a terminal web link (`TerminalLinkMenu`). Notifications
+also have a shortcut. Ctrl or Cmd+press uses `linkOpenTarget` directly.
+Turning off **Ask where notification links open** (`terminalLinkMenu`)
+applies that shortcut to a plain press or Enter on a notification row.
 
 **Why:** the owner wanted to press a pull request or a push and see it,
 choosing the browser the way he does for a terminal link, "or whatever my
@@ -1855,25 +1902,27 @@ name).
 
 ## Catch-up panel (2026-12)
 
-**Chosen (9 Dec 2026):** a read-only thread of the tab in focus, under the
-Explorer's file tree in a section of its own. Top to bottom: "While you were
-away" (after more than 10 minutes out of focus), "Your move" (one card per
-open ask), the thread (his prompts on the right, the agent's one answer per
-question on the left, oldest at the top), a "New since you looked" line, and
-one line for what still runs in the tab. Nothing in it is a button: pressing a
-prompt, an answer or an ask scrolls that tab's terminal to where it came from.
-On by default since 30 Nov 2026 (Settings, Sessions, Catch-up): off, no agent
-can use what it records. Only a stored "off" keeps it off.
+**Studio Next, 13 Dec 2026**
 
-**Why:** the owner on 9 Dec 2026, after four drawn options: the panel should
-be "per tab and not shared across tabs per workspace", "a mini chat where I
-can see what I asked in the right side and then just a message of the ai on
-the left", "answered in a simple way", and "the user doesn't really do or
-press anything in the catch-up, just read". He comes back to a tab, reads
-what he asked and what it said, sees what waits on him, and answers in the
-terminal, where the agent is.
+Catch-up opens a brief for the focused session under Explorer. Your move
+and a pinned action come first. The most recent request and progress follow,
+with the newer section first. Expand either heading for earlier entries.
+Checks from a structured report travel with that report. Counts show what
+arrived between visits. Press a line to find its source in Chat or Terminal.
+The status strip stays in view and Turn details opens the earlier thread.
 
-**Rejected:**
+A long turn can include several instructions and progress reports. Waiting for
+the final answer hid that work. The brief reads the same local conversation as
+Chat, follows native undo and keeps up to 40 short extracts. It consumes no
+model tokens and never promotes progress to an open question. Where a harness
+supplies only reports, those reports and the session pin still work.
+
+Chat signals revisions as it reads. A visible working terminal checks every
+six seconds. On focus, a sparse 4 MiB transcript tail can expand once to
+24 MiB. Subsequent reads reuse the cached history as the file grows.
+Turn the panel off under Settings, Sessions to stop recording.
+
+**Earlier design decisions**
 
 - The earlier three-group list (Needs you, You asked, Finished, Running, from
   30 Nov 2026 to 9 Dec 2026): it read as a report about the agents, not as
@@ -1890,20 +1939,22 @@ terminal, where the agent is.
 
 **Rules:**
 
-- No model call and no tokens: everything comes from the agent's own
-  end-of-turn message and his prompts (`src/shared/catch-up.ts`,
+- Turn details uses the agent's final report and the user's prompts (`src/shared/catch-up.ts`,
   `src/shared/catch-up-asked.ts`, `catch-up-thread.ts` in the panel's folder).
   The parser reads bold headings Changed, Verified, Still running and Need
   from you with numbered or bulleted items, other words for the same blocks
   (Summary, Open questions, In progress) and single `Still waiting:` lines. A
   message with no such block gives its first sentence as its result, and a
   closing question as an ask.
-- Scope: the agent session of the pane in focus. A tab with no agent in focus
-  (a shell, a file, a diff, a page) keeps the agent pane focused last in this
-  workspace, its name quiet in the header, so the panel does not empty when he
-  opens a file. With no agent pane focused yet, the panel is its header line,
-  "Nothing new", with no chevron and no divider to drag.
-- The thread: every prompt he typed from the keyboard in that pane opens an
+- Scope follows the focused session, including split panes and a switch
+  between terminal and chat. Outside a session, **All sessions** shows one
+  line per open session with news in this workspace. Open asks come first,
+  followed by running work. Press a row to go to its session. With nothing
+  to show, the panel collapses to its header.
+- A session can pin one short decision, blocker, next step or snippet.
+  Copy puts the displayed literal on the clipboard, or the note itself
+  if there is no separate literal. Dismiss removes only that pin.
+- In Turn details, every keyboard prompt in the pane opens an
   exchange (no line Studio typed, no session message, no slash command or
   shell line). Prompts sent before the answer are one question, drawn as one
   bubble with their paragraphs kept: Esc or Ctrl+C in between stops nothing
@@ -1916,7 +1967,7 @@ terminal, where the agent is.
   as the verdict. Links in it open through the terminal's link menu and
   routing.
 - A later end-of-turn message no prompt started (a wake-up after background
-  work) adds a "+ New" line to the newest answer (its first sentence), never a
+  work) adds an update to the newest answer (its first sentence), never a
   second bubble; at most five are kept. One that says nothing new (no result,
   or only that work started or goes on) only raises the "N quiet updates"
   count on the bottom line. With no exchange yet, a wake-up starts one with no
@@ -1935,78 +1986,57 @@ terminal, where the agent is.
   answer and works again, ends its turn or its pane closes, not a minute
   later, and an alert for it he has not seen keeps the rail's needs you but
   not the card (9 Dec 2026: a trust question answered at once stayed a card,
-  counted in the header, while the agent answered prompts). The panel has one
-  scroll (10 Dec 2026: the cards sat above the thread with a scroll of their
-  own, and the owner wanted "all one single scroll"): the cards end the
-  thread, after its newest exchange, which is where the thread opens, and the
-  header's count says how many there are when they are out of view. With no
-  card, one quiet line there says "Nothing needs you in this tab."; with no
-  card and no thread, a calm card says "You're caught up".
+  counted in the header, while the agent answered prompts). Cards share one
+  scroll with the other entries. They come first in the brief and follow
+  the newest exchange in Turn details. The header counts open questions.
 - An ask stays open until it is settled (9 Dec 2026: agents reprinted every
   open ask in every message, 3.4 times per ask, because a report that left
   one out closed it). A report adds its asks and never closes one by leaving
   it out; a question asked again is one card. An ask closes when the agent
-  writes `Withdrawn: <ask>` or `Answered: <ask>`, when the session ends, or
+  writes `Withdrawn: <ask>` or `Answered: <ask>`, or
   when he writes in the pane. Only another wording of an ask is that ask. At
   most 20 asks per pane. The answer leaves its asks out: they are cards.
 - Only what matters (owner, 3 Dec 2026): filler before an ask ("Still
   waiting:") is cut; a "Still waiting" line that repeats open asks adds no
   card; a line under Need from you that says nothing is needed is no ask; a
   message that says nothing came of the turn is no result.
-- While you were away: when he comes back to the tab after more than 10
+- In Turn details, when the user returns to the tab after more than 10
   minutes out of focus (another pane in front, or the window without focus),
   a box at the top says "While you were away · 14 min" with at most three
   lines: the headlines the thread and the cards already show (an ask's
-  question, an answer's or a "+ New" line's first sentence), each with its
+  question, an answer's or an update's first sentence), each with its
   state dot, an ask first, then a failure, then the newest. Only what came
   while he was away; nothing when nothing came. It stays for that visit.
 - New since you looked: one line, "New since you looked", before the first
-  answer or "+ New" line that came after he last had this tab in front
-  (inside an older answer when only its "+ New" lines are new). His own
+  answer or update that came after he last had this tab in front
+  (inside an older answer when only its updates are new). His own
   prompts are not news. It replaces Got it: nothing is marked by hand. When
-  he last looked is saved per pane in localStorage when the pane leaves the
+  he last looked is saved per session in localStorage when the pane leaves the
   front or the window loses focus; never looked, no line. When what came is
   taller than the thread, it opens at that line instead of the bottom.
-- Pressing (click, Enter or Space) a prompt, an answer, a "+ New" line or an
-  ask scrolls that tab's terminal to where it was said and lights the line
-  for a moment (`terminalReveal.ts`); a tab not in front is brought to
-  the front first. The terminal looks for the words' start in its own
-  scrollback, newest first (Markdown marks, box lines and the TUI's bullets
-  aside, a line read with the next), so nothing is marked while the agent
-  writes. Scrolled out of the scrollback, or never printed: only a quiet "No
-  longer in the terminal" under the line for four seconds. Claude Code draws
-  its own full screen and keeps its transcript inside itself, so a press
-  there turns its own view: the pane sends the wheel reports his mouse
-  wheel sends over that view, a step at a time, and reads the screen after
-  each, until the words are below its top rows (where Claude Code pins the
-  prompt of the section in view), then lights them. Up first; at the top of
-  the transcript it turns back down, so a line below the view (he had
-  scrolled up) is found too. At most 60 steps and 8 seconds; his own key or
-  wheel, or a newer press, ends it. Nothing but wheel reports is sent, so his
-  draft and a running turn are untouched, and the view stays where the line
-  is: his next wheel turn or Ctrl+End takes it back to the live end, as
-  after scrolling it himself. While the agent shows a prompt in its pane (a
-  permission, a choice) nothing is sent at all: a wheel there could move the
-  prompt's selection, and his next Enter would pick another answer. Not
-  reached, a prompt up, or a full-screen program that does not read the
-  mouse (the wheel would be arrow keys there): "Not on screen: scroll up in
-  the terminal". A link in an answer opens instead; a press that ends a
-  text selection is none. This is the panel's only interaction.
+- A click, Enter or Space on a prompt, answer, update or ask looks for the
+  full excerpt in the focused pane. A unique match in terminal scrollback
+  gets one direct jump and a brief highlight. A visible line lights up in
+  place. Chat uses the loaded messages, including folded updates.
+- Full-screen agents keep their own history. Catch-up reads the visible
+  screen and never sends wheel reports or keys to the program. If the
+  words are missing or ambiguous, the pane stays where it is and the
+  panel offers a history search. Links open separately and selecting text
+  never triggers a jump.
 - The bottom line: what still runs in this tab, the agent's live line with
   how long it has worked, else the one thing its last report says still
   runs, else "N things running in this tab", else "Nothing running".
-- The panel never changes while the pointer or the keyboard is in it, and the
-  link menu holds it too: what arrived waits until they leave. One agent's
+- A thread stays still while the pointer or keyboard is in it. Switching
+  sessions changes the panel immediately, even during a selection. One agent's
   live line changes at most once a minute (`throttleCatchUpLive`); a prompt
   in its pane shows and goes at once.
-- Colour only for state: a warm card for Your move, a red edge for Failed, a
-  green bar for "+ New" (red when that line is what made the answer Failed),
-  muted ink for the rest.
-- At most 20 exchanges per session, kept in `<codara home>/catch-up.json`
-  with the panes' asks and reports; it survives a restart and closing a pane
-  removes its entries. A plain instruction's result is still a Finished
-  report for `codara_catch_up_read` (docs/mcp-tools.md); the panel no longer
-  draws Finished, and the Got it and Explain more paths are unused.
+- A warm card marks Your move. Updates share one label and a neutral edge.
+  A failure turns its own edge red. A copyable pin names the agent.
+- Studio stores up to 20 exchanges and 40 brief extracts per session in `<codara home>/catch-up.json`.
+  Closing a pane hides its entries. Resuming the same agent and session ID
+  in this workspace restores recent exchanges, open asks and the pin.
+  The previous process's activity ends with it. An unknown session ID,
+  including Antigravity's `--continue`, cannot restore another pane's entries.
 - On, a finished agent whose last report leaves a question open counts as
   Needs you in the Agents tab and on the rail, with that question as its
   line (`openQuestions` in `buildAgentBoard`), unless Codara put it to sleep.
@@ -2016,6 +2046,9 @@ terminal, where the agent is.
   neighbour under 140px), saved with the panel layout.
 
 ## Soft depth, edge to edge (2026-11)
+
+The December workspace and tab decision above supersedes the earlier rules
+for the window edges, workspace rail and tab surfaces.
 
 **Chosen:** the shapes and depth of "Soft depth" (look C of five, A to E,
 rendered on a real window with made-up projects on 2026-11-30), without its
@@ -2088,11 +2121,20 @@ workspace colours stay the default and the neutral palette is a choice.
   picker's list), `--raise-shadow` (the active tab), `--pane-focus-edge`,
   `--radius-dialog` (Settings, the session picker), `--st-card-shadow`
   (settings cards), `--mark-*`. Reuse them; do not add one-off fills.
-- Graphite sets `--theme-accent` (teal), which wins over the workspace colour
-  for the app's accent. A workspace's own tile and its count keep the
-  workspace's colour, so workspaces stay told apart. Its rails are near
-  black, so its groups take a slightly larger step and a faint top
-  highlight.
+- Graphite takes its cues from [Linear's desktop refresh](https://linear.app/now/behind-the-latest-design-refresh).
+  It keeps both sidebars and the tab strip at the same size. A quiet
+  shared surface and a tinted heading distinguish each workspace group.
+  Source Control sits directly on the rail. A brighter neutral fill marks
+  the selected workspace and active tab. A fine line connects grouped tabs.
+  Indigo is the fixed `--theme-accent`. Folder icons, the working ring
+  and the colour editor retain their workspace colours. Menus and
+  dialogs keep their glass treatment.
+  The Chrome-style strip uses a continuous background, short separators
+  and a selected tab with curved feet. Keep close controls visible and
+  hover tips text-only. Use one uninterrupted line per group, even as the
+  selected tab lifts. Search includes folded tabs in this workspace.
+  The terminal uses soft charcoal for both its text grid and gutters. Chat uses a darker
+  canvas, with a brighter prompt and composer like the Codex desktop app.
 - No text loses contrast against what it had. The pictures spec in the same
   file (run with `LOOK_SHOTS`) writes the close-ups, the hover and press
   states and a contrast list per set to compare.
@@ -2571,3 +2613,12 @@ rotate or a key for this row (none is bound, so none is shown).
   browser pane's; `scripts/test-editor-view.cjs` and
   `scripts/test-file-views.cjs` the saved field;
   `tests/e2e/viewer-html-sizes.spec.ts` runs it in the built app.
+
+## New workspace
+
+Keep optional project setup in the existing + menu. Use one local folder
+action and a searchable list of names with a quiet type label. Reserve
+paths and memory details for the selected project. Keep the system folder
+chooser one click away for people without a catalog. In Explorer, a cloud
+and a small availability dot identify shared documents. Show one tree per
+destination and keep unrelated attachments separate.

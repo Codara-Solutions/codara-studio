@@ -113,9 +113,9 @@ async function main() {
     await pty.spawn(options("off-shell"));
     assert.equal(
       state.channels[0].writes[0],
-      `cd "/home/dev/project" && export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear && ${CLAUDE}\n`,
+      `cd "/home/dev/project" || exit 1; export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear && ${CLAUDE}\n`,
     );
-    assert.equal(state.channels[1].writes[0], 'cd "/home/dev/project" && export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear\n');
+    assert.equal(state.channels[1].writes[0], 'cd "/home/dev/project" || exit 1; export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear\n');
     assert.ok(state.execs.every((c) => c.includes("has-session")), "the machine is only probed for a session");
     pty.dispose("off-agent");
     await sleep(400);
@@ -143,19 +143,33 @@ async function main() {
     controller.preferences = { machinesEnabled: true };
     await pty.spawn(options("agent-1", CLAUDE));
     const launch = state.channels[0].writes[0];
-    assert.match(launch, /^cd "\/home\/dev\/project" && export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear && sh -c '/);
+    assert.match(launch, /^cd "\/home\/dev\/project" \|\| exit 1; export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear && env SPARK_CHAT_CHANNEL=[a-f0-9-]+ sh -c '/);
     assert.ok(launch.includes("new-session -A -s"));
     assert.ok(launch.includes("codara-agent-1"));
     assert.ok(launch.includes(CLAUDE));
     assert.deepEqual(state.execs, [], "an agent launch needs no probe: its own line attaches or starts");
 
     await pty.spawn(options("shell-dead"));
-    assert.equal(state.channels[1].writes[0], 'cd "/home/dev/project" && export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear\n');
+    assert.equal(state.channels[1].writes[0], 'cd "/home/dev/project" || exit 1; export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear\n');
     assert.equal(state.execs.filter((c) => c.includes("has-session") && c.includes("codara-shell-dead")).length, 1);
     state.alive = true;
     await pty.spawn(options("shell-alive"));
-    assert.match(state.channels[2].writes[0], /&& clear && tmux -L codara -f \/dev\/null .*attach-session -t '=codara-shell-alive'\n$/);
+    assert.match(state.channels[2].writes[0], /&& clear && env SPARK_CHAT_CHANNEL=[a-f0-9-]+ tmux -L codara -f \/dev\/null .*attach-session -t '=codara-shell-alive'\n$/);
     ok("preference on: agents start in tmux, a restored plain pane attaches only to a live session");
+
+    reset();
+    const attachment = { hostId: "homeserver", name: "codara-away", createdAt: 1792883114000 };
+    const request = { ...options("second-computer"), machineAttachment: attachment };
+    await assert.rejects(pty.spawn({ ...request, cwd: "ssh://other/tmp" }), /original machine/);
+    await assert.rejects(pty.spawn({ ...request, startupCommand: CLAUDE }), /second command/);
+    await pty.spawn(request);
+    assert.ok(state.execs[0].includes("codara-away 1792883114 0"));
+    assert.ok(state.channels[0].writes[0].includes("=codara-away"));
+    assert.ok(!state.channels[0].writes[0].includes("new-session"));
+    assert.equal(pty.sessionCwds().find((s) => s.id === request.id).remoteSessionName, "codara-away");
+    pty.killImmediate(request.id);
+    assert.deepEqual(kills(), []);
+    ok("reconnect only to the same session and leave it running on tab close");
 
     reset();
     for (const id of ["close-me", "stop-me", "quit-me", "window-me", "back-again"]) {

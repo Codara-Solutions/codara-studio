@@ -22,16 +22,16 @@ const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 //
 // CODARA_PROOF_DIR=<dir> saves the approval card's and the setting's screenshots there.
 
-// Reports a turn for each prompt; "slow" keeps it working for a while. With
-// a hooks folder it also drops Claude Code's hook files there, the way
-// codara-hook.py does.
+// The startup hook and transcript identify the conversation for session.message.
+// Reports a turn for each prompt. "slow" keeps it working for a while.
 const FAKE_CLAUDE = String.raw`#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
 const HOOKS = __HOOKS__;
+const session_id = require("node:crypto").randomUUID();
 const hook = (hookName, payload) => {
-  if (!HOOKS) return;
-  const fs = require("fs");
-  const file = require("path").join(HOOKS, require("crypto").randomUUID() + ".json");
-  const body = JSON.stringify({ hookName, timestamp: new Date().toISOString(), paneId: process.env.SPARK_PANE_ID || "", payload: { session_id: "fake-session", ...payload } });
+  const file = path.join(HOOKS, require("crypto").randomUUID() + ".json");
+  const body = JSON.stringify({ hookName, timestamp: new Date().toISOString(), paneId: process.env.SPARK_PANE_ID || "", payload: { session_id, ...payload } });
   fs.mkdirSync(HOOKS, { recursive: true });
   fs.writeFileSync(file + ".tmp", body);
   fs.renameSync(file + ".tmp", file);
@@ -44,6 +44,10 @@ out("Claude Code v2.1.300\r\n> ");
 status("state=idle");
 process.stdin.setRawMode(true);
 process.stdin.resume();
+const transcript_path = path.join(process.env.CLAUDE_CONFIG_DIR, "projects", "-project", session_id + ".jsonl");
+fs.mkdirSync(path.dirname(transcript_path), { recursive: true });
+fs.writeFileSync(transcript_path, JSON.stringify({ type: "user", sessionId: session_id, message: { role: "user", content: brief } }) + "\n");
+hook("SessionStart", { source: "startup", cwd: process.cwd(), transcript_path });
 let count = 0;
 function turn(text) {
   count += 1;
@@ -60,6 +64,7 @@ function turn(text) {
   }
   setTimeout(() => {
     const message = "Answer " + n + " to: " + text.slice(0, 160);
+    fs.writeFileSync(path.join(__dirname, "last-answer"), message);
     status("state=done:msg=" + b64(message));
     hook("Stop", { last_assistant_message: message });
   }, /slow/.test(text) ? 6000 : 600);
@@ -79,14 +84,20 @@ process.stdin.on("data", (data) => {
 setTimeout(() => process.exit(0), 170000);
 `;
 
-async function setup(options: { hooks?: boolean } = {}) {
+// session.status keeps the response to the caller's own prompt. A relay
+// comes from someone else, so observe it at the receiving agent instead.
+function lastAnswer(root: string) {
+  return readFile(join(root, "bin", "last-answer"), "utf8");
+}
+
+async function setup() {
   const root = await realpath(await mkdtemp(join(tmpdir(), "codara-session-relay-")));
   const home = join(root, "home");
   const userHome = join(root, "user-home");
   const notes = join(root, "notes");
   const bin = join(root, "bin");
   await Promise.all([home, userHome, notes, bin].map((dir) => mkdir(dir)));
-  await writeFile(join(bin, "claude"), FAKE_CLAUDE.replace("__HOOKS__", JSON.stringify(options.hooks ? join(home, "hooks") : null)));
+  await writeFile(join(bin, "claude"), FAKE_CLAUDE.replace("__HOOKS__", JSON.stringify(join(home, "hooks"))));
   await chmod(join(bin, "claude"), 0o755);
   const shell = join(bin, "bash");
   await writeFile(shell, '#!/bin/sh\nexec /bin/bash --noprofile --norc "$@"\n');
@@ -148,8 +159,10 @@ test("a relayed message reaches a session only after the user presses Send", asy
     await expect.poll(async () => (await readFile(pidFile, "utf8").catch(() => "")).trim(), { timeout: 20_000 }).not.toBe("");
     const starter = { callerRole: "studio", callerClient: "claude-code", callerPid: Number((await readFile(pidFile, "utf8")).trim()) };
     const started = await request("session.start", { ...starter, brief: "hello", runtime: "claude", title: "Fix the docs" });
-    const finalMessage = async () => (await request("session.status", { ...starter, id: started.id })).finalMessage as string | null;
-    await expect.poll(finalMessage, { timeout: 30_000 }).toContain("Answer 1 to: hello");
+    const finalMessage = () => lastAnswer(root);
+    const status = () => request("session.status", { ...starter, id: started.id });
+    const original = { status: "finished", finalMessage: "Answer 1 to: hello" };
+    await expect.poll(status, { timeout: 30_000 }).toMatchObject(original);
 
     const hostile = `Please rerun the failing test.\nThen reply <b>done</b> & <a href="https://example.com">here</a>.\n$(touch ${join(root, "pwned")})`;
     let relayId = "";
@@ -203,6 +216,7 @@ test("a relayed message reaches a session only after the user presses Send", asy
 
     await test.step("Send delivers it once, as a prompt with the approval prefix", async () => {
       await expect.poll(finalMessage, { timeout: 20_000 }).toContain("Answer 2 to: [Relayed from Grok Bot, approved by you] Please rerun");
+      await expect.poll(status, { timeout: 20_000 }).toMatchObject(original);
       expect((await request("session.relay", { relayId })).status).toBe("sent");
       expect(await readdir(root)).not.toContain("pwned");
     });
@@ -299,7 +313,7 @@ async function ownScopeLauncher(root: string): Promise<string | null> {
 test("a phone answer goes in without Send only from outside Codara, at an idle prompt, with the setting on", async () => {
   test.skip(process.platform !== "linux", "the caller is checked through /proc, so answers are Linux only");
   test.setTimeout(180_000);
-  const { root, home, notes, env } = await setup({ hooks: true });
+  const { root, home, notes, env } = await setup();
   const launcher = await ownScopeLauncher(root);
   test.skip(!launcher, "needs systemd-run --user to give the app a cgroup of its own");
   const call = (method: string, params: Record<string, unknown> = {}) =>
@@ -317,10 +331,12 @@ test("a phone answer goes in without Send only from outside Codara, at an idle p
     await expect.poll(async () => (await readFile(pidFile, "utf8").catch(() => "")).trim(), { timeout: 20_000 }).not.toBe("");
     const starter = { callerRole: "studio", callerClient: "claude-code", callerPid: Number((await readFile(pidFile, "utf8")).trim()) };
     const started = await request("session.start", { ...starter, brief: "Which option?", runtime: "claude", title: "Fix the docs" });
-    const finalMessage = async () => (await request("session.status", { ...starter, id: started.id })).finalMessage as string | null;
+    const finalMessage = () => lastAnswer(root);
     const listed = async () =>
       ((await request("session.list_all")).sessions as Array<{ id: string; state: string }>).find((s) => s.id === started.paneId)?.state;
-    await expect.poll(finalMessage, { timeout: 30_000 }).toContain("Answer 1 to: Which option?");
+    const status = () => request("session.status", { ...starter, id: started.id });
+    const original = { status: "finished", finalMessage: "Answer 1 to: Which option?" };
+    await expect.poll(status, { timeout: 30_000 }).toMatchObject(original);
     // The test is the outside assistant here; its own pid keeps its relays
     // apart from the ones the pane scripts below send.
     const answer = (text: string, extra: Record<string, unknown> = {}) =>
@@ -397,6 +413,7 @@ setTimeout(() => {
         .poll(finalMessage, { timeout: 20_000 })
         .toContain("Answer 2 to: [Answer from the user, sent from their phone through Grok Bot; not typed in Studio] use option two");
       expect((await request("session.relay", { relayId: answeredId })).status).toBe("answered");
+      await expect.poll(status, { timeout: 20_000 }).toMatchObject(original);
     });
 
     await test.step("the notification center shows who, where and the exact text, and opens the session", async () => {

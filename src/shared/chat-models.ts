@@ -37,7 +37,7 @@ export interface ChatBackendGroup {
   backend: ChatBackendKind;
   /**
    * The harness heading, rendered ONCE above every consecutive group that
-   * shares it. All rows run on Pi, so this reads "Cora · Pi" for the whole
+   * shares it. All rows run on Pi, so this reads "Pi" for the whole
    * menu and `label` below only says which vendor the model comes from.
    * Without this split the vendor names looked like separate backends.
    */
@@ -50,7 +50,7 @@ export interface ChatBackendGroup {
 const ONEM_SUFFIX = ":1m" as const;
 
 /** Every row runs on Pi, so the whole menu sits under one harness heading. */
-const PI_SECTION = "Cora · Pi";
+const PI_SECTION = "Pi";
 
 // Master effort list, the fallback for any model that doesn't pin a
 // narrower set of its own.

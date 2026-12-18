@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { GitBranch, GitBranchList, GitOpResult } from "@shared/types";
+import AnchoredMenu from "../chat/composer/AnchoredMenu";
 import { InlineInput } from "../file-icons/InlineInput";
 import { BranchIcon, Caret, Count, Empty, GroupLabel, IconButton, Spinner } from "./git-ui";
+import "./source-control.css";
 
 interface Props {
   /** Sits on the trigger's row, right of it. */
   trailing?: React.ReactNode;
   /** A quiet word on the branch's sync state, after its name ("in sync"). */
   note?: React.ReactNode;
+  fallbackBranch?: string;
   cwd: string;
   /** Called after any branch mutation so the panel re-reads git state. */
   onChanged: () => void;
@@ -25,6 +28,7 @@ interface Props {
 export default function BranchMenu({
   trailing,
   note,
+  fallbackBranch,
   cwd,
   onChanged,
   refreshKey,
@@ -61,7 +65,7 @@ export default function BranchMenu({
 
   useEffect(() => {
     void refresh();
-  }, [cwd, refreshKey, refresh]);
+  }, [cwd, refreshKey, fallbackBranch, refresh]);
 
   const closeMenu = useCallback((): void => {
     setOpen(false);
@@ -80,25 +84,6 @@ export default function BranchMenu({
     setBusy(null);
     setError(null);
   }, [cwd]);
-
-  // Dismiss the popover on outside click / Escape — same pattern the commit
-  // history menu uses. The opening click is stopped at the trigger so it never
-  // reaches this listener.
-  useEffect(() => {
-    if (!open) return undefined;
-    const onPointer = (e: MouseEvent): void => {
-      if (!rootRef.current?.contains(e.target as Node)) closeMenu();
-    };
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") closeMenu();
-    };
-    window.addEventListener("mousedown", onPointer);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", onPointer);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open, closeMenu]);
 
   // Run one branch mutation: lock the menu, surface failures inline, refresh on
   // success (which also bumps the panel-wide version via onChanged).
@@ -215,9 +200,11 @@ export default function BranchMenu({
     return { local: local.filter(match), remote: remote.filter(match) };
   }, [filter, local, remote]);
 
-  if (!list || !list.isRepo) return null;
+  if (!list || !list.isRepo) {
+    return fallbackBranch ? <div className="scm-pr"><BranchIcon /><span className="scm-truncate">{fallbackBranch}</span></div> : null;
+  }
 
-  const label = currentName ?? (list.detached ? "detached HEAD" : "no branch");
+  const label = list.detached ? "detached HEAD" : fallbackBranch ?? currentName ?? "no branch";
   const locked = disabled || busy !== null;
 
   return (
@@ -227,10 +214,13 @@ export default function BranchMenu({
         position: "relative",
       }}
     >
-      <div style={{ display: "flex", alignItems: "center", minWidth: 0 }}>
+      <div className="scm-branch-row">
       {/* Current-branch trigger */}
       <button
         type="button"
+        className="scm-branch-trigger"
+        aria-haspopup="dialog"
+        aria-expanded={open}
         title={
           list.detached
             ? "HEAD is detached. Pick a branch to move it again"
@@ -252,24 +242,6 @@ export default function BranchMenu({
             // gitVersion bump, this menu's branch rows as well.
             onChanged();
           }
-        }}
-        style={{
-          appearance: "none",
-          display: "flex",
-          alignItems: "center",
-          gap: 6,
-          flex: 1,
-          minWidth: 0,
-          height: 32,
-          padding: "0 8px 0 12px",
-          border: "none",
-          borderBottom: "none",
-          background: open ? "color-mix(in oklab, var(--ink) 4%, transparent)" : "transparent",
-          color: "var(--ink-dim)",
-          cursor: "default",
-          textAlign: "left",
-          opacity: disabled ? 0.6 : 1,
-          transition: "background var(--motion-fast) var(--ease-out)",
         }}
       >
         <span style={{ color: list.detached ? "var(--warn)" : "var(--muted)", display: "inline-flex" }}>
@@ -298,26 +270,24 @@ export default function BranchMenu({
       {trailing}
       </div>
 
-      {open && (
-        <div
-          className="spark-glass"
-          style={{
-            position: "absolute",
-            top: "calc(100% + 4px)",
-            left: 6,
-            right: 6,
-            zIndex: 60,
-            borderRadius: 8,
-            overflow: "hidden",
-            display: "flex",
-            flexDirection: "column",
-            maxHeight: 420,
-          }}
-        >
+      <AnchoredMenu
+        open={open}
+        anchorRef={rootRef}
+        placement="below"
+        className="spark-glass scm-branch-menu"
+        role="dialog"
+        ariaLabel="Branches"
+        zIndex={200}
+        onClose={reason => {
+          closeMenu();
+          if (reason === "escape") rootRef.current?.querySelector<HTMLButtonElement>(".scm-branch-trigger")?.focus({ preventScroll: true });
+        }}
+      >
           {/* Filter / search */}
           <div style={{ padding: 8, borderBottom: "1px solid var(--rule)" }}>
             <input
-              autoFocus
+              data-menu-autofocus
+              aria-label="Filter branches"
               value={filter}
               placeholder="Filter branches…"
               spellCheck={false}
@@ -470,8 +440,7 @@ export default function BranchMenu({
               </FooterButton>
             )}
           </div>
-        </div>
-      )}
+      </AnchoredMenu>
     </div>
   );
 }

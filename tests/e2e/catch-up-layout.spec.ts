@@ -27,6 +27,7 @@ const WS = "ws-garden";
 const HEADER_H = 34;
 const SECTION_KEEP_H = 140;
 const CATCH_UP_MIN_H = 96;
+const DEFAULT_HEIGHT = 356;
 const CATCH_UP = '[data-panel-section="catchUp"]';
 const EXPLORER = '[data-panel-section="explorer"]';
 
@@ -184,8 +185,13 @@ async function dragLine(page: Page, dy: number): Promise<void> {
   const line = page.getByRole("separator", { name: "Resize Catch-up" });
   const box = (await line.boundingBox())!;
   const y = box.y + box.height / 2;
-  await line.dispatchEvent("pointerdown", { clientY: y, isPrimary: true });
-  await page.waitForTimeout(150);
+  const grip = line.locator(":scope > [aria-hidden]");
+  await expect(grip).toBeVisible();
+  expect(await grip.evaluate(el => Number(getComputedStyle(el).opacity))).toBeGreaterThan(0);
+  await line.dispatchEvent("pointerdown", { clientY: y, clientX: box.x + 8, isPrimary: true });
+  await expect(grip).toHaveCSS("opacity", "1");
+  await expect(line).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  expect((await grip.boundingBox())!.width).toBeLessThan(box.width / 2);
   await page.evaluate(
     ({ from, to }) => {
       window.dispatchEvent(new PointerEvent("pointermove", { clientY: (from + to) / 2 }));
@@ -236,7 +242,7 @@ test("on by default: fold, resize by drag and keys, move, and all three after a 
     const tree = (await page.getByText("README.md", { exact: true }).boundingBox())!;
     const box = (await section.boundingBox())!;
     expect(box.y).toBeGreaterThan(tree.y);
-    expect(await height(section)).toBe(200);
+    expect(await height(section)).toBe(DEFAULT_HEIGHT);
     await shots(page, "1-default");
 
     // Fold and unfold from its header, as the other sections do.
@@ -249,12 +255,12 @@ test("on by default: fold, resize by drag and keys, move, and all three after a 
     await shots(page, "4-folded");
     await header.press("Enter");
     await expect(header).toHaveAttribute("aria-expanded", "true");
-    await expect.poll(() => height(section)).toBe(200);
+    await expect.poll(() => height(section)).toBe(DEFAULT_HEIGHT);
 
     // Drag the line above it: up makes it taller, down shorter, never under
     // its minimum.
     await dragLine(page, -100);
-    await expect.poll(() => height(section)).toBe(300);
+    await expect.poll(() => height(section)).toBe(DEFAULT_HEIGHT + 100);
     await dragLine(page, 600);
     await expect.poll(() => height(section)).toBe(CATCH_UP_MIN_H);
     await shots(page, "2-shrunk");

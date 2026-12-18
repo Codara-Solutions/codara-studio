@@ -122,6 +122,11 @@ test("toasts never delete history", () => {
   assert.doesNotMatch(toastSource, /notifications\.remove/);
 });
 
+test("toast answer hints use the same answerable automation as the notification center", () => {
+  assert.match(toastSource, /questionRunId\(toast\)/);
+  assert.match(centerSource, /questionRunId\(entry\)/);
+});
+
 test("matching arrivals are hidden and acknowledged", () => {
   const arrivalSection = section(toastSource, "onInAppNotification((payload) => {", "return () => off();");
   assert.match(arrivalSection, /isNotificationTargetViewed\(payload\.target, activeViewRef\.current, payload\.kind\)/);

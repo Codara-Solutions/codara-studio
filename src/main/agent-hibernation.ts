@@ -28,6 +28,10 @@
 // Every verdict lands in <codaraHome>/logs/main.log once per change.
 
 import { latestSessionStart } from "./agent-session-registry";
+import { agentSessions } from "./agent-session-store";
+import { paneAwaitsWorkspaceApproval } from "./cross-workspace-ipc";
+import { paneAwaitsRelayApproval } from "./session-relay";
+import { agentSessionLive } from "@shared/agent-sessions";
 import {
   antigravityActivityVerdict,
   antigravitySleepVerdict,
@@ -46,6 +50,7 @@ import {
   prepareTerminalAgentComposer,
   terminalAgentActivitySnapshot,
   terminalAgentHibernationEvidence,
+  terminalAgentTaskHints,
   terminalPanePlacement,
 } from "./terminal-agent-notify";
 import { studioPaneWatchedFromPhone } from "./remote-access/studio-terminal-share";
@@ -126,6 +131,7 @@ export interface AgentHibernationDeps {
   policy: () => Promise<AgentHibernationPolicy>;
   session: (paneId: string) => pty.HibernationSessionInfo | null;
   evidence: (paneId: string) => AgentHibernationEvidence | null;
+  sessionWork?: (paneId: string, runtime: AgentHibernationRequest["runtime"]) => "waiting-on-user" | "active-child" | null;
   // Keys say text may sit unsent: have the pane's screen ready, so the
   // evidence can say what its input box shows (composerOnScreen).
   prepareComposer?: (paneId: string) => Promise<void>;
@@ -308,11 +314,26 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
   });
 }
 
+// A child launched into another tab and a native Codex child are both
+// invisible to the parent's process census. An available child has finished.
+export function sessionWork(paneId: string, runtime: AgentHibernationRequest["runtime"]) {
+  if (paneAwaitsWorkspaceApproval(paneId) || paneAwaitsRelayApproval(paneId)) return "waiting-on-user";
+  const record = latestSessionStart(paneId);
+  if (record?.runtime !== runtime || record.restoreOnBoot || record.active === false) return null;
+  const { sessionId } = record;
+  if (terminalAgentTaskHints(paneId, runtime, sessionId).some(task => task.kind === "agent")) return "active-child";
+  const place = terminalPanePlacement(paneId);
+  if (!place) return null;
+  const children = agentSessions().childrenFor({ paneId, runtime, sessionId }, place.workspaceId, terminalPanePlacement, false);
+  return children.some(child => child.status !== "available" && agentSessionLive(child.status)) ? "active-child" : null;
+}
+
 const defaultDeps: AgentHibernationDeps = {
   now: () => Date.now(),
   policy: currentHibernationPolicy,
   session: (paneId) => pty.hibernationSessionInfo(paneId),
   evidence: (paneId) => terminalAgentHibernationEvidence(paneId),
+  sessionWork,
   prepareComposer: (paneId) => prepareTerminalAgentComposer(paneId),
   placement: (paneId) => terminalPanePlacement(paneId),
   listProcesses: () => listCensusProcesses(),
@@ -571,6 +592,8 @@ function judgeNow(request: AgentHibernationRequest, deps: AgentHibernationDeps, 
   if (deps.watchedOnPhone?.(request.paneId)) {
     return { ok: false, result: { ok: false, reason: "watched-on-phone" } };
   }
+  const work = deps.sessionWork?.(request.paneId, request.runtime);
+  if (work) return { ok: false, result: { ok: false, reason: work } };
   // Without the id, waking would run `agy --continue`, which reopens agy's
   // latest conversation, not necessarily this pane's.
   if (request.runtime === "antigravity" && !request.conversationId) {

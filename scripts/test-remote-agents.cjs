@@ -202,6 +202,17 @@ function realTmux() {
         assert.equal(show("prefix"), "prefix None");
         assert.equal(show("prefix2"), "prefix2 None");
         assert.equal(show("status"), "status off");
+        const info = execFileSync("tmux", ["-L", "codara", "list-sessions", "-F", "#{session_created}\t#{pane_current_path}"], { env, encoding: "utf8" });
+        const [created, cwd] = info.trim().split("\t");
+        assert.equal(cwd, project);
+        const session = { hostId: "dev", name: "codara-pane-7", createdAt: Number(created) * 1000 };
+        const run = (command) => execFileSync("/bin/sh", ["-c", command], { env, encoding: "utf8" });
+        run(lib.buildRemoteAgentProbe("second-machine", session));
+        assert.throws(() => lib.buildRemoteAgentProbe("second-machine", { ...session, name: "codara-bad;quit" }));
+        const replaced = { ...session, createdAt: session.createdAt - 1000 };
+        assert.match(run(lib.buildRemoteAgentAttach("second-machine", replaced)), /ended or is already open/);
+        assert.ok(!lib.buildRemoteAgentAttach("second-machine", session).includes("new-session"));
+        ok("a second desktop finds the exact tmux session and refuses a reused name");
       } finally {
         try {
           execFileSync("tmux", ["-L", "codara", "kill-server"], { env, stdio: "ignore" });

@@ -34,7 +34,6 @@ export type CommandId =
   | "usage.open"
   | "review.open"
   | "worktrees.cleanup"
-  | "board.open"
   | "session.openInspector"
   | "composer.focus"
   | "chat.new"
@@ -133,9 +132,9 @@ export const COMMANDS: Command[] = [
   },
   {
     id: "runSwitcher.open",
-    label: "Switch Cora run",
+    label: "Switch agent session",
     group: "Navigation",
-    // Mod+K — quick access to recent Cora work in registered workspaces.
+    // Mod+K searches across all local workspaces.
     defaultChords: [mod("k")],
   },
   // The jump palette and workspace navigation. Per-platform defaults and why:
@@ -232,17 +231,6 @@ export const COMMANDS: Command[] = [
     // workspaces' repositories with size, activity and merge state, and
     // removes the ones picked under the guarded removal.
     defaultChords: [],
-  },
-  {
-    id: "board.open",
-    label: "Open Cora Board",
-    group: "Navigation",
-    // Mod+Shift+B — free chord: Mod+B is the left sidebar and Mod+Alt+B the
-    // right one (which deliberately vacated Mod+Shift+B, see sidebar.toggleRight).
-    // The board lives INSIDE the Cora chat now (a sub-view next to Runs): the
-    // chord focuses the active chat's Board view, surfacing a chat tab first
-    // if the user isn't on one (see the spark:open-cora-board listener).
-    defaultChords: [mod("b", { shift: true })],
   },
   {
     id: "session.openInspector",
@@ -405,11 +393,8 @@ export const COMMANDS: Command[] = [
   },
   {
     id: "chat.new",
-    label: "New chat",
+    label: "New session",
     group: "Tabs",
-    // Mod+Alt+N opens a fresh chat tab. It vacated the bare Mod+N so the
-    // agent.cycleEffort chord could take it; the "+" picker's hint is derived
-    // from the live binding table, so it follows this default automatically.
     defaultChords: [mod("n", { alt: true })],
   },
   {
@@ -459,7 +444,7 @@ export const COMMANDS: Command[] = [
   },
   {
     id: "tab.cycleNext",
-    label: "Cycle to next tab",
+    label: "Next tab in this workspace",
     group: "Tabs",
     // Ctrl+PageDown / Ctrl+PageUp, the tab chords of Chrome, Firefox and
     // VS Code. Ctrl+Tab steps through terminal panes instead.
@@ -467,7 +452,7 @@ export const COMMANDS: Command[] = [
   },
   {
     id: "tab.cyclePrev",
-    label: "Cycle to previous tab",
+    label: "Previous tab in this workspace",
     group: "Tabs",
     defaultChords: [ctrl("PageUp")],
   },
@@ -541,12 +526,7 @@ export const COMMANDS: Command[] = [
     group: "Agent",
     defaultChords: [],
   },
-  // Model / reasoning-effort chords. They act on whatever the active tab is:
-  // a Cora chat gets the same treatment as clicking its composer pills, while
-  // a terminal pane hosting a live Claude/Codex CLI gets the matching slash
-  // command typed into its REPL, opening the CLI's own picker — `/model`, and
-  // `/effort` for Claude Code (Codex has no effort command; its model picker
-  // carries reasoning depth, so the effort chord opens that and says so).
+  // Both sets of saved chords open the CLI’s own menu.
   {
     id: "agent.cycleModel",
     label: "Cycle model",
@@ -567,8 +547,6 @@ export const COMMANDS: Command[] = [
     id: "agent.openModelPicker",
     label: "Open model picker",
     group: "Agent",
-    // Mod+Shift+M — opens the composer's model dropdown for arrow-key picking
-    // rather than cycling blind.
     defaultChords: [mod("m", { shift: true })],
   },
   {
@@ -578,12 +556,8 @@ export const COMMANDS: Command[] = [
     defaultChords: [mod("n", { shift: true })],
   },
   {
-    // Stop is not a soft interrupt: it ends the manager turn and kills live
-    // workers. Bare Escape already closes menus, the mention picker and
-    // overlays, so a stray press must never reach this; Mod+. is the
-    // conventional "cancel" chord and nothing else in this table uses it.
     id: "chat.stop",
-    label: "Stop Cora",
+    label: "Stop generation in Chat",
     group: "Agent",
     defaultChords: [mod(".")],
   },

@@ -15,6 +15,7 @@ import {
 import { ALLOWED_WORKER_MODELS } from "@shared/worker-model-roster";
 import type { NativeCliShellProfileLeftover } from "@shared/native-cli-shell-leftover";
 import type { ClaudeFollowStatus } from "@shared/claude-follow";
+import type { GitHubWebhookStatus } from "@shared/github";
 import type {
   AppSettings,
   EditorThemeId,
@@ -41,6 +42,7 @@ import {
   TERMINAL_SCROLLBACK_LINE_LIMIT_MAX,
   TERMINAL_SCROLLBACK_LINE_LIMIT_MIN,
   AUTOSAVE_DELAY_PRESETS,
+  DEFAULT_AGENT_WORKTREE_LIMIT,
   DEFAULT_GIT_AUTO_FETCH_INTERVAL_MINUTES,
   DEFAULT_TOAST_DURATION_MS,
   DEFAULT_WORKSPACE_SWITCH_HUD_MS,
@@ -52,6 +54,7 @@ import {
 import { runStatusColor } from "../lib/run-status";
 import { useTheme } from "../theme/theme-context";
 import { usePreferences } from "../preferences/usePreferences";
+import { PiSessionAccount, useAntigravityAccount } from "./settings/SessionAccounts";
 import { AgentToolsSection } from "./agent-cli-updates/AgentToolsSection";
 import SessionSearchSettings from "./session-search/SessionSearchSettings";
 import { useFeatureTipsSetting } from "./feature-tips/useFeatureTipsSetting";
@@ -64,6 +67,7 @@ import { FAST_MODE_COST_NOTE } from "@shared/fast-mode";
 import { BROWSER_DEFAULT_ZOOMS, normalizeBrowserDefaultZoom, normalizeBrowserZoomScope } from "@shared/browser-zoom";
 import { zoomPercent } from "./zoom/zoom-math";
 import { defaultZoomDesc } from "./Preview/site-zoom";
+import BrowserSleepPicker from "./Preview/tabs-memory/BrowserSleepPicker";
 import {
   AGENT_HIBERNATION_MAX_MINUTES,
   AGENT_HIBERNATION_PRESETS,
@@ -126,6 +130,7 @@ import {
 } from "./settings/SettingsPrimitives";
 import { PullRequestWatchOffRepos } from "./settings/PullRequestWatchOffRepos";
 import { GpuDrawingRow } from "./settings/GpuDrawingRow";
+import PiProvidersSection from "./settings/PiProvidersSection";
 import {
   entryLocation,
   matchRanges,
@@ -151,7 +156,7 @@ export type { SettingsTab } from "./settings/settings-index";
 // in ./settings, so rows, sections and controls line up across pages.
 
 // The commit-message picker offers every native model Cora workers may launch
-// on, the same roster as the Cora model picker, derived from the shared
+// on, the same roster as the worker model picker, derived from the shared
 // table so a roster change reaches this picker without a second edit.
 // Rendered like the Cora picker: friendly names under vendor headers, vendors
 // in family-table order.
@@ -1028,8 +1033,8 @@ function ApiSettings({
       setCheckMessage({
         tone: "ok",
         text: count > 0
-          ? `Connected. ${count} Cora model${count === 1 ? "" : "s"} verified.`
-          : "Connected. Add a Cora model below to show it in the model picker.",
+          ? `Connected. ${count} worker model${count === 1 ? "" : "s"} verified.`
+          : "Connected. Add a model below for automation workers.",
       });
     } catch (error) {
       onChange({ ...draft, openRouterVerifiedKeyHash: "" });
@@ -1046,7 +1051,7 @@ function ApiSettings({
     <>
       <SettingsSection
         title="OpenRouter"
-        description="One key for inline edits, optional commit drafts and your favorite Cora models."
+        description="One key for inline edits, optional commit drafts and your favorite worker models."
       >
         <SettingRow
           title="OpenRouter API key"
@@ -1060,7 +1065,7 @@ function ApiSettings({
                 {checkMessage.text}
               </span>
             ) : (
-              "Stored on this computer. Check it to verify the key and your Cora models."
+              "Stored on this computer. Check it to verify the key and your worker models."
             )
           }
           stacked
@@ -1107,11 +1112,11 @@ function ApiSettings({
           />
         </SettingRow>
         <SettingRow
-          title="Models for Cora"
+          title="Models for workers"
           desc={
             coraModels.length > 0
-              ? "Verified entries appear under OpenRouter in Cora's model selector."
-              : "None yet. Added models appear under OpenRouter in Cora's model selector once the key is checked."
+              ? "Automation workers can use verified OpenRouter models. Each CLI manages its own chat model."
+              : "Add models and check the API key to make them available to automation workers."
           }
           control={
             <button
@@ -1133,7 +1138,7 @@ function ApiSettings({
                 <span key={`${index}:${coraModels.length}`} className="st-input-group">
                   <input
                     className="spark-input spark-mono"
-                    aria-label={`OpenRouter Cora model ${index + 1}`}
+                    aria-label={`OpenRouter worker model ${index + 1}`}
                     type="text"
                     value={modelId}
                     onChange={(event) => replaceCoraModel(index, event.currentTarget.value)}
@@ -1142,7 +1147,7 @@ function ApiSettings({
                   <button
                     type="button"
                     className="spark-icon-btn st-icon-btn"
-                    aria-label={`Remove OpenRouter Cora model ${index + 1}`}
+                    aria-label={`Remove OpenRouter worker model ${index + 1}`}
                     title="Remove"
                     onClick={() => removeCoraModel(index)}
                   >
@@ -1311,6 +1316,13 @@ function AppearanceSettings() {
         <div className="st-card__pad">
           <ThemePicker value={theme} onChange={setTheme} />
         </div>
+        {hydrated && (
+          <ToggleRow
+            title="Color only the selected workspace icon"
+            desc="Keep other workspace icons neutral. Folder colors stay visible."
+            {...bindToggle("selectedWorkspaceIconOnly", preferences, setPreference)}
+          />
+        )}
       </SettingsSection>
 
       {hydrated ? (
@@ -1466,7 +1478,7 @@ function GitSettings({ workspaceCwd }: { workspaceCwd?: string | null }) {
       >
         <ToggleRow
           title="Fetch remotes in the background"
-          desc="Keeps ahead and behind counts and the history graph current. Off leaves the Fetch button as the only network activity."
+          desc="Keeps branch counts and history current. Turning this off pauses live GitHub events and push and PR alerts. CI checks have separate controls."
           {...bindToggle("gitAutoFetchEnabled", preferences, setPreference)}
         />
         {fetching ? (
@@ -1483,7 +1495,12 @@ function GitSettings({ workspaceCwd }: { workspaceCwd?: string | null }) {
             }
           />
         ) : null}
-        <GithubWebhookSettings />
+        <ToggleRow
+          title="Live GitHub events"
+          desc="Studio checks GitHub directly with your CLI login. For instant events, forward signed webhooks through your own HTTPS route to this computer. Requires background fetch. Your token stays between Studio and GitHub."
+          {...bindToggle("githubLiveEvents", preferences, setPreference)}
+        />
+        <GithubWebhookSettings live={fetching && preferences.githubLiveEvents === true} />
       </SettingsSection>
 
       <SettingsSection
@@ -1527,12 +1544,21 @@ function GitSettings({ workspaceCwd }: { workspaceCwd?: string | null }) {
 
       <SettingsSection
         title="Worktrees"
-        description="Claude Code, Codex and Cora can create and remove worktrees of their own repository with the Codara Studio tools. Each change is logged in ~/.codarastudio/logs/worktree-audit.jsonl."
+        description="Agents with Studio tools can create and remove worktrees in their own repository. Each change is logged in ~/.codarastudio/logs/worktree-audit.jsonl."
       >
         <ToggleRow
           title="Let agents create and remove worktrees"
           desc="Removal needs a merged branch, no local changes and nothing running. It never forces, and the last commit stays recoverable for 30 days. Off still lets agents list worktrees."
           {...bindToggle("agentWorktreesEnabled", preferences, setPreference)}
+        />
+        <NumberRow
+          title="Agent worktrees per repository"
+          desc="How many agent-created worktrees each repository can have at once. Enter 0 for unlimited."
+          min={1}
+          max={Number.MAX_SAFE_INTEGER}
+          zeroLabel="Unlimited"
+          value={preferences.agentWorktreeLimit ?? DEFAULT_AGENT_WORKTREE_LIMIT}
+          onChange={(next) => void setPreference("agentWorktreeLimit", next)}
         />
         <ToggleRow
           title="Let agents remove worktrees I created"
@@ -1564,7 +1590,7 @@ function BrowserSettings() {
         <SettingsSection title="Links">
           <SelectRow
             title="Open links in"
-            desc="Where links in terminals, Cora, markdown and GitHub open. Local files and Open in Codara browser actions stay in Codara."
+            desc="Used for links in GitHub panels and Markdown previews. Terminals, Chat, Catch-up and Results always ask which browser to use."
             setting="link-open-target"
             width={190}
             value={preferences.linkOpenTarget ?? "system"}
@@ -1575,14 +1601,24 @@ function BrowserSettings() {
             onChange={(v) => void setPreference("linkOpenTarget", v as LinkOpenTarget)}
           />
           <ToggleRow
-            title="Ask where terminal links open"
-            desc={`A click on a terminal link offers Codara browser, default browser or copy. ${IS_MAC ? "Cmd" : "Ctrl"}+click skips the menu. Off opens links on a plain click.`}
+            title="Ask where notification links open"
+            desc={`A web link in a notification offers both browsers and Copy link. ${IS_MAC ? "Cmd" : "Ctrl"}+click or turning this off uses the browser above.`}
             {...bindToggle("terminalLinkMenu", preferences, setPreference)}
           />
           <ToggleRow
             title="Open local dev servers automatically"
             desc="Opens a localhost URL an agent or terminal prints in a browser tab. Off shows a link chip instead."
             {...bindToggle("autoOpenPreview", preferences, setPreference)}
+          />
+        </SettingsSection>
+      ) : null}
+
+      {hydrated ? (
+        <SettingsSection title="Idle tabs">
+          <SettingRow
+            title="Free memory from idle browser tabs"
+            desc="Put background tabs to sleep after you and your agents stop using them. They reload when you return. Tabs with edits, media playback, recordings or private sessions stay awake."
+            control={<BrowserSleepPicker />}
           />
         </SettingsSection>
       ) : null}
@@ -1618,10 +1654,30 @@ function BrowserSettings() {
   );
 }
 
-// GitHub push webhooks: instant git triggers instead of the 3-minute fetch
-// cadence. The webhook URL (carrying its secret path token) is the user's to
-// paste once; it is remembered locally, never bundled with the app.
-function GithubWebhookSettings() {
+function GithubWebhookSettings({ live }: { live: boolean }) {
+  const [status, setStatus] = useState<GitHubWebhookStatus | null>(null);
+  const [selected, setSelected] = useState("");
+  const [message, setMessage] = useState("");
+  const current = status?.repositories.find((repo) => repo.key === selected) ?? status?.repositories[0];
+  useEffect(() => {
+    if (!live) {
+      setStatus(null);
+      setMessage("");
+      return;
+    }
+    let active = true;
+    const refresh = () => {
+      void window.spark.github.webhookStatus().then((next) => {
+        if (active) setStatus(next);
+      }).catch(() => {
+        if (active) setStatus({ url: null, repositories: [], error: "Cannot read webhook status." });
+      });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 5_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [live]);
+  // The old URL field is a local bookmark, independent of the listener.
   const [url, setUrl] = useState<string>(() => {
     try {
       return window.localStorage.getItem("codara.githubWebhookUrl") ?? "";
@@ -1649,23 +1705,39 @@ function GithubWebhookSettings() {
   };
   return (
     <>
-      <SettingRow
-        title="Instant git triggers"
-        desc="With the Codara Studio GitHub App installed, pushes reach git-triggered automations in seconds. Only a content-free push signal passes through it."
-        control={
-          <button
-            type="button"
-            className="spark-btn"
-            onClick={() => {
-              void window.spark.openExternal(
-                "https://github.com/apps/codara-studio/installations/new",
-              );
-            }}
-          >
-            Install GitHub App
-          </button>
-        }
-      />
+      {live && (
+        <SettingRow
+          title="Signed webhooks"
+          desc={status?.error ?? (!status ? "Checking this computer…" : !current ? "No local GitHub repositories to watch."
+            : !status.url ? "Starting the local receiver…" : <>
+              Forward your HTTPS route to <code>{status.url}</code>. In the repository’s GitHub webhook settings,
+              use that public route, JSON, push and pull request events, and the secret for this repository.
+              Your route receives the full event. Each delivery can trigger a fetch even with alerts muted.
+            </>)}
+          stacked
+        >
+          {status?.url && current && <>
+            <span className="st-input-group">
+              <CustomSelect
+                ariaLabel="Webhook repository"
+                width={250}
+                value={current.key}
+                options={status.repositories.map(({ key, configured }) => ({ value: key, label: configured ? `${key} (key saved)` : key }))}
+                onChange={(key) => { setSelected(key); setMessage(""); }}
+              />
+              <button type="button" className="spark-btn" onClick={async () => {
+                const copied = await window.spark.github.copyWebhookSecret(current.key).catch(() => false);
+                setMessage(copied ? `Secret copied for ${current.key}.` : "Could not copy the secret.");
+              }}>
+                {current.configured ? "Copy secret" : "Create and copy secret"}
+              </button>
+            </span>
+            <span className="st-row__desc" role="status">
+              {message} {current.lastDelivery ? `Last delivery ${new Date(current.lastDelivery).toLocaleString()}` : "No deliveries this session."}
+            </span>
+          </>}
+        </SettingRow>
+      )}
       <Advanced
         name="Remotes advanced"
         hint="Custom webhook receiver"
@@ -1673,7 +1745,7 @@ function GithubWebhookSettings() {
       >
         <SettingRow
           title="Custom webhook receiver"
-          desc="Your own receiver for GitHub push webhooks, in place of the GitHub App."
+          desc="Save a URL here to copy into GitHub. This bookmark stays on this device and does not change where Studio connects."
           stacked
         >
           <span className="st-input-group">
@@ -1682,7 +1754,7 @@ function GithubWebhookSettings() {
               aria-label="Custom webhook receiver URL"
               value={url}
               onChange={(e) => save(e.target.value)}
-              placeholder="https://studio.codarasolutions.com/hooks/github/…"
+              placeholder="https://example.com/hooks/github"
             />
             <button type="button" className="spark-btn" onClick={copy} disabled={!url.trim()}>
               {copied ? "Copied" : "Copy URL"}
@@ -2158,6 +2230,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
     error: usageError,
     load: loadUsage,
   } = useSubscriptionUsage();
+  const antigravity = useAntigravityAccount(!guided);
   // Bumped on connect/disconnect to force the usage panel to re-read; the main
   // process caches usage for a minute, which is right for idle re-renders but
   // wrong immediately after the set of connected subscriptions changes.
@@ -2490,7 +2563,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
             ? { usage: <UsageEntryBody usage={usage} compact /> }
             : coraHeld
               ? accountUsageNote(usage, usageLoading, descriptor)
-              : { usageNote: "Shown once Cora is connected" }),
+              : { usageNote: "Shown after connecting Studio" }),
           coraProfileId: profile.id,
           ...(profile.cliProfileId ? { cliProfileId: profile.cliProfileId } : {}),
           builtIn: profile.builtIn === true,
@@ -2573,6 +2646,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
   // that has no row. Cora and the terminal tool switch together and nothing
   // closes: new sessions pick the account up.
   const accountActions: AccountActions = {
+    antigravity,
     onBeginAdd: (provider) => {
       setAddingProvider(provider);
       setAddLabel("");
@@ -2663,12 +2737,10 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
 
   if (guided) return (
     <div style={{ display: "grid", gap: 14 }}>
-      {overview && overview.runtimeSource !== "user" && (
+      {overview && !overview.runtimeInstalled && (
         <div>
           <p style={{ color: "var(--muted)", fontSize: 12 }}>
-            {overview.runtimeInstalled
-              ? "Recommended: install Pi, the coding agent Cora runs on, so Cora uses your own copy. Choose your account below either way."
-              : "First, install Pi, the coding agent Cora runs on. Once it is installed, choose your account below."}
+            Studio needs Pi to manage provider sign-ins. Install it below or connect later.
           </p>
           <PiRuntimeInstallRow
             expectedVersion={overview.runtimeExpectedVersion}
@@ -2688,7 +2760,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
             <div className="onboarding-card" key={view.descriptor.provider}>
               <RuntimeMark runtime={view.descriptor.runtime} size={28} />
               <h3>{label}</h3>
-              <p>{view.descriptor.runtime === "codex" ? "Use your ChatGPT account with Cora and Codex." : "Use your Claude account with Cora and Claude Code."}</p>
+              <p>{view.descriptor.runtime === "codex" ? "Use your ChatGPT account with Codex." : "Use your Claude account with Claude Code."}</p>
               {connected && <p role="status" style={{ color: "var(--accent)" }}>Connected: {connected.email || connected.label}</p>}
               <button className="spark-btn" disabled={view.disabled || view.busy || login?.status === "running"} onClick={() => addAccount(view.descriptor.provider, "")}>
                 Sign in with {label}
@@ -2727,10 +2799,10 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
         {howSwitchingOpen ? (
           <div className="st-acct-how">
             <p>
-              Every account is one sign-in for Cora and its terminal tool. The Active account is used by new Codara terminals and new Cora chats.
+              New Chat and Terminal sessions use the Active account for that agent.
             </p>
             <p>
-              Sign-ins for Cora and for the Claude Code, Codex and Grok terminals that Codara opens. They stay inside Codara. Your own logins and settings are never changed.
+              Pi can follow Studio’s active Claude Code, Codex and Grok accounts. Gemini in Pi uses a separate Google AI Ultra connection. Changing or removing Antigravity’s login signs it out across this computer.
             </p>
             <p>
               An account you add here is used by Codara, and by <code className="spark-mono">claude</code> in other terminals while "Use the Active Claude account in other terminals" is on. A row marked as your own login is the login on this computer: Codara uses it as it is and never changes it.
@@ -2752,6 +2824,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
         )}
         {!overview && loading ? <RuntimeDiagnosticSkeleton /> : null}
 
+        <PiSessionAccount profiles={overview?.profiles} />
         <TerminalAccountLeftoverNote />
 
         {login ? (
@@ -2775,6 +2848,8 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
         {cliError ? <InlineMessage tone="danger" role="alert">{cliError}</InlineMessage> : null}
       </SettingsSection>
 
+      <PiProvidersSection />
+
       <ClaudeAccountSwitchSetting />
 
       <ClaudeFollowSetting />
@@ -2793,7 +2868,13 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
               )
             }
             control={
-              <FooterButton onClick={() => loadUsage(true)} disabled={usageLoading}>
+              <FooterButton
+                onClick={() => {
+                  loadUsage(true);
+                  if (!antigravity.checking) antigravity.refresh();
+                }}
+                disabled={usageLoading}
+              >
                 {usageLoading ? "Checking…" : "Refresh limits"}
               </FooterButton>
             }
@@ -2804,13 +2885,12 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
             title="Pi runtime"
             desc={
               <>
-                Cora runs on your Pi, the same pi your terminals run; update it with npm whenever you like
+                Studio uses the same Pi installation as your terminals
                 {overview.runtimeTestedVersion &&
                 overview.runtimeVersion !== overview.runtimeTestedVersion
                   ? ` (Codara is tested with ${overview.runtimeTestedVersion})`
                   : ""}
-                . Each account keeps its own private sign-in, and they all share the
-                same Cora chats.
+                .
               </>
             }
             value={overview.runtimeVersion ? `v${overview.runtimeVersion}` : "Installed"}
@@ -2819,7 +2899,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
         ) : overview ? (
           <SettingRow
             title="Pi runtime"
-            desc="Each account keeps its own private sign-in, and they all share the same Cora chats."
+            desc="Pi sessions use the CLI installed on this computer."
           >
             <PiRuntimeInstallRow
               expectedVersion={overview.runtimeExpectedVersion}
@@ -2847,9 +2927,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
 }
 
 /**
- * The missing-runtime state. Cora runs on the Pi the user installed (the
- * same `pi` their terminals run), so this row makes installing it a single
- * click; updating it later is the user's own `npm install -g`.
+ * Installing a missing CLI always requires an explicit click.
  */
 function PiRuntimeInstallRow({
   expectedVersion,
@@ -2873,16 +2951,16 @@ function PiRuntimeInstallRow({
     <div aria-live="polite" className={`st-callout st-callout--${tone}`}>
       <div className="st-callout__text">
         <span className="st-callout__title">
-          {running ? "Installing Pi…" : recommended ? "Install Pi for Cora and your terminals" : "Cora needs Pi"}
+          {running ? "Installing Pi…" : recommended ? "Install the Pi CLI" : "Studio needs Pi for account setup"}
         </span>
         <span className={`st-callout__body${failed ? " st-text-danger" : ""}`}>
           {install?.message ||
             (recommended
               ? runtimeError && !/not installed/i.test(runtimeError)
-                ? `${runtimeError} Until then Cora uses Codara's built-in Pi ${bundledVersion}.`
-                : `Cora is using Codara's built-in Pi ${bundledVersion} for now. With your own Pi (${expectedVersion} or newer), Cora runs on it, you choose when to update it, and the same pi works in any terminal.`
+                ? `${runtimeError} Studio uses its built-in Pi ${bundledVersion} for account tools.`
+                : `Install Pi ${expectedVersion} or newer for local Pi sessions. Studio's internal Pi ${bundledVersion} supports account tools.`
               : runtimeError ||
-                `Cora's chats, planning and workers run on Pi ${expectedVersion} or newer, the coding agent you can also run as pi in any terminal.`)}
+                `Install Pi ${expectedVersion} or newer to enable Studio account tools.`)}
         </span>
         {!running ? (
           <span className="st-callout__code">
@@ -3022,7 +3100,7 @@ function FastModeRow() {
   return (
     <ToggleRow
       title="Fast mode"
-      desc={`Cora and her workers answer faster on Codex models. Claude always runs at standard speed. ${FAST_MODE_COST_NOTE}`}
+      desc={`Use faster Codex models for automation workers. ${FAST_MODE_COST_NOTE}`}
       checked={fastMode.enabled}
       onChange={() => fastMode.toggle()}
     />
@@ -3045,9 +3123,9 @@ function UsageForecastSettings() {
 function AgentsSettings({ onClose }: { onClose: () => void }) {
   // Settings closes first so two modals never stack and fight over focus and
   // Escape. Nothing on this tab is a draft, so closing loses nothing.
-  const openCapabilities = (tab: "mcp" | "workers") => {
+  const openCapabilities = () => {
     onClose();
-    window.dispatchEvent(new CustomEvent("spark:open-capabilities", { detail: { tab } }));
+    window.dispatchEvent(new CustomEvent("spark:open-capabilities", { detail: { tab: "mcp" } }));
   };
   return (
     <>
@@ -3076,16 +3154,11 @@ function AgentsSettings({ onClose }: { onClose: () => void }) {
       <SettingsSection title="Tools">
         <SettingRow
           title="Capability Center"
-          desc="MCP servers, skills, Cora profiles and memory, and the worker models Cora may use. Also behind the Tools button in the Cora composer."
+          desc="Configure MCP servers and skills for your CLIs."
           control={
-            <span className="st-button-pair">
-              <button type="button" className="spark-btn" onClick={() => openCapabilities("workers")}>
-                Worker models
-              </button>
-              <button type="button" className="spark-btn" onClick={() => openCapabilities("mcp")}>
-                Open Capability Center
-              </button>
-            </span>
+            <button type="button" className="spark-btn" onClick={openCapabilities}>
+              Open Capability Center
+            </button>
           }
         />
       </SettingsSection>
@@ -3098,6 +3171,7 @@ function NumberRow({
   desc,
   min,
   max,
+  zeroLabel,
   value,
   disabled,
   onChange,
@@ -3106,6 +3180,7 @@ function NumberRow({
   desc: string;
   min: number;
   max: number;
+  zeroLabel?: string;
   value: number;
   disabled?: boolean;
   onChange: (next: number) => void;
@@ -3124,10 +3199,12 @@ function NumberRow({
       setDraft(String(value));
       return;
     }
-    const clamped = Math.min(max, Math.max(min, Math.trunc(next)));
+    const unlimited = zeroLabel && /^0+$/.test(raw.trim());
+    const clamped = unlimited ? 0 : Math.min(max, Math.max(min, Math.trunc(next)));
     setDraft(String(clamped));
     if (clamped !== value) onChange(clamped);
   };
+  const displayValue = value === 0 && zeroLabel ? zeroLabel : value.toLocaleString();
   return (
     <SettingRow
       title={title}
@@ -3139,7 +3216,7 @@ function NumberRow({
           aria-label={title}
           type="text"
           inputMode="numeric"
-          value={editing ? draft : value.toLocaleString()}
+          value={editing ? draft : displayValue}
           disabled={disabled}
           onChange={(e) => setDraft(e.target.value)}
           onFocus={() => {
@@ -3941,7 +4018,7 @@ function RunsSettings({
           void refresh();
         }, 300);
       }
-    });
+    }, "updates");
     return () => {
       off();
       // Drop any pending debounced refresh so it can't fire post-unmount.
@@ -4022,7 +4099,7 @@ function RunsSettings({
         <EmptyState
           icon={<RunsGlyph />}
           title="No runs yet."
-          body="Runs you start from Cora, or from a plan file in the explorer, are listed here for every workspace."
+          body="Past runs and automation results from every workspace appear here."
           action={
             <button type="button" className="spark-btn" onClick={() => void refresh()}>
               Check again
@@ -4234,7 +4311,7 @@ function AboutSettings({ onClose }: { onClose: () => void }) {
           <span className="st-about__text">
             <span className="st-about__name">Codara Studio</span>
             <span className="st-about__tag">
-              A terminal multiplexer with agent orchestration, driven by Cora.
+              Run your agents in Chat or Terminal alongside your files, previews and tools.
             </span>
           </span>
           <span className="st-about__version spark-mono">v{version}</span>
@@ -4246,7 +4323,7 @@ function AboutSettings({ onClose }: { onClose: () => void }) {
         <ValueRow title="App ID" value="com.codara.app" mono />
         <SettingRow
           title="Software update"
-          desc={checkResult ?? "See whether a newer version of Codara Studio is available."}
+          desc={checkResult ?? "Installed builds check Codara on launch, every six hours and after at least 30 minutes asleep. Updates download automatically and install on quit. Development builds skip these checks."}
           control={
             <button
               type="button"

@@ -275,6 +275,26 @@ export function claudeHookSessionCwd(input: {
 const CLAUDE_SESSION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
 const TRANSCRIPT_CWD_SCAN_BYTES = 262_144;
 
+// Claude can write hundreds of KB of snapshots before the first turn.
+// Stream until the first user marker or EOF without holding the transcript
+// (or a whole screenshot-sized JSON line) in memory.
+export async function claudeTranscriptHasUser(path: string): Promise<boolean> {
+  const file = await fs.open(path, "r");
+  try {
+    const chunk = Buffer.alloc(64 * 1024);
+    let tail = "";
+    for (;;) {
+      const { bytesRead } = await file.read(chunk, 0, chunk.length, null);
+      if (!bytesRead) return false;
+      const text = tail + chunk.toString("utf8", 0, bytesRead);
+      if (/"type"\s*:\s*"user"/.test(text)) return true;
+      tail = text.slice(-32);
+    }
+  } finally {
+    await file.close();
+  }
+}
+
 /**
  * Every distinct top-level `cwd` recorded in the head of a Claude transcript:
  * user records first, then the rest, each in order of appearance. The first

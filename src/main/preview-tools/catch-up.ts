@@ -1,15 +1,19 @@
-// codara_catch_up_read (server.js): the calling agent reads its own notes in
-// the Catch-up panel and what the user did with each (Got it, Explain more),
-// before it repeats an ask or a report. Read only, and only the notes of the
-// pane it runs in, never one the call names. The store lives in
-// ../catch-up-ipc.ts, which provides the read at startup.
+// Terminal agents may read their own notes and leave one short pin. The
+// socket resolves the caller. No tool argument names the target session.
 
 import type { CatchUpRead } from "@shared/catch-up-notes";
+import { catchUpPinContent, type CatchUpPin } from "@shared/catch-up";
 import type { PreviewToolTable } from "./types";
 
 export type CatchUpReader = (paneId: string, sessionId: string | null) => CatchUpRead;
 
 let reader: CatchUpReader | null = null;
+type PinWriter = (paneId: string, workspaceId: string, runtime: string, sessionId: string | null, pin: Omit<CatchUpPin, "at" | "key"> | null) => Promise<boolean>;
+let writer: PinWriter | null = null;
+
+export function provideCatchUpPin(next: PinWriter): void {
+  writer = next;
+}
 
 export function provideCatchUpRead(next: CatchUpReader): void {
   reader = next;
@@ -21,6 +25,23 @@ const text = (params: Record<string, unknown>, key: string) => {
 };
 
 export const catchUpTools: PreviewToolTable = {
+  "catchUp.pin": {
+    scope: "none",
+    trustedRunsOnly: true,
+    run: async (params, _method, host) => {
+      const unavailable = { ok: false, note: "Catch-up is off or this session is unavailable." };
+      if (params.runId || !Number.isSafeInteger(params.callerPid) || Number(params.callerPid) <= 0) return unavailable;
+      const content = catchUpPinContent(params);
+      if (!content && params.kind !== "clear") return { ok: false, note: "Use a kind and plain text up to 400 characters. Copy text can have up to 2048." };
+      const caller: Record<string, unknown> = { callerPid: params.callerPid };
+      await host.scopeToCaller(caller);
+      const paneId = text(caller, "callerPaneId");
+      const workspaceId = text(caller, "workspaceId");
+      const runtime = paneId && host.paneRuntime?.(paneId);
+      return paneId && workspaceId && runtime && await writer?.(paneId, workspaceId, runtime, text(caller, "callerSessionId"), content)
+        ? { ok: true } : unavailable;
+    },
+  },
   // Scope "none": the handler finds the caller's pane itself, and drops
   // anything the call names.
   "catchUp.read": {

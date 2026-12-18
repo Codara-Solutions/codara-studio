@@ -51,21 +51,7 @@ export interface BaseTab {
 
 export interface ChatTab extends BaseTab {
   kind: "chat";
-  // Where the person left this chat. ChatStack keeps only the chat on screen
-  // mounted, so a chat built again after another chat tab reads it back.
-  view?: ChatTabView;
-  // Hover text naming the chat; every chat tab's label is the same "Cora".
   tooltip?: string;
-}
-
-// Each part names the run it was read from: a tab whose run changes (a draft
-// promoted, a chat picked from history) must not land the next run there.
-export interface ChatTabView {
-  // The first row reaching into the viewport and how far its top sat above
-  // the viewport's top edge. `atBottom` wins: the chat then opens on its end.
-  scroll?: { runId: string; atBottom: boolean; rowKey?: string; offset?: number };
-  // The run whiteboard's pan and zoom, kept only once the person moved it.
-  whiteboard?: { runId: string; x: number; y: number; zoom: number };
 }
 
 export interface EditorTab extends BaseTab {
@@ -186,7 +172,12 @@ export type PaneContent =
 // shortcuts know what to operate on, and so per-pane URL detection can
 // highlight the right surface.
 export interface TerminalLeaf {
+  machineAttachment?: import("@shared/machines").MachineAttachment;
   kind: "leaf";
+  /** Two views of this pane's own live agent. A bare shell always shows the terminal. */
+  agentView?: "terminal" | "chat";
+  /** In-memory draft. Stays out of the command, PTY and persisted layout. */
+  chatDraft?: { runtime: TerminalAgentSession["runtime"]; current: string; identity?: string | null };
   // Cell identity. For terminal cells this is also the PTY session id; dock
   // cells use a `dock_*` id that is never handed to the PTY layer. Every
   // paneTree operation keys off this alone, which is why splitting, moving,

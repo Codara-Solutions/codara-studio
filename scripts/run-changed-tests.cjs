@@ -44,7 +44,7 @@ function changedFiles(baseArg) {
   if (!base) throw new Error(`No merge base with ${candidates.join(" or ")}. Pass a ref: npm run test:changed -- <ref>`);
   return {
     base,
-    files: [...new Set([...lines(git(["diff", "--name-only", base])), ...lines(git(["ls-files", "--others", "--exclude-standard"]))])],
+    files: [...new Set([...lines(git(["diff", "--name-only", "--no-renames", base])), ...lines(git(["ls-files", "--others", "--exclude-standard"]))])],
   };
 }
 
@@ -97,10 +97,12 @@ function buildNameIndex(files) {
 }
 
 function mentionedFiles(text, index) {
-  // path.join(ROOT, "src", "main", "x.ts") names src/main/x.ts.
+  // path.join(ROOT, "src", "main", "x.ts") names src/main/x.ts. Also
+  // keep the original tokens: ["a.ts", "b.ts"] can be two distinct reads.
   const joined = text.replace(/["'`]\s*,\s*["'`]/g, "/");
+  const names = joined === text ? text : `${text}\n${joined}`;
   const found = new Set();
-  for (const raw of joined.match(/[A-Za-z0-9_@.\-/]{4,}/g) ?? []) {
+  for (const raw of names.match(/[A-Za-z0-9_@.\-/]{4,}/g) ?? []) {
     let token = raw.replace(/^(\.{1,2}\/)+/, "").replace(/^\/+/, "");
     if (token.startsWith("@shared/")) token = `src/shared/${token.slice(8)}`;
     else if (token.startsWith("@/")) token = `src/renderer/src/${token.slice(2)}`;
@@ -113,7 +115,9 @@ function selectTests(changed) {
   const tracked = lines(git(["ls-files"]));
   const untracked = lines(git(["ls-files", "--others", "--exclude-standard"]));
   const all = [...new Set([...tracked, ...untracked, ...changed])].filter((f) => !f.startsWith("node_modules/"));
-  const known = new Set(all.filter((f) => fs.existsSync(path.join(ROOT, f))));
+  // Keep the old path of a deleted or moved file in the import graph.
+  // Its importers can fail precisely because they can no longer resolve it.
+  const known = new Set(all);
   const index = buildNameIndex(all);
   const tests = new Set(listTests().map((f) => `scripts/${f}`));
 

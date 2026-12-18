@@ -5,9 +5,8 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
 // Google's Antigravity CLI in a Studio tab, end to end with a fake `agy` on
-// PATH (no network, no Google sign-in, a fixture HOME). The new-tab menu
-// first says agy is missing and shows its install command; once agy is
-// there the row starts it in a new tab named Antigravity, in the workspace
+// PATH (no network, no Google sign-in, a fixture HOME). New session
+// starts it in a new tab named Antigravity, in the workspace
 // folder, with the Startup flags from Settings; the chip follows it working
 // and then ready; and after a restart the tab comes back with
 // `agy --continue`. SPARK_ANTIGRAVITY_SHOTS=<dir> keeps the screenshots.
@@ -54,26 +53,13 @@ test("Antigravity opens in its own tab, shows its state, and comes back after a 
     await page.setViewportSize({ width: 1280, height: 820 });
     await page.waitForLoadState("domcontentloaded");
 
-    // agy is not installed yet: the row says so, with the install command.
-    let row = await openPickerRow(page);
-    await expect(row).toHaveAttribute("data-installed", "false", { timeout: 20_000 });
-    await expect(row.getByText("Not installed")).toBeVisible();
-    await expect(row.getByRole("note")).toContainText("curl -fsSL https://antigravity.google/cli/install.sh | bash");
-    await page.screenshot({ path: join(fixture.shots, "antigravity-1-not-installed.png") });
-    // A click copies the command and starts nothing.
-    await row.getByRole("button", { name: /Antigravity agent/ }).click();
-    await expect(row.getByText("Copied")).toBeVisible();
+    // The local CLI can be installed while Studio is open.
+    const installed = () => page.evaluate(async () => (await window.spark.antigravity.status(true)).installed);
+    await expect.poll(installed).toBe(false);
     expect(await readStarts(fixture)).toEqual([]);
-    await page.keyboard.press("Escape");
-    await page.mouse.click(640, 600);
-
-    // Installed meanwhile: the menu keeps a miss for 30 s, but a click on
-    // the row asks again and starts agy.
     await writeFile(join(fixture.binDir, "agy"), FAKE_AGY, { mode: 0o755 });
-    row = await openPickerRow(page);
-    await expect(row, "the menu searched again within 30 s").toHaveAttribute("data-installed", "false");
-    await row.getByRole("button", { name: /Antigravity agent/ }).click();
-    await startNewFromPicker(page);
+    await expect.poll(installed).toBe(true);
+    await startAntigravity(page);
 
     const tab = page.locator("[data-tab-id]").filter({ hasText: "Antigravity" });
     await expect(tab).toBeVisible({ timeout: 15_000 });
@@ -87,14 +73,6 @@ test("Antigravity opens in its own tab, shows its state, and comes back after a 
     await expect(tab.locator('[data-agent-runtime="antigravity"]')).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole("status", { name: "ANTIGRAVITY ready" })).toBeVisible({ timeout: 30_000 });
     await page.screenshot({ path: join(fixture.shots, "antigravity-3-tab.png") });
-    // Once found, the menu shows it installed.
-    row = await openPickerRow(page);
-    await expect(row).toHaveAttribute("data-installed", "true", { timeout: 20_000 });
-    await expect(row.getByText("Not installed")).toHaveCount(0);
-    await page.screenshot({ path: join(fixture.shots, "antigravity-2-menu.png") });
-    await page.keyboard.press("Escape");
-    await page.mouse.click(640, 600);
-
     // A plain shell that only prints agy's command marker runs no agy, so it
     // must not come back as an Antigravity pane after the restart.
     await page.getByRole("tab", { name: /terminals/i }).evaluate((node) => (node as HTMLElement).click());
@@ -123,6 +101,11 @@ test("Antigravity opens in its own tab, shows its state, and comes back after a 
 
     // agy quit before Codara did: nothing comes back after the next restart.
     await expect(page.getByRole("status", { name: "ANTIGRAVITY ready" })).toBeVisible({ timeout: 30_000 });
+    const view = page.getByRole("group", { name: "Agent view" });
+    if (await page.locator(".pane-chat:visible").count()) {
+      await view.getByRole("button", { name: "Terminal", exact: true }).click();
+    }
+    await expect(view.getByRole("button", { name: process.platform === "win32" ? "Transcript" : "Chat", exact: true })).toBeVisible();
     const agyInput = page.locator(".xterm-helper-textarea:visible").first();
     await agyInput.focus();
     await agyInput.pressSequentially("/quit", { delay: 5 });
@@ -151,10 +134,7 @@ test("with resume after a restart off, agy does not come back", async ({}, testI
     app = await launch(fixture);
     let page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
-    const row = await openPickerRow(page);
-    await expect(row).toHaveAttribute("data-installed", "true", { timeout: 20_000 });
-    await row.getByRole("button", { name: /Antigravity agent/ }).click();
-    await startNewFromPicker(page);
+    await startAntigravity(page);
     await expect.poll(() => readStarts(fixture), { timeout: 30_000 }).toHaveLength(1);
     await expect(page.getByRole("status", { name: "ANTIGRAVITY ready" })).toBeVisible({ timeout: 30_000 });
     await page.waitForTimeout(3_000);
@@ -252,21 +232,12 @@ async function launch(fixture: Fixture): Promise<ElectronApplication> {
   });
 }
 
-async function openPickerRow(page: Page) {
-  await page.getByRole("button", { name: "New tab", exact: true }).first().click();
-  const row = page.getByTestId("antigravity-worker-row");
-  await expect(row).toBeVisible({ timeout: 15_000 });
-  return row;
-}
-
-// The row shows agy's past conversations first (none here); Enter starts a new one.
-async function startNewFromPicker(page: Page) {
-  const picker = page.getByRole("dialog", { name: "Antigravity sessions" });
-  await expect(picker.getByTestId("session-picker-new")).toHaveClass(/is-selected/, { timeout: 15_000 });
-  // The search box takes focus a frame after the picker mounts, and Enter is its key.
-  await expect(picker.getByRole("combobox")).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(picker).toHaveCount(0);
+async function startAntigravity(page: Page) {
+  await page.getByRole("button", { name: "New session", exact: true }).click();
+  const launcher = page.getByRole("dialog", { name: "New session" });
+  if (process.platform !== "win32") await launcher.getByRole("button", { name: "Terminal", exact: true }).click();
+  await launcher.getByText("Antigravity", { exact: true }).click();
+  await expect(launcher).toHaveCount(0);
 }
 
 async function readLog(fixture: Fixture): Promise<Array<{ cwd?: string; args?: string[]; exit?: true }>> {

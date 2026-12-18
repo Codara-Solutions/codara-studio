@@ -63,6 +63,8 @@ test("the view is kept unless it is Changes, and an unknown stored view reads as
   assert.equal(mod.readView("/work/alpha"), "changes");
   mod.writeView("/work/alpha", "issues");
   assert.equal(mod.readView("/work/alpha"), "issues");
+  mod.writeView("/work/alpha", "agents");
+  assert.equal(mod.readView("/work/alpha"), "agents");
   assert.equal(mod.readView("/work/beta"), "changes");
   mod.writeView("/work/alpha", "changes");
   assert.equal(store.map.size, 0);

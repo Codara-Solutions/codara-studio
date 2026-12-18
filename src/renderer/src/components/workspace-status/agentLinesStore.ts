@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { buildAgentLines, type AgentLine, type AgentNotePane } from "@shared/agent-status";
 import type { AgentBoardModel } from "@shared/agent-board";
 import { collectLeaves } from "../../tabs/paneTree";
@@ -17,16 +17,34 @@ import { useAgentNotes } from "./agentNotesStore";
 const NO_LINES: readonly AgentLine[] = [];
 
 let lines: Record<string, readonly AgentLine[]> = {};
-const listeners = new Set<() => void>();
+type Listener = () => void;
+export class WorkspaceListeners {
+  private readonly watchers = new Map<string, Set<Listener>>();
+  watch(ids: readonly string[], listener: Listener): () => void {
+    for (const id of ids) {
+      const own = this.watchers.get(id) ?? new Set<Listener>();
+      own.add(listener);
+      this.watchers.set(id, own);
+    }
+    return () => {
+      for (const id of ids) {
+        const own = this.watchers.get(id);
+        own?.delete(listener);
+        if (!own?.size) this.watchers.delete(id);
+      }
+    };
+  }
 
-function emit(): void {
-  for (const listener of listeners) listener();
+  // A worktree group can watch several changed workspaces in one publication.
+  emit(before: Record<string, unknown>, after: Record<string, unknown>): void {
+    const pending = new Set<Listener>();
+    for (const [id, own] of this.watchers) {
+      if (before[id] !== after[id]) for (const listener of own) pending.add(listener);
+    }
+    for (const listener of pending) listener();
+  }
 }
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
+const listeners = new WorkspaceListeners();
 
 function sameLines(a: readonly AgentLine[], b: readonly AgentLine[]): boolean {
   return a.length === b.length && JSON.stringify(a) === JSON.stringify(b);
@@ -37,12 +55,7 @@ function sameLines(a: readonly AgentLine[], b: readonly AgentLine[]): boolean {
 // agent's state or note changes, not on each tool call.
 const NO_STEPS: Readonly<Record<string, string>> = {};
 let steps: Record<string, Readonly<Record<string, string>>> = {};
-const stepListeners = new Set<() => void>();
-
-function subscribeSteps(listener: () => void): () => void {
-  stepListeners.add(listener);
-  return () => stepListeners.delete(listener);
-}
+const stepListeners = new WorkspaceListeners();
 
 /** Keeps every workspace's unchanged array, so only rows whose lines changed re-render. */
 function publishLines(withSteps: Record<string, AgentLine[]>): void {
@@ -66,8 +79,9 @@ function publishLines(withSteps: Record<string, AgentLine[]>): void {
     }
   }
   if (!changed) return;
+  const before = lines;
   lines = kept;
-  emit();
+  listeners.emit(before, lines);
 }
 
 function publishSteps(next: Record<string, Record<string, string>>): void {
@@ -82,8 +96,9 @@ function publishSteps(next: Record<string, Record<string, string>>): void {
     }
   }
   if (!changed) return;
+  const before = steps;
   steps = kept;
-  for (const listener of stepListeners) listener();
+  stepListeners.emit(before, steps);
 }
 
 function notePanes(layouts: readonly AgentBoardLayout[]): Record<string, AgentNotePane> {
@@ -114,12 +129,14 @@ export function usePublishAgentLines(board: AgentBoardModel): void {
 
 /** One workspace's agent lines, needs-you first. */
 export function useWorkspaceAgentLines(workspaceId: string): readonly AgentLine[] {
+  const subscribe = useCallback((listener: Listener) => listeners.watch([workspaceId], listener), [workspaceId]);
   return useSyncExternalStore(subscribe, () => lines[workspaceId] ?? NO_LINES);
 }
 
 /** One workspace's agent lines with each working agent's step, for the Catch-up panel. */
 export function useWorkspaceAgentLinesWithSteps(workspaceId: string): readonly AgentLine[] {
   const own = useWorkspaceAgentLines(workspaceId);
+  const subscribeSteps = useCallback((listener: Listener) => stepListeners.watch([workspaceId], listener), [workspaceId]);
   const byKey = useSyncExternalStore(subscribeSteps, () => steps[workspaceId] ?? NO_STEPS);
   return useMemo(() => (byKey === NO_STEPS ? own : own.map((line) => (byKey[line.key] ? { ...line, step: byKey[line.key] } : line))), [own, byKey]);
 }
@@ -129,6 +146,7 @@ export function useWorkspaceAgentLinesWithSteps(workspaceId: string): readonly A
  * The returned array keeps its identity while none of them changed.
  */
 export function useAgentLinesOf(workspaceIds: readonly string[]): readonly (readonly AgentLine[])[] {
+  const subscribe = useCallback((listener: Listener) => listeners.watch(workspaceIds, listener), [workspaceIds]);
   const last = useRef<readonly (readonly AgentLine[])[]>([]);
   return useSyncExternalStore(subscribe, () => {
     const prior = last.current;

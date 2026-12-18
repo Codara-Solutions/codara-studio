@@ -102,13 +102,28 @@ function Global:__Spark-AgentExec {
         @('agent', 'clone', 'completions', 'cursor-worker', 'dashboard', 'doctor', 'du', 'disk-usage', 'export', 'help', 'inspect', 'leader',
           'login', 'logout', 'mcp', 'memory', 'models', 'plugin', 'sessions', 'setup', 'trace', 'update', 'usage', 'version', 'v', 'worktree', 'wrap',
           '-h', '--help', '-v', '-V', '--version')
+    } elseif ($cli -eq 'pi') {
+        @('install', 'remove', 'uninstall', 'update', 'list', 'config', 'auth', 'mcp', 'login', 'logout', 'help', 'version',
+          '-h', '--help', '-v', '-V', '--version')
     } else {
         @('-h', '--help', '-v', '--version')
     }
-    # Pi's and agy's subcommands are not listed, so any first word that is not a flag runs it untouched.
-    if (($cli -eq 'pi' -or $cli -eq 'agy') -and $first -ne '' -and -not $first.StartsWith('-')) { $passThrough = @($first) }
+    if ($cli -eq 'agy' -and $first -ne '' -and -not $first.StartsWith('-')) { $passThrough = @($first) }
     $extra = @()
-    $file = if ($env:SPARK_AGENT_ARGS_DIR) { Join-Path (Join-Path $env:SPARK_AGENT_ARGS_DIR $cli) 'args.txt' } else { $null }
+    $argsFile = 'args.txt'
+    if ($cli -eq 'pi') {
+        foreach ($arg in $rest) {
+            if ($arg -ceq '--') { break }
+            if ($arg -ceq '--agent-dir' -or $arg -clike '--agent-dir=*') {
+                $passThrough = @($first)
+                break
+            }
+            if ($arg -ceq '--no-extensions' -or $arg -ceq '-ne') {
+                $argsFile = 'args-no-extensions.txt'
+            }
+        }
+    }
+    $file = if ($env:SPARK_AGENT_ARGS_DIR) { Join-Path (Join-Path $env:SPARK_AGENT_ARGS_DIR $cli) $argsFile } else { $null }
     if ($file -and ($passThrough -cnotcontains $first) -and [System.IO.File]::Exists($file)) {
         $ownSettings = $false
         $strict = $false
@@ -153,10 +168,10 @@ if ($env:SPARK_AGENT_ARGS_DIR) {
     if (-not (Get-Command -Name codex -CommandType Function, Alias -ErrorAction SilentlyContinue)) {
         function Global:codex { __Spark-AgentExec 'codex' $args }
     }
-    # grok, pi and agy get only the flags set in Settings > Accounts > Startup flags.
     if (-not (Get-Command -Name grok -CommandType Function, Alias -ErrorAction SilentlyContinue)) {
         function Global:grok { __Spark-AgentExec 'grok' $args }
     }
+    # Pi also gets Studio extensions unless the user opts out.
     if (-not (Get-Command -Name pi -CommandType Function, Alias -ErrorAction SilentlyContinue)) {
         function Global:pi { __Spark-AgentExec 'pi' $args }
     }

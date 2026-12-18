@@ -1,0 +1,41 @@
+.workspace-review .wts-dialog__body {
+  gap: 2px;
+  padding-inline: 10px;
+  overscroll-behavior: contain;
+}
+.workspace-review__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.workspace-review__row:hover,
+.workspace-review__row:focus-within {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.workspace-review__row input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.workspace-review__row input:not(:checked) ~ span {
+  color: var(--ink-dim);
+}
+.workspace-review__icons {
+  display: flex;
+  flex: 0 0 60px;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  color: var(--ink-dim);
+}
+.workspace-review__row .wts-dialog__sub {
+  display: block;
+  margin-top: 2px;
+}
+.workspace-review .wts-dialog__foot {
+  flex-wrap: wrap;
+}

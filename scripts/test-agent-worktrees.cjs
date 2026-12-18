@@ -1837,6 +1837,128 @@ async function main() {
     assert.ok(workspaceOf(offline.workspaceId), "a dry run keeps the row");
     assert.ok(refExists(repo, "refs/heads/agent/offline"));
 
+    // Self-cleanup requires a finished branch and the original session,
+    // even when a new agent takes over the same pane while waiting for git.
+    {
+      let session = "in-first";
+      const maker = { ...terminalAgent, sessionKey: session };
+      const selfDeps = { ...deps, sessionKey: async () => session, archiveRoot: () => path.join(home, "archive") };
+      const work = await aw.createAgentWorktree(maker, { branch: "agent/self" }, selfDeps);
+      assert.equal(work.created, true, JSON.stringify(work));
+      assert.match(work.next, /action:"mine"/);
+      const mine = (dryRun = false, overrides = {}) => aw.cleanupOwnWorktree(maker, work.path, dryRun, { ...selfDeps, ...overrides });
+      const clean = () => aw.removeAgentWorktree(maker, { path: work.path, mine: true }, selfDeps);
+      const unstarted = await mine();
+      assert.equal(unstarted.code, "WORKTREE_NOT_MERGED", "unstarted work stays");
+      assert.match(unstarted.reason, /starting commit/);
+      commitFile(work.path, "mine.txt", "done", "agent's work");
+      assert.equal((await clean()).code, "WORKTREE_NOT_MERGED", "unmerged work stays");
+      git(repo, ["merge", "-q", "--ff-only", work.branch]);
+      git(repo, ["push", "-q", "origin", "main", work.branch]);
+      const would = await mine(true);
+      assert.equal(would.wouldRemove, true, JSON.stringify(would));
+      assert.ok(!JSON.stringify(would).includes(session), "the dry run does not expose a session key");
+      git(repo, ["remote", "set-url", "origin", path.join(scratch, "unreachable.git")]);
+      assert.equal((await mine()).code, "WORKTREE_TARGET_NOT_FOUND", "a stale tracking ref cannot prove a merge");
+      git(repo, ["remote", "set-url", "origin", origin]);
+      const other = await aw.cleanupOwnWorktree({ ...maker, paneId: "pane-other" }, work.path, true, {
+        ...selfDeps, paneWorkspaceId: async () => "ws-repo",
+      });
+      assert.equal(other.code, "WORKTREE_NOT_YOURS");
+      assert.equal(other.wouldRemove, false);
+      assert.match(other.next, /original session/);
+      if (process.platform !== "win32") {
+        const alias = path.join(home, "linked-worktree");
+        fs.symlinkSync(work.path, alias);
+        assert.equal((await aw.cleanupOwnWorktree(maker, alias, false, selfDeps)).code, "WORKTREE_NOT_FOUND");
+      }
+      const mounted = await mine(true, { mountRefusal: async () => "Drive mounted at data." });
+      assert.equal(mounted.wouldRemove, false);
+      assert.equal(mounted.code, "WORKTREE_MOUNT_INSIDE");
+      assert.match(mounted.reason, /data/);
+      assert.match(mounted.next, /mounted drive/);
+      const active = await mine(true, {
+        loadState: async () => ({ ...h.state, activeWorkspaceId: work.workspaceId }),
+      });
+      assert.equal(active.code, "WORKTREE_OPEN_TABS");
+      assert.match(active.reason, /on screen/);
+      assert.match(active.next, /tabs and files/);
+      assert.equal((await mine(false, { listRuns: async () => { throw new Error("offline"); } })).code, "WORKTREE_USAGE_UNKNOWN");
+      assert.equal((await mine(false, { listRendererTerminals: async () => null })).code, "WORKTREE_USAGE_UNKNOWN");
+      assert.equal((await mine(false, { sessionCwd: () => work.path })).code, "WORKTREE_CALLER_INSIDE");
+      assert.equal((await mine(false, { runningServers: () => 1 })).code, "WORKTREE_IN_USE");
+      assert.equal((await mine(false, { appPaths: () => [work.path] })).code, "WORKTREE_IN_USE");
+      assert.equal((await mine(false, { worktreeSetup: { get: async () => ({ state: "running" }) } })).code, "WORKTREE_IN_USE");
+      const otherRow = { ...h.state.workspaces[0], id: "ws-extra", name: "Other", extraFolders: [path.join(work.path, "child")] };
+      h.state.workspaces.push(otherRow);
+      const shared = await mine();
+      assert.equal(shared.code, "WORKTREE_IN_USE");
+      assert.match(shared.reason, /Other/);
+      h.state.workspaces.pop();
+      git(repo, ["worktree", "lock", work.path]);
+      assert.equal((await mine()).code, "WORKTREE_LOCKED");
+      git(repo, ["worktree", "unlock", work.path]);
+      git(work.path, ["switch", "-q", "-c", "agent/switched"]);
+      assert.equal((await mine()).code, "WORKTREE_BRANCH_MISMATCH");
+      git(work.path, ["switch", "-q", work.branch]);
+      const autostash = path.join(git(work.path, ["rev-parse", "--absolute-git-dir"]), "MERGE_AUTOSTASH");
+      const tip = git(work.path, ["rev-parse", "HEAD"]);
+      fs.writeFileSync(autostash, tip + "\n");
+      const pending = await mine();
+      assert.equal(pending.code, "WORKTREE_OPERATION_IN_PROGRESS");
+      assert.match(pending.reason, /autostash/);
+      assert.match(pending.next, /recover/);
+      assert.equal(fs.readFileSync(autostash, "utf8").trim(), tip);
+      fs.renameSync(autostash, path.join(home, "saved-stash"));
+      fs.writeFileSync(path.join(work.path, "dirty"), "keep");
+      const dirty = await mine(true);
+      assert.equal(dirty.code, "WORKTREE_DIRTY");
+      assert.match(dirty.reason, /dirty/);
+      assert.equal(dirty.wouldRemove, false);
+      fs.renameSync(path.join(work.path, "dirty"), path.join(work.path, ".env.local"));
+      const ignored = await mine();
+      assert.equal(ignored.code, "WORKTREE_IGNORED_FILES");
+      assert.match(ignored.reason, /\.env\.local/);
+      assert.doesNotMatch(ignored.next, /discard|delete/i);
+      fs.renameSync(path.join(work.path, ".env.local"), path.join(home, "kept"));
+      h.processes = [{ pid: 4242, command: "node server.js" }];
+      assert.equal((await clean()).code, "WORKTREE_RUNNING_PROCESSES");
+      h.processes = [];
+      h.afterVerify = () => { session = "in-replaced"; };
+      assert.equal((await clean()).code, "WORKTREE_CHANGED");
+      h.afterVerify = null;
+      assert.equal((await clean()).code, "WORKTREE_NOT_YOURS");
+      assert.ok(fs.existsSync(work.path));
+      session = maker.sessionKey;
+      let probes = 0;
+      const late = await mine(false, { sessionKey: async () => (++probes === 3 ? "next-session" : session) });
+      assert.equal(late.code, "WORKTREE_CHANGED");
+      assert.ok(fs.existsSync(work.path), "an owner change after the move restores the folder");
+      const result = await mine();
+      assert.equal(result.removed, true, JSON.stringify(result));
+      assert.equal(result.branchDeleted, false);
+      assert.ok(refExists(repo, "refs/heads/" + work.branch));
+      assert.ok(refExists(origin, "refs/heads/" + work.branch));
+
+      const replaced = await aw.createAgentWorktree(maker, { branch: "agent/replaced" }, selfDeps);
+      const original = fs.readFileSync(path.join(replaced.path, "mine.txt"), "utf8");
+      commitFile(replaced.path, "mine.txt", "experiment", "unmerged change");
+      commitFile(replaced.path, "mine.txt", original, "unmerged revert");
+      const unpushed = await aw.cleanupOwnWorktree(maker, replaced.path, false, selfDeps);
+      assert.equal(unpushed.code, "WORKTREE_NOT_MERGED");
+      assert.match(unpushed.reason, /pushed/);
+      commitFile(replaced.path, "replace.txt", "merged", "replacement");
+      git(repo, ["merge", "-q", "--ff-only", replaced.branch]);
+      git(repo, ["push", "-q", "origin", "main"]);
+      // Git can recreate both the path and the branch without Studio's row changing.
+      git(repo, ["worktree", "remove", replaced.path]);
+      git(repo, ["worktree", "add", "-q", replaced.path, replaced.branch]);
+      const staleRow = await aw.cleanupOwnWorktree(maker, replaced.path, false, selfDeps);
+      assert.equal(staleRow.code, "WORKTREE_CHANGED", JSON.stringify(staleRow));
+      assert.ok(fs.existsSync(replaced.path));
+      assert.ok(refExists(repo, "refs/heads/" + replaced.branch));
+    }
+
     // ── Limit ──────────────────────────────────────────────────────────────
     const fakes = Array.from({ length: 20 }, (_, index) => ({
       id: `ws-fake-${index}`,
@@ -1856,7 +1978,23 @@ async function main() {
     h.state.workspaces = [...h.state.workspaces, ...fakes];
     const limited = await aw.createAgentWorktree(terminalAgent, { branch: "agent/one-too-many" }, deps);
     assert.equal(limited.code, "WORKTREE_LIMIT");
+    assert.equal(limited.limit, 20);
+    assert.match(limited.error, /limit 20/);
+    assert.match(limited.hint, /Settings > Git > Worktrees/);
     assert.equal(limited.oldest[0].workspaceId, "ws-fake-0");
+    h.prefs.agentWorktreeLimit = 1;
+    const lowered = await aw.createAgentWorktree(terminalAgent, { branch: "agent/one-too-many" }, deps);
+    assert.equal(lowered.code, "WORKTREE_LIMIT");
+    assert.match(lowered.error, /limit 1\)/);
+    h.prefs.agentWorktreeLimit = h.state.workspaces.length + 1;
+    const raised = await aw.createAgentWorktree(terminalAgent, { branch: "agent/raised-limit" }, deps);
+    assert.equal(raised.ok, true, JSON.stringify(raised));
+    h.prefs.agentWorktreeLimit = 1;
+    const existing = await aw.createAgentWorktree(terminalAgent, { branch: "agent/raised-limit" }, deps);
+    assert.equal(existing.workspaceId, raised.workspaceId, "the cap still permits returning an existing worktree");
+    h.prefs.agentWorktreeLimit = 0;
+    const unlimited = await aw.createAgentWorktree(terminalAgent, { branch: "agent/unlimited" }, deps);
+    assert.equal(unlimited.ok, true, JSON.stringify(unlimited));
     h.state.workspaces = h.state.workspaces.filter((workspace) => !workspace.id.startsWith("ws-fake-"));
 
     // ── Branch compare-and-delete ──────────────────────────────────────────

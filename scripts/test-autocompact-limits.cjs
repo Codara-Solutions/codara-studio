@@ -185,11 +185,6 @@ async function bundle(entry, name) {
   assert.match(electronRuntime, /autoCompactPercent: settings\.coraAutoCompactPercent/);
   assert.match(electronRuntime, /autoCompactPercent: await autoCompactPercentSetting\(\)/);
 
-  // Settings > Behavior offers Auto plus each choice and stores the number.
-  const behavior = fs.readFileSync(path.join(ROOT, "src/renderer/src/components/capabilities/BehaviorSection.tsx"), "utf8");
-  assert.match(behavior, /<option value="auto">Auto<\/option>/);
-  assert.match(behavior, /AUTO_COMPACT_PERCENT_CHOICES\.map/);
-  assert.match(behavior, /coraAutoCompactPercent/);
   const storage = fs.readFileSync(path.join(ROOT, "src/main/storage.ts"), "utf8");
   assert.match(storage, /coraAutoCompactPercent: normalizeAutoCompactPercent\(settings\.coraAutoCompactPercent\)/);
 

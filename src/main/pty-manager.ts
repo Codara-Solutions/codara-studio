@@ -4,7 +4,8 @@ import { promises as fsp, chmodSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
-import type { WebContents } from "electron";
+import { app, type WebContents } from "electron";
+import { unpackedPath } from "./session-loss-relaunch";
 import type {
   PtyExitInfo,
   PtyResourceSnapshot,
@@ -24,11 +25,12 @@ import {
 } from "./env-sanitize";
 import { injectEnrichedPath } from "./path-reconstruction";
 import { resolveBinary } from "./binary-resolver";
-import { LAUNCH_SETTLE_MS, beginToolLaunch, vendorUpdaterEnv } from "./agent-cli-updates/launch-guard";
+import { LAUNCH_SETTLE_MS, beginToolLaunch, toolForLaunch, vendorUpdaterEnv } from "./agent-cli-updates/launch-guard";
 import { getHookRpcEnvSafe } from "./hook-rpc";
 import { codaraHome } from "./codara-home";
 import { logMain } from "./file-log";
 import { getConnection, shQuote } from "./remote/connections";
+import type { MachineAttachment } from "@shared/machines";
 import {
   buildRemoteAgentAttach,
   buildRemoteAgentLaunch,
@@ -39,7 +41,9 @@ import { createRemotePtyHandle, remoteAgentKillSettled, remoteExitStatus, type R
 import { claudeSkipAccountPrompt, loadPreferences } from "./preferences-store";
 import {
   formatManualAgentStartup,
+  parseDelegatedStartup,
   parseManualAgentStartupCommand,
+  parsePiStartup,
   startupCommandRunsClaude,
   startupCommandRunsUserAgent,
 } from "./manual-agent-startup";
@@ -78,6 +82,7 @@ import {
   codexLaunchArgs,
   integrationFilesReady,
   plainAgentLaunchArgs,
+  writePiIntegration,
 } from "./agent-launch-integration";
 import { mintPaneSocketCapability } from "./agent-socket-capabilities";
 import { pretrustClaudeFolder } from "./claude-pretrust";
@@ -105,15 +110,24 @@ type PtyHandle = Pick<nodePty.IPty, "pid" | "write" | "resize" | "kill" | "onDat
   // child producing at full speed. See pauseFlow below.
   Partial<Pick<nodePty.IPty, "pause" | "resume">> &
   // Remote agent panes only (remote/remote-pty.ts).
-  Partial<Pick<RemotePtyHandle, "waitingForKey" | "reconnectByUser">>;
+  Partial<Pick<RemotePtyHandle, "waitingForKey" | "reconnectByUser" | "chat">>;
+
+export function remoteChatSource(id: string) {
+  const session = sessions.get(id);
+  if (!session || session.disposed || session.exitEmitted || pendingKills.has(id)) return;
+  return session.pty.chat;
+}
 
 interface Session {
+  releasePiSession?: () => Promise<void>;
+  resourceHomes?: { home: string; claude?: string; codex?: string; grok?: string; pi?: string };
   id: string;
   // Process-generation fence. A same-id respawn receives a new value so a
   // diagnostic sweep can never act on a replacement process using stale data.
   generationId: string;
   createdAt: number;
   lastInputAt: number;
+  inputRevision?: number;
   lastOutputAt: number;
   lastAttachAt: number;
   // Working directory the pty was spawned in. Lets disposeUnderCwd find and
@@ -233,6 +247,7 @@ interface Session {
   agentFlagsReachCli: boolean;
   // The command Codara started the pane with, as given (before its flags).
   startupCommand?: string;
+  remoteSessionName?: string;
   // Revokes the pane's own socket token (SPARK_PANE_TOKEN) once its process
   // is gone, so a leaked copy cannot act for a pane that no longer exists.
   revokePaneAccess?: () => void;
@@ -253,6 +268,8 @@ function createSessionGeneration(id: string): string {
 }
 
 function releaseNativeProfileSessionLeases(session: Session): void {
+  void session.releasePiSession?.();
+  session.releasePiSession = undefined;
   const release = session.releaseNativeCodexProfileLease;
   session.releaseNativeCodexProfileLease = undefined;
   release?.();
@@ -458,6 +475,8 @@ const TERMINAL_ICONS_CACHE_DIR =
 let profileCacheRepairPromise: Promise<void> | null = null;
 
 export interface SpawnOptions {
+  releasePiSession?: () => Promise<void>;
+  piAgentDir?: string;
   id: string;
   shell: ShellInfo;
   cwd: string;
@@ -478,6 +497,7 @@ export interface SpawnOptions {
   // Claude/Codex panes so they don't have to wait for the renderer to type a
   // command after the prompt appears.
   startupCommand?: string;
+  machineAttachment?: MachineAttachment;
   /**
    * Main-process-only policy derived from persisted workspace provenance.
    * Renderer IPC deliberately never accepts this field.
@@ -674,7 +694,7 @@ export async function spawn(
     // A new local agent launch is refused while Codara swaps that tool's
     // build, and counts as a session until its process can be seen.
     const launching = !isRemotePath(opts.cwd) && !sessions.has(opts.id)
-      ? parseManualAgentStartupCommand(opts.startupCommand)?.runtime
+      ? toolForLaunch(opts.startupCommand)
       : undefined;
     const endLaunch = launching ? beginToolLaunch(launching) : null;
     pendingSpawns.add(opts.id);
@@ -811,6 +831,10 @@ async function spawnWithSessionLock(
   // Remote workspace pane: the cwd is a ssh://<hostId>/<path> virtual path.
   // Everything local below (shell detection, $PROFILE locks, node-pty) is
   // irrelevant — the host's own login shell runs on an ssh2 PTY channel.
+  if (opts.machineAttachment && (!opts.machineAttachment.hostId ||
+      opts.machineAttachment.hostId !== parseRemotePath(opts.cwd)?.hostId)) {
+    throw new Error("Open this session on its original machine.");
+  }
   if (isRemotePath(opts.cwd)) {
     if (
       opts.nativeCodexProfileId !== undefined ||
@@ -827,6 +851,35 @@ async function spawnWithSessionLock(
   await integrationFilesReady();
   let preparedOpts = opts;
   let resolvedStartup = opts.startupCommand;
+  const delegated = parseDelegatedStartup(opts.startupCommand);
+  if (delegated) {
+    // A profile must not rewrite a delegated command. PowerShell must run
+    // the resolved line itself, not have the renderer type the original.
+    preparedOpts = { ...opts, env: { ...opts.env, SPARK_NO_SHELL_INTEGRATION: "1" } };
+  }
+  if (delegated?.runtime === "antigravity") {
+    const binary = await resolveBinary("agy");
+    if (!binary) throw new Error("Cannot find the agy CLI.");
+    const userArgs = delegated.childArgv.slice(1);
+    const extra = plainAgentLaunchArgs("antigravity", { userArgs });
+    resolvedStartup = formatManualAgentStartup(
+      { runtime: "antigravity", childArgv: ["agy", ...extra, ...userArgs] }, binary, opts.shell.family,
+    );
+  }
+  const piArgs = parsePiStartup(opts.startupCommand);
+  if (piArgs) {
+    const id = (await loadPreferences()).piSessionProfileId ?? "";
+    const binary = await resolveBinary("pi");
+    if (!binary) throw new Error("Pi is not installed. Install the Pi CLI before starting a session.");
+    if (id || delegated || ["bash", "zsh", "sh", "fish"].includes(opts.shell.family)) {
+      const { piSessionLaunch } = await import("./pi-session-launch");
+      const extra = plainAgentLaunchArgs("pi", { userArgs: piArgs });
+      if (extra.includes("--extension")) await writePiIntegration();
+      const launch = await piSessionLaunch(id, opts.cwd, opts.shell.family, piArgs, extra, binary);
+      resolvedStartup = launch.command;
+      preparedOpts = { ...preparedOpts, releasePiSession: launch.release, piAgentDir: launch.agentDir };
+    }
+  }
   if (parsedStartup) {
     const binary = await resolveBinary(parsedStartup.runtime);
     if (!binary) {
@@ -848,7 +901,7 @@ async function spawnWithSessionLock(
       opts.shell.family,
     );
     const pathKey = process.platform === "win32" ? "Path" : "PATH";
-    const launchEnv = { ...opts.shell.env, ...opts.env };
+    const launchEnv = { ...opts.shell.env, ...preparedOpts.env };
     const inheritedPath = Object.entries(launchEnv).find(([key]) => key.toLowerCase() === "path")?.[1];
     // npm shims may need a sibling node binary even when argv[0] is absolute.
     const baseEnv: Record<string, string> = {};
@@ -982,6 +1035,7 @@ async function spawnWithSessionLock(
     resolvedStartup,
     noShellIntegration,
     preparedOpts.claudeAccountDialogOff === true,
+    !opts.env?.SPARK_RUN_ID && (parsedStartup !== null || startupCommandRunsUserAgent(opts.startupCommand)),
   );
   const spawnOpts: SpawnOptions =
     launch.shell === preparedOpts.shell
@@ -1009,6 +1063,7 @@ async function spawnWithSessionLock(
     spawnOpts.releaseNativeCodexProfileLease?.();
     spawnOpts.releaseNativeClaudeProfileLease?.();
     spawnOpts.releaseNativeGrokProfileLease?.();
+    await spawnOpts.releasePiSession?.();
     throw err;
   }
 }
@@ -1075,12 +1130,18 @@ async function doSpawnRemote(
   let unbindEarly = () => {};
   const parts = parseRemotePath(opts.cwd);
   if (!parts) throw new Error(`Malformed remote path: ${opts.cwd}`);
+  if (/[\x00-\x1f\x7f]/.test(parts.path)) throw new Error("Invalid terminal folder.");
+  const attachment = opts.machineAttachment;
+  if (attachment && opts.startupCommand) throw new Error("A reconnected session cannot start a second command.");
   const cols = Math.max(1, opts.cols | 0);
   const rows = Math.max(1, opts.rows | 0);
   const conn = await getConnection(parts.hostId);
   // A close that is still ending this pane's old agent session must land
   // before the new pane looks for one, or it kills the new agent.
   await remoteAgentKillSettled(opts.id);
+  if (attachment && (await conn.exec(buildRemoteAgentProbe(opts.id, attachment), { timeoutMs: 8_000 })).code !== 0) {
+    throw new Error("This session ended or is already open elsewhere.");
+  }
   const startup = opts.startupCommand?.trim();
   // The setting only decides whether a new agent starts in tmux. Any other
   // remote pane may be a restored pane whose agent still runs in tmux (the
@@ -1109,7 +1170,7 @@ async function doSpawnRemote(
       };
       return ch;
     }),
-    agentRuntime ? Promise.resolve(false) : remoteAgentSessionAlive(conn, opts.id),
+    attachment || agentRuntime ? Promise.resolve(Boolean(attachment)) : remoteAgentSessionAlive(conn, opts.id),
   ]);
   unbindEarly();
   const agentPane = agentRuntime !== null || reattach;
@@ -1124,6 +1185,7 @@ async function doSpawnRemote(
     cols,
     rows,
     agentPane,
+    attachment,
     endAgentOnKill: () => endRemoteAgentOnKill.delete(opts.id),
     reportExitStatus: machines,
     exitedBeforeBind: exitedEarly,
@@ -1141,6 +1203,7 @@ async function doSpawnRemote(
     lastOutputAt: createdAt,
     lastAttachAt: createdAt,
     agentFlagsReachCli: false,
+    remoteSessionName: attachment?.name,
     cwd: opts.cwd,
     pty: handle,
     webContents: opts.webContents ?? stranded?.webContents ?? null,
@@ -1243,11 +1306,11 @@ async function doSpawnRemote(
         runtime: agentRuntime,
       })
     : reattach
-      ? buildRemoteAgentAttach(opts.id)
+      ? buildRemoteAgentAttach(opts.id, attachment)
       : startup;
   const setup =
-    `cd ${shQuote(parts.path)} && export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear` +
-    (first ? ` && ${first}` : "") +
+    `cd ${shQuote(parts.path)} || exit 1; export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear` +
+    (first ? ` && ${handle.chat ? "env SPARK_CHAT_CHANNEL=" + handle.chat.channelId() + " " : ""}${first}` : "") +
     "\n";
   channel.write(setup);
 
@@ -1259,15 +1322,23 @@ function withStartupCommand(
   command: string | undefined,
   noShellIntegration = false,
   dropsClaudeAccountDialog = false,
+  userAgent = false,
 ): { shell: ShellInfo; handled: boolean; skipsProfile: boolean } {
   const agent = command?.trim();
   if (!agent) return { shell, handled: false, skipsProfile: false };
+  // Autorun panes skip prompt integration. Once the CLI has returned, the
+  // parent shell can safely mark the handoff even if it ran too briefly to
+  // appear in a process scan. Keep the marker out of the CLI's arguments.
+  const prompt = !userAgent || shell.family === "cmd" ? ""
+    : shell.family === "pwsh" || shell.family === "powershell"
+      ? '; [Console]::Write("$([char]27)]633;A$([char]7)")'
+      : "; printf '\\033]633;A\\007'";
   // The pane's environment carries Codara's account dialog value for the
   // agent. The shell left once the agent exits must not: a `claude` there on
   // the person's own login, or after the setting was turned off, would
   // inherit it. So the same line removes it between the two.
   const drop = dropsClaudeAccountDialog ? claudeAccountDialogDropScript(shell.family) : null;
-  const startup = drop ? `${agent}; ${drop}` : agent;
+  const startup = `${agent}${prompt}${drop ? `; ${drop}` : ""}`;
 
   if (shell.family === "pwsh" || shell.family === "powershell") {
     if (noShellIntegration) {
@@ -1497,6 +1568,9 @@ function doSpawn(
   // pane. Exported even while the boot pass is still writing the files: the
   // shell defines its functions only when the variable is set at its start.
   env.SPARK_AGENT_ARGS_DIR = agentArgsDir();
+  if (process.platform !== "win32") {
+    env.SPARK_PI_LAUNCHER = unpackedPath(join(app.getAppPath(), "out", "shell-integration", "pi-launch.cjs"));
+  }
   if (opts.nativeCodexHome) {
     const selectedEnv = buildCodexCliSharedEnvironment(env, opts.nativeCodexHome);
     for (const key of Object.keys(env)) delete env[key];
@@ -1652,6 +1726,13 @@ function doSpawn(
     releaseNativeClaudeProfileLease: opts.releaseNativeClaudeProfileLease,
     nativeGrokProfileId: opts.nativeGrokProfileId,
     releaseNativeGrokProfileLease: opts.releaseNativeGrokProfileLease,
+    releasePiSession: opts.releasePiSession,
+    // Keep only the resource paths, never the child environment. A pinned
+    // Pi session may have a private agent directory with no personal skills.
+    resourceHomes: {
+      home: env.HOME || homedir(), claude: env.CLAUDE_CONFIG_DIR, codex: env.CODEX_HOME,
+      grok: env.GROK_HOME, pi: opts.piAgentDir ?? env.PI_CODING_AGENT_DIR,
+    },
     revokePaneAccess: paneAccess?.revoke,
   };
 
@@ -2331,7 +2412,13 @@ export function write(id: string, data: string, opts?: { typed?: boolean }): voi
     return;
   }
   s.lastInputAt = Date.now();
+  s.inputRevision = (s.inputRevision ?? 0) + 1;
   s.pty.write(data);
+}
+
+/** Separate writes can land in the same millisecond. */
+export function inputRevision(id: string): number {
+  return sessions.get(id)?.inputRevision ?? 0;
 }
 
 /**
@@ -2693,9 +2780,13 @@ export function sessionCwd(id: string): string | null {
   return sessions.get(id)?.cwd ?? null;
 }
 
+export function sessionResourceHomes(id: string) {
+  return sessions.get(id)?.resourceHomes;
+}
+
 // Every live session and the directory it was spawned in (the Machines page).
-export function sessionCwds(): Array<{ id: string; cwd: string | null }> {
-  return [...sessions].map(([id, s]) => ({ id, cwd: s.cwd ?? null }));
+export function sessionCwds(): Array<{ id: string; cwd: string | null; remoteSessionName?: string }> {
+  return [...sessions].map(([id, s]) => ({ id, cwd: s.cwd ?? null, remoteSessionName: s.remoteSessionName }));
 }
 
 // Pids of every live local session's shell.

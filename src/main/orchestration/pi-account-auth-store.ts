@@ -316,7 +316,7 @@ function defaultProfileLabel(provider: PiSubscriptionProvider): string {
   return familyForSubscription(provider).planLabel;
 }
 
-async function inspectProfileStatus(
+export async function inspectPiProfileStatus(
   rootDir: string,
   profile: PiAccountProfile,
 ): Promise<PiAccountProfileAuthStatus> {
@@ -395,7 +395,7 @@ export class PiAccountAuthStore {
       await reconcileDeletingDirectoriesLocked(this.rootDir, snapshot);
       snapshot = await this.registry.snapshot();
       const statuses = await Promise.all(
-        snapshot.profiles.map((profile) => inspectProfileStatus(this.rootDir, profile)),
+        snapshot.profiles.map((profile) => inspectPiProfileStatus(this.rootDir, profile)),
       );
       // A borrowed grant has no refresh token, so once its access token is
       // spent the row is not connected for Cora any more and says so; it is

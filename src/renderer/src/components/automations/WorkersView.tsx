@@ -4,8 +4,7 @@ import type {
   AutomationWorkerInfo,
   ScheduledJob,
 } from "@shared/types";
-import { automationDotColor, fmtClock, fmtElapsed } from "./presentation";
-import { workerModelLabel } from "./worker-models";
+import { automationDotColor, fmtClock, fmtElapsed, workerSummary } from "./presentation";
 import { describeWorkerLogFailure } from "./worker-log-tail";
 import { keyInsideModal } from "../../shortcuts/modal-keys";
 
@@ -308,7 +307,7 @@ function AutomationSection({
             style={{ flex: "0 0 auto" }}
             title={model ?? "Default model"}
           >
-            {workerModelLabel(model)}
+            {workerSummary(workers[0])}
           </span>
           {anyLive && (
             <span
@@ -481,8 +480,7 @@ function WorkerPane({
           pass {worker.iteration + 1}
         </span>
         <span className="spark-badge is-accent" title={worker.model ?? "Default model"}>
-          {workerModelLabel(worker.model)}
-          {worker.effort ? ` · ${worker.effort}` : ""}
+          {workerSummary(worker)}
         </span>
         <span style={{ flex: 1 }} />
         <span className="spark-mono spark-num" style={{ fontSize: 10, color: "var(--muted-2)" }} title={`started ${fmtClock(worker.startedAt)}`}>

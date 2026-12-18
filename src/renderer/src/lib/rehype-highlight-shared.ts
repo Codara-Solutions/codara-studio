@@ -182,7 +182,7 @@ let grammarVersion = 0;
 // needed but did not have yet.
 let pendingCollector: Set<string> | null = null;
 
-function getLowlight(): LowlightInstance {
+export function getLowlight(): LowlightInstance {
   if (!lowlightInstance) {
     lowlightInstance = createLowlight(CORE_GRAMMARS);
   }

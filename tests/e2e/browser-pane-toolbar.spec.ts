@@ -431,13 +431,14 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
     // Auto-sleep: on by default and remembered; a tab unseen for 30 minutes
     // sleeps at the next check (a tab switch is one).
     await chip.click();
-    const autoSwitch = view.getByRole("switch", { name: "Sleep tabs I have not looked at for 30 minutes" });
-    await expect(autoSwitch).toHaveAttribute("aria-checked", "true");
-    await autoSwitch.click();
-    await expect(autoSwitch).toHaveAttribute("aria-checked", "false");
+    const timer = view.getByRole("group", { name: "Let idle browser tabs sleep after" });
+    const halfHour = timer.getByRole("button", { name: "30 min" });
+    await expect(halfHour).toHaveAttribute("aria-pressed", "true");
+    await timer.getByRole("button", { name: "Off" }).click();
+    await expect(halfHour).toHaveAttribute("aria-pressed", "false");
     expect(await page.evaluate(() => localStorage.getItem("codara.browser.autoSleep"))).toBe("off");
-    await autoSwitch.click();
-    await expect(autoSwitch).toHaveAttribute("aria-checked", "true");
+    await halfHour.click();
+    await expect(halfHour).toHaveAttribute("aria-pressed", "true");
     await page.keyboard.press("Escape");
     // Leaving the browser tab for another kind of tab is a check. Half an hour
     // later, the tab an agent just called and the tab just left stay awake;
@@ -462,6 +463,81 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
     await expect(pane(page, second).locator("webview")).toHaveCount(1);
     await page.waitForTimeout(1_000);
     expect(await pageTitle(page, second)).toBe("Acme docs");
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("idle browser tabs sleep on the timer while edits, playback and recent agent work stay awake", async () => {
+  test.setTimeout(120_000);
+  const fixture = await launch();
+  const { page, request } = fixture;
+  const run = (id: string, code: string) => pane(page, id).locator("webview").evaluate((element, source) =>
+    (element as HTMLElement & { executeJavaScript(code: string, gesture: boolean): Promise<unknown> }).executeJavaScript(source, true), code);
+  try {
+    await page.getByRole("button", { name: "Settings", exact: true }).click({ force: true });
+    const dialog = page.getByRole("dialog", { name: "Settings" });
+    await dialog.getByRole("button", { name: "Browser", exact: true }).click();
+    const row = dialog.getByText("Free memory from idle browser tabs", { exact: true });
+    await expect(row).toBeInViewport({ ratio: 1 });
+    await shot(page, "idle-settings");
+    await dialog.getByRole("combobox", { name: "Search settings" }).fill("idle browser tabs");
+    await page.keyboard.press("Enter");
+    await expect(dialog.locator(".st-topbar__title")).toHaveText("Browser");
+    const timer = { name: "Let idle browser tabs sleep after" };
+    await expect(row).toBeInViewport({ ratio: 1 });
+    await dialog.getByRole("group", timer).getByRole("button", { name: "15 min" }).click();
+    expect(await page.evaluate(() => localStorage.getItem("codara.browser.autoSleep"))).toBe("15");
+    await dialog.getByRole("button", { name: "Done", exact: true }).click();
+
+    await page.clock.install();
+    const idle = await openBrowserTab(fixture, "docs");
+    const agent = await openBrowserTab(fixture, "source");
+    const draft = await openBrowserTab(fixture, "editor");
+    await run(draft, `{
+      const field = document.body.appendChild(document.createElement("textarea"));
+      field.focus();
+      document.execCommand("insertText", false, "draft");
+      history.pushState({}, "", "/editor/draft");
+    }`);
+    const playing = await openBrowserTab(fixture, "watch");
+    await run(playing, `(async () => {
+      const video = document.body.appendChild(document.createElement("video"));
+      const canvas = document.createElement("canvas");
+      video.srcObject = canvas.captureStream(1);
+      video.muted = true;
+      canvas.getContext("2d").fillRect(0, 0, 16, 16);
+      await video.play();
+    })()`);
+    const shown = await openBrowserTab(fixture, "dashboard");
+    await pane(page, shown).getByTestId("preview-tabs-chip").click();
+    const view = page.getByTestId("preview-tabs-view");
+    const sleep = (id: string) => view.locator(`[data-tab-id="${id}"]`).getByRole("button", { name: /^Sleep / });
+    await expect(view.getByRole("group", timer).getByRole("button", { name: "15 min" })).toHaveAttribute("aria-pressed", "true");
+    await expect(sleep(draft)).toHaveAttribute("title", "This page may have unsaved edits");
+    await expect(sleep(playing)).toHaveAttribute("title", "This tab is playing media");
+    await page.keyboard.press("Escape");
+
+    await page.clock.fastForward(8 * 60_000);
+    await request("preview.evaluate", { tabId: agent, code: "document.title" });
+    // Past the ten-minute manual sleep guard, inside the chosen idle time.
+    await page.clock.fastForward(12 * 60_000);
+    await expect(pane(page, idle).locator("webview")).toHaveCount(0, { timeout: 10_000 });
+    const listed = (await request("preview.list")).tabs as Array<{ id: string; asleep?: boolean }>;
+    expect(listed.filter((tab) => tab.asleep).map((tab) => tab.id)).toEqual([idle]);
+    for (const id of [shown, draft, playing, agent]) await expect(pane(page, id).locator("webview")).toHaveCount(1);
+    expect(await run(draft, 'document.querySelector("textarea").value')).toBe("draft");
+    await run(playing, 'document.querySelector("video").pause()');
+    await page.locator(`[data-tab-id="${idle}"][role="tab"]`).click();
+    await expect.poll(() => pageTitle(page, idle)).toBe("Acme docs");
+    await page.clock.fastForward(16 * 60_000);
+    await expect(pane(page, playing).locator("webview")).toHaveCount(0);
+    await expect(pane(page, agent).locator("webview")).toHaveCount(0);
+    expect(await run(draft, 'document.querySelector("textarea").value')).toBe("draft");
+    await run(draft, 'location.assign("/saved")');
+    await expect.poll(() => pageTitle(page, draft)).toBe("Acme saved");
+    await page.clock.fastForward(16 * 60_000);
+    await expect(pane(page, draft).locator("webview")).toHaveCount(0);
   } finally {
     await fixture.close();
   }
@@ -615,7 +691,9 @@ test("navigates on an agent's sleeping tab: url-only reuses and guards it, group
 
     // group-only: the tab joins the group and stays asleep at its own page.
     await ensureAsleep();
-    const grouped = (await request("preview.navigate", { runId, tabId, group: "Research" }).catch((error) => ({ error: String(error) }))) as { url?: string; group?: string };
+    const groupingStarted = Date.now();
+    const grouped = await request("preview.navigate", { runId, tabId, group: "Research" });
+    expect(Date.now() - groupingStarted, "grouping must not wait for a sleeping page to load").toBeLessThan(5_000);
     expect.soft(grouped.group, "the tab joins the group").toBe("Research");
     expect.soft(grouped.url, "the result keeps the tab's own page").toBe(`${fixture.url}alert`);
     await page.waitForTimeout(1_000);

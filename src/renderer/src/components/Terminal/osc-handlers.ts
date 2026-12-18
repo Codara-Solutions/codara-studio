@@ -1,4 +1,5 @@
 import type { IMarker, Terminal } from "@xterm/xterm";
+import { isParsingReplay } from "./osc52";
 
 // OSC handlers for the bottom-strip terminal panes.
 //
@@ -8,8 +9,7 @@ import type { IMarker, Terminal } from "@xterm/xterm";
 //   buffer trim threshold xterm enforces by default).
 // OSC 8888;file=<path> — Codara-private "open file in editor" extension. The
 //   shell-integration scripts emit it via the `spark_open` / `tp` command;
-//   the renderer dispatches `spark:terax-open` so any registered editor
-//   subscriber can pop the file open.
+//   a replay after waking or reattaching must never repeat an old open.
 //
 // All handlers return `true` from the registerOscHandler callback so xterm
 // treats the sequence as fully consumed and never tries to render it.
@@ -63,6 +63,7 @@ export function registerSparkOpenHandler(
   onOpen: (input: SparkOpenInput) => void,
 ): () => void {
   const d = term.parser.registerOscHandler(8888, (data) => {
+    if (isParsingReplay(term)) return true;
     const input = parseSparkOpen(data);
     if (input) onOpen(input);
     return true;

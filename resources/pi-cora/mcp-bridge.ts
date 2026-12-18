@@ -180,6 +180,8 @@ function loadMcpSdk(sdkDir: string): {
   StreamableHTTPClientTransport: new (url: URL, options?: Record<string, unknown>) => { onerror?: (error: Error) => void; onclose?: () => void };
   SSEClientTransport: new (url: URL, options?: Record<string, unknown>) => { onerror?: (error: Error) => void; onclose?: () => void };
 } {
+  const standalone = path.join(sdkDir, "pi-mcp-sdk.cjs");
+  if (fs.existsSync(standalone)) return requireFromExtension(standalone);
   const client = requireFromExtension(path.join(sdkDir, "index.js"));
   const stdio = requireFromExtension(path.join(sdkDir, "stdio.js"));
   const http = requireFromExtension(path.join(sdkDir, "streamableHttp.js"));

@@ -1,4 +1,4 @@
-// Subscription usage, always visible in the title bar, as one hairline per
+// Subscription usage, always visible in the status bar, as one hairline per
 // provider: the solid part is what the active account has used of the limit
 // that matters most, the faint part is where the forecast says it ends at
 // the reset. Grey while fine; red only when the forecast says a limit runs
@@ -130,7 +130,7 @@ function Hairline({
 /**
  * The account list and the command-line logins, read the first time the
  * pills are pointed at or the panel opens (they carry the emails), then kept
- * current from their change feeds. Never read for a title bar nobody uses.
+ * current from their change feeds. Never read for a status bar nobody uses.
  */
 function useRosterAccounts() {
   const [accounts, setAccounts] = useState<PiSubscriptionOverview | null>(null);
@@ -183,7 +183,7 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
     window.spark.piSubscriptions
       .usage(force)
       .then(setOverview)
-      // Silent: the title bar must never grow an error strip. Settings owns the
+      // Silent: the status bar must never grow an error strip. Settings owns the
       // diagnosable version of this failure.
       .catch(() => undefined)
       .finally(() => setLoaded(true));

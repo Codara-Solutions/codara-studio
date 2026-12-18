@@ -143,7 +143,6 @@ function world(overrides = {}) {
     },
     liveSessions: async (tool) => live(tool),
     exists: async (file) => (overrides.exists ? overrides.exists(file) : true),
-    pi: async () => ({ version: "1.7.1", pinnedVersion: "1.7.0", source: "user" }),
     autoUpdate: () => auto,
     // The file on disk: what was saved last, else the starting state.
     loadState: async () => JSON.parse(JSON.stringify(saved ?? overrides.state ?? { failed: {}, notOffered: {} })),
@@ -211,11 +210,10 @@ async function fakeService(m) {
     assert.equal(grok.updateAvailable, true, "a manual install still gets the mark");
     assert.equal(grok.canUpdate, false);
     assert.equal(grok.manualCommand, "brew upgrade grok");
-    const pi = tool(first, "pi");
-    assert.equal(pi.installMethod, "pinned");
-    assert.equal(pi.pinnedVersion, "1.7.0");
-    assert.equal(pi.updateAvailable, false, "Pi is never offered an update");
-    assert.match(pi.message, /tested with Pi 1\.7\.0/);
+    for (const id of ["pi", "antigravity"]) {
+      assert.equal(tool(first, id).installed, false);
+      assert.equal(tool(first, id).canUpdate, false);
+    }
     await service.settled();
     const after = service.snapshot();
     assert.equal(tool(after, "claude").phase, "updated");
@@ -226,7 +224,57 @@ async function fakeService(m) {
     assert.equal(tool(after, "grok").phase, "idle");
     const phases = w.emitted.map((snapshot) => tool(snapshot, "claude").phase);
     for (const phase of ["updating", "verifying", "updated"]) assert.ok(phases.includes(phase), `the UI sees ${phase}`);
-    await assert.rejects(service.update("pi"), /Pi stays on the version Codara is tested with/);
+    await service.update("pi");
+    assert.equal(w.commands.length, 1, "an absent tool cannot be installed by an update request");
+  }
+
+  for (const id of ["pi", "antigravity"]) {
+    const initial = { version: "1.0.0", realPath: "/home/u/.local/bin/" + id, plan: nativePlan(id) };
+    const options = { tools: { claude: null, [id]: initial }, latest: { [id]: "1.1.0" } };
+    const w = world({ ...options, live: () => 1 });
+    const service = m.createAgentCliUpdateService(w.deps);
+    await service.check();
+    await service.settled();
+    assert.equal(tool(service.snapshot(), id).phase, "waiting");
+    assert.equal(w.commands.length, 0);
+    delete w.tools[id];
+    await service.check();
+    assert.equal(tool(service.snapshot(), id).phase, "idle");
+    assert.equal(tool(service.snapshot(), id).latestVersion, null);
+
+    const idle = world(options);
+    const auto = m.createAgentCliUpdateService(idle.deps);
+    await auto.check();
+    await auto.settled();
+    assert.equal(tool(auto.snapshot(), id).version, "1.1.0");
+    assert.equal(idle.commands.length, 1);
+    const gone = world({ ...options, onRun: (_command, tools) => { delete tools[id]; } });
+    const removed = m.createAgentCliUpdateService(gone.deps);
+    await removed.check();
+    await removed.settled();
+    assert.equal(gone.commands.length, 1, "a missing launcher never triggers an automatic reinstall");
+  }
+  {
+    let active = false;
+    const w = world({
+      live: () => active ? 1 : 0,
+      onRun: (_command, tools) => {
+        active = true;
+        tools.claude = { ...tools.claude, version: null, realPath: "/home/u/.local/share/claude/versions/2.1.327" };
+      },
+    });
+    const service = m.createAgentCliUpdateService(w.deps);
+    await service.check();
+    await service.settled();
+    assert.equal(w.commands.length, 1, "a session that started outside Studio holds back a rollback");
+  }
+  {
+    const w = world({ exists: () => false });
+    w.tools.claude.plan.update.requiresPackage = "/removed/package.json";
+    const service = m.createAgentCliUpdateService(w.deps);
+    await service.check();
+    await service.settled();
+    assert.equal(w.commands.length, 0, "an npm package disappeared before the command");
   }
 
   // The switch off: a check marks, nothing runs; the Update button still works.
@@ -1137,6 +1185,12 @@ async function crashSafety(m) {
 // ── What the terminal launcher reads ───────────────────────────────────────
 
 async function launchGuard(m) {
+  for (const [command, id] of [["pi --session test", "pi"], ["agy --continue", "antigravity"]]) {
+    m.setToolBusy(id, true);
+    assert.equal(m.toolForLaunch(command), id);
+    assert.match(m.toolUpdating(command), /is updating/);
+    m.setToolBusy(id, false);
+  }
   m.holdVendorUpdates(["claude", "codex", "grok"]);
   assert.deepEqual(m.vendorUpdaterEnv(), { DISABLE_AUTOUPDATER: "1", GROK_DISABLE_AUTOUPDATER: "1" });
   m.holdVendorUpdates([]);
@@ -1238,7 +1292,6 @@ esac`;
       liveSessions: async () => 0,
       exists: inspectDeps.exists,
       ...(withRelink ? { relink: m.relinkLauncher } : {}),
-      pi: async () => ({ version: null, pinnedVersion: "1.7.0", source: null }),
       autoUpdate: () => true,
       loadState: async () => ({ failed: {}, notOffered: {} }),
       saveState: async () => {},

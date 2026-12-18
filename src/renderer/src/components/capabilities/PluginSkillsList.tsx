@@ -33,8 +33,7 @@ export default function PluginSkillsList({ list, search }: { list: ClaudePluginS
         {shown.length === 0 ? <EmptyRow text="No plugin skills match this filter." /> : null}
       </div>
       <span style={rowNoteStyle}>
-        Claude Code installs, updates and removes these with its /plugin command. The Claude CLI loads them; Cora and
-        workers do not.
+        Claude Code installs, updates and removes these with its /plugin command.
         {list.truncated ? " A plugin holds more skills than Codara lists." : ""}
       </span>
     </section>

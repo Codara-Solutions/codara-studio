@@ -39,7 +39,7 @@ never trigger Codara's shortcuts.
 
 | Action | Default | Command id |
 |---|---|---|
-| Switch Cora run | Mod+K | `runSwitcher.open` |
+| Resume an agent session | Mod+K | `runSwitcher.open` |
 | Jump to a workspace, tab or agent | Cmd+J on macOS, Ctrl+Shift+J on Windows and Linux | `jump.open` |
 | Resume a session | Mod+Shift+H | `sessions.openPicker` |
 | Open pinned session or workspace 1 to 9 | Ctrl+1 ... Ctrl+9 on macOS, Alt+1 ... Alt+9 on Windows and Linux | `agents.openPinned` |
@@ -49,7 +49,6 @@ never trigger Codara's shortcuts.
 | Open Automations | Mod+Shift+A | `automations.open` |
 | Open Usage | Mod+Shift+U | `usage.open` |
 | Review changes | (unbound) | `review.open` |
-| Open Cora Board | Mod+Shift+B | `board.open` |
 | Focus chat composer | Mod+L | `composer.focus` |
 | Search in files | Mod+Shift+F | `search.open` |
 
@@ -154,6 +153,10 @@ On a layout without [ and ] keys, rebind back and forward in Keybindings.
 
 ### Tabs
 
+Number shortcuts and Ctrl+PageDown / Ctrl+PageUp follow the visible tabs in the
+current workspace. A split takes one number. Collapsed groups take none.
+Hover a tab to see its shortcut. Ctrl+Tab moves between terminal panes.
+
 | Action | Default | Command id |
 |---|---|---|
 | Switch to tab 1 to 9 | Mod+1 ... Mod+9 (fixed; on macOS Cmd only, since Ctrl+1 ... Ctrl+9 open pinned numbers) | `view.selectByIndex` |
@@ -164,8 +167,8 @@ On a layout without [ and ] keys, rebind back and forward in Keybindings.
 | New whiteboard | Mod+Shift+W | `tab.newWhiteboard` |
 | Close active tab | Mod+W | `tab.close` |
 | Close other tabs | Mod+Alt+T | `tab.closeOthers` |
-| Cycle to next tab | Ctrl+PageDown | `tab.cycleNext` |
-| Cycle to previous tab | Ctrl+PageUp | `tab.cyclePrev` |
+| Next tab in this workspace | Ctrl+PageDown | `tab.cycleNext` |
+| Previous tab in this workspace | Ctrl+PageUp | `tab.cyclePrev` |
 | Group active tab (or edit its group) | (unbound) | `tab.group` |
 | Remove active tab from its group | (unbound) | `tab.ungroup` |
 
@@ -244,11 +247,11 @@ one, Shift+Enter edits it.
 ### Agent panes
 
 "New ... agent pane" starts a fresh session right away. "Open ... agent
-sessions" shows that agent's past sessions first, as its row in a + menu does,
-and Enter there starts a fresh one. To resume any earlier session, open the
-session picker (**Resume a session...** in the tab strip's + menu, Mod+Shift+H,
-or the history button beside the rail's switch, which opens it on the current
-workspace), or type in the jump palette and pick "Search agent sessions" (see
+sessions" shows that agent's past sessions first, as its row in a pane's + menu does,
+and Enter there starts a fresh one. To find an earlier session, press `/` in
+**New session** or search from an empty workspace. Mod+Shift+H opens history
+directly. The rail's **Resume a session** button starts in the current
+workspace. The jump palette also offers **Search agent sessions** (see
 [Agent session search](agent-session-search.md)). The agent pane actions below
 have no default chord. Settings lists them in the Agent group.
 
@@ -271,37 +274,13 @@ have no default chord. Settings lists them in the Agent group.
 | Cycle thinking effort | Mod+N | `agent.cycleEffort` |
 | Open model picker | Mod+Shift+M | `agent.openModelPicker` |
 | Open thinking effort picker | Mod+Shift+N | `agent.openEffortPicker` |
-| Stop Cora | Mod+. | `chat.stop` |
+| Stop generation in Chat | Mod+. | `chat.stop` |
 
-The two cycle chords follow what you are looking at:
-
-- **Over a Cora chat** they act like clicking the model and effort pills in
-  the composer.
-- **Over a terminal pane running an agent** they type that CLI's own command:
-  `/model` for the model, `/effort` for the effort. Codex has no effort
-  command, so the effort chord opens its `/model` picker, where Codex sets
-  reasoning depth. Pi calls it a thinking level and gets `/thinking`; a Pi
-  pane takes both chords as soon as Pi is detected in it. For Claude Code,
-  Codara first sends Ctrl+S (Claude Code's stash) so a half-written message
-  is parked instead of being submitted with the command glued on; Claude
-  Code restores it when the picker closes.
-
-The two picker chords always open the pickers of a Cora chat.
-
-`chat.stop` does what the composer's stop button does in the visible Cora
-chat: it ends the current turn and stops its live workers, keeping the
-conversation and finished work. It does nothing when that chat is idle.
-
-A message you send while Cora is working is queued (the send button reads
-**Queue**) and goes to her when her next turn starts. Its bubble shows
-**Queued** with two controls: **Send now** stops the current turn, keeping
-what it already did and leaving workers running, and starts a new turn with
-every queued message in the order you sent them; **Unqueue** takes the
-message back into the composer. There is no setting for this.
-
-Mod+F with focus in the Cora panel opens find for that conversation (Enter
-and Shift+Enter step through matches, Escape closes it). It is not a
-rebindable command; editors and terminals keep their own Mod+F.
+The commands follow the active agent pane. Chat can display the CLI's
+[session picker for models and reasoning](./agent-session-search.md)
+when it recognizes the controls. Codex sets reasoning in `/model`. Pi uses
+`/thinking`. A draft in Chat stays in place while the picker is open.
+If a terminal draft or approval is waiting, use Terminal.
 
 On macOS, Electron's default menu also binds Cmd+M to Minimize; rebind
 `agent.cycleModel` if the window minimizes instead.
@@ -357,8 +336,8 @@ The pages:
 | Editor | Code editor (Vim mode, word wrap, autosave), inline AI autocomplete, and how files open: whether a file comes back with the view it was left with, and whether Markdown and HTML open in Preview or Edit. |
 | Terminal | The shell for new panes, output history and scrollback lines (3,000 by default, 2,000 on a computer with 8 GB of memory or less), whether programs may copy to the clipboard, clearing the terminal output Codara saved (**Clear saved terminal output**), a resource overview, and the run terminal lifecycle for worker panes. |
 | Quick commands | Saved shell commands and agent prompts: add, edit, reorder, delete, and where each is offered. Also what a right-click in a terminal does. See [Quick commands](#quick-commands). |
-| Git | Remotes (background fetch, Instant git triggers, and a custom webhook receiver under Advanced), Alerts (notify on teammate pushes, new pull requests, and CI failing on your pull request; watch pull requests on the rail and tell agents when CI fails), Worktrees (whether agents may create and remove worktrees, and remove ones you created, whether merged worktrees leave on their own, the repository's worktree setup file, and under Advanced your own setup command for new worktrees and extra ignored files an agent may delete with a merged worktree). |
-| Browser | Links (auto-open the browser for local dev servers, open links in the default browser or the Codara browser, ask where terminal links open), Zoom (**Default zoom**, the level a new browser tab opens at and a reset goes back to: 90, 100, 110 or 125%; **A zoom applies to** this tab, or the whole site in every tab and after a restart), and the Chrome extension (**Keep agents in your Chrome**, link status, pairing, paired browsers, agent activity). |
+| Git | Remotes (background fetch, [Live GitHub events](./on-your-machine.md#network), and a custom webhook bookmark under Advanced), Alerts (notify on teammate pushes, new pull requests, and CI failing on your pull request, watch pull requests on the rail and tell agents when CI fails), Worktrees (whether agents may create and remove worktrees, and remove ones you created, whether merged worktrees leave on their own, the repository's worktree setup file, and under Advanced your own setup command for new worktrees and extra ignored files an agent may delete with a merged worktree). |
+| Browser | Links (auto-open the browser for local dev servers, choose a browser for GitHub and Markdown previews, ask where notification links open), Zoom (**Default zoom**, the level a new browser tab opens at and a reset goes back to: 90, 100, 110 or 125%; **A zoom applies to** this tab, or the whole site in every tab and after a restart), and the Chrome extension (**Keep agents in your Chrome**, link status, pairing, paired browsers, agent activity). |
 | Shared pages | The links you shared from the editor: copy one, change when it expires, or delete it (see [share-links.md](./share-links.md)). |
 | API and model | An OpenRouter key, and how Git commit messages are generated. |
 | Agents | Your accounts (see [accounts.md](./accounts.md)), **Install Pi** when Pi is not installed yet, and **Open Capability Center** and **Worker models** buttons, which close Settings and open the Capability Center on MCP servers or on worker models. |
@@ -369,13 +348,14 @@ The pages:
 | Runs | Every Cora run: browse, keep, delete. |
 | About | Version and links (a development build shows the nearest release tag plus the commits since it), and Diagnostics: the freezes and crashes recorded on this computer, and **Export diagnostics**. |
 
-**Open links in** decides where a link you click opens: **Default browser**
-(the default) hands it to your machine's browser, **Codara browser** opens it
-in a browser tab of the current workspace. It covers links in terminals
-(plain URLs and OSC 8 hyperlinks, on Ctrl or Cmd+click or when **Ask where
-terminal links open** is off), Cora chat and markdown previews, the GitHub
-panels, onboarding and Settings, and links the app window itself opens. Some
-links keep a fixed destination whatever the setting says:
+**Open links in** chooses the browser for Markdown previews, GitHub panels,
+onboarding, Settings and links the app window itself opens. **Default browser**
+uses your machine's browser. **Codara browser** opens a tab in the current
+workspace. Notifications also use this choice when you Ctrl+click or Cmd+click
+a web link or turn off **Ask where notification links open**.
+
+Terminals, Chat, Catch-up and Results ask every time you open a web link.
+Some actions have a fixed destination.
 
 - Local `file:` links always open in Codara, because handing a file to the
   system would run it.
@@ -396,19 +376,13 @@ Failed closes retry automatically.
 
 ### Terminal clipboard, links and context
 
-**Links.** A plain click on a link in a terminal (a plain URL or an OSC 8
-hyperlink) opens a small menu: **Open in Codara browser**, **Open in default
-browser** and **Copy link**. A `file:` link offers **Open in Codara** and
-**Copy link**, a `mailto:` link **Open in mail app** and **Copy link**, and
-any other scheme only **Copy link**. An OSC 8 hyperlink shows text of the
-program's choosing over a hidden target, so only `http:`, `https:` and
-`codara://` tab links react to a click there; a `file:` or `mailto:` target
-behind one does nothing. Ctrl+click (Cmd+click on macOS; either
-works everywhere) skips the menu and opens the link where **Open links in**
-says. Dragging across a link selects text and opens nothing. The menu works
-from the keyboard (arrows, Home, End, Enter, Escape) and gives focus back to
-the terminal when it closes. Turn off **Ask where terminal links open** in
-Browser, Links, to open links on a plain click as before.
+**Links.** Click a web link to choose **Open in Codara browser**,
+**Open in default browser** or **Copy link**. Plain URLs and named terminal
+links (OSC 8) show the same menu, even with Ctrl or Cmd held. Dragging across
+a link selects text. Use the arrow keys, Home or End to move between actions,
+Enter to select one or Escape to return to the link. Links to Codara tabs
+go directly to the tab. Ctrl+click or Cmd+click a local file link to open
+it in the editor.
 
 **Copies from programs (OSC 52).** tmux, Neovim and programs on a machine you
 reach over SSH can put text on this computer's clipboard with the OSC 52
@@ -1033,94 +1007,39 @@ menu, and Ctrl+Z (⌘Z) takes back the last settle.
 
 ### The Catch-up panel
 
-The Catch-up panel is a section under the Explorer's file tree, on unless you
-turn it off in **Settings, Sessions, Catch-up panel**. Like the other sections
-it folds from its header, moves by dragging the header, and takes its height
-from the line above it (arrow keys too, once focused); with nothing to show it
-is one header line. For the agents of the workspace in view it lists:
+Catch-up follows the focused session, whether you use a terminal or a chat.
+It sits under the Explorer by default. Drag its header to move it, drag
+the divider to resize it, or turn it off in **Settings, Sessions**.
 
-- **Needs you**: what each session asks you. An ask stays until it is
-  settled: a newer report that leaves it out does not close it. It goes when
-  the agent writes `Withdrawn: <the ask>`, when you press its own **Got it**,
-  when you end the session, or when you send that session a message: then
-  it leaves at once, and comes back only if the agent's next report asks it
-  again. A question asked again is one row that says how many times and
-  since when.
-- **Finished**: a short summary of the reports since you last pressed **Got
-  it**, one line per subject with where it stands now ("7 reports from 1
-  session, since 17:12" above them). A subject is the first pull request or
-  issue a report names, else the bold phrase it opens with, else its session;
-  the newest report about it gives the line, with "merged", "approved",
-  "failed" or "waiting" when it says so, and "3 updates" when there were
-  more. At most five lines: past that, "and N more" opens the rest. Open a
-  line to read its newest report in full, with the older ones under
-  **Earlier**, each of which opens the same way.
-- **Running**: one quiet line for each thing a report says still runs, and,
-  while an agent is mid-turn, one line with what it is doing and how long it
-  has worked. For Claude Code that is the step its newest tool call says, in
-  words ("Run the unit tests", "Reading cart.ts", "Agent: Review the
-  summary"; a command's own description, never the command), with its status
-  note quieter under it. Without a step it is the agent's note, else (a Cora
-  chat) its own newest message, else "Working"; never your prompt and never
-  the tab's title. A prompt it raises mid-turn shows under Needs you. These
-  live lines change at most once a minute per agent; a line goes at once when
-  its turn ends.
+- **Your move** lists questions waiting for you. Reply in Chat or Terminal.
+- The brief shows the latest update, any checks reported with it and your
+  latest request. Expand **Progress** or **Your requests** for earlier
+  entries. Select a line to find it in the session. A line outside the
+  available history may no longer be reachable.
+- Follow-ups can appear before a turn finishes. When the agent records
+  an undo, the brief follows the surviving conversation.
+- In a file, browser or plain shell, **All sessions** shows one short update
+  per open session with news in this workspace. Press a row to go to it.
+- When you return, counts show what arrived while you were away. Open
+  **Turn details** for completed exchanges, links and the **New since
+  you looked** marker. After more than ten minutes away, this view also
+  shows up to three highlights. **Back to brief** returns to the summary.
+- A session can pin a decision, blocker, next step or snippet. **Copy text**
+  copies the literal text shown below the note, or the note itself when
+  there is no separate text. Nothing runs. **Dismiss** removes the pin.
+  The agent can replace or clear its own pin.
 
-The header counts the open asks. Click a row (or press Enter or Space on it)
-to open it in place: the whole text with its lists, code and links, the
-report's **Verified** lines and where it came from. A link opens the way a
-terminal link does. **Got it** at the foot marks what is listed as read:
-finished items go, asks stay, greyed, until they are answered or replaced.
+Closing a pane hides its entries. If Studio knows the session ID, reopening
+that session in this workspace restores recent exchanges, its pin and
+unresolved questions. A fresh session starts with a new thread, even in
+the same pane. The panel uses local reports and available conversation
+history. The amount of detail depends on the agent. Antigravity can show
+live activity, pins and explicit updates.
 
-The panel lists the notes of the agent in the focused pane, named on the line
-at its top. When other sessions ask you something, one quiet line says "2 asks
-in other sessions": press it to list them, and press one to go to its pane.
-With no agent in the focused pane (a shell, a file), every session is listed,
-each row named, and opening a row also takes you to its pane.
-
-Each ask and each Finished line has its own **Got it** and **Explain more**, at
-the end of the row once it is open (press the row, or Enter on it, then Tab
-past the note's links). A closed row has neither: pressing it only opens it,
-and a double click on it never presses them. Got it takes that note
-alone and tells the agent nothing. Explain more sends the agent one line that names the note by
-kind and time and quotes it, `Explain more, simply, your ask from 12:05:
-"..."` (or `your report from ...`), the same way as the CI line above: a
-Claude Code session Codara started reads it as Codara Studio's message, any
-other agent gets it typed with the '[From Codara Studio, not typed by you]'
-opening, and an agent at work gets it when its turn ends. The row says "asked to explain" until the agent's next
-report; a second press within a minute sends nothing. It is not sent while
-the agent asks you something on screen, or while you are typing in its tab:
-the row says why.
-
-An agent can read its own notes and what you did with them
-(`codara_catch_up_read`), for instance before it asks again.
-
-**You asked** lists the questions you typed to a Claude Code session
-yourself: a message you sent with Enter in its tab that has a question mark
-ending a sentence (code and web addresses aside). It shows "waiting for the
-answer" while the agent works, then the first lines of the agent's final
-message; open it for your message in full and the answer drawn like a note.
-A message you send before the answer joins the same row. When the reply only
-asks you something back, that ask is under Needs you and the row goes. Esc
-before the answer, a turn with no message or an ended session closes the row
-with a line saying so. Its own Got it takes it off. Nothing is sent to the
-agent for it, and the agent cannot read it. Codex sends no prompt text, so
-its questions have no row.
-
-It is read from each agent's own end-of-turn message (headings such as
-**Changed**, **Still running** and **Need from you**, or a `Still waiting:`
-line), with no model call. The reports change when a turn ends, or when you
-answer or end a session; while your
-pointer or the keyboard is in it, what came after waits behind "N newer ·
-show". Claude Code and Codex panes take part. What it holds is kept in
-`catch-up.json` in Codara's folder, so it is still there after a restart.
-
-With the panel on, an agent whose last report still asks you something shows
-as **Needs you** in the Agents tab and on its rail line, with that question,
-instead of Done. It goes back to Done when you answer or a later report drops
-the question.
-Each Got it also leaves a small record of what you saw for the agent's session
-to read (see [The Got it record](./on-your-machine.md#the-got-it-record)).
+Studio keeps up to 20 exchanges and up to 40 short extracts per session
+in [local storage](./on-your-machine.md).
+The panel makes no model calls. Agents can check their own notes with
+`codara_catch_up_read` and pin a short note with `codara_catch_up_pin`.
 
 ### Check first and missed runs
 

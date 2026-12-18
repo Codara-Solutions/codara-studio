@@ -1,6 +1,7 @@
 import { test, expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { injections, stubPanes } from "./fixtures/inert-panes";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -12,8 +13,8 @@ import { join } from "node:path";
 //   2. The page describes an automation in one sentence and shows its recent
 //      runs and month so far.
 //   3. A real failing run lands on the Failed shelf with a result card, "See
-//      what it did" opens its output and "Fix with Cora" leaves a message in a
-//      Cora chat's box without sending it.
+//      what it did" opens its output and "Fix with agent" leaves a message in a
+//      draft without sending it.
 //   4. Pausing from the row moves it to Paused, and turning it on brings it back.
 //
 // Optional: INBOX_SHOTS_DIR=<dir> saves screenshots at the key moments.
@@ -77,7 +78,7 @@ test("the inbox groups automations and explains the open one in plain words", as
     const result = page.getByTestId("automation-result");
     await expect(result).toContainText("Stopped: budget reached");
     await expect(result).toContainText("login.spec.ts still times out");
-    await expect(result.getByRole("button", { name: "Fix with Cora" })).toBeVisible();
+    await expect(result.getByRole("button", { name: "Fix with agent" })).toBeVisible();
     const health = page.getByTestId("automation-health");
     await expect(health).toContainText("Last 6 runs, 2 failed, 1 skipped");
     await expect(health).toContainText("5 runs this month");
@@ -111,10 +112,11 @@ test("the inbox groups automations and explains the open one in plain words", as
     await expect(notes).toHaveAttribute("data-group", "scheduled");
   } finally {
     await app?.close();
+    await rm(root, { recursive: true });
   }
 });
 
-test("a run that really fails lands on the Failed shelf and hands over to Cora", async () => {
+test("a run that really fails lands on the Failed shelf and offers an unsent draft for the selected agent", async () => {
   test.setTimeout(150_000);
   const { root, userDataDir, workspaceDir } = await prepareElectronWorkspace("spark-automations-inbox-fail-e2e-");
 
@@ -168,12 +170,23 @@ test("a run that really fails lands on the Failed shelf and hands over to Cora",
     }, id);
     expect(failedBefore).toBeTruthy();
 
-    await clickAttached(result.getByRole("button", { name: "Fix with Cora" }));
-    const composer = page.locator("textarea:visible").first();
+    await stubPanes(app);
+    const fix = result.getByRole("button", { name: "Fix with agent" });
+    await clickAttached(fix);
+    const choices = page.getByRole("dialog", { name: "New session" });
+    await expect(choices).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(choices).toHaveCount(0);
+    await clickAttached(fix);
+    await choices.getByRole("button", { name: "Codex", exact: true }).click();
+    const composer = page.getByRole("textbox", { name: process.platform === "win32" ? "Draft for Terminal" : "Message Codex" });
     await expect(composer).toHaveValue(/My automation "Broken build" failed \(run .+\)\. Find out why and fix it\./, { timeout: 10_000 });
-    await shot(page, "fix-with-cora");
+    await expect(composer).toHaveValue(/the build broke/);
+    expect(await injections(app)).toEqual([]);
+    await shot(page, "fix-with-agent");
   } finally {
     await app?.close();
+    await rm(root, { recursive: true });
   }
 });
 

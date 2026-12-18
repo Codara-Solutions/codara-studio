@@ -17,7 +17,7 @@
 //   6. Where a command goes: the focused pane (named, on screen, or last
 //      used), never a docked browser cell; a busy terminal sends a shell
 //      command to a new terminal; a prompt for the focused agent is refused
-//      over a plain shell; Cora takes the open chat or a new one.
+//      over a plain shell; a saved Cora command always opens an unsent draft.
 //   7. Main's preference store keeps both preferences normalized on write.
 //   8. Wiring: the terminal asks before its quick edit, the palette chord is
 //      registered and handled, the palette and dialog load lazily, and the
@@ -308,7 +308,7 @@ async function main() {
     assert.deepEqual(targets.planPrompt(pr, shellPane, "shell", "run-1"), { kind: "refuse", reason: "no-agent" }, "a prompt is never run as a shell command");
     assert.deepEqual(targets.planPrompt(pr, shellPane, "program", null), { kind: "refuse", reason: "no-agent" });
     assert.deepEqual(targets.planPrompt(pr, null, null, null), { kind: "refuse", reason: "no-agent" });
-    assert.deepEqual(targets.planPrompt(prompt("c", { target: "cora" }), agentPane, "agent", "run-1"), { kind: "chat", runId: "run-1" });
+    assert.deepEqual(targets.planPrompt(prompt("c", { target: "cora" }), agentPane, "agent", "run-1"), { kind: "new-chat" });
     assert.deepEqual(targets.planPrompt(prompt("c", { target: "cora" }), null, null, null), { kind: "new-chat" });
     assert.deepEqual(targets.planPrompt(prompt("n", { target: "new", agent: "grok" }), null, null, null), { kind: "new-agent", agent: "grok" });
 

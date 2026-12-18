@@ -2,6 +2,14 @@
 // intentionally exclude credentials, raw `gh` output, PR bodies, reviews, and
 // comments; the source-control panel only needs enough data to orient the user.
 
+import type { Workspace } from "./types";
+
+export interface GitHubWebhookStatus {
+  url: string | null;
+  error?: string;
+  repositories: Array<{ key: string; configured: boolean; lastDelivery: number | null }>;
+}
+
 export interface GitHubRepositoryIdentity {
   owner: string;
   name: string;
@@ -18,6 +26,8 @@ export interface GitHubCheckSummary {
   successful: number;
   failed: number;
   pending: number;
+  /** Named checks for the current branch only. Counts cover the full rollup. */
+  rows?: { name: string; state: "passed" | "failed" | "pending" }[];
 }
 
 export interface GitHubPullRequestSummary {
@@ -112,6 +122,20 @@ export interface GitHubWorkQueueLink {
     status: import("./types").RunStatus;
     updatedAt: string;
   };
+}
+
+// Copies read their parent's queue but open drafts in their own workspace.
+// The renderer must validate against the same source that main scanned.
+export function gitHubQueueSource(selected: Workspace, workspaces: readonly Workspace[]): Workspace {
+  const originId = selected.copyBranch?.origin?.sourceWorkspaceId;
+  const origin = originId ? workspaces.find((workspace) => workspace.id === originId) : undefined;
+  if (origin) return origin;
+
+  const repoCwd = selected.copyBranch?.repoCwd;
+  const parent = repoCwd
+    ? workspaces.find((workspace) => workspace.cwd === repoCwd && !workspace.copyBranch)
+    : undefined;
+  return parent ?? selected;
 }
 
 export type GitHubWorkQueueItem =

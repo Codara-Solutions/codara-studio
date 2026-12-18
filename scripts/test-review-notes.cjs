@@ -282,7 +282,7 @@ function diffFile(pathName, text, over = {}) {
       { id: "pane:p1", kind: "pane", paneId: "p1", agent: true, label: "Claude Code · Terminal", sublabel: "focused", group: "agents" },
       { id: "pane:p2", kind: "pane", paneId: "p2", agent: false, label: "Terminal · Shell", sublabel: "no agent detected", group: "agents" },
       { id: "chat:r1", kind: "chat", runId: "r1", label: "Cora chat · Fix nav", sublabel: "open", group: "chat" },
-      { id: "chat-new", kind: "chat-new", label: "New Cora chat", group: "chat" },
+      { id: "chat-new", kind: "chat-new", label: "New agent chat", group: "chat" },
       { id: "inbox", kind: "inbox", label: "Agent inbox", sublabel: "any agent pulls it", group: "inbox" },
     ];
     const destinations = lib.reviewDestinations(routing, true);
@@ -291,7 +291,6 @@ function diffFile(pathName, text, over = {}) {
       [
         ["pane:p1", "agents", true, false],
         ["pane:p2", "agents", false, false],
-        ["chat:r1", "chat", null, false],
         ["chat-new", "new", null, false],
         ["agent-new:claude", "new", null, false],
         ["agent-new:codex", "new", null, false],
@@ -304,13 +303,13 @@ function diffFile(pathName, text, over = {}) {
     assert.ok(remote.filter((d) => d.kind === "agent-new").every((d) => d.disabled && /remote workspace/.test(d.disabledReason)), "a new agent CLI on a remote host cannot read the local notes file");
     assert.ok(remote.some((d) => d.kind === "pane" && !d.disabled), "terminals of a remote workspace still take a paste");
     assert.deepEqual(lib.reviewDeliveryTarget({ id: "pane:p1", kind: "pane" }), { kind: "pane", paneId: "p1" });
-    assert.deepEqual(lib.reviewDeliveryTarget({ id: "chat:r1", kind: "chat" }), { kind: "chat", runId: "r1" });
+    assert.deepEqual(lib.reviewDeliveryTarget({ id: "chat:r1", kind: "chat" }), null);
     assert.deepEqual(lib.reviewDeliveryTarget({ id: "inbox", kind: "inbox" }), { kind: "inbox", paneId: null });
     assert.equal(lib.reviewDeliveryTarget({ id: "chat-new", kind: "chat-new" }), null);
     assert.equal(lib.defaultReviewDestination(destinations, "pane:p2"), "pane:p1", "the default never pastes into a plain shell");
     assert.equal(lib.defaultReviewDestination(destinations, "inbox"), "pane:p1");
-    assert.equal(lib.defaultReviewDestination(destinations, "chat:r1"), "chat:r1");
-    assert.equal(lib.defaultReviewDestination(destinations.filter((d) => d.kind !== "pane"), "inbox"), "chat:r1");
+    assert.equal(lib.defaultReviewDestination(destinations, "chat:r1"), "pane:p1");
+    assert.equal(lib.defaultReviewDestination(destinations.filter((d) => d.kind !== "pane"), "inbox"), "chat-new");
     assert.equal(lib.defaultReviewDestination(lib.reviewDestinations(routing.slice(3), true), "inbox"), "chat-new");
 
     assert.equal(

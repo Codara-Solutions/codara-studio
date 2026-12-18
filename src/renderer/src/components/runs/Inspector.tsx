@@ -702,7 +702,7 @@ function RunSummary({
             {run.status === "complete"
               ? "Run complete. Every step finished."
               : run.status === "planning"
-                ? "Cora is reading the plan and shaping the first steps."
+                ? "The manager is planning the first steps."
                 : run.status === "failed" || run.status === "blocked"
                   ? "Run stopped. See what needs you below."
                   : "No step is running right now."}
@@ -712,7 +712,7 @@ function RunSummary({
 
       <Section title="Progress" meta={<MetaCount value={`${completeCount}/${steps.length || 0}`} />}>
         {steps.length === 0 ? (
-          <MutedNote>Steps appear here once Cora plans them.</MutedNote>
+          <MutedNote>No steps planned yet.</MutedNote>
         ) : (
           <div style={{ display: "flex", gap: 3 }}>
             {steps.map((step, i) => (
@@ -1036,7 +1036,7 @@ function StepDetail({
 
       <Section title="Workers" meta={<MetaCount value={tasks.length} />}>
         {tasks.length === 0 ? (
-          <MutedNote>No worker tasks yet. Cora queues them as the step runs.</MutedNote>
+          <MutedNote>No worker tasks queued for this step yet.</MutedNote>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
             {tasks.map((task) => {
@@ -2089,8 +2089,8 @@ function friendlyRunLine(run: RunState, liveStep: StepState | undefined, attenti
     return `Working on ${liveStep.title}.`;
   }
   if (run.status === "complete") return "Everything finished. The reports below show what changed.";
-  if (run.status === "planning") return "Cora is planning the next useful step.";
-  if (run.status === "paused") return run.autopilot?.stopReason || "Paused until you resume it.";
+  if (run.status === "planning") return "The manager is planning the next step.";
+  if (run.status === "paused") return run.autopilot?.stopReason || "Run paused.";
   if (run.status === "cancelled") return "This run was cancelled.";
   if (run.status === "failed" || run.status === "blocked") return "The run stopped before completion.";
   return "No active step right now.";
@@ -2105,10 +2105,10 @@ function friendlyStepLine(step: StepState, totalWorkers: number, doneWorkers: nu
   if (step.status === "running" || step.status === "reviewing") {
     return totalWorkers > 0
       ? `${doneWorkers} of ${totalWorkers} workers are done; the rest are still moving.`
-      : "Cora is preparing workers for this step.";
+      : "The manager is preparing workers for this step.";
   }
   if (step.status === "blocked" || step.status === "failed") return "This step needs attention before the run continues.";
-  if (step.status === "planning") return "Cora is shaping the worker tasks for this step.";
+  if (step.status === "planning") return "The manager is assigning tasks to workers.";
   return totalWorkers > 0 ? "Ready for workers to run." : "No workers have been queued yet.";
 }
 
@@ -2119,7 +2119,7 @@ function friendlyWorkerLine(
   report?: WorkerReport,
 ): string {
   if (status === "running") {
-    if (task.status === "needs_review") return "Finished. Waiting for Cora to review the report.";
+    if (task.status === "needs_review") return "Finished. The report is awaiting review.";
     // The live activity readout (what tool the worker is on right now) beats
     // the generic sentence whenever a writer has reported one.
     return (
@@ -2139,7 +2139,7 @@ function friendlyWorkerLine(
     return "Finished. Review the report and proof below for details.";
   }
   if (task.status === "retry_queued") return "Queued for another attempt.";
-  return "Queued and waiting for Cora to launch it.";
+  return "Queued to start.";
 }
 
 // Plain unpadded index — "Step 1", queue count "2". Zero-padding read as
@@ -2187,7 +2187,7 @@ function collectAttention(
   if (run.status === "paused") {
     items.push({
       title: "Run paused",
-      detail: run.autopilot?.stopReason || "Resume it from the Cora tab.",
+      detail: run.autopilot?.stopReason,
       tone: "var(--info)",
       mark: "pending",
     });
@@ -2216,7 +2216,7 @@ function collectAttention(
   const lastMessage = run.humanMessages[run.humanMessages.length - 1];
   if (lastMessage && lastMessage.author === "spark" && lastMessage.kind === "question") {
     items.push({
-      title: "Cora asked a question",
+      title: "The manager asked a question",
       detail: lastMessage.message,
       tone: "var(--accent)",
       mark: "running",
@@ -2300,7 +2300,7 @@ function recentActivity(run: RunState): ActivityItem[] {
     const stamp = call.completedAt ?? call.createdAt;
     items.push({
       when: formatClock(stamp),
-      label: `Cora · ${call.mode.replace(/_/g, " ")}`,
+      label: `Manager · ${call.mode.replace(/_/g, " ")}`,
       state: call.status,
       tone:
         call.status === "failed"

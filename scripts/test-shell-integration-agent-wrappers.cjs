@@ -55,7 +55,10 @@ const MCP_ARG = `--mcp-config=${MCP}`;
 fs.writeFileSync(path.join(ARGS_DIR, "claude", "args.txt"), ["--settings", SETTINGS, MCP_ARG, ""].join("\n"));
 fs.writeFileSync(path.join(ARGS_DIR, "codex", "args.txt"), ["-c", CODEX_MCP, "-c", CODEX_NOTIFY, ""].join("\n"));
 fs.writeFileSync(path.join(ARGS_DIR, "grok", "args.txt"), ["--disable-web-search", ""].join("\n"));
-fs.writeFileSync(path.join(ARGS_DIR, "pi", "args.txt"), ["--thinking", "high", ""].join("\n"));
+const PI_USER = ["--thinking", "high", "--extension", "/user/one extension.ts"];
+const PI_ARGS = ["--extension", "/studio tools/mcp.ts", "--extension", "/studio tools/subscription.ts", ...PI_USER];
+fs.writeFileSync(path.join(ARGS_DIR, "pi", "args.txt"), [...PI_ARGS, ""].join("\n"));
+fs.writeFileSync(path.join(ARGS_DIR, "pi", "args-no-extensions.txt"), [...PI_USER, ""].join("\n"));
 fs.writeFileSync(path.join(ARGS_DIR, "agy", "args.txt"), ["--mode=plan", ""].join("\n"));
 
 // The fakes print @@<name><US>arg<US>arg...@@ on one line; the unit separator
@@ -176,6 +179,8 @@ const PLAIN = [
 
 const PLAIN_COMMANDS = [
   "grok 'fix the bug'", "grok login", "grok --help", "pi --model m", "pi install pkg", "pi",
+  "pi 'a prompt'", "pi auth login", "pi mcp list", "pi --help", "pi --no-extensions", "pi --model m -ne",
+  "pi '--' --no-extensions", "pi --agent-dir 'custom home' auth login", "pi -ne --agent-dir=custom",
   "agy", "agy --model m", "agy mcp list", "agy --help", "agy --version", "agy -v",
 ];
 
@@ -183,9 +188,18 @@ const PLAIN_EXPECTED = [
   ["grok", "--disable-web-search", "fix the bug"],
   ["grok", "login"],
   ["grok", "--help"],
-  ["pi", "--thinking", "high", "--model", "m"],
+  ["pi", ...PI_ARGS, "--model", "m"],
   ["pi", "install", "pkg"],
-  ["pi", "--thinking", "high"],
+  ["pi", ...PI_ARGS],
+  ["pi", ...PI_ARGS, "a prompt"],
+  ["pi", "auth", "login"],
+  ["pi", "mcp", "list"],
+  ["pi", "--help"],
+  ["pi", ...PI_USER, "--no-extensions"],
+  ["pi", ...PI_USER, "--model", "m", "-ne"],
+  ["pi", ...PI_ARGS, "--", "--no-extensions"],
+  ["pi", "--agent-dir", "custom home", "auth", "login"],
+  ["pi", "-ne", "--agent-dir=custom"],
   ["agy", "--mode=plan"],
   ["agy", "--mode=plan", "--model", "m"],
   ["agy", "mcp", "list"],
@@ -196,6 +210,9 @@ const PLAIN_EXPECTED = [
 
 const PLAIN_AS_IS = [
   ["grok", "fix the bug"], ["grok", "login"], ["grok", "--help"], ["pi", "--model", "m"], ["pi", "install", "pkg"], ["pi"],
+  ["pi", "a prompt"], ["pi", "auth", "login"], ["pi", "mcp", "list"], ["pi", "--help"], ["pi", "--no-extensions"],
+  ["pi", "--model", "m", "-ne"], ["pi", "--", "--no-extensions"],
+  ["pi", "--agent-dir", "custom home", "auth", "login"], ["pi", "-ne", "--agent-dir=custom"],
   ["agy"], ["agy", "--model", "m"], ["agy", "mcp", "list"], ["agy", "--help"], ["agy", "--version"], ["agy", "-v"],
 ];
 
@@ -213,6 +230,7 @@ if (fs.existsSync("/bin/zsh")) {
 }
 
 async function shellScenarios(shell) {
+  await piFnmScenarios(shell);
   let output = await runShell(shell.exe, shell.args, baseEnv({ ...shell.env, SPARK_AGENT_ARGS_DIR: ARGS_DIR }), COMMANDS);
   assert.deepEqual(parseCalls(output), EXPECTED, `${shell.label}: injected argv\n${output}`);
   pass(`${shell.label}: flags come first, management commands and user flags are respected`);
@@ -285,6 +303,49 @@ async function shellScenarios(shell) {
   output = await runShell(shell.exe, shell.args, baseEnv({ ...shell.env }), PLAIN_COMMANDS.join("\n"));
   assert.deepEqual(parseCalls(output), PLAIN_AS_IS, `${shell.label}: grok, pi and agy without args dir\n${output}`);
   pass(`${shell.label}: grok, pi and agy get their Startup flags, subcommands pass through`);
+}
+
+async function piFnmScenarios(shell) {
+  const root = path.join(TMP, "custom fnm", shell.label.replace(/\W/g, "_"));
+  const bin = (version) => path.join(root, "node-versions", version, "installation", "bin");
+  const workspace = bin("v22.0.0");
+  const installed = bin("v24.0.0");
+  for (const dir of [workspace, installed]) fs.mkdirSync(dir, { recursive: true });
+  const write = (dir, name, text) => fs.writeFileSync(path.join(dir, name), text, { mode: 0o755 });
+  write(workspace, "node", '#!/bin/sh\nexec "$TEST_BIN/pi" workspace "$@"\n');
+  write(installed, "pi", "#!/usr/bin/env node\n");
+  write(installed, "node", [
+    "#!/bin/sh",
+    '[ "$1" = "$FNM_DIR/node-versions/v24.0.0/installation/bin/pi" ] || exit 1',
+    '[ "$PATH" = "$WORKSPACE" ] || exit 1',
+    'shift',
+    'exec "$TEST_BIN/pi" installed "$@"',
+  ].join("\n"));
+  const env = baseEnv({
+    ...shell.env, FNM_DIR: root, WORKSPACE: workspace, TEST_BIN: BIN,
+    SPARK_AGENT_ARGS_DIR: ARGS_DIR,
+  });
+  const output = await runShell(shell.exe, shell.args, env, [
+    'PATH="$WORKSPACE"',
+    "pi", "pi --version", "pi install pkg", "pi 'a prompt'", "node --version",
+    'PATH="$TEST_BIN:$PATH"',
+    "pi",
+  ].join("\n"));
+  assert.deepEqual(parseCalls(output), [
+    ["pi", "installed", ...PI_ARGS], ["pi", "installed", "--version"], ["pi", "installed", "install", "pkg"],
+    ["pi", "installed", ...PI_ARGS, "a prompt"], ["pi", "workspace", "--version"], ["pi", ...PI_ARGS],
+  ], `${shell.label}: fnm Pi and workspace Node\n${output}`);
+  pass(`${shell.label}: only missing Pi uses another fnm Node, without changing PATH`);
+
+  // An older Studio may only have written the normal args file.
+  const old = path.join(root, "integrations", "pi");
+  fs.mkdirSync(old, { recursive: true });
+  fs.writeFileSync(path.join(old, "args.txt"), [...PI_ARGS, ""].join("\n"));
+  write(installed, "pi", '#!/bin/sh\nexec "$TEST_BIN/pi" wrapper "$@"\n');
+  const older = await runShell(shell.exe, shell.args, { ...env, SPARK_AGENT_ARGS_DIR: path.dirname(old), SPARK_NO_SHELL_INTEGRATION: "1" },
+    'PATH="$WORKSPACE"\npi -ne');
+  assert.deepEqual(parseCalls(older), [["pi", "wrapper", "-ne"]], `${shell.label}: Pi shell wrapper\n${older}`);
+  pass(`${shell.label}: Pi scripts run directly and a missing opt-out file never adds extensions`);
 }
 
 function pwshScenarios() {

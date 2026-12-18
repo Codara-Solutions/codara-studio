@@ -164,14 +164,14 @@ assert.match(
   "chat.resume must keep an explicit root-only dispatch gate even if a future scoped roster changes",
 );
 
-for (const method of ["worktree.create", "worktree.list", "worktree.remove", "worktree.setup", "worktree.cleanup"]) {
+for (const method of ["worktree.create", "worktree.list", "worktree.remove", "worktree.setup", "worktree.cleanup", "session.inbox"]) {
   assert.match(
     socketSource,
     new RegExp(`UNTRUSTED_PULL_REQUEST_BLOCKED_METHODS = new Set<string>\\(\\[[^\\]]*"${method.replace(".", "\\.")}"`),
     `${method} is refused for an imported pull-request run even with root credentials`,
   );
 }
-for (const method of ["worktree.create", "worktree.remove"]) {
+for (const method of ["worktree.create", "worktree.remove", "session.inbox"]) {
   assert.match(
     socketSource,
     new RegExp(`MID_COMPACTION_BLOCKED_METHODS = new Set<string>\\(\\[[^\\]]*"${method.replace(".", "\\.")}"`),
@@ -181,7 +181,7 @@ for (const method of ["worktree.create", "worktree.remove"]) {
 
 assert.match(
   socketSource,
-  /function midCompactionBlocked\(method: string, params: Record<string, unknown>\): boolean \{[\s\S]*?MID_COMPACTION_BLOCKED_METHODS\.has\(method\)[\s\S]*?method === "worktree\.cleanup" && params\.action === "remove"[\s\S]*?method === "terminal\.create" && params\.worktree !== undefined && params\.worktree !== null[\s\S]*?\n\}/,
+  /function midCompactionBlocked\(method: string, params: Record<string, unknown>\): boolean \{[\s\S]*?MID_COMPACTION_BLOCKED_METHODS\.has\(method\)[\s\S]*?method === "worktree\.cleanup" && \(params\.action === "remove" \|\| params\.action === "mine"\)[\s\S]*?method === "terminal\.create" && params\.worktree !== undefined && params\.worktree !== null[\s\S]*?\n\}/,
   "a worktree cleanup removal, and a terminal that makes a worktree, wait out a compaction",
 );
 assert.match(socketSource, /if \(midCompactionBlocked\(method, params\)\) \{/, "dispatch applies the compaction gate");

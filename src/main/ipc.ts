@@ -7,7 +7,6 @@ import { homedir, tmpdir } from "node:os";
 import { isSecretFileOnDisk } from "./secret-file-check";
 import { kernelPath } from "./open-file";
 import { listShells, defaultShell } from "./shells";
-import { buildIntegratedShellLaunch } from "./shell-init";
 import { createFile, createFolder, deleteFile, deleteToStash, importEntries, listDir, listFiles, moveEntries, purgeDeleteStash, readFileBytes, readFileEx, readTextFile, readTextFileTail, renameFile, statFile, undoDeleteFromStash, writeTextFile } from "./fs-tree";
 import {
   assertAllowedReadPathResolved,
@@ -18,9 +17,7 @@ import {
   showPaneFolder,
 } from "./fs-sandbox";
 import type { PaneFolderAnswer } from "@shared/explorer-follow";
-import { createHomeSearchService } from "./quick-open-anywhere";
 import { createPathQueryService } from "./quick-open-path";
-import { readClipboardFilePaths, writeClipboardFilePaths } from "./clipboard-files";
 import { deleteManualHost, listHosts, saveCodaraHost, saveManualHost } from "./remote/ssh-hosts";
 import { codaraBoxConnectInfo, isBoxId, listCodaraBoxes } from "./remote/codara-boxes";
 import {
@@ -30,7 +27,6 @@ import {
   deleteKey as deleteSshKey,
 } from "./remote/ssh-keys";
 import type { SshKeyImportResult, SshKeyInfo } from "@shared/ssh-keys";
-import { browseRemoteDir } from "./remote/browse";
 import {
   answerAuthPrompt,
   answerHostKeyPrompt,
@@ -45,11 +41,9 @@ import {
   setStatusSender,
   trustChangedHostKey,
 } from "./remote/connections";
-import { createMachinesService, readLocalStats } from "./remote/machines";
-import type { MachinesSnapshot } from "@shared/machines";
+import type { MachineAttachment, MachinesSnapshot } from "@shared/machines";
 import type { OpenInAppResult } from "@shared/open-in-app";
 import { isRemotePath } from "@shared/remote";
-import { openInDefaultApp } from "./open-in-app";
 import { RUN_ID_SHAPE } from "@shared/run-delete-guard";
 import type { LaneChanges } from "@shared/source-lanes";
 import type { SourceRepoScan } from "@shared/source-repo";
@@ -102,8 +96,7 @@ import {
 } from "./openrouter-config";
 import { isLoopbackPreviewServerUp } from "./preview-navigation";
 import * as fsWatcher from "./fs-watcher";
-import { streamGrep, type StreamGrepHandle } from "./search/grep";
-import { remoteStreamGrep } from "./remote/remote-search";
+import type { StreamGrepHandle } from "./search/grep";
 import { listEvents, subscribeToEvents } from "./orchestration/event-log";
 import type {
   SavedWorkflow,
@@ -115,6 +108,7 @@ import type {
 } from "@shared/workflow";
 import {
   claudeSessionTranscriptPath,
+  claudeTranscriptHasUser,
   discoverClaudeSessionForCwd,
   inspectClaudeTranscriptTail,
   locateClaudeTranscript,
@@ -166,16 +160,6 @@ import type { NativeCliShellProfileLeftover } from "@shared/native-cli-shell-lef
 import type { ClaudeFollowStatus } from "@shared/claude-follow";
 import * as mcpInstaller from "./mcp-installer";
 import { setSparkBuiltinInstalled } from "./builtin-mcp-actions";
-import * as coraMemory from "./orchestration/cora-memory";
-import * as memoryItems from "./orchestration/memory-items";
-import type {
-  CoraMemoryItem,
-  MemoryItemKind,
-  MemoryItemPatch,
-  MemoryItemScope,
-  MemoryItemsView,
-  MemoryLearningSettings,
-} from "@shared/memory-items";
 import {
   deleteWorkerSession,
   listAllWorkerSessions,
@@ -208,7 +192,7 @@ import {
   type TerminalNotifyPaneEntry,
 } from "./terminal-agent-notify";
 import { registerAgentBoardIpc } from "./agent-board";
-import { forgetCatchUpPane, registerCatchUpIpc } from "./catch-up-ipc";
+import { catchUpInput, catchUpRevision, forgetCatchUpPane, provideCatchUpMessages, registerCatchUpIpc, syncCatchUpPanes } from "./catch-up-ipc";
 import { registerSessionRelayIpc } from "./session-relay";
 import type {
   InlineAiCompletionRequest,
@@ -313,6 +297,10 @@ async function getAgentSync(): Promise<typeof import("./agent-sync")> {
     mod.configureAgentSync({
       trashItem: (path) => shell.trashItem(path),
       piAgentDir: join(codaraHome(), "pi-agent"),
+    });
+    mod.onAgentAssetsChanged(() => {
+      void import("./agent-launch-integration").then(({ writePiIntegration, integrationsDir }) =>
+        writePiIntegration(integrationsDir())).catch(() => undefined);
     });
     agentSyncMod = mod;
   }
@@ -461,16 +449,6 @@ import type {
   RunBoard,
   RunBoardUpdateInput,
   RunBoardUpdateResult,
-  CoraMemoryScope,
-  CoraMemoryStatus,
-  CoraProfile,
-  CoraProfileCreateInput,
-  CoraProfileDeleteResult,
-  CoraProfileDocumentView,
-  MemoryClearInput,
-  MemoryEnsureFileInput,
-  MemorySetEnabledInput,
-  MemoryStatusInput,
   AgentMcpSnippetParseResult,
   AgentSkillCreateInput,
   AgentSkillImportSource,
@@ -516,6 +494,7 @@ import type {
   ShellInfo,
   SparkBuiltinMcpId,
   SparkBuiltinRuntime,
+  TerminalAgentRuntime,
   SparkEvent,
   StartAutopilotInput,
   StartSearchResponse,
@@ -532,6 +511,12 @@ import { isPiSubscriptionProvider } from "../shared/agent-families";
 import { isPiResetCreditId } from "@shared/types";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "../shared/agent-delivery";
 import { agentDelivery } from "./agent-delivery";
+import { AGENT_SESSION_RUNTIMES } from "@shared/agent-sessions";
+import type { PaneChatInfoTarget } from "@shared/pane-chat-info";
+import type { PaneChatAction, PaneChatDelegate, PaneChatTarget } from "@shared/pane-chat";
+import type { PaneChatDiscoveryTarget } from "@shared/pane-chat-discovery";
+import type { PaneChatModelChange, PaneChatModelTarget } from "@shared/pane-chat-models";
+import type { PaneChatTaskStop } from "@shared/pane-chat-tasks";
 import { registerCaptureIpc } from "./browser/capture/ipc";
 import { registerPreviewTabsIpc } from "./browser/preview-tabs";
 import { registerChromeLinkIpc } from "./browser/chrome";
@@ -1231,6 +1216,15 @@ export function registerIpc(): void {
   // The chat and manager pickers read the same discovered list as the worker
   // models page, so a model the provider lists for the account is pickable
   // everywhere at once.
+  handle("pi-providers:automation-models", async () => (await import("./orchestration/pi-automation")).listPiAutomationModels());
+  handle("pi-providers:google", async (_, action) => {
+    const result = await (await import("./pi-google")).piGoogle(action);
+    if (!result.error && action.kind !== "list" && action.kind !== "cancel") broadcastNativeCliAccountsChanged();
+    return result;
+  });
+  handle("pi-providers:list", async () => (await import("./pi-providers")).piProviders.list());
+  handle("pi-providers:refresh", async (_, input) => (await import("./pi-providers")).piProviders.refresh(input));
+  handle("pi-providers:edit", async (_, input) => (await import("./pi-providers")).piProviders.edit(input));
   handle("pi-models:catalog", async (_event, input?: { force?: unknown }) => {
     const { inspectUnifiedPiModelCatalog } = await import("./orchestration/worker-model-catalog");
     return inspectUnifiedPiModelCatalog(input?.force === true);
@@ -1295,7 +1289,7 @@ export function registerIpc(): void {
   );
   handle(
     "agents:installAsset",
-    async (_e, input: { id: string; target: "claude" | "codex" | "grok" }) => {
+    async (_e, input: { id: string; target: TerminalAgentRuntime }) => {
       const { installAgentAssetToRuntime } = await getAgentSync();
       const result = await installAgentAssetToRuntime({ id: input.id, target: input.target });
       await afterSkillAssetInstalled(input.id, result);
@@ -1437,16 +1431,20 @@ export function registerIpc(): void {
     return result.filePaths[0];
   });
   handle("agents:builtins", async () => {
-    const [{ getSparkBuiltinStatus }, runtimes] = await Promise.all([
+    const [{ getSparkBuiltinStatus }, runtimes, { resolveBinary }] = await Promise.all([
       mcpInstaller,
       detectAgentRuntimes(false),
+      import("./binary-resolver"),
     ]);
+    const [pi, agy] = await Promise.all([resolveBinary("pi"), resolveBinary("agy")]);
     const isAvailable = (kind: "claude" | "codex" | "grok") =>
       runtimes.some((r) => r.kind === kind && r.installed);
     return getSparkBuiltinStatus({
       claudeRuntimeAvailable: isAvailable("claude"),
       codexRuntimeAvailable: isAvailable("codex"),
       grokRuntimeAvailable: isAvailable("grok"),
+      piRuntimeAvailable: Boolean(pi),
+      antigravityRuntimeAvailable: Boolean(agy),
     });
   });
   handle(
@@ -1506,222 +1504,6 @@ export function registerIpc(): void {
     },
   );
 
-  // Cora's writable memory. The markdown files are the source of truth and the
-  // user edits them in the editor, so these three channels only report on them
-  // and toggle/clear a whole tier. Every one resolves to the fresh status PAIR,
-  // including the mutations, so the Capability Center never has to re-read.
-  handle(
-    "memory:get",
-    async (_e, input?: MemoryStatusInput): Promise<CoraMemoryStatus> => {
-      return readMemoryStatus(input?.workspaceId ?? null, input?.profileId);
-    },
-  );
-
-  handle(
-    "memory:setEnabled",
-    async (_e, input: MemorySetEnabledInput): Promise<CoraMemoryStatus> => {
-      const workspaceId = requireMemoryWorkspace(input.scope, input.workspaceId);
-      const { setMemoryEnabled } = coraMemory;
-      const { resolveCoraProfile } = await import("./orchestration/cora-profiles");
-      await setMemoryEnabled(input.scope, workspaceId, input.enabled, resolveCoraProfile(input.profileId).id);
-      return readMemoryStatus(input.workspaceId ?? null, input.profileId);
-    },
-  );
-
-  handle(
-    "memory:ensureFile",
-    async (_e, input: MemoryEnsureFileInput): Promise<string> => {
-      const workspaceId = requireMemoryWorkspace(input.scope, input.workspaceId);
-      const { ensureMemoryFile } = coraMemory;
-      const { resolveCoraProfile } = await import("./orchestration/cora-profiles");
-      return ensureMemoryFile(input.scope, workspaceId, resolveCoraProfile(input.profileId).id);
-    },
-  );
-
-  handle(
-    "memory:clear",
-    async (_e, input: MemoryClearInput): Promise<CoraMemoryStatus> => {
-      const workspaceId = requireMemoryWorkspace(input.scope, input.workspaceId);
-      const { clearMemory } = coraMemory;
-      const { resolveCoraProfile } = await import("./orchestration/cora-profiles");
-      // The user's own lines survive unless the caller opted in explicitly:
-      // a missing flag must never be read as permission to delete them.
-      await clearMemory(
-        input.scope,
-        workspaceId,
-        input.includeUserLines === true,
-        resolveCoraProfile(input.profileId).id,
-      );
-      return readMemoryStatus(input.workspaceId ?? null, input.profileId);
-    },
-  );
-
-  // Learned memory (memory v3): the items Cora learned by itself, under the
-  // two files. Every channel resolves to the fresh view so the Memory page
-  // never re-reads after a change, and every store write is announced on
-  // "memory:items-changed" so an open chat can update its chips.
-  memoryItems.onMemoryItemsChanged((profileId) => {
-    for (const window of BrowserWindow.getAllWindows()) {
-      const contents = window.webContents;
-      if (contents.isDestroyed()) continue;
-      try {
-        contents.send("memory:items-changed", { profileId });
-      } catch {
-        // A closing window must not fail the write that already landed.
-      }
-    }
-  });
-
-  handle(
-    "memory:items",
-    async (_e, input?: { workspaceId?: string | null; profileId?: string }): Promise<MemoryItemsView> =>
-      readMemoryItemsView(input?.workspaceId ?? null, input?.profileId),
-  );
-
-  handle(
-    "memory:items:update",
-    async (
-      _e,
-      input: { workspaceId?: string | null; profileId?: string; id: string; patch: MemoryItemPatch },
-    ): Promise<MemoryItemsView> => {
-      const profileId = await resolveMemoryProfileId(input.profileId);
-      await memoryItems.updateMemoryItem(profileId, String(input.id), sanitizeMemoryPatch(input.patch), input.workspaceId ?? null);
-      return readMemoryItemsView(input.workspaceId ?? null, profileId);
-    },
-  );
-
-  handle(
-    "memory:items:delete",
-    async (_e, input: { workspaceId?: string | null; profileId?: string; id: string }): Promise<MemoryItemsView> => {
-      const profileId = await resolveMemoryProfileId(input.profileId);
-      await memoryItems.deleteMemoryItem(profileId, String(input.id));
-      return readMemoryItemsView(input.workspaceId ?? null, profileId);
-    },
-  );
-
-  handle(
-    "memory:items:add",
-    async (
-      _e,
-      input: { workspaceId?: string | null; profileId?: string; scope: MemoryItemScope; kind?: MemoryItemKind; text: string },
-    ): Promise<MemoryItemsView> => {
-      const profileId = await resolveMemoryProfileId(input.profileId);
-      const scope: MemoryItemScope = input.scope === "workspace" ? "workspace" : "global";
-      if (scope === "workspace" && !input.workspaceId) throw new Error("Open a workspace to add a workspace memory.");
-      await memoryItems.addManualMemoryItem(profileId, {
-        scope,
-        workspaceId: input.workspaceId ?? null,
-        kind: MEMORY_KINDS.has(input.kind as MemoryItemKind) ? (input.kind as MemoryItemKind) : "preference",
-        text: String(input.text ?? ""),
-      });
-      return readMemoryItemsView(input.workspaceId ?? null, profileId);
-    },
-  );
-
-  handle(
-    "memory:learning:set",
-    async (
-      _e,
-      input: { workspaceId?: string | null; profileId?: string; patch: Partial<MemoryLearningSettings> },
-    ): Promise<MemoryItemsView> => {
-      const { writeMemoryLearningSettings } = await import("./orchestration/memory-learning");
-      const patch: Partial<MemoryLearningSettings> = {};
-      for (const key of ["capture", "reflection", "consolidation"] as const) {
-        if (typeof input.patch?.[key] === "boolean") patch[key] = input.patch[key];
-      }
-      await writeMemoryLearningSettings(patch);
-      return readMemoryItemsView(input.workspaceId ?? null, input.profileId);
-    },
-  );
-
-  handle(
-    "memory:runHistory:clear",
-    async (_e, input: { workspaceId: string; profileId?: string }): Promise<MemoryItemsView> => {
-      if (!input.workspaceId) throw new Error("Open a workspace first.");
-      const profileId = await resolveMemoryProfileId(input.profileId);
-      const { clearRunHistory } = await import("./orchestration/run-memory");
-      await clearRunHistory(input.workspaceId, profileId);
-      return readMemoryItemsView(input.workspaceId, profileId);
-    },
-  );
-
-  // What one chat taught memory, for the "Remembered" chips under its
-  // messages. Resolved from the run so the renderer cannot ask for another
-  // profile's items through a chat it does not show, and so Undo deletes in
-  // the profile the item was learned in rather than the default one.
-  handle(
-    "memory:runItems",
-    async (_e, input: { runId: string }): Promise<{ profileId: string; items: CoraMemoryItem[] }> => {
-      const { getRun } = await import("./orchestration/run-store");
-      const run = await getRun(String(input.runId));
-      if (!run) return { profileId: "default", items: [] };
-      const profileId = await resolveMemoryProfileId(run.coraProfileId);
-      return {
-        profileId,
-        items: memoryItems
-          .listMemoryItems(profileId, { workspaceId: run.workspaceId })
-          .filter((item) => item.evidence.some((entry) => entry.runId === run.id)),
-      };
-    },
-  );
-
-  handle("cora-profiles:list", async (): Promise<CoraProfile[]> => {
-    const { listCoraProfiles } = await import("./orchestration/cora-profiles");
-    return listCoraProfiles();
-  });
-
-  handle(
-    "cora-profiles:create",
-    async (_e, input: CoraProfileCreateInput): Promise<CoraProfile[]> => {
-      const { createCoraProfile, listCoraProfiles } = await import("./orchestration/cora-profiles");
-      await createCoraProfile(input);
-      return listCoraProfiles();
-    },
-  );
-
-  handle(
-    "cora-profiles:use",
-    async (_e, reference: string): Promise<CoraProfile[]> => {
-      const { listCoraProfiles, setDefaultCoraProfile } = await import("./orchestration/cora-profiles");
-      await setDefaultCoraProfile(reference);
-      return listCoraProfiles();
-    },
-  );
-
-  // PROFILE.md as one revision-checked document, the same pair the phone
-  // edits through, so the Capability Center edits instructions in place
-  // instead of opening a file behind its own modal.
-  handle(
-    "cora-profiles:readDocument",
-    async (_e, reference: string): Promise<CoraProfileDocumentView> => {
-      const { readCoraProfileDocument } = await import("./orchestration/cora-profiles");
-      return readCoraProfileDocument(reference);
-    },
-  );
-
-  handle(
-    "cora-profiles:saveDocument",
-    async (
-      _e,
-      input: { reference: string; revision: string; content: string },
-    ): Promise<CoraProfileDocumentView> => {
-      const { saveCoraProfileDocument } = await import("./orchestration/cora-profiles");
-      return saveCoraProfileDocument(input.reference, input.revision, String(input.content ?? ""));
-    },
-  );
-
-  handle(
-    "cora-profiles:delete",
-    async (_e, reference: string): Promise<CoraProfileDeleteResult> => {
-      const { deleteCoraProfileWithChats } = await import("./orchestration/delete-cora-profile");
-      const runStore = await getRunStore();
-      return deleteCoraProfileWithChats(reference, {
-        reassignRuns: runStore.reassignCoraProfileRuns,
-        trashItem: (path) => shell.trashItem(path),
-      });
-    },
-  );
-
   // Inline-AI editor autocomplete proxy. Renderer-side fetch to OpenRouter
   // hits CORS in dev; routing through main bypasses that.
   handle(
@@ -1753,6 +1535,7 @@ export function registerIpc(): void {
     // args/env wire the shell to dot-source them on startup. Used by the
     // bottom-strip terminal so a fresh interactive pane gets cwd/prompt/
     // open-file markers without modifying the orchestration shell list.
+    const { buildIntegratedShellLaunch } = await import("./shell-init");
     const launch = await buildIntegratedShellLaunch();
     return {
       id: launch.exe,
@@ -1764,6 +1547,11 @@ export function registerIpc(): void {
     };
   });
 
+  handle("projects:documents", async (_event, cwd: string) => (await import("./project-catalog")).projectDocuments(cwd));
+  handle("projects:list", async () => (await import("./project-catalog")).projectCatalog());
+  handle("projects:prepare", async (_event, project, action, attach) =>
+    (await import("./project-catalog")).prepareProject(project, action, attach),
+  );
   handle("dialog:openDirectory", async (e, defaultPath?: string): Promise<string | null> => {
     const win = BrowserWindow.fromWebContents(e.sender);
     const result = await dialog.showOpenDialog(win!, {
@@ -1999,7 +1787,7 @@ export function registerIpc(): void {
   // Quick Open's "Elsewhere on this computer": file names under the home
   // folder. One search per window at a time; the pick grants the read sandbox
   // that one file, and only when the window's last search returned it.
-  const homeSearch = createHomeSearchService({
+  const loadHomeSearch = async () => (await import("./quick-open-anywhere")).createHomeSearchService({
     home: homedir,
     enabled: () => getPreferenceCached("quickOpenAnywhere") !== false,
     grantReadFile,
@@ -2010,6 +1798,8 @@ export function registerIpc(): void {
       return rel && !rel.startsWith("..") && !isAbsolute(rel) ? [rel] : [];
     },
   });
+  // Share the first load so searches, cancellation and window cleanup run in arrival order.
+  let homeSearch: ReturnType<typeof loadHomeSearch> | undefined;
   // Quick Open's path mode: the names in the one folder a typed path names.
   const pathQuery = createPathQueryService({
     home: homedir,
@@ -2024,17 +1814,26 @@ export function registerIpc(): void {
       homeSearchSenders.add(id);
       sender.once("destroyed", () => {
         homeSearchSenders.delete(id);
-        homeSearch.forget(id);
+        void homeSearch?.then((service) => service.forget(id), () => {});
         pathQuery.forget(id);
       });
     }
     return id;
   };
-  handle("fs:searchHome", async (e, query: unknown, excludeRoot: unknown): Promise<HomeFileSearchResult> =>
-    homeSearch.search(trackHomeSearchSender(e.sender), query, excludeRoot),
-  );
-  handle("fs:cancelHomeSearch", async (e): Promise<void> => homeSearch.cancel(e.sender.id));
-  handle("fs:openHomeSearchPick", async (e, file: unknown): Promise<HomePickResult> => homeSearch.pick(e.sender.id, file));
+  handle("fs:searchHome", async (e, query: unknown, excludeRoot: unknown): Promise<HomeFileSearchResult> => {
+    const id = trackHomeSearchSender(e.sender);
+    homeSearch ??= loadHomeSearch();
+    return (await homeSearch).search(id, query, excludeRoot);
+  });
+  handle("fs:cancelHomeSearch", async (e): Promise<void> => {
+    const id = e.sender.id;
+    (await homeSearch)?.cancel(id);
+  });
+  handle("fs:openHomeSearchPick", async (e, file: unknown): Promise<HomePickResult> => {
+    const id = e.sender.id;
+    if (!homeSearch) return { ok: false, message: "Pick the file from the Quick Open list." };
+    return (await homeSearch).pick(id, file);
+  });
   handle("fs:searchPath", async (e, query: unknown, cwd: unknown): Promise<PathQueryResult> =>
     pathQuery.search(trackHomeSearchSender(e.sender), query, cwd),
   );
@@ -2272,9 +2071,10 @@ export function registerIpc(): void {
 
   // The View menu's "Open in default app". Every check lives in
   // open-in-app.ts: a file that could run as a program is never opened.
-  handle("fs:openInDefaultApp", async (_e, path: unknown): Promise<OpenInAppResult> =>
-    openInDefaultApp(path, { open: (target) => shell.openPath(target), gate: assertAllowedReadPathResolved }),
-  );
+  handle("fs:openInDefaultApp", async (_e, path: unknown): Promise<OpenInAppResult> => {
+    const { openInDefaultApp } = await import("./open-in-app");
+    return openInDefaultApp(path, { open: (target) => shell.openPath(target), gate: assertAllowedReadPathResolved });
+  });
 
   handle("git:status", async (_e, cwd: string): Promise<GitStatus> => {
     const { getGitStatus } = await getGitOps();
@@ -2348,6 +2148,9 @@ export function registerIpc(): void {
     return readLaneCollisions(wanted);
   });
 
+  handle("github:webhookStatus", async () => (await import("./github-push-watch")).gitHubWebhookStatus());
+  handle("github:copyWebhookSecret", async (_e, key: unknown) =>
+    (await import("./github-push-watch")).copyGitHubWebhookSecret(key));
   handle("github:status", async (_e, request: unknown): Promise<GitHubWorkspaceStatus> => {
     const candidate =
       request && typeof request === "object" && !Array.isArray(request)
@@ -2626,6 +2429,19 @@ export function registerIpc(): void {
       return discardNewFolder(input.cwd, input.dir, input.files);
     },
   );
+
+  handle("git:hasDiscardCheckpointTool", async () => {
+    const { hasDiscardCheckpointTool } = await import("./git-discard-checkpoints");
+    return hasDiscardCheckpointTool();
+  });
+  handle("git:listDiscardCheckpoints", async (_e, cwd: unknown) => {
+    const { listDiscardCheckpoints } = await import("./git-discard-checkpoints");
+    return listDiscardCheckpoints(cwd, (await loadState()).workspaces);
+  });
+  handle("git:restoreDiscardCheckpoint", async (_e, cwd: unknown, id: unknown) => {
+    const { restoreDiscardCheckpoint } = await import("./git-discard-checkpoints");
+    return restoreDiscardCheckpoint(cwd, id, (await loadState()).workspaces);
+  });
 
   handle(
     "git:commit",
@@ -3201,8 +3017,8 @@ export function registerIpc(): void {
   handle(
     "scheduler:create",
     async (_e, input: CreateScheduledJobInput): Promise<ScheduledJob> => {
-      const { createJob } = await getScheduler();
-      return createJob(input);
+      const { createAutomation } = await getScheduler();
+      return createAutomation(input);
     },
   );
 
@@ -3391,6 +3207,7 @@ export function registerIpc(): void {
         rows: number;
         env?: Record<string, string>;
         startupCommand?: string;
+        machineAttachment?: MachineAttachment;
         nativeCodexProfileId?: string;
         nativeClaudeProfileId?: string;
         nativeGrokProfileId?: string;
@@ -3422,6 +3239,7 @@ export function registerIpc(): void {
         rows: args.rows,
         env: args.env,
         startupCommand: args.startupCommand,
+        machineAttachment: args.machineAttachment,
         projectPolicyMode,
         nativeCodexProfileId: args.nativeCodexProfileId,
         nativeClaudeProfileId: args.nativeClaudeProfileId,
@@ -3447,12 +3265,50 @@ export function registerIpc(): void {
     if (!pty.hasSession(id)) await pty.waitForSpawn(id, 10_000);
   };
 
+  const paneChat = () => import("./pane-chat");
+  handle("paneChat:info", async (_e, target: PaneChatInfoTarget) => (await paneChat()).readPaneChatInfo(target));
+  handle("paneChat:children", async (_e, target: PaneChatTarget) => (await paneChat()).readPaneChildren(target));
+  handle("paneChat:inspectChild", async (_e, target: PaneChatTarget, id: string) =>
+    (await import("./pane-chat-child")).inspectNativeChild(target, id));
+  handle("paneChat:delegateDefaults", async (_e, runtime: PaneChatDelegate["runtime"]) => {
+    if (!AGENT_SESSION_RUNTIMES.includes(runtime)) return {};
+    return (await import("./delegate-defaults")).readDelegateDefaults(runtime);
+  });
+  handle("paneChat:delegateIdentity", async (_e, target: PaneChatTarget) =>
+    (await import("./agent-socket")).paneDelegateIdentity(target));
+  handle("paneChat:delegate", async (_e, input: PaneChatDelegate) =>
+    (await import("./agent-socket")).delegateFromPane(input));
+  handle("paneChat:read", async (_e, target: PaneChatTarget) => {
+    const snapshot = await (await paneChat()).readPaneChat(target);
+    if (snapshot.revision !== undefined && snapshot.revision !== target.revision) catchUpRevision(target.paneId);
+    return snapshot;
+  });
+  handle("paneChat:act", async (_e, action: PaneChatAction) => (await paneChat()).actOnPaneChat(action));
+  handle("paneChat:discover", async (_e, target: PaneChatDiscoveryTarget) =>
+    (await paneChat()).paneChatEntries(target));
+  handle("paneChat:models", async (_e, target: PaneChatModelTarget) =>
+    (await paneChat()).handlePaneChatModels(target));
+  handle("paneChat:applyModel", async (_e, change: PaneChatModelChange) =>
+    (await (await paneChat()).handlePaneChatModels(change, change)).refusal);
+  handle("paneChat:tasks", async (_e, target: PaneChatInfoTarget) =>
+    (await import("./pane-chat-tasks")).readPaneChatTasks(target));
+  handle("paneChat:stopTask", async (_e, target: PaneChatTaskStop) =>
+    (await import("./pane-chat-tasks")).stopPaneChatTask(target));
   handle("pty:write", async (_e, args: { id: string; data: string; typed?: boolean }) => {
     await awaitPendingSpawn(args.id);
     pty.write(args.id, args.data, { typed: args.typed === true });
     // A submit starts the pane's next agent turn; other keys can answer a
     // prompt or interrupt (see noteTerminalUserInput).
-    noteTerminalUserInput(args.id, args.data);
+    const picker = noteTerminalUserInput(args.id, args.data);
+    if (picker) {
+      const session = latestSessionStart(args.id);
+      if (session?.runtime === "codex") {
+        void paneChat().then(chat => chat.followTerminalRewind(session, picker)).then(changed => {
+          if (changed) catchUpRevision(args.id);
+        }).catch(() => { /* regular session discovery can retry */ });
+      }
+    }
+    catchUpInput(args.id, args.data);
   });
 
   // UI sends to an agent: pasted into a pane's prompt, added to a Cora chat,
@@ -3541,6 +3397,7 @@ export function registerIpc(): void {
   registerCpuDrawingHintIpc(handle);
   // Agent CLI updates (agent-cli-updates/): Settings and the worker picker.
   const agentCliUpdates = () => import("./agent-cli-updates");
+  handle("agentCliUpdates:installed", async () => (await agentCliUpdates()).installedAgentTools());
   handle("agentCliUpdates:status", async () => (await agentCliUpdates()).agentCliUpdatesStatus());
   handle("agentCliUpdates:check", async () => (await agentCliUpdates()).checkAgentCliUpdates());
   handle("agentCliUpdates:update", async (_event, tool: unknown) => (await agentCliUpdates()).updateAgentCli(tool));
@@ -3815,8 +3672,7 @@ export function registerIpc(): void {
   // Existence alone isn't enough: a session that was killed at birth leaves a
   // ~2KB .jsonl with no user message, and `claude --resume` refuses those with
   // "No conversation found with session ID" — stranding the pane on an error.
-  // `resumable: false` → the renderer self-heals (fresh forced-id Claude, or a
-  // plain shell for codex) instead of delivering a doomed resume.
+  // An unsuccessful check leaves the original conversation id available.
   handle(
     "agentSession:probe",
     async (
@@ -3917,21 +3773,7 @@ export function registerIpc(): void {
         if (!path) return { exists: false, transcriptPath: expectedPath };
         if (!exists) return { exists: false, transcriptPath: path };
         const where = relocatedCwd ? { cwd: relocatedCwd } : {};
-        // Resumability: the transcript must contain at least one real user
-        // message line. Scan only the head — a genuine conversation has its
-        // first user message within the first few KB.
-        const resumable = await fs
-          .open(path, "r")
-          .then(async (handle) => {
-            try {
-              const buf = Buffer.alloc(65_536);
-              const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
-              return buf.subarray(0, bytesRead).toString("utf8").includes('"type":"user"');
-            } finally {
-              await handle.close().catch(() => undefined);
-            }
-          })
-          .catch(() => true); // unreadable head → don't block the resume attempt
+        const resumable = await claudeTranscriptHasUser(path);
         if (!resumable) return { exists: true, resumable: false, transcriptPath: path, ...where };
         // The head scan passes even when a sleep/crash cut the writer mid-line,
         // leaving a truncated LAST record that `claude --resume` may refuse.
@@ -4025,6 +3867,7 @@ export function registerIpc(): void {
     ) => {
       const states = syncTerminalNotifyPanes(input);
       if (Array.isArray(input?.panes)) {
+        syncCatchUpPanes(input.workspaceId, input.panes);
         trackTerminalScrollbackPanes(
           input.panes
             .filter((pane) => pane && !pane.excluded && typeof pane.paneId === "string")
@@ -4034,10 +3877,13 @@ export function registerIpc(): void {
       return states;
     },
   );
-  handle("terminalNotify:snapshot", async () => terminalAgentStateSnapshot());
+  handle("terminalNotify:snapshot", async (_event, paneId?: string) =>
+    terminalAgentStateSnapshot(undefined, paneId),
+  );
   // The rail's Agents view: per-pane activity and its change ping.
   registerAgentBoardIpc(handle);
   // The Catch-up panel: agents' reports, read only while its setting is on.
+  provideCatchUpMessages(async (...args) => (await import("./pane-chat-messages")).paneTranscript(...args));
   registerCatchUpIpc(handle);
   // Messages an outside caller asked to send, waiting for the user's Send.
   registerSessionRelayIpc(handle);
@@ -4053,6 +3899,8 @@ export function registerIpc(): void {
   );
 
   // Notification center (src/main/notify/center-store).
+  handle("notify:actions", async (_e, cmd) =>
+    (await import("./notify/actions-watch-live")).actionsWatchCommand(cmd));
   handle(
     "notify:list",
     async (): Promise<NotificationCenterEntry[]> => listCenterEntries(),
@@ -4206,7 +4054,10 @@ export function registerIpc(): void {
       const searchId = `search-${Date.now().toString(36)}-${(searchCounter++).toString(36)}`;
       const hitChannel = `search:hit:${searchId}`;
       const doneChannel = `search:done:${searchId}`;
-      const handle = (remote ? remoteStreamGrep : streamGrep)(
+      const start = remote
+        ? (await import("./remote/remote-search")).remoteStreamGrep
+        : (await import("./search/grep")).streamGrep;
+      const handle = start(
         opts,
         // streamGrep batches hits, so each message carries an array — keeps
         // a 2000-hit search to a handful of IPC sends.
@@ -4279,26 +4130,40 @@ export function registerIpc(): void {
   setHostKeyPromptClosedSender((requestId) => broadcast("remote:hostKeyPromptClosed", requestId));
   setHostKeyConfirmation(async () => (await loadPreferences()).machinesEnabled === true);
   setStatusSender((status) => broadcast("remote:status", status));
-  const machines = createMachinesService({
-    listHosts,
-    connectionStatus: getConnectionStatus,
-    exec: async (hostId, command, timeoutMs) => {
-      // Never opens a connection: only hosts the snapshot saw connected get
-      // here, and one that drops in between is not reconnected (quiet).
+  let machines: ReturnType<typeof import("./remote/machines").createMachinesService> | undefined;
+  async function getMachines() {
+    const { createMachinesService, readLocalStats } = await import("./remote/machines");
+    return machines ??= createMachinesService({
+      listHosts,
+      connectionStatus: getConnectionStatus,
+      exec: async (hostId, command, timeoutMs) => {
+        // Never opens a connection: only hosts the snapshot saw connected get
+        // here, and one that drops in between is not reconnected (quiet).
+        const conn = await getConnection(hostId);
+        if (conn.state !== "connected") throw new Error(`${hostId} is not connected.`);
+        return conn.exec(command, { timeoutMs, quiet: true });
+      },
+      agentActivity: terminalAgentActivitySnapshot,
+      sessions: pty.sessionCwds,
+      localStats: (previous) => readLocalStats(previous, () => readSystemCpuTimes().total),
+      now: Date.now,
+    });
+  }
+  handle("machines:snapshot", async (): Promise<MachinesSnapshot> => (await getMachines()).snapshot());
+  handle("machines:inspect", async (_e, cwd: string) => {
+    if (typeof cwd !== "string") throw new Error("Choose a folder.");
+    if (!isRemotePath(cwd)) await assertAllowedReadPathResolved(cwd);
+    const { inspectMachineFolder } = await import("./remote/machine-folder");
+    return inspectMachineFolder(cwd, async (hostId, command) => {
       const conn = await getConnection(hostId);
-      if (conn.state !== "connected") throw new Error(`${hostId} is not connected.`);
-      return conn.exec(command, { timeoutMs, quiet: true });
-    },
-    agentActivity: terminalAgentActivitySnapshot,
-    sessions: pty.sessionCwds,
-    localStats: (previous) => readLocalStats(previous, () => readSystemCpuTimes().total),
-    now: Date.now,
+      if (conn.state !== "connected") throw new Error(`${hostId} is offline.`);
+      return conn.exec(command, { timeoutMs: 8_000, quiet: true });
+    });
   });
-  handle("machines:snapshot", async (): Promise<MachinesSnapshot> => machines.snapshot());
   handle(
     "machines:stopSession",
     async (_e, args: { hostId: string; sessionName: string }): Promise<boolean> =>
-      machines.stopSession(String(args?.hostId ?? ""), String(args?.sessionName ?? "")),
+      (await getMachines()).stopSession(String(args?.hostId ?? ""), String(args?.sessionName ?? "")),
   );
   handle(
     "remote:trustChangedHostKey",
@@ -4389,8 +4254,10 @@ export function registerIpc(): void {
   );
   handle(
     "remote:browse",
-    async (_e, args: { hostId: string; path: string | null }): Promise<RemoteBrowseResult> =>
-      browseRemoteDir(args.hostId, args.path),
+    async (_e, args: { hostId: string; path: string | null }): Promise<RemoteBrowseResult> => {
+      const { browseRemoteDir } = await import("./remote/browse");
+      return browseRemoteDir(args.hostId, args.path);
+    },
   );
   ipcMain.on("remote:authPromptAnswer", (e, answer: RemoteAuthPromptAnswer) => {
     // Answers an SSH auth prompt (password/passphrase/host-key acceptance);
@@ -4457,6 +4324,7 @@ export function registerIpc(): void {
   // CF_HDROP, macOS NSPasteboard file URLs); both directions fail soft so the
   // renderer's in-app clipboard keeps working regardless.
   handle("clipboard:readFilePaths", async (): Promise<string[] | null> => {
+    const { readClipboardFilePaths } = await import("./clipboard-files");
     return readClipboardFilePaths();
   });
   handle(
@@ -4465,6 +4333,7 @@ export function registerIpc(): void {
       const paths = Array.isArray(args?.paths)
         ? args.paths.filter((p): p is string => typeof p === "string" && p.length > 0)
         : [];
+      const { writeClipboardFilePaths } = await import("./clipboard-files");
       return writeClipboardFilePaths(paths);
     },
   );
@@ -4573,75 +4442,6 @@ export function registerIpc(): void {
   registerShareIpc(handle);
   registerSessionSearchIpc(handle);
   registerFeedbackIpc(handle);
-}
-
-const MEMORY_KINDS = new Set<MemoryItemKind>(["preference", "correction", "fact", "procedure", "lesson"]);
-
-async function resolveMemoryProfileId(profileId?: string): Promise<string> {
-  const { resolveCoraProfile } = await import("./orchestration/cora-profiles");
-  return resolveCoraProfile(profileId).id;
-}
-
-function sanitizeMemoryPatch(raw: MemoryItemPatch | undefined): MemoryItemPatch {
-  const patch: MemoryItemPatch = {};
-  if (!raw || typeof raw !== "object") return patch;
-  if (typeof raw.text === "string") patch.text = raw.text;
-  if (typeof raw.pinned === "boolean") patch.pinned = raw.pinned;
-  if (raw.scope === "global" || raw.scope === "workspace") patch.scope = raw.scope;
-  if (MEMORY_KINDS.has(raw.kind as MemoryItemKind)) patch.kind = raw.kind;
-  if (raw.status === "active" || raw.status === "archived") patch.status = raw.status;
-  if (raw.feedback === 1 || raw.feedback === -1) patch.feedback = raw.feedback;
-  return patch;
-}
-
-async function readMemoryItemsView(workspaceId: string | null, profileReference?: string): Promise<MemoryItemsView> {
-  const profileId = await resolveMemoryProfileId(profileReference);
-  const [{ readMemoryLearningSettings }, { countRunHistory }] = await Promise.all([
-    import("./orchestration/memory-learning"),
-    import("./orchestration/run-memory"),
-  ]);
-  return {
-    profileId,
-    items: memoryItems.listMemoryItems(profileId, { workspaceId }),
-    digest: memoryItems.memoryDigest(profileId, workspaceId),
-    settings: readMemoryLearningSettings(),
-    runHistoryCount: countRunHistory(workspaceId, profileId),
-  };
-}
-
-// cora-memory keys the workspace tier by workspaceId and sanitizes whatever it
-// is given, so an empty id would silently resolve to a real "_unknown.md" file
-// the user could then toggle and clear. With no workspace open there is no
-// workspace tier to report, so say so instead of inventing one.
-// `profileId` absent means the default profile for new chats. An unknown id
-// throws (resolveCoraProfile), so a deleted profile is an error the dialog can
-// show rather than a silent switch to someone else's memory.
-async function readMemoryStatus(workspaceId: string | null, profileId?: string): Promise<CoraMemoryStatus> {
-  const { getMemoryStatus, MEMORY_FILE_MAX_BYTES } = coraMemory;
-  const { resolveCoraProfile } = await import("./orchestration/cora-profiles");
-  const status = await getMemoryStatus(workspaceId ?? "", resolveCoraProfile(profileId).id);
-  if (workspaceId) return status;
-  return {
-    profile: status.profile,
-    global: status.global,
-    workspace: {
-      enabled: false,
-      blockedByGlobal: false,
-      path: "",
-      bytesUsed: 0,
-      bytesCap: MEMORY_FILE_MAX_BYTES,
-      overCap: false,
-      counts: { user: 0, cora: 0, auto: 0 },
-    },
-  };
-}
-
-// The renderer disables the workspace controls when no workspace is open; this
-// is the boundary check that makes that a guarantee rather than a UI habit.
-function requireMemoryWorkspace(scope: CoraMemoryScope, workspaceId: string | null): string {
-  if (scope !== "workspace") return workspaceId ?? "";
-  if (!workspaceId) throw new Error("Open a workspace before changing its memory.");
-  return workspaceId;
 }
 
 function parsePastedImageDataUrl(value: unknown): { mimeType: string; buffer: Buffer } {

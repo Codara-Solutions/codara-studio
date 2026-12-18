@@ -452,7 +452,7 @@ async function main() {
     check("no magic hex in the reorder styling",
       /var\(--accent-soft\)/.test(ghostRule) && !/#[0-9a-fA-F]{3}/.test(ghostRule));
 
-    // ── Floating pill tabs ────────────────────────────────────────────────
+    // ── Tab strip geometry ────────────────────────────────────────────────
     const tabRule = styles.match(/\n\.spark-tab\s*\{[^}]*\}/s)?.[0] ?? "";
     const activeRule = styles.match(/\.spark-tab--active\s*\{[^}]*\}/s)?.[0] ?? "";
     const barRule = styles.match(/\.spark-tabbar\s*\{[^}]*\}/s)?.[0] ?? "";
@@ -467,22 +467,19 @@ async function main() {
         styles.includes(".spark-tabbar-scroll--overflow-right"));
     check("scroll and resize changes refresh overflow state",
       tabbar.includes('addEventListener("scroll"') &&
-        tabbar.includes("new ResizeObserver(updateStripOverflow)"));
+        tabbar.includes("new ResizeObserver(updateLayout)"));
     check("wheel, active-tab visibility and reorder auto-scroll refresh overflow state",
       (tabbar.match(/updateStripOverflow\(\)/g) ?? []).length >= 5 &&
         tabbar.includes("scrollIntoView"));
-    check("tabs are rounded on all four corners",
+    check("inactive tabs have rounded hover targets",
       /border-radius:\s*var\(--tab-radius\);/.test(tabRule), tabRule.match(/border-radius:[^;]*/)?.[0]);
-    check("tabs are chips of a fixed height, inset from the strip",
+    check("tab hit boxes have a fixed height",
       /height:\s*var\(--tab-h\)/.test(tabRule) && !/border-bottom:\s*none/.test(tabRule));
     check("the chip is shorter than the strip, leaving breathing room",
       /--tab-h:\s*28px/.test(styles) && /--tabbar-h:\s*36px/.test(styles));
     check("the strip centres its chips instead of standing them on its floor",
       /align-items:\s*center/.test(barRule) && /align-items:\s*center/.test(scrollRule));
-    check("the active tab is a raised chip, not a merged panel",
-      /background:\s*var\(--panel-2\)/.test(activeRule) &&
-        /box-shadow:\s*var\(--lift-hi\)/.test(activeRule) &&
-        !/margin-bottom:\s*-1px/.test(activeRule));
+    check("selection keeps the same layout inset", !/margin-bottom:\s*-1px/.test(activeRule));
     check("active and inactive chips are the same box (no reflow on select)",
       !/padding-bottom/.test(activeRule) && !/height/.test(activeRule));
     check("no magic hex in the chip styling",

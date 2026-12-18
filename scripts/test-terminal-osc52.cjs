@@ -37,7 +37,7 @@ async function main() {
   process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
   const outfile = path.join(dir, "osc52.cjs");
   await esbuild.build({
-    entryPoints: [path.join(TERMINAL, "osc52.ts")],
+    stdin: { contents: 'export * from "./osc52"; export { registerSparkOpenHandler } from "./osc-handlers";', resolveDir: TERMINAL },
     outfile,
     bundle: true,
     platform: "node",
@@ -149,6 +149,11 @@ async function main() {
     const { Terminal } = require("@xterm/headless");
     const term = new Terminal({ cols: 40, rows: 5, allowProposedApi: true });
     const writes = [];
+    const opened = [];
+    const off = require(outfile).registerSparkOpenHandler(term, ({ file }) => opened.push(file));
+    const open = name => `\x1b]8888;file=/tmp/fake-home/${name}\x07`;
+    term.write("Created /tmp/fake-home/notes.md\r\n");
+    term.write(open("chosen.html"));
     term.parser.registerOscHandler(52, createOsc52Handler({
       blockedBy: () => (isParsingReplay(term) ? "replay" : null),
       writeText: (text) => writes.push(text),
@@ -158,13 +163,17 @@ async function main() {
     await new Promise((resolve) => term.write("", resolve));
     await flushMicrotasks();
     writeAsReplay(term, () => {
+      term.write(open("old.html"));
       term.write(`history ${osc("from history")} more`);
       term.write(Buffer.from(osc("history bytes", "\x1b\\")));
     });
     term.write(osc("live after", "\x1b\\"));
+    term.write(open("report.md"));
     await new Promise((resolve) => term.write("", resolve));
     await flushMicrotasks();
     assert.deepEqual(writes, ["live before", "live after"]);
+    assert.deepEqual(opened, ["/tmp/fake-home/chosen.html", "/tmp/fake-home/report.md"], "only live open commands show files");
+    off();
     assert.equal(isParsingReplay(term), false, "the depth returns to zero");
     assert.doesNotMatch(term.buffer.active.getLine(0).translateToString(true), /52|bGl2/, "the sequence is never drawn");
     term.dispose();

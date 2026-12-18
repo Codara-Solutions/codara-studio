@@ -7,6 +7,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { isRemotePath } from "@shared/remote";
 import {
   COPY_BRANCH_CREATOR_LIMITS,
+  DEFAULT_AGENT_WORKTREE_LIMIT,
   type AgentWorktreeEvent,
   type AppPreferences,
   type AppState,
@@ -43,7 +44,7 @@ import { deleteBranch, deleteBranchIfAt } from "./git-branches";
 import { listProcessesWithCommands, processChainIn } from "./owned-process-tree";
 import { setupProvidedEntries } from "./worktree-setup/links";
 import { holdsPullRequestCode, isPullRequestRef } from "./pull-request-code";
-import { isUnreadableState, sameFolder } from "./worktree-folders";
+import { folderIdentity, isUnreadableState, sameFolder } from "./worktree-folders";
 import type { WorktreeSetupStatus } from "@shared/worktree-setup";
 import {
   insertCopyWorkspace,
@@ -83,6 +84,7 @@ export interface WorktreeCaller {
   runId?: string;
   // The terminal pane the calling agent runs in, already resolved.
   paneId?: string;
+  sessionKey?: string;
   // Another workspace the call acts in, already allowed by the user through
   // the cross-workspace terminal grant. Never read from tool JSON.
   workspaceId?: string;
@@ -136,6 +138,7 @@ export type WorktreeCode =
   | "WORKTREE_USAGE_UNKNOWN"
   | "WORKTREE_CALLER_INSIDE"
   | "WORKTREE_OPEN_TABS"
+  | "WORKTREE_IN_USE"
   | "WORKTREE_CHANGED"
   | "WORKTREE_BUSY"
   | "WORKTREE_REPO_BUSY";
@@ -201,8 +204,12 @@ export interface AgentWorktreeDeps {
   listRuns(): Promise<RunState[]>;
   // The workspace the renderer shows a pane in, or null when it cannot say.
   paneWorkspaceId(paneId: string): Promise<string | null>;
+  sessionKey?(paneId: string): Promise<string | undefined>;
   sessionCwd(paneId: string): string | null;
   sessionsUnderCwd(dir: string): string[];
+  // Studio and its own children are excluded from the process scan.
+  appPaths?(): string[];
+  runningServers?(workspaceId: string): number;
   // Null when the renderer did not answer.
   listRendererTerminals(): Promise<RendererTerminal[] | null>;
   // Whether the window shows this workspace, has tabs of it, or has a tab of
@@ -284,7 +291,6 @@ export const SETUP_WAIT_MAX_SECONDS = 540;
 const SETUP_LOG_LINES_DEFAULT = 40;
 const SETUP_LOG_LINES_MAX = 200;
 
-const AGENT_WORKTREE_LIMIT = 20;
 const FETCH_TIMEOUT_MS = 30_000;
 // A rolled-back terminal worktree waits this long for its setup to stop; the
 // MCP server's TERMINAL_WORKTREE_TIMEOUT_MS counts it in.
@@ -349,11 +355,11 @@ export const WORKTREE_MESSAGES: Record<WorktreeCode, string> = {
   WORKTREE_BRANCH_NOT_FOUND: "the branch does not exist locally or on origin",
   WORKTREE_BRANCH_BUSY: "the branch is checked out in another worktree",
   WORKTREE_BASE_NOT_FOUND: "the base does not resolve to a commit",
-  WORKTREE_LIMIT: `${AGENT_WORKTREE_LIMIT} agent worktrees already exist for this repo`,
+  WORKTREE_LIMIT: "the repository has reached its agent worktree limit",
   WORKTREE_GIT_FAILED: "git failed",
   WORKTREE_STATE_FAILED: "could not add the worktree to Codara; it was rolled back",
   WORKTREE_NOT_FOUND: "no Codara-managed worktree with that id or path in your repository",
-  WORKTREE_NOT_YOURS: "no Codara-managed worktree with that id or path in your repository",
+  WORKTREE_NOT_YOURS: "this live session did not create this checkout on a new branch",
   WORKTREE_NOT_MANAGED: "no Codara-managed worktree with that id or path in your repository",
   WORKTREE_USER_CREATED:
     "the user created this worktree; agents may only remove worktrees they created",
@@ -380,6 +386,7 @@ export const WORKTREE_MESSAGES: Record<WorktreeCode, string> = {
   WORKTREE_USAGE_UNKNOWN: "what runs in the worktree could not be read (the process scan failed or timed out)",
   WORKTREE_CALLER_INSIDE: "you are running inside this worktree",
   WORKTREE_OPEN_TABS: "the window shows the worktree or has tabs of it, or a tab shows a file inside it",
+  WORKTREE_IN_USE: "another workspace or setup uses this checkout",
   WORKTREE_CHANGED: "the worktree changed during the check",
   WORKTREE_BUSY: "git could not remove the directory (in use)",
   WORKTREE_REPO_BUSY: "another worktree operation on this repository is running",
@@ -395,7 +402,7 @@ export const WORKTREE_HINTS: Partial<Record<WorktreeCode, string>> = {
   WORKTREE_GIT_FAILED: "read error for git's reason, fix that, then retry",
   WORKTREE_STATE_FAILED: "retry; the worktree was rolled back, nothing is left over",
   WORKTREE_NOT_FOUND: "call codara_worktree_list for the ids and paths; pass workspace if it is in another repository",
-  WORKTREE_NOT_YOURS: "call codara_worktree_list for the ids and paths; pass workspace if it is in another repository",
+  WORKTREE_NOT_YOURS: "leave it in place for the session that created it",
   WORKTREE_NOT_MANAGED: "call codara_worktree_list for the ids and paths; only worktrees made by codara_worktree_create can be removed",
   WORKTREE_OWNED_BY_ACTIVE_RUN: "wait for that run to finish, or ask the user",
   WORKTREE_DETACHED_HEAD: "put the worktree back on its branch with git -C <path> switch <branch>, then retry",
@@ -409,7 +416,7 @@ export const WORKTREE_HINTS: Partial<Record<WorktreeCode, string>> = {
   WORKTREE_INVALID_BRANCH: "choose another name",
   WORKTREE_RESERVED_BRANCH: "choose another name",
   WORKTREE_BRANCH_EXISTS: "pass checkout:true or choose another name",
-  WORKTREE_LIMIT: "remove merged ones (oldest listed)",
+  WORKTREE_LIMIT: "remove a merged worktree or change Agent worktrees per repository in Settings > Git > Worktrees",
   WORKTREE_USER_CREATED: "ask the user",
   WORKTREE_ORIGIN_MANAGED: "remove it from the rail",
   WORKTREE_DIRTY: "commit or discard them yourself",
@@ -430,6 +437,7 @@ export const WORKTREE_HINTS: Partial<Record<WorktreeCode, string>> = {
   WORKTREE_USAGE_UNKNOWN: "try again in a minute; if it keeps failing, ask the user to remove it from the workspace rail",
   WORKTREE_CALLER_INSIDE: "call from the source workspace, or ask the user to delete it from the rail",
   WORKTREE_OPEN_TABS: "close the tabs you opened on its files; otherwise ask the user to close them",
+  WORKTREE_IN_USE: "leave it in place until the other workspace or setup releases it",
   WORKTREE_CHANGED: "retry",
   WORKTREE_BUSY: "retry later",
   WORKTREE_REPO_BUSY: "retry shortly",
@@ -1617,6 +1625,7 @@ function creatorFor(caller: WorktreeCaller, scope: WorktreeScope, purpose?: stri
     ...(client ? { client } : {}),
     ...(caller.runId ? { runId: cleanText(caller.runId, COPY_BRANCH_CREATOR_LIMITS.runId) } : {}),
     ...(caller.paneId ? { paneId: cleanText(caller.paneId, COPY_BRANCH_CREATOR_LIMITS.paneId) } : {}),
+    ...(caller.sessionKey ? { sessionKey: caller.sessionKey } : {}),
     ...(purpose ? { purpose } : {}),
     ...(fromId ? { fromWorkspaceId: fromId } : {}),
     ...(fromName ? { fromWorkspaceName: fromName } : {}),
@@ -1663,7 +1672,11 @@ function createdResult(
         : setupState && setupState !== "succeeded"
           ? "Codara is still setting it up: call codara_worktree_setup({workspaceId, wait: true}) before you build or test."
           : "",
-    "After the branch is merged, call codara_worktree_remove({workspaceId}).",
+    copy.createdBy?.sessionKey && copy.mode === "fork"
+      ? copy.createdBy.checkoutId
+        ? 'After merge use codara_worktree_cleanup({action:"mine", paths:[path]}) to keep the branch. Leave skipped worktrees in place.'
+        : "Leave this checkout in place. Studio cannot verify it for automatic cleanup."
+      : "After the branch is merged, call codara_worktree_remove({workspaceId}).",
   ]
     .filter(Boolean)
     .join(" ");
@@ -2029,7 +2042,8 @@ async function createAgentWorktreeInner(
         });
       }
       const agentCount = managed.filter((workspace) => workspace.copyBranch?.createdBy?.kind === "agent");
-      if (agentCount.length >= AGENT_WORKTREE_LIMIT) {
+      const limit = (await deps.loadPreferences()).agentWorktreeLimit ?? DEFAULT_AGENT_WORKTREE_LIMIT;
+      if (limit > 0 && agentCount.length >= limit) {
         const oldest = agentCount
           .slice()
           .sort((a, b) => (a.copyBranch!.createdAt < b.copyBranch!.createdAt ? -1 : 1))
@@ -2039,7 +2053,9 @@ async function createAgentWorktreeInner(
             branch: workspace.copyBranch!.branch,
             createdAt: workspace.copyBranch!.createdAt,
           }));
-        return refusal("WORKTREE_LIMIT", undefined, { oldest, repoCwd });
+        return refusal("WORKTREE_LIMIT", `this repository has ${agentCount.length} agent worktrees (limit ${limit})`, {
+          limit, oldest, repoCwd,
+        });
       }
 
       let created: GitCopyWorktreeResult;
@@ -2142,6 +2158,13 @@ async function createAgentWorktreeInner(
           ? { commit: await revParse(created.path, "HEAD^{commit}") }
           : { commit: baseCommit, ignoreRefs: [`refs/heads/${created.branch}`] }),
       });
+      const createdBy = creatorFor(caller, scope, purpose || undefined);
+      if (caller.sessionKey && !checkout && !pullRequestCode) {
+        createdBy.checkoutId = await import("./worktree-cleanup/ownership")
+          .then(({ checkoutIdentity }) => checkoutIdentity(created.path))
+          .catch(() => undefined);
+        if (!createdBy.checkoutId) warnings.push("Studio could not identify this checkout for automatic cleanup.");
+      }
       const workspace: Workspace = {
         id: `ws-agent-${deps.randomId()}`,
         name: title || created.branch,
@@ -2159,7 +2182,7 @@ async function createAgentWorktreeInner(
           mode: created.mode,
           createdAt: deps.now().toISOString(),
           fileCount: created.fileCount,
-          createdBy: creatorFor(caller, scope, purpose || undefined),
+          createdBy,
           ...(pullRequestCode ? { pullRequestCode: true as const } : {}),
         },
       };
@@ -2251,7 +2274,7 @@ interface VerifyContext {
   deps: AgentWorktreeDeps;
   preferences: AppPreferences;
   registrations: WorktreeRegistration[];
-  runs: Promise<RunState[]>;
+  runs: Promise<RunState[] | null>;
   rendererTerminals: Promise<RendererTerminal[] | null>;
   fetchedTargets: Map<string, Promise<string | null>>;
   // Where each remote target is now, read from the remote (targetNow).
@@ -2261,6 +2284,7 @@ interface VerifyContext {
 }
 
 interface VerifyOptions {
+  mine?: boolean;
   checkMerge: boolean;
   fetch: boolean;
   scanProcesses: boolean;
@@ -2361,7 +2385,7 @@ async function runsUsing(
   workspace: Workspace,
   realPath: string,
 ): Promise<string[]> {
-  const runs = await ctx.runs.catch(() => [] as RunState[]);
+  const runs = (await ctx.runs) ?? [];
   const ids: string[] = [];
   for (const run of runs) {
     if (!isRunActive(run)) continue;
@@ -2570,7 +2594,8 @@ export async function verifyRemovable(
     archive: [],
     running: { paneIds: [], runIds: [], processes: 0 },
   };
-  const block = (code: WorktreeCode) => {
+  const block = (code: WorktreeCode, reason?: string) => {
+    if (reason && !verdict.blockers.length) verdict.details.reason = reason;
     if (!verdict.blockers.includes(code)) verdict.blockers.push(code);
   };
 
@@ -2578,6 +2603,14 @@ export async function verifyRemovable(
 
   // Identity and eligibility.
   const createdBy = copy.createdBy;
+  if (options.mine) {
+    const sameAgent = createdBy?.kind === "agent" && caller.paneId && createdBy.paneId === caller.paneId && caller.sessionKey &&
+      caller.sessionKey === createdBy.sessionKey && await deps.sessionKey?.(caller.paneId).catch(() => undefined) === caller.sessionKey;
+    if (!sameAgent || copy.mode !== "fork" || copy.pullRequestCode || copy.origin || workspace.remote) {
+      block("WORKTREE_NOT_YOURS");
+      return verdict;
+    }
+  }
   if (createdBy?.kind !== "agent" && !ctx.preferences.agentsMayRemoveUserWorktrees) block("WORKTREE_USER_CREATED");
   if (copy.origin) block("WORKTREE_ORIGIN_MANAGED");
   if (createdBy?.runId && createdBy.runId !== caller.runId) {
@@ -2605,7 +2638,7 @@ export async function verifyRemovable(
     verdict.details.ownerPaneId = createdBy.paneId;
   }
   // Kept ignored files go to the archive instead of blocking or being deleted.
-  const canArchive = Boolean(deps.archiveRoot);
+  const canArchive = !options.mine && Boolean(deps.archiveRoot);
 
   // Only a path that does not exist reads as already removed; one that cannot
   // be read (permissions, a stalled mount) may still hold work.
@@ -2627,6 +2660,7 @@ export async function verifyRemovable(
   // Gone from disk, registered or not: nothing local is left to lose, and
   // removal drops this worktree's stale registration, never another's.
   if (!stat) {
+    if (options.mine) block("WORKTREE_NOT_FOUND");
     verdict.alreadyRemoved = true;
     return verdict;
   }
@@ -2644,6 +2678,17 @@ export async function verifyRemovable(
     block("WORKTREE_NOT_MANAGED");
     return verdict;
   }
+  if (options.mine) {
+    const { selfCleanupBlocker } = await import("./worktree-cleanup/ownership");
+    const held = await selfCleanupBlocker(deps, scope.state, workspace);
+    if (held) {
+      block(held.code, held.reason);
+      return verdict;
+    }
+    if (!(await ctx.runs) || !(await ctx.rendererTerminals)) {
+      block("WORKTREE_USAGE_UNKNOWN", "Studio could not check open terminals and active runs.");
+    }
+  }
   if (registration.locked) block("WORKTREE_LOCKED");
   if (registration.detached || !registration.branch) {
     block("WORKTREE_DETACHED_HEAD");
@@ -2657,6 +2702,7 @@ export async function verifyRemovable(
     const base = copy.baseBranch ? shortBranch(copy.baseBranch) : null;
     const defaultBranch = await resolveDefaultBranch(scope.repoCwd);
     if (
+      options.mine ||
       checkedOut === base ||
       checkedOut === copy.baseBranch ||
       checkedOut === defaultBranch ||
@@ -2786,7 +2832,20 @@ export async function verifyRemovable(
   if (!verdict.tip || verdict.tip !== verdict.head) {
     block("WORKTREE_BRANCH_MISMATCH");
   }
-  if (verdict.tip) await proveMerged(ctx, verdict, options, switched ?? undefined, callerMadeIt && !switched);
+  if (verdict.tip) await proveMerged(ctx, verdict, options, switched ?? undefined, callerMadeIt && !switched && !options.mine);
+  if (options.mine) {
+    if (switched) block("WORKTREE_BRANCH_MISMATCH");
+    if (verdict.archive.length) block("WORKTREE_IGNORED_FILES");
+    const finished = await finishedWork(
+      scope.repoCwd, { state: verdict.mergeStatus, proof: verdict.proof }, verdict.tip, copy.branch, [workspace],
+    ).catch(() => false);
+    const kept = isKeptBranch(copy.branch, verdict.target);
+    if (!finished || !verdict.proof || kept) {
+      block("WORKTREE_NOT_MERGED", kept
+        ? "This is a base or long-lived branch."
+        : verdict.proof === "ancestor" ? "The branch is still at its starting commit." : undefined);
+    }
+  }
   if (switched) {
     // The branch checked out instead must be merged itself; the recorded
     // branch is kept unless its own tip is merged as well.
@@ -2816,7 +2875,8 @@ export async function verifyRemovable(
     callerHomeId(ctx) === workspace.id ||
     (caller.paneId !== undefined && paneIds.includes(caller.paneId)) ||
     (caller.runId !== undefined && runIds.includes(caller.runId));
-  if (callerInside) block("WORKTREE_CALLER_INSIDE");
+  const shell = options.mine && caller.paneId ? deps.sessionCwd(caller.paneId) : null;
+  if (callerInside || (shell && isAtOrUnder(await folderIdentity(shell), realPath))) block("WORKTREE_CALLER_INSIDE");
   else {
     if (paneIds.length) block("WORKTREE_RUNNING_PANES");
     if (runIds.length) block("WORKTREE_ACTIVE_RUNS");
@@ -2837,7 +2897,7 @@ export async function verifyRemovable(
     // Windows has no scan at all: git's own delete fails on an open file
     // there. Elsewhere a scan that failed, or saw only part of the open
     // files, cannot rule a program out, and removing deletes.
-    if (!processesKnown && process.platform !== "win32") block("WORKTREE_USAGE_UNKNOWN");
+    if (!processesKnown && (options.mine || process.platform !== "win32")) block("WORKTREE_USAGE_UNKNOWN");
     if (processes === null) {
       verdict.warnings.push("the process scan is unavailable on this system");
     } else {
@@ -3141,6 +3201,31 @@ async function proveMerged(
     }
   }
   if (verdict.proof) {
+    if (options.mine && !options.pinned) {
+      // A stale remote ref can still contain a merge that was undone.
+      // A local-only repository has no remote answer to wait for.
+      const name = verdict.target!;
+      const ref = await baseRefName(repo, name);
+      const remote = ref.startsWith("refs/remotes/") ? ref.slice("refs/remotes/".length) : null;
+      const live = remote ? await targetNow(ctx, remote) : null;
+      if ((!remote && !ref.startsWith("refs/heads/")) ||
+          (remote && (!live || (verdict.proof === "ancestor" && !await isAncestor(repo, tip, live.commit))))) {
+        if (!verdict.blockers.length) verdict.details.reason = `Studio could not verify the current tip of ${name}.`;
+        block("WORKTREE_TARGET_NOT_FOUND");
+        return;
+      }
+      // A commit followed by a revert can look identical to a squash.
+      // The unpushed pair has never landed anywhere.
+      if (verdict.proof === "content-in-target") {
+        const upstream = await originUpstream(repo, branch);
+        const pushed = await targetNow(ctx, `origin/${upstream ?? branch}`);
+        if (!pushed || !(await isAncestor(repo, tip, pushed.commit))) {
+          if (!verdict.blockers.length) verdict.details.reason = "The files match the base, but Studio could not verify that this tip was pushed.";
+          block("WORKTREE_NOT_MERGED");
+          return;
+        }
+      }
+    }
     verdict.mergeStatus = "merged";
     return;
   }
@@ -3277,10 +3362,16 @@ function cacheFolderOf(file: string): string {
 
 function blockerMessage(verdict: RemovalVerdict, code: WorktreeCode): string {
   const d = verdict.details;
+  if (typeof d.reason === "string" && code === verdict.blockers[0]) return d.reason;
   switch (code) {
-    case "WORKTREE_DIRTY":
-      return `${verdict.dirty.tracked + verdict.dirty.untracked} uncommitted or untracked files (${verdict.dirty.tracked} tracked, ${verdict.dirty.untracked} untracked)`;
+    case "WORKTREE_DIRTY": {
+      const files = [d.dirtyPaths, d.hiddenChanges].filter(Array.isArray).flat().slice(0, 3).join(", ");
+      const { tracked, untracked } = verdict.dirty;
+      if (!tracked && !untracked) return "Studio could not check for local changes.";
+      return `${tracked + untracked} uncommitted or untracked files (${tracked} tracked, ${untracked} untracked)${files ? ` including ${files}` : ""}`;
+    }
     case "WORKTREE_OPERATION_IN_PROGRESS":
+      if (verdict.dirty.inProgress?.endsWith("autostash")) return `Git still holds a ${verdict.dirty.inProgress} in this checkout.`;
       return `a ${verdict.dirty.inProgress ?? "git operation"} is in progress`;
     case "WORKTREE_IGNORED_FILES":
       return `ignored files that cannot be regenerated: ${verdict.dirty.ignoredBlocking.join(", ")}`;
@@ -3375,7 +3466,7 @@ function newContext(
     deps,
     preferences,
     registrations,
-    runs: deps.listRuns().catch(() => []),
+    runs: deps.listRuns().catch(() => null),
     rendererTerminals: deps.listRendererTerminals().catch(() => null),
     fetchedTargets: new Map(),
     remoteCommits: new Map(),
@@ -3553,6 +3644,8 @@ async function worktreesMadeElsewhere(
 // ── Remove ─────────────────────────────────────────────────────────────────
 
 export interface RemoveWorktreeInput {
+  /** Self-cleanup only. Never accepted as a worktree.remove tool argument. */
+  mine?: boolean;
   workspaceId?: string;
   path?: string;
   target?: string;
@@ -3709,6 +3802,31 @@ function rememberRemoval(repoCwd: string, workspace: Workspace, result: Record<s
   removedRepos.set(workspace.id, { repoCwd, createdBy: workspace.copyBranch?.createdBy });
 }
 
+/** One path per answer, including a failed check in the middle of a batch. */
+export async function cleanupOwnWorktree(
+  caller: WorktreeCaller,
+  path: string,
+  dryRun: boolean,
+  deps: AgentWorktreeDeps,
+): Promise<Record<string, unknown>> {
+  const outcome = await removeAgentWorktree(caller, { path, mine: true, dryRun }, deps)
+    .catch((err) => refusal("WORKTREE_GIT_FAILED", errorText(err)));
+  if (!isRefusal(outcome)) {
+    if (dryRun) return { path, dryRun, wouldRemove: outcome.wouldRemove === true, branch: outcome.branch, merge: outcome.merge };
+    return { path, ...outcome };
+  }
+  const { SELF_CLEANUP_NEXT } = await import("./worktree-cleanup/ownership");
+  return {
+    path,
+    skipped: true,
+    ...(dryRun ? { dryRun, wouldRemove: false } : {}),
+    code: outcome.code,
+    blockers: outcome.blockers ?? [outcome.code],
+    reason: outcome.error,
+    next: SELF_CLEANUP_NEXT[outcome.code] ?? WORKTREE_HINTS[outcome.code] ?? "Leave this checkout in place for review.",
+  };
+}
+
 export async function removeAgentWorktree(
   caller: WorktreeCaller,
   input: RemoveWorktreeInput,
@@ -3729,7 +3847,11 @@ export async function removeAgentWorktree(
   }
   const managed = await managedWorkspaces(scope);
   let workspace: Workspace | undefined;
-  if (input.workspaceId) {
+  if (input.mine) {
+    // Never follow a caller-supplied link or a path containing ".." to a
+    // different folder. The creator was given the exact stored path.
+    workspace = managed.find((candidate) => candidate.cwd === input.path);
+  } else if (input.workspaceId) {
     workspace = managed.find((candidate) => candidate.id === input.workspaceId);
   } else if (input.path) {
     const wanted = await realpathOrResolve(input.path);
@@ -3739,6 +3861,11 @@ export async function removeAgentWorktree(
         break;
       }
     }
+  }
+  if (!workspace && input.mine) {
+    const notFound = refusal("WORKTREE_NOT_FOUND");
+    await auditRefusal(deps, caller, notFound, input, scope.repoCwd);
+    return notFound;
   }
   if (!workspace) {
     const id = input.workspaceId;
@@ -3794,6 +3921,7 @@ export async function removeAgentWorktree(
   const registrations = await listWorktreeRegistrations(scope.repoCwd).catch(() => [] as WorktreeRegistration[]);
   const ctx = newContext(scope, caller, deps, gate.preferences, registrations);
   const verdict = await verifyRemovable(ctx, workspace, {
+    mine: input.mine,
     checkMerge: true,
     fetch: true,
     scanProcesses: true,
@@ -3814,7 +3942,17 @@ export async function removeAgentWorktree(
     blockers: verdict.blockers,
   };
   if (input.dryRun) {
+    if (input.mine && !verdict.blockers.length) {
+      const mounted = await (deps.mountRefusal ?? mountRefusal)(workspace.cwd);
+      if (mounted) {
+        verdict.blockers.push("WORKTREE_MOUNT_INSIDE");
+        verdict.details.reason = mounted;
+      }
+    }
     await deps.audit({ ...auditBase, outcome: "dry-run" }).catch(() => undefined);
+    if (input.mine && verdict.blockers.length) {
+      return { ...(await refusalFromVerdict(ctx, verdict)), dryRun: true, wouldRemove: false };
+    }
     const item = verdictItem(ctx, verdict);
     return { ok: true, dryRun: true, wouldRemove: item.removable === true, ...item };
   }
@@ -3825,7 +3963,7 @@ export async function removeAgentWorktree(
   await deps.afterVerify?.();
 
   const target = workspace;
-  const deleteBranchWanted = input.deleteBranch ?? target.copyBranch!.mode !== "checkout";
+  const deleteBranchWanted = input.mine ? false : input.deleteBranch ?? target.copyBranch!.mode !== "checkout";
   let outcome: Record<string, unknown> | WorktreeRefusal;
   try {
     outcome = await withRepoLock(scope.repoCwd, () =>
@@ -3901,6 +4039,7 @@ async function changedWhileAside(
   realBefore: string,
   aside: string,
   before: string,
+  mine: boolean,
 ): Promise<string | null> {
   const { deps } = ctx;
   const regenerable = fingerprintRegenerable(aside, regenerableExtra(ctx, workspace));
@@ -3910,7 +4049,7 @@ async function changedWhileAside(
   const realAside = await realpathOrResolve(aside);
   const fresh: VerifyContext = {
     ...ctx,
-    runs: deps.listRuns().catch(() => []),
+    runs: deps.listRuns().catch(() => null),
     rendererTerminals: deps.listRendererTerminals().catch(() => null),
   };
   // The maker's quiet tab with its shell inside was judged by the check.
@@ -3927,8 +4066,25 @@ async function changedWhileAside(
   if (held !== false) return "a tab of it was opened while it was being removed, or the window did not answer, so it was put back";
   const processes = await deps.processesUnderCwd(realAside).catch(() => null);
   if (processes?.some((entry) => !(ownerPid !== null && entry.pid === ownerPid))) return "a process runs in it, so it was put back";
-  if (processUsageUnknown(processes) && process.platform !== "win32") {
+  if (processUsageUnknown(processes) && (mine || process.platform !== "win32")) {
     return "what runs in it could not be read, so it was put back; try again in a minute";
+  }
+  if (mine) {
+    const { caller } = ctx;
+    const { changedCheckout, otherWorkspaceUsing, studioUse } = await import("./worktree-cleanup/ownership");
+    const state = await deps.loadState();
+    const row = state.workspaces.find((candidate) => candidate.id === workspace.id);
+    const changed = await changedCheckout(workspace, row, aside);
+    if (changed) return changed;
+    const busy = await studioUse(deps, workspace, [realBefore, realAside]);
+    if (busy) return busy;
+    if (state.activeWorkspaceId === workspace.id || await otherWorkspaceUsing(state, workspace, [realBefore, realAside])) {
+      return "A workspace now uses this checkout. Studio put it back.";
+    }
+    if (!(await fresh.runs) || !(await fresh.rendererTerminals)) return "Studio could not recheck terminals and runs. It put the checkout back.";
+    if (!caller.paneId || await deps.sessionKey?.(caller.paneId) !== caller.sessionKey) {
+      return "The owning session changed. Studio put the checkout back.";
+    }
   }
   return null;
 }
@@ -3960,6 +4116,11 @@ async function removeLocked(
   const stillListed = latestState.workspaces.find((candidate) => candidate.id === workspace.id);
   if (!stillListed) {
     return { ok: true, removed: false, alreadyRemoved: true, workspaceId: workspace.id, path: workspace.cwd, branch };
+  }
+  if (input.mine) {
+    const { changedCheckout } = await import("./worktree-cleanup/ownership");
+    const changed = await changedCheckout(workspace, stillListed);
+    if (changed) return refusal("WORKTREE_CHANGED", changed);
   }
   // The row asked for must still be the only one at its folder: another row
   // there (a new worktree made in the folder of one removed outside Studio)
@@ -3997,10 +4158,12 @@ async function removeLocked(
     const recheckCtx: VerifyContext = {
       ...ctx,
       registrations: await listWorktreeRegistrations(repo).catch(() => [] as WorktreeRegistration[]),
-      runs: deps.listRuns().catch(() => []),
+      scope: { ...scope, state: latestState },
+      runs: deps.listRuns().catch(() => null),
       rendererTerminals: deps.listRendererTerminals().catch(() => null),
     };
     const again = await verifyRemovable(recheckCtx, stillListed, {
+      mine: input.mine,
       checkMerge: true,
       fetch: false,
       // A process started while the removal waited for the lock counts.
@@ -4014,7 +4177,8 @@ async function removeLocked(
       },
     });
     if (again.blockers.length || again.tip !== verdict.tip || !(again.proof || (verdict.givenUp && again.givenUp))) {
-      return refusal("WORKTREE_CHANGED", undefined, {
+      const reason = input.mine && again.blockers.length ? blockerMessage(again, again.blockers[0]) : undefined;
+      return refusal("WORKTREE_CHANGED", reason, {
         workspaceId: workspace.id,
         ...(again.blockers.length ? { blockers: again.blockers } : {}),
       });
@@ -4048,7 +4212,7 @@ async function removeLocked(
         archived = { path: done.dir, files: done.files, bytes: done.bytes };
         // A file written or a program started while the copy ran is in
         // neither the copy nor the check: all of it is checked again.
-        const changed = await changedWhileAside(recheckCtx, stillListed, realBefore, aside, before);
+        const changed = await changedWhileAside(recheckCtx, stillListed, realBefore, aside, before, false);
         if (changed) {
           archived = undefined;
           await fsp.rm(done.dir, { recursive: true, force: true }).catch(() => undefined);
@@ -4070,7 +4234,7 @@ async function removeLocked(
       removeOrphanDir: false,
       aside: {
         recheck: async (aside) =>
-          (await changedWhileAside(recheckCtx, stillListed, realBefore, aside, before)) ?? archiveFrom(aside),
+          (await changedWhileAside(recheckCtx, stillListed, realBefore, aside, before, input.mine === true)) ?? archiveFrom(aside),
       },
     });
     // Held links are listed apart from the message, which may be cut.

@@ -133,7 +133,7 @@ test("limits hold an automation back, say why, and the editor shows the worst ca
     await expect(card).toContainText("Monthly cap reached");
     await expect(card).toContainText("≈€17.20 $21.50 of its ≈€16.00 $20.00 cap");
     await expect(page.getByTestId("automation-health")).toContainText("of ≈€16.00 $20.00 cap");
-    await expect(card.getByRole("button", { name: "Fix with Cora" })).toHaveCount(0);
+    await expect(card.getByRole("button", { name: "Fix with agent" })).toHaveCount(0);
     await expect(page.getByTestId("automation-worst-case")).toContainText("about €16.00 $20.00 a month");
     await expect(page.getByText("≈€16.00 $20.00 a month", { exact: true })).toBeVisible();
     await shot(app, page, "cost-guard-cap");

@@ -627,9 +627,9 @@ export function resultCard(job: ScheduledJob, nowMs: number): ResultCard {
 
 const FIX_PROMPT_SUMMARY_CHARS = 800;
 
-/** A message for a new Cora chat about a failed run. It waits in the composer,
+/** A draft for a failed run. It waits in the composer,
  *  so the user reads it before anything happens. */
-export function fixWithCoraPrompt(job: ScheduledJob): string {
+export function draftAutomationFix(job: ScheduledJob): string {
   const rec = lastRecord(job);
   const summary = rec?.summary?.trim() ?? "";
   const clipped = summary.length > FIX_PROMPT_SUMMARY_CHARS ? `${summary.slice(0, FIX_PROMPT_SUMMARY_CHARS)}...` : summary;

@@ -21,6 +21,8 @@ export interface IndexedMessage {
 
 /** What a transcript says about its session; persisted between passes. */
 export interface TranscriptState {
+  /** The live pane renders Markdown, where indentation can be significant. */
+  preserveFormatting?: true;
   /** The id inside the transcript, when it carries one (Codex, Pi). */
   sessionId: string | null;
   cwd: string | null;
@@ -107,7 +109,8 @@ const INJECTED_BLOCK_RE = /^\s*(?:# AGENTS\.md instructions|# Chrome tabs:|# Fil
 const CONTROL_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
 
 /** Index form of a message: no control characters, tidy spacing, bounded. */
-export function cleanIndexText(raw: string): string {
+export function cleanIndexText(raw: string, preserveFormatting = false): string {
+  if (preserveFormatting) return raw.replace(CONTROL_RE, " ").trimEnd().slice(0, MAX_MESSAGE_CHARS);
   const text = raw
     .replace(CONTROL_RE, " ")
     .replace(/[ \t\f\v ]+/g, " ")
@@ -118,14 +121,14 @@ export function cleanIndexText(raw: string): string {
 }
 
 /** A prompt as the person typed it, without injected context; null if nothing is left. */
-export function cleanUserPrompt(raw: string): string | null {
+export function cleanUserPrompt(raw: string, preserveFormatting = false): string | null {
   const stripped = stripInjectedContext(
     raw.replace(EXTRA_WRAPPER_RE, " ").replace(/<\/?user_query>/gi, " "),
   );
   // sanitizeUserText also recognizes the bare caveat banner; it collapses
   // whitespace, so it only decides whether anything genuine is left.
   if (sanitizeUserText(stripped) === null) return null;
-  const text = cleanIndexText(stripped);
+  const text = cleanIndexText(stripped, preserveFormatting);
   return text ? text : null;
 }
 
@@ -177,7 +180,8 @@ function blockText(content: unknown, kinds: readonly string[], skipInjected = fa
     if (!isRecord(block) || typeof block.type !== "string" || !kinds.includes(block.type)) continue;
     const text = typeof block.text === "string" ? block.text : null;
     if (!text) continue;
-    if (skipInjected && INJECTED_BLOCK_RE.test(text)) continue;
+    if (skipInjected && (INJECTED_BLOCK_RE.test(text) ||
+        text === "</image>" && content.some(part => isRecord(part) && part.type === "input_image"))) continue;
     pieces.push(text);
   }
   return pieces.length > 0 ? pieces.join("\n\n") : null;
@@ -185,7 +189,7 @@ function blockText(content: unknown, kinds: readonly string[], skipInjected = fa
 
 function emitUser(state: TranscriptState, raw: string | null, at: number | null, emit: (m: IndexedMessage) => void): void {
   if (!raw) return;
-  const text = cleanUserPrompt(raw);
+  const text = cleanUserPrompt(raw, state.preserveFormatting);
   if (!text) return;
   noteFirstPrompt(state, text);
   noteStart(state, at);
@@ -194,7 +198,7 @@ function emitUser(state: TranscriptState, raw: string | null, at: number | null,
 
 function emitAssistant(state: TranscriptState, raw: string | null, at: number | null, emit: (m: IndexedMessage) => void): void {
   if (!raw) return;
-  const text = cleanIndexText(raw);
+  const text = cleanIndexText(raw, state.preserveFormatting);
   if (!text) return;
   noteStart(state, at);
   emit({ role: "assistant", text, at });
@@ -264,7 +268,10 @@ export const parseCodexLine: LineParser = (line, state, emit) => {
   const message = !meta && !context && line.includes('"response_item"') && line.includes('"type":"message"');
   if (!meta && !context && !message) return;
   const record = parseRecord(line);
-  if (!record) return;
+  if (record) parseCodexRecord(record, state, emit);
+};
+
+export function parseCodexRecord(record: JsonRecord, state: TranscriptState, emit: (message: IndexedMessage) => void): void {
   const payload = isRecord(record.payload) ? record.payload : null;
   if (!payload) return;
   if (record.type === "session_meta") {
@@ -302,7 +309,7 @@ export const parseCodexLine: LineParser = (line, state, emit) => {
   } else if (payload.role === "assistant") {
     emitAssistant(state, blockText(payload.content, ["output_text", "text"]), at, emit);
   }
-};
+}
 
 // ── Grok Build: ~/.grok/sessions/<folder>/<session>/chat_history.jsonl ────
 
@@ -378,49 +385,7 @@ export const parsePiLine: LineParser = (line, state, emit) => {
   }
 };
 
-// ── Cora: <codara home>/runs/<run>/run.json ────────────────────────────────
-
-export interface CoraRunTranscript {
-  runId: string;
-  workspaceId: string | null;
-  title: string | null;
-  model: string | null;
-  messages: IndexedMessage[];
-}
-
-/** A Cora chat as the run store saved it: its title and the chat's messages. */
-export function parseCoraRun(raw: string): CoraRunTranscript | null {
-  const record = parseRecord(raw);
-  if (!record) return null;
-  const runId = str(record.id);
-  if (!runId) return null;
-  const messages: IndexedMessage[] = [];
-  const human = Array.isArray(record.humanMessages) ? record.humanMessages : [];
-  for (const entry of human) {
-    if (!isRecord(entry) || typeof entry.message !== "string") continue;
-    const role = entry.author === "user" ? "user" : entry.author === "spark" ? "assistant" : null;
-    if (!role) continue;
-    const text = role === "user" ? cleanUserPrompt(entry.message) : cleanIndexText(entry.message);
-    if (!text) continue;
-    messages.push({ role, text, at: timestampOf(entry.createdAt) });
-  }
-  return {
-    runId,
-    workspaceId: str(record.workspaceId),
-    title: str(record.title) ? oneLine(String(record.title), TITLE_CHARS) : null,
-    model: str(record.chatModel),
-    messages,
-  };
-}
-
-/** The folder a Cora run started in, from the first record of its event log. */
-export function coraRunCwd(firstEventLine: string): string | null {
-  const record = parseRecord(firstEventLine);
-  const payload = record && isRecord(record.payload) ? record.payload : null;
-  return payload ? str(payload.cwd) : null;
-}
-
-export const LINE_PARSERS: Readonly<Record<Exclude<SessionSearchAgent, "cora" | "antigravity">, LineParser>> = {
+export const LINE_PARSERS: Readonly<Record<Exclude<SessionSearchAgent, "antigravity">, LineParser>> = {
   claude: parseClaudeLine,
   codex: parseCodexLine,
   grok: parseGrokLine,

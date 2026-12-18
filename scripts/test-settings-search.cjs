@@ -23,6 +23,8 @@ const read = (file) => fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
 // The Quick commands page lives with the rest of the feature.
 const QUICK_COMMANDS_PAGE = path.join(ROOT, "src", "renderer", "src", "quick-commands", "QuickCommandsSettings.tsx");
 // Settings › Accounts › Agent tools lives with the update feature.
+const PI_GOOGLE = path.join(ROOT, "src", "renderer", "src", "components", "settings", "PiGoogle.tsx");
+const SESSION_ACCOUNTS = path.join(ROOT, "src", "renderer", "src", "components", "settings", "SessionAccounts.tsx");
 const AGENT_TOOLS_SECTION = path.join(ROOT, "src", "renderer", "src", "components", "agent-cli-updates", "AgentToolsSection.tsx");
 // The Keybindings page body, with its reset row, lives with the shortcuts.
 const KEYBINDINGS_PAGE = path.join(ROOT, "src", "renderer", "src", "shortcuts", "KeybindingsSection.tsx");
@@ -200,10 +202,6 @@ async function main() {
     for (const row of renderedRows(read(path.join(COMPONENTS, "share", "SharedPagesSettings.tsx")))) {
       if (!findable("shared-pages", row.name)) missing.push(`shared-pages › ${row.name}`);
     }
-    const behavior = read(path.join(COMPONENTS, "capabilities", "BehaviorSection.tsx"));
-    for (const row of renderedRows(behavior)) {
-      if (!findable("capabilities", row.name)) missing.push(`capabilities › ${row.name}`);
-    }
     for (const file of CHROME_SECTION_FILES) {
       for (const row of renderedRows(read(path.join(COMPONENTS, "chrome", file)))) {
         if (!findable("browser", row.name)) missing.push(`browser › ${row.name} (${file})`);
@@ -218,8 +216,14 @@ async function main() {
     for (const row of renderedRows(read(path.join(COMPONENTS, "session-search", "SessionSearchSettings.tsx")))) {
       if (!findable("sessions", row.name)) missing.push(`sessions › ${row.name} (SessionSearchSettings.tsx)`);
     }
+    for (const row of renderedRows(read(SESSION_ACCOUNTS) + "\n" + read(PI_GOOGLE))) {
+      if (!findable("agents", row.name)) missing.push(`agents › ${row.name} (SessionAccounts.tsx)`);
+    }
     for (const row of renderedRows(read(AGENT_TOOLS_SECTION))) {
       if (!findable("agents", row.name)) missing.push(`agents › ${row.name} (AgentToolsSection.tsx)`);
+    }
+    for (const row of renderedRows(read(path.join(COMPONENTS, "settings", "PiProvidersSection.tsx")))) {
+      if (!findable("agents", row.name)) missing.push(`agents › ${row.name} (PiProvidersSection.tsx)`);
     }
     for (const row of launchArgsRows()) {
       if (!findable("agents", row.name)) missing.push(`agents › ${row.name} (LaunchArgsSection.tsx)`);
@@ -230,17 +234,13 @@ async function main() {
     assert.deepEqual(missing, [], `rows without a search entry:\n  ${missing.join("\n  ")}`);
   });
 
-  check("the auto-compact row, drawn by hand, is in the index", () => {
-    const behavior = read(path.join(COMPONENTS, "capabilities", "BehaviorSection.tsx"));
-    assert.match(behavior, />Auto-compact context at</);
-    assert.ok(findable("capabilities", "Auto-compact context at"));
-  });
-
-  check("the route order row, drawn by hand, is in the index", () => {
-    const behavior = read(path.join(COMPONENTS, "capabilities", "BehaviorSection.tsx"));
-    assert.match(behavior, />How Cora reaches models</);
-    assert.ok(findable("capabilities", "How Cora reaches models"));
-    assert.equal(top("openrouter order"), "How Cora reaches models");
+  check("Tools search reaches both supported pages and no retired pages", () => {
+    assert.deepEqual(CAPABILITY_PAGE_LABEL, { mcp: "MCP servers", skills: "Skills" });
+    for (const [tab, title] of Object.entries(CAPABILITY_PAGE_LABEL)) {
+      assert.ok(SETTINGS_SEARCH_INDEX.some((entry) => entry.capabilityTab === tab && entry.title === title));
+      assert.equal(top(title), title);
+    }
+    assert.ok(SETTINGS_SEARCH_INDEX.every((entry) => !entry.capabilityTab || entry.capabilityTab in CAPABILITY_PAGE_LABEL));
   });
 
   check("every index entry names something its page renders", () => {
@@ -265,6 +265,7 @@ async function main() {
     for (const row of renderedRows(read(path.join(COMPONENTS, "session-search", "SessionSearchSettings.tsx")))) rendered.sessions.add(row.name);
     for (const row of renderedRows(read(path.join(COMPONENTS, "settings", "SavedTerminalOutputRow.tsx")))) rendered.terminal.add(row.name);
     for (const row of renderedRows(read(path.join(COMPONENTS, "settings", "GpuDrawingRow.tsx")))) rendered.general.add(row.name);
+    for (const row of renderedRows(read(path.join(COMPONENTS, "settings", "PiProvidersSection.tsx")))) rendered.agents.add(row.name);
     for (const row of renderedRows(read(path.join(COMPONENTS, "feedback", "FeedbackAdminTokenRow.tsx")))) rendered.about.add(row.name);
     rendered["remote-access"] = new Set(
       renderedRows(read(path.join(COMPONENTS, "RemoteAccessSettings.tsx"))).map((row) => row.name),
@@ -277,6 +278,7 @@ async function main() {
     );
     for (const row of renderedRows(read(path.join(COMPONENTS, "cross-workspace", "CrossWorkspaceTerminalsSetting.tsx")))) rendered.agents.add(row.name);
     for (const row of launchArgsRows()) rendered.agents.add(row.name);
+    for (const row of renderedRows(read(SESSION_ACCOUNTS) + "\n" + read(PI_GOOGLE))) rendered.agents.add(row.name);
     // The Agent tools section names one row per tool from AGENT_CLI_LABELS.
     for (const row of renderedRows(read(AGENT_TOOLS_SECTION))) rendered.agents.add(row.name);
     const labels = read(path.join(ROOT, "src", "shared", "agent-cli-updates.ts"));
@@ -284,12 +286,7 @@ async function main() {
     assert.ok(toolLabels.includes("Claude Code") && toolLabels.includes("Pi"), "AGENT_CLI_LABELS read");
     for (const label of toolLabels) rendered.agents.add(label);
     rendered["quick-commands"] = new Set(renderedRows(read(QUICK_COMMANDS_PAGE)).map((row) => row.name));
-    rendered.capabilities = new Set([
-      ...renderedRows(read(path.join(COMPONENTS, "capabilities", "BehaviorSection.tsx"))).map((row) => row.name),
-      "Auto-compact context at",
-      "How Cora reaches models",
-      ...Object.values(CAPABILITY_PAGE_LABEL),
-    ]);
+    rendered.capabilities = new Set(Object.values(CAPABILITY_PAGE_LABEL));
     const cards = read(path.join(COMPONENTS, "AccountCards.tsx"));
     const families = read(path.join(ROOT, "src", "shared", "agent-families.ts"));
     const stale = [];
@@ -395,8 +392,6 @@ async function main() {
   check("each result names its page and section", () => {
     const glass = entries.find((entry) => entry.title === "Liquid glass");
     assert.deepEqual(entryLocation(glass), ["Appearance", "Glass"]);
-    const compact = entries.find((entry) => entry.title === "Auto-compact context at");
-    assert.deepEqual(entryLocation(compact), ["Capability Center", "Behavior"]);
     const mcp = entries.find((entry) => entry.title === "MCP servers");
     assert.deepEqual(entryLocation(mcp), ["Capability Center"]);
   });
@@ -405,10 +400,12 @@ async function main() {
     assert.equal(top("liquid glass"), "Liquid glass");
     assert.equal(top("glass blur"), "Blur");
     assert.equal(top("fringe"), "Fringe");
-    assert.equal(top("auto compact"), "Auto-compact context at");
     assert.equal(top("fast mode"), "Fast mode");
     assert.equal(top("connect to chrome"), "Connect to Chrome");
     assert.equal(top("codex flags"), "Codex flags");
+    assert.equal(top("google"), "Antigravity account");
+    assert.equal(top("google ai ultra"), "Google AI Ultra in Pi");
+    assert.equal(top("antigravity"), "Antigravity account");
     assert.equal(top("launch arguments"), "Startup flags");
     assert.equal(top("open links in"), "Open links in");
     assert.equal(top("restore sessions"), "Resume running agent sessions when Codara reopens");
@@ -417,6 +414,7 @@ async function main() {
     assert.equal(top("caffeinate"), "Keep awake");
     assert.equal(top("lid closed"), "Keep awake with the lid closed");
     assert.ok(rankOf("sleep", "Keep awake") >= 0 && rankOf("sleep", "Keep awake") <= 1);
+    assert.equal(top("browser tab sleep"), "Free memory from idle browser tabs");
     assert.ok(rankOf("notifications", "In-app toast") >= 0);
     assert.ok(rankOf("accounts", "Accounts") >= 0 || searchSettings("accounts").length > 0);
     assert.ok(searchSettings("runs").some((entry) => entry.tab === "runs"));
@@ -442,15 +440,15 @@ async function main() {
   check("partial words match from the start and inside a word", () => {
     assert.equal(top("liq"), "Liquid glass");
     assert.equal(top("vim"), "Vim mode");
-    assert.ok(rankOf("compact", "Auto-compact context at") >= 0);
+    assert.ok(rankOf("servers", "MCP servers") >= 0);
     assert.ok(rankOf("fetch", "Fetch remotes in the background") <= 1);
   });
 
   check("small typos still match", () => {
     assert.equal(top("liqiud glass"), "Liquid glass");
     assert.equal(top("notifcation sound"), "Sound");
-    assert.equal(top("auto compcat"), "Auto-compact context at");
-    assert.equal(top("autocompact"), "Auto-compact context at");
+    assert.equal(top("mcp servres"), "MCP servers");
+    assert.equal(top("mcpservers"), "MCP servers");
     assert.equal(top("vim mdoe"), "Vim mode");
   });
 

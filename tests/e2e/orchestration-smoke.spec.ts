@@ -1,9 +1,10 @@
 import { test, expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { mkdtemp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, readdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stubPanes } from "./fixtures/inert-panes";
 
 test("autopilot runs from a selected markdown plan", async () => {
   // Manual-fallback plan → pause → notes → resume → the TEST plays the worker
@@ -11,7 +12,7 @@ test("autopilot runs from a selected markdown plan", async () => {
   // settles the attempt once it parses) → review + cycle completion. The whole
   // loop crosses several poll boundaries, so give it a generous budget.
   test.setTimeout(120_000);
-  const { userDataDir, workspaceDir } = await prepareElectronWorkspace("spark-agent-e2e-");
+  const { root, userDataDir, workspaceDir } = await prepareElectronWorkspace("spark-agent-e2e-");
 
   let app: ElectronApplication | null = null;
   try {
@@ -22,10 +23,17 @@ test("autopilot runs from a selected markdown plan", async () => {
         // Pin every home override the app honors: a shell inside the dev app
         // exports SPARK_HOME_DIR, which outranks SPARK_USER_DATA_DIR and would
         // point this instance at the user's real ~/.codarastudio state.
+        HOME: join(userDataDir, "fixture-home"),
+        USERPROFILE: join(userDataDir, "fixture-home"),
+        XDG_CONFIG_HOME: join(userDataDir, "fixture-home", ".config"),
+        CLAUDE_CONFIG_DIR: join(userDataDir, "fixture-home", ".claude"),
+        CODEX_HOME: join(userDataDir, "fixture-home", ".codex"),
+        PI_CODING_AGENT_DIR: join(userDataDir, "pi-agent"),
         SPARK_USER_DATA_DIR: userDataDir,
         CODARA_HOME_DIR: userDataDir,
         SPARK_HOME_DIR: userDataDir,
         SPARK_SKIP_LEGACY_MIGRATION: "1",
+        CODARA_E2E_SEED_TERMINAL: "0",
         // Throwaway user-data dir → no Pi subscription auth → the manager
         // produces no decision, and manual fallback turns that into one
         // deterministic "manual" worker task whose pane is a plain shell:
@@ -40,15 +48,11 @@ test("autopilot runs from a selected markdown plan", async () => {
     });
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.getByText("Cora", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("workspace").first()).toBeVisible();
 
     const runId = await startPlanRun(page, workspaceDir);
-    await openRunChat(page);
-    // Wait until the worker attempt is actually live so Stop issues a pause
-    // signal to it — sendPauseSignals only signals active workers. (Not
-    // prompt_ready: the launch path clears final-report.json between
-    // prompt_ready and launching, which would swallow the report we write.)
+    // The launcher clears final-report.json between prompt_ready and launching.
+    // Wait until it can no longer erase the report we write.
     await expect
       .poll(
         async () => {
@@ -61,11 +65,6 @@ test("autopilot runs from a selected markdown plan", async () => {
       )
       .toBe(true);
 
-    // While a worker is live, the composer offers the force-stop control (its
-    // click would KILL the pty — forcePauseRun has no graceful ESC path — and
-    // a manual-fallback run has no manager to relaunch the task afterwards, so
-    // we assert its presence without clicking it).
-    await expect(page.getByRole("button", { name: "Stop Cora" })).toBeVisible();
 
     // Play the worker: write its final report (partial). The launch driver
     // polls final-report.json every 750ms and settles the attempt once it
@@ -109,20 +108,14 @@ test("autopilot runs from a selected markdown plan", async () => {
       (option) => option.id === "accept_manual_report",
     )!;
 
-    // Deterministic force-pause/resume coverage on the REAL functions before
-    // the verdict lands: forcePauseRun parks the run (abandoning question
-    // OWNERSHIP but not the question message) and the composer's Resume button
-    // drives resumeRun back to a running state. The escalation question must
-    // survive the round trip.
-    await page.evaluate(async (id) => {
-      const spark = (window as unknown as { spark: any }).spark;
-      await spark.orchestration.forcePauseRun(id);
-    }, runId);
+    // Archived transcripts have no controls. Use the same IPC as the runner
+    // and check the fresh question after resumption.
+    await page.evaluate((id) => window.spark.orchestration.forcePauseRun(id), runId);
     await expectRunEvent(page, runId, "run.force_paused", 15_000);
     await expect
       .poll(async () => (await readOnlyRun(userDataDir)).status, { timeout: 15_000 })
       .toBe("paused");
-    await page.getByRole("button", { name: "Resume", exact: true }).click();
+    await page.evaluate((runId) => window.spark.orchestration.resumeRun({ runId }), runId);
     await expectRunEvent(page, runId, "run.resumed", 15_000);
     // Resume re-drives the review stage, which cannot act on a manual report
     // and RE-escalates: a fresh human-review question replaces the one whose
@@ -152,7 +145,7 @@ test("autopilot runs from a selected markdown plan", async () => {
     // (user-message-resume.ts) declines to resume it. The same note sent while
     // the run was still PAUSED would resume the run itself — sending into a
     // paused run IS resuming it now — which is why it is filed here rather than
-    // before the Resume click it would otherwise race.
+    // before resuming the run.
     await page.evaluate(async (id) => {
       const spark = (window as unknown as { spark: any }).spark;
       await spark.orchestration.addRunMessage({
@@ -218,11 +211,12 @@ test("autopilot runs from a selected markdown plan", async () => {
     expect(report.status).toBe("partial");
   } finally {
     await app?.close();
+    await rm(root, { recursive: true });
   }
 });
 
-test("spark chat renders as a workbench tab", async () => {
-  const { userDataDir } = await prepareElectronWorkspace("spark-agent-layout-e2e-");
+test("a native chat opens in its own tab beside a shell on compact screens", async () => {
+  const { root, userDataDir } = await prepareElectronWorkspace("spark-agent-layout-e2e-");
 
   let app: ElectronApplication | null = null;
   try {
@@ -233,22 +227,30 @@ test("spark chat renders as a workbench tab", async () => {
         // Pin every home override the app honors: a shell inside the dev app
         // exports SPARK_HOME_DIR, which outranks SPARK_USER_DATA_DIR and would
         // point this instance at the user's real ~/.codarastudio state.
+        HOME: join(userDataDir, "fixture-home"),
+        USERPROFILE: join(userDataDir, "fixture-home"),
+        XDG_CONFIG_HOME: join(userDataDir, "fixture-home", ".config"),
+        CLAUDE_CONFIG_DIR: join(userDataDir, "fixture-home", ".claude"),
+        CODEX_HOME: join(userDataDir, "fixture-home", ".codex"),
+        PI_CODING_AGENT_DIR: join(userDataDir, "pi-agent"),
         SPARK_USER_DATA_DIR: userDataDir,
         CODARA_HOME_DIR: userDataDir,
         SPARK_HOME_DIR: userDataDir,
         SPARK_SKIP_LEGACY_MIGRATION: "1",
+        CODARA_E2E_SEED_TERMINAL: "0",
       },
     });
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 900, height: 747 });
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.getByText("Cora", { exact: true }).first()).toBeVisible();
-
-    // A fresh workspace seeds one draft chat tab (titled "New chat" until a run
-    // promotes it) plus the terminals tab. The chat entry point is now a
-    // renameable chat tab, not the fixed "Cora" label the old layout used.
-    await expect(page.getByRole("tab", { name: /New chat/ })).toBeVisible();
+    await stubPanes(app);
+    const launcher = page.getByRole("region", { name: "Start a session" });
+    await launcher.getByRole("button", { name: "Open shell" }).click();
     await expect(page.getByRole("tab", { name: /terminals/ })).toBeVisible();
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    await launcher.getByRole("button", { name: "Codex", exact: true }).click();
+    await expect(page.getByRole("textbox", { name: "Message Codex" })).toBeVisible();
+    await expect(page.locator('[role="tab"][data-tab-id]')).toHaveCount(2);
     // The rail header button's accessible name is "Explorer <workspace name>";
     // a bare /Explorer/ regex also matches the Refresh/Reveal icon buttons.
     // At this 900px compact viewport the right rail starts collapsed and is
@@ -259,11 +261,12 @@ test("spark chat renders as a workbench tab", async () => {
     await expect(page.getByRole("button", { name: "Explorer workspace" })).toBeVisible();
   } finally {
     await app?.close();
+    await rm(root, { recursive: true });
   }
 });
 
 test("settings dialog saves default terminal, OpenRouter, commit, and inline settings", async () => {
-  const { userDataDir } = await prepareElectronWorkspace("spark-agent-settings-e2e-");
+  const { root, userDataDir } = await prepareElectronWorkspace("spark-agent-settings-e2e-");
   const piAuthDir = join(userDataDir, "pi-agent");
   await mkdir(piAuthDir, { recursive: true });
   await writeFile(
@@ -301,10 +304,17 @@ test("settings dialog saves default terminal, OpenRouter, commit, and inline set
         // Pin every home override the app honors: a shell inside the dev app
         // exports SPARK_HOME_DIR, which outranks SPARK_USER_DATA_DIR and would
         // point this instance at the user's real ~/.codarastudio state.
+        HOME: join(userDataDir, "fixture-home"),
+        USERPROFILE: join(userDataDir, "fixture-home"),
+        XDG_CONFIG_HOME: join(userDataDir, "fixture-home", ".config"),
+        CLAUDE_CONFIG_DIR: join(userDataDir, "fixture-home", ".claude"),
+        CODEX_HOME: join(userDataDir, "fixture-home", ".codex"),
+        PI_CODING_AGENT_DIR: join(userDataDir, "pi-agent"),
         SPARK_USER_DATA_DIR: userDataDir,
         CODARA_HOME_DIR: userDataDir,
         SPARK_HOME_DIR: userDataDir,
         SPARK_SKIP_LEGACY_MIGRATION: "1",
+        CODARA_E2E_SEED_TERMINAL: "0",
         // The test saves an OpenRouter key. Keep the OS keychain out of it:
         // the key stays in plain text, as on a system without encryption.
         CODARA_DISABLE_KEYCHAIN: "1",
@@ -355,15 +365,17 @@ test("settings dialog saves default terminal, OpenRouter, commit, and inline set
     await expect(page.getByText("No OpenAI account yet.")).toBeVisible();
     await expect(page.getByText("ChatGPT Plus / Pro", { exact: true })).toHaveCount(0);
     await expect(page.getByText("Claude Pro / Max", { exact: true })).toHaveCount(0);
-    // The runtime explainer, then "How switching works", which says per
-    // provider what a switch reaches.
-    await expect(page.getByText(/Each account keeps its own private sign-in/)).toBeVisible();
+    const piAccounts = page.getByText(/Pi can follow Studio.*Claude Code, Codex and Grok accounts/);
+    await expect(piAccounts).toHaveCount(0);
     await clickAttached(page.getByRole("button", { name: "How switching works" }));
+    await expect(piAccounts).toBeVisible();
+    await expect(piAccounts).toContainText("Gemini in Pi uses a separate Google AI Ultra connection");
+    await expect(piAccounts).toContainText("Antigravity’s login signs it out across this computer");
     await expect(page.getByText(/Running Claude Code sessions switch on their next request/)).toBeVisible();
     await expect(page.getByText(/New Codex sessions use the new account/)).toBeVisible();
     // The fake OAuth strings deliberately cannot pass the current provider
     // probe. The empty states above prove the legacy login is not adopted, without
-    // pretending these synthetic credentials are a live Cora connection.
+    // pretending these synthetic credentials are a live subscription.
     const serializedSubscriptionStatus = await page.evaluate(async () => {
       const spark = (window as unknown as { spark: any }).spark;
       return JSON.stringify(await spark.piSubscriptions.status());
@@ -400,8 +412,7 @@ test("settings dialog saves default terminal, OpenRouter, commit, and inline set
     await page.getByLabel("OPENROUTER API KEY").fill("test-openrouter-key");
     await page.getByLabel("Inline edit and commit model").fill("test/settings-model");
     await clickAttached(page.getByLabel("Commit message model"));
-    // A big-tier roster model under its vendor group header: proves the picker
-    // offers the full Cora worker roster with the Cora-style grouped layout.
+    // The commit picker groups the available models by provider.
     await clickAttached(page.getByRole("option", { name: "Claude Fable 5" }));
     await clickButton(page, "Save");
     await expect(page.getByRole("dialog", { name: "Settings" })).toBeHidden();
@@ -434,7 +445,10 @@ test("settings dialog saves default terminal, OpenRouter, commit, and inline set
     // adapts to the pane instead. Its shell must also paint without the SVG
     // lens/full-screen blur combination that made opening and typing visibly
     // trail the pointer.
-    const capabilityOpenLatencyMs = await page.getByRole("button", { name: "Tools, skills and memory" }).evaluate((button) => new Promise<number>((resolve) => {
+    const tools = page.getByRole("region", { name: "Start a session" })
+      .getByRole("button", { name: "MCP & skills" });
+    await expect(tools).toBeVisible();
+    const capabilityOpenLatencyMs = await tools.evaluate((button) => new Promise<number>((resolve) => {
       const startedAt = performance.now();
       const observer = new MutationObserver(() => {
         if (!document.querySelector("[data-agent-capabilities-surface]")) return;
@@ -491,61 +505,12 @@ test("settings dialog saves default terminal, OpenRouter, commit, and inline set
     await page.getByRole("button", { name: "Close", exact: true }).click();
   } finally {
     await app?.close();
-  }
-});
-
-test("runs can be deleted from the run list inline", async () => {
-  const { userDataDir, workspaceDir } = await prepareElectronWorkspace("spark-agent-delete-run-e2e-");
-
-  let app: ElectronApplication | null = null;
-  try {
-    app = await electron.launch({
-      args: ["."],
-      env: {
-        ...process.env,
-        // Pin every home override the app honors: a shell inside the dev app
-        // exports SPARK_HOME_DIR, which outranks SPARK_USER_DATA_DIR and would
-        // point this instance at the user's real ~/.codarastudio state.
-        SPARK_USER_DATA_DIR: userDataDir,
-        CODARA_HOME_DIR: userDataDir,
-        SPARK_HOME_DIR: userDataDir,
-        SPARK_SKIP_LEGACY_MIGRATION: "1",
-      },
-    });
-    const page = await app.firstWindow();
-    await page.waitForLoadState("domcontentloaded");
-
-    // A run only needs to EXIST to be deleted; createRun seeds one without
-    // engaging the autopilot (no manager call, no worker spawn).
-    await seedChatRun(page, workspaceDir);
-
-    // Runs are now deleted inline from the chat-history popover (header button
-    // "Open chat history") with a two-step arm/confirm on each row, replacing
-    // the old DELETE RUN / CONFIRM DELETE run-list buttons.
-    await clickAttached(page.getByRole("button", { name: "Open chat history" }));
-    const deleteChat = page.getByRole("button", { name: "Delete chat", exact: true });
-    await expect(deleteChat).toBeVisible({ timeout: 10_000 });
-    // dispatchEvent, not click(): the popover rows re-render on run-store sync
-    // ticks, so a real click's actionability wait ("stable" check) can detach
-    // and retry forever. A dispatched click skips the stability wait; React's
-    // delegated onClick handles it identically.
-    await deleteChat.dispatchEvent("click");
-    const confirmDelete = page.getByRole("button", { name: "Confirm delete chat", exact: true });
-    await expect(confirmDelete).toBeVisible({ timeout: 10_000 });
-    await confirmDelete.dispatchEvent("click");
-    await expect(page.getByText("No chats yet")).toBeVisible({ timeout: 10_000 });
-
-    const runsDir = join(userDataDir, "runs");
-    await expect
-      .poll(async () => (await readdir(runsDir).catch(() => [])).length, { timeout: 10_000 })
-      .toBe(0);
-  } finally {
-    await app?.close();
+    await rm(root, { recursive: true });
   }
 });
 
 test("run uses the latest selected plan text instead of reusing old worker tasks", async () => {
-  const { userDataDir, workspaceDir } = await prepareElectronWorkspace("spark-agent-plan-refresh-e2e-");
+  const { root, userDataDir, workspaceDir } = await prepareElectronWorkspace("spark-agent-plan-refresh-e2e-");
 
   let app: ElectronApplication | null = null;
   try {
@@ -556,10 +521,17 @@ test("run uses the latest selected plan text instead of reusing old worker tasks
         // Pin every home override the app honors: a shell inside the dev app
         // exports SPARK_HOME_DIR, which outranks SPARK_USER_DATA_DIR and would
         // point this instance at the user's real ~/.codarastudio state.
+        HOME: join(userDataDir, "fixture-home"),
+        USERPROFILE: join(userDataDir, "fixture-home"),
+        XDG_CONFIG_HOME: join(userDataDir, "fixture-home", ".config"),
+        CLAUDE_CONFIG_DIR: join(userDataDir, "fixture-home", ".claude"),
+        CODEX_HOME: join(userDataDir, "fixture-home", ".codex"),
+        PI_CODING_AGENT_DIR: join(userDataDir, "pi-agent"),
         SPARK_USER_DATA_DIR: userDataDir,
         CODARA_HOME_DIR: userDataDir,
         SPARK_HOME_DIR: userDataDir,
         SPARK_SKIP_LEGACY_MIGRATION: "1",
+        CODARA_E2E_SEED_TERMINAL: "0",
         SPARK_ENABLE_MANUAL_FALLBACK: "1",
         SPARK_NO_SHELL_INTEGRATION: "1",
       },
@@ -567,46 +539,24 @@ test("run uses the latest selected plan text instead of reusing old worker tasks
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
 
-    await startPlanRun(page, workspaceDir);
-    await waitForRunCount(userDataDir, 1);
+    const firstId = await startPlanRun(page, workspaceDir);
+    await expectWorkerPlan(page, firstId, "Build the first autonomous manager loop.");
 
     await writeFile(join(workspaceDir, "PLAN.md"), "# Plan\n\nBuild a one file HTML calculator.\n", "utf8");
-    // startPlanRun re-reads PLAN.md from disk on each call, exactly as the
-    // explorer's "Run plan" flow does, so the second run picks up the rewrite.
-    await startPlanRun(page, workspaceDir);
-    const latest = await waitForRunWithPlanText(userDataDir, "Build a one file HTML calculator.");
-
-    expect(latest.plans[0].rawContent).toContain("Build a one file HTML calculator.");
-    expect(latest.workerTasks[0].description).toContain("Build a one file HTML calculator.");
-
-    const promptPath = latest.workerAttempts[0].promptPath;
-    expect(promptPath && existsSync(promptPath)).toBeTruthy();
-    if (!promptPath) throw new Error("Missing prompt path");
-    const prompt = await readFile(promptPath, "utf8");
-    // The worker prompt embeds the plan text under "## TASK" / "## STEP
-    // CONTEXT" sections (the old "PROJECT PLAN SNAPSHOT" block is gone).
-    expect(prompt).toContain("## TASK");
-    expect(prompt).toContain("Build a one file HTML calculator.");
+    const secondId = await startPlanRun(page, workspaceDir);
+    expect(secondId).not.toBe(firstId);
+    await expectWorkerPlan(page, secondId, "Build a one file HTML calculator.");
   } finally {
     await app?.close();
+    await rm(root, { recursive: true });
   }
 });
 
-// REMOVED: "OpenRouter manager can plan Claude and Codex worker tasks".
-// That test drove the manager through a fake OpenRouter HTTP server
-// (SPARK_OPENROUTER_* env + a strict-structured-output endpoint plus the
-// unsupported-model fallback). Cora no longer has an HTTP manager backend,
-// claude / codex / pi are all local CLI/runtime backends with no mockable
-// endpoint, so the fixture has nothing left to point at. The equivalent
-// end-to-end manager planning contract is covered by
-// tests/e2e/pi-manager-live-smoke.spec.ts (opt-in via
-// CODARA_E2E_PI_MANAGER_LIVE=1, real subscription auth).
-
-async function prepareElectronWorkspace(prefix: string): Promise<{ userDataDir: string; workspaceDir: string }> {
+async function prepareElectronWorkspace(prefix: string): Promise<{ root: string; userDataDir: string; workspaceDir: string }> {
   const root = await mkdtemp(join(tmpdir(), prefix));
   const userDataDir = join(root, "user-data");
   const workspaceDir = join(root, "workspace");
-  await mkdir(userDataDir, { recursive: true });
+  await mkdir(join(userDataDir, "fixture-home"), { recursive: true });
   await mkdir(workspaceDir, { recursive: true });
   await writeFile(join(workspaceDir, "README.md"), "# E2E workspace\n", "utf8");
   await writeFile(join(workspaceDir, "PLAN.md"), "# Plan\n\nBuild the first autonomous manager loop.\n", "utf8");
@@ -630,7 +580,7 @@ async function prepareElectronWorkspace(prefix: string): Promise<{ userDataDir: 
     ),
     "utf8",
   );
-  return { userDataDir, workspaceDir };
+  return { root, userDataDir, workspaceDir };
 }
 
 async function clickButton(page: Page, name: string): Promise<void> {
@@ -648,12 +598,7 @@ async function clickAttached(locator: Locator): Promise<void> {
   await locator.dispatchEvent("click");
 }
 
-// The old "Selected plan file" chip + "RUN" button were replaced by a
-// chat-first flow: runs start either by typing into the composer or by
-// right-clicking a plan file in the explorer ("Run plan"). The explorer path
-// reads the file and hands it to window.spark.orchestration.startAutopilot
-// (see App.handleRunPlan). We drive that same entry point directly so these
-// tests exercise the real orchestrator without depending on the removed UI.
+// Exercise the compatibility API directly. Archived plans now open read-only.
 async function startPlanRun(page: Page, workspaceDir: string): Promise<string> {
   return page.evaluate(async (cwd) => {
     const spark = (window as unknown as { spark: any }).spark;
@@ -673,15 +618,6 @@ async function startPlanRun(page: Page, workspaceDir: string): Promise<string> {
     });
     return run.id as string;
   }, workspaceDir);
-}
-
-// Bring a run's chat tab forward so its composer, worker terminals, and node
-// graph mount (mirrors handleRunPlan → handleSelectRun). Run-backed chat tabs
-// are all labelled with the fixed CHAT_TAB_LABEL ("Cora") in App.tsx.
-async function openRunChat(page: Page): Promise<void> {
-  const tab = page.getByRole("tab", { name: "Cora" });
-  await expect(tab).toBeAttached();
-  await tab.dispatchEvent("click");
 }
 
 // Orchestration events no longer render inline in the run view; they live in
@@ -725,21 +661,6 @@ function fixtureWorkerReport(status: "complete" | "partial"): Record<string, unk
   };
 }
 
-// A run only needs to exist to appear in (and be deleted from) the chat
-// history; createRun seeds one without engaging the autopilot.
-async function seedChatRun(page: Page, cwd: string): Promise<void> {
-  await page.evaluate(async (workspaceCwd) => {
-    const spark = (window as unknown as { spark: any }).spark;
-    await spark.orchestration.createRun({
-      workspaceId: "ws-e2e",
-      workspaceName: "workspace",
-      cwd: workspaceCwd,
-      title: "Delete me",
-    });
-  }, cwd);
-  await expect(page.getByRole("tab", { name: "Cora" })).toBeVisible({ timeout: 10_000 });
-}
-
 async function readOnlyRun(userDataDir: string): Promise<{
   status: string;
   autopilot?: { status: string };
@@ -769,63 +690,15 @@ async function readOnlyRun(userDataDir: string): Promise<{
   return JSON.parse(raw);
 }
 
-async function waitForRunCount(
-  userDataDir: string,
-  count: number,
-): Promise<Array<{
-  createdAt: string;
-  plans: Array<{ rawContent?: string }>;
-  workerTasks: Array<{ description: string }>;
-  workerAttempts: Array<{ promptPath?: string }>;
-}>> {
-  await expect
-    .poll(async () => {
-      const runs = await readRuns(userDataDir);
-      const latest = runs.at(-1);
-      return runs.length === count && latest?.workerAttempts?.[0]?.promptPath ? count : runs.length;
-    }, { timeout: 10_000 })
-    .toBe(count);
-  return readRuns(userDataDir);
-}
-
-async function readRuns(userDataDir: string): Promise<Array<{
-  createdAt: string;
-  plans: Array<{ rawContent?: string }>;
-  workerTasks: Array<{ description: string }>;
-  workerAttempts: Array<{ promptPath?: string }>;
-}>> {
-  const runsDir = join(userDataDir, "runs");
-  const entries = await readdir(runsDir).catch(() => []);
-  const runs = (
-    await Promise.all(
-      entries.map(async (entry) => {
-        try {
-          return JSON.parse(await readFile(join(runsDir, entry, "run.json"), "utf8"));
-        } catch {
-          return null;
-        }
-      }),
-    )
-  ).filter(Boolean);
-  return runs.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-}
-
-async function waitForRunWithPlanText(
-  userDataDir: string,
-  text: string,
-): Promise<{
-  createdAt: string;
-  plans: Array<{ rawContent?: string }>;
-  workerTasks: Array<{ description: string }>;
-  workerAttempts: Array<{ promptPath?: string }>;
-}> {
-  await expect
-    .poll(async () => {
-      const run = (await readRuns(userDataDir)).find((item) => item.plans[0]?.rawContent?.includes(text));
-      const promptPath = run?.workerAttempts[0]?.promptPath;
-      const prompt = promptPath && existsSync(promptPath) ? await readFile(promptPath, "utf8") : "";
-      return Boolean(run?.workerTasks[0]?.description?.includes(text) && prompt.includes(text));
-    }, { timeout: 10_000 })
-    .toBe(true);
-  return (await readRuns(userDataDir)).find((item) => item.plans[0]?.rawContent?.includes(text))!;
+async function expectWorkerPlan(page: Page, runId: string, text: string): Promise<void> {
+  const readRun = () => page.evaluate((id) => window.spark.orchestration.getRun(id), runId);
+  await expect.poll(async () => (await readRun())?.workerAttempts[0]?.promptPath, { timeout: 10_000 }).toBeTruthy();
+  const run = await readRun();
+  expect(run?.plans[0].rawContent).toContain(text);
+  expect(run?.workerTasks[0].description).toContain(text);
+  const promptPath = run?.workerAttempts[0].promptPath;
+  if (!promptPath) throw new Error("Missing prompt path");
+  const prompt = await readFile(promptPath, "utf8");
+  expect(prompt).toContain("## TASK");
+  expect(prompt).toContain(text);
 }

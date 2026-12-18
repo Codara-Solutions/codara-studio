@@ -20,6 +20,7 @@ const NEEDS_YOU_KINDS: ReadonlySet<NotifyKind> = new Set([
   "automation.blocked",
   "worktree.setup-approval",
   "session.relay",
+  "git.actions-approval",
 ]);
 
 const FAILED_KINDS: ReadonlySet<NotifyKind> = new Set([
@@ -27,18 +28,26 @@ const FAILED_KINDS: ReadonlySet<NotifyKind> = new Set([
   "terminal.agent.failed",
   "automation.failed",
   "git.ci-failed",
+  "git.actions-failed",
 ]);
 
 const DONE_KINDS: ReadonlySet<NotifyKind> = new Set([
   "run.complete",
   "terminal.agent.done",
   "automation.finished",
+  "git.actions-complete",
 ]);
 
 export type NotifyState = "needs-you" | "failed" | "done" | "info";
 
 export function isNeedsYouKind(kind: NotifyKind): boolean {
   return NEEDS_YOU_KINDS.has(kind);
+}
+
+export function signInKey(entry: Pick<NotifyEvent, "kind" | "signInAccount" | "approval">): string | null {
+  const account = entry.signInAccount;
+  return entry.kind === "terminal.agent.needs-input" && !entry.approval && typeof account === "string" && account
+    ? account : null;
 }
 
 export function notifyState(kind: NotifyKind): NotifyState {
@@ -97,7 +106,7 @@ const AGENT_STATUS = /\s+(?:[\u2014\u2013-]\s+)?(?:finished\b.*|needs (?:you|inp
 // terminal, Cora for runs, the automation loop for automations. Null when a
 // title names no agent (a bare "Agent" from an unknown runtime).
 export function agentOf(event: Pick<NotifyEvent, "kind" | "title">): { id: string; label: string } | null {
-  if (event.kind.startsWith("run.")) return { id: "cora", label: "Cora runs" };
+  if (event.kind.startsWith("run.")) return { id: "cora", label: "Plan runs" };
   if (event.kind.startsWith("automation.")) return { id: "automations", label: "Automations" };
   if (!event.kind.startsWith("terminal.agent.")) return null;
   const head = (event.title || "").split(" \u00b7 ")[0].trim();
@@ -208,12 +217,16 @@ export function countCenter(
   let unread = 0;
   let needsYou = 0;
   let notable = 0;
+  const logins = new Set<string>();
   // History is out of every count: only the main list asks for anything.
   for (const entry of list) {
     if (entry.read || !isCurrent(entry, now, isGone)) continue;
     unread += 1;
-    if (countsAsNeedsYou(entry, live, now, isGone)) needsYou += 1;
-    else if (countsAsNotable(entry, live, now, isGone)) notable += 1;
+    if (countsAsNeedsYou(entry, live, now, isGone)) {
+      const login = signInKey(entry);
+      if (!login || !logins.has(login)) needsYou += 1;
+      if (login) logins.add(login);
+    } else if (countsAsNotable(entry, live, now, isGone)) notable += 1;
   }
   return { unread, needsYou, notable };
 }

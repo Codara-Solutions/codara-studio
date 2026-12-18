@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import {
   APP_THEME_IDS,
+  DEFAULT_AGENT_WORKTREE_LIMIT,
   DEFAULT_AUTOSAVE_DELAY_MS,
   DEFAULT_GIT_AUTO_FETCH_INTERVAL_MINUTES,
   DEFAULT_TOAST_DURATION_MS,
@@ -14,6 +15,7 @@ import {
   EDITOR_WORD_WRAP_VALUES,
   LEGACY_DEFAULT_INLINE_AUTOCOMPLETE_MODEL_IDS,
   LINK_OPEN_TARGETS,
+  MARKDOWN_STYLES,
   MARKUP_OPEN_MODES,
   type AppPreferences,
   type EditorThemeId,
@@ -26,6 +28,7 @@ import {
 } from "@shared/types";
 import { normalizeBrowserDefaultZoom, normalizeBrowserZoomScope } from "@shared/browser-zoom";
 import { normalizeKeepAwakeMode } from "@shared/keep-awake";
+import { normalizePiSessionProfileId } from "@shared/pi-session-account";
 import { normalizeQuickCommands, normalizeTerminalRightClick } from "@shared/quick-commands";
 import { normalizeAgentHibernationMinutes, normalizeAgentHibernationWorkspaces } from "@shared/agent-hibernation";
 import { RELAY_SENDER_MAX_CHARS } from "@shared/session-relay";
@@ -295,6 +298,7 @@ function normalize(
       typeof src.notificationsDnd === "boolean"
         ? src.notificationsDnd
         : DEFAULT_PREFERENCES.notificationsDnd,
+    selectedWorkspaceIconOnly: src.selectedWorkspaceIconOnly === true,
     glassEffects:
       typeof src.glassEffects === "boolean"
         ? src.glassEffects
@@ -310,6 +314,7 @@ function normalize(
       typeof src.keepRunningInBackground === "boolean"
         ? src.keepRunningInBackground
         : DEFAULT_PREFERENCES.keepRunningInBackground,
+    piSessionProfileId: normalizePiSessionProfileId(src.piSessionProfileId),
     agentCliAutoUpdate:
       typeof src.agentCliAutoUpdate === "boolean"
         ? src.agentCliAutoUpdate
@@ -367,6 +372,7 @@ function normalize(
     markupOpenMode: (MARKUP_OPEN_MODES as readonly unknown[]).includes(src.markupOpenMode)
       ? (src.markupOpenMode as MarkupOpenMode)
       : DEFAULT_PREFERENCES.markupOpenMode,
+    markdownStyle: MARKDOWN_STYLES.find(style => style === src.markdownStyle) ?? DEFAULT_PREFERENCES.markdownStyle,
     copyBranchSetupCommandByRepo: normalizeStringMap(
       src.copyBranchSetupCommandByRepo,
     ),
@@ -376,6 +382,12 @@ function normalize(
       typeof src.agentWorktreesEnabled === "boolean"
         ? src.agentWorktreesEnabled
         : DEFAULT_PREFERENCES.agentWorktreesEnabled,
+    agentWorktreeLimit:
+      typeof src.agentWorktreeLimit === "number" &&
+      Number.isSafeInteger(src.agentWorktreeLimit) &&
+      src.agentWorktreeLimit >= 0
+        ? src.agentWorktreeLimit
+        : DEFAULT_AGENT_WORKTREE_LIMIT,
     agentsMayRemoveUserWorktrees:
       typeof src.agentsMayRemoveUserWorktrees === "boolean"
         ? src.agentsMayRemoveUserWorktrees
@@ -436,6 +448,8 @@ function normalize(
       typeof src.gitAutoFetchEnabled === "boolean"
         ? src.gitAutoFetchEnabled
         : DEFAULT_PREFERENCES.gitAutoFetchEnabled,
+    githubLiveEvents: src.githubLiveEventsChosen === true && src.githubLiveEvents === true,
+    ...(src.githubLiveEventsChosen === true ? { githubLiveEventsChosen: true } : {}),
     gitAutoFetchIntervalMinutes: normalizeAutoFetchInterval(src.gitAutoFetchIntervalMinutes),
     notifyTeammatePushes:
       typeof src.notifyTeammatePushes === "boolean"
@@ -555,6 +569,7 @@ export async function setPreference<K extends PrefKey>(
     ...current,
     [key]: value,
     ...(key === "machinesEnabled" ? { machinesEnabledChosen: true } : {}),
+    ...(key === "githubLiveEvents" ? { githubLiveEventsChosen: true } : {}),
     ...(key === "usageForecast" ? { usageForecastChosen: true } : {}),
   });
   cache = next;

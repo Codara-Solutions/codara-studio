@@ -24,9 +24,8 @@ import { defaultSchema, type Options as SanitizeSchema } from "rehype-sanitize";
 // seen by the sanitizer. Mermaid is likewise unaffected: it is intercepted at
 // the `code` component via the `language-mermaid` class (preserved by the
 // `language-*` allowance) and rendered from the code's text content, not from
-// raw HTML. Relative/anchor/root-relative img+link refs pass through cleanly,
-// so the preview's custom `a`/`img` components still resolve them to file://
-// URLs and the Share packager can inline them.
+// raw HTML. Relative image and link references pass through for the preview
+// and Share packager to resolve against the document.
 export const markdownSanitizeSchema: SanitizeSchema = {
   ...defaultSchema,
   protocols: {

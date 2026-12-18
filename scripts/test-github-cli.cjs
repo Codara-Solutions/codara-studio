@@ -230,10 +230,10 @@ async function main() {
         reviewDecision: "CHANGES_REQUESTED",
         mergeStateStatus: "BLOCKED",
         statusCheckRollup: [
-          { __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" },
-          { __typename: "CheckRun", status: "COMPLETED", conclusion: "FAILURE" },
-          { __typename: "CheckRun", status: "IN_PROGRESS", conclusion: null },
-          { __typename: "StatusContext", state: "SUCCESS" },
+          { __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" },
+          { __typename: "CheckRun", name: "build", status: "COMPLETED", conclusion: "FAILURE" },
+          { __typename: "CheckRun", name: "bad\nname", status: "IN_PROGRESS", conclusion: null },
+          { __typename: "StatusContext", context: "lint", state: "SUCCESS" },
         ],
       };
       const { adapter, calls } = fakeAdapter(github, [
@@ -250,7 +250,9 @@ async function main() {
         updatedAt: "2026-07-30T08:15:00Z",
         reviewDecision: "CHANGES_REQUESTED",
         mergeStateStatus: "BLOCKED",
-        checks: { total: 4, successful: 2, failed: 1, pending: 1 },
+        checks: { total: 4, successful: 2, failed: 1, pending: 1, rows: [
+          { name: "build", state: "failed" }, { name: "test", state: "passed" }, { name: "lint", state: "passed" },
+        ] },
       });
       assert.equal(calls[0].args[0], "pr");
       assert.equal(calls[0].args[1], "view");

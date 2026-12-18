@@ -7,7 +7,8 @@
 import { shareableKind } from "@shared/share";
 import { packageHtmlPage, type AssetReader, type PackagedPage, type RemoteFetcher } from "./inline";
 import { renderMarkdownDocument, type MermaidRenderer } from "./markdown";
-import { basenameOf, dirnameOf, isAbsoluteFsPath, isInsideDir } from "./paths";
+import { allowedRootsFor, basenameOf } from "./paths";
+export { allowedRootsFor } from "./paths";
 
 export interface ShareSource {
   path: string;
@@ -25,18 +26,6 @@ export interface PackageDeps {
   /** Downloads CDN files; without it they are only reported. */
   remote?: RemoteFetcher;
   renderMermaid?: MermaidRenderer;
-}
-
-// Local files a page may embed: its own folder and the workspace it is in.
-// A file outside every workspace embeds from its own folder only.
-export function allowedRootsFor(path: string, workspaceRoots: readonly string[]): string[] {
-  if (!isAbsoluteFsPath(path)) return [];
-  const roots = [dirnameOf(path)];
-  const workspace = workspaceRoots
-    .filter((root) => isAbsoluteFsPath(root) && isInsideDir(root, path))
-    .sort((a, b) => b.length - a.length)[0];
-  if (workspace) roots.push(workspace);
-  return roots;
 }
 
 export async function packageForShare(source: ShareSource, deps: PackageDeps): Promise<PackagedShare> {

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { MachineAttachment } from "@shared/machines";
 import { parseManualAgentStartupCommand } from "../manual-agent-startup";
 import { shQuote } from "./connections";
 
@@ -153,13 +154,29 @@ function execScript(command: string): string {
   return `sh -c ${shQuote(`PATH="$PATH:${EXTRA_PATH}"; export PATH; ${command}`)}`;
 }
 
+function detachedSession(session: MachineAttachment): string {
+  if (typeof session.name !== "string" || !/^codara-[A-Za-z0-9_-]{1,64}$/.test(session.name) ||
+      !Number.isSafeInteger(session.createdAt) || session.createdAt <= 0 || session.createdAt % 1000 !== 0) {
+    throw new Error("Invalid machine session.");
+  }
+  // A name can be reused. Match the creation time and require zero other
+  // clients immediately before attaching, including on a later reconnect.
+  const expected = shQuote(`${session.name} ${session.createdAt / 1000} 0`);
+  return `${TMUX} list-sessions -F '#{session_name} #{session_created} #{session_attached}' 2>/dev/null | grep -Fxq ${expected}`;
+}
+
 /** Run over an exec channel: exits 0 when the pane has a live agent session. */
-export function buildRemoteAgentProbe(paneId: string): string {
+export function buildRemoteAgentProbe(paneId: string, session?: MachineAttachment): string {
+  if (session) return execScript(detachedSession(session));
   return `${execScript(`${TMUX} has-session -t ${sessionTarget(paneId)}`)} >/dev/null 2>&1`;
 }
 
 /** Typed into a plain shell pane whose agent session is alive (a restored pane). */
-export function buildRemoteAgentAttach(paneId: string): string {
+export function buildRemoteAgentAttach(paneId: string, session?: MachineAttachment): string {
+  if (session) {
+    return execScript(`if ${detachedSession(session)}; then exec ${TMUX} attach-session -t ${shQuote("=" + session.name)}; ` +
+      `else echo "This session ended or is already open elsewhere."; fi`);
+  }
   return `${TMUX} ${TMUX_OPTIONS} \\; attach-session -t ${sessionTarget(paneId)}`;
 }
 

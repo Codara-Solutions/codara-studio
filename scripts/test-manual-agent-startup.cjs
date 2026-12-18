@@ -31,14 +31,13 @@ async function main() {
     for (const unsafe of ["codex --yolo; touch marker", "codex --yolo $(whoami)", "codex --unknown"]) {
       assert.equal(parseManualAgentStartupCommand(unsafe), null);
     }
-    // A handoff's first prompt: one quoted argument after `--`, only at the end.
-    const note = "Read the handoff note C:\\Users\\A B\\.codarastudio\\session-handoffs\\n.md first. Then continue.";
-    const prompted = parseManualAgentStartupCommand(`claude --dangerously-skip-permissions --session-id abc-123 -- '${note}'`);
-    assert.deepEqual(prompted?.childArgv.slice(-2), ["--", note]);
-    assert.equal(parseManualAgentStartupCommand(`codex --yolo -- '${note}'`)?.runtime, "codex");
-    assert.equal(parseManualAgentStartupCommand(`grok --yolo --session-id abc -- '${note}'`)?.runtime, "grok");
+    const prompt = "Check the report in C:\\Users\\A B\\reports\\week.md before editing.";
+    const prompted = parseManualAgentStartupCommand(`claude --dangerously-skip-permissions --session-id abc-123 -- '${prompt}'`);
+    assert.deepEqual(prompted?.childArgv.slice(-2), ["--", prompt]);
+    assert.equal(parseManualAgentStartupCommand(`codex --yolo -- '${prompt}'`)?.runtime, "codex");
+    assert.equal(parseManualAgentStartupCommand(`grok --yolo --session-id abc -- '${prompt}'`)?.runtime, "grok");
     assert.equal(
-      formatManualAgentStartup(prompted, "/usr/bin/claude", "bash").endsWith(`'--' '${note}'`),
+      formatManualAgentStartup(prompted, "/usr/bin/claude", "bash").endsWith(`'--' '${prompt}'`),
       true,
       "the prompt is quoted again for the pane's shell, as one word",
     );

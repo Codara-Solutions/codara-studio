@@ -1,6 +1,6 @@
 // The Catch-up panel's wiring: the store (catch-up.ts) on the terminal
 // notifier's report feed while the setting is on, its calls, and the
-// "changed" ping, which goes out only when a turn ended or Got it was pressed.
+// "changed" ping when new highlights or reports arrive or the user acts.
 // Got it also writes the session's record under workspace-data/<ws>/catch-up.
 // Explain more sends one line to the agent (createAgentPaneDelivery), never a
 // key that interrupts; codara_catch_up_read reads the caller's own notes.
@@ -10,21 +10,41 @@ import { join } from "node:path";
 import { catchUpOpenQuestions, type CatchUpPane } from "@shared/catch-up";
 import { catchUpExplainRefusal, catchUpExplainUndelivered } from "@shared/catch-up-notes";
 import { codaraHome } from "./codara-home";
-import { CATCH_UP_FILE, CatchUpStore, parseCatchUpNoteRefs, parseCatchUpSeen, type CatchUpExplainResult } from "./catch-up";
+import { CATCH_UP_FILE, CatchUpStore, parseCatchUpNoteRefs, parseCatchUpSeen, type CatchUpExplainResult, type CatchUpStoreDeps } from "./catch-up";
 import { logMain } from "./file-log";
 import type { IpcHandle } from "./ipc";
 import { AGENT_SESSION_QUIET_INPUT_MS } from "./agent-sessions";
+import { subscribeSessionBinds } from "./agent-session-registry";
+import { antigravityPaneConversation } from "./antigravity-cli";
 import { leaveInPaneMailbox } from "./pane-mailbox-live";
 import { createAgentPaneDelivery, createAgentPaneTyper } from "./ci-agent-nudge";
 import { activeWindow } from "./notify/deliver";
-import { provideCatchUpRead } from "./preview-tools/catch-up";
+import { provideCatchUpPin, provideCatchUpRead } from "./preview-tools/catch-up";
 import * as pty from "./pty-manager";
 import { loadPreferences, onPreferenceChange } from "./preferences-store";
-import { noteTerminalUserInput, onTerminalAgentReport, terminalAgentHibernationEvidence } from "./terminal-agent-notify";
+import { noteTerminalUserInput, onTerminalAgentReport, onTerminalAgentTurnEnded, onTerminalPaneRemoved, terminalAgentHibernationEvidence, type TerminalNotifyPaneEntry } from "./terminal-agent-notify";
 import { foregroundProcessGroup } from "./terminal-foreground";
 import { workspaceDataDir, workspaceDataRoot } from "./workspace-data";
 
 let store: CatchUpStore | null = null;
+let messages: CatchUpStoreDeps["messages"];
+
+/** Reuse the same pane-verified, local transcript reader as chat. */
+export function provideCatchUpMessages(reader: NonNullable<CatchUpStoreDeps["messages"]>): void {
+  messages = reader;
+}
+
+export function syncCatchUpPanes(workspaceId: string, entries: readonly TerminalNotifyPaneEntry[]): void {
+  store?.sync(workspaceId, entries);
+}
+
+export function catchUpInboxCollected(...args: Parameters<CatchUpStore["inboxCollected"]>): void {
+  store?.inboxCollected(...args);
+}
+
+export function catchUpInboxSent(...args: Parameters<CatchUpStore["inboxSent"]>): void {
+  store?.inboxSent(...args);
+}
 
 const deliver = createAgentPaneDelivery({
   mailbox: leaveInPaneMailbox,
@@ -44,6 +64,7 @@ const deliver = createAgentPaneDelivery({
  * otherwise one paste and Enter, never a key that interrupts.
  */
 async function explainInPane(paneId: string, line: string): Promise<string | null> {
+  if (pty.hibernationSessionInfo(paneId)?.remote) return "Ask the agent in Terminal on its machine.";
   const refusalNow = (): string | null =>
     catchUpExplainRefusal(terminalAgentHibernationEvidence(paneId), pty.hasSession(paneId), Date.now(), AGENT_SESSION_QUIET_INPUT_MS);
   const refusal = refusalNow();
@@ -56,6 +77,14 @@ async function explainInPane(paneId: string, line: string): Promise<string | nul
   return sent ? null : catchUpExplainUndelivered(refusalNow(), unsure);
 }
 
+export function catchUpInput(paneId: string, data: string): void {
+  store?.input(paneId, data);
+}
+
+export function catchUpRevision(paneId: string): void {
+  void store?.refresh(paneId);
+}
+
 /** The user closed a pane (pty:dispose). */
 export function forgetCatchUpPane(paneId: string): void {
   store?.forget(paneId);
@@ -64,7 +93,16 @@ export function forgetCatchUpPane(paneId: string): void {
 export function registerCatchUpIpc(handle: IpcHandle): void {
   store = new CatchUpStore({
     file: join(codaraHome(), CATCH_UP_FILE),
-    subscribe: onTerminalAgentReport,
+    conversation: antigravityPaneConversation,
+    messages: (paneId, runtime, sessionId) => messages?.(paneId, runtime, sessionId) ?? Promise.resolve(null),
+    subscribe: (listener) => {
+      const reports = onTerminalAgentReport(listener);
+      const turns = onTerminalAgentTurnEnded(({ paneId, message }) => void store?.refresh(paneId, message));
+      // Cold restore can publish the layout before the CLI binds its transcript.
+      const binds = subscribeSessionBinds(({ paneId, active }) => { if (active) void store?.refresh(paneId); });
+      const removed = onTerminalPaneRemoved(forgetCatchUpPane);
+      return () => { reports(); turns(); binds(); removed(); };
+    },
     changed: (workspaceId) => {
       const win = activeWindow();
       if (!win || win.webContents.isDestroyed()) return;
@@ -84,6 +122,9 @@ export function registerCatchUpIpc(handle: IpcHandle): void {
     log: (line) => logMain("catch-up", line),
   });
   const live = store;
+  handle("catchUp:resultFile", async (_event, workspaceId: unknown, cwd: unknown, name: unknown, preview: unknown, paneId?: unknown) =>
+    (await import("./session-result-file-live")).readSessionResult(workspaceId, cwd, name, preview, paneId));
+  provideCatchUpPin((...args) => live.pin(...args));
   provideCatchUpRead((paneId, sessionId) => live.readNotes(paneId, sessionId));
   void loadPreferences()
     .then((prefs) => live.setEnabled(prefs.catchUpPanel !== false))
@@ -91,9 +132,11 @@ export function registerCatchUpIpc(handle: IpcHandle): void {
   onPreferenceChange((key, prefs) => {
     if (key === "catchUpPanel") live.setEnabled(prefs.catchUpPanel !== false);
   });
-  handle("catchUp:list", async (_event, workspaceId: unknown): Promise<CatchUpPane[]> =>
-    typeof workspaceId === "string" ? live.list(workspaceId) : [],
-  );
+  handle("catchUp:list", async (_event, workspaceId: unknown, paneId?: unknown): Promise<CatchUpPane[]> => {
+    if (typeof workspaceId !== "string") return [];
+    if (typeof paneId === "string") await live.refreshVisible(workspaceId, paneId);
+    return live.list(workspaceId);
+  });
   // Every pane whose last report left a question open, for the Agents tab
   // and the rail; empty while the setting is off.
   handle("catchUp:openQuestions", async (): Promise<Record<string, string>> => catchUpOpenQuestions(live.list()));

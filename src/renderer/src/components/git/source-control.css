@@ -1,6 +1,6 @@
 /* Source Control's text tab strip (DESIGN.md, "Source Control"): VS Code's
    panel tabs in Studio's tokens. The selected tab is ink with an accent rule
-   under it; the others rest on --muted. Counts are quiet text on a soft fill. */
+   under it. The GitHub count is reserved for failing checks. */
 .scm-tabs {
   position: relative;
   container-type: inline-size;
@@ -54,10 +54,6 @@
 }
 
 .scm-tab-count {
-  min-width: 16px;
-  padding: 0 5px;
-  border-radius: 8px;
-  background: var(--hover-strong);
   color: var(--muted);
   font-size: 10.5px;
   font-weight: 500;
@@ -66,39 +62,132 @@
   text-align: center;
 }
 
-.scm-tab-short {
-  display: none;
+.scm-tab[data-tab="github"] .scm-tab-count,
+.scm-pr [data-check="failed"], .scm-check [data-check="failed"] {
+  color: var(--danger);
 }
 
-/* A narrow rail: tighter tabs and "PR" for Pull request, so all four fit. */
-@container (max-width: 300px) {
+.scm-pr [data-check="passed"], .scm-check [data-check="passed"] {
+  color: var(--ok);
+}
+
+.scm-pr [data-check="pending"], .scm-check [data-check="pending"] {
+  color: var(--warn);
+}
+
+@container (max-width: 310px) {
   .scm-tab {
     gap: 4px;
     padding: 0 5px;
     font-size: 11.5px;
   }
-
-  .scm-tab-long {
-    display: none;
-  }
-
-  .scm-tab-short {
-    display: inline;
-  }
 }
 
-/* The narrowest rails (down to 196px): the counts step aside (each tab still
-   says its count to a screen reader and in its name), so all four stay on
-   screen. */
-@container (max-width: 260px) {
+@container (max-width: 255px) {
   .scm-tab {
     gap: 3px;
     padding: 0 4px;
   }
+}
 
+/* On the narrowest rails the accessible names keep their counts. */
+@container (max-width: 216px) {
   .scm-tab-count {
     display: none;
   }
+}
+
+.scm-pr, .scm-tools, .scm-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 11.5px/1.45 var(--font-sans);
+  color: var(--muted);
+}
+
+.scm-tools {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 5px 8px;
+}
+
+.scm-pr, .scm-tools button {
+  appearance: none;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-control);
+  text-align: left;
+  padding: 4px 7px;
+}
+
+.scm-pr {
+  margin: 0 6px;
+  width: calc(100% - 12px);
+}
+
+.scm-tools button {
+  font: inherit;
+  color: inherit;
+}
+
+.scm-tools button[aria-pressed] {
+  flex: 1;
+  text-align: center;
+}
+
+.scm-tools .scm-review-staged {
+  color: var(--ink-dim);
+  border: 1px solid var(--rule-strong);
+}
+
+.scm-tools button[aria-pressed=true] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.scm-pr:hover, .scm-tools button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.scm-pr:focus-visible, .scm-tools button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.scm-overlap {
+  color: var(--warn);
+  overflow-wrap: anywhere;
+}
+
+.scm-truncate {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.scm-checks {
+  max-height: 165px;
+  overflow-y: auto;
+}
+
+.scm-check {
+  padding: 5px 2px;
+  color: var(--ink-dim);
+}
+
+.scm-check [data-check] {
+  text-transform: capitalize;
+}
+
+@container (max-width: 82px) {
+  .scm-unpublished { display: none; }
+}
+
+@container (max-width: 54px) {
+  .scm-synced { display: none; }
 }
 
 /* Quiet text that acts, inside a sentence or under a list. */
@@ -138,6 +227,60 @@
 
 .scm-tabpanel[hidden] {
   display: none;
+}
+
+.scm-recovery {
+  padding: 0 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.scm-recovery-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.scm-recovery-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  border: none;
+  border-radius: 4px;
+  padding: 0;
+  background: transparent;
+  color: var(--ink-dim);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+}
+
+.scm-recovery-toggle:hover {
+  color: var(--ink);
+}
+
+.scm-recovery-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.scm-recovery-list {
+  padding: 2px 2px 6px 18px;
+  line-height: 1.45;
+}
+
+.scm-recovery-row {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid var(--rule-soft);
+}
+
+.scm-recovery-path {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 /* The two halves of the Commit button. The panel's focus ring is an outer
@@ -199,7 +342,7 @@
 .scm-row:hover {
   background: var(--hover);
 }
-.scm-row:focus-visible {
+.scm-row:focus-visible, .scm-branch-trigger:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 1px var(--accent);
 }
@@ -262,11 +405,37 @@
   white-space: nowrap;
 }
 
+.scm-repo-branch {
+  min-width: 0;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scm-repo-menu .spark-menu-item > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.scm-repo-menu,
+.scm-branch-menu {
+  width: max(248px, var(--anchored-trigger-width));
+  max-width: calc(100vw - 16px);
+  max-height: min(420px, var(--anchored-menu-room, 420px));
+  overscroll-behavior: contain;
+}
+
 .scm-repo-menu {
-  position: absolute;
-  top: 26px;
-  left: 8px;
-  z-index: 200;
+  overflow-y: auto;
+}
+
+.scm-branch-menu {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--radius-popover, 12px);
 }
 
 .scm-repo-note {
@@ -320,6 +489,8 @@
    adding room. */
 .scm-own-commit {
   position: relative;
+  /* The commit actions popover must paint above the translucent history labels. */
+  z-index: 1;
   isolation: isolate;
 }
 
@@ -332,4 +503,41 @@
   background: var(--group-surface);
   box-shadow: var(--group-shadow);
   pointer-events: none;
+}
+
+/* Keep the 32px line, with the controls 2px inside the raised surface.
+   The branch icon keeps its 12px offset from the panel's left edge. */
+.scm-branch-row {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 7px 0 1px 6px;
+}
+
+.scm-branch-trigger {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px 0 6px;
+  border: none;
+  border-radius: var(--radius-control);
+  border-top-left-radius: calc(var(--radius-surface) - 2px);
+  background: transparent;
+  color: var(--ink-dim);
+  cursor: default;
+  text-align: left;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.scm-branch-trigger:disabled {
+  opacity: 0.6;
+}
+
+.scm-branch-trigger:enabled:hover,
+.scm-branch-trigger[aria-expanded="true"] {
+  background: var(--hover);
 }

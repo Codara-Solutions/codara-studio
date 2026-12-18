@@ -83,10 +83,12 @@ import { processStartTime, SESSION_LOSS_KILL_AFTER_MS, SOCKET_WAIT_MS, spawnDeta
 import { sleepingAgentPanes } from "./agent-hibernation";
 import { agentProcessForPane, createCodexSessionTracker } from "./codex-session-tracker";
 import { createPiSessionTracker } from "./pi-session-tracker";
+import { setInboxPiRefresh } from "./session-inbox-live";
 import { listProcessesWithCommands } from "./owned-process-tree";
 import { defaultPersonalCodexHomeDir } from "./orchestration/codex-cli-account-profiles";
 import {
   activeTerminalAgentPaneIds,
+  codexAgentRevision,
   manualTerminalPaneIds,
   noteCodexNotifyInstalled,
   noteHostResume,
@@ -913,9 +915,7 @@ function ensureTray(): void {
 let updaterModCached: typeof import("./auto-updater") | undefined;
 
 function registerUpdaterAfterFirstPaint(windowForEvents: BrowserWindow): void {
-  // Dev builds load the module too: registerAutoUpdater itself skips update
-  // CHECKS when unpackaged but still opens the SSE stream, whose git-push
-  // webhook events drive instant fetches for git triggers.
+  // Dev builds exercise the restart gate without checking the release feed.
   void import("./auto-updater")
     .then((updater) => {
       updaterModCached = updater;
@@ -936,13 +936,10 @@ function createWindow(): void {
     backgroundColor: "#0e0d0b",
     title: "Codara Studio",
     icon: windowIcon,
-    // `titleBarStyle: "hidden"` removes the OS-painted frame so we can draw
-    // our own chrome. We used to pair this with `titleBarOverlay` to paint
-    // native min/max/close buttons on Windows, but those live in native-
-    // pixel space and don't scale with renderer zoom — at lower zoom the
-    // gear button slid underneath them. Custom HTML buttons in WindowChrome
-    // share the renderer's zoom space, so collisions can't happen.
-    titleBarStyle: process.platform === "win32" ? "hidden" : undefined,
+    // WindowChrome draws the Linux and Windows controls in the tab row so
+    // they zoom with Settings. macOS keeps its native traffic lights.
+    titleBarStyle: "hidden",
+    ...(process.platform === "darwin" ? { trafficLightPosition: { x: 12, y: 10 } } : {}),
     webPreferences: {
       preload: join(__dirname, "../preload/index.js"),
       // The e2e suite alone opts its workspaces into a first terminal (see
@@ -1571,6 +1568,10 @@ app.whenReady().then(async () => {
     console.warn("[main] hook RPC failed to start:", err);
   }
 
+  // A quit during startup needs the restore preference as soon as the
+  // session registry is loaded, even before there is a window to close.
+  await loadPreferences().catch(() => undefined);
+
   // Pane → session-identity registry, fed by SessionStart hook events. Must
   // be initialized (persisted map loaded) BEFORE the hook watcher below
   // replays its boot backlog, so backlog records merge newest-wins against
@@ -1607,11 +1608,6 @@ app.whenReady().then(async () => {
   } catch (err) {
     console.warn("[main] hook watcher failed to start:", err);
   }
-
-  // Warm the async preferences cache so the window `close` handler can read
-  // keepRunningInBackground synchronously via getPreferenceCached(). Awaited
-  // (best-effort) so the value is live before the window can be closed.
-  await loadPreferences().catch(() => undefined);
 
   createWindow();
   startServers();
@@ -1824,7 +1820,10 @@ app.whenReady().then(async () => {
   // from the fetcher above: that one keeps local git state fresh, this one
   // decides what is worth telling the user about.
   void import("./github-push-watch")
-    .then((m) => m.startGitHubPushWatch({ isOnline: () => net.isOnline() }))
+    .then((m) => {
+      app.once("will-quit", m.stopGitHubPushWatch);
+      return m.startGitHubPushWatch({ isOnline: () => net.isOnline() });
+    })
     .catch((err) => {
       logMain("github-push-watch", `failed to start: ${String(err)}`);
     });
@@ -1912,24 +1911,6 @@ app.whenReady().then(async () => {
       await startScheduler();
     } catch (err) {
       console.warn("[main] scheduler failed to start:", err);
-    }
-    try {
-      // Cora Board. Purely event-driven: when cards are queued on a chat's
-      // board and that chat's manager is idle, the nudge hands them to the
-      // manager. Deliberately does nothing at boot — like the queue above, a
-      // restart is not consent to start agents; still-queued cards are picked
-      // up on the next board change or user interaction.
-      //
-      // ORDERING IS LOAD-BEARING: this must start AFTER every recovery pass
-      // above (manager-turn recovery, settled-run completion, restart pause,
-      // direct-run recovery, scheduler, queue reconcile). The nudge treats a
-      // run's first event of the session as a board check; started earlier,
-      // recovery's own status events would count as that first event and turn
-      // a restart into consent to nudge idle runs with queued cards.
-      const { startBoardNudge } = await import("./orchestration/board-nudge");
-      await startBoardNudge();
-    } catch (err) {
-      console.warn("[main] board nudge failed to start:", err);
     }
   })();
 
@@ -2066,7 +2047,9 @@ const codexSessionTracker = createCodexSessionTracker({
     return pty.resourceSnapshot().sessions
       .filter((session) => manual.has(session.id) && !session.remote)
       .map((session) => ({ paneId: session.id, pid: session.pid,
-        generationId: session.generationId, nativeCodexProfileId: pty.nativeCodexProfileId(session.id) }));
+        generationId: session.generationId, inputRevision: pty.inputRevision(session.id),
+        agentRevision: codexAgentRevision(session.id),
+        nativeCodexProfileId: pty.nativeCodexProfileId(session.id) }));
   },
 });
 
@@ -2078,6 +2061,7 @@ const piSessionTracker = createPiSessionTracker({
       .map((session) => ({ paneId: session.id, pid: session.pid, generationId: session.generationId }));
   },
 });
+setInboxPiRefresh(piSessionTracker.refresh);
 
 // Electron does NOT await async before-quit listeners, so everything after the
 // first await would race process teardown — dropping the final flushAllStores()
@@ -2247,10 +2231,12 @@ app.on("before-quit", (event) => {
       ]);
       if (censusDeadline) clearTimeout(censusDeadline);
       const live = processes ? new Map<string, string>() : null;
+      const inspected = new Set<string>();
       if (processes && live) {
         const manual = manualTerminalPaneIds();
         for (const session of pty.resourceSnapshot().sessions) {
           if (!manual.has(session.id) || session.remote) continue;
+          inspected.add(session.id);
           const agent = agentProcessForPane(session.pid, processes);
           if (agent) live.set(session.id, agent.runtime);
         }
@@ -2258,7 +2244,7 @@ app.on("before-quit", (event) => {
         // sessions too: the relaunch restore must bring them back.
         for (const [paneId, runtime] of sleepingAgentPanes()) live.set(paneId, runtime);
       }
-      snapshotAgentSessionsForQuit(live);
+      snapshotAgentSessionsForQuit(live, getPreferenceCached("restoreAgentSessions") ? inspected : undefined);
       if (live) signalRendererBeforeQuit([...live.keys()]);
       await flushAgentSessionRegistry();
       // Each pane's output, saved as it stands now. Not awaited: the writes

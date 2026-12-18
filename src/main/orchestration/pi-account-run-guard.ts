@@ -10,7 +10,7 @@ const TERMINAL_ATTEMPT_STATUSES = new Set<
 >(["succeeded", "failed", "timed_out", "cancelled"]);
 
 export const PI_ACCOUNT_IN_USE_MESSAGE =
-  "This account is still in use by an active Cora run or worker. Finish or cancel that work before deleting it.";
+  "This account is still in use by an active plan or worker. Finish or cancel that work before deleting it.";
 
 export function runOwnsActivePiAccountProfile(
   run: RunState,

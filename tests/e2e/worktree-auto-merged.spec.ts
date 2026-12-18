@@ -186,7 +186,8 @@ test("a merged worktree with nothing left in it leaves on its own; what holds on
   const { app, page } = await launch(world);
   try {
     const row = (id: string) => page.locator(`[data-workspace-id="${id}"]`).first();
-    await expect(page.getByRole("button", { name: /^\+ New terminal/ }).first()).toBeVisible({ timeout: 30_000 });
+    const shell = page.getByRole("region", { name: "Start a session" }).getByRole("button", { name: "Open shell" });
+    await expect(shell).toBeVisible({ timeout: 30_000 });
 
     // Nothing left in it: gone, with its branch, and a toast that says why.
     await expect
@@ -202,10 +203,10 @@ test("a merged worktree with nothing left in it leaves on its own; what holds on
     expect(existsSync(join(notes, "todo.txt"))).toBe(true);
 
     // Open a terminal in the workspace on screen, then leave it: its tab holds it.
-    await page.getByRole("button", { name: /^\+ New terminal/ }).first().click();
+    await shell.click();
     await expect(page.locator(".xterm").first()).toBeVisible({ timeout: 30_000 });
     await row("ws-repo").click();
-    await expect(page.getByRole("button", { name: /^\+ New terminal/ }).first()).toBeVisible({ timeout: 30_000 });
+    await expect(shell).toBeVisible({ timeout: 30_000 });
 
     // A workspace not opened this session whose saved layout holds an editor
     // tab is held too, though nothing in main can see that. It merges only now,
@@ -253,7 +254,7 @@ test("a merged worktree with nothing left in it leaves on its own; what holds on
     await row("ws-tabbed").click();
     await page.locator(".xterm").first().click();
     await page.keyboard.press(process.platform === "darwin" ? "Meta+W" : "Control+W");
-    await expect(page.getByRole("button", { name: /^\+ New terminal/ }).first()).toBeVisible({ timeout: 15_000 });
+    await expect(shell).toBeVisible({ timeout: 15_000 });
     await row("ws-repo").click();
     // A saved layout of nothing but a plain shell holds nothing either.
     await saveLayout(page, "ws-cold", [{ id: "t2", kind: "terminal", title: "shell", root: { kind: "leaf", paneId: "pane-sample" } }]);

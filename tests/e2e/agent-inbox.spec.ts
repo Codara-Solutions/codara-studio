@@ -4,13 +4,14 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { APP_THEME_IDS } from "../../src/shared/types";
 
 // The Agents tab as an inbox (after T3 Code) against a throwaway Codara
 // home. Main's per-pane activity, the pull request watcher and GitHub are
 // stood in for from the main process, so the rows are a fixed, realistic day
 // with no real agent, account or network: every row under its heading
-// (Needs you, Working, Done, Settled), each row's icon in its workspace's
-// colour, hover actions, the menu, settle with undo, one-click merge into a
+// (Needs you, Working, Done, Settled), sessions grouped by
+// workspace, hover actions, the menu, settle with undo, one-click merge into a
 // non-main base, the confirmation for main, and a merged pull request that
 // settles itself. A pin is a number: Pin as 3 from the grid, the row's key
 // cap, and Alt+3 (Ctrl+3 on macOS) opening that session from another
@@ -24,11 +25,10 @@ const IS_MAC = process.platform === "darwin";
 const PINNED = (digit: number) => (IS_MAC ? `Control+${digit}` : `Alt+${digit}`);
 const SHOTS = process.env.AGENT_INBOX_SHOTS;
 
-// Kitchen has no colour of its own: its rows keep the muted tile.
 const WORKSPACES = [
   { id: "ws-cos", name: "Finance", branch: "main", icon: "layers", color: "#FF5C2B" },
   { id: "ws-sub", name: "Gateway", branch: "fix/model-fallback", icon: "cloud", color: "#7FB3FF" },
-  { id: "ws-studio", name: "Codara Studio", branch: "usage-panel-hairlines", icon: "code", color: "#2AA298" },
+  { id: "ws-studio", name: "Codara Studio", branch: "usage-panel-hairlines", icon: "monitor", color: "#2AA298" },
   { id: "ws-trading", name: "Research", branch: "funding-rate-backtest", icon: "package", color: "#C99BFF" },
   { id: "ws-cora", name: "Codara Studio", branch: "Cora", icon: "code", color: "#2AA298" },
   { id: "ws-aici", name: "Kitchen", branch: "main", icon: "brain", color: "" },
@@ -36,18 +36,13 @@ const WORKSPACES = [
   { id: "ws-planner", name: "Finance", branch: "planner-sync", icon: "layers", color: "#FF8FB1" },
 ];
 
-function rgb(hex: string): string {
-  const value = Number.parseInt(hex.slice(1), 16);
-  return `rgb(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255})`;
-}
-
 interface Fixture {
   root: string;
   env: Record<string, string>;
   cwd: Record<string, string>;
 }
 
-async function prepare(): Promise<Fixture> {
+async function prepare(withFolder = false): Promise<Fixture> {
   const root = await mkdtemp(join(tmpdir(), "codara-agent-inbox-"));
   const home = join(root, "codara-home");
   const userHome = join(root, "user-home");
@@ -72,8 +67,10 @@ async function prepare(): Promise<Fixture> {
         cwd: cwd[workspace.id],
         color: workspace.color,
         icon: workspace.icon,
+        groupId: withFolder && workspace.id === "ws-studio" ? "studio" : undefined,
         workers: [],
       })),
+      workspaceGroups: withFolder ? [{ id: "studio", name: "Studio", color: "#E5C553", collapsed: false }] : [],
       activeWorkspaceId: "ws-cora",
     }),
     "utf8",
@@ -174,9 +171,7 @@ function watch(workspaceId: string, number: number, phase: string, checks: strin
 // Stands in for main's activity, the watcher and GitHub. Right after boot the
 // main-process evaluate can fail ("Resulting promise was garbage
 // collected"), so it repeats until it lands; installing twice is harmless.
-async function standIns(app: ElectronApplication, fixture: Fixture): Promise<void> {
-  const now = Date.now();
-  const panes = activity(now);
+async function standIns(app: ElectronApplication, fixture: Fixture, panes = activity(Date.now())): Promise<void> {
   const statusFor: Record<string, { number: number; base: string; title: string; head: string }> = {
     [fixture.cwd["ws-studio"]]: { number: 61, base: "Cora", title: "Usage panel (hairlines)", head: "usage-panel-hairlines" },
     [fixture.cwd["ws-cora"]]: { number: 64, base: "main", title: "Release Cora", head: "Cora" },
@@ -410,12 +405,19 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
     const sourceControl = page.getByTitle(/^Collapse source control$/i);
     if (await sourceControl.count()) await sourceControl.first().click();
 
-    // The rail's own tile for Finance, to hold the Agents view's icon to.
+    // Both views use the same workspace glyph and resting tint.
     const railTile = page.locator('[data-workspace-id="ws-cos"] [data-testid="workspace-icon-tile"]').first();
     await expect(railTile).toBeVisible({ timeout: 15_000 });
-    // The tile eases into its colour: read it once the transition settled.
-    await expect(railTile).toHaveCSS("color", rgb("#FF5C2B"));
-    const railTileColor = await railTile.evaluate((tile) => getComputedStyle(tile).color);
+    const restingColor = await railTile.evaluate((tile) => {
+      const sample = document.createElement("span");
+      sample.style.color = "color-mix(in oklab, #FF5C2B 75%, var(--ink-dim))";
+      tile.append(sample);
+      const color = getComputedStyle(sample).color;
+      sample.remove();
+      return color;
+    });
+    await expect(railTile).toHaveCSS("color", restingColor);
+    const glyph = await railTile.locator("svg").evaluate((icon) => icon.innerHTML);
 
     await test.step("the switch counts what waits on you", async () => {
       await expect(viewTab(page, "Agents")).toHaveAccessibleName("Agents, 2 need you", { timeout: 15_000 });
@@ -457,24 +459,31 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
       await expect(row(page, "p-usage").locator(".agent-inbox-row__diff")).toHaveCount(0);
       await expect(row(page, "p-pr30").getByTestId("agent-inbox-pr")).toHaveAttribute("data-checks", "failing");
       await expect(row(page, "p-pr30").locator(".agent-inbox-row__diff")).toHaveCount(0);
-      // The agent mark only where it is not the default agent.
-      await expect(row(page, "p-usage").locator("[data-agent-runtime]")).toHaveCount(0);
-      await expect(row(page, "p-forge").locator('[data-agent-runtime="codex"]')).toHaveAttribute("title", "Codex");
+      await expect(open("p-forge")).toHaveAccessibleName(/Codex in Research/);
+      await expect(row(page, "p-forge").locator(".agent-inbox-row__title")).toHaveAttribute("title", /Codex · Research/);
       // The question stays one hover away.
       await expect(row(page, "p-invoice").locator("[data-agent-card-open]")).toHaveAttribute("title", /October hosting invoice/);
     });
 
-    await test.step("each row's icon wears its workspace's colour, as the rail draws it", async () => {
-      const tile = (paneId: string) => row(page, paneId).locator(".agent-inbox-row__tile");
-      const color = (paneId: string) => tile(paneId).evaluate((element) => getComputedStyle(element).color);
-      expect(await color("p-invoice")).toBe(rgb("#FF5C2B"));
-      expect(await color("p-invoice")).toBe(railTileColor);
-      expect(await color("p-pr30")).toBe(rgb("#7FB3FF"));
-      expect(await color("p-forge")).toBe(rgb("#C99BFF"));
-      await expect(tile("p-invoice")).toHaveClass(/is-tinted/);
-      // No colour of its own: the muted tile, not a borrowed accent.
-      await expect(tile("p-retro")).not.toHaveClass(/is-tinted/);
-      expect(await color("p-retro")).not.toBe(await color("p-e2e"));
+    await test.step("each status groups sessions under the same icons as Workspaces", async () => {
+      const done = page.locator('[data-agent-section="done"]');
+      await expect(page.locator(".agent-inbox-row__tile, .agent-inbox-row__agent")).toHaveCount(0);
+      const finance = page.locator('[data-agent-section="needs"] [data-workspace-group="ws-cos"]');
+      await expect(finance).toHaveText("Finance");
+      await expect(finance.locator("svg")).toHaveCSS("color", restingColor);
+      expect(await finance.locator("svg").evaluate((icon) => icon.innerHTML)).toBe(glyph);
+      await expect(page.locator('[data-agent-section="working"] [data-workspace-group]')).toHaveCount(2);
+      await expect(shelf(page, "Working")).toHaveCSS("font-size", "14px");
+      const labelColor = await finance.evaluate((el) => getComputedStyle(el).color);
+      expect(labelColor).not.toBe(restingColor);
+      await page.evaluate(() => document.documentElement.setAttribute("data-selected-icon-only", ""));
+      await expect(finance.locator("svg")).not.toHaveCSS("color", restingColor);
+      await expect(finance).toHaveCSS("color", labelColor);
+      await page.evaluate(() => document.documentElement.removeAttribute("data-selected-icon-only"));
+      await expect(finance.locator("svg")).toHaveCSS("color", restingColor);
+      await expect(done.locator('[data-workspace-group="ws-trading"]')).toHaveText("Research");
+      await expect(done.getByRole("list", { name: "Research" }).locator('[data-agent-card="pane:p-forge"]')).toBeVisible();
+      await expect(done.locator('[data-workspace-group="ws-studio"] + ul [data-agent-card="pane:p-usage"]')).toBeVisible();
     });
 
     await test.step("every row sits under Needs you, Working, Done or Settled", async () => {
@@ -651,8 +660,7 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
         await railShot(page, `agents-view-${mode}.png`);
       }
       if (SHOTS) {
-        // The open row's surface and a hovered row, where the tinted tiles
-        // sit on the strongest backgrounds the view draws.
+        // Compare open and hovered rows on the same background.
         await row(page, "p-pr30").evaluate((element) => element.classList.add("is-active"));
         await row(page, "p-invoice").locator("[data-agent-card-open]").hover();
         for (const mode of ["dark", "light"] as const) {
@@ -835,6 +843,87 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
         await expect(shelf(page, "Needs you")).toHaveAccessibleName("Needs you, 0");
         await shoot("lanes-empty");
       });
+    }
+  } finally {
+    await app.close();
+    await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
+test("Done keeps interleaved sessions together in visual and keyboard order", async () => {
+  const fixture = await prepare(true);
+  const app = await electron.launch({ args: ["."], env: fixture.env });
+  try {
+    const page = await app.firstWindow();
+    await page.waitForLoadState("domcontentloaded");
+    await ready(page);
+    const now = Date.now();
+    const panes = activity(now);
+    const studio = panes.find((pane) => pane.paneId === "p-usage")!;
+    const extra = (id: string, title: string, minutes: number) => ({
+      ...studio, paneId: id, tabId: `tab-${id}`, tabTitle: title, prompt: title, stateSince: now - minutes * MIN,
+    });
+    await standIns(app, fixture, [
+      ...panes,
+      extra("p-drafts", "Keep draft attachments after reopening a session", 30),
+      extra("p-shortcuts", "Keyboard shortcuts", 60),
+    ]);
+    await boardChanged(app);
+    const tile = page.locator('[data-workspace-id="ws-studio"] [data-testid="workspace-icon-tile"]');
+    const folderColor = await tile.evaluate(el => getComputedStyle(el).color);
+    const monitor = await tile.locator("svg").evaluate(el => el.innerHTML);
+    await viewTab(page, "Agents").click();
+    const done = page.locator('[data-agent-section="done"]');
+    await expect(done.locator('[data-workspace-group="ws-studio"]')).toHaveCount(1);
+    const groupIcon = done.locator('[data-workspace-group="ws-studio"] svg');
+    await expect(groupIcon).toHaveCSS("color", folderColor);
+    expect(await groupIcon.evaluate(el => el.innerHTML)).toBe(monitor);
+    const group = done.locator('[data-workspace-group="ws-studio"] + ul');
+    await expect(group.locator(".agent-inbox-row__title")).toHaveText([
+      "Usage panel (hairlines)", "Keep draft attachments after reopening a session", "Keyboard shortcuts",
+    ]);
+    await expect(done.locator("[data-workspace-group]")).toHaveCount(4);
+    await expect(done.locator('[data-workspace-group="ws-studio"]')).toHaveText("Codara Studio · usage-panel-hairlines");
+    await expect(done.locator('[data-workspace-group="ws-ctrlt"]')).toHaveText("Codara Studio · fix-ctrl-t");
+    await expect(shelf(page, "Done")).toHaveAccessibleName("Done, 6");
+    const buttons = done.locator("[data-agent-card-open]");
+    await buttons.first().focus();
+    for (let i = 1; i < 6; i++) {
+      await page.keyboard.press("ArrowDown");
+      await expect(buttons.nth(i)).toBeFocused();
+    }
+    await setRailWidth(page, 196);
+    await expect.poll(() => done.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    await expect.poll(() => page.locator(".agent-inbox__scroll").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    if (process.env.CODARA_PROOF_DIR) {
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 1100));
+      const sourceControl = page.getByTitle(/^Collapse source control$/i);
+      if (await sourceControl.count()) await sourceControl.first().click();
+      await setRailWidth(page, 349);
+      await page.locator(".agent-inbox__scroll").evaluate((el) => { el.scrollTop = 0; });
+      await page.mouse.move(900, 600);
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      for (const theme of APP_THEME_IDS) {
+        await page.evaluate((id) => window.spark.preferences.set("theme", id), theme);
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+        await expect.poll(() => page.locator(".agent-inbox__scroll").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+        const colors = await done.evaluate(el => {
+          const sample = document.createElement("span");
+          sample.style.backgroundColor = "var(--panel)";
+          el.append(sample);
+          const panel = getComputedStyle(sample).backgroundColor;
+          sample.remove();
+          return { group: getComputedStyle(el).backgroundColor, panel };
+        });
+        expect(colors.group).not.toBe("rgba(0, 0, 0, 0)");
+        expect(colors.group).not.toBe(colors.panel);
+        const box = (await page.locator(".agent-inbox").boundingBox())!;
+        await page.screenshot({
+          path: join(process.env.CODARA_PROOF_DIR, theme + ".png"),
+          clip: { x: box.x, y: box.y - 36, width: box.width, height: box.height + 36 },
+          animations: "disabled",
+        });
+      }
     }
   } finally {
     await app.close();

@@ -37,6 +37,7 @@ export interface AgentBoardSources {
   branches: Readonly<Record<string, string | null>>;
   /** Closes one terminal pane wherever its workspace is, ending its agent. */
   closePane: ((workspaceId: string, tabId: string, paneId: string) => void) | null;
+  openMachineTab?: (cwd: string, command?: string, session?: import("@shared/machines").MachineAttachment) => void;
   /** Each copy-branch workspace's merge state and last commit, as the rail reads them. */
   worktreeStates: Readonly<Record<string, WorktreeRailState>>;
 }
@@ -87,4 +88,9 @@ export function useAgentBoardSources(): AgentBoardSources {
  */
 export function useActivePaneOf(workspaceId: string): string | null {
   return useSyncExternalStore(subscribe, () => (sources.activeWorkspaceId === workspaceId ? sources.activePaneId : null));
+}
+
+/** Catch-up follows a pane's current session even when the pane ID stays the same. */
+export function useAgentTabs(workspaceId: string): readonly Tab[] | undefined {
+  return useSyncExternalStore(subscribe, () => sources.layouts.find((layout) => layout.workspaceId === workspaceId)?.tabs);
 }

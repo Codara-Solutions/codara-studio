@@ -278,7 +278,8 @@ export function workspaceStatusAgentLabel(runtimeOrClient: string | null | undef
   if (/claude/.test(value)) return "Claude Code";
   if (/codex/.test(value)) return "Codex";
   if (/grok/.test(value)) return "Grok";
-  if (/cora/.test(value)) return "Cora";
+  if (/antigravity|\bagy\b/.test(value)) return "Antigravity";
+  if (/cora/.test(value)) return "Manager";
   if (/(^|[^a-z])pi([^a-z]|$)/.test(value)) return "Pi";
   return "Agent";
 }

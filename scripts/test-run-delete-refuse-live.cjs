@@ -1,9 +1,8 @@
-// deleteRun(runId, { refuseLive: true }), the session picker's cleanup delete:
-// it refuses, and leaves untouched, a run that is working, one stopped with a
+// deleteRun(runId, { refuseLive: true }) refuses a working run, one stopped with a
 // worker still going, and one a Loom still holds as its current run (the Loom
 // adds its next pass to that run, which reads as finished in between). A
 // finished run nobody holds is deleted, and so is a held one by a plain
-// deleteRun, which the chat list and Settings keep using. The IPC handler only
+// deleteRun. The IPC handler only
 // takes ids of the run-store's own shape. A workflow run whose script is
 // still going is refused before discard, which would wait on that script
 // while the script waits on the run's queue the delete holds.

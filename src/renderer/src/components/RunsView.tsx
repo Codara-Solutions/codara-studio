@@ -13,8 +13,6 @@ import RunCanvas from "./runs/RunCanvas";
 
 interface Props {
   workspace: Workspace | null;
-  // Lifted state from App — the runs list and selection are owned upstream so
-  // this canvas and the Cora chat tab always agree.
   runs: RunState[];
   activeRunId: string | null;
   onSelectRun: (id: string | null) => void;
@@ -40,12 +38,12 @@ export default function RunsView({
     return (
       <EmptyState
         heading="No runs yet"
-        text="Start a chat in the Cora tab, or right-click a plan file in the explorer."
+        text="Run an automation to see its steps and worker reports here."
       />
     );
   }
   if (!activeRun) {
-    return <EmptyState heading="No run selected" text="Pick a chat from the Cora tab." />;
+    return <EmptyState heading="No run selected" text="Open a run to inspect its progress." />;
   }
   if (isTerminalSpawnRun(activeRun)) {
     return (
@@ -67,9 +65,6 @@ export default function RunsView({
     );
   }
   if (isConversationRun(activeRun)) {
-    // A pure conversation is not orchestration — no canvas, no inspector,
-    // no phantom pipeline. The graph appears the moment Cora delegates
-    // real work.
     return (
       <div
         style={{
@@ -117,9 +112,7 @@ function isTerminalSpawnRun(run: RunState): boolean {
   );
 }
 
-// A run whose only activity is conversational manager turns — Cora talking,
-// not delegating. The Runs tab stays quiet for these; a plan-first run (any
-// non-chat manager call) still gets the forming-pipeline canvas.
+// A planning call needs the canvas even before the first step exists.
 function isConversationRun(run: RunState): boolean {
   if (run.steps.length > 0 || run.workerTasks.length > 0) return false;
   return run.sparkCalls.every((call) => call.mode === "chat");
@@ -153,26 +146,24 @@ function RunHeader({ run }: { run: RunState }) {
   const tokensIn = turnCalls.reduce((sum, call) => sum + (call.promptTokens ?? 0), 0);
   const tokensOut = turnCalls.reduce((sum, call) => sum + (call.completionTokens ?? 0), 0);
 
-  // The user stopped the run from the composer. Cora is not on a step, it is
-  // holding, so the glance line says so instead of naming work in flight.
   const paused = run.status === "paused";
   const pausedText = activeStep
     ? `Paused at step ${activeStepNumber}: ${activeStep.title}`
-    : "Paused. Resume from the chat composer.";
+    : "Run paused";
 
   const nowText = paused
     ? pausedText
     : conversational
       ? liveTurn
-        ? `Turn ${turnCalls.indexOf(liveTurn) + 1}, Cora is answering in chat`
+        ? `Turn ${turnCalls.indexOf(liveTurn) + 1} · Agent replying`
         : run.status === "complete"
           ? "Conversation finished"
-          : "Waiting for your next message"
+          : "No reply in progress"
       : activeStep
         ? `Step ${activeStepNumber}: ${activeStep.title}`
         : run.status === "complete"
           ? "Run complete"
-          : "Waiting for Cora to plan the first step";
+          : "Waiting for the first step";
 
   const completedSteps = orderedSteps.filter((step) =>
     ["complete", "completed_unverified", "skipped"].includes(step.status),
@@ -207,7 +198,7 @@ function RunHeader({ run }: { run: RunState }) {
   // Pi the provider only names the subscription, so it is the less informative
   // of the two. "default model" is gone, the attempt now persists what it
   // actually launched on, and where nothing has launched yet we say so.
-  const engineRuntime = latestAttempt?.runtime ?? run.chatBackend ?? "cora";
+  const engineRuntime = latestAttempt?.runtime ?? run.chatBackend ?? "Run manager";
   const engineModel = latestAttempt?.model ?? latestTask?.modelHint ?? run.chatModel;
   const engine = engineModel
     ? workerModelLabel(engineModel, latestAttempt?.runtime ?? "claude")
@@ -243,7 +234,7 @@ function RunHeader({ run }: { run: RunState }) {
         <div style={{ display: "flex", alignItems: "center", gap: 11, minWidth: 0 }}>
           <StatusDot status={run.status} size={8} />
           <span
-            title={isTerminalSpawnRun(run) ? "Cora terminals" : run.title}
+            title={isTerminalSpawnRun(run) ? "Run terminals" : run.title}
             style={{
               minWidth: 0,
               overflow: "hidden",
@@ -256,7 +247,7 @@ function RunHeader({ run }: { run: RunState }) {
               letterSpacing: "-0.006em",
             }}
           >
-            {isTerminalSpawnRun(run) ? "Cora terminals" : run.title}
+            {isTerminalSpawnRun(run) ? "Run terminals" : run.title}
           </span>
           <StatusPill status={run.status} />
         </div>
@@ -358,7 +349,7 @@ function RunHeader({ run }: { run: RunState }) {
           <StatMetric
             label="Turns"
             value={turnCalls.length}
-            detail={paused ? "paused" : liveTurn ? "Cora is answering" : "in this chat"}
+            detail={paused ? "paused" : liveTurn ? "replying" : "in this chat"}
             tone={
               paused
                 ? "var(--info)"
@@ -509,11 +500,10 @@ function ConversationRestState({ run }: { run: RunState }) {
           Orchestration
         </span>
         <div style={{ color: "var(--ink)", fontSize: 15, fontWeight: 700 }}>
-          {live ? "Cora is answering in chat" : "Just a conversation so far"}
+          {live ? "The agent is replying" : "No worker tasks"}
         </div>
         <div style={{ color: "var(--muted)", fontSize: 12.5, lineHeight: 1.5, maxWidth: 380 }}>
-          The moment Cora delegates real work (parallel workers, steps,
-          verification), the orchestration graph appears here.
+          The graph shows the steps, workers and checks in this run.
         </div>
       </div>
     </div>
