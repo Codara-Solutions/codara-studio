@@ -30,13 +30,9 @@ export type ResumeDecision =
   | { kind: "resume" }
   // Claude transcript tail truncated → repair in place, then resume.
   | { kind: "repair-resume" }
-  // Claude, Grok or Pi, not resumable → self-heal by launching a FRESH
-  // session (Claude and Grok with a forced id, Pi plain).
+  // Grok and Pi can still start a new session.
   | { kind: "fresh" }
-  // Codex, not resumable → clear the pointer, leave a plain shell (Codex can't
-  // force a session id, so there's nothing deterministic to relaunch).
-  | { kind: "clear" }
-  // The probe failed → keep the pointer as it is and say how to retry.
+  // Keep the original id when a check fails or the conversation is missing.
   | { kind: "keep" };
 
 // Map a probe result to the action to take. Split out of computeResumePlan so
@@ -52,7 +48,7 @@ export function decideResume(
     if (runtime === "claude" && probe.repairable === true) return { kind: "repair-resume" };
     return { kind: "resume" };
   }
-  return runtime === "codex" ? { kind: "clear" } : { kind: "fresh" };
+  return runtime === "codex" || runtime === "claude" ? { kind: "keep" } : { kind: "fresh" };
 }
 
 /**

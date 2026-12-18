@@ -217,6 +217,36 @@ test("cold app startup counts every restored agent before visiting another works
   }
 });
 
+test("quitting before a saved pane mounts preserves it for the next boot", async () => {
+  test.skip(process.platform === "win32", "Fixture uses a Unix CLI wrapper.");
+  test.setTimeout(60_000);
+  const fixture = await prepare();
+  const entry = {
+    paneId: "restore-pane", runtime: "codex", sessionId: THIRD, cwd: fixture.workspace,
+    active: true, source: "shutdown", timestamp: "2026-09-05T12:00:00Z",
+  };
+  await writeFile(join(fixture.userData, "agent-session-starts.json"), JSON.stringify({ version: 1, entries: [entry] }));
+  // The workspace containing restore-pane has not yet been loaded.
+  const first = await electron.launch({ args: ["."], env: fixture.env });
+  try {
+    await first.firstWindow();
+  } finally {
+    await first.close();
+  }
+  expect(await fixture.records()).toContainEqual(expect.objectContaining(entry));
+  const next = await electron.launch({ args: ["."], env: fixture.env });
+  try {
+    const page = await next.firstWindow();
+    await page.waitForLoadState("domcontentloaded");
+    await seedAgentPane(page, fixture.workspace, { sessionId: THIRD });
+    await page.reload();
+    await expect.poll(async () => (await fixture.launches()).filter(args => args[0] === "resume").map(args => args[1]),
+      { timeout: 20_000 }).toEqual([THIRD]);
+  } finally {
+    await next.close();
+  }
+});
+
 for (const pointer of ["no-path", "stale-path"] as const) {
   test(`Codex finds its conversation by id after a restart when the pointer has ${pointer === "no-path" ? "no transcript path" : "a stale transcript path"}`, async () => {
     test.skip(process.platform === "win32", "Fixture uses a Unix CLI wrapper.");
@@ -227,7 +257,7 @@ for (const pointer of ["no-path", "stale-path"] as const) {
       app = await electron.launch({ args: ["."], env: fixture.env });
       const page = await app.firstWindow();
       await page.waitForLoadState("domcontentloaded");
-      await seedCodexPane(page, fixture.workspace, {
+      await seedAgentPane(page, fixture.workspace, {
         sessionId: THIRD,
         ...(pointer === "stale-path" ? { transcriptPath: fixture.firstPath.replace(FIRST, THIRD) } : {}),
       });
@@ -243,25 +273,38 @@ for (const pointer of ["no-path", "stale-path"] as const) {
   });
 }
 
-test("a Codex session whose files are gone says so with its id instead of opening a silent shell", async () => {
-  test.skip(process.platform === "win32", "Fixture uses a Unix CLI wrapper.");
-  test.setTimeout(60_000);
-  const fixture = await prepare();
-  let app: ElectronApplication | null = null;
-  try {
-    app = await electron.launch({ args: ["."], env: fixture.env });
-    const page = await app.firstWindow();
-    await page.waitForLoadState("domcontentloaded");
-    await seedCodexPane(page, fixture.workspace, { sessionId: GONE });
-    await page.reload();
-    // The pane prints the same notice its restore log line records.
-    await expect.poll(() => readFile(join(fixture.userData, "logs", "main.log"), "utf8"), { timeout: 20_000 })
-      .toContain(`pane=restore-pane notice: Codex session ${GONE} was not found on this computer`);
-    expect((await fixture.launches()).filter((entry) => entry[0] === "resume")).toEqual([]);
-  } finally {
-    await app?.close();
-  }
-});
+for (const runtime of ["codex", "claude"] as const) {
+  const name = runtime === "claude" ? "Claude" : "Codex";
+  test(`a ${name} session whose files are gone keeps its id and says how to retry`, async () => {
+    test.skip(process.platform === "win32", "Fixture uses a Unix CLI wrapper.");
+    test.setTimeout(60_000);
+    const fixture = await prepare();
+    if (runtime === "claude") await installClaude(fixture);
+    let app: ElectronApplication | null = null;
+    try {
+      app = await electron.launch({ args: ["."], env: fixture.env });
+      const page = await app.firstWindow();
+      await page.waitForLoadState("domcontentloaded");
+      await seedAgentPane(page, fixture.workspace, { runtime, sessionId: GONE });
+      await page.reload();
+      // The pane prints the same notice its restore log line records.
+      const retry = runtime === "claude" ? `--resume ${GONE}` : `codex resume ${GONE}`;
+      await expect.poll(() => readFile(join(fixture.userData, "logs", "main.log"), "utf8"), { timeout: 20_000 })
+        .toMatch(new RegExp(`pane=restore-pane notice: ${name} session ${GONE} was not found.*${retry}`));
+      expect(await savedAgentSession(page)).toMatchObject({ runtime, sessionId: GONE, active: true });
+      await app.close();
+      app = null;
+      // A new app has no init script to put the original id back.
+      app = await electron.launch({ args: ["."], env: fixture.env });
+      const restored = await app.firstWindow();
+      await expect(restored.locator('[data-terminal-pane-id="restore-pane"]')).toBeVisible({ timeout: 15_000 });
+      expect(await savedAgentSession(restored)).toMatchObject({ runtime, sessionId: GONE });
+      expect(await fixture.launches()).toEqual([]);
+    } finally {
+      await app?.close();
+    }
+  });
+}
 
 test("a Codex check that fails at boot keeps the pointer and says how to retry", async () => {
   test.skip(process.platform === "win32", "Fixture uses a Unix CLI wrapper.");
@@ -275,16 +318,14 @@ test("a Codex check that fails at boot keeps the pointer and says how to retry",
     app = await electron.launch({ args: ["."], env: { ...fixture.env, CODEX_HOME: linkedHome } });
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
-    await seedCodexPane(page, fixture.workspace, { sessionId: THIRD });
+    await seedAgentPane(page, fixture.workspace, { sessionId: THIRD });
     await page.reload();
     await expect.poll(() => readFile(join(fixture.userData, "logs", "main.log"), "utf8"), { timeout: 20_000 })
       .toMatch(new RegExp(`plan codex id=${THIRD} .* -> keep error=`));
     await expect.poll(() => readFile(join(fixture.userData, "logs", "main.log"), "utf8"))
       .toContain(`pane=restore-pane notice: couldn't check codex session ${THIRD}`);
     await page.waitForTimeout(1_500);
-    const kept = await page.evaluate(() => JSON.parse(localStorage.getItem("spark.tabs:ws-restore") ?? "{}"));
-    expect(kept.tabs?.[0]?.root?.agentSession?.sessionId).toBe(THIRD);
-    expect(kept.tabs?.[0]?.root?.agentSession?.active).toBe(true);
+    expect(await savedAgentSession(page)).toMatchObject({ sessionId: THIRD, active: true });
     expect((await fixture.launches()).filter((entry) => entry[0] === "resume")).toEqual([]);
   } finally {
     await app?.close();
@@ -300,7 +341,7 @@ test("a Codex pane asleep at quit comes back asleep and resumes by id on Resume"
     app = await electron.launch({ args: ["."], env: fixture.env });
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
-    await seedCodexPane(page, fixture.workspace, { sessionId: THIRD, asleep: true });
+    await seedAgentPane(page, fixture.workspace, { sessionId: THIRD, asleep: true });
     await page.reload();
     const pane = page.locator('[data-terminal-pane-id="restore-pane"]');
     await expect(pane.getByTestId("pane-sleeping-card")).toBeVisible({ timeout: 20_000 });
@@ -315,21 +356,26 @@ test("a Codex pane asleep at quit comes back asleep and resumes by id on Resume"
   }
 });
 
-// A restored Codex pane as a relaunch hydrates it: no SessionStart record, so
+async function savedAgentSession(page: Page) {
+  return page.evaluate(() => JSON.parse(localStorage.getItem("spark.tabs:ws-restore") ?? "{}").tabs?.[0]?.root?.agentSession);
+}
+
+// A restored pane as a relaunch hydrates it: no SessionStart record, so
 // the probe has only the pointer to go on.
-async function seedCodexPane(
+async function seedAgentPane(
   page: Page,
   workspace: string,
-  pointer: { sessionId: string; transcriptPath?: string; asleep?: boolean },
+  pointer: { runtime?: "codex" | "claude"; sessionId: string; transcriptPath?: string; asleep?: boolean },
 ): Promise<void> {
   await page.addInitScript(({ workspace, pointer }) => {
+    const runtime = pointer.runtime ?? "codex";
     localStorage.setItem("spark.tabs:ws-restore", JSON.stringify({ v: 6, tabs: [{
       id: "restore-terminal", kind: "terminal", title: "terminals", activePaneId: "restore-pane",
       root: { kind: "leaf", paneId: "restore-pane", cwd: workspace,
-        agentSession: { runtime: "codex", sessionId: pointer.sessionId, cwd: workspace,
+        agentSession: { runtime, sessionId: pointer.sessionId, cwd: workspace,
           ...(pointer.transcriptPath ? { transcriptPath: pointer.transcriptPath } : {}),
           active: true, capturedAt: "2026-09-01T00:00:00Z" },
-        ...(pointer.asleep ? { restoreAsleep: { runtime: "codex", sleptAt: Date.parse("2026-09-01T00:10:00Z") } } : {}) },
+        ...(pointer.asleep ? { restoreAsleep: { runtime, sleptAt: Date.parse("2026-09-01T00:10:00Z") } } : {}) },
     }], activeId: "restore-terminal" }));
   }, { workspace, pointer });
 }
@@ -385,23 +431,19 @@ for (const pointer of ["missing", "stale", "wrong-runtime", "closed"] as const) 
   });
 }
 
-test("restart restores hidden Claude and leaves a closed Claude conversation closed", async () => {
-  test.skip(process.platform === "win32", "Fixture uses a Unix CLI wrapper.");
-  test.setTimeout(90_000);
-  const fixture = await prepare();
+async function installClaude(fixture: Awaited<ReturnType<typeof prepare>>, refuse = false) {
   const bin = dirname(fixture.script);
-  const project = join(fixture.env.CLAUDE_CONFIG_DIR, "projects", fixture.workspace.replace(/[^a-zA-Z0-9]/g, "-"));
-  await mkdir(project, { recursive: true });
-  for (const id of [FIRST, SECOND]) {
-    await writeFile(join(project, `${id}.jsonl`), JSON.stringify({ type: "user", message: { role: "user", content: "fixture" } }) + "\n");
-  }
   const script = join(bin, "claude.js");
   await writeFile(script, `
     const fs = require("node:fs");
     const args = process.argv.slice(2);
     if (args.includes("--version")) { console.log("Claude Code 2.1.261"); process.exit(0); }
     if (args[0] === "auth") { console.log(JSON.stringify({ loggedIn: false })); process.exit(0); }
-    fs.appendFileSync(${JSON.stringify(fixture.launchLog)}, JSON.stringify(["claude", ...args]) + "\\n");
+    fs.appendFileSync(${JSON.stringify(fixture.launchLog)}, JSON.stringify(["claude", ...args, "cwd:" + process.cwd()]) + "\\n");
+    if (${refuse} && args.includes("--resume")) {
+      console.error("No conversation found with session ID");
+      process.exit(1);
+    }
     process.stdout.write("Claude Code v2.1.261\\r\\n❯ \\r\\n? for shortcuts\\r\\n");
     process.stdin.setRawMode(true);
     process.stdin.resume();
@@ -409,6 +451,79 @@ test("restart restores hidden Claude and leaves a closed Claude conversation clo
   `);
   await writeFile(join(bin, "claude"), `#!/bin/sh\nexec '${process.execPath.replace(/'/g, "'\\''")}' '${script.replace(/'/g, "'\\''")}' "$@"\n`);
   await chmod(join(bin, "claude"), 0o755);
+}
+
+test("a Claude refusal leaves the original id and never launches a replacement", async () => {
+  test.skip(process.platform === "win32", "Fixture uses a Unix CLI wrapper.");
+  const fixture = await prepare();
+  await installClaude(fixture, true);
+  const project = join(fixture.env.CLAUDE_CONFIG_DIR, "projects", fixture.workspace.replace(/[^a-zA-Z0-9]/g, "-"));
+  await mkdir(project, { recursive: true });
+  await writeFile(join(project, `${FIRST}.jsonl`), JSON.stringify({ type: "user", cwd: fixture.workspace, sessionId: FIRST }) + "\n");
+  const app = await electron.launch({ args: ["."], env: fixture.env });
+  try {
+    const page = await app.firstWindow();
+    await page.waitForLoadState("domcontentloaded");
+    await seedAgentPane(page, fixture.workspace, { runtime: "claude", sessionId: FIRST });
+    await page.reload();
+    await expect.poll(() => readFile(join(fixture.userData, "logs", "main.log"), "utf8"), { timeout: 15_000 })
+      .toMatch(new RegExp(`Claude declined to resume session ${FIRST}.*--resume ${FIRST}`));
+    // The old refusal handler injected a new session command after 400 ms.
+    await page.waitForTimeout(1000);
+    expect(await fixture.launches()).toHaveLength(1);
+    expect(await savedAgentSession(page)).toMatchObject({ runtime: "claude", sessionId: FIRST });
+  } finally {
+    await app.close();
+  }
+});
+
+for (const stale of [false, true]) {
+  test(`Claude resumes past 64 KiB of metadata with ${stale ? "a stale" : "the original"} project directory`, async () => {
+    test.skip(process.platform === "win32", "Fixture uses a Unix CLI wrapper.");
+    test.setTimeout(60_000);
+    const fixture = await prepare();
+    await installClaude(fixture);
+    const cwd = join(fixture.workspace, "original");
+    const savedCwd = stale ? join(fixture.workspace, "old") : cwd;
+    const project = join(fixture.env.CLAUDE_CONFIG_DIR, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+    const transcriptPath = join(project, `${FIRST}.jsonl`);
+    await mkdir(cwd);
+    await mkdir(project, { recursive: true });
+    const metadata = JSON.stringify({ type: "file-history-snapshot", snapshot: { path: "x".repeat(1024) } });
+    const user = JSON.stringify({ type: "user", sessionId: FIRST, cwd, message: { role: "user", content: "fixture" } });
+    await writeFile(transcriptPath, (metadata + "\n").repeat(64) + user + "\n");
+    const app = await electron.launch({ args: ["."], env: fixture.env });
+    try {
+      const page = await app.firstWindow();
+      await page.waitForLoadState("domcontentloaded");
+      await seedAgentPane(page, savedCwd, { runtime: "claude", sessionId: FIRST });
+      await page.reload();
+      // The restored status can paint before the child executable runs.
+      await expect.poll(() => fixture.launches(), { timeout: 20_000 }).toHaveLength(1);
+      await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible({ timeout: 20_000 });
+      const launches = await fixture.launches();
+      expect(launches).toHaveLength(1);
+      expect(launches[0]).toEqual(expect.arrayContaining(["claude", "--resume", FIRST, `cwd:${await realpath(cwd)}`]));
+      expect(launches[0]).not.toContain("--session-id");
+      await expect.poll(() => savedAgentSession(page)).toMatchObject({
+        runtime: "claude", sessionId: FIRST, cwd, ...(stale ? { transcriptPath } : {}),
+      });
+    } finally {
+      await app.close();
+    }
+  });
+}
+
+test("restart restores hidden Claude and leaves a closed Claude conversation closed", async () => {
+  test.skip(process.platform === "win32", "Fixture uses a Unix CLI wrapper.");
+  test.setTimeout(90_000);
+  const fixture = await prepare();
+  await installClaude(fixture);
+  const project = join(fixture.env.CLAUDE_CONFIG_DIR, "projects", fixture.workspace.replace(/[^a-zA-Z0-9]/g, "-"));
+  await mkdir(project, { recursive: true });
+  for (const id of [FIRST, SECOND]) {
+    await writeFile(join(project, `${id}.jsonl`), JSON.stringify({ type: "user", message: { role: "user", content: "fixture" } }) + "\n");
+  }
   await writeFile(join(fixture.userData, "spark-state.json"), JSON.stringify({
     workspaces: [{ id: "ws-restore", name: "Restore", cwd: fixture.workspace, workers: [] },
       { id: "ws-other", name: "Other", cwd: join(fixture.workspace, "old"), workers: [] }], activeWorkspaceId: "ws-restore",

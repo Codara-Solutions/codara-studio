@@ -460,10 +460,18 @@ export function savedSessionCronHolds(paneId: string, sessionId: string): PaneCr
 
 // Snapshot before PTY teardown. A stale pane pointer cannot authorize a
 // different runtime, and exit hooks caused by quitting cannot undo the snapshot.
-export function snapshotAgentSessionsForQuit(live: ReadonlyMap<string, string> | null): void {
+export function snapshotAgentSessionsForQuit(
+  live: ReadonlyMap<string, string> | null,
+  inspected?: ReadonlySet<string>,
+): void {
   if (live) {
     const timestamp = new Date().toISOString();
     for (const rec of entries.values()) {
+      // Another quit can interrupt lazy workspace hydration. An uninspected
+      // pane from the previous boot has no process to count yet. Preserve
+      // its timestamp too, so it cannot override a newer renderer decision.
+      if (inspected && !inspected.has(rec.paneId) && !live.has(rec.paneId) &&
+          coldEntries.get(rec.paneId) === rec) continue;
       const active = live.get(rec.paneId) === rec.runtime;
       if (!active && rec.active === false) continue;
       recordSessionStart({ ...rec, active, source: "shutdown", timestamp });
