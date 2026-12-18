@@ -332,7 +332,8 @@ export default function AnchoredMenu({
         onClose("escape");
         return;
       }
-      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      // The trigger may have consumed this arrow to open the menu.
+      if (event.defaultPrevented || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
       const menu = menuRef.current;
       if (!menu) return;
       const options = Array.from(
