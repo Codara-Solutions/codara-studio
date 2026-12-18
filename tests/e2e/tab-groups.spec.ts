@@ -512,6 +512,7 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
 
     // Closing a group with a running terminal asks first.
     await page.locator(tab(p1)).click({ button: "right" });
+    await settle(page);
     await page.getByRole("button", { name: "Add to new group", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "Group name" })).toBeFocused();
     await page.keyboard.type("Temp");
