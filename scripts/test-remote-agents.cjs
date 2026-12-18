@@ -195,9 +195,11 @@ function realTmux() {
       const sockets = path.join(TMP, "tmux-sockets");
       fs.mkdirSync(sockets, { recursive: true, mode: 0o700 });
       const env = { ...process.env, TMUX_TMPDIR: sockets, TMUX: "" };
-      const real = args.slice(0, at).concat(["new-session", "-d", "-s", "codara-pane-7", "-x", "120", "-y", "40", "-c", project, "sleep 30"]);
+      const real = args.slice(0, at).concat(["new-session", "-d", "-s", "codara-pane-7", "-x", "120", "-y", "40", "-c", project, "tmux wait-for -S pane-ready; exec sleep 30"]);
       try {
         execFileSync("tmux", real, { env, stdio: "pipe" });
+        // A detached session may return before its child changes directory.
+        execFileSync("tmux", ["-L", "codara", "wait-for", "pane-ready"], { env, timeout: 5000 });
         const show = (o) => execFileSync("tmux", ["-L", "codara", "show-options", "-g", o], { env, encoding: "utf8" }).trim();
         assert.equal(show("prefix"), "prefix None");
         assert.equal(show("prefix2"), "prefix2 None");

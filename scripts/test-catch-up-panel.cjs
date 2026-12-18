@@ -430,7 +430,7 @@ test("Brief links ask for a browser each time and restore focus on cancel", asyn
   await menu.getByRole("menuitem", { name: "Copy link" }).click();
   assert.equal(await page.evaluate(() => window.__copied), url);
   assert.deepEqual(await page.evaluate(() => window.__opens), []);
-  await open.click({ modifiers: ["Control"] });
+  await open.click({ modifiers: ["ControlOrMeta"] });
   await menu.getByRole("menuitem", { name: "Open in Codara browser" }).click();
   await menu.waitFor({ state: "hidden" });
   assert.deepEqual(await page.evaluate(() => window.__opens), [["studio", url]]);
@@ -690,7 +690,7 @@ test("a link in an answer opens and does not scroll the terminal", async (browse
   const page = await openPage(browser, directory, [pane("a", linked)]);
   const link = page.locator('[data-testid="catch-up-answer"] a', { hasText: "in the docs" });
   await link.waitFor({ timeout: 5_000 });
-  await link.click({ modifiers: ["Control"] });
+  await link.click({ modifiers: ["ControlOrMeta"] });
   await page.getByRole("menuitem", { name: "Open in Codara browser" }).waitFor({ timeout: 5000 });
   await page.keyboard.press("Escape");
   assert.deepEqual(await page.evaluate(() => window.__reveals), []);
