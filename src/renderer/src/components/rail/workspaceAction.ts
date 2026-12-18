@@ -25,6 +25,30 @@ export function workspaceAction(
   platform: string,
   commit: (layout: WorkspaceLayout) => void,
 ) {
+  if (request.action === "list" || request.action === "icons") return planChange(layout, request, platform);
+  const changes: Record<string, unknown>[] = Array.isArray(request.changes) ? request.changes : [request];
+  // Bind consent to visible entries and paths, carrying live worker updates through.
+  const snapshot = JSON.stringify([layout.workspaceGroups, layout.workspaceRailOrder,
+    layout.workspaces.map(w => [w.id, w.name, w.cwd, w.groupId, w.color, w.icon, w.copyBranch?.repoCwd])]);
+  const targets = new Set();
+  let next = layout;
+  const rows = changes.map(change => {
+    if (targets.has(change.id)) throw new Error("Combine edits to the same entry in one change.");
+    targets.add(change.id);
+    const planned = planChange(next, change, platform);
+    if (!planned.layout) throw new Error("Only changes can be batched.");
+    next = planned.layout;
+    return planned.row;
+  });
+  if (request.approved === undefined) return { snapshot, rows };
+  if (request.approved !== snapshot || typeof request.until !== "number" || Date.now() >= request.until) {
+    throw new Error("The workspace layout changed or approval expired. List the workspaces again.");
+  }
+  commit(next);
+  return { ok: true, applied: rows.map(({ id, name }) => ({ id, name })) };
+}
+
+function planChange(layout: WorkspaceLayout, request: Record<string, unknown>, platform: string) {
   const { action } = request;
   if (action === "icons") {
     return { ok: true, icons: searchWorkspaceIcons(field(request, "query", true) ?? "")
@@ -94,7 +118,6 @@ export function workspaceAction(
       if (typeof cwd !== "string" || !cwd || hasWorkspaceFolder(workspaces, cwd, platform)) {
         throw new Error("Choose an existing directory that is not already a workspace.");
       }
-      detail.push("Give Studio access to this folder:", cwd);
       workspaces = [...workspaces, { id, name: title, cwd, workers: [], color: pickWorkspaceColor(workspaces.map(w => w.color), cwd) }];
     }
     if (destination !== undefined || before !== undefined) {
@@ -107,17 +130,16 @@ export function workspaceAction(
   }
   order = normalizedWorkspaceRailOrder(order, workspaces, groups);
   if (!groupId && before !== undefined) order = [...reorderRailEntry(order, workspaces, id, before || null)];
-  // Bind consent to the same visible rows and directory assignments. Worker
-  // updates during approval are carried forward from the latest live state.
-  const snapshot = JSON.stringify([layout.workspaceGroups, layout.workspaceRailOrder,
-    layout.workspaces.map(w => [w.id, w.name, w.cwd, w.groupId, w.color, w.icon, w.copyBranch?.repoCwd])]);
-  if (request.approved === undefined) return { snapshot, detail: detail.join("\n") };
-  if (request.approved !== snapshot || typeof request.until !== "number" || Date.now() >= request.until) {
-    throw new Error("The workspace layout changed or approval expired. List the workspaces again.");
-  }
-  commit({ workspaces, workspaceGroups: groups, workspaceRailOrder: order });
-  return { ok: true, id, name: title };
+  return {
+    layout: { workspaces, workspaceGroups: groups, workspaceRailOrder: order },
+    row: { id, name: title, heading: detail[0], detail: detail.slice(1).join(" · "),
+      folderPath: typeof request.path === "string" ? request.path : undefined,
+      icon: folder ? "folder" : icon ?? project(id)?.icon, color: color ?? current?.color,
+      previousIcon: icon && !creating ? resolveWorkspaceIcon(project(id)?.icon).id : undefined },
+  };
 }
+
+export type WorkspaceReviewRow = NonNullable<ReturnType<typeof planChange>["row"]>;
 
 export function normalizedWorkspaceRailOrder(
   order: readonly string[],

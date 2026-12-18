@@ -178,6 +178,30 @@ test("rail-position shortcuts count rows as before; a repaired order counts as t
   assert.deepEqual(ids(order.workspaceRailSequence(repaired.workspaces, groups, repaired.railOrder)), ["garden", "parser", "notes", "shop"]);
 });
 
+test("workspace batches commit once, preserve current workers and reject invalid or stale edits", ({ workspaceAction }) => {
+  for (const platform of ["linux", "darwin", "win32"]) {
+    let commits = 0;
+    let state = { workspaces: [garden, shop], workspaceGroups: [], workspaceRailOrder: ["garden", "shop"] };
+    const run = req => workspaceAction(state, req, platform, next => { commits++; state = next; });
+    const first = { action: "update", id: "garden", icon: "candles" };
+    const changes = [first, { action: "update", id: "shop", name: "Studio" }];
+    const preview = run({ changes });
+    assert.equal(preview.rows.length, 2);
+    const approved = { changes, approved: preview.snapshot, until: Date.now() + 10000 };
+    assert.throws(() => run({ ...approved, changes: [first, first] }), /Combine/);
+    assert.throws(() => run({ ...approved, changes: [first, { ...first, id: "missing" }] }), /Unknown/);
+    assert.throws(() => run({ ...approved, until: 0 }), /expired/);
+    state.workspaces[0] = { ...garden, name: "Changed" };
+    assert.throws(() => run(approved), /changed/);
+    assert.equal(commits, 0);
+    state.workspaces[0] = { ...garden, workers: [{ id: "active" }] };
+    assert.equal(run(approved).applied.length, 2);
+    assert.equal(commits, 1);
+    assert.equal(state.workspaces[0].workers[0].id, "active");
+    assert.equal(state.workspaces[1].name, "Studio");
+  }
+});
+
 test("workspace tools preserve worktrees, reject stale approval and respect group colors", ({ workspaceAction }) => {
   let state = {
     workspaces: [garden, parser, notes, { ...shop, groupId: "g" }],

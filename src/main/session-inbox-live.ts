@@ -21,6 +21,7 @@ export function setInboxPiRefresh(refresh: () => Promise<void>): void {
 export async function inboxPanes(
   paneIds: readonly string[],
   caller?: { paneId: string; pid: unknown },
+  verifiedProcesses?: NonNullable<Awaited<ReturnType<typeof processesUnder>>>,
 ): Promise<InboxPane[]> {
   const wanted = new Set(paneIds);
   const panes = agentBoardActivity().filter((pane) => wanted.has(pane.paneId));
@@ -28,7 +29,7 @@ export async function inboxPanes(
   const pids = [...roots.values()].filter((pid): pid is number => pid !== null);
   if (!pids.length) return [];
   if (panes.some((pane) => pane.runtime === "pi")) await refreshPi?.();
-  const processes = await processesUnder(pids).catch(() => null);
+  const processes = verifiedProcesses ?? await processesUnder(pids).catch(() => null);
   if (!processes) return [];
   const chain = typeof caller?.pid === "number" ? processChainIn(processes, caller.pid) : null;
   const live = panes.flatMap((pane) => {

@@ -263,22 +263,33 @@ const NOTIFY_TOOL = {
   },
 };
 
+const WORKSPACE_EDITS = ["create", "update", "createGroup", "updateGroup"];
+const WORKSPACE_FIELDS = {
+  id: { type: "string" },
+  name: { type: "string" },
+  icon: { type: "string" },
+  path: { type: "string" },
+  groupId: { type: "string" },
+  beforeId: { type: "string" },
+  color: { type: "string" },
+};
 const WORKSPACE_TOOL = {
   name: "codara_workspace",
-  description: "Organize Studio's workspace rail. List workspace and group IDs or search icons. Each change needs user approval.",
+  description: "Batch edits together. Respect skips. Create with absolute path. Empty groupId ungroups, empty beforeId appends.",
   inputSchema: {
     type: "object",
     required: ["action"],
     properties: {
-      action: { type: "string", enum: ["list", "icons", "create", "update", "createGroup", "updateGroup"] },
-      id: { type: "string", description: "Target ID for update or updateGroup." },
-      name: { type: "string" },
-      icon: { type: "string", description: "Icon ID from icons." },
-      path: { type: "string", description: "Existing absolute local directory for create." },
-      groupId: { type: "string", description: "Destination group for a workspace. Empty ungroups it." },
-      beforeId: { type: "string", description: "Place before this sibling ID. Empty moves to the end." },
-      color: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" },
-      query: { type: "string", description: "Icon search keyword." },
+      action: { type: "string", enum: ["list", "icons", ...WORKSPACE_EDITS, "batch"] },
+      ...WORKSPACE_FIELDS,
+      changes: {
+        type: "array", minItems: 1, maxItems: 100,
+        items: {
+          type: "object", required: ["action"], additionalProperties: false,
+          properties: { action: { type: "string", enum: WORKSPACE_EDITS }, ...WORKSPACE_FIELDS },
+        },
+      },
+      query: { type: "string" },
     },
     additionalProperties: false,
   },
@@ -294,13 +305,13 @@ const WORKSPACE_TOOL = {
 const WORKSPACE_STATUS_TOOL = {
   name: "codara_workspace_status",
   description:
-    "Set your rail note until tab close. Studio shows state automatically. No arguments reads all notes here.",
+    "Set a rail note until tab close. Omit arguments to read notes.",
   inputSchema: {
     type: "object",
     properties: {
-      worktree: { type: "string", description: "Its path: the note goes on that worktree's row." },
+      worktree: { type: "string", description: "Target worktree path." },
       status: { type: "string", enum: ["todo", "in_progress", "in_review", "done", "blocked"] },
-      note: { type: "string", description: "One line, at most 140 characters; empty clears it." },
+      note: { type: "string", description: "One line up to 140 chars. Empty clears." },
       clear: { type: "boolean" },
     },
     additionalProperties: false,
@@ -2220,7 +2231,7 @@ if (IS_AUTOMATION_MODE) {
   };
   // The rail belongs to the interactive terminal roster. Scripts that load
   // the bridge in-process and processes with a scoped capability omit it.
-  if (require.main === module && ["linux", "darwin"].includes(process.platform) &&
+  if (require.main === module && ["linux", "darwin", "win32"].includes(process.platform) &&
       (!SPARK_MCP_MODE || SPARK_MCP_MODE === "studio") && !process.env.SPARK_AGENT_CAPABILITY && worktreeCallerRole() === "studio") {
     TOOLS.push(WORKSPACE_TOOL);
     TOOL_TO_RPC.codara_workspace = "workspace.action";
@@ -2543,6 +2554,7 @@ function sessionWaitTimeoutMs(args) {
 }
 
 function rpcTimeoutMs(rpc, args) {
+  if (rpc === "workspace.action") return 150_000;
   if (isOrchestrationRpc(rpc)) return ORCHESTRATION_TIMEOUT_MS;
   if (rpc === "terminal.create" && args && args.worktree) return TERMINAL_WORKTREE_TIMEOUT_MS;
   if (rpc === "session.start" && args && args.worktree) return TERMINAL_WORKTREE_TIMEOUT_MS;

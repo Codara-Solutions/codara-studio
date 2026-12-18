@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { _electron as electron, type ElectronApplication } from "playwright";
 import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, writeFile, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -259,24 +259,38 @@ test("workspace MCP organizes the live sidebar only after consent", async () => 
     expect(initial.workspaces).toHaveLength(1);
     expect(JSON.stringify(initial)).not.toContain(fixture.cwd);
     expect((await act({ action: "icons", query: "trading" })).icons).toContainEqual(expect.objectContaining({ id: "candles" }));
-    await app.evaluate(({ dialog }) => {
-      let first = true;
-      dialog.showMessageBox = (async (_win: unknown, options: { detail?: string }) => {
-        if (!options?.detail) throw new Error("Missing workspace preview");
-        const response = first ? 0 : 1;
-        first = false;
-        return { response, checkboxChecked: false };
-      }) as typeof dialog.showMessageBox;
-    });
+    const review = launched.page.getByRole("dialog", { name: "Review workspace changes" });
     const folder = { action: "createGroup", name: "Design" };
-    expect(await act(folder)).toMatchObject({ ok: false, reason: "cancelled" });
+    const denied = waiting(act({ ...folder, approved: true, phase: "apply" }));
+    await expect(review).toContainText("Design");
+    await launched.page.keyboard.press("Escape");
+    expect(await denied).toMatchObject({ ok: false, reason: "cancelled" });
     expect((await act({ action: "list" })).groups).toHaveLength(0);
-    const { id } = await act(folder);
+    const add = waiting(act(folder));
+    await review.getByRole("button", { name: "Apply change" }).click();
+    const { id } = await add;
     expect(id).toBeTruthy();
-    await act({ action: "update", id: "ws-a", groupId: id, icon: "candles" });
-    const dir = join(fixture.root, "drafts");
+    const dir = join(await realpath(fixture.root), "drafts");
     await mkdir(dir);
-    const created = await act({ action: "create", path: dir, groupId: id, beforeId: "ws-a" });
+    const batch = waiting(act({ action: "batch", changes: [
+      { action: "update", id: "ws-a", groupId: id, icon: "candles" },
+      { action: "create", path: dir, groupId: id, beforeId: "ws-a" },
+      { action: "createGroup", name: "Optional" },
+    ] }));
+    await expect(review.getByRole("checkbox")).toHaveCount(3);
+    await expect(review).toContainText(dir);
+    await review.getByText("Clear all").click();
+    await expect(review.getByRole("button", { name: /^Apply/ })).toBeDisabled();
+    await review.getByText("Select all").click();
+    await review.getByRole("checkbox").last().uncheck();
+    await shot(review, "workspace-review.png");
+    await review.getByRole("button", { name: "Apply 2 changes" }).click();
+    const result = await batch;
+    expect(result.skipped).toBe(1);
+    expect(result.applied).toHaveLength(2);
+    expect(JSON.stringify(result)).not.toContain(dir);
+    const created = result.applied[1];
+    expect((await act({ action: "list" })).groups).toHaveLength(1);
     await expect(launched.page.locator(`[data-workspace-id="${created.id}"]`)).toBeVisible();
     const expected = [expect.objectContaining({ id: created.id, name: "drafts" }),
       expect.objectContaining({ id: "ws-a", groupId: id, icon: "candles" })];

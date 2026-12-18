@@ -1,7 +1,7 @@
 import { expect, test, type ElectronApplication } from "@playwright/test";
 import { _electron as electron } from "playwright";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -20,6 +20,7 @@ test("external folders render as extra Explorer roots, live-refresh, and detach 
     mkdir(clientDocs, { recursive: true }),
   ]);
   await Promise.all([
+    symlink(clients, join(workspace, "Documents"), "junction"),
     writeFile(join(workspace, "readme.md"), "# workspace\n", "utf8"),
     writeFile(join(clientDocs, "brief.md"), "# acme brief\n", "utf8"),
     writeFile(
@@ -66,6 +67,8 @@ test("external folders render as extra Explorer roots, live-refresh, and detach 
     // Workspace tree renders its contents; the attached folder renders as a
     // root ROW (the primary root never gets a row of its own).
     await expect(page.getByText("readme.md", { exact: true })).toBeVisible({ timeout: 10_000 });
+    await expect(byFsPath(join(workspace, "Documents"))).toContainText("SHORTCUT");
+    await expect(byFsPath(clients)).toContainText("LINKED");
     const clientsRow = byFsPath(clients);
     await expect(clientsRow).toBeVisible();
 

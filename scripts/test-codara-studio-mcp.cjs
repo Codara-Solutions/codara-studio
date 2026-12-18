@@ -92,7 +92,7 @@ const STUDIO_TOOLS = [...PREVIEW_TOOLS, ...TERMINAL_TOOLS, ...WHITEBOARD_TOOLS, 
 // The workspace's task list and inbox: a terminal agent and Cora's manager
 // file into it; chat workers report to their manager instead.
 const TASK_TOOLS = ["codara_task_add", "codara_task_update", "codara_task_list", "codara_inbox_add"];
-const hasWorkspaceTool = ["linux", "darwin"].includes(process.platform);
+const hasWorkspaceTool = ["linux", "darwin", "win32"].includes(process.platform);
 const TERMINAL_STUDIO_TOOLS = [
   ...PREVIEW_TOOLS,
   ...TERMINAL_TOOLS,
@@ -342,7 +342,9 @@ function sortedEqual(actual, expected, label) {
     sortedEqual(studio.tools, TERMINAL_STUDIO_TOOLS, "studio (unset SPARK_MCP_MODE) roster mismatch");
     const workspaceTool = studio.definitions.find((tool) => tool.name === "codara_workspace");
     if (hasWorkspaceTool) {
-      assert.deepEqual(workspaceTool.inputSchema.properties.action.enum, ["list", "icons", "create", "update", "createGroup", "updateGroup"]);
+      assert.deepEqual(workspaceTool.inputSchema.properties.action.enum, ["list", "icons", "create", "update", "createGroup", "updateGroup", "batch"]);
+      assert.deepEqual(workspaceTool.inputSchema.properties.changes.items.properties.action.enum,
+        ["create", "update", "createGroup", "updateGroup"]);
       assert.deepEqual(workspaceTool.inputSchema.required, ["action"]);
       assert.equal(workspaceTool.inputSchema.additionalProperties, false);
     }

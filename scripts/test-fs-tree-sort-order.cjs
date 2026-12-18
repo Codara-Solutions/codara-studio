@@ -116,6 +116,12 @@ async function main() {
   try {
     const bundle = path.join(tmp, "fs-tree.cjs");
     await buildBundle(bundle);
+    const target = path.join(tmp, "original");
+    fs.mkdirSync(target);
+    fs.symlinkSync(target, path.join(tmp, "alias"), "junction");
+    const roots = await require(bundle).listDir(tmp);
+    assert.equal(roots.find(item => item.name === "alias").shortcutTo, "original");
+    assert.equal(roots.find(item => item.name === "original").shortcutTo, undefined);
     const probes = new Map();
     for (const locale of LOCALES) {
       const posix = `${locale.replace("-", "_")}.UTF-8`;
