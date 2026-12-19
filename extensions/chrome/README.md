@@ -23,6 +23,18 @@ tools it uses for its own browser tabs.
    shown under the tab's title with **Copy tab id**, and on each row of the
    shared tabs list (the copy button on the row).
 
+## Attaching local files
+
+To let an agent attach a file to a form in a shared tab, right-click the
+Codara Studio extension, choose **Manage Extension** and turn on **Allow
+access to file URLs**. Chrome reloads the extension when you change this
+setting. Share the tab again before retrying the upload.
+
+The switch applies to the whole extension. It also lets agents use local
+file tabs you share. The website can read an attached file immediately,
+even before you submit the form. You can turn the switch off again after
+the upload.
+
 ## How it connects
 
 - The service worker opens a WebSocket to `ws://127.0.0.1:<port>/codara-chrome`,

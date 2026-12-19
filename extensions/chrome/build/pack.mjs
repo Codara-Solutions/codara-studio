@@ -44,6 +44,9 @@ export function checkExtension(dir = EXTENSION_DIR) {
   if (manifest.key) problems.push("remove the key field: the store assigns the id");
   if ((manifest.description ?? "").length > 132) problems.push("description is longer than 132 characters");
   if (manifest.host_permissions?.length) problems.push("host_permissions are not needed: chrome.debugger reaches shared tabs");
+  if (manifest.optional_host_permissions?.length !== 1 || manifest.optional_host_permissions[0] !== "file:///*") {
+    problems.push("optional_host_permissions must contain only file:///* for the file access switch");
+  }
   const referenced = [
     manifest.background?.service_worker,
     manifest.action?.default_popup,

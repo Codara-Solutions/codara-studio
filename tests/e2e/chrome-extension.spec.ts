@@ -50,6 +50,7 @@ function accountSite(request: IncomingMessage, response: ServerResponse): void {
     response.end(signedIn
       ? `<!doctype html><title>Account</title><h1>Signed in as Ada</h1>
         <label>Note <input id="note"></label>
+        <label>Attachment <input id="attachment" type="file"></label>
         <button id="save" onclick="fetch('/api/save?note='+encodeURIComponent(note.value)).then(r=>r.json()).then(j=>{out.innerHTML='<b id=done></b>';done.textContent='saved '+j.saved;console.warn('saved',j.saved)})">Save</button>
         <p id="out"></p><p id="keys"></p>
         <script>note.addEventListener('keydown',e=>{if(e.key==='Enter')keys.textContent='enter pressed'})</script>`
@@ -203,7 +204,7 @@ test("the Chrome extension pairs, shares one tab with agents, refuses the rest a
     await expect(codara.getByText("Chrome link", { exact: true }).first()).toBeVisible();
     await expect.poll(async () => request("app.info").then(() => true).catch(() => false)).toBe(true);
 
-    browser = await chromium.launchPersistentContext(profile, {
+    browser = await chromium.launchPersistentContext(await developerModeProfile(profile), {
       executablePath: executablePath ?? undefined,
       headless: true,
       args: [`--disable-extensions-except=${EXTENSION}`, `--load-extension=${EXTENSION}`],
@@ -225,8 +226,9 @@ test("the Chrome extension pairs, shares one tab with agents, refuses the rest a
     const blockedTab = await tabIdOf(worker, "localhost");
 
     // Pairing: Connect in the popup, the same code in Codara, Allow.
-    const popup = await browser.newPage();
-    await popup.goto(`chrome-extension://${extensionId}/popup.html?tab=${accountTab}`);
+    const popupUrl = `chrome-extension://${extensionId}/popup.html?tab=${accountTab}`;
+    let popup = await browser.newPage();
+    await popup.goto(popupUrl);
     await popup.locator("#connect-button").click();
     await expect(popup.locator("#pairing-code")).toHaveText(/^\d{3} \d{3}$/, { timeout: 10_000 });
     const code = (await popup.locator("#pairing-code").textContent()) ?? "";
@@ -578,6 +580,33 @@ test("the Chrome extension pairs, shares one tab with agents, refuses the rest a
     await popup.reload();
     await expect.poll(async () => (await codara.evaluate(() => (window as unknown as { spark: any }).spark.chromeLink.state())).browsers[0].connected, { timeout: 60_000 }).toBe(true);
     await expect.poll(async () => JSON.stringify(await request("preview.snapshot", { tabId }).catch((error) => String(error))), { timeout: 15_000 }).toContain("Signed in as Ada");
+
+    // Unpacked extensions start with file access. Changing the switch
+    // reloads the worker and clears the tabs shared for this session.
+    const details = await browser.newPage();
+    await details.goto(`chrome://extensions/?id=${extensionId}`);
+    const fileAccess = details.locator("extensions-detail-view #allow-on-file-urls");
+    const path = join(workspaceDir, "attachment.txt");
+    await writeFile(path, "example attachment");
+    const upload = () => request("preview.upload", { tabId, selector: "#attachment", paths: [path] });
+    for (const allowed of [false, true]) {
+      const restarted = browser.waitForEvent("serviceworker", { predicate: (w) => w.url() === worker.url(), timeout: 15_000 });
+      await fileAccess.click();
+      await restarted;
+      popup = await browser.newPage();
+      await popup.goto(popupUrl);
+      await expect(popup.locator("#status-text")).toHaveText(/^Studio \d/, { timeout: 15_000 });
+      expect(await popup.evaluate(() => chrome.extension.isAllowedFileSchemeAccess())).toBe(allowed);
+      await popup.locator("#share-tab").check();
+      await expect.poll(async () => (await request("preview.list")).tabs.some((tab: { id: string }) => tab.id === tabId)).toBe(true);
+      if (!allowed) {
+        await expect(upload()).rejects.toThrow(/Allow access to file URLs/);
+        expect(await account.locator("#attachment").evaluate((el: HTMLInputElement) => el.files?.length)).toBe(0);
+      } else {
+        await upload();
+        expect(await account.locator("#attachment").evaluate((el: HTMLInputElement) => el.files?.[0].text())).toBe("example attachment");
+      }
+    }
 
     // Disconnect in Codara: the extension forgets its token and every tab is out of reach.
     const linkId = state.browsers[0].linkId;
