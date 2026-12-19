@@ -3985,6 +3985,10 @@ export function registerIpc(): void {
     return BrowserWindow.fromWebContents(e.sender)?.isMaximized() ?? false;
   });
 
+  handle("window:isFullScreen", async (e): Promise<boolean> => {
+    return BrowserWindow.fromWebContents(e.sender)?.isFullScreen() ?? false;
+  });
+
   handle("window:close", async (e): Promise<void> => {
     BrowserWindow.fromWebContents(e.sender)?.close();
   });
