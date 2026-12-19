@@ -1379,6 +1379,17 @@ test("a pane closed while off does not come back; a Stop sent twice counts once"
   assert.deepEqual(later.store.list("ws-1"), []);
 });
 
+test("deleting a session removes its saved Catch-up notes", ({ store: mod, temp }) => {
+  const fx = storeFixture(mod, temp);
+  fx.store.setEnabled(true);
+  fx.emit({ kind: "report", message: FOUR_BLOCKS, runtime: "claude" });
+  fx.store.forget("pane-1");
+  fx.store.forgetSession("codex", "s-1");
+  assert.ok(fs.readFileSync(fx.file, "utf8").includes("s-1"));
+  fx.store.forgetSession("claude", "s-1");
+  assert.equal(fs.readFileSync(fx.file, "utf8").includes("s-1"), false);
+});
+
 test("an ended session leaves at once and resumes with its asks and results", ({ store: mod, temp }) => {
   const fx = storeFixture(mod, temp);
   fx.store.setEnabled(true);

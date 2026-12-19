@@ -90,6 +90,10 @@ export function forgetCatchUpPane(paneId: string): void {
   store?.forget(paneId);
 }
 
+export function forgetCatchUpSession(runtime: string, id: string): void {
+  store?.forgetSession(runtime, id);
+}
+
 export function registerCatchUpIpc(handle: IpcHandle): void {
   store = new CatchUpStore({
     file: join(codaraHome(), CATCH_UP_FILE),

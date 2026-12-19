@@ -219,7 +219,7 @@ export class AgentSessions {
     return body;
   }
 
-  private persist(): Promise<void> {
+  private persist(reportFailure = false): Promise<void> {
     const body = this.serialized();
     const next = this.writes.then(
       () => writeFileAtomic(this.file, body, { mode: 0o600 }),
@@ -228,7 +228,7 @@ export class AgentSessions {
     this.writes = next.catch((error: unknown) => {
       this.deps.log?.(`agent-sessions: could not save records: ${String(error)}`);
     });
-    return this.writes as Promise<void>;
+    return reportFailure ? next : this.writes as Promise<void>;
   }
 
   /** Flushes pending writes, for tests and for quit. */
@@ -262,6 +262,43 @@ export class AgentSessions {
 
   async removeBrief(id: string): Promise<void> {
     await fsp.rm(this.briefPath(id), { force: true }).catch(() => undefined);
+  }
+
+  /** A closed session can also have a saved answer from a delegated task.
+   * Keep independent children, but remove their link to a deleted parent. */
+  async forgetConversation(runtime: string, sessionId: string): Promise<void> {
+    if (!sessionId) return;
+    await this.load();
+    const removed: string[] = [];
+    let changed = false;
+    for (const [id, record] of this.records) {
+      if (record.runtime === runtime && record.nativeSessionId === sessionId) {
+        this.records.delete(id);
+        this.replies.delete(record);
+        this.recipients.delete(record);
+        this.reports.delete(record);
+        this.delayed.delete(record);
+        removed.push(id);
+        changed = true;
+      } else if (record.parent?.runtime === runtime && record.parent.sessionId === sessionId) {
+        this.delayed.delete(record);
+        this.recipients.delete(record);
+        delete record.parent;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    await this.persist(true);
+    if (!removed.length) return;
+    const dir = join(this.deps.dir, AGENT_SESSION_BRIEFS_DIR);
+    const stat = await fsp.lstat(dir).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== "ENOENT") throw err;
+    });
+    if (!stat) return;
+    if (!stat.isDirectory()) throw new Error("Cannot verify the session briefs folder.");
+    for (const id of removed) {
+      if (SAFE_ID.test(id)) await fsp.rm(this.briefPath(id), { force: true });
+    }
   }
 
   add(record: AgentSessionRecord): Promise<void> {

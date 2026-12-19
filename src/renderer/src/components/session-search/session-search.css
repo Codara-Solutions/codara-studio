@@ -833,8 +833,29 @@
   margin-left: 6px;
 }
 
+.sp-delete {
+  flex: none;
+  margin-left: auto;
+  color: var(--danger);
+}
+
+.sp-status > .sp-status__note {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.sp-actions--confirm {
+  justify-content: flex-end;
+}
+
+.sp-actions__ask strong {
+  display: block;
+  margin-bottom: 4px;
+}
+
 .sp-actions__ask {
-  flex: 1 1 auto;
+  flex: 1 1 100%;
+  line-height: 1.5;
   min-width: 0;
   color: var(--ink);
   font-size: 12px;

@@ -32,6 +32,7 @@ export const sessionSearchApi = {
   forget: (key: string): Promise<SessionSearchStatus> => ipcRenderer.invoke("sessionSearch:forget", key),
   /** Removes every kept copy, search on or off. */
   forgetKept: (): Promise<SessionSearchStatus> => ipcRenderer.invoke("sessionSearch:forget-kept"),
+  deleteSession: (key: string): Promise<string[]> => ipcRenderer.invoke("sessionSearch:delete-session", key),
   deleteIndex: (): Promise<SessionSearchStatus> => ipcRenderer.invoke("sessionSearch:delete"),
   dismissIntro: (): Promise<SessionSearchStatus> => ipcRenderer.invoke("sessionSearch:dismiss-intro"),
   onStatus: subscribe<SessionSearchStatus>("sessionSearch:status"),

@@ -17,7 +17,6 @@ import {
   type SessionSearchHit,
   type SessionSearchScope,
 } from "@shared/session-search";
-import type { WorkerSessionSummary } from "@shared/types";
 import { usePreferences } from "../../preferences/usePreferences";
 import { keyBelongsToOtherModal } from "../../shortcuts/modal-keys";
 import AnchoredMenu from "../chat/composer/AnchoredMenu";
@@ -63,12 +62,8 @@ const MATCH_LEAD_CHARS = 90;
 const MENU_Z_INDEX = 130;
 const RECENT_LABELS = { ...SESSION_SEARCH_AGENT_LABEL, ...AGENT_CLI_LABELS };
 
-// A kept copy is text the index held on to after the agent removed the
-// transcript: there is no file to resume, fork, reveal or delete.
-const deletesTranscript = (hit: SessionSearchHit) =>
-  !hit.kept && (hit.agent === "claude" || hit.agent === "codex" || hit.agent === "grok");
 const canFork = (hit: SessionSearchHit) =>
-  !hit.kept && (deletesTranscript(hit) || hit.agent === "pi" || hit.agent === "omp") && hit.cwdExists;
+  !hit.kept && hit.agent !== "antigravity" && hit.cwdExists;
 const keptNotice = (hit: SessionSearchHit) =>
   `Kept copy: ${SESSION_SEARCH_AGENT_LABEL[hit.agent]} removed this session's file, so it can be read here but not resumed.`;
 const isGone = (hit: SessionSearchHit) => !hit.cwdExists;
@@ -177,7 +172,7 @@ export default function SessionPicker({
   const [menuOpen, setMenuOpen] = useState(false);
   // The session a confirm is for and the files that check found for it: kept
   // together, because the selection can move while the check runs.
-  const [deleting, setDeleting] = useState<{ hit: SessionSearchHit; session: WorkerSessionSummary } | null>(null);
+  const [deleting, setDeleting] = useState<SessionSearchHit | null>(null);
   const [forgetting, setForgetting] = useState<SessionSearchHit | null>(null);
   const [busy, setBusy] = useState(false);
   const [transcript, setTranscript] = useState<{ hit: SessionSearchHit; notice: string | null } | null>(null);
@@ -197,7 +192,7 @@ export default function SessionPicker({
   const hitsAnswerRef = useRef<string | null>(null);
   const enterPendingRef = useRef<string | null>(null);
   const primaryRef = useRef<(hit: SessionSearchHit) => void>(() => undefined);
-  // Deleted here but still in the index until the pass that notices is done.
+  // Ignore results already in flight when deletion completed.
   const deletedRef = useRef(new Set<string>());
 
   // A worker opens in its pane's folder, which need not be the workspace's.
@@ -240,8 +235,6 @@ export default function SessionPicker({
   const liveElsewhere = (hit: SessionSearchHit) =>
     hit.agent === "antigravity" && liveAntigravity.has(hit.sessionId) && !host.isSessionOpen?.(hit);
   const selectedLive = selected ? liveElsewhere(selected) : false;
-  const selectedKeyRef = useRef(selectedKey);
-  selectedKeyRef.current = selectedKey;
 
   const setScope = (next: SessionSearchScope) => {
     launcher?.expand();
@@ -423,7 +416,7 @@ export default function SessionPicker({
 
   useEffect(() => {
     if (!note) return;
-    const timer = window.setTimeout(() => setNote(null), 2_400);
+    const timer = window.setTimeout(() => setNote(null), note.length > 35 ? 10_000 : 2_400);
     return () => window.clearTimeout(timer);
   }, [note]);
 
@@ -459,6 +452,7 @@ export default function SessionPicker({
   };
 
   const primary = (hit: SessionSearchHit) => {
+    if (busy) return;
     if (hit.kept) {
       showTranscript(hit, keptNotice(hit));
       return;
@@ -525,6 +519,7 @@ export default function SessionPicker({
   menuOpenRef.current = menuOpen;
   const escapeRef = useRef<() => void>(() => undefined);
   escapeRef.current = () => {
+    if (busy) return;
     if (deleting || forgetting) {
       setDeleting(null);
       setForgetting(null);
@@ -607,50 +602,22 @@ export default function SessionPicker({
     focusSearch();
   };
 
-  const forgetDeleted = async (hit: SessionSearchHit, message: string) => {
+  const removeResult = (hit: SessionSearchHit, message: string) => {
     deletedRef.current.add(hit.key);
-    await window.spark.sessionSearch.setLabel(hit.key, { name: null, pinned: false }).catch(() => undefined);
-    const index = hits.findIndex((row) => row.key === hit.key);
     const rest = hits.filter((row) => row.key !== hit.key);
-    setHits(rest);
-    setSelectedKey((rest[index] ?? rest[index - 1])?.key ?? null);
+    const index = hits.findIndex((row) => row.key === hit.key);
+    setHits((rows) => rows.filter((row) => row.key !== hit.key));
+    setSelectedKey((key) => key === hit.key ? (rest[index] ?? rest[index - 1])?.key ?? null : key);
     setNote(message);
-    void window.spark.sessionSearch.refresh(true).then(publishSessionSearchStatus, () => undefined);
     bumpSessionLabels();
   };
 
-  // Delete can only remove what Settings' session list resolves, which leaves
-  // out archived sessions and other accounts' homes. Found out before asking,
-  // so nobody confirms a delete that cannot happen.
-  const askToDelete = async (hit: SessionSearchHit) => {
+  const deleteSession = async (hit: SessionSearchHit) => {
+    if (busy || host.isSessionOpen?.(hit) || selected?.key !== hit.key) return;
     setBusy(true);
     try {
-      const sessions = await window.spark.agentSession.listAll();
-      if (selectedKeyRef.current !== hit.key) return;
-      const session = sessions.find((item) => item.runtime === hit.agent && item.sessionId === hit.sessionId);
-      if (session) setDeleting({ hit, session });
-      else setNote("This session can't be deleted from here. Its transcript is unchanged.");
-    } catch {
-      setNote("Could not check this session's files");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const deleteSession = async ({ hit, session }: { hit: SessionSearchHit; session: WorkerSessionSummary }) => {
-    setBusy(true);
-    try {
-      const result = await window.spark.agentSession.delete({
-        runtime: session.runtime,
-        nativeClaudeProfileId: session.nativeClaudeProfileId,
-        nativeCodexProfileId: session.nativeCodexProfileId,
-        nativeGrokProfileId: session.nativeGrokProfileId,
-        sessionId: session.sessionId,
-        cwd: session.cwd,
-        transcriptPath: session.transcriptPath,
-        memoryScope: "none",
-      });
-      await forgetDeleted(hit, result.warnings.length > 0 ? result.warnings.join(" ") : "Session deleted");
+      const warnings = await window.spark.sessionSearch.deleteSession(hit.key);
+      removeResult(hit, warnings.length ? "Session deleted. " + warnings.join(" ") : "Session deleted");
     } catch (err) {
       setNote(unwrapIpcError(err) || "Could not delete this session");
     } finally {
@@ -664,12 +631,7 @@ export default function SessionPicker({
     setBusy(true);
     try {
       publishSessionSearchStatus(await window.spark.sessionSearch.forget(hit.key));
-      const index = hits.findIndex((row) => row.key === hit.key);
-      const rest = hits.filter((row) => row.key !== hit.key);
-      setHits(rest);
-      setSelectedKey((rest[index] ?? rest[index - 1])?.key ?? null);
-      setNote("Kept copy forgotten");
-      bumpSessionLabels();
+      removeResult(hit, "Kept copy forgotten");
     } catch {
       setNote("Could not finish forgetting this kept copy. Try again.");
     } finally {
@@ -1011,7 +973,7 @@ export default function SessionPicker({
             </div>
 
             <div className="sp-status" data-session-search-phase={status.phase}>
-              <span role="status" aria-live="polite">{note ?? sessionStatusLine(status)}</span>
+              <span role="status" aria-live="polite" className={note ? "sp-status__note" : undefined}>{note ?? sessionStatusLine(status)}</span>
               {!offer && <button type="button" className="ss-link" onClick={() => setTransfer({ source: null })}>Open handoff</button>}
             </div>
             </>}
@@ -1044,6 +1006,17 @@ export default function SessionPicker({
                       >
                         <PencilIcon size={12} />
                       </button>
+                      {(!summaryOnly(selected.agent) || selected.kept) && !deleting && !forgetting ? (
+                        <button
+                          type="button"
+                          className="spark-btn sp-delete"
+                          disabled={busy || selectedOpen}
+                          title={selectedOpen ? "Close the session’s tab before deleting it" : "Delete from this computer"}
+                          onClick={() => selected.kept ? setForgetting(selected) : setDeleting(selected)}
+                        >
+                          {selected.kept ? "Forget kept copy…" : "Delete…"}
+                        </button>
+                      ) : null}
                     </>
                   )}
                 </div>
@@ -1148,7 +1121,7 @@ export default function SessionPicker({
 
               {forgetting?.key === selected.key ? (
                 <footer className="sp-actions sp-actions--confirm" data-testid="session-picker-confirm-forget">
-                  <span className="sp-actions__ask">Forget this kept copy? Its text leaves this computer for good.</span>
+                  <span className="sp-actions__ask">Permanently remove this kept copy, its name and its pin from Studio? This cannot be undone.</span>
                   <button
                     ref={cancelDeleteRef}
                     type="button"
@@ -1170,9 +1143,13 @@ export default function SessionPicker({
                     Forget
                   </button>
                 </footer>
-              ) : deleting?.hit.key === selected.key ? (
+              ) : deleting?.key === selected.key ? (
                 <footer className="sp-actions sp-actions--confirm" data-testid="session-picker-confirm-delete">
-                  <span className="sp-actions__ask">Delete this session's transcript from this computer?</span>
+                  <span className="sp-actions__ask">
+                    <strong>Permanently delete this {SESSION_SEARCH_AGENT_LABEL[selected.agent]} session?</strong>
+                    This removes the local transcript, matching history, search copy, name, pin and Catch-up notes.
+                    It cannot be undone. Project files and shared memories stay. Logs, backups and remote copies may remain.
+                  </span>
                   <button
                     ref={cancelDeleteRef}
                     type="button"
@@ -1188,10 +1165,10 @@ export default function SessionPicker({
                   <button
                     type="button"
                     className="spark-btn is-danger"
-                    disabled={busy}
+                    disabled={busy || selectedOpen}
                     onClick={() => void deleteSession(deleting)}
                   >
-                    Delete
+                    {busy ? "Deleting…" : "Delete permanently"}
                   </button>
                 </footer>
               ) : (
@@ -1313,31 +1290,6 @@ export default function SessionPicker({
                 {item.label}
               </button>
             ))}
-            {selected.kept ? (
-              <button
-                type="button"
-                role="menuitem"
-                className="spark-menu-item is-danger"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setForgetting(selected);
-                }}
-              >
-                Forget kept copy…
-              </button>
-            ) : deletesTranscript(selected) && !selectedOpen ? (
-              <button
-                type="button"
-                role="menuitem"
-                className="spark-menu-item is-danger"
-                onClick={() => {
-                  setMenuOpen(false);
-                  void askToDelete(selected);
-                }}
-              >
-                Delete…
-              </button>
-            ) : null}
           </div>
         ) : null}
       </AnchoredMenu>
