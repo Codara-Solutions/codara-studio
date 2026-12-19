@@ -4336,34 +4336,34 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
    first line, the five switches sit side by side with their labels, and the
    actions and test result follow underneath. */
 @container capabilities (max-width: 760px) {
-  .agent-capability-row--mcp {
+  .agent-capability-row--runtimes {
     display: flex !important;
     flex-wrap: wrap;
     align-items: center !important;
     column-gap: 18px !important;
     row-gap: 8px !important;
   }
-  .agent-capability-row--mcp > *:first-child {
+  .agent-capability-row--runtimes > *:first-child {
     flex: 1 0 100%;
   }
-  .agent-capability-row--mcp > .agent-capability-cell {
+  .agent-capability-row--runtimes > .agent-capability-cell {
     display: inline-flex !important;
     align-items: center;
     gap: 6px !important;
   }
-  .agent-capability-row--mcp > .agent-capability-actions,
-  .agent-capability-row--mcp > .agent-capability-probe {
+  .agent-capability-row--runtimes > .agent-capability-actions,
+  .agent-capability-row--runtimes > .agent-capability-probe {
     flex: 1 0 100%;
     justify-content: flex-start !important;
     flex-wrap: wrap;
   }
-  .agent-capability-row--mcp > .agent-capability-actions:empty {
+  .agent-capability-row--runtimes > .agent-capability-actions:empty {
     display: none;
   }
-  .agent-capability-head--mcp {
+  .agent-capability-head--runtimes {
     display: none !important;
   }
-  .agent-capability-row--mcp .agent-capability-cell-label {
+  .agent-capability-row--runtimes .agent-capability-cell-label {
     display: inline;
   }
 }

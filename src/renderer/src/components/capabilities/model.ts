@@ -160,7 +160,7 @@ export function groupByName(items: AgentAssetInventoryItem[], kind: CapabilityKi
       map.set(key, group);
     }
     group.installs[item.runtime].push(item);
-    if (item.piDefinition && !group.any.piDefinition) group.any = item;
+    if ((item.piDefinition && !group.any.piDefinition) || (kind === "skill" && item.syncable && !group.any.syncable)) group.any = item;
   }
   for (const group of map.values()) {
     if (kind !== "mcp") continue;
@@ -214,9 +214,9 @@ export function cliState(group: NameGroup, cli: CliRuntime): CliState {
       reason: parked.find((item) => item.readByNote)?.readByNote ?? `${CLI_LABEL[cli]} does not load this file.`,
     };
   }
-  if (cli === "omp") return { kind: "blocked", reason: "Manage additional tools in Oh My Pi." };
-  if (group.kind === "skill" && cli === "grok") {
-    return { kind: "blocked", reason: "Grok Build has no skill folder." };
+  if (group.kind === "mcp" && cli === "omp") return { kind: "blocked", reason: "Manage additional tools in Oh My Pi." };
+  if (group.kind === "skill" && cli === "omp" && !group.any.skillDescription) {
+    return { kind: "blocked", reason: "Oh My Pi requires a description in SKILL.md." };
   }
   if (group.kind === "mcp" && (cli === "pi" || cli === "antigravity") && group.any.scope === "workspace") {
     return { kind: "blocked", reason: "Save a private copy before adding a workspace server to every workspace." };

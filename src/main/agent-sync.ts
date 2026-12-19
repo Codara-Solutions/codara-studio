@@ -47,6 +47,8 @@ import {
   RESERVED_MCP_SERVER_NAMES,
   normalizePiMcpServersDetailed,
 } from "./orchestration/pi-mcp-config";
+import { piAgentDir } from "./pi-agent-dir";
+import { ompAgentDir } from "./omp-session-paths";
 import { outsideWriteCapability } from "./outside-write-guard";
 import { separateBrowserLauncher } from "./separate-browser-tools";
 
@@ -183,7 +185,9 @@ export function renderAgentSyncPromptLines(input: {
     ? filterSourcesForSessions(forCli(discoverMcpSources(input.cwd)), input.settings.agentDisabledMcpIds)
     : [];
   const skillSources = input.settings.agentSkillSyncEnabled
-    ? filterSourcesForSessions(forCli(discoverSkillSources(input.cwd)), input.settings.agentDisabledSkillIds)
+    ? filterSourcesForSessions(discoverSkillSources(input.cwd).filter((source) =>
+        source.runtime === "claude" || source.runtime === "codex" || source.runtime === "shared"
+      ), input.settings.agentDisabledSkillIds)
     : [];
   if (mcpSources.length === 0 && skillSources.length === 0) return [];
 
@@ -494,7 +498,7 @@ function rootSkillFiles(root: string): Array<[string, string]> {
   }
   const out: Array<[string, string]> = [];
   for (const entry of entries.sort()) {
-    if (!entry.toLowerCase().endsWith(".md") || entry.toLowerCase() === "skill.md") continue;
+    if (entry.startsWith(".") || !entry.toLowerCase().endsWith(".md") || entry.toLowerCase() === "skill.md") continue;
     const file = join(root, entry);
     const frontmatter = readSkillFrontmatter(file);
     if (!frontmatter?.description) continue;
@@ -890,11 +894,6 @@ async function installAgentAssetToRuntimeUnlocked(input: {
     if (parsed.kind === "mcp") {
       return await installMcpAssetToRuntime(parsed, input.target);
     }
-    // Skills are a Claude/Codex directory convention; Grok Build has no
-    // equivalent skill root, so the Skills tab never offers a Grok column.
-    if (input.target !== "claude" && input.target !== "codex") {
-      return { ok: false, installed: [], error: `This CLI cannot import skill '${parsed.name}'.` };
-    }
     return await installSkillAssetToRuntime(parsed, input.target);
   } catch (err) {
     return { ok: false, installed: [], error: err instanceof Error ? err.message : String(err) };
@@ -997,20 +996,23 @@ function tomlRuntimeConfigPath(runtime: TomlCopyRuntime): string {
 
 async function installSkillAssetToRuntime(
   asset: ParsedAssetId,
-  target: "claude" | "codex",
+  target: CliRuntime,
 ): Promise<AgentAssetInstallResult> {
   const sourceDir = resolveSkillDir(asset);
   if (!sourceDir) {
     return { ok: false, installed: [], error: `Could not locate skill '${asset.name}' under ${asset.path}.` };
   }
-  if (isSymlink(sourceDir)) {
-    return { ok: false, installed: [], error: `Skill '${asset.name}' is a symlink; copy it manually.` };
+  if (protectedSkill(sourceDir)) {
+    return { ok: false, installed: [], error: "Linked and bundled skills cannot be copied." };
   }
-  // Mirror the source scope: a workspace skill stays in the workspace (swap the
-  // .claude/.codex segment), a user skill lands in the target's user root.
-  const destRoot = deriveSkillDestRoot(asset.path, asset.scope, target);
+  if (target === "omp" && !readSkillFrontmatter(findSkillFile(sourceDir))?.description) {
+    return { ok: false, installed: [], error: "Oh My Pi requires a description in SKILL.md." };
+  }
+  const workspace = dirname(dirname(asset.path));
+  const destRoot = asset.scope === "user" ? userSkillRoot(target) : workspaceSkillRoot(workspace, target);
+  if (hasLinkedPath(destRoot)) return { ok: false, installed: [], error: "The destination skill folder is linked." };
   const dest = join(destRoot, basename(sourceDir));
-  if (pathExists(dest)) {
+  if (pathExists(dest) || indexSkillDirsByName(destRoot).dirs.has(asset.name)) {
     return { ok: false, installed: [], error: `${target} already has skill '${asset.name}'.` };
   }
   await fs.mkdir(destRoot, { recursive: true });
@@ -1022,13 +1024,19 @@ function firstMcpMessage(result: AgentSyncResult, fallback: string): string {
   return result.mcp.errors[0] ?? result.mcp.skipped[0] ?? fallback;
 }
 
-function deriveSkillDestRoot(sourceRoot: string, scope: SyncScope, target: "claude" | "codex"): string {
-  if (scope === "user") {
-    return join(target === "claude" ? claudeConfigDir() : defaultPersonalCodexHomeDir(), "skills");
+function userSkillRoot(target: CliRuntime): string {
+  switch (target) {
+    case "claude": return join(claudeConfigDir(), "skills");
+    case "codex": return join(defaultPersonalCodexHomeDir(), "skills");
+    case "grok": return join(defaultPersonalGrokHomeDir(), "skills");
+    case "pi": return join(piAgentDir(), "skills");
+    case "omp": return join(ompAgentDir(), "skills");
+    case "antigravity": return join(homedir(), ".gemini", "config", "skills");
   }
-  // Discovered workspace roots are <workspace>/.claude|.codex|.agents|.pi/skills.
-  // Scope, not a folder name inside a relocated user home, selects the target.
-  return join(dirname(dirname(sourceRoot)), `.${target}`, "skills");
+}
+
+function workspaceSkillRoot(workspace: string, target: CliRuntime): string {
+  return join(workspace, target === "antigravity" ? ".agents" : `.${target}`, "skills");
 }
 
 /**
@@ -1233,7 +1241,15 @@ function discoverMcpSources(cwd: string): SyncSource[] {
 function discoverSkillSources(cwd: string): SyncSource[] {
   const sources: SyncSource[] = [];
   for (const candidate of skillRootCandidates(cwd)) {
-    const index = indexSkillDirsByName(candidate.path);
+    const index = indexSkillDirsByName(candidate.path, candidate.runtime === "omp" || candidate.runtime === "antigravity" ? 1 : 3);
+    if (candidate.runtime === "pi" || (candidate.runtime === "codara" && candidate.path !== codaraSkillsDir())) {
+      for (const [name, file] of rootSkillFiles(candidate.path)) {
+        if (index.dirs.has(name)) continue;
+        index.dirs.set(name, file);
+        const description = readSkillFrontmatter(file)?.description;
+        if (description) index.descriptions.set(name, description);
+      }
+    }
     if (index.dirs.size === 0) continue;
     sources.push({
       kind: "skill",
@@ -1309,7 +1325,10 @@ function sourcesToInventory(
   // first readable, enabled definition of a name is the one Pi connects with.
   const piDefined = new Set<string>();
   for (const source of sources) {
-    const readers = source.kind === "mcp" ? mcpSourceReaders(source) : null;
+    const mcpReaders = source.kind === "mcp" ? mcpSourceReaders(source) : null;
+    const coraSkillRoot = ["codara", "claude", "codex", "shared"].includes(source.runtime) ||
+      (source.runtime === "pi" && (source.scope === "workspace" ||
+        (defaultPiAgentDir !== null && source.path === join(defaultPiAgentDir, "skills"))));
     for (const name of source.names) {
       const key = sessionKey(source.kind, name);
       const skillDir = source.skillDirs?.get(name) ?? null;
@@ -1318,6 +1337,7 @@ function sourcesToInventory(
       if (piDefinition) piDefined.add(key);
       const compatibility = describeAssetCompatibility(source, skillDir, config);
       const skillDescription = source.skillDescriptions?.get(name);
+      const readers = mcpReaders ?? skillReaders(source, skillDir, skillDescription);
       const offInCodara = markOffInCodara ? offInCodaraReason(source, config) : null;
       const systemSkill = Boolean(skillDir && normalizePathForMatch(skillDir).includes(CODEX_SYSTEM_SKILL_ROOT));
       items.push({
@@ -1340,19 +1360,20 @@ function sourcesToInventory(
         enabledForCoraManager: source.kind === "mcp" && coraAssigned.has(key),
         enabledForPiWorkers: source.kind === "mcp" && workerAssigned.has(key),
         detail: source.path,
-        canDelete: !isProtectedSkillSource(source, skillDir),
+        canDelete: !skillDir || !protectedSkill(skillDir),
         compatibility: compatibility.compatibility,
         compatibilityReason: compatibility.reason,
         syncable: compatibility.syncable,
         mcpTransport: config ? mcpTransportOf(config) : undefined,
         mcpSummary: config ? describeMcpServer(config) : undefined,
-        ...(readers ? { readBy: readers.readBy, ...(readers.note ? { readByNote: readers.note } : {}) } : {}),
+        readBy: readers.readBy,
+        ...(readers.note ? { readByNote: readers.note } : {}),
         ...(source.project !== undefined ? { claudeLocalScope: true } : {}),
         ...(offInCodara ? { offInCodara } : {}),
         ...(piDefinition ? { piDefinition: true } : {}),
         ...(skillDir ? { skillDir } : {}),
         ...(skillDescription ? { skillDescription } : {}),
-        ...(source.kind === "skill" ? { piLoads: !disabled.has(key) && !systemSkill } : {}),
+        ...(source.kind === "skill" ? { piLoads: coraSkillRoot && !disabled.has(key) && !systemSkill } : {}),
       });
     }
   }
@@ -1390,6 +1411,12 @@ function describeAssetCompatibility(
       syncable: false,
     };
   }
+  if (skillDir && !directoryExists(skillDir)) {
+    return { compatibility: "pi", reason: "Pi single-file skills are read-only here.", syncable: false };
+  }
+  if (skillDir && isLinkedSkill(skillDir)) {
+    return { compatibility: "both", reason: "Linked skills are read-only.", syncable: false };
+  }
   if (source.runtime === "shared") {
     return {
       compatibility: "both",
@@ -1404,9 +1431,32 @@ function describeAssetCompatibility(
   };
 }
 
-function isProtectedSkillSource(source: SyncSource, skillDir: string | null): boolean {
-  if (source.kind !== "skill") return false;
-  return Boolean(skillDir && normalizePathForMatch(skillDir).includes(CODEX_SYSTEM_SKILL_ROOT));
+function hasLinkedPath(path: string): boolean {
+  for (let dir = resolve(path); dir !== dirname(dir); dir = dirname(dir)) {
+    if (isSymlink(dir)) return true;
+    if (dir === homedir()) break;
+  }
+  return false;
+}
+
+function isLinkedSkill(dir: string): boolean {
+  return hasLinkedPath(dir) || isSymlink(findSkillFile(dir) ?? "");
+}
+
+function protectedSkill(dir: string): boolean {
+  return normalizePathForMatch(dir).includes(CODEX_SYSTEM_SKILL_ROOT) || isLinkedSkill(dir) || !directoryExists(dir);
+}
+
+function skillReaders(source: SyncSource, dir: string | null, description?: string): { readBy: CliRuntime[]; note?: string } {
+  const direct = dir && dirname(dir) === source.path;
+  switch (source.runtime) {
+    case "codara": return { readBy: [] };
+    case "omp": return description ? { readBy: ["omp"] } : { readBy: [], note: "Oh My Pi requires a description in SKILL.md." };
+    case "shared": return { readBy: direct ? ["codex", "grok", "pi", "omp", "antigravity"] : ["codex", "grok", "pi"] };
+    case "claude": return { readBy: source.scope === "workspace" && direct ? ["claude", "grok", "omp"] : ["claude", "grok"] };
+    case "codex": return { readBy: source.scope === "workspace" && direct ? ["codex", "omp"] : ["codex"] };
+    default: return { readBy: [source.runtime] };
+  }
 }
 
 function sessionKey(kind: SyncKind, name: string): string {
@@ -1425,6 +1475,7 @@ function parseAssetId(id: string): ParsedAssetId | null {
       parsed.runtime === "claude" ||
       parsed.runtime === "codex" ||
       parsed.runtime === "grok" ||
+      parsed.runtime === "omp" ||
       parsed.runtime === "pi" ||
       parsed.runtime === "antigravity" ||
       parsed.runtime === "shared" ||
@@ -1435,8 +1486,9 @@ function parseAssetId(id: string): ParsedAssetId | null {
     const name = typeof parsed.name === "string" ? parsed.name : null;
     const path = typeof parsed.path === "string" ? parsed.path : null;
     if (!kind || !runtime || !scope || !name || !path) return null;
-    if ((runtime === "pi" || runtime === "antigravity") &&
-        (kind !== "mcp" || scope !== "user" || path !== nativeMcpPath(runtime))) return null;
+    if (kind === "mcp" && runtime === "omp") return null;
+    if (kind === "mcp" && (runtime === "pi" || runtime === "antigravity") &&
+        (scope !== "user" || path !== nativeMcpPath(runtime))) return null;
     return {
       kind,
       runtime,
@@ -1475,20 +1527,17 @@ async function deleteMcpAsset(asset: ParsedAssetId): Promise<string[]> {
 
 function resolveSkillDir(asset: ParsedAssetId): string | null {
   const root = resolve(asset.path);
-  if (asset.dir) {
-    const dir = resolve(asset.dir);
-    const rel = relative(root, dir);
-    // The id came through the renderer: only a skill folder inside the listed
-    // root is ever touched.
-    if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
-    return findSkillFile(dir) ? dir : null;
-  }
-  return indexSkillDirsByName(root).dirs.get(asset.name) ?? null;
+  const workspace = dirname(dirname(root));
+  if (!skillRootCandidates(workspace).some((candidate) =>
+    candidate.runtime === asset.runtime && candidate.scope === asset.scope && resolve(candidate.path) === root
+  )) return null;
+  const dir = indexSkillDirsByName(root).dirs.get(asset.name);
+  return dir && dir !== root && (!asset.dir || resolve(asset.dir) === dir) ? dir : null;
 }
 
 async function deleteSkillAsset(asset: ParsedAssetId): Promise<string[]> {
   const dir = resolveSkillDir(asset);
-  if (!dir) return [];
+  if (!dir || protectedSkill(dir)) return [];
   if (trashItem) await trashItem(dir);
   else await fs.rm(dir, { recursive: true, force: true });
   return [dir];
@@ -2038,6 +2087,10 @@ async function copyMissingSkills(
 ): Promise<void> {
   const skillDirs = findSkillDirs(sourceRoot).dirs;
   if (skillDirs.length === 0) return;
+  if (hasLinkedPath(destRoot)) {
+    result.skills.skipped.push(`${destRuntime} ${scope} skill folder is linked.`);
+    return;
+  }
   if (!result.dryRun) await fs.mkdir(destRoot, { recursive: true });
   for (const source of skillDirs) {
     const name = basename(source);
@@ -2048,7 +2101,7 @@ async function copyMissingSkills(
       );
       continue;
     }
-    if (isSymlink(source)) {
+    if (isLinkedSkill(source)) {
       result.skills.skipped.push(`${sourceRuntime} ${scope} skill '${name}' is a symlink; skipped direct copy.`);
       continue;
     }
@@ -2132,18 +2185,19 @@ function skillRootCandidates(cwd: string): Array<{
   scope: SyncScope;
   path: string;
 }> {
+  const native: CliRuntime[] = ["codex", "claude", "grok", "pi", "omp", "antigravity"];
   return [
-    { runtime: "codex", scope: "workspace", path: join(cwd, ".codex", "skills") },
-    { runtime: "claude", scope: "workspace", path: join(cwd, ".claude", "skills") },
+    ...native.filter((runtime) => runtime !== "antigravity").map((runtime) => ({
+      runtime, scope: "workspace" as const, path: workspaceSkillRoot(cwd, runtime),
+    })),
     { runtime: "shared", scope: "workspace", path: join(cwd, ".agents", "skills") },
-    // Pi's own roots: Cora loads these natively.
-    { runtime: "shared", scope: "workspace", path: join(cwd, ".pi", "skills") },
     { runtime: "codara", scope: "user", path: codaraSkillsDir() },
-    { runtime: "codex", scope: "user", path: join(defaultPersonalCodexHomeDir(), "skills") },
-    { runtime: "claude", scope: "user", path: join(claudeConfigDir(), "skills") },
+    ...native.map((runtime) => ({ runtime, scope: "user" as const, path: userSkillRoot(runtime) })),
+    { runtime: "antigravity", scope: "user", path: join(homedir(), ".gemini", "skills") },
+    { runtime: "antigravity", scope: "user", path: join(homedir(), ".gemini", "antigravity-cli", "skills") },
     { runtime: "shared", scope: "user", path: join(homedir(), ".agents", "skills") },
-    ...(defaultPiAgentDir
-      ? [{ runtime: "shared" as const, scope: "user" as const, path: join(defaultPiAgentDir, "skills") }]
+    ...(defaultPiAgentDir && resolve(defaultPiAgentDir) !== resolve(piAgentDir())
+      ? [{ runtime: "codara" as const, scope: "user" as const, path: join(defaultPiAgentDir, "skills") }]
       : []),
   ];
 }
@@ -2207,10 +2261,10 @@ function renderClaudeMcpServer(server: McpServerConfig): Record<string, unknown>
 // Skills
 // ---------------------------------------------------------------------------
 
-function findSkillDirs(root: string): { dirs: string[]; truncated: boolean } {
+function findSkillDirs(root: string, maxDepth = 3): { dirs: string[]; truncated: boolean } {
   if (!directoryExists(root)) return { dirs: [], truncated: false };
   const out: string[] = [];
-  const truncated = collectSkillDirs(root, 0, out);
+  const truncated = collectSkillDirs(root, 0, out, maxDepth);
   return { dirs: out, truncated };
 }
 
@@ -2219,14 +2273,14 @@ function findSkillDirs(root: string): { dirs: string[]; truncated: boolean } {
  * the SKILL.md frontmatter `name`, else the folder name. A Markdown heading is
  * never a name; skills often share headings such as "# Instructions".
  */
-function indexSkillDirsByName(root: string): {
+function indexSkillDirsByName(root: string, maxDepth = 3): {
   dirs: Map<string, string>;
   descriptions: Map<string, string>;
   truncated: boolean;
 } {
   const indexed = new Map<string, string>();
   const descriptions = new Map<string, string>();
-  const found = findSkillDirs(root);
+  const found = findSkillDirs(root, maxDepth);
   for (const dir of found.dirs) {
     const frontmatter = readSkillFrontmatter(findSkillFile(dir));
     const name = frontmatter?.name || basename(dir);
@@ -2238,13 +2292,14 @@ function indexSkillDirsByName(root: string): {
 }
 
 // Returns true when the per-root cap stopped the walk early.
-function collectSkillDirs(dir: string, depth: number, out: string[]): boolean {
+function collectSkillDirs(dir: string, depth: number, out: string[], maxDepth: number): boolean {
   if (out.length >= MAX_SKILLS_PER_ROOT) return true;
-  if (depth > 3) return false;
-  if (findSkillFile(dir)) {
+
+  if (depth > 0 && findSkillFile(dir)) {
     out.push(dir);
     return false;
   }
+  if (depth >= maxDepth || (depth > 0 && isSymlink(dir))) return false;
   let entries: string[];
   try {
     entries = readdirSync(dir);
@@ -2252,23 +2307,36 @@ function collectSkillDirs(dir: string, depth: number, out: string[]): boolean {
     return false;
   }
   for (const entry of entries.sort()) {
-    if (entry === "node_modules" || entry === ".git") continue;
+    const bundled = depth === 0 && entry === ".system" && resolve(dir) === resolve(userSkillRoot("codex"));
+    if (entry === "node_modules" || (entry.startsWith(".") && !bundled)) continue;
     const child = join(dir, entry);
     if (!directoryExists(child)) continue;
-    if (collectSkillDirs(child, depth + 1, out)) return true;
+    if (collectSkillDirs(child, depth + 1, out, maxDepth)) return true;
   }
   return false;
 }
 
 async function copyDir(source: string, dest: string): Promise<void> {
-  await fs.mkdir(dest, { recursive: true });
+  await fs.mkdir(dest);
+  try {
+    await copySkillContents(source, dest);
+  } catch (error) {
+    await fs.rm(dest, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function copySkillContents(source: string, dest: string): Promise<void> {
   const entries = await fs.readdir(source, { withFileTypes: true });
   for (const entry of entries) {
     if (entry.name === "node_modules" || entry.name === ".git") continue;
     const sourcePath = join(source, entry.name);
     const destPath = join(dest, entry.name);
     if (entry.isDirectory()) {
-      await copyDir(sourcePath, destPath);
+      await fs.mkdir(destPath);
+      await copySkillContents(sourcePath, destPath);
+    } else if (entry.isSymbolicLink()) {
+      throw new Error("Cannot copy a skill containing a symbolic link.");
     } else if (entry.isFile()) {
       await fs.copyFile(sourcePath, destPath);
     }

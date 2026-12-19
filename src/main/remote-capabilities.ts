@@ -72,7 +72,7 @@ export async function updateRemoteAgentAsset(context: InventoryContext, input: E
     if (!result.ok) throw new Error(result.error ?? "Could not remove this capability.");
     return `${asset.name} was removed from ${asset.runtime} (${asset.scope === "user" ? "every workspace" : "this workspace"}).`;
   }
-  if (!asset.syncable || (asset.kind === "skill" && input.runtime === "grok")) {
+  if (!asset.syncable) {
     throw new Error("This capability cannot be copied to that runtime.");
   }
   const result = await installAgentAssetToRuntime({ id: asset.id, target: input.runtime });

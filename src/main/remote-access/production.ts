@@ -638,7 +638,7 @@ async function getCapabilitiesForRemote(input: {
     canDelete: item.canDelete,
     canEdit: item.kind === "mcp" && !!item.mcpTransport,
     installableRuntimes: item.syncable ? (["claude", "codex", "grok"] as const)
-      .filter((runtime) => runtime !== item.runtime && !(item.kind === "skill" && runtime === "grok")) : [],
+      .filter((runtime) => runtime !== item.runtime && !(item.kind === "skill" && item.readBy?.includes(runtime))) : [],
     ...(item.mcpSummary ? { detail: truncateUtf8(item.mcpSummary, 160) } : {}),
   });
 
