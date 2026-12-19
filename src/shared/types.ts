@@ -545,6 +545,10 @@ export interface CopyBranchCreator {
   client?: string;
   runId?: string;
   paneId?: string;
+  // A new conversation in the same pane cannot clean up the old one's work.
+  sessionKey?: string;
+  // Binds self-cleanup to this checkout even if the path and branch are reused.
+  checkoutId?: string;
   purpose?: string;
   // The workspace the agent called from, as it was named then. Set when an
   // agent made the worktree, so a worktree made for another workspace's
@@ -569,6 +573,8 @@ export const COPY_BRANCH_CREATOR_LIMITS = {
   client: 40,
   runId: 120,
   paneId: 120,
+  sessionKey: 64,
+  checkoutId: 64,
   purpose: 200,
   fromWorkspaceId: 120,
   fromWorkspaceName: 120,
@@ -581,7 +587,7 @@ export function normalizeCopyBranchCreator(value: unknown): CopyBranchCreator | 
   const raw = value as Record<string, unknown>;
   if (raw.kind !== "user" && raw.kind !== "agent") return undefined;
   const creator: CopyBranchCreator = { kind: raw.kind };
-  for (const key of ["client", "runId", "paneId", "purpose", "fromWorkspaceId", "fromWorkspaceName"] as const) {
+  for (const key of ["client", "runId", "paneId", "sessionKey", "checkoutId", "purpose", "fromWorkspaceId", "fromWorkspaceName"] as const) {
     const field = raw[key];
     if (typeof field !== "string") continue;
     const text = field.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim().slice(0, COPY_BRANCH_CREATOR_LIMITS[key]);
@@ -1328,8 +1334,10 @@ export interface NotificationChannelsPref {
 export type EditorWordWrap = "auto" | "on" | "off";
 export const EDITOR_WORD_WRAP_VALUES: readonly EditorWordWrap[] = ["auto", "on", "off"];
 
-// The mode Markdown, HTML and SVG files open in when nothing was set for the
-// file: "auto" opens Markdown in Edit and HTML or SVG in Preview.
+export const MARKDOWN_STYLES = ["handbook", "reader", "technical"] as const;
+export type MarkdownStyle = (typeof MARKDOWN_STYLES)[number];
+
+// With no saved mode, "auto" opens Markdown in Edit and HTML or SVG in Preview.
 export type MarkupOpenMode = "auto" | "preview" | "edit";
 export const MARKUP_OPEN_MODES: readonly MarkupOpenMode[] = ["auto", "preview", "edit"];
 
@@ -1372,6 +1380,8 @@ export interface AppPreferences {
   // Do Not Disturb: when true, the notify policy mutes delivery on every
   // channel but still records events to the notification center as unread.
   notificationsDnd?: boolean;
+  // Leave inactive workspace icons neutral while keeping folder colors.
+  selectedWorkspaceIconOnly?: boolean;
   // Liquid-glass surfaces (backdrop-filter on popovers/toasts/dialogs/chrome).
   // Off reverts every glass surface to the opaque panel look — also forced
   // off by the OS prefers-reduced-transparency setting.
@@ -1388,10 +1398,10 @@ export interface AppPreferences {
   // and keeps the process alive so main-process timers (automations / loops)
   // keep firing instead of quitting. Quit explicitly from the tray menu.
   keepRunningInBackground?: boolean;
-  // When true (default), Codara updates Claude Code, Codex and Grok by
-  // itself once a newer version is out, only while none of that tool's
-  // sessions run (src/main/agent-cli-updates/). Pi is never updated.
+  // Update supported installed agent CLIs while their sessions are idle.
   agentCliAutoUpdate?: boolean;
+  /** Empty adds active compatible subscriptions, "personal" uses Pi alone, a profile id pins one account. */
+  piSessionProfileId?: string;
   // Opt-in (default off): draw with the graphics card on native Wayland,
   // where Codara otherwise draws on the CPU. Read before app ready, so it
   // applies at the next start; CODARA_WAYLAND_HARDWARE_ACCELERATION wins over
@@ -1450,9 +1460,8 @@ export interface AppPreferences {
   // Whether a browser zoom stays with its tab ("tab", the default) or with
   // the page's site, for every tab and after a restart ("site").
   browserZoomScope?: BrowserZoomScope;
-  // A plain click on a terminal link opens a small menu (Codara browser,
-  // default browser, copy); Ctrl or Cmd+click opens it per linkOpenTarget.
-  // Off: a plain click opens it straight away. Default on.
+  // Notification links keep the old preference key. Off or Ctrl/Cmd+click
+  // uses linkOpenTarget. Terminal and conversation links always ask.
   terminalLinkMenu?: boolean;
   // Quick Open (Mod+P) also lists matching files anywhere in the home folder,
   // below the workspace's own. Default on.
@@ -1463,6 +1472,7 @@ export interface AppPreferences {
   // What Markdown, HTML and SVG files open in the first time (every time
   // when rememberFileViews is off).
   markupOpenMode: MarkupOpenMode;
+  markdownStyle: MarkdownStyle;
   // "Create copy branch" setup command, keyed by absolute repo cwd. Run live
   // in a terminal in the new worktree after creation. Repos with no entry use
   // DEFAULT_COPY_BRANCH_SETUP_COMMAND.
@@ -1478,6 +1488,8 @@ export interface AppPreferences {
   // Agent worktrees (codara_worktree_* MCP tools, src/main/agent-worktrees.ts).
   // Off turns create and remove away; list keeps working. Default on.
   agentWorktreesEnabled?: boolean;
+  // Maximum agent-created worktrees in each repository. Zero means unlimited.
+  agentWorktreeLimit?: number;
   // Lets agents remove merged worktrees the user created too. Default off:
   // agents remove only worktrees an agent created.
   agentsMayRemoveUserWorktrees?: boolean;
@@ -1541,12 +1553,14 @@ export interface AppPreferences {
   // Background auto-fetch (src/main/git-auto-fetch.ts): one `git fetch` per
   // unique repository across every local workspace, on a timer. Default on.
   gitAutoFetchEnabled?: boolean;
+  // Optional signed local webhooks. Old installs saved the former website
+  // stream's default of true, so a new choice is required.
+  githubLiveEvents?: boolean;
+  githubLiveEventsChosen?: boolean;
   // Minutes between auto-fetch passes per repository (see
   // GIT_AUTO_FETCH_INTERVAL_PRESETS). Stretched ×5 while the machine is idle.
   gitAutoFetchIntervalMinutes?: number;
-  // When on, a fetch that brings in commits authored by someone other than
-  // the local git user (user.email) raises one grouped "teammate pushed"
-  // notification per repository. Default on; requires auto-fetch.
+  // GitHub identifies the pusher. Group teammate alerts per repository.
   notifyTeammatePushes?: boolean;
   // When on, a pull request opened by someone else on a watched repository
   // raises one notification per PR. Default on; requires auto-fetch and a
@@ -1595,6 +1609,7 @@ export const TOAST_DURATION_PRESETS: ReadonlyArray<{
 ];
 
 export const DEFAULT_GIT_AUTO_FETCH_INTERVAL_MINUTES = 3;
+export const DEFAULT_AGENT_WORKTREE_LIMIT = 20;
 
 export const GIT_AUTO_FETCH_INTERVAL_PRESETS: ReadonlyArray<{
   value: number;
@@ -1703,6 +1718,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   closeTabsOnMiddleClick: true,
   notificationChannels: { ...DEFAULT_NOTIFICATION_CHANNELS },
   notificationsDnd: false,
+  selectedWorkspaceIconOnly: false,
   glassEffects: true,
   glassVeil: 100,
   glassBlur: 100,
@@ -1710,6 +1726,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   glassChroma: 100,
   keepRunningInBackground: true,
   agentCliAutoUpdate: true,
+  piSessionProfileId: "",
   waylandHardwareAcceleration: false,
   browserCpuHintDismissed: false,
   claudeFollowsActiveAccount: true,
@@ -1726,10 +1743,12 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   quickOpenAnywhere: true,
   rememberFileViews: true,
   markupOpenMode: "auto",
+  markdownStyle: "handbook",
   copyBranchSetupCommandByRepo: {},
   quickCommands: [],
   terminalRightClick: "paste",
   agentWorktreesEnabled: true,
+  agentWorktreeLimit: DEFAULT_AGENT_WORKTREE_LIMIT,
   agentsMayRemoveUserWorktrees: false,
   askBeforeAgentFeedback: true,
   worktreeAutoRemoveMerged: true,
@@ -1747,6 +1766,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   remoteAccessEnabled: false,
   machinesEnabled: true,
   gitAutoFetchEnabled: true,
+  githubLiveEvents: false,
   gitAutoFetchIntervalMinutes: DEFAULT_GIT_AUTO_FETCH_INTERVAL_MINUTES,
   notifyTeammatePushes: true,
   notifyPullRequests: true,
@@ -1810,6 +1830,9 @@ export interface TerminalAgentStatePayload {
   // The notifier read `runtime` off the screen and no process has confirmed
   // it. The renderer keeps its own name for the pane over such a guess.
   runtimeFromScreen?: boolean;
+  // The agent returned to a live shell. A PTY teardown or a temporary
+  // alternate-screen switch must not deactivate a saved session.
+  shellReturned?: boolean;
 }
 
 // A pty session's exit, as delivered to the renderer (`pty:exit:<id>`) and to
@@ -2044,6 +2067,10 @@ export type NotifyKind =
   // The checks of that pull request passed after the watcher saw them run
   // or fail. Silent, a quiet note.
   | "git.ci-passed"
+  // A single, explicitly watched GitHub Actions run.
+  | "git.actions-approval"
+  | "git.actions-complete"
+  | "git.actions-failed"
   // A worktree's repository setup command is new or changed, so it waits for
   // the user to run it (src/main/worktree-setup). One alert per setup.
   | "worktree.setup-approval"
@@ -2061,9 +2088,9 @@ export type NavigationTarget =
   | { type: "run"; runId: string; workspaceId?: string }
   // `resume`: the pane's agent sleeps (agent hibernation) and opening it is
   // the user's request to bring it back (the Agents view's sleeping card).
-  | { type: "terminal"; workspaceId: string; tabId: string; paneId: string; resume?: boolean }
+  | { type: "terminal"; workspaceId: string; tabId: string; paneId: string; resume?: boolean; conversationId?: string }
   | { type: "automation"; jobId: string; runId?: string; workspaceId?: string }
-  | { type: "workspace"; workspaceId: string; panel?: "git" | "notifications" };
+  | { type: "workspace"; workspaceId: string; panel?: "git" | "notifications"; actionsUrl?: string };
 
 // The one event shape every producer publishes and every surface consumes:
 // the in-app toast payload ("notification:in-app"), the native-notification
@@ -2093,6 +2120,12 @@ export interface NotifyEvent {
   // Recorded in the center only: no toast, native notification or chime. For
   // a burst from one source that the first event already announced.
   centerOnly?: boolean;
+  // Only for a known account and an explicit authentication prompt. A
+  // permission request can mention sign-in without being a login prompt.
+  signInAccount?: string;
+  approval?: boolean;
+  // A web alert can also link back to its originating conversation.
+  origin?: Extract<NavigationTarget, { type: "terminal" }>;
   // The web page the event is about (the pull request, the pushed commits,
   // the failing checks). The center opens it like a terminal link. Only an
   // http or https address is kept (notificationLink in notify-center.ts).
@@ -2240,6 +2273,14 @@ export interface DeleteWorkerSessionResult {
 
 export type AgentEffortLevel = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
+export interface PiAutomationModel {
+  /** Pi's exact provider/model reference. */
+  id: string;
+  provider: string;
+  name: string;
+  efforts: AgentEffortLevel[];
+}
+
 // Capability tier the manager uses to pick a model from a runtime's list.
 // 'top' is the runtime's strongest model (architectural decisions, hard
 // debugging, peak reasoning); 'mid' is the standard implementation pick;
@@ -2332,9 +2373,9 @@ export interface AgentSyncResult {
 export type AgentAssetKind = "mcp" | "skill";
 // "codara" is Codara's own MCP list and skill folder under the Codara home:
 // only Cora and her workers load them, no CLI does.
-export type AgentAssetRuntime = AgentFamilyRuntime | "shared" | "codara";
+export type AgentAssetRuntime = TerminalAgentRuntime | "shared" | "codara";
 export type AgentAssetScope = "user" | "workspace";
-export type AgentAssetCompatibility = "both" | "claude" | "codex" | "grok" | "unknown";
+export type AgentAssetCompatibility = "both" | TerminalAgentRuntime | "unknown";
 
 export interface AgentAssetInventoryItem {
   id: string;
@@ -2363,7 +2404,7 @@ export interface AgentAssetInventoryItem {
   // a caveat when that differs from what the file's location suggests (a
   // .claude/settings.json entry reaches no CLI; a project .mcp.json needs
   // Claude's approval). Cora and Pi workers read every listed file.
-  readBy?: AgentFamilyRuntime[];
+  readBy?: TerminalAgentRuntime[];
   readByNote?: string;
   // MCP only: the entry lives in Claude's private per-project map in
   // ~/.claude.json (Claude's "local" scope) for the active workspace.
@@ -2399,7 +2440,7 @@ export interface AgentMcpTarget {
   format: "json" | "toml";
   // The CLIs that load this file, and a short caveat for the location picker
   // (for example that a project file is usually committed to git).
-  readBy?: AgentFamilyRuntime[];
+  readBy?: TerminalAgentRuntime[];
   hint?: string;
 }
 
@@ -2566,7 +2607,7 @@ export interface AgentAssetInstallResult {
 // third-party MCPs the user wires up — with per-runtime install controls.
 
 export type SparkBuiltinMcpId = "codara-studio";
-export type SparkBuiltinRuntime = SparkBuiltinFamily;
+export type SparkBuiltinRuntime = SparkBuiltinFamily | "pi" | "antigravity";
 
 // Per-runtime install state for a built-in:
 //  - "installed":    a Codara-managed entry is present (we can uninstall it).
@@ -2602,6 +2643,8 @@ export interface SparkBuiltinMcpStatus {
   claude: SparkBuiltinRuntimeStatus;
   codex: SparkBuiltinRuntimeStatus;
   grok: SparkBuiltinRuntimeStatus;
+  pi: SparkBuiltinRuntimeStatus;
+  antigravity: SparkBuiltinRuntimeStatus;
 }
 
 export interface SparkBuiltinActionResult {
@@ -2613,6 +2656,7 @@ export interface FsEntry {
   name: string;
   path: string;
   isDir: boolean;
+  shortcutTo?: string;
   ext?: string;
 }
 
@@ -4317,6 +4361,8 @@ export const FANOUT_EVENT = {
 export type WriteScopeSource = "manager" | "derived" | "fan-out";
 
 export interface WorkerTask {
+  /** Persists the selected CLI across retries and restarts. */
+  automationHarness?: AutomationHarness;
   id: string;
   runId: string;
   // Explicit retry/fallback lineage. When a task is replaced because its
@@ -5216,6 +5262,7 @@ export interface UpdateStepInput {
 }
 
 export interface CreateWorkerTaskInput {
+  automationHarness?: AutomationHarness;
   runId: string;
   stepId?: string;
   title: string;
@@ -5627,23 +5674,13 @@ export interface AutomationPrompt {
   template: string;
 }
 
-// ── Looms v2: direct-worker execution ──────────────────────────────────────
-// Automations no longer launch manager-orchestrated runs. Each iteration runs
-// ONE worker directly (RunState.executionMode === "direct") on the bundled Pi
-// runtime — the same harness Cora chats use. There is no engine choice: the
-// model id alone selects the subscription provider (claude-* runs on Pi's
-// anthropic provider, gpt-* on openai-codex), so a worker is fully described
-// by MODEL and EFFORT. Legacy persisted jobs that still carry an `engine`
-// field are migrated by scheduler.normalizeJob (the field is dropped; a
-// missing model backfills from the legacy engine).
+export type AutomationHarness = TerminalAgentRuntime;
 
-/** Per-loom worker configuration (the Worker node in the flow editor).
- *  Runs on the bundled Pi runtime; model + effort are the only knobs. */
 export interface LoomWorkerConfig {
-  /** Provider-native model id. claude-* ids run via Pi's anthropic provider,
-   *  gpt-* ids via openai-codex. Always concrete post-normalize. */
+  /** Absent on existing jobs that use the bundled Pi worker. Explicit
+   *  "pi" runs the plain Pi CLI with the user's own configuration. */
+  harness?: AutomationHarness;
   model: string;
-  /** Reasoning effort (Pi thinking level). Always concrete post-normalize. */
   effort: AgentEffortLevel;
   /** Hard per-iteration wall-clock ceiling enforced by the loop watchdog,
    *  in minutes. Default DEFAULT_ITERATION_TIMEOUT_MINUTES. */
@@ -5914,6 +5951,7 @@ export interface AgentLoopSignal {
 
 /** Live automation worker descriptor for the Hub's Workers sub-tab. */
 export interface AutomationWorkerInfo {
+  harness?: AutomationHarness;
   automationId: string;
   automationName: string;
   runId: string;
@@ -5933,9 +5971,7 @@ export interface AutomationWorkerInfo {
    *  leaves them undefined, which renders identically to today). */
   nodeId?: string;
   nodeLabel?: string;
-  /** Transport running this worker: always "pi-rpc" (the bundled Pi
-   *  harness); retired legacy transport values may survive in old logs. */
-  transport?: "pi-rpc" | "agent-sdk" | "app-server";
+  transport?: "cli" | "pi-rpc" | "agent-sdk" | "app-server";
   /** Ordered human-readable activity and raw provider event logs. */
   stdoutLogPath?: string;
   rawLogPath?: string;
@@ -5943,6 +5979,7 @@ export interface AutomationWorkerInfo {
 
 /** run-store.startDirectWorkerRun input — first iteration / isolate mode. */
 export interface StartDirectWorkerRunInput {
+  harness?: AutomationHarness;
   workspaceId: string;
   workspaceName?: string;
   cwd: string;
@@ -6017,6 +6054,7 @@ export interface DirectNodeLaunch {
 
 /** run-store.addDirectIteration input — same-run chaining (isolate=false). */
 export interface AddDirectIterationInput {
+  harness?: AutomationHarness;
   runId: string;
   prompt: string;
   model: string; // provider-native id; selects the Pi provider (claude-*/gpt-*)

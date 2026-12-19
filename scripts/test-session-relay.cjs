@@ -160,7 +160,10 @@ function harness(lib) {
     assert.deepEqual(h.announced, [id], "the user is told");
     assert.equal(h.relays.status(id), "pending");
     assert.equal(h.relays.pending().length, 1);
+    assert.ok(h.relays.awaitsApproval("pane-1"));
+    assert.equal(h.relays.awaitsApproval("another-pane"), false);
     assert.deepEqual(h.relays.decide(id, "send"), { ok: true, outcome: "sent" });
+    assert.equal(h.relays.awaitsApproval("pane-1"), false);
     assert.deepEqual(h.delivered, [
       { id: "pane-1", prompt: "[Relayed from Grok Bot, approved by you] Please run the tests" },
     ]);
@@ -409,7 +412,7 @@ function harness(lib) {
     const refusals = [
       [(x) => (x.policy.enabled = false), {}, /answers from the phone are off in Settings/],
       [() => {}, { caller: { key: "pane:p9", label: "an agent in api · shell" } }, /came from an agent in api/],
-      [() => {}, { caller: { key: "run:r1", label: "a Cora chat in api" } }, /came from a Cora chat in api/],
+      [() => {}, { caller: { key: "run:r1", label: "a run in api" } }, /came from a run in api/],
       [() => {}, { answerCaller: { verified: false, why: "it came from a process running inside Codara" } }, /inside Codara/],
       [() => {}, { sender: "Other Bot" }, /sender is not the assistant named in Settings/],
       [(x) => (x.policy.assistant = ""), {}, /sender is not the assistant/],

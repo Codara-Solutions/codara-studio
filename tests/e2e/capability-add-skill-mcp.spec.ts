@@ -7,8 +7,8 @@ import { dirname, join } from "node:path";
 // Adding a skill and an MCP server from the Capability Center writes only to
 // Codara's own home: the skill to <home>/skills, the server to
 // <home>/mcp-servers.json. HOME is a throwaway folder, so a write to a CLI
-// config would show up there, and the server is a real stdio MCP server
-// whose tools the Test connection button lists.
+// config would show up there. A separate Add from the list should copy the
+// server to only the selected runtime, and Remove should be scoped there too.
 
 function fixtureServerSource(): string {
   const sdkRoot = dirname(dirname(require.resolve("@modelcontextprotocol/sdk/client/index.js")));
@@ -56,6 +56,8 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     env: {
       ...env,
       HOME: userHome,
+      USERPROFILE: userHome,
+      PI_CODING_AGENT_DIR: join(userHome, ".pi", "agent"),
       CODARA_HOME_DIR: home,
       SPARK_HOME_DIR: home,
       SPARK_USER_DATA_DIR: home,
@@ -67,10 +69,18 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
   try {
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
-    await page.getByRole("button", { name: "Tools, skills and memory" }).first().click();
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    await page.getByRole("dialog", { name: "New session" }).getByRole("button", { name: "MCP & skills" }).click();
     const dialog = page.getByRole("dialog", { name: "Capability Center" });
     await expect(dialog).toBeVisible();
     const footer = dialog.locator("footer");
+    await expect(dialog.getByRole("tab")).toHaveCount(2);
+    await expect(dialog.getByText("Legacy jobs", { exact: true })).toHaveCount(0);
+    const assignments = () => page.evaluate(async () => {
+      const settings = await window.spark.settings.load();
+      return [settings.agentMcpCoraManagerIds, settings.agentMcpPiWorkerIds, settings.agentDisabledSkillIds];
+    });
+    const before = await assignments();
 
     // ── A skill, written in the form ──────────────────────────────────────
     await dialog.getByRole("tab", { name: /^Skills/ }).click();
@@ -80,8 +90,8 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     await dialog.getByLabel("Skill instructions").fill("# Ticket triage\n\n1. Read the ticket.\n2. Label it.");
     await page.screenshot({ path: testInfo.outputPath("add-skill-form.png") });
     await footer.getByRole("button", { name: "Add skill" }).click();
-    await expect(dialog.getByRole("switch", { name: "Let Cora and workers use ticket-triage" })).toBeVisible({ timeout: 20_000 });
-    await expect(dialog.getByRole("switch", { name: "Let Cora and workers use ticket-triage" })).toHaveAttribute("aria-checked", "true");
+    await expect(dialog.getByText("ticket-triage", { exact: true }).first()).toBeVisible();
+    await expect(dialog.getByRole("switch", { name: "Let legacy jobs use ticket-triage" })).toHaveCount(0);
     const skillFile = await readFile(join(home, "skills", "ticket-triage", "SKILL.md"), "utf8");
     expect(skillFile).toContain("name: ticket-triage");
     expect(skillFile).toContain("1. Read the ticket.");
@@ -89,6 +99,7 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     // ── An MCP server, tested before it is added ──────────────────────────
     await dialog.getByRole("tab", { name: /^MCP servers/ }).click();
     await dialog.getByRole("button", { name: "Add server" }).first().click();
+    await expect(dialog.getByText("Legacy job access", { exact: true })).toHaveCount(0);
     await dialog.getByPlaceholder("my-server").fill("tickets");
     await dialog.getByPlaceholder("npx").fill(process.execPath);
     await dialog.getByPlaceholder("-y\n@scope/package").fill(fixture);
@@ -99,6 +110,8 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     await footer.getByRole("button", { name: "Add server" }).click();
 
     await expect(dialog.getByRole("button", { name: "Test the connection to tickets" })).toBeVisible({ timeout: 20_000 });
+    await expect(dialog.getByRole("switch", { name: /use tickets$/ })).toHaveCount(0);
+    await expect(dialog.getByText("Always on", { exact: true })).toHaveCount(0);
     const saved = JSON.parse(await readFile(join(home, "mcp-servers.json"), "utf8"));
     expect(saved.mcpServers.tickets.command).toBe(process.execPath);
     expect(saved.mcpServers.tickets.args).toEqual([fixture]);
@@ -123,13 +136,29 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     await walk(userHome);
     expect(mentions).toEqual([]);
     await expect(stat(join(userHome, ".claude.json"))).rejects.toThrow();
+    expect(await assignments()).toEqual(before);
 
-    // ── The worker models page renders the discovered list ────────────────
-    await dialog.getByRole("tab", { name: /^Worker models/ }).click();
-    await expect(dialog.getByRole("group", { name: "Cora worker models" })).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "Refresh" })).toBeVisible();
-    await expect(dialog.getByRole("group", { name: "Claude worker models" })).toBeVisible({ timeout: 30_000 });
-    await page.screenshot({ path: testInfo.outputPath("worker-models.png") });
+    const pi = join(home, "integrations", "pi", "mcp-servers.json");
+    const antigravity = join(userHome, ".gemini", "config", "mcp_config.json");
+    const addTo = (label: string) => dialog.getByRole("button", { name: `Add tickets to ${label}`, exact: true });
+    for (const label of ["the Claude CLI", "the Codex CLI", "Grok Build", "Pi", "Antigravity"]) {
+      await expect(addTo(label)).toBeEnabled();
+    }
+    await addTo("Pi").click();
+    await expect(dialog.getByText("Pi: set up", { exact: true })).toHaveCount(1);
+    expect(JSON.parse(await readFile(pi, "utf8")).mcpServers.tickets.command).toBe(process.execPath);
+    await expect(stat(antigravity)).rejects.toThrow();
+    await expect(addTo("Antigravity")).toHaveAttribute("title", /outside Studio/);
+    await addTo("Antigravity").click();
+    await expect(dialog.getByText("Antigravity: set up", { exact: true })).toHaveCount(1);
+    expect(JSON.parse(await readFile(antigravity, "utf8")).mcpServers.tickets.command).toBe(process.execPath);
+    await dialog.getByRole("button", { name: "Remove tickets" }).click();
+    await dialog.getByRole("button", { name: "Antigravity", exact: true }).click();
+    await expect(addTo("Antigravity")).toBeEnabled();
+    expect(JSON.parse(await readFile(antigravity, "utf8")).mcpServers.tickets).toBeUndefined();
+    await expect(dialog.getByText("Pi: set up", { exact: true })).toHaveCount(1);
+    expect(JSON.parse(await readFile(pi, "utf8")).mcpServers.tickets.command).toBe(process.execPath);
+    expect(await assignments()).toEqual(before);
   } finally {
     await app.close();
     await rm(root, { recursive: true, force: true });

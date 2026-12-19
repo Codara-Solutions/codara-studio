@@ -5,7 +5,7 @@
 // Editor, "Remember the view per file"): the store's cap and order, its keys
 // (a file over SSH never shares a local file's record), what a saved list
 // that anyone could edit keeps, that it holds the tab's whole record, the
-// off switch, the mode a file opens in the first time, and the two
+// off switch, the mode a file opens in the first time, and the viewer
 // preferences as the main process loads them.
 //
 //   node scripts/test-file-views.cjs
@@ -242,14 +242,19 @@ async function test(name, fn) {
     let prefs = await (await store()).loadPreferences();
     assert.equal(prefs.rememberFileViews, true);
     assert.equal(prefs.markupOpenMode, "auto");
-    fs.writeFileSync(PREFS, JSON.stringify({ rememberFileViews: "no", markupOpenMode: "sideways" }));
+    assert.equal(prefs.markdownStyle, "handbook");
+    fs.writeFileSync(PREFS, JSON.stringify({ rememberFileViews: "no", markupOpenMode: "sideways", markdownStyle: "invalid" }));
     prefs = await (await store()).loadPreferences();
     assert.equal(prefs.rememberFileViews, true);
     assert.equal(prefs.markupOpenMode, "auto");
-    fs.writeFileSync(PREFS, JSON.stringify({ rememberFileViews: false, markupOpenMode: "preview" }));
+    assert.equal(prefs.markdownStyle, "handbook");
+    fs.writeFileSync(PREFS, JSON.stringify({ rememberFileViews: false, markupOpenMode: "preview", markdownStyle: "reader" }));
     prefs = await (await store()).loadPreferences();
     assert.equal(prefs.rememberFileViews, false);
     assert.equal(prefs.markupOpenMode, "preview");
+    assert.equal(prefs.markdownStyle, "reader");
+    await (await store()).setPreference("markdownStyle", "technical");
+    assert.equal((await (await store()).loadPreferences()).markdownStyle, "technical");
   });
 
   console.log(`\n${passed} passed`);

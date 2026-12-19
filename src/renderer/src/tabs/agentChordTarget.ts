@@ -1,9 +1,24 @@
 import type { PaneNode, Tab, TerminalAgentSession, TerminalLeaf } from "./types";
 
+export const PANE_CHAT_PICKER_EVENT = "spark:pane-chat-picker";
+
+// A new Chat can be visible before the agent reports a session id. Its
+// composer checks the foreground process and protects the Terminal draft.
+export function requestChatPicker(tabs: Tab[], activeTabId: string | null, picker: "model" | "effort"): boolean {
+  const tab = tabs.find((entry) => entry.id === activeTabId);
+  if (tab?.kind !== "terminal") return false;
+  const composer = document.querySelector(
+    `[data-terminal-pane-id="${CSS.escape(tab.activePaneId)}"] [data-pane-chat-composer]`,
+  );
+  if (!composer) return false;
+  composer.dispatchEvent(new CustomEvent(PANE_CHAT_PICKER_EVENT, { detail: picker }));
+  return true;
+}
+
 // What the model / effort chords act on, resolved from the active tab.
 //
-// A Cora chat owns real model + effort state (RunState.chatModel/chatEffort),
-// so it routes to the composer's own pill handlers. A terminal pane only
+// Chat and Terminal share a pane. Archived runs have no live agent to
+// receive a model or effort command. A terminal pane only
 // qualifies while a CLI agent is actually LIVE in it: `/model` typed at a
 // plain shell is just a failed command, and swallowing Ctrl+M (ASCII CR) or
 // Ctrl+N (readline next-history) over an ordinary prompt would break the
@@ -13,7 +28,6 @@ import type { PaneNode, Tab, TerminalAgentSession, TerminalLeaf } from "./types"
 // Kept out of App.tsx so the routing rules are unit-testable without booting
 // the workbench.
 export type AgentChordTarget =
-  | { kind: "chat" }
   | { kind: "terminal"; paneId: string; runtime: TerminalAgentSession["runtime"] }
   | { kind: "none" };
 
@@ -28,7 +42,6 @@ export function resolveAgentChordTarget(
 ): AgentChordTarget {
   const active = tabs.find((tab) => tab.id === activeTabId);
   if (!active) return { kind: "none" };
-  if (active.kind === "chat") return { kind: "chat" };
   if (active.kind === "terminal") {
     const leaf = findLeaf(active.root, active.activePaneId);
     // `active` is the field the runtime detector sets and clears as the CLI

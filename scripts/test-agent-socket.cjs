@@ -591,6 +591,25 @@ async function main() {
         created.result?.run?.coraProfileId === "socket-reviewer",
       JSON.stringify(created).slice(0, 180),
     );
+    const projectFile = path.join(HOME, "projects.json");
+    fs.writeFileSync(projectFile, JSON.stringify({
+      version: 1, projects: [{ name: "Example project", folder: cliWorkspaceCanonical, provider: "example", scope: "one" }],
+    }));
+    const project = await rpc(handshake, "project.context", { runId: created.result?.run?.id });
+    check("project.context refuses a supplied run id", project.result?.project === null, JSON.stringify(project));
+    const unplaced = await rpc(handshake, "project.context", { workspaceId: created.result?.workspace?.id });
+    check("project.context ignores a supplied workspace", unplaced.result?.project === null);
+    const outsider = await rpc(handshake, "workspace.action", { action: "list", callerPaneId: "made-up", approved: true });
+    check("workspace.action refuses an unverified caller", !!outsider.error && !outsider.result);
+    fabricateRun("run-project-stale", {
+      workspaceId: created.result?.workspace?.id,
+      settingsSnapshot: { workspaceCwd: path.join(HOME, "previous-folder") },
+    });
+    const staleProject = await rpc(handshake, "project.context", { runId: "run-project-stale" });
+    check("project.context refuses a run whose workspace has moved", staleProject.result?.project === null);
+    fs.unlinkSync(projectFile);
+    const unbound = await rpc(handshake, "project.context", { runId: created.result?.run?.id });
+    check("project.context honors removing the binding", unbound.result?.project === null);
     const configured = await rpc(handshake, "chat.configure", {
       runId: created.result?.run?.id.slice(0, 12),
       model: "gpt-5.6-sol",
@@ -955,6 +974,8 @@ async function main() {
       ["terminal.run", { runId: "run-untrusted-pr", command: "id" }],
       ["terminal.list", { runId: "run-untrusted-pr" }],
       ["agent.notify", { runId: "run-untrusted-pr", kind: "done" }],
+      ["project.context", { runId: "run-untrusted-pr" }],
+      ["workspace.action", { runId: "run-untrusted-pr", action: "list" }],
       ["share.offer", { runId: "run-untrusted-pr", path: "/tmp/page.html" }],
       ["orchestrator.spawn_terminals", { runId: "run-untrusted-pr", terminals: [] }],
       ["orchestrator.remember", {
@@ -971,6 +992,9 @@ async function main() {
       ["worktree.remove", { runId: "run-untrusted-pr", callerRole: "manager", workspaceId: "ws-x" }],
       ["worktree.setup", { runId: "run-untrusted-pr", callerRole: "manager" }],
       ["worktree.cleanup", { runId: "run-untrusted-pr", callerRole: "manager" }],
+      ["session.inbox", { runId: "run-untrusted-pr" }],
+      ["session.list_all", { runId: "run-untrusted-pr" }],
+      ["session.status", { runId: "run-untrusted-pr", id: "codara://tab/ws-other/tab-other" }],
     ]) {
       const denied = await rpc(handshake, method, params);
       check(
@@ -991,6 +1015,15 @@ async function main() {
     check("worktree.cleanup checks its action", badCleanup.error?.code === -32602, JSON.stringify(badCleanup).slice(0, 180));
     const noPaths = await rpc(handshake, "worktree.cleanup", { action: "remove" });
     check("a cleanup removal needs paths", noPaths.error?.code === -32602, JSON.stringify(noPaths).slice(0, 180));
+    const mine = { action: "mine", paths: ["/tmp/fake-home/worktree"] };
+    for (const extra of [{ paths: [] }, { paths: ["relative"] }, { deleteRemoteBranch: true }, { discardIgnoredFiles: true }]) {
+      const refused = await rpc(handshake, "worktree.cleanup", { ...mine, ...extra });
+      check("self-cleanup takes only absolute paths and keeps branches", refused.error?.code === -32602);
+    }
+    const noAgent = await rpc(handshake, "worktree.cleanup", mine);
+    check("self-cleanup needs a live session", noAgent.error?.code === -32003);
+    const workerMine = await rpc(handshake, "worktree.cleanup", { ...mine, callerRole: "worker" });
+    check("workers cannot self-clean", workerMine.result?.code === "WORKTREE_FORBIDDEN");
     const workerCleanup = await rpc(handshake, "worktree.cleanup", { action: "remove", paths: ["/tmp/x"], callerRole: "worker" });
     check(
       "a worker cannot ask to remove worktrees",
@@ -1243,7 +1276,7 @@ async function main() {
     });
     check(
       "automation.create rejects a worker that still picks an engine",
-      Boolean(engineRejected.error) && /automations run on Pi/i.test(engineRejected.error?.message ?? ""),
+      Boolean(engineRejected.error) && /use harness, model and effort/i.test(engineRejected.error?.message ?? ""),
       JSON.stringify(engineRejected.error ?? engineRejected.result).slice(0, 200),
     );
     const effortRejected = await rpc(handshake, "automation.create", {

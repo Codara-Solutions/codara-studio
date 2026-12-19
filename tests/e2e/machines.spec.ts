@@ -110,6 +110,15 @@ test("add a machine, confirm its key, see its limits, and start an agent on it f
     const where = page.getByRole("radiogroup", { name: "Where" });
     await expect(where).toBeVisible({ timeout: 10_000 });
     await where.getByRole("radio", { name: MACHINE }).click();
+    await expect(page.getByRole("menuitem", { name: /Claude agent/i })).toBeDisabled();
+    await expect(page.getByRole("menuitem", { name: /Codex agent/i })).toHaveCount(0);
+    await page.getByLabel("Working folder").fill("/home/dev/missing-folder");
+    await expect(page.getByText("Folder unavailable. Browse to locate it.")).toBeVisible();
+    await page.getByLabel("Working folder").fill("/home/dev/project");
+    await page.getByRole("button", { name: "Pin", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await page.getByTitle("Add pane…").first().click();
+    await expect(page.getByLabel("Working folder")).toHaveValue("/home/dev/project");
     await expect(page.getByRole("menuitem", { name: /Claude agent/i })).toContainText(`on ${MACHINE}`);
     await page.getByRole("menuitem", { name: /Claude agent/i }).click();
     let paneId = "";
@@ -122,7 +131,7 @@ test("add a machine, confirm its key, see its limits, and start an agent on it f
     await expect.poll(() => sessions(fixture.host), { timeout: 30_000 }).toEqual([`codara-${paneId}`]);
     await expect.poll(() => launches(fixture.host), { timeout: 15_000 }).toHaveLength(1);
     const [pid] = await launches(fixture.host);
-    expect((await fixture.host.exec(`readlink /proc/${pid}/cwd`)).trim()).toBe("/home/dev");
+    expect((await fixture.host.exec(`readlink /proc/${pid}/cwd`)).trim()).toBe("/home/dev/project");
 
     await openMachines(page);
     await expect(card.getByRole("list", { name: `Agents on ${MACHINE}` })).toContainText("Claude Code", { timeout: 25_000 });

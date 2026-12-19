@@ -1,5 +1,8 @@
-import { Suspense, lazy, useRef } from "react";
+import { Suspense, lazy, useMemo, useRef } from "react";
 import type { KeyboardEvent } from "react";
+import type { Workspace, WorkspaceGroup } from "@shared/types";
+import { resolveWorkspaceAccent } from "../../lib/workspace-accent";
+import { useTheme } from "../../theme/theme-context";
 import { useAgentBoard } from "./useAgentBoard";
 import { useAgentInbox } from "./useAgentInbox";
 import { usePublishAgentSessionNames } from "./agentSessionNames";
@@ -32,11 +35,31 @@ const PRELOAD: Partial<Record<RailView, () => Promise<unknown>>> = {
 export default function AgentsRailSwitch({
   view,
   onChange,
+  workspaces,
+  workspaceGroupById,
 }: {
   view: RailView;
   onChange: (next: RailView) => void;
+  workspaces: readonly Workspace[];
+  workspaceGroupById: ReadonlyMap<string, WorkspaceGroup>;
 }) {
   const live = view === "agents";
+  const { resolvedTheme } = useTheme();
+  const workspaceInks = useMemo(() => {
+    const inks = new Map<string, string>();
+    if (!live) return inks;
+    // Folder tiles share one colour, inherited from the first member for legacy folders.
+    const folderInks = new Map<string, string>();
+    for (const workspace of workspaces) {
+      const group = workspace.groupId ? workspaceGroupById.get(workspace.groupId) : undefined;
+      const color = group?.color ?? workspace.color;
+      if (!color) continue;
+      const ink = (group && folderInks.get(group.id)) ?? resolveWorkspaceAccent(color).readable;
+      if (group) folderInks.set(group.id, ink);
+      inks.set(workspace.id, ink);
+    }
+    return inks;
+  }, [live, workspaces, workspaceGroupById, resolvedTheme]);
   const board = useAgentBoard(live);
   // The workspace rows' agent lines come from the same board.
   usePublishAgentLines(board.model);
@@ -114,7 +137,7 @@ export default function AgentsRailSwitch({
       </div>
       {live && (
         <Suspense fallback={<div className="rail-view-switch__pending" />}>
-          <AgentInboxList {...board} view={inbox} />
+          <AgentInboxList {...board} view={inbox} workspaceInks={workspaceInks} />
         </Suspense>
       )}
     </>

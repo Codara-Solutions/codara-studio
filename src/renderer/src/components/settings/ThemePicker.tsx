@@ -26,7 +26,7 @@ const APP_THEME_META: Readonly<
   dracula: {
     label: "Dracula",
     mode: "dark",
-    swatches: ["#282a36", "#44475a", "#bd93f9", "#f8f8f2"],
+    swatches: ["#242635", "#161821", "#bd93f9", "#f6f7fc"],
   },
   "one-dark": {
     label: "One Dark",
@@ -36,7 +36,7 @@ const APP_THEME_META: Readonly<
   graphite: {
     label: "Graphite",
     mode: "dark",
-    swatches: ["#121214", "#0b0b0c", "#2aa298", "#ededef"],
+    swatches: ["#181818", "#131313", "#818cf0", "#f0f0f0"],
   },
   "codara-daylight": {
     label: "Codara Daylight",

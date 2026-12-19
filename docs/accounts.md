@@ -111,26 +111,13 @@ The login and everything account-scoped stay private to the account.
 MCP servers that need a sign-in must be connected once in each Codara
 account, because that sign-in belongs to the account.
 
-### Pi
+### Pi sessions
 
-Pi panes (the **Pi agent** row in the **+** menu) run the `pi` you installed,
-with your own `~/.pi` and whatever you signed in to there. Codara's accounts do
-not apply to them, and Cora never reads your `~/.pi`.
-
-## Pi, the engine behind Cora
-
-Cora runs on the Pi coding agent (`@earendil-works/pi-coding-agent`, 0.85.1 or
-newer). You can install it yourself:
-
-```sh
-npm install -g @earendil-works/pi-coding-agent
-```
-
-or with **Install Pi** in Settings, Accounts, which runs that same global npm
-install once. Updating Pi is up to you; Codara never updates or removes it.
-Until Pi is installed, Cora runs on a Pi build bundled with the app. Either
-way, Cora signs in with your Codara accounts, not with the contents of
-`~/.pi`.
+Start Pi from **New session**. It uses the Pi CLI installed on this computer.
+With **Automatic** in Settings, Accounts, it can also use compatible active
+Studio plans. Pi's own login and any custom endpoint take priority. For the
+differences between automatic, private and pinned logins, see
+[Accounts in local sessions](./agent-session-search.md#accounts-in-local-sessions).
 
 ## Keeping logins fresh
 

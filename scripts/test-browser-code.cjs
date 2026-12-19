@@ -45,7 +45,7 @@ function bundle(contents, resolveDir) {
 const CODE_DIR = path.join(ROOT, "src/main/browser/code");
 const code = bundle(`export * from "./sessions"; export * from "./kernel"; export * from "./transform";`, CODE_DIR);
 code.setBrowserKernelWorkerCode(esbuild.buildSync({
-  entryPoints: [path.join(CODE_DIR, "kernel-worker.ts")],
+  entryPoints: [path.resolve(CODE_DIR, "../../quickjs-worker.ts")],
   bundle: true,
   write: false,
   platform: "node",

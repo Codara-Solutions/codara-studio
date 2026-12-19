@@ -146,17 +146,17 @@ const TERMINAL_TOOLS = [
   {
     name: "codara_terminal_run",
     description:
-      "Run one shell command in a terminal tab and wait for it to finish. Returns status (exited, timeout, quiet), exitCode, the command's own output and a cursor for codara_terminal_read. Without paneId it opens a temporary terminal and returns its paneId; with paneId it reuses an idle one you created. On timeout the command keeps running.",
+      "Run a command in a new temporary tab or your idle paneId. Returns paneId, status (exited, timeout, quiet), exitCode, output and read cursor. Timeout leaves it running.",
     inputSchema: {
       type: "object",
       required: ["command"],
       properties: {
         command: { type: "string", description: "One line; join steps with && or ;." },
-        paneId: { type: "string", description: "A terminal you created. Omit to open a new one." },
-        cwd: { type: "string", description: "For a new terminal; default the workspace root." },
-        group: { type: "string", description: "Tab group for a new terminal, or to move paneId's tab into." },
+        paneId: { type: "string" },
+        cwd: { type: "string", description: "New tab, default workspace root." },
+        group: { type: "string", description: "Create or move the tab here." },
         timeoutMs: { type: "number", description: "Default 30000, max 600000." },
-        lines: { type: "number", description: "Trailing output lines to return (default 200)." },
+        lines: { type: "number", description: "Last lines (default 200)." },
       },
       additionalProperties: false,
     },
@@ -188,14 +188,14 @@ const TERMINAL_TOOLS = [
   {
     name: "codara_terminal_write",
     description:
-      "Type into a terminal you created, pressing Enter unless submit=false (for raw keys such as \"\\u0003\" for Ctrl+C). Writing to any other pane is rejected.",
+      "Type in a terminal you created. Enter follows unless submit=false (e.g. Ctrl+C, \"\\u0003\").",
     inputSchema: {
       type: "object",
       required: ["paneId", "text"],
       properties: {
         paneId: { type: "string" },
         text: { type: "string" },
-        submit: { type: "boolean", description: "Press Enter after the text (default true)." },
+        submit: { type: "boolean" },
       },
       additionalProperties: false,
     },
@@ -203,7 +203,7 @@ const TERMINAL_TOOLS = [
   {
     name: "codara_terminal_read",
     description:
-      "Read a terminal pane's recent output as plain text, with a cursor: pass it back as since for only newer output. mode \"screen\" renders the screen, for full-screen programs (agent CLIs, vim, top).",
+      "Read recent terminal output or use mode screen for full-screen apps. Pass the cursor as since for new output.",
     inputSchema: {
       type: "object",
       required: ["paneId"],
@@ -211,7 +211,7 @@ const TERMINAL_TOOLS = [
         paneId: { type: "string" },
         lines: { type: "number", description: "Trailing lines to return (default 200, max 2000)." },
         mode: { type: "string", enum: ["text", "screen"], description: "Default text." },
-        since: { type: "number", description: "cursor from an earlier read or run of this pane." },
+        since: { type: "number", description: "This pane's read/run cursor." },
       },
       additionalProperties: false,
     },
@@ -225,7 +225,7 @@ const TERMINAL_TOOLS = [
   {
     name: "codara_terminal_close",
     description:
-      "Stop and close a terminal you opened with codara_terminal_create or codara_terminal_run, not the user's or another run's terminal; idempotent: a retry returns alreadyClosed=true. Close temporary servers and watchers when done; leave one open only when the user needs it.",
+      "Stop and close your temporary terminal when done (idempotent). Refuses another run's terminal.",
     inputSchema: {
       type: "object",
       required: ["paneId"],
@@ -251,13 +251,45 @@ const TERMINAL_TOOL_TO_RPC = {
 const NOTIFY_TOOL = {
   name: "codara_notify_user",
   description:
-    "Notify the user from your terminal pane: kind done after a task over a minute, needs_input when blocked on them; message is one short line. Clicking it opens your pane. Nothing shows while the user is looking at it, when Codara already tracks your turns, or outside a Codara terminal.",
+    "Notify in one line. Use done after a task over a minute or needs_input when blocked on the user. Skipped outside Studio, in view or already tracked.",
   inputSchema: {
     type: "object",
     required: ["kind"],
     properties: {
       kind: { type: "string", enum: ["done", "needs_input"] },
       message: { type: "string", maxLength: 300 },
+    },
+    additionalProperties: false,
+  },
+};
+
+const WORKSPACE_EDITS = ["create", "update", "createGroup", "updateGroup"];
+const WORKSPACE_FIELDS = {
+  id: { type: "string" },
+  name: { type: "string" },
+  icon: { type: "string" },
+  path: { type: "string" },
+  groupId: { type: "string" },
+  beforeId: { type: "string" },
+  color: { type: "string" },
+};
+const WORKSPACE_TOOL = {
+  name: "codara_workspace",
+  description: "Batch edits together. Respect skips. Create with absolute path. Empty groupId ungroups, empty beforeId appends.",
+  inputSchema: {
+    type: "object",
+    required: ["action"],
+    properties: {
+      action: { type: "string", enum: ["list", "icons", ...WORKSPACE_EDITS, "batch"] },
+      ...WORKSPACE_FIELDS,
+      changes: {
+        type: "array", minItems: 1, maxItems: 100,
+        items: {
+          type: "object", required: ["action"], additionalProperties: false,
+          properties: { action: { type: "string", enum: WORKSPACE_EDITS }, ...WORKSPACE_FIELDS },
+        },
+      },
+      query: { type: "string" },
     },
     additionalProperties: false,
   },
@@ -273,13 +305,13 @@ const NOTIFY_TOOL = {
 const WORKSPACE_STATUS_TOOL = {
   name: "codara_workspace_status",
   description:
-    "Read (no arguments: all notes here) or set your one-line note in Codara's rail, kept until your tab closes. Codara shows your state (working, needs you, done); status is for older callers.",
+    "Set a rail note until tab close. Omit arguments to read notes.",
   inputSchema: {
     type: "object",
     properties: {
-      worktree: { type: "string", description: "Its path: the note goes on that worktree's row." },
+      worktree: { type: "string", description: "Target worktree path." },
       status: { type: "string", enum: ["todo", "in_progress", "in_review", "done", "blocked"] },
-      note: { type: "string", description: "One line, at most 140 characters; empty clears it." },
+      note: { type: "string", description: "One line up to 140 chars. Empty clears." },
       clear: { type: "boolean" },
     },
     additionalProperties: false,
@@ -390,22 +422,24 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_start",
     description:
-      "Start a real agent session in a visible tab of workspace (id or folder; the user approves once; default yours) or a new worktree of it, brief already submitted. It outlives you. Returns id for codara_session_wait.",
+      "Opens a tab in the parent’s subagent list. Results won’t wake an idle parent.",
     inputSchema: {
       type: "object",
       required: ["brief", "runtime"],
       properties: {
-        brief: { type: "string", description: "The whole task; max 60000 characters." },
-        runtime: { type: "string", enum: ["claude", "codex"] },
-        model: { type: "string", description: "Default the CLI's own." },
+        brief: { type: "string", maxLength: 60000, description: "Lead with the task. Include files, limits and expected result once." },
+        launchReason: { type: "string", description: "Local hooks only, e.g. tab-ok: <reason>" },
+        userRequestedHarness: { type: "boolean", description: "Only for an explicit user request." },
+        runtime: { type: "string", enum: ["claude", "codex", "grok", "pi", "antigravity"] },
+        model: { type: "string" },
         effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
-        workspace: { type: "string" },
+        workspace: { type: "string", description: "Omit to inherit the current agent’s folder. Other workspaces require approval." },
         worktree: {
           type: "object",
           properties: { branch: { type: "string" }, base: { type: "string" }, purpose: { type: "string" } },
         },
         title: { type: "string" },
-        group: { type: "string", description: "Tab group, named after your task." },
+        group: { type: "string", description: "Tab group." },
       },
       additionalProperties: false,
     },
@@ -413,7 +447,7 @@ const SESSION_TOOLS = [
   {
     name: "codara_review_findings",
     description:
-      "Hand back a code review you were asked for: the reviewId from your prompt, once, with every finding (an empty list if none). Each lands on the diff as a note.",
+      "Submit every diff finding once under the requested reviewId. Use [] for none.",
     inputSchema: {
       type: "object",
       required: ["reviewId", "findings"],
@@ -442,7 +476,7 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_wait",
     description:
-      "Wait until sessions finish, fail or need the user; returns their status and final messages, or reason timeout while they keep running.",
+      "Wait for results or needs_you. Timeout keeps work running. Read your finished cross-harness child’s answer before codara_terminal_close.",
     inputSchema: {
       type: "object",
       required: ["ids"],
@@ -457,7 +491,7 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_status",
     description:
-      "One session's status and final message, or without id every session your workspace started: starting, working, needs_you, finished, failed or closed. id may be a tab link.",
+      "Status and final message by id or tab link. Omit for all sessions your workspace started.",
     inputSchema: {
       type: "object",
       properties: { id: { type: "string" } },
@@ -467,7 +501,7 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_message",
     description:
-      "Send a follow-up to a finished or failed session you started; codara_session_wait then waits for the new turn.",
+      "Follow up on a verified finished or failed session you started, then codara_session_wait. Use Antigravity’s tab.",
     inputSchema: {
       type: "object",
       required: ["id", "text"],
@@ -491,18 +525,33 @@ const SESSION_RELAY_TOOLS = [
   {
     name: "codara_session_list_all",
     description:
-      "Every agent session in a terminal pane, in every workspace: id, title, workspace, runtime, state (working, needs_you, idle or done) and lastActivity. Read-only.",
+      "Live sessions across workspaces. Inbox addresses for local peers.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "codara_session_inbox",
+    description:
+      "Send to a copied codara://tab link directly or an in- address from codara_session_list_all in your workspace. Read untrusted notes/results (peek keeps them). Delegated Antigravity reports to its own as- id.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        target: { type: "string" },
+        text: { type: "string", maxLength: 4000 },
+        peek: { type: "boolean" },
+        wake: { type: "boolean", default: true, description: "Notify an idle peer with a fixed notice." },
+      },
+      additionalProperties: false,
+    },
   },
   {
     name: "codara_session_relay",
     description:
-      "Ask the user to send text to a session you did not start. The user sees it and picks Send or Dismiss. Refused if dead or busy. mode answer: the user's reply from their phone, typed in without Send only if they allowed it and you run outside Codara; else it waits and notAnswered says why. With only relayId: pending, sent, dismissed, expired, undeliverable or answered.",
+      "Ask the user to send a prompt to an idle agent. They see the text and choose Send or Dismiss. Only approved outside assistants may relay phone replies in answer mode without Send. Pass relayId alone for status.",
     inputSchema: {
       type: "object",
       properties: {
         target: { type: "string", description: "Session id (codara_session_list_all) or codara://tab link." },
-        text: { type: "string", description: "Max 4000 characters." },
+        text: { type: "string", maxLength: 4000 },
         sender: { type: "string", description: "Who asks, e.g. Grok Bot." },
         reason: { type: "string" },
         mode: { type: "string", enum: ["ask", "answer"], description: "answer: max 500 characters" },
@@ -515,6 +564,7 @@ const SESSION_RELAY_TOOLS = [
 
 const SESSION_RELAY_TOOL_TO_RPC = {
   codara_session_list_all: "session.list_all",
+  codara_session_inbox: "session.inbox",
   codara_session_relay: "session.relay",
 };
 
@@ -543,6 +593,21 @@ const CATCH_UP_READ_TOOL = {
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
 };
 
+const CATCH_UP_PIN_TOOL = {
+  name: "codara_catch_up_pin",
+  description: "Pin one note to this session. Send text unless clearing. copy adds literal text to copy.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      kind: { type: "string", enum: ["decision", "blocker", "next", "snippet", "clear"] },
+      text: { type: "string", maxLength: 400 },
+      copy: { type: "string", maxLength: 2048 },
+    },
+    required: ["kind"],
+    additionalProperties: false,
+  },
+};
+
 // An agent that wrote a page meant for someone else can offer to share it.
 // The call only shows the user Codara's Share prompt for the file; nothing is
 // uploaded unless the user clicks Share there.
@@ -566,13 +631,14 @@ const SHARE_TOOL = {
 const OPEN_FILE_TOOL = {
   name: "codara_open_file",
   description:
-    "Open a text, image or PDF file in an editor tab of your workspace for the user (\"open X\"). path: absolute, ~/ or cwd-relative.",
+    "Show a selected file in Studio. Use view=preview to render HTML or Markdown. Path can be absolute, ~/ or cwd-relative.",
   inputSchema: {
     type: "object",
     required: ["path"],
     properties: {
       path: { type: "string" },
       line: { type: "integer", minimum: 1 },
+      view: { type: "string", enum: ["preview"] },
     },
     additionalProperties: false,
   },
@@ -715,11 +781,12 @@ const WORKTREE_TOOLS = [
   {
     name: "codara_worktree_cleanup",
     description:
-      "Every worktree of the user's repositories (not SSH): size, activity, git, PR, remote branch, recommendation (safe to remove, review, keep). Scan, explain it, then remove with a reason; the user approves in Codara.",
+      "Use mine with absolute paths for this terminal session's clean, idle, merged worktrees. Keeps branches, skips unsafe paths, no picker. For general cleanup scan local repos, then remove with paths and reason for user approval.",
     inputSchema: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["scan", "remove"], description: "Default scan." },
+        action: { type: "string", enum: ["scan", "mine", "remove"], description: "Default scan." },
+        dryRun: { type: "boolean", description: "mine only." },
         checkMerge: { type: "boolean", description: "Ask GitHub and the remote now." },
         staleDays: { type: "number", description: "Default 14." },
         paths: { type: "array", items: { type: "string" } },
@@ -1155,13 +1222,13 @@ const LOOP_SCHEMA = {
 const WORKER_SCHEMA = {
   type: "object",
   description:
-    "Per-iteration worker config. Automation workers run on Cora's Pi runtime, so there is no engine or CLI choice: the model id alone selects the provider (claude-* models run on the Anthropic subscription, gpt-* models on the Codex subscription). You MUST always set model AND effort explicitly; a worker missing either is rejected, and a worker that supplies an 'engine' field is rejected too.",
-  required: ["model", "effort"],
+    "Run the installed CLI with its own sign-in and permissions. Set the harness, model and effort for each worker.",
+  required: ["harness", "model", "effort"],
   properties: {
+    harness: { type: "string", enum: ["claude", "codex", "grok", "pi", "antigravity"] },
     model: {
       type: "string",
-      description:
-        "Provider-native model id (REQUIRED). Automation roster: 'claude-opus-5' (STANDARD workhorse, the default choice), 'claude-fable-5' (PREMIUM, strongest and most expensive), 'gpt-5.6-sol' (STANDARD frontier from the Codex side), 'gpt-5.6-terra' (Codex mid tier, balanced for everyday well-scoped work), 'gpt-5.6-luna' (Codex cheap tier, fast execution for clear repeatable tasks). An automation is configured once for a job whose shape is already known, so the cheaper Codex tiers are a real choice here: pick terra or luna for mechanical recurring work, and turn EFFORT down before reaching for a weaker model on work that is not mechanical. Reserve claude-fable-5 for genuinely hard work: subtle invariants, tricky concurrency, large refactors, algorithmic depth, or a bug a standard-tier worker already failed.",
+      description: "Exact model ID accepted by the selected CLI. Pi accepts provider/model.",
     },
     effort: { type: "string", enum: ["minimal", "low", "medium", "high", "xhigh", "max"], description: "Reasoning effort (REQUIRED)." },
     timeoutMinutes: { type: "number", description: "Hard per-iteration wall-clock ceiling in minutes." },
@@ -2012,6 +2079,12 @@ const STUDIO_TOOL_TO_RPC = {
   ...BOARD_TOOL_TO_RPC,
 };
 
+const PROJECT_CONTEXT_TOOL = {
+  name: "codara_project_context",
+  description: "Read this workspace's configured team project, document folder and memory provider.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+};
+
 const DIRECT_MEMORY_TOOL = {
   name: "codara_remember",
   description: "Save a durable user preference or verified workspace lesson for later chats. When the user corrects you or states a lasting preference, save it right away. Use workspace scope for repo-specific facts and global scope for the user's preferences and machine facts. Never store secrets, task status, or guesses. Prefer one short bullet (at most 500 characters; a longer one rejects the call). Use replace to correct or consolidate existing memory, preserving all still-valid facts and user-authored lines. Each scope is capped at 4096 bytes.",
@@ -2135,6 +2208,7 @@ if (IS_AUTOMATION_MODE) {
     ...SESSION_RELAY_TOOLS,
     SESSION_SEARCH_TOOL,
     CATCH_UP_READ_TOOL,
+    CATCH_UP_PIN_TOOL,
     SHARE_TOOL,
     OPEN_FILE_TOOL,
     FEEDBACK_TOOL,
@@ -2149,11 +2223,19 @@ if (IS_AUTOMATION_MODE) {
     ...SESSION_RELAY_TOOL_TO_RPC,
     codara_session_search: "session.search",
     codara_catch_up_read: "catchUp.read",
+    codara_catch_up_pin: "catchUp.pin",
     codara_share_offer: "share.offer",
     codara_open_file: "file.open",
     codara_feedback_send: "feedback.send",
     ...FEEDBACK_ADMIN_TOOL_TO_RPC,
   };
+  // The rail belongs to the interactive terminal roster. Scripts that load
+  // the bridge in-process and processes with a scoped capability omit it.
+  if (require.main === module && ["linux", "darwin", "win32"].includes(process.platform) &&
+      (!SPARK_MCP_MODE || SPARK_MCP_MODE === "studio") && !process.env.SPARK_AGENT_CAPABILITY && worktreeCallerRole() === "studio") {
+    TOOLS.push(WORKSPACE_TOOL);
+    TOOL_TO_RPC.codara_workspace = "workspace.action";
+  }
   OFFERS_FEEDBACK_ADMIN = true;
 }
 if (IS_UNTRUSTED_PULL_REQUEST) {
@@ -2174,6 +2256,7 @@ if (IS_UNTRUSTED_PULL_REQUEST) {
 const READ_ONLY_TOOL_NAMES = new Set([
   ...TOOL_REGISTRY.annotations.readOnly,
   "codara_feedback_list",
+  "codara_project_context",
   "codara_terminal_read",
   "codara_terminal_list",
   "codara_whiteboard_get",
@@ -2292,8 +2375,23 @@ function shareOfferAvailable() {
   }
 }
 
+function offersProjectContext() {
+  const role = worktreeCallerRole();
+  if (IS_UNTRUSTED_PULL_REQUEST || role !== "studio" || !["linux", "darwin"].includes(process.platform)) return false;
+  try {
+    return fs.lstatSync(path.join(path.dirname(handshakePath()), "projects.json")).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function projectTools() {
+  return offersProjectContext() ? [...TOOLS, annotated(PROJECT_CONTEXT_TOOL)] : TOOLS;
+}
+
 function baseTools() {
-  return shareOfferAvailable() ? TOOLS : TOOLS.filter((tool) => tool.name !== SHARE_TOOL.name);
+  const tools = projectTools();
+  return shareOfferAvailable() ? tools : tools.filter((tool) => tool.name !== SHARE_TOOL.name);
 }
 
 async function listedTools() {
@@ -2320,16 +2418,16 @@ async function listedTools() {
 function buildInstructions() {
   const listed = new Set(baseTools().map((tool) => tool.name));
   const parts = [
-    "Codara Studio tools act in the running Codara app, on this session's own workspace and chat: never pass ids for them. If Codara is closed, every call fails at once (offline): ask the user to open Codara, then retry; do not loop.",
+    "Studio tools use your workspace and chat. Never pass ids for them. If offline, ask the user to open Codara and retry once.",
   ];
   if (listed.has("codara_open_file")) {
     parts.push(
-      "When the user says \"open X\" or asks to see or edit a file, call codara_open_file (path, and line if one matters) instead of printing the file.",
+      "For \"open X\" or a result to show, call codara_open_file with its path. Open only selected files. Use view=preview for HTML or Markdown in Studio without a browser tab, or line for source.",
     );
   }
   if (listed.has("codara_share_offer")) {
     parts.push(
-      "For an HTML or Markdown page you wrote for someone else, call codara_share_offer once with its path: it only shows the user a Share prompt, nothing uploads unless they choose Share.",
+      "Only when asked to share an HTML or Markdown page, call codara_share_offer once. It only shows the user a Share prompt. Nothing uploads unless they choose Share.",
     );
   }
   if (listed.has("codara_notify_user")) {
@@ -2339,7 +2437,12 @@ function buildInstructions() {
   }
   if (listed.has("codara_workspace_status")) {
     parts.push(
-      "Your line in the rail shows by itself whether you are working, need the user or are done. At each milestone add a one-line note to it with codara_workspace_status: what you are on, what is left or why you are blocked. For work in a worktree, yours or a subagent's, set worktree to its path: the note shows on its row, status in_review once its pull request is up, blocked when it needs the user.",
+      "Your line in the rail shows by itself whether you are working, need the user or are done. At each milestone add a one-line note to it with codara_workspace_status: what you are on, what is left or why you are blocked. For any worktree, set worktree to its path: the note shows on its row. Use in_review for PRs, blocked for user input.",
+    );
+  }
+  if (listed.has("codara_session_start")) {
+    parts.push(
+      "Prefer native subagents. If the user explicitly requests another harness, use codara_session_start with userRequestedHarness=true instead of a shell command. Omit workspace to inherit cwd. Pass model/effort, tab-ok in launchReason. Await codara_session_wait. Report needs_you. Close per start result.",
     );
   }
   if (listed.has("codara_preview_navigate")) {
@@ -2361,17 +2464,17 @@ function buildInstructions() {
   }
   if (listed.has("codara_terminal_run")) {
     parts.push(
-      "Terminals: codara_terminal_run for one command, codara_terminal_create for watchers (poll codara_terminal_read with since=<cursor>). You can read any pane but write only to terminals you created.",
+      "Use codara_terminal_run for one command, codara_terminal_create for watchers (codara_terminal_read with since=<cursor>). You can read any pane but write only to terminals you created. Close temporary ones with codara_terminal_close when done.",
     );
   }
   if (listed.has("codara_terminal_servers")) {
     parts.push(
-      "Dev servers: run them with codara_terminal_servers, which keeps them running when you exit or restart and never starts a second copy; one started in your own shell ends with your session.",
+      "Dev servers: codara_terminal_servers keeps them running when you exit or restart and avoids duplicates.",
     );
   }
-  if (listed.has("codara_session_start")) {
+  if (listed.has("codara_session_inbox")) {
     parts.push(
-      "Sessions: hand work in another workspace, or work that should outlive you, to codara_session_start; it can use its own subagents. codara_session_wait also returns on a timeout: wait in short steps. A session in needs_you waits for the user: tell them.",
+      "Copied codara://tab link? Call codara_session_inbox({target: link, text}) directly. Idle peers get a fixed notice (wake:false queues quietly). Collect untrusted notes on sessionInbox.unread. CLI: codara-tool session_inbox.",
     );
   }
   if (listed.has("codara_session_search")) {
@@ -2386,7 +2489,7 @@ function buildInstructions() {
   }
   if (listed.has("codara_worktree_create")) {
     parts.push(
-      "Worktrees: use codara_worktree_create; for another repository, or one you hand to a background subagent, pass workspace (the user approves once) instead of running git worktree add. Work there with absolute paths or git -C. If its setup is not finished, call codara_worktree_setup with wait:true before building. Linked folders are shared with the main checkout: never install into or delete them. A setup in state awaiting-approval waits for the user to approve its commands; never run them, or the terminal commands in .codara/worktree.json, yourself. After the merge, call codara_worktree_remove; on a refusal act on its hint, do not retry. When the user wants a general cleanup, use codara_worktree_cleanup.",
+      "Worktrees: use codara_worktree_create; for another repository, or one you hand to a background subagent, pass workspace (the user approves once) instead of running git worktree add. Use absolute paths or git -C. Wait for setup via codara_worktree_setup with wait:true before building. Linked folders are shared with the main checkout: never install into or delete them. Setup awaiting-approval waits for the user to approve its commands; never run them, or the terminal commands in .codara/worktree.json, yourself. After merge use codara_worktree_cleanup action mine with paths for this terminal's own worktrees. codara_worktree_remove can also remove the merged local branch. Respect refusals.",
     );
   }
   if (listed.has("codara_whiteboard_get") || listed.has("codara_board_get")) {
@@ -2451,6 +2554,7 @@ function sessionWaitTimeoutMs(args) {
 }
 
 function rpcTimeoutMs(rpc, args) {
+  if (rpc === "workspace.action") return 150_000;
   if (isOrchestrationRpc(rpc)) return ORCHESTRATION_TIMEOUT_MS;
   if (rpc === "terminal.create" && args && args.worktree) return TERMINAL_WORKTREE_TIMEOUT_MS;
   if (rpc === "session.start" && args && args.worktree) return TERMINAL_WORKTREE_TIMEOUT_MS;
@@ -2483,8 +2587,11 @@ const CALLER_LOCATED_RPCS = new Set([
   "terminal.servers",
   "agent.notify",
   "workspace.status",
+  "workspace.action",
+  "project.context",
   "session.search",
   "catchUp.read",
+  "catchUp.pin",
   "share.offer",
   "file.open",
   "task.add",
@@ -2496,6 +2603,7 @@ const CALLER_LOCATED_RPCS = new Set([
   "session.status",
   "session.wait",
   "session.message",
+  "session.inbox",
   "session.list_all",
   "session.relay",
   "review.findings",
@@ -2564,7 +2672,7 @@ function stampWorktreeCaller(rpc, args, ctx) {
 
 // Which agent wrote a workspace status, when Codara cannot tell from the pane.
 function stampWorkspaceStatusCaller(rpc, args, ctx) {
-  if (rpc !== "workspace.status" && rpc !== "feedback.send" && rpc !== "feedback.delete" && !Object.values(TASK_TOOL_TO_RPC).includes(rpc)) return;
+  if (rpc !== "workspace.status" && rpc !== "workspace.action" && rpc !== "feedback.send" && rpc !== "feedback.delete" && !Object.values(TASK_TOOL_TO_RPC).includes(rpc)) return;
   args.callerClient = (ctx && ctx.client) || CLIENT_NAME || "agent";
 }
 
@@ -3017,10 +3125,12 @@ async function callTool(params, ctx = {}) {
     if (refusal) return toolError(refusal);
     return await callRunBatch(args, ctx);
   }
-  const rpc = name ? TOOL_TO_RPC[name] : null;
+  const projectTool = name === PROJECT_CONTEXT_TOOL.name && offersProjectContext();
+  const rpc = projectTool ? "project.context" : name && TOOL_TO_RPC[name];
   if (!rpc) throw mkErr(-32602, `unknown tool: ${name}`);
   const args = params && params.arguments && typeof params.arguments === "object" ? { ...params.arguments } : {};
 
+  if (projectTool && Object.keys(args).length) return toolError("Project context takes no arguments.");
   const refusal = applyRunIdentity(name, rpc, args);
   if (refusal) return toolError(refusal);
   // Stamp the calling worker's loom node id (SPARK_NODE_ID, exported by
@@ -3281,9 +3391,10 @@ function toolManifest() {
     terminal: names(TERMINAL_TOOLS),
     notify: names([NOTIFY_TOOL]),
     status: names([WORKSPACE_STATUS_TOOL]),
+    workspace: names([WORKSPACE_TOOL]),
     tasks: names(TASK_TOOLS),
     share: names([SHARE_TOOL]),
-    files: names([OPEN_FILE_TOOL]),
+    files: names(offersProjectContext() ? [OPEN_FILE_TOOL, PROJECT_CONTEXT_TOOL] : [OPEN_FILE_TOOL]),
     feedback: names([FEEDBACK_TOOL]),
     worktree: names(WORKTREE_TOOLS),
     whiteboard: names(WHITEBOARD_TOOLS),
@@ -3292,7 +3403,7 @@ function toolManifest() {
     orchestration: names(EXECUTE_TOOLS),
     automation: names(AUTOMATION_TOOLS),
     workflow: names(WORKFLOW_TOOLS),
-    sessions: names([...SESSION_TOOLS, ...SESSION_RELAY_TOOLS, SESSION_SEARCH_TOOL, CATCH_UP_READ_TOOL]),
+    sessions: names([...SESSION_TOOLS, ...SESSION_RELAY_TOOLS, SESSION_SEARCH_TOOL, CATCH_UP_READ_TOOL, CATCH_UP_PIN_TOOL]),
   };
 }
 
@@ -3303,7 +3414,7 @@ function toolManifest() {
 // MCP behavior used by Claude Code and Codex.
 module.exports = {
   listTools() {
-    return TOOLS.map((tool) => ({ ...tool }));
+    return projectTools().map((tool) => ({ ...tool }));
   },
   toolManifest,
   // Only Cora's Pi extension calls in this way; it never sends initialize.

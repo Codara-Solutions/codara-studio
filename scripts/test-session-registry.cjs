@@ -42,6 +42,7 @@ async function main() {
     initAgentSessionRegistry,
     agentSessionBackfillSettled,
     recordSessionStart,
+    lastExplicitSwitch,
     latestSessionStart,
     flushAgentSessionRegistry,
     flushAgentSessionRegistrySync,
@@ -139,6 +140,11 @@ async function main() {
       "record: interactive turn-end Stop re-binds over the one-shot",
       latestSessionStart("pane-1")?.sessionId === "sess-a" && broadcasts.length === 3,
     );
+
+    const resumed = "2026-07-15T12:32:00.000Z";
+    recordSessionStart(rec({ source: "resume", timestamp: resumed }));
+    recordSessionStart(rec({ source: "prompt", timestamp: "2026-07-15T12:32:05.000Z" }));
+    check("record: a prompt keeps the same-id resume boundary", lastExplicitSwitch("pane-1") === Date.parse(resumed));
 
     // Persistence is debounced (500ms) — wait it out plus write time.
     await new Promise((resolve) => setTimeout(resolve, 900));
@@ -265,6 +271,17 @@ async function main() {
     check("quit snapshot restores a live Pi pane", latestSessionStart("live-pi")?.restoreOnBoot === true && latestSessionStart("live-pi")?.runtime === "pi");
     check("quit snapshot closes a stale Claude pointer", latestSessionStart("closed-claude")?.active === false);
     check("quit snapshot cannot restore the wrong runtime", latestSessionStart("replaced-claude")?.active === false);
+    // Quit a second time before the background workspace has mounted.
+    const before = latestSessionStart("live-codex");
+    snapshotAgentSessionsForQuit(new Map(), new Set(["live-pi"]));
+    await flushAgentSessionRegistry();
+    __resetAgentSessionRegistryForTest();
+    await initAgentSessionRegistry({ dir: quitDir });
+    check("cold Codex pane survives a second quit", latestSessionStart("live-codex")?.restoreOnBoot === true &&
+      latestSessionStart("live-codex")?.timestamp === before.timestamp);
+    check("cold Claude pane survives a second quit", latestSessionStart("live-claude")?.restoreOnBoot === true);
+    check("observed shell stays closed", latestSessionStart("live-pi")?.active === false);
+    check("previously closed pane stays closed", latestSessionStart("closed-claude")?.active === false);
     fs.rmSync(quitDir, { recursive: true, force: true });
   }
 

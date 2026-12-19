@@ -45,8 +45,8 @@ a `spark-` prefix keep the product's old name for compatibility.
 | `logs/worktree-audit.jsonl` | One line for every worktree an agent created, removed or was refused, and every removal from Clean up worktrees or from a row in the rail (mode 0600): ids, paths, branches, commits and the reason, never tokens. Rotated once at 5 MB. |
 | `diagnostics/` | The freeze and crash record shown in Settings, About (files mode 0600). `hangs.jsonl` has one line for each time the main process stopped answering for 5 s or more, and for up to 6 shorter stalls of 1 s or more an hour (marked `"kind":"stall"`): how long, whether it recovered, CPU and memory, the recent events, and the stack of the blocked JavaScript when it could be read; it is rotated once at 512 KB. `hang-pending.json` marks a freeze still under way, so one that ended in a quit or a crash is recorded at the next start. `breadcrumbs.json` and `breadcrumbs.previous.json` keep the last 200 notable log lines of this session and the one before, with tokens, email addresses and your home folder removed. |
 | `crash-dumps/` | Crash reports (minidumps) that Electron's Crashpad writes when the app or one of its processes crashes. They hold process memory and never leave the computer: uploading is off. At most 20 reports and 64 MB are kept; the oldest go first. |
-| `session-index/sessions.sqlite` | The agent session search index (mode 0600, in a 0700 folder, with its `-wal` and `-shm` files): the text of your messages and the agents' replies in past Claude Code, Codex, Grok, Pi and Cora sessions, with each session's title, folder, model and times, and how far each transcript was read. No tool output. It is a cache, except for the kept copies of sessions an agent tool deleted, which it holds only with **Keep sessions the agent removed** on (off by default) and which nothing can build again. **Delete index** (Settings, Sessions) removes it, kept copies included, and turns the search off. See [agent-session-search.md](./agent-session-search.md). |
-| `catch-up.json` | While the **Catch-up panel** is on (the default; Settings, Sessions): for each agent pane, the questions (at most 20 open, each with when you last wrote in the pane while it was open), finished items and running work read from its end-of-turn messages, when you last pressed Got it, the notes you took one by one with a note's own Got it (the last 20 reports per pane, with when; for a report whose results you took only some of, which ones), the asks the agent withdrew, or that more than 20 open asks pushed out, without your answer (at most 8, so a later "Still waiting" line brings them back whole), and when you pressed Explain more on a note; the last 10 questions you typed to it, with their answers (a closed one goes after 14 days). A pane's entry goes when you close the pane, or 14 days after its last report. |
+| `session-index/sessions.sqlite` | The agent session search index (mode 0600, in a 0700 folder, with its `-wal` and `-shm` files): your messages and agent replies in Claude Code, Codex, Grok and Pi, plus Antigravity titles and previews, with each session's title, folder, model and times, and how far each transcript was read. No tool output. It is a cache, except for the kept copies of sessions an agent tool deleted, which it holds only with **Keep sessions the agent removed** on (off by default) and which nothing can build again. **Delete index** (Settings, Sessions) removes it, kept copies included, and turns the search off. See [agent-session-search.md](./agent-session-search.md). |
+| `catch-up.json` | Recent agent reports, open and dismissed questions, up to 20 exchanges and 40 short extracts per session, and one optional pin with its copy text. Closing a pane hides its entries. A session identified by workspace, agent and session ID can restore them for up to 14 days after its last activity. The file holds at most 200 sessions and 3 MB. Older entries can expire sooner to fit. The last visit time for each session is stored in the window's local storage. |
 | `workspace-data/<workspace>/catch-up/<session id>.json` | The **Got it record** of one agent session, written each time you press Got it in the Catch-up panel, so the agent can read what you have seen (only for a session whose id Codara knows, such as a Claude Code session). The format is below. |
 | `worktree-sizes.json` | The last measured size on disk of each worktree Clean up worktrees listed (at most 2000), so it opens with sizes. Delete it to measure everything again. |
 
@@ -207,11 +207,41 @@ you start yourself is held off too. See
 
 ## Network
 
-The app talks to `https://studio.codarasolutions.com` for update checks and a
-stream that announces new releases, to the sign-in providers you use, if you
-turn on remote access, to the Codara relay, and, when you share a page as a
-link, to the Codara share service: only the page you chose, after you click
-Share, and the list, expiry and delete calls of Settings, Workspace, Shared pages. While
+Supported installed builds read the release manifest at
+`https://studio.codarasolutions.com/releases/` on launch, every six hours
+and after a sleep of at least 30 minutes. **Settings → About → Check for
+updates** checks immediately. Updates download automatically and install on
+quit. Development builds skip the updater.
+
+With background fetch and push or PR alerts on, Studio uses your GitHub CLI
+login to check up to 32 repositories directly at `api.github.com`. It sends
+neither your CLI token nor the list of repositories to Codara for these
+checks. Alerts can lag behind GitHub. CI and individual PR watches have
+separate settings.
+
+**Settings → Git → Remotes → Live GitHub events** starts off, including on
+upgrade. Teams with their own HTTPS route can add instant delivery.
+
+1. Enable background fetch and live events. Forward only your webhook route
+   to `http://127.0.0.1:43941/github` while Studio is listening. Preserve the
+   original JSON bytes, GitHub event, delivery and signature headers. Your
+   route sees full webhook payloads.
+2. Under **Signed webhooks**, select a repository and create and copy its
+   signing secret. Studio encrypts it with the system keyring. Use a separate
+   secret for each repository.
+3. In that repository’s GitHub webhook settings, enter your public HTTPS
+   route and the copied secret. Choose JSON, push and pull request events.
+   The last delivery time in Studio includes GitHub’s test ping.
+
+Studio accepts signed deliveries up to 2 MiB. A delivery can trigger a targeted
+fetch even with alerts muted. Turning off live events closes the listener
+and leaves direct checks running. Manage existing GitHub App installations,
+webhooks and forwarding routes separately. Studio never changes those for you.
+
+Studio also connects to the sign-in providers you use and, if you turn on
+remote access, to the Codara relay. The Codara share service receives only
+the page you chose after you click Share, and the list, expiry and delete
+calls of Settings, Workspace, Shared pages. While
 the Share prompt prepares a page, it downloads the libraries, stylesheets and
 fonts that page itself loads from cdnjs, jsDelivr, unpkg or Google Fonts, to
 embed them; nothing of yours is sent with those requests. **Send feedback**

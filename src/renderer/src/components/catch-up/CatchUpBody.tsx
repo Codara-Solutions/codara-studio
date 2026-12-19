@@ -1,14 +1,9 @@
-import { lazy, memo, Suspense, useCallback, useState, type MouseEvent } from "react";
+import { lazy, memo, Suspense, type MouseEvent } from "react";
 import { catchUpPlainText } from "@shared/catch-up";
 import type { CatchUpInline } from "@shared/catch-up-body";
-import { TerminalLinkMenu, type TerminalLinkMenuRequest } from "../Terminal/TerminalLinkMenu";
-import { resolveTerminalLinkClick } from "../Terminal/terminalLinks";
-import { terminalLinkMenuEnabled } from "../Terminal/terminalPrefs";
 
 // The inside of an open Catch-up row: an agent's ask or report drawn as
-// Markdown (CatchUpMarkdown.tsx, loaded with the first row opened). A link
-// behaves as one in a terminal does: a plain click opens the link menu, Ctrl
-// or Cmd+click opens it where Settings says links open (main's link routing).
+// Markdown (CatchUpMarkdown.tsx, loaded with the first row opened).
 
 // A chunk that cannot load leaves the plain lines, never an empty row.
 const CatchUpMarkdown = lazy(() => import("./CatchUpMarkdown").catch(() => ({ default: PlainBody })));
@@ -43,29 +38,6 @@ export function CatchUpInlineText({ parts, onLink }: { parts: readonly CatchUpIn
       })}
     </>
   );
-}
-
-export function useCatchUpLinks() {
-  const [menu, setMenu] = useState<TerminalLinkMenuRequest | null>(null);
-  // One handler for the panel's life, so a drawn answer is not drawn anew for it (CatchUpBody's memo).
-  const onLink = useCallback((event: MouseEvent, href: string) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const target = event.currentTarget.getBoundingClientRect();
-    // A key press on a focused link is a click at (0, 0): the menu goes under the link.
-    const at = event.detail === 0 ? { x: target.left, y: target.bottom } : { x: event.clientX, y: event.clientY };
-    const click = resolveTerminalLinkClick({
-      button: event.button,
-      ctrlKey: event.ctrlKey,
-      metaKey: event.metaKey,
-      menuEnabled: terminalLinkMenuEnabled(),
-      hasSelection: false,
-    });
-    if (click === "open") void window.spark.openExternal?.(href);
-    else if (click === "menu") setMenu({ url: href, ...at });
-  }, []);
-  const menuNode = menu ? <TerminalLinkMenu request={menu} onClose={() => setMenu(null)} /> : null;
-  return { onLink, menuNode, menuOpen: menu !== null };
 }
 
 /**

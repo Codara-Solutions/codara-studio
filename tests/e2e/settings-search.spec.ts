@@ -93,6 +93,36 @@ test("Settings search finds, opens and flips settings from the keyboard", async 
     await expect(settings.locator(".st-topbar__title")).toHaveText("Keybindings");
     await expect(settings.locator('[data-setting-anchor="Quick Open file"]')).toBeInViewport();
 
+    await page.keyboard.press(findChord);
+    await search.fill("live github events");
+    await expect(first).toHaveAttribute("data-search-result", "Live GitHub events");
+    await search.press("Enter");
+    const live = settings.getByRole("switch", { name: "Live GitHub events", exact: true });
+    await expect(live).toHaveAttribute("aria-checked", "false");
+    await expect(settings.getByText(/Studio checks GitHub directly/)).toBeVisible();
+    await live.click();
+    await expect(live).toHaveAttribute("aria-checked", "true");
+    await expect(settings.getByText("Signed webhooks", { exact: true })).toBeVisible();
+    await live.click();
+    await expect(live).toHaveAttribute("aria-checked", "false");
+    await expect(settings.getByText("Signed webhooks", { exact: true })).toHaveCount(0);
+    await expect(settings.getByRole("switch", { name: "Fetch remotes in the background", exact: true }))
+      .toHaveAttribute("aria-checked", "true");
+    if (process.env.CODARA_PROOF_DIR) await page.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "live-github.png") });
+
+    await page.keyboard.press(findChord);
+    await search.fill("agent worktrees per repository");
+    await expect(first).toHaveAttribute("data-search-result", "Agent worktrees per repository");
+    await search.press("Enter");
+    const limit = settings.getByRole("textbox", { name: "Agent worktrees per repository" });
+    await expect(limit).toHaveValue("20");
+    await limit.fill("0");
+    await limit.blur();
+    await expect(limit).toHaveValue("Unlimited");
+    await limit.fill("35");
+    await limit.blur();
+    await expect(limit).toHaveValue("35");
+
     // Nothing found: the empty state names the query and offers a way out.
     await page.keyboard.press(findChord);
     await search.fill("zzqxv");
@@ -113,15 +143,15 @@ test("Settings search finds, opens and flips settings from the keyboard", async 
     // A Capability Center setting opens that dialog on its page.
     const again = await openSettings(page);
     await page.keyboard.press(findChord);
-    await again.getByRole("combobox", { name: "Search settings" }).fill("auto compact");
+    await again.getByRole("combobox", { name: "Search settings" }).fill("skills");
     await expect(
       again.getByRole("listbox", { name: "Matching settings" }).getByRole("option").first(),
-    ).toHaveAttribute("data-search-result", "Auto-compact context at");
+    ).toHaveAttribute("data-search-result", "Skills");
     await page.keyboard.press("Enter");
     await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
     const capabilities = page.getByRole("dialog", { name: "Capability Center" });
     await expect(capabilities).toBeVisible();
-    await expect(capabilities.getByText("Auto-compact context at", { exact: true })).toBeVisible();
+    await expect(capabilities.getByRole("tab", { name: /^Skills/ })).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("Escape");
     await expect(capabilities).toHaveCount(0);
   } finally {

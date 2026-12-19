@@ -393,7 +393,8 @@ async function describeWorker(
     questionMessageId: openQuestion?.id,
     nodeId,
     nodeLabel: nodeLabelFor(job?.graph, nodeId),
-    transport: "pi-rpc",
+    harness: task?.automationHarness,
+    transport: task?.automationHarness !== undefined ? "cli" : "pi-rpc",
     stdoutLogPath: attempt.stdoutLogPath,
     rawLogPath: attempt.rawLogPath,
   };

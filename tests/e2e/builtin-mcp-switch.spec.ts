@@ -63,6 +63,8 @@ test("the built-in server is per launch: old global entries are cleaned up and t
     env: {
       ...env,
       HOME: userHome,
+      USERPROFILE: userHome,
+      PI_CODING_AGENT_DIR: join(userHome, ".pi", "agent"),
       CODARA_HOME_DIR: home,
       SPARK_HOME_DIR: home,
       SPARK_USER_DATA_DIR: home,
@@ -83,8 +85,16 @@ test("the built-in server is per launch: old global entries are cleaned up and t
     const [stamp] = await readdir(backupRoot);
     const manifest = JSON.parse(await readFile(join(backupRoot, stamp, "manifest.json"), "utf8"));
     expect(JSON.stringify(manifest)).toContain(".claude.json");
-    const mcpConfig = JSON.parse(await readFile(join(home, "integrations", "claude", "mcp-studio.json"), "utf8"));
-    expect(Object.keys(mcpConfig.mcpServers)).toEqual(["codara-studio"]);
+    // The per-launch config is published after the old global entries are removed.
+    const config = join(home, "integrations", "claude", "mcp-studio.json");
+    await expect.poll(async () => {
+      try {
+        return Object.keys(JSON.parse(await readFile(config, "utf8")).mcpServers);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw error;
+      }
+    }, { timeout: 20_000 }).toEqual(["codara-studio"]);
 
     await page.getByRole("button", { name: "Settings", exact: true }).click({ force: true });
     const settings = page.getByRole("dialog", { name: "Settings" });
@@ -93,11 +103,24 @@ test("the built-in server is per launch: old global entries are cleaned up and t
     await page.keyboard.press("Escape");
     await expect(settings).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Tools, skills and memory" }).first().click();
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    await page.getByRole("dialog", { name: "New session" }).getByRole("button", { name: "MCP & skills" }).click();
     const dialog = page.getByRole("dialog", { name: "Capability Center" });
     await expect(dialog).toBeVisible();
     const claude = dialog.getByRole("switch", { name: "Codara Studio tools for the Claude CLI" });
     await expect(claude).toHaveAttribute("aria-checked", "true");
+    const [status] = await page.evaluate(() => window.spark.agents.builtins());
+    for (const [runtime, label] of [["pi", "Pi"], ["antigravity", "Antigravity"]] as const) {
+      const control = dialog.getByRole("switch", { name: `Codara Studio tools for ${label}`, exact: true });
+      await expect(control).toBeVisible();
+      if (status[runtime].state === "unavailable") {
+        await expect(control).toBeDisabled();
+      } else {
+        await expect(control).toBeEnabled();
+        await expect(control).toHaveAttribute("aria-checked", String(status[runtime].state === "installed"));
+        await expect(control).toHaveAttribute("title", runtime === "pi" ? /started from Studio/ : /outside Studio/);
+      }
+    }
     await expect(dialog.getByText("Managed", { exact: true })).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath("builtin-switch-on.png") });
 

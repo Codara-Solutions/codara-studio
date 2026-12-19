@@ -234,6 +234,44 @@ async function main() {
       rebuilt.close();
     });
 
+    await check("Open and Rebuild retire old run transcripts and kept copies while preserving native sessions", async () => {
+      const { DatabaseSync } = require("node:sqlite");
+      for (const rebuild of [false, true]) {
+        const { index, files, dbPath, sync } = await setup();
+        fs.rmSync(files.otter);
+        await sync(index, true);
+        index.close();
+
+        const db = new DatabaseSync(dbPath);
+        db.exec(`
+          INSERT INTO sessions (id, agent, session_id, message_count, kept_at) VALUES
+            (20, 'cora', 'run-old', 1, NULL), (21, 'cora', 'run-kept', 1, 1);
+          INSERT INTO files (id, path, agent, session_row, size, mtime, ino, offset)
+            VALUES (20, 'missing-run.json', 'cora', 20, 1, 1, '1', 1);
+          INSERT INTO messages (id, session_row, file_row, role, part) VALUES
+            (20, 20, 20, 'user', 0), (21, 21, 0, 'assistant', 0);
+          INSERT INTO messages_fts (rowid, text) VALUES (20, 'narwhalpass'), (21, 'narwhalarchive');
+        `);
+        db.close();
+
+        if (rebuild) assert.equal(await m.SessionIndex.replaceKeepingKept(dbPath, "linux", { keepRemoved: true }), 1);
+        const opened = await m.SessionIndex.open(dbPath, "linux", { keepRemoved: true });
+        assert.equal(opened.stats().sessions, rebuild ? 1 : 2);
+        assert.equal(opened.stats().keptSessions, 1);
+        assert.equal(search(opened, "otterfjord")[0].kept, true);
+        assert.equal(opened.transcript("cora:run-kept", 5), null);
+        await sync(opened, true);
+        assert.equal(search(opened, "lynxwing")[0].kept, false);
+        opened.close();
+
+        const checkDb = new DatabaseSync(dbPath);
+        assert.equal(checkDb.prepare("SELECT COUNT(*) AS n FROM files WHERE agent = 'cora'").get().n, 0);
+        assert.equal(checkDb.prepare("SELECT COUNT(*) AS n FROM messages WHERE session_row IN (20, 21)").get().n, 0);
+        checkDb.close();
+        assert.equal(fs.readFileSync(dbPath).includes("narwhal"), false);
+      }
+    });
+
     await check("Rebuild carries kept copies into the new file, owner-only, and reads the rest again", async () => {
       const { index, ids, files, dbPath, sync } = await setup();
       fs.rmSync(files.otter);

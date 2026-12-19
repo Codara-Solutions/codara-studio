@@ -5,7 +5,7 @@ import type {
   NavigationTarget,
   ResolvedRunQuestion,
 } from "@shared/types";
-import { countCenter, countsAsNeedsYou, mutedBy } from "@shared/notify-center";
+import { countCenter, countsAsNeedsYou, mutedBy, notifyState } from "@shared/notify-center";
 import { NotifyGlyphSvg } from "../components/Toast";
 import { accentVar, kindMeta } from "./kinds";
 import { GONE_LABEL, type NavigateTo, type NotifyTargetStatus } from "./routing";
@@ -22,9 +22,11 @@ import {
   isWaiting,
   muteChoices,
   nextAgeOut,
+  questionRunId,
   readToggle,
   remainingLabel,
   rowTime,
+  searchEntries,
   stackMoreLabel,
   stackTitle,
   targetStatusOf,
@@ -38,8 +40,8 @@ import {
 } from "./center-view";
 import { useNotificationCenter } from "./useNotificationCenter";
 import { ExternalLinkIcon } from "../components/icons";
+import { TermsText } from "../components/session-search/SessionHighlight";
 import { TerminalLinkMenu, type TerminalLinkMenuRequest } from "../components/Terminal/TerminalLinkMenu";
-import { resolveTerminalLinkClick } from "../components/Terminal/terminalLinks";
 import { terminalLinkMenuEnabled } from "../components/Terminal/terminalPrefs";
 import { useTip } from "../components/tooltip/Tooltip";
 import { relayIdOfSource } from "@shared/session-relay";
@@ -61,13 +63,14 @@ import {
 // run or workspace is gone, or a notice a day old, moves on its own to the
 // History folded at the bottom; it is never deleted there. A row whose
 // target is gone says so, and opening it lands on the workspace when that
-// still exists. A blocked Cora run or automation can be answered in place.
+// still exists. Only blocked automations can be answered in place.
 
 type AppRegionStyle = React.CSSProperties & {
   WebkitAppRegion?: "drag" | "no-drag";
 };
 
 const HOUR_MS = 60 * 60_000;
+const ActionsWatches = React.lazy(() => import("./ActionsWatches"));
 // A renderer that has just booted, or just closed a tab, can briefly hold a
 // layout that does not yet list every pane. A question has to stay gone this
 // long before main is told to settle it.
@@ -79,6 +82,7 @@ const GROUPING_KEY = "spark.notify.grouping";
 const FILTERS: Array<{ id: CenterFilter; label: string }> = [
   { id: "all", label: "All" },
   { id: "needs-you", label: "Needs you" },
+  { id: "failed", label: "Failed" },
   { id: "unread", label: "Unread" },
 ];
 
@@ -97,14 +101,6 @@ function writeStored(key: string, value: string): void {
   } catch {
     /* a remembered filter is a convenience */
   }
-}
-
-function questionRunId(entry: NotificationCenterEntry): string | null {
-  if (entry.kind === "run.blocked" && entry.target.type === "run") return entry.target.runId;
-  if (entry.kind === "automation.blocked" && entry.target.type === "automation") {
-    return entry.target.runId ?? null;
-  }
-  return null;
 }
 
 function focusRow(list: HTMLElement | null, entryId: string): void {
@@ -131,8 +127,7 @@ interface RowActions {
   mute: (entryId: string, key: string, label: string, durationMs: number) => void;
   unmute: (entryId: string, key: string) => void;
   answer: (entry: NotificationCenterEntry, runId: string, questionMessageId: string, message: string) => void;
-  // A press on a row that links to a web page: the terminal link menu, or
-  // the page itself where links open (resolveTerminalLinkClick).
+  // Notification links keep their shortcut to the configured browser.
   pressLink: (entry: NotificationCenterEntry, url: string, press: LinkPress) => void;
 }
 
@@ -182,6 +177,8 @@ interface RowProps {
   // The section header already names the workspace.
   hideWorkspace: boolean;
   menuOpen: boolean;
+  query: string;
+  drafts: Map<string, string>;
   actions: RowActions;
 }
 
@@ -195,14 +192,18 @@ export default function NotificationCenter({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const bellRef = useRef<HTMLButtonElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const [query, setQuery] = useState("");
+  const searching = query.trim().length > 0;
+  // Filtering can temporarily unmount the question a user is answering.
+  const drafts = useRef(new Map<string, string>());
   const center = useNotificationCenter(open);
   const relayOf = useSessionRelays();
-  useEffect(() => onOpenNotificationCenter(() => setOpen(true)), []);
   const centerRef = useRef(center);
   centerRef.current = center;
   const [dnd, setDnd] = useState(false);
   const [filter, setFilterState] = useState<CenterFilter>(() =>
-    readStored(FILTER_KEY, ["all", "needs-you", "unread"], "all"),
+    readStored(FILTER_KEY, FILTERS.map((f) => f.id), "all"),
   );
   const [grouping, setGroupingState] = useState<CenterGrouping>(() =>
     readStored(GROUPING_KEY, ["time", "workspace"], "time"),
@@ -237,6 +238,21 @@ export default function NotificationCenter({
     writeStored(GROUPING_KEY, next);
   };
 
+  useEffect(() => onOpenNotificationCenter(() => {
+    // A relay opens this panel directly. A prior search or filter must not
+    // leave the approval hidden.
+    setQuery("");
+    setFilterState("all");
+    setToggled((current) => new Set(current).add("all:needs-you"));
+    setOpen(true);
+    listRef.current?.focus();
+    listRef.current?.scrollTo(0, 0);
+  }), []);
+
+  useEffect(() => {
+    listRef.current?.scrollTo(0, 0);
+  }, [query, filter, grouping]);
+
   // DND preference: seeded from disk, tracked through the preferences push
   // so a toggle from anywhere stays in sync.
   useEffect(() => {
@@ -264,6 +280,8 @@ export default function NotificationCenter({
 
   const close = useCallback((restoreFocus: boolean) => {
     setOpen(false);
+    setQuery("");
+    drafts.current.clear();
     setMenuFor(null);
     setLinkMenu(null);
     // History opens folded every time.
@@ -324,6 +342,11 @@ export default function NotificationCenter({
         const row = active.closest<HTMLElement>("[data-entry-id]");
         if (row) row.focus({ preventScroll: true });
         else active.blur();
+        return;
+      }
+      if (searchRef.current?.value) {
+        setQuery("");
+        searchRef.current.focus();
         return;
       }
       close(true);
@@ -393,9 +416,9 @@ export default function NotificationCenter({
   // the hook's muteClock when they lapse.
   const counts = useMemo(() => {
     const at = Date.now();
-    if (!center.loaded) return { ...center.summary, "needs-you": center.summary.needsYou };
+    if (!center.loaded) return { ...center.summary, "needs-you": center.summary.needsYou, failed: 0 };
     const total = countCenter(center.entries, center.mutes, at, isGone);
-    return { ...total, ...filterCounts(center.entries, { now: at, mutes: center.mutes, isGone }) };
+    return { ...total, ...filterCounts(center.entries, { now: at, mutes: center.mutes, isGone }, total) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [center.loaded, center.summary, center.entries, center.mutes, center.muteClock, isGone, now]);
 
@@ -412,10 +435,15 @@ export default function NotificationCenter({
 
   const nowMinute = Math.floor(now / 60_000);
   const held = useMemo(() => new Set(answers.keys()), [answers]);
+  const matches = useMemo(
+    () => searchEntries(center.entries, workspaceMap, query),
+    [center.entries, workspaceMap, query],
+  );
+  const tabCounts = searching ? filterCounts(matches, { now, mutes: center.mutes, isGone }) : counts;
   const sections = useMemo(
     () =>
       open
-        ? buildSections(center.entries, {
+        ? buildSections(matches, {
             filter,
             grouping,
             now: Date.now(),
@@ -427,11 +455,16 @@ export default function NotificationCenter({
         : [],
     // nowMinute, not now: sections only move across day boundaries.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [open, center.entries, center.mutes, center.muteClock, filter, grouping, nowMinute, workspaceMap, isGone, held],
+    [open, matches, center.mutes, center.muteClock, filter, grouping, nowMinute, workspaceMap, isGone, held],
   );
 
-  const clearable = useMemo(() => clearableIds(center.entries, isGone), [center.entries, isGone]);
-  const keeps = center.entries.length - clearable.length;
+  const visible = useMemo(() => sections.flatMap((section) =>
+    section.items.flatMap((item) => item.type === "row" ? [item.entry] : item.entries)
+  ), [sections]);
+  const clearable = useMemo(() => clearableIds(visible, isGone), [visible, isGone]);
+  const keeps = visible.length - clearable.length;
+  const scoped = searching || filter !== "all";
+  const unread = visible.filter((entry) => readToggle(entry, now, isGone) === "read");
 
   const navigateRef = useRef(navigateTo);
   navigateRef.current = navigateTo;
@@ -455,20 +488,11 @@ export default function NotificationCenter({
         centerRef.current.dismiss([entry.id]);
       },
       pressLink: (entry, url, press) => {
-        const click = resolveTerminalLinkClick({
-          button: 0,
-          ctrlKey: press.ctrlKey,
-          metaKey: press.metaKey,
-          menuEnabled: terminalLinkMenuEnabled(),
-          hasSelection: false,
-        });
-        if (click === "menu") {
+        if (!press.ctrlKey && !press.metaKey && terminalLinkMenuEnabled()) {
           setMenuFor(null);
           setLinkMenu({ entryId: entry.id, request: { url, x: press.x, y: press.y } });
           return;
         }
-        if (click !== "open") return;
-        // The same hop a terminal link takes: main applies linkOpenTarget.
         void window.spark.openExternal(url);
         if (!entry.read) centerRef.current.setRead([entry.id], true);
         close(false);
@@ -612,12 +636,15 @@ export default function NotificationCenter({
       view={viewOf(entry, withDay, stack)}
       hideWorkspace={hideWorkspace || stack !== null}
       menuOpen={menuFor === entry.id}
+      query={query.trim()}
+      drafts={drafts.current}
       actions={actions}
     />
   );
 
   const renderItem = (item: CenterItem, withDay: boolean, inWorkspace: boolean) => {
     if (item.type === "row") return renderRow(item.entry, withDay, inWorkspace);
+    if (searching) return item.entries.map((entry) => renderRow(entry, withDay, inWorkspace));
     const expanded = toggled.has(`stack:${item.key}`);
     const [head, ...rest] = item.entries;
     const unread = item.entries.filter(unreadNow).length;
@@ -644,9 +671,9 @@ export default function NotificationCenter({
   };
 
   const renderSection = (section: CenterSection) => {
-    const foldable = Boolean(section.collapsed) || section.key === "older";
-    const collapsed = Boolean(section.collapsed) !== toggled.has(`section:${section.key}`);
-    const showAll = toggled.has(`all:${section.key}`);
+    const foldable = !searching && (Boolean(section.collapsed) || section.key === "older");
+    const collapsed = foldable && Boolean(section.collapsed) !== toggled.has(`section:${section.key}`);
+    const showAll = searching || toggled.has(`all:${section.key}`);
     const limit = section.limit && !showAll ? section.limit : section.items.length;
     const isWorkspace = section.key.startsWith("ws:");
     const withDay =
@@ -723,7 +750,11 @@ export default function NotificationCenter({
         aria-label={bellLabel}
         aria-expanded={open}
         aria-haspopup="dialog"
-        onClick={() => (open ? close(false) : setOpen(true))}
+        onClick={() => {
+          if (open) return close(false);
+          if (filter === "failed" && needsYou > 0) setFilter("all");
+          setOpen(true);
+        }}
         style={
           {
             appearance: "none",
@@ -737,7 +768,6 @@ export default function NotificationCenter({
             // ButtonFace fill, which painted the bell as a flat grey block.
             background: open ? "var(--hover)" : "transparent",
             border: "none",
-            borderLeft: "1px solid var(--rule-soft)",
             color: open || needsYou > 0 ? "var(--ink)" : "var(--ink-dim)",
             cursor: "default",
             padding: 0,
@@ -758,21 +788,31 @@ export default function NotificationCenter({
       </button>
 
       {open && (
-        <div className="nc-panel" role="dialog" aria-label="Notifications">
+        <div
+          className="nc-panel"
+          role="dialog"
+          aria-label="Notifications"
+          onKeyDown={(e) => {
+            if (e.key !== "/" || e.altKey || e.ctrlKey || e.metaKey || !searchRef.current) return;
+            if ((e.target as HTMLElement).closest("input, textarea, .nc-menu")) return;
+            e.preventDefault();
+            searchRef.current.select();
+          }}
+        >
           <div className="nc-head">
             <div className="nc-head-row">
               <span className="nc-heading">Notifications</span>
               <span className="nc-spacer" />
-              {center.entries.length > 0 && (
+              {visible.length > 0 && (
                 <button
                   type="button"
                   className="nc-btn"
-                  disabled={counts.unread === 0}
-                  onClick={center.markAllRead}
-                  title="Mark every notification read"
+                  disabled={unread.length === 0}
+                  onClick={() => scoped ? center.setRead(unread.map((entry) => entry.id), true) : center.markAllRead()}
+                  title={scoped ? "Mark matching notifications read" : "Mark every notification read"}
                 >
                   <CheckAllIcon />
-                  Mark all read
+                  {scoped ? "Mark results read" : "Mark all read"}
                 </button>
               )}
               {clearable.length > 0 && (
@@ -780,21 +820,51 @@ export default function NotificationCenter({
                   type="button"
                   className="nc-btn"
                   onClick={() => center.clear(clearable)}
-                  title={
-                    keeps > 0
-                      ? `Remove everything except the ${keeps} question${keeps === 1 ? "" : "s"} still waiting on an answer (you can undo)`
-                      : "Remove every notification (you can undo)"
-                  }
+                  title={`Remove ${clearable.length} notification${clearable.length === 1 ? "" : "s"}. Keeps open questions. You can undo this.`}
                 >
-                  Clear all
+                  {scoped ? `Clear ${clearable.length}` : "Clear all"}
                   {keeps > 0 && <span className="nc-btn-note">keeps {keeps} waiting</span>}
                 </button>
               )}
             </div>
+            {(center.entries.length > 0 || query) && (
+              <div className="nc-search">
+                <SearchIcon />
+                <input
+                  ref={searchRef}
+                  type="search"
+                  aria-label="Search notifications"
+                  aria-keyshortcuts="/"
+                  maxLength={200}
+                  placeholder="Search messages, agents or workspaces"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || (e.key !== "ArrowDown" && e.key !== "Enter")) return;
+                    e.preventDefault();
+                    listRef.current?.querySelector<HTMLElement>("[data-entry-id]")?.focus();
+                  }}
+                />
+                {searching && (
+                  <span role="status">{visible.length} {visible.length === 1 ? "match" : "matches"}</span>
+                )}
+                {query ? (
+                  <button
+                    className="nc-btn"
+                    type="button"
+                    aria-label="Clear search"
+                    title="Clear search (Esc)"
+                    onClick={() => { setQuery(""); searchRef.current?.focus(); }}
+                  >
+                    <CrossIcon />
+                  </button>
+                ) : <kbd aria-hidden>/</kbd>}
+              </div>
+            )}
             <div className="nc-filters" hidden={center.loaded && center.entries.length === 0}>
-              <div role="tablist" aria-label="Filter notifications" style={{ display: "flex", gap: 2 }}>
-                {FILTERS.map((f) => {
-                  const n = f.id === "all" ? 0 : counts[f.id];
+              <div role="tablist" aria-label="Filter notifications">
+                {FILTERS.map((f, i) => {
+                  const n = f.id === "all" ? 0 : tabCounts[f.id];
                   return (
                     <button
                       key={f.id}
@@ -802,8 +872,21 @@ export default function NotificationCenter({
                       role="tab"
                       className="nc-filter"
                       data-tone={f.id}
+                      tabIndex={filter === f.id ? 0 : -1}
                       aria-selected={filter === f.id}
                       onClick={() => setFilter(f.id)}
+                      onKeyDown={(e) => {
+                        const last = FILTERS.length - 1;
+                        let next: number;
+                        if (e.key === "ArrowRight") next = i === last ? 0 : i + 1;
+                        else if (e.key === "ArrowLeft") next = i === 0 ? last : i - 1;
+                        else if (e.key === "Home") next = 0;
+                        else if (e.key === "End") next = last;
+                        else return;
+                        e.preventDefault();
+                        setFilter(FILTERS[next].id);
+                        e.currentTarget.parentElement?.querySelectorAll("button")[next]?.focus();
+                      }}
                     >
                       {f.label}
                       <span className="nc-filter-count">{n > 0 ? n : ""}</span>
@@ -842,7 +925,17 @@ export default function NotificationCenter({
             aria-label="Notification history"
             onKeyDown={onListKeyDown}
           >
-            {center.loaded && sections.every((s) => s.key === "history") && (
+            {center.loaded && searching && sections.length === 0 && (
+              <div className="nc-empty">
+                <div className="nc-empty-title">No matching notifications</div>
+                {filter !== "all" && matches.length > 0 ? (
+                  <button className="nc-btn" type="button" onClick={() => setFilter("all")}>
+                    Search all notifications
+                  </button>
+                ) : <div className="nc-empty-body">Try another message, agent or workspace.</div>}
+              </div>
+            )}
+            {center.loaded && !searching && sections.every((s) => s.key === "history") && (
               <EmptyState
                 filter={filter}
                 hasAny={center.entries.length > 0}
@@ -863,6 +956,7 @@ export default function NotificationCenter({
           )}
 
           <div className="nc-foot">
+            <React.Suspense fallback={null}><ActionsWatches /></React.Suspense>
             {center.mutes.map((m) => (
               <div key={m.key} className="nc-mute">
                 <BellOffIcon />
@@ -898,6 +992,7 @@ export default function NotificationCenter({
       {open && linkMenu && (
         <TerminalLinkMenu
           request={linkMenu.request}
+          showShortcut
           zIndex={1400}
           onClose={(refocus) => {
             setLinkMenu(null);
@@ -923,6 +1018,8 @@ const CenterRow = memo(function CenterRow({
   view,
   hideWorkspace,
   menuOpen,
+  query,
+  drafts,
   actions,
 }: RowProps) {
   const meta = kindMeta(entry.kind);
@@ -940,6 +1037,8 @@ const CenterRow = memo(function CenterRow({
   const openable = link !== null || !gone || canFallback;
   const showWorkspace = Boolean(view.workspace.name) && !hideWorkspace;
   const earlier = useMemo(() => earlierBodies(entry), [entry]);
+  const terms = useMemo(() => query ? query.toLowerCase().split(/\s+/) : [], [query]);
+  const highlight = (value: string) => query ? <TermsText text={value} terms={terms} /> : value;
   const titleRef = useRef<HTMLButtonElement | null>(null);
 
   // What a press on the row does: the link (menu or page) when it has one,
@@ -962,7 +1061,9 @@ const CenterRow = memo(function CenterRow({
 
   const [answerOpen, setAnswerOpen] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
-  const [draft, setDraft] = useState("");
+  const earlierMatch = terms.some((term) => earlier.some((line) => line.toLowerCase().includes(term)));
+  useEffect(() => setShowEarlier(earlierMatch), [earlierMatch]);
+  const [draft, setDraft] = useState(() => drafts.get(entry.id) ?? "");
   const [muteSpan, setMuteSpan] = useState<MuteSpan>("hour");
   const rowRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -978,19 +1079,25 @@ const CenterRow = memo(function CenterRow({
 
   // Only a question that can still be answered gets a button; any other row
   // opens with a click on the row itself.
-  let primary: { label: string; run: () => void } | null = null;
+  let primary: { label: string; run: React.MouseEventHandler<HTMLButtonElement> } | null = null;
   const relay = view.relay.pending;
-  if (view.waiting && entry.kind !== "session.relay") {
+  if (entry.kind === "git.actions-approval" && link) {
+    primary = { label: "Review on GitHub", run: activate };
+  } else if (view.waiting && entry.kind !== "session.relay") {
     if (entry.target.type === "terminal") {
-      primary = { label: "Reply in terminal", run: () => actions.open(entry) };
+      primary = { label: entry.signInAccount ? "Open sign-in" : "Reply in terminal", run: () => actions.open(entry) };
     } else if (answerable && !showForm) {
       primary = { label: "Answer", run: () => setAnswerOpen(true) };
     } else {
       primary = {
-        label: entry.kind === "automation.blocked" ? "Open automation" : "Open run",
+        label: sourceAction(entry.target),
         run: () => actions.open(entry),
       };
     }
+  } else if (view.toggle === "read" && notifyState(entry.kind) === "failed" && !view.stackTitle) {
+    primary = link
+      ? { label: entry.kind === "git.ci-failed" ? "View checks" : "Open link", run: activate }
+      : { label: sourceAction(entry.target), run: () => actions.open(entry) };
   }
   // An inline answer is the main action, so the way out to the run is quiet.
   const primaryQuiet = view.waiting === "seen" || showForm || answer.phase !== "idle";
@@ -1046,7 +1153,7 @@ const CenterRow = memo(function CenterRow({
     Boolean(view.muted) ||
     Boolean(view.waiting) ||
     Boolean(view.relay.outcome) ||
-    Boolean(primary);
+    Boolean(primary) || Boolean(entry.origin);
   const state = answered ? ", answered" : view.waiting ? ", waiting on you" : "";
 
   return (
@@ -1094,7 +1201,7 @@ const CenterRow = memo(function CenterRow({
             title={link ? entry.title || title : gone ? (canFallback ? `${GONE_LABEL[gone]}. Opens its workspace.` : `${GONE_LABEL[gone]}.`) : entry.title || title}
             onClick={(e) => activate(e)}
           >
-            <span className="nc-title">{title}</span>
+            <span className="nc-title">{highlight(title)}</span>
           </button>
           {count > 1 && (
             <span
@@ -1122,11 +1229,11 @@ const CenterRow = memo(function CenterRow({
                   className="nc-ws-dot"
                   style={{ ["--nc-ws" as string]: view.workspace.color ?? "var(--muted)" }}
                 />
-                {view.workspace.name}
+                <span>{highlight(view.workspace.name!)}</span>
               </span>
             )}
             {showWorkspace && (context || fold) && <span className="nc-meta-sep">·</span>}
-            {context && <span className="nc-meta-text">{context}</span>}
+            {context && <span className="nc-meta-text">{highlight(context)}</span>}
             {!context && fold && <span className="nc-meta-text">{fold}</span>}
             {view.waiting === "seen" && (
               <span
@@ -1158,6 +1265,12 @@ const CenterRow = memo(function CenterRow({
                 <BellOffIcon size={10} /> Muted
               </span>
             )}
+            {entry.origin && (
+              <button type="button" className="nc-primary" data-quiet="true"
+                onClick={() => actions.open({ ...entry, target: entry.origin! })}>
+                Open session
+              </button>
+            )}
             {primary && (
               <button
                 type="button"
@@ -1170,7 +1283,7 @@ const CenterRow = memo(function CenterRow({
             )}
           </div>
         )}
-        {relay ? <RelayApproval relay={relay} /> : body && <div className="nc-body">{body}</div>}
+        {relay ? <RelayApproval relay={relay} /> : body && <div className="nc-body" title={body}>{highlight(body)}</div>}
         {earlier.length > 0 && (
           <div className="nc-earlier">
             <button
@@ -1186,7 +1299,7 @@ const CenterRow = memo(function CenterRow({
             {showEarlier && (
               <ul className="nc-earlier-list">
                 {earlier.map((line, i) => (
-                  <li key={i}>{line}</li>
+                  <li key={i} title={line}>{highlight(line)}</li>
                 ))}
               </ul>
             )}
@@ -1195,7 +1308,7 @@ const CenterRow = memo(function CenterRow({
         {answered && (
           <div className="nc-answer">
             <div className="nc-answer-note" role="status">
-              <CheckIcon /> Answer sent. Cora picks it up from here.
+              <CheckIcon /> Answer sent to the automation.
             </div>
           </div>
         )}
@@ -1230,9 +1343,12 @@ const CenterRow = memo(function CenterRow({
                 type="text"
                 value={draft}
                 placeholder={question.options.length > 0 ? "Or reply in your own words..." : "Reply..."}
-                aria-label="Reply to Cora"
+                aria-label="Reply to automation"
                 disabled={sending}
-                onChange={(e) => setDraft(e.target.value)}
+                onChange={(e) => {
+                  drafts.set(entry.id, e.target.value);
+                  setDraft(e.target.value);
+                }}
               />
               <button
                 type="submit"
@@ -1386,6 +1502,7 @@ function earlierBodies(entry: NotificationCenterEntry): string[] {
 function sameRow(a: RowProps, b: RowProps): boolean {
   return (
     a.entry === b.entry &&
+    a.query === b.query &&
     a.hideWorkspace === b.hideWorkspace &&
     a.menuOpen === b.menuOpen &&
     a.actions === b.actions &&
@@ -1423,18 +1540,20 @@ function EmptyState({
     return (
       <div className="nc-calm" role="status">
         <NotifyGlyphSvg glyph="check" size={12} />
-        Nothing needs you
+        {filter === "failed" ? "No new failures" : "Nothing needs you"}
       </div>
     );
   }
-  const title = filter === "unread" ? "All read" : "Nothing needs you";
+  const title = filter === "failed" ? "No failures" : filter === "unread" ? "All read" : "Nothing needs you";
   const body = hasAny
-    ? filter === "needs-you"
-      ? "When an agent asks a question or Cora is blocked on you, it waits here."
+    ? filter === "failed"
+      ? "Failed checks, agents, runs and automations will appear here."
+      : filter === "needs-you"
+      ? "Questions from agents and automations wait here."
       : "What you have seen is in History, under All."
     : dnd
       ? "Do Not Disturb is on. New alerts will still collect here quietly."
-      : "Finished turns, questions from agents and Cora runs, failures and teammate pushes will collect here.";
+      : "Finished turns, questions from agents and automations, failures and teammate pushes will collect here.";
   return (
     <div className="nc-empty">
       <span className="nc-empty-art" aria-hidden>
@@ -1443,6 +1562,24 @@ function EmptyState({
       <div className="nc-empty-title">{title}</div>
       <div className="nc-empty-body">{body}</div>
     </div>
+  );
+}
+
+function sourceAction(target: NavigationTarget): string {
+  switch (target.type) {
+    case "terminal": return "Open terminal";
+    case "automation": return "Open automation";
+    case "workspace": return target.panel === "git" ? "Open Git" : "Open workspace";
+    case "run": return "Open run";
+  }
+}
+
+function SearchIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden>
+      <circle cx="6.8" cy="6.8" r="4.6" />
+      <path d="M10.3 10.3L14 14" />
+    </svg>
   );
 }
 

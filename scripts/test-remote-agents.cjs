@@ -195,13 +195,26 @@ function realTmux() {
       const sockets = path.join(TMP, "tmux-sockets");
       fs.mkdirSync(sockets, { recursive: true, mode: 0o700 });
       const env = { ...process.env, TMUX_TMPDIR: sockets, TMUX: "" };
-      const real = args.slice(0, at).concat(["new-session", "-d", "-s", "codara-pane-7", "-x", "120", "-y", "40", "-c", project, "sleep 30"]);
+      const real = args.slice(0, at).concat(["new-session", "-d", "-s", "codara-pane-7", "-x", "120", "-y", "40", "-c", project, "tmux wait-for -S pane-ready; exec sleep 30"]);
       try {
         execFileSync("tmux", real, { env, stdio: "pipe" });
+        // A detached session may return before its child changes directory.
+        execFileSync("tmux", ["-L", "codara", "wait-for", "pane-ready"], { env, timeout: 5000 });
         const show = (o) => execFileSync("tmux", ["-L", "codara", "show-options", "-g", o], { env, encoding: "utf8" }).trim();
         assert.equal(show("prefix"), "prefix None");
         assert.equal(show("prefix2"), "prefix2 None");
         assert.equal(show("status"), "status off");
+        const info = execFileSync("tmux", ["-L", "codara", "list-sessions", "-F", "#{session_created}\t#{pane_current_path}"], { env, encoding: "utf8" });
+        const [created, cwd] = info.trim().split("\t");
+        assert.equal(cwd, project);
+        const session = { hostId: "dev", name: "codara-pane-7", createdAt: Number(created) * 1000 };
+        const run = (command) => execFileSync("/bin/sh", ["-c", command], { env, encoding: "utf8" });
+        run(lib.buildRemoteAgentProbe("second-machine", session));
+        assert.throws(() => lib.buildRemoteAgentProbe("second-machine", { ...session, name: "codara-bad;quit" }));
+        const replaced = { ...session, createdAt: session.createdAt - 1000 };
+        assert.match(run(lib.buildRemoteAgentAttach("second-machine", replaced)), /ended or is already open/);
+        assert.ok(!lib.buildRemoteAgentAttach("second-machine", session).includes("new-session"));
+        ok("a second desktop finds the exact tmux session and refuses a reused name");
       } finally {
         try {
           execFileSync("tmux", ["-L", "codara", "kill-server"], { env, stdio: "ignore" });

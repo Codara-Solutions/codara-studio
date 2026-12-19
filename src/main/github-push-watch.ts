@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { access } from "node:fs/promises";
 import { promisify } from "node:util";
 import { isRemotePath } from "@shared/remote";
+import type { GitHubWebhookStatus } from "@shared/github";
 import {
   DEFAULT_GIT_AUTO_FETCH_INTERVAL_MINUTES,
   type AppPreferences,
@@ -12,9 +13,9 @@ import { checkoutRemote, checkoutRemoteUrl } from "./git-checkout-remote";
 import { runGit } from "./git-exec";
 import { createLimiter, workQueueRelevantFingerprint } from "./github-work-queue";
 import { endCenterSource, publish, rearm, type PublishInput } from "./notify";
-import { getPreferenceCached } from "./preferences-store";
+import { getPreferenceCached, onPreferenceChange } from "./preferences-store";
 import { loadState, onStateSaved } from "./storage";
-import { subscribeToEvents } from "./sse-client";
+import { listenForGitHubWebhooks } from "./github-webhooks";
 
 // "A teammate pushed" alerts, sourced from GitHub rather than from the local
 // git remote-tracking refs.
@@ -32,9 +33,8 @@ import { subscribeToEvents } from "./sse-client";
 // against the live API), so a quiet repository is free to watch. `X-Poll-
 // Interval` (60s today) is honoured as a floor on top of the user's interval.
 //
-// Authorized website subscriptions deliver webhook events immediately. The
-// conditional Events API poll reconciles reconnect gaps and missed webhooks.
-// The public release stream never carries repository events.
+// Teams with an HTTPS route can also forward signed GitHub webhooks to
+// loopback. GitHub credentials stay on the direct API path.
 //
 // Private-repository push events arrive with `commits: []` and `size: null`,
 // but they do carry `before` and `head`, so one `/compare` call per alert
@@ -75,7 +75,8 @@ export interface GitHubPushWatchDependencies {
   ): Promise<{ stdout: string; stderr: string }>;
   /** The GitHub token to authenticate with, or null when `gh` is signed out. */
   getToken(): Promise<string | null>;
-  subscribe: typeof subscribeToEvents;
+  onPreferenceChange: typeof onPreferenceChange;
+  subscribe: typeof listenForGitHubWebhooks;
   nudgeRepos(cwds: string[]): void;
   httpGet(url: string, headers: Record<string, string>): Promise<HttpResponse>;
   publish(input: PublishInput): void;
@@ -98,12 +99,13 @@ function productionDependencies(): GitHubPushWatchDependencies {
   return {
     loadState,
     onStateSaved,
-    subscribe: subscribeToEvents,
+    onPreferenceChange,
+    subscribe: listenForGitHubWebhooks,
     nudgeRepos: (cwds) => { void import("./git-auto-fetch").then((m) => m.nudgeGitAutoFetchNow(cwds)); },
     runGit,
     getToken: async () => {
       try {
-        const { stdout } = await execFileAsync("gh", ["auth", "token"], {
+        const { stdout } = await execFileAsync("gh", ["auth", "token", "--hostname", "github.com"], {
           windowsHide: true,
           timeout: 10_000,
         });
@@ -120,7 +122,7 @@ function productionDependencies(): GitHubPushWatchDependencies {
         GITHUB_PUSH_WATCH_REQUEST_TIMEOUT_MS,
       );
       try {
-        const response = await fetch(url, { headers, signal: controller.signal });
+        const response = await fetch(url, { headers, signal: controller.signal, redirect: "error" });
         const collected: Record<string, string> = {};
         response.headers.forEach((value, key) => {
           collected[key.toLowerCase()] = value;
@@ -177,7 +179,7 @@ export function parseGitHubRemote(url: string): RepoRef | null {
     );
   if (!match) return null;
   const [, owner, name] = match;
-  if (!owner || !name || name.includes("/")) return null;
+  if (!/^[\w.-]+$/.test(owner) || !/^[\w.-]+$/.test(name) || /^\.+$/.test(owner) || /^\.+$/.test(name)) return null;
   return { owner, name };
 }
 
@@ -285,7 +287,7 @@ let limiter = createLimiter(GITHUB_PUSH_WATCH_CONCURRENCY);
 let rebuildChain: Promise<void> = Promise.resolve();
 let viewerLogin: string | null = null;
 let viewerRetryAt = 0;
-let stopEvents: (() => void) | null = null;
+let receiver: ReturnType<typeof listenForGitHubWebhooks> | null = null;
 let eventFingerprint = "";
 let queuedEvents = 0;
 let eventChain: Promise<void> = Promise.resolve();
@@ -440,47 +442,37 @@ async function rebuildRepoTable(state: AppState): Promise<void> {
 }
 
 function syncEventSubscription(): void {
-  const keys = deps.getPreference("gitAutoFetchEnabled") === false ? [] : [...repos.keys()].sort();
+  const live = started && deps.getPreference("gitAutoFetchEnabled") !== false && deps.getPreference("githubLiveEvents") === true;
+  const keys = live ? [...repos.keys()].sort() : [];
   const fingerprint = keys.join("\n");
   if (fingerprint === eventFingerprint) return;
-  stopEvents?.();
+  receiver?.stop();
   eventFingerprint = fingerprint;
-  stopEvents = null;
+  receiver = null;
   if (!keys.length) return;
-  stopEvents = deps.subscribe({
-    url: "https://studio.codarasolutions.com/api/github/events",
-    request: async () => {
-      const auth = await deps.getToken();
-      if (auth !== cachedToken?.value) cachedToken = cachedToken ? { ...cachedToken, expiresAt: 0 } : null;
-      if (!auth) throw new Error("GitHub is signed out");
-      return { method: "POST", headers: { authorization: `Bearer ${auth}`, "content-type": "application/json" },
-        body: JSON.stringify({ repos: keys }) };
-    },
-    onEvent: (message) => {
-      if (!started || fingerprint !== eventFingerprint) return;
-      if (message.event === "resync") {
-        deps.nudgeRepos(keys.flatMap((key) => repos.get(key)?.workspaces.map((workspace) => workspace.cwd) ?? []));
-        nudgeGitHubPushWatch();
-        return;
-      }
-      if (message.event !== "github") return;
-      let data: { repo?: string; event?: unknown };
-      try { data = JSON.parse(message.data); } catch { return; }
-      const repo = typeof data.repo === "string" ? repos.get(data.repo) : undefined;
-      if (!repo || !data.event) return;
-      deps.nudgeRepos(repo.workspaces.map((workspace) => workspace.cwd));
-      if (queuedEvents >= 128) return;
-      queuedEvents += 1;
-      eventChain = eventChain.then(async () => {
-        if (!started || fingerprint !== eventFingerprint || !enabled()) return;
-        const auth = await token();
-        const viewer = auth ? await resolveViewer(auth) : null;
-        if (auth && viewer) await deliverEvents(repo, [data.event], auth, viewer, true);
-      }).catch(() => { /* The conditional poll reconciles failed delivery. */ })
-        .finally(() => { queuedEvents -= 1; });
-    },
-    onError: (message) => deps.log(`${message}; reconnecting event stream`),
+  const subscription = deps.subscribe(keys, (key, event) => {
+    const repo = repos.get(key);
+    if (!repo || receiver !== subscription || queuedEvents >= 128) return;
+    deps.nudgeRepos(repo.workspaces.map((workspace) => workspace.cwd));
+    queuedEvents += 1;
+    const active = (): boolean => receiver === subscription && enabled();
+    eventChain = eventChain.then(async () => {
+      if (!active()) return;
+      const auth = await token();
+      const viewer = auth && active() ? await resolveViewer(auth) : null;
+      if (auth && viewer && active()) await deliverEvents(repo, [event], auth, viewer, active);
+    }).catch(() => { /* The conditional poll reconciles failed delivery. */ })
+      .finally(() => { queuedEvents -= 1; });
   });
+  receiver = subscription;
+}
+
+export function gitHubWebhookStatus(): GitHubWebhookStatus {
+  return receiver?.status() ?? { url: null, repositories: [] };
+}
+
+export async function copyGitHubWebhookSecret(key: unknown): Promise<boolean> {
+  return typeof key === "string" && !!receiver && receiver.copySecret(key);
 }
 
 function eventIdentity(raw: unknown): string | null {
@@ -744,10 +736,10 @@ async function pollRepo(repo: WatchedRepo, auth: string, viewer: string): Promis
   repo.etag = response.headers["etag"] ?? repo.etag;
   schedule();
 
-  await deliverEvents(repo, response.body, auth, viewer, false);
+  await deliverEvents(repo, response.body, auth, viewer);
 }
 
-async function deliverEvents(repo: WatchedRepo, eventBody: unknown, auth: string, viewer: string, live: boolean): Promise<void> {
+async function deliverEvents(repo: WatchedRepo, eventBody: unknown, auth: string, viewer: string, live?: () => boolean): Promise<void> {
   const events = (Array.isArray(eventBody) ? eventBody : []).filter((event) => event && typeof event === "object")
     .map((event) => ({ ...event, id: eventIdentity(event) }));
   const pushes = pushesEnabled() ? parsePushEvents(events, viewer) : [];
@@ -792,6 +784,7 @@ async function deliverEvents(repo: WatchedRepo, eventBody: unknown, auth: string
   const described: BranchPush[] = [];
   for (const [branch, range] of byBranch) {
     described.push(await describeRange(repo, auth, branch, range.before, range.head));
+    if (live && !live()) return;
   }
 
   const { title, body } = formatPushNotification(repo.displayName, actors, described);
@@ -827,7 +820,7 @@ function clearScheduled(): void {
 
 function scheduleNextPass(): void {
   clearScheduled();
-  if (!started) return;
+  if (!started || !enabled() || repos.size === 0) return;
   const now = deps.now();
   let earliest = Number.POSITIVE_INFINITY;
   for (const repo of repos.values()) {
@@ -888,6 +881,12 @@ export async function startGitHubPushWatch(
   deps = { ...productionDependencies(), ...overrides };
   limiter = createLimiter(GITHUB_PUSH_WATCH_CONCURRENCY);
   unsubscribes.push(
+    deps.onPreferenceChange((key) => {
+      if (key === "gitAutoFetchEnabled" || key === "githubLiveEvents") syncEventSubscription();
+      if (key === "gitAutoFetchEnabled" || key === "notifyTeammatePushes" || key === "notifyPullRequests") {
+        scheduleNextPass();
+      }
+    }),
     deps.onStateSaved((state) => {
       const fingerprint = workQueueRelevantFingerprint(state);
       if (fingerprint === lastFingerprint) return;
@@ -902,8 +901,8 @@ export async function startGitHubPushWatch(
 
 export function stopGitHubPushWatch(): void {
   started = false;
-  stopEvents?.();
-  stopEvents = null;
+  receiver?.stop();
+  receiver = null;
   eventFingerprint = "";
   clearScheduled();
   for (const unsubscribe of unsubscribes.splice(0)) {

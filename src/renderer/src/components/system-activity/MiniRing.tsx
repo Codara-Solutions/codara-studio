@@ -1,4 +1,4 @@
-// The small dial the title-bar meters and the popover's cards share.
+// The small dial in each status-bar meter.
 export function MiniRing({ value, color }: { value: number | null; color: string }) {
   const radius = 5;
   const circumference = 2 * Math.PI * radius;
@@ -24,7 +24,7 @@ export function MiniRing({ value, color }: { value: number | null; color: string
         strokeDasharray={circumference}
         strokeDashoffset={circumference * (1 - progress / 100)}
         transform="rotate(-90 7 7)"
-        // No transition: a tween on every poll repaints the title bar for ~25
+        // No transition: a tween on every poll repaints the status bar for ~25
         // frames, and each frame re-composites every glass backdrop-filter on
         // screen, which kept an idle window at ~15% CPU.
       />

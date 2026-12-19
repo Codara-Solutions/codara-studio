@@ -39,6 +39,11 @@ interface BridgeResponse {
 }
 
 let registered = false;
+let workspaceActionHandler: ((request: Record<string, unknown>) => unknown) | null = null;
+
+export function setWorkspaceActionHandler(handler: typeof workspaceActionHandler): void {
+  workspaceActionHandler = handler;
+}
 
 export function registerTerminalRpcHandler(): void {
   if (registered) return;
@@ -116,6 +121,9 @@ async function dispatch(req: BridgeRequest): Promise<unknown> {
       return tabs(req.params);
     case "tabAct":
       return tabAct(req.params);
+    case "workspaceAction":
+      if (!workspaceActionHandler) throw new Error("Workspace layout is still loading.");
+      return workspaceActionHandler(req.params);
     case "openFile":
       return openFile(req.params);
     default:
@@ -211,7 +219,11 @@ async function openFile(params: Record<string, unknown>): Promise<unknown> {
   const path = typeof params.path === "string" ? params.path : null;
   if (!workspaceId || !path) throw new Error("openFile requires workspaceId and path");
   const line = typeof params.line === "number" && Number.isInteger(params.line) && params.line > 0 ? params.line : undefined;
-  return editorOpenBridge().open({ workspaceId, path, ...(line !== undefined ? { line } : {}) });
+  return editorOpenBridge().open({
+    workspaceId, path,
+    ...(line !== undefined ? { line } : {}),
+    ...(params.view === "preview" ? { view: "preview" } : {}),
+  });
 }
 
 async function overlay(params: Record<string, unknown>): Promise<unknown> {

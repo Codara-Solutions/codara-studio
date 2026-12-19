@@ -119,6 +119,8 @@ class ConnectionAttemptCancelledError extends Error {
 const swallowUnownedClientError = () => undefined;
 
 export interface ExecOptions {
+  /** Bound to the current shell. Never dial, or release stdin after a channel change. */
+  stillAttached?: () => boolean;
   stdin?: string | Buffer;
   timeoutMs?: number;
   maxBuffer?: number;
@@ -578,7 +580,10 @@ class RemoteConnection {
     // Gather private keys up front (passphrase prompts must complete before
     // the TCP handshake starts consuming auth attempts).
     const keys: Buffer[] = [];
-    const keyCandidates = host.identityFile
+    // Tailscale SSH authenticates the peer on the tailnet. ssh2 starts
+    // with the SSH "none" request. Keep host key verification in tryConnect.
+    const tailnet = host.source === "manual" && host.tailscaleSsh === true;
+    const keyCandidates = tailnet ? [] : host.identityFile
       ? [host.identityFile]
       : [join(homedir(), ".ssh", "id_ed25519"), join(homedir(), ".ssh", "id_rsa")];
     for (const candidate of keyCandidates) {
@@ -634,7 +639,7 @@ class RemoteConnection {
         ? "\\\\.\\pipe\\openssh-ssh-agent"
         : undefined);
 
-    const storedPassword = await getSecret(`password:${host.id}`);
+    const storedPassword = tailnet ? null : await getSecret(`password:${host.id}`);
     this.assertCurrent(generation, signal);
 
     // Build the ordered auth attempts. Each entry yields a ConnectConfig
@@ -651,7 +656,8 @@ class RemoteConnection {
         },
       });
     }
-    if (agent) attempts.push({ label: "agent", cfg: { agent } });
+    if (tailnet) attempts.push({ label: "tailscale", cfg: {} });
+    else if (agent) attempts.push({ label: "agent", cfg: { agent } });
     if (storedPassword !== null) {
       attempts.push({ label: "stored-password", cfg: { password: storedPassword } });
     }
@@ -685,7 +691,10 @@ class RemoteConnection {
       this.assertCurrent(generation, signal);
     }
 
-    if (quiet && (lastErr === null || isAuthFailure(lastErr))) {
+    if (tailnet && lastErr && isAuthFailure(lastErr)) {
+      lastErr = new Error("Tailscale SSH refused access. Check the user and tailnet policy or use regular SSH.");
+    }
+    if (!tailnet && quiet && (lastErr === null || isAuthFailure(lastErr))) {
       this.assertCurrent(generation, signal);
       this.setState("disconnected");
       throw new NeedsUserError(`Reconnecting to ${host.id} needs a password or passphrase.`);
@@ -693,7 +702,7 @@ class RemoteConnection {
 
     // Interactive password prompts (up to 3 tries), unless a non-auth error
     // already killed the ladder.
-    if (lastErr === null || isAuthFailure(lastErr)) {
+    if (!tailnet && (lastErr === null || isAuthFailure(lastErr))) {
       for (let i = 0; i < 3; i++) {
         const answer = await promptAuth(
           this.host.id,
@@ -1070,13 +1079,19 @@ class RemoteConnection {
   // enforced — mirrors runGit's execFile semantics closely enough that git
   // parsers behave identically.
   async exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
-    const client = await this.ensure({ quiet: opts.quiet });
+    const client = opts.stillAttached ? this.client : await this.ensure({ quiet: opts.quiet });
+    if (!client || opts.stillAttached && !opts.stillAttached()) throw new Error("The SSH pane disconnected.");
     const timeoutMs = opts.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS;
     const maxBuffer = opts.maxBuffer ?? DEFAULT_EXEC_MAX_BUFFER;
     return new Promise((resolve, reject) => {
       client.exec(command, (err, stream) => {
         if (err) {
           reject(err);
+          return;
+        }
+        if (opts.stillAttached && (client !== this.client || !opts.stillAttached())) {
+          stream.close();
+          reject(new Error("The SSH pane disconnected."));
           return;
         }
         const stdout: Buffer[] = [];

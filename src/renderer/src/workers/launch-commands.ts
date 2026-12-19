@@ -17,6 +17,15 @@ export const PI_LAUNCH_COMMAND = "pi";
 // own Google sign-in, typed into an ordinary shell, Settings' startup flags
 // added by the pane's `agy` function. Codara never runs it non-interactively.
 export const ANTIGRAVITY_LAUNCH_COMMAND = "agy";
+
+export const SESSION_LAUNCHERS = [
+  ["claude", CLAUDE_LAUNCH_COMMAND],
+  ["codex", CODEX_LAUNCH_COMMAND],
+  ["grok", GROK_LAUNCH_COMMAND],
+  ["pi", PI_LAUNCH_COMMAND],
+  ["antigravity", ANTIGRAVITY_LAUNCH_COMMAND],
+] as const;
+
 // A new Antigravity pane's restore pointer has no conversation id: agy picks
 // it, and `--continue` reopens its latest conversation. The pointer's id is
 // this fixed word. A pane resumed from the session picker keeps the
@@ -34,7 +43,7 @@ export function antigravityRestoreCommand(continues: boolean): { command: string
     : {
         command: ANTIGRAVITY_LAUNCH_COMMAND,
         notice:
-          "another Antigravity tab has agy's latest conversation, so this one starts a new one; to reopen this tab's conversation, pick it from + > Antigravity agent",
+          "Another Antigravity tab has agy's latest conversation, so this one starts a new one. To reopen this tab's conversation, find it in Sessions.",
       };
 }
 
@@ -61,11 +70,6 @@ export interface AgentSessionResumeRequest {
   fork?: boolean;
   /** The tab's name, when the session has one the person gave it. */
   title?: string;
-  /**
-   * Continue in another agent: `runtime` starts fresh on this note main
-   * wrote, and `sessionId` is the session it continues, of agent `from`.
-   */
-  handoff?: { notePath: string; from: "claude" | "codex" | "grok" | "pi" };
 }
 
 // Fresh Claude launch with a Codara-minted session id. Forcing `--session-id`

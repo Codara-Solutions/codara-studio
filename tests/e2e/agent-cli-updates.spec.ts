@@ -4,9 +4,9 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// Agent CLI updates in the UI: the worker picker's mark and Update button,
-// Settings › Accounts › Agent tools, the automatic-update switch and Pi's
-// pinned version. The service is the real one on scripted tools
+// Agent CLI updates in the UI: the Update button in
+// Settings › Accounts › Agent tools, and the automatic-update switch.
+// The service is the real one on scripted tools
 // (CODARA_FAKE_AGENT_CLI_UPDATES=1, src/main/agent-cli-updates/fake.ts): no
 // network and no real CLI. SPARK_AGENT_CLI_SHOTS=<dir> saves each state at
 // the minimum and the default width, in a light and a dark theme.
@@ -25,7 +25,7 @@ type FakeControls = {
 const WIDTHS = [720, 1280] as const;
 
 for (const theme of ["codara-daylight", "codara-classic"] as const) {
-  test(`agent tools show updates, update, roll back and keep Pi pinned (${theme})`, async ({}, testInfo) => {
+  test(`agent tools update installed CLIs and roll back failed versions (${theme})`, async ({}, testInfo) => {
     test.setTimeout(120_000);
     const root = await mkdtemp(join(tmpdir(), "codara-agent-cli-updates-"));
     const userDataDir = join(root, "user-data");
@@ -78,11 +78,11 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       await section.scrollIntoViewIfNeeded();
       const row = (label: string) => section.locator(`[data-setting-anchor="${label}"]`);
 
-      // 1. Up to date, Pi pinned.
+      // 1. Up to date.
       await expect(row("Claude Code")).toContainText("v2.1.327 · native installer");
       await expect(row("Claude Code")).toContainText("Up to date.");
-      await expect(row("Pi")).toContainText("v1.7.0 · pinned to 1.7.0");
-      await expect(row("Pi")).toContainText("never updates it");
+      await expect(row("Pi")).toContainText("v1.7.0 · npm");
+      await expect(row("Antigravity")).toContainText("v1.5.0 · native installer");
       await expect(row("Pi").getByRole("button")).toHaveCount(0);
       await expect(section.getByRole("switch", { name: "Update automatically" })).not.toBeChecked();
       await capture(page, section, shots, theme, "1-up-to-date");
@@ -99,7 +99,6 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       await expect(row("Grok")).toContainText("brew upgrade grok");
       await expect(row("Grok").getByRole("button")).toHaveCount(0);
       await capture(page, section, shots, theme, "2-update-available");
-      await capturePicker(page, shots, theme, "2-update-available", { claude: "Update", codex: null, grok: "Update" });
 
       // 3. Updating: the update is held mid-way.
       await fake((c) => {
@@ -119,7 +118,6 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       await expect(row("Claude Code")).toContainText("Updating…");
       await expect(row("Claude Code")).toContainText("Updating to 2.1.328");
       await capture(page, section, shots, theme, "3-updating");
-      await capturePicker(page, shots, theme, "3-updating", { claude: "Updating", codex: null, grok: "Update" });
 
       // 4. The new build fails its version check: 2.1.327 is put back.
       await fake((c) => {
@@ -131,45 +129,27 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       await expect(row("Claude Code").getByRole("button", { name: "Try again" })).toBeVisible();
       expect(await fake((c) => c.tools.claude.version)).toBe("2.1.327");
       await capture(page, section, shots, theme, "4-rolled-back");
-      await capturePicker(page, shots, theme, "4-rolled-back", { claude: "Rolled back", codex: null, grok: "Update" });
 
-      // The rolled-back mark opens Settings at Agent tools, where it is explained.
-      await page.keyboard.press("Escape");
-      await expect(dialog).toBeHidden();
-      await openPicker(page);
-      await page.getByTestId("agent-cli-mark-claude").click();
-      await expect(dialog).toBeVisible();
-      await expect(section).toBeInViewport();
-
-      // The picker's Update mark updates: Codex goes to Updating, then has no mark.
+      // Codex can be updated from the same Settings section.
       await fake((c) => {
         c.latest.codex = "0.171.0";
         c.hold = true;
       });
       await section.getByRole("button", { name: "Check now" }).click();
       await expect(row("Codex")).toContainText("Version 0.171.0 is out.");
-      await page.keyboard.press("Escape");
-      await expect(dialog).toBeHidden();
-      await openPicker(page);
-      await expect(page.getByTestId("agent-cli-mark-codex")).toHaveText("Update");
-      await page.getByTestId("agent-cli-mark-codex").click();
-      await expect(page.getByTestId("agent-cli-mark-codex")).toHaveText("Updating");
+      await row("Codex").getByRole("button", { name: "Update", exact: true }).click();
+      await expect(row("Codex")).toContainText("Updating…");
       await fake((c) => {
         c.hold = false;
         c.release();
       });
-      await expect(page.getByTestId("agent-cli-mark-codex")).toHaveCount(0);
-      await page.getByRole("button", { name: "New tab" }).first().click();
-      await expect(page.locator(".spark-tabbar-picker")).toBeHidden();
-      await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
-      await expect(dialog).toBeVisible();
-      await dialog.locator("nav").getByRole("button", { name: "Accounts", exact: true }).click();
-      await section.scrollIntoViewIfNeeded();
       await expect(row("Codex")).toContainText("Updated from 0.170.0 to 0.171.0.");
 
       // 5. The switch on, a Codex session running: Codex waits, Grok is never run.
       await fake((c) => {
         c.latest.codex = "0.172.0";
+        c.latest.pi = "1.7.1";
+        c.latest.antigravity = "1.5.1";
         c.live.codex = 2;
       });
       await section.getByRole("button", { name: "Check now" }).click();
@@ -178,6 +158,12 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       await expect(row("Codex")).toContainText("Waiting: 2 Codex sessions are running. It updates once they end.");
       await expect(row("Codex").getByRole("button", { name: "Cancel" })).toBeVisible();
       expect(await fake((c) => c.tools.grok.version)).toBe("1.0.46");
+      await expect(row("Pi")).toContainText("Updated from 1.7.0 to 1.7.1.");
+      await expect(row("Antigravity")).toContainText("Updated from 1.5.0 to 1.5.1.");
+      await fake((c) => { delete c.tools.pi; });
+      await section.getByRole("button", { name: "Check now" }).click();
+      await expect(row("Pi")).toContainText("Not installed.");
+      await expect(row("Pi").getByRole("button")).toHaveCount(0);
       await capture(page, section, shots, theme, "5-waiting");
     } finally {
       await app?.close().catch(() => undefined);
@@ -194,39 +180,4 @@ async function capture(page: Page, section: ReturnType<Page["locator"]>, dir: st
     await section.screenshot({ path: join(dir, `${name}-settings-${width}-${theme}.png`), animations: "disabled" });
   }
   await page.setViewportSize({ width: 1280, height: 860 });
-}
-
-async function openPicker(page: Page) {
-  const picker = page.locator(".spark-tabbar-picker");
-  await page.getByRole("button", { name: "New tab" }).first().click();
-  await expect(picker).toBeVisible();
-}
-
-type Marks = Partial<Record<"claude" | "codex" | "grok", string | null>>;
-
-// The new-tab picker's Workers list, with its marks. Settings closes first so
-// the picker is reachable, then reopens on the same page.
-async function capturePicker(page: Page, dir: string, theme: string, name: string, marks: Marks) {
-  const dialog = page.getByRole("dialog", { name: "Settings" });
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
-  for (const width of WIDTHS) {
-    await page.setViewportSize({ width, height: 860 });
-    await page.getByRole("button", { name: "New tab" }).first().click();
-    const picker = page.locator(".spark-tabbar-picker");
-    await expect(picker).toBeVisible();
-    await expect(page.getByTestId("agent-cli-mark-pi")).toHaveText("Pinned 1.7.0");
-    for (const [id, text] of Object.entries(marks)) {
-      if (text === null) await expect(page.getByTestId(`agent-cli-mark-${id}`)).toHaveCount(0);
-      else await expect(page.getByTestId(`agent-cli-mark-${id}`)).toHaveText(text);
-    }
-    await picker.screenshot({ path: join(dir, `${name}-picker-${width}-${theme}.png`), animations: "disabled" });
-    await page.getByRole("button", { name: "New tab" }).first().click();
-    await expect(picker).toBeHidden();
-  }
-  await page.setViewportSize({ width: 1280, height: 860 });
-  await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
-  await expect(dialog).toBeVisible();
-  await dialog.locator("nav").getByRole("button", { name: "Accounts", exact: true }).click();
-  await dialog.locator('section[data-setting-anchor="Agent tools"]').scrollIntoViewIfNeeded();
 }

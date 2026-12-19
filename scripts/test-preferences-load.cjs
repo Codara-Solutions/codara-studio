@@ -106,6 +106,20 @@ const sharedAlias = {
       return require(fs.realpathSync(outfile));
     };
     const file = path.join(home, "spark-preferences.json");
+    fs.writeFileSync(file, JSON.stringify({ githubLiveEvents: true }));
+    const upgraded = restart();
+    check("existing installations get the default agent worktree limit", (await upgraded.loadPreferences()).agentWorktreeLimit === 20);
+    for (const limit of [7, 0]) {
+      await upgraded.setPreference("agentWorktreeLimit", limit);
+      check(`agent worktree limit ${limit} survives a restart`, (await restart().loadPreferences()).agentWorktreeLimit === limit);
+    }
+    for (const invalid of [-1, 0.5, "0", null]) {
+      const saved = await upgraded.setPreference("agentWorktreeLimit", invalid);
+      check(`invalid agent worktree limit ${JSON.stringify(invalid)} restores the default`, saved.agentWorktreeLimit === 20);
+    }
+    check("the old default-on stream does not opt anyone into local webhooks", (await upgraded.loadPreferences()).githubLiveEvents === false);
+    await upgraded.setPreference("githubLiveEvents", true);
+    check("an explicit opt-in survives a restart", (await restart().loadPreferences()).githubLiveEvents === true);
     const keysAfterLoad = async (stored) => {
       if (stored === undefined) fs.rmSync(file, { force: true });
       else fs.writeFileSync(file, JSON.stringify(stored));
@@ -127,6 +141,7 @@ const sharedAlias = {
     check("a file from after the change that unbinds the workspace keys keeps the pinned keys", !("agents.openPinned" in later), JSON.stringify(later));
     await keysAfterLoad(undefined);
     const fresh = restart();
+    check("a fresh installation starts with direct polling alone", (await fresh.loadPreferences()).githubLiveEvents === false);
     await fresh.setPreference("keybindings", { "workspace.selectByIndex": null });
     await fresh.flushPreferences();
     const afterUnbind = (await restart().loadPreferences()).keybindings;

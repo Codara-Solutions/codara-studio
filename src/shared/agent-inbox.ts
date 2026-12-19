@@ -1,6 +1,6 @@
 // The Agents tab as an inbox, after T3 Code's thread sidebar
 // (github.com/pingdotgg/t3code, MIT, by Theo / Ping Labs): every agent sits
-// under one heading, Needs you, Working, Done or Settled (AGENT_INBOX_SECTIONS).
+// in one section, Needs you, Working, Done or Settled (AGENT_INBOX_SECTIONS).
 // The behaviour follows T3 Code's (settle, a merged pull request settles
 // itself); the code is Codara's own.
 //
@@ -13,9 +13,6 @@ import { coraRunTarget, formatAgentSpan, type AgentBoardCard, type AgentBoardMod
 import { worktreeNoteKey } from "./agent-status";
 import type { PullRequestWatchState } from "./pull-request-watch";
 import type { NavigationTarget, RunState } from "./types";
-
-/** The agent most rows run; only other agents show their mark on a row. */
-export const AGENT_INBOX_DEFAULT_RUNTIME = "claude";
 
 /** Records older than this are dropped on load: the agent is long gone. */
 export const AGENT_INBOX_RECORD_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -322,8 +319,6 @@ export interface AgentInboxRow {
   pin: number | null;
   /** Where its pin is kept: its conversation when known, else `key`. */
   pinKey: string;
-  /** The agent's mark is shown only when it is not the default agent. */
-  showAgent: boolean;
   branch: string | null;
   pullRequest: PullRequestWatchState | null;
   /** +/- line counts belong only to a finished agent's pull request. */
@@ -354,13 +349,41 @@ export interface AgentInboxView {
   /** Asking for input or stopped, pinned first: the Needs you section. */
   needs: AgentInboxRow[];
   working: AgentInboxRow[];
-  /** Finished and not yet settled, pinned first: the Done section. */
+  /** Finished and not yet settled, in pin order before grouping by workspace. */
   done: AgentInboxRow[];
   settled: AgentInboxRow[];
   /** Rows that wait on the user: the switch's badge and the Needs you count. */
   needsYou: number;
   /** Main agents only: a subagent behind its parent's chip is not counted. */
   total: number;
+}
+
+interface AgentInboxWorkspaceGroup {
+  workspaceId: string;
+  label: string;
+  rows: AgentInboxRow[];
+}
+
+/** The first row from a workspace sets its position. Each group keeps the shelf's row order. */
+export function groupInboxByWorkspace(rows: readonly AgentInboxRow[]): AgentInboxWorkspaceGroup[] {
+  const groups = new Map<string, AgentInboxWorkspaceGroup>();
+  const names = new Set<string>();
+  const repeated = new Set<string>();
+  for (const row of rows) {
+    const { workspaceId, workspaceName } = row.card;
+    const group = groups.get(workspaceId);
+    if (group) group.rows.push(row);
+    else {
+      if (names.has(workspaceName)) repeated.add(workspaceName);
+      names.add(workspaceName);
+      groups.set(workspaceId, { workspaceId, label: workspaceName, rows: [row] });
+    }
+  }
+  for (const group of groups.values()) {
+    const branch = group.rows[0].branch;
+    if (repeated.has(group.label) && branch) group.label += ` · ${branch}`;
+  }
+  return [...groups.values()];
 }
 
 function statusOf(card: AgentBoardCard, unread: boolean): { status: AgentInboxStatus; word: string | null } {
@@ -444,7 +467,6 @@ function row(card: AgentBoardCard, prefs: AgentInboxPrefs, context: AgentInboxCo
     read: card.bucket === "done" && !card.unseen && !unread,
     pin: agentPinOf(prefs, card.key, context.conversations),
     pinKey: agentPinKey(card.key, context.conversations),
-    showAgent: card.runtime !== AGENT_INBOX_DEFAULT_RUNTIME,
     branch: context.branches?.[card.workspaceId] ?? null,
     pullRequest: pr,
     showDiff: Boolean(pr) && card.bucket === "done" && card.tone !== "danger",
@@ -542,8 +564,7 @@ export function buildAgentInbox(
     else if (card.bucket === "working") working.push(entry);
     else done.push(entry);
   }
-  // Pinned rows lead their section, by number; the board's order stays
-  // otherwise.
+  // Pin order also determines which workspaces appear first in Done.
   const pinnedOrder = (entry: AgentInboxRow) => entry.pin ?? Number.POSITIVE_INFINITY;
   const byPin = (a: AgentInboxRow, b: AgentInboxRow) => {
     const pa = pinnedOrder(a);

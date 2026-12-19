@@ -26,8 +26,8 @@
 //   update, and one that says nothing new only counts as a quiet update.
 //   With no exchange yet it starts one with no prompt.
 // - A turn that ends with no message, or a session that ends, closes the
-//   exchange with a line saying so. A runtime that reports no prompt text
-//   (Codex) has only exchanges the agent started.
+//   exchange with a line saying so. A turn without prompt text can still
+//   add an agent update.
 
 import {
   catchUpAnswerMarkdown,

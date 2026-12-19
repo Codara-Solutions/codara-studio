@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -35,7 +35,7 @@ test("accounts switch in one click, offer the System login, and remove for good"
     activeWorkspaceId: "accounts",
   }));
   const app = await electron.launch({ args: ["."], env: {
-    ...process.env, SPARK_USER_DATA_DIR: root, CODARA_HOME_DIR: root, SPARK_HOME_DIR: root,
+    ...process.env, HOME: root, USERPROFILE: root, SPARK_USER_DATA_DIR: root, CODARA_HOME_DIR: root, SPARK_HOME_DIR: root,
     CODEX_HOME: join(root, "codex"), CLAUDE_CONFIG_DIR: join(root, "claude"), GROK_HOME: join(root, "grok"),
     SPARK_SKIP_LEGACY_MIGRATION: "1", SPARK_NO_SHELL_INTEGRATION: "1",
   } });
@@ -162,8 +162,8 @@ test("accounts switch in one click, offer the System login, and remove for good"
     await offer.getByRole("button", { name: "Use in Codara", exact: true }).click();
     const system = row("Your Claude Code login");
     await expect(system.getByText("Signed in", { exact: true })).toBeVisible();
-    await expect(system.getByText("Cora isn't connected.")).toBeVisible();
-    await expect(system.getByRole("button", { name: "Connect Cora", exact: true })).toBeVisible();
+    await expect(system.getByText("Studio isn't connected.")).toBeVisible();
+    await expect(system.getByRole("button", { name: "Connect Studio", exact: true })).toBeVisible();
     await expect(offer).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath("accounts-system-row.png") });
     await system.getByRole("button", { name: "Switch to this account", exact: true }).click();
@@ -200,5 +200,6 @@ test("accounts switch in one click, offer the System login, and remove for good"
     });
   } finally {
     await app.close();
+    await rm(root, { force: true, recursive: true });
   }
 });

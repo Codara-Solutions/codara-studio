@@ -1,7 +1,11 @@
+import { app } from "electron";
 import { promises as fs } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { codaraHome } from "./codara-home";
+import { unpackedPath } from "./session-loss-relaunch";
+import { resolveBundledResourcePath } from "./bundled-resources";
+import type { RawMcpServer } from "./orchestration/pi-mcp-config";
 import {
   buildCodexNotifyArgv,
   ensureCodexNotifyScript,
@@ -264,6 +268,8 @@ export async function writeIntegrationFiles(
 ): Promise<IntegrationFilesSummary> {
   const home = options.home ?? codaraHome();
   const dir = integrationsDir(home);
+  const { reapPiSessionDirectories } = await import("./pi-session-directories");
+  await reapPiSessionDirectories(home).catch(() => undefined);
   const python = options.python ?? resolvePythonBinary();
   const pythonAvailable = options.pythonAvailable ?? (await probePython(python));
 
@@ -393,12 +399,57 @@ function userNotifyFromText(text: string): string[] {
  * The files the pane functions read. Rewritten when the per-CLI MCP switch
  * changes, so the next `claude` typed in a pane follows it.
  */
+// Only Pi's explicit list is eligible. A server found in another CLI or a
+// checkout must never start just because a Pi session opened.
+let piRefresh = Promise.resolve();
+
+// A launch right after an edit must observe the newest roster even when
+// the previous refresh is still writing its snapshot.
+export function writePiIntegration(dir = integrationsDir()): Promise<void> {
+  const operation = piRefresh.then(() => refreshPiRoster(dir));
+  piRefresh = operation.catch(() => undefined);
+  return operation;
+}
+
+async function refreshPiRoster(dir: string): Promise<void> {
+  const root = join(dir, "pi");
+  const servers: RawMcpServer[] = [];
+  if (!readSparkBuiltinOptOuts().has("pi")) {
+    servers.push({ name: SPARK_BUILTIN_SERVER_NAME, ...codaraStudioServerSpec("studio") });
+  }
+  try {
+    const { mcpServers } = JSON.parse(await fs.readFile(join(root, "mcp-servers.json"), "utf8"));
+    for (const [name, value] of Object.entries(mcpServers ?? {})) {
+      if (value && typeof value === "object" && name !== SPARK_BUILTIN_SERVER_NAME) {
+        servers.push({ ...value, name });
+      }
+    }
+  } catch {
+    // A missing or unreadable user list cannot grant extra tools.
+  }
+  const { normalizePiMcpServers } = await import("./orchestration/pi-mcp-config");
+  const roster = normalizePiMcpServers(servers, { keepReservedNames: true });
+  const sdkDir = app.isPackaged
+    ? unpackedPath(join(app.getAppPath(), "out", "shell-integration"))
+    : dirname(require.resolve("@modelcontextprotocol/sdk/client/index.js", { paths: [app.getAppPath()] }));
+  await writeIfChanged(join(root, "studio.json"), JSON.stringify({
+    version: 1, audience: "studio", sdkDir, servers: roster,
+  }) + "\n");
+}
+
 export async function writeShellArgsFiles(): Promise<void> {
   if (!state) return;
   await writeIfChanged(join(state.dir, "claude", "args.txt"), argsFile(claudeLaunchArgs({ userArgs: [] })));
   await writeIfChanged(join(state.dir, "codex", "args.txt"), argsFile(codexLaunchArgs({ userArgs: [] })));
   await writeIfChanged(join(state.dir, "grok", "args.txt"), argsFile(plainAgentLaunchArgs("grok", { userArgs: [] })));
-  await writeIfChanged(join(state.dir, "pi", "args.txt"), argsFile(plainAgentLaunchArgs("pi", { userArgs: [] })));
+  try {
+    await writeIfChanged(join(state.dir, "pi", "args-no-extensions.txt"), argsFile(extraLaunchArgs("pi")));
+    await writePiIntegration(state.dir);
+    await writeIfChanged(join(state.dir, "pi", "args.txt"), argsFile(plainAgentLaunchArgs("pi", { userArgs: [] })));
+  } catch {
+    // A missing Pi extension dependency must not disable other CLIs.
+    await writeIfChanged(join(state.dir, "pi", "args.txt"), argsFile(extraLaunchArgs("pi")));
+  }
   await writeIfChanged(join(state.dir, "agy", "args.txt"), argsFile(plainAgentLaunchArgs("antigravity", { userArgs: [] })));
 }
 
@@ -513,11 +564,18 @@ export function plainAgentLaunchArgs(
   const first = input.userArgs[0];
   if (first !== undefined) {
     if (PLAIN_PASS_THROUGH.has(first)) return [];
-    if (runtime === "grok" ? GROK_SUBCOMMANDS.has(first) : !first.startsWith("-")) return [];
+    if (runtime === "pi" ? PI_SUBCOMMANDS.has(first) :
+        runtime === "grok" ? GROK_SUBCOMMANDS.has(first) : !first.startsWith("-")) return [];
   }
-  return extraLaunchArgs(runtime);
+  const args = extraLaunchArgs(runtime);
+  if (runtime !== "pi" || !state ||
+      [...input.userArgs, ...args].some((arg) => arg === "--no-extensions" || arg === "-ne")) return args;
+  const extension = resolveBundledResourcePath("pi-cora", "studio.ts");
+  if (input.userArgs.includes(extension) || args.includes(extension)) return args;
+  return ["--extension", extension, ...args];
 }
 
+const PI_SUBCOMMANDS = new Set(["install", "remove", "uninstall", "update", "list", "config", "auth", "mcp", "login", "logout", "help", "version"]);
 const PLAIN_PASS_THROUGH = new Set(["-h", "--help", "-v", "-V", "--version"]);
 
 // `grok --help` (1.0.46).

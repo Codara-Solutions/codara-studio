@@ -1,20 +1,15 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { NavigationTarget, ResolvedRunQuestion } from "@shared/types";
 import NotificationCenter from "../notifications/NotificationCenter";
-import SystemMeters from "./SystemMeters";
-import KeepAwakeControl from "./keep-awake/KeepAwakeControl";
-import { CodaraMark } from "./BrandMarks";
-import UsageMeters from "./UsageMeters";
 import { useTip } from "./tooltip/Tooltip";
 import type { CommandId } from "../shortcuts/commands";
+import { IS_MAC } from "../shortcuts/platform";
 import type { NavigateTo, NotifyTargetStatus } from "../notifications/routing";
 import type { NotifyWorkspaceMeta } from "../notifications/center-view";
 
 type AppRegionStyle = React.CSSProperties & {
   WebkitAppRegion?: "drag" | "no-drag";
 };
-
-const BRAND_CLEARANCE_PX = 12;
 
 function GearIcon({ size = 14 }: { size?: number }) {
   // Classic 8-tooth cog with a center hub. Strokes only — matches the chrome's
@@ -81,10 +76,9 @@ interface PanelToggleProps {
   onClick: () => void;
   title: string;
   command: CommandId;
-  edge?: "left" | "right";
 }
 
-function PanelToggle({ on, side, onClick, title, command, edge }: PanelToggleProps) {
+function PanelToggle({ on, side, onClick, title, command }: PanelToggleProps) {
   const fillColor = on ? "var(--accent)" : "currentColor";
   const fillOpacity = on ? 1 : 0.55;
   const [hover, setHover] = useState(false);
@@ -108,8 +102,6 @@ function PanelToggle({ on, side, onClick, title, command, edge }: PanelTogglePro
           justifyContent: "center",
           background: hover ? "var(--hover)" : "transparent",
           border: "none",
-          borderLeft: edge === "right" ? "1px solid var(--rule-soft)" : "none",
-          borderRight: edge === "left" ? "1px solid var(--rule-soft)" : "none",
           color: on ? "var(--ink)" : "var(--ink-dim)",
           cursor: "default",
           padding: 0,
@@ -148,14 +140,12 @@ function ChromeButton({
   onClick,
   danger,
   children,
-  borderLeft,
 }: {
   title: string;
   command?: CommandId;
   onClick: () => void;
   danger?: boolean;
   children: React.ReactNode;
-  borderLeft?: boolean;
 }) {
   const [hover, setHover] = useState(false);
   // Close uses the Windows 11 red affordance; express it via the --danger
@@ -183,7 +173,6 @@ function ChromeButton({
           justifyContent: "center",
           background: hover ? hoverBg : "transparent",
           border: "none",
-          borderLeft: borderLeft ? "1px solid var(--rule-soft)" : "none",
           color: hover ? hoverFg : "var(--ink-dim)",
           cursor: "default",
           padding: 0,
@@ -205,14 +194,58 @@ interface Props {
   onToggleLeft: () => void;
   onToggleRight: () => void;
   onOpenSettings?: () => void;
-  // Opens the Usage tab from the meter cluster. Optional so the chrome renders
-  // unchanged anywhere the tab surface is not wired up.
-  onOpenUsage?: () => void;
   // Notification-center wiring (bell + popover in the right-side controls).
   notifyNavigateTo?: NavigateTo;
   notifyResolveQuestion?: (runId: string) => ResolvedRunQuestion | null;
   notifyDescribeTarget?: (target: NavigationTarget) => NotifyTargetStatus;
   notifyWorkspaces?: readonly NotifyWorkspaceMeta[];
+}
+
+function CaptionButtons() {
+  const [maximized, setMaximized] = useState(false);
+  useEffect(() => {
+    let pending = true;
+    const controls = window.spark.windowControls;
+    const off = controls.onStateChanged((state) => {
+      pending = false;
+      setMaximized(state.maximized);
+    });
+    void controls.isMaximized().then((value) => {
+      if (pending) setMaximized(value);
+    }).catch(() => undefined);
+    return () => {
+      pending = false;
+      off();
+    };
+  }, []);
+
+  const controls = window.spark.windowControls;
+  return (
+    <div className="window-caption-buttons">
+      <ChromeButton title="Minimize" onClick={() => void controls.minimize().catch(() => undefined)}>
+        <MinimizeIcon />
+      </ChromeButton>
+      <ChromeButton
+        title={maximized ? "Restore" : "Maximize"}
+        onClick={() => void controls.toggleMaximize().catch(() => undefined)}
+      >
+        {maximized ? <RestoreIcon /> : <MaximizeIcon />}
+      </ChromeButton>
+      <ChromeButton title="Close window" onClick={() => void controls.close().catch(() => undefined)} danger>
+        <CloseIcon />
+      </ChromeButton>
+    </div>
+  );
+}
+
+// The main shell may never mount if workspace loading fails.
+export function StartupChrome() {
+  return (
+    <div className="window-chrome">
+      <div className="window-drag" />
+      {!IS_MAC && <CaptionButtons />}
+    </div>
+  );
 }
 
 // Memoized: App passes the `platform` state value, the two visibility
@@ -225,194 +258,39 @@ function WindowChrome({
   onToggleLeft,
   onToggleRight,
   onOpenSettings,
-  onOpenUsage,
   notifyNavigateTo,
   notifyResolveQuestion,
   notifyDescribeTarget,
   notifyWorkspaces,
 }: Props) {
-  const isWin = platform === "win32";
-  const [maximized, setMaximized] = useState(false);
-
-  // Custom min/max/close are only rendered on Windows; macOS still uses
-  // native traffic lights at the top-left. Track maximized state so the
-  // middle button can swap between maximize / restore glyphs.
-  useEffect(() => {
-    if (!isWin) return;
-    let alive = true;
-    void window.spark.windowControls
-      .isMaximized()
-      .then((v) => {
-        if (alive) setMaximized(v);
-      })
-      .catch(() => undefined);
-    const off = window.spark.windowControls.onStateChanged((state) => {
-      setMaximized(state.maximized);
-    });
+  // The native buttons stay the same physical size when the UI zooms.
+  React.useLayoutEffect(() => {
+    if (platform !== "darwin") return;
+    const style = document.documentElement.style;
+    const reserve = () => style.setProperty("--mac-inset", `${82 / window.spark.view.getZoomFactor()}px`);
+    reserve();
+    window.addEventListener("resize", reserve);
     return () => {
-      alive = false;
-      off();
+      window.removeEventListener("resize", reserve);
+      style.removeProperty("--mac-inset");
     };
-  }, [isWin]);
-
-  // The centered brand and the trailing cluster are both absolutely placed, so
-  // nothing keeps them apart: account pills, the system meters and, on
-  // Windows, the caption buttons reach the middle of a 1280px window. The brand
-  // is decorative, so it steps aside rather than being painted over.
-  const brandRef = useRef<HTMLSpanElement>(null);
-  const trailingRef = useRef<HTMLDivElement>(null);
-  const [brandCrowded, setBrandCrowded] = useState(false);
-  useLayoutEffect(() => {
-    const brand = brandRef.current;
-    const trailing = trailingRef.current;
-    if (!brand || !trailing) return;
-    const measure = () => {
-      setBrandCrowded(
-        trailing.getBoundingClientRect().left <
-          brand.getBoundingClientRect().right + BRAND_CLEARANCE_PX,
-      );
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(brand);
-    observer.observe(trailing);
-    window.addEventListener("resize", measure);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, []);
-
-  const handleMinimize = () => {
-    void window.spark.windowControls.minimize().catch(() => undefined);
-  };
-
-  const handleToggleMaximize = () => {
-    void window.spark.windowControls.toggleMaximize().catch(() => undefined);
-  };
-
-  const handleClose = () => {
-    void window.spark.windowControls.close().catch(() => undefined);
-  };
-
-  const handleChromeDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
-    const target = event.target;
-    if (target instanceof Element && target.closest("[data-window-control]")) return;
-    handleToggleMaximize();
-  };
+  }, [platform]);
 
   return (
-    <div
-      onDoubleClick={handleChromeDoubleClick}
-      style={
-        {
-          height: 30,
-          display: "flex",
-          alignItems: "stretch",
-          borderBottom: "1px solid var(--rule)",
-          background: "color-mix(in oklab, var(--panel) 70%, var(--bg))",
-          boxShadow: "var(--lift-hi)",
-          flex: "0 0 auto",
-          userSelect: "none",
-          position: "relative",
-          WebkitAppRegion: "drag",
-        } as AppRegionStyle
-      }
-    >
-      <div
-        style={{
-          position: "absolute",
-          left: 0,
-          top: 0,
-          bottom: 0,
-          display: "flex",
-          alignItems: "stretch",
-        }}
-      >
-        <PanelToggle on={leftOn} side="left" onClick={onToggleLeft} title="Toggle workspaces" command="sidebar.toggleLeft" edge="left" />
-      </div>
-      <div
-        style={{
-          position: "absolute",
-          inset: 0,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          gap: 6,
-          pointerEvents: "none",
-        }}
-      >
-        <span
-          ref={brandRef}
-          data-titlebar-brand
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-            visibility: brandCrowded ? "hidden" : "visible",
-          }}
-        >
-          {/* The brand mark follows the workspace accent, so the titlebar
-              quietly says which workspace's colour you are living in. */}
-          <span aria-hidden style={{ color: "var(--accent)", display: "inline-flex" }}>
-            <CodaraMark size={11} />
-          </span>
-          <span
-            style={{
-              color: "var(--muted)",
-              fontSize: 10,
-              fontWeight: 700,
-              letterSpacing: "0.14em",
-              textTransform: "uppercase",
-              lineHeight: 1,
-            }}
-          >
-            Codara Studio
-          </span>
-        </span>
-      </div>
-      <div style={{ flex: 1 }} />
-      <div
-        ref={trailingRef}
-        data-titlebar-trailing
-        style={{
-          position: "absolute",
-          right: 0,
-          top: 0,
-          bottom: 0,
-          display: "flex",
-          alignItems: "stretch",
-        }}
-      >
-        <SystemMeters />
-        <KeepAwakeControl />
-        <UsageMeters onOpenUsage={onOpenUsage} />
-        <PanelToggle on={rightOn} side="right" onClick={onToggleRight} title="Toggle right sidebar" command="sidebar.toggleRight" edge="right" />
+    <div className="window-chrome">
+      <PanelToggle on={leftOn} side="left" onClick={onToggleLeft} title="Toggle workspaces" command="sidebar.toggleLeft" />
+      <div data-titlebar-trailing>
+        <PanelToggle on={rightOn} side="right" onClick={onToggleRight} title="Toggle right sidebar" command="sidebar.toggleRight" />
         <NotificationCenter
           navigateTo={notifyNavigateTo}
           resolveQuestion={notifyResolveQuestion}
           describeTarget={notifyDescribeTarget}
           workspaces={notifyWorkspaces}
         />
-        <ChromeButton title="Settings" command="settings.open" onClick={() => onOpenSettings?.()} borderLeft>
+        <ChromeButton title="Settings" command="settings.open" onClick={() => onOpenSettings?.()}>
           <GearIcon size={12} />
         </ChromeButton>
-        {isWin && (
-          <>
-            <ChromeButton title="Minimize" onClick={handleMinimize} borderLeft>
-              <MinimizeIcon />
-            </ChromeButton>
-            <ChromeButton
-              title={maximized ? "Restore" : "Maximize"}
-              onClick={handleToggleMaximize}
-            >
-              {maximized ? <RestoreIcon /> : <MaximizeIcon />}
-            </ChromeButton>
-            <ChromeButton title="Close" onClick={handleClose} danger>
-              <CloseIcon />
-            </ChromeButton>
-          </>
-        )}
+        {platform !== "darwin" && <CaptionButtons />}
       </div>
     </div>
   );

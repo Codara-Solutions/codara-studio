@@ -42,6 +42,8 @@ async function run(m) {
   assert.equal(m.parseCliVersion("2.1.327 (Claude Code)"), "2.1.327");
   assert.equal(m.parseCliVersion("codex-cli 0.169.0\n"), "0.169.0");
   assert.equal(m.parseCliVersion("grok 1.0.46"), "1.0.46");
+  assert.equal(m.parseCliVersion("agy version 1.5.0"), "1.5.0");
+  assert.equal(m.parseCliVersion("Version: 1.5.0\nBuild: release"), "1.5.0");
   assert.equal(m.parseCliVersion("v0.171.0-alpha.13"), "0.171.0-alpha.13");
   assert.equal(m.parseCliVersion("command not found"), null);
   assert.equal(
@@ -174,9 +176,9 @@ async function run(m) {
     assert.equal(p.method, "npm");
     assert.deepEqual(probes, [`${prefix}/lib/node_modules`], "writability is checked where npm would write");
     assert.equal(p.update.executable, `${prefix}/bin/npm`, "the npm of the same Node install, not the first on PATH");
-    assert.deepEqual(p.update.args, ["install", "-g", "--prefix", prefix, "@openai/codex@latest"]);
+    assert.deepEqual(p.update.args, ["update", "-g", "--prefix", prefix, "@openai/codex"]);
     assert.deepEqual(p.rollback("0.164.0", "ignored").args.at(-1), "@openai/codex@0.164.0");
-    assert.equal(p.manualCommand, "npm install -g @openai/codex@latest");
+    assert.equal(p.manualCommand, "npm update -g @openai/codex");
   }
   // A system npm folder needs administrator rights: shown, never run.
   {
@@ -206,14 +208,14 @@ async function run(m) {
     });
     assert.equal(p.method, "npm");
     assert.equal(p.update.executable, "C:\\Program Files\\nodejs\\npm.cmd");
-    assert.deepEqual(p.update.args, ["install", "-g", "--prefix", prefix, "@openai/codex@latest"]);
+    assert.deepEqual(p.update.args, ["update", "-g", "--prefix", prefix, "@openai/codex"]);
     const spawnable = m.spawnableCommand(p.update, "win32");
     assert.match(spawnable.executable, /cmd\.exe$/i);
     assert.equal(spawnable.verbatim, true);
     assert.deepEqual(spawnable.args.slice(0, 3), ["/d", "/s", "/c"]);
     assert.equal(
       spawnable.args[3],
-      `""C:\\Program Files\\nodejs\\npm.cmd" "install" "-g" "--prefix" "${prefix}" "@openai/codex@latest""`,
+      `""C:\\Program Files\\nodejs\\npm.cmd" "update" "-g" "--prefix" "${prefix}" "@openai/codex""`,
       "a path with spaces stays one argument through cmd.exe",
     );
     assert.equal(m.spawnableCommand(p.update, "linux").executable, "C:\\Program Files\\nodejs\\npm.cmd");
@@ -421,6 +423,43 @@ async function run(m) {
     },
     ...overrides,
   });
+  {
+    const prefix = "/home/u/.local/share/fnm/node-versions/v24.0.0/installation";
+    const p = await m.inspectInstalledTool("pi", inspectDeps({
+      resolve: async (name) => `${prefix}/bin/${name}`,
+      realpath: async () => `${prefix}/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`,
+      exists: async () => true,
+      run: async (cmd) => {
+        assert.equal(cmd.executable, `${prefix}/bin/node`);
+        assert.deepEqual(cmd.args, [`${prefix}/bin/pi`, "--version"]);
+        return "1.7.0";
+      },
+    }));
+    assert.equal(p.version, "1.7.0");
+    assert.equal(p.plan.update.executable, `${prefix}/bin/node`);
+    assert.deepEqual(p.plan.update.args, [`${prefix}/bin/npm`, "update", "-g", "--prefix", prefix, "--ignore-scripts", "@earendil-works/pi-coding-agent"]);
+    assert.equal(p.plan.update.requiresPackage, `${prefix}/lib/node_modules/@earendil-works/pi-coding-agent/package.json`);
+    assert.equal(p.plan.rollback("1.7.0").requiresPackage, p.plan.update.requiresPackage);
+    assert.deepEqual(m.latestVersionUrls({ tool: "pi", method: "npm" }), ["https://registry.npmjs.org/@earendil-works/pi-coding-agent/latest"]);
+    const managed = { tool: "pi", platform: "linux", binaryPath: "/home/u/.local/bin/pi", realPath: "/home/u/.pi/agent/bin/pi" };
+    assert.equal((await plan(managed)).method, "manual");
+    assert.deepEqual((await plan({ ...managed, exists: async () => true })).update.args, ["update", "--self"]);
+  }
+  {
+    const agy = "/home/u/.local/bin/agy";
+    const detected = await m.inspectInstalledTool("antigravity", inspectDeps({
+      resolve: async (name) => name === "agy" ? agy : null,
+      realpath: async (path) => path,
+      run: async () => "Antigravity CLI v1.5.0",
+    }));
+    assert.equal(detected.version, "1.5.0");
+    assert.equal(detected.plan.update.executable, agy);
+    assert.equal(detected.plan.update.display, "agy update");
+    const install = { tool: "antigravity", platform: "linux", binaryPath: agy, realPath: agy };
+    assert.equal((await plan({ ...install, writable: async () => false })).method, "manual");
+    assert.equal((await plan({ ...install, realPath: "/opt/tools/agy" })).update, null);
+    assert.match(m.latestVersionUrls({ ...install, arch: "x64" })[0], /\/manifests\/linux_amd64\.json$/);
+  }
   assert.equal(await m.inspectInstalledTool("grok", inspectDeps()), null, "a tool that is not installed has nothing to inspect");
   {
     const found = await m.inspectInstalledTool("codex", inspectDeps());

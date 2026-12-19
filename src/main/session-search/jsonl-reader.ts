@@ -17,15 +17,19 @@ export interface JsonlReadResult {
 }
 
 export interface JsonlReadOptions {
+  /** Start is inside an incomplete line. Discard through its first newline. */
+  skipInitialFragment?: boolean;
   /** Read no further than this, even if the file has grown since it was measured. */
   end: number;
   maxLineBytes?: number;
+  /** Optionally compact the buffered prefix before giving up on an oversized row. */
+  compactPrefix?: (prefix: Buffer) => Buffer;
   /**
    * Called with each line and the offset just past it. A promise lets the
    * caller yield (or pause) without the reader holding more than the current
    * chunk; returning false stops the read at the line just handed over.
    */
-  onLine: (line: string, endOffset: number) => void | boolean | Promise<void | boolean>;
+  onLine: (line: string, endOffset: number, startOffset: number) => void | boolean | Promise<void | boolean>;
 }
 
 /**
@@ -44,8 +48,7 @@ export async function readJsonlLines(
   // Pieces of the line being assembled, and their total size.
   let pieces: Buffer[] = [];
   let pieceBytes = 0;
-  // True while dropping the rest of an over-long line.
-  let skipping = false;
+  let skipping = options.skipInitialFragment === true;
   let position = start;
   let committed = start;
   let lines = 0;
@@ -61,6 +64,11 @@ export async function readJsonlLines(
         const stop = newline === -1 || newline >= bytesRead ? bytesRead : newline;
         if (!skipping) {
           const size = stop - from;
+          if (pieceBytes + size > maxLine && pieceBytes && options.compactPrefix) {
+            const prefix = options.compactPrefix(Buffer.concat(pieces, pieceBytes));
+            pieces = [prefix];
+            pieceBytes = prefix.length;
+          }
           if (pieceBytes + size > maxLine) {
             skipping = true;
             pieces = [];
@@ -82,8 +90,9 @@ export async function readJsonlLines(
           pieces = [];
           pieceBytes = 0;
           lines += 1;
+          const startOffset = committed;
           committed = lineEnd;
-          const verdict = await options.onLine(text.endsWith("\r") ? text.slice(0, -1) : text, lineEnd);
+          const verdict = await options.onLine(text.endsWith("\r") ? text.slice(0, -1) : text, lineEnd, startOffset);
           if (verdict === false) break outer;
         }
         committed = lineEnd;

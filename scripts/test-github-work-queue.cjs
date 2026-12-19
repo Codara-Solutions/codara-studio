@@ -370,6 +370,16 @@ async function main() {
       "a managed worktree scopes through its safe source repository",
     );
 
+    for (const origin of [undefined, issueOrigin(repository())]) {
+      queue.invalidateGitHubWorkQueueCache();
+      const state = baseState(repository());
+      const copy = state.workspaces[1].copyBranch;
+      copy.origin = origin;
+      if (origin) copy.repoCwd = "/old-path";
+      const status = await queue.readGitHubWorkQueue(dependencies({ state }).value, { sourceWorkspaceId: "ws-issue" });
+      assert.equal(status.items[0].sourceWorkspaceId, "ws-source", "both ordinary copies and issue worktrees use the parent queue");
+    }
+
     queue.invalidateGitHubWorkQueueCache();
     const laterRunState = baseState(repository());
     laterRunState.workspaces.push({

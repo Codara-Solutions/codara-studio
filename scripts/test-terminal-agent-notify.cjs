@@ -94,6 +94,8 @@ const harnessPlugin = {
           contents:
             init +
             "export function hasSession(){ return true; }\n" +
+            "export function nativeClaudeProfileId(){ return 'test-account'; }\n" +
+            "export function nativeCodexProfileId(){}\nexport function nativeGrokProfileId(){}\n" +
             "export function sessionAgentFlagsReachCli(id){ return !globalThis.__TAN.unwrappedPanes?.has(id); }\n" +
             "export function sessionStartupCommand(id){ return globalThis.__TAN.startupCommands?.get(id); }\n" +
             "export function tap(id, h){ globalThis.__TAN.taps.set(id, h); return () => globalThis.__TAN.taps.delete(id); }\n" +
@@ -124,7 +126,8 @@ const harnessPlugin = {
           "  const visible = T.focusedWindow !== null && t.type === 'terminal' &&\n" +
           "    T.activeContext.workspaceId === t.workspaceId && T.activeContext.tabId === t.tabId;\n" +
           "  const watching = terminalAlertWatched(event.kind, { selected: visible && T.activeContext.paneId === t.paneId, visible });\n" +
-          "  const d = decide({ kind: event.kind, sourceKey: event.sourceKey }, { watching, dnd: false }, state);\n" +
+          "  const d = decide(event, { watching, dnd: false }, state);\n" +
+          "  T.lastEvent = event;\n" +
           "  if (!d.deliver) return;\n" +
           "  T.alerts.push({ kind: event.kind === 'terminal.agent.done' ? 'complete' : event.kind === 'terminal.agent.failed' ? 'failed' : 'blocked', title: event.title, body: event.body, workspaceName: event.workspaceName, target: t, soundKind: event.soundKind });\n" +
           "}\n",
@@ -215,6 +218,13 @@ async function main() {
   await sleep(1200);
   feed("p1", "\x1b[?25l\x1b[38;2;215;119;87m\x1b[11;1H✽\x1b[38;2;153;153;153m\x1b[11C(4s · ↓\x1b[1C1 tokens)\x1b[14;3H\x1b[?25h");
   check("no alert while the agent is still working", alertCount() === 0);
+  const states = mod.terminalAgentStateSnapshot();
+  assert.ok(states.length > 1, "the pane snapshot test needs other live panes");
+  assert.deepStrictEqual(mod.terminalAgentStateSnapshot(undefined, "p1"), states.filter((s) => s.paneId === "p1"));
+  assert.deepStrictEqual(mod.terminalAgentStateSnapshot("other", "p1"), []);
+  for (const id of ["p2", "p3", "missing", ""]) {
+    assert.deepStrictEqual(mod.terminalAgentStateSnapshot(undefined, id), [], "unreported or missing pane: " + id);
+  }
   // Keep the turn running past MIN_WORK_MS (1.5s) so it counts as real work.
   await sleep(900);
   feed("p1", "\x1b[?25l\x1b[38;2;215;119;87m\x1b[11;1H✶\x1b[38;2;153;153;153m\x1b[11C(5s · ↓\x1b[1C1 tokens)\x1b[14;3H\x1b[?25h");
@@ -353,6 +363,12 @@ async function main() {
   mod.noteTerminalUserInput("h1", "refactor the parser\r");
   mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: "refactor the parser" });
   feed("h1", "✻ Pondering… (2s · ↓ 10 tokens)");
+  mod.noteTerminalHookEvent("h1", "PreCompact", { ...session, agent_id: "child" });
+  assert.equal(mod.terminalAgentSessionLive("h1").tool, null);
+  mod.noteTerminalHookEvent("h1", "PreCompact", session);
+  assert.equal(mod.terminalAgentSessionLive("h1").tool, "Compacting context");
+  mod.noteTerminalHookEvent("h1", "SessionStart", { ...session, source: "compact" });
+  assert.equal(mod.terminalAgentSessionLive("h1").tool, null);
   mod.noteTerminalHookEvent("h1", "PreToolUse", { ...session, tool_name: "Bash", tool_input: { command: "npm test" } });
   // The audit's dominant false "finished": a redrawn older turn's completion
   // footer lands right after a tool result, a moment before the spinner.
@@ -374,7 +390,10 @@ async function main() {
   feed("h1", "✻ Pondering… (9s · ↓ 90 tokens)");
   // A nested `claude -p` run inside the pane shares the pane id; its Stop
   // belongs to another session.
-  mod.noteTerminalHookEvent("h1", "Stop", { session_id: "22222222-bbbb", last_assistant_message: "one-shot output" });
+  for (const event of ["SessionStart", "UserPromptSubmit", "Stop"]) {
+    const origin = mod.noteTerminalHookEvent("h1", event, { session_id: "22222222-bbbb", last_assistant_message: "one-shot output" });
+    check("hooks: nested " + event + " must not replace the lead transcript", origin === "nested");
+  }
   await sleep(1000);
   check("hooks: a nested claude -p session's Stop is not the user's turn", alertCount() === beforeHookTurn);
   mod.noteTerminalHookEvent("h1", "Stop", {
@@ -586,6 +605,14 @@ async function main() {
   // A dev server never ends by itself: the turn is announced at its Stop.
   mod.noteTerminalUserInput("h1", "start the dev server\r");
   mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: "start the dev server" });
+  mod.noteTerminalHookEvent("h1", "PostToolUse", {
+    ...session, tool_name: "Bash", tool_input: { description: "Start the dev server" },
+    tool_response: { backgroundTaskId: "srv" },
+  });
+  const launched = mod.terminalAgentTaskHints("h1", "claude", session.session_id);
+  check("Chat sees a background launch during the turn", launched.length === 1 && launched[0].id === "srv");
+  check("a different session sees no launch", !mod.terminalAgentTaskHints("h1", "claude", "other").length);
+  await sleep(50);
   mod.noteTerminalHookEvent("h1", "Stop", {
     ...session,
     last_assistant_message: "The dev server is up on port 5173.",
@@ -595,6 +622,8 @@ async function main() {
   check("background: a turn leaving only a dev server is announced at its Stop", alertCount() === beforeBackground + 3);
   check("background: that alert says what still runs", /1 background task still running/.test(T.alerts.at(-1).body));
   check("background: a dev server alone leaves the agent ready", chipOf("h1") === "idle");
+  const running = mod.terminalAgentTaskHints("h1", "claude", session.session_id);
+  check("the service stays visible with its launch time", running.length === 1 && running[0].since === launched[0].since);
 
   // Work that shows no sign of life stops counting, and the held turn is
   // announced then.
@@ -853,6 +882,17 @@ async function main() {
   feed("s1", "\x1b]7501;state=clear:id=task2\x1b\\");
   await sleep(7000);
   check("7501: a child ending without a follow-up announces the held turn", alertCount() === before7501 + 4);
+  mod.noteTerminalUserInput("s1", "check plugins\r");
+  feed("s1", "\x1b]7501;state=working:app=claude-code\x1b\\");
+  for (const tool of ["Mail", "Mail", "Calendar"]) {
+    feed("s1", "\x1b]7501;state=blocked:app=claude-code:kind=auth:msg=" + b64(tool) + "\x1b\\");
+  }
+  check("7501: login reports retain distinct plugins on their account",
+    alertCount() === before7501 + 6 && T.lastEvent.signInAccount === "claude:test-account");
+  feed("s1", "\x1b]7501;state=blocked:app=claude-code:kind=permission:msg=" + b64("Allow login?") + "\x1b\\");
+  check("7501: approval after login remains its own alert",
+    alertCount() === before7501 + 7 && !T.lastEvent.signInAccount && T.lastEvent.approval);
+  feed("s1", "\x1b]7501;state=idle:app=claude-code\x1b\\");
   // Claude as the owner runs it: status reports and hooks together. Only the
   // Stop hook lists background shells, and its done replaces the status one.
   mod.syncTerminalNotifyPanes({
@@ -1317,6 +1357,24 @@ async function main() {
   check("a restored agent leaves the census after it exits",
     !mod.terminalAgentStateSnapshot("cold-start").some((entry) => entry.paneId === "restored-codex"));
 
+  for (const runtime of ["claude", "codex", "grok", "pi", "antigravity"]) {
+    const paneId = "return-" + runtime;
+    const registry = { workspaceId: "shell-return", panes: [{ paneId, tabId: paneId, runtimeHint: runtime }] };
+    mod.syncTerminalNotifyPanes(registry);
+    const cli = runtime === "antigravity" ? "agy" : runtime;
+    feed(paneId, "\x1b]633;E;" + cli + "\x07");
+    feed(paneId, "\x1b]633;");
+    assert.ok(mod.activeTerminalAgentPaneIds().includes(paneId));
+    feed(paneId, "A\x07% ");
+    const done = T.chips.at(-1);
+    check(runtime + " returns control to its shell", done.paneId === paneId && done.state === "done" && done.shellReturned);
+    mod.syncTerminalNotifyPanes(registry);
+    check(runtime + " stays out of the quit census after a late restore hint", !mod.activeTerminalAgentPaneIds().includes(paneId));
+    feed(paneId, "\x1b]633;E;" + cli + "\x07");
+    check(runtime + " can start again in that shell", mod.activeTerminalAgentPaneIds().includes(paneId));
+  }
+  mod.syncTerminalNotifyPanes({ workspaceId: "shell-return", panes: [] });
+
   T.dimensions = new Map([["p13", { cols: 100, rows: 20 }]]);
   feed("p13", "\x1b[2J\x1b[HOpenAI Codex (v0.154.0)\x1b[5;1H• Working (9m 21s • esc to interrupt)\x1b[6;10H⠁ ⠂ ⠄ ⠈ ⠐ ⠠ ⡀ ⢀\x1b[7;1H› Ask Codex to do anything\x1b[8;1Hgpt-6-astra high fast · ~/src");
   await waitForState("p13", "working");
@@ -1340,6 +1398,7 @@ async function main() {
     feed("p13", `\x1b[5;1H\x1b[J${status}\r\n\r\n› Ask Codex to do anything\r\ngpt-6-astra high fast · ~/src`);
     await sleep(2500);
     check("Codex stays working through compaction and queued message previews", mod.terminalAgentStateSnapshot().find((chip) => chip.paneId === "p13")?.state === "working");
+    assert.equal(mod.terminalAgentSessionLive("p13").tool, status.includes("Compacting") ? "Compacting context" : null);
     check("compaction and queued messages do not send completion", alertCount() === beforeBackgroundWait);
   }
   feed("p13", "\x1b[6;1H\x1b[2K");
@@ -1490,6 +1549,10 @@ async function main() {
   // Subagents and a nested `codex exec` run the notify program with the
   // pane's environment; only the thread the pane's Codex holds is the user's.
   T.sessions = new Map([["r-sub", { paneId: "r-sub", runtime: "codex", active: true, sessionId: "01a12861-503e-7960-a93d-f2a3b3176eec" }]]);
+  const leadReports = [];
+  const stopLeadReports = mod.onTerminalAgentReport((event) => {
+    if (event.paneId === "r-sub" && event.kind === "report") leadReports.push(event);
+  });
   feed("r-sub", "\x1b]633;E;codex\x07│ >_ OpenAI Codex (v0.162.1)                          │\r\n");
   mod.noteTerminalUserInput("r-sub", "split the work across agents\r");
   mod.noteTerminalHookEvent("r-sub", "CodexNotify", {
@@ -1507,6 +1570,10 @@ async function main() {
     "input-messages": ["split the work across agents"],
     "last-assistant-message": "Both agents finished; the parser is fixed.",
   });
+  stopLeadReports();
+  check("catch-up feed, Codex: only the typed lead turn enters its registered session",
+    leadReports.length === 1 && leadReports[0].sessionId === T.sessions.get("r-sub").sessionId &&
+    leadReports[0].runtime === "codex" && leadReports[0].typed && leadReports[0].prompt === "split the work across agents");
   check(
     "codex: the lead thread's completion finishes the turn once",
     alertCount() === beforeReview + 1 && /Both agents finished/.test(T.alerts.at(-1).body),
@@ -1696,7 +1763,10 @@ async function main() {
   // "starting" forever, since a prompt on the command line submits nothing.
   const sessionsOut = path.join(os.tmpdir(), "spark-tan-test", "agent-sessions.cjs");
   await esbuild.build({
-    entryPoints: [path.join(ROOT, "src", "main", "agent-sessions.ts")],
+    stdin: {
+      resolveDir: ROOT,
+      contents: 'export * from "./src/main/agent-sessions"; export * from "./src/main/agent-session-launch";',
+    },
     bundle: true,
     platform: "node",
     format: "cjs",
@@ -1705,7 +1775,7 @@ async function main() {
     alias: { "@shared": SHARED_DIR },
     logLevel: "silent",
   });
-  const { AgentSessions, agentSessionMessageRefusal } = require(sessionsOut);
+  const { AgentSessions, agentSessionCommand, agentSessionMessageRefusal } = require(sessionsOut);
   const sessionsDir = fs.mkdtempSync(path.join(os.tmpdir(), "spark-tan-sessions-"));
   const store = new AgentSessions({ dir: sessionsDir, live: (paneId) => mod.terminalAgentSessionLive(paneId), bootAt: Date.now() - 1 });
   await store.load();
@@ -1839,6 +1909,46 @@ async function main() {
     type: "agent-turn-complete", "turn-id": "p-3", "input-messages": ["check the docs"], "last-assistant-message": "The docs are current.",
   });
   check("codex prompt: a completion right after the close is still announced", alertCount() === beforeEnters + 3 && /The docs are current/.test(T.alerts.at(-1).body));
+  for (const [runtime, banner, working] of [
+    ["grok", "Grok Build", "Responding…"],
+    ["pi", "Pi can explain its own features", "── ⠋ Working ───"],
+    ["antigravity", "Antigravity CLI", "esc to interrupt"],
+  ]) {
+    const paneId = "delegate-" + runtime;
+    const id = "as-" + runtime;
+    const command = agentSessionCommand({
+      runtime, model: null, effort: null, codexTrust: null,
+      briefPath: "/tmp/example/agent-session-briefs/as-00000000-0000-4000-8000-000000000001.md",
+    });
+    (T.startupCommands ??= new Map()).set(paneId, command);
+    if (runtime === "antigravity") {
+      // Screen text cannot prove an Antigravity launch. Supply the process
+      // evidence the notifier requires, without starting a real program.
+      T.pids.set(paneId, 1750);
+      T.processes.set(1750, [{ pid: 1751, depth: 1, command: "agy" }]);
+    }
+    mod.syncTerminalNotifyPanes({ workspaceId: paneId, panes: [{ paneId, tabId: id, tabTitle: runtime, excluded: false }] });
+    const rec = { ...sessionRecord, id, paneId, runtime, startedAt: Date.now(), promptAt: Date.now(), turnEndedAt: null, finalMessage: null };
+    await store.add(rec);
+    feed(paneId, banner + "\r\n");
+    if (runtime === "antigravity") await waitForState(paneId, "idle");
+    check(runtime + " delegation: a banner alone is not a turn", store.view(rec).status === "starting");
+    feed(paneId, working + "\r\n");
+    check(runtime + " delegation: a prompt passed in argv arms the first turn", mod.terminalAgentSessionLive(paneId).turnActive);
+    if (runtime === "pi") {
+      feed(paneId, "⠋ Compacting context... (escape to cancel)\r\n");
+      assert.equal(mod.terminalAgentSessionLive(paneId).tool, "Compacting context");
+      feed(paneId, working + "\r\n");
+      assert.equal(mod.terminalAgentSessionLive(paneId).tool, null);
+    }
+    feed(paneId, "All done.\r\n");
+    await sleep(20_000);
+    check(runtime + " delegation: a short first turn settles", store.view(rec).status === "finished" && rec.turnEndedAt !== null);
+    if (runtime === "grok") {
+      feed(paneId, "Allow once\r\n");
+      check("grok delegation: a permission prompt needs a person", store.view(rec).status === "needs_you");
+    }
+  }
   stopStore();
   await store.flush();
   fs.rmSync(sessionsDir, { recursive: true, force: true });

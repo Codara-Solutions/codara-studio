@@ -99,6 +99,7 @@ test("a lane shows its lines of code and opens the split on hover and on focus",
     app = await electron.launch({ args: ["."], env: fixture.env });
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
+    await page.locator("#source-control-tab-agents").click({ timeout: 45_000 });
     const lane = page.locator('[data-testid="source-lane"][data-lane-branch="feat/size"]');
     const size = lane.getByTestId("source-lane-size");
     const box = page.getByTestId("source-lane-size-box");

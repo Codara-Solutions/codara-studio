@@ -17,7 +17,10 @@ const filler = (topic: string) =>
   Array.from({ length: 8 }, (_, i) => `${topic} paragraph ${i + 1}: some words to read so the page scrolls well past one screen.`).join("\n\n");
 const MARKDOWN = [
   "# Guide",
-  "Start here, with **bold** words and a [link](https://example.com).",
+  "Use **bold** for the step that matters and a [link](https://example.com) for extra context.",
+  "> Keep notes in `docs/`. Open the finished page in Studio when it’s ready for review.",
+  "| View | Best for |\n| --- | --- |\n| Preview | Reading the finished document |\n| Edit | Changing the Markdown source |\n| Outline | Jumping to a section |",
+  "```ts\nconst guide = { name: 'Guide', view: 'preview' };\n```",
   "## Install",
   filler("Install"),
   "### From source",
@@ -170,6 +173,60 @@ async function shot(page: Page, name: string, before?: () => Promise<void>) {
   await setTheme(page, "dark");
 }
 
+test("Reading style follows Markdown files and keeps the current section in view", async () => {
+  const s = await studio();
+  const { page, app } = s;
+  try {
+    await s.open("guide.md");
+    const b = bar(page);
+    const styles = b.row(/^Reading style/);
+    await b.open();
+    await expect(styles).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await toPreview(page);
+    const doc = preview(page);
+    await expect(doc).toHaveAttribute("data-reading-style", "handbook");
+
+    async function choose(label: string) {
+      await b.open();
+      await styles.click();
+      await page.getByRole("menuitemradio", { name: label }).click();
+      await expect(doc).toHaveAttribute("data-reading-style", label.toLowerCase());
+      await expect.poll(() => page.evaluate(() => window.spark.preferences.load().then(p => p.markdownStyle)))
+        .toBe(label.toLowerCase());
+    }
+
+    await b.open();
+    await styles.press("ArrowRight");
+    await expect(page.getByRole("menuitemradio", { name: "Handbook" })).toBeFocused();
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, "markdown-styles.png") });
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(doc).toHaveAttribute("data-reading-style", "reader");
+    await expect(doc).toHaveCSS("font-family", /Georgia/);
+    await shot(page, "markdown-serif");
+    await choose("Technical");
+    await expect(doc.locator("h2").first()).toHaveCSS("text-transform", "uppercase");
+    await shot(page, "markdown-technical");
+
+    // Even in the densest style this section has a full viewport of text after it.
+    const section = "From source";
+    await doc.getByRole("heading", { name: section, exact: true }).evaluate(el => el.scrollIntoView());
+    const before = await headingOffset(page, section);
+    expect(Math.abs(before)).toBeLessThan(3);
+    await choose("Reader");
+    expect(Math.abs((await headingOffset(page, section)) - before)).toBeLessThan(3);
+    await s.open("notes.md");
+    await toPreview(page);
+    await expect(doc).toHaveAttribute("data-reading-style", "reader");
+    await choose("Handbook");
+    await page.getByRole("tab", { name: "guide.md" }).click();
+    await expect(doc).toHaveAttribute("data-reading-style", "handbook");
+  } finally {
+    await app.close();
+  }
+});
+
 test("Markdown Outline: headings beside the preview, click scrolls, current marked, kept through tab and workspace switches", async () => {
   test.setTimeout(150_000);
   const s = await studio();
@@ -183,6 +240,13 @@ test("Markdown Outline: headings beside the preview, click scrolls, current mark
     await page.keyboard.press("Escape");
 
     await toPreview(page);
+    await shot(page, "markdown-reader");
+    await page.setViewportSize({ width: 980, height: 900 });
+    const doc = preview(page);
+    await expect(doc.locator("blockquote")).toBeVisible();
+    await expect(doc.locator("table").first()).toBeVisible();
+    expect(await doc.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.setViewportSize({ width: 1400, height: 900 });
     await expect(outline(page)).toHaveCount(0);
     await b.open();
     await expect(b.toggle("Outline")).toHaveAttribute("aria-checked", "false");

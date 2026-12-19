@@ -3,6 +3,7 @@
 // App.tsx so the two-chat routing rules are unit-testable
 // (scripts/test-workbench-routing.cjs) without mounting the whole app.
 
+import { buildDockIndex } from "./dock";
 import type { Tab, TabId } from "./types";
 import { isRunOwnedTab } from "./types";
 
@@ -29,14 +30,16 @@ export function resolveEffectiveActiveId(
   return visibleTabs.find((tab) => !isRunOwnedTab(tab))?.id ?? null;
 }
 
-/**
- * Which top-strip pill carries the highlight. When the underlying active tab
- * is run-owned, the strip highlights the chat tab that OWNS it — the one whose
- * id equals the owning run's id — so with two Cora chats open, viewing the
- * second chat's Runs canvas keeps the second chat's pill lit (highlighting
- * "the first chat tab" was the reported split-view Runs bug). The first-chat
- * fallback remains only for run-owned tabs whose chat tab is not in the strip.
- */
+// A plan owns its workers. A docked page belongs to its host split.
+// Neither gets a separate tab in the strip or a separate shortcut.
+export function workspaceStripTabs(visibleTabs: Tab[], dockIndex = buildDockIndex(visibleTabs)): Tab[] {
+  return visibleTabs.filter((tab) =>
+    tab.kind !== "chat" && (tab.kind === "runs" || !isRunOwnedTab(tab)) && !dockIndex.has(tab.id),
+  );
+}
+
+// Workers highlight the plan they belong to. A strip with chat tabs instead
+// of plan tabs keeps the corresponding chat selected.
 export function resolveTopStripActiveId(
   effectiveActiveId: TabId | null,
   visibleTabs: readonly Tab[],
@@ -46,6 +49,8 @@ export function resolveTopStripActiveId(
   const active = visibleTabs.find((tab) => tab.id === effectiveActiveId);
   if (active && isRunOwnedTab(active)) {
     const owningRunId = runOwnedTabRunId(active);
+    const plan = topStripTabs.find((tab) => tab.kind === "runs" && tab.runId === owningRunId);
+    if (plan) return plan.id;
     const chatTab =
       (owningRunId
         ? topStripTabs.find((tab) => tab.kind === "chat" && tab.id === owningRunId)
@@ -53,4 +58,19 @@ export function resolveTopStripActiveId(
     return chatTab?.id ?? null;
   }
   return effectiveActiveId;
+}
+
+export function tabShortcutTarget(
+  visibleTabs: Tab[],
+  activeId: TabId | null,
+  position: number | "next" | "previous",
+): TabId | null {
+  const strip = workspaceStripTabs(visibleTabs).filter((tab) => !tab.group?.collapsed);
+  if (typeof position === "number") return strip[position - 1]?.id ?? null;
+  const selected = resolveTopStripActiveId(activeId, visibleTabs, strip);
+  const index = strip.findIndex((tab) => tab.id === selected);
+  if (index < 0) return (position === "next" ? strip[0] : strip.at(-1))?.id ?? null;
+  if (strip.length === 1) return null;
+  const delta = position === "next" ? 1 : -1;
+  return strip[(index + delta + strip.length) % strip.length].id;
 }

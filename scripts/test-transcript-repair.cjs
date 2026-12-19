@@ -42,6 +42,7 @@ async function main() {
     logLevel: "silent",
   });
   const {
+    claudeTranscriptHasUser,
     inspectClaudeTranscriptTail,
     repairClaudeTranscriptTail,
     REPAIR_SCAN_MAX_BYTES = 32 * 1024 * 1024,
@@ -62,6 +63,11 @@ async function main() {
 
   // ── healthy transcript: clean, newline-terminated → not repairable, no-op ──
   const healthy = write("healthy.jsonl", `${line("user", 0)}\n${line("assistant", 1)}\n`);
+  const metadata = JSON.stringify({ type: "file-history-snapshot", value: "x".repeat(115000) });
+  check("large metadata alone is not a conversation", !await claudeTranscriptHasUser(write("metadata.jsonl", metadata)));
+  check("a turn after long metadata resumes", await claudeTranscriptHasUser(write("long.jsonl", metadata + "\n" + line("user", 0))));
+  const crossing = " ".repeat(65530) + '{"type": "user"}\n';
+  check("user marker split across reads", await claudeTranscriptHasUser(write("crossing.jsonl", crossing)));
   const healthyInspect = await inspectClaudeTranscriptTail(healthy);
   check("healthy transcript not flagged repairable", healthyInspect.repairable === false);
   const healthyBefore = fs.readFileSync(healthy, "utf8");

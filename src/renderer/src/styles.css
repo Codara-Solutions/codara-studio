@@ -10,15 +10,17 @@
 
   /* Surfaces — warm-tinted neutrals (h ≈ 85, very low chroma) */
   --bg: #0e0d0b;
+  --terminal-bg: var(--bg);
   --panel: #171513;
   --panel-2: #201e1b;
   --panel-3: #292724;
 
-  /* Ink */
+  /* Even the quietest text needs 4.5:1 on the raised face (--panel-3).
+     Keep these and the panel colors in hex for workspace accent resolution. */
   --ink: #f4f3f1;
   --ink-dim: #bdbcb8;
-  --muted: #7c7a75;
-  --muted-2: #5a5853;
+  --muted: #9e9c95;
+  --muted-2: #908e88;
 
   /* Rules */
   --rule: #34332f;
@@ -92,23 +94,20 @@
   --font-size: 13px;
 
   /* Terminal panes — macOS-like rounded cards with a soft gutter */
-  --terminal-pane-radius: 14px;
+  --terminal-pane-radius: 12px;
   --terminal-pane-pad: 8px;
   --terminal-pane-gap: 3px;
 
-  /* Tab strip — rounded tops, active tab joins the content area */
+  /* Tab strip */
   --tabbar-h: 36px;
-  --tab-radius: 12px;
-  --tab-pad-x: 12px;
-  /* Tab chip height. The strip stays --tabbar-h; the chip is deliberately
-     shorter so it floats with equal breathing room above and below
-     ((36 - 28) / 2 = 4px) instead of being welded to the strip's bottom edge.
-     The ghost slot the reorder preview drops into shares this height, so the
-     placeholder and a real tab are the same object. */
+  --tab-radius: 9px;
+  --tab-selected: color-mix(in oklab, var(--ink) 14%, var(--panel));
+  --tab-pad-x: 9px;
+  /* The drag slot and every tab keep the same hit box. */
   --tab-h: 28px;
 
   /* Tab group colors, Chrome's nine. Each is the group label's text and the
-     tint of its pocket on the strip, so dark themes take the light tones (at
+     line under the group, so dark themes take the light tones (at
      least 4.5:1 on every dark panel); the light palettes swap in deep ones
      below. */
   --tab-group-grey: #dadce0;
@@ -124,9 +123,11 @@
   /* Motion */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);          /* expo-ish out  */
   --ease-out-fast: cubic-bezier(0.32, 0.72, 0, 1);     /* swift settle  */
-  --motion-fast: 120ms;
-  --motion: 200ms;
-  --motion-slow: 360ms;
+  --motion-fast: 110ms;
+  --motion: 180ms;
+  --motion-slow: 320ms;
+  --motion-lift: 275ms;
+  --ease-lift: cubic-bezier(0.25, 1.3, 0.35, 1);
 
   /* Surface treatments. Neutral-led blends use OKLab, not OKLCH. Dracula's
      low-chroma purple panels and warm near-white ink sit on opposite sides of
@@ -136,8 +137,8 @@
      workspace/status accents retain their intended chroma. */
   --hover: color-mix(in oklab, var(--ink) 5%, transparent);
   --hover-strong: color-mix(in oklab, var(--ink) 9%, transparent);
-  --focus-ring: 0 0 0 1px color-mix(in oklch, var(--accent) 70%, transparent),
-                0 0 0 3px color-mix(in oklch, var(--accent) 22%, transparent);
+  --focus-ring: 0 0 0 1px var(--accent-text),
+                0 0 0 3px color-mix(in oklab, var(--accent-text) 14%, transparent);
   --shadow-1: 0 1px 0 oklch(1 0 0 / 0.02), 0 8px 22px rgba(0, 0, 0, 0.28);
   --shadow-2: 0 1px 0 oklch(1 0 0 / 0.03), 0 18px 44px rgba(0, 0, 0, 0.36);
   --shadow-glow: 0 0 0 1px var(--accent-edge),
@@ -156,13 +157,9 @@
   --lift-hi: inset 0 1px 0 oklch(1 0 0 / 0.05);
   --well: inset 0 1px 2px oklch(0 0 0 / 0.22);
 
-  /* ── Refinement tokens (append-only) ──────────────────────────────────────
-     One radius ladder, one seam highlight, one press tint, and the
-     notification/status vocabulary, all referenced app-wide. Small controls
-     nest at 5px inside 9px popovers; surfaces sit at 7px; the active-tab seam
-     and press beat are ink-based so they re-tint per theme. */
-  --radius-control: 9px;   /* icon buttons, chips, menu items, swatches, closes */
-  --radius-surface: 14px;  /* rows, cards, bubbles, inputs, toasts */
+  /* Shape stays constant when the palette changes. */
+  --radius-control: 6px;
+  --radius-surface: 8px;
   --radius-popover: 16px;  /* every menu / dropdown / popover (the .spark-menu standard) */
   --radius-dialog: 20px;   /* Settings, the session picker */
 
@@ -189,11 +186,13 @@
                          bottom, so it never bends around a rounded corner.
                          The current row of a list is a tint, not a bar. */
   --group-surface: color-mix(in oklab, var(--ink) 4%, var(--panel));
-  --group-shadow: 0 1px 3px rgb(0 0 0 / 0.16);
+  --group-shadow: inset 0 1px 0 rgb(255 255 255 / 0.035), 0 1px 4px rgb(0 0 0 / 0.18);
   --group-hair: color-mix(in oklab, var(--ink) 9%, transparent);
   --group-veil: color-mix(in oklab, var(--ink) 4%, transparent);
   --raise-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
-  --pane-focus-edge: color-mix(in oklch, var(--accent) 45%, transparent);
+  --pane-focus-edge: color-mix(in oklab, var(--accent-text) 45%, transparent);
+  --segment-track: color-mix(in oklab, var(--bg) 88%, #000);
+  --segment-face: var(--panel-3);
   --mark-width: 3px;
   --mark-inset: 7px;
 
@@ -249,19 +248,19 @@
   --glass-blur: calc(3px * var(--glass-blur-scale, 1));
   --glass-blur-strong: calc(10px * var(--glass-blur-scale, 1));
   --glass-blur-faint: calc(3px * var(--glass-blur-scale, 1));
-  --glass-saturate: 1.7;
+  --glass-saturate: 1.4;
   /* Rim lit from the top left: a bright 1px line on the top and left edges,
      a fainter violet one on the bottom and right, and a cool hairline all
      around, painted as inset box-shadows (not a pseudo-element) so it stays
      pinned on scrollable surfaces like tall menus. */
-  --glass-edge-hi: inset 1px 1px 0 oklch(1 0 0 / 0.45), inset -1px -1px 0 oklch(0.85 0.08 280 / 0.28);
-  --glass-edge-lo: inset 0 0 0 1px oklch(0.9 0.05 220 / 0.12);
-  --glass-bloom: inset 0 0 28px oklch(0.9 0.06 250 / 0.09);
+  --glass-edge-hi: inset 1px 1px 0 oklch(1 0 0 / 0.31), inset -1px -1px 0 oklch(0.85 0.08 280 / 0.18);
+  --glass-edge-lo: inset 0 0 0 1px color-mix(in oklab, var(--ink) 8%, transparent);
+  --glass-bloom: inset 0 0 28px color-mix(in oklab, var(--ink) 6%, transparent);
   /* A diagonal glare from the lit corner, and a faint violet glint in the
      opposite one. */
   --glass-sheen: linear-gradient(135deg, oklch(1 0 0 / 0.13), transparent 32%, transparent 68%, oklch(0.8 0.1 300 / 0.07));
-  --glass-border: oklch(1 0 0 / 0.20);
-  --glass-shadow: 0 18px 48px oklch(0 0 0 / 0.42), 0 0 0 0.5px oklch(1 0 0 / 0.06);
+  --glass-border: color-mix(in oklab, var(--ink) 15%, transparent);
+  --glass-shadow: 0 18px 48px rgb(0 0 0 / 0.36), 0 3px 10px rgb(0 0 0 / 0.18);
   /* Refraction lens (SVG feDisplacementMap chain in index.html): bends the
      backdrop at the rim only, with a chromatic fringe. Kept as a token so
      surfaces can opt out. */
@@ -285,14 +284,14 @@
        --modal-scrim: the one dim behind every modal dialog, per theme, with
          glass on or off. --palette-scrim is the lighter dim behind palettes
          (Quick Open, the run switcher, search), which stay in context. */
-  --glass-bg-read: color-mix(in oklab, var(--bg) min(calc(46% * var(--glass-veil-scale, 1)), 98%), transparent);
+  --glass-bg-read: color-mix(in oklab, var(--bg) min(calc(60% * var(--glass-veil-scale, 1)), 98%), transparent);
   --glass-blur-read: calc(14px * var(--glass-blur-scale, 1));
-  --glass-saturate-read: 1.7;
-  --glass-bg-menu: color-mix(in oklab, var(--bg) min(calc(20% * var(--glass-veil-scale, 1)), 98%), transparent);
-  --glass-blur-menu: calc(6px * var(--glass-blur-scale, 1));
+  --glass-saturate-read: 1.25;
+  --glass-bg-menu: color-mix(in oklab, var(--bg) min(calc(36% * var(--glass-veil-scale, 1)), 98%), transparent);
+  --glass-blur-menu: calc(8px * var(--glass-blur-scale, 1));
   --modal-scrim: rgb(0 0 0 / 0.45);
   --palette-scrim: rgb(0 0 0 / 0.24);
-  --glass-specular: linear-gradient(135deg, oklch(1 0 0 / 0.10), transparent 35%, transparent 70%, oklch(0.8 0.1 300 / 0.06));
+  --glass-specular: linear-gradient(135deg, oklch(1 0 0 / 0.08), transparent 35%, transparent 70%, oklch(0.8 0.1 300 / 0.04));
   --glass-muted: color-mix(in oklab, var(--muted) 62%, var(--ink-dim));
   /* --glass-tone-*: a brightness step at the end of each tier's backdrop
        filter, 1 being neutral. A thin fill needs the backdrop dimmed (lifted
@@ -302,7 +301,7 @@
   --glass-tone-menu: 0.7;
   --glass-tone-read: 0.62;
   --glass-tone-panel: 0.6;
-  --glass-bg-panel: color-mix(in oklab, var(--panel-2) min(calc(42% * var(--glass-veil-scale, 1)), 98%), transparent);
+  --glass-bg-panel: color-mix(in oklab, var(--panel-2) min(calc(52% * var(--glass-veil-scale, 1)), 98%), transparent);
 }
 
 /* Light glass: higher fill opacity (thin white glass goes milky, not smoky),
@@ -312,21 +311,22 @@
 :root[data-theme-mode="light"] {
   --glass-bg-strong: color-mix(in oklab, var(--panel) min(calc(42% * var(--glass-veil-scale, 1)), 98%), transparent);
   --glass-bg-faint: color-mix(in oklab, var(--panel) min(calc(28% * var(--glass-veil-scale, 1)), 98%), transparent);
-  --glass-edge-hi: inset 1px 1px 0 oklch(1 0 0 / 0.95), inset -1px -1px 0 oklch(0.85 0.08 280 / 0.35);
-  --glass-edge-lo: inset 0 0 0 1px oklch(1 0 0 / 0.4);
-  --glass-bloom: inset 0 0 28px oklch(0.95 0.04 250 / 0.3);
+  --glass-edge-hi: inset 1px 1px 0 oklch(1 0 0 / 0.92), inset -1px -1px 0 oklch(0.85 0.08 280 / 0.16);
+  --glass-edge-lo: inset 0 0 0 1px oklch(1 0 0 / 0.35);
+  --glass-bloom: inset 0 0 28px rgb(255 255 255 / 0.28);
   --glass-sheen: linear-gradient(135deg, oklch(1 0 0 / 0.6), transparent 35%, transparent 70%, oklch(0.9 0.06 300 / 0.25));
   --glass-border: color-mix(in oklab, var(--ink) 12%, transparent);
-  --glass-shadow: 0 18px 48px oklch(0 0 0 / 0.14);
-  --glass-bg-read: color-mix(in oklab, var(--panel) min(calc(66% * var(--glass-veil-scale, 1)), 98%), transparent);
-  --glass-bg-menu: color-mix(in oklab, var(--panel) min(calc(36% * var(--glass-veil-scale, 1)), 98%), transparent);
+  --glass-shadow: 0 18px 48px color-mix(in oklab, var(--ink) 13%, transparent),
+                  0 3px 10px color-mix(in oklab, var(--ink) 7%, transparent);
+  --glass-bg-read: color-mix(in oklab, var(--panel) min(calc(74% * var(--glass-veil-scale, 1)), 98%), transparent);
+  --glass-bg-menu: color-mix(in oklab, var(--panel) min(calc(52% * var(--glass-veil-scale, 1)), 98%), transparent);
   --modal-scrim: rgb(30 28 24 / 0.18);
   --palette-scrim: rgb(30 28 24 / 0.07);
   --glass-specular: linear-gradient(135deg, oklch(1 0 0 / 0.5), transparent 40%, transparent 72%, oklch(0.9 0.06 300 / 0.2));
   --glass-tone-menu: 1.12;
   --glass-tone-read: 1.12;
   --glass-tone-panel: 1.15;
-  --glass-bg-panel: color-mix(in oklab, var(--panel) min(calc(50% * var(--glass-veil-scale, 1)), 98%), transparent);
+  --glass-bg-panel: color-mix(in oklab, var(--panel) min(calc(64% * var(--glass-veil-scale, 1)), 98%), transparent);
 }
 
 /* Soft depth on paper: a group is a lighter paper card with an ink-tinted
@@ -334,8 +334,10 @@
 :root[data-theme-mode="light"] {
   --group-surface: color-mix(in oklab, var(--panel) 55%, #fff);
   --group-veil: oklch(1 0 0 / 0.5);
-  --group-shadow: 0 1px 2px color-mix(in oklab, var(--ink) 8%, transparent);
+  --group-shadow: var(--lift-hi), 0 1px 3px color-mix(in oklab, var(--ink) 10%, transparent);
   --raise-shadow: 0 1px 4px color-mix(in oklab, var(--ink) 14%, transparent);
+  --segment-track: var(--panel-2);
+  --segment-face: var(--group-surface);
 }
 
 /* On a dark palette a group is a step lighter than the panel, so the
@@ -386,12 +388,12 @@
   --bg: #1e1e2e;
   --panel: #242437;
   --panel-2: #313244;
-  --panel-3: #45475a;
+  --panel-3: #3d3f53;
 
-  --ink: #cdd6f4;
-  --ink-dim: #bac2de;
-  --muted: #9399b2;
-  --muted-2: #6c7086;
+  --ink: #dbe2fb;
+  --ink-dim: #c1c9e6;
+  --muted: #b1b8d2;
+  --muted-2: #a7aec8;
 
   --rule: #45475a;
   --rule-strong: #585b70;
@@ -406,24 +408,24 @@
 :root[data-theme="dracula"] {
   color-scheme: dark;
 
-  --bg: #282a36;
-  --panel: #21222c;
-  --panel-2: #343746;
-  --panel-3: #44475a;
+  --bg: #242635;
+  --panel: #161821;
+  --panel-2: #35394e;
+  --panel-3: #424860;
 
-  --ink: #f8f8f2;
-  --ink-dim: #dfe0dc;
-  --muted: #a5adce;
-  --muted-2: #6272a4;
+  --ink: #f6f7fc;
+  --ink-dim: #cdd3e7;
+  --muted: #b9c0da;
+  --muted-2: #b0b8d3;
 
-  --rule: #44475a;
-  --rule-strong: #6272a4;
-  --rule-soft: #343746;
+  --rule: #41465d;
+  --rule-strong: #656e91;
+  --rule-soft: #303447;
 
-  --danger: #ff5555;
-  --ok: #50fa7b;
-  --info: #8be9fd;
-  --warn: #f1fa8c;
+  --danger: #ff7988;
+  --ok: #60d8a0;
+  --info: #8ebeff;
+  --warn: #e5ca78;
 }
 
 :root[data-theme="one-dark"] {
@@ -434,56 +436,114 @@
   --panel-2: #2c313a;
   --panel-3: #353b45;
 
-  --ink: #abb2bf;
-  --ink-dim: #9da5b4;
-  --muted: #7f848e;
-  --muted-2: #5c6370;
+  --ink: #d6dae2;
+  --ink-dim: #bcc3ce;
+  --muted: #abb3c0;
+  --muted-2: #9ea6b4;
 
   --rule: #3e4451;
   --rule-strong: #5c6370;
   --rule-soft: #2c313a;
 
-  --danger: #e06c75;
+  --danger: #eb7f88;
   --ok: #98c379;
   --info: #61afef;
   --warn: #e5c07b;
 }
 
-/* Graphite: neutral black-grey, the rails darkest and the work area one step
-   up, and one teal accent whatever the workspace colour (the workspace keeps
-   its colour on its own tile). --theme-accent is what applyWorkspaceAccent
-   uses in place of the workspace colour; only a theme with one fixed accent
-   sets it. DESIGN.md, "Soft depth, edge to edge". */
+/* Graphite reserves the stepped rail surface for workspace folders.
+   The rest of the navigation sits directly on its panel. */
 :root[data-theme="graphite"] {
   color-scheme: dark;
+  --theme-accent: #818cf0;
 
-  --theme-accent: #2aa298;
+  --bg: #181818;
+  --terminal-bg: #1c1d20;
+  --panel: #131313;
+  --panel-2: #242424;
+  --panel-3: #303030;
+  --ink: #f0f0f0;
+  --ink-dim: #bdbdbd;
+  --muted: #ababab;
+  --muted-2: #a4a4a4;
+  --ok: #74be99;
+  --danger: #ed8585;
+  --info: #85b7e5;
+  --warn: #dcaf70;
 
-  --bg: #121214;
-  --panel: #0b0b0c;
-  --panel-2: #1b1b1e;
-  --panel-3: #26262a;
-
-  --ink: #ededef;
-  --ink-dim: #b8b8be;
-  /* Both muted tiers clear 4.5:1 on every Graphite surface, --panel-3
-     included (4.64 for --muted-2). */
-  --muted: #9a9aa3;
-  --muted-2: #8e8e97;
-
-  --rule: #232326;
-  --rule-strong: #3a3a3f;
-  --rule-soft: #19191b;
-
+  --rule: #303030;
+  --rule-strong: #444444;
+  --rule-soft: #292929;
   --hover: color-mix(in oklab, var(--ink) 4%, transparent);
   --hover-strong: color-mix(in oklab, var(--ink) 7%, transparent);
-  --shadow-1: 0 8px 22px rgb(0 0 0 / 0.5);
-  --shadow-2: 0 18px 44px rgb(0 0 0 / 0.6);
 
-  /* The rails are near black, where a drop barely shows: a group's step is a
-     little larger and a faint top highlight carries its edge. */
-  --group-surface: color-mix(in oklab, var(--ink) 4.5%, var(--panel));
-  --group-shadow: inset 0 1px 0 oklch(1 0 0 / 0.04), 0 1px 3px rgb(0 0 0 / 0.5);
+  --tab-selected: #393939;
+  --group-surface: var(--panel);
+  --workspace-folder: #1e1e1e;
+  --chat-field: #353535;
+  --pane-badge: #292a2e;
+  --pane-badge-edge: #404147;
+  --pane-tools: #33343a;
+  --pane-tools-edge: #4c4e55;
+  --pane-badge-hover: #37383e;
+  --pane-focus-edge: var(--rule-strong);
+  --shadow-1: 0 3px 8px rgb(0 0 0 / 0.13);
+  --shadow-2: 0 18px 44px rgb(0 0 0 / 0.6);
+  /* These can be joined in a single comma-separated box-shadow value. */
+  --lift-hi: inset 0 0 transparent;
+  --well: inset 0 0 transparent;
+  --raise-shadow: 0 0 transparent;
+  --group-shadow: 0 0 transparent;
+}
+
+/* Keep the permanent controls on the same surface as the sidebars. */
+.spark-segmented.rail-view-switch__track {
+  border-color: transparent;
+  background: var(--panel);
+  box-shadow: none;
+}
+.rail-view-switch__track .spark-segmented-item.is-selected {
+  background: var(--panel-2);
+  box-shadow: none;
+}
+
+:root .system-meters-pill:not(:hover, [data-open]) {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+:root .catch-up__pin {
+  border-color: transparent;
+  padding-inline: 0;
+}
+:root .catch-up__pin button:not(:hover) {
+  background: transparent;
+  border-color: transparent;
+}
+:root .pane-chat-editor {
+  border-radius: 20px;
+  background: var(--chat-field, var(--panel-2));
+  box-shadow: none;
+}
+:root .pane-chat-editor:not(:focus-within) { border-color: var(--rule-strong); }
+:root .pane-chat-editor:focus-within { border-color: var(--muted-2); }
+:root .pane-chat-editor textarea::placeholder { color: var(--ink-dim); }
+:root .pane-chat-prompt {
+  border-radius: 16px;
+  background: var(--panel-3);
+}
+:root .spark-pane-controls :is(.spark-pane-agent-status, .pane-delegates summary, .spark-pane-toolbar) {
+  border-radius: var(--radius-control);
+  background: var(--pane-badge, var(--panel-2));
+  border-color: var(--pane-badge-edge, var(--rule-strong));
+  box-shadow: none;
+}
+:root .spark-pane-controls .spark-pane-toolbar {
+  background: var(--pane-tools, var(--panel-2));
+  border-color: var(--pane-tools-edge, var(--rule-strong));
+}
+:root .spark-pane-controls :is(.pane-delegates summary:hover, .pane-delegates[open] summary) {
+  background: var(--pane-badge-hover, var(--panel-3));
 }
 :root[data-theme="graphite"] :is(.settings-dialog-surface, .agent-capabilities-surface, .st-acct-picker, .st-acct-menu) {
   --st-faint: var(--muted);
@@ -507,17 +567,17 @@
 
   --ink: #211f1a;
   --ink-dim: #4a473f;
-  --muted: #7a766b;
-  --muted-2: #9c978a;
+  --muted: #58554a;
+  --muted-2: #635f54;
 
   --rule: #dcd7c9;
   --rule-strong: #c2bcab;
   --rule-soft: #ece9e0;
 
   --danger: #c0392b;
-  --ok: #4e8a3c;
+  --ok: #3e7330;
   --info: #2e6f9e;
-  --warn: #b8790a;
+  --warn: #925c07;
 
   --hover: color-mix(in oklab, var(--ink) 5%, transparent);
   --hover-strong: color-mix(in oklab, var(--ink) 9%, transparent);
@@ -538,12 +598,12 @@
   --bg: #ffffff;
   --panel: #f6f8fa;
   --panel-2: #eaeef2;
-  --panel-3: #d0d7de;
+  --panel-3: #dae0e6;
 
   --ink: #1f2328;
   --ink-dim: #424a53;
-  --muted: #656d76;
-  --muted-2: #818b98;
+  --muted: #505863;
+  --muted-2: #59626c;
 
   --rule: #d1d9e0;
   --rule-strong: #afb8c1;
@@ -573,19 +633,19 @@
   --panel-2: #f2e9e1;
   --panel-3: #e4ddd5;
 
-  --ink: #575279;
-  --ink-dim: #6e6a86;
-  --muted: #797593;
-  --muted-2: #9893a5;
+  --ink: #403b5f;
+  --ink-dim: #514d69;
+  --muted: #5b5771;
+  --muted-2: #605c74;
 
   --rule: #dfdad9;
   --rule-strong: #cecacd;
   --rule-soft: #f4ede8;
 
-  --danger: #b4637a;
-  --ok: #56949f;
+  --danger: #9c4864;
+  --ok: #336c77;
   --info: #286983;
-  --warn: #ea9d34;
+  --warn: #945812;
 
   --hover: color-mix(in oklab, var(--ink) 6%, transparent);
   --hover-strong: color-mix(in oklab, var(--ink) 10%, transparent);
@@ -605,21 +665,21 @@
   --bg: #f3f5f8;
   --panel: #e9ecf1;
   --panel-2: #dce0e8;
-  --panel-3: #ccd0da;
+  --panel-3: #d2d7e1;
 
-  --ink: #4c4f69;
-  --ink-dim: #5c5f77;
-  --muted: #6c6f85;
-  --muted-2: #8c8fa1;
+  --ink: #353951;
+  --ink-dim: #454964;
+  --muted: #50546e;
+  --muted-2: #585c72;
 
   --rule: #bcc0cc;
   --rule-strong: #acb0be;
   --rule-soft: #e6e9ef;
 
   --danger: #d20f39;
-  --ok: #40a02b;
+  --ok: #307321;
   --info: #1e66f5;
-  --warn: #df8e1d;
+  --warn: #915608;
 
   --hover: color-mix(in oklab, var(--ink) 6%, transparent);
   --hover-strong: color-mix(in oklab, var(--ink) 10%, transparent);
@@ -754,27 +814,146 @@ a { color: inherit; }
   to { stroke-dashoffset: 0; }
 }
 
-/* ── Tab strip (macOS-style) ─────────────────────────────────────────────── */
+/* Each edge follows its own scroller (including the virtual file tree).
+   An inactive timeline leaves short lists clear. */
+[data-panel-section]:has(+ [role="separator"][aria-orientation="horizontal"]) {
+  position: relative;
+  timeline-scope: --rail-scroll;
+}
+
+[data-rail-list="top"],
+[data-fs-row-count] > :first-child {
+  scroll-timeline: --rail-scroll block;
+}
+
+:is([data-panel-section="workspaces"], [data-panel-section="explorer"]):has(+ [role="separator"][aria-orientation="horizontal"])::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 18px;
+  pointer-events: none;
+  background: linear-gradient(transparent, var(--panel));
+  opacity: 0;
+  animation: rail-edge linear both;
+  animation-timeline: --rail-scroll;
+  animation-range: calc(100% - 18px) 100%;
+}
+
+@keyframes rail-edge {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+.studio-shell {
+  --left-tools: calc(30px + var(--mac-inset, 0px));
+  --right-tools: 92px;
+  position: relative;
+}
+
+.studio-shell[data-caption-buttons] {
+  --right-tools: 190px;
+}
+
+/* The corners stay put as rails fold, swap sections or become drawers.
+   Only the heading or strip directly underneath gives up that space. */
+.window-chrome {
+  position: absolute;
+  inset: 0 0 auto;
+  padding-left: var(--mac-inset, 0px);
+  height: var(--tabbar-h);
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+  user-select: none;
+}
+
+.window-chrome > * {
+  position: relative;
+  z-index: 31;
+  pointer-events: auto;
+}
+
+.window-chrome [data-titlebar-trailing] {
+  display: flex;
+}
+
+.window-caption-buttons {
+  display: flex;
+  margin-left: 8px;
+  -webkit-app-region: no-drag;
+}
+
+/* Preserve the section actions when the caption leaves little space. */
+[data-panel-section]:first-of-type .rail-heading {
+  container: rail-heading / inline-size;
+}
+
+.rail-heading-meta {
+  display: flex;
+}
+
+@container rail-heading (max-width: 180px) {
+  [data-panel-section="explorer"] .rail-heading-meta {
+    display: none;
+  }
+  .spark-section-label {
+    --heading-shrink: 1;
+  }
+}
+
+@container rail-heading (max-width: 120px) {
+  .rail-heading > button:first-child {
+    --heading-gap: 3px;
+  }
+}
+
+[data-docked-left] [data-responsive-panel="left"] [data-panel-section]:first-of-type .rail-heading,
+.studio-shell:not([data-docked-left]) :is(.spark-tabbar, .empty-window-grip) {
+  margin-left: var(--left-tools);
+}
+
+[data-docked-right] [data-responsive-panel="right"] [data-panel-section]:first-of-type .rail-heading,
+.studio-shell:not([data-docked-right]) :is(.spark-tabbar, .empty-window-grip) {
+  margin-right: var(--right-tools);
+}
+
+/* Electron consumes pointer events in drag regions. Keep a grip even
+   with overflowing tabs, and give the space back during tab reordering. */
+.empty-window-grip {
+  flex: 0 0 var(--tabbar-h);
+  -webkit-app-region: drag;
+}
+
+.window-drag {
+  flex: 1;
+  align-self: stretch;
+  -webkit-app-region: drag;
+}
+
+.spark-tabbar > .window-drag {
+  flex: 0 0 32px;
+}
+
+.spark-tabbar--drop-active .window-drag,
+.spark-tabbar:has(.spark-tabbar-scroll--reordering) .window-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Tab strip */
 .spark-tabbar {
+  container: tabbar / inline-size;
   flex: 0 0 var(--tabbar-h);
   height: var(--tabbar-h);
   display: flex;
-  /* Centred, not flex-end: tabs are floating chips inset from both edges of
-     the strip rather than panels standing on its floor. */
   align-items: center;
   gap: 8px;
   padding: 0 10px;
   background: var(--panel);
-  /* No line under the strip: the pane below is its own surface. The 1px
-     stays, transparent, so the strip keeps its height and the drop state
-     can still colour it. */
-  border-bottom: 1px solid transparent;
   position: relative;
   box-sizing: border-box;
 }
 
 .spark-tabbar--drop-active {
-  border-bottom-color: color-mix(in oklch, var(--accent) 45%, var(--rule-soft));
   box-shadow: inset 0 -1px 0 color-mix(in oklch, var(--accent) 35%, transparent);
 }
 
@@ -787,16 +966,15 @@ a { color: inherit; }
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
-  /* Full bar height with centred children: that is what gives every chip its
-     equal top/bottom inset, and it leaves the ((36 - 28) / 2 = 4px) of slack
-     the drop-target outline needs — a scroller sized exactly to the chip band
-     would clip it, since overflow-x: auto clips the cross axis too. */
+  /* Room for the curved feet at both ends of a scrolled strip. */
+  padding-inline: 8px;
+  margin-inline: -8px;
+  scroll-padding-inline: 10px;
   align-self: stretch;
   /* Containing block for the reorder ghost slot, which is positioned in strip
      CONTENT coordinates so it scrolls with the tabs. */
   position: relative;
-  /* The stacking context the tab group pockets (z-index: -1) paint in, so
-     they sit behind the tabs and in front of the bar. */
+  /* Keep the active tab and reorder preview inside the strip. */
   isolation: isolate;
 }
 
@@ -841,13 +1019,7 @@ a { color: inherit; }
   display: none;
 }
 
-/* A tab is a floating chip: rounded on all four corners, full height of the
-   chip band, and never touching the strip's edges. It used to be a panel with
-   a square bottom that merged into the content area below (negative bottom
-   margin, no bottom border, a seam highlight patching the join). Nothing
-   merges any more, so the shape is simply a chip and the active state carries
-   its emphasis the way every other selected chip does — see
-   .spark-segmented-item.is-selected: a --panel-2 face plus --lift-hi. */
+/* Keep the same border box in every state for the reorder planner. */
 .spark-tab {
   position: relative;
   display: inline-flex;
@@ -860,10 +1032,8 @@ a { color: inherit; }
   padding: 0 var(--tab-pad-x);
   border: 1px solid transparent;
   border-radius: var(--tab-radius);
-  background: color-mix(in oklab, var(--ink) 3%, var(--panel));
-  /* Inactive tabs rest a step dimmer (--muted) so the active tab clearly leads
-     by ink alone, without spending any color. */
-  color: var(--muted);
+  background: transparent;
+  color: var(--ink-dim);
   font-family: var(--font-sans);
   font-size: 12px;
   font-weight: 500;
@@ -871,39 +1041,57 @@ a { color: inherit; }
   transition:
     background var(--motion-fast) var(--ease-out),
     color var(--motion-fast) var(--ease-out),
-    box-shadow var(--motion-fast) var(--ease-out),
-    opacity var(--motion-fast) var(--ease-out);
+    box-shadow var(--motion-fast) var(--ease-out);
 }
 
 .spark-tab:hover:not(.spark-tab--active) {
-  background: color-mix(in oklab, var(--ink) 6%, var(--panel));
-  color: var(--ink-dim);
-}
-
-/* Tactile press: a momentary darker fill only. No translateY — the chips sit
-   on one centreline in a tight row, where a lifting neighbour reads as jitter
-   (and the reorder preview already owns transform on these elements).
-   Composite the full --press tint (ink 12%) over the panel so it reads a clear
-   step below the hover fill (ink 6%). */
-.spark-tab:active:not(.spark-tab--active) {
-  background: color-mix(in oklab, var(--ink) 12%, var(--panel));
+  background: color-mix(in oklab, var(--ink) 9%, var(--panel));
   color: var(--ink);
 }
 
-/* Raised chip: the --panel-2 face reads a step above the strip, a soft drop
-   (--raise-shadow) gives it its edge instead of a hairline, and --lift-hi is
-   the same 1px top highlight that lifts every other raised surface. No geometry changes between states, so
-   activating a tab never nudges its neighbours. */
+.spark-tab:active:not(.spark-tab--active) {
+  background: color-mix(in oklab, var(--ink) 14%, var(--panel));
+  color: var(--ink);
+}
+
 .spark-tab--active {
   z-index: 2;
-  background: var(--panel-2);
+  background: var(--tab-selected);
+  border-radius: var(--tab-radius) var(--tab-radius) 0 0;
   color: var(--ink);
-  border-color: transparent;
-  box-shadow: var(--lift-hi), var(--raise-shadow);
+}
+
+/* Paint into the lower inset without moving a single drag target. */
+.spark-tab--active::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: auto -9px -5px;
+  height: 8px;
+  background:
+    radial-gradient(circle at top left, transparent 7.5px, var(--tab-selected) 8px) left / 8px 8px no-repeat,
+    radial-gradient(circle at top right, transparent 7.5px, var(--tab-selected) 8px) right / 8px 8px no-repeat,
+    linear-gradient(var(--tab-selected) 0 0) bottom / calc(100% - 16px) 4px no-repeat;
+}
+
+.spark-tab:not(.spark-tab--active, :hover):has(+ .spark-tab:not(.spark-tab--active, :hover))::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  right: -3px;
+  height: 15px;
+  width: 1px;
+  background: color-mix(in oklab, var(--ink) 23%, transparent);
 }
 
 .spark-tab--dragging {
   opacity: 0.45;
+}
+
+/* Once another item takes the original space, only the native drag
+   image should show the source. Keep its layout box for hit testing. */
+.spark-tab-reorder-ghost--visible ~ .spark-tab--dragging {
+  opacity: 0;
 }
 
 .spark-tab--drop-target {
@@ -911,61 +1099,19 @@ a { color: inherit; }
   outline-offset: 1px;
 }
 
-/* Tab groups. A group is a tinted pocket around its label and its tabs, so
-   it reads as one place rather than tabs with a decoration (DESIGN.md, "Tab
-   groups"). There is no wrapper element: the label and each member paint
-   their own slice of the pocket, through the strip gap after them, so the
-   pocket follows the offsets its tabs move by during a reorder. The slices
-   sit behind the tabs in the strip's isolated stacking context. The strip
-   stays solid: the group's only floating layer is its editor. */
-.spark-tab-group-chip::before,
-.spark-tab[data-tab-group]::before {
-  content: "";
+.spark-tab-group-line {
   position: absolute;
-  z-index: -1;
-  border: 1px solid color-mix(in oklab, var(--tab-group-color) 32%, transparent);
-  border-inline-width: 0;
-  background: color-mix(in oklab, var(--tab-group-color) 10%, transparent);
+  bottom: 0;
+  z-index: 3;
+  height: 2px;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--tab-group-color) 76%, var(--panel));
   pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-out);
 }
-
-/* 1px outside the member's border box, and on through the gap after it. */
-.spark-tab[data-tab-group]::before {
-  top: -2px;
-  bottom: -2px;
-  left: -1px;
-  right: -5px;
+.spark-tabbar-scroll--reordering .spark-tab-group-line {
+  opacity: 0;
 }
-
-.spark-tab[data-tab-group][data-group-last="true"]::before {
-  border-right-width: 1px;
-  border-radius: 0 calc(var(--tab-radius) + 3px) calc(var(--tab-radius) + 3px) 0;
-}
-
-/* As a stacking context of its own, the active tab would paint its slice
-   over its face instead of behind it. Floating tabs never overlap at rest,
-   so it gives up the z-index it has outside a group. */
-.spark-tab--active[data-tab-group] {
-  z-index: auto;
-}
-
-/* Members show the pocket through their face; hover and press keep the
-   strip's ink steps on top of it. */
-.spark-tab[data-tab-group]:not(.spark-tab--active) {
-  background: transparent;
-}
-
-.spark-tab[data-tab-group]:hover:not(.spark-tab--active) {
-  background: color-mix(in oklab, var(--ink) 6%, transparent);
-}
-
-.spark-tab[data-tab-group]:active:not(.spark-tab--active) {
-  background: color-mix(in oklab, var(--ink) 12%, transparent);
-}
-
-/* Air between a pocket and the tabs beside it. The reorder planner reads the
-   strip gap as the narrowest space between neighbours, so these margins never
-   widen the hole a drag opens (tabReorder.ts, stripGap). */
 .spark-tab[data-tab-group][data-group-last="true"],
 .spark-tab-group-chip[data-collapsed="true"] {
   margin-right: 10px;
@@ -983,8 +1129,8 @@ a { color: inherit; }
   margin-left: 10px;
   padding: 0 6px 0 8px;
   border: 0;
-  border-radius: 999px;
-  background: transparent;
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--tab-group-color) 9%, transparent);
   color: var(--tab-group-color);
   font-family: var(--font-sans);
   font-size: 11.5px;
@@ -997,28 +1143,12 @@ a { color: inherit; }
     box-shadow var(--motion-fast) var(--ease-out);
 }
 
-/* The deep tones alone fall to 3.75:1 on a light pocket (orange on Rosé
+/* The deep tones alone fall to 3.75:1 on a light strip (orange on Rosé
    Pine Dawn); a share of the theme's ink keeps every label at 4.5:1. */
 :root[data-theme-mode="light"] .spark-tab-group-chip {
   color: color-mix(in oklab, var(--tab-group-color) 60%, var(--ink));
 }
 
-/* The label's slice opens the pocket: from 4px before it, as tall as the
-   members' slices, through the gap to the first member. Collapsed, it is the
-   whole pocket. */
-.spark-tab-group-chip::before {
-  top: calc((22px - var(--tab-h)) / 2 - 1px);
-  bottom: calc((22px - var(--tab-h)) / 2 - 1px);
-  left: -4px;
-  right: -4px;
-  border-left-width: 1px;
-  border-radius: calc(var(--tab-radius) + 3px) 0 0 calc(var(--tab-radius) + 3px);
-}
-
-.spark-tab-group-chip[data-collapsed="true"]::before {
-  border-right-width: 1px;
-  border-radius: calc(var(--tab-radius) + 3px);
-}
 
 .spark-tab-group-chip:hover {
   background: color-mix(in oklab, var(--tab-group-color) 14%, transparent);
@@ -1202,22 +1332,10 @@ a { color: inherit; }
   font-synthesis: style;
 }
 
-/* Preview (unpinned) editor tab: the italic label alone was too easy to miss,
-   so the whole chip signals the transient state — dashed edge, slightly
-   dimmed. Double-clicking the tab or editing the file pins it, and the chip
-   snaps to the solid resting/raised look. */
-.spark-tab[data-preview-editor="true"] {
-  border-style: dashed;
-  border-color: color-mix(in oklab, var(--ink) 24%, transparent);
-  background: transparent;
-}
-.spark-tab[data-preview-editor="true"]:hover:not(.spark-tab--active) {
-  border-color: color-mix(in oklab, var(--ink) 34%, transparent);
-}
-.spark-tab[data-preview-editor="true"].spark-tab--active {
-  border-style: dashed;
-  border-color: color-mix(in oklch, var(--accent) 55%, transparent);
-  background: color-mix(in oklch, var(--accent) 6%, var(--panel-2));
+/* Keep the temporary editor indicator clear of the group underline. */
+.spark-tab[data-preview-editor="true"] .spark-tab__label {
+  text-decoration: underline dashed var(--muted);
+  text-underline-offset: 3px;
 }
 
 /* Off-screen slides skip layout/paint entirely; `auto` remembers each slide's
@@ -1262,10 +1380,8 @@ a { color: inherit; }
   opacity: 1;
 }
 
-/* While a reorder drag is live, tabs slide to open the landing gap instead of
-   snapping into a new layout at drop time. The modifier is dropped in the same
-   commit that applies the new order, so the settle is instant — the committed
-   layout never animates backwards out of the preview offsets. */
+/* Remove the preview transforms in the same commit as the reorder.
+   useReorderMotion bridges the remaining distance with translate. */
 .spark-tabbar-scroll--reordering .spark-tab-group-chip,
 .spark-tabbar-scroll--reordering .spark-tab {
   transition:
@@ -1322,22 +1438,21 @@ a { color: inherit; }
   opacity: 1;
 }
 
-/* Rail rows and folder cards are styled inline (as the whole rail is), so an
-   inline `transition` shorthand is what wins on them — a media query or a
-   modifier class could never override it. The DURATION is therefore handed
-   down as a variable instead: the list owns it, the items read it.
-
-   At rest it is 0s, because transform on a rail item means one thing only —
-   the reorder preview — and a committed order must settle instantly rather
-   than animate backwards out of the offsets it was previewing. The modifier
-   is added for the length of a drag and dropped in the SAME commit that
-   applies the new order, so the slide is live exactly while it is wanted. */
+/* Rows and folder cards set transitions inline. Clear the preview when
+   the order commits so useReorderMotion measures the final positions.
+   A cross-folder drop leaves room for a dimmed source in the old list. */
 .spark-workspace-list {
   --ws-reorder-motion: 0s;
+  --ws-drag-opacity: .4;
+}
+
+.spark-workspace-list:has(> .spark-workspace-reorder-ghost--visible) {
+  --ws-drag-opacity: 0;
 }
 
 .spark-workspace-list--reordering {
   --ws-reorder-motion: var(--motion);
+  --ws-drag-fade: var(--motion-fast);
 }
 
 .spark-workspace-list--reordering > * {
@@ -1365,7 +1480,7 @@ a { color: inherit; }
   background: transparent;
   color: var(--muted);
   cursor: default;
-  opacity: 0;
+  opacity: .8;
   /* The tab row is draggable; its controls are not. Without this, a press that
      wobbles a pixel on the × starts a tab reorder instead of closing the tab. */
   -webkit-user-drag: none;
@@ -1427,41 +1542,71 @@ a { color: inherit; }
   color: var(--ink);
 }
 
-/* Dedicated ✦ Cora launcher just before the "+" button: same 22px steel and
-   motion as .spark-tabbar-new (it composes with that class), but pill-shaped
-   to carry its label and accent-tinted so the one branded entry point reads
-   apart from the neutral tab controls. */
-.spark-tabbar-cora {
+.spark-tabbar-session {
   flex: 0 0 auto;
   width: auto;
   gap: 5px;
   padding: 0 9px 0 7px;
   margin-right: 2px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-text);
+  height: 24px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--ink);
   font-family: var(--font-sans);
   font-size: 11px;
   font-weight: 600;
 }
 
-.spark-tabbar-cora:hover {
-  background: color-mix(in oklab, var(--accent) 18%, transparent);
-  color: var(--accent-text);
+.spark-tabbar-session:hover {
+  background: var(--panel-3);
+  border-color: color-mix(in srgb, var(--ink) 25%, var(--rule-strong));
 }
 
-.spark-tabbar-cora:active {
-  background: color-mix(in oklab, var(--accent) 26%, transparent);
-  color: var(--accent-text);
+.spark-tabbar-session:active {
+  background: color-mix(in srgb, var(--ink) 8%, var(--panel-3));
+}
+
+@container tabbar (max-width: 480px) {
+  .spark-tabbar-session span,
+  .tab-strip-automations__open .automation-label {
+    display: none;
+  }
+
+  .spark-tabbar-session {
+    margin: 0;
+    padding: 0 6px;
+  }
+}
+
+/* At high zoom a single tab can be wider than the scroll viewport.
+   Keep both the title and its close button inside the visible slot. */
+@container tabbar (max-width: 400px) {
+  .spark-tab {
+    max-width: min(200px, 100%);
+    padding-inline: 5px;
+    gap: 4px;
+  }
+  .spark-tab__label {
+    flex-shrink: 1;
+  }
+}
+
+@media (max-width: 640px) {
+  .spark-tabbar {
+    gap: 3px;
+    padding-inline: 6px;
+  }
 }
 
 .spark-tabbar-picker {
   position: absolute;
+  max-height: calc(100vh - 90px);
   top: calc(100% + 4px);
   right: 0;
   z-index: 50;
   min-width: 200px;
-  overflow: hidden;
+  overflow: auto;
   /* One popover language with .spark-menu: radius, --rule hairline, opaque
      --panel-2 face and --shadow-2 with glass off. Every picker carries
      .spark-glass, so with glass on it is the same menu glass as the rest. */
@@ -1481,31 +1626,104 @@ a { color: inherit; }
   min-height: 0;
   overflow: hidden;
   border-radius: var(--terminal-pane-radius);
-  background: var(--bg);
+  background: var(--terminal-bg);
 }
 
-/* Pane-controls pill: revealed on pane hover only. At rest it is fully hidden
-   so it never crowds the prompt's right-aligned segment (p10k prints its
-   timestamp into the exact corner the pill occupies). Focus-within keeps it
-   shown for keyboard users; data-menu-open pins it while the add-pane menu is
-   up (the pointer is over the menu, not the pane). */
-/* Solid with glass on or off: it rests on the terminal's top edge while the
-   user types, and a backdrop filter there re-sampled the xterm canvas on
-   every frame the terminal drew. No fade, so it appears at once. Opacity
-   rather than visibility, so the buttons stay in the tab order for keyboard
-   users. */
+/* The status lets selections through to the terminal or transcript. */
+.spark-pane-controls {
+  container: pane-controls / inline-size;
+  position: absolute;
+  top: 3px;
+  left: 8px;
+  right: 8px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  pointer-events: none;
+}
+.spark-pane-agent-status {
+  display: flex;
+  margin-inline-end: auto;
+  min-width: 0;
+  overflow: hidden;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--rule-soft);
+  border-radius: 8px;
+  color: var(--ink-dim);
+  background: color-mix(in oklab, var(--panel-2) 84%, transparent);
+  font: 500 11px/16px var(--font-sans);
+  white-space: nowrap;
+}
+.spark-pane-agent-status > [aria-hidden] {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.spark-pane-agent-status strong {
+  color: var(--ink);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A backdrop filter here would resample xterm on every frame. Only the
+   controls fade, independently of the pane's pointer and typing focus. */
 .spark-pane-toolbar {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 2px;
+  gap: 2px;
+  border-radius: 8px;
   background: var(--panel);
   border: 1px solid var(--rule-soft);
   box-shadow: var(--shadow-2), var(--lift-hi);
+  pointer-events: auto;
+  opacity: 0.68;
 }
-.spark-terminal-pane .spark-pane-toolbar {
-  opacity: 0;
+@media (prefers-reduced-motion: no-preference) {
+  .spark-pane-toolbar { transition: opacity var(--motion-fast) var(--ease-out); }
 }
-.spark-terminal-pane:hover .spark-pane-toolbar,
-.spark-terminal-pane .spark-pane-toolbar:focus-within,
-.spark-terminal-pane .spark-pane-toolbar[data-menu-open="true"] {
+.spark-pane-toolbar:is(:hover, :has(:focus-visible, [data-feature-tour-target]), [data-menu-open="true"]) {
   opacity: 1;
+  --pane-tools-opacity: 1;
+  --pane-tools-events: auto;
+}
+.spark-pane-tools { display: contents; }
+
+/* A second row would cover the first message in a narrow Chat split. Keep
+   both the view switch and the close button fixed as the other tools appear. */
+@container pane-controls (width < 275px) {
+  .spark-pane-agent-status { padding-inline: 5px; gap: 4px; }
+  .spark-pane-agent-status .spark-pane-state { display: none; }
+  .spark-pane-controls .pane-delegates summary { padding-inline: 4px; }
+}
+@container pane-controls (width < 400px) {
+  .spark-pane-agent-status ~ .spark-pane-toolbar .spark-pane-tools {
+    position: absolute;
+    top: 100%;
+    right: -1px;
+    display: flex;
+    width: max-content;
+    max-width: 100cqi;
+    flex-wrap: wrap;
+    gap: inherit;
+    padding: inherit;
+    background: inherit;
+    border: inherit;
+    border-radius: inherit;
+    box-shadow: inherit;
+    opacity: var(--pane-tools-opacity, 0);
+    pointer-events: var(--pane-tools-events, none);
+  }
 }
 
 .xterm-host {
@@ -1515,19 +1733,32 @@ a { color: inherit; }
   height: 100%;
   min-width: 0;
   min-height: 0;
-  padding: 4px 7px;
   overflow: hidden;
-  background: var(--bg);
+  background: var(--terminal-bg);
   font-family: var(--font-mono);
 }
 .xterm-host .xterm-viewport,
 .xterm-host .xterm {
   background: transparent !important;
 }
+.xterm-host .xterm {
+  width: 100%;
+  min-width: 0;
+}
+.xterm-host .xterm-viewport::-webkit-scrollbar { width: 8px; }
 .xterm .xterm-screen { background: transparent; }
 
 .codara-terminal-session {
+  /* FitAddon already reserves the scrollbar on the right. Keep the
+     other insets outside the measured host so every cell fits. */
+  padding: 6px 0 6px 7px;
+  background: var(--terminal-bg);
   container-type: inline-size;
+}
+
+/* Fit the first terminal row below the floating status, even on a full repaint. */
+.spark-terminal-pane:has(.spark-pane-agent-status) .codara-terminal-session {
+  padding-top: 28px;
 }
 
 /* Cora worker terminals open as observation surfaces. The veil makes the
@@ -1727,6 +1958,99 @@ a { color: inherit; }
 }
 @media (prefers-reduced-motion: reduce) {
   .spark-activity-spin { animation: none; }
+}
+
+/* A lift belongs to the item being handled. Keep the terminal, editor
+   and their scrolling content stationary, including on rapid key repeats. */
+@keyframes studio-lift {
+  from { translate: 0 3px; scale: .975; }
+  to { translate: 0 0; scale: 1; }
+}
+
+@keyframes studio-reveal {
+  from { opacity: 0; translate: 0 var(--reveal-from, 5px); scale: .99; }
+  to { opacity: 1; translate: 0 0; scale: 1; }
+}
+
+@keyframes studio-slot {
+  from { scale: .96; }
+  to { scale: 1; }
+}
+
+@keyframes studio-drawer {
+  from { opacity: .6; translate: var(--drawer-from) 0; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .spark-tab--active:not([data-link-flash]),
+  .spark-rail-row[data-active="true"] .spark-workspace-tile,
+  .spark-segmented-item.is-selected {
+    animation: studio-lift var(--motion-lift) var(--ease-lift);
+  }
+
+  /* The slot and its neighbours track quick changes of direction
+     without overshooting. The spring belongs to the release. */
+  .spark-tabbar-scroll--reordering,
+  .spark-workspace-list--reordering {
+    --motion: 165ms;
+    --ease-out-fast: cubic-bezier(.18, .72, .24, 1);
+  }
+  .spark-tab-reorder-ghost--visible,
+  .spark-workspace-reorder-ghost--visible {
+    animation: studio-slot var(--motion-lift) var(--ease-lift);
+  }
+  .workspace-folder-chevron {
+    transition: transform var(--motion) var(--ease-lift);
+  }
+
+  .session-choice .ss-mark-icon,
+  :is(.spark-icon-btn, .spark-tab__close, .spark-tabbar-session) > svg {
+    transition: scale var(--motion) var(--ease-lift);
+  }
+  .session-choice:enabled:active .ss-mark-icon,
+  :is(.spark-icon-btn, .spark-tab__close, .spark-tabbar-session):enabled:active > svg {
+    scale: .9;
+    transition-duration: 65ms;
+  }
+
+  .studio-shell [role="separator"] > [aria-hidden] {
+    transition: opacity var(--motion-fast) var(--ease-out), scale var(--motion) var(--ease-lift);
+  }
+  .studio-shell [role="separator"][aria-orientation="horizontal"]:is(:hover, :focus-visible) > [aria-hidden] {
+    scale: 1.15 1;
+  }
+  .studio-shell [role="separator"][aria-orientation="vertical"]:is(:hover, :focus-visible) > [aria-hidden] {
+    scale: 1 1.15;
+  }
+
+  .studio-shell:not([data-docked-left]) [data-responsive-panel="left"] { --drawer-from: -12px; }
+  .studio-shell:not([data-docked-right]) [data-responsive-panel="right"] { --drawer-from: 12px; }
+  .studio-shell:not([data-docked-left]) [data-responsive-panel="left"],
+  .studio-shell:not([data-docked-right]) [data-responsive-panel="right"] {
+    animation: studio-drawer var(--motion) var(--ease-out);
+  }
+
+  /* Backwards fill releases the compositing layer after entry, so glass
+     can sample the window and fixed children use the viewport again. */
+  .ss-dialog-layer > :is(.session-dialog, .ss-dialog),
+  .session-results[open] {
+    animation: studio-reveal var(--motion-lift) var(--ease-lift) backwards;
+  }
+
+  :is(.tab-strip-menu, .spark-tabbar-picker, .nc-panel, .spark-pane-controls .pane-delegates > ul) {
+    --reveal-from: -2px;
+    transform-origin: center top;
+  }
+  :is(.pane-command-menu, .pane-chat .pane-delegates > ul, .keep-awake-popover, .usage-pop, .system-activity) {
+    --reveal-from: 2px;
+    transform-origin: center bottom;
+  }
+  .tab-strip-menu, .spark-tabbar-picker, .nc-panel[role], .pane-delegates > ul,
+  .pane-command-menu, .spark-menu.keep-awake-popover, .usage-pop, .system-activity,
+  .result-request-menu, .pane-chat-notice, .pane-chat-latest {
+    animation: studio-reveal var(--motion) var(--ease-out) backwards;
+  }
 }
 
 /* ── Reduced motion ─────────────────────────────────────────────────────────
@@ -2102,8 +2426,7 @@ a { color: inherit; }
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 9px 10px;
-  border-bottom: 1px solid var(--rule-soft);
+  padding: 11px 10px;
 }
 .automation-rail__list {
   flex: 1;
@@ -2413,84 +2736,128 @@ a { color: inherit; }
   font-size: 10.5px;
   color: var(--glass-muted);
 }
-/* A docked or small window: the rail gives up width first, then the run rows
-   give up their stop badge (the dot and the sentence still carry the result). */
-/* New automation, as a sentence. The same surfaces as the page: no boxes around
-   the parts, one panel for what will happen. */
+/* A single reading column keeps the schedule and cost previews next to
+   the values that determine them, including in a docked window. */
 .automation-builder {
   --automation-danger-text: color-mix(in oklab, var(--danger) 70%, var(--ink));
-  display: flex;
+  container: automation-editor / inline-size;
   height: 100%;
   min-height: 0;
+  overflow: auto;
   background: var(--bg);
 }
 .automation-builder__main {
-  flex: 1;
-  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 18px 22px;
-  overflow: auto;
+  gap: 20px;
+  max-width: 860px;
+  margin: 0 auto;
+  padding: clamp(18px, 4cqi, 42px) clamp(14px, 4cqi, 40px);
 }
-.automation-builder__eyebrow {
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
+.automation-builder__eyebrow { font-size: 12px; color: var(--ink-dim); }
+.automation-builder__eyebrow span { margin-inline: 5px; color: var(--muted); }
+.automation-builder .automation-builder__name {
+  width: 100%; height: 38px; margin-top: -12px; padding: 0;
+  font-size: 22px; font-weight: 600; letter-spacing: -0.025em;
+  color: var(--ink); background: transparent; border: 0; box-shadow: none;
 }
-.automation-builder .automation-builder__name { max-width: 480px; height: 34px; padding: 0 12px; font-size: 14px; font-weight: 600; }
-.automation-builder__part {
+.automation-builder__task {
+  padding: 15px; border-radius: 15px; background: var(--panel-2);
+  box-shadow: inset 0 0 0 1px var(--rule-soft);
+}
+.automation-builder__task:focus-within { box-shadow: inset 0 0 0 1px var(--rule); }
+.automation-builder__task .automation-builder__prompt {
+  display: block; width: 100%; height: auto; min-height: 84px; padding: 0;
+  margin: 0 0 14px; background: transparent; border: 0; outline: 0; box-shadow: none;
+  font: inherit; font-size: 14px; line-height: 1.55; resize: vertical;
+}
+.automation-worker { display: grid; min-width: 0; gap: 9px; container: worker / inline-size; }
+.automation-worker__controls {
+  display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, .9fr);
+}
+.automation-worker .spark-select { text-align: left; text-overflow: ellipsis; height: 30px; }
+.automation-builder__task .spark-eyebrow { color: var(--ink-dim); text-transform: none; letter-spacing: normal; font-size: 11px; }
+.automation-worker__status { display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+.automation-worker__status button { flex-shrink: 0; font-size: 11.5px; height: 22px; }
+.automation-worker .automation-model-trigger { position: relative; overflow: hidden; white-space: nowrap; padding-right: 22px; }
+.automation-model-trigger::after {
+  content: ""; position: absolute; right: 9px; top: 10px; height: 5px; width: 5px;
+  border: solid var(--ink-dim); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
+.spark-menu.automation-models {
+  width: min(360px, calc(100vw - 24px)); display: flex; flex-direction: column;
+  max-height: min(420px, var(--anchored-menu-room, 45vh)); padding: 7px; gap: 5px;
+}
+.automation-models input { flex-shrink: 0; width: 100%; height: 32px; }
+.automation-models [role="listbox"] { overflow: auto; overscroll-behavior: contain; }
+.automation-models .automation-provider, .automation-models .automation-quiet { padding: 8px; font-size: 11px; color: var(--ink-dim); }
+.automation-models .automation-provider { font-weight: 600; padding-top: 12px; }
+/* A white page can sit directly below the tab strip even in dark themes. */
+html:not([data-glass="off"]) .spark-menu.tab-search,
+html:not([data-glass="off"]) .spark-tabbar-picker.spark-glass,
+html:not([data-glass="off"]) .spark-menu.automation-models,
+html:not([data-glass="off"]) .spark-menu.st-select-menu {
+  background-color: color-mix(in srgb, var(--panel-2) 85%, transparent);
+}
+.automation-google-hint {
+  padding: 8px;
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr);
-  gap: 8px 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--rule-soft);
-}
-.automation-builder__part > * { grid-column: 2; }
-.automation-builder__part h3 { grid-column: 1; grid-row: 1; margin: 0; padding-top: 6px; font-size: 11px; font-weight: 600; color: var(--muted); }
-.automation-builder__line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-  font-size: 13px;
-  color: var(--ink-dim);
-}
-.automation-builder__line b { color: var(--ink); font-weight: 600; }
-.automation-builder .automation-builder__choice { width: auto; max-width: 100%; height: 28px; font-size: 12.5px; }
-.automation-builder .automation-builder__typed { height: 28px; padding: 0 8px; font-size: 12.5px; }
-.automation-builder .automation-builder__prompt { width: 100%; max-width: 720px; height: auto; min-height: 84px; padding: 8px 10px; font-size: 13px; line-height: 1.5; resize: vertical; }
-.automation-builder__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid var(--rule-soft); }
-.automation-builder__problem { font-size: 11.5px; color: var(--automation-danger-text); }
-.automation-builder__presets { display: flex; flex-direction: column; gap: 8px; }
-.automation-builder__presets-title { font-size: 11px; font-weight: 600; color: var(--muted); }
-.automation-builder__preset-list { display: flex; flex-wrap: wrap; gap: 6px; }
-.automation-builder__preset-list .spark-btn { height: 26px; font-size: 11.5px; }
-.automation-builder__preview {
-  flex: 0 0 280px;
-  width: 280px;
-  padding: 18px 16px;
-  overflow: auto;
-  border-left: 1px solid var(--rule-soft);
-  background: var(--panel-2);
+  gap: 8px;
   font-size: 12px;
   line-height: 1.5;
-  color: var(--muted);
+  color: var(--ink-dim);
+  overflow: auto;
 }
-.automation-builder__preview h4 { margin: 14px 0 4px; font-size: 11px; font-weight: 600; color: var(--ink-dim); }
-.automation-builder__preview p { margin: 0 0 4px; }
-.automation-builder__preview b { color: var(--ink); font-weight: 600; }
+.automation-google-hint button { justify-self: start; color: var(--accent-text); }
+.automation-models [role="option"] {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 6px; width: 100%; padding: 8px;
+  text-align: left; border: 0; font: inherit; font-size: 13px; color: var(--ink); border-radius: 7px;
+  background: transparent; cursor: pointer;
+}
+.automation-models [role="option"]:is(:hover, :focus, [aria-selected="true"]) { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.automation-models [role="option"]:focus-visible { outline-offset: -2px; }
+.automation-models small { grid-column: 1; color: var(--ink-dim); font-size: 11px; }
+.automation-models :is(small, span, .automation-provider) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.automation-builder__plan { display: grid; gap: 22px; }
+.automation-builder__part { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 7px 12px; }
+.automation-builder__part > * { grid-column: 2; }
+.automation-builder__part h3 { grid-column: 1; grid-row: 1; margin: 0; padding-top: 6px; font-size: 13px; font-weight: 550; color: var(--ink); }
+.automation-builder__line, .automation-builder__line label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px; color: var(--ink-dim); }
+.automation-builder__line label { gap: 5px; }
+.automation-builder .automation-builder__choice { width: auto; max-width: 100%; height: 30px; font-size: 12.5px; }
+.automation-builder .automation-builder__typed { height: 30px; padding: 0 8px; font-size: 12.5px; }
+.automation-builder__preview { color: var(--ink-dim); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.automation-builder__preview p { margin: 0; }
+.automation-builder__preview b { font-weight: 550; color: var(--ink); }
+.automation-builder__times { display: flex; gap: 4px 12px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.automation-builder__times span { color: var(--muted); }
+.automation-builder__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 4px; }
+.automation-builder__foot .spark-btn { height: 32px; padding: 0 13px; }
+.automation-builder__problem { font-size: 12px; color: var(--ink-dim); }
 .automation-builder__preview .is-open b { color: var(--automation-danger-text); }
-.automation-builder__times { font-size: 11.5px; color: var(--ink-dim); }
-
+.automation-builder__presets { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; }
+.automation-builder__presets-title { font-size: 12px; font-weight: 550; color: var(--ink-dim); }
+.automation-builder__preset-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr)); gap: 3px 12px; }
+.automation-builder__preset-list .spark-btn {
+  height: 29px; justify-content: space-between; padding-inline: 7px; color: var(--ink-dim);
+  font-size: 12px; font-weight: 450; background: transparent; border: 0; box-shadow: none;
+}
+.automation-builder__preset-list button span { color: var(--muted); }
+.automation-builder__preset-list button:is(:hover, :focus-visible) { color: var(--ink); background: var(--panel-2); }
+@container worker (max-width: 438px) {
+  .automation-worker__controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .automation-worker__controls > label:nth-child(2) { grid-row: 2; grid-column: 1 / -1; }
+  .automation-worker__status { flex-wrap: wrap; }
+}
+@container automation-editor (max-width: 610px) {
+  .automation-builder__part { grid-template-columns: minmax(0, 1fr); }
+  .automation-builder__part > * { grid-column: 1; }
+  .automation-builder__plan { gap: 10px; }
+  .automation-builder__problem { order: -1; flex-basis: 100%; }
+}
 @container automation-page (max-width: 900px) {
-  .automation-rail { flex-basis: 264px; width: 264px; }
+  .automation-rail { flex-basis: 226px; width: 226px; }
   .automation-runs__badge { display: none; }
-  .automation-builder { flex-direction: column; overflow: auto; }
-  .automation-builder__main, .automation-builder__preview { flex: none; width: auto; overflow: visible; }
-  .automation-builder__preview { border-left: 0; border-top: 1px solid var(--rule-soft); }
 }
 
 /* ── Automations ── zero-state invitation ───────────────────────────────── */
@@ -2709,36 +3076,6 @@ a { color: inherit; }
   white-space: nowrap;
 }
 
-/* ── Composer pill bar (ported from the orchestrator-chat-bar-refactor
-   branch) ─────────────────────────────────────────────────────────────
-   The bottom row of the chat composer hosts a cluster of pills: model
-   picker, thinking-level click-to-cycle, plan/talk toggle, optional
-   fast-mode + 1M-context, and a context-budget gauge on the right. All
-   share the .composer-pill base. .composer-shell wraps the whole
-   textarea-plus-bar and grows a dashed accent border in Execute mode so
-   the user sees at a glance that workers will spawn on send. */
-
-.composer-shell {
-  border: 1px solid var(--rule-soft);
-  outline: 1px solid transparent;
-  outline-offset: 0;
-  border-radius: 20px;
-  background: color-mix(in oklab, var(--panel-2) 78%, transparent);
-  padding: 11px 12px 10px;
-  position: relative;
-  box-shadow: var(--lift-hi), var(--shadow-float);
-  /* Flex column so a short chat dock shrinks the textarea (which scrolls
-     internally) instead of overflowing the whole shell upward and clipping
-     the attachment chips off the top — see ChatComposer layout. */
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  transition:
-    border-color var(--motion-fast) var(--ease-out),
-    outline-color var(--motion-fast) var(--ease-out),
-    background var(--motion-fast) var(--ease-out);
-}
-
 /* Read by assistive tech, never painted. !important because the elements
    it hides are inline-styled. */
 .spark-sr-only {
@@ -2750,80 +3087,11 @@ a { color: inherit; }
   white-space: nowrap !important;
 }
 
-/* Cora chat header: title, then quiet status and cost pills, then the
-   copy-id button. Only the title ellipsizes. */
-.cora-header-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  max-width: 100%;
-  white-space: nowrap;
-}
-.cora-header-meta__title {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font: 600 13px/1.2 var(--font-sans);
-  color: var(--ink);
-  letter-spacing: -0.005em;
-}
-.cora-status-pill {
-  --cora-status-color: var(--muted);
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 20px;
-  padding: 0 8px 0 7px;
-  border-radius: 999px;
-  background: color-mix(in oklch, var(--cora-status-color) 11%, transparent);
-  color: var(--ink-dim);
-  font: 500 11px/1 var(--font-sans);
-  white-space: nowrap;
-}
-.cora-status-pill__dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--cora-status-color);
-  flex: 0 0 6px;
-}
-.cora-status-pill[data-tone="live"] .cora-status-pill__dot {
-  box-shadow: 0 0 6px color-mix(in oklch, var(--cora-status-color) 55%, transparent);
-  animation: spark-pulse 1.3s ease-in-out infinite;
-}
-
 /* Inter's tabular figures (the body default) also give the hyphen a fixed
    advance, which spaced out every "run-store" in prose. Chat text sets
    normal figures; times, durations and counters opt back in inline. */
-.cora-conversation,
-.cora-welcome,
-.cora-header-meta,
-.composer-shell {
+.cora-conversation {
   font-variant-numeric: normal;
-}
-
-/* Virtuoso's inline visibility:hidden holds a long chat back for 150 ms after
-   its rows have settled; list-reveal.ts decides when to drop it sooner.
-   Inherit, never visible: a retained chat is hidden by an ancestor (ChatStack,
-   the whiteboard view), and an explicit value would paint it through. */
-.cora-conversation[data-list-revealed] > [data-virtuoso-scroller] > [data-viewport-type] > [data-testid="virtuoso-item-list"] {
-  visibility: inherit !important;
-}
-.composer-context-label {
-  font-variant-numeric: tabular-nums;
-}
-
-/* A command, path or pattern inside an activity row. */
-.cora-tool-arg {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  color: var(--muted);
-}
-.cora-tool-arg--inline {
-  color: var(--ink-dim);
 }
 
 /* The header's copy-id control: a glyph at rest that names itself on hover. */
@@ -2848,98 +3116,6 @@ a { color: inherit; }
 .run-id-chip--labelled:focus-visible .run-id-chip__label {
   max-width: 90px;
   margin-left: 5px;
-  opacity: 1;
-}
-
-/* The chat composer is a plain raised surface. The glass rim and sheen made
-   its top edge the brightest line on screen. */
-.composer-shell.spark-glass--strong,
-html:not([data-glass="off"]) .composer-shell.spark-glass--strong {
-  background-color: var(--panel);
-  background-image: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  border: 1px solid var(--rule);
-  border-radius: 16px;
-  box-shadow: var(--lift-hi);
-}
-.composer-shell.spark-glass--strong:focus-within,
-html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
-  border-color: var(--rule-strong);
-}
-
-/* The conversation column's side padding. Where the minimap shows, the
-   padding grows just enough that text never runs under its marks; on a wide
-   pane the centered column already clears it and the base padding holds. */
-.cora-conversation-column {
-  padding-left: clamp(12px, 2.4vw, 20px);
-  padding-right: clamp(12px, 2.4vw, 20px);
-}
-@container (min-width: 720px) {
-  .cora-conversation-column {
-    padding-left: max(20px, calc(52px - (100cqw - 768px) / 2));
-    padding-right: max(20px, calc(52px - (100cqw - 768px) / 2));
-  }
-}
-
-/* The Cora chat's look, after T3 Code (see DESIGN.md, "Cora chat"). The line
-   that opens a turn: "Working for Ns" with a dot in the workspace colour, then
-   "Worked for Ns" in the same place, over one hairline. */
-.cora-turn-head {
-  appearance: none;
-  box-sizing: border-box;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 0 4px 8px;
-  border: none;
-  border-bottom: 1px solid var(--rule-soft);
-  background: transparent;
-  color: var(--muted);
-  font: 400 14px/1.625 var(--font-sans);
-  font-variant-numeric: tabular-nums;
-  text-align: left;
-}
-.cora-turn-head--live {
-  color: var(--ink-dim);
-}
-.cora-turn-head--live .cora-activity-icon {
-  width: auto;
-  flex: 0 0 auto;
-}
-.cora-turn-head--fold {
-  cursor: default;
-  transition: color var(--motion-fast) var(--ease-out);
-}
-.cora-turn-head--fold:hover {
-  color: var(--ink);
-}
-.cora-turn-head--fold:focus-visible {
-  outline: none;
-  border-radius: var(--radius-control, 7px);
-  box-shadow: var(--focus-ring);
-}
-.cora-turn-chevron {
-  flex: 0 0 auto;
-  transition: transform var(--motion-fast) var(--ease-out);
-}
-.cora-turn-chevron.is-open {
-  transform: rotate(90deg);
-}
-
-/* A finished call's row names what it did; the chevron only shows when the row
-   is about to be used. */
-.cora-tool-kind {
-  color: var(--muted);
-}
-.cora-live-tool .cora-caret {
-  opacity: 0;
-  transition: opacity var(--motion-fast) var(--ease-out);
-}
-.cora-live-tool:hover .cora-caret,
-.cora-live-tool:focus-within .cora-caret {
   opacity: 1;
 }
 
@@ -3013,64 +3189,6 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   background: transparent !important;
 }
 
-/* Consecutive tool calls inside a turn: one tight list, not spaced rows. */
-.cora-tool-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  margin: -2px 0;
-}
-
-/* The hover row (time, copy, undo) floats in the gap under the bubble
-   instead of reserving its height at rest; a row with a delivery state
-   (Queued, Send now, Unqueue) stays in flow and keeps only its time and copy
-   for hover. */
-.cora-user-turn {
-  position: relative;
-}
-.cora-user-turn__meta {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--motion-fast) var(--ease-out);
-}
-.cora-user-turn__meta:not(.has-status) {
-  position: absolute;
-  z-index: 2;
-  top: 100%;
-  right: 0;
-  height: 18px;
-  margin-top: 2px;
-}
-.cora-user-turn__hover-meta .cora-message-ghost-action,
-.cora-assistant-turn__meta .cora-message-ghost-action {
-  width: 20px;
-  height: 18px;
-}
-.cora-user-turn__hover-meta time,
-.cora-assistant-turn__meta time {
-  padding: 0 2px;
-}
-.cora-user-turn:hover .cora-user-turn__meta,
-.cora-user-turn:focus-within .cora-user-turn__meta,
-.cora-user-turn__meta.has-status {
-  opacity: 1;
-  pointer-events: auto;
-}
-.cora-user-turn__hover-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.cora-user-turn__meta.has-status .cora-user-turn__hover-meta {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--motion-fast) var(--ease-out);
-}
-.cora-user-turn:hover .cora-user-turn__meta.has-status .cora-user-turn__hover-meta,
-.cora-user-turn:focus-within .cora-user-turn__meta.has-status .cora-user-turn__hover-meta {
-  opacity: 1;
-  pointer-events: auto;
-}
 .cora-message-ghost-action {
   appearance: none;
   width: 22px;
@@ -3092,182 +3210,6 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
 .cora-message-ghost-action:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
-}
-
-/* Small secondary action beside a message or inside a card (Send now,
-   Unqueue, Retry). A real control: hairline edge, hover fill, focus ring. */
-.cora-chip-btn {
-  appearance: none;
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 10px;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-control, 7px);
-  background: transparent;
-  color: var(--ink-dim);
-  font: 500 11.5px/1 var(--font-sans);
-  white-space: nowrap;
-  cursor: default;
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out);
-}
-.cora-chip-btn:hover:not(:disabled) {
-  background: var(--hover);
-  border-color: var(--rule-strong);
-  color: var(--ink);
-}
-.cora-chip-btn:active:not(:disabled) {
-  background: var(--press);
-}
-.cora-chip-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-.cora-chip-btn:disabled {
-  opacity: 0.5;
-}
-.cora-chip-btn > svg {
-  color: var(--muted);
-  flex: 0 0 auto;
-}
-.cora-chip-btn:hover:not(:disabled) > svg {
-  color: inherit;
-}
-.cora-chip-btn--primary {
-  border-color: transparent;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-weight: 600;
-}
-.cora-chip-btn--primary > svg {
-  color: inherit;
-}
-.cora-chip-btn--primary:hover:not(:disabled) {
-  border-color: transparent;
-  background: color-mix(in oklab, var(--accent) 88%, var(--ink));
-  color: var(--accent-ink);
-}
-/* Same box as its siblings so a row of actions shares one height and
-   baseline; only the edge is missing until hover. */
-.cora-chip-btn--ghost {
-  border-color: transparent;
-  color: var(--muted);
-  padding: 0 8px 0 10px;
-}
-
-.cora-queued-pill {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 20px;
-  padding: 0 8px 0 7px;
-  border-radius: 999px;
-  background: color-mix(in oklab, var(--ink) 6%, transparent);
-  color: var(--ink-dim);
-  font: 500 11px/1 var(--font-sans);
-  white-space: nowrap;
-}
-.cora-queued-pill > svg {
-  color: var(--warn);
-}
-
-.cora-error-dismiss {
-  appearance: none;
-  flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
-  display: inline-grid;
-  place-items: center;
-  margin: -1px -4px -1px 0;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-control, 7px);
-  background: transparent;
-  color: inherit;
-  opacity: 0.75;
-  cursor: default;
-}
-.cora-error-dismiss:hover {
-  opacity: 1;
-  background: color-mix(in oklch, var(--danger) 16%, transparent);
-}
-.cora-error-dismiss:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-/* Find in a Cora chat. */
-.cora-find-bar {
-  position: absolute;
-  top: 10px;
-  right: 22px;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border: 1px solid var(--rule-soft);
-  border-radius: var(--radius-surface, 10px);
-  background: var(--panel-2);
-  box-shadow: var(--shadow-float);
-  font-family: var(--font-sans);
-}
-.cora-find-bar input {
-  width: 180px;
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid var(--rule-soft);
-  border-radius: var(--radius-control, 7px);
-  background: var(--bg);
-  color: var(--ink);
-  font: 12px/1 var(--font-sans);
-  outline: none;
-}
-.cora-find-bar input:focus-visible {
-  box-shadow: var(--focus-ring);
-}
-.cora-find-bar__count {
-  min-width: 58px;
-  color: var(--muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-.cora-find-bar button {
-  appearance: none;
-  width: 24px;
-  height: 24px;
-  display: inline-grid;
-  place-items: center;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-control, 7px);
-  background: transparent;
-  color: var(--ink-dim);
-  font: 600 13px/1 var(--font-sans);
-  cursor: default;
-}
-.cora-find-bar button:hover:not(:disabled) {
-  background: var(--hover);
-  color: var(--ink);
-}
-.cora-find-bar button:disabled {
-  color: var(--muted);
-  opacity: 0.6;
-}
-.cora-find-bar button:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-.cora-timeline-row.is-find-current {
-  border-radius: var(--radius-surface, 10px);
-  box-shadow: 0 0 0 2px var(--accent-edge);
 }
 
 /* Chat markdown. highlight.js token colours come from theme tokens so light
@@ -3446,628 +3388,6 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   background: color-mix(in oklch, var(--accent) 12%, transparent) !important;
 }
 
-/* A failed Cora turn or manager stage. A quiet card with a danger accent on
-   its icon and edge only; the message wraps in full and actions sit below. */
-.cora-turn-error {
-  box-sizing: border-box;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 8px 10px 10px;
-  border: none;
-  border-radius: var(--radius-surface, 10px);
-  background: color-mix(in oklch, var(--danger) 8%, transparent);
-}
-.cora-turn-error__head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.cora-turn-error__icon {
-  flex: 0 0 auto;
-  color: var(--danger);
-}
-.cora-turn-error__title {
-  min-width: 0;
-  color: var(--danger);
-  font: 500 14px/1.625 var(--font-sans);
-}
-.cora-turn-error__body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-left: 22px;
-}
-.cora-turn-error__lead {
-  color: color-mix(in oklab, var(--ink) 80%, transparent);
-  font-size: 14px;
-  line-height: 1.625;
-  overflow-wrap: anywhere;
-}
-.cora-turn-error__hint {
-  color: var(--muted);
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-.cora-turn-error__raw {
-  margin-bottom: 8px;
-  padding: 7px 9px;
-  border-radius: var(--radius-control, 7px);
-  background: color-mix(in oklab, var(--bg) 70%, transparent);
-  color: var(--muted);
-  font: 400 11px/1.5 var(--font-mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.cora-turn-error__actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin-top: 2px;
-  padding-left: 22px;
-}
-.cora-turn-error__details {
-  margin-left: 22px;
-  padding-top: 4px;
-}
-.cora-chip-btn--quiet {
-  border-color: transparent;
-  color: var(--muted);
-  padding: 0 6px 0 8px;
-}
-
-/* The one action a failure card offers (open the accounts tab). */
-.cora-failure-action {
-  appearance: none;
-  align-self: flex-start;
-  height: 26px;
-  padding: 0 12px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-control, 7px);
-  background: var(--accent);
-  color: var(--accent-ink);
-  font: 600 11.5px/1 var(--font-sans);
-  cursor: default;
-}
-.cora-failure-action:hover {
-  background: color-mix(in oklab, var(--accent) 88%, var(--ink));
-}
-.cora-failure-action:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-.cora-worker-terminal {
-  appearance: none;
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 7px 0 6px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-control, 7px);
-  background: transparent;
-  color: var(--muted);
-  font: 500 11px/1 var(--font-sans);
-  cursor: default;
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out);
-}
-.cora-worker-terminal:hover:not(:disabled) {
-  border-color: var(--rule);
-  background: var(--hover);
-  color: var(--ink);
-}
-.cora-worker-terminal:disabled {
-  color: var(--muted);
-  border-color: transparent;
-}
-.cora-worker-terminal:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-/* A worker row in a step card is one button: it goes inside the worker. The
-   "Open" affordance shows on hover and keyboard focus. */
-.cora-step-worker-open {
-  appearance: none;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 26px;
-  min-width: 0;
-  margin: 0 -6px;
-  padding: 1px 6px;
-  width: calc(100% + 12px);
-  border: none;
-  border-radius: var(--radius-control, 7px);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: default;
-  transition: background var(--motion-fast) var(--ease-out);
-}
-.cora-step-worker-open:hover {
-  background: var(--hover);
-}
-.cora-step-worker-open:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-.cora-step-worker-open__go {
-  flex: 0 0 auto;
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  color: var(--muted);
-  font: 500 11px/1 var(--font-sans);
-  opacity: 0;
-  transition: opacity var(--motion-fast) var(--ease-out);
-}
-.cora-step-worker-open:hover .cora-step-worker-open__go,
-.cora-step-worker-open:focus-visible .cora-step-worker-open__go {
-  opacity: 1;
-}
-.cora-worker-diff-file {
-  background: transparent;
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out);
-}
-
-.cora-worker-diff-file:hover {
-  background: var(--hover);
-}
-
-.cora-worker-diff-file:focus-visible {
-  background: var(--hover);
-  outline: 1px solid var(--accent);
-  outline-offset: -1px;
-}
-
-/* A direct chat's quiet line under its turn: model, changed files, Details. */
-.cora-direct-turn__file,
-.cora-direct-turn__details {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  max-width: 100%;
-  margin: 0 -4px;
-  padding: 1px 4px;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  transition: background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
-}
-.cora-direct-turn__file > span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-}
-.cora-direct-turn__file:hover,
-.cora-direct-turn__details:hover {
-  background: var(--hover);
-  color: var(--ink-dim);
-}
-.cora-direct-turn__file:focus-visible,
-.cora-direct-turn__details:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-.cora-turn {
-  position: relative;
-}
-/* Drawn in the row gap under the turn (MESSAGE_META_GAP in
-   ChatConversation.tsx reserves it), lined up with the prose's left edge. */
-.cora-assistant-turn__meta {
-  position: absolute;
-  z-index: 2;
-  left: 4px;
-  top: calc(100% + 2px);
-  height: 18px;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--motion-fast) var(--ease-out);
-}
-.cora-turn:hover .cora-assistant-turn__meta,
-.cora-turn:focus-within .cora-assistant-turn__meta {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.cora-working-dots {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 14px;
-  padding-left: 2px;
-}
-.cora-working-dots > span {
-  width: 4px;
-  height: 4px;
-  border-radius: 999px;
-  background: var(--muted);
-  opacity: 0.45;
-  animation: spark-pulse 1.2s ease-in-out infinite;
-}
-.cora-working-dots > span:nth-child(2) { animation-delay: 0.2s; }
-.cora-working-dots > span:nth-child(3) { animation-delay: 0.4s; }
-
-.cora-timeline-minimap {
-  display: none;
-}
-@container (min-width: 720px) {
-  .cora-timeline-minimap {
-    position: absolute;
-    z-index: 8;
-    top: 28px;
-    bottom: 28px;
-    /* Clear of the scroller's own bar, which must stay draggable. */
-    right: 14px;
-    width: 22px;
-    display: block;
-    opacity: 0;
-    transition: opacity var(--motion-slow) var(--ease-out);
-  }
-  [data-scrolling="true"] > .cora-timeline-minimap {
-    opacity: 0.6;
-    transition-duration: var(--motion-fast);
-  }
-  .cora-timeline-minimap:hover,
-  .cora-timeline-minimap:focus-within {
-    opacity: 1 !important;
-  }
-  .cora-timeline-minimap__rail {
-    display: none;
-  }
-  .cora-timeline-minimap__mark {
-    position: absolute;
-    right: 6px;
-    width: 8px;
-    height: 2px;
-    padding: 0;
-    transform: translateY(-50%);
-    border: 0;
-    border-radius: 999px;
-    background: var(--muted-2);
-    cursor: default;
-    transition:
-      width var(--motion-fast) var(--ease-out),
-      background var(--motion-fast) var(--ease-out);
-  }
-  .cora-timeline-minimap__mark.is-visible {
-    width: 12px;
-    background: var(--muted);
-  }
-  .cora-timeline-minimap__mark.is-active {
-    width: 16px;
-    background: var(--accent);
-  }
-  .cora-timeline-minimap__mark:focus-visible {
-    outline: none;
-    box-shadow: var(--focus-ring);
-  }
-  .cora-timeline-minimap__preview {
-    position: absolute;
-    right: 30px;
-    width: min(310px, calc(100cqw - 110px));
-    padding: 10px 12px;
-    transform: translateY(-50%);
-    border: 1px solid var(--rule-soft);
-    border-radius: 12px;
-    box-shadow: var(--shadow-float);
-    pointer-events: none;
-  }
-  .cora-timeline-minimap__preview strong,
-  .cora-timeline-minimap__preview span {
-    display: -webkit-box;
-    overflow: hidden;
-    -webkit-box-orient: vertical;
-  }
-  .cora-timeline-minimap__preview strong {
-    color: var(--ink);
-    font: 650 12px/1.4 var(--font-sans);
-    -webkit-line-clamp: 2;
-  }
-  .cora-timeline-minimap__preview span {
-    margin-top: 4px;
-    color: var(--muted);
-    font: 400 11px/1.4 var(--font-sans);
-    -webkit-line-clamp: 3;
-  }
-}
-
-/* One 14px status slot leading every activity row. */
-.cora-activity-icon {
-  --cora-activity-color: var(--muted);
-  flex: 0 0 14px;
-  width: 14px;
-  height: 14px;
-  display: inline-grid;
-  place-items: center;
-  color: var(--cora-activity-color);
-}
-.cora-activity-icon[data-state="failed"] {
-  color: var(--danger);
-}
-.cora-activity-icon__spin {
-  width: 10px;
-  height: 10px;
-  box-sizing: border-box;
-  border-radius: 999px;
-  border: 1.5px solid color-mix(in oklch, var(--accent) 24%, transparent);
-  border-top-color: var(--accent);
-}
-.cora-activity-icon__dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--cora-activity-color);
-}
-.cora-activity-icon[data-state="hollow"] .cora-activity-icon__dot {
-  width: 7px;
-  height: 7px;
-  box-sizing: border-box;
-  background: transparent;
-  border: 1.5px solid var(--cora-activity-color);
-}
-
-.cora-step-worker__failure {
-  padding: 0 6px 4px 26px;
-  color: color-mix(in oklch, var(--danger) 70%, var(--ink-dim));
-  font-size: 11.5px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-/* Scrolled up, the last lines fade into the composer edge, so the jump
-   button below sits on a quiet band instead of on top of a sentence. */
-.cora-conversation-fade {
-  position: absolute;
-  z-index: 3;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 72px;
-  background: linear-gradient(to bottom, transparent, var(--panel) 55%);
-  pointer-events: none;
-}
-.cora-conversation-topfade {
-  position: absolute;
-  z-index: 3;
-  left: 0;
-  right: 12px;
-  top: 0;
-  height: 14px;
-  background: linear-gradient(to bottom, var(--panel), transparent);
-  pointer-events: none;
-}
-
-/* Back to the newest turn: a quiet round button centered above the composer,
-   outside the text column's reading line. The accent marks only new activity. */
-.cora-jump-latest {
-  appearance: none;
-  position: absolute;
-  z-index: 4;
-  left: 50%;
-  bottom: 12px;
-  width: 30px;
-  height: 30px;
-  display: inline-grid;
-  place-items: center;
-  padding: 0;
-  transform: translateX(-50%);
-  border: 1px solid var(--rule);
-  border-radius: 999px;
-  background: var(--panel-2);
-  color: var(--ink-dim);
-  box-shadow: var(--shadow-1);
-  cursor: default;
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out);
-}
-.cora-jump-latest:hover {
-  background: var(--panel-3);
-  color: var(--ink);
-}
-.cora-jump-latest:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-.cora-jump-latest__badge {
-  position: absolute;
-  top: -1px;
-  right: -1px;
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  background: var(--accent);
-  box-shadow: 0 0 0 2px var(--panel);
-}
-
-/* ── Composer toolbar: the bottom pill row ───────────────────────────────────
-   Reads as [pills · status · actions]. The window (or a dragged split) can make
-   this row far narrower than its natural width, so it yields in a strict
-   order instead of overflowing the shell:
-   1. The hint ellipsizes away (a tip, not state), then hides.
-   2. The context gauge drops its numeric label but keeps the bar; the exact
-      numbers survive in its tooltip. Narrower still, the gauge hides.
-   3. The thinking and mode pills drop their text and keep their glyphs.
-   4. Far below any real pane width, the left cluster scrolls horizontally
-      inside the shell rather than painting across its border.
-   The action cluster never shrinks. Compressing a cluster does not shrink
-   its fixed-width buttons, it spills them past its own edge and outside the
-   shell; the only safe move is to keep actions rigid and make everything
-   else yield, with the shed order above keeping the rigid part small. */
-.composer-toolbar {
-  container-type: inline-size;
-  container-name: composer-bar;
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 5px;
-  min-width: 0;
-}
-/* Pressure valve of last resort: past every collapse step the pills scroll
-   inside the shell, so each control stays reachable and nothing ever paints
-   over the border. The scrollbar stays hidden; this is an escape hatch, not
-   an affordance. The 3px padding cancelled by the negative margin keeps
-   focus rings from being clipped by the scroll box. */
-.composer-toolbar__left {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-  padding: 3px;
-  margin: -3px;
-}
-.composer-toolbar__left::-webkit-scrollbar {
-  display: none;
-}
-/* Rigid: Send can never be pushed past the shell border because nothing can
-   compress this cluster. Pinned right even when the hint is hidden. */
-.composer-toolbar__right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 0 auto;
-  margin-left: auto;
-}
-/* First to yield: the outsized shrink factor makes the hint absorb almost
-   the whole deficit (ellipsizing continuously) before the pills give
-   anything up. min-width:0 lets it collapse all the way to nothing. */
-.composer-toolbar__hint {
-  flex: 1 1 0;
-  min-width: 0;
-  padding-left: 4px;
-  font-size: 11px;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: left;
-}
-/* The worker variant is a flex container, which makes the parent's
-   text-overflow inert: its children would be cut mid-glyph at both edges
-   instead of ellipsised. The truncation has to move onto the child that is
-   actually elastic, which is the task title. The dot and the two fixed labels
-   never shrink, so the row degrades by shortening the title. */
-/* Segments that do not fit wrap onto a second line that the fixed height
-   clips, so the row always ends on a whole segment: the tail goes first, then
-   the title, and only the headline itself ever ellipsizes. */
-.composer-toolbar__hint--worker {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-start;
-  column-gap: 5px;
-  height: 16px;
-  line-height: 16px;
-}
-.composer-toolbar__hint--worker > * {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-.composer-toolbar__hint-head {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 1 !important;
-  min-width: 0;
-  overflow: hidden;
-}
-.composer-toolbar__hint-head > :last-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* The model name is the one pill whose text has no upper bound, so its
-   wrapper is the one elastic item among the pills. The cqi cap makes the
-   truncation proportional to the row rather than one hard pixel step. The
-   pill tracks its wrapper (max-width 100%) so a squeezed wrapper truncates
-   the label instead of letting the pill paint over its neighbours. Scoped
-   with :has because the policy picker reuses .composer-model and its short
-   fixed label should stay rigid. */
-.composer-toolbar .composer-model {
-  flex: 0 0 auto;
-}
-.composer-toolbar .composer-model:has(.composer-pill-label) {
-  flex: 0 0 auto;
-  min-width: 0;
-  max-width: min(240px, 42cqi);
-}
-.composer-toolbar .composer-pill:has(> .composer-pill-label) {
-  max-width: 100%;
-  min-width: 0;
-}
-.composer-pill-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
-@container composer-bar (max-width: 560px) {
-  /* The bar alone still shows context fullness at a glance; the pill's
-     tooltip keeps the exact used/budget numbers. */
-  .composer-context-label {
-    display: none;
-  }
-}
-@container composer-bar (max-width: 470px) {
-  /* Worker activity outranks the tip but still yields to the controls. */
-  .composer-toolbar__hint--worker {
-    display: none;
-  }
-  .composer-context {
-    display: none;
-  }
-}
-@container composer-bar (max-width: 420px) {
-  /* Pills drop their text and keep their glyph, the same collapse the board
-     editor toolbar uses. Each control carries a title and aria-label, so
-     nothing loses its accessible name. */
-  .composer-toolbar .composer-thinking-label,
-  .composer-toolbar .composer-chevron {
-    display: none;
-  }
-  .composer-toolbar .composer-model:has(.composer-pill-label) {
-    flex-shrink: 1;
-    max-width: 38cqi;
-  }
-  .composer-profile-label,
-  .composer-tools-label {
-    display: none;
-  }
-}
-
 .composer-pill {
   display: inline-flex;
   align-items: center;
@@ -4100,427 +3420,8 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   border-color: var(--accent-edge);
 }
 
-.composer-model {
-  position: relative;
-}
-.composer-profile {
-  position: relative;
-  flex: 0 0 auto;
-}
-.composer-profile-trigger {
-  max-width: 150px;
-}
-/* A started chat keeps its profile, so the pill is a label there, not a menu.
-   It still opens the profile, so hover answers like any ghost control. */
-.composer-profile-trigger.is-locked {
-  border-color: transparent;
-  background: transparent;
-  color: var(--muted);
-  padding-left: 6px;
-  padding-right: 6px;
-}
-.composer-profile-trigger.is-locked:hover {
-  background: var(--hover);
-  color: var(--ink-dim);
-}
-.composer-profile-trigger.is-locked .composer-profile-glyph {
-  color: inherit;
-}
 .composer-tools-trigger {
   flex: 0 0 auto;
-}
-.composer-profile-glyph {
-  color: var(--accent-text);
-  font-size: 10px;
-}
-.composer-profile-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.composer-profile-menu {
-  width: 250px;
-  max-width: min(300px, calc(100vw - 32px));
-  max-height: 320px;
-  overflow: auto;
-  padding: 4px;
-}
-.composer-profile-option {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 8px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-control, 7px);
-  background: transparent;
-  color: var(--ink);
-  font-family: var(--font-sans);
-  text-align: left;
-  cursor: default;
-}
-.composer-profile-option:hover,
-.composer-profile-option.is-active {
-  background: var(--hover);
-}
-.composer-profile-option.is-active {
-  border-color: var(--accent-edge);
-  background: var(--accent-soft);
-}
-.composer-profile-mark {
-  width: 12px;
-  flex: 0 0 auto;
-  color: var(--accent-text);
-  text-align: center;
-}
-.composer-profile-copy {
-  display: grid;
-  min-width: 0;
-  gap: 2px;
-  font-size: 11px;
-  font-weight: 650;
-}
-.composer-profile-copy small {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 9px;
-  font-weight: 400;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.composer-profile-manage {
-  width: 100%;
-  margin-top: 4px;
-  padding: 7px 8px;
-  border: 0;
-  border-top: 1px solid var(--rule-soft);
-  background: transparent;
-  color: var(--ink-dim);
-  font-family: var(--font-sans);
-  font-size: 10px;
-  text-align: left;
-  cursor: default;
-}
-.composer-profile-manage:hover {
-  color: var(--ink);
-  background: var(--hover);
-}
-/* Positioned by AnchoredMenu (fixed, portalled to <body>), so no static
-   placement here, only size and material. */
-.composer-model-thinking-menu {
-  width: 286px;
-  max-width: calc(100vw - 32px);
-  overflow: hidden;
-  padding: 0;
-  background: var(--panel-2);
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-popover, 9px);
-  box-shadow: var(--shadow-2);
-}
-.composer-model-thinking-list {
-  max-height: 272px;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 3px 5px 5px;
-}
-.composer-model-thinking-trigger {
-  gap: 5px;
-}
-.composer-model-spark {
-  display: inline-flex;
-  flex: 0 0 auto;
-}
-.composer-model-thinking-dot {
-  color: var(--muted);
-}
-.composer-model-group + .composer-model-group {
-  margin-top: 4px;
-  padding-top: 4px;
-  border-top: 1px solid var(--rule-soft);
-}
-.composer-model-group-label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 8px 2px;
-  font-size: 9px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.composer-model-group.is-unconnected .composer-picker-row {
-  opacity: 0.55;
-}
-.composer-stop-glyph.is-stopping {
-  animation: runs-pulse 900ms ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .composer-stop-glyph.is-stopping {
-    animation: none;
-  }
-}
-.composer-model-connect {
-  appearance: none;
-  padding: 1px 6px;
-  border: 1px solid var(--accent-edge);
-  border-radius: var(--radius-control, 7px);
-  background: transparent;
-  color: var(--accent-text);
-  font: 600 9.5px/1.4 var(--font-sans);
-  letter-spacing: 0;
-  text-transform: none;
-  cursor: default;
-}
-.composer-model-connect:hover {
-  background: var(--accent-soft);
-}
-.composer-model-connect:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-.composer-picker-title {
-  padding: 9px 11px 7px;
-  border-bottom: 1px solid var(--rule-soft);
-  color: var(--ink);
-  font-size: 11px;
-  font-weight: 650;
-}
-.composer-picker-title-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.composer-picker-edit {
-  appearance: none;
-  padding: 1px 6px;
-  border: 0;
-  border-radius: var(--radius-control, 7px);
-  background: transparent;
-  color: var(--muted);
-  font: 500 10px/1.4 var(--font-sans);
-  cursor: default;
-}
-.composer-picker-edit:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-.composer-picker-edit:focus-visible,
-.composer-provider-tab:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-.composer-provider-tabs {
-  display: flex;
-  gap: 2px;
-  padding: 5px 5px 0;
-  overflow-x: auto;
-}
-.composer-provider-tab {
-  flex: 0 0 auto;
-  padding: 4px 9px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  font: 500 10.5px/1.3 var(--font-sans);
-  cursor: default;
-}
-.composer-provider-tab:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-.composer-provider-tab.is-active {
-  background: var(--accent-soft);
-  border-color: var(--accent-edge);
-  color: var(--ink);
-}
-.composer-picker-check {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 14px;
-  height: 14px;
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  color: var(--accent-ink, #fff);
-  font-size: 9px;
-}
-.composer-picker-check.is-on {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.composer-picker-title.is-substep {
-  border-top: 1px solid var(--rule-soft);
-  border-bottom: 0;
-  color: var(--muted);
-  font-size: 9px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.composer-picker-back {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 11px;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 650;
-  text-align: left;
-  cursor: default;
-}
-.composer-picker-back:hover {
-  background: var(--hover);
-}
-.composer-picker-back > span:last-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.composer-picker-row {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  text-align: left;
-  cursor: default;
-}
-.composer-picker-row:hover {
-  background: var(--hover);
-}
-.composer-picker-row.is-active {
-  background: var(--accent-soft);
-  border-color: var(--accent-edge);
-}
-.composer-picker-row > span:first-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.composer-picker-row-tail {
-  flex: 0 0 auto;
-  color: var(--muted);
-  font-size: 9px;
-}
-.composer-effort-list {
-  max-height: 260px;
-  overflow: auto;
-  padding: 0 5px 5px;
-}
-
-.composer-thinking-label {
-  white-space: nowrap;
-}
-/* Glyph-only sibling of the combined model control, sized square so fast mode
-   stays an optional modifier rather than looking like another selector. */
-.composer-fast {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border-radius: 999px;
-  background: transparent;
-  border: 1px solid var(--rule-soft);
-  color: var(--ink-dim);
-  cursor: default;
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out);
-}
-.composer-fast.is-on {
-  color: var(--accent-text);
-  background: var(--accent-soft);
-  border-color: var(--accent-edge);
-}
-.composer-fast:hover {
-  background: var(--hover-strong);
-  color: var(--ink);
-}
-.composer-fast.is-on:hover {
-  color: var(--accent-text);
-  background: var(--accent-soft);
-}
-.composer-fast:active {
-  background: var(--press);
-}
-.composer-chevron {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  margin-left: 1px;
-  color: currentColor;
-  font-family: var(--font-sans);
-  font-size: 10px;
-  line-height: 1;
-  opacity: 0.72;
-  transform: translateY(-1px);
-}
-
-.composer-menu-heading {
-  padding: 5px 8px 7px;
-  color: var(--muted);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-.composer-context {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: color-mix(in oklab, var(--ink) 4%, transparent);
-  border: 1px solid var(--rule-soft);
-  font-size: 10px;
-  color: var(--ink-dim);
-  font-family: var(--font-sans);
-}
-.composer-context-bar {
-  width: 44px;
-  height: 4px;
-  border-radius: 999px;
-  background: color-mix(in oklab, var(--ink) 6%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink) 5%, transparent);
-  overflow: hidden;
-}
-.composer-context-bar > div {
-  height: 100%;
-  background: var(--accent);
-  border-radius: inherit;
-  transition: width var(--motion-fast) var(--ease-out);
-}
-.composer-context-label {
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-/* Row badge. Fixed width, sits to the right of a menu row's label. */
-.composer-model-empty {
-  padding: 8px;
-  font-size: 11px;
-  color: var(--muted);
 }
 
 /* ════════════════════════════════════════════════════════════════════════════
@@ -4686,7 +3587,73 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
 
 /* ── Text input & select shells ──────────────────────────────────────────────
    A recessed well (--well) reading as an inset field, with an accent focus
-   edge. The select keeps native chrome but normalizes the shell. */
+   edge. Single choice menus keep native selection and keyboard handling. */
+@supports (appearance: base-select) {
+  :where(select:not([multiple], [size])),
+  :where(select:not([multiple], [size]))::picker(select) {
+    appearance: base-select;
+  }
+  :where(select:not([multiple], [size])) {
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  :where(select:not([multiple], [size]))::picker-icon {
+    content: "";
+    flex: none;
+    width: 5px;
+    height: 5px;
+    border: solid var(--ink-dim);
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-1px) rotate(45deg);
+    margin-inline: auto 2px;
+  }
+  :where(select:not([multiple], [size]))::picker(select) {
+    min-width: min(anchor-size(width), calc(100vw - 20px));
+    max-width: min(460px, calc(100vw - 20px));
+    max-height: min(360px, 46vh);
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 5px;
+    margin-block: 4px;
+    border-radius: var(--radius-popover, 12px);
+    border: 1px solid var(--rule);
+    background: var(--panel-2);
+    color: var(--ink);
+    box-shadow: var(--shadow-2);
+    font: 12.5px/1.35 var(--font-sans);
+  }
+  html:not([data-glass="off"]) :where(select:not([multiple], [size]))::picker(select) {
+    background: var(--glass-specular), color-mix(in srgb, var(--panel-2) 85%, transparent);
+    backdrop-filter: blur(var(--glass-blur-read)) saturate(var(--glass-saturate-read));
+    border-color: var(--glass-border);
+    box-shadow: var(--glass-edge-lo), var(--glass-shadow);
+  }
+  :where(select:not([multiple], [size])) option {
+    gap: 10px;
+    padding: 7px 9px;
+    border-radius: var(--radius-control, 7px);
+    cursor: pointer;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  :where(select:not([multiple], [size])) option::checkmark {
+    order: 1;
+    margin-left: auto;
+    color: var(--accent-text);
+  }
+  :where(select:not([multiple], [size])) option:checked {
+    background: color-mix(in srgb, var(--accent-text) 10%, transparent);
+  }
+  :where(select:not([multiple], [size])) option:enabled:is(:hover, :focus-visible) {
+    background: color-mix(in srgb, var(--ink) 12%, transparent);
+    outline-offset: -2px;
+  }
+}
+
 .spark-input,
 .spark-select {
   height: 26px;
@@ -4825,8 +3792,8 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
 }
 
 /* ── Segmented control ───────────────────────────────────────────────────────
-   A track of mutually-exclusive options. The track is a recessed well; the
-   selected item lifts onto a raised face with the accent text. Mark the chosen
+   A track of mutually-exclusive options. The track is a recessed well and the
+   selected item lifts onto a lighter face in both modes. Mark the chosen
    item with .is-selected and aria-pressed / role="tab" + aria-selected. */
 .spark-segmented {
   display: inline-flex;
@@ -4835,7 +3802,7 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   padding: 2px;
   border: 1px solid var(--rule-soft);
   border-radius: var(--radius-surface, 10px);
-  background: var(--bg);
+  background: var(--segment-track);
   box-shadow: var(--well);
 }
 /* Wrapping variant for narrow surfaces (e.g. the 360px node panel): the control
@@ -4877,8 +3844,12 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
 }
 .spark-segmented-item.is-selected {
   color: var(--ink);
-  background: var(--panel-2);
-  box-shadow: var(--lift-hi);
+  background: var(--segment-face);
+  box-shadow: var(--lift-hi), var(--raise-shadow);
+}
+.spark-segmented-item.is-selected:focus-visible {
+  outline: 1px solid var(--accent-text);
+  outline-offset: -1px;
 }
 .spark-segmented-item:disabled {
   opacity: 0.4;
@@ -5022,8 +3993,6 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
     border: 1px solid var(--glass-border);
     box-shadow: var(--glass-edge-hi), var(--glass-edge-lo), var(--glass-bloom), var(--glass-shadow);
   }
-  /* (spark-pane-toolbar visibility lives outside this media block — hover
-     reveal applies with glass on OR off.) */
   /* Opt-in faint frost, no lens — for one-off large/always-visible surfaces
      where refraction would read as a rendering bug. (The chrome bands
      themselves don't use this class; they ride the --chrome-* tokens above,
@@ -5096,8 +4065,10 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
      fine so they're untouched. Opaque mode (data-glass="off" / reduced
      transparency) is outside this gate and keeps its animations — no lens to
      break there. */
+  /* These dialog surfaces use plain blur above. Their entry motion can
+     run on the card, keeping the scrim and the rest of the window still. */
   html:not([data-glass="off"]) .spark-glass,
-  html:not([data-glass="off"]) .spark-glass--strong,
+  html:not([data-glass="off"]) .spark-glass--strong:not(:where(.spark-overlay-surface:is(.ss-dialog, .session-dialog, .session-results, .pane-command-menu))),
   html:not([data-glass="off"]) .spark-menu {
     animation: none !important;
   }
@@ -5146,8 +4117,8 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   html:not([data-glass="off"]) .spark-glass--strong.spark-overlay-surface {
     background-color: var(--glass-bg-read);
     background-image: var(--glass-specular);
-    -webkit-backdrop-filter: blur(var(--glass-blur-read)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
-    backdrop-filter: blur(var(--glass-blur-read)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
+    -webkit-backdrop-filter: blur(var(--glass-blur-read)) saturate(var(--glass-saturate-read)) brightness(var(--glass-tone-read));
+    backdrop-filter: blur(var(--glass-blur-read)) saturate(var(--glass-saturate-read)) brightness(var(--glass-tone-read));
     border-color: var(--glass-border);
     box-shadow: var(--glass-edge-hi), var(--glass-edge-lo), var(--glass-bloom), var(--glass-shadow);
     contain: paint;
@@ -5333,16 +4304,6 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
 .agent-capability-cell-label {
   display: none;
 }
-.agent-capability-compact-only {
-  display: none;
-}
-
-/* The tables stack well before the window's 720px floor (src/main/index.ts):
-   at 721px the content pane is only ~435px while the MCP grid needs ~442px of
-   fixed columns, gaps and padding, so the Server column would resolve to zero
-   and `contain: paint` on the row would clip the trailing columns away. 860px
-   is the first width where the grid genuinely fits — pane ~575px, leaving the
-   Server column ~133px — so that is where the wide layout starts. */
 @container capabilities (max-width: 520px) {
   /* Row internals are inline-styled, so the stacked layout has to outrank them. */
   .agent-capability-row {
@@ -5401,14 +4362,6 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
     display: none !important;
   }
   .agent-capability-row--mcp .agent-capability-cell-label {
-    display: inline;
-  }
-  /* Fixed states leave the line of switches and say themselves once under
-     the name instead. */
-  .agent-capability-row--mcp > .agent-capability-cell--fixed {
-    display: none !important;
-  }
-  .agent-capability-row--mcp .agent-capability-compact-only {
     display: inline;
   }
 }
@@ -5594,11 +4547,7 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   container-type: inline-size;
 }
 
-/* ChatStack deliberately retains every visited Cora surface. React Flow sets
-   visibility on promoted node layers, so inherited visibility alone can leak
-   those descendants over Runs/Editor tabs. aria-hidden is set in lockstep with
-   every retained wrapper; force every board paint layer off while any such
-   wrapper is hidden. */
+/* React Flow promotes nodes to visible layers, even in a hidden editor. */
 [aria-hidden="true"] .cora-whiteboard-surface,
 [aria-hidden="true"] .cora-whiteboard-surface * {
   visibility: hidden !important;
@@ -5733,40 +4682,6 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   color: var(--ink);
   border-color: var(--rule-strong);
   background: var(--hover);
-}
-
-/* Export menu — the header's Export button opens a standard .spark-menu
-   popover anchored under it. The item rules undo the shared header-button
-   styling the descendant selectors above would otherwise apply. */
-.cora-whiteboard-header__export {
-  position: relative;
-  display: inline-flex;
-}
-
-.cora-whiteboard-header__export-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  z-index: 40;
-  min-width: 150px;
-}
-
-.cora-whiteboard-header__actions .spark-menu-item {
-  height: auto;
-  padding: 5px 8px;
-  border: none;
-  border-radius: var(--radius-control, 7px);
-  background: transparent;
-  color: var(--ink);
-  font-size: 12px;
-  font-weight: 400;
-  text-align: left;
-}
-
-.cora-whiteboard-header__actions .spark-menu-item:hover {
-  border: none;
-  background: var(--hover);
-  color: var(--ink);
 }
 
 .cora-whiteboard-surface__canvas {
@@ -6598,1099 +5513,39 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   .usage-bar { animation: none; }
 }
 
-/* ── Cora Board (kanban) ─────────────────────────────────────────────────── */
-
-.spark-board {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  position: relative;
-  background: var(--bg);
-  color: var(--ink);
-  font-family: var(--font-sans);
-  font-size: 13px;
-}
-
-.spark-board__notice {
-  position: absolute;
-  top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 40;
-  padding: 6px 12px;
-  border-radius: var(--radius-surface);
-  font-size: 12px;
-  pointer-events: none;
-  white-space: nowrap;
-}
-
-.spark-board__toolbar {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  padding: 12px 16px 10px;
-}
-
-.spark-board__title {
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
-
-.spark-board__hint {
-  min-width: 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.spark-board__error {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--danger);
-  font-size: 12px;
-}
-
-/* Shared 6px status dot: lane headers, summary chips, worker chips. */
-.spark-board__dot {
-  width: 6px;
-  height: 6px;
-  flex: 0 0 auto;
-  border-radius: 999px;
-  background: var(--chip-tint, var(--lane-tint, var(--worker-tint, var(--accent))));
-}
-
-.spark-board__chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 22px;
-  padding: 0 9px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  color: var(--chip-tint, var(--accent));
-  background: color-mix(in oklch, var(--chip-tint, var(--accent)) 12%, transparent);
-  border: 1px solid color-mix(in oklch, var(--chip-tint, var(--accent)) 26%, transparent);
-}
-
-.spark-board__kbd {
-  display: inline-block;
-  padding: 1px 5px;
-  border: 1px solid var(--rule);
-  border-bottom-width: 2px;
-  border-radius: 4px;
-  font: 500 10px/1.3 var(--font-mono);
-  color: var(--ink-dim);
-  background: var(--panel-2);
-}
-
-.spark-board__kbd--on-accent {
-  border-color: color-mix(in oklab, var(--accent-ink) 30%, transparent);
-  color: var(--accent-ink);
-  background: color-mix(in oklab, var(--accent-ink) 10%, transparent);
-  opacity: 0.85;
-}
-
-.spark-board__filter {
-  display: flex;
-  /* The one part of the toolbar that gives way, so New card keeps the
-     toolbar's right padding in a narrow chat panel. */
-  flex: 0 1 240px;
-  min-width: 96px;
-  align-items: center;
-  gap: 8px;
-  height: 28px;
-  padding: 0 8px 0 10px;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-control);
-  background: var(--panel);
-  color: var(--muted);
-  transition: border-color var(--motion-fast) var(--ease-out);
-}
-
-.spark-board__filter:focus-within {
-  border-color: color-mix(in oklch, var(--accent) 45%, var(--rule));
-}
-
-.spark-board__filter input {
-  flex: 1;
-  min-width: 0;
-  appearance: none;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--ink);
-  font-family: var(--font-sans);
-  font-size: 12px;
-}
-
-.spark-board__filter input::placeholder {
-  color: var(--muted);
-}
-
-/* Primary action: the one filled teal button on the board. */
-.spark-board__new {
-  appearance: none;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 28px;
-  padding: 0 12px;
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-control);
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-family: var(--font-sans);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: default;
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    opacity var(--motion-fast) var(--ease-out);
-}
-
-.spark-board__new:not(:disabled):hover {
-  background: color-mix(in oklch, var(--accent) 90%, var(--ink));
-}
-
-.spark-board__new:disabled {
-  opacity: 0.45;
-}
-
-/* Lanes: open columns separated by whitespace and a hairline at the head,
-   not boxes inside the board box. Five fit 1440 with Done folded. */
-.spark-board__lanes {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  gap: 10px;
-  padding: 10px 16px 12px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  align-items: stretch;
-}
-
-/* A lane is a shallow well the cards sit in: a faint ink tint and a hairline
-   so the column reads as a surface on every theme, not as loose text on the
-   page background. Cards (panel) sit one step lighter inside it. */
-.spark-board-lane {
-  flex: 1 1 0;
-  min-width: 236px;
-  max-width: 380px;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  border: 1px solid transparent;
-  border-radius: var(--radius-surface);
-  /* Recessed, not washed: a deeper cut of the page's own background (OKLab
-     keeps the theme's hue), so cards rise out of the lane and the lane never
-     reads as a grey slab. */
-  background: color-mix(in oklab, var(--bg) 78%, oklch(0 0 0));
-  box-shadow: inset 0 1px 3px oklch(0 0 0 / 0.28), inset 0 0 0 1px oklch(0 0 0 / 0.12);
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out);
-}
-
-/* On bright paper the deep cut turned every lane into a mid-grey slab. A
-   lane there is a step under the page with a hairline edge instead. */
-:root[data-theme-mode="light"] .spark-board-lane {
-  background: color-mix(in oklab, var(--ink) 5.5%, var(--bg));
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink) 8%, transparent);
-}
-/* Light board: cards are near-white sheets on the one lane tone, and the
-   tinted chips and card actions write their label in a darkened tint. A
-   pale tint on its own 12% wash measured about 2:1. */
-:root[data-theme-mode="light"] .spark-board-card {
-  background: color-mix(in oklab, white 72%, var(--bg));
-}
-:root[data-theme-mode="light"] .spark-board__chip {
-  color: color-mix(in oklch, var(--chip-tint, var(--accent)) 58%, black);
-}
-:root[data-theme-mode="light"] .spark-board-qa:not(.spark-board-qa--filled):not(.spark-board-qa--plain) {
-  color: color-mix(in oklch, var(--qa-tint, var(--ink-dim)) 58%, black);
-}
-
-.spark-board-lane__head {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 34px;
-  padding: 0 6px 0 12px;
-  border-bottom: 1px solid color-mix(in oklab, var(--ink) 6%, transparent);
-  transition: border-color var(--motion-fast) var(--ease-out);
-}
-
-.spark-board-lane__dot {
-  box-shadow: 0 0 7px color-mix(in oklch, var(--lane-tint, var(--accent)) 45%, transparent);
-}
-
-.spark-board-lane__name {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: var(--ink-dim);
-  white-space: nowrap;
-}
-
-.spark-board-lane[data-board-lane="blocked"] .spark-board-lane__name,
-.spark-board-lane[data-board-lane="blocked"] .spark-board-lane__count {
-  color: var(--warn);
-}
-
-.spark-board-lane__count {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.spark-board-lane__body {
-  flex: 1;
-  min-height: 40px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 8px 6px 8px;
-}
-
-/* Drop highlight in the LANE'S own tint, so which lane will take the card is
-   readable in peripheral vision mid-drag. */
-.spark-board-lane--drop {
-  background: color-mix(in oklch, var(--lane-tint, var(--accent)) 6%, transparent);
-  border-color: color-mix(in oklch, var(--lane-tint, var(--accent)) 45%, transparent);
-}
-
-.spark-board-lane--drop .spark-board-lane__head {
-  border-bottom-color: color-mix(in oklch, var(--lane-tint, var(--accent)) 55%, transparent);
-}
-
-.spark-board-lane__empty {
-  flex: 0 0 auto;
-  padding: 14px 10px 6px;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-  text-align: left;
-}
-
-.spark-board-lane__drophint {
-  flex: 0 0 auto;
-  padding: 8px 10px;
-  color: var(--lane-tint, var(--accent));
-  font-size: 12px;
-  font-weight: 500;
-}
-
-/* Done, folded: a 44px rail that still takes drops. */
-.spark-board-rail {
-  flex: 0 0 44px;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 5px 0 12px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-surface);
-  background: color-mix(in oklab, var(--bg) 78%, oklch(0 0 0));
-  box-shadow: inset 0 1px 3px oklch(0 0 0 / 0.28), inset 0 0 0 1px oklch(0 0 0 / 0.12);
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out);
-}
-
-.spark-board-rail__spacer {
-  flex: 0 0 22px;
-}
-
-.spark-board-rail__label {
-  writing-mode: vertical-rl;
-  transform: rotate(180deg);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: var(--muted);
-}
-
-.spark-board-rail--drop {
-  background: color-mix(in oklch, var(--lane-tint, var(--accent)) 8%, transparent);
-  border-color: color-mix(in oklch, var(--lane-tint, var(--accent)) 45%, transparent);
-}
-
-.spark-board-card {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px 11px;
-  border: 1px solid color-mix(in oklab, var(--ink) 7%, var(--panel));
-  border-radius: var(--radius-surface);
-  background: var(--panel, var(--bg));
-  box-shadow: var(--shadow-1), var(--lift-hi);
-  cursor: grab;
-  outline: none;
-  transition:
-    transform var(--motion-fast) var(--ease-out),
-    box-shadow var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out),
-    opacity var(--motion-fast) var(--ease-out);
-}
-
-.spark-board-card:hover {
-  border-color: color-mix(in oklab, var(--ink) 18%, var(--rule));
-  box-shadow: var(--shadow-2);
-}
-
-.spark-board-card:focus-visible {
-  border-color: var(--accent);
-  box-shadow: var(--focus-ring), var(--shadow-1);
-}
-
-.spark-board-card:active {
-  cursor: grabbing;
-}
-
-.spark-board-card--running {
-  border-color: color-mix(in oklch, var(--info) 30%, var(--rule-soft));
-}
-
-.spark-board-card--blocked {
-  border-color: color-mix(in oklch, var(--warn) 40%, var(--rule-soft));
-  box-shadow: var(--shadow-1), 0 0 0 1px color-mix(in oklch, var(--warn) 14%, transparent);
-}
-
-.spark-board-card--failed {
-  border-color: color-mix(in oklch, var(--danger) 35%, var(--rule-soft));
-}
-
-.spark-board-card--done {
-  opacity: 0.72;
-  box-shadow: none;
-}
-
-.spark-board-card--done .spark-board-card__title {
-  color: var(--ink-dim);
-}
-
-/* The drag source stays in place, dimmed and dashed — the browser's drag
-   image is the moving copy. */
-.spark-board-card--dragging {
-  opacity: 0.45;
-  border-style: dashed;
-  box-shadow: none;
-}
-
-.spark-board-card__title {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--ink);
-  overflow-wrap: anywhere;
-  text-wrap: pretty;
-}
-
-.spark-board-card__title > svg {
-  margin-top: 2px;
-}
-
-.spark-board-card__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-  min-height: 18px;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-/* Card actions that wrap onto their own line keep to the card's right
-   edge, where they sit when the line fits. */
-.spark-board-card__meta > button:first-of-type {
-  margin-left: auto;
-}
-
-.spark-board-card__mono {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.spark-board-card__nextup {
-  color: var(--accent-text);
-  font-weight: 600;
-}
-
-.spark-board-card__actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-/* The question Cora is waiting on, on the card face. */
-.spark-board-card__question {
-  display: flex;
-  gap: 8px;
-  padding: 9px 10px;
-  border-radius: 8px;
-  background: color-mix(in oklch, var(--warn) 7%, transparent);
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--ink-dim);
-  overflow-wrap: anywhere;
-}
-
-.spark-board-card__failure {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--danger);
-  overflow-wrap: anywhere;
-}
-
-/* Attached images: a row of thumbnails, each a button that opens the
-   lightbox. */
-.spark-board-card__images {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.spark-board-thumb {
-  appearance: none;
-  position: relative;
-  width: 64px;
-  height: 46px;
-  padding: 0;
-  overflow: hidden;
-  border: 1px solid var(--rule);
-  border-radius: 6px;
-  background: var(--panel-3);
-  color: var(--muted);
-  cursor: zoom-in;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: border-color var(--motion-fast) var(--ease-out);
-}
-
-.spark-board-thumb:hover {
-  border-color: var(--rule-strong);
-}
-
-.spark-board-thumb img {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-
-.spark-board-thumb--lg {
-  width: 96px;
-  height: 70px;
-  border-radius: 8px;
-}
-
-.spark-board-thumb--more {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-dim);
-  cursor: default;
-}
-
-.spark-board-thumb__missing {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 100%;
-  color: var(--muted-2);
-}
-
-/* Worker chip: the card's "assignee". */
-.spark-board-worker {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 20px;
-  padding: 0 8px 0 7px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in oklch, var(--worker-tint, var(--info)) 35%, transparent);
-  background: color-mix(in oklab, var(--panel) 70%, transparent);
-  font: 600 10px/1 var(--font-mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ink-dim);
-  white-space: nowrap;
-}
-
-.spark-board-worker .spark-board__dot {
-  background: var(--worker-tint, var(--info));
-}
-
-.spark-board-worker .spark-board-pulse {
-  box-shadow: 0 0 8px var(--worker-tint, var(--info));
-}
-
-/* Card action: a 24px button tinted to the lane the card would move TO
-   (Queue, Done, Retry) or plain (Terminal). */
-.spark-board-qa {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 10px;
-  border-radius: var(--radius-control);
-  border: 1px solid color-mix(in oklch, var(--qa-tint, var(--rule-strong)) 32%, transparent);
-  background: color-mix(in oklch, var(--qa-tint, var(--ink)) 8%, transparent);
-  color: var(--qa-tint, var(--ink-dim));
-  font-family: var(--font-sans);
-  font-size: 11.5px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: default;
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out),
-    opacity var(--motion-fast) var(--ease-out);
-}
-
-.spark-board-qa:not(:disabled):hover {
-  background: color-mix(in oklch, var(--qa-tint, var(--ink)) 16%, transparent);
-  border-color: color-mix(in oklch, var(--qa-tint, var(--rule-strong)) 50%, transparent);
-}
-
-.spark-board-qa:disabled {
-  opacity: 0.45;
-}
-
-.spark-board-qa--plain {
-  border-color: var(--rule);
-  background: color-mix(in oklab, var(--ink) 4%, var(--panel));
-  color: var(--ink-dim);
-}
-
-.spark-board-qa--filled {
-  background: var(--qa-tint, var(--accent));
-  border-color: var(--qa-tint, var(--accent));
-  color: var(--accent-ink);
-}
-
-.spark-board-qa--filled:not(:disabled):hover {
-  background: color-mix(in oklch, var(--qa-tint, var(--accent)) 88%, var(--ink));
-}
-
-/* Insertion line: grows out from the middle so a fast drag reads as the line
-   snapping to the slot, not popping. */
-.spark-board-dropline {
-  flex: 0 0 auto;
-  height: 2px;
-  margin: 0 4px;
-  border-radius: 1px;
-  background: var(--lane-tint, var(--accent));
-  box-shadow: 0 0 8px color-mix(in oklch, var(--lane-tint, var(--accent)) 55%, transparent);
-  animation: spark-board-dropline-in 120ms var(--ease-out) both;
-}
-
-@keyframes spark-board-dropline-in {
-  from { transform: scaleX(0.35); opacity: 0.4; }
-  to   { transform: scaleX(1); opacity: 1; }
-}
-
-/* Soft breathing dot on live chips. */
-.spark-board-pulse {
-  animation: spark-board-pulse 1.6s ease-in-out infinite;
-}
-
-@keyframes spark-board-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
-}
-
-/* "+ New card" trigger: a quiet full-width ghost row at the foot of a lane. */
-.spark-board-add {
-  appearance: none;
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  height: 30px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  font-family: var(--font-sans);
-  font-size: 12px;
-  font-weight: 500;
-  padding: 0 10px;
-  text-align: left;
-  cursor: default;
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out);
-}
-
-.spark-board-add:hover {
-  background: var(--hover);
-  color: var(--ink-dim);
-}
-
-.spark-board__footer {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  height: 30px;
-  padding: 0 16px;
-  border-top: 1px solid var(--rule-soft);
-  color: var(--muted);
-  font-size: 11px;
-  background: var(--panel);
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-.spark-board__footer > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.spark-board__footer-link {
-  appearance: none;
-  border: none;
-  background: transparent;
-  padding: 0;
-  color: var(--ink-dim);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  cursor: default;
-}
-
-.spark-board__footer-link:hover {
-  color: var(--ink);
-}
-
-/* Side panel: compose / view / edit one card. Anchored right, over a scrim
-   that closes it; the board stays visible so context is never lost. */
-.spark-board-scrim {
-  position: absolute;
-  inset: 0;
-  z-index: 30;
-  background: color-mix(in oklab, var(--bg) 45%, transparent);
-  animation: spark-fade-in var(--motion-fast) var(--ease-out) both;
-}
-
-.spark-board-panel {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(600px, 100%);
-  display: flex;
-  flex-direction: column;
-  background: var(--panel);
-  border-left: 1px solid var(--rule);
-  box-shadow: var(--shadow-2);
-  outline: none;
-  animation: spark-board-panel-in var(--motion) var(--ease-out) both;
-}
-
-@keyframes spark-board-panel-in {
-  from { transform: translateX(24px); opacity: 0; }
-  to   { transform: translateX(0); opacity: 1; }
-}
-
-.spark-board-form,
-.spark-board-detail {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.spark-board-form--dragover {
-  box-shadow: inset 0 0 0 2px color-mix(in oklch, var(--accent) 55%, transparent);
-}
-
-.spark-board-panel__head {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 48px;
-  padding: 0 12px 0 18px;
-  border-bottom: 1px solid var(--rule-soft);
-}
-
-.spark-board-panel__eyebrow {
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  font-weight: 600;
-  text-transform: uppercase;
-  color: var(--ink-dim);
-}
-
-.spark-board-panel__esc {
-  font-size: 11px;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.spark-board-panel__body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
-  padding: 20px 18px;
-  overflow-y: auto;
-}
-
-.spark-board-panel__foot {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 18px;
-  border-top: 1px solid var(--rule-soft);
-  background: color-mix(in oklab, var(--ink) 2%, var(--panel));
-}
-
-.spark-board-panel__foot--hints {
-  gap: 14px;
-  padding: 10px 18px;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.spark-board-panel__foot--hints > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.spark-board-panel__foot .spark-board__new {
-  height: 30px;
-  padding: 0 14px;
-}
-
-.spark-board-form__queue {
-  height: 30px;
-  color: var(--accent-text);
-  border-color: color-mix(in oklch, var(--accent) 35%, var(--rule));
-}
-
-.spark-board-form__cancel {
-  height: 30px;
-  border-color: transparent;
-  background: transparent;
-  box-shadow: none;
-  color: var(--ink-dim);
-}
-
-/* Lane picker in the compose head: a native select dressed as a chip. */
-.spark-board-select {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 24px;
-  padding: 0 8px 0 9px;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-control);
-  background: color-mix(in oklab, var(--ink) 4%, var(--panel));
-  color: var(--ink);
-  font-size: 11.5px;
-  font-weight: 500;
-  box-shadow: var(--lift-hi);
-}
-
-.spark-board-select select {
-  appearance: none;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  padding: 0;
-  cursor: default;
-}
-
-.spark-board-select > svg {
-  color: var(--muted);
-}
-
-.spark-board-form__title {
-  appearance: none;
-  width: 100%;
-  border: none;
-  border-bottom: 1px solid var(--rule);
-  outline: none;
-  background: transparent;
-  color: var(--ink);
-  font-family: var(--font-sans);
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.35;
-  padding: 4px 0 8px;
-  resize: none;
-  overflow: hidden;
-  transition: border-color var(--motion-fast) var(--ease-out);
-}
-
-.spark-board-form__title:focus {
-  border-bottom-color: var(--accent);
-}
-
-.spark-board-form__title::placeholder,
-.spark-board-form__desc::placeholder {
-  color: var(--muted);
-  font-weight: 500;
-}
-
-.spark-board-form__field {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.spark-board-form__label {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--muted);
-  letter-spacing: 0.02em;
-}
-
-.spark-board-form__desc {
-  appearance: none;
-  width: 100%;
-  min-height: 190px;
-  padding: 12px 14px;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-surface);
-  outline: none;
-  background: var(--bg);
-  color: var(--ink);
-  font-family: var(--font-sans);
-  font-size: 13px;
-  line-height: 1.55;
-  resize: vertical;
-  transition: border-color var(--motion-fast) var(--ease-out);
-}
-
-.spark-board-form__desc:focus {
-  border-color: color-mix(in oklch, var(--accent) 45%, var(--rule));
-}
-
-.spark-board-form__help {
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.spark-board-form__images {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  align-items: stretch;
-}
-
-.spark-board-form__image {
-  position: relative;
-  display: inline-flex;
-}
-
-.spark-board-form__remove {
-  appearance: none;
-  position: absolute;
-  top: -6px;
-  right: -6px;
-  width: 18px;
-  height: 18px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 1px solid var(--rule);
-  border-radius: 999px;
-  background: var(--panel-2);
-  color: var(--muted);
-  cursor: default;
-}
-
-.spark-board-form__remove:hover {
-  color: var(--danger);
-  border-color: color-mix(in oklch, var(--danger) 40%, var(--rule));
-}
-
-.spark-board-form__drop {
-  flex: 1;
-  min-width: 160px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 70px;
-  border: 1px dashed var(--rule-strong);
-  border-radius: 8px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.spark-board-form__drop--busy {
-  color: var(--accent-text);
-  border-color: color-mix(in oklch, var(--accent) 45%, transparent);
-}
-
-.spark-board-detail__title {
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.35;
-  color: var(--ink);
-  overflow-wrap: anywhere;
-  text-wrap: pretty;
-}
-
-.spark-board-detail__question {
-  font-size: 13px;
-}
-
-.spark-board-detail__rows {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.spark-board-detail__row {
-  display: grid;
-  grid-template-columns: 110px minmax(0, 1fr);
-  gap: 10px;
-  align-items: center;
-  min-height: 26px;
-  font-size: 12.5px;
-  color: var(--ink-dim);
-}
-
-.spark-board-detail__row > span:first-child {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--muted);
-}
-
-.spark-board-detail__actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.spark-board-detail__prose {
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--ink-dim);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-/* Lightbox: one image at a time over the board, arrow keys to step. */
-.spark-board-lightbox {
-  position: absolute;
-  inset: 0;
-  z-index: 50;
-  display: flex;
-  flex-direction: column;
-  background: color-mix(in oklab, var(--bg) 88%, transparent);
-  outline: none;
-  animation: spark-fade-in var(--motion-fast) var(--ease-out) both;
-}
-
-.spark-board-lightbox__bar {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 40px;
-  padding: 0 12px 0 16px;
-  border-bottom: 1px solid var(--rule-soft);
-  background: color-mix(in oklab, var(--panel) 80%, transparent);
-}
-
-.spark-board-lightbox__stage {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 20px;
-}
-
-.spark-board-lightbox__stage img {
-  max-width: 100%;
-  max-height: 100%;
-  border-radius: 6px;
-  border: 1px solid var(--rule);
-  box-shadow: var(--shadow-2);
-}
-
-.spark-board-lightbox__nav {
-  appearance: none;
-  flex: 0 0 auto;
-  width: 36px;
-  height: 36px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 1px solid var(--rule);
-  border-radius: 999px;
-  background: var(--panel-2);
-  color: var(--ink-dim);
-  cursor: default;
-}
-
-.spark-board-lightbox__nav:hover {
-  background: var(--panel-3);
-  color: var(--ink);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spark-board-dropline { animation: none; }
-  .spark-board-pulse { animation: none; }
-  .spark-board-panel,
-  .spark-board-scrim,
-  .spark-board-lightbox { animation: none; }
-}
-
 /* Title-bar system activity. Three quiet live dials share one glass capsule;
    the expanded surface keeps the numbers legible without making the 30px
    chrome itself busy. */
+[data-status-field] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 14px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+@media (max-width: 1320px) {
+  [data-status-field="SHELL"], [data-status-field="OS"] { display: none; }
+}
+
+@media (max-width: 1100px) {
+  [data-status-field="PATH"] { display: none; }
+}
+
+@media (max-width: 960px) {
+  [data-status-field="BRANCH"] { display: none; }
+  [data-status-field="WORKSPACE"] { padding: 0 7px; }
+  [data-status-field="WORKSPACE"] > :first-child { display: none; }
+  .studio-status .status-chip__label { display: none; }
+  .studio-status .status-chip__value {
+    max-width: 21ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
 .system-meters-root {
   position: relative;
   display: flex;
@@ -7815,10 +5670,11 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   }
 }
 
-@media (max-width: 960px) {
-  .system-meters-root {
-    display: none;
-  }
+@media (max-width: 700px) {
+  .studio-status .status-chip__label { display: inline; }
+  .studio-status .status-chip__value { display: none; }
+  .system-meter-mini-label, .system-meter-mini-value { display: none; }
+  .system-meter-mini { min-width: 16px; }
 }
 
 /* Docked panes: a preview/editor/chat tab borrowing a cell in a terminal
@@ -8078,6 +5934,49 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   .spark-workspace-switch-hud.is-leaving {
     opacity: 0;
   }
+}
+
+.spark-section-label,
+.spark-workspace-folder-label {
+  font-size: 12px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  text-transform: none;
+}
+.spark-workspace-folder {
+  --group-shadow: none;
+}
+.spark-workspace-folder[data-workspace-group-id=""] {
+  --group-surface: var(--panel);
+}
+.spark-workspace-folder:not([data-workspace-group-id=""]),
+.agent-inbox__shelf {
+  --group-surface: var(--workspace-folder, color-mix(in oklab, var(--ink) 5%, var(--panel)));
+}
+:root[data-theme-mode="light"] :is(.spark-workspace-folder:not([data-workspace-group-id=""]), .agent-inbox__shelf) {
+  --group-surface: color-mix(in oklab, var(--panel) 30%, white);
+}
+.spark-workspace-folder-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: color-mix(in oklab, var(--folder-ink, var(--ink-dim)) 68%, var(--ink-dim));
+}
+.spark-workspace-tile,
+.agent-inbox__workspace svg {
+  color: var(--folder-ink, var(--tile-color, var(--tile-accent)));
+  background: transparent;
+}
+.spark-workspace-tile:not([data-selected], [data-editing]),
+.agent-inbox__workspace:not([data-selected]) svg {
+  color: color-mix(in oklab, var(--folder-ink, var(--tile-color, var(--tile-accent))) 75%, var(--ink-dim));
+}
+:root[data-selected-icon-only] .spark-workspace-tile:not([data-selected], [data-editing]),
+:root[data-selected-icon-only] .agent-inbox__workspace:not([data-selected]) svg {
+  color: var(--muted);
+}
+.spark-workspace-tile[data-editing] {
+  color: var(--tile-ink);
+  background: var(--tile-accent);
 }
 
 /* ── Workspace rail icon tile ────────────────────────────────────────────────
@@ -9212,9 +7111,13 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   font-family: var(--font-mono);
   font-size: 11.5px;
 }
-.st-select-option__label {
-  flex: none;
+.st-select-menu :is(.st-select-option__label, .st-select__detail) {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+.st-select-tick { margin-left: auto; color: var(--accent-text); }
 .st-select-trigger.is-open,
 .st-select-trigger:focus-visible {
   outline: none;
@@ -9236,20 +7139,22 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
 .st-select__chevron.is-open {
   transform: rotate(180deg);
 }
-.st-select-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 20;
+.spark-menu.st-select-menu {
+  --st-faint: var(--ink-dim);
+  --st-line: var(--rule-soft);
+  min-width: min(max(180px, var(--anchored-trigger-width, 0px)), calc(100vw - 16px));
+  width: max-content;
+  max-width: min(440px, calc(100vw - 16px));
   display: flex;
   flex-direction: column;
   gap: 1px;
-  max-height: 300px;
+  max-height: min(340px, var(--anchored-menu-room, 45vh));
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .st-select-menu .spark-menu-item {
-  min-height: 28px;
+  flex-shrink: 0;
+  min-height: 30px;
   font-size: 12.5px;
 }
 .st-select-menu__group {
@@ -9408,6 +7313,7 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
 .st-empty__action {
   margin-top: 8px;
 }
+.st-card > .st-loading { padding-inline: var(--st-row-x); }
 .st-loading {
   padding: 18px 0;
   color: var(--st-faint);
@@ -10625,13 +8531,13 @@ button.st-list__row:hover,
 
 .nc-panel {
   position: fixed;
-  top: 34px;
+  top: calc(var(--tabbar-h) + 4px);
   right: 8px;
   z-index: 1300;
   display: flex;
   flex-direction: column;
-  width: min(412px, calc(100vw - 16px));
-  max-height: min(760px, calc(100vh - 46px));
+  width: min(448px, calc(100vw - 16px));
+  max-height: min(760px, calc(100vh - var(--tabbar-h) - 16px));
   border: 1px solid var(--rule);
   border-radius: var(--radius-popover, 12px);
   background: var(--panel-2);
@@ -10693,7 +8599,7 @@ button.st-list__row:hover,
 
 .nc-head {
   flex: 0 0 auto;
-  padding: 10px 10px 0 14px;
+  padding: 11px 14px 0;
   border-bottom: 1px solid var(--rule-soft);
 }
 .nc-head-row {
@@ -10703,7 +8609,7 @@ button.st-list__row:hover,
   min-height: 24px;
 }
 .nc-heading {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 650;
   letter-spacing: 0.005em;
   color: var(--ink);
@@ -10734,24 +8640,66 @@ button.st-list__row:hover,
 .nc-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .nc-btn svg { flex: 0 0 auto; }
 
+.nc-search {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  margin-top: 9px;
+  padding: 0 7px 0 9px;
+  height: 31px;
+  color: var(--muted);
+  background: color-mix(in oklab, var(--bg) 42%, transparent);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control, 7px);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.nc-search:focus-within {
+  color: var(--ink-dim);
+  border-color: var(--accent-edge);
+  box-shadow: var(--focus-ring);
+}
+.nc-search input {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 400 12px var(--font-sans);
+}
+.nc-search input:focus-visible { outline: none; box-shadow: none; }
+.nc-search input::placeholder { color: var(--muted); }
+.nc-search input::-webkit-search-cancel-button { display: none; }
+.nc-search .nc-btn { padding: 0 6px; margin-right: -4px; }
+.nc-search kbd {
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 0 5px;
+  font: 11px/16px var(--font-mono);
+}
+.nc-search:focus-within kbd { visibility: hidden; }
 .nc-filters {
   display: flex;
   align-items: center;
   gap: 2px;
-  margin-top: 8px;
+  margin: 4px 0 0 -8px;
 }
+.nc-filters [role="tablist"] { display: flex; gap: 3px; }
 .nc-filter {
   appearance: none;
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 30px;
+  height: 34px;
   padding: 0 8px;
   border: none;
   background: transparent;
   color: var(--muted);
-  font: 550 11.5px var(--font-sans);
+  font: 550 12px var(--font-sans);
+  white-space: nowrap;
   cursor: default;
   transition: color var(--motion-fast) var(--ease-out);
 }
@@ -10786,6 +8734,18 @@ button.st-list__row:hover,
   background: color-mix(in oklch, var(--warn) 22%, transparent);
   color: color-mix(in oklch, var(--warn) 80%, var(--ink));
 }
+.nc-filter[data-tone="failed"] .nc-filter-count {
+  background: var(--danger-soft);
+  color: color-mix(in oklch, var(--danger) 78%, var(--ink));
+}
+@media (max-width: 455px) {
+  .nc-filter { padding: 0 5px; gap: 3px; }
+  .nc-filters [role="tablist"] { gap: 0; }
+  .nc-filter-count { padding: 0 3px; }
+  .nc-btn-note { display: none; }
+  .nc-head-row { flex-wrap: wrap; }
+  .nc-filters { flex-wrap: wrap; padding-left: 4px; }
+}
 .nc-seg {
   display: inline-flex;
   padding: 2px;
@@ -10819,6 +8779,7 @@ button.st-list__row:hover,
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-padding-top: 34px;
   padding: 0 6px 6px;
   outline: none;
 }
@@ -10837,7 +8798,7 @@ button.st-list__row:hover,
   align-items: center;
   gap: 7px;
   margin: 0 -6px;
-  padding: 9px 14px 5px;
+  padding: 11px 15px 6px;
   background: var(--panel-2);
   color: var(--muted);
   font-size: 10.5px;
@@ -10845,6 +8806,8 @@ button.st-list__row:hover,
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
+.nc-section-head > span:first-of-type:not(.nc-ws-dot),
+.nc-section-head .nc-ws-dot + span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nc-section[data-tone="needs-you"] .nc-section-head { color: color-mix(in oklch, var(--warn) 78%, var(--ink)); }
 .nc-section-head[data-workspace="true"] { text-transform: none; letter-spacing: 0.01em; font-size: 11.5px; color: var(--ink-dim); }
 .nc-section-count {
@@ -10901,6 +8864,10 @@ button.st-list__row:hover,
   contain-intrinsic-size: auto 66px;
   transition: background var(--motion-fast) var(--ease-out);
 }
+.nc-row[data-waiting] .nc-body { -webkit-line-clamp: 4; color: var(--ink); }
+.nc-row[data-waiting] .nc-primary { height: 23px; }
+.nc-meta:has(.nc-primary) .nc-meta-ws { flex-shrink: 1; }
+.nc-meta:has(.nc-primary) .nc-tag { flex-shrink: 1; }
 .nc-row:hover { background: var(--hover); }
 .nc-row:focus-visible { background: var(--hover); box-shadow: var(--focus-ring); }
 /* A pinned question is marked by its rule, its icon and its dot. A tint on
@@ -10969,6 +8936,7 @@ button.st-list__row:hover,
 }
 
 .nc-main { flex: 1 1 auto; min-width: 0; }
+.nc-main mark { color: var(--ink); background: var(--accent-soft); border-radius: 2px; }
 .nc-line1 {
   display: flex;
   align-items: baseline;
@@ -11051,6 +9019,7 @@ button.st-list__row:hover,
   font-weight: 550;
 }
 .nc-row[data-unread="false"] .nc-meta-ws { color: var(--muted); }
+.nc-meta-ws > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .nc-meta-sep { flex: 0 0 auto; opacity: 0.6; }
 .nc-tag {
   flex: 0 0 auto;
@@ -11466,6 +9435,8 @@ button.st-list__row:hover,
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: 25vh;
+  overflow: auto;
   padding: 9px 12px 10px 14px;
   border-top: 1px solid var(--rule-soft);
 }
@@ -11515,7 +9486,7 @@ button.st-list__row:hover,
 .nc-switch[aria-checked="true"]::after { transform: translateX(12px); background: color-mix(in oklab, var(--bg) 92%, var(--accent)); }
 .nc-switch:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-/* ── Usage in the title bar ───────────────────────────────────────────────
+/* ── Usage in the status bar ───────────────────────────────────────────────
    One hairline per provider (UsageMeters.tsx) and the panel it opens
    (UsagePanel.tsx). DESIGN.md, "Usage in the title bar": grey while fine,
    colour only when a limit runs out before it resets. The panel is

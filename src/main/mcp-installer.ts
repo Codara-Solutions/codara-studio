@@ -236,7 +236,7 @@ function buildServerEnv(): Record<string, string> {
 // Codara get no codara-studio server, and the opt-in global install skips
 // them. An explicit install clears the mark.
 const OPT_OUT_FILE = "builtin-mcp.json";
-const BUILTIN_RUNTIMES: readonly SparkBuiltinRuntime[] = ["claude", "codex", "grok"];
+const BUILTIN_RUNTIMES: readonly SparkBuiltinRuntime[] = ["claude", "codex", "grok", "pi"];
 let optOutWrite: Promise<void> = Promise.resolve();
 
 function optOutPath(): string {
@@ -1099,12 +1099,32 @@ function builtinMeta(): SparkBuiltinMeta[] {
     {
       id: "codara-studio",
       serverName: SERVER_NAME,
-      summary: "Drive the preview tab, open agent terminals, and orchestrate workers",
-      detail:
-        "Codara's built-in MCP server. Codara passes it to every agent session it starts (Claude Code, Codex, Grok and Cora), so agents can click, type, snapshot, screenshot and run JS against the exact browser tab you see, and open and drive agent-owned terminal tabs. Agents without MCP support reach the same tools from a Codara terminal with `cora tool`. In Execute and Automation runs the same server also exposes the orchestration tools that spawn and steer Cora workers, ask you clarifying questions, mark runs complete, and build and run automations (looms). Your own CLI configuration is not changed.",
+      summary: "Preview pages, open terminals and message agents in your workspace",
+      detail: "Studio connects Claude, Codex, Grok and Pi at launch. Pi uses Studio’s bundled MCP extension. Antigravity reads its own user settings, so adding it also enables Studio tools outside this app.",
       tools: builtinToolNames(),
     },
   ];
+}
+
+function antigravityConfigPath(): string {
+  return join(homedir(), ".gemini", "config", "mcp_config.json");
+}
+
+function antigravityStatus(available: boolean): SparkBuiltinRuntimeStatus {
+  const configPath = antigravityConfigPath();
+  if (!available) return { state: "unavailable", configPath };
+  try {
+    const server = JSON.parse(readFileSync(configPath, "utf8")).mcpServers?.[SERVER_NAME];
+    if (server && !isSparkManaged(server)) return { state: "user-managed", configPath };
+    return { state: server && !server.disabled ? "installed" : "available", configPath };
+  } catch (error) {
+    return { state: (error as NodeJS.ErrnoException).code === "ENOENT" ? "available" : "unavailable", configPath };
+  }
+}
+
+async function setAntigravityBuiltin(install: boolean): Promise<SparkBuiltinActionResult> {
+  const agy = await import("./antigravity-mcp");
+  return agy.setAntigravityBuiltin(antigravityConfigPath(), install, GLOBAL_MCP_INSTALL);
 }
 
 function injectionState(
@@ -1125,6 +1145,8 @@ export async function getSparkBuiltinStatus(input: {
   claudeRuntimeAvailable: boolean;
   codexRuntimeAvailable: boolean;
   grokRuntimeAvailable?: boolean;
+  piRuntimeAvailable?: boolean;
+  antigravityRuntimeAvailable?: boolean;
 }): Promise<SparkBuiltinMcpStatus[]> {
   const optedOut = readSparkBuiltinOptOuts();
   return builtinMeta().map((meta) => ({
@@ -1137,6 +1159,8 @@ export async function getSparkBuiltinStatus(input: {
     claude: injectionState("claude", input.claudeRuntimeAvailable, optedOut),
     codex: injectionState("codex", input.codexRuntimeAvailable, optedOut),
     grok: injectionState("grok", Boolean(input.grokRuntimeAvailable), optedOut),
+    pi: injectionState("pi", Boolean(input.piRuntimeAvailable), optedOut),
+    antigravity: antigravityStatus(Boolean(input.antigravityRuntimeAvailable)),
   }));
 }
 
@@ -1151,7 +1175,9 @@ export async function installSparkBuiltin(
   options: SparkBuiltinSwitchOptions = {},
 ): Promise<SparkBuiltinActionResult> {
   try {
+    if (runtime === "antigravity") return await setAntigravityBuiltin(true);
     await setSparkBuiltinOptOut(runtime, false);
+    if (runtime === "pi") return { ok: true };
     if (!options.otherApps || (await globalInstallBlockedReason())) return { ok: true };
     const outcome =
       runtime === "claude"
@@ -1174,7 +1200,9 @@ export async function uninstallSparkBuiltin(
   options: SparkBuiltinSwitchOptions = {},
 ): Promise<SparkBuiltinActionResult> {
   try {
+    if (runtime === "antigravity") return await setAntigravityBuiltin(false);
     await setSparkBuiltinOptOut(runtime, true);
+    if (runtime === "pi") return { ok: true };
     if (!options.otherApps) return { ok: true };
     return runtime === "claude"
       ? await uninstallManagedClaudeServer(SERVER_NAME)

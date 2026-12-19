@@ -37,7 +37,7 @@ import { buildBindingTable, commandHint } from "../shortcuts/bindings";
 import { initVimGlobals, vimHandlersExtension } from "./editor-cm/vim";
 import { languageLabel, resolveLanguage } from "./editor-cm/languageResolver";
 import { useDocument } from "./editor-cm/useDocument";
-import { EDITOR_REVEAL_EVENT, revealOffset, takeEditorReveal } from "./editor-cm/reveal";
+import { EDITOR_REVEAL_EVENT, requestedEditorMode, revealOffset, takeEditorReveal } from "./editor-cm/reveal";
 import {
   inlineCompletion,
   type InlineAutocompleteStatus,
@@ -289,7 +289,11 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     isCsv ? "csv" : isMarkdown ? "markdown" : toggleKind ? "markup" : "other",
     markupOpenMode ?? preferences.markupOpenMode,
   );
-  const [viewMode, setViewModeState] = useState<ViewMode>(() => viewMemory.read()?.mode ?? defaultMode);
+  const [revealRequest, setRevealRequest] = useState(0);
+  const requestedMode = useMemo(() => requestedEditorMode(path), [path, revealRequest]);
+  const [viewMode, setViewModeState] = useState<ViewMode>(() =>
+    requestedMode ?? viewMemory.read()?.mode ?? defaultMode,
+  );
   const viewModeRef = useRef(viewMode);
   viewModeRef.current = viewMode;
   const setViewMode = useCallback(
@@ -314,9 +318,6 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   const controlsStore = useMemo(() => createViewerControlsStore(), []);
   const paneRef = useRef<HTMLDivElement>(null);
   const viewButtonRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    setViewModeState(viewMemory.read()?.mode ?? defaultMode);
-  }, [path, defaultMode, viewMemory]);
   // The Markdown preview's outline (View, Outline), kept on the tab like its mode.
   const [outlineOn, setOutlineOn] = useState(() => viewMemory.read()?.outline === true);
   useEffect(() => {
@@ -660,7 +661,6 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   // A link to path:line opens the file and asks for that line. The view
   // mounts a frame or two after the document is ready, so the reveal waits
   // for it instead of being dropped.
-  const [revealRequest, setRevealRequest] = useState(0);
   useEffect(() => {
     const onReveal = (event: Event) => {
       if ((event as CustomEvent<{ path?: string }>).detail?.path === path) {
@@ -670,6 +670,15 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     window.addEventListener(EDITOR_REVEAL_EVENT, onReveal);
     return () => window.removeEventListener(EDITOR_REVEAL_EVENT, onReveal);
   }, [path]);
+  // An explicit presentation is temporary. Keep the saved view and any
+  // in-progress edit intact, even when the file is already open.
+  useEffect(() => {
+    if (requestedMode === "preview") {
+      if (requestedEditorMode(path) === "preview") takeEditorReveal(path);
+      if (dirty) return;
+    }
+    setViewModeState(requestedMode ?? viewMemory.read()?.mode ?? defaultMode);
+  }, [path, defaultMode, viewMemory, revealRequest, requestedMode]);
   // It also waits for the restore of the saved scroll to start (cmViews; the
   // restore's effect runs before this one), so the stop below always ends it
   // and the linked line wins over the place saved on the tab.
@@ -828,6 +837,10 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     fullscreen: fullscreenOffered ? fullscreen : null,
     wrap: codeVisible ? { on: wrapOn, chord: wrapChord } : null,
     outline: isMarkdown && previewVisible ? outlineOn : null,
+    readingStyle: isMarkdown && previewVisible ? {
+      value: preferences.markdownStyle,
+      set: style => void setPreference("markdownStyle", style),
+    } : undefined,
     // A page over SSH has no preview to show at other widths.
     responsive: htmlResponsiveOffered ? responsiveOn : null,
     findChord: FIND_CHORD,
@@ -1051,7 +1064,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         )}
         {doc.status === "ready" && isMarkdown && secretKnown && viewMode === "preview" && (
           <Suspense fallback={null}>
-            <MarkdownPreview key={path} text={doc.content} basePath={path} outline={outlineOn} />
+            <MarkdownPreview key={path} text={doc.content} basePath={path} outline={outlineOn} readingStyle={preferences.markdownStyle} />
           </Suspense>
         )}
         {doc.status === "ready" && isCsv && secretKnown && (

@@ -1,0 +1,41 @@
+name: Workspace platforms
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/workspace-platforms.yml"
+      - "src/main/windows-workspace-caller.ts"
+      - "src/main/session-relay/caller-peer.ts"
+      - "src/main/project-catalog.ts"
+      - "src/main/workspace-action.ts"
+      - "src/renderer/src/components/rail/workspaceAction.ts"
+      - "scripts/test-workspace-caller.cjs"
+      - "scripts/test-project-catalog.cjs"
+      - "scripts/test-rail-family-moves.cjs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workspace-platforms-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  workspace:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node scripts/test-workspace-caller.cjs
+      - run: node scripts/test-project-catalog.cjs
+      - run: node scripts/test-rail-family-moves.cjs

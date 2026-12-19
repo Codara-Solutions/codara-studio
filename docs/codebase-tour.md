@@ -499,11 +499,17 @@ takes `user@host:port` (port 1 to 65535).
   marked sections. Inside a container `/proc` describes the host, so
   cgroup v2's `cpu.max` and `memory.max` win when set, and CPU share comes
   from `cpu.stat` usage over wall time. This computer reads Node's `os`.
-- **Where.** With the preference on, the Add pane menu shows a Where row: the
-  pane's own machine, this computer when the pane is on another one, and
-  every other connected machine (`components/machines/whereChoices.ts`). A
-  new pane opens in the folder of a workspace already on the chosen machine,
-  else that user's home.
+- **Where.** Add pane and Machines → New tab offer connected hosts. Pick or browse to an exact
+  folder and pin it for new panes from this workspace. The picker checks the
+  host's tools and reports login hints without reading credentials. It checks
+  the branch and uncommitted changes again before launch. Suggestions require
+  a matching Git origin and CLI, then use the pin, login hints and load.
+  An unavailable pin stays visible. No other folder is substituted.
+- **Reconnect.** Settings, Machines can open a detached Studio tmux session
+  from another computer. Its name, start time and absence of attached clients
+  are checked on that host. Closing this second tab leaves the session alive.
+  For hosts using Tailscale SSH, the host form offers tailnet authentication
+  without local keys or passwords. Host key checks still apply.
 - **Host keys.** With the preference on, a key Studio has not stored is
   trusted silently only when `~/.ssh/known_hosts` lists it (read only,
   `host-keys.ts` handles hashed names, patterns and `@revoked`, which wins
@@ -700,6 +706,7 @@ Debugging:
 | Automations and looms | `scheduler.ts`, `automation-loop.ts`, `loom-*.ts` | `components/automations/` |
 | Workflows | `workflow-driver.ts` (runs), `workflow-runtime.ts` (script API, journal) | `components/workflows/`; `test-workflow-*`, `tests/e2e/workflow-run.spec.ts` |
 | Git or GitHub features | `src/main/git-*.ts`, `src/main/github-*.ts` | `components/git/` |
+| Restore discarded changes from a local Git guard | `src/main/git-discard-checkpoints.ts` (optional user-owned `~/.local/bin/discard-checkpoint` on macOS and Linux) | `components/git/DiscardRecovery.tsx`, `test-git-discard-checkpoints`, `tests/e2e/git-discard-checkpoints.spec.ts`. Studio lists checkpoints on request and rechecks them before restore. Its own Discard actions do not create checkpoints. |
 | Source Control's agent lanes | `src/shared/source-lanes.ts` (order and next step), `src/main/git-lanes.ts` (what each checkout changed) | `components/git/lanes/` |
 | Start an agent or review with one from Source Control | `src/main/review/agent-review.ts` (a review's life), `src/shared/agent-review.ts` (findings as data, the prompt) | `review.findings` and `startAgentSessionForUser` in `agent-socket.ts`; `git/lanes/NewAgentDialog.tsx`, `LaneReviewButton.tsx`, `reviewer-targets.ts`; `review/agentReviewStore.ts`, `review/review-send.ts`; `test-agent-review`, `tests/e2e/source-agents.spec.ts` |
 | Warning that two lanes would clash | `src/main/git-lane-collisions.ts` (`git merge-tree` between lanes' commits), `src/shared/lane-collisions.ts` | `git/lanes/LaneCollisions.tsx`; `test-lane-collisions`, `tests/e2e/source-collisions.spec.ts` |

@@ -20,9 +20,9 @@ export interface NotifyKindMeta {
 const FALLBACK_META: NotifyKindMeta = { label: "Notification", tone: "success", glyph: "bell" };
 
 export const NOTIFY_KIND_META: Record<NotifyKind, NotifyKindMeta> = {
-  "run.blocked": { label: "Cora needs you", tone: "warning", glyph: "alert" },
-  "run.complete": { label: "Cora finished", tone: "success", glyph: "check" },
-  "run.failed": { label: "Cora run failed", tone: "danger", glyph: "cross" },
+  "run.blocked": { label: "Run blocked", tone: "warning", glyph: "alert" },
+  "run.complete": { label: "Run finished", tone: "success", glyph: "check" },
+  "run.failed": { label: "Run failed", tone: "danger", glyph: "cross" },
   "terminal.agent.needs-input": { label: "Agent needs input", tone: "warning", glyph: "alert" },
   "terminal.agent.done": { label: "Agent finished", tone: "success", glyph: "check" },
   "terminal.agent.failed": { label: "Agent failed", tone: "danger", glyph: "cross" },
@@ -37,6 +37,9 @@ export const NOTIFY_KIND_META: Record<NotifyKind, NotifyKindMeta> = {
   "git.pull-request": { label: "Pull request", tone: "success", glyph: "pr" },
   "git.ci-failed": { label: "CI failed", tone: "danger", glyph: "cross" },
   "git.ci-passed": { label: "Checks passed", tone: "success", glyph: "check" },
+  "git.actions-approval": { label: "Run awaiting approval", tone: "warning", glyph: "alert" },
+  "git.actions-complete": { label: "Actions run finished", tone: "success", glyph: "check" },
+  "git.actions-failed": { label: "Actions run failed", tone: "danger", glyph: "cross" },
   "worktree.setup-approval": { label: "Setup needs you", tone: "warning", glyph: "alert" },
   "session.relay": { label: "Message to approve", tone: "warning", glyph: "alert" },
   "session.relay.answered": { label: "Answered from your phone", tone: "success", glyph: "check" },

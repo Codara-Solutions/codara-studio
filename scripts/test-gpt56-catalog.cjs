@@ -99,9 +99,9 @@ async function main() {
   // One harness heading for the whole menu: every row runs on Pi, and the
   // vendor labels are a subdivision of it, not alternatives to it.
   check(
-    "both vendor groups sit under a single Cora / Pi section",
+    "all vendor groups sit under a single Pi section",
     new Set(groups.map((group) => group.section)).size === 1 &&
-      groups[0].section === "Cora \u00b7 Pi",
+      groups[0].section === "Pi",
   );
   check(
     "the OpenAI group holds only GPT rows and Anthropic only Claude rows",

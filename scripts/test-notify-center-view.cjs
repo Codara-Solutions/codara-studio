@@ -86,6 +86,12 @@ let V;
 let R;
 let S;
 
+test("only blocked automations offer an answer, archived runs are read-only", () => {
+  assert.equal(V.questionRunId(question()), null);
+  assert.equal(V.questionRunId(row({ kind: "automation.blocked", target: { type: "automation", jobId: "j", runId: "r" } })), "r");
+  assert.equal(V.questionRunId(row({ kind: "automation.blocked", target: { type: "automation", jobId: "j" } })), null);
+});
+
 const build = (entries, extra = {}) =>
   V.buildSections(entries, { filter: "all", grouping: "time", now: NOW, mutes: [], workspaces: WORKSPACES, ...extra });
 
@@ -116,7 +122,7 @@ test("a row offers a link only for an http or https page", () => {
 
 test("display text drops the brand prefix and moves the tab to the context", () => {
   assert.deepEqual(V.displayText(row({})), { title: "Claude Code finished", context: "server" });
-  assert.deepEqual(V.displayText(question({})), { title: "Cora needs you", context: null });
+  assert.deepEqual(V.displayText(question({})), { title: "Run blocked", context: null });
   assert.deepEqual(V.displayText(row({ title: "" })), { title: "Agent finished", context: null });
   assert.deepEqual(V.displayText(row({ title: "Deploy done" })), { title: "Deploy done", context: null });
   assert.deepEqual(V.displayText(row({ title: "Claude Code \u2014 finished" })), { title: "Claude Code finished", context: null });
@@ -169,7 +175,7 @@ test("a settled question or one whose target is gone is not pinned", () => {
   const isGone = (e) => e.id === gone.id;
   const sections = build([settled, gone], { isGone });
   assert.deepEqual(sections.map((s) => s.key), ["history"]);
-  assert.deepEqual(V.filterCounts([settled, gone], { now: NOW, mutes: [], isGone }), { "needs-you": 0, unread: 0 });
+  assert.deepEqual(V.filterCounts([settled, gone], { now: NOW, mutes: [], isGone }), { "needs-you": 0, unread: 0, failed: 0 });
 });
 
 test("the badge, the Needs you tab and the pinned header always agree", () => {
@@ -235,6 +241,37 @@ test("the Unread filter hides read rows", () => {
   const entries = [row({ read: true }), row({})];
   const sections = build(entries, { filter: "unread" });
   assert.equal(sections[0].rows, 1);
+});
+
+test("one login per account keeps every plugin searchable and leaves approvals separate", () => {
+  const prompt = { kind: "terminal.agent.needs-input", title: "Codex needs you", signInAccount: "codex:one" };
+  const other = { type: "terminal", workspaceId: "w2", tabId: "t", paneId: "plugin" };
+  const entries = [
+    row({ ...prompt, body: "Mail" }),
+    row({ ...prompt, body: "Calendar", target: other }),
+    row({ ...prompt, body: "Mail", signInAccount: "codex:two" }),
+    row({ ...prompt, body: "Allow sign in?", approval: true }),
+    row({ ...prompt, body: "Allow sign in?", approval: true }),
+  ];
+  const [pinned] = build(entries);
+  assert.equal(pinned.items.length, 4);
+  assert.deepEqual(pinned.items[0].entries, entries.slice(0, 2));
+  assert.equal(V.stackTitle(pinned.items[0].entries, "api"), "Sign in to Codex");
+  assert.equal(pinned.rows, 4);
+  assert.equal(S.countCenter(entries, [], NOW).needsYou, 4);
+  assert.equal(V.filterCounts(entries, { now: NOW, mutes: [] })["needs-you"], 4);
+  assert.deepEqual(V.searchEntries(entries, WORKSPACES, "login web calendar"), [entries[1]]);
+  assert.deepEqual(V.clearableIds(entries), []);
+  const [history] = build(entries.slice(3).map(e => ({ ...e, settled: true })));
+  assert.equal(history.items.length, 2);
+});
+
+test("failure stacks keep distinct diagnoses and every source", () => {
+  const fail = body => row({ kind: "terminal.agent.failed", title: "Codex stopped", body });
+  const entries = [fail("Offline"), fail("Offline"), fail("Out of quota")];
+  const [today] = build(entries, { filter: "failed" });
+  assert.deepEqual(today.items[0].entries, entries.slice(0, 2));
+  assert.equal(today.items[1].entry, entries[2]);
 });
 
 test("the same agent finishing in several panes stacks under the newest", () => {
@@ -323,8 +360,36 @@ test("rows that left the main list are in History, folded at the bottom with a c
     assert.ok(!build(entries, { isGone, filter }).some((s) => s.key === "history"), filter);
   }
   // Only the main list counts.
-  assert.deepEqual(V.filterCounts(entries, { now: NOW, mutes: [], isGone }), { "needs-you": 1, unread: 2 });
+  assert.deepEqual(V.filterCounts(entries, { now: NOW, mutes: [], isGone }), { "needs-you": 1, unread: 2, failed: 1 });
   assert.deepEqual(S.countCenter(entries, [], NOW, isGone), { unread: 2, needsYou: 1, notable: 1 });
+});
+
+test("search reaches stack children, past messages, renamed workspaces and History", () => {
+  const first = row({ body: "Cleanup" });
+  const child = row({ title: "Claude Code finished · client", earlier: ["Fixed [cache]"] });
+  const history = row({ read: true, body: "Fixed parser", workspaceName: "old name" });
+  const entries = [first, child, history];
+  const search = (value) => V.searchEntries(entries, WORKSPACES, value);
+  assert.equal(search("  "), entries);
+  assert.deepEqual(search(" client   API  [cache] "), [child]);
+  assert.deepEqual(search("api parser"), [history]);
+  assert.deepEqual(search("old name"), []);
+  assert.deepEqual(search("cleanup parser"), []);
+  assert.deepEqual(sectionIds(build(search("fixed"))), [["d0", [child.id]], ["history", [history.id]]]);
+});
+
+test("Failed counts current failures and keeps prior ones in History for both groupings", () => {
+  const failures = ["git.ci-failed", "run.failed", "terminal.agent.failed", "automation.failed"].map((kind) => row({ kind }));
+  const seen = row({ kind: "automation.failed", read: true });
+  const entries = [...failures, seen, question({}), row({})];
+  assert.equal(V.filterCounts(entries, { now: NOW, mutes: [] }).failed, 4);
+  for (const grouping of ["workspace", "time"]) {
+    const sections = build(entries, { filter: "failed", grouping });
+    assert.deepEqual(sectionIds(sections), [
+      [grouping === "workspace" ? "ws:w1" : "d0", failures.map((entry) => entry.id)],
+      ["history", [seen.id]],
+    ]);
+  }
 });
 
 test("the read toggle is offered only where it changes what the list shows", () => {
@@ -437,7 +502,7 @@ test("mute labels name what would go quiet", () => {
   assert.equal(V.sourceLabel(row({})), "Claude Code in server");
   assert.equal(V.sourceLabel(row({ kind: "git.teammate-push", sourceKey: "github-push:acme/api" })), "Pushes to api");
   assert.equal(V.sourceLabel(row({ kind: "git.pull-request", sourceKey: "github-pr:acme/api#12" })), "Pull request #12");
-  assert.equal(V.sourceLabel(question({})), "This Cora run");
+  assert.equal(V.sourceLabel(question({})), "This run");
   assert.equal(
     V.sourceLabel(row({ kind: "automation.finished", body: "\u201cNightly sweep\u201d finished after 3 iterations." })),
     "Nightly sweep",
@@ -457,7 +522,7 @@ test("the mute menu offers the source, the agent everywhere, then the workspace"
   // A finished run will not either; a blocked one still can.
   const done = row({ kind: "run.complete", title: "Codara Studio \u2014 done", sourceKey: "run:r1", target: { type: "run", runId: "r1", workspaceId: "w1" } });
   assert.deepEqual(keys(done).map(([k]) => k), ["agent:cora", "workspace:w1"]);
-  assert.deepEqual(keys(question({ sourceKey: "run:r2" })).map(([, l]) => l), ["This Cora run", "All Cora runs", "Everything in api"]);
+  assert.deepEqual(keys(question({ sourceKey: "run:r2" })).map(([, l]) => l), ["This run", "All runs", "Everything in api"]);
   // An automation mutes by job, so every run it starts goes quiet.
   const loom = row({ kind: "automation.blocked", title: "Automation \u2014 needs you", sourceKey: "run:r3", target: { type: "automation", jobId: "j1", runId: "r3" } });
   assert.deepEqual(V.muteChoices(loom, { id: null, name: null }, false).map((c) => c.key), ["job:j1", "agent:automations"]);
@@ -497,6 +562,38 @@ test("a live target opens exactly", () => {
   const { navigate, calls } = harness(() => ({ state: "live" }));
   assert.equal(navigate({ type: "terminal", workspaceId: "w1", tabId: "t", paneId: "p1" }), "opened");
   assert.deepEqual(calls, [["terminal", "p1"]]);
+});
+
+test("native Actions clicks open only a valid GitHub link", () => {
+  const { navigate, calls } = harness(() => ({ state: "live" }));
+  const url = "https://github.com/acme/api/actions/runs/99";
+  globalThis.window = { spark: { openExternal: uri => calls.push(["link", uri]) } };
+  try {
+    const target = { type: "workspace", workspaceId: "w1", actionsUrl: url };
+    navigate(target);
+    navigate({ ...target, actionsUrl: "https://github.com@other.example/a" });
+    assert.deepEqual(calls, [["link", url], ["workspace", "w1", undefined]]);
+  } finally {
+    delete globalThis.window;
+  }
+});
+
+test("a reused pane never receives another conversation's alert", async () => {
+  const { navigate, calls } = harness(() => ({ state: "live" }));
+  const target = { type: "terminal", workspaceId: "w1", tabId: "t", paneId: "p1", conversationId: "chat" };
+  const panes = [{ ...target, conversationId: "different" }, { ...target, workspaceId: "w2" }];
+  globalThis.window = { spark: { agentBoard: { activity: async () => panes } } };
+  try {
+    navigate(target);
+    await new Promise(setImmediate);
+    assert.deepEqual(calls.map(c => c[0]), ["workspace", "explain"]);
+    panes.push({ ...target, paneId: "p2" });
+    navigate(target);
+    await new Promise(setImmediate);
+    assert.deepEqual(calls.at(-1), ["terminal", "p2"]);
+  } finally {
+    delete globalThis.window;
+  }
 });
 
 test("a target that says resume also asks the sleeping pane for its agent back", () => {
@@ -595,7 +692,7 @@ test("a native click opens through navigateTo and marks its row read unless noth
   R = await load(path.join(NOTIFY_DIR, "routing.ts"));
   S = await load(path.join(SHARED_DIR, "notify-center.ts"));
   for (const { name, fn } of tests) {
-    fn();
+    await fn();
     console.log(`  PASS ${name}`);
   }
   console.log(`notify-center-view: ${tests.length} checks passed`);

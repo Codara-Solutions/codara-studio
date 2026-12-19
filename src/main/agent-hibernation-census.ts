@@ -120,7 +120,7 @@ const PACKAGE_PATHS: Record<Exclude<AgentHibernationRuntime, "antigravity">, Reg
   claude: /[\\/]@anthropic-ai[\\/]claude-code[\\/]/i,
   codex: /[\\/]@openai[\\/]codex[\\/]/i,
   grok: /[\\/]@xai-official[\\/]grok[\\/]/i,
-  pi: /[\\/]@mariozechner[\\/]pi-coding-agent[\\/]/i,
+  pi: /[\\/]@(?:mariozechner|earendil-works)[\\/]pi-coding-agent[\\/]/i,
 };
 
 /**
@@ -648,6 +648,12 @@ export function classifyPaneProcessTree(
       }
       if (entry.startMs < agentStart - START_SLACK_MS || entry.startMs > agentStart + bootWindowMs) {
         return { ok: false, reason: "other-processes", detail: `late child ${describeProcess(entry, agentStart)}` };
+      }
+      // A tool shell can exec its command and lose its recognizable name
+      // during the boot window. It still owns a separate terminal session.
+      if ((runtime === "codex" || runtime === "claude") && entry.parentPid === agent.pid &&
+          entry.sessionId === entry.pid && entry.processGroupId === entry.pid) {
+        return { ok: false, reason: "other-processes", detail: `background command ${describeProcess(entry, agentStart)}` };
       }
       continue;
     }

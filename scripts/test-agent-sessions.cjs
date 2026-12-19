@@ -47,7 +47,17 @@ process.on("exit", () => fs.rmSync(OUT_DIR, { recursive: true, force: true }));
 async function load() {
   const outfile = path.join(OUT_DIR, "agent-sessions.cjs");
   await build({
-    entryPoints: [path.join(ROOT, "src/main/agent-sessions.ts")],
+    stdin: {
+      resolveDir: ROOT,
+      contents: [
+        'export * from "./src/main/agent-sessions";',
+        'export * from "./src/main/agent-session-launch";',
+        'export * from "./src/main/session-inbox";',
+        'export * from "./src/main/manual-agent-startup";',
+        'export * from "./src/shared/pi-session-account";',
+        'export * from "./src/renderer/src/components/Terminal/delegate-models";',
+      ].join("\n"),
+    },
     bundle: true,
     platform: "node",
     format: "cjs",
@@ -129,6 +139,8 @@ function tempDir() {
   assert.equal(status(record(), null, T0 + 60_000), "closed");
   assert.equal(status(record({ closedAt: T0 + 1_000 }), null, T0 + 2_000), "closed");
   assert.equal(status(record(), live({ runtime: null }), T0 + 4 * 60_000), "failed", "no agent ever started");
+  assert.equal(status(record({ runtime: "pi" }), live({ runtime: "pi" }), T0 + 4 * 60_000), "needs_you",
+    "an unrecognized first prompt cannot leave a caller waiting forever");
   assert.equal(status(record(), live(), T0 + 4 * 60_000), "starting", "an agent is there: it may be slow, not failed");
   const restarted = agentSessionState(record(), live(), T0 + 60_000, T0 + 30_000);
   assert.equal(restarted.status, "failed");
@@ -250,8 +262,98 @@ function tempDir() {
   const ok = sessions.parseAgentSessionStart({ brief: "First line\nmore", runtime: "codex" });
   assert.equal(ok.title, "First line");
   assert.equal(ok.model, null);
+  const launchReason = "tab-ok: User requested a visible review tab";
+  const taskTitle = "Review the session parser";
+  const assignment = [
+    taskTitle,
+    "",
+    "Stay read-only. Check how this example is handled:",
+    "tab-ok: example from the documentation",
+    "  Return a PASS or FAIL verdict with evidence.",
+    "",
+  ].join("\n");
+  const legacy = launchReason + "\r\nfable-ok: Requested model\r\n\r\n" + assignment;
+  assert.equal(sessions.parseAgentSessionStart({ brief: legacy, runtime: "claude" }).brief, assignment);
+  assert.equal(sessions.parseAgentSessionStart({ brief: legacy, runtime: "claude" }, true).brief, legacy,
+    "a user typing into Delegate controls the entire assignment");
+  for (const runtime of ["claude", "codex", "grok", "pi", "antigravity"]) {
+    for (const params of [{ brief: assignment, launchReason }, { brief: launchReason + "\n\n" + assignment }]) {
+      const request = sessions.parseAgentSessionStart({ runtime, ...params });
+      assert.equal(request.brief, assignment, runtime + " receives the full assignment");
+      assert.equal(request.title, taskTitle);
+    }
+    assert.match(sessions.parseAgentSessionStart({ runtime, brief: launchReason }), /brief/i);
+  }
   assert.match(sessions.parseAgentSessionStart({ runtime: "claude" }), /brief is required/);
-  assert.match(sessions.parseAgentSessionStart({ brief: "x", runtime: "grok" }), /runtime must be/);
+  assert.match(sessions.parseAgentSessionStart({ brief: "x", runtime: "other" }), /runtime must be/);
+  assert.match(sessions.parseAgentSessionStart({ brief: "x", runtime: "grok", effort: "max" }), /Grok accepts/);
+  const nativeId = "00000000-0000-4000-8000-000000000001";
+  assert.match(sessions.piSessionModelRefusal(nativeId), /pinned/);
+  assert.equal(sessions.piSessionModelRefusal(""), null);
+  assert.equal(sessions.piSessionModelRefusal(sessions.PI_PROVIDERS_ONLY), null);
+  const privatePath = path.join(tempDir(), "o'brien $HOME", "agent-session-briefs", "as-" + nativeId + ".md");
+  for (const runtime of ["grok", "pi", "antigravity"]) {
+    const request = sessions.parseAgentSessionStart({ runtime, model: "test/model", effort: "high", brief: "private details" });
+    assert.equal(request.runtime, runtime);
+    const line = sessions.agentSessionCommand({ ...request, briefPath: privatePath, codexTrust: null });
+    assert.doesNotMatch(line, /--yolo|private details/);
+    const parsed = sessions.parseDelegatedStartup(line);
+    assert.equal(parsed.runtime, runtime);
+    assert.deepEqual(parsed.childArgv, [
+      runtime === "antigravity" ? "agy" : runtime,
+      ...(runtime === "grok" ? ["--session-id", nativeId] : []),
+      "--model", "test/model", runtime === "pi" ? "--thinking" : "--effort", "high",
+      runtime === "antigravity" ? "-i" : "--", "Read the file " + privatePath + " and do what it says.",
+    ]);
+    if (runtime === "grok") {
+      assert.deepEqual(sessions.parseManualAgentStartupCommand(line), parsed);
+      assert.equal(sessions.parseDelegatedStartup(line.replace(nativeId, nativeId.replace(/1$/, "2"))), null);
+    }
+    if (runtime === "pi") assert.deepEqual(sessions.parsePiStartup(line), parsed.childArgv.slice(1));
+    assert.equal(sessions.parseDelegatedStartup(line.replace("--model", "--yolo --model")), null);
+    assert.equal(sessions.parseDelegatedStartup(line + " && echo extra"), null);
+    assert.throws(() => sessions.agentSessionCommand({ ...request, briefPath: privatePath + "\n" }), /safely/);
+  }
+  const piModel = { id: "anthropic/Team/Example@v2[1m]:free", name: "Example", provider: "anthropic", efforts: ["minimal"] };
+  const profile = { model: "profile-model", effort: "medium" };
+  assert.deepEqual(sessions.delegateStartupDefaults("codex", [], profile), profile);
+  assert.deepEqual(sessions.delegateStartupDefaults("codex", ["-m", "flag-model"], profile),
+    { model: "flag-model", effort: "medium" });
+  assert.deepEqual(sessions.delegateStartupDefaults("codex", ["-c", "model_reasoning_effort=high"], profile),
+    { model: "profile-model", effort: "high" });
+  assert.deepEqual(sessions.delegateStartupDefaults("codex", []), { model: undefined, effort: undefined });
+  assert.deepEqual(sessions.delegateStartupDefaults("codex", ["-m", "test-model", "-c", 'model_reasoning_effort="high"']),
+    { model: "test-model", effort: "high" });
+  assert.deepEqual(sessions.delegateStartupDefaults("pi", ["--model=" + piModel.id, "--thinking", "minimal"]),
+    { model: piModel.id, effort: "minimal" });
+  assert.deepEqual(sessions.delegateStartupDefaults("antigravity", ["-model=test", "--effort=high"]),
+    { model: "test", effort: "high" });
+  assert.deepEqual(sessions.delegateStartupDefaults("grok", ["--effort=max", "--", "--model", "brief"]),
+    { model: undefined, effort: undefined });
+  const piMatches = sessions.delegateMatches("pi", [piModel], "Claude Code example");
+  assert.deepEqual(piMatches.matches, [piModel]);
+  assert.equal(sessions.delegateMatches("pi", [piModel], "unknown-id").custom, false);
+  const piRequest = sessions.parseAgentSessionStart({ brief: "x", runtime: "pi", model: piModel.id, effort: "minimal" });
+  assert.equal(piRequest.model, piModel.id);
+  const piLine = sessions.agentSessionCommand({ ...piRequest, briefPath: privatePath, codexTrust: null });
+  assert.deepEqual(sessions.parsePiStartup(piLine).slice(0, 4), ["--model", piModel.id, "--thinking", "minimal"]);
+  for (const model of ["--flag", "provider/$(id)", "provider/model;other", "x".repeat(201)]) {
+    assert.match(sessions.parseAgentSessionStart({ brief: "x", runtime: "pi", model }), /plain model/);
+  }
+  assert.match(sessions.parseAgentSessionStart({ brief: "x", runtime: "claude", effort: "minimal" }), /effort must be/);
+  const codexRows = sessions.nativeDelegateModels("codex", [
+    { id: "claude-test", label: "Claude", provider: "anthropic" },
+    { id: "gpt-test", label: "Test", provider: "openai-codex", reasoning: true, thinkingLevels: ["minimal", "high"] },
+  ], []);
+  assert.deepEqual(codexRows.map(row => [row.id, row.efforts]), [["gpt-test", ["high"]]]);
+  const agyRows = sessions.nativeDelegateModels("antigravity", [], [
+    { id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)" },
+    { id: "claude-sonnet-5-5-high", label: "Claude Sonnet 5.5 (High)" },
+  ]);
+  assert.equal(sessions.delegateMatches("antigravity", agyRows, "4 neon").matches[0].id, "gemini-4-neon-xhigh");
+  assert.equal(sessions.delegateMatches("antigravity", agyRows, "sonnet 5.5").matches[0].id, "claude-sonnet-5-5-high");
+  assert.equal(sessions.delegateMatches("codex", codexRows, "stand-in-codex").custom, true);
+  assert.equal(sessions.delegateMatches("codex", codexRows, "--flag").custom, false);
   assert.match(sessions.parseAgentSessionStart({ brief: "x", runtime: "claude", effort: "huge" }), /effort must be/);
   for (const model of ["--dangerously-skip-permissions", "a b", "a;b", "$(x)", "a'b", ""]) {
     assert.equal(typeof sessions.parseAgentSessionStart({ brief: "x", runtime: "claude", model }), "string", model);
@@ -263,6 +365,124 @@ function tempDir() {
   assert.equal(typeof sessions.agentSessionWaitMs("soon"), "string");
 
   // 4. Records.
+  for (const runtime of ["grok", "pi", "antigravity"]) {
+    const dir = tempDir();
+    const replies = new sessions.AgentSessions({ dir, now: () => T0 + 500, bootAt: T0 - 1, live: () => live({ runtime }) });
+    await replies.load();
+    const rec = record({ runtime });
+    const file = await replies.writeBrief(rec.id, "private brief");
+    const messages = [
+      { role: "user", text: sessions.agentSessionBriefPrompt(file) },
+      { role: "assistant", text: "First answer" },
+    ];
+    let read = async () => messages;
+    replies.trackReply(rec, () => read());
+    await replies.add(rec);
+    const end = { paneId: rec.paneId, at: T0 + 400, failed: false, message: "unverified popup" };
+    replies.noteTurnEnd(end);
+    const waited = await replies.wait({ records: [rec], mode: "any", timeoutMs: 0, cancelled: () => false });
+    assert.equal(waited.sessions[0].status, "finished");
+    if (runtime === "antigravity") {
+      assert.equal(waited.sessions[0].finalMessage, null);
+      assert.match(waited.sessions[0].detail, /tab/);
+    } else {
+      assert.equal(waited.sessions[0].finalMessage, "First answer");
+      replies.notePrompt(rec.id, "private follow-up");
+      replies.noteTurnEnd(end);
+      assert.equal(rec.turnEndedAt, null, "late notification from a previous turn");
+      replies.noteTurnEnd({ ...end, at: T0 + 750 });
+      await replies.captureReply(rec);
+      assert.equal(rec.finalMessage, null, "the previous transcript is stale");
+      messages.push({ role: "user", text: "private follow-up" }, { role: "assistant", text: "Second answer" });
+      const first = messages[0].text;
+      messages[0].text = "another conversation";
+      await replies.captureReply(rec);
+      assert.equal(rec.finalMessage, null, "a different transcript cannot answer this launch");
+      messages[0].text = first;
+      await replies.captureReply(rec);
+      assert.equal(rec.finalMessage, "Second answer");
+      replies.notePrompt(rec.id, "third");
+      let finish;
+      read = () => new Promise((resolve) => { finish = resolve; });
+      replies.noteTurnEnd({ ...end, at: T0 + 800 });
+      const pending = replies.captureReply(rec);
+      replies.notePrompt(rec.id, "fourth");
+      finish([...messages, { role: "user", text: "third" }, { role: "assistant", text: "Third answer" }]);
+      await pending;
+      assert.equal(rec.finalMessage, null, "the read cannot cross a prompt boundary");
+    }
+    await replies.flush();
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, sessions.AGENT_SESSIONS_FILE), "utf8"), /private follow-up|private brief/);
+  }
+  // The return channel is passive even if the parent is answering a
+  // question. The launch captures it once, before a very fast turn ends.
+  for (const runtime of ["claude", "codex", "grok", "pi", "antigravity"]) {
+    const dir = tempDir();
+    const parent = { paneId: "parent", runtime: runtime === "codex" ? "claude" : "codex", sessionId: "original" };
+    const owner = { ...parent, conversationId: parent.sessionId, workspaceId: "ws-caller", process: "10@1000" };
+    const inbox = new sessions.SessionInbox();
+    const address = inbox.key(owner);
+    const rec = record({ runtime, parent });
+    const store = new sessions.AgentSessions({ dir, bootAt: T0 - 1, live: () => live({ runtime }) });
+    const file = await store.writeBrief(rec.id, "private brief");
+    const text = runtime + " answer";
+    store.trackReply(rec, async () => [
+      { role: "user", text: sessions.agentSessionBriefPrompt(file) }, { role: "assistant", text },
+    ], result => inbox.result(address, result));
+    await store.add(rec);
+    if (runtime === "antigravity") {
+      const pane = { runtime, paneId: rec.paneId, workspaceId: rec.workspaceId, sessionSince: T0 + 1, conversationId: "first", lastInput: 0 };
+      for (const mismatch of [{ paneId: "other" }, { workspaceId: "other" }, { conversationId: null }, { runtime: "pi" }]) {
+        assert.equal(store.report(rec.id, { ...pane, ...mismatch }, "wrong reply"), false);
+      }
+      assert.equal(store.report(rec.id, { ...pane, lastInput: T0 + 10 }, "stale"), false);
+      assert.equal(store.report(rec.id, pane, text), true);
+      assert.equal(store.report(rec.id, pane, "duplicate"), false);
+      assert.equal(inbox.hasPending(owner.paneId), false);
+    }
+    const event = { paneId: rec.paneId, at: T0 + 10, failed: false, message: text };
+    store.noteTurnEnd(event);
+    store.noteTurnEnd(event);
+    await store.captureReply(rec);
+    await store.flush();
+    const notes = inbox.call(owner, {}, [owner]).messages;
+    assert.equal(notes.length, 1, runtime + " returns once");
+    assert.equal(notes[0].from, rec.id);
+    assert.ok(notes[0].text.endsWith(text));
+    store.notePrompt(rec.id, "next");
+    store.noteTurnEnd({ ...event, at: Date.now() + 1, failed: true });
+    await store.flush();
+    assert.equal(inbox.hasPending(owner.paneId), true);
+    assert.deepEqual(inbox.call(owner, {}, [{ ...owner, conversationId: "new" }]).messages, []);
+  }
+  for (const runtime of ["claude", "codex", "pi"]) {
+    const dir = tempDir();
+    const rec = record({ runtime });
+    const first = { paneId: rec.paneId, runtime, sessionId: "original" };
+    const deps = { dir, bootAt: T0 - 1, live: () => live({ runtime, turnActive: true }), binding: () => first };
+    const pinned = new sessions.AgentSessions(deps);
+    await pinned.add(rec);
+    assert.equal(rec.nativeSessionId, "original", "a fast session can bind before terminal creation returns");
+    pinned.noteBinding(first);
+    pinned.noteBinding({ ...first, runtime: "claude", sessionId: "nested", source: "startup" });
+    assert.equal(rec.closedAt, null, "a nested Claude hook is not a switch");
+    const answer = { paneId: rec.paneId, at: T0 + 2, message: "requested", failed: false };
+    pinned.noteTurnEnd(answer);
+    pinned.noteTurnEnd({ ...answer, at: T0 + 3, message: "not requested" });
+    assert.equal(rec.finalMessage, runtime === "pi" ? null : "requested");
+    await pinned.flush();
+    const reopened = new sessions.AgentSessions({ ...deps, bootAt: T0 + 4 });
+    await reopened.load();
+    const saved = reopened.get(rec.id);
+    assert.equal(saved.nativeSessionId, first.sessionId);
+    reopened.notePrompt(rec.id, "follow-up");
+    reopened.noteBinding({ ...first, sessionId: "resumed", source: "resume" });
+    reopened.noteTurnEnd({ ...answer, at: Date.now() + 1, message: "unrelated" });
+    assert.equal(saved.finalMessage, null);
+    assert.equal(reopened.state(saved).status, "closed");
+    assert.equal(reopened.holdsPane(rec.paneId), false);
+    await reopened.flush();
+  }
   const storeDir = tempDir();
   let panes = new Map();
   let now = T0;
@@ -305,6 +525,84 @@ function tempDir() {
   assert.deepEqual(again.visibleTo({ workspaceId: null, process: null }), [], "nobody identified sees nothing");
   assert.equal(again.holdsPane("pane-1"), true, "a session keeps its pane");
   assert.equal(again.holdsPane("pane-other"), false);
+  // Chat shows verified descendants only, even when sibling agents have the
+  // same workspace and an earlier conversation used the same pane.
+  const parent = { paneId: "parent", runtime: "pi", sessionId: "current" };
+  const childDir = tempDir();
+  const childPanes = new Map();
+  const bindings = new Map();
+  const childStore = () => new sessions.AgentSessions({
+    dir: childDir, live: paneId => childPanes.get(paneId) ?? null, now: () => T0 + 60_000, bootAt: T0 - 1,
+    binding: paneId => bindings.get(paneId),
+  });
+  const children = childStore();
+  await children.load();
+  for (const verified of [false, true]) {
+    const late = record({ id: "as-delay-" + verified, paneId: "delay-" + verified,
+      parent: { ...parent, sessionId: "" } });
+    await children.add(late);
+    children.deferParent(late, async () => verified);
+    bindings.set("parent", parent);
+    children.noteBinding(parent);
+    await children.flush();
+    assert.equal(late.parent.sessionId, verified ? parent.sessionId : "", "only the same first-turn inbox can bind");
+    children.notePaneClosed(late.paneId);
+    bindings.clear();
+  }
+  const delegate = (id, over = {}) => children.add(record({
+    id: "as-" + id, paneId: id, tabId: "tab-" + id, parent, workspaceId: "ws-caller", ...over,
+  }));
+  await delegate("legacy", { parent: undefined });
+  await delegate("sibling", { parent: { ...parent, paneId: "other" } });
+  await delegate("stale", { parent: { ...parent, sessionId: "previous" } });
+  await delegate("different", { parent: { ...parent, runtime: "codex" } });
+  await delegate("elsewhere", { callerWorkspaceId: "another" });
+  await delegate("closed", { closedAt: T0, turnEndedAt: T0, finalMessage: "Closed answer." });
+  await delegate("local", { startedAt: T0 + 2, promptAt: T0 + 2, model: "sample", effort: "high", nativeSessionId: "native" });
+  await delegate("remote", { workspaceId: "ws-target", startedAt: T0 + 1, promptAt: T0 + 1 });
+  childPanes.set("local", live({ state: "working", tool: "Running tests" }));
+  childPanes.set("remote", live({ state: "blocked", question: "Approve?" }));
+  const persisted = childStore();
+  await persisted.load();
+  const lookup = (workspaceId = "ws-caller") => persisted.childrenFor(parent, "ws-caller", paneId => ({
+    workspaceId, tabId: "tab-" + paneId,
+  }));
+  assert.deepEqual(lookup(), [
+    { id: "as-local", runtime: "claude", title: "Task", status: "working", summary: "Running tests", tabId: "tab-local",
+      workspaceId: "ws-caller", paneId: "local", startedAt: T0 + 2, model: "sample high" },
+    { id: "as-remote", runtime: "claude", title: "Task", status: "needs_you", summary: "Approve?", workspace: "Target",
+      startedAt: T0 + 1, model: "CLI default" },
+  ]);
+  assert.equal(lookup("ws-target")[1].tabId, "tab-remote", "a verified child also opens across workspaces");
+  const nested = { paneId: "local", runtime: "claude", sessionId: "native" };
+  assert.equal(persisted.parentOf(nested, "ws-caller").parent.sessionId, "current");
+  assert.equal(persisted.parentOf({ ...nested, sessionId: "switched" }, "ws-caller"), undefined);
+  assert.equal(persisted.parentOf(nested, "ws-other"), undefined);
+  await persisted.add(record({ id: "as-nested", paneId: "nested", tabId: "tab-nested", workspaceId: "ws-caller", parent: nested }));
+  childPanes.set("nested", live({ state: "working" }));
+  bindings.set("local", nested);
+  assert.deepEqual(lookup().map(row => [row.id, row.depth ?? 0]), [["as-local", 0], ["as-nested", 1], ["as-remote", 0]]);
+  bindings.set("local", { ...nested, sessionId: "switched" });
+  assert.equal(lookup().length, 2, "stale binding cannot attach a grandchild");
+  bindings.clear();
+  assert.equal(lookup("moved")[0].tabId, undefined, "a tab moved to another workspace cannot be focused");
+  persisted.noteTurnEnd({ paneId: "local", at: T0 + 20_000, failed: false, message: "Finished\n" + "x".repeat(900) });
+  childPanes.set("local", live());
+  const answer = lookup().find(row => row.id === "as-local");
+  assert.equal(answer.status, "finished");
+  assert.equal(answer.endedAt, T0 + 20_000);
+  assert.equal(answer.summary.length, 180);
+  assert.match(answer.summary, /^Finished x+…$/);
+  assert.ok(persisted.childrenFor(parent, "ws-caller", () => null, false).every(row => !row.summary),
+    "the closed roster does not load child answers");
+  childPanes.set("local", live({ state: "working" }));
+  assert.equal(lookup()[0].summary, "", "a new turn cannot show its previous answer as the current one");
+  await persisted.flush();
+  for (let i = 1; i <= 6; i++) await delegate("recent-" + i, { closedAt: T0 + i });
+  assert.deepEqual(children.childrenFor(parent, "ws-caller", () => null).map(row => row.id),
+    ["as-local", "as-remote"], "closing a tab removes its agent even when it left an answer");
+  childPanes.delete("local");
+  assert.deepEqual(lookup().map(row => row.id), ["as-remote"], "a lost pane is not a live child");
   // History is bounded, but never by dropping a session whose tab is open.
   const pruneDir = tempDir();
   const openPanes = new Set(["pane-open"]);
@@ -440,6 +738,7 @@ function tempDir() {
   assert.match(refuse({ ...can, status: "closed" }), /closed/);
   assert.match(refuse({ ...can, running: false }), /asleep/);
   assert.match(refuse({ ...can, runtime: null }), /exited/);
+  assert.match(refuse({ ...can, runtime: "pi", expectedRuntime: "grok" }), /another agent/);
   assert.match(refuse({ ...can, lastUserInputAt: T0 - 1_000 }), /typing/);
   assert.equal(refuse({ ...can, lastUserInputAt: T0 - 60_000 }), null, "Claude parks an old draft");
   assert.match(refuse({ ...can, runtime: "codex", lastUserInputAt: T0 - 60_000 }), /typing/, "Codex cannot park one");

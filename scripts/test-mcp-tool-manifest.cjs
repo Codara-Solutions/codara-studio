@@ -26,7 +26,7 @@ const MODES = [
   { SPARK_MCP_MODE: "worker", SPARK_RUN_ID: "run-1" },
 ];
 
-function listedTools(env) {
+function listedTools(env, withProjects = false) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "codara-manifest-"));
   // A Codara with sharing on, so the rosters are complete: codara_share_offer
   // is listed only when the handshake says shareAvailable. Not for a user's
@@ -39,6 +39,7 @@ function listedTools(env) {
     );
   }
   try {
+    if (withProjects) fs.writeFileSync(path.join(home, "projects.json"), JSON.stringify({ version: 1, projects: [] }));
     const input = [
       { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } },
       { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
@@ -141,7 +142,26 @@ try {
 }
 
 // 2. The manifest is exactly what the rosters can list.
-const manifest = require(SERVER).toolManifest();
+// The installer's manifest and each roster must see the same local catalog.
+function manifestFor(withProjects) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "codara-manifest-"));
+  try {
+    if (withProjects) fs.writeFileSync(path.join(home, "projects.json"), JSON.stringify({ version: 1, projects: [] }));
+    const result = spawnSync(process.execPath, ["-e", "console.log(JSON.stringify(require(process.argv[1]).toolManifest()))", SERVER], {
+      encoding: "utf8", timeout: 15_000, env: { PATH: process.env.PATH, HOME: home, CODARA_HOME_DIR: home },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+const manifest = manifestFor(false);
+const projectTool = "codara_project_context";
+const supported = ["linux", "darwin"].includes(process.platform);
+assert.ok(!manifest.files.includes(projectTool));
+assert.equal(manifestFor(true).files.includes(projectTool), supported);
+assert.equal(listedTools({}, true).some((tool) => tool.name === projectTool), supported);
 const manifestNames = new Set(Object.values(manifest).flat());
 assert.equal(manifestNames.size, Object.values(manifest).flat().length, "a tool belongs to one family");
 for (const name of registry.tools.map((tool) => tool.name)) {

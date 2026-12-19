@@ -16,7 +16,7 @@ import type {
 } from "@shared/types";
 import { AUTOMATION_HISTORY_CAP } from "@shared/types";
 import { resolveOpenRunQuestion, runQuestionDraftScopeKey } from "@shared/run-questions";
-import { isLiveOnlyEvent } from "@shared/live-events";
+import { leavesRunListUnchanged } from "@shared/live-events";
 import {
   STOP_REASON_LABEL,
   fmtClock,
@@ -29,11 +29,12 @@ import {
   workerSummary,
 } from "./presentation";
 import {
-  fixWithCoraPrompt,
+  draftAutomationFix,
   fmtSpan,
   fmtWhen,
   groupJobs,
   inboxGroup,
+  INBOX_GROUPS,
   isStepsOnly,
   monthStats,
   monthTotals,
@@ -71,16 +72,8 @@ import type { LoomPreset } from "./flow/presets";
 import SkippedHistoryRow, { mergeTimeline } from "./SkippedHistoryRow";
 import { missedRunsSummary, precheckSummary } from "@shared/automation-catchup";
 
-// AutomationsPage — the operations console for this workspace's automations.
-// An automation is a TRIGGER (when to start) + a LOOP (how it repeats) +
-// WORKER nodes that run on the bundled Pi runtime (model + effort are the only
-// worker knobs). Layout: a permanent rail on the left (an inbox: what needs you
-// first, then failed, running, scheduled and paused), and a STAGE on the right
-// that swaps between the detail, the node-flow editor, and the live workers
-// grid. Words on this page describe what happens in plain language; see
-// inbox-model.ts and the "Automations" section of DESIGN.md.
-// Automations are CREATED by asking Cora in any normal chat, or manually via
-// the flow editor here; there is no separate design-with-Cora surface.
+// The rail keeps jobs visible while the stage switches between their details,
+// the sentence builder, the flow editor and the live workers.
 
 export interface Props {
   workspaceId: string;
@@ -89,11 +82,8 @@ export interface Props {
   // Whether the Automations tab is the active top-level tab (drives the
   // workers poll + activity-stream visibility).
   active: boolean;
-  // Opens a run's ordinary chat surface, used by "Open chat" on an
-  // automation's creator run.
-  onOpenRunChat?: (runId: string) => void;
-  // Opens a Cora chat with this text waiting in its message box.
-  onAskCora?: (prompt: string) => void;
+  // The selected agent gets an unsent draft.
+  onDraftFix?: (prompt: string) => void;
   // The search word and New automation form saved on the tab
   // (AutomationsTab.view), and where changes go.
   view?: AutomationsTabView;
@@ -136,8 +126,7 @@ export default function AutomationsPage({
   workspaceName,
   cwd,
   active,
-  onOpenRunChat,
-  onAskCora,
+  onDraftFix,
   view,
   onViewChange,
 }: Props): React.ReactElement {
@@ -268,10 +257,10 @@ export default function AutomationsPage({
       if (event.type === "automation.updated" || event.type === "automation.iteration") {
         void refresh();
         void refreshDetail();
-      } else if (event.runId && event.runId === liveRun?.id && !isLiveOnlyEvent(event)) {
+      } else if (event.runId && event.runId === liveRun?.id && !leavesRunListUnchanged(event)) {
         void refreshDetail();
       }
-    });
+    }, "updates");
     return () => unsubscribe();
   }, [refresh, refreshDetail, liveRun?.id]);
 
@@ -475,15 +464,6 @@ export default function AutomationsPage({
     [act],
   );
 
-  // Jump from an automation's detail to the chat that created it.
-  const openCreatorChat = useCallback(
-    (runId: string) => {
-      setActionError(null);
-      onOpenRunChat?.(runId);
-    },
-    [onOpenRunChat],
-  );
-
   // "editing" = the node-flow editor owns the stage (create/edit draft).
   const editing = mode.kind === "create" || mode.kind === "edit";
   // Live board on screen: it owns the detail area while open, but yields to
@@ -494,12 +474,15 @@ export default function AutomationsPage({
   // The rail: always on screen. What needs the user comes first, then what
   // failed, what is running, what is scheduled and what is paused. The footer
   // swaps the stage to workflows and to the global workers grid.
-  const query = search.trim().toLowerCase();
-  const found = query
-    ? jobs.filter((job) =>
-        `${job.name} ${plainSchedule(job.trigger, names)} ${jobWorkerSummary(job)}`.toLowerCase().includes(query),
-      )
-    : jobs;
+  const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const found = terms.length ? jobs.filter((job) => {
+    const group = INBOX_GROUPS.find(({ id }) => id === inboxGroup(job, nowMs));
+    const workers = job.graph?.nodes.flatMap((node) => node.kind === "worker"
+      ? [node.prompt, node.worker.harness, node.worker.model] : []) ?? [];
+    const text = [job.name, group?.label, plainSchedule(job.trigger, names), jobWorkerSummary(job),
+      job.prompt?.template, ...workers].join(" ").toLowerCase();
+    return terms.every((term) => text.includes(term));
+  }) : jobs;
   const shelves = groupJobs(found, nowMs);
   const rail = (
     <aside className="automation-rail">
@@ -512,7 +495,7 @@ export default function AutomationsPage({
           onKeyDown={(e) => {
             if (e.key === "Escape") setSearch("");
           }}
-          placeholder="Find an automation"
+          placeholder="Find by task, model or status"
           aria-label="Find an automation"
           style={{ flex: 1, minWidth: 0, height: 24 }}
         />
@@ -523,7 +506,7 @@ export default function AutomationsPage({
           disabled={editing}
           onClick={startCreate}
           aria-label="New automation"
-          title={editing ? "The editor is already open" : "Open the flow editor"}
+          title={editing ? "The editor is already open" : "Create an automation"}
         >
           New
         </button>
@@ -534,8 +517,7 @@ export default function AutomationsPage({
           <div className="automation-quiet" style={{ padding: "10px 8px" }}>Loading…</div>
         ) : jobs.length === 0 ? (
           <div style={{ padding: "26px 10px", fontSize: 11.5, lineHeight: 1.6, color: "var(--ink-dim)" }}>
-            Nothing here yet. Ask Cora in any chat to automate something recurring, or create one
-            with the button above.
+            Choose New to schedule a task in this workspace.
           </div>
         ) : shelves.length === 0 ? (
           <div className="automation-quiet" style={{ padding: "10px 8px" }}>No automation matches.</div>
@@ -832,13 +814,8 @@ export default function AutomationsPage({
                   heroShown={active && !boardOpen}
                   nowMs={nowMs}
                   names={names}
-                  onAskCora={onAskCora}
+                  onDraftFix={onDraftFix}
                   onEdit={() => setMode({ kind: "edit", job: selected })}
-                  onOpenCreatorChat={
-                    selected.createdByRunId && onOpenRunChat
-                      ? () => openCreatorChat(selected.createdByRunId as string)
-                      : undefined
-                  }
                   onRunNow={() => void act(() => window.spark.scheduler.runNow(selected.id))}
                   onPause={() => void act(() => window.spark.scheduler.pause!(selected.id))}
                   onResume={() => void act(() => window.spark.scheduler.resume!(selected.id))}
@@ -915,9 +892,6 @@ export default function AutomationsPage({
 
 // ── Empty state ──────────────────────────────────────────────────────────────
 
-// The zero-automations stage. An invitation, not a shrug: it teaches that
-// automations grow out of ordinary Cora chats, with manual creation as the
-// secondary path. Deliberately quiet; one primary action.
 function AutomationsEmptyState({ onCreate }: { onCreate: () => void }): React.ReactElement {
   return (
     <div className="automations-empty spark-fade-in">
@@ -926,15 +900,13 @@ function AutomationsEmptyState({ onCreate }: { onCreate: () => void }): React.Re
       </span>
       <h2 className="automations-empty__title">This project can keep working while you're away</h2>
       <p className="automations-empty__body">
-        Ask Cora in any chat to automate something recurring, like "run the tests every night and
-        fix what breaks". She sets up the trigger, the loop, and the workers, and it appears here,
-        running on your schedule.
+        Pick a harness and model, describe the task, and choose when it runs.
+        For example, ask Codex to review a pull request whenever CI fails.
       </p>
       <div className="automations-empty__actions">
         <button type="button" className="spark-btn is-primary" onClick={onCreate}>
           New automation
         </button>
-        <span className="automations-empty__alt">or wire the flow yourself in the editor</span>
       </div>
       <p className="automations-empty__anatomy spark-mono">trigger · loop · workers · guards</p>
     </div>
@@ -981,6 +953,7 @@ const AutomationRow = React.memo(function AutomationRow({
         <span className="automation-row__sub" title={`${schedule} · ${jobWorkerSummary(job)}`}>
           {schedule}
         </span>
+        <span className="automation-row__sub" title={jobWorkerSummary(job)}>{jobWorkerSummary(job)}</span>
         {runs.length > 0 && <RunTicks runs={runs} />}
       </span>
       {/* Quick pause, in the status word's place while the row is hovered or
@@ -1021,7 +994,6 @@ function AutomationDetail({
   nowMs,
   names,
   onEdit,
-  onOpenCreatorChat,
   onRunNow,
   onPause,
   onResume,
@@ -1031,7 +1003,7 @@ function AutomationDetail({
   onOpenLiveBoard,
   onOpenBoardFocused,
   onAnswer,
-  onAskCora,
+  onDraftFix,
 }: {
   job: ScheduledJob;
   /** A pass to open in the history, asked for from elsewhere. */
@@ -1047,7 +1019,6 @@ function AutomationDetail({
   onEdit: () => void;
   // Present only when this automation carries a createdByRunId; the button is
   // further gated below on the run still existing.
-  onOpenCreatorChat?: () => void;
   onRunNow: () => void;
   onPause: () => void;
   onResume: () => void;
@@ -1059,38 +1030,10 @@ function AutomationDetail({
   // Opens the board focused on one worker (by attemptId).
   onOpenBoardFocused: (attemptId: string) => void;
   onAnswer: (runId: string, questionMessageId: string, answer: string) => void;
-  onAskCora?: (prompt: string) => void;
+  onDraftFix?: (prompt: string) => void;
 }): React.ReactElement {
   const status = job.state.status;
   const running = status === "running" || status === "blocked";
-  // Resolve whether the creator chat still exists so a deleted run doesn't
-  // leave a dead "Open chat" button. One cheap getRun per automation that has
-  // a back-pointer; re-checked when the pointer changes.
-  const creatorRunId = job.createdByRunId;
-  const [creatorRunExists, setCreatorRunExists] = useState(false);
-  // Keyed on the run id ONLY: onOpenCreatorChat is a fresh closure each render
-  // (frequent while a run streams), so depending on it would re-fire getRun
-  // every render. The button is separately gated on onOpenCreatorChat below,
-  // and the two always move together (both derive from job.createdByRunId).
-  useEffect(() => {
-    if (!creatorRunId) {
-      setCreatorRunExists(false);
-      return;
-    }
-    let disposed = false;
-    void (async () => {
-      try {
-        const run = await window.spark.orchestration.getRun(creatorRunId);
-        if (!disposed) setCreatorRunExists(run !== null);
-      } catch {
-        if (!disposed) setCreatorRunExists(false);
-      }
-    })();
-    return () => {
-      disposed = true;
-    };
-  }, [creatorRunId]);
-  const canOpenCreatorChat = creatorRunExists && !!onOpenCreatorChat;
   return (
     // flex:"1 0 auto": fill the scroll pane's height so the last section's
     // background runs to the bottom instead of leaving a dead void.
@@ -1134,7 +1077,7 @@ function AutomationDetail({
             onAnswer={onAnswer}
           />
         ) : (
-          <ResultCard job={job} liveRun={liveRun} nowMs={nowMs} onAnswer={onAnswer} onAskCora={onAskCora} />
+          <ResultCard job={job} liveRun={liveRun} nowMs={nowMs} onAnswer={onAnswer} onDraftFix={onDraftFix} />
         )}
       </div>
 
@@ -1161,34 +1104,21 @@ function AutomationDetail({
           leftover height so the page reads as one composed surface. */}
       <Section label="Details" grow>
         <ConfigSummary job={job} names={names} />
-        <DetailFooter onOpenCreatorChat={canOpenCreatorChat ? onOpenCreatorChat : undefined} onDelete={onDelete} />
+        <DetailFooter onDelete={onDelete} />
       </Section>
     </div>
   );
 }
 
 function DetailFooter({
-  onOpenCreatorChat,
   onDelete,
 }: {
-  onOpenCreatorChat?: () => void;
   onDelete: () => void;
 }): React.ReactElement {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const btn: React.CSSProperties = { height: 24, fontSize: 11 };
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 14 }}>
-      {onOpenCreatorChat && (
-        <button
-          type="button"
-          className="spark-btn"
-          style={btn}
-          onClick={onOpenCreatorChat}
-          title="Open the Cora chat that created this automation"
-        >
-          ✦ Open chat
-        </button>
-      )}
       <span style={{ flex: 1 }} />
       <button
         type="button"
@@ -1482,13 +1412,13 @@ function ResultCard({
   liveRun,
   nowMs,
   onAnswer,
-  onAskCora,
+  onDraftFix,
 }: {
   job: ScheduledJob;
   liveRun: RunState | null;
   nowMs: number;
   onAnswer: (runId: string, questionMessageId: string, answer: string) => void;
-  onAskCora?: (prompt: string) => void;
+  onDraftFix?: (prompt: string) => void;
 }): React.ReactElement {
   const card = resultCard(job, nowMs);
   const [peeking, setPeeking] = useState(false);
@@ -1561,15 +1491,15 @@ function ResultCard({
               Open draft pull request
             </button>
           )}
-          {card.failed && !card.heldByLimit && onAskCora && (
+          {card.failed && !card.heldByLimit && onDraftFix && (
             <button
               type="button"
               className="spark-btn"
               style={{ height: 22, padding: "0 8px", fontSize: 11 }}
-              title="Open a Cora chat with this failure in the message box. Nothing is sent until you send it."
-              onClick={() => onAskCora(fixWithCoraPrompt(job))}
+              title="Choose an agent and review the draft before sending it."
+              onClick={() => onDraftFix(draftAutomationFix(job))}
             >
-              Fix with Cora
+              Fix with agent
             </button>
           )}
           {card.runId && (

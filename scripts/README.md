@@ -18,7 +18,7 @@ The code map for the rest of the repository is
 | Command | What it does |
 |---|---|
 | `npm test` | Runs every `scripts/test-*.cjs` and `test-*.mjs`, a few at a time (see below). About 2 minutes. |
-| `npm test -- <regex>` | Runs only the files whose name matches the regex, for example `npm test -- loom-steps` or `npm test -- "^test-(claude\|codex)-"`. |
+| `npm test -- <regex>` | Runs only the files whose name matches the regex, for example `npm test -- loom-steps` or `npm test -- "^test-(claude\|codex)-"`. A filter matching no files exits with code 2. |
 | `npm run test:changed` | Runs only the suites that can see a file changed since the merge base with `origin/main`, committed or not. `npm run test:changed -- <ref>` picks another base, and `-- --list` prints the selection without running it. Use it in the inner loop; `npm test` stays the gate before landing. |
 | `CODARA_TEST_JOBS=1 npm test` | The old behavior: one suite at a time, in name order, with the name printed before it runs. |
 | `node scripts/test-notify-policy.cjs` | Runs one suite directly. Suites find the repository from their own file location, so you do not need to `cd` first. |
@@ -155,7 +155,7 @@ Most suites need only `npm install`. These are the exceptions:
 | A build in `out/` | `test-agent-socket.cjs`, `test-app-exit-electron.cjs` | Launches `out/main/index.js` under Electron with a temporary home. Run `npm run build` (which runs `electron-vite build` with a 4 GB heap) first. Without a build the app never writes its handshake file and the suite fails. |
 | The Electron binary | `test-agent-socket.cjs`, `test-trusted-sender.cjs` | Both boot a headless Electron from `node_modules`. |
 | `dbus-daemon`, `libnotify4`, `python3-gi`, Xvfb (Linux) | `test-notify-linux-click.cjs` | Runs a private bus with a fake notification server. Prints SKIP without them, and fails on CI. |
-| Playwright's Chromium | `test-chat-surface-routing.cjs`, `test-csv-preview-ui.cjs`, `test-editor-open-mode-ui.cjs`, `test-browser-cdp-session.cjs`, `test-browser-screenshot-locator.cjs`, `test-browser-devtools.cjs`, `test-browser-cdp-access.cjs`, `test-browser-insight.cjs`, `test-browser-capture-chromium.cjs`, `test-preview-waits.cjs`, `test-preview-dialogs.cjs`, `test-preview-find-outline.cjs`, `test-preview-console-filter.cjs`, `test-studio-csp.cjs`, `test-browser-code.cjs`, `test-git-read-pacing.cjs`, `test-git-panel-repo-switch.cjs` | Install it with `npx playwright install chromium`. Without it they print SKIP for the real-page checks. |
+| Playwright's Chromium | `test-csv-preview-ui.cjs`, `test-editor-open-mode-ui.cjs`, `test-browser-cdp-session.cjs`, `test-browser-screenshot-locator.cjs`, `test-browser-devtools.cjs`, `test-browser-cdp-access.cjs`, `test-browser-insight.cjs`, `test-browser-capture-chromium.cjs`, `test-preview-waits.cjs`, `test-preview-dialogs.cjs`, `test-preview-find-outline.cjs`, `test-preview-console-filter.cjs`, `test-studio-csp.cjs`, `test-browser-code.cjs`, `test-git-read-pacing.cjs`, `test-git-panel-repo-switch.cjs` | Install it with `npx playwright install chromium`. Without it they print SKIP for the real-page checks. |
 | Real `git` | `test-worktrees.cjs`, `test-agent-worktrees.cjs`, `test-agent-worktree-base.cjs`, `test-agent-worktree-differential.cjs`, `test-worktree-cleanup.cjs`, `test-worktree-cleanup-agent.cjs`, `test-worktree-setup.cjs`, `test-git-auto-fetch-git.cjs`, `test-dev-update-hint.cjs`, `test-git-split-commits.cjs`, `test-git-optional-locks.cjs`, `test-git-stash.cjs`, `test-github-pull-request-git.cjs`, `test-review-diff.cjs`, `test-result-manifest.cjs`, `test-worker-diff.cjs`, `test-browser-storage-boundary.cjs`, `test-git-checkout-remote.cjs`, `test-rail-discovery-reads.cjs` | Most create throwaway repositories in a temp dir. `test-browser-storage-boundary.cjs` runs `git ls-files` on this checkout, so it needs a git clone. |
 | POSIX tools | `test-owned-process-tree-descendants.cjs` (needs `ps`), `test-pty-inherited-env.cjs` (skips its zsh probes without `/bin/zsh`), `test-ssh-keys.cjs` (skips key generation without `ssh-keygen`) | On Windows they run a reduced set of checks. |
 | A `codara-mobile` checkout next to this repo | `test-cora-history-interop.cjs`, `test-cora-run-interop.cjs`, and some checks in `test-remote-access.cjs` | They print `SKIP` when the sibling repo is missing, as on CI. |
@@ -286,6 +286,8 @@ calls.
 
 | Suites | Covers |
 |---|---|
+| `test-session-accounts` | Antigravity sign-in and quota parsing, isolated Pi logins and restoring another provider's session with the pinned CLI in offline mode. |
+| `test-pi-providers` | Native Pi's custom providers in a temporary home. A loopback server lists models, the offline Pi runtime reads additions, and file checks cover confirmation, backups, stale edits, and other CLIs' protected homes. |
 | `test-accounts-no-global-writes`, `test-outside-write-guard`, `test-system-cli-login`, `test-cli-account-homes` | The user's CLI homes stay untouched: a whole account lifecycle leaves them byte-identical, every write helper refuses them, the System login is read for its identity only, and managed homes link only allowlisted shared state. |
 | `test-claude-cli-live-login`, `test-claude-login-keeper`, `test-claude-cli-credentials`, `test-claude-cli-account-profiles`, `test-claude-cli-profile-execution`, `test-transcript-repair` | Claude Code accounts: Codara's live slot and the saved logins, the one refresher, the Keychain or file credential store. |
 | `test-codex-cli-*` (account-profiles, profile-execution), `test-codex-accounts`, `test-codex-credential-codec`, `test-codex-home-routing`, `test-native-codex-profile-runtime` | Codex accounts: one `CODEX_HOME` per managed account, converting credentials, restored panes of a deleted account. |
@@ -326,6 +328,7 @@ its first send (`run-store.ts`).
 |---|---|
 | `test-pty-inherited-env`, `test-npm-run-script-env`, `test-pty-agent-socket-env`, `test-pty-render-backpressure`, `test-pty-spawn-serialization`, `test-pty-account-reattach`, `test-posix-pty-tree-cleanup`, `test-owned-process-tree-descendants` | `pty-manager.ts`: the environment given to a pane (no agent-socket token, only its own `pane.open` token), backpressure, spawning, re-attaching a live pane whatever account its caller recorded, cleaning up child processes. |
 | `test-terminal-agent-notify`, `test-terminal-agent-notify-pi`, `test-antigravity-cli`, `test-terminal-agent-readiness`, `test-terminal-agent-state-renderer`, `test-agent-patterns`, `test-codex-terminal-screen`, `test-codex-notify` | Telling that an agent in a pane is running, blocked or idle, and when its turn ends (`terminal-agent-notify.ts`, `src/shared/agent-patterns.ts`, the Codex notify installer and session-file tail). |
+| `test-terminal-notify-traffic` | One live status listener for mounted terminals and their mirrors, recovery of silent panes, late replies after an exit or unmount, and workspace registration on changes, retries and activation. |
 | `test-agent-session-names` | Session names in the rail's Agents list (`src/shared/agent-session-name.ts`): the order of a name's sources, a default tab name that loses to any real one, a name that never falls back to a worse source, the line under it (Asks, Working, the last report, the branch when nothing is known) and its clipping; main's title cache (`agent-session-titles.ts`) and `readTranscriptTitles`: no read on an activity read, a read when a turn ends, only appended bytes after the first, title records only. |
 | `test-agent-board` | The rail's Agents view: which group every terminal agent and Cora chat lands in and in what order (`src/shared/agent-board.ts`), the layout panes it counts and the cards it keeps unchanged, the remembered switch, and the per-pane prompt, tool, question and last message main's notifier records for it, from hooks and OSC 7501. |
 | `test-terminal-redraw`, `test-terminal-scrollback`, `test-terminal-viewport`, `test-terminal-wake-recovery`, `test-terminal-workspace-memory` | Terminal rendering in the renderer: redraw, scrollback, viewport, recovery after sleep, memory limits. |
@@ -334,7 +337,7 @@ its first send (`run-store.ts`).
 | `test-terminal-scrollback-default` | The scrollback default (`terminalScrollbackLineLimitDefault` in `src/shared/types.ts`, read by `storage.ts` with a stand-in for `os.totalmem()`): 3,000 lines, 2,000 at 8 GB of memory or less, a stored number kept exactly, and the machine's default never written to the settings file. |
 | `test-session-registry`, `test-session-restore`, `test-resume-matrix`, `test-resume-policy`, `test-codex-session-tracker`, `test-pi-session-tracker`, `test-grok-sessions`, `test-manual-agent-startup`, `test-pane-format` | Finding agent sessions and resuming them after a restart. |
 | `test-claude-pretrust` | Claude Code's folder trust for the panes Codara opens (`claude-pretrust.ts`): the folder Claude Code records trust under (physical repository or worktree root), only workspaces and Codara worktrees in scope and never pull-request code, a nested repository or submodule, the home folder or anything above it, the record added under Claude Code's lock with every other key kept and never a missing file created, Codara's list of what it trusted that claude-follow leaves out of the user's `.claude.json` (with no readable list, no folder trust goes there at all), and a failed or slow write that never holds a launch. |
-| `test-session-search` | Agent session search (`src/main/session-search/`): the Claude, Codex, Grok, Pi and Cora transcript parsers on fixtures (prose kept, tool output and injected context left out), the SQLite index's first build, appends read from where the last pass stopped, rewrites, removed files, unreadable folders, copies counted once, agents left out, a pass cut short, scope filters, highlights, and the resume command and workspace a found session opens in. |
+| `test-session-search` | Agent session search (`src/main/session-search/`): the Claude, Codex, Grok and Pi transcript parsers and Antigravity summary reader on fixtures (prose kept, tool output and injected context left out), the SQLite index's first build, appends read from where the last pass stopped, rewrites, removed files, unreadable folders, copies counted once, agents left out, a pass cut short, scope filters, highlights, and the resume command and workspace a found session opens in. |
 | `test-session-search-kept` | Keep sessions the agent removed: off, a deleted transcript leaves the index; on, it stays as a kept copy that search finds and the transcript view reads (sessions already gone when the setting is turned on included); an unreadable folder drops nothing, agents taken out still leave, a transcript that comes back replaces its copy, Rebuild and a schema change carry kept copies (schema 2 migrates in place), the file stays 0600, and Forget leaves the text nowhere in the file or its WAL. |
 | `test-session-search-typos` | A search that finds nothing because of a typo (`correctQuery` in `session-index.ts`, `sessionTermNeighbours` in `src/shared/session-search.ts`), on a fixture index: a transposed, missing or wrong letter finds the right sessions and names the replaced word; only the unknown word of several is replaced; a replacement is a word the searched folders hold; a search with results is never changed; a word with no close match says so; Cyrillic and Greek words fold as the index folds them; the `codara_session_search` handler names the replacement. |
 | `test-terminal-scrollback-store` | Each pane's output kept across restarts (`terminal-scrollback-store.ts`, `terminal-scrollback-render.ts`, with the real `@xterm/headless`): the replayed text holds only text, colors and line breaks; folding old bytes keeps screen, cursor and history; endless footer repaints cannot push history out; 0600 files, debounced saves, per-pane and total limits, deletion on close, age and setting off; a replay until the pane's process starts, never over a live PTY. |
@@ -433,13 +436,13 @@ X display with `ffmpeg` into `test-results/agent-presence/`.
 
 The browser pane's toolbar and tabs view (`components/Preview/toolbar/`,
 `components/Preview/tabs-memory/`): `test-browser-pane` checks when a tab may
-sleep and why not (on screen, recording, an agent in the last ten minutes,
-its own session), which tabs the 30 minute rule picks, the memory and "asleep
+sleep and why not (on screen, playing media, recording, edited, recently
+used by an agent, its own session), the saved idle time, the memory and "asleep
 for" texts, the full screen steps of the button, F11 and Esc, and the address
 bar's short forms (`5173`, `:3000/admin`). `tests/e2e/browser-pane-toolbar.spec.ts`
 drives the built app: labelled tools, the More menu by keyboard, the Video or
 GIF chooser, the tabs view with real memory, sleep and wake by hand and by an
-agent call, auto-sleep after half an hour, full screen in the window and on
+agent call, the timer with a live video and a draft, full screen in the window and on
 the display, Esc from the page, and the narrow toolbar. It saves screenshots
 in both themes to `test-results/browser-pane/`.
 
@@ -529,8 +532,8 @@ window and a withdrawn call send nothing), `test-feedback-admin` (the admin tool
 without a token, the token never in a result, a delete only after Delete on a
 question showing the stored item), `test-storage-state-transaction` (a failed write of `spark-state.json` does
 not leave half-saved workspaces in memory), `test-storage-openrouter-key`
-(the OpenRouter key is encrypted at rest and never lost), `test-fs-watcher-lifecycle` (the
-file watcher behind the explorer, `src/main/fs-watcher.ts`),
+(the OpenRouter key is encrypted at rest and never lost), `test-fs-watcher-lifecycle` (interrupts the
+Explorer watcher during startup and a pending refresh, then checks retries and disposal),
 `test-fs-watcher-events` (runs that watcher on a temporary workspace: changes
 in nested and symlinked folders reach the explorer),
 `test-fs-tree-sort-order` (the explorer and file list order from
@@ -589,6 +592,7 @@ it proves Crashpad starts early), Settings, About and the export.
 | `test-remote-proxycommand`, `test-ssh-config-include`, `test-codara-boxes-cli` | SSH over a ProxyCommand (`proxy-command.ts`), `~/.ssh/config` Include and ProxyCommand reading with the refusal of unsafe `%h`/`%r`/`%n`, and the Codara Cloud boxes picker that reads the `codaracloud` CLI (`codara-boxes.ts`). |
 | `test-machine-probe`, `test-host-keys` | The Machines page: the probe's parser on recorded output from a host, a container limited by cgroup v2 and macOS (`scripts/fixtures/machine-probe/`), the service against fake connections (never probes a disconnected host, stops only orphaned sessions), fingerprints against `ssh-keygen`, `known_hosts` matching, and the confirm, refuse and changed-key flows of `connections.ts`. The UI and a real sshd are `tests/e2e/machines.spec.ts`. |
 | `test-machines-default` | Machines on by default: no file and an old saved default both read on, only the user's own choice turns it off; with no SSH machines nothing connects or probes and the Add pane menu has no Where row; after an update a restored SSH agent starts once, in tmux. |
+| `test-machine-picker` | The Where picker in headless Chromium with fake machines. Checks host tools, explicit paths, suggestions, pins and refusal of missing, replaced or disconnected destinations. |
 | `test-remote-agents`, `test-remote-pty`, `test-pty-remote-agents` | Agents on SSH machines kept in tmux (`remote-agents.ts`, `remote-pty.ts`, and their wiring in `pty-manager.ts`): the launch, attach, probe and kill lines run under `/bin/sh` against fake `tmux` and `claude`, reconnects after a dropped connection, and which closes end the agent. The real sshd and tmux are `tests/e2e/remote-agent.spec.ts`, which starts a throwaway container with `scripts/ssh-test-host.cjs` (`tests/e2e/fixtures/ssh-host`) and is skipped without Docker. |
 
 ### Git and GitHub
@@ -611,6 +615,9 @@ state back, at most 64 entries, expired entries dropped on every write),
 its failure or a generated message lands only in the repository it started
 in, a failed commit comes back with its message, Amend rewords a clean tree
 and unticks when HEAD moves),
+`test-git-discard-checkpoints` (the optional helper's location, environment,
+workspace checks and refusal of stale checkpoints, with the Source Control
+buttons covered by `tests/e2e/git-discard-checkpoints.spec.ts`),
 `test-git-untracked-stats` (line counts of untracked files read in 64 KiB
 chunks match a whole-file read: CRLF, chunk edges, a NUL in a later chunk,
 folders, links, unreadable files and seeded random files),
@@ -680,8 +687,8 @@ settling, the badge count), `test-notify-center-view` (the bell panel's
 sections, stacks, times, that the badge, tab and pinned header agree, and
 what a click on a gone target does), `test-notify-run-settle` (a run that
 is deleted, stopped, cancelled or ends its automation settles its question),
-`test-toast-lifecycle`, `test-sse-client` (the update event stream and
-`notify-release.cjs`).
+`test-toast-lifecycle`, `test-auto-updater` (packaged and development checks
+with a simulated clock), `test-sse-client` (stream framing and `notify-release.cjs`).
 
 ### Renderer UI logic
 
@@ -819,6 +826,7 @@ None of these are in the registry.
 | `smoke-claude-live-slot-hotswap.cjs` (`npm run smoke:claude-hotswap`) | `claude` on `PATH`. No subscription or network: it runs a real Claude Code session against a local mock API, switches Codara's live slot from one account to another between two turns, and checks that the next request carries the new account's token. On macOS it creates and then deletes one Keychain item named after its temporary slot. |
 | `live-github-push-watch-probe.cjs` | Network access and a signed-in `gh`. |
 | `remote-access-e2e.mjs` with `remote-test-client.mjs` (`npm run test:remote-access-e2e`) | Nothing extra. It starts the real remote-access service over a temp home and drives it the way the phone does. |
+| `profile-pane-chat.cjs` | Run `CODARA_PROFILE_PANE_CHAT=1 node scripts/test-pane-chat.cjs` with headless Playwright Chromium installed. It opens a synthetic 1,000-turn conversation, measures input and tail readiness on each switch, checks transferred message counts and browses older pages. |
 | `profile-session-index.cjs` | Nothing extra. It builds the agent session index from this computer's real transcripts into a temp folder (reading them only) and prints the time, peak memory, index size and search times. `--pace interactive` measures a pass you start; `--claude DIR` and the like point it at other folders. |
 
 ## Tooling
@@ -831,6 +839,7 @@ None of these are in the registry.
 | `bench/run.cjs` | By hand after `npm run build` (on Linux inside Xvfb) | Boots the built app repeatedly on fresh homes and reports median, min and max of: cold start (`cold-start`, the same timing as `measure-startup.cjs` plus first paint), memory after boot (`boot-memory`), the main event loop and drain time while 20 terminals print 2 MB each, with every byte checked (`pty-burst`), chat scroll frames over several sweeps (`chat-scroll`) and memory after opening and closing 20 tabs (`tab-churn`). `--only`, `--runs`, `--json` saves a report and `--compare base.json` prints the change against it, refusing reports taken under different conditions. It shares its isolated environment with `measure-startup.cjs` and `measure-spawns.cjs` (`bench/lib.cjs`). Checked by `test-bench-harness`. |
 | `measure-spawns.cjs` | by hand after `CODARA_MAIN_SOURCEMAP=1 npm run build` (Linux) | Boots the built app inside Xvfb with many workspaces (real git repositories and worktrees, `--projects` and `--worktrees`), one terminal running a Codex stand-in and an offline `gh` stand-in, and prints the child processes the main process starts in the first minute from boot and per minute while idle, focused and blurred, by program and by source line. It reads the app's spawn census (`CODARA_SPAWN_CENSUS`, `src/main/spawn-census.ts`). |
 | `measure-terminal-backlog.cjs` | By hand: `node --expose-gc scripts/measure-terminal-backlog.cjs [megabytes]` | Fills a paused pane with 20 MB of three kinds of output (log lines, a full-screen program, an inline agent) through the real `pty-manager.ts`, and prints the memory main holds for it, then the switch back: the message main sends, its receive and decode time, the longest block of the xterm parse as one write and as the renderer's 128 KB slices (`@xterm/headless`), and what an unmount right after the first slice costs (its drain parses the queued rest in one call). |
+| `measure-terminal-notify.cjs` | By hand after `npm run build` (Linux, Xvfb) | Counts the status rows returned to 12 terminals and the registry entries sent while opening and closing five files. Uses the real notifier with local shells printing agent markers in a fresh home. Set `CODARA_BENCH_ROOT` to compare with a different build. |
 | `measure-terminal-scrollback-memory.mjs` | By hand | Fills `@xterm/headless` terminals to their scrollback limit, each in its own process, and prints the MB one full terminal costs (`--cols 200` by default; pass line limits to compare others). Measures the old 10,000-line default against today's defaults. |
 | `stamp-dev-electron-icon.cjs` | `postinstall`, `predev`, `prestart` | Puts the Codara icon and version strings on the development Electron binary. |
 | `brand-pi-oauth-page.cjs` | `postinstall` | Puts Codara's mark on the page a subscription sign-in ends on. Checked by `test-pi-oauth-branding`. |

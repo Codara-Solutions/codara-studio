@@ -9,7 +9,6 @@ import {
   Pager,
   SearchField,
   SectionHead,
-  Switch,
   WarnGlyph,
   listStyle,
   noticeStyle,
@@ -21,13 +20,13 @@ import {
   rowActionsStyle,
   sectionStyle,
 } from "./controls";
-import { Cell, CliCell, EntryFlags, RemoveControl, TableHeader, scopeLabel, shortPath, type RemoveScope } from "./McpSection";
+import { CliCell, EntryFlags, RemoveControl, TableHeader, scopeLabel, shortPath, type RemoveScope } from "./McpSection";
 import PluginSkillsList from "./PluginSkillsList";
 import { CheckUpdatesButton, SkillOriginLine } from "./SkillOrigin";
 import { originsForGroup } from "./skill-origins";
 import type { SkillOriginsView } from "./useSkillOrigins";
 
-export const SKILL_GRID = "minmax(0, 1fr) 92px 64px 64px 124px";
+export const SKILL_GRID = "var(--skill-grid)";
 
 export default function SkillsSection({
   loading,
@@ -36,14 +35,11 @@ export default function SkillsSection({
   groups,
   totalGroups,
   filteredTotal,
-  activeCount,
   truncated,
   search,
   onSearch,
   onMore,
-  disabled,
   busy,
-  onToggle,
   onRemove,
   onInstall,
   onAdd,
@@ -56,14 +52,11 @@ export default function SkillsSection({
   groups: NameGroup[];
   totalGroups: number;
   filteredTotal: number;
-  activeCount: number;
   truncated: boolean;
   search: string;
   onSearch: (next: string) => void;
   onMore: () => void;
-  disabled: Set<string>;
   busy: ReadonlySet<string>;
-  onToggle: (group: NameGroup, enabled: boolean) => void;
   onRemove: (group: NameGroup, scope: RemoveScope) => void;
   onInstall: (group: NameGroup, target: CliRuntime) => void;
   onAdd: () => void;
@@ -77,11 +70,6 @@ export default function SkillsSection({
         lead={<SearchField value={search} onChange={onSearch} placeholder="Filter skills" />}
         actions={
           <>
-            {loading || totalGroups === 0 ? null : (
-              <span style={countStyle} title="Read from Codara's own skill folder and the Claude, Codex, .agents and .pi skill folders">
-                {activeCount} of {totalGroups} on for Cora and workers
-              </span>
-            )}
             {origins ? <CheckUpdatesButton view={origins} /> : null}
             <button
               type="button"
@@ -104,9 +92,11 @@ export default function SkillsSection({
         </div>
       ) : null}
 
-      <div className="agent-capability-list" style={listStyle}>
+      <div className="agent-capability-list" style={{ ...listStyle,
+        "--skill-grid": "minmax(0, 1fr) 76px 76px 124px",
+      } as React.CSSProperties}>
         {totalGroups > 0 || loading ? (
-          <TableHeader template={SKILL_GRID} labels={["Skill", "Cora and workers", "Claude CLI", "Codex CLI", ""]} />
+          <TableHeader template={SKILL_GRID} labels={["Skill", "Claude CLI", "Codex CLI", ""]} />
         ) : null}
         {loadError ? (
           <ErrorRow text={`Could not read your skill folders: ${loadError}`} onRetry={onRetry} />
@@ -119,8 +109,6 @@ export default function SkillsSection({
                 key={group.sessionKey}
                 group={group}
                 busy={busy}
-                enabled={!disabled.has(group.sessionKey)}
-                onToggle={onToggle}
                 onRemove={onRemove}
                 onInstall={onInstall}
                 origins={origins}
@@ -158,16 +146,12 @@ export default function SkillsSection({
 function SkillRow({
   group,
   busy,
-  enabled,
-  onToggle,
   onRemove,
   onInstall,
   origins,
 }: {
   group: NameGroup;
   busy: ReadonlySet<string>;
-  enabled: boolean;
-  onToggle: (group: NameGroup, enabled: boolean) => void;
   onRemove: (group: NameGroup, scope: RemoveScope) => void;
   // Skills render the Claude and Codex columns only: Grok Build has no skill
   // folder.
@@ -175,10 +159,8 @@ function SkillRow({
   origins?: SkillOriginsView;
 }) {
   const folder = group.any.skillDir ?? group.any.path;
-  const systemSkill = groupItems(group).every((item) => item.piLoads === false) && enabled;
+  const systemSkill = groupItems(group).every((item) => item.piLoads === false && item.enabledForSessions);
   return (
-    // Off rows keep full contrast, as in Settings: the switch already says
-    // off, and a dimmed row reads like the "not loaded" states the cells name.
     <div className="agent-capability-row" style={skillRowStyle}>
       <div style={{ minWidth: 0 }}>
         <div style={rowNameStyle} title={group.name}>
@@ -195,16 +177,9 @@ function SkillRow({
         </div>
         {origins ? <SkillOriginLine name={group.name} statuses={originsForGroup(group, origins.index)} view={origins} /> : null}
         {systemSkill ? (
-          <div style={{ ...rowNoteStyle, marginTop: 3 }}>A bundled Codex system skill: Codex uses it, Cora does not load it.</div>
+          <div style={{ ...rowNoteStyle, marginTop: 3 }}>Included with Codex.</div>
         ) : null}
       </div>
-      <Cell label="Cora and workers" title={enabled ? `Cora and Pi workers can load ${group.name}` : `${group.name} is switched off`}>
-        <Switch
-          checked={enabled}
-          onChange={(next) => onToggle(group, next)}
-          ariaLabel={`Let Cora and workers use ${group.name}`}
-        />
-      </Cell>
       <CliCell group={group} runtime="claude" busy={busy} onInstall={onInstall} />
       <CliCell group={group} runtime="codex" busy={busy} onInstall={onInstall} />
       <div style={rowActionsStyle}>
@@ -218,12 +193,6 @@ function SkillRow({
     </div>
   );
 }
-
-const countStyle: React.CSSProperties = {
-  color: "var(--st-faint)",
-  fontSize: 12.5,
-  fontVariantNumeric: "tabular-nums",
-};
 
 const skillRowStyle: React.CSSProperties = {
   ...rowStyle,

@@ -21,6 +21,7 @@ import { splitMarkdownBlocks } from "./markdown-blocks";
 import { cachedMermaidSvg, rememberMermaidSvg } from "./mermaid-cache";
 import { isTabLink } from "@shared/tab-links";
 import { openTabLink } from "../../tabs/tabLinkBridge";
+import { useConversationLinks } from "../Terminal/TerminalLinkMenu";
 
 // Hoisted so streaming re-renders reuse the same plugin arrays and component
 // map — a fresh object here re-runs the whole remark/rehype pipeline per render.
@@ -111,21 +112,29 @@ function openWorkspaceFile(cwd: string, path: string, line?: number): void {
 function MarkdownLink({ href, children }: { href?: string; children?: React.ReactNode }) {
   const cwd = useContext(MarkdownWorkspaceContext);
   const target = classifyChatHref(href);
+  const links = useConversationLinks();
+  const webLink = target.kind === "external" && /^https?:/i.test(target.url);
   return (
-    <a
-      href={href}
-      title={href}
-      onClick={(event) => {
-        event.preventDefault();
-        if (href && isTabLink(href)) openTabLink(href);
-        else if (target.kind === "external") void window.spark.openExternal(target.url);
-        else if (target.kind === "path" && cwd) openWorkspaceFile(cwd, target.path, target.line);
-      }}
-      rel="noreferrer"
-      style={{ color: "var(--accent-text)", textDecoration: "none" }}
-    >
-      {children}
-    </a>
+    <>
+      <a
+        href={href}
+        title={href}
+        aria-haspopup={webLink ? "menu" : undefined}
+        onAuxClick={(event) => event.preventDefault()}
+        onClick={(event) => {
+          event.preventDefault();
+          if (href && isTabLink(href)) openTabLink(href);
+          else if (webLink) links.onLink(event, target.url);
+          else if (target.kind === "external") void window.spark.openExternal(target.url);
+          else if (target.kind === "path" && cwd) openWorkspaceFile(cwd, target.path, target.line);
+        }}
+        rel="noreferrer"
+        style={{ color: "var(--accent-text)", textDecoration: "none" }}
+      >
+        {children}
+      </a>
+      {links.menuNode}
+    </>
   );
 }
 

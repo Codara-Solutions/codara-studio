@@ -322,6 +322,10 @@ async function main() {
   check("quit-time liveness preserves untouched leaf identity", quitMarked.b === quitTree.b);
   const stale = leaf("closed-pane", { agentSession: session({ active: true }) });
   check("quit-time liveness clears a stale active flag", markTerminalAgentSessionsActive(stale, new Set()).agentSession.active === false);
+  const pending = { ...stale, bootResume: true };
+  check("quit before first mount preserves pending restore", markTerminalAgentSessionsActive(pending, new Set()) === pending);
+  const ended = leaf("ended", { agentSession: session({ active: false }), bootResume: true });
+  check("a pending marker cannot reactivate a closed pane", markTerminalAgentSessionsActive(ended, new Set()) === ended);
   check("ordinary scrollback saves do not change eligibility", markTerminalAgentSessionsActive(stale, null) === stale);
   const cold = await healColdTerminalAgentSessions(split(leaf("missing"), stale), async paneId => ({
     paneId, runtime: paneId === "missing" ? "codex" : "claude", sessionId: "11111111-1111-4111-8111-111111111111",

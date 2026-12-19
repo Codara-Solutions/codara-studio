@@ -42,16 +42,8 @@ async function startReview(lane: SourceLane, target: ReviewerTarget, route: Retu
   }
   const { state, brief } = await window.spark.review.prepareAgentReview(request);
   try {
-    if (target.kind === "chat-new") {
-      if (!route) throw new Error("Cora is not available here.");
-      await route.route({ source: "tab", text: brief }, "chat-new", { submit: true });
-      return;
-    }
     const workspaceId = route?.workspaceId ?? lane.workspaceId!;
-    const delivery =
-      target.kind === "pane"
-        ? ({ kind: "pane", paneId: target.id.slice("pane:".length) } as const)
-        : ({ kind: "chat", runId: target.id.slice("chat:".length) } as const);
+    const delivery = { kind: "pane", paneId: target.id.slice("pane:".length) } as const;
     await window.spark.agentDelivery.deliver({ workspaceId, target: delivery, text: brief, submit: true, source: "review" });
   } catch (cause) {
     dismissAgentReview(state);

@@ -6,7 +6,7 @@ import { coraRouteRows, type CoraRouteRow } from "@shared/cora-routes";
 import { useRunEvents } from "../lib/useRunExecutionRecord";
 
 // A renderer-only diagnostic overlay over the active run. Pure presentation —
-// reads the same `RunState` ChatPanel sees, plus the orchestration event log
+// reads the selected `RunState` and the orchestration event log
 // it can fetch over IPC. No mutation, no main-process changes. Triggered by
 // the global `session.openInspector` shortcut (Mod+Shift+I) and dismissed
 // with Escape or the close button.
@@ -95,7 +95,7 @@ export default function SessionInspector({ run, onClose }: SessionInspectorProps
           }}
         >
           {run === null ? (
-            <EmptyState message="No active run. Pick a chat in the Cora tab to inspect it." />
+            <EmptyState message="No active run." />
           ) : activeTab === "costs" ? (
             <CostsTab run={run} />
           ) : activeTab === "events" ? (
@@ -299,7 +299,7 @@ function RoutesTable({ rows }: { rows: CoraRouteRow[] }) {
     <>
       <SectionTitle
         title="Routes"
-        detail="How Cora and each worker reached their model, the account used, and the tokens spent there."
+        detail="The model, account and token usage for the run manager and each worker."
       />
       <div
         role="table"
@@ -325,7 +325,7 @@ function RoutesTable({ rows }: { rows: CoraRouteRow[] }) {
         <HeaderCell align="right">Calls</HeaderCell>
         {rows.map((row) => (
           <React.Fragment key={row.key}>
-            <BodyCell>{row.who}</BodyCell>
+            <BodyCell>{row.who === "Worker" ? "Worker" : "Manager"}</BodyCell>
             <BodyCell>{row.model}</BodyCell>
             <BodyCell>{row.route}</BodyCell>
             <BodyCell>{row.account || "none"}</BodyCell>

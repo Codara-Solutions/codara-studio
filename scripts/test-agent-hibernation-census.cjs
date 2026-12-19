@@ -585,6 +585,7 @@ async function main() {
     verdict = classifyPaneProcessTree([...pane, at(proc(627, 622, 79_000, "node /opt/fake-mcp/worker.js"), 620, 622)], 620, "codex");
     check("codex: a worker a server started with itself, one tick later, sleeps with it", verdict.ok === true && /627 node \+79s/.test(verdict.note ?? ""), verdict);
     const refused = [
+      ["a background terminal started at boot", at(proc(627, 621, 1_000, "sleep 913"), 627, 627), /^background command 627 sleep \+1s$/],
       ["a background terminal (its own session)", at(proc(627, 621, 120_000, "sleep 913"), 627, 627), /^late child 627 sleep \+120s$/],
       ["a tool command (its own session)", at(proc(627, 621, 120_000, "/usr/bin/zsh -c 'npm run dev'"), 627, 627), /^late child 627 zsh \+120s$/],
       ["a late child in Codex's own group", at(proc(627, 621, 120_000, "node /tmp/fake-work.js"), 620, 620), /^late child 627 node/],
@@ -673,6 +674,7 @@ async function main() {
 
   check("quoted tokens collapse to one", normalizeCommandForMatch("\"C:\\Program Files\\x.exe\" 'a b' c") === "C:\\Program_Files\\x.exe a_b c");
   check("the root shell that names the agent is not the agent", commandRunsAgent("/usr/bin/zsh -f -ic claude; exec zsh -i", "claude") === false);
+  check("current npm Pi package", commandRunsAgent("node /u/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js", "pi"));
   check("native claude binary", commandRunsAgent("/home/u/.local/share/claude/versions/2.1.170 --resume x", "claude"));
   check("grok binary", commandRunsAgent("/home/u/.grok/downloads/grok-1.2.3 --resume x", "grok"));
   check("an MCP server is not codex", commandRunsAgent("node /srv/mcp/index.js", "codex") === false);

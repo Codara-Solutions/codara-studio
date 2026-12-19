@@ -36,9 +36,7 @@
 //      that keeps failing stops re-arming, Stop keeps queued messages, and an
 //      identical resend after delivery is a new message.
 //   6. source seams - the agent-socket wait handler parks, claims and yields
-//      nothing for user messages, the mid-turn delivery setting is gone, the
-//      composer labels the send button Queue while a turn is active, and the
-//      conversation renders Send now and Unqueue controls for queued rows.
+//      nothing for user messages, and the mid-turn delivery setting is gone.
 //
 //   node scripts/test-queued-messages.cjs
 //
@@ -55,24 +53,6 @@ const RUN_STORE_TS = path.join(ROOT, "src", "main", "orchestration", "run-store.
 const SHARED_TYPES_TS = path.join(ROOT, "src", "shared", "types.ts");
 const STORAGE_TS = path.join(ROOT, "src", "main", "storage.ts");
 const AGENT_SOCKET_TS = path.join(ROOT, "src", "main", "agent-socket.ts");
-const CHAT_COMPOSER_TSX = path.join(
-  ROOT,
-  "src",
-  "renderer",
-  "src",
-  "components",
-  "chat",
-  "ChatComposer.tsx",
-);
-const CHAT_CONVERSATION_TSX = path.join(
-  ROOT,
-  "src",
-  "renderer",
-  "src",
-  "components",
-  "chat",
-  "ChatConversation.tsx",
-);
 const CACHE = path.join(ROOT, "node_modules", ".cache", "cora-queued-messages-test");
 
 const ELECTRON_STUB = `const noop = () => {};
@@ -1687,38 +1667,6 @@ async function main() {
       directIterationInput.includes("queuedMessageIds?: string[]"),
   );
 
-  const composerSource = fs.readFileSync(CHAT_COMPOSER_TSX, "utf8");
-  check(
-    "the composer no longer reads the parked SparkCall flag",
-    !composerSource.includes("parkedInWaitForWorkers") &&
-      !composerSource.includes("steeringDeliversNow"),
-  );
-  check(
-    "the send button says Queue while a turn is active",
-    composerSource.includes('label={isActive ? "Queue" : "Send"}'),
-  );
-  check(
-    "the composer hint during a live turn says the message queues and how to send it now",
-    /isActive\s*\?\s*"Message Cora\. It waits for her next turn, or press Send now on it to interrupt her\."/.test(composerSource) &&
-      !composerSource.includes("useCoraMidTurnDelivery"),
-  );
-  check(
-    "the composer stays editable while a send or Resume is in flight",
-    composerSource.includes("disabled={disabled}") && !composerSource.includes("disabled={disabled || busy}"),
-  );
-  // Editable means a paste can land mid-send: clearing every attachment once
-  // the send returned silently dropped an image meant for the next message.
-  check(
-    "a finished send clears only the attachments it carried",
-    composerSource.includes("current.filter((image) => !sentImages.includes(image))") &&
-      composerSource.includes("!sentFileReferences.includes(reference)") &&
-      !/setImages\(\[\]\);\s*setFileReferences\(\[\]\);\s*setMentionQuery\(null\);/.test(composerSource),
-  );
-  check(
-    "a reply to a question that closed is sent as a message",
-    /isQuestionInactiveError\([\s\S]{0,400}addRunMessage\(/.test(composerSource),
-  );
-
   // ── 7. direct chat Send now ─────────────────────────────────────────────
   // A direct chat has no manager turn: one Pi worker does the pass. Send now
   // stops that worker (marked a Send now stop, never a failure), and the next
@@ -2054,23 +2002,6 @@ async function main() {
     launchFailed.humanMessages.some((message) => message.author === "spark" && message.message.startsWith("I could not start on your next message")),
     JSON.stringify(launchFailed.humanMessages.map((m) => `${m.author}: ${m.message.slice(0, 80)}`)));
   delete process.env.CODARA_FAKE_PI_WORKERS;
-
-  const conversationSource = fs.readFileSync(CHAT_CONVERSATION_TSX, "utf8");
-  check(
-    "queued rows render the Unqueue control wired to cancelQueuedMessage",
-    conversationSource.includes("function UnqueueControl") &&
-      conversationSource.includes("cancelQueuedMessage") &&
-      /\{queued && <UnqueueControl runId=\{runId\} messageId=\{item\.id\} \/>\}/.test(conversationSource),
-  );
-  check(
-    "a turn message handed back by a failed turn shows as queued",
-    /item\.intent === "steer" \|\| \(item\.deliveryAttempts \?\? 0\) > 0/.test(conversationSource),
-  );
-  check(
-    "Send now is hidden while the run waits on an answer",
-    conversationSource.includes("{queued && !runBlocked && sendNowOffered && <SendNowControl runId={runId} />}") &&
-      conversationSource.includes("Delivered with your answer"),
-  );
 
   completed = true;
   console.log(failures === 0 ? "\nAll queued-message checks passed." : `\n${failures} check(s) failed.`);

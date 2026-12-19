@@ -21,3 +21,18 @@ const STREAM_TEXT_EVENT_TYPES: ReadonlySet<string> = new Set(["chat.assistant_bl
 export function leavesRunListUnchanged(event: Pick<SparkEvent, "type">): boolean {
   return isLiveOnlyEvent(event) || STREAM_TEXT_EVENT_TYPES.has(event.type);
 }
+
+// Scope the callback in preload. Filtering in React would still clone
+// every word and command output across the context bridge for every pane.
+export type EventScope = "updates" | readonly string[];
+
+export function scopedEvents(handler: (event: SparkEvent) => void, scope?: EventScope) {
+  if (!scope) return handler;
+  if (scope === "updates") return (event: SparkEvent) => {
+    if (!leavesRunListUnchanged(event)) handler(event);
+  };
+  const runs = new Set(scope);
+  return (event: SparkEvent) => {
+    if (event.runId && runs.has(event.runId)) handler(event);
+  };
+}

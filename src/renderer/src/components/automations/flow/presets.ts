@@ -2,8 +2,7 @@ import type { AutomationLoop, AutomationTrigger, LoomGraph, LoomWorkerConfig } f
 
 // Preset gallery for the node-flow editor. Each preset stamps the whole draft
 // (trigger + loop + worker + prompt) so a new loom is one click + one prompt
-// tweak away. Workers run on the bundled Pi runtime and carry a concrete
-// model/effort default (Opus 5 at medium) — blank no longer exists.
+// tweak away. Keep the same native worker as a new node.
 
 export interface LoomPreset {
   id: string;
@@ -18,7 +17,7 @@ export interface LoomPreset {
   graph?: LoomGraph;
 }
 
-const DEFAULT_WORKER: LoomWorkerConfig = { model: "claude-opus-5", effort: "medium" };
+const DEFAULT_WORKER: LoomWorkerConfig = { harness: "claude", model: "claude-opus-5", effort: "medium" };
 
 // ── example graphs ───────────────────────────────────────────────────────────
 

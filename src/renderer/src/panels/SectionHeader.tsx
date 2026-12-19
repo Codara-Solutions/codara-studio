@@ -61,6 +61,7 @@ export function SectionHeader({
   const leadSlots = !(compactLead && !draggable && !collapsible);
   return (
     <div
+      className="rail-heading"
       style={{
         flex: `0 0 ${PANEL_HEADER_H}px`,
         height: PANEL_HEADER_H,
@@ -78,12 +79,6 @@ export function SectionHeader({
         background: hover
           ? "color-mix(in oklab, var(--ink) 3%, var(--panel))"
           : "var(--panel)",
-        // 1px top highlight lifts the band; the soft recessed --well cue gives
-        // the body its sunk-below depth without a hand-rolled ink cast (the old
-        // 28% drop shadow banded where headers stacked). --lift-hi + --well are
-        // both token-driven so they re-tint per theme instead of reading as
-        // soot on bright paper.
-        boxShadow: "var(--lift-hi), var(--well)",
         transition: "background var(--motion-fast) var(--ease-out)",
         userSelect: "none",
       }}
@@ -112,7 +107,7 @@ export function SectionHeader({
           minWidth: 0,
           display: "flex",
           alignItems: "center",
-          gap: 7,
+          gap: "var(--heading-gap, 7px)",
           cursor: "default",
           color: "inherit",
           opacity: dragging ? 0.55 : 1,
@@ -177,13 +172,9 @@ export function SectionHeader({
           </span>
         )}
         <span
-          className={hideLabel ? "spark-sr-only" : undefined}
+          className={hideLabel ? "spark-sr-only" : "spark-section-label"}
           style={{
             fontFamily: "var(--font-sans)",
-            fontSize: 10,
-            fontWeight: 700,
-            letterSpacing: "0.15em",
-            textTransform: "uppercase",
             color: hover ? "var(--ink-dim)" : "var(--muted)",
             whiteSpace: "nowrap",
             minWidth: 0,
@@ -191,7 +182,7 @@ export function SectionHeader({
             textOverflow: "ellipsis",
             // Next to a meta node the label is a short section name that
             // must stay legible; the meta is what gives way.
-            flex: meta != null ? "0 0 auto" : "0 1 auto",
+            flex: meta != null ? "0 var(--heading-shrink, 0) auto" : "0 1 auto",
             transition: "color var(--motion-fast) var(--ease-out)",
           }}
         >
@@ -199,9 +190,9 @@ export function SectionHeader({
         </span>
         {meta != null && (
           <span
+            className="rail-heading-meta"
             style={{
               minWidth: 0,
-              display: "flex",
               alignItems: "center",
               overflow: "hidden",
             }}

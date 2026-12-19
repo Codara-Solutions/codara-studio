@@ -44,7 +44,7 @@ async function main() {
   eq(
     "sanctioned teardown reads as a sentence, no scary parens",
     pane.formatPaneExitLine({ exitCode: 0, signal: 1, sanctioned: true }),
-    "\r\n\x1b[2msession ended by Cora\x1b[0m\r\n",
+    "\r\n\x1b[2msession ended by Studio\x1b[0m\r\n",
   );
   // The code a pty reports after a teardown Cora asked for belongs to the
   // teardown, not to the work: a failed worker whose pane is then killed must
@@ -52,7 +52,7 @@ async function main() {
   eq(
     "a sanctioned line never quotes the teardown's exit code",
     pane.formatPaneExitLine({ exitCode: 3, sanctioned: true }),
-    "\r\n\x1b[2msession ended by Cora\x1b[0m\r\n",
+    "\r\n\x1b[2msession ended by Studio\x1b[0m\r\n",
   );
   check(
     "no exit number leaks into the sanctioned sentence",

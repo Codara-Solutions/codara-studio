@@ -1,15 +1,17 @@
-import { expect, test, type ElectronApplication } from "@playwright/test";
+import { expect, test, type ElectronApplication, type Locator } from "@playwright/test";
 import { _electron as electron } from "playwright";
 import { createServer, type Server } from "node:http";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { stubPanes } from "./fixtures/inert-panes";
+
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
 // Ctrl+T (Cmd+T on macOS) opens a new terminal tab wherever the keyboard is
 // in the workbench: the empty workbench, a focused terminal (the chord beats
-// the shell, as every other Studio tab chord does), the Cora composer, a file
+// the shell, as every other Studio tab chord does), the agent chat composer, a file
 // editor, the workspace rail and a browser tab, even one whose page handles
 // Ctrl+T itself (a browser keeps that chord from pages too). Behind a modal
 // dialog such as Settings it does nothing: the tab would open out of sight.
@@ -67,10 +69,19 @@ test("Ctrl+T opens a new terminal tab from every part of the workbench", async (
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1360, height: 900 });
     await expect(page.locator('[data-workspace-id="ws-keys"]')).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText("Nothing open here")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Start a session" })).toBeVisible();
 
     const terminals = page.locator(".spark-terminal-pane");
     const tabs = page.locator('[role="tab"][data-tab-id]');
+    const checkTabSwitch = async (target: Locator) => {
+      await expect(tabs.last()).toHaveAttribute("aria-selected", "true");
+      await page.keyboard.press(modKey("1"));
+      await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+      await page.keyboard.press("Control+PageUp");
+      await expect(tabs.last()).toHaveAttribute("aria-selected", "true");
+      await target.focus();
+      await expect(target).toBeFocused();
+    };
 
     const pressAndCheck = async (context: string, press = () => page.keyboard.press(modKey("t"))) => {
       const before = await terminals.count();
@@ -97,14 +108,15 @@ test("Ctrl+T opens a new terminal tab from every part of the workbench", async (
     await expect(xterm).toBeFocused();
     await pressAndCheck("terminal pane");
 
-    // The Cora composer.
-    const newChat = page.getByRole("button", { name: "New Cora chat" }).last();
-    await newChat.dispatchEvent("click");
-    const composer = page.locator('textarea[placeholder="Tell Cora what to build, or describe a task."]:visible');
-    await expect(composer).toBeVisible({ timeout: 30_000 });
+    await stubPanes(app);
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    await page.getByRole("button", { name: "Codex", exact: true }).click();
+    const composer = page.getByRole("textbox", { name: "Message Codex" });
+    await expect(composer).toBeVisible({ timeout: 15_000 });
     await composer.focus();
     await expect(composer).toBeFocused();
-    await pressAndCheck("Cora composer");
+    await checkTabSwitch(composer);
+    await pressAndCheck("agent chat composer");
 
     // A file editor.
     await page.evaluate((path) => {
@@ -114,6 +126,7 @@ test("Ctrl+T opens a new terminal tab from every part of the workbench", async (
     await expect(editor).toBeVisible({ timeout: 15_000 });
     await editor.click();
     await expect(editor).toBeFocused();
+    await checkTabSwitch(editor);
     await pressAndCheck("file editor");
 
     // The workspace rail.
@@ -142,6 +155,11 @@ test("Ctrl+T opens a new terminal tab from every part of the workbench", async (
     await request("preview.navigate", { url: `${pageUrl}plain` });
     await request("preview.wait_for", { selector: "#field" });
     const browserTabId = (await tabIds()).find((id) => !tabsBeforeBrowser.includes(id));
+    await guestPress("Plain page", "1")();
+    await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Control+PageUp");
+    await expect(tabs.last()).toHaveAttribute("data-tab-id", browserTabId ?? "");
+    await expect(tabs.last()).toHaveAttribute("aria-selected", "true");
     await pressAndCheck("browser tab (plain page)", guestPress("Plain page"));
     await request("preview.navigate", { url: pageUrl });
     await request("preview.wait_for", { selector: "#field" });
@@ -181,7 +199,7 @@ test("Ctrl+T opens a new terminal tab from every part of the workbench", async (
     expect(RESULTS).toEqual({
       "empty workbench": "opens",
       "terminal pane": "opens",
-      "Cora composer": "opens",
+      "agent chat composer": "opens",
       "file editor": "opens",
       "workspace rail": "opens",
       "browser tab (plain page)": "opens",

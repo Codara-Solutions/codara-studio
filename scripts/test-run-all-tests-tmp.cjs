@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The parallel test runner gives each test its own TMPDIR. Tests put unix
+// The test runner gives each test its own TMPDIR. Tests put unix
 // sockets there, and a socket path is limited to 103 bytes on macOS, so the
 // runner's folder must leave room. CI failed on a larger macOS runner (parallel
 // mode) with three socket tests, and passed on a smaller one (serial mode).
@@ -8,7 +8,8 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
-const { runDirBase } = require("./run-all-tests.cjs");
+const os = require("node:os");
+const { runDirBase, runTests } = require("./run-all-tests.cjs");
 
 let failed = 0;
 function check(name, fn) {
@@ -51,19 +52,38 @@ check("the longest socket path fits macOS's limit under every base the runner ca
   assert.ok(Buffer.byteLength(path.join(MACOS_TMP, LONGEST_TAIL)) > MACOS_SOCKET_LIMIT);
 });
 
-check("the runner makes its run folder under runDirBase(), not under the raw temp folder", () => {
-  const source = fs.readFileSync(path.join(__dirname, "run-all-tests.cjs"), "utf8");
-  assert.match(source, /mkdtempSync\(path\.join\(runDirBase\(\), "ct-"\)\)/);
-  assert.doesNotMatch(source, /mkdtempSync\(path\.join\(os\.tmpdir\(\)/);
-});
-
 check("on this machine the chosen base leaves room for a socket", () => {
   if (process.platform === "win32") return;
   const socket = path.join(runDirBase(), LONGEST_TAIL);
   assert.ok(Buffer.byteLength(socket) <= MACOS_SOCKET_LIMIT, `${socket} is ${Buffer.byteLength(socket)} bytes`);
 });
 
-if (failed > 0) {
-  console.log(`${failed} check(s) failed`);
-  process.exit(1);
+async function checkTempDirs() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "runner-tmp-"));
+  const suites = ["test-a.cjs", "test-b.cjs"];
+  try {
+    for (const file of suites) {
+      fs.writeFileSync(path.join(dir, file), `
+        const tmp = require("node:os").tmpdir();
+        require("node:fs").writeFileSync(__filename + ".log", tmp);
+      `);
+    }
+    for (const jobs of [1, 2]) {
+      assert.deepEqual(await runTests(suites, { jobs, dir, summaryFile: null }), []);
+      const dirs = suites.map((file) => fs.readFileSync(path.join(dir, file + ".log"), "utf8"));
+      assert.notEqual(dirs[0], dirs[1], `jobs=${jobs}: each suite has its own temp folder`);
+      for (const tmp of dirs) {
+        assert.equal(path.dirname(path.dirname(tmp)), runDirBase());
+        assert.equal(fs.existsSync(tmp), false, "the runner cleaned up");
+      }
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
+
+if (failed > 0) process.exitCode = 1;
+checkTempDirs().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

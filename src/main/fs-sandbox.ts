@@ -262,6 +262,13 @@ export function isInsideWorkspaceRoot(target: string): boolean {
   return [...seededRoots, ...workspaceRoots].some((root) => isInside(root, abs));
 }
 
+// A Results card may follow the pane into an open project or a folder
+// already shown in Explorer. Static config and temp roots do not qualify.
+export function isAllowedPaneFolder(folder: string): boolean {
+  return paneFolderSpellings(folder)?.every(dir =>
+    isInsideWorkspaceRoot(dir) || paneRoots.some(root => isInside(root, dir))) ?? false;
+}
+
 function insideAllowedRoot(abs: string): boolean {
   const roots = [...seededRoots, ...workspaceRoots, ...paneRoots, ...staticAllowed()];
   return roots.some((root) => isInside(root, abs));

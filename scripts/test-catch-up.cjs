@@ -261,6 +261,27 @@ test("past 20 asks, one the user dismissed goes before one still open", ({ mod }
   assert.deepEqual(mod.catchUpListedQuestions(state).map((q) => q.text), ["Pick a name for the bucket?"]);
 });
 
+test("inline report separators do not turn a completed cleanup into a request", ({ mod }) => {
+  for (const separator of ["\u2014", "\u2013", "-"]) {
+    const empty = separator + " Nothing for this cleanup.";
+    const parsed = mod.parseCatchUpReport([
+      "**Changed** " + separator + " Cleaned up.",
+      "**Verified** " + separator + " Restored.",
+      "**Still running** " + separator + " Nothing.",
+      "**Need from you** " + empty,
+    ].join("\n\n"));
+    assert.deepEqual(parsed.running, []);
+    assert.deepEqual(parsed.needs, []);
+    assert.deepEqual(parsed.asks, []);
+    const saved = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report(["Approve?"])), MIN);
+    saved.questions[0].text = empty;
+    assert.deepEqual(mod.catchUpListedQuestions(saved), []);
+    assert.deepEqual(mod.catchUpOpenQuestions([saved]), {});
+    assert.equal(mod.catchUpAskLead(empty + " Can you approve the release?"), "Can you approve the release?");
+    assert.match(mod.catchUpAskLead(separator + " Nothing for this cleanup, but please approve the release."), /please approve/);
+  }
+});
+
 test("review round 1: shapes agents really write", ({ mod }) => {
   // "Nothing right now." under Need from you is no question.
   for (const none of ["Nothing right now.", "None for now.", "No, all clear", "nothing"]) {
@@ -343,6 +364,44 @@ test("no blocks at all: first sentence finished, a closing question asked", ({ m
   let state = mod.applyCatchUpReport(pane(mod), asking, MIN);
   assert.equal(state.questions.length, 1);
   assert.equal(mod.parseCatchUpReport("").finished.length, 0);
+});
+
+test("questions addressed to a third party stay in the answer and leave no Your move card", ({ mod }) => {
+  const intro = "The three things I'd ask HyroTrader before building:";
+  const list = [
+    "- **API:** does it still work once you've passed?",
+    "- **Total loss limit:** is it fixed, or does it rise as you make profit?",
+    "- **Spain:** can you use Bybit's version there, or would it have to be BloFin?",
+  ];
+  const message = [intro, ...list].join("\n");
+  const report = mod.parseCatchUpReport(message);
+  assert.deepEqual(report.finished, [intro]);
+  assert.equal(report.body, list.join("\n"));
+  assert.deepEqual(report.asks, []);
+  assert.deepEqual(mod.catchUpOpenQuestions([mod.applyCatchUpReport(pane(mod), report, MIN)]), {});
+  assert.equal(mod.catchUpAnswerMarkdown(message), message);
+  assert.equal(mod.catchUpExternalQuestion(message), "Spain: can you use Bybit's version there, or would it have to be BloFin?");
+  for (const other of [
+    "Questions for the vendor:\n1. Can you export logs?\n\n2. Do you offer refunds?",
+    "**Questions to ask the maintainer**\n\n> Is the plugin supported?",
+    "Here is what I’d ask Contoso:\nDoes the quota reset on renewal?",
+    "**Changed**\n- Prepared the notes.\n\nQuestions for their support team:\n- Could you send a new quote?",
+  ]) {
+    assert.deepEqual(mod.parseCatchUpReport(other).asks, [], other);
+    assert.ok(mod.catchUpExternalQuestion(other), other);
+  }
+  const direct = "Should I send these to support?";
+  for (const text of [
+    message + "\n\n" + direct,
+    "Questions I'd ask you before building:\n- " + direct,
+    "Questions for the release:\n- " + direct,
+  ]) {
+    assert.deepEqual(mod.parseCatchUpReport(text).asks, [direct], text);
+    assert.equal(mod.catchUpExternalQuestion(text), null);
+  }
+  const needs = mod.parseCatchUpReport(message + "\n\n**Need from you**\n- " + direct);
+  assert.deepEqual(needs.needs, [direct]);
+  assert.equal(needs.externalQuestion, undefined);
 });
 
 test("a message the user sends takes the asks off the panel; the next real report keeps those it asks again; an ended session takes its asks", ({ mod }) => {
@@ -857,6 +916,56 @@ function storeFixture(mod, temp, now = { at: 10 * MIN }) {
   return { store, listeners, changed, file, emit };
 }
 
+const inboxNudge = 'When you want the Codex agent to pick up its inbox, type anything in its tab, for example "check your inbox". Your message makes it read the hello now and the prompt later.';
+const inboxSender = { workspaceId: "ws-1", paneId: "pane-1", runtime: "claude", sessionSince: MIN, conversationId: "s-1" };
+
+test("collecting an inbox resolves only that sender's whole request to nudge the named peer", ({ store: mod, temp }) => {
+  const now = { at: 8 * MIN };
+  const fx = storeFixture(mod, temp, now);
+  fx.store.setEnabled(true);
+  const other = ["Approve the release?", "Ask Grok to check its inbox.", "Ask Codex to check its inbox and review the patch."];
+  const reportAsks = (asks) => fx.emit({ kind: "report", message: report(asks) });
+  const questions = () => fx.store.list("ws-1")[0].questions.map(q => q.text);
+  reportAsks([inboxNudge, ...other]);
+  now.at += MIN;
+  reportAsks([]);
+  assert.ok(questions().includes(inboxNudge), "a newer Nothing report alone closes nothing");
+  fx.store.inboxCollected(inboxSender, "codex", now.at - 1_000, now.at);
+  assert.ok(questions().includes(inboxNudge), "a newer note cannot close a request made before it was sent");
+  for (const mismatch of [{ workspaceId: "other" }, { paneId: "other" }, { runtime: "grok" },
+    { conversationId: "other" }, { conversationId: undefined }, { sessionSince: now.at }]) {
+    fx.store.inboxCollected({ ...inboxSender, ...mismatch }, "codex", 7 * MIN, now.at);
+    assert.ok(questions().includes(inboxNudge));
+  }
+  fx.store.inboxCollected(inboxSender, "codex", 7 * MIN, now.at);
+  assert.deepEqual(questions(), other);
+  const reopened = storeFixture(mod, temp, now);
+  reopened.store.setEnabled(true);
+  assert.deepEqual(reopened.store.list("ws-1")[0].questions.map(q => q.text), other);
+});
+
+test("a late report can refer to an already collected note until another send, prompt or expiry", ({ store: mod, temp }) => {
+  const now = { at: 10 * MIN };
+  const fx = storeFixture(mod, temp, now);
+  fx.store.setEnabled(true);
+  const collect = () => fx.store.inboxCollected(inboxSender, "codex", now.at - 1_000, now.at);
+  const reportNudge = () => {
+    now.at += 11_000;
+    fx.emit({ kind: "report", message: report([inboxNudge]) });
+    return fx.store.list("ws-1")[0].questions.length;
+  };
+  collect();
+  assert.equal(reportNudge(), 0, "the very first report can follow the collection");
+  fx.store.inboxSent("pane-1", "codex");
+  assert.equal(reportNudge(), 1, "an older receipt cannot satisfy a new send");
+  collect();
+  fx.emit({ kind: "prompt" });
+  assert.equal(reportNudge(), 1, "a new turn needs fresh evidence");
+  collect();
+  now.at += 3 * MIN;
+  assert.equal(reportNudge(), 1, "a stale receipt cannot satisfy another report");
+});
+
 test("off: no listener on the notifier, nothing written, nothing sent", ({ store: mod, temp }) => {
   const fx = storeFixture(mod, temp);
   assert.equal(fx.listeners.size, 0, "a new store listens to nothing");
@@ -1270,18 +1379,344 @@ test("a pane closed while off does not come back; a Stop sent twice counts once"
   assert.deepEqual(later.store.list("ws-1"), []);
 });
 
-test("an ended session's asks leave at once, its results stay", ({ store: mod, temp }) => {
+test("an ended session leaves at once and resumes with its asks and results", ({ store: mod, temp }) => {
   const fx = storeFixture(mod, temp);
   fx.store.setEnabled(true);
   fx.emit({ kind: "report", message: FOUR_BLOCKS });
   fx.emit({ kind: "ended", message: null, sessionId: "nested-run" });
   assert.equal(fx.store.list("ws-1")[0].questions.length, 2, "another session ending in the pane is not this agent's");
   fx.emit({ kind: "ended", message: null });
+  assert.deepEqual(fx.store.list("ws-1"), []);
+  fx.store.sync("ws-1", [{ paneId: "new", tabId: "new", tabTitle: "Garden", catchUpSession: { runtime: "claude", sessionId: "s-1" } }]);
   const [pane] = fx.store.list("ws-1");
-  assert.deepEqual(pane.questions, []);
+  assert.equal(pane.questions.length, 2);
   assert.deepEqual(pane.running, []);
   assert.equal(pane.finished.length, 1);
-  assert.deepEqual(fx.changed, ["ws-1", "ws-1"]);
+  assert.deepEqual(fx.changed, ["ws-1", "ws-1", "ws-1"]);
+});
+
+test("close, restart and resume in a different split: the same session alone keeps its thread and unresolved asks", ({ store: mod, mod: shared, temp }) => {
+  const first = storeFixture(mod, temp);
+  first.store.setEnabled(true);
+  const target = (runtime, paneId, sessionId = "shared-id") => ({
+    paneId, tabId: "split", tabTitle: "Garden", excluded: false, catchUpSession: { runtime, sessionId },
+  });
+  const runtimes = ["claude", "codex", "grok", "pi", "antigravity"];
+  for (const runtime of runtimes) {
+    const session = { runtime, sessionId: "shared-id" };
+    first.emit({ ...session, kind: "prompt", prompt: `What changed in ${runtime}?`, typed: true });
+    first.emit({ ...session, kind: "report", message: FOUR_BLOCKS });
+    const [pane] = first.store.list();
+    first.store.noteGotIt("ws-1", [{ paneId: pane.paneId, key: pane.questions[0].key }]);
+    first.store.forget(pane.paneId);
+  }
+  const fresh = storeFixture(mod, temp);
+  fresh.store.setEnabled(true);
+  assert.deepEqual(shared.catchUpOpenQuestions(fresh.store.list()), {});
+  assert.deepEqual(fresh.store.readNotes("pane-1"), { openAsks: [], notes: [] });
+  fresh.store.sync("other", [target("pi", "wrong")]);
+  fresh.store.sync("ws-1", [target("pi", "fork", "other-id"), target("antigravity", "agy", "continue")]);
+  assert.deepEqual(fresh.store.list(), []);
+  fresh.store.sync("ws-1", runtimes.map((runtime) => target(runtime, runtime)));
+  assert.equal(fresh.store.list().length, runtimes.length);
+  assert.deepEqual(fresh.changed, ["ws-1"], "one workspace notification restores all five sessions");
+  for (const pane of fresh.store.list()) {
+    assert.equal(pane.runtime, pane.paneId);
+    assert.equal(pane.tabId, "split");
+    assert.equal(pane.asked[0].text, `What changed in ${pane.runtime}?`);
+    assert.equal(shared.catchUpListedQuestions(pane).length, 1, "the dismissed ask stays dismissed");
+    assert.deepEqual(pane.running, [], "old activity stays closed");
+  }
+  fresh.store.sync("ws-1", [target("pi", "pi", "new-session")]);
+  fresh.emit({ paneId: "pi", runtime: "pi", sessionId: "shared-id", kind: "report", message: "A stale report." });
+  assert.equal(fresh.store.list().some((pane) => pane.paneId === "pi"), false, "same-pane replacement clears the rail before its first turn");
+  fresh.store.sync("ws-1", [target("pi", "pi")]);
+  assert.equal(fresh.store.list().length, runtimes.length);
+  const cold = storeFixture(mod, temp);
+  cold.store.setEnabled(true);
+  cold.store.sync("ws-1", [{ ...target("pi", "pi"), catchUpSession: null }]);
+  assert.equal(cold.store.list().length, runtimes.length - 1, "a shell cannot inherit the last occupant's session after a restart");
+  cold.store.sync("ws-1", [target("pi", "new-pi")]);
+  assert.equal(cold.store.list().find((row) => row.paneId === "new-pi").asked[0].text, "What changed in pi?");
+});
+
+test("Antigravity continue has no durable ID until the process identifies its conversation", async ({ store: mod, temp }) => {
+  let open = null;
+  const file = path.join(temp, "catch-up.json");
+  const store = new mod.CatchUpStore({
+    file, subscribe: () => () => {}, changed: () => {}, conversation: async () => open,
+  });
+  const bind = (paneId) => store.sync("ws", [{ paneId, tabId: "t", tabTitle: "Garden", catchUpSession: { runtime: "antigravity", sessionId: "continue" } }]);
+  store.setEnabled(true);
+  bind("a");
+  assert.equal(await store.pin("a", "ws", "antigravity", null, { kind: "next", text: "Check the soil." }), true);
+  assert.doesNotMatch(fs.readFileSync(file, "utf8"), /continue|soil/);
+  open = "conversation-one";
+  await store.refresh("a");
+  bind("a");
+  assert.equal(store.list()[0].sessionId, "conversation-one");
+  open = null;
+  assert.equal(await store.pin("a", "ws", "antigravity", null, null), false);
+  assert.equal(store.list()[0].pin.text, "Check the soil.");
+  store.forget("a");
+  open = "conversation-two";
+  bind("b");
+  await new Promise(setImmediate);
+  assert.deepEqual(store.list(), []);
+  open = "conversation-one";
+  await store.refresh("b");
+  assert.equal(store.list()[0].pin.text, "Check the soil.");
+});
+
+test("a bounded transcript tail fills a resume; a late response cannot overwrite a new session", async ({ store: mod, temp }) => {
+  const requests = [];
+  const store = new mod.CatchUpStore({
+    file: path.join(temp, "catch-up.json"), subscribe: () => () => {}, now: () => 10 * MIN, changed: () => {},
+    messages: () => new Promise((resolve) => requests.push((messages) => resolve({ messages, complete: false, removed: [] }))),
+  });
+  const bind = (sessionId) => store.sync("ws", [{ paneId: "p", tabId: "t", tabTitle: "Garden", catchUpSession: { runtime: "grok", sessionId } }]);
+  store.setEnabled(true);
+  bind("old");
+  bind("new");
+  requests[1]([{ role: "user", text: "Which beds?", at: MIN }, { role: "assistant", text: "Reading.", at: 2 * MIN }, { role: "assistant", text: "The front beds.", at: 3 * MIN }]);
+  requests[0]([{ role: "assistant", text: "Watered the beds.", at: MIN }]);
+  await new Promise(setImmediate);
+  assert.deepEqual(store.list()[0].asked.map((entry) => [entry.text, entry.answer]), [["Which beds?", "The front beds."]]);
+  const update = store.refresh("p");
+  requests[2]([{ role: "assistant", text: "The front beds.", at: 3 * MIN }, { role: "assistant", text: "Should I water them?", at: 4 * MIN }]);
+  await update;
+  assert.equal(store.list()[0].questions.length, 1);
+});
+
+test("a running Codex turn updates its brief before completion, even with multiple follow-ups", async ({ store: mod, temp }) => {
+  const messages = [
+    { role: "user", text: "Check the plan.", at: MIN },
+    { role: "assistant", text: "I found a stale link. I will check it.", at: 2 * MIN },
+  ];
+  let reads = 0;
+  let changes = 0;
+  const store = new mod.CatchUpStore({
+    file: path.join(temp, "progress.json"), subscribe: () => () => {}, now: () => 10 * MIN, changed: () => changes++,
+    messages: async () => { reads++; return { messages, complete: true, removed: [] }; },
+  });
+  store.setEnabled(true);
+  store.sync("ws", [{ paneId: "p", tabId: "t", tabTitle: "Plan", catchUpSession: { runtime: "codex", sessionId: "plan" } }]);
+  await new Promise(setImmediate);
+  const initial = changes;
+  const brief = () => store.list("ws")[0].highlights;
+  messages.push(
+    { role: "user", text: "Also check the dates.", at: 3 * MIN },
+    { role: "user", text: "Check the plan.", at: 4 * MIN },
+    { role: "assistant", text: "No new results.", at: 5 * MIN },
+    { role: "assistant", text: "**Changed**\nFixed the dates. More details.\n\n**Verified**\n12 checks passed.", at: 6 * MIN },
+  );
+  await store.refreshVisible("different", "p");
+  assert.equal(reads, 1);
+  await store.refreshVisible("ws", "p");
+  assert.equal(changes, initial + 1);
+  assert.deepEqual(brief().map((entry) => entry.text), [
+    "Check the plan.", "I found a stale link.", "Also check the dates.", "Check the plan.", "Fixed the dates.",
+  ]);
+  assert.equal(brief().at(-1).checks, "12 checks passed.");
+  assert.equal(store.list()[0].asked.length, 1, "interim messages are not final exchanges");
+  await store.refreshVisible("ws", "p");
+  assert.equal(changes, initial + 1, "unchanged snapshots do not wake the renderer");
+  messages.splice(3);
+  await store.refresh("p");
+  assert.equal(brief().at(-1).text, "Also check the dates.");
+  assert.equal(brief().length, 3);
+});
+
+test("a resumed Codex prompt is not counted twice on completion, even a minute later", async ({ store: mod, temp }) => {
+  const file = path.join(temp, "echo.json");
+  const messages = [{ role: "user", text: "Which beds?", at: 2 * MIN }];
+  const target = { paneId: "p", workspaceId: "ws", tabId: "t", tabTitle: "Garden", runtime: "codex", sessionId: "garden" };
+  let emit;
+  const store = new mod.CatchUpStore({
+    file, subscribe: (fn) => { emit = fn; return () => {}; }, now: () => 10 * MIN, changed: () => {},
+    messages: async () => ({ messages, complete: true, removed: [] }),
+  });
+  store.setEnabled(true);
+  store.sync("ws", [{ ...target, catchUpSession: { runtime: "codex", sessionId: "garden" } }]);
+  await new Promise(setImmediate);
+  const rows = () => store.list()[0].asked;
+  assert.equal(rows()[0].state, "waiting");
+  const report = { ...target, kind: "report", typed: true, prompt: messages[0].text, message: "The front beds." };
+  emit({ ...report, at: 3 * MIN, promptStartedAt: 2 * MIN - 80 });
+  assert.equal(rows()[0].text, "Which beds?");
+  assert.equal(rows()[0].prompts, 1);
+  assert.equal(rows()[0].answer, report.message);
+  emit({ ...report, at: 5 * MIN, promptStartedAt: 4 * MIN, message: "The raised ones." });
+  assert.deepEqual(rows().map((q) => [q.text, q.answer]), [["Which beds?", report.message], ["Which beds?", "The raised ones."]]);
+});
+
+test("a saved third-party question needs its exact source before the reminder goes away", async ({ store: mod, temp }) => {
+  const file = path.join(temp, "old-question.json");
+  const target = { paneId: "p", workspaceId: "ws", tabId: "t", tabTitle: "Garden", runtime: "claude", sessionId: "garden" };
+  const messages = [];
+  let emit;
+  const makeStore = () => {
+    const store = new mod.CatchUpStore({
+      file, subscribe: fn => { emit = fn; return () => {}; }, now: () => 10 * MIN, changed: () => {},
+      messages: async () => ({ messages, complete: false, removed: [] }),
+    });
+    store.setEnabled(true);
+    store.sync("ws", [{ ...target, catchUpSession: { runtime: "claude", sessionId: "garden" } }]);
+    return store;
+  };
+  const first = makeStore();
+  const decision = "May I contact the supplier?";
+  const question = "Delivery: can you ship to Spain?";
+  const text = "The things I'd ask the supplier:\n- **Delivery:** can you ship to Spain?";
+  emit({ ...target, kind: "report", at: 2 * MIN, message: report([decision]) });
+  emit({ ...target, kind: "report", at: 3 * MIN, message: question });
+  assert.equal(first.list()[0].questions.length, 2);
+  first.setEnabled(false);
+  const resumed = makeStore();
+  messages.push({ at: MIN, role: "assistant", text });
+  await resumed.refresh("p");
+  assert.equal(resumed.list()[0].questions.length, 2);
+  messages.push({ at: 3 * MIN - 40, role: "assistant", text });
+  await resumed.refresh("p");
+  assert.deepEqual(resumed.list()[0].questions.map(q => q.text), [decision]);
+});
+
+test("a persisted Codex echo needs transcript evidence, including the absence of a second send", async ({ store: mod, temp }) => {
+  for (const repeated of [false, true]) {
+    const file = path.join(temp, "old-" + repeated + ".json");
+    const prompt = "Which beds?";
+    const messages = [{ role: "user", text: prompt, at: MIN }];
+    let emit;
+    const store = new mod.CatchUpStore({
+      file, subscribe: (fn) => { emit = fn; return () => {}; }, now: () => 10 * MIN, changed: () => {},
+      messages: async () => ({ messages, complete: true, removed: [] }),
+    });
+    const target = { paneId: "p", workspaceId: "ws", tabId: "t", tabTitle: "Garden", runtime: "codex", sessionId: "garden" };
+    store.setEnabled(true);
+    store.sync("ws", [{ ...target, catchUpSession: { runtime: "codex", sessionId: "garden" } }]);
+    await new Promise(setImmediate);
+    // The old notifier recorded a prompt again at the time of its answer.
+    emit({ ...target, kind: "report", typed: true, prompt, message: "The front beds.", at: 3 * MIN });
+    assert.equal(store.list()[0].asked[0].prompts, 2);
+    if (repeated) messages.push({ role: "user", text: prompt, at: 2 * MIN });
+    messages.push({ role: "assistant", text: "The front beds.", at: 3 * MIN - 80 });
+    await store.refresh("p");
+    const entry = store.list()[0].asked[0];
+    assert.equal(entry.prompts, repeated ? 2 : 1);
+    assert.equal(entry.text, repeated ? prompt + "\n\n" + prompt : prompt);
+  }
+});
+
+test("an unsent turn is removed on screen, on disk and from the resumed session", async ({ store: mod, temp }) => {
+  for (const runtime of ["codex", "claude", "pi", "grok"]) {
+    const file = path.join(temp, runtime + ".json");
+    const messages = [
+      { role: "user", text: "Which beds?", at: MIN },
+      { role: "assistant", text: report(["Water the front beds?"]), at: 2 * MIN },
+      { role: "user", text: "Yes, use the sprinkler.", at: 3 * MIN },
+      { role: "assistant", text: "Sprinkler scheduled.", at: 4 * MIN },
+    ];
+    const turns = [{ index: 2, files: [{ path: "sprinkler.png" }], steps: [] }];
+    let tail = { messages, turns, complete: true, removed: [] };
+    const open = async (paneId) => {
+      const store = new mod.CatchUpStore({
+        file, subscribe: () => () => {}, now: () => 10 * MIN, changed: () => {}, messages: async () => tail,
+      });
+      store.setEnabled(true);
+      store.sync("ws", [{ paneId, tabId: "t", tabTitle: "Garden", catchUpSession: { runtime, sessionId: "garden" } }]);
+      await new Promise(setImmediate);
+      return store;
+    };
+    const store = await open("a");
+    const original = store.list()[0];
+    assert.equal(original.asked.length, 2, runtime);
+    assert.deepEqual(original.results[0].items, [{ kind: "image", text: "sprinkler.png" }]);
+    assert.doesNotMatch(fs.readFileSync(file, "utf8"), /sprinkler\.png/, "result references stay in memory");
+    assert.doesNotMatch(JSON.stringify(store.readNotes("a", "garden")), /sprinkler\.png/, "results are not agent context");
+    store.gotIt("ws", [{ paneId: "a", asked: [original.asked[0].key], questions: [], finished: [] }]);
+    await store.pin("a", "ws", runtime, "garden", { kind: "next", text: "Turn on sprinkler" });
+    tail = null;
+    await store.refresh("a");
+    tail = { messages: [], complete: false, removed: [] };
+    await store.refresh("a");
+    assert.equal(store.list()[0].asked.at(-1).answer, "Sprinkler scheduled.", "unavailable or clipped input is not an undo");
+    assert.equal(store.list()[0].results.length, 1);
+    tail = { messages: messages.slice(0, 2), complete: true, removed: runtime === "codex" ? messages.slice(2) : [] };
+    await store.refresh("a");
+    const next = store.list()[0];
+    assert.equal(next.asked.length, 0, "an older dismissed question must stay dismissed");
+    assert.deepEqual(next.results, [], "the removed turn no longer offers results");
+    assert.equal(next.pin, undefined);
+    assert.equal(next.questions[0].answeredAt, undefined, "the unsent reply no longer answers the earlier question");
+    assert.doesNotMatch(fs.readFileSync(file, "utf8"), /sprinkler/i);
+    assert.doesNotMatch(JSON.stringify(store.readNotes("a", "garden")), /sprinkler/i);
+    store.forget("a");
+    const restored = await open("b");
+    assert.doesNotMatch(JSON.stringify(restored.list()), /sprinkler/i);
+    assert.equal(restored.list()[0].questions.length, 1);
+    restored.forget("b");
+    tail = { messages: [], complete: true, removed: [] };
+    const afterOfflineUndo = await open("c");
+    assert.equal(afterOfflineUndo.list()[0].questions.length, 0, "offline removal on reopen");
+    assert.doesNotMatch(fs.readFileSync(file, "utf8"), /water the front/i);
+  }
+});
+
+test("replacing part of a queued turn keeps its surviving prompt and ignores late reads", async ({ store: mod, temp }) => {
+  const first = { role: "user", text: "Check the plan", at: MIN };
+  const last = { role: "user", text: "and publish it", at: MIN + 5 };
+  let snapshot = { messages: [first, last], complete: true, removed: [] };
+  const store = new mod.CatchUpStore({
+    file: path.join(temp, "catch-up.json"), changed: () => {}, now: () => 10 * MIN,
+    subscribe: () => () => {}, messages: async () => snapshot,
+  });
+  store.setEnabled(true);
+  store.sync("ws", [{ paneId: "p", tabId: "t", tabTitle: "Plan", catchUpSession: { runtime: "pi", sessionId: "plan" } }]);
+  await new Promise(setImmediate);
+  assert.equal(store.list()[0].asked[0].prompts, 2);
+  let deliver;
+  snapshot = new Promise((resolve) => { deliver = resolve; });
+  const slow = store.refresh("p");
+  snapshot = { messages: [first, { ...last, text: "keep it private" }], complete: false, removed: [last] };
+  await store.refresh("p");
+  deliver({ messages: [first, last], complete: true, removed: [] });
+  await slow;
+  const entry = store.list()[0].asked[0];
+  assert.equal(entry.prompts, 2);
+  assert.match(entry.text, /keep it private/);
+  assert.doesNotMatch(entry.text, /publish it/);
+});
+
+test("an old rollback does not erase older notes or replay when the same prompt is sent again", async ({ store: mod, temp }) => {
+  const question = { role: "assistant", text: report(["Water the front beds?"]), at: MIN };
+  const yes = { role: "user", text: "Yes, use the sprinkler.", at: 2 * MIN };
+  let tail = { messages: [question, yes], complete: true, removed: [] };
+  const store = new mod.CatchUpStore({
+    file: path.join(temp, "catch-up.json"), changed: () => {}, now: () => 10 * MIN,
+    subscribe: () => () => {}, messages: async () => tail,
+  });
+  store.setEnabled(true);
+  store.sync("ws", [{ paneId: "p", tabId: "t", tabTitle: "Garden", catchUpSession: { runtime: "codex", sessionId: "garden" } }]);
+  await new Promise(setImmediate);
+  tail = { messages: [], complete: false, removed: [yes] };
+  await store.refresh("p");
+  assert.match(store.list()[0].questions[0].text, /front beds/);
+  assert.equal(store.list()[0].questions[0].answeredAt, undefined);
+  const resend = { ...yes, at: yes.at + 1000 };
+  const other = { role: "user", text: "No, wait.", at: yes.at + 700 };
+  tail = { messages: [question, other], complete: true, removed: [yes] };
+  store.forget("p");
+  store.sync("ws", [{ paneId: "q", tabId: "t", tabTitle: "Garden", catchUpSession: { runtime: "codex", sessionId: "other" } }]);
+  await new Promise(setImmediate);
+  tail = { messages: [question, resend], complete: true, removed: [yes, other] };
+  await store.refresh("q");
+  const asked = store.list()[0].asked;
+  assert.equal(asked.at(-1).text, yes.text);
+  assert.equal(asked.at(-1).at, resend.at);
+  assert.ok(!asked.some((q) => q.text === other.text));
+  await store.pin("q", "ws", "codex", "other", { kind: "next", text: "Surviving note" });
+  await store.refresh("q");
+  assert.equal(store.list()[0].pin.text, "Surviving note");
 });
 
 test("a closed pane takes its entries with it", ({ store: mod, temp }) => {

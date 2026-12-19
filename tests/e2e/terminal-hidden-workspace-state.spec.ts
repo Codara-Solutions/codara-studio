@@ -1,6 +1,6 @@
 import { test, expect, type ElectronApplication } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -57,12 +57,14 @@ test("hidden workspace terminal chip keeps receiving agent state", async () => {
     await terminalInput.focus();
     await terminalInput.pressSequentially(fixture.fakeCodex, { delay: 2 });
     await terminalInput.press("Enter");
-    await expect(page.getByRole("status", { name: "CODEX working" })).toBeVisible({
+    await expect(page.getByRole("status", { name: "CODEX working" })).toHaveText("Codex Working", {
       timeout: 15_000,
     });
     await expect(workspaceA).toHaveAttribute("aria-busy", "true");
 
     const visiblePane = page.locator("[data-terminal-pane-id]:visible").first();
+    const shots = process.env.PANE_STATUS_SHOTS;
+    if (shots) await visiblePane.screenshot({ path: join(shots, "codex-working.png") });
     const paneId = await visiblePane.getAttribute("data-terminal-pane-id");
     expect(paneId).toBeTruthy();
     const terminalNode = visiblePane.locator(".xterm").first();
@@ -97,7 +99,7 @@ test("hidden workspace terminal chip keeps receiving agent state", async () => {
       ),
     ).toBe(true);
     const hiddenChip = page.locator(
-      `[data-terminal-pane-id="${paneId}"] [role="status"]`,
+      `[data-terminal-pane-id="${paneId}"] [role="status"][aria-label^="CODEX "]`,
     );
     await expect(hiddenChip).toHaveAttribute("aria-label", "CODEX ready", {
       timeout: 15_000,
@@ -110,7 +112,11 @@ test("hidden workspace terminal chip keeps receiving agent state", async () => {
     await workspaceA.evaluate((row) => {
       (row as HTMLElement).click();
     });
-    await expect(page.getByRole("status", { name: "CODEX ready" })).toBeVisible();
+    await expect(page.getByRole("status", { name: "CODEX ready" })).toHaveText("Codex Ready");
+    if (shots) {
+      await expect(page.getByTestId("workspace-switch-hud")).toHaveCount(0);
+      await visiblePane.screenshot({ path: join(shots, "codex-ready.png") });
+    }
     expect(
       await page
         .locator(`[data-terminal-pane-id="${paneId}"]:visible .xterm`)
@@ -139,7 +145,25 @@ test("Codex stays ready during draft editing and working through partial repaint
     process.stdin.resume();
     idle();
     let started = false;
+    let browsing = false;
+    let escapes = 0;
     process.stdin.on("data", (data) => {
+      if (!started && /^\x1b+$/.test(data.toString())) {
+        escapes += data.length;
+        if (escapes === 2) {
+          browsing = true;
+          out("\x1b[?1049h\x1b[" + process.stdout.rows + ";1HBrowsing transcript · ←→ prompts · ↵ rewind · esc back\x1b[6n");
+        }
+        return;
+      }
+      if (browsing) {
+        if (/\x1b\[\d+;\d+R/.test(data.toString())) require("fs").writeFileSync(__filename + ".ready", "ready");
+        if (data.includes(13)) {
+          out("\x1b[?25l");
+          setTimeout(() => { browsing = false; out("\x1b[?25h\x1b[?1049l"); idle(); }, 1400);
+        }
+        return;
+      }
       if (started || !data.includes(13)) { if (!started) idle(); return; }
       started = true;
       out("\x1b[2J\x1b[HOpenAI Codex (v0.153.4)\x1b[5;1H• Working (9m 21s • esc to interrupt)\x1b[7;1H› Ask Codex to do anything\x1b[8;1Hgpt-6-astra high fast · ~/project");
@@ -178,6 +202,13 @@ test("Codex stays ready during draft editing and working through partial repaint
     const ready = page.getByRole("status", { name: "CODEX ready" });
     const working = page.getByRole("status", { name: "CODEX working" });
     await expect(ready).toBeVisible({ timeout: 15_000 });
+    await input.press("Escape");
+    await input.press("Escape");
+    // A cursor report proves the picker reached xterm, including the WebGL renderer.
+    await expect.poll(() => readFile(launcher + ".ready", "utf8").catch(() => "")).toBe("ready");
+    await input.press("Enter");
+    await expect(page.getByRole("status", { name: "CODEX rewinding" })).toHaveText("Codex Rewinding");
+    await expect(ready).toHaveText("Codex Ready");
     await input.pressSequentially("Working (9m 21s • esc to interrupt)", { delay: 30 });
     await page.waitForTimeout(3000);
     await expect(ready).toBeVisible();
@@ -270,14 +301,14 @@ test("Claude completion stays ready through status-line repaints and workspace c
     await input.pressSequentially(`"${process.execPath}" "${script}"`, { delay: 2 });
     await input.press("Enter");
     await expect(page.getByRole("status", { name: "CLAUDE working" })).toBeVisible();
-    await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("status", { name: "CLAUDE ready" })).toHaveText("Claude Ready", { timeout: 10_000 });
     const row = page.locator('[data-workspace-id="ws-a"]');
     await expect(row).toHaveAttribute("data-agent-count", "1");
     await page.locator('[data-workspace-id="ws-b"]').evaluate(element => (element as HTMLElement).click());
     await page.waitForTimeout(4000);
     await expect(row).toHaveAttribute("data-agent-count", "1");
     await row.evaluate(element => (element as HTMLElement).click());
-    await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible();
+    await expect(page.getByRole("status", { name: "CLAUDE ready" })).toHaveText("Claude Ready");
     await expect(page.getByRole("status", { name: "CLAUDE working" })).toHaveCount(0);
   } finally {
     await app.close();
@@ -444,11 +475,11 @@ async function prepareFixture(): Promise<{
       fakeCodex,
       [
         "#!/bin/sh",
-        "printf '>_ OpenAI Codex (v0.144.1)\\r\\n'",
+        "printf '\\033[2J\\033[H>_ OpenAI Codex (v0.144.1)\\r\\n'",
         "printf '• Working (9m 21s • esc to interrupt)\\r\\n'",
         "sleep 3",
         "printf '\\033[1A\\r\\033[2K› Write tests for @filename\\r\\n'",
-        "printf 'gpt-5.6-sol default · Context 100% left\\r\\n'",
+        "printf 'gpt-5.6-sol default · Context 100%% left\\r\\n'",
         "sleep 30",
       ].join("\n"),
       "utf8",

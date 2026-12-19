@@ -45,7 +45,7 @@ test("tabs reorder from anywhere in the strip, including the gaps and the empty 
     while ((await tabIds(page)).length < 4) {
       const before = (await tabIds(page)).length;
       await page.getByRole("button", { name: "New tab", exact: true }).dispatchEvent("click");
-      await page.getByRole("button", { name: /^Terminal\b/ }).click();
+      await page.getByRole("menuitem", { name: "Terminal", exact: true }).click();
       await expect.poll(() => tabIds(page), { timeout: 20_000 }).toHaveLength(before + 1);
     }
     // Park the pointer away from the "+" picker before the first gesture and
@@ -53,6 +53,7 @@ test("tabs reorder from anywhere in the strip, including the gaps and the empty 
     // from a neutral position keeps the first drag of a run out of the picker's
     // click coordinates entirely.
     await page.mouse.move(4, 4);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     const start = await tabIds(page);
     expect(start.length).toBeGreaterThanOrEqual(4);
 
@@ -63,6 +64,13 @@ test("tabs reorder from anywhere in the strip, including the gaps and the empty 
     await expect
       .poll(() => tabIds(page), { timeout: 5_000 })
       .toEqual([start[1], start[2], start[0], ...start.slice(3)]);
+
+    const moved = page.locator(tabSelector(start[0]));
+    await expect(moved).toHaveAttribute("aria-keyshortcuts", process.platform === "darwin" ? "Meta+3" : "Control+3");
+    await moved.click();
+    await expect(moved).toHaveCSS("animation-name", "studio-lift");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(moved).toHaveCSS("animation-name", "none");
 
     // ── The empty run past the last tab ───────────────────────────────────
     // The most natural "send it to the end" gesture, and previously a silent
@@ -126,7 +134,7 @@ function tabIds(page: Page): Promise<string[]> {
 // strip's hit-test reads clientX and the DataTransfer, so it runs on exactly
 // the inputs it would get from a real pointer at that x.
 async function dragTab(page: Page, id: string, to: DragAnchor): Promise<void> {
-  await dispatchDrag(page, tabSelector(id), to);
+  await dispatchDrag(page, tabSelector(id), to, { stationaryDrop: true });
 }
 
 // Targets are anchors, not coordinates. The strip auto-scrolls from the moment

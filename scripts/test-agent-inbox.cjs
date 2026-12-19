@@ -1,9 +1,10 @@
 // Unit tests for the Agents tab as an inbox (src/shared/agent-inbox.ts):
 //
 //   1. Grouping: the sections in their order (Needs you, Working, Done,
-//      Settled), pinned first, the status word and the age, read titles, the
-//      agent mark only for a non-default agent, +/- only on a finished pull
-//      request, Merge only when ready.
+//      Settled), pinned first, the status word and the age, read titles,
+//      +/- only on a finished pull
+//      request, Merge only when ready. Done groups follow the first row
+//      from each workspace and keep pin order within the workspace.
 //   2. Sections over time: a settled agent comes back when it acts.
 //   3. Snooze is gone: nothing exports it, and stored prefs that still carry
 //      a `snoozed` map load, show those agents in their normal section and
@@ -18,7 +19,7 @@
 //   8. Numbered pins: a pin is a number 1 to 9; a taken number swaps, both
 //      ways; unpin; never a tenth; old timestamp pins convert in their order;
 //      the number follows the conversation into a new pane; pinned rows lead
-//      their section by number; Alt+N opens its holder, never wakes a
+//      their section or Done workspace by number; Alt+N opens its holder, never wakes a
 //      sleeper, and does nothing for a number nobody holds.
 //  10. A folded row (Done, Settled) keeps in its tooltip and spoken name
 //      what its hidden line said: a sleeper's last report, not only its
@@ -169,8 +170,6 @@ function testGrouping(I) {
   check("a seen finish shows its age and a dimmed title", by["pane:old"].statusWord === null && by["pane:old"].time === "3h" && by["pane:old"].read, by["pane:old"]);
   check("working shows a live timer", by["pane:busy"].statusWord === "Working" && by["pane:busy"].time === "18m");
   check("under a minute reads now", by["run:plan"].time === "now");
-  check("the default agent shows no mark", by["pane:ask"].showAgent === false);
-  check("another agent shows its mark", by["pane:old"].showAgent === true && by["run:plan"].showAgent === true);
   check("the row carries its workspace branch", by["pane:fresh"].branch === "usage-panel-hairlines" && by["pane:old"].branch === null);
   check("+/- only on a finished agent's pull request", by["pane:fresh"].showDiff && !by["pane:ask"].showDiff && !by["pane:busy"].showDiff);
   check("Merge only for an open pull request whose checks pass", by["pane:fresh"].mergeReady && !by["pane:stopped"].mergeReady);
@@ -187,6 +186,31 @@ function testGrouping(I) {
   const old = top(I.buildAgentInbox(model(cards), unread, context)).find((row) => row.key === "pane:old");
   check("mark unread brightens the title and says Done", !old.read && old.statusWord === "Done");
   check("mark read on a row that is not unread changes nothing", I.setAgentUnread(prefs, "pane:old", false, NOW) === prefs);
+}
+
+function testDoneWorkspaceGroups(I) {
+  const cards = [
+    card("pane:a"),
+    card("pane:b", { workspaceId: "ws-b" }),
+    card("pane:c", { workspaceId: "ws-c", workspaceName: "gamma" }),
+    card("pane:b-pin", { workspaceId: "ws-b" }),
+    card("pane:a-pin"),
+    card("pane:a-next"),
+    card("pane:a-other-pin"),
+  ];
+  const prefs = I.emptyAgentInboxPrefs();
+  prefs.pins = { "pane:a-pin": 2, "pane:b-pin": 1, "pane:a-other-pin": 3 };
+  const view = I.buildAgentInbox(model(cards), prefs, { now: NOW, pullRequests: {} });
+  const groups = I.groupInboxByWorkspace(view.done);
+  const actual = groups.map(({ workspaceId, label, rows }) => [workspaceId, label, keys(rows)]);
+  const expected = [
+    ["ws-b", "alpha", ["pane:b-pin", "pane:b"]],
+    ["ws-a", "alpha", ["pane:a-pin", "pane:a-other-pin", "pane:a", "pane:a-next"]],
+    ["ws-c", "gamma", ["pane:c"]],
+  ];
+  check("Done groups by workspace ID in first-seen order and preserves pin and board order within each group",
+    JSON.stringify(actual) === JSON.stringify(expected), actual);
+  check("empty sections have no workspace headings", I.groupInboxByWorkspace([]).length === 0);
 }
 
 function testShelvesOverTime(I) {
@@ -778,6 +802,7 @@ function testPlainWords() {
 async function main() {
   const I = await load();
   testGrouping(I);
+  testDoneWorkspaceGroups(I);
   testShelvesOverTime(I);
   testNoSnooze(I);
   testAutoSettle(I);

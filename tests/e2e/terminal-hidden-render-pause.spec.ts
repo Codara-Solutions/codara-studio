@@ -55,7 +55,6 @@ test("hidden terminal panes stop drawing until they are shown again", async () =
     await expect(page.locator('[data-tab-id][role="tab"][aria-selected="true"]').first()).toBeVisible();
     await installDrawCounter(page);
 
-    const chatTabId = await activeTabId(page);
     await page.getByRole("tab", { name: /terminals/i }).evaluate((tab) => {
       (tab as HTMLElement).click();
     });
@@ -75,7 +74,7 @@ test("hidden terminal panes stop drawing until they are shown again", async () =
     test.skip(!renderer, "Electron started this run without a WebGL terminal renderer");
 
     await page.getByRole("button", { name: "New tab", exact: true }).dispatchEvent("click");
-    await page.getByRole("button", { name: /^Terminal\b/ }).click();
+    await page.getByRole("menuitem", { name: "Terminal", exact: true }).click();
     await expect
       .poll(() => visiblePaneId(page), { timeout: 15_000 })
       .not.toBe(first);
@@ -101,13 +100,12 @@ test("hidden terminal panes stop drawing until they are shown again", async () =
     expect(swapped[second], "a pane in a hidden tab kept drawing").toBe(0);
 
     // A non-terminal tab in front hides every terminal of the workspace.
-    await page.locator(`[data-tab-id="${chatTabId}"]`).first().evaluate((tab) => {
-      (tab as HTMLElement).click();
-    });
+    await page.getByRole("button", { name: "New tab", exact: true }).dispatchEvent("click");
+    await page.getByRole("menuitem", { name: "Browser", exact: true }).click();
     await expect.poll(() => visiblePaneId(page)).toBeNull();
-    const behindChat = await drawsDuring(page, [first, second]);
-    expect(behindChat[first], "a terminal behind the chat tab kept drawing").toBe(0);
-    expect(behindChat[second], "a terminal behind the chat tab kept drawing").toBe(0);
+    const behindBrowser = await drawsDuring(page, [first, second]);
+    expect(behindBrowser[first], "a terminal behind the browser tab kept drawing").toBe(0);
+    expect(behindBrowser[second], "a terminal behind the browser tab kept drawing").toBe(0);
   } finally {
     await app?.close();
   }

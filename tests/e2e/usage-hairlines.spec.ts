@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { launchUsageHairlinesApp } from "./usage-hairlines.fixture";
 
-// The title bar's usage hairlines and the panel they open, against a stubbed
+// The status bar's usage hairlines and the panel they open, against a stubbed
 // main in the two states of the mock-up Etienne picked from (DESIGN.md,
 // "Usage in the title bar"). Fine: grey lines, every limit "now -> at
 // reset", a window with too little history says so, two banked ChatGPT
@@ -30,11 +30,11 @@ async function shoot(page: Page, name: string, target: Locator | { x: number; y:
   }
 }
 
-async function titleBar(page: Page) {
+async function statusBar(page: Page) {
   const lines = page.locator("[data-usage-hairline]");
   await expect(lines).toHaveCount(2, { timeout: 30_000 });
   const box = await page.locator(".usage-hairlines").boundingBox();
-  return { lines, clip: { x: Math.max(0, box!.x - 380), y: 0, width: 460 + Math.min(80, box!.width), height: 38 } };
+  return { lines, clip: { x: Math.max(0, box!.x - 380), y: Math.max(0, box!.y - 10), width: 460 + Math.min(80, box!.width), height: 38 } };
 }
 
 test("fine and busy: hairlines, now to at reset, switching and a confirmed reset", async () => {
@@ -43,7 +43,7 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
   const { page } = fixture;
   try {
     // ── Fine ────────────────────────────────────────────────────────────
-    const { lines, clip } = await titleBar(page);
+    const { lines, clip } = await statusBar(page);
     expect(await lines.evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.provider))).toEqual([
       "anthropic",
       "openai-codex",
@@ -53,14 +53,14 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
     // One plain sentence, and the faint part drawn to the forecast end.
     await expect(claudeLine).toHaveAttribute(
       "title",
-      /^Claude · Main: 5-hour at 0%, ends around 35% when it resets at \d\d:\d\d\.$/,
+      /^Claude · Main: 5-hour at 0%, ends around 35% when it resets at (?:tomorrow )?\d\d:\d\d\.$/,
     );
     await expect(claudeLine.locator(".usage-hairline__ahead")).toHaveAttribute("style", /width: 35%/);
     // No text chips and no Usage opener beside the lines: the panel has "Usage details".
     await expect(page.locator("[data-usage-pill]")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Usage analytics" })).toHaveCount(0);
     await page.waitForTimeout(400);
-    await shoot(page, "titlebar-fine", clip);
+    await shoot(page, "statusbar-fine", clip);
 
     await claudeLine.click();
     const panel = page.getByRole("dialog", { name: "Usage", exact: true });
@@ -75,7 +75,7 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
     const claude = panel.locator('.usage-prov[data-provider="anthropic"]');
     await expect(claude.locator(".usage-prov__acct")).toHaveText("Main");
     const fiveHour = claude.locator('.usage-limit[data-limit="five_hour"]');
-    await expect(fiveHour.locator(".usage-limit__lab")).toHaveText(/^5-hourresets \d\d:\d\d$/);
+    await expect(fiveHour.locator(".usage-limit__lab")).toHaveText(/^5-hourresets (?:tomorrow )?\d\d:\d\d$/);
     await expect(fiveHour.locator(".usage-limit__now")).toHaveText("0%");
     await expect(fiveHour.locator(".usage-limit__end")).toHaveText("35%at reset");
     await expect(fiveHour.locator(".usage-limit__ring")).toHaveCount(1);
@@ -104,7 +104,7 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
     );
 
     const grok = panel.locator('.usage-line[data-provider="xai"]');
-    await expect(grok).toContainText("Grok: limits appear once Cora is signed in");
+    await expect(grok).toContainText("Grok: limits appear once Studio is connected");
     await expect(grok.getByRole("button", { name: "Connect" })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Usage details" })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Accounts" })).toBeVisible();
@@ -132,11 +132,11 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
 
     // ── Busy ────────────────────────────────────────────────────────────
     await fixture.setState("busy");
-    const busyBar = await titleBar(page);
+    const busyBar = await statusBar(page);
     await expect(claudeLine).toHaveAttribute("data-risk", "true");
     await expect(claudeLine).toHaveAttribute(
       "title",
-      /^Claude · Main runs out at \d\d:\d\d, 2h 50m before the 5-hour limit resets\.$/,
+      /^Claude · Main runs out at (?:tomorrow )?\d\d:\d\d, 2h 50m before the 5-hour limit resets\.$/,
     );
     await expect(page.locator('[data-usage-hairline][data-provider="openai-codex"]')).toHaveAttribute("data-risk", "true");
     const red = await claudeLine.evaluate((el) => getComputedStyle(el).color);
@@ -150,17 +150,17 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
     });
     expect(red).toBe(grey);
     await page.waitForTimeout(400);
-    await shoot(page, "titlebar-busy", busyBar.clip);
+    await shoot(page, "statusbar-busy", busyBar.clip);
 
     await claudeLine.click();
     await expect(panel).toBeVisible();
     const busyFive = claude.locator('.usage-limit[data-limit="five_hour"]');
     await expect(busyFive).toHaveAttribute("data-outlook", "out");
     await expect(busyFive.locator(".usage-limit__now")).toHaveText("82%");
-    await expect(busyFive.locator(".usage-limit__end")).toHaveText(/^out \d\d:\d\d2h 50m early$/);
+    await expect(busyFive.locator(".usage-limit__end")).toHaveText(/^out (?:tomorrow )?\d\d:\d\d2h 50m early$/);
     await expect(claude.locator('.usage-limit[data-limit="limit_fable"] .usage-limit__end')).toHaveText("30%at reset");
     await expect(claude.locator(".usage-nudge")).toHaveText(/^Main 2 has 98% left\. Use it for new sessions\.Switch$/);
-    await expect(chatgpt.locator('.usage-limit[data-limit="secondary"] .usage-limit__end')).toHaveText(/^out \w{3} \d\d:\d\d3d 21h early$/);
+    await expect(chatgpt.locator('.usage-limit[data-limit="secondary"] .usage-limit__end')).toHaveText(/^out (?:tomorrow|\w{3}) \d\d:\d\d3d 21h early$/);
 
     // A reset is spent only after the question, which names the reset.
     await resets.getByRole("button", { name: "Use a reset" }).click();

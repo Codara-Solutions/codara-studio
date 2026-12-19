@@ -1,7 +1,8 @@
+import { nativeWorkerProblem } from "@shared/automation-harness";
 import { guardDraftProblem, normalizeAutomationGuard } from "@shared/automation-guard";
 import { Cron } from "croner";
 import { parseEurText, usdFromEurField } from "@shared/money";
-import type { AutomationLoop, AutomationTrigger, CreateScheduledJobInput, ScheduledJob } from "@shared/types";
+import type { AgentEffortLevel, AutomationHarness, AutomationLoop, AutomationTrigger, CreateScheduledJobInput, ScheduledJob } from "@shared/types";
 import { DEFAULT_WORKER_EFFORT, DEFAULT_WORKER_MODEL } from "../worker-models";
 
 // The New automation screen: one automation written as a sentence. It maps one
@@ -19,7 +20,9 @@ export interface SentenceDraft {
   time: string;
   everyMin: string;
   onlyIf: string;
+  harness: AutomationHarness;
   model: string;
+  effort: AgentEffortLevel;
   prompt: string;
   stop: StopKind;
   testCommand: string;
@@ -37,7 +40,9 @@ export function emptySentence(): SentenceDraft {
     time: "02:00",
     everyMin: "60",
     onlyIf: "",
+    harness: "claude",
     model: DEFAULT_WORKER_MODEL,
+    effort: DEFAULT_WORKER_EFFORT,
     prompt: "",
     stop: "once",
     testCommand: "npm test",
@@ -112,7 +117,7 @@ export function sentenceMistake(d: SentenceDraft): string | null {
   if (d.stop !== "once" && d.maxTries.trim() && !wholeAboveZero(d.maxTries)) {
     return "The number of tries must be a whole number above 0.";
   }
-  return guardDraftProblem(d.monthlyCap, d.pauseAfter);
+  return nativeWorkerProblem(d) ?? guardDraftProblem(d.monthlyCap, d.pauseAfter);
 }
 
 /** What stops it being saved, first thing first. */
@@ -133,7 +138,7 @@ export function sentenceToInput(d: SentenceDraft, ctx: SentenceContext): CreateS
   const trigger = sentenceTrigger(d);
   if (!trigger) return null;
   const prompt = d.prompt.trim();
-  const worker = { model: d.model, effort: DEFAULT_WORKER_EFFORT };
+  const worker = { harness: d.harness, model: d.model, effort: d.effort };
   const guard = normalizeAutomationGuard({
     ...(d.monthlyCap.trim() ? { monthlyCapUsd: usdFromEurField(d.monthlyCap) ?? Number.NaN } : {}),
     ...(d.pauseAfter.trim() ? { pauseAfterFailures: Number(d.pauseAfter) } : {}),

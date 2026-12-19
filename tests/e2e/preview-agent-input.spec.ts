@@ -137,7 +137,7 @@ async function guestKey(app: ElectronApplication, urlPrefix: string, keyCode: st
   }, { urlPrefix, keyCode, modifiers });
 }
 
-const runSwitcher = (page: Page) => page.getByRole("dialog", { name: "Switch Cora run" });
+const sessionPicker = (page: Page) => page.getByTestId("session-picker");
 
 test("agents and users drive pages through keys, waits, dialogs, find and the outline, on any agent path", async () => {
   test.setTimeout(240_000);
@@ -215,7 +215,7 @@ test("agents and users drive pages through keys, waits, dialogs, find and the ou
     await mcp.call("codara_preview_key", { key: "k", modifiers: ["Ctrl"] });
     await mcp.call("codara_preview_key", { key: "K", modifiers: ["meta"] });
     expect(await evaluate("window.chords")).toEqual(["k:true", "k:true", "l:true", "p:true", "Shift+P:true", "k:true", "k:true"]);
-    await expect(runSwitcher(page)).toHaveCount(0);
+    await expect(sessionPicker(page)).toHaveCount(0);
     expect(await focused()).toBe(false);
     expect(await mcp.call("codara_preview_key", { key: "Hyper+K" })).toMatchObject({ ok: false, error: expect.stringMatching(/Unsupported key chord/) });
 
@@ -225,14 +225,14 @@ test("agents and users drive pages through keys, waits, dialogs, find and the ou
     await expect.poll(() => evaluate("window.chords")).toEqual(["k:true"]);
     expect(await evaluate("document.getElementById('palette').hidden")).toBe(false);
     await page.waitForTimeout(500);
-    await expect(runSwitcher(page)).toHaveCount(0);
+    await expect(sessionPicker(page)).toHaveCount(0);
     // A page that does not handle it hands it to Codara.
     await request("preview.navigate", { url: fixture.url("/plain") });
     expect(await request("preview.wait_for", { url: "/plain", load: "load" })).toMatchObject({ ok: true });
     await guestKey(app, fixture.url("/plain"), "K", [MOD]);
-    await expect(runSwitcher(page)).toBeVisible();
+    await expect(sessionPicker(page)).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(runSwitcher(page)).toHaveCount(0);
+    await expect(sessionPicker(page)).toHaveCount(0);
     await hideWindows();
 
     // Item 18: the outline shows link targets and names icon-only links and buttons.

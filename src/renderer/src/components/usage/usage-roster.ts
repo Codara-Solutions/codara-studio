@@ -238,7 +238,7 @@ function readingNote(
   if (usage.status === "not_connected") {
     return {
       short: "Not connected",
-      long: usage.message || "Cora is not connected to this account. Reconnect it in Accounts.",
+      long: usage.message || "Studio is not connected to this account. Reconnect it in Accounts.",
     };
   }
   const message = usage.message?.trim();
@@ -272,7 +272,7 @@ function emailLine(email: string | undefined | null, label: string): string | nu
 }
 
 /** What a System login without Cora's half says in place of limits. */
-const CORA_NOT_SIGNED_IN = "Limits appear once Cora is signed in";
+const CORA_NOT_SIGNED_IN = "Limits appear once Studio is connected";
 
 function rowAccount(
   profile: PiSubscriptionProfileConnection,
@@ -397,7 +397,7 @@ function buildProvider(provider: PiSubscriptionProvider, inputs: RosterInputs): 
     detail = `Codara never reads your own ${descriptor.cliLabel} login, so its limits are not shown. Add the account in Accounts to see them here.`;
   } else if (active.system && active.note === CORA_NOT_SIGNED_IN) {
     status = active.note;
-    detail = `Limits are read with Cora's own sign-in. Connect Cora to this account in Accounts to see them.`;
+    detail = `Open Accounts and connect Studio to read limits for this login.`;
   } else if (chips.length === 0) {
     const note = readingNote(usage, descriptor, loading);
     status = note?.short ?? null;

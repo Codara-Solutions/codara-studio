@@ -732,7 +732,7 @@ async function main() {
       kind: "skill",
       name: "x",
       sessionKey: "skill:x",
-      installs: { codara: [{ skillDir: "C:/Users/sam/.codarastudio/skills/x" }], claude: [], codex: [], grok: [], shared: [] },
+      installs: { codara: [{ skillDir: "C:/Users/sam/.codarastudio/skills/x" }], claude: [], codex: [], grok: [], pi: [], antigravity: [], shared: [] },
       any: {},
       differs: false,
     };

@@ -3,19 +3,21 @@ import { _electron as electron } from "playwright";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { APP_THEME_IDS } from "../../src/shared/types";
+import { workspaceColorContrast } from "../../src/shared/workspace-colors";
 
 // Where liquid glass may go, and the rules it keeps there:
 //   - only the layers that open above the window frost: menus, popovers,
 //     the notification center, toasts, palettes and dialogs
-//   - the window itself (frame, rails, headers, tabs, status bar, chat,
-//     composer, terminals) looks exactly the same with glass on or off
+//   - the window itself (frame, rails, headers, tabs, status bar,
+//     terminals) looks exactly the same with glass on or off
 //   - one level of glass: nothing that frosts its backdrop sits inside
 //     another element that does
 //   - terminals stay opaque, and nothing frosts over them
 //   - the Liquid glass setting and the OS reduced-transparency setting each
 //     remove every backdrop filter, pseudo-elements included
 // It drives the real renderer in a temp Codara home, with a terminal, a
-// scrolled Cora chat, a workspace folder in the rail, a workspace menu, the
+// workspace folder in the rail, a workspace menu, the
 // notification center and Settings.
 
 test("glass is only on the layers that open above the window, one level deep, and fully off when asked", async () => {
@@ -40,12 +42,6 @@ test("glass is only on the layers that open above the window, one level deep, an
     await page.locator(".spark-terminal-pane:visible").first().hover();
     expect(await backdropFilters(page), "backdrop filters on the terminal's toolbar").toEqual([]);
 
-    await openSeededChat(page, fixture.workspaceDir);
-    await page.evaluate(() => {
-      const scroller = document.querySelector<HTMLElement>('[data-virtuoso-scroller="true"]');
-      if (scroller) scroller.scrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight - 300);
-    });
-    await expect(page.locator(".cora-jump-latest")).toBeVisible();
     await page.mouse.move(1, 450);
     await expect(page.locator(".spark-workspace-folder").first()).toBeVisible();
 
@@ -132,6 +128,62 @@ test("glass is only on the layers that open above the window, one level deep, an
   } finally {
     await app?.close().catch(() => undefined);
     await rm(root, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
+test("theme switches keep secondary text and workspace labels readable on raised surfaces", async () => {
+  const root = await mkdtemp(join(tmpdir(), "codara-theme-contrast-"));
+  let app: ElectronApplication | null = null;
+  try {
+    app = await launch(await prepareFixture(root));
+    const page = await app.firstWindow();
+    const folder = page.getByRole("button", { name: "Folder", exact: true });
+    await expect(folder).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("tab", { name: "Workspaces" }).focus();
+
+    // Include the return from a light theme to the startup palette. A folder
+    // used to keep the previous theme's foreground until its color changed.
+    for (const theme of [...APP_THEME_IDS, "codara-classic"] as const) {
+      await page.evaluate((id) => window.spark.preferences.set("theme", id), theme);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      const colors = await folder.evaluate(async (label) => {
+        const group = label.closest(".spark-workspace-folder")!;
+        const selected = document.querySelector('.rail-view-switch [aria-selected="true"]')!;
+        await Promise.all([group, selected].flatMap((node) => node.getAnimations().map((animation) => animation.finished)));
+        const style = getComputedStyle(document.documentElement);
+        const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+        const hex = (color: string) => {
+          if (!CSS.supports("color", color)) throw new Error(`Invalid palette color: ${color}`);
+          ctx.fillStyle = color;
+          ctx.fillRect(0, 0, 1, 1);
+          const channels = ctx.getImageData(0, 0, 1, 1).data.slice(0, 3);
+          return "#" + Array.from(channels, (c) => c.toString(16).padStart(2, "0")).join("");
+        };
+        const token = (name: string) => hex(style.getPropertyValue("--" + name).trim());
+        return {
+          surfaces: ["bg", "panel", "panel-2", "panel-3", "group-surface"].map(token),
+          text: ["ink", "ink-dim", "muted", "muted-2", "glass-muted"].map(token),
+          folder: hex(getComputedStyle(label).color),
+          group: hex(getComputedStyle(group).backgroundColor),
+          face: hex(getComputedStyle(selected).backgroundColor),
+          track: hex(getComputedStyle(selected.parentElement!).backgroundColor),
+          outline: hex(getComputedStyle(selected).outlineColor),
+          outlineStyle: getComputedStyle(selected).outlineStyle,
+        };
+      });
+      for (const surface of colors.surfaces) {
+        for (const text of colors.text) {
+          expect(workspaceColorContrast(text, surface), `${theme}: ${text} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+      expect(workspaceColorContrast(colors.folder, colors.group), `${theme} folder`).toBeGreaterThanOrEqual(4.5);
+      expect(colors.outlineStyle, `${theme} keyboard focus`).not.toBe("none");
+      expect(workspaceColorContrast(colors.outline, colors.face), `${theme} focus`).toBeGreaterThanOrEqual(3);
+      expect(colors.face, `${theme} selected surface`).not.toBe(colors.track);
+    }
+  } finally {
+    await app?.close().catch(() => undefined);
+    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -302,32 +354,6 @@ async function setGlass(page: Page, on: boolean): Promise<void> {
   await page.evaluate((value) => window.spark.preferences.set("glassEffects", value), on);
   await expect.poll(() => page.evaluate(() => document.documentElement.dataset.glass)).toBe(on ? "on" : "off");
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-}
-
-async function openSeededChat(page: Page, cwd: string): Promise<void> {
-  await page.evaluate(async (workspaceCwd) => {
-    const spark = (window as unknown as { spark: any }).spark;
-    const run = await spark.orchestration.createRun({
-      workspaceId: "ws-glass",
-      workspaceName: "glass",
-      cwd: workspaceCwd,
-      title: "Glass material",
-    });
-    for (let index = 1; index <= 14; index += 1) {
-      await spark.orchestration.addRunMessage({
-        runId: run.id,
-        author: index % 2 ? "user" : "spark",
-        kind: "note",
-        message: `Turn ${index}. A paragraph long enough to wrap onto a second line in the chat column, so the conversation scrolls well past its header and its composer.`,
-      });
-    }
-  }, cwd);
-  const tab = page.getByRole("tab", { name: /New chat/ }).first();
-  await expect(tab).toBeAttached({ timeout: 15_000 });
-  await tab.dispatchEvent("click");
-  await page.getByRole("button", { name: "Open chat history" }).last().dispatchEvent("click");
-  await page.getByRole("option").filter({ hasText: "Glass material" }).first().dispatchEvent("click");
-  await expect(page.locator("[data-message-author]").last()).toBeVisible({ timeout: 15_000 });
 }
 
 async function prepareFixture(root: string) {

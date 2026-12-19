@@ -57,7 +57,7 @@ function pane(paneId, workspaceId, state, stateSince, extra = {}) {
 }
 
 (async () => {
-  const { liveSessionState, buildLiveSessions, resolveSessionTarget } = await load();
+  const { liveSessionState, buildLiveSessions, resolveSessionTarget, resolveInboxTab } = await load();
 
   // 4. A target given as a codara://tab link or a tab id names the one agent
   //    session of that tab, or is refused with what the tab holds.
@@ -71,6 +71,13 @@ function pane(paneId, workspaceId, state, stateSince, extra = {}) {
       { paneId: "pane-far", workspaceId: "ws-garden", tabId: "tab-far", title: "Elsewhere", runtime: "claude" },
     ];
     const resolve = (raw) => resolveSessionTarget(raw, tabs);
+    const activity = tabs.filter(pane => pane.runtime).map(pane => ({ ...pane, tabTitle: pane.title }));
+    const inboxPane = (link) => resolveInboxTab(link, "ws-notes", activity);
+    assert.equal(inboxPane("codara://tab/ws-notes/tab-solo"), "pane-solo", "a tab with one agent and a shell");
+    for (const link of [
+      "", "tab-solo", "codara://tab/ws-notes", "codara://group/ws-notes/tab-solo", "codara://tab/ws-garden/tab-far",
+      "codara://tab/ws-notes/tab-empty", "codara://tab/ws-notes/tab-closed", "codara://tab/ws-notes/tab-pair",
+    ]) assert.equal(inboxPane(link), undefined, link);
     assert.deepEqual(resolve("codara://tab/ws-notes/tab-solo"), { kind: "pane", paneId: "pane-solo" }, "a tab link");
     assert.deepEqual(resolve("  codara://tab/ws-notes/tab-solo/ "), { kind: "pane", paneId: "pane-solo" }, "with a trailing slash and spaces");
     assert.deepEqual(resolve("tab-solo"), { kind: "pane", paneId: "pane-solo" }, "a bare tab id");
@@ -157,8 +164,6 @@ function pane(paneId, workspaceId, state, stateSince, extra = {}) {
 
   const socket = fs.readFileSync(path.join(ROOT, "src", "main", "agent-socket.ts"), "utf8");
   assert.match(socket, /case "session\.list_all":\s*\n\s*return await handleSessionListAll/, "the socket dispatches session.list_all");
-  const blocked = socket.slice(socket.indexOf("UNTRUSTED_PULL_REQUEST_BLOCKED_METHODS = new Set"));
-  assert.match(blocked.slice(0, blocked.indexOf("]);")), /"session\.list_all"/, "an imported pull request cannot list sessions");
 
   const handler = socket.slice(socket.indexOf("async function handleSessionListAll"));
   assert.match(handler.slice(0, 600), /agentSessionCallerRefusal/, "a caller in an imported pull request is refused even without a runId");
@@ -168,8 +173,10 @@ function pane(paneId, workspaceId, state, stateSince, extra = {}) {
   {
     const status = socket.slice(socket.indexOf("async function handleSessionStatus"));
     const body = status.slice(0, status.indexOf("\n}\n"));
-    assert.ok(body.indexOf("agentSessionCallerRefusal") < body.indexOf("sessionForTarget("), "the caller is checked before a link is resolved");
-    assert.match(body, /sessionForTarget\(sessions, caller, sessionId, state !== null && refusal === null\)/);
+    const check = body.indexOf("agentSessionCallerRefusal");
+    assert.ok(check >= 0 && check < body.indexOf("sessionForTarget("), "the caller is checked before a link is resolved");
+    assert.match(body, /sessionForTarget\(sessions, caller, sessionId, !!state && !caller.run && !refusal\)/,
+      "a run cannot resolve arbitrary tabs even if the workspace is trusted");
     const message = socket.slice(socket.indexOf("async function handleSessionMessage"));
     assert.match(message.slice(0, message.indexOf("\n}\n")), /sessionForTarget\(sessions, caller, sessionId, false\)/);
   }

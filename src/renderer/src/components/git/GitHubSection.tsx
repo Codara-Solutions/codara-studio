@@ -29,25 +29,21 @@ interface Props {
   queue: {
     sourceWorkspaceId: string;
     refreshKey: number;
-    onOpenItem: (item: GitHubWorkQueueItem) => Promise<void>;
+    onOpenItem: (item: GitHubWorkQueueItem) => Promise<boolean>;
   } | null;
   /** The block's one refresh affordance — re-reads status and queue. */
   onRefresh: () => void;
   onPublished: () => void;
-  /**
-   * Which Source Control tab shows the block: Issues holds the repository's
-   * issue and pull request list, Pull request holds this branch's journey.
-   * One instance serves both, so GitHub is read once for the two tabs.
-   */
   view: "issues" | "pull-request";
-  /** The list's size for the Issues tab label, null until it is read. */
-  onQueueCount?: (total: number | null) => void;
+  onView: (view: "issues" | "pull-request") => void;
+  onSnapshot: (snapshot: GitHubSnapshot | null) => void;
   /** Switches Source Control to its Changes tab (the journey's "commit" link). */
   onShowChanges?: () => void;
 }
 
-interface Snapshot {
+export interface GitHubSnapshot {
   cwd: string;
+  branch?: string;
   status: GitHubWorkspaceStatus;
 }
 
@@ -69,10 +65,11 @@ export default function GitHubSection({
   onRefresh,
   onPublished,
   view,
-  onQueueCount,
+  onView,
+  onSnapshot,
   onShowChanges,
 }: Props): React.ReactElement {
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [snapshot, setSnapshot] = useState<GitHubSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
   const [refreshHover, setRefreshHover] = useState(false);
   // Background/initial reads are intentionally invisible in the header. Only
@@ -140,14 +137,15 @@ export default function GitHubSection({
         .then((status) => {
           if (requestId.current !== id) return;
           lastReadAt.current = Date.now();
-          setSnapshot({ cwd, status });
+          setSnapshot({ cwd, branch: currentBranch, status });
         })
         .catch(() => {
           if (requestId.current !== id) return;
           setSnapshot((current) => {
-            if (silent && current?.cwd === cwd) return current;
+            if (silent && current?.cwd === cwd && current.branch === currentBranch) return current;
             return {
               cwd,
+              branch: currentBranch,
               status: {
                 kind: "error",
                 message: "GitHub status could not be loaded. Try refreshing Source Control.",
@@ -159,7 +157,7 @@ export default function GitHubSection({
           if (requestId.current === id) setLoading(false);
         });
     },
-    [cwd],
+    [cwd, currentBranch],
   );
 
   // A new workspace or branch has no snapshot yet, so that read is loud. The
@@ -220,7 +218,8 @@ export default function GitHubSection({
     };
   }, [loadStatus]);
 
-  const status = snapshot?.cwd === cwd ? snapshot.status : null;
+  const status = snapshot?.cwd === cwd && snapshot.branch === currentBranch ? snapshot.status : null;
+  useEffect(() => onSnapshot(snapshot), [snapshot, onSnapshot]);
 
   const markReady = async (): Promise<void> => {
     const readyStatus = status?.kind === "ready" ? status : null;
@@ -252,7 +251,7 @@ export default function GitHubSection({
         setSnapshot((current) => {
           if (current?.cwd !== cwd || current.status.kind !== "ready") return current;
           return {
-            cwd,
+            ...current,
             status: { ...current.status, pullRequest: result.pullRequest },
           };
         });
@@ -283,9 +282,6 @@ export default function GitHubSection({
   // The queue reports the rows it shows, which leave out this branch's own
   // PR (that one is on Pull request). Without a queue the tab lists nothing.
   const issuesCount = queue ? queueSummary.total : null;
-  useEffect(() => {
-    onQueueCount?.(issuesCount);
-  }, [issuesCount, onQueueCount]);
   const nothingOpen = Boolean(
     ready && !ready.pullRequest && queue && queueSummary.total === 0,
   );
@@ -300,6 +296,14 @@ export default function GitHubSection({
 
   return (
     <section aria-label={view === "issues" ? "GitHub issues and pull requests" : "Pull request"}>
+      <div className="scm-tools" role="group" aria-label="GitHub views">
+        <button type="button" aria-pressed={view === "pull-request"} onClick={() => onView("pull-request")}>
+          Pull request
+        </button>
+        <button type="button" aria-pressed={view === "issues"} onClick={() => onView("issues")}>
+          Issues &amp; PRs{issuesCount ? ` · ${issuesCount}` : ""}
+        </button>
+      </div>
       <div
         style={{
           display: "flex",
@@ -366,16 +370,6 @@ export default function GitHubSection({
           <>
             {view === "pull-request" ? (
               <>
-                <JourneyTimeline
-                  gitStatus={gitStatus}
-                  pullRequest={status.pullRequest ?? null}
-                  blockReason={blockReason}
-                  onShowChanges={onShowChanges}
-                  onShare={() => {
-                    setPublishResult(null);
-                    setPublishOpen(true);
-                  }}
-                />
                 {status.pullRequest ? (
                   <PullRequestView
                     cwd={cwd}
@@ -389,6 +383,16 @@ export default function GitHubSection({
                     }}
                   />
                 ) : null}
+                <JourneyTimeline
+                  gitStatus={gitStatus}
+                  pullRequest={status.pullRequest ?? null}
+                  blockReason={blockReason}
+                  onShowChanges={onShowChanges}
+                  onShare={() => {
+                    setPublishResult(null);
+                    setPublishOpen(true);
+                  }}
+                />
               </>
             ) : nothingOpen && dirtyCount === 0 && gitStatus?.ahead === 0 ? (
               <div
@@ -1252,7 +1256,7 @@ function PullRequestView({
             color: stateColor,
           }}
         >
-          {state}
+          {state} · into {pullRequest.baseBranch}
         </span>
         <span style={{ fontSize: 10.5, color: checkColor }}>{checks}</span>
       </div>
@@ -1262,6 +1266,17 @@ function PullRequestView({
         {pullRequest.headCommitOid ? ` · ${pullRequest.headCommitOid.slice(0, 8)}` : ""}
       </div>
       {readiness ? <MutedText>{readiness}</MutedText> : null}
+      {pullRequest.checks.rows?.length ? (
+        <div className="scm-checks" role="list" aria-label="Pull request checks">
+          {pullRequest.checks.rows.map((row, i) => (
+            <div key={i} role="listitem" className="scm-check">
+              <span className="scm-truncate" title={row.name}>{row.name}</span>
+              <span data-check={row.state}>{row.state}</span>
+            </div>
+          ))}
+          {pullRequest.checks.total > pullRequest.checks.rows.length && <MutedText>Open PR for all checks.</MutedText>}
+        </div>
+      ) : null}
       {markReadyResult && !markReadyResult.ok ? (
         <div
           role="alert"

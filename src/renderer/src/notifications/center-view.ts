@@ -4,11 +4,14 @@ import {
   agentMuteKey,
   agentOf,
   countsAsNeedsYou,
+  countCenter,
   isCurrent,
   isOpenQuestion,
   jobMuteKey,
   mutedBy,
   notificationLink,
+  notifyState,
+  signInKey,
   sourceMuteKey,
   targetWorkspaceId,
   workspaceMuteKey,
@@ -29,7 +32,7 @@ export interface NotifyWorkspaceMeta {
   color?: string;
 }
 
-export type CenterFilter = "all" | "needs-you" | "unread";
+export type CenterFilter = "all" | "needs-you" | "unread" | "failed";
 export type CenterGrouping = "time" | "workspace";
 
 export type CenterItem =
@@ -82,6 +85,15 @@ function daysAgo(ms: number, now: number): number {
 // attention (badge, pin) is countsAsNeedsYou.
 export function isWaiting(entry: NotificationCenterEntry): boolean {
   return isOpenQuestion(entry);
+}
+
+// Archived runs have read-only transcripts. Only automation questions can
+// still be answered from the notification center or its toast destination.
+export function questionRunId(entry: Pick<NotificationCenterEntry, "kind" | "target">): string | null {
+  if (entry.kind === "automation.blocked" && entry.target.type === "automation") {
+    return entry.target.runId ?? null;
+  }
+  return null;
 }
 
 export function entryCount(entry: NotificationCenterEntry): number {
@@ -165,6 +177,32 @@ export function workspaceOf(
   return { id, name: meta?.name ?? entry.workspaceName ?? null, color: meta?.color };
 }
 
+// Search before grouping: the matching pane in a stack may not be its head.
+// One query can name both a workspace and words from a message.
+export function searchEntries(
+  entries: readonly NotificationCenterEntry[],
+  workspaces: ReadonlyMap<string, NotifyWorkspaceMeta>,
+  query: string,
+): readonly NotificationCenterEntry[] {
+  const terms = query.toLowerCase().trim().split(/\s+/);
+  if (!terms[0]) return entries;
+  return entries.filter((entry) => {
+    const text = displayText(entry);
+    const fields = [
+      workspaceOf(entry, workspaces).name,
+      text.title,
+      text.context,
+      kindMeta(entry.kind).label,
+      displayBody(entry),
+      entry.url,
+      entry.target.type === "terminal" ? entry.target.conversationId : entry.origin?.conversationId,
+      signInKey(entry) && "sign in login",
+      ...(entry.earlier ?? []),
+    ].join(" ").toLowerCase();
+    return terms.every((term) => fields.includes(term));
+  });
+}
+
 // What a mute of this row's source would silence, in words.
 export function sourceLabel(entry: NotificationCenterEntry): string {
   if (entry.kind.startsWith("automation.")) return automationName(entry) ?? "This automation";
@@ -186,7 +224,7 @@ export function sourceLabel(entry: NotificationCenterEntry): string {
     const match = /#(\d+)$/.exec(key);
     return match ? `CI on pull request #${match[1]}` : "CI on this pull request";
   }
-  if (entry.kind.startsWith("run.")) return "This Cora run";
+  if (entry.kind.startsWith("run.")) return "This run";
   if (entry.kind === "worktree.setup-approval") return "Setup of this worktree";
   return title;
 }
@@ -224,7 +262,7 @@ export function muteChoices(
   const agent = agentOf(entry);
   if (agent) {
     const label =
-      agent.id === "cora" ? "All Cora runs" : agent.id === "automations" ? "All automations" : `${agent.label} everywhere`;
+      agent.id === "cora" ? "All runs" : agent.id === "automations" ? "All automations" : `${agent.label} everywhere`;
     out.push({ key: agentMuteKey(agent.id), label });
   }
   if (workspace.id && workspace.name) {
@@ -246,6 +284,7 @@ export function stackTitle(
   workspace: string | null,
 ): string {
   const head = entries[0];
+  if (signInKey(head)) return `Sign in to ${agentOf(head)?.label ?? "your account"}`;
   const where = workspace ? ` in ${workspace}` : "";
   if (head.kind === "git.pull-request") {
     const numbers = [...new Set(entries.map(prNumber).filter((n): n is number => n !== null))].sort((a, b) => a - b);
@@ -328,7 +367,15 @@ function dayBucket(iso: string, now: number): { key: string; label: string } {
 // "alice pushed to api" speaks for the stack, so bob's pushes to web must
 // not hide under it. A question is never folded away.
 function stackKey(entry: NotificationCenterEntry, workspaceKey: string): string | null {
-  if (isWaiting(entry)) return null;
+  const login = signInKey(entry);
+  if (login) return `login:${login}`;
+  // Keep each approval addressable, including in History. Distinct failures
+  // can have the same generic title (e.g. "Codex stopped").
+  const state = notifyState(entry.kind);
+  if (state === "needs-you") return null;
+  if (state === "failed" || entry.kind === "automation.step" || entry.kind === "git.actions-complete") {
+    return JSON.stringify([workspaceKey, entry.kind, displayText(entry).title, entry.body, entry.url]);
+  }
   if (entry.kind === "git.pull-request") return `${workspaceKey}\u0000${entry.kind}`;
   return `${workspaceKey}\u0000${entry.kind}\u0000${displayText(entry).title}`;
 }
@@ -444,6 +491,7 @@ export function buildSections(
   const current: NotificationCenterEntry[] = [];
   const history: NotificationCenterEntry[] = [];
   for (const entry of entries) {
+    if (filter === "failed" && notifyState(entry.kind) !== "failed") continue;
     (isCurrent(entry, now, isGone) || isHeld(entry) ? current : history).push(entry);
   }
 
@@ -451,9 +499,10 @@ export function buildSections(
   // grouping. A question already read, or muted, is still open but no longer
   // asks for attention: it stays in its day with a Waiting tag.
   const pinned = current.filter((e) => counts(e) || isHeld(e));
-  const counted = pinned.filter(counts).length;
+  const counted = countCenter(pinned, mutes, now, isGone).needsYou;
   const seen = current.filter((e) => open(e) && !counts(e) && !isHeld(e));
   if (pinned.length > 0) {
+    const items = stackItems(pinned, workspaces);
     const muted = seen.filter((e) => mutedBy(e, mutes, now)).length;
     const read = seen.length - muted;
     const note =
@@ -464,11 +513,11 @@ export function buildSections(
       key: "needs-you",
       label: "Needs you",
       tone: "needs-you",
-      items: pinned.map((entry) => ({ type: "row", entry })),
+      items,
       rows: counted,
       note: (filter === "all" || counted === 0) && note ? note : undefined,
       showCount: counted > 0,
-      limit: filter === "needs-you" ? undefined : limitFor(pinned.length, PINNED_LIMIT),
+      limit: filter === "needs-you" ? undefined : limitFor(items.length, PINNED_LIMIT),
     });
   }
   if (filter === "needs-you") {
@@ -476,7 +525,7 @@ export function buildSections(
       sections.push({
         key: "seen",
         label: "Seen, still waiting",
-        items: seen.map((entry) => ({ type: "row", entry })),
+        items: stackItems(seen, workspaces),
         rows: seen.length,
         showCount: true,
       });
@@ -487,7 +536,7 @@ export function buildSections(
   const pinnedIds = new Set(pinned.map((e) => e.id));
   const rest = current.filter((e) => !pinnedIds.has(e.id) && (filter === "all" || !e.read));
   sections.push(...(grouping === "workspace" ? workspaceSections(rest, workspaces) : daySections(rest, now, workspaces)));
-  if (filter === "all" && history.length > 0) {
+  if ((filter === "all" || filter === "failed") && history.length > 0) {
     const items = stackItems(history, workspaces);
     sections.push({
       key: "history",
@@ -555,14 +604,14 @@ function daySections(
 export function filterCounts(
   entries: readonly NotificationCenterEntry[],
   ctx: CenterContext,
-): { "needs-you": number; unread: number } {
-  let needsYou = 0;
-  let unread = 0;
+  total = countCenter(entries, ctx.mutes, ctx.now, ctx.isGone),
+): { "needs-you": number; unread: number; failed: number } {
+  const { needsYou, unread } = total;
+  let failed = 0;
   for (const entry of entries) {
-    if (countsAsNeedsYou(entry, ctx.mutes, ctx.now, ctx.isGone)) needsYou += 1;
-    if (!entry.read && isCurrent(entry, ctx.now, ctx.isGone)) unread += 1;
+    if (notifyState(entry.kind) === "failed" && isCurrent(entry, ctx.now, ctx.isGone)) failed += 1;
   }
-  return { "needs-you": needsYou, unread };
+  return { "needs-you": needsYou, unread, failed };
 }
 
 // The rows Clear all removes: everything but the questions still open. A

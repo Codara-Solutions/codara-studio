@@ -55,7 +55,7 @@ export async function callerWorkspace(
     const label = workspaceStatusAgentLabel(client);
     return {
       workspaceId: run.workspaceId,
-      by: { kind: "agent", label: label === "Agent" ? "Cora" : label },
+      by: { kind: "agent", label: label === "Agent" ? "Manager" : label },
       agentKey: runNoteKey(runId),
     };
   }
@@ -78,7 +78,7 @@ export async function callerWorkspace(
   // it names no agent; the pane's own agent, when Codara knows it, does.
   const fromClient = workspaceStatusAgentLabel(client);
   const label =
-    (paneId ? workspaceStatusService().agentLabelForPane(paneId) : null) ?? (fromClient === "Cora" ? "Agent" : fromClient);
+    (paneId ? workspaceStatusService().agentLabelForPane(paneId) : null) ?? (fromClient === "Manager" ? "Agent" : fromClient);
   return { workspaceId, by: { kind: "agent", label }, agentKey: paneId ? paneNoteKey(paneId) : null };
 }
 

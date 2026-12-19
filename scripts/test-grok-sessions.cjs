@@ -24,6 +24,7 @@ buildSync({
 });
 
 const {
+  activeGrokSessions,
   encodeGrokCwd,
   grokSessionTranscriptPath,
   discoverGrokSessionForCwd,
@@ -62,6 +63,17 @@ async function main() {
     home,
   );
   assert.equal(excluded, null, "excluded session ids must not be rediscovered");
+
+  const active = path.join(home, "active_sessions.json");
+  const row = { pid: 88, session_id: sessionId, cwd, opened_at: new Date(5000).toISOString() };
+  const next = { ...row, session_id: "cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee" };
+  fs.writeFileSync(active, JSON.stringify([row, { ...next, pid: 89 }]));
+  assert.deepEqual(await activeGrokSessions(home, 88, 4000), [sessionId], "another Grok in the same folder");
+  assert.deepEqual(await activeGrokSessions(home, 88, 6000), [], "reused pid");
+  fs.writeFileSync(active, JSON.stringify([row, next]));
+  assert.deepEqual(await activeGrokSessions(home, 88, 4000), [sessionId, next.session_id], "more than one open conversation");
+  fs.writeFileSync(active, "{");
+  assert.equal(await activeGrokSessions(home, 88, 4000), null);
 
   console.log("PASS grok session encode + discover");
 }

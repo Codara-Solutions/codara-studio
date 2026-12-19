@@ -194,6 +194,17 @@ test("a path with spaces in agent output and codara_open_file open the editor", 
       expect(result?.isError ?? false, JSON.stringify(result)).toBe(false);
       return JSON.parse(result.content[0].text);
     };
+    // Writing a result leaves the user's tab alone. The agent can choose a
+    // finished page to present and leave intermediate files in Explorer.
+    await writeFile(join(fixture.cwd, "working.md"), "# Scratch\n");
+    await writeFile(join(fixture.cwd, "final.md"), "# Ready for review\n");
+    await expect(page.locator('[data-fs-path$="/final.md"]')).toBeVisible();
+    await expect(page.getByRole("tab", { name: /working\.md|final\.md/ })).toHaveCount(0);
+    expect(await callTool({ path: "final.md", view: "preview" })).toMatchObject({ opened: true, onScreen: true });
+    await expect(page.locator(".spark-markdown:visible h1")).toHaveText("Ready for review");
+    await expect(page.getByRole("tab", { name: "working.md" })).toHaveCount(0);
+    await expect(page.locator("webview:visible")).toHaveCount(0);
+
     const opened = await callTool({ path: ".env", line: 3 });
     expect(opened).toMatchObject({ opened: true, path: fixture.envFile, line: 3, onScreen: true });
     expect(JSON.stringify(opened)).not.toContain("test-only-not-a-secret");

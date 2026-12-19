@@ -69,28 +69,28 @@ async function main() {
     decideResume({ exists: true, resumable: true, repairable: true }, "codex").kind === "resume",
   );
 
-  // ── decideResume: not resumable → claude self-heals, codex clears ──
+  // ── decideResume: not resumable → keep Claude and Codex ids ──
   check(
-    "claude not resumable → fresh",
-    decideResume({ exists: true, resumable: false }, "claude").kind === "fresh",
+    "claude not resumable → keep",
+    decideResume({ exists: true, resumable: false }, "claude").kind === "keep",
   );
   check(
     "grok stillborn probe heals to a fresh forced-id session",
     decideResume({ exists: true, resumable: false }, "grok").kind === "fresh",
   );
   check(
-    "claude missing transcript → fresh",
-    decideResume({ exists: false }, "claude").kind === "fresh",
+    "claude missing transcript → keep",
+    decideResume({ exists: false }, "claude").kind === "keep",
   );
   check("pi session file present → resume", decideResume({ exists: true, resumable: true }, "pi").kind === "resume");
   check("pi session file gone → fresh pi", decideResume({ exists: false }, "pi").kind === "fresh");
   check(
-    "codex not resumable → clear",
-    decideResume({ exists: true, resumable: false }, "codex").kind === "clear",
+    "codex not resumable → keep",
+    decideResume({ exists: true, resumable: false }, "codex").kind === "keep",
   );
   check(
-    "codex missing transcript → clear",
-    decideResume({ exists: false }, "codex").kind === "clear",
+    "codex missing transcript → keep",
+    decideResume({ exists: false }, "codex").kind === "keep",
   );
   // A probe that failed knows nothing about the session: it keeps the
   // pointer for every runtime instead of clearing or replacing it.
@@ -132,8 +132,8 @@ async function main() {
 
   // A missing transcript can't be repaired even if the flag leaks in.
   check(
-    "claude missing+repairable → fresh (not repair)",
-    decideResume({ exists: false, repairable: true }, "claude").kind === "fresh",
+    "claude missing+repairable → keep (not repair)",
+    decideResume({ exists: false, repairable: true }, "claude").kind === "keep",
   );
 
   // ── canAutoResume: ≤2 attempts per rolling 5 min ──
@@ -349,7 +349,7 @@ async function main() {
     relocateResumePointer(movedPtr, { exists: true, cwd: movedPtr.cwd }) === null,
   );
   check(
-    "relocate: a missing transcript moves nothing (fresh fallback stays in place)",
+    "relocate: a missing transcript moves nothing (pointer stays in place)",
     relocateResumePointer(movedPtr, { exists: false, cwd: "/home/u/Codara SL" }) === null,
   );
 

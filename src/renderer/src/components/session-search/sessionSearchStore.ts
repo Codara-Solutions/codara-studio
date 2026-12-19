@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from "react";
-import type { SessionHandoffTarget } from "@shared/session-handoff";
 import type { SessionSearchAgent, SessionSearchHit, SessionSearchScope } from "@shared/session-search";
 
 // What App hands the session picker (the active workspace and how to open a
@@ -11,10 +10,9 @@ export interface SessionSearchHost {
   workspaceCwd: string | null;
   /** Goes to the session's tab, or else resumes it in a new tab of its workspace. */
   openSession: ((hit: SessionSearchHit) => void) | null;
+  startTransfer: ((agent: SessionSearchAgent, draft: string) => void) | null;
   /** A new session from this one's history, in a new tab. */
   forkSession: ((hit: SessionSearchHit) => void) | null;
-  /** Starts another agent on a handoff note of this session; resolves with why not, or null. */
-  continueSession: ((hit: SessionSearchHit, target: SessionHandoffTarget) => Promise<string | null>) | null;
   /** Resumes it in a new pane beside the focused one. */
   splitSession: ((hit: SessionSearchHit) => void) | null;
   /** The session's folder belongs to the workspace on screen, in a terminal tab. */
@@ -26,7 +24,7 @@ export interface SessionSearchHost {
 
 /** A worker the user is opening: its past sessions come first, and the picker's default starts it. */
 export interface WorkerSessionsOffer {
-  runtime: Exclude<SessionSearchAgent, "cora">;
+  runtime: SessionSearchAgent;
   cwd: string | null;
   /** Where resuming lands: the surface that was asked decides, as starting new does. */
   placement: "tab" | "pane";
@@ -42,7 +40,7 @@ const EMPTY_HOST: SessionSearchHost = {
   workspaceCwd: null,
   openSession: null,
   forkSession: null,
-  continueSession: null,
+  startTransfer: null,
   splitSession: null,
   canSplitSession: null,
   isSessionOpen: null,

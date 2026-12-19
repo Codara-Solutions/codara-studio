@@ -4,12 +4,21 @@
 // knows right now. Pure, so scripts/test-agent-sessions.cjs runs it without
 // the app; src/main/agent-sessions.ts keeps the records.
 
+import type { PublicAgentRuntime } from "./agent-patterns";
 import type { RuntimeState } from "./types";
 
-export const AGENT_SESSION_RUNTIMES = ["claude", "codex"] as const;
+export const AGENT_SESSION_RUNTIMES = ["claude", "codex", "grok", "pi", "antigravity"] as const;
 export type AgentSessionRuntime = (typeof AGENT_SESSION_RUNTIMES)[number];
 
 export const AGENT_SESSION_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+
+// The session command is a shell line. Even quoted, a leading dash would
+// read as a flag. Pi's provider-qualified IDs can include @ and brackets.
+export function validSessionModel(runtime: AgentSessionRuntime, model: string): boolean {
+  if (runtime === "pi") return /^[a-z0-9][a-z0-9._/@+:\[\]-]{0,199}$/i.test(model);
+  return /^[A-Za-z0-9][A-Za-z0-9._:/+[\]-]{0,127}$/.test(model) &&
+    (runtime === "claude" || runtime === "codex" || !/[\[\]]/.test(model));
+}
 
 /** One MCP request is limited to 64 KB, so a brief must fit well inside it. */
 export const AGENT_SESSION_BRIEF_MAX_CHARS = 60_000;
@@ -38,6 +47,12 @@ export type AgentSessionStatus =
   | "failed"
   | "closed";
 
+export interface AgentSessionParent {
+  paneId: string;
+  runtime: PublicAgentRuntime;
+  sessionId: string;
+}
+
 export interface AgentSessionRecord {
   id: string;
   runtime: AgentSessionRuntime;
@@ -52,6 +67,10 @@ export interface AgentSessionRecord {
   branch: string | null;
   /** The workspace the caller ran in; every agent there can find the session. */
   callerWorkspaceId: string | null;
+  /** Only present for a launch traced to a specific CLI conversation. */
+  parent?: AgentSessionParent;
+  /** A tab can outlive the conversation the parent started. */
+  nativeSessionId?: string;
   /** The process that started it, for a caller with no workspace. */
   ownerProcess: string | null;
   startedAt: number;
@@ -61,7 +80,7 @@ export interface AgentSessionRecord {
   /** The last turn ended with an error rather than an answer. */
   failure: string | null;
   finalMessage: string | null;
-  /** The user or the caller closed the tab. */
+  /** The tab closed or switched conversations. */
   closedAt: number | null;
 }
 
@@ -105,14 +124,17 @@ export function agentSessionState(
   bootAt: number,
 ): AgentSessionState {
   const answered = record.turnEndedAt !== null && record.turnEndedAt >= record.promptAt;
-  const ended = (): AgentSessionState =>
-    record.failure ? { status: "failed", detail: record.failure } : { status: "finished", detail: null };
+  const ended = (): AgentSessionState => {
+    if (record.failure) return { status: "failed", detail: record.failure };
+    const noReply = !record.finalMessage && ["grok", "pi", "antigravity"].includes(record.runtime);
+    return { status: "finished", detail: noReply ? "No final message was captured. Read the session's tab." : null };
+  };
   if (!live) {
     if (record.closedAt === null && now - record.startedAt < AGENT_SESSION_PANE_GRACE_MS) {
       return { status: "starting", detail: null };
     }
     if (answered) return ended();
-    return { status: "closed", detail: "The tab was closed before the session finished." };
+    return { status: "closed", detail: "The session left its tab before it finished." };
   }
   if (live.state === "blocked") {
     return { status: "needs_you", detail: live.question ?? "Waiting for the user in its tab." };
@@ -136,6 +158,10 @@ export function agentSessionState(
   }
   if (now - record.promptAt > AGENT_SESSION_LAUNCH_LIMIT_MS && !live.runtime) {
     return { status: "failed", detail: "No agent started in its tab; read the terminal for the error." };
+  }
+  if (atRest && now - record.promptAt > AGENT_SESSION_LAUNCH_LIMIT_MS &&
+      record.runtime !== "claude" && record.runtime !== "codex") {
+    return { status: "needs_you", detail: "No turn was detected. Check the session's tab before continuing." };
   }
   return { status: record.promptAt === record.startedAt ? "starting" : "working", detail: null };
 }

@@ -121,7 +121,7 @@ export const KEEP_AWAKE_MODE_OPTIONS: ReadonlyArray<{
   {
     value: "agents",
     label: "While agents work",
-    hint: "Stay awake while a terminal agent, Cora, an automation or a worker is working.",
+    hint: "Stay awake while an agent, plan, automation or worker is running.",
   },
   { value: "always", label: "Always", hint: "Stay awake whenever Codara is open." },
 ];
@@ -139,13 +139,13 @@ function joinWords(parts: string[]): string {
   return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 }
 
-/** "2 terminal agents, 1 Cora chat and 3 workers", or "" when nothing works. */
+/** "2 terminal agents, 1 plan and 3 workers", or "" when nothing works. */
 export function describeKeepAwakeActivity(activity: KeepAwakeActivity): string {
   const parts: string[] = [];
   if (activity.terminalAgents > 0) {
     parts.push(plural(activity.terminalAgents, "terminal agent", "terminal agents"));
   }
-  if (activity.chats > 0) parts.push(plural(activity.chats, "Cora chat", "Cora chats"));
+  if (activity.chats > 0) parts.push(plural(activity.chats, "plan", "plans"));
   if (activity.automations > 0) {
     parts.push(plural(activity.automations, "automation", "automations"));
   }

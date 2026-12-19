@@ -1,3 +1,4 @@
+import { watchRewind } from "./codexRewindStatus";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -11,6 +12,7 @@ import {
   type RuntimeState,
   type ShellInfo,
   type TerminalAgentForegroundState,
+  type TerminalAgentStatePayload,
 } from "@shared/types";
 import {
   absenceResetSafe,
@@ -52,13 +54,12 @@ import {
   registerSparkOpenHandler,
   type SparkOpenInput,
 } from "./osc-handlers";
-import { noteTerminalHand, registerTerminalReveal } from "./terminalReveal";
+import { registerTerminalReveal } from "./terminalReveal";
 import { buildTerminalTheme } from "./terminalTheme";
 import {
   ANTIGRAVITY_CONTINUE_SESSION_ID,
   antigravityRestoreCommand,
   buildAgentResumeCommand,
-  buildClaudeLaunch,
   buildGrokLaunch,
   isAgentSessionLaunchCommand,
   PI_LAUNCH_COMMAND,
@@ -81,6 +82,7 @@ import {
 } from "./resume-policy";
 import { isAppTearingDown } from "../../lib/app-lifecycle";
 import { subscribeExternalTerminalSize } from "./terminalRegistry";
+import { subscribeTerminalAgentState } from "./terminalAgentEvents";
 import { createTerminalViewportRecovery, preserveTerminalViewport } from "./terminalViewport";
 import { createTerminalWakeRecovery, type TerminalRecoveryReason } from "./terminalWakeRecovery";
 import { asciiBytes, indexOfBytes } from "./terminalByteScan";
@@ -88,11 +90,11 @@ import { isParsingReplay, writeAsReplay } from "./osc52";
 import { registerOsc52Clipboard } from "./terminalClipboard";
 import { registerXtversionReply } from "./terminalVersion";
 import { readRecentOutput, registerTerminalContextSource } from "./terminalContext";
-import { fileLinkTarget, followsHiddenTargetLink, resolveTerminalLinkClick } from "./terminalLinks";
+import { createWebLinkMouseFilter, fileLinkTarget, followsHiddenTargetLink, resolveTerminalLinkClick } from "./terminalLinks";
 import { isTabLink, TAB_LINK_TEXT_PATTERN } from "@shared/tab-links";
 import { openTabLink } from "../../tabs/tabLinkBridge";
 import type { TerminalLinkMenuRequest } from "./TerminalLinkMenu";
-import { preloadTerminalPrefs, terminalLinkMenuEnabled } from "./terminalPrefs";
+import { preloadTerminalPrefs } from "./terminalPrefs";
 import {
   captureTerminalScreenModes,
   setTerminalPaneAlternateScreen,
@@ -244,16 +246,10 @@ interface ResumePlan {
   // The pointer the plan resumes: the input, or a copy moved to the start cwd
   // its transcript was found under. Callers adopt it when it is not the input.
   session: TerminalAgentSession;
-  // The command to hand pty.spawn's startupCommand: a `--resume`/`resume` for a
-  // healthy session, a fresh forced-id `claude` launch for a Claude self-heal,
-  // or null for Codex-with-a-dead-rollout (nothing deterministic to relaunch).
+  // A null command leaves the original conversation available for retry.
   resumeCommand: string | null;
-  // True when resumeCommand is a FRESH launch (Claude self-heal), not a resume —
-  // suppresses the refusal watch, which only makes sense for a real resume.
   resumeIsFreshFallback: boolean;
-  // One-line dim notice to print after spawn (self-heal / clear-pointer cases).
   fallbackNotice: string | null;
-  // Replacement pointer to persist (fresh Claude self-heal), else null.
   fallbackSession: TerminalAgentSession | null;
   // True when this plan took the one-per-run `agy --continue` claim.
   tookAntigravityClaim?: boolean;
@@ -353,16 +349,16 @@ async function computeResumePlan(
       (p.error ? ` error=${p.error.slice(0, 300)}` : ""),
   );
   if (decision.kind === "keep") {
-    // The check failed, so nothing is known about the session: keep the
-    // pointer for the next try instead of clearing or replacing it.
     const retry = buildAgentResumeCommand(restore);
+    const name = restore.runtime === "claude" ? "Claude" : "Codex";
+    const reason = p.error
+      ? `couldn't check ${restore.runtime} session ${restore.sessionId} (${p.error})`
+      : `${name} session ${restore.sessionId} ${p.exists ? "has no conversation to resume" : "was not found on this computer"}`;
     return {
       session: restore,
       resumeCommand: null,
       resumeIsFreshFallback: false,
-      fallbackNotice:
-        `couldn't check ${restore.runtime} session ${restore.sessionId} (${p.error}); it is kept. ` +
-        `Run ${retry} to open it, or restart Codara to try again`,
+      fallbackNotice: `${reason}. Kept the session ID. Retry with ${retry}`,
       fallbackSession: null,
       keepPointer: true,
     };
@@ -392,66 +388,36 @@ async function computeResumePlan(
       fallbackSession: null,
     };
   }
-  if (decision.kind === "fresh") {
-    if (restore.runtime === "pi") {
-      // Pi's session file is gone (pruned, or the cwd moved). A plain `pi`
-      // brings the pane back; main binds its new session after the first
-      // reply, so there is no replacement pointer to hand over yet.
-      return {
-        session: restore,
-        resumeCommand: PI_LAUNCH_COMMAND,
-        resumeIsFreshFallback: true,
-        fallbackNotice: "previous Pi session couldn't be resumed, starting a fresh one",
-        fallbackSession: null,
-      };
-    }
-    if (restore.runtime === "grok") {
-      const fresh = buildGrokLaunch();
-      return {
-        session: restore,
-        resumeCommand: fresh.command,
-        resumeIsFreshFallback: true,
-        fallbackNotice: "previous Grok session couldn't be resumed, starting a fresh one",
-        fallbackSession: {
-          runtime: "grok",
-          sessionId: fresh.sessionId,
-          cwd: restore.cwd,
-          nativeGrokProfileId: restore.nativeGrokProfileId,
-          capturedAt: new Date().toISOString(),
-          active: true,
-        },
-      };
-    }
-    // Claude self-heal: the transcript is gone or stillborn. Launch a FRESH
-    // forced-id Claude in the same cwd so the pane is immediately useful, and
-    // hand the owner the replacement pointer to persist.
-    const fresh = buildClaudeLaunch();
+  if (restore.runtime === "pi") {
+    // Pi's session file is gone (pruned, or the cwd moved). A plain `pi`
+    // brings the pane back; main binds its new session after the first
+    // reply, so there is no replacement pointer to hand over yet.
+    return {
+      session: restore,
+      resumeCommand: PI_LAUNCH_COMMAND,
+      resumeIsFreshFallback: true,
+      fallbackNotice: "previous Pi session couldn't be resumed, starting a fresh one",
+      fallbackSession: null,
+    };
+  }
+  if (restore.runtime === "grok") {
+    const fresh = buildGrokLaunch();
     return {
       session: restore,
       resumeCommand: fresh.command,
       resumeIsFreshFallback: true,
-      fallbackNotice: "previous Claude session couldn't be resumed, starting a fresh one",
+      fallbackNotice: "previous Grok session couldn't be resumed, starting a fresh one",
       fallbackSession: {
-        runtime: "claude",
+        runtime: "grok",
         sessionId: fresh.sessionId,
         cwd: restore.cwd,
-        nativeClaudeProfileId: restore.nativeClaudeProfileId,
+        nativeGrokProfileId: restore.nativeGrokProfileId,
         capturedAt: new Date().toISOString(),
         active: true,
       },
     };
   }
-  // Codex can't force session ids, so there's nothing to relaunch
-  // deterministically: surface the notice, clear the pointer, plain shell.
-  return {
-    session: restore,
-    resumeCommand: null,
-    resumeIsFreshFallback: false,
-    fallbackNotice: p.exists
-      ? `Codex session ${restore.sessionId} has no conversation to resume, so this pane is a plain shell`
-      : `Codex session ${restore.sessionId} was not found on this computer (its files were deleted or moved), so this pane is a plain shell`,
-    fallbackSession: null,
-  };
+  throw new Error(`Unexpected fresh launch for ${restore.runtime}`);
 }
 const VIEWPORT_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"]);
 // In-memory cache of the full xterm buffer captured right before a TerminalPane
@@ -549,6 +515,7 @@ interface Options {
   // entries in the in-pane add-pane menu to launch claude/codex without the
   // user typing the flags. Fires at most once per sessionId.
   initialCommand?: string;
+  machineAttachment?: import("@shared/machines").MachineAttachment;
   // Per-spawn env overrides forwarded to pty.spawn. Used to flip
   // SPARK_NO_SHELL_INTEGRATION=1 on worker panes so spark.ps1 returns
   // early (its PSReadLine Enter hook would otherwise echo the autorun
@@ -615,9 +582,7 @@ interface Options {
   // URL (auto-opening a preview tab) must not confuse.
   onDetectedLocalUrl?: (url: string, meta?: { replayed?: boolean }) => void;
   onSparkOpen?: (input: SparkOpenInput) => void;
-  // A plain click on a link asks for the link menu (terminalLinks.ts decides
-  // when). Without it every link click opens the link straight away.
-  onLinkMenu?: (request: TerminalLinkMenuRequest) => void;
+  onLinkMenu: (request: TerminalLinkMenuRequest) => void;
   // Fires on every PTY data chunk (input or output activity). Used by the
   // orchestration claim logic to decide whether a pane is "doing nothing"
   // and therefore safe to take over for a worker. Throttled implicitly by
@@ -668,10 +633,7 @@ interface Options {
   // Fires when a restore's saved transcript is gone (pruned / cwd moved) so the
   // owner can clear the stale pointer; the pane stays a plain shell.
   onResumeUnavailable?: () => void;
-  // Fires when a failed Claude restore self-heals by launching a FRESH session
-  // (new --session-id uuid) in the same cwd, so the owner can point the leaf's
-  // agentSession at the replacement. Codex can't force ids, so its failed
-  // restores go through onResumeUnavailable instead.
+  // Adopt a corrected session or the replacement from a supported fallback.
   onResumeFallback?: (session: TerminalAgentSession) => void;
   // Fires exactly once when the boot restore was attempted — for EVERY outcome
   // (resume typed, fresh fallback, pointer cleared, prefs-disabled, probe
@@ -716,6 +678,12 @@ function modalDialogIsOpen(): boolean {
   return document.querySelector('[aria-modal="true"]') !== null;
 }
 
+// A new workspace starts its shell while the name field is already editing.
+function outsideEditorHasFocus(): boolean {
+  const active = document.activeElement;
+  return !!active?.matches("input, textarea, [contenteditable=true]") && !active.closest(".xterm");
+}
+
 export function useTerminalSession({
   container,
   visible,
@@ -724,6 +692,7 @@ export function useTerminalSession({
   scrollbackLineLimit,
   initialCwd,
   initialCommand,
+  machineAttachment,
   extraEnv,
   readOnly = false,
   inputBlocked = false,
@@ -1043,6 +1012,9 @@ export function useTerminalSession({
   useEffect(() => {
     let disposed = false;
     const cleanups: Array<() => void> = [];
+    // The shell can take seconds to start. Keep a field or control the user
+    // focused in the meantime, even when this pane is still visible.
+    const focusAtMount = document.activeElement;
     let spawned = false;
     let startupCommandHandled = false;
     // True when pty.spawn bound to an EXISTING session (pane remount) instead
@@ -1066,32 +1038,20 @@ export function useTerminalSession({
     const start = async () => {
       if (disposed || !container.current) return;
 
-      // Route every terminal link activation through the preload's
-      // openExternal: main is the only hop that survives Chrome's external
-      // navigation block, and it applies the linkOpenTarget preference.
-      // Shared by the WebLinksAddon (plain-text URLs) and the linkHandler
-      // below (OSC 8 hyperlinks).
-      const openTerminalUri = (uri: string) => {
-        void window.spark.openExternal?.(uri);
-      };
-      // A plain click opens the link menu, Ctrl or Cmd+click opens the link
-      // (resolveTerminalLinkClick). Hosts without a menu keep the direct open.
+      // Plain URLs and OSC 8 links share one chooser. Only a tab link
+      // already has a single destination.
       const activateTerminalLink = (event: MouseEvent | undefined, uri: string) => {
-        const showMenu = onLinkMenuRef.current;
         const click = resolveTerminalLinkClick({
           button: event?.button,
-          ctrlKey: event?.ctrlKey,
-          metaKey: event?.metaKey,
-          // A tab link only goes to its tab, so a plain click follows it.
-          menuEnabled: showMenu !== undefined && terminalLinkMenuEnabled() && !isTabLink(uri),
+          isTabLink: isTabLink(uri),
           hasSelection: termRef.current?.hasSelection() ?? false,
         });
-        if (click === "open" && isTabLink(uri)) openTabLink(uri);
-        else if (click === "open") openTerminalUri(uri);
-        else if (click === "menu" && event && showMenu) {
-          showMenu({ url: uri, x: event.clientX, y: event.clientY });
+        if (click === "open") openTabLink(uri);
+        else if (click === "menu" && event) {
+          onLinkMenuRef.current({ url: uri, x: event.clientX, y: event.clientY });
         }
       };
+      const webMouse = createWebLinkMouseFilter(activateTerminalLink);
       // A path in the output or a file:// hyperlink: Ctrl+click (Cmd+click on
       // a Mac) opens it in the editor, as in VS Code; a plain click is left to
       // xterm's selection. Only a file the read sandbox lets the editor open
@@ -1145,10 +1105,12 @@ export function useTerminalSession({
         // shows a scary dialog and opens nothing. Handle it ourselves so these
         // links open like plain-text URLs do.
         linkHandler: {
+          hover: webMouse.hover,
+          leave: webMouse.leave,
           activate: (event, uri) => {
             const fileTarget = fileLinkTarget(uri);
             if (fileTarget) activateFileLink(event, fileTarget);
-            else if (followsHiddenTargetLink(uri)) activateTerminalLink(event, uri);
+            else if (followsHiddenTargetLink(uri)) webMouse.activate(event, uri);
           },
           // An agent's markdown link to a tab arrives as an OSC 8 codara://
           // link, and one to a file (Claude Code's) as a file:// link, which
@@ -1194,7 +1156,7 @@ export function useTerminalSession({
       const search = new SearchAddon();
       term.loadAddon(search);
 
-      term.loadAddon(new WebLinksAddon((event, uri) => activateTerminalLink(event, uri)));
+      term.loadAddon(new WebLinksAddon(webMouse.activate, webMouse));
       // codara://tab and codara://group links an agent printed as plain text.
       term.loadAddon(
         new WebLinksAddon((event, uri) => activateTerminalLink(event, uri), {
@@ -1402,7 +1364,6 @@ export function useTerminalSession({
         if (!sanitized) return;
         const bracketed = termRef.current?.modes.bracketedPasteMode ?? false;
         const payload = bracketed ? `\x1b[200~${sanitized}\x1b[201~` : sanitized;
-        noteTerminalHand(termRef.current);
         void window.spark.pty.write(sessionId, payload);
       };
       const writePasteFromClipboard = () => {
@@ -1416,7 +1377,6 @@ export function useTerminalSession({
           const text = await window.spark.clipboard.readText();
           const sanitized = pasteBody(text ?? "");
           const pasteText = () => {
-            noteTerminalHand(termRef.current);
             void window.spark.pty.write(sessionId, `\x1b[200~${sanitized}\x1b[201~`);
           };
           if (sanitized.trim()) {
@@ -1614,7 +1574,6 @@ export function useTerminalSession({
                 ? "\n"
                 : "\x1b\r"
               : "\\\n";
-            noteTerminalHand(term);
             void window.spark.pty.write(sessionId, payload);
           }
           return false;
@@ -1976,20 +1935,10 @@ export function useTerminalSession({
           latestCwd = cwd;
           onCwdRef.current?.(cwd);
         }),
-        registerSparkOpenHandler(term, (input) => onSparkOpenRef.current?.(input)),
-        // The Catch-up panel's press: scroll to where a line was said. Not
-        // typed: a remote pane whose machine dropped refuses it instead of
-        // reconnecting.
-        registerTerminalReveal(
-          term,
-          sessionId,
-          () => readOnlyRef.current,
-          (data) => {
-            if (readOnlyRef.current || inputBlockedRef.current) return false;
-            void window.spark.pty.write(sessionId, data).catch(() => {});
-            return true;
-          },
-        ),
+        registerSparkOpenHandler(term, (input) => {
+          if (!readOnlyRef.current) onSparkOpenRef.current?.(input);
+        }),
+        registerTerminalReveal(term, sessionId, () => readOnlyRef.current, viewportRecovery.userInput),
         // Tells Claude Code it runs in xterm.js, so it leaves the right-click
         // paste to this pane's quick edit instead of pasting a second time.
         // A mirror stays silent (the owning pane answers), and so does
@@ -2744,11 +2693,13 @@ export function useTerminalSession({
       // (now-disposed) hook.
       cleanups.push(() => stopStatePoller());
       let agentStateRevision = 0;
-      const observeAgentState = (
-        state: { paneId: string; runtime: string | null; state: RuntimeState; runtimeFromScreen?: boolean },
-      ) => {
+      const observeAgentState = (state: TerminalAgentStatePayload) => {
         if (disposed || state.paneId !== sessionId) return;
         agentStateRevision += 1;
+        if (state.shellReturned && state.state === "done") {
+          resetAgentPhase({ exitSignal: true });
+          return;
+        }
         const mainRuntime: PublicAgentRuntime | null =
           state.runtime === "codex" || state.runtime === "claude" || state.runtime === "pi" || state.runtime === "antigravity"
             ? state.runtime : null;
@@ -2780,10 +2731,10 @@ export function useTerminalSession({
           reportRuntimeState(state.state);
         }
       };
-      const offAgentState = window.spark.terminalNotify?.onState?.(observeAgentState);
-      cleanups.push(() => offAgentState?.());
+      const offAgentState = subscribeTerminalAgentState(sessionId, observeAgentState);
+      cleanups.push(offAgentState);
       const initialAgentStateRevision = agentStateRevision;
-      void window.spark.terminalNotify?.snapshot?.()
+      void window.spark.terminalNotify?.snapshot?.(sessionId)
         ?.then((states) => {
           if (!disposed && agentStateRevision === initialAgentStateRevision) states.forEach(observeAgentState);
         })
@@ -2809,9 +2760,13 @@ export function useTerminalSession({
         if (presenceCheckInflight || readOnlyRef.current || !window.spark.terminalNotify?.snapshot) return;
         presenceCheckInflight = true;
         const revision = agentPhaseRevision;
-        void window.spark.terminalNotify.snapshot()
+        const stateRevision = agentStateRevision;
+        void window.spark.terminalNotify.snapshot(sessionId)
           .then((states) => {
-            if (disposed || activeRuntime || !visibleRef.current || agentPhaseRevision !== revision) return;
+            if (
+              disposed || activeRuntime || !visibleRef.current ||
+              agentPhaseRevision !== revision || agentStateRevision !== stateRevision
+            ) return;
             const live = states.find((state) =>
               state.paneId === sessionId &&
               state.runtime !== null &&
@@ -3242,13 +3197,9 @@ export function useTerminalSession({
         // Banner-text fallback for start detection + byte-level fallbacks
         // for exit detection ran above, before the hidden-pane early return.
       });
-      // Watch the first ~20s of a resumed Claude's output for a resume-refusal
-      // signature and self-heal (fresh forced-id launch + replacement pointer).
-      // Shared by the boot restore path (below) and the in-place death re-arm
-      // (above via respawnWithResume). Arms ONLY for a genuine, delivered resume
-      // — never a fresh fallback or an attached existing session, where
-      // "self-healing" would clobber a live conversation.
-      const armClaudeRefusalWatch = (restoreCwd: string) => {
+      // A refused resume may return to a shell. Never send another command
+      // or replace the saved conversation behind the user's back.
+      const armClaudeRefusalWatch = (restore: TerminalAgentSession) => {
         let watchTail = "";
         let rawWatchTail = "";
         let watchDone = false;
@@ -3267,22 +3218,9 @@ export function useTerminalSession({
           watchTail = (watchTail + stripAnsi(text)).slice(-512);
           if (!CLAUDE_RESUME_FAILED_RE.test(watchTail)) return;
           watchDone = true;
-          const fresh = buildClaudeLaunch();
-          logRestore(`pane=${sessionId} claude REFUSED resume; self-healing to fresh id=${fresh.sessionId}`);
-          term.write(
-            `\r\n\x1b[2m[couldn't resume the previous Claude session, starting a fresh one]\x1b[0m\r\n`,
-          );
-          onResumeFallbackRef.current?.({
-            runtime: "claude",
-            sessionId: fresh.sessionId,
-            cwd: restoreCwd,
-            capturedAt: new Date().toISOString(),
-            active: true,
-          });
-          window.setTimeout(() => {
-            if (disposed) return;
-            void window.spark.pty.write(sessionId, `${fresh.command}\r`);
-          }, 400);
+          const notice = `Claude declined to resume session ${restore.sessionId}. Retry with ${buildAgentResumeCommand(restore)}`;
+          logRestore(`pane=${sessionId} notice: ${notice}`);
+          term.write(`\r\n\x1b[2m[${notice}]\x1b[0m\r\n`);
         });
         const watchTimer = window.setTimeout(() => {
           watchDone = true;
@@ -3343,7 +3281,7 @@ export function useTerminalSession({
         const plan = await computeResumePlan(session, sessionId);
         if (disposed) return;
         session = adoptPlanSession(session, plan);
-        if (!plan.resumeCommand && plan.keepPointer) {
+        if (!plan.resumeCommand) {
           // The check failed, so the session may well be there: bring the pane
           // back as a shell the printed resume command can be typed into.
           try {
@@ -3364,12 +3302,6 @@ export function useTerminalSession({
             term.write(`\r\n\x1b[31mfailed to start a shell: ${(err as Error).message}\x1b[0m\r\n`);
           }
           if (plan.fallbackNotice) term.write(`\x1b[2m[${plan.fallbackNotice}]\x1b[0m\r\n`);
-          return;
-        }
-        if (!plan.resumeCommand) {
-          // Codex with an unresumable rollout → nothing deterministic to relaunch.
-          if (plan.fallbackNotice) term.write(`\x1b[2m[${plan.fallbackNotice}]\x1b[0m\r\n`);
-          onResumeUnavailableRef.current?.();
           return;
         }
         // Re-enable the input the onExit handler disabled, and announce it.
@@ -3418,7 +3350,7 @@ export function useTerminalSession({
             if (plan.fallbackNotice) term.write(`\x1b[2m[${plan.fallbackNotice}]\x1b[0m\r\n`);
             onResumeFallbackRef.current?.(plan.fallbackSession);
           } else if (session.runtime === "claude" && !plan.resumeIsFreshFallback) {
-            armClaudeRefusalWatch(session.cwd);
+            armClaudeRefusalWatch(session);
           }
         } catch (err) {
           term.write(`\r\n\x1b[31mfailed to resume: ${(err as Error).message}\x1b[0m\r\n`);
@@ -3521,7 +3453,7 @@ export function useTerminalSession({
               if (plan.fallbackNotice) term.write(`\x1b[2m[${plan.fallbackNotice}]\x1b[0m\r\n`);
               onResumeFallbackRef.current?.(plan.fallbackSession);
             } else if (session.runtime === "claude" && !plan.resumeIsFreshFallback) {
-              armClaudeRefusalWatch(session.cwd);
+              armClaudeRefusalWatch(session);
             }
             // The pane's agent phase outlived the stop. Restart its poller so
             // the chip settles from the new process instead of keeping
@@ -3611,6 +3543,8 @@ export function useTerminalSession({
       });
       cleanups.push(offData, offReplay, offExit);
 
+      let finishRewind: (() => void) | undefined;
+      cleanups.push(() => finishRewind?.());
       const inputDisposable = term.onData((data) => {
         // Read-only / mirror panes must not forward keystrokes — the
         // canonical xterm for the same PTY lives elsewhere and accepts user
@@ -3624,7 +3558,12 @@ export function useTerminalSession({
         }
         // The right button is Codara's quick edit (terminalRightClick.ts).
         if (isRightButtonReport(data)) return;
+        if (webMouse.consumes(data)) return;
         void window.spark.pty.write(sessionId, data, { typed: true });
+        if (data === "\r") {
+          finishRewind?.();
+          finishRewind = watchRewind(term, sessionId);
+        }
         onActivityRef.current?.();
         onUserInputRef.current?.();
       });
@@ -3774,8 +3713,6 @@ export function useTerminalSession({
             agentSessionRef.current = healed;
             onResumeFallbackRef.current?.(healed);
           }
-          // computeResumePlan owns the probe → repair/self-heal/clear decision;
-          // it is shared verbatim with the in-place death re-arm below.
           if (restore.active !== false) {
             const plan = await computeResumePlan(restore, sessionId, "take");
             heldAntigravityClaim = plan.tookAntigravityClaim === true;
@@ -3866,6 +3803,7 @@ export function useTerminalSession({
           rows,
           env: spawnEnv,
           startupCommand: cmd || resumeCommand || undefined,
+          machineAttachment,
           nativeCodexProfileId:
             agentSessionRef.current?.nativeCodexProfileId ??
             agentSession?.nativeCodexProfileId ??
@@ -4005,9 +3943,7 @@ export function useTerminalSession({
         }
       }
 
-      // Restore self-heal bookkeeping (decided in the precompute above):
-      // surface the one-line notice and hand the owner the replacement
-      // pointer (fresh Claude) or the clear signal (codex, transcript gone).
+      // Only a delivered plan can change the stored session.
       if (!resumeUndelivered) {
         if (fallbackNotice) {
           term.write(`\x1b[2m[${fallbackNotice}]\x1b[0m\r\n`);
@@ -4271,10 +4207,12 @@ export function useTerminalSession({
       // silently eat the user's typing. Nor does anything auto-focus while a
       // modal dialog is up, for the same reason from the other direction.
       if (
-        visible &&
+        visibleRef.current &&
+        (document.activeElement === focusAtMount || document.activeElement === document.body) &&
         !readOnlyRef.current &&
         !inputBlockedRef.current &&
         !modalDialogIsOpen() &&
+        !outsideEditorHasFocus() &&
         (mayAutoFocusRef.current?.() ?? true)
       ) {
         term.focus();
@@ -4321,21 +4259,15 @@ export function useTerminalSession({
       }
 
       // ── Resume-refusal watch ────────────────────────────────────────────
-      // The pre-spawn probe can pass and `claude --resume <id>` still refuse
-      // (transcript truncated past repair, CLI version quirks). Claude then
-      // prints its refusal and exits to the prompt; armClaudeRefusalWatch
-      // watches the first ~20s of output for the signature and self-heals with a
-      // fresh forced-id launch + replacement pointer. Arms ONLY when the resume
-      // was actually delivered (startupCommandHandled) and is a genuine resume
-      // (not a fresh fallback) — watching an existing/live session's output
-      // would "self-heal" a conversation that was never asked to resume.
+      // Only a delivered resume can be refused. An attached session might
+      // mention the same error in its conversation.
       if (
         resumeCommand &&
         !resumeIsFreshFallback &&
         startupCommandHandled &&
         agentSession?.runtime === "claude"
       ) {
-        armClaudeRefusalWatch(agentSessionRef.current?.cwd ?? agentSession.cwd);
+        armClaudeRefusalWatch(agentSessionRef.current ?? agentSession);
       }
 
       // A Resume pressed while this mount was still under way.
@@ -4635,6 +4567,7 @@ export function useTerminalSession({
       !readOnlyRef.current &&
       !inputBlockedRef.current &&
       !modalDialogIsOpen() &&
+      !outsideEditorHasFocus() &&
       (mayAutoFocusRef.current?.() ?? true)
     ) {
       termRef.current?.focus();

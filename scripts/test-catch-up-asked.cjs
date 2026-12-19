@@ -233,6 +233,8 @@ test("no message, an ended session, a nested session", ({ store: mod, temp, aske
   assert.equal(fx.pane().asked[1].state, "waiting");
   // The agent handed the pane back to its shell (an end that names no session).
   fx.emit({ kind: "ended", sessionId: null });
+  assert.equal(fx.pane(), undefined, "a shell shows no old session");
+  fx.store.sync("ws-1", [{ paneId: "pane-1", tabId: "tab-1", tabTitle: "Garden", catchUpSession: { runtime: "claude", sessionId: "s-1" } }]);
   assert.equal(fx.pane().asked[1].state, "ended");
   assert.equal(asked.catchUpAskedLine(fx.pane().asked[1]), "The session ended before it answered");
 });
@@ -285,7 +287,7 @@ test("a session that died with a question waiting: the next session's typed ques
   fx.emit({ kind: "report", message: "Watered.", sessionId: "s-2" });
   fx.ask("Did the vents close?", { sessionId: "s-2" });
   fx.emit({ kind: "report", message: "Yes, at six.", sessionId: "s-2" });
-  assert.deepEqual(fx.pane().asked.map((entry) => [entry.state, entry.headline]), [["ended", "Why is it warm?"], ["answered", "Did the vents close?"]]);
+  assert.deepEqual(fx.pane().asked.map((entry) => [entry.state, entry.headline]), [["answered", "Did the vents close?"]]);
   // A nested run's report in the pane ends nothing while a question waits.
   fx.ask("Is the gate shut?", { sessionId: "s-2" });
   fx.emit({ kind: "report", message: "one-shot output", sessionId: "s-nested" });
@@ -321,11 +323,10 @@ test("after /clear or a restart in the same pane, the new session's first questi
   fx.emit({ kind: "ended" });
   fx.ask("Why is the greenhouse warm?", { sessionId: "s-2" });
   assert.equal(fx.pane().sessionId, "s-2");
-  // The first report, with nothing typed, started the thread.
-  assert.deepEqual(fx.pane().asked.map((entry) => [entry.prompts, entry.state]), [[0, "answered"], [1, "ended"], [1, "waiting"]]);
+  assert.deepEqual(fx.pane().asked.map((entry) => [entry.prompts, entry.state]), [[1, "waiting"]]);
   fx.emit({ kind: "report", message: "Because the vents close early.", sessionId: "s-2" });
-  assert.equal(fx.pane().asked[2].state, "answered");
-  assert.deepEqual(fx.pane().finished.map((item) => item.text), ["Sorted the seed trays."]);
+  assert.equal(fx.pane().asked[0].state, "answered");
+  assert.deepEqual(fx.pane().finished, [], "the previous session's results stay with it");
   // A prompt of another session not typed from the keyboard is a nested run: it takes nothing over.
   fx.emit({ kind: "prompt", prompt: "Summarise the beds?", sessionId: "s-nested", typed: false });
   assert.equal(fx.pane().sessionId, "s-2");

@@ -167,6 +167,7 @@ export default function AnchoredMenu({
     const anchor = anchorRef.current;
     if (!anchor) return;
     const rect = anchor.getBoundingClientRect();
+    menuRef.current?.style.setProperty("--anchored-trigger-width", rect.width + "px");
     placedAnchorRef.current = { top: rect.top, left: rect.left };
     // A boundary anchor can leave the boundary's box entirely without a scroll
     // or a window resize: dragging the rail's section divider shrinks the
@@ -292,20 +293,17 @@ export default function AnchoredMenu({
   // @-mention popover is anchored to the composer and keeps its selection in
   // the TEXTAREA (the user is still typing a path), so stealing focus there
   // would break it — it renders no [role="option"], and this no-ops.
-  useEffect(() => {
-    if (!open) return;
-    const raf = window.requestAnimationFrame(() => {
-      const menu = menuRef.current;
-      if (!menu) return;
-      // `data-menu-autofocus` names the row to start on when it is not the
-      // first (the Agents tab's Pin as grid starts on the row's own number).
-      const selected = menu.querySelector<HTMLElement>(
-        '[data-menu-autofocus], [role="option"][aria-selected="true"]',
-      );
-      (selected ?? menu.querySelector<HTMLElement>(enabledRows(rows)))?.focus();
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [open, focusSignal, rows]);
+  // Focus when the portal becomes visible. Waiting another frame can reset
+  // a keyboard selection made immediately after opening the menu.
+  const positioned = open && position !== null;
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!positioned || !menu) return;
+    const selected = menu.querySelector<HTMLElement>(
+      '[data-menu-autofocus], [role="option"][aria-selected="true"]',
+    );
+    (selected ?? menu.querySelector<HTMLElement>(enabledRows(rows)))?.focus();
+  }, [positioned, focusSignal, rows]);
 
   useEffect(() => {
     if (!open) return;
@@ -334,7 +332,8 @@ export default function AnchoredMenu({
         onClose("escape");
         return;
       }
-      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      // The trigger may have consumed this arrow to open the menu.
+      if (event.defaultPrevented || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
       const menu = menuRef.current;
       if (!menu) return;
       const options = Array.from(
@@ -416,6 +415,8 @@ export default function AnchoredMenu({
     const observer =
       typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => measure());
     if (anchor && observer) observer.observe(anchor);
+    // Filtering or loading rows can change which side has enough room.
+    if (placement === "below" && menuRef.current) observer?.observe(menuRef.current);
     const boundary = boundaryRef?.current;
     if (boundary && observer) observer.observe(boundary);
 
@@ -436,7 +437,7 @@ export default function AnchoredMenu({
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", onScroll, true);
     };
-  }, [open, onClose, measure, anchorRef, boundaryRef, rows]);
+  }, [open, onClose, measure, anchorRef, boundaryRef, rows, placement]);
 
   if (!open) return null;
 

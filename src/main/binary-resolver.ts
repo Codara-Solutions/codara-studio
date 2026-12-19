@@ -27,7 +27,7 @@
 import { spawn } from "node:child_process";
 import { promises as fsp } from "node:fs";
 import { homedir } from "node:os";
-import { extname, join } from "node:path";
+import { delimiter, extname, join } from "node:path";
 
 import { getCachedEnrichedPath, getEnrichedPath } from "./path-reconstruction";
 
@@ -145,7 +145,11 @@ function probeWhichWhere(name: string): Promise<string | null> {
       clearTimeout(timer);
       resolve(value);
     };
-    const enrichedPath = getCachedEnrichedPath();
+    // npm can put Studio’s internal Pi dependency ahead of the user’s CLI.
+    const path = getCachedEnrichedPath();
+    const enrichedPath = name === "pi"
+      ? path.split(delimiter).filter((dir) => !/[\\/]node_modules[\\/]\.bin[\\/]?$/i.test(dir)).join(delimiter)
+      : path;
     const env: NodeJS.ProcessEnv = {};
     for (const [k, v] of Object.entries(process.env)) {
       if (typeof v === "string") env[k] = v;
@@ -293,6 +297,8 @@ async function probeCommonDirs(name: string): Promise<string | null> {
     const appData = process.env.APPDATA ?? join(home, "AppData", "Roaming");
     const localAppData =
       process.env.LOCALAPPDATA ?? join(home, "AppData", "Local");
+    if (name === "agy") candidates.push(join(localAppData, "agy", "bin", "agy.exe"));
+    if (name === "pi") candidates.push(join(home, ".pi", "agent", "bin", "pi.cmd"));
     const programFiles = process.env.ProgramFiles ?? "C:\\Program Files";
     // npm global (default prefix on Windows). `.exe` first so a native image
     // beats the cmd/sh shims — the bare shim isn't launchable under node-pty.
@@ -329,6 +335,8 @@ async function probeCommonDirs(name: string): Promise<string | null> {
     candidates.push("/opt/homebrew/bin/" + name); // Apple Silicon Homebrew
     candidates.push("/home/linuxbrew/.linuxbrew/bin/" + name);
     candidates.push(join(home, ".local", "bin", name));
+    if (name === "grok") candidates.push(join(home, ".grok", "bin", name));
+    if (name === "pi") candidates.push(join(home, ".pi", "agent", "bin", name));
     candidates.push(join(home, ".npm-global", "bin", name));
     candidates.push(join(home, ".bun", "bin", name));
     candidates.push(join(home, ".volta", "bin", name));
@@ -463,7 +471,7 @@ async function firstExisting(candidates: readonly string[]): Promise<string | nu
     if (!candidate) continue;
     try {
       const stat = await fsp.stat(candidate);
-      if (stat.isFile()) return candidate;
+      if (stat.isFile() && (process.platform === "win32" || (stat.mode & 0o111) !== 0)) return candidate;
     } catch {
       /* not present; keep going */
     }

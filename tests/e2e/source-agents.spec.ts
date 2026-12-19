@@ -176,7 +176,15 @@ test("an agent starts from Source Control, another reviews it, and a finding goe
   try {
     app = await electron.launch({ args: ["."], env: fixture.env });
     const page = await app.firstWindow();
+    // Source Control only reads lane sizes for a visible document. Emulate
+    // foreground visibility while keeping the Electron window off screen.
+    await page.addInitScript(() => {
+      Object.defineProperty(document, "hidden", { value: false });
+      Object.defineProperty(document, "visibilityState", { value: "visible" });
+    });
+    await page.reload();
     await page.waitForLoadState("domcontentloaded");
+    await page.locator("#source-control-tab-agents").click({ timeout: 45_000 });
     await expect(page.getByTestId("source-lanes")).toBeVisible({ timeout: 45_000 });
     let branch = "";
     const lane = () => page.locator(`[data-testid="source-lane"][data-lane-branch="${branch}"]`);
@@ -199,6 +207,7 @@ test("an agent starts from Source Control, another reviews it, and a finding goe
       expect(started!.cwd).not.toBe(fixture.repo);
       branch = execFileSync("git", ["-C", started!.cwd!, "branch", "--show-current"], { encoding: "utf8", env: fixture.env }).trim();
       expect(branch).not.toBe("main");
+      await page.locator("#source-control-tab-agents").click();
       await expect(lane()).toBeVisible({ timeout: 30_000 });
       await expect(lane()).toContainText("+2", { timeout: 30_000 });
       await expect(lane()).toContainText("Parser added", { timeout: 30_000 });
@@ -215,7 +224,7 @@ test("an agent starts from Source Control, another reviews it, and a finding goe
       // Opened with no review tab loaded: it still floats by its button and moves nothing.
       expect(await page.evaluate(() => document.body.scrollTop)).toBe(0);
       expect(await menu.evaluate((node) => getComputedStyle(node).position)).toBe("fixed");
-      await expect(menu.getByRole("option", { name: /New Cora chat/ })).toBeVisible();
+      await expect(menu.getByRole("option", { name: /New Cora chat/ })).toHaveCount(0);
       await shots(page, "reviewer-menu");
       await menu.getByRole("option", { name: /New Codex reviewer/ }).click();
       await expect(lane().getByTestId("source-lane-review-running")).toContainText("Reviewing · Codex", { timeout: 20_000 });
@@ -273,6 +282,7 @@ test("an agent starts from Source Control, another reviews it, and a finding goe
 
     await test.step("work Codex wrote defaults to a Claude reviewer, whatever was picked last", async () => {
       await page.locator('[data-workspace-id="ws-app"]').click();
+      await page.locator("#source-control-tab-agents").click();
       await expect(page.getByTestId("source-new-agent")).toBeVisible({ timeout: 15_000 });
       await page.getByTestId("source-new-agent").click();
       const dialog = page.getByTestId("new-agent-dialog");
@@ -282,6 +292,7 @@ test("an agent starts from Source Control, another reviews it, and a finding goe
       await expect(dialog).toHaveCount(0, { timeout: 30_000 });
       await expect.poll(async () => (await jsonl(join(fixture.logs, "codex.jsonl"))).filter((entry) => entry.brief === "Add the cache").length, { timeout: 30_000 }).toBe(1);
       const started = (await jsonl(join(fixture.logs, "codex.jsonl"))).find((entry) => entry.brief === "Add the cache")!;
+      await page.locator("#source-control-tab-agents").click();
       branch = execFileSync("git", ["-C", started.cwd!, "branch", "--show-current"], { encoding: "utf8", env: fixture.env }).trim();
       await expect(lane()).toContainText("+1", { timeout: 30_000 });
       if ((await lane().getByRole("button", { expanded: false }).count()) > 0) {

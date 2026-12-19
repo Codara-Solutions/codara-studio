@@ -314,6 +314,7 @@ for (const access of ["readonly", "edits"]) {
   assert.equal(policy.fenceDecision("codara_worktree_cleanup", { action: "scan" }, fence, env), undefined);
   assert.equal(policy.fenceDecision("codara_worktree_cleanup", {}, fence, env), undefined);
   assert.equal(policy.fenceDecision("codara_worktree_cleanup", { action: "remove", paths: ["/x"] }, fence, env)?.block, true);
+  assert.equal(policy.fenceDecision("codara_worktree_cleanup", { action: "mine", paths: ["/x"] }, fence, env)?.block, true);
 }
 assert.equal(policy.fenceDecision("codara_worktree_cleanup", { action: "remove" }, new Set(), { CODARA_PI_DIRECT_TASK: "1" }), undefined);
 assert.match(workerExtensionSource, /CODARA_PI_DIRECT_STUDIO_TOOLS !== "1" &&\s+tool.name !== "codara_remember" &&\s+tool.name !== "codara_recall"/);

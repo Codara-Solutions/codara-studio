@@ -18,14 +18,14 @@ import { delimiter, join } from "node:path";
 const WIDTH = 2000;
 const HEIGHT = 1126;
 
-// Measured on main before the look (5569c7e8) at WIDTH x HEIGHT with this
-// fixture: the rail list and the shell's own `stty size`. Cell counts depend
-// on the machine's mono font, so another machine measures main with
-// LOOK_BASELINE=1 and passes its own numbers as LOOK_BEFORE="rail,rows,cols".
-const BEFORE = (() => {
-  const [railRows, termRows, termCols] = (process.env.LOOK_BEFORE ?? "10,51,195").split(",").map(Number);
+// Measured on main (fd104419) at WIDTH x HEIGHT with this fixture. WebGL
+// floors cell widths (195 columns), DOM keeps fractional widths (175).
+// Both grids occupied 1365px. For a different font, measure main with
+// LOOK_BASELINE=1 and pass the counts as LOOK_BEFORE="rail,rows,cols".
+function baseline(dom: boolean) {
+  const [railRows, termRows, termCols] = (process.env.LOOK_BEFORE ?? (dom ? "10,51,175" : "10,51,195")).split(",").map(Number);
   return { railRows, termRows, termCols };
-})();
+}
 
 interface Fixture {
   root: string;
@@ -361,21 +361,61 @@ test("the look shows as much as before, and Graphite survives a restart", async 
     }
     const [termRows, termCols] = last.split(/\s+/).map(Number);
     const rail = await railRows(page);
-    console.log(`content counts: rail rows ${rail}, terminal ${termRows} rows x ${termCols} cols (before: ${BEFORE.railRows}, ${BEFORE.termRows} x ${BEFORE.termCols})`);
+    const pane = page.locator("[data-terminal-pane-id]:visible").first();
+    const { dom, clearance } = await pane.locator(".xterm-viewport").evaluate((viewport) => {
+      const screen = viewport.parentElement!.querySelector(".xterm-screen")!;
+      return {
+        dom: !!screen.closest('[class*="xterm-dom-renderer-"]'),
+        clearance: viewport.getBoundingClientRect().left + viewport.clientWidth - screen.getBoundingClientRect().right,
+      };
+    });
+    const before = baseline(dom);
+    console.log(`content counts: rail rows ${rail}, terminal ${dom ? "DOM" : "WebGL"} ${termRows} rows x ${termCols} cols (before: ${before.railRows}, ${before.termRows} x ${before.termCols})`);
     if (process.env.LOOK_BASELINE) return;
-    expect(rail).toBeGreaterThanOrEqual(BEFORE.railRows);
-    expect(termRows).toBeGreaterThanOrEqual(BEFORE.termRows);
-    expect(termCols).toBeGreaterThanOrEqual(BEFORE.termCols);
+    expect(rail).toBeGreaterThanOrEqual(before.railRows);
+    expect(termRows).toBeGreaterThanOrEqual(before.termRows);
+    expect(termCols).toBeGreaterThanOrEqual(before.termCols);
+    expect(clearance, "last column clears the scrollbar").toBeGreaterThanOrEqual(-0.5);
 
-    // Graphite: the workspace's pink gives way to the one teal accent.
+    // The rail, folder and selected worktree each have their own tone.
     const workspaceAccent = (await rootTokens(page)).accent;
-    expect(workspaceAccent).not.toBe("#2aa298");
+    expect(workspaceAccent).not.toBe("#818cf0");
     let settings = await openAppearance(page);
     await settings.getByRole("button", { name: "Use Graphite theme" }).click();
     await expect.poll(async () => (await rootTokens(page)).theme).toBe("graphite");
-    await expect.poll(async () => (await rootTokens(page)).accent).toBe("#2aa298");
+    await expect.poll(async () => (await rootTokens(page)).accent).toBe("#818cf0");
     await expect(settings.getByRole("button", { name: "Use Graphite theme" })).toHaveAttribute("aria-pressed", "true");
     await closeSettings(page);
+    await expect(page.locator(".xterm-host:visible").first()).toHaveCSS("background-color", "rgb(28, 29, 32)");
+    const start = page.locator(".spark-tabbar-session:visible").first();
+    await expect(start).toHaveCSS("background-color", "rgb(36, 36, 36)");
+    await start.hover();
+    await expect(start).toHaveCSS("background-color", "rgb(48, 48, 48)");
+    const clients = page.locator('[data-workspace-group-id="group-clients"]');
+    await expect(clients).toHaveCSS("background-color", "rgb(30, 30, 30)");
+    await expect(page.locator(".spark-workspace-folder-label").first()).toHaveCSS("text-transform", "none");
+    await expect(page.locator('[data-workspace-id="wt-billing"][data-active]')).toHaveCSS("background-color", "rgb(48, 48, 48)");
+    await expect(page.locator('[data-workspace-id="ws-orbit"] .spark-workspace-tile'))
+      .toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    const selectedIcon = '[data-workspace-id="ws-orbit"] .spark-workspace-tile';
+    const selectedColor = await page.locator(selectedIcon).evaluate((icon) => getComputedStyle(icon).color);
+    const coloredIcon = '[data-workspace-id="ws-harbor"] .spark-workspace-tile';
+    const iconColor = () => page.locator(coloredIcon).evaluate((icon) => getComputedStyle(icon).color);
+    const tinted = await iconColor();
+    const label = "Color only the selected workspace icon";
+    settings = await openAppearance(page);
+    const toggle = settings.getByRole("switch", { name: label });
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    await closeSettings(page);
+    await expect(page.locator(coloredIcon)).toHaveCSS("color", "rgb(171, 171, 171)");
+    expect(await iconColor()).not.toBe(tinted);
+    await expect(page.locator(selectedIcon)).toHaveCSS("color", selectedColor);
+    expect(await iconColor()).not.toBe(selectedColor);
+    await expect.poll(() => railRows(page)).toBe(rail);
+    await input.focus();
+    await expect.poll(sttySize).toBe(last);
     await expect
       .poll(async () => JSON.parse(await readFile(join(fixture.home, "spark-preferences.json"), "utf8")).theme)
       .toBe("graphite");
@@ -384,14 +424,39 @@ test("the look shows as much as before, and Graphite survives a restart", async 
     app = null;
     ({ app, page } = await launch(fixture));
     await expect.poll(async () => (await rootTokens(page)).theme).toBe("graphite");
-    await expect.poll(async () => (await rootTokens(page)).accent).toBe("#2aa298");
-    expect((await rootTokens(page)).bg).toBe("#121214");
+    await expect.poll(async () => (await rootTokens(page)).accent).toBe("#818cf0");
+    expect((await rootTokens(page)).bg).toBe("#181818");
 
+    await expect(page.locator(coloredIcon)).toHaveCSS("color", "rgb(171, 171, 171)");
     settings = await openAppearance(page);
+    const restored = settings.getByRole("switch", { name: label });
+    await expect(restored).toBeChecked();
     await settings.getByRole("button", { name: "Use Dracula theme" }).click();
     await expect.poll(async () => (await rootTokens(page)).theme).toBe("dracula");
     await expect.poll(async () => (await rootTokens(page)).accent).toBe(workspaceAccent);
+    await expect(restored).toBeChecked();
+    await expect(page.locator(coloredIcon)).toHaveCSS("color", "rgb(185, 192, 218)");
+    await restored.click();
+    await expect(restored).not.toBeChecked();
     await closeSettings(page);
+    await expect(page.locator(coloredIcon)).not.toHaveCSS("color", "rgb(185, 192, 218)");
+    await expect(page.locator(".spark-workspace-folder").first()).toHaveCSS("box-shadow", "none");
+    await expect(page.locator(".spark-workspace-folder-label").first()).toHaveCSS("text-transform", "none");
+
+    for (const [name, step] of [["Resize the workspaces panel", 16], ["Resize the right panel", -16]] as const) {
+      const resize = page.getByRole("separator", { name });
+      const grip = resize.locator("div").first();
+      await expect(grip).toHaveCSS("opacity", "0.5");
+      await expect(grip).toHaveCSS("height", "32px");
+      await resize.hover();
+      await expect(grip).toHaveCSS("opacity", "1");
+      await page.mouse.move(4, 4);
+      const width = Number(await resize.getAttribute("aria-valuenow"));
+      await resize.press("ArrowRight");
+      await expect(resize).toHaveAttribute("aria-valuenow", String(width + step));
+      await resize.press("ArrowLeft");
+      await expect(resize).toHaveAttribute("aria-valuenow", String(width));
+    }
   } finally {
     await app?.close().catch(() => undefined);
     await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);
@@ -600,6 +665,7 @@ test("look pictures: screens, close-ups and states", async () => {
 
     // 4x: this checkout's lane as the last row of the lanes surface (where
     // the old stripe bent around the corner), with the row above it.
+    await page.locator("#source-control-tab-agents").click();
     const lanes = '[data-testid="source-lane"]';
     const own = `${lanes}[data-own]`;
     const ownRow = `${own} .lane-row`;
@@ -624,8 +690,7 @@ test("look pictures: screens, close-ups and states", async () => {
     await page.mouse.move(WIDTH / 2, 6);
     await page.mouse.up();
 
-    // Folded, the checkout's lane is one row and the commit box goes to the
-    // top: then it can be shown as a middle and as the first row.
+    // Folded, the checkout's lane is one row.
     await page.locator(ownRow).click();
     await page.mouse.move(WIDTH / 2, 6);
     await page.waitForTimeout(400);

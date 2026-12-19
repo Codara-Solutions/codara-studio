@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
-import type { ChatBackendKind, FsEntry, GitFileStatus, GitStatus } from "@shared/types";
+import type { FsEntry, GitFileStatus, GitStatus } from "@shared/types";
 import { statusColor, statusGlyph } from "./git/git-ui";
-import { type EngineOption, useEngineOptions } from "./engine/engineOptions";
 import { ChevronIcon } from "./icons";
+import type { ProjectDocuments } from "@shared/project-catalog";
+import { WorkspaceIconGlyph } from "./workspace-icons";
 import FileNodeIcon from "./file-icons/LazyFileNodeIcon";
 import { InlineInput } from "./file-icons/InlineInput";
 import { basename, dirname } from "../path-utils";
@@ -126,15 +127,8 @@ interface DeleteUndoBatch {
 const deleteUndoStack: DeleteUndoBatch[] = [];
 const DELETE_UNDO_LIMIT = 20;
 
-// File extensions Codara can run as a plan via the explorer's right-click
-// "Run plan" action. A plan is just text handed to the manager, so markdown
-// and rendered HTML docs both qualify.
 const PLAN_FILE_EXTS = new Set(["md", "markdown", "html", "htm"]);
 const PREVIEW_FILE_EXTS = new Set(["html", "htm"]);
-
-// Width of the Run plan engine flyout, shared by the edge-flip math (does it
-// fit to the right of the menu?) and the flyout panel's own style.
-const ENGINE_FLYOUT_WIDTH = 184;
 
 function isRunnablePlan(entry: FsEntry): boolean {
   return !entry.isDir && PLAN_FILE_EXTS.has((entry.ext ?? "").toLowerCase());
@@ -273,15 +267,13 @@ function rememberFileTree(cwd: string, root: DirNode & { kind: "dir" }): void {
 }
 
 interface Props {
+  sharedFolder?: ProjectDocuments | null;
   cwd: string;
   activePath?: string | null;
   onOpenFile: (entry: FsEntry, options?: { preview?: boolean; toSide?: boolean }) => void;
   onDeleteFile?: (path: string) => void;
   onRenameFile?: (oldPath: string, entry: FsEntry) => void;
-  // Right-click a .md/.html file to hand it to the orchestrator as a plan.
-  // `backend` is the engine chosen from the Run plan flyout; Pi is the default
-  // and Claude/Codex/API remain explicit alternatives.
-  onRunPlan?: (entry: FsEntry, backend?: ChatBackendKind) => void;
+  onRunPlan?: (entry: FsEntry) => void;
   // Shared git status (App-owned poll) — drives VS Code-style changed-file
   // decorations: colored filename + trailing status glyph on leaf rows.
   gitStatus?: GitStatus | null;
@@ -339,6 +331,7 @@ interface MarqueeSelection {
 }
 
 export default function FileTree({
+  sharedFolder,
   cwd,
   activePath,
   onOpenFile,
@@ -393,9 +386,6 @@ export default function FileTree({
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [, force] = useState(0);
-  // Engines offered by the Run plan flyout (Codara always; Claude / Codex when
-  // their CLI is installed). One entry (just Codara) → plain single action.
-  const engines = useEngineOptions();
   const rootRef = useRef(root);
   rootRef.current = root;
   const flatRef = useRef<FlatRow[]>([]);
@@ -1712,6 +1702,8 @@ export default function FileTree({
     return (
       <Row
         node={row.node}
+        sharedAvailable={sharedFolder && (row.node.entry.path === sharedFolder.shortcut ||
+          (variant === "external" && row.node.entry.path === sharedFolder.documents)) ? sharedFolder.available : undefined}
         depth={row.depth}
         externalRoot={variant === "external" && row.node.entry.path === cwd}
         active={row.node.entry.path === activePath}
@@ -2034,13 +2026,10 @@ export default function FileTree({
           entries={contextMenuEntries}
           runPlan={
             onRunPlan && contextMenuEntries.length === 1 && isRunnablePlan(contextMenu.entry)
-              ? {
-                  engines,
-                  onPick: (backend) => {
-                    const entry = contextMenu.entry;
-                    setContextMenu(null);
-                    onRunPlan(entry, backend);
-                  },
+              ? () => {
+                  const entry = contextMenu.entry;
+                  setContextMenu(null);
+                  onRunPlan(entry);
                 }
               : null
           }
@@ -2507,7 +2496,7 @@ async function reloadDirInPlace(dir: DirNode & { kind: "dir" }): Promise<void> {
   dir.children = entries.map((e): Node => {
     if (e.isDir) {
       const old = oldByPath.get(e.path);
-      if (old?.kind === "dir") return old;
+      if (old?.kind === "dir" && old.entry.shortcutTo === e.shortcutTo) return old;
       return makeDir(e, false);
     }
     return { kind: "file", entry: e };
@@ -2586,6 +2575,7 @@ const PlaceholderRow = React.memo(function PlaceholderRow({
 // Props for a single tree row. Declared as a named type so the custom
 // `React.memo` comparator below can be typed against it.
 interface RowProps {
+  sharedAvailable?: boolean;
   node: Node;
   depth: number;
   // The root row of an ATTACHED external folder — styled as a linked source
@@ -2627,6 +2617,7 @@ function rowPropsEqual(prev: RowProps, next: RowProps): boolean {
   return !(
     prev.node !== next.node ||
     prev.depth !== next.depth ||
+    prev.sharedAvailable !== next.sharedAvailable ||
     prev.externalRoot !== next.externalRoot ||
     prev.active !== next.active ||
     prev.selected !== next.selected ||
@@ -2656,6 +2647,7 @@ function rowPropsEqual(prev: RowProps, next: RowProps): boolean {
 const Row = React.memo(function Row({
   node,
   depth,
+  sharedAvailable,
   externalRoot = false,
   active,
   selected,
@@ -2760,7 +2752,17 @@ const Row = React.memo(function Row({
         {isDir && <ChevronIcon open={dirOpen} />}
       </span>
 
-      <FileNodeIcon name={node.entry.name} isDir={isDir} isOpen={dirOpen} />
+      {sharedAvailable === undefined ? (
+        <FileNodeIcon name={node.entry.name} isDir={isDir} isOpen={dirOpen} />
+      ) : (
+        <span role="img" aria-label={sharedAvailable ? "Shared folder available" : "Shared folder unavailable"}
+          title={sharedAvailable ? "Shared folder available locally. Changes affect the original files." : "Shared folder unavailable. Check your drive."}
+          style={{ display: "inline-flex", position: "relative", color: "var(--accent)" }}>
+          <WorkspaceIconGlyph icon="cloud" size={15} />
+          <span style={{ position: "absolute", bottom: 0, right: -1, width: 5, height: 5, borderRadius: "50%",
+            background: sharedAvailable ? "var(--success, #46b892)" : "var(--danger)" }} />
+        </span>
+      )}
 
       {renaming ? (
         <InlineInput
@@ -2782,15 +2784,15 @@ const Row = React.memo(function Row({
                     ? "var(--ink)"
                     : "var(--ink-dim)",
           }}
-          title={node.entry.path}
+          title={node.entry.shortcutTo ? `Shortcut to ${node.entry.shortcutTo}\nChanges affect the original folder.` : node.entry.path}
         >
           {node.entry.name}
         </span>
       )}
-      {externalRoot && !renaming && (
+      {sharedAvailable === undefined && (externalRoot || node.entry.shortcutTo) && !renaming && (
         <span
           aria-hidden
-          title="Attached folder (outside the workspace)"
+          title={node.entry.shortcutTo ? `Opens ${node.entry.shortcutTo}. Changes affect the original folder.` : "Attached folder (outside the workspace)"}
           style={{
             flex: "0 0 auto",
             display: "inline-flex",
@@ -2815,7 +2817,7 @@ const Row = React.memo(function Row({
               strokeLinecap="round"
             />
           </svg>
-          LINKED
+          {node.entry.shortcutTo ? "SHORTCUT" : "LINKED"}
         </span>
       )}
       {!renaming && gitFileStatus && (
@@ -2862,7 +2864,7 @@ function FileMenu({
 }: {
   menu: FileContextMenu;
   entries: FsEntry[];
-  runPlan: { engines: EngineOption[]; onPick: (backend?: ChatBackendKind) => void } | null;
+  runPlan: (() => void) | null;
   onOpen: (() => void) | null;
   onOpenToSide: (() => void) | null;
   openLabel: string;
@@ -2893,9 +2895,6 @@ function FileMenu({
   });
   const x = Math.min(menu.x, window.innerWidth - 236);
   const y = Math.min(menu.y, window.innerHeight - 8 - menuHeight);
-  // The Run plan engine flyout opens to the right by default, flipping left
-  // when the menu sits too close to the viewport's right edge to fit it.
-  const engineFlyoutOpensLeft = Math.max(8, x) + 228 + ENGINE_FLYOUT_WIDTH > window.innerWidth - 8;
   const multiple = entries.length > 1;
   const headerTitle = multiple
     ? `${entries.length} ${entries.some((entry) => entry.isDir) ? "items" : "files"} selected`
@@ -2925,8 +2924,6 @@ function FileMenu({
         width: 228,
         borderRadius: 8,
         padding: 6,
-        // No `overflow: hidden` here — the Run plan engine flyout is an
-        // absolutely-positioned child that extends past this menu's edge.
       }}
     >
       <div
@@ -2965,11 +2962,7 @@ function FileMenu({
       </div>
       {runPlan && (
         <>
-          <RunPlanMenuItem
-            engines={runPlan.engines}
-            onPick={runPlan.onPick}
-            openLeft={engineFlyoutOpensLeft}
-          />
+          <MenuButton accent onClick={runPlan}>Open plan in Chat…</MenuButton>
           <div style={{ height: 1, background: "var(--rule)", margin: "4px 0" }} />
         </>
       )}
@@ -3007,116 +3000,6 @@ function FileMenu({
       >
         {confirmDelete ? "Click again to confirm" : deleteLabel}
       </MenuButton>
-    </div>
-  );
-}
-
-// The "Run plan" entry. Cora · Pi leads the list and clicking the row itself
-// runs it; Claude and Codex remain explicit flyout choices.
-function RunPlanMenuItem({
-  engines,
-  onPick,
-  openLeft,
-}: {
-  engines: EngineOption[];
-  onPick: (backend?: ChatBackendKind) => void;
-  openLeft: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const [hovered, setHovered] = useState(false);
-
-  if (engines.length <= 1) {
-    return (
-      <MenuButton accent onClick={() => onPick(engines[0]?.backend)}>
-        Run plan
-      </MenuButton>
-    );
-  }
-
-  return (
-    <div
-      style={{ position: "relative" }}
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-    >
-      <button
-        type="button"
-        onClick={() => onPick(engines[0]?.backend)}
-        onMouseEnter={() => setHovered(true)}
-        onMouseLeave={() => setHovered(false)}
-        style={{
-          appearance: "none",
-          width: "100%",
-          border: "none",
-          background: hovered || open ? "var(--panel)" : "transparent",
-          color: "var(--accent-text)",
-          borderRadius: 6,
-          padding: "7px 8px",
-          textAlign: "left",
-          fontFamily: "inherit",
-          fontSize: 11,
-          fontWeight: 700,
-          cursor: "default",
-          display: "grid",
-          gridTemplateColumns: "22px minmax(0, 1fr) auto",
-          alignItems: "center",
-          gap: 8,
-          transition:
-            "background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)",
-        }}
-      >
-        <span
-          style={{
-            width: 18,
-            height: 18,
-            borderRadius: 999,
-            color: "var(--accent-text)",
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            fontSize: 9,
-            fontWeight: 900,
-          }}
-        >
-          ▶
-        </span>
-        <span>Run plan</span>
-        <span style={{ color: "var(--muted)", fontSize: 10, fontWeight: 900 }}>▸</span>
-      </button>
-      {open && (
-        <div
-          style={{
-            position: "absolute",
-            top: -6,
-            [openLeft ? "right" : "left"]: "100%",
-            width: ENGINE_FLYOUT_WIDTH,
-            // Deliberately NOT glass: this flyout is a descendant of the
-            // backdrop-filtered FileMenu, and a filtered ancestor forms a
-            // backdrop root — the part of the flyout that overhangs the menu
-            // would sample an EMPTY backdrop and render as an unfrosted film
-            // over the file tree. Opaque panel instead (see styles.css
-            // "one level of glass only").
-            background: "var(--panel-2)",
-            border: "1px solid var(--rule-strong)",
-            borderRadius: 8,
-            boxShadow: "var(--shadow-2)",
-            padding: 6,
-            zIndex: 1,
-          }}
-        >
-          {engines.map((engine, index) => (
-            <MenuButton
-              key={engine.key}
-              icon={engine.glyph}
-              // The CLI agents lead; the first row is the recommended pick.
-              accent={index === 0}
-              onClick={() => onPick(engine.backend)}
-            >
-              {engine.label}
-            </MenuButton>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

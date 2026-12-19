@@ -45,23 +45,17 @@ test("exiting a tab's final pane closes the tab and seeds no new shell", async (
   const fixture = await prepareFixture();
   let app: ElectronApplication | null = null;
   try {
-    app = await launch(fixture.userDataDir);
+    app = await launch(fixture.userDataDir, false);
     const page = await app.firstWindow();
-    await page.waitForLoadState("domcontentloaded");
-    const terminalTab = page.getByRole("tab", { name: /terminals/i }).first();
-    await expect(terminalTab).toBeAttached();
-    await terminalTab.dispatchEvent("click");
-    const panes = page.locator(".spark-terminal-pane:visible");
+    const launcher = page.getByRole("region", { name: "Start a session" });
+    await launcher.getByRole("button", { name: "Open shell" }).click();
+    const panes = page.locator(".spark-terminal-pane");
     await expect(panes).toHaveCount(1);
     await expect.poll(() => livePtys(app!), { timeout: 15_000 }).toBe(1);
-    await page.waitForTimeout(3_000);
-    // With a chat tab left, closing the terminal tab proves nothing about the
-    // reseed: that only happens to a workspace's very last tab.
-    await page.getByRole("tab", { name: /new chat/i }).first().getByRole("button", { name: "Close chat" }).dispatchEvent("click");
-    await expect(page.getByRole("button", { name: "Close chat" })).toHaveCount(0);
-
+    await expect(page.locator('[role="tab"][data-tab-id]')).toHaveCount(1);
     await runInPane(panes.first(), "exit");
-    await expect(page.getByText("Nothing open here")).toBeVisible({ timeout: 15_000 });
+    await expect(launcher).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('[role="tab"][data-tab-id]')).toHaveCount(0);
     await expect(panes).toHaveCount(0);
     await expect.poll(() => livePtys(app!), { timeout: 5_000 }).toBe(0);
   } finally {
@@ -110,7 +104,7 @@ function modKey(key: string): string {
   return `${process.platform === "darwin" ? "Meta" : "Control"}+${key}`;
 }
 
-function launch(userDataDir: string): Promise<ElectronApplication> {
+function launch(userDataDir: string, seed = true): Promise<ElectronApplication> {
   return electron.launch({
     args: ["."],
     env: {
@@ -120,6 +114,7 @@ function launch(userDataDir: string): Promise<ElectronApplication> {
       SPARK_HOME_DIR: userDataDir,
       SPARK_SKIP_LEGACY_MIGRATION: "1",
       SPARK_NO_SHELL_INTEGRATION: "1",
+      CODARA_E2E_SEED_TERMINAL: seed ? "1" : "0",
     },
   });
 }

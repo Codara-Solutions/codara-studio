@@ -1,19 +1,13 @@
 // Finding things in a Cora chat and across old chats.
 //
 //   node scripts/test-chat-search.cjs
-//
-// The conversation is virtualized, so the browser's find cannot see
-// off-screen rows: search runs over row text in memory and scrolls to the
-// match. The history popover filters on titles and message text.
 
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
 const path = require("node:path");
 const esbuild = require("esbuild");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHAT = path.join(ROOT, "src", "renderer", "src", "components", "chat");
-const read = (...segments) => fs.readFileSync(path.join(ROOT, ...segments), "utf8");
 
 async function loadSearch() {
   const out = await esbuild.build({
@@ -85,39 +79,6 @@ async function main() {
     const [match] = S.filterChatHistory([run("d", "x", [long])], "needle");
     assert.ok(match.snippet.startsWith("…") && match.snippet.endsWith("…"));
     assert.ok(match.snippet.length < 130, match.snippet);
-  });
-
-  const panel = read("src/renderer/src/components/chat/ChatPanel.tsx");
-  const conversation = read("src/renderer/src/components/chat/ChatConversation.tsx");
-
-  test("the history popover filters through filterChatHistory", () => {
-    assert.match(panel, /const matches = useMemo\(\(\) => filterChatHistory\(runs, query\), \[runs, query\]\);/);
-    assert.match(panel, /aria-label="Search chats"/);
-    assert.match(panel, /snippet=\{snippet\}/);
-  });
-
-  test("Mod+F opens find only for the visible chat, through the shared find router", () => {
-    // find/find-router.ts owns the chord: focus in the panel, or on the body
-    // after the chat was last clicked, opens this find; a document never does.
-    assert.match(panel, /if \(suspendGlobalEvents \|\| !canFind\) return;/);
-    assert.match(panel, /return registerFindTarget\(\{\s*root: \(\) => panelRef\.current,/);
-    assert.match(panel, /eligible: \(\) => isShown\(panelRef\.current\),\s*primary: \(\) => false,/);
-    assert.doesNotMatch(panel, /FIND_CHORD/);
-    assert.match(panel, /findRequest=\{findRequest\}/);
-    // A remount (chat switch) must not reopen find from a stale request.
-    assert.match(conversation, /const seenFindRequestRef = useRef\(findRequest\);/);
-    assert.match(conversation, /if \(findRequest === seenFindRequestRef\.current\) return;/);
-  });
-
-  test("find searches row text in memory and scrolls the match into view", () => {
-    assert.match(conversation, /if \(!findOpen\) return \[\];/);
-    assert.match(conversation, /return findMatchingRows\(texts, findQuery\);/);
-    assert.match(conversation, /virtuosoRef\.current\?\.scrollToIndex\(\{ index, align: "center" \}\)/);
-    assert.match(conversation, /context\.findCurrentIndex === index \? " is-find-current" : ""/);
-    const rowText = conversation.match(/function conversationRowSearchText\([\s\S]*?\n\}\n/);
-    assert.ok(rowText, "conversationRowSearchText not found");
-    assert.match(rowText[0], /if \(block\.kind === "text"\) parts\.push\(block\.text\);/);
-    assert.match(rowText[0], /finalAnswerByCallId\.get\(callId\)/);
   });
 
   console.log(`\n${passed} passed`);

@@ -384,9 +384,14 @@ async function main() {
       ),
       "utf8",
     );
+    const unpacked = path.join(directory, "app.asar.unpacked", "out", "shell-integration");
+    const bundle = "out/shell-integration/pi-mcp-sdk.cjs";
+    assert.ok(require("../package.json").build.asarUnpack.includes(bundle));
+    fs.mkdirSync(unpacked, { recursive: true });
+    fs.copyFileSync(path.resolve(__dirname, "..", bundle), path.join(unpacked, path.basename(bundle)));
     const liveConfig = bridge.activeMcpBridgeConfig({
       CODARA_PI_MCP_CONFIG: configPath,
-      CODARA_PI_MCP_SDK_DIR: sdkDir,
+      CODARA_PI_MCP_SDK_DIR: unpacked,
     });
     const livePi = fakePi();
     const liveHandle = bridge.registerMcpBridge(livePi, liveConfig);

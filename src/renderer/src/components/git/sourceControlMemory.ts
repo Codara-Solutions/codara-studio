@@ -14,7 +14,7 @@ export interface SourceControlSections {
 
 export const OPEN_SECTIONS: SourceControlSections = { staged: false, changes: false, history: false };
 
-const VIEWS: readonly SourceControlTab[] = ["changes", "issues", "pull-request", "stashes"];
+const VIEWS: readonly SourceControlTab[] = ["changes", "agents", "issues", "pull-request", "stashes"];
 const draftKey = (repo: string) => `codara.scm.draft:${repo}`;
 const viewKey = (repo: string) => `codara.scm.view:${repo}`;
 

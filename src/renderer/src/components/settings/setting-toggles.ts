@@ -37,6 +37,7 @@ function channel(name: keyof AppPreferences["notificationChannels"]): Preference
 }
 
 export const PREFERENCE_TOGGLES = {
+  selectedWorkspaceIconOnly: defaultOff("selectedWorkspaceIconOnly"),
   glassEffects: defaultOn("glassEffects"),
   keepRunningInBackground: defaultOn("keepRunningInBackground"),
   autoOpenPreview: defaultOff("autoOpenPreview"),
@@ -53,6 +54,7 @@ export const PREFERENCE_TOGGLES = {
   notifyOsCues: channel("osCues"),
   relayPhoneAnswers: defaultOff("relayPhoneAnswers"),
   gitAutoFetchEnabled: defaultOn("gitAutoFetchEnabled"),
+  githubLiveEvents: defaultOff("githubLiveEvents"),
   notifyTeammatePushes: defaultOn("notifyTeammatePushes"),
   notifyPullRequests: defaultOn("notifyPullRequests"),
   notifyCiFailures: defaultOn("notifyCiFailures"),

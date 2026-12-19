@@ -4,7 +4,7 @@
 // so the version Codara put back is not replaced again at the next start.
 // Kept tiny (one import, the startup parser): pty-manager loads it at startup.
 
-import { parseManualAgentStartupCommand } from "../manual-agent-startup";
+import { parseManualAgentStartupCommand, startupUserAgent } from "../manual-agent-startup";
 
 /**
  * The switch each vendor documents for its own updater. Claude Code reads
@@ -69,6 +69,10 @@ export function beginToolLaunch(tool: string): () => void {
   };
 }
 
+export function toolForLaunch(command: string | null | undefined) {
+  return startupUserAgent(command) ?? parseManualAgentStartupCommand(command)?.runtime;
+}
+
 function updatingMessage(label: string): string {
   return `${label} is updating. Try again in a few minutes.`;
 }
@@ -80,7 +84,7 @@ function updatingMessage(label: string): string {
  * spawn timeout and report a bad folder.
  */
 export function toolUpdating(command: string | null | undefined): string | null {
-  const runtime = parseManualAgentStartupCommand(command)?.runtime;
+  const runtime = toolForLaunch(command);
   const label = runtime ? busy.get(runtime) : undefined;
   return label === undefined ? null : updatingMessage(label);
 }

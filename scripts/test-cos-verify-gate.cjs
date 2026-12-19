@@ -426,7 +426,7 @@ async function recordedOrigin() {
   const legacyRoot = path.join(TMP, "cos-legacy");
   const file = path.join(legacyRoot, "workspace-origins.json");
   const origins = gate.createOriginRecords(file);
-  const legacyStore = gate.createTaskStore({ root: legacyRoot });
+  let legacyStore = gate.createTaskStore({ root: legacyRoot });
   const legacyTask = await verifyingTask(legacyStore);
   const runLegacy = (runId) =>
     gate.runVerifyGate({ store: legacyStore, workspaceId: WS, taskId: legacyTask.id, runId, cwd: legacy, origins, runCommand });
@@ -455,12 +455,25 @@ async function recordedOrigin() {
   assert.equal(task.state, "needs_you");
   assert.equal(await origins.pending(WS), added.get(legacy));
   assert.equal(await origins.confirm(WS, legacyEvil), false, "a URL no longer waiting cannot be confirmed");
+  await legacyStore.releaseOriginWaits(WS, legacyEvil);
+  assert.equal((await legacyStore.summary(WS)).counts.needsYou, 1, "another URL cannot clear the request");
   assert.equal(await origins.confirm(WS, added.get(legacy)), true);
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { [WS]: added.get(legacy) });
   await origins.record(WS, "/somewhere/else.git");
   await origins.propose(WS, "/somewhere/else.git");
   assert.equal(await origins.get(WS), added.get(legacy), "the confirmed record stays");
   assert.equal(await origins.pending(WS), null);
+  const other = await legacyStore.addTask(WS, { title: "Keep manual request", doneWhen: ["Approved"] }, AGENT);
+  await legacyStore.updateTask(WS, other.id, { state: "needs_you", reason: task.needsYouReason }, AGENT);
+  const restored = gate.createTaskStore({ root: legacyRoot });
+  await restored.releaseOriginWaits(WS, await origins.get(WS));
+  const released = await restored.read(WS);
+  assert.equal(released.tasks.find(t => t.id === legacyTask.id).state, "ready");
+  assert.equal(released.tasks.find(t => t.id === other.id).state, "needs_you", "identical manual requests stay open");
+  await restored.releaseOriginWaits(WS, await origins.get(WS));
+  assert.equal((await restored.read(WS)).seq, released.seq, "repeated refreshes do not grow the log");
+  assert.equal((await restored.summary(WS)).counts.needsYou, 1);
+  legacyStore = restored;
   await legacyStore.updateTask(WS, legacyTask.id, { state: "dispatched" }, AGENT);
   ({ verifyRunId } = await legacyStore.updateTask(WS, legacyTask.id, { state: "verifying" }, AGENT));
   task = await runLegacy(verifyRunId);

@@ -1,9 +1,7 @@
 import type { RunState, ScheduledJob, WorkerAttemptStatus } from "./types";
 
-// When a run may be deleted on request from a surface that lists runs for
-// cleanup (the session picker). Main applies the same rule under the run's
-// mutation queue, so a pass starting between the picker's check and the
-// delete is still refused.
+// Main checks these conditions under the run's mutation queue. A pass can
+// start after a caller checks its state but before the delete reaches main.
 
 const ACTIVE_ATTEMPTS = new Set<WorkerAttemptStatus>(["preparing", "prompt_ready", "launching", "running", "finishing"]);
 const WORKING = new Set<RunState["status"]>(["planning", "running", "reviewing"]);

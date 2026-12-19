@@ -137,7 +137,8 @@ export default function CrossWorkspacePrompt(): React.ReactElement | null {
       )}
       <p className="chrome-pairing__body">
         Always lets every agent in {request.callerName} open terminals and make worktrees in {request.targetName}{" "}
-        without asking from now on, including other sessions and Cora runs there. Allow all workspaces turns on the switch that lets agents open terminals in any workspace. Change either in Settings, Agents.
+        without asking again. This includes future sessions and automations. Allow all workspaces lets agents open
+        terminals in any workspace. You can change these permissions in Settings.
       </p>
       <div className="chrome-pairing__actions">
         <span className="chrome-pairing__countdown" aria-live="off">

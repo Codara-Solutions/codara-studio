@@ -52,6 +52,7 @@ export async function listDir(dir: string): Promise<FsEntry[]> {
       name: e.name,
       path: join(dir, e.name),
       isDir,
+      ...(isDir && e.isSymbolicLink() && { shortcutTo: basename(await fs.realpath(join(dir, e.name)).catch(() => "")) }),
       ext: isDir ? undefined : extname(e.name).replace(/^\./, "").toLowerCase() || undefined,
     });
   }

@@ -58,7 +58,7 @@ async function seedChatRun(home: string, cwd: string): Promise<void> {
       createdAt: at,
       updatedAt: at,
       conversationEpoch: 0,
-      plans: [],
+      plans: [{ id: "plan-migration", title: "Session store migration", markdown: "# Migration", createdAt: at }],
       steps: [],
       workerTasks: [],
       workerAttempts: [],
@@ -252,6 +252,7 @@ test("clicking a system notification lands on its target for every target type",
               name,
               trigger: { kind: "manual" },
               input: { workspaceId, workspaceName, cwd },
+              worker: { harness: "claude", model: "claude-opus-5", effort: "medium" },
               enabled: false,
             });
           await make(names[0]);
@@ -292,7 +293,7 @@ test("clicking a system notification lands on its target for every target type",
       await goHome(page);
     });
 
-    await test.step("a Cora chat run: its workspace and its chat", async () => {
+    await test.step("a plan notification opens its workspace and run graph", async () => {
       await raise(home, {
         kind: "run.complete",
         title: "Codara Studio done",
@@ -303,7 +304,7 @@ test("clicking a system notification lands on its target for every target type",
       const native = await nativeNotification(app, "Codara Studio done");
       await clickAfterCollection(app, native.id);
       await expectActiveWorkspace(page, "ws-chat");
-      await expect(page.locator(`[data-tab-id="${CHAT_RUN}"]`)).toHaveAttribute("aria-selected", "true", {
+      await expect(page.getByRole("tab", { name: /Runs/ })).toHaveAttribute("aria-selected", "true", {
         timeout: 15_000,
       });
       await expectRead(page, native.id);

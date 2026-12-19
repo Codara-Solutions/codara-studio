@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { _electron as electron, type ElectronApplication } from "playwright";
 import { rm } from "node:fs/promises";
+import { APP_THEME_IDS } from "../../src/shared/types";
+import { workspaceColorContrast } from "../../src/shared/workspace-colors";
 import { git, prepare, roomy, shots } from "./source-control-fixture";
 
 // The history graph on the Changes tab (DESIGN.md, "Source Control"): open by
@@ -27,6 +29,67 @@ test("History is open by default and a commit opens its files in place", async (
       await expect(page.getByText("No changes, working tree clean.")).toBeVisible({ timeout: 15_000 });
       await expect(page.getByTestId("commit-row")).toHaveCount(2, { timeout: 15_000 });
       await expect(page.getByTestId("commit-row").first()).toContainText("fix(theme): calmer colours");
+    });
+
+    await test.step("history hashes and dates stay behind the open branch menu", async () => {
+      for (let i = 0; i < 20; i++) git(repo, ["branch", "feature/preview-" + i], env);
+      const trigger = page.locator(".scm-branch-trigger");
+      await trigger.click();
+      const filter = page.getByPlaceholder("Filter branches…");
+      const menu = filter.locator("xpath=ancestor::div[contains(@class,'spark-glass')]");
+      await expect(menu.getByText("feature/preview-19", { exact: true })).toBeVisible();
+      await expect(filter).toBeFocused();
+      const coverage = () => menu.evaluate(el => {
+        const bounds = el.getBoundingClientRect();
+        const hits = [];
+        for (const span of Array.from(document.querySelectorAll('[data-testid="commit-row"] span'))) {
+          if (span.children.length || !span.textContent) continue;
+          const box = span.getBoundingClientRect();
+          const x = box.left + box.width / 2;
+          const y = box.top + box.height / 2;
+          if (x > bounds.left && x < bounds.right && y > bounds.top && y < bounds.bottom) {
+            hits.push(el.contains(document.elementFromPoint(x, y)));
+          }
+        }
+        return hits;
+      });
+      if (process.env.CODARA_PROOF_DIR) await menu.screenshot({ path: process.env.CODARA_PROOF_DIR + "/branches.png", animations: "disabled" });
+      const hits = await coverage();
+      expect(hits.length).toBeGreaterThanOrEqual(4);
+      expect(hits).not.toContain(false);
+      await filter.fill("preview-19");
+      await filter.press("Escape");
+      await expect(filter).toHaveValue("");
+      await filter.press("Escape");
+      await expect(trigger).toBeFocused();
+      await expect(menu).toHaveCount(0);
+    });
+
+    await test.step("branch names stay readable on their tinted badges in every theme", async () => {
+      const row = page.getByTestId("commit-row").first();
+      const badges = row.locator('span[title="main"], span[title="origin/main"]');
+      await expect(badges.first()).toBeVisible();
+      const initial = await page.locator("html").getAttribute("data-theme");
+      const original = APP_THEME_IDS.find(id => id === initial);
+      for (const theme of APP_THEME_IDS) {
+        await page.evaluate(id => window.spark.preferences.set("theme", id), theme);
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+        const colors = await badges.evaluateAll(nodes => nodes.map(node => {
+          const ctx = document.createElement("canvas").getContext("2d")!;
+          const paint = (color: string) => {
+            ctx.fillStyle = color;
+            ctx.fillRect(0, 0, 1, 1);
+            const rgb = ctx.getImageData(0, 0, 1, 1).data.slice(0, 3);
+            return "#" + Array.from(rgb, v => v.toString(16).padStart(2, "0")).join("");
+          };
+          const style = getComputedStyle(node);
+          paint(style.getPropertyValue("--panel"));
+          return [paint(style.backgroundColor), paint(style.color)];
+        }));
+        expect(colors.length).toBeGreaterThan(0);
+        for (const [surface, text] of colors) expect(workspaceColorContrast(surface, text), theme).toBeGreaterThanOrEqual(4.5);
+      }
+      if (original) await page.evaluate(id => window.spark.preferences.set("theme", id), original);
     });
 
     await test.step("a click opens the commit's files under its row", async () => {

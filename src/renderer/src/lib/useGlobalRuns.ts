@@ -3,8 +3,8 @@
  *
  * App.tsx's lifted `runs` state is scoped to the active workspace
  * (refreshRunsFor → listRuns(workspaceId)), so it can't back surfaces that
- * must see EVERY run regardless of which project is on screen: the global
- * RunSwitcher (Cmd/Ctrl-K), the WorkspaceRail tone dots, and the
+ * must see active jobs regardless of which project is on screen, such as
+ * the WorkspaceRail tone dots and the
  * "While you were away" digest.
  *
  * listRuns() with NO workspaceId returns every run across all workspaces
@@ -20,6 +20,19 @@
 import React, { useEffect, useRef, useState } from "react";
 import { leavesRunListUnchanged } from "@shared/live-events";
 import type { RunState } from "@shared/types";
+
+// A terminal conversation has its own transcript. Keep only jobs and
+// workbench plans in the desktop run feeds, including older saved layouts.
+export function isWorkspaceRun(run: RunState): boolean {
+  return Boolean(run.automationId || run.workflow || run.loomPass || run.plans?.length || run.steps?.length);
+}
+
+// Main bumps updatedAt on every committed run change. Keep the previous
+// array when a refresh finds no change in the rail or workspace list.
+export function sameRunsList(a: RunState[], b: RunState[]): boolean {
+  return a.length === b.length && a.every((run, i) => run.id === b[i].id && run.updatedAt === b[i].updatedAt &&
+    run.status === b[i].status && run.title === b[i].title && run.seen === b[i].seen);
+}
 
 export function useGlobalRuns(booted: boolean): {
   runs: RunState[];
@@ -42,10 +55,12 @@ export function useGlobalRuns(booted: boolean): {
   // and surfaced elsewhere if it matters.
   const refresh = async (): Promise<void> => {
     try {
-      const next = await window.spark.orchestration.listRuns();
+      const next = (await window.spark.orchestration.listRuns()).filter(isWorkspaceRun);
       // A caller that awaits refresh() reads the ref next, before any re-render.
-      runsRef.current = next;
-      setRuns(next);
+      if (!sameRunsList(runsRef.current, next)) {
+        runsRef.current = next;
+        setRuns(next);
+      }
       setLoaded(true);
     } catch {
       /* Surface details elsewhere; this is opportunistic. */
@@ -86,7 +101,7 @@ export function useGlobalRuns(booted: boolean): {
         refreshTimer = null;
         void refresh();
       }, Math.min(RUN_REFRESH_DEBOUNCE_MS, remaining));
-    });
+    }, "updates");
 
     return () => {
       if (refreshTimer !== null) {

@@ -1,7 +1,6 @@
 import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type {
-  ChatBackendKind,
   CopyBranchCreator,
   FsEntry,
   GitFileChange,
@@ -9,16 +8,17 @@ import type {
   WorkspaceGroup,
 } from "@shared/types";
 import type { GitHubWorkQueueItem } from "@shared/github";
-import { WORKSPACE_COLORS } from "@shared/workspace-colors";
+import { WORKSPACE_COLORS, workspaceAccentInk } from "@shared/workspace-colors";
 import type { SharedGitStatus } from "../git/useSharedGitStatus";
 import type { SourceRepo } from "../git/useSourceRepo";
 import type { ChatStatusTone } from "./chat/timeline";
 import { statusToneColor, toneWantsAttention } from "./chat/timeline";
 import { PlusIcon, SparkIcon } from "./icons";
 import { agentClientLabel } from "../notifications/agent-worktree-toast";
+import type { ProjectCatalog, ProjectDocuments, TeamProject } from "@shared/project-catalog";
+import { WorkspaceSetup } from "./WorkspaceSetup";
 import FileTree from "./FileTree";
 import ExplorerFollowRow, { useExplorerRoot } from "./ExplorerFollowRow";
-import GitPanel from "./git/GitPanel";
 import AnchoredMenu from "./chat/composer/AnchoredMenu";
 import WorkspaceIconPicker from "./WorkspaceIconPicker";
 import { WorkspaceStatusLine } from "./workspace-status/WorkspaceStatusChip";
@@ -48,9 +48,12 @@ import {
   catchUpMaxHeight,
   clampCatchUpHeight,
   panelStackStyles,
+  LEFT_WIDTH_RANGE,
+  RIGHT_WIDTH_RANGE,
   type PanelSectionKey,
   type PanelSide,
 } from "../panels/usePanelLayout";
+import { moveGroupNeighbours, useReorderMotion } from "../lib/selectionMotion";
 import ResizeHandle from "../panels/ResizeHandle";
 import SectionHeader from "../panels/SectionHeader";
 import AgentsRailSwitch from "./agent-board/AgentsRailSwitch";
@@ -59,6 +62,7 @@ import { useRailView } from "./agent-board/railView";
 
 // Its code loads only while the setting is on.
 const CatchUpPanel = React.lazy(() => import("./catch-up/CatchUpPanel"));
+const GitPanel = React.lazy(() => import("./git/GitPanel"));
 import {
   beforeItemForVerticalPlan,
   planVerticalReorder,
@@ -229,6 +233,7 @@ interface RailProps {
   onCloseEditor: () => void;
   // Optional folder id: the new workspace lands inside that folder.
   onCreate: (groupId?: string) => void;
+  onOpenProject?: (project: TeamProject, attach: boolean) => Promise<void>;
   // Opens the SSH connect dialog to add a remote (VPS) workspace, optionally
   // straight into a folder.
   onCreateRemote: (groupId?: string) => void;
@@ -237,12 +242,12 @@ interface RailProps {
   onMoveSection: (section: PanelSectionKey, side: PanelSide, index: number) => void;
   onSectionDragStart: (section: PanelSectionKey) => void;
   onSectionDragEnd: () => void;
-  onOpenGitHubQueueItem: (item: GitHubWorkQueueItem) => Promise<void>;
+  onOpenGitHubQueueItem: (item: GitHubWorkQueueItem) => Promise<boolean>;
   onOpenFile: (absolutePath: string) => void;
   onOpenFileEntry: (entry: FsEntry, options?: { preview?: boolean; toSide?: boolean }) => void;
   onDeleteFile: (path: string) => void;
   onRenameFile: (oldPath: string, entry: FsEntry) => void;
-  onRunPlan: (entry: FsEntry, backend?: ChatBackendKind) => void;
+  onRunPlan?: (entry: FsEntry) => void;
   // The Catch-up panel under the file tree (Settings, Sessions, Catch-up).
   catchUpEnabled?: boolean;
   // Its open height in px, shared by both panels (usePanelLayout).
@@ -384,11 +389,30 @@ function WorkspaceRail(props: RailProps) {
   const groupDragIdRef = useRef<string | null>(null);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const [catalog, setCatalog] = useState<ProjectCatalog | null>(null);
+  const menuRequest = useRef(0);
+  const closeCreateMenu = () => {
+    menuRequest.current++;
+    setCreateMenuOpen(false);
+    setCatalog(null);
+  };
+  const chooseLocal = () => {
+    closeCreateMenu();
+    onCreate();
+  };
+  const newWorkspace = async () => {
+    const request = ++menuRequest.current;
+    const list = await window.spark.projects.list().catch(() => null);
+    if (request !== menuRequest.current) return;
+    if (props.onOpenProject && list && (list.error || list.projects.length)) setCatalog(list);
+    else chooseLocal();
+  };
   const createBtnRef = useRef<HTMLButtonElement>(null);
   // The workspaces scroll container — passed to the rail's AnchoredMenus as
   // their flip boundary so a menu near the section's end opens upward instead
   // of overhanging the section stacked below (Source Control / Explorer).
   const wsScrollRef = useRef<HTMLDivElement | null>(null);
+  const { begin: beginLift, settle: settleDrop } = useReorderMotion(wsScrollRef, "top");
   const [railView, setRailView] = useRailView();
   const explorerRoot = useExplorerRoot(
     props.activeWorkspace ?? null,
@@ -396,6 +420,42 @@ function WorkspaceRail(props: RailProps) {
     props.sourceRepo.activeFolder,
     props.sourceRepo.activeRepo,
   );
+  const projectRoot = !sections.includes("explorer") || props.activeWorkspace?.remote || props.activeWorkspace?.copyBranch
+    ? undefined : props.activeWorkspace?.cwd;
+  const [shared, setShared] = useState(() => new Map<string, ProjectDocuments>());
+  useEffect(() => {
+    if (!projectRoot || explorerRoot.root !== projectRoot) return;
+    let version = 0;
+    let watching = false;
+    let pending: number | undefined;
+    const refresh = async () => {
+      const current = ++version;
+      const info = await window.spark.projects.documents(projectRoot).catch(() => null);
+      if (current !== version) return;
+      watching = !!info;
+      setShared((previous) => {
+        const old = previous.get(projectRoot);
+        if (old?.documents === info?.documents && old?.available === info?.available && old?.shortcut === info?.shortcut) return previous;
+        const next = new Map(previous);
+        if (info) next.set(projectRoot, info);
+        else next.delete(projectRoot);
+        return next;
+      });
+    };
+    void refresh();
+    window.addEventListener("focus", refresh);
+    const unsubscribe = window.spark.fs.onChanged(({ root, dirs }) => {
+      if (!watching || root !== projectRoot || !dirs.includes(root)) return;
+      window.clearTimeout(pending);
+      pending = window.setTimeout(refresh, 150);
+    });
+    return () => {
+      version++;
+      window.clearTimeout(pending);
+      window.removeEventListener("focus", refresh);
+      unsubscribe();
+    };
+  }, [projectRoot, explorerRoot.root]);
   // A workspace being named (a new one, a rename) is named in the list.
   useEffect(() => {
     if (props.editingId) setRailView("workspaces");
@@ -467,11 +527,13 @@ function WorkspaceRail(props: RailProps) {
   const externalDragStart = useRef({ startH: 0, maxH: 0 });
 
   const accent = props.activeWorkspace?.color || "var(--accent)";
-  const workspaceGroupIds = new Set(props.workspaceGroups.map((group) => group.id));
+  const workspaceGroupById = useMemo(
+    () => new Map(props.workspaceGroups.map((group) => [group.id, group])),
+    [props.workspaceGroups],
+  );
   const unfiledWorkspaces = workspaces.filter((workspace) =>
-    (!workspace.groupId || !workspaceGroupIds.has(workspace.groupId)) && !railTree.parentOf.has(workspace.id));
+    (!workspace.groupId || !workspaceGroupById.has(workspace.groupId)) && !railTree.parentOf.has(workspace.id));
   const unfiledWorkspaceById = new Map(unfiledWorkspaces.map((workspace) => [workspace.id, workspace]));
-  const workspaceGroupById = new Map(props.workspaceGroups.map((group) => [group.id, group]));
   const eligibleRailIds = new Set([...unfiledWorkspaceById.keys(), ...workspaceGroupById.keys()]);
   const topLevelItemIds: string[] = [];
   const seenRailIds = new Set<string>();
@@ -868,9 +930,10 @@ function WorkspaceRail(props: RailProps) {
       );
       if (plan) beforeItemId = beforeItemForVerticalPlan(slots, plan);
     }
-    // Tear the preview down BEFORE committing, so the new order lands in a
-    // list with no transforms on it and settles instantly instead of animating
-    // backwards out of the preview offsets.
+    if (draggedId && (beforeItemId !== undefined || reorderPreviewRef.current)) {
+      const attr = isGroup ? "data-workspace-group-id" : "data-workspace-id";
+      settleDrop(`[${attr}="${CSS.escape(draggedId)}"]`, event.clientY);
+    }
     clearRailDrag();
     if (!draggedId || beforeItemId === undefined) return;
     if (isGroup) {
@@ -887,9 +950,8 @@ function WorkspaceRail(props: RailProps) {
     props.onMoveWorkspace(draggedId, scope.slice(RAIL_SCOPE_GROUP_PREFIX.length), beforeItemId);
   };
 
-  // One class for both lists: --reordering is what switches the shared slide
-  // duration on, and it is dropped in the same commit that applies the new
-  // order (see styles.css) so the settle is instant.
+  // Both lists must clear their preview transforms before useReorderMotion
+  // measures the committed positions.
   const railListClassName = wsDragId || groupDragId
     ? "spark-workspace-list spark-workspace-list--reordering"
     : "spark-workspace-list";
@@ -901,6 +963,7 @@ function WorkspaceRail(props: RailProps) {
   // the browser's drag-image snapshot.
   const beginRailDrag = (event: React.DragEvent<HTMLElement>, dim: () => void) => {
     event.dataTransfer.effectAllowed = "move";
+    beginLift(event.currentTarget, event.clientY);
     dragHeightRef.current = railItemBottom(event.currentTarget) - event.currentTarget.getBoundingClientRect().top;
     dragDimFrameRef.current = requestAnimationFrame(() => {
       dragDimFrameRef.current = null;
@@ -978,51 +1041,57 @@ function WorkspaceRail(props: RailProps) {
                   <RailIconButton
                     ref={createBtnRef}
                     title="New…"
-                    onClick={() => setCreateMenuOpen((o) => !o)}
+                    onClick={() => createMenuOpen ? closeCreateMenu() : setCreateMenuOpen(true)}
                   >
                     <PlusIcon size={11} />
                   </RailIconButton>
                   <AnchoredMenu
                     anchorRef={createBtnRef}
                     open={createMenuOpen}
-                    onClose={() => setCreateMenuOpen(false)}
+                    onClose={closeCreateMenu}
                     className="spark-menu"
-                    role="menu"
-                    ariaLabel="Create"
+                    role={catalog ? "dialog" : "menu"}
+                    ariaLabel={catalog ? "New workspace" : "Create"}
                     placement="below"
                     boundaryRef={wsScrollRef}
                     align="end"
                   >
-                    <div style={{ minWidth: 200, padding: 4, display: "grid", gap: 2 }}>
-                      <RowMenuItem
-                        label="New workspace…"
-                        onClick={() => {
-                          setCreateMenuOpen(false);
-                          onCreate();
-                        }}
-                      />
-                      <RowMenuItem
-                        label="New folder"
-                        onClick={() => {
-                          setCreateMenuOpen(false);
-                          // The new folder is named in the list, so show it.
-                          setRailView("workspaces");
-                          setEditingGroupId(props.onCreateWorkspaceGroup());
-                        }}
-                      />
-                      <RowMenuItem
-                        label="New remote workspace (SSH)…"
-                        onClick={() => {
-                          setCreateMenuOpen(false);
-                          props.onCreateRemote();
-                        }}
-                      />
-                    </div>
+                    {catalog && props.onOpenProject ? (
+                      <WorkspaceSetup catalog={catalog} onBack={() => setCatalog(null)}
+                        onLocal={chooseLocal} onOpen={props.onOpenProject} onClose={closeCreateMenu} />
+                    ) : (
+                      <div style={{ minWidth: 200, padding: 4, display: "grid", gap: 2 }}>
+                        <RowMenuItem label="New workspace…" onClick={() => void newWorkspace()} />
+                        <RowMenuItem
+                          label="New folder"
+                          onClick={() => {
+                            closeCreateMenu();
+                            // The new folder is named in the list, so show it.
+                            setRailView("workspaces");
+                            setEditingGroupId(props.onCreateWorkspaceGroup());
+                          }}
+                        />
+                        <RowMenuItem
+                          label="New remote workspace (SSH)…"
+                          onClick={() => {
+                            closeCreateMenu();
+                            props.onCreateRemote();
+                          }}
+                        />
+                      </div>
+                    )}
                   </AnchoredMenu>
                 </>
               }
             />
-            {!collapsed.workspaces && <AgentsRailSwitch view={railView} onChange={setRailView} />}
+            {!collapsed.workspaces && (
+              <AgentsRailSwitch
+                view={railView}
+                onChange={setRailView}
+                workspaces={workspaces}
+                workspaceGroupById={workspaceGroupById}
+              />
+            )}
             {!collapsed.workspaces && railView === "workspaces" && (
               <div
                 ref={wsScrollRef}
@@ -1096,7 +1165,10 @@ function WorkspaceRail(props: RailProps) {
                               beginRailDrag(event, () => setGroupDragId(group.id));
                             }}
                             onGroupDragEnd={clearWorkspaceGroupDrag}
-                            onToggle={() => props.onChangeWorkspaceGroup(group.id, { collapsed: !group.collapsed })}
+                            onToggle={() => {
+                              moveGroupNeighbours(wsScrollRef.current, "top");
+                              props.onChangeWorkspaceGroup(group.id, { collapsed: !group.collapsed });
+                            }}
                             onRename={(name) => {
                               props.onChangeWorkspaceGroup(group.id, { name });
                               setEditingGroupId(null);
@@ -1114,7 +1186,10 @@ function WorkspaceRail(props: RailProps) {
                             }}
                             onDropWorkspace={(event) => {
                               const sourceId = draggedWorkspaceId(event);
-                              if (sourceId) props.onMoveWorkspace(sourceId, group.id, null);
+                              if (sourceId) {
+                                settleDrop(`[data-workspace-id="${CSS.escape(sourceId)}"]`, event.clientY);
+                                props.onMoveWorkspace(sourceId, group.id, null);
+                              }
                               clearWorkspaceDrag();
                             }}
                             dragOffset={reorderPreview?.scope === RAIL_SCOPE_TOP
@@ -1173,32 +1248,37 @@ function WorkspaceRail(props: RailProps) {
         );
       case "graph":
         return (
-          <GitPanel
-            cwd={props.sourceRepo.shown ?? props.activeWorkspace?.cwd ?? null}
-            sourceRepo={props.sourceRepo}
-            workspace={props.activeWorkspace}
-            collapsed={collapsed.graph}
-            onToggleCollapse={() => onToggleSection("graph")}
-            headerDrag={headerDrag("graph")}
-            onOpenGitHubQueueItem={props.onOpenGitHubQueueItem}
-            git={props.git}
-            onOpenDiffTab={props.onOpenDiffTab}
-            onOpenCommitDiffTab={props.onOpenCommitDiffTab}
-            activeDiffTarget={props.activeDiffTarget}
-            workspaces={workspaces}
-            branchByWorkspaceId={props.branchByWorkspaceId}
-            worktreeByWorkspaceId={props.worktreeByWorkspaceId}
-            worktreeStatesLoaded={props.worktreeStatesLoaded}
-            externalWorktrees={props.externalWorktrees}
-            onActivateWorkspace={props.onActivate}
-            onOpenExternalWorktree={props.onOpenExternalWorktree}
-            onCleanUpWorkspace={props.onCleanUpWorkspace}
-            onOpenFile={props.onOpenFile}
-          />
+          <React.Suspense fallback={
+            <SectionHeader label="Source Control" collapsed={collapsed.graph} onToggleCollapse={() => onToggleSection("graph")} {...headerDrag("graph")} />
+          }>
+            <GitPanel
+              cwd={props.sourceRepo.shown ?? props.activeWorkspace?.cwd ?? null}
+              sourceRepo={props.sourceRepo}
+              workspace={props.activeWorkspace}
+              collapsed={collapsed.graph}
+              onToggleCollapse={() => onToggleSection("graph")}
+              headerDrag={headerDrag("graph")}
+              onOpenGitHubQueueItem={props.onOpenGitHubQueueItem}
+              git={props.git}
+              onOpenDiffTab={props.onOpenDiffTab}
+              onOpenCommitDiffTab={props.onOpenCommitDiffTab}
+              activeDiffTarget={props.activeDiffTarget}
+              workspaces={workspaces}
+              branchByWorkspaceId={props.branchByWorkspaceId}
+              worktreeByWorkspaceId={props.worktreeByWorkspaceId}
+              worktreeStatesLoaded={props.worktreeStatesLoaded}
+              externalWorktrees={props.externalWorktrees}
+              onActivateWorkspace={props.onActivate}
+              onOpenExternalWorktree={props.onOpenExternalWorktree}
+              onCleanUpWorkspace={props.onCleanUpWorkspace}
+              onOpenFile={props.onOpenFile}
+            />
+          </React.Suspense>
         );
       case "explorer": {
         const ws = props.activeWorkspace;
         const cwd = explorerRoot.root;
+        const docs = cwd && cwd === projectRoot ? shared.get(cwd) : null;
         if (!cwd || !ws) {
           return (
             <>
@@ -1224,6 +1304,7 @@ function WorkspaceRail(props: RailProps) {
               // effect already resets internal state, this just guarantees no
               // stale scroll or partial mutation survives a fast switch.
               key={cwd}
+              sharedFolder={docs}
               cwd={cwd}
               activePath={props.activePath}
               onOpenFile={props.onOpenFileEntry}
@@ -1251,7 +1332,10 @@ function WorkspaceRail(props: RailProps) {
                 Explorer section's collapse state. No gitStatus — decorations
                 would resolve against the wrong repo root. The divider above
                 each tree drags its height; the choice persists per folder. */}
-            {(ws.extraFolders ?? []).map((folder) => (
+            {/* Keep the original root available to open tabs and restore its panel if the shortcut disappears. */}
+            {(ws.extraFolders ?? []).filter((folder) =>
+              !(docs?.available && docs.shortcut && docs.documents === folder)
+            ).map((folder) => (
               <React.Fragment key={folder}>
                 {!collapsed.explorer && (
                   <ResizeHandle
@@ -1309,6 +1393,7 @@ function WorkspaceRail(props: RailProps) {
                 )}
                 <FileTree
                   cwd={folder}
+                  sharedFolder={docs}
                   variant="external"
                   activePath={props.activePath}
                   onOpenFile={props.onOpenFileEntry}
@@ -1359,7 +1444,8 @@ function WorkspaceRail(props: RailProps) {
       }}
       style={{
         width,
-        flex: `0 0 ${width}px`,
+        minWidth: side === "left" ? LEFT_WIDTH_RANGE.min : RIGHT_WIDTH_RANGE.min,
+        flex: `0 1 ${width}px`,
         background: "var(--panel)",
         display: "flex",
         flexDirection: "column",
@@ -1669,6 +1755,7 @@ function WorkspaceFolder({
         position: "relative",
         marginBottom: 8,
         padding: 4,
+        ["--folder-ink" as string]: group ? readableAccent : undefined,
         borderRadius: "var(--radius-surface, 10px)",
         // A folder is one soft surface a step lighter than the rail, not an
         // outlined box (DESIGN.md, "Soft depth, edge to edge"); the border
@@ -1680,14 +1767,11 @@ function WorkspaceFolder({
           ? `color-mix(in oklab, ${accent} 12%, var(--panel))`
           : "var(--group-surface)",
         boxShadow: landing ? `0 0 18px color-mix(in oklab, ${accent} 18%, transparent)` : "var(--group-shadow)",
-        opacity: dragging ? 0.46 : 1,
+        opacity: dragging ? "var(--ws-drag-opacity)" : 1,
         // Compositor-only slide while a top-level reorder is previewing.
         ...(dragOffset ? { transform: `translate3d(0, ${dragOffset}px, 0)` } : {}),
-        // See the row: --ws-reorder-motion is 0s at rest, so the committed
-        // order settles instantly instead of animating backwards out of the
-        // offsets it was previewing.
         transition:
-          "background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), transform var(--ws-reorder-motion, 0s) var(--ease-out-fast)",
+          "background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), opacity var(--ws-drag-fade, 0s) var(--ease-out), transform var(--ws-reorder-motion, 0s) var(--ease-out-fast)",
       }}
       {...dragHandlers}
     >
@@ -1759,20 +1843,16 @@ function WorkspaceFolder({
           <button
             type="button"
             onClick={onToggle}
+            className="spark-workspace-folder-label"
             style={{
               minWidth: 0,
               flex: 1,
               appearance: "none",
               border: "none",
               background: "transparent",
-              color: readableAccent,
               textAlign: "left",
               padding: 0,
               fontFamily: "inherit",
-              fontSize: 10,
-              fontWeight: 750,
-              letterSpacing: "0.08em",
-              textTransform: "uppercase",
               whiteSpace: "nowrap",
               overflow: "hidden",
               textOverflow: "ellipsis",
@@ -1785,14 +1865,10 @@ function WorkspaceFolder({
         ) : (
           <span
             title={name}
+            className="spark-workspace-folder-label"
             style={{
               minWidth: 0,
               flex: 1,
-              color: "var(--ink-dim)",
-              fontSize: 10,
-              fontWeight: 750,
-              letterSpacing: "0.08em",
-              textTransform: "uppercase",
               whiteSpace: "nowrap",
               overflow: "hidden",
               textOverflow: "ellipsis",
@@ -2175,6 +2251,8 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
 interface RowProps {
   ws: Workspace;
   active: boolean;
+  // A nested worktree shares its parent's only workspace icon.
+  selectedIcon?: boolean;
   editing: boolean;
   dragging: boolean;
   /** translateY px from the live reorder preview — the row's slide. */
@@ -2302,6 +2380,7 @@ function WorkspaceFamily({
     <>
       <WorkspaceRow
         {...projectProps}
+        selectedIcon={projectProps.active || worktrees.some((tree) => childProps.get(tree.id)?.active)}
         // Folded, the tile's working ring still shows an agent working in a worktree.
         working={projectProps.working || familyCount.working > 0}
         agentTotal={familyCount.total}
@@ -2357,6 +2436,7 @@ function agentWorktreeTitle(
 function WorkspaceRow({
   ws,
   active,
+  selectedIcon = active,
   editing,
   dragging,
   dragOffset = 0,
@@ -2436,6 +2516,11 @@ function WorkspaceRow({
 
   // The live draft (if a pick is in progress) wins over the committed color.
   const accent = draftColor || ws.color || "var(--accent)";
+  const { resolvedTheme } = useTheme();
+  const iconInk = useMemo(() => {
+    if (folderColorManaged || nested) return undefined;
+    return ws.color ? resolveWorkspaceAccent(ws.color).readable : "var(--accent-text)";
+  }, [folderColorManaged, nested, ws.color, resolvedTheme]);
   const agentCreator = ws.copyBranch?.createdBy?.kind === "agent" ? ws.copyBranch.createdBy : null;
   const merged = rowMerged(worktree, missing);
   const canRemoveFromRail = missing && Boolean(onCleanUp);
@@ -2543,16 +2628,10 @@ function WorkspaceRow({
     if (v && v !== ws.name) onChange({ name: v });
   };
 
-  // A flat list at rest — no resting ink wash. Press is the tactile beat
-  // (--press), hover is the first tint step (--hover). The active row's
-  // identity now comes from a SOFT, ROUNDED, COLOR-TINTED FILL in the row's
-  // own color — a calm macOS-sidebar selection, not an outlined box. Editing
-  // shares that color wash (a touch lighter) so a rename never changes the
-  // surface. No left-edge bar, no stacked halo: the color carries it quietly.
   const background = rowPressed
     ? "var(--press, color-mix(in oklab, var(--ink) 12%, transparent))"
     : active
-      ? `color-mix(in oklab, ${accent} 14%, var(--panel))`
+      ? "var(--panel-3)"
       : editing
         ? `color-mix(in oklab, ${accent} 9%, var(--panel))`
         : rowHover
@@ -2624,10 +2703,9 @@ function WorkspaceRow({
         padding: nested ? "4px 6px 4px 7px" : "5px 6px 5px 9px",
         background,
         cursor: "default",
-        opacity: dragging ? 0.4 : 1,
-        // Compositor-only slide, so a row opening the landing gap never
-        // reflows the list. The dragged row itself always sits at 0: it stays
-        // put and dims, and the drag image is what follows the cursor.
+        opacity: dragging ? "var(--ws-drag-opacity)" : 1,
+        // The native drag image follows the cursor. Keep the source box
+        // in place so the preview never reflows the list.
         ...(dragOffset ? { transform: `translate3d(0, ${dragOffset}px, 0)` } : {}),
         position: "relative",
         // Border stays 1px in every state — width never changes, so selection
@@ -2639,17 +2717,13 @@ function WorkspaceRow({
           : "1px solid transparent",
         // Generous, calm rounding — de-boxed. Surfaces sit at the surface rung.
         borderRadius: nested ? 8 : "var(--radius-surface, 10px)",
-        // ONE soft cue, per the one-hairline elevation law: the tinted fill
-        // does the work; a single faint top highlight lifts active / editing /
-        // hover. No left-edge bar, no border+ring+shadow+inset halo.
-        boxShadow: !nested && (active || editing || rowHover) ? "var(--lift-hi)" : "none",
         marginBottom: nested ? 1 : 4,
         // --ws-reorder-motion is 0s at rest and the reorder curve for the
         // length of a drag; the list owns it (see styles.css), because an
         // inline transition is not something a class or a media query could
         // override.
         transition:
-          "background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), transform var(--ws-reorder-motion, 0s) var(--ease-out-fast)",
+          "background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), opacity var(--ws-drag-fade, 0s) var(--ease-out), transform var(--ws-reorder-motion, 0s) var(--ease-out-fast)",
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: nested ? 7 : 8, width: "100%", minWidth: 0 }}>
@@ -2675,6 +2749,8 @@ function WorkspaceRow({
         <button
           type="button"
           data-testid="workspace-icon-tile"
+          data-selected={selectedIcon || undefined}
+          data-editing={editing || undefined}
           className={working ? "spark-workspace-tile is-working" : "spark-workspace-tile"}
           onClick={(e) => {
             e.stopPropagation();
@@ -2693,11 +2769,8 @@ function WorkspaceRow({
           style={{
             appearance: "none",
             position: "relative",
-            // A fixed 20px tile in every state. Active flips to a solid fill
-            // with dark ink; resting keeps a faint tinted well. No glow: the
-            // fill is the whole selection cue. While an agent works, a thin
-            // ring in the workspace color breathes just outside the tile
-            // (see .spark-workspace-tile.is-working) — quiet, not a spinner.
+            // The color editor and working ring use the workspace color even
+            // when the theme sets a fixed app accent.
             width: 20,
             height: 20,
             flex: "0 0 20px",
@@ -2706,16 +2779,10 @@ function WorkspaceRow({
             borderRadius: 6,
             display: "grid",
             placeItems: "center",
-            color: active ? "var(--accent-ink, #14110d)" : accent,
-            background: active
-              ? accent
-              : `color-mix(in oklab, ${accent} 14%, transparent)`,
-            boxShadow: editing
-              ? `0 0 0 2px color-mix(in oklab, ${accent} 30%, transparent)`
-              : active
-                ? "none"
-                : `inset 0 0 0 1px color-mix(in oklab, ${accent} 24%, transparent)`,
+            boxShadow: editing ? `0 0 0 2px color-mix(in oklab, ${accent} 30%, transparent)` : undefined,
+            ["--tile-ink" as string]: editing && accent.startsWith("#") ? workspaceAccentInk(accent) : "var(--accent-ink)",
             ["--tile-accent" as string]: accent,
+            ["--tile-color" as string]: iconInk,
             cursor: "default",
             overflow: "visible",
             transition:
@@ -2724,7 +2791,7 @@ function WorkspaceRow({
         >
           <WorkspaceIconGlyph
             icon={ws.icon ?? (ws.copyBranch ? "branch" : undefined)}
-            size={12}
+            size={14}
           />
         </button>
         )}
@@ -2879,7 +2946,7 @@ function WorkspaceRow({
               title={missing ? `${ws.name}: folder not found at ${ws.cwd}` : ws.name}
               style={{
                 fontSize: 12,
-                fontWeight: 600,
+                fontWeight: 500,
                 color: missing ? "var(--muted)" : active ? "var(--ink)" : "var(--ink-dim)",
                 whiteSpace: "nowrap",
                 overflow: "hidden",
@@ -3530,7 +3597,8 @@ function ChevronGlyph({ collapsed }: { collapsed: boolean }) {
       strokeWidth="1.4"
       strokeLinecap="round"
       strokeLinejoin="round"
-      style={{ transform: collapsed ? "rotate(-90deg)" : "none", transition: "transform 120ms ease" }}
+      className="workspace-folder-chevron"
+      style={{ transform: collapsed ? "rotate(-90deg)" : "none" }}
     >
       <path d="M2 3.5 5 6.5 8 3.5" />
     </svg>
