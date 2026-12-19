@@ -693,7 +693,7 @@ test("one box finds sessions by name and by what either side said, and a new nam
     await showAll(picker);
     const search = picker.getByRole("combobox");
     await expect(picker.getByRole("group", { name: "Agent" }).locator("button[aria-pressed]")).toHaveText([
-      "Claude", "Codex", "Grok", "Pi", "Antigravity",
+      "Claude", "Codex", "Grok", "Pi", "Antigravity", "Oh My Pi",
     ]);
     const detail = picker.getByTestId("session-picker-detail");
     const matches = picker.getByTestId("session-picker-matches");
@@ -1057,6 +1057,32 @@ test("an encrypted handoff survives shutdown and becomes an unsent draft on a di
   } finally {
     await app?.close().catch(() => undefined);
     await Promise.all([a, b].map(f => rm(f.root, { recursive: true, force: true })));
+  }
+});
+
+test("deleting an OMP session preserves a Pi session with the same id", async () => {
+  const fixture = await prepareFixture();
+  const id = "ffffffff-6666-4666-8666-666666666666";
+  const path = (agent: string) => join(fixture.homeDir, agent, "agent", "sessions", "--sample-shop--");
+  const file = (agent: string) => join(path(agent), "2026-08-03T12-00-00-000Z_" + id + ".jsonl");
+  let app: ElectronApplication | null = null;
+  try {
+    await writePiSession(fixture, id, "Test one", "First answer", 2);
+    await mkdir(path(".omp"), { recursive: true });
+    await writeFile(file(".omp"), await readFile(file(".pi")));
+    const launched = await launch(fixture, { PI_CODING_AGENT_DIR: "", OMP_PROFILE: "", PI_CONFIG_DIR: "" });
+    app = launched.app;
+    const picker = await openWithChord(launched.page);
+    await row(picker, id, "omp").click({ timeout: 30_000 });
+    await picker.getByRole("button", { name: "Delete…", exact: true }).click();
+    await picker.getByRole("button", { name: "Delete permanently" }).click();
+    await expect(row(picker, id, "omp")).toHaveCount(0, { timeout: 15_000 });
+    await expect(stat(file(".omp"))).rejects.toThrow();
+    await expect(row(picker, id, "pi")).toBeVisible();
+    await stat(file(".pi"));
+  } finally {
+    await app?.close().catch(() => undefined);
+    await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);
   }
 });
 
