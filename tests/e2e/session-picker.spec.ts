@@ -285,7 +285,7 @@ process.stdin.on("data", bytes => log(bytes.toString()));
     CODARA_E2E_SEED_TERMINAL: "0",
     CODARA_E2E_BIN_CODEX: codex,
     CODARA_E2E_BIN_CLAUDE: join(fixture.binDir, "claude"),
-    SPARK_DISABLE_RUNTIMES: "grok,pi,antigravity",
+    SPARK_DISABLE_RUNTIMES: "grok,pi,antigravity,omp",
   });
   try {
     await page.setViewportSize({ width: 1400, height: 875 });
