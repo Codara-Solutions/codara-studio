@@ -1179,6 +1179,7 @@ const api = {
       ipcRenderer.invoke("agent:deliver", request),
   },
   paneChat: {
+    onAnswer: (handler: (event: import("@shared/inline-answer").PaneAnswer) => void) => onPayload("paneChat:answer", handler),
     children: (target: PaneChatTarget): Promise<PaneChatChild[]> => ipcRenderer.invoke("paneChat:children", target),
     inspectChild: (target: PaneChatTarget, id: string): Promise<string[]> => ipcRenderer.invoke("paneChat:inspectChild", target, id),
     delegateDefaults: (runtime: PaneChatDelegate["runtime"]): Promise<Pick<PaneChatDelegate, "model" | "effort">> =>

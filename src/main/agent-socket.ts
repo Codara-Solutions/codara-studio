@@ -20,6 +20,7 @@ import {
   runPreviewTool,
   type PreviewToolHost,
 } from "./preview-tools";
+import { parseInlineAnswer } from "@shared/inline-answer";
 import { getTrustedMainWindow } from "./main-window-trust";
 import { listProcessesWithCommands, processChain, processChainIn, processStartMs } from "./owned-process-tree";
 import { latestSessionStart } from "./agent-session-registry";
@@ -697,6 +698,7 @@ const UNTRUSTED_PULL_REQUEST_BLOCKED_METHODS = new Set<string>([
   "terminal.run",
   "terminal.list",
   "agent.notify",
+  "agent.present",
   "project.context",
   "workspace.action",
   "share.offer",
@@ -834,6 +836,17 @@ async function dispatch(
         return await handleTerminalList(params, id);
       case "pane.open":
         return await handlePaneOpen(params, id);
+      case "agent.present": {
+        const answer = parseInlineAnswer(params);
+        if (!answer) return errorResponse(id, ERR_INVALID_PARAMS, "Use 1 to 6 distinct columns, 1 to 24 named rows, one number per column and matching optional quantities.");
+        const paneId = await resolveCallerPaneId(params);
+        const win = getTrustedMainWindow();
+        if (!paneId || !win || win.webContents.isDestroyed()) {
+          return successResponse(id, { sent: false, note: "No local Studio pane. Give a text answer instead." });
+        }
+        win.webContents.send("paneChat:answer", { paneId, answer });
+        return successResponse(id, { sent: true });
+      }
       case "agent.notify":
         return await handleAgentNotify(params, id);
       case "share.offer":

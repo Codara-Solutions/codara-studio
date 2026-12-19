@@ -8,6 +8,7 @@ import CopyMessageControl from "../chat/CopyMessageControl";
 import SessionAgentMark from "../session-search/SessionAgentMark";
 import { shouldCollapseUserMessage } from "../chat/turn-fold";
 import PaneChatTimeline, { Working } from "./PaneChatTimeline";
+import { InlineAnswerView } from "./InlineAnswer";
 import PaneChatTasks from "./PaneChatTasks";
 import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, CHAT_IMAGE_TYPES, IMAGE_LIMIT_MESSAGE, imageLabel, imageSegments, labelChatImagePaths } from "@shared/pane-chat-images";
 import { Picture } from "./PaneChatImages";
@@ -608,6 +609,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
           {visible && working && !showLiveWork && <Working start={snapshot.turnStartedAt} activity={snapshot.activity} />}
           {visible && identity && (runtime === "claude" || runtime === "codex") &&
             <PaneChatTasks key={"tasks:" + identity} paneId={paneId} identity={identity} runtime={runtime} sessionId={sessionId} onTerminal={onTerminal} />}
+          <InlineAnswerView paneId={paneId} />
         </div>
         </MarkdownWorkspaceContext.Provider>
       </div>

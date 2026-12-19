@@ -263,6 +263,27 @@ const NOTIFY_TOOL = {
   },
 };
 
+const PRESENT_TOOL = {
+  name: "codara_present",
+  description: "Compare numeric rows in this pane without opening a tab. One value per column. For a live calculator, supply starting quantities per column and unit rates in rows. No code.",
+  inputSchema: {
+    type: "object", required: ["title", "columns", "rows"], additionalProperties: false,
+    properties: {
+      title: { type: "string", maxLength: 100 },
+      unit: { type: "string", maxLength: 16 },
+      columns: { type: "array", minItems: 1, maxItems: 6, items: { type: "string", maxLength: 40 } },
+      quantities: { type: "array", maxItems: 6, items: { type: "integer", minimum: 0, maximum: 1000000 } },
+      rows: { type: "array", minItems: 1, maxItems: 24, items: {
+        type: "object", required: ["label", "values"], additionalProperties: false,
+        properties: {
+          label: { type: "string", maxLength: 64 },
+          values: { type: "array", maxItems: 6, items: { type: "number" } },
+        },
+      } },
+    },
+  },
+};
+
 const WORKSPACE_EDITS = ["create", "update", "createGroup", "updateGroup"];
 const WORKSPACE_FIELDS = {
   id: { type: "string" },
@@ -2201,6 +2222,7 @@ if (IS_AUTOMATION_MODE) {
   TOOLS = [
     ...STUDIO_TOOLS,
     NOTIFY_TOOL,
+    PRESENT_TOOL,
     WORKSPACE_STATUS_TOOL,
     ...TASK_TOOLS,
     ...WORKTREE_TOOLS,
@@ -2216,6 +2238,7 @@ if (IS_AUTOMATION_MODE) {
   TOOL_TO_RPC = {
     ...STUDIO_TOOL_TO_RPC,
     codara_notify_user: "agent.notify",
+    codara_present: "agent.present",
     codara_workspace_status: "workspace.status",
     ...TASK_TOOL_TO_RPC,
     ...WORKTREE_TOOL_TO_RPC,
@@ -2586,6 +2609,7 @@ const CALLER_LOCATED_RPCS = new Set([
   "terminal.list",
   "terminal.servers",
   "agent.notify",
+  "agent.present",
   "workspace.status",
   "workspace.action",
   "project.context",
@@ -3389,7 +3413,7 @@ function toolManifest() {
   return {
     ...Object.fromEntries(Object.entries(TOOL_REGISTRY.families).map(([family, list]) => [family, names(list.map((name) => ({ name })))])),
     terminal: names(TERMINAL_TOOLS),
-    notify: names([NOTIFY_TOOL]),
+    notify: names([NOTIFY_TOOL, PRESENT_TOOL]),
     status: names([WORKSPACE_STATUS_TOOL]),
     workspace: names([WORKSPACE_TOOL]),
     tasks: names(TASK_TOOLS),

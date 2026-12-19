@@ -4,6 +4,7 @@ import { isRewinding, subscribeRewindStatus } from "../components/Terminal/codex
 import { isRemotePath } from "@shared/remote";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import { IS_WINDOWS } from "../shortcuts/platform";
+import { AnswerScope } from "../components/Terminal/InlineAnswer";
 import { TerminalPane, type TerminalPaneHandle } from "../components/Terminal/TerminalPane";
 import "../components/Terminal/pane-chat.css";
 import { KeepAwakeButton, SleepingPaneChip, SleepNowAnnouncer, SleepNowButton, SleepNowNotice } from "../components/Terminal/AgentSleepControls";
@@ -1356,6 +1357,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                 }
               />
             ) : null}
+            <AnswerScope paneId={leaf.paneId} session={leaf.agentSession?.sessionId}>
             <TerminalPane
               ref={(h) => setHandle(leaf.paneId, h)}
               sessionId={leaf.paneId}
@@ -1466,6 +1468,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                 />}
               </React.Suspense>
             ) : null}
+            </AnswerScope>
             {!placeOffScreen && !workerTerminal && leaf.hibernation ? (
               <SleepingPaneChip hibernation={leaf.hibernation} waking={leaf.hibernation.resumeRequested === true} />
             ) : !placeOffScreen && !workerTerminal && !switchable && workerChip ? (

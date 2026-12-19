@@ -97,6 +97,7 @@ const TERMINAL_STUDIO_TOOLS = [
   ...PREVIEW_TOOLS,
   ...TERMINAL_TOOLS,
   "codara_notify_user",
+  "codara_present",
   ...(hasWorkspaceTool ? ["codara_workspace"] : []),
   "codara_workspace_status",
   ...TASK_TOOLS,
@@ -151,7 +152,8 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // codara_catch_up_read, about 380, so an agent can see what the user already
 // acknowledged before it repeats it). Pins, inbox and owned cleanup fit within that budget.
 // The terminal roster adds the workspace rail's actions and arguments.
-const LIST_BUDGET = { studio: 41_550, run: 39_000, worker: 35_000, execute: 104_950, automation: 69_000 };
+// The local interactive roster includes the in-pane comparison schema.
+const LIST_BUDGET = { studio: 42_550, run: 39_000, worker: 35_000, execute: 104_950, automation: 69_000 };
 const EXECUTE_TOOLS = [
   "codara_spawn_terminals",
   "codara_spawn_workers",
@@ -1202,6 +1204,14 @@ function sortedEqual(actual, expected, label) {
     assert.strictEqual(received.at(-1).method, "agent.notify");
     assert.strictEqual(received.at(-1).params.callerPaneId, "pane-caller");
     assert.strictEqual(received.at(-1).params.kind, "done");
+    await terminalAgentBridge.callToolByName("codara_present", {
+      title: "Time", columns: ["Build"], rows: [{ label: "Local", values: [5] }],
+      callerPid: 1, callerPaneId: "other", workspaceId: "elsewhere",
+    });
+    assert.equal(received.at(-1).method, "agent.present");
+    assert.equal(received.at(-1).params.callerPaneId, "pane-caller");
+    assert.equal(received.at(-1).params.callerPid, process.pid);
+    assert.ok(!("workspaceId" in received.at(-1).params));
     await terminalAgentBridge.callToolByName("codara_catch_up_pin", {
       kind: "next", text: "Check the output.", callerPid: 1, callerPaneId: "pane-spoofed", workspaceId: "ws-other",
     });
