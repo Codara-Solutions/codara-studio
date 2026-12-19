@@ -196,7 +196,7 @@ export default function McpSection(props: McpSectionProps) {
       <div className="agent-capability-list" style={listStyle}>
         <TableHeader
           template={MCP_GRID}
-          variant="mcp"
+          variant="runtimes"
           labels={["Server", ...CLI_COLUMNS, ""]}
         />
         {builtinPending ? <BuiltinRowPlaceholder /> : null}
@@ -381,7 +381,7 @@ function ImportPanel({
   );
 }
 
-export function TableHeader({ template, labels, variant }: { template: string; labels: string[]; variant?: "mcp" }) {
+export function TableHeader({ template, labels, variant }: { template: string; labels: string[]; variant?: "runtimes" }) {
   return (
     <div
       className={variant ? `agent-capability-head agent-capability-head--${variant}` : "agent-capability-head"}
@@ -434,7 +434,7 @@ function McpRow({
   const copies = groupItems(group);
   const definable = Boolean(summary);
   return (
-    <div className="agent-capability-row agent-capability-row--mcp" style={mcpRowStyle}>
+    <div className="agent-capability-row agent-capability-row--runtimes" style={mcpRowStyle}>
       <div style={{ minWidth: 0 }}>
         <div style={rowNameStyle} title={group.name}>
           {group.name}
@@ -648,7 +648,8 @@ export function CliCell({
   const state = cliState(group, runtime);
   if (state.kind === "reads") {
     const notes = [...new Set(state.items.map((item) => item.readByNote).filter(Boolean))];
-    const title = [`Loaded by ${cliName(runtime)}.`, ...state.items.map((item) => item.path), ...notes].join("\n");
+    const title = [group.kind === "skill" ? `In a skill folder recognized by ${cliName(runtime)}.` : `Loaded by ${cliName(runtime)}.`,
+      ...state.items.map((item) => item.skillDir ?? item.path), ...notes].join("\n");
     return (
       <Cell label={label} title={title}>
         <CheckGlyph />
@@ -687,7 +688,9 @@ export function CliCell({
         aria-label={`Add ${group.name} to ${cliName(runtime)}`}
         title={unavailable
           ? `No writable config was found for ${cliName(runtime)}.`
-          : target?.hint ?? `Copy this ${noun} into the ${label} config`}
+          : group.kind === "skill" && runtime === "antigravity" && group.any.scope === "workspace"
+            ? "Copy to this workspace's .agents/skills folder, shared with other CLIs."
+            : target?.hint ?? `Copy this ${noun} into the ${label} ${group.kind === "skill" ? "skills folder" : "config"}`}
       >
         {working ? "Adding" : "Add"}
       </button>
@@ -863,7 +866,7 @@ function BuiltinRow({
   onUninstall: (id: SparkBuiltinMcpId, runtime: SparkBuiltinRuntime) => void;
 }) {
   return (
-    <div className="agent-capability-row agent-capability-row--mcp" style={mcpRowStyle}>
+    <div className="agent-capability-row agent-capability-row--runtimes" style={mcpRowStyle}>
       <div style={{ minWidth: 0 }}>
         <div style={rowNameStyle} title="Codara Studio tools">
           Codara Studio tools
@@ -903,7 +906,7 @@ function BuiltinRow({
 // rows below do not jump down under the pointer when it arrives.
 function BuiltinRowPlaceholder() {
   return (
-    <div className="agent-capability-row agent-capability-row--mcp" style={mcpRowStyle} aria-busy="true">
+    <div className="agent-capability-row agent-capability-row--runtimes" style={mcpRowStyle} aria-busy="true">
       <div style={{ minWidth: 0 }}>
         <div style={rowNameStyle}>Codara Studio tools</div>
         <div style={rowMetaStyle}>

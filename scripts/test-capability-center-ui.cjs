@@ -80,6 +80,7 @@ check("the MCP and skill tables align their columns", () => {
   assert.match(skillsSection, /gridTemplateColumns: SKILL_GRID/);
   assert.match(mcpSection, /template=\{MCP_GRID\}/);
   assert.match(skillsSection, /template=\{SKILL_GRID\}/);
+  assert.match(skillsSection, /CLI_RUNTIMES\.map\(\(runtime\) => \(\s*<CliCell/);
   assert.match(model, /export const CLI_LABEL: Record<CliRuntime, string> = \{\s*\n\s*claude: "Claude CLI",/);
 });
 
@@ -105,7 +106,7 @@ check("the built-in server keeps its row, its controls and a placeholder while l
   // when the pane itself, not the window, leaves the fixed columns too little.
   assert.match(styles, /\.agent-capabilities-surface \{\s*\n\s*position: relative;\s*\n\s*width: min\(1000px, calc\(100vw - 48px\)\);/);
   assert.match(styles, /container: capabilities \/ inline-size;/);
-  assert.match(styles, /@container capabilities \(max-width: 760px\) \{\s*\n\s*\.agent-capability-row--mcp \{\s*\n\s*display: flex !important;/);
+  assert.match(styles, /@container capabilities \(max-width: 760px\) \{\s*\n\s*\.agent-capability-row--runtimes \{\s*\n\s*display: flex !important;/);
 });
 
 check("the built-in and the server list use all runtime columns", () => {
