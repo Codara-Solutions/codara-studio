@@ -41,7 +41,7 @@ export function parseAgentSessionStart(params: Record<string, unknown>, fromUser
   if (model != null && (typeof model !== "string" || !validSessionModel(runtime as AgentSessionRuntime, model))) {
     return "model must be a plain model name";
   }
-  const efforts: readonly string[] = runtime === "pi" ? ["minimal", ...AGENT_SESSION_EFFORTS] : AGENT_SESSION_EFFORTS;
+  const efforts: readonly string[] = runtime === "pi" || runtime === "omp" ? ["minimal", ...AGENT_SESSION_EFFORTS] : AGENT_SESSION_EFFORTS;
   if (effort != null && (typeof effort !== "string" || !efforts.includes(effort))) {
     return `effort must be one of ${efforts.join(", ")}`;
   }
@@ -105,7 +105,7 @@ export function agentSessionCommand(input: {
     const args = [runtime === "antigravity" ? "agy" : runtime];
     if (runtime === "grok") args.push("--session-id", win32.basename(briefPath, ".md").slice(3));
     if (model) args.push("--model", shellWord(model, "linux"));
-    if (effort) args.push(runtime === "pi" ? "--thinking" : "--effort", effort);
+    if (effort) args.push(runtime === "pi" || runtime === "omp" ? "--thinking" : "--effort", effort);
     args.push(runtime === "antigravity" ? "-i" : "--", shellQuote(agentSessionBriefPrompt(briefPath), "linux"));
     const command = args.join(" ");
     const parsed = parseDelegatedStartup(command);

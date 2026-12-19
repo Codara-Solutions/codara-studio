@@ -72,6 +72,8 @@ export type CommandId =
   | "worker.codexSessions"
   | "worker.grokSessions"
   | "worker.piSessions"
+  | "worker.ompSessions"
+  | "worker.newOmp"
   | "agent.cycleModel"
   | "agent.cycleEffort"
   | "agent.openModelPicker"
@@ -523,6 +525,18 @@ export const COMMANDS: Command[] = [
   {
     id: "worker.piSessions",
     label: "Open Pi agent sessions…",
+    group: "Agent",
+    defaultChords: [],
+  },
+  {
+    id: "worker.newOmp",
+    label: "New Oh My Pi agent pane",
+    group: "Agent",
+    defaultChords: [],
+  },
+  {
+    id: "worker.ompSessions",
+    label: "Open Oh My Pi sessions…",
     group: "Agent",
     defaultChords: [],
   },

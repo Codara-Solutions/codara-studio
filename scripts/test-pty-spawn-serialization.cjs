@@ -299,9 +299,10 @@ function stubPlugin() {
       export function claudeLaunchArgs() { return []; }
       export function codexLaunchArgs() { return []; }
       export function plainAgentLaunchArgs(runtime) {
-        return runtime === "pi" ? ["--extension", "test-extension"] : [];
+        return runtime === "pi" || runtime === "omp" ? ["--extension", "test-extension"] : [];
       }
       export async function writePiIntegration() { globalThis.__codaraPtySpawnHarness.piIntegrated = true; }
+      export async function writeOmpIntegration() { globalThis.__codaraPtySpawnHarness.ompIntegrated = true; }
     `,
     "./orchestration/native-cli-shell-defaults": `
       export { personalCliShellHomeEnvironment } from ${JSON.stringify(path.join(ROOT, "src", "main", "orchestration", "native-cli-shell-defaults.ts"))};
@@ -476,7 +477,7 @@ async function main() {
     const uuid = "00000000-0000-4000-8000-000000000001";
     const prompt = "Read the file /tmp/test/agent-session-briefs/as-" + uuid + ".md and do what it says.";
     controller.piIntegrated = false;
-    for (const [binary, args] of [["pi", "--thinking high --"], ["grok", "--session-id " + uuid + " --"], ["agy", "-i"]]) {
+    for (const [binary, args] of [["pi", "--thinking high --"], ["omp", "--thinking high --"], ["grok", "--session-id " + uuid + " --"], ["agy", "-i"]]) {
       const id = "delegated-" + binary;
       const startupCommand = binary + " " + args + " '" + prompt + "'";
       const options = { ...localOptions(id), startupCommand, ...(binary === "pi" ? { shell: pi.shell } : {}) };
@@ -500,6 +501,10 @@ async function main() {
         assert.doesNotMatch(command, /--yolo/);
         if (binary === "grok") {
           assert.equal(call.options.env.GROK_HOME, "/grok-profiles/" + controller.currentDefaultGrokProfileId);
+        } else if (binary === "omp") {
+          assert.equal(controller.ompIntegrated, true);
+          assert.ok(command.includes("'--extension' 'test-extension'"));
+          assert.ok(command.includes("'--thinking' 'high'"));
         } else {
           assert.ok(command.includes("'-i'"));
         }

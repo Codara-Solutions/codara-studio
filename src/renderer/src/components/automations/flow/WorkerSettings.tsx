@@ -4,11 +4,13 @@ import { HARNESS_LABELS, harnessEfforts, resolvePiModel } from "@shared/automati
 import type { AutomationHarness, LoomWorkerConfig, PiAutomationModel } from "@shared/types";
 import { PiModelPicker, usePiCatalog } from "./PiModelPicker";
 import { useAntigravityModels } from "../useAntigravityModels";
+import { useInstalledAgentTools } from "../../agent-cli-updates/useInstalledAgentTools";
 import { Field } from "../FormKit";
 import { EFFORT_LABELS, WORKER_MODELS, workerEffortsFor } from "../worker-models";
 
 function modelsFor(harness?: AutomationHarness): Array<{ id: string; label: string }> {
   switch (harness) {
+    case "omp":
     case "pi":
     case "antigravity": return [];
     case "claude": return WORKER_MODELS.filter((m) => m.id.startsWith("claude-"));
@@ -24,6 +26,7 @@ export function WorkerSettings({ worker, onChange, onPiModel }: {
   onChange: (patch: Partial<LoomWorkerConfig>) => void;
 }): React.ReactElement {
   const { harness, model, effort } = worker;
+  const installed = useInstalledAgentTools(true);
   const antigravity = harness === "antigravity";
   const agy = useAntigravityModels(antigravity);
   const models = antigravity ? agy.models : modelsFor(harness);
@@ -32,8 +35,9 @@ export function WorkerSettings({ worker, onChange, onPiModel }: {
   const [custom, setCustom] = React.useState(false);
   const choosing = antigravity && !model && !custom;
   const known = !custom && models.some((m) => m.id === model);
-  const pi = harness === "pi";
-  const catalog = usePiCatalog(pi);
+  const pi = harness === "pi" || harness === "omp";
+  const name = harness === "omp" ? "Oh My Pi" : "Pi";
+  const catalog = usePiCatalog(pi, harness === "omp" ? "omp" : "pi");
   const selected = pi && catalog.models ? resolvePiModel(catalog.models, model) : undefined;
   React.useEffect(() => onPiModel?.(selected), [onPiModel, selected]);
   const efforts = pi ? selected?.efforts ?? [] : harness ? harnessEfforts(harness) : workerEffortsFor(model);
@@ -53,11 +57,11 @@ export function WorkerSettings({ worker, onChange, onPiModel }: {
         <Field label="Harness">
           <select aria-label="Harness" className="spark-select" value={harness ?? ""} onChange={(e) => selectHarness(e.target.value)}>
             {!harness && <option value="">Bundled Pi (legacy)</option>}
-            {Object.entries(HARNESS_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            {Object.entries(HARNESS_LABELS).filter(([id]) => id !== "omp" || id === harness || installed?.includes("omp")).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </Field>
         <Field label="Model">
-          {pi ? <PiModelPicker selected={selected} model={model} models={catalog.models ?? []}
+          {pi ? <PiModelPicker runtime={harness} selected={selected} model={model} models={catalog.models ?? []}
             onSelect={(row) => onChange({
               model: row.id,
               effort: !row.efforts.length ? "medium" : row.efforts.includes(effort) ? effort
@@ -96,9 +100,9 @@ export function WorkerSettings({ worker, onChange, onPiModel }: {
         {agy.refresh && <button type="button" className="spark-btn" onClick={agy.refresh}>Retry</button>}
       </div>}
       {pi ? <div className="automation-quiet automation-worker__status">
-        <span role="status">{catalog.error || (!catalog.models ? "Checking Pi models…"
-          : !catalog.models.length ? "No models found. Connect a provider in Settings → Accounts."
-          : model && !selected ? "This model is unavailable for the current Pi account."
+        <span role="status">{catalog.error || (!catalog.models ? `Checking ${name} models…`
+          : !catalog.models.length ? (harness === "omp" ? "No models found. Connect a provider in Oh My Pi." : "No models found. Connect a provider in Settings → Accounts.")
+          : model && !selected ? `This model is unavailable for the current ${name} account.`
           : [selected && piProviderLabel(selected.provider), catalog.models.length === 1 ? "1 available model" : catalog.models.length + " available models"].filter(Boolean).join(" · "))}</span>
         <button type="button" className="spark-btn" disabled={!catalog.models && !catalog.error} onClick={catalog.refresh}>Refresh models</button>
       </div> : <span className="automation-quiet">

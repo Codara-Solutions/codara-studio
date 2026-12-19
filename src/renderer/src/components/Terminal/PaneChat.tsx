@@ -42,6 +42,7 @@ const rewindHelp: Record<PaneChatTarget["runtime"], string> = {
   codex: "Move your last message back to the composer and remove the reply? Files stay as they are.",
   claude: "In Claude Code, choose a message. Restore only the conversation to keep your files.",
   grok: "Choose a prompt in Grok. This can remove later turns immediately. Files stay as they are. If the picker doesn’t open, use /rewind.",
+  omp: "Choose an earlier message in Oh My Pi. The original conversation stays available as a branch.",
   pi: "Choose your message in Pi’s Session Tree, then No summary if asked. Pi restores the prompt for editing. If needed, use /tree.",
   antigravity: "Choose a prompt and press R in transcript mode, or select it in the chat-only picker. Avoid /rewind and /undo, which also revert files.",
 };

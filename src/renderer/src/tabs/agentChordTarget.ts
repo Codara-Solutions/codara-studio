@@ -58,8 +58,8 @@ export function resolveAgentChordTarget(
     // picking a model is often what comes before it. Its live chip is the
     // same detector's word that Pi is in the pane now.
     const worker = leaf?.worker;
-    if (leaf && worker?.runtime === "pi" && worker.source === "manual" && worker.agentRunning !== false) {
-      return { kind: "terminal", paneId: leaf.paneId, runtime: "pi" };
+    if (leaf && (worker?.runtime === "pi" || worker?.runtime === "omp") && worker.source === "manual" && worker.agentRunning !== false) {
+      return { kind: "terminal", paneId: leaf.paneId, runtime: worker.runtime };
     }
   }
   return { kind: "none" };

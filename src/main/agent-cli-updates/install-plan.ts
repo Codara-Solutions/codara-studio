@@ -57,6 +57,7 @@ export const NPM_PACKAGES: Record<Exclude<UpdatableAgentCliToolId, "antigravity"
   codex: "@openai/codex",
   grok: "@xai-official/grok",
   pi: "@earendil-works/pi-coding-agent",
+  omp: "@oh-my-pi/pi-coding-agent",
 };
 
 const VENDOR_UPDATE: Record<UpdatableAgentCliToolId, string> = {
@@ -64,6 +65,7 @@ const VENDOR_UPDATE: Record<UpdatableAgentCliToolId, string> = {
   codex: "codex update",
   grok: "grok update",
   pi: "pi update --self",
+  omp: "omp update",
   antigravity: "agy update",
 };
 
@@ -205,6 +207,7 @@ export async function detectInstallPlan(input: InstallProbeInput): Promise<Insta
   const other = otherManager(input.tool, real);
   const managedNode = /\/(?:\.?pnpm|scoop\/(?:apps|persist))\/nodejs(?:-lts)?\//i.test(real);
   if (other && !managedNode) return other;
+  if (input.tool === "omp") return manual("Oh My Pi", VENDOR_UPDATE.omp);
   const prefix = await npmPrefix(input, real);
   if (prefix) return npmPlan(input, prefix);
   if (other) return other;

@@ -29,6 +29,7 @@ const RESERVED: Record<LaunchArgRuntime, readonly string[]> = {
   claude: ["--settings", "--mcp-config", "--strict-mcp-config", "--session-id", "--resume", "-r", "--continue", "-c", "--print", "-p", "--output-format", "--input-format"],
   codex: ["resume", "exec"],
   grok: ["--session-id", "-s", "--resume", "-r", "--continue", "-c", "--single", "-p", "--output-format"],
+  omp: ["--session-id", "--restore", "--fork", "--profile", "--session-dir", "--no-session", "--resume", "-r", "--continue", "-c", "--print", "-p", "--mode", "--mcp-config"],
   pi: ["--session", "--resume", "-r", "--continue", "-c", "--print", "-p", "--mode"],
   // agy is checked against an allowlist instead (ANTIGRAVITY_FLAGS below).
   antigravity: [],
@@ -84,6 +85,7 @@ const VARIADIC: Record<LaunchArgRuntime, readonly string[]> = {
   claude: ["--add-dir", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--tools", "--betas", "--file"],
   codex: ["-i", "--image"],
   grok: [],
+  omp: [],
   pi: [],
   antigravity: [],
 };

@@ -8,6 +8,7 @@ import {
   codaraGrokCliAccountRootDir, defaultPersonalGrokHomeDir, grokCliManagedProfilePaths, isGrokCliManagedProfileId,
 } from "./orchestration/grok-cli-account-profiles";
 import { activeGrokSessions } from "./orchestration/grok-sessions";
+import { ompOpenFiles, ompOpenSession } from "./omp-session-tracker";
 import { processesUnder, processChainIn, processStartMs } from "./owned-process-tree";
 import { sessionPid } from "./pty-manager";
 import type { InboxPane } from "./session-inbox";
@@ -44,10 +45,15 @@ export async function inboxPanes(
   // The background Codex tracker backs off for a minute after a bind.
   // Read only these agents' open rollouts so /resume is effective now.
   const rollouts = await openRollouts(live.filter(({ pane }) => pane.runtime === "codex").map(({ pid }) => pid));
+  const ompFiles = await ompOpenFiles(live.filter(({ pane }) => pane.runtime === "omp").map(({ pid }) => pid));
   const probed = await Promise.all(live.map(async ({ pane, pid, start }) => {
     if (pane.runtime === "codex") {
       const rollout = await sessionFromOpenRollouts(rollouts?.get(pid) ?? []);
       return rollout ? [rollout.sessionId] : [];
+    }
+    if (pane.runtime === "omp") {
+      const binding = await ompOpenSession(ompFiles?.get(pid) ?? []);
+      return binding ? [binding.sessionId] : [];
     }
     if (pane.runtime === "antigravity") return antigravityOpenConversations(pid);
     if (pane.runtime === "grok") {

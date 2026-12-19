@@ -68,7 +68,7 @@ const RECENT_LABELS = { ...SESSION_SEARCH_AGENT_LABEL, ...AGENT_CLI_LABELS };
 const deletesTranscript = (hit: SessionSearchHit) =>
   !hit.kept && (hit.agent === "claude" || hit.agent === "codex" || hit.agent === "grok");
 const canFork = (hit: SessionSearchHit) =>
-  !hit.kept && (deletesTranscript(hit) || hit.agent === "pi") && hit.cwdExists;
+  !hit.kept && (deletesTranscript(hit) || hit.agent === "pi" || hit.agent === "omp") && hit.cwdExists;
 const keptNotice = (hit: SessionSearchHit) =>
   `Kept copy: ${SESSION_SEARCH_AGENT_LABEL[hit.agent]} removed this session's file, so it can be read here but not resumed.`;
 const isGone = (hit: SessionSearchHit) => !hit.cwdExists;
@@ -723,7 +723,7 @@ export default function SessionPicker({
       <div className="ss-empty sp-off">
         <p>Agent session search is off.</p>
         <p className="ss-empty__sub">
-          Turn it on to search past Claude, Codex, Grok, Pi and Antigravity sessions. The index stays on this computer.
+          Turn it on to search past Claude, Codex, Grok, Pi, Oh My Pi and Antigravity sessions. The index stays on this computer.
         </p>
         <button
           type="button"

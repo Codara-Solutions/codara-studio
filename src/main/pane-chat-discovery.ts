@@ -2,12 +2,13 @@ import { constants, promises as fs } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { PaneChatTarget } from "@shared/pane-chat";
 import type { PaneChatDiscoveryTarget, PaneChatEntry } from "@shared/pane-chat-discovery";
+import { ompAgentDir } from "./omp-session-paths";
 import { processCwds } from "./pi-session-tracker";
 import { hibernationSessionInfo, sessionResourceHomes } from "./pty-manager";
 import { foregroundProcessGroup } from "./terminal-foreground";
 
 type Runtime = PaneChatTarget["runtime"];
-type Homes = NonNullable<ReturnType<typeof sessionResourceHomes>>;
+type Homes = NonNullable<ReturnType<typeof sessionResourceHomes>> & { omp?: string };
 type Scope = PaneChatEntry["scope"];
 type Root = { path: string; scope: Scope; kind: PaneChatEntry["kind"]; standalone?: boolean };
 
@@ -73,6 +74,17 @@ function resourceRoots(runtime: Runtime, dirs: string[], homes: Homes): Root[] {
       both("user", join(home, ".claude"));
       skills("user", join(home, ".cursor"));
       break;
+    case "omp": {
+      const user = homes.omp || homes.pi || join(home, ".omp", "agent");
+      for (const dir of dirs) {
+        both("project", join(dir, ".omp"));
+        skills("project", join(dir, ".agents"));
+      }
+      both("user", user);
+      commands("user", user, "prompts");
+      skills("user", join(home, ".agents"));
+      break;
+    }
     case "pi": {
       const user = homes.pi || join(home, ".pi", "agent");
       skills("project", join(dirs[0], ".pi"), true);
@@ -97,7 +109,7 @@ function resourceRoots(runtime: Runtime, dirs: string[], homes: Homes): Root[] {
 
 function prefix(runtime: Runtime, kind: PaneChatEntry["kind"]): string {
   if (runtime === "codex") return kind === "skill" ? "$" : "/prompts:";
-  if (runtime === "pi" && kind === "skill") return "/skill:";
+  if ((runtime === "pi" || runtime === "omp") && kind === "skill") return "/skill:";
   return "/";
 }
 
@@ -141,7 +153,9 @@ async function processHomes(pid: number, paneId: string): Promise<Homes | null> 
   const path = (key: string) => fields.find(field => field.startsWith(key + "="))?.slice(key.length + 1);
   const home = path("HOME");
   return home ? { home, claude: path("CLAUDE_CONFIG_DIR"), codex: path("CODEX_HOME"),
-    grok: path("GROK_HOME"), pi: path("PI_CODING_AGENT_DIR") } : null;
+    grok: path("GROK_HOME"), pi: path("PI_CODING_AGENT_DIR"),
+    omp: ompAgentDir({ PI_CODING_AGENT_DIR: path("PI_CODING_AGENT_DIR"), PI_CONFIG_DIR: path("PI_CONFIG_DIR"),
+      OMP_PROFILE: path("OMP_PROFILE"), PI_PROFILE: path("PI_PROFILE") }, home) } : null;
 }
 
 async function scan({ paneId, runtime }: PaneChatTarget) {
@@ -191,7 +205,7 @@ async function scan({ paneId, runtime }: PaneChatTarget) {
       commands.add(insertText.toLowerCase());
       if (metadata.hidden) hidden.add(insertText);
       if (hidden.has(insertText) || entries.has(insertText)) return;
-      if (kind === "skill" && (runtime === "pi" || runtime === "codex") && !metadata.description) return;
+      if (kind === "skill" && (runtime === "pi" || runtime === "omp" || runtime === "codex") && !metadata.description) return;
       const description = (metadata.description ?? "").replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 400);
       entries.set(insertText, { name, description, insertText, scope, kind });
     } catch {
@@ -218,7 +232,7 @@ async function scan({ paneId, runtime }: PaneChatTarget) {
           else incomplete = true;
           return;
         }
-        if (runtime !== "pi" && runtime !== "codex") return;
+        if (runtime !== "pi" && runtime !== "omp" && runtime !== "codex") return;
       }
       const children = await fs.opendir(real);
       for await (const child of children) {

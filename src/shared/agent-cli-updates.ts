@@ -1,6 +1,6 @@
 // Local agent CLIs. Studio’s internal Pi dependency is never a session tool.
 
-export const AGENT_CLI_TOOL_IDS = ["claude", "codex", "grok", "pi", "antigravity"] as const;
+export const AGENT_CLI_TOOL_IDS = ["claude", "codex", "grok", "pi", "omp", "antigravity"] as const;
 export type AgentCliToolId = (typeof AGENT_CLI_TOOL_IDS)[number];
 export type UpdatableAgentCliToolId = AgentCliToolId;
 
@@ -9,6 +9,7 @@ export const AGENT_CLI_LABELS: Record<AgentCliToolId, string> = {
   codex: "Codex",
   grok: "Grok",
   pi: "Pi",
+  omp: "Oh My Pi",
   antigravity: "Antigravity",
 };
 

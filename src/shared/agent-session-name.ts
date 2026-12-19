@@ -43,7 +43,7 @@ export interface AgentProgramTitle {
 // Names Codara or a shell gives a tab on its own: they say nothing about
 // the session ("terminals", "split", "terminals 2", "zsh", "claude").
 const DEFAULT_TAB_TITLE_RE =
-  /^(?:terminals?|split|shell|pwsh|powershell|bash|zsh|fish|sh|cmd|claude(?: code)?|codex|grok|pi|antigravity|agy)(?:\s*\d+)?$/i;
+  /^(?:terminals?|split|shell|pwsh|powershell|bash|zsh|fish|sh|cmd|claude(?: code)?|codex|grok|pi|omp|oh my pi|antigravity|agy)(?:\s*\d+)?$/i;
 
 export function isDefaultTabTitle(title: string | null | undefined): boolean {
   const text = title?.trim();

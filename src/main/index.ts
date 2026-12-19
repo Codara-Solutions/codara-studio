@@ -83,6 +83,7 @@ import { processStartTime, SESSION_LOSS_KILL_AFTER_MS, SOCKET_WAIT_MS, spawnDeta
 import { sleepingAgentPanes } from "./agent-hibernation";
 import { agentProcessForPane, createCodexSessionTracker } from "./codex-session-tracker";
 import { createPiSessionTracker } from "./pi-session-tracker";
+import { createOmpSessionTracker } from "./omp-session-tracker";
 import { setInboxPiRefresh } from "./session-inbox-live";
 import { listProcessesWithCommands } from "./owned-process-tree";
 import { defaultPersonalCodexHomeDir } from "./orchestration/codex-cli-account-profiles";
@@ -1591,6 +1592,7 @@ app.whenReady().then(async () => {
   }
   codexSessionTracker.start();
   piSessionTracker.start();
+  ompSessionTracker.start();
   // Saved terminal output, replayed into panes the renderer restores. Loads
   // its index in the background; the first restore request waits for it.
   void initTerminalScrollback().catch((err) => {
@@ -2053,14 +2055,14 @@ const codexSessionTracker = createCodexSessionTracker({
   },
 });
 
-const piSessionTracker = createPiSessionTracker({
-  panes: () => {
-    const manual = manualTerminalPaneIds();
-    return pty.resourceSnapshot().sessions
-      .filter((session) => manual.has(session.id) && !session.remote)
-      .map((session) => ({ paneId: session.id, pid: session.pid, generationId: session.generationId }));
-  },
-});
+function trackedUserPanes() {
+  const manual = manualTerminalPaneIds();
+  return pty.resourceSnapshot().sessions
+    .filter((session) => manual.has(session.id) && !session.remote)
+    .map((session) => ({ paneId: session.id, pid: session.pid, generationId: session.generationId }));
+}
+const piSessionTracker = createPiSessionTracker({ panes: trackedUserPanes });
+const ompSessionTracker = createOmpSessionTracker({ panes: trackedUserPanes });
 setInboxPiRefresh(piSessionTracker.refresh);
 
 // Electron does NOT await async before-quit listeners, so everything after the
@@ -2221,13 +2223,14 @@ app.on("before-quit", (event) => {
   void (async () => {
     try {
       let censusDeadline: NodeJS.Timeout | undefined;
-      const [, , processes] = await Promise.all([
-        codexSessionTracker.flush(),
-        piSessionTracker.flush(),
+      const [processes] = await Promise.all([
         Promise.race([
           listProcessesWithCommands(),
           new Promise<null>((resolve) => { censusDeadline = setTimeout(() => resolve(null), 1000); }),
         ]),
+        codexSessionTracker.flush(),
+        piSessionTracker.flush(),
+        ompSessionTracker.flush(),
       ]);
       if (censusDeadline) clearTimeout(censusDeadline);
       const live = processes ? new Map<string, string>() : null;

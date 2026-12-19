@@ -20,6 +20,8 @@ export function remoteTerminalLaunchCommand(
         : "codex --yolo";
     case "grok":
       return "grok --yolo";
+    case "omp":
+      return "omp";
     case "pi":
       return "pi";
     case "antigravity":
@@ -37,6 +39,8 @@ export function remoteTerminalProfileLabel(profile: RemoteTerminalProfile): stri
       return "Codex";
     case "grok":
       return "Grok";
+    case "omp":
+      return "Oh My Pi";
     case "pi":
       return "Pi";
     case "antigravity":

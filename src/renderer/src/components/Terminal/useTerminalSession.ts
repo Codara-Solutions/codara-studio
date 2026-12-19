@@ -62,7 +62,6 @@ import {
   buildAgentResumeCommand,
   buildGrokLaunch,
   isAgentSessionLaunchCommand,
-  PI_LAUNCH_COMMAND,
 } from "../../workers/launch-commands";
 import { antigravityConversationsNamedElsewhere } from "../../workers/antigravity-panes";
 import { antigravityWakeRefusal } from "../../workers/session-resume";
@@ -388,15 +387,15 @@ async function computeResumePlan(
       fallbackSession: null,
     };
   }
-  if (restore.runtime === "pi") {
+  if (restore.runtime === "pi" || restore.runtime === "omp") {
     // Pi's session file is gone (pruned, or the cwd moved). A plain `pi`
     // brings the pane back; main binds its new session after the first
     // reply, so there is no replacement pointer to hand over yet.
     return {
       session: restore,
-      resumeCommand: PI_LAUNCH_COMMAND,
+      resumeCommand: restore.runtime,
       resumeIsFreshFallback: true,
-      fallbackNotice: "previous Pi session couldn't be resumed, starting a fresh one",
+      fallbackNotice: `previous ${restore.runtime === "omp" ? "Oh My Pi" : "Pi"} session couldn't be resumed, starting a fresh one`,
       fallbackSession: null,
     };
   }
@@ -1570,7 +1569,7 @@ export function useTerminalSession({
           event.preventDefault();
           if (!readOnlyRef.current && !inputBlockedRef.current) {
             const payload = shouldUseAgentNewline()
-              ? (activeRuntime ?? recentAgentInputRuntime) === "pi"
+              ? ["pi", "omp"].includes(activeRuntime ?? recentAgentInputRuntime ?? "")
                 ? "\n"
                 : "\x1b\r"
               : "\\\n";
@@ -2313,7 +2312,7 @@ export function useTerminalSession({
         // Pi qualifies like Claude: its border spinner advances every 80 ms for
         // the whole turn, so a byte-identical "Working" tail is text in the
         // transcript, not a live turn.
-        const frozenTailMeansIdle = activeRuntime === "claude" || activeRuntime === "pi";
+        const frozenTailMeansIdle = activeRuntime === "claude" || activeRuntime === "pi" || activeRuntime === "omp";
         let effectiveRaw = raw;
         if (frozenTailMeansIdle && confirmedState === "working" && raw === "working") {
           if (lastWorkingTail !== null && tail === lastWorkingTail) {
@@ -2701,7 +2700,7 @@ export function useTerminalSession({
           return;
         }
         const mainRuntime: PublicAgentRuntime | null =
-          state.runtime === "codex" || state.runtime === "claude" || state.runtime === "pi" || state.runtime === "antigravity"
+          state.runtime === "codex" || state.runtime === "claude" || state.runtime === "pi" || state.runtime === "omp" || state.runtime === "antigravity"
             ? state.runtime : null;
         const fromScreen = state.runtimeFromScreen === true;
         authoritativeAgentState = mainRuntime ? { runtime: mainRuntime, state: state.state, fromScreen } : null;
@@ -2721,7 +2720,7 @@ export function useTerminalSession({
         // Main's "done" for these means the TUI is gone (prompt marker or the
         // process tree), which a Pi pane without shell integration, as after a
         // restore, cannot show the renderer any other way.
-        if ((activeRuntime === "codex" || activeRuntime === "pi") && state.state === "done") {
+        if ((activeRuntime === "codex" || activeRuntime === "pi" || activeRuntime === "omp") && state.state === "done") {
           resetAgentPhase({ exitSignal: true });
           return;
         }
@@ -2787,7 +2786,7 @@ export function useTerminalSession({
       // a Pi pane leaves prompt-return detection to the byte-level scan,
       // which tells the shell's ST-terminated marker apart from Pi's.
       const osc133Dispose = term.parser.registerOscHandler(133, (data) => {
-        if (data.startsWith("A") && activeRuntime !== "pi") resetAgentPhase({ exitSignal: true });
+        if (data.startsWith("A") && activeRuntime !== "pi" && activeRuntime !== "omp") resetAgentPhase({ exitSignal: true });
         return false;
       });
       cleanups.push(() => osc133Dispose.dispose());
@@ -3867,6 +3866,7 @@ export function useTerminalSession({
             restoredRuntime === "codex" ||
             restoredRuntime === "grok" ||
             restoredRuntime === "pi" ||
+            restoredRuntime === "omp" ||
             restoredRuntime === "antigravity"
           ) {
             setAgentRunning(restoredRuntime, true);

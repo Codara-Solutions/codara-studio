@@ -102,7 +102,7 @@ export function PaneChatSettings({ target, onTerminal, onBusy, onClose, onApply 
         {inventory.models.map(item => <button key={item.id} type="button" disabled={applying}
           title={item.id} aria-pressed={item.id === model}
           onClick={() => { setModel(item.id); setEffort(item.efforts.includes(effort ?? "") ? effort : undefined); }}>
-          {target.runtime === "pi" ? piModelLabel(item.label) : item.label}{item.id === inventory.model && <small>Current</small>}
+          {(target.runtime === "pi" || target.runtime === "omp") ? piModelLabel(item.label) : item.label}{item.id === inventory.model && <small>Current</small>}
         </button>)}
       </div>
       {levels.length > 0 && <div className="pane-model-levels" role="group" aria-label="Reasoning">

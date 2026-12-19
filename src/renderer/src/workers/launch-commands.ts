@@ -13,6 +13,7 @@ export const GROK_LAUNCH_COMMAND = "grok --yolo";
 // does not claim `pi`): it is typed into an ordinary shell, whose prompt
 // markers tell Codara when Pi exits.
 export const PI_LAUNCH_COMMAND = "pi";
+export const OMP_LAUNCH_COMMAND = "omp";
 // Google's Antigravity CLI runs the same way: the user's own `agy` with their
 // own Google sign-in, typed into an ordinary shell, Settings' startup flags
 // added by the pane's `agy` function. Codara never runs it non-interactively.
@@ -23,6 +24,7 @@ export const SESSION_LAUNCHERS = [
   ["codex", CODEX_LAUNCH_COMMAND],
   ["grok", GROK_LAUNCH_COMMAND],
   ["pi", PI_LAUNCH_COMMAND],
+  ["omp", OMP_LAUNCH_COMMAND],
   ["antigravity", ANTIGRAVITY_LAUNCH_COMMAND],
 ] as const;
 
@@ -55,7 +57,7 @@ export function antigravityInstallCommand(platform: string): string {
 }
 
 // Runtimes whose CLI sessions Codara can capture + restore across app restarts.
-export type AgentSessionRuntime = "claude" | "codex" | "grok" | "pi" | "antigravity";
+export type AgentSessionRuntime = "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity";
 
 /** A past session to resume in a new terminal tab of its workspace. */
 export interface AgentSessionResumeRequest {
@@ -145,6 +147,7 @@ export function buildAntigravityResumeCommand(sessionId: string): string {
 
 /** The agent whose past sessions a worker launch command offers first, or null for a shell. */
 export function workerSessionsRuntime(command: string | undefined | null): AgentSessionRuntime | null {
+  if (command?.trim() === OMP_LAUNCH_COMMAND) return "omp";
   if (command?.trim() === PI_LAUNCH_COMMAND) return "pi";
   return runtimeFromAgentSessionLaunchCommand(command);
 }
@@ -162,6 +165,7 @@ export function buildAgentForkCommand(
     const launch = runtime === "claude" ? CLAUDE_LAUNCH_COMMAND : GROK_LAUNCH_COMMAND;
     return { command: `${launch} --resume ${sessionId} --fork-session --session-id ${forkId}`, sessionId: forkId };
   }
+  if (runtime === "omp") return { command: `${OMP_LAUNCH_COMMAND} --fork ${sessionId}`, sessionId: null };
   if (runtime === "pi") return { command: `${PI_LAUNCH_COMMAND} --fork ${sessionId}`, sessionId: null };
   return runtime === "codex" ? { command: `codex fork ${sessionId} --yolo`, sessionId: null } : null;
 }
@@ -172,6 +176,7 @@ export function buildAgentResumeCommand(session: {
 }): string {
   if (session.runtime === "claude") return buildClaudeResumeCommand(session.sessionId);
   if (session.runtime === "grok") return buildGrokResumeCommand(session.sessionId);
+  if (session.runtime === "omp") return `${OMP_LAUNCH_COMMAND} --resume ${session.sessionId}`;
   if (session.runtime === "pi") return buildPiResumeCommand(session.sessionId);
   if (session.runtime === "antigravity") return buildAntigravityResumeCommand(session.sessionId);
   return buildCodexResumeCommand(session.sessionId);

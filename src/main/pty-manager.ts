@@ -44,6 +44,7 @@ import {
   parseDelegatedStartup,
   parseManualAgentStartupCommand,
   parsePiStartup,
+  parseOmpStartup,
   startupCommandRunsClaude,
   startupCommandRunsUserAgent,
 } from "./manual-agent-startup";
@@ -83,6 +84,7 @@ import {
   integrationFilesReady,
   plainAgentLaunchArgs,
   writePiIntegration,
+  writeOmpIntegration,
 } from "./agent-launch-integration";
 import { mintPaneSocketCapability } from "./agent-socket-capabilities";
 import { pretrustClaudeFolder } from "./claude-pretrust";
@@ -865,6 +867,19 @@ async function spawnWithSessionLock(
     resolvedStartup = formatManualAgentStartup(
       { runtime: "antigravity", childArgv: ["agy", ...extra, ...userArgs] }, binary, opts.shell.family,
     );
+  }
+  const ompArgs = parseOmpStartup(opts.startupCommand);
+  if (ompArgs) {
+    const binary = await resolveBinary("omp");
+    if (!binary) throw new Error("Cannot find the Oh My Pi CLI (omp).");
+    const extra = plainAgentLaunchArgs("omp", { userArgs: ompArgs });
+    if (extra.includes("--extension")) await writeOmpIntegration();
+    resolvedStartup = formatManualAgentStartup(
+      { runtime: "omp", childArgv: ["omp", ...extra, ...ompArgs] }, binary, opts.shell.family,
+    );
+    if (opts.shell.family === "pwsh" || opts.shell.family === "powershell") {
+      preparedOpts = { ...preparedOpts, env: { ...preparedOpts.env, SPARK_NO_SHELL_INTEGRATION: "1" } };
+    }
   }
   const piArgs = parsePiStartup(opts.startupCommand);
   if (piArgs) {

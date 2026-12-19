@@ -3,7 +3,7 @@ import { MACHINE_AGENTS, type MachineAgentSession, type MachineRow, type Machine
 import { makeRemotePath } from "@shared/remote";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import {
-  ANTIGRAVITY_LAUNCH_COMMAND, CLAUDE_LAUNCH_COMMAND, CODEX_LAUNCH_COMMAND, GROK_LAUNCH_COMMAND, PI_LAUNCH_COMMAND,
+  ANTIGRAVITY_LAUNCH_COMMAND, CLAUDE_LAUNCH_COMMAND, CODEX_LAUNCH_COMMAND, GROK_LAUNCH_COMMAND, OMP_LAUNCH_COMMAND, PI_LAUNCH_COMMAND,
 } from "../../workers/launch-commands";
 import WhereLaunch from "./WhereLaunch";
 import { usePreferences } from "../../preferences/usePreferences";
@@ -24,6 +24,7 @@ const LAUNCH_COMMANDS = {
   codex: CODEX_LAUNCH_COMMAND,
   grok: GROK_LAUNCH_COMMAND,
   pi: PI_LAUNCH_COMMAND,
+  omp: OMP_LAUNCH_COMMAND,
   antigravity: ANTIGRAVITY_LAUNCH_COMMAND,
 };
 const CLI_LABEL: Record<string, string> = {
@@ -31,6 +32,7 @@ const CLI_LABEL: Record<string, string> = {
   codex: "Codex",
   grok: "Grok",
   pi: "Pi",
+  omp: "Oh My Pi",
   agy: "Antigravity",
   tmux: "tmux",
 };
@@ -80,7 +82,7 @@ export default function MachinesSettings({ onClose }: { onClose?: () => void }) 
         {hydrated ? (
           <ToggleRow
             title="Keep agents running on SSH machines"
-            desc="Claude Code, Codex, Grok or Pi started on an SSH machine runs in tmux there, with the machine's own install and sign-in. It keeps working when Codara quits or loses the connection, and its pane attaches to it again when it reopens. Closing the pane stops it. Codara also asks you to confirm a machine's key before it connects the first time. Needs tmux 2.1 or newer on the machine."
+            desc="Claude Code, Codex, Grok, Pi or Oh My Pi started on an SSH machine runs in tmux there, with the machine's own install and sign-in. It keeps working when Codara quits or loses the connection, and its pane attaches to it again when it reopens. Closing the pane stops it. Codara also asks you to confirm a machine's key before it connects the first time. Needs tmux 2.1 or newer on the machine."
             {...bindToggle("machinesEnabled", preferences, setPreference)}
           />
         ) : null}

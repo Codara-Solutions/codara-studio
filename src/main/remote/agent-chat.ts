@@ -18,7 +18,7 @@ const count = (n: unknown) => Number.isSafeInteger(n) && Number(n) >= 0;
 export function remoteChat(pty: Pty, target: PaneChatTarget) {
   const { paneId, runtime } = target;
   const source = pty.remoteChatSource(paneId);
-  if (!source || !["codex", "claude", "pi", "grok"].includes(runtime)) return;
+  if (!source || !["codex", "claude", "pi", "omp", "grok"].includes(runtime)) return;
   let thread = threads.get(source);
   if (!thread) {
     thread = new RemoteChat(pty, paneId, runtime, source);

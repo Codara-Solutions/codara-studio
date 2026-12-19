@@ -35,6 +35,7 @@ const RUNTIME_NAMES: Record<GitFixAgentRuntime, string> = {
   codex: "Codex",
   grok: "Grok",
   pi: "Pi",
+  omp: "Oh My Pi",
 };
 
 export function fixAgentName(runtime: GitFixAgentRuntime): string {

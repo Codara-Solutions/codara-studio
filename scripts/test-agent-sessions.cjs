@@ -292,7 +292,7 @@ function tempDir() {
   assert.equal(sessions.piSessionModelRefusal(""), null);
   assert.equal(sessions.piSessionModelRefusal(sessions.PI_PROVIDERS_ONLY), null);
   const privatePath = path.join(tempDir(), "o'brien $HOME", "agent-session-briefs", "as-" + nativeId + ".md");
-  for (const runtime of ["grok", "pi", "antigravity"]) {
+  for (const runtime of ["grok", "pi", "omp", "antigravity"]) {
     const request = sessions.parseAgentSessionStart({ runtime, model: "test/model", effort: "high", brief: "private details" });
     assert.equal(request.runtime, runtime);
     const line = sessions.agentSessionCommand({ ...request, briefPath: privatePath, codexTrust: null });
@@ -302,7 +302,7 @@ function tempDir() {
     assert.deepEqual(parsed.childArgv, [
       runtime === "antigravity" ? "agy" : runtime,
       ...(runtime === "grok" ? ["--session-id", nativeId] : []),
-      "--model", "test/model", runtime === "pi" ? "--thinking" : "--effort", "high",
+      "--model", "test/model", runtime === "pi" || runtime === "omp" ? "--thinking" : "--effort", "high",
       runtime === "antigravity" ? "-i" : "--", "Read the file " + privatePath + " and do what it says.",
     ]);
     if (runtime === "grok") {
@@ -310,11 +310,17 @@ function tempDir() {
       assert.equal(sessions.parseDelegatedStartup(line.replace(nativeId, nativeId.replace(/1$/, "2"))), null);
     }
     if (runtime === "pi") assert.deepEqual(sessions.parsePiStartup(line), parsed.childArgv.slice(1));
+    if (runtime === "omp") assert.deepEqual(sessions.parseOmpStartup(line), parsed.childArgv.slice(1));
     assert.equal(sessions.parseDelegatedStartup(line.replace("--model", "--yolo --model")), null);
     assert.equal(sessions.parseDelegatedStartup(line + " && echo extra"), null);
     assert.throws(() => sessions.agentSessionCommand({ ...request, briefPath: privatePath + "\n" }), /safely/);
   }
   const piModel = { id: "anthropic/Team/Example@v2[1m]:free", name: "Example", provider: "anthropic", efforts: ["minimal"] };
+  assert.deepEqual(sessions.parseOmpStartup("omp --resume " + nativeId), ["--resume", nativeId]);
+  assert.deepEqual(sessions.parseOmpStartup("omp --fork " + nativeId), ["--fork", nativeId]);
+  assert.equal(sessions.parseOmpStartup("omp --resume ../outside"), null);
+  assert.equal(sessions.parseOmpStartup("omp --resume " + nativeId + " && echo extra"), null);
+  assert.equal(sessions.startupUserAgent("omp"), "omp");
   const profile = { model: "profile-model", effort: "medium" };
   assert.deepEqual(sessions.delegateStartupDefaults("codex", [], profile), profile);
   assert.deepEqual(sessions.delegateStartupDefaults("codex", ["-m", "flag-model"], profile),

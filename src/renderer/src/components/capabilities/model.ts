@@ -23,7 +23,7 @@ export type CapabilityKind = "mcp" | "skill";
 export type RuntimeColumn = AgentAssetRuntime;
 export type CliRuntime = TerminalAgentRuntime;
 
-export const CLI_RUNTIMES: CliRuntime[] = ["claude", "codex", "grok", "pi", "antigravity"];
+export const CLI_RUNTIMES: CliRuntime[] = ["claude", "codex", "grok", "pi", "omp", "antigravity"];
 export const RUNTIME_COLUMNS: RuntimeColumn[] = ["codara", ...CLI_RUNTIMES, "shared"];
 export const PAGE_SIZE = 40;
 
@@ -33,6 +33,7 @@ export const RUNTIME_LABEL: Record<RuntimeColumn, string> = {
   codex: "Codex",
   grok: "Grok",
   pi: "Pi",
+  omp: "Oh My Pi",
   antigravity: "Antigravity",
   shared: "Shared",
 };
@@ -43,6 +44,7 @@ export const CLI_LABEL: Record<CliRuntime, string> = {
   codex: "Codex CLI",
   grok: "Grok Build",
   pi: "Pi",
+  omp: "Oh My Pi",
   antigravity: "Antigravity",
 };
 
@@ -151,7 +153,7 @@ export function groupByName(items: AgentAssetInventoryItem[], kind: CapabilityKi
         kind,
         name: item.name,
         sessionKey: item.sessionKey,
-        installs: { codara: [], claude: [], codex: [], grok: [], pi: [], antigravity: [], shared: [] },
+        installs: { codara: [], claude: [], codex: [], grok: [], pi: [], omp: [], antigravity: [], shared: [] },
         any: item,
         differs: false,
       };
@@ -212,6 +214,7 @@ export function cliState(group: NameGroup, cli: CliRuntime): CliState {
       reason: parked.find((item) => item.readByNote)?.readByNote ?? `${CLI_LABEL[cli]} does not load this file.`,
     };
   }
+  if (cli === "omp") return { kind: "blocked", reason: "Manage additional tools in Oh My Pi." };
   if (group.kind === "skill" && cli === "grok") {
     return { kind: "blocked", reason: "Grok Build has no skill folder." };
   }

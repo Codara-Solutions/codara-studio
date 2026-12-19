@@ -116,7 +116,7 @@ const WINDOWS_POWERSHELL_TOOL_RE = /chcp(?:\.com)?"?\s+65001\b[\s\S]*\b(?:pwsh|p
 // npm-installed CLIs on Windows run as `node …\@scope\pkg\cli.js`.
 // Antigravity's `agy` is one native binary with no npm package: only its
 // exact name counts (runtimeFromProcessCommand).
-const PACKAGE_PATHS: Record<Exclude<AgentHibernationRuntime, "antigravity">, RegExp> = {
+const PACKAGE_PATHS: Record<Exclude<AgentHibernationRuntime, "antigravity" | "omp">, RegExp> = {
   claude: /[\\/]@anthropic-ai[\\/]claude-code[\\/]/i,
   codex: /[\\/]@openai[\\/]codex[\\/]/i,
   grok: /[\\/]@xai-official[\\/]grok[\\/]/i,
@@ -150,6 +150,7 @@ export function commandRunsAgent(command: string, runtime: AgentHibernationRunti
   // agy is a native binary: the process itself is named agy. A script that
   // only carries the name (`node tools/agy.js`) is some other program.
   if (runtime === "antigravity") return executableName(command).replace(/\.exe$/, "") === "agy";
+  if (runtime === "omp") return runtimeFromProcessCommand(normalized) === "omp";
   if (runtimeFromProcessCommand(normalized) === runtime) return true;
   if (runtime !== "pi" && commandRunsNativeCli(runtime, normalized)) return true;
   const name = executableName(command).replace(/\.exe$/, "");

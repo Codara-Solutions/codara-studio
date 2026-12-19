@@ -103,6 +103,7 @@ function runtimeOf(client: string | undefined): AgentBoardRuntime | null {
   if (name.includes("codex")) return "codex";
   if (name.includes("grok")) return "grok";
   if (name === "agy" || name.includes("antigravity")) return "antigravity";
+  if (name === "omp") return "omp";
   if (name === "pi" || name.startsWith("pi-")) return "pi";
   if (name === "cora") return "cora";
   return null;

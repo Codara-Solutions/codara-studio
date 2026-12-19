@@ -10,7 +10,7 @@ function worker(command: string) {
   const program = words[0].split("/").pop() ?? "";
   const script = /^(node(js)?|python3?|bun)$/.test(program);
   const cli = (words[script ? 1 : 0] ?? "").split("/").pop() ?? "";
-  if (!/^(?:claude(?:-bare)?|codex(?:-(?:x86_64|aarch64)-[\w-]+)?|grok|pi|agy)(?:\.[cm]?js)?$/.test(cli)) return;
+  if (!/^(?:claude(?:-bare)?|codex(?:-(?:x86_64|aarch64)-[\w-]+)?|grok|pi|omp|agy)(?:\.[cm]?js)?$/.test(cli)) return;
   const runtime = runtimeFromProcessCommand(cli);
   const args = words.slice(script ? 2 : 1);
   if (!runtime || args.some(arg => ["-h", "--help", "--version"].includes(arg))) return;
@@ -18,6 +18,7 @@ function worker(command: string) {
   switch (runtime) {
     case "claude": if (!printing && cli !== "claude-bare") return; break;
     case "codex": if (!["exec", "e", "review"].includes(args[0])) return; break;
+    case "omp":
     case "pi": if (!printing) return; break;
     case "grok": if (!printing && !args.includes("--single")) return; break;
     case "antigravity": if (!printing && !args.includes("--output-format")) return; break;

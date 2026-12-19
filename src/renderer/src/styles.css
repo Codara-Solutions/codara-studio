@@ -45,6 +45,7 @@
   --agent-claude: oklch(0.76 0.16 52);
   --agent-codex: oklch(0.74 0.13 175);
   --agent-grok: oklch(0.82 0.18 128);
+  --agent-omp: oklch(0.82 0.13 77);
   --agent-pi: oklch(0.74 0.14 300);
   --agent-antigravity: oklch(0.72 0.13 255);
 
@@ -706,6 +707,7 @@
   --agent-claude: oklch(0.58 0.17 50);
   --agent-codex: oklch(0.50 0.13 175);
   --agent-grok: oklch(0.48 0.16 128);
+  --agent-omp: oklch(0.48 0.11 65);
   --agent-pi: oklch(0.50 0.15 300);
   --agent-antigravity: oklch(0.50 0.15 255);
 }

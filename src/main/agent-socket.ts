@@ -1440,6 +1440,7 @@ const AGENT_NOTIFY_LABELS: Record<string, string> = {
   codex: "Codex",
   grok: "Grok",
   pi: "Pi",
+  omp: "Oh My Pi",
 };
 
 // An agent's own "I finished" or "I need you". It shares the pane's sourceKey
@@ -2289,7 +2290,7 @@ async function sessionTranscript(record: AgentSessionRecord) {
   if (!nativeId) return [];
   const { paneTranscript } = await import("./pane-chat-messages");
   const transcript = await paneTranscript(paneId, runtime, nativeId, true);
-  return transcript?.complete && (runtime !== "pi" || transcript.piFinal) ? transcript.messages : [];
+  return transcript?.complete && ((runtime !== "pi" && runtime !== "omp") || transcript.piFinal) ? transcript.messages : [];
 }
 
 async function handleReviewFindings(params: Record<string, unknown>, id: JsonRpcId): Promise<JsonRpcResponse> {
@@ -4903,9 +4904,10 @@ function handleOrchestratorSpawnTerminals(
       terminal.runtime !== "claude" &&
       terminal.runtime !== "codex" &&
       terminal.runtime !== "grok" &&
-      terminal.runtime !== "pi"
+      terminal.runtime !== "pi" &&
+      terminal.runtime !== "omp"
     ) {
-      return errorResponse(id, ERR_INVALID_PARAMS, "terminal runtime must be claude, codex, grok, or pi");
+      return errorResponse(id, ERR_INVALID_PARAMS, "terminal runtime must be claude, codex, grok, pi, or omp");
     }
     if (
       typeof terminal.count !== "number" ||

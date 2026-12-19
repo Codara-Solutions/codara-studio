@@ -7,7 +7,7 @@
 import type { PublicAgentRuntime } from "./agent-patterns";
 import type { RuntimeState } from "./types";
 
-export const AGENT_SESSION_RUNTIMES = ["claude", "codex", "grok", "pi", "antigravity"] as const;
+export const AGENT_SESSION_RUNTIMES = ["claude", "codex", "grok", "pi", "omp", "antigravity"] as const;
 export type AgentSessionRuntime = (typeof AGENT_SESSION_RUNTIMES)[number];
 
 export const AGENT_SESSION_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
@@ -15,7 +15,7 @@ export const AGENT_SESSION_EFFORTS = ["low", "medium", "high", "xhigh", "max"] a
 // The session command is a shell line. Even quoted, a leading dash would
 // read as a flag. Pi's provider-qualified IDs can include @ and brackets.
 export function validSessionModel(runtime: AgentSessionRuntime, model: string): boolean {
-  if (runtime === "pi") return /^[a-z0-9][a-z0-9._/@+:\[\]-]{0,199}$/i.test(model);
+  if (runtime === "pi" || runtime === "omp") return /^[a-z0-9][a-z0-9._/@+:\[\]-]{0,199}$/i.test(model);
   return /^[A-Za-z0-9][A-Za-z0-9._:/+[\]-]{0,127}$/.test(model) &&
     (runtime === "claude" || runtime === "codex" || !/[\[\]]/.test(model));
 }
@@ -126,7 +126,7 @@ export function agentSessionState(
   const answered = record.turnEndedAt !== null && record.turnEndedAt >= record.promptAt;
   const ended = (): AgentSessionState => {
     if (record.failure) return { status: "failed", detail: record.failure };
-    const noReply = !record.finalMessage && ["grok", "pi", "antigravity"].includes(record.runtime);
+    const noReply = !record.finalMessage && ["grok", "pi", "omp", "antigravity"].includes(record.runtime);
     return { status: "finished", detail: noReply ? "No final message was captured. Read the session's tab." : null };
   };
   if (!live) {

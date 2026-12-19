@@ -76,6 +76,13 @@ async function main() {
   assert.deepEqual(await read("grok"), { model: "grok-build" });
   write(path.join(home, ".gemini/antigravity-cli/settings.json"), { model: "Gemini Neon (High)" });
   assert.deepEqual(await read("antigravity"), { model: "Gemini Neon (High)", effort: "high" });
+  delete process.env.OMP_PROFILE;
+  delete process.env.PI_PROFILE;
+  const ompConfig = path.join(process.env.PI_CODING_AGENT_DIR, "config.yaml");
+  write(ompConfig, "modelRoles:\n  default: local/fast\ndefaultThinkingLevel: minimal\n");
+  assert.deepEqual(await read("omp"), { model: "local/fast", effort: "minimal" });
+  write(path.join(path.dirname(ompConfig), "config.yml"), "malformed: [");
+  assert.deepEqual(await read("omp"), {});
   write(path.join(process.env.PI_CODING_AGENT_DIR, "settings.json"), {
     defaultModel: "fast", defaultProvider: "local", defaultThinkingLevel: "medium", modelThinkingLevels: { "local/fast": "minimal" },
   });
