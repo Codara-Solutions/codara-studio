@@ -30,6 +30,22 @@ Use the shared motion tokens for controls and popovers. Drawers enter from
 their own side and menus open from their trigger. With reduced motion,
 selection and positioning are immediate and the drop slot stays visible.
 
+## File preview backgrounds and spreadsheet cells (2026-12-18)
+
+View > Background sets one reading surface across Markdown, CSV and workbook
+previews. Paper is the default, with warm white pages, soft horizontal
+rules and more space between rows. Theme follows Studio and Charcoal gives
+the document a dark background. Leave the toolbar, editor and Chat alone.
+Keep the Markdown reading style independent.
+
+Show the selected cell's address and full value below the grid. In a
+workbook, the arrow keys move the selection, Enter focuses the full value
+for scrolling and Escape returns to the grid. Keep the rows fixed in
+height and lightly shade alternate rows. Drag the right
+edge of a column or use its left and right arrow keys to resize. Double-click
+or press Enter on the edge to reset. Each sheet keeps its own widths until
+the workbook reloads. These actions leave the workbook untouched.
+
 ## Markdown reader (2026-12-14)
 
 Use View > Reading style in a Markdown preview to choose one style across
