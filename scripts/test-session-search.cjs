@@ -282,9 +282,9 @@ async function helperTests(m) {
     assert.equal(m.relativeAge(Date.now() - 3 * 3_600_000, Date.now()), "3h ago");
     const prefs = m.normalizeSessionSearchPreferences({ enabled: false, agents: ["codex", "nope"], agentToolScope: "everything" });
     assert.equal(prefs.enabled, false);
-    assert.deepEqual(prefs.agents, ["codex", "antigravity"], "a list saved before Antigravity existed never turned it off");
+    assert.deepEqual(prefs.agents, ["codex", "antigravity", "omp"], "new agents start enabled for an older saved list");
     const known = m.normalizeSessionSearchPreferences({ agents: ["codex", "cora"], knownAgents: [...m.SESSION_SEARCH_AGENTS, "cora"] });
-    assert.deepEqual(known.knownAgents, ["claude", "codex", "grok", "pi", "antigravity"]);
+    assert.deepEqual(known.knownAgents, ["claude", "codex", "grok", "pi", "antigravity", "omp"]);
     assert.equal(m.parseSessionKey("cora:run-abc"), null);
     assert.equal(m.isSessionLabelKey("cora:run-abc"), false);
     assert.deepEqual(known.agents, ["codex"], "once the list could name it, leaving it out turns it off");

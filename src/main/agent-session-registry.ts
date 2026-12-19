@@ -24,7 +24,7 @@ import { LONGEST_CRON_HOLD_MS, type SavedCronHold } from "./agent-scheduled-work
 
 export interface SessionStartRecord {
   paneId: string;
-  runtime: "claude" | "codex" | "pi";
+  runtime: "claude" | "codex" | "pi" | "omp";
   nativeCodexProfileId?: string;
   /** Process-confirmed presence, retained through app shutdown. */
   active?: boolean;
@@ -95,7 +95,7 @@ function isValidRecord(rec: unknown): rec is SessionStartRecord {
     r.paneId.length > 0 &&
     typeof r.sessionId === "string" &&
     /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(r.sessionId) &&
-    (r.runtime === "claude" || r.runtime === "codex" || r.runtime === "pi") &&
+    (r.runtime === "claude" || r.runtime === "codex" || r.runtime === "pi" || r.runtime === "omp") &&
     (r.active === undefined || typeof r.active === "boolean") &&
     typeof r.timestamp === "string"
   );

@@ -382,7 +382,7 @@ export class CatchUpStore {
     if (!source || source.workspaceId !== workspaceId || source.runtime !== runtime) return false;
     // Without a process session registry, require both the verified caller's
     // pane and its live layout binding, never an old pane on disk.
-    if (sessionId ? source.sessionId !== sessionId : !binding || (runtime !== "grok" && runtime !== "pi" && runtime !== "antigravity")) return false;
+    if (sessionId ? source.sessionId !== sessionId : !binding || (runtime !== "grok" && runtime !== "pi" && runtime !== "omp" && runtime !== "antigravity")) return false;
     if (pane && (pane.sessionId !== source.sessionId || pane.runtime !== runtime || pane.workspaceId !== workspaceId)) return false;
     if (!content && !pane?.pin) return true;
     if (content && pane?.pin && content.kind === pane.pin.kind && content.text === pane.pin.text && content.copy === pane.pin.copy) return true;
@@ -653,7 +653,7 @@ export class CatchUpStore {
     const result = projectTranscript(before, transcript,
       (at) => ({ ...emptyCatchUpPane(paneId, workspaceId, tabId, tabTitle, at), runtime, sessionId, sessionSince: at }),
       (pane, text, at) => this.answer(pane, text, at),
-      this.now() - MAX_AGE_MS, runtime === "pi" || runtime === "grok");
+      this.now() - MAX_AGE_MS, runtime === "pi" || runtime === "omp" || runtime === "grok");
     if (!result) return;
     if (result.rewind && before) {
       this.dropRecord(before);

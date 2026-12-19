@@ -927,6 +927,7 @@ async function installMcpAssetToRuntime(
   asset: ParsedAssetId,
   target: TerminalAgentRuntime,
 ): Promise<AgentAssetInstallResult> {
+  if (target === "omp") return { ok: false, installed: [], error: "Manage additional MCP servers in Oh My Pi." };
   const source = readMcpServerByName(asset.path, asset.name, asset.project);
   if (!source) {
     return {

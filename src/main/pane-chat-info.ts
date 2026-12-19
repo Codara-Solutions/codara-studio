@@ -124,9 +124,11 @@ async function grokSummary(path: string, sessionId: string, size: number): Promi
 }
 
 async function readInfo(
-  path: string, runtime: Source, sessionId: string, size: number, parents: Parents,
+  path: string, source: Source, sessionId: string, size: number, parents: Parents,
   budget: number, endOrdinal?: number, expanded = false,
 ): Promise<PaneChatInfo | null> {
+  const omp = source === "omp";
+  const runtime = omp ? "pi" : source;
   if (runtime === "grok-summary") return grokSummary(path, sessionId, size);
   const state = initialTranscriptState();
   const entries: Observation[] = [];
@@ -144,6 +146,7 @@ async function readInfo(
     await readJsonlLines(path, 0, {
       end: Math.min(size, 8 * READ_LIMIT), maxLineBytes: 8 * READ_LIMIT,
       onLine(line) {
+        if (omp && object(JSON.parse(line))?.type === "title") return;
         transcriptEntry(line, runtime, state);
         return false;
       },
@@ -216,7 +219,7 @@ async function readInfo(
         entries.length = 0;
         reset = true;
       }
-      const entry = transcriptLink(runtime, row);
+      const entry = transcriptLink(omp ? "omp" : runtime, row);
       const observation = assistant(runtime, row);
       if (entry.id || Object.keys(observation).length) entries.push({ ...entry, info: observation });
     },
@@ -224,7 +227,7 @@ async function readInfo(
   if (state.rejected || (runtime === "codex" || state.sessionId) && state.sessionId !== sessionId) return null;
   if (endOrdinal !== undefined && lastOrdinal !== endOrdinal - 1) {
     if (start && !expanded && budget > tail && lastOrdinal === undefined) {
-      return readInfo(path, runtime, sessionId, size, parents, budget, endOrdinal, true);
+      return readInfo(path, source, sessionId, size, parents, budget, endOrdinal, true);
     }
     return null;
   }
@@ -241,7 +244,7 @@ async function readInfo(
   // Codex continuation. A rewind invalidates earlier counts even then.
   if (budget && !reset && !info.usageScope && runtime !== "grok") {
     if (start && !expanded && budget > tail) {
-      return readInfo(path, runtime, sessionId, size, parents, budget, endOrdinal, true);
+      return readInfo(path, source, sessionId, size, parents, budget, endOrdinal, true);
     }
     if (!start && base && budget > size && parents.size < 8 && state.sessionId === sessionId) {
       const parent = await codexHistoryParent(path, sessionId, base);

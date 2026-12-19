@@ -5,7 +5,7 @@
 // follow the workspace accent. Pi's mark is a plain pi glyph and
 // Antigravity's a plain arch, not Google's logo.
 
-export type BrandRuntime = "claude" | "codex" | "grok" | "pi" | "antigravity";
+export type BrandRuntime = "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity";
 
 export function ClaudeMark({ size = 14 }: { size?: number }) {
   return (
@@ -67,6 +67,16 @@ export function PiMark({ size = 14 }: { size?: number }) {
   );
 }
 
+export function OhMyPiMark({ size = 14 }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden focusable="false">
+      <circle cx="12" cy="12" r="10" />
+      <path d="M6.5 9h11M10 9l-1 7m5-7v6q0 1.5 2 1.5" />
+    </svg>
+  );
+}
+
 export function AntigravityMark({ size = 14 }: { size?: number }) {
   return (
     <svg
@@ -91,6 +101,7 @@ export function RuntimeMark({
 }) {
   if (runtime === "codex") return <CodexMark size={size} />;
   if (runtime === "grok") return <GrokMark size={size} />;
+  if (runtime === "omp") return <OhMyPiMark size={size} />;
   if (runtime === "pi") return <PiMark size={size} />;
   if (runtime === "antigravity") return <AntigravityMark size={size} />;
   return <ClaudeMark size={size} />;

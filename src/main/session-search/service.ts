@@ -139,6 +139,8 @@ export async function resolveSessionRoots(): Promise<SessionSourceRoot[]> {
   }
   const { piAgentDir } = await import("../pi-session-tracker");
   candidates.push({ agent: "pi", dir: join(piAgentDir(), "sessions") });
+  const { ompSessionsDir } = await import("../omp-session-paths");
+  candidates.push({ agent: "omp", dir: ompSessionsDir() });
   // The folder of agy's summary database; the index reads that one file.
   candidates.push({ agent: "antigravity", dir: antigravityCliDir() });
 

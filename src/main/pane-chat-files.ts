@@ -131,7 +131,7 @@ function messageEvents(runtime: PublicAgentRuntime, row: Row): PaneEditEvent[] {
   }
   const message = row.message;
   if (!record(message)) return [];
-  const pi = runtime === "pi" && row.type === "message";
+  const pi = (runtime === "pi" || runtime === "omp") && row.type === "message";
   if (pi && message.role === "toolResult" && validId(message.toolCallId)) {
     const ok = message.isError === false;
     const event: PaneEditEvent = { id: message.toolCallId, kind: "result", ok };

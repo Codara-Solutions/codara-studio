@@ -538,7 +538,7 @@ function Highlighted({ text, indices }: { text: string; indices: number[] }) {
   return <>{parts}</>;
 }
 
-const BRAND_RUNTIMES = new Set<string>(["claude", "codex", "grok", "pi", "antigravity"]);
+const BRAND_RUNTIMES = new Set<string>(["claude", "codex", "grok", "pi", "omp", "antigravity"]);
 
 function EntryIcon({ entry }: { entry: JumpEntry }) {
   switch (entry.kind) {

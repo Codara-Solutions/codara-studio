@@ -747,12 +747,20 @@ check(
   null,
 );
 check("pi command line", ap.runtimeFromCommandLine("pi"), "pi");
+check("Oh My Pi launch", ap.runtimeFromCommandLine("omp --resume abc"), "omp");
+check("Oh My Pi terminal hello", ap.sniffRuntime('\x1b_tsp;q;{"q":"hello","v":[1],"app":"omp","ver":"19.8.4"}\x1b\\'), "omp");
+check("Oh My Pi help text does not arm a pane", ap.sniffRuntime("Oh My Pi v19.8.4"), null);
+check("Oh My Pi working row", ap.classifyTail("omp", " ⎋ Working…"), "working");
+check("Oh My Pi permission dialog", ap.classifyTail("omp", "Allow once\r\nAlways for this session\r\nDeny"), "blocked");
+check("Oh My Pi signed-out status band", ap.agentUiPresent("omp", " π > ⬢ no-model > ◫ 0/? ⟲"), true);
 check("pi command line with flags", ap.sniffOsc633CommandRuntime("\x1b]633;E;pi --session 01a0d846\x07"), "pi");
 check("npx pi package", ap.runtimeFromCommandLine("npx @earendil-works/pi-coding-agent"), "pi");
 check("`echo pi` is not a Pi launch", ap.runtimeFromCommandLine("echo pi"), null);
 check("`pip install` is not a Pi launch", ap.runtimeFromCommandLine("pip install requests"), null);
 // Pi's own OSC 133 zones (BEL) must not read as the shell prompt returning.
 const PI_ZONE = "\x1b]133;A\x07 please be slow \x1b]133;B\x07\x1b]133;C\x07";
+check("Oh My Pi prompt zones keep the pane armed", ap.promptMarkerPattern("omp").test(PI_ZONE + "\x1b]133;D;0\x07"), false);
+check("Oh My Pi returns to the shell", ap.promptMarkerPattern("omp").test("\x1b]633;A\x07"), true);
 check("default markers treat a BEL 133;A as prompt", ap.promptMarkerPattern("claude").test(PI_ZONE), true);
 check("pi ignores its own BEL-terminated 133 zones", ap.promptMarkerPattern("pi").test(PI_ZONE), false);
 check("pi sees the zsh prompt (ST 133;A)", ap.promptMarkerPattern("pi").test("\x1b]133;D;0\x1b\\\x1b]133;A\x1b\\"), true);
@@ -780,6 +788,10 @@ for (const [command, expected] of [
   ["node /opt/homebrew/bin/pi --session abc", "pi"],
   ["pi-hole status", null],
   ["pip install requests", null],
+  ["/tmp/fake-home/bin/omp --model example", "omp"],
+  ["bun /tmp/fake-home/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js", "omp"],
+  ["node unrelated.js omp", null],
+  ["bash -lc omp", null],
   // Antigravity is one native binary named agy.
   ["/home/u/.local/bin/agy --continue", "antigravity"],
   ["agy", "antigravity"],

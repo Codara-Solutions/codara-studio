@@ -2226,7 +2226,7 @@ export type AgentRuntimeKind = AgentFamilyRuntime;
 // An agent CLI a terminal pane can run and Codara tracks: the account
 // families plus Pi and Antigravity, which a pane runs as the user's own `pi`
 // or `agy` with no Codara account behind it.
-export type TerminalAgentRuntime = AgentFamilyRuntime | "pi" | "antigravity";
+export type TerminalAgentRuntime = AgentFamilyRuntime | "pi" | "omp" | "antigravity";
 
 export type WorkerSessionRuntime = WorkerSessionFamily;
 
@@ -2607,7 +2607,7 @@ export interface AgentAssetInstallResult {
 // third-party MCPs the user wires up — with per-runtime install controls.
 
 export type SparkBuiltinMcpId = "codara-studio";
-export type SparkBuiltinRuntime = SparkBuiltinFamily | "pi" | "antigravity";
+export type SparkBuiltinRuntime = SparkBuiltinFamily | "pi" | "omp" | "antigravity";
 
 // Per-runtime install state for a built-in:
 //  - "installed":    a Codara-managed entry is present (we can uninstall it).
@@ -2644,6 +2644,7 @@ export interface SparkBuiltinMcpStatus {
   codex: SparkBuiltinRuntimeStatus;
   grok: SparkBuiltinRuntimeStatus;
   pi: SparkBuiltinRuntimeStatus;
+  omp: SparkBuiltinRuntimeStatus;
   antigravity: SparkBuiltinRuntimeStatus;
 }
 

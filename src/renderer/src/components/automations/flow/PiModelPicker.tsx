@@ -3,26 +3,28 @@ import { piModelLabel, piProviderLabel } from "@shared/pi-provider-label";
 import type { PiAutomationModel } from "@shared/types";
 import AnchoredMenu from "../../chat/composer/AnchoredMenu";
 
-export function usePiCatalog(enabled: boolean) {
-  const [models, setModels] = useState<PiAutomationModel[]>();
+export function usePiCatalog(enabled: boolean, runtime: "pi" | "omp" = "pi") {
+  const [catalog, setCatalog] = useState<{ runtime: typeof runtime; models: PiAutomationModel[] }>();
+  const models = catalog?.runtime === runtime ? catalog.models : undefined;
   const [error, setError] = useState("");
   const [revision, refresh] = React.useReducer((n: number) => n + 1, 0);
   useEffect(() => {
-    setModels(undefined);
+    setCatalog(undefined);
     setError("");
     if (!enabled) return;
     let cancelled = false;
-    const accounts = window.spark.nativeCliAccounts.onChanged(refresh);
-    const preferences = window.spark.preferences.onChanged(({ key }) => {
+    const accounts = runtime === "pi" && window.spark.nativeCliAccounts.onChanged(refresh);
+    const preferences = runtime === "pi" && window.spark.preferences.onChanged(({ key }) => {
       if (key === "piSessionProfileId") refresh();
     });
-    void window.spark.piProviders.automationModels().then((rows) => {
-      if (!cancelled) setModels(rows.sort((a, b) => a.provider.localeCompare(b.provider) || a.name.localeCompare(b.name)));
+    const load = runtime === "omp" ? window.spark.omp.models() : window.spark.piProviders.automationModels();
+    void load.then((rows) => {
+      if (!cancelled) setCatalog({ runtime, models: rows.sort((a, b) => a.provider.localeCompare(b.provider) || a.name.localeCompare(b.name)) });
     }, () => {
-      if (!cancelled) setError("Couldn’t load Pi models. Check that Pi is installed and review Settings → Accounts.");
+      if (!cancelled) setError(runtime === "omp" ? "Couldn’t load Oh My Pi models. Check the omp installation and its provider sign-in." : "Couldn’t load Pi models. Check that Pi is installed and review Settings → Accounts.");
     });
-    return () => { cancelled = true; accounts(); preferences(); };
-  }, [enabled, revision]);
+    return () => { cancelled = true; if (accounts) accounts(); if (preferences) preferences(); };
+  }, [enabled, revision, runtime]);
   return { models, error, refresh };
 }
 
@@ -42,12 +44,14 @@ export function PiGoogleHint({ models, query, close }: {
   </div>;
 }
 
-export function PiModelPicker({ models, selected, model, onSelect }: {
+export function PiModelPicker({ models, selected, model, onSelect, runtime = "pi" }: {
+  runtime?: "pi" | "omp";
   models: PiAutomationModel[];
   selected?: PiAutomationModel;
   model: string;
   onSelect: (row: PiAutomationModel) => void;
 }) {
+  const name = runtime === "omp" ? "Oh My Pi" : "Pi";
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -65,12 +69,12 @@ export function PiModelPicker({ models, selected, model, onSelect }: {
         title={selected?.id ?? model} onClick={() => { setOpen(!open); setQuery(""); }}>
         {selected?.name ?? (model ? model + " (unavailable)" : "Choose model")}
       </button>
-      <AnchoredMenu anchorRef={ref} open={open} placement="below" role="dialog" ariaLabel="Choose a Pi model"
+      <AnchoredMenu anchorRef={ref} open={open} placement="below" role="dialog" ariaLabel={`Choose a ${name} model`}
         className="spark-menu automation-models" onClose={(reason) => {
           setOpen(false);
           if (reason === "escape") ref.current?.focus();
         }}>
-        <input data-menu-autofocus="" aria-label="Search Pi models" className="spark-input"
+        <input data-menu-autofocus="" aria-label={`Search ${name} models`} className="spark-input"
           placeholder="Search models or providers" value={query} onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.nativeEvent.isComposing && matches.length) {
@@ -79,7 +83,7 @@ export function PiModelPicker({ models, selected, model, onSelect }: {
               choose(matches[0]);
             }
           }} />
-        <div role="listbox" aria-label="Pi models">
+        <div role="listbox" aria-label={`${name} models`}>
           {!matches.length && <div className="automation-quiet">No matching models</div>}
           {matches.map((row, i) => (
             <React.Fragment key={row.id}>
@@ -93,7 +97,7 @@ export function PiModelPicker({ models, selected, model, onSelect }: {
             </React.Fragment>
           ))}
         </div>
-        <PiGoogleHint models={models} query={query} close={() => setOpen(false)} />
+        {runtime === "pi" && <PiGoogleHint models={models} query={query} close={() => setOpen(false)} />}
       </AnchoredMenu>
     </>
   );

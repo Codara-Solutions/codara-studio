@@ -80,6 +80,7 @@ import {
   CLAUDE_LAUNCH_COMMAND,
   CODEX_LAUNCH_COMMAND,
   GROK_LAUNCH_COMMAND,
+  OMP_LAUNCH_COMMAND,
   PI_LAUNCH_COMMAND,
   workerSessionsRuntime,
 } from "../workers/launch-commands";
@@ -2925,6 +2926,14 @@ const AddPaneMenu = React.forwardRef<
       glyph: <RuntimeGlyph runtime="pi" />,
     },
     {
+      kind: "omp",
+      title: "Oh My Pi agent",
+      hint: "agent",
+      command: OMP_LAUNCH_COMMAND,
+      accent: "omp",
+      glyph: <RuntimeGlyph runtime="omp" />,
+    },
+    {
       kind: "antigravity",
       title: "Antigravity agent",
       hint: "agent",
@@ -3205,7 +3214,7 @@ interface ChipTone {
 }
 
 function workerBrandColor(worker: TerminalLeafWorker): string {
-  if (worker.runtime === "pi" || worker.runtime === "antigravity") return agentBrandColor(worker.runtime);
+  if (worker.runtime === "pi" || worker.runtime === "omp" || worker.runtime === "antigravity") return agentBrandColor(worker.runtime);
   const runtime = agentBrandRuntime(worker.runtime);
   return runtime ? agentBrandColor(runtime) : "var(--accent)";
 }
@@ -3402,6 +3411,7 @@ function WorkerPaneHeader({
         ? "Codex"
         : worker.runtime === "grok"
           ? "Grok"
+          : worker.runtime === "omp" ? "Oh My Pi"
           : worker.runtime === "antigravity"
             ? "Antigravity"
             : null;

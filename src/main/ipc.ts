@@ -131,6 +131,7 @@ import {
   resolveNewNativeGrokProfile,
 } from "./orchestration/native-grok-profile-runtime";
 import { latestSessionStart } from "./agent-session-registry";
+import { findOmpSessionFile } from "./omp-session-tracker";
 import { findPiSessionFile } from "./pi-session-tracker";
 import { parseManualAgentStartupCommand, startupCommandRunsUserAgent } from "./manual-agent-startup";
 import { workspaceProjectPolicyModeForTerminalCwd } from "./orchestration/project-policy";
@@ -1430,13 +1431,14 @@ export function registerIpc(): void {
     if (result.canceled || result.filePaths.length === 0) return null;
     return result.filePaths[0];
   });
+  handle("omp:models", async () => (await import("./orchestration/omp-models")).listOmpModels());
   handle("agents:builtins", async () => {
     const [{ getSparkBuiltinStatus }, runtimes, { resolveBinary }] = await Promise.all([
       mcpInstaller,
       detectAgentRuntimes(false),
       import("./binary-resolver"),
     ]);
-    const [pi, agy] = await Promise.all([resolveBinary("pi"), resolveBinary("agy")]);
+    const [pi, omp, agy] = await Promise.all([resolveBinary("pi"), resolveBinary("omp"), resolveBinary("agy")]);
     const isAvailable = (kind: "claude" | "codex" | "grok") =>
       runtimes.some((r) => r.kind === kind && r.installed);
     return getSparkBuiltinStatus({
@@ -1444,6 +1446,7 @@ export function registerIpc(): void {
       codexRuntimeAvailable: isAvailable("codex"),
       grokRuntimeAvailable: isAvailable("grok"),
       piRuntimeAvailable: Boolean(pi),
+      ompRuntimeAvailable: Boolean(omp),
       antigravityRuntimeAvailable: Boolean(agy),
     });
   });
@@ -3678,7 +3681,7 @@ export function registerIpc(): void {
     async (
       _e,
       args: {
-        runtime: "claude" | "codex" | "grok" | "pi" | "antigravity";
+        runtime: "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity";
         sessionId: string;
         cwd: string;
         transcriptPath?: string;
@@ -3705,6 +3708,10 @@ export function registerIpc(): void {
         const conversations = currentAntigravityConversations();
         if (!conversations) throw new Error("agy's conversation list could not be read");
         return conversations.some((item) => item.id === args.sessionId) ? { exists: true, resumable: true } : { exists: false };
+      }
+      if (args.runtime === "omp") {
+        const path = await findOmpSessionFile(args.cwd, args.sessionId);
+        return path ? { exists: true, resumable: true, transcriptPath: path } : { exists: false };
       }
       if (args.runtime === "pi") {
         // `pi --session <id>` looks the id up in the pane's cwd. Pi writes a

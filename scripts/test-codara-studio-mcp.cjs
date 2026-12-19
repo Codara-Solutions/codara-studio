@@ -492,7 +492,7 @@ function sortedEqual(actual, expected, label) {
     const spawnTerminals = execute.definitions.find((tool) => tool.name === "codara_spawn_terminals");
     assert.deepStrictEqual(
       spawnTerminals?.inputSchema.properties.terminals.items.properties.runtime.enum,
-      ["claude", "codex", "grok", "pi"],
+      ["claude", "codex", "grok", "pi", "omp"],
       "codara_spawn_terminals must offer every agent the + menu opens",
     );
     const complete = execute.definitions.find((tool) => tool.name === "codara_complete");
@@ -635,7 +635,7 @@ function sortedEqual(actual, expected, label) {
       ["harness", "model", "effort", "timeoutMinutes"],
       "worker schema property set mismatch",
     );
-    sortedEqual(workerSchema.properties.harness.enum, ["claude", "codex", "grok", "pi", "antigravity"], "harness choices");
+    sortedEqual(workerSchema.properties.harness.enum, ["claude", "codex", "grok", "pi", "omp", "antigravity"], "harness choices");
     assert.deepStrictEqual(
       workerSchema.properties.effort.enum,
       ["minimal", "low", "medium", "high", "xhigh", "max"],
@@ -721,7 +721,7 @@ function sortedEqual(actual, expected, label) {
     assert.match(delegate.description, /parent’s subagent list/);
     assert.match(delegate.inputSchema.properties.workspace.description, /inherit the current agent’s folder/);
     assert.deepEqual(delegate.inputSchema.properties.runtime.enum,
-      ["claude", "codex", "grok", "pi", "antigravity"]);
+      ["claude", "codex", "grok", "pi", "omp", "antigravity"]);
     assert.strictEqual(byName(studio, "codara_terminal_read").annotations.readOnlyHint, true);
     assert.equal(byName(studio, "codara_session_inbox").annotations.destructiveHint, false);
     const inboxArgs = byName(studio, "codara_session_inbox").inputSchema.properties;

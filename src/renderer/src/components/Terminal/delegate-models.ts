@@ -23,7 +23,7 @@ export function delegateStartupDefaults(
     const value = () => equals < 0 ? argv[++i] ?? "" : arg.slice(equals + 1);
     if (flag === "--model" || runtime === "codex" && flag === "-m" || runtime === "antigravity" && flag === "-model") {
       model = value();
-    } else if (runtime !== "codex" && flag === (runtime === "pi" ? "--thinking" : "--effort") ||
+    } else if (runtime !== "codex" && flag === (runtime === "pi" || runtime === "omp" ? "--thinking" : "--effort") ||
       runtime === "antigravity" && flag === "-effort") {
       effort = value();
     } else if (runtime === "codex" && (flag === "-c" || flag === "--config")) {
@@ -40,7 +40,7 @@ export function delegateStartupDefaults(
 }
 
 export function nativeDelegateModels(
-  runtime: Exclude<AgentSessionRuntime, "pi">, catalog: WorkerCatalogModel[], antigravity: AntigravityModel[],
+  runtime: Exclude<AgentSessionRuntime, "pi" | "omp">, catalog: WorkerCatalogModel[], antigravity: AntigravityModel[],
 ): PiAutomationModel[] {
   const efforts = harnessEfforts(runtime);
   if (runtime === "antigravity") {
@@ -65,6 +65,6 @@ export function delegateMatches(runtime: AgentSessionRuntime, models: PiAutomati
     const text = [row.id, row.name, piProviderLabel(row.provider)].join(" ").toLowerCase();
     return terms.every(term => text.includes(term));
   });
-  const custom = runtime !== "pi" && validSessionModel(runtime, id) && !matches.some(row => row.id.toLowerCase() === id.toLowerCase());
+  const custom = runtime !== "pi" && runtime !== "omp" && validSessionModel(runtime, id) && !matches.some(row => row.id.toLowerCase() === id.toLowerCase());
   return { matches, custom };
 }

@@ -304,7 +304,7 @@ function isMissingIpcHandlerError(err: unknown, channel: string): boolean {
 // local so the preload stays free of main-process imports.
 interface AgentSessionStartRecord {
   paneId: string;
-  runtime: "claude" | "codex" | "pi";
+  runtime: "claude" | "codex" | "pi" | "omp";
   nativeClaudeProfileId?: string;
   nativeCodexProfileId?: string;
   active?: boolean;
@@ -456,6 +456,9 @@ const api = {
       ipcRenderer.invoke("pi-models:catalog", { force }).catch(() => []),
     onRuntimeInstallEvent: (handler: (event: PiRuntimeInstallEvent) => void) =>
       onPayload("pi-runtime:install-event", handler),
+  },
+  omp: {
+    models: (): Promise<PiAutomationModel[]> => ipcRenderer.invoke("omp:models"),
   },
   piProviders: {
     automationModels: (): Promise<PiAutomationModel[]> => ipcRenderer.invoke("pi-providers:automation-models"),
@@ -1347,7 +1350,7 @@ const api = {
     // (has a real user message; stillborn transcripts make `--resume` refuse)
     // — before resuming it.
     probe: (args: {
-      runtime: "claude" | "codex" | "grok" | "pi" | "antigravity";
+      runtime: "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity";
       sessionId: string;
       cwd: string;
       transcriptPath?: string;
@@ -1405,7 +1408,7 @@ const api = {
         tabTitle: string;
         excluded: boolean;
         catchUpSession?: import("@shared/catch-up").CatchUpSession | null;
-        runtimeHint?: "claude" | "codex" | "grok" | "pi" | "antigravity" | null;
+        runtimeHint?: "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity" | null;
       }>;
     }): Promise<TerminalAgentStatePayload[]> => ipcRenderer.invoke("terminalNotify:sync", input),
     // Level-triggered recovery for renderer reload/cold hydration. Live events

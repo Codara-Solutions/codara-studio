@@ -71,8 +71,8 @@ export default function SentenceBuilder({
   const set = (patch: Partial<SentenceDraft>): void => setDraft((d) => ({ ...d, ...patch }));
   const ctx = { workspaceId, workspaceName, cwd };
   const [piModel, setPiModel] = useState<PiAutomationModel>();
-  const piProblem = draft.harness !== "pi" ? null
-    : !piModel ? "Choose an available Pi model."
+  const piProblem = draft.harness !== "pi" && draft.harness !== "omp" ? null
+    : !piModel ? `Choose an available ${draft.harness === "omp" ? "Oh My Pi" : "Pi"} model.`
     : (piModel.efforts.length ? piModel.efforts.includes(draft.effort) : draft.effort === "medium")
       ? null : "Choose a supported effort.";
   const problem = piProblem ?? sentenceProblem(draft);

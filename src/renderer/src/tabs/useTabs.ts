@@ -957,6 +957,7 @@ export function validatedTerminalAgentSession(value: unknown): TerminalAgentSess
     candidate.runtime !== "codex" &&
     candidate.runtime !== "grok" &&
     candidate.runtime !== "pi" &&
+    candidate.runtime !== "omp" &&
     candidate.runtime !== "antigravity"
   ) {
     return null;

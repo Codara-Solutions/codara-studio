@@ -430,7 +430,7 @@ const SESSION_TOOLS = [
         brief: { type: "string", maxLength: 60000, description: "Lead with the task. Include files, limits and expected result once." },
         launchReason: { type: "string", description: "Local hooks only, e.g. tab-ok: <reason>" },
         userRequestedHarness: { type: "boolean", description: "Only for an explicit user request." },
-        runtime: { type: "string", enum: ["claude", "codex", "grok", "pi", "antigravity"] },
+        runtime: { type: "string", enum: ["claude", "codex", "grok", "pi", "omp", "antigravity"] },
         model: { type: "string" },
         effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
         workspace: { type: "string", description: "Omit to inherit the current agent’s folder. Other workspaces require approval." },
@@ -1225,7 +1225,7 @@ const WORKER_SCHEMA = {
     "Run the installed CLI with its own sign-in and permissions. Set the harness, model and effort for each worker.",
   required: ["harness", "model", "effort"],
   properties: {
-    harness: { type: "string", enum: ["claude", "codex", "grok", "pi", "antigravity"] },
+    harness: { type: "string", enum: ["claude", "codex", "grok", "pi", "omp", "antigravity"] },
     model: {
       type: "string",
       description: "Exact model ID accepted by the selected CLI. Pi accepts provider/model.",
@@ -1568,7 +1568,7 @@ const EXECUTE_TOOLS = [
             properties: {
               runtime: {
                 type: "string",
-                enum: ["claude", "codex", "grok", "pi"],
+                enum: ["claude", "codex", "grok", "pi", "omp"],
                 description: "Agent CLI to launch in each pane.",
               },
               count: {
@@ -1579,7 +1579,7 @@ const EXECUTE_TOOLS = [
               },
               model: {
                 type: "string",
-                description: "Optional engine-native model id (for Pi, a Pi model pattern such as provider/id). Omit to use the CLI default.",
+                description: "Optional engine-native model id (for Pi or Oh My Pi, use provider/id). Omit to use the CLI default.",
               },
               effort: {
                 type: "string",

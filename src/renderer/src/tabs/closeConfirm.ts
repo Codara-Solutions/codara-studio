@@ -38,6 +38,7 @@ const RUNTIME_NAME: Record<TerminalAgentRuntime, string> = {
   codex: "Codex",
   grok: "Grok",
   pi: "Pi",
+  omp: "Oh My Pi",
   antigravity: "Antigravity",
 };
 
