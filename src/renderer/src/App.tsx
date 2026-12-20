@@ -71,6 +71,7 @@ import {
 } from "./components/rail/railFamilyMoves";
 import { playNotificationSound } from "./components/notification-sounds";
 import TabBar, { TAB_GROUP_MENU_EVENT, type PickerHints, type TabGroupActions } from "./tabs/TabBar";
+import { saveWorkspaceView, type WorkspaceView } from "./components/catch-up/workspace-views";
 import { LazyPartBoundary, lazyPart, preloadWhenIdle, useLatch } from "./lazyParts";
 import TerminalStack from "./tabs/TerminalStack";
 import { buildDockIndex, isDockLeaf } from "./tabs/dock";
@@ -4712,6 +4713,17 @@ export default function App() {
 
   // ── Tab toolbar handlers ───────────────────────────────────────────────────
 
+  const showWorkspaceView = useCallback((view: WorkspaceView) => {
+    if (!activeWorkspace) return;
+    saveWorkspaceView(activeWorkspace.id, view);
+    const layout = panelsRef.current;
+    const side = layout.sections.left.includes("catchUp") ? "left" : "right";
+    if (compactWorkbenchRef.current) setCompactPanel(side);
+    else if (side === "left") setShowLeft(true);
+    else setShowRight(true);
+    layout.revealSection("catchUp");
+  }, [activeWorkspace]);
+
   const handleNewTerminalTab = useCallback(() => {
     tabs.newTerminalTab(activeWorkspace?.cwd ?? undefined);
   }, [tabs, activeWorkspace?.cwd]);
@@ -7066,6 +7078,7 @@ export default function App() {
               onTerminalPaneAgentState={onTerminalPaneAgentState}
               onTerminalPaneRuntimeState={onTerminalPaneRuntimeState}
               onNewTerminalTab={handleNewTerminalTab}
+              onWorkspaceView={showWorkspaceView}
               onNewPreviewTab={handleNewPreviewTab}
               onNewChat={openLauncher}
               onStartSession={startSession}
@@ -7711,6 +7724,7 @@ interface WorkspaceProps {
   ) => void;
   onTerminalPaneRuntimeState: (tabId: string, paneId: string, state: RuntimeState) => void;
   onNewTerminalTab: () => void;
+  onWorkspaceView: (view: WorkspaceView) => void;
   onNewPreviewTab: () => void;
   onNewChat: () => void;
   onStartSession: (command: string) => void;
@@ -7765,6 +7779,7 @@ const Workspace = React.memo(function Workspace({
   onTerminalPaneAgentState,
   onTerminalPaneRuntimeState,
   onNewTerminalTab,
+  onWorkspaceView,
   onNewPreviewTab,
   onNewChat,
   onStartSession,
@@ -8227,6 +8242,9 @@ const Workspace = React.memo(function Workspace({
         onSelect={handleTabSelect}
         onClose={handleTabClose}
         onNewTerminal={onNewTerminalTab}
+        cwd={workspace?.cwd}
+        onFileCreated={entry => tabs.openEditorTab(entry, { preview: false })}
+        onWorkspaceView={onWorkspaceView}
         onNewPreview={onNewPreviewTab}
         onNewChat={onNewChat}
         onRenameChat={onRenameChat}

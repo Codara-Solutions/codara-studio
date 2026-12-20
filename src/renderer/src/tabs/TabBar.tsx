@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import AnchoredMenu from "../components/chat/composer/AnchoredMenu";
+import NewFileMenu, { FILE_CHOICES, ShortcutIcon, type FileChoice } from "./NewFileMenu";
+import type { FsEntry } from "@shared/types";
+import { WORKSPACE_VIEWS, type WorkspaceView } from "../components/catch-up/workspace-views";
 import "./tab-strip-menus.css";
 import type { ChatTab, Tab, TabGroup, TabGroupColor, TabId, TerminalTab } from "./types";
 import { buildDockIndex, canDockTab, isDockLeaf } from "./dock";
@@ -84,6 +87,9 @@ interface Props {
   onSelect: (id: TabId) => void;
   onClose: (id: TabId) => void;
   onNewTerminal: () => void;
+  cwd?: string;
+  onFileCreated: (entry: FsEntry) => void;
+  onWorkspaceView: (view: WorkspaceView) => void;
   onNewPreview: () => void;
   onNewChat: () => void;
   // Chat-tab-specific affordances: hover-revealed rename and close. Generic
@@ -182,6 +188,9 @@ function TabBar({
   onSelect,
   onClose,
   onNewTerminal,
+  cwd,
+  onFileCreated,
+  onWorkspaceView,
   onNewPreview,
   onNewChat,
   onRenameChat,
@@ -215,6 +224,8 @@ function TabBar({
     );
   }, []);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [fileKind, setFileKind] = useState<FileChoice>();
+  useEffect(() => { setFileKind(undefined); setPickerOpen(false); }, [workspaceId, cwd]);
   const pickerRef = useRef<HTMLButtonElement>(null);
   const launchTip = useTip("Start a session", "chat.new");
   const newTabTip = useTip("New tab");
@@ -1050,11 +1061,11 @@ function TabBar({
         ref={pickerRef}
         type="button"
         className="spark-tabbar-new"
-        onClick={() => setPickerOpen((open) => !open)}
-        {...newTabTip}
+        onClick={() => fileKind ? setFileKind(undefined) : setPickerOpen(open => !open)}
+        {...(!pickerOpen && !fileKind ? newTabTip : {})}
         aria-label="New tab"
         aria-haspopup="menu"
-        aria-expanded={pickerOpen}
+        aria-expanded={pickerOpen || !!fileKind}
       >
         <PlusIcon size={12} />
       </button>
@@ -1087,7 +1098,28 @@ function TabBar({
           <span>Browser</span>
           {pickerHints?.preview && <kbd>{pickerHints.preview}</kbd>}
         </button>
+        {workspaceId && cwd && <>
+          <div className="tab-strip-heading" role="presentation">New file</div>
+          {(Object.keys(FILE_CHOICES) as FileChoice[]).map(kind => (
+            <button type="button" className="spark-menu-item" role="menuitem" key={kind}
+              aria-label={FILE_CHOICES[kind]} onClick={() => { setPickerOpen(false); setFileKind(kind); }}>
+              <ShortcutIcon name={kind} /><span>{FILE_CHOICES[kind]}</span><kbd>.{kind}</kbd>
+            </button>
+          ))}
+        </>}
+        {workspaceId && <>
+          <div className="tab-strip-heading" role="presentation">Workspace panel</div>
+          {(["board", "notebook", "results", "catchUp"] as const).map(view => (
+            <button type="button" className="spark-menu-item" role="menuitem" key={view}
+              onClick={() => { setPickerOpen(false); onWorkspaceView(view); }}>
+              <ShortcutIcon name={view} />
+              <span>{view === "notebook" ? "Workspace notebook" : WORKSPACE_VIEWS[view]}</span>
+            </button>
+          ))}
+        </>}
       </AnchoredMenu>
+      {workspaceId && cwd && fileKind && <NewFileMenu key={workspaceId + cwd} anchor={pickerRef} kind={fileKind}
+        cwd={cwd} open={onFileCreated} close={() => { setFileKind(undefined); pickerRef.current?.focus(); }} />}
     </div>
   );
 }

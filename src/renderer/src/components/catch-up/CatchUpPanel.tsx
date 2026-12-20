@@ -17,7 +17,7 @@ import { useConversationLinks } from "../Terminal/TerminalLinkMenu";
 import { CatchUpBody, CatchUpInlineText } from "./CatchUpBody";
 import { getAgentBoardSources, useActivePaneOf, useAgentBoardSources, useAgentTabs } from "../agent-board/agentBoardSources";
 import ResultsButton from "./ResultsButton";
-import { paneResults, readWorkspaceView, resultLinkLabel, saveWorkspaceView, WORKSPACE_VIEWS } from "./workspace-views";
+import { paneResults, readWorkspaceView, resultLinkLabel, saveWorkspaceView, watchWorkspaceView, WORKSPACE_VIEWS } from "./workspace-views";
 import WorkspaceViewPicker from "./WorkspaceViewPicker";
 import WorkspaceResults from "./WorkspaceResults";
 import { TERMINAL_REVEAL_EVENT, type TerminalRevealDetail, type TerminalRevealResult } from "../Terminal/terminalReveal";
@@ -56,6 +56,7 @@ export default function CatchUpPanel({
   onLabelChange?: (label: string) => void;
 }) {
   const [view, setView] = useState(() => readWorkspaceView(workspaceId));
+  useLayoutEffect(() => watchWorkspaceView(workspaceId, setView), [workspaceId]);
   useEffect(() => onLabelChange?.(WORKSPACE_VIEWS[view]), [view, onLabelChange]);
   const [latest, setLatest] = useState<CatchUpPane[]>([]);
   const [pointerIn, setPointerIn] = useState(false);
@@ -296,7 +297,6 @@ export default function CatchUpPanel({
       <SectionHeader
         label={WORKSPACE_VIEWS[view]}
         actions={<WorkspaceViewPicker view={view} choose={next => {
-          setView(next);
           saveWorkspaceView(workspaceId, next);
           if (collapsed) onToggleCollapse();
         }} />}
