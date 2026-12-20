@@ -19,8 +19,12 @@ Keep Add pane short. New shell and Agent precede the workspace shortcuts.
 Agent opens the installed agents in a compact grid with the same marks
 and Chat or Terminal preference as Start a session. Keep command strings
 out of the menu and keep the selected destination through the choice.
-Board groups tasks by status with decisions first and finished work folded.
-Open a task in place to see its owner, criteria, evidence and links.
+Board uses layout A (2026-12-20), inspired by Tern Kanban and Studio's
+workspace groups. Keep Needs you, Ready, Working and Done in that order.
+Stack the lanes in narrow panes. Use quiet cards with priority, owner or
+Start agent in the footer. Expand in place for criteria and evidence.
+Dragging to Working opens the picker. Dragging to Done offers checks.
+Only passing repository checks can finish the task.
 Notebook keeps notes and small calculation cells on this device. A formula
 or chart runs only on Run or Shift+Enter. Keep the saved result until
 the cell is edited.
