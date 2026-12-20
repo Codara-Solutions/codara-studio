@@ -30,6 +30,25 @@ const call = (id, cmd, seconds) => item({ type: "function_call", call_id: id, na
 const result = (id, output, seconds) => item({ type: "function_call_output", call_id: id, output }, seconds);
 const rollback = event({ type: "thread_rolled_back", num_turns: 1 });
 {
+  const row = (uuid, parentUuid, type, content) => ({ uuid, parentUuid, type, message: { role: type, content } });
+  const text = text => [{ type: "text", text }];
+  const prompt = "Prepare a sample.";
+  const progress = "Checking the format.";
+  const instruction = "Choose /tmp/fake-home/example.csv and confirm.";
+  const followup = "The preview has finished.";
+  const { messages, turns } = read("claude", [
+    row("a", null, "user", text(prompt)),
+    row("b", "a", "assistant", text(progress)),
+    row("c", "b", "assistant", [{ type: "tool_use", id: "s", name: "Bash", input: { command: "pwd" } }]),
+    row("d", "c", "user", [{ type: "tool_result", tool_use_id: "s", content: "/work" }]),
+    row("e", "d", "assistant", text(instruction)),
+    { ...row("f", "e", "user", text("Private stop hook feedback")), isMeta: true },
+    row("g", "f", "assistant", text(followup)),
+  ]);
+  assert.deepEqual(messages.map(m => m.text), [prompt, progress, instruction, followup]);
+  assert.deepEqual(turns.map(t => t.steps.map(step => step.after)), [[1]]);
+}
+{
   const commands = [
     ["env API_KEY=FAKE_HIDDEN capped npm run typecheck", "Check types"],
     ["node -e 'FAKE_HIDDEN'", "Run Node.js script"],

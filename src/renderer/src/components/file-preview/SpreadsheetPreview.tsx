@@ -1,5 +1,8 @@
-import { forwardRef, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import readExcelFile, { type SheetData } from "read-excel-file/browser";
+import type { SqlitePreview } from "@shared/preview-kind";
+import TableQuery from "./TableQuery";
+import { initialFilter, isFiltering, nextSort, queryRows, type RowSort } from "./queryRows";
 import { DEFAULT_PREFERENCES } from "@shared/types";
 import {
   TableVirtuoso,
@@ -23,6 +26,7 @@ import "./spreadsheet.css";
 interface Props {
   path: string;
   mtimeMs: number;
+  sqlite?: boolean;
 }
 
 interface SheetView {
@@ -46,8 +50,13 @@ const ROW_HEIGHT = 36;
 export default function SpreadsheetPreview({
   path,
   mtimeMs,
+  sqlite = false,
 }: Props) {
   const [sheets, setSheets] = useState<SheetView[]>([]);
+  const [database, setDatabase] = useState<SqlitePreview | null>(null);
+  const [pickedTable, setPickedTable] = useState<string>();
+  const [filter, setFilter] = useState(initialFilter);
+  const [sort, setSort] = useState<RowSort>(null);
   const [activeSheet, setActiveSheet] = useState(0);
   const background = useFileTabBar()?.background.value ?? DEFAULT_PREFERENCES.readerBackground;
   const [widths, setWidths] = useState<Record<number, Record<number, number>>>({});
@@ -58,6 +67,9 @@ export default function SpreadsheetPreview({
   useEffect(() => {
     let cancelled = false;
     setSheets([]);
+    setDatabase(null);
+    setFilter(initialFilter);
+    setSort(null);
     setActiveSheet(0);
     setWidths({});
     setSelection(null);
@@ -66,6 +78,11 @@ export default function SpreadsheetPreview({
 
     void (async () => {
       try {
+        if (sqlite) {
+          const preview = await window.spark.fs.sqlitePreview(path, pickedTable);
+          if (!cancelled) setDatabase(preview);
+          return;
+        }
         const stat = await window.spark.fs.statFile(path);
         if (stat.size > MAX_FILE_BYTES) {
           throw new Error(
@@ -101,17 +118,32 @@ export default function SpreadsheetPreview({
     return () => {
       cancelled = true;
     };
-  }, [path, mtimeMs]);
+  }, [path, mtimeMs, sqlite, pickedTable]);
 
-  const sheet = sheets[activeSheet] ?? null;
+  const source = useMemo<SheetView | null>(() => database ? {
+    name: database.tables[database.active],
+    rows: database.rows,
+    sourceRows: database.rows.length,
+    sourceColumns: database.rows[0].length,
+  } : sheets[activeSheet] ?? null, [sheets, activeSheet, database]);
+  // Row one supplies the column names, as it does in Copy as Markdown.
+  // Keep the original row numbers for addresses after sorting or filtering.
+  const sourceIndexes = useMemo(() => new Map(source?.rows.map((row, i) => [row, i])), [source]);
+  const sheet = useMemo(() => {
+    if (!source || !source.rows.length || (!sort && !isFiltering(filter))) return source;
+    const matches = queryRows(source.rows.slice(1), (row, column) => formatCell(row[column]), filter, sort);
+    return { ...source, rows: [source.rows[0], ...matches], sourceRows: isFiltering(filter) ? matches.length + 1 : source.sourceRows };
+  }, [source, filter, sort]);
+  const values = useCallback((column: number) => sheet?.rows.slice(1).map(row => formatCell(row[column])) ?? [], [sheet]);
+  const sourceIndex = (row: number) => sheet ? sourceIndexes.get(sheet.rows[row]) ?? row : row;
   const visibleColumns = Math.min(sheet?.sourceColumns ?? 0, MAX_VISIBLE_COLUMNS);
   const columnIndexes = useMemo(
     () => Array.from({ length: visibleColumns }, (_, index) => index),
     [visibleColumns],
   );
   const truncated =
-    sheet !== null &&
-    (sheet.sourceRows > MAX_VISIBLE_ROWS || sheet.sourceColumns > MAX_VISIBLE_COLUMNS);
+    source !== null &&
+    (source.sourceRows > MAX_VISIBLE_ROWS || source.sourceColumns > MAX_VISIBLE_COLUMNS);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -125,7 +157,7 @@ export default function SpreadsheetPreview({
             rows: sheet.rows.length,
             columns: visibleColumns,
             text: (row, column) => formatCell(sheet.rows[row][column]),
-            cellId: (row, column) => `${row}:${column}`,
+            cellId: (row, column) => `${sourceIndex(row)}:${column}`,
           }
         : null,
     [sheet, visibleColumns],
@@ -275,31 +307,45 @@ export default function SpreadsheetPreview({
   return (
     <div ref={rootRef} tabIndex={-1} style={{ ...hostStyle, outline: "none" }} onKeyDown={find.onKeyDown}>
       <SheetBar
-        left={loading ? "Loading workbook…" : sheet ? sheetFacts(sheet.sourceRows, sheet.sourceColumns) : "Workbook"}
-        sheets={sheets.map((candidate) => candidate.name)}
-        active={activeSheet}
+        left={database ? `SQLite · ${sheetFacts(database.rows.length - 1, database.rows[0].length)}`
+          : sqlite ? "SQLite" : loading ? "Loading workbook…" : source ? sheetFacts(source.sourceRows, source.sourceColumns) : "Workbook"}
+        sqlite={sqlite}
+        sheets={database?.tables ?? sheets.map((candidate) => candidate.name)}
+        active={database?.active ?? activeSheet}
         onPick={index => {
           setSelection(null);
-          setActiveSheet(index);
+          setFilter(initialFilter);
+          setSort(null);
+          if (database) setPickedTable(database.tables[index]);
+          else setActiveSheet(index);
         }}
         zoom={zoomHandle}
         table={tableHandle}
       />
 
       {loading ? (
-        <PreviewMessage label="Spreadsheet" detail="Reading cells…" />
+        <PreviewMessage label={sqlite ? "SQLite" : "Spreadsheet"} detail="Reading cells…" />
       ) : error ? (
-        <PreviewMessage label="Spreadsheet error" detail={error} danger />
+        <>
+          <PreviewMessage label={sqlite ? "SQLite preview" : "Spreadsheet error"} detail={error} danger />
+          {pickedTable !== undefined && <button onClick={() => setPickedTable(undefined)}>Return to first table</button>}
+        </>
       ) : !sheet || sheet.sourceRows === 0 || sheet.sourceColumns === 0 ? (
         <PreviewMessage label="Empty sheet" detail="This sheet has no cells to display." />
       ) : (
         <>
+          {database?.checkpoint && <div style={limitNotice}>Showing the last SQLite checkpoint. More recent writes in the log are excluded.</div>}
+          {database?.limited && <div style={limitNotice}>Partial preview. Queries cover the loaded rows and stored columns only.</div>}
           {truncated && (
             <div style={limitNotice}>
-              Showing the first {Math.min(sheet.sourceRows, MAX_VISIBLE_ROWS).toLocaleString()} rows
+              Showing the first {Math.min(source.sourceRows, MAX_VISIBLE_ROWS).toLocaleString()} rows
               and {Math.min(sheet.sourceColumns, MAX_VISIBLE_COLUMNS).toLocaleString()} columns.
             </div>
           )}
+          <TableQuery key={sheet.name}
+            columns={columnIndexes.map(column => formatCell(sheet.rows[0][column]) || `Column ${columnLabel(column)}`)}
+            filter={filter} onChange={next => { setSelection(null); setFilter(next); }}
+            total={(source?.rows.length ?? 1) - 1} matches={sheet.rows.length - 1} values={values} />
           <div
             className="sheet-reader codara-find-host"
             ref={gridRef}
@@ -353,8 +399,13 @@ export default function SpreadsheetPreview({
                       aria-label="Row number"
                     />
                     {columnIndexes.map((column) => (
-                      <th key={column} scope="col" style={{ ...cells.header, width: columnWidths[column] }}>
-                        {columnLabel(column)}
+                      <th key={column} scope="col" style={{ ...cells.header, width: columnWidths[column] }}
+                        aria-sort={sort?.column === column ? sort.direction === 1 ? "ascending" : "descending" : "none"}>
+                        <button className="sheet-sort" aria-label={`Sort by ${formatCell(sheet.rows[0][column]) || columnLabel(column)}`}
+                          title="Sort rows below the first row. Click three times to reset."
+                          onClick={() => { setSelection(null); setSort(nextSort(sort, column)); }}>
+                          {columnLabel(column)} {sort?.column === column ? sort.direction === 1 ? "↑" : "↓" : "↕"}
+                        </button>
                         <ColumnResize
                           label={`column ${columnLabel(column)}`}
                           width={widthFor(column)}
@@ -378,7 +429,7 @@ export default function SpreadsheetPreview({
               )}
               itemContent={(rowIndex, row) => {
                 const index = rowIndex + (frozen ? 1 : 0);
-                return <SheetRow index={index} row={row} columns={columnIndexes} cells={cells}
+                return <SheetRow index={sourceIndex(index)} position={index} row={row} columns={columnIndexes} cells={cells}
                   selected={selection?.row === index ? selection.column : null} onSelect={setSelection} />;
               }}
               style={{ flex: 1, minHeight: 0, "--sheet-width": `${tableWidth}px` } as React.CSSProperties}
@@ -386,7 +437,7 @@ export default function SpreadsheetPreview({
             {selection && (
               <div className="sheet-inspector" style={{ fontSize: Math.max(12, Math.round(13 * zoom)) }}>
                 <div className="sheet-readout" role="status" aria-atomic="true">
-                  <strong>{columnLabel(selection.column)}{selection.row + 1}</strong>
+                  <strong>{columnLabel(selection.column)}{sourceIndex(selection.row) + 1}</strong>
                   <div
                     className="sheet-value"
                     ref={valueRef}
@@ -420,6 +471,7 @@ export default function SpreadsheetPreview({
 /** One sheet row's cells; the frozen first row draws a firmer line under it. */
 const SheetRow = memo(function SheetRow({
   index,
+  position = index,
   row,
   columns,
   cells,
@@ -428,6 +480,7 @@ const SheetRow = memo(function SheetRow({
   onSelect,
 }: {
   index: number;
+  position?: number;
   row: SheetData[number];
   columns: number[];
   cells: ReturnType<typeof scaledCells>;
@@ -448,8 +501,8 @@ const SheetRow = memo(function SheetRow({
             key={column}
             data-cell={`${index}:${column}`}
             className={selected === column ? "sheet-selected" : undefined}
-            data-striped={index % 2 === 1 || undefined}
-            onClick={() => onSelect({ row: index, column })}
+            data-striped={position % 2 === 1 || undefined}
+            onClick={() => onSelect({ row: position, column })}
             style={{ ...cells.data, ...edge }}
             title={display}
           >

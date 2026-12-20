@@ -9,6 +9,15 @@ A list that can grow shows a summary by subject first: one line per thing it
 is about, where that stands now, and how many updates are behind it. The
 details open on a press, in place (the Catch-up panel's Finished is the model).
 
+## Workspace views
+
+The View menu in the panel header remembers one choice per workspace.
+Catch-up is the default. Keep the menu available on the empty header.
+Board groups tasks by status with decisions first and finished work folded.
+Open a task in place to see its owner, criteria, evidence and links.
+Results shows the latest file or link per open session. Open it for the
+other results, earlier requests and comparisons in the existing viewer.
+
 ## Catch-up by request (Studio Next preview, 2026-12-14)
 
 Keep unanswered questions and pins first. Pair each request
@@ -570,6 +579,20 @@ with changes.
   progress shows on the lane as "Reviewing · Codex"; clicking it stops waiting.
 - New agent offers Claude Code and Codex only, because a session cannot run Cora. Cora
   can review through a new chat.
+
+**Review progress (2026-12-20)**
+
+Keep a Reviewed checkbox in each sticky file header. It belongs to this
+checkout, branch and comparison. Staging and folding stay independent. The
+count above the diff always covers the entire comparison.
+
+- Needs review includes both new work and edits to reviewed files. Changed
+  since review shows only files whose current change differs from the one
+  the reviewer checked. Keep the saved mark so reverting an edit restores it.
+- If a file still needs to load, leave its mark unverified. A partial read
+  cannot confirm a saved mark or earn a new one.
+- Filtering changes only the diff. Keep every note available to send, and
+  reveal its file when the reviewer jumps to it.
 
 **Branch size split (2026-11-30):** a lane's number is its lines of code, green,
 then a small dim `*`. Pointing at it or focusing it opens a small box: Code, Tests,

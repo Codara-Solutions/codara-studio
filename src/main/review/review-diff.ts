@@ -10,6 +10,7 @@
 // Pure git through runGit plus local file reads; no Electron import, so
 // scripts/test-review-diff.cjs runs it against throwaway repositories.
 
+import { createHash } from "node:crypto";
 import { lstat, open, readlink } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -55,7 +56,7 @@ export interface ReviewDiffDeps {
 // Fixed flags so a user's diff config (external tools, colors, prefixes,
 // quoted paths) never changes what we parse. diff.relative would cut a
 // subfolder workspace's diff down to that folder, with paths relative to it.
-const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "-M", "--src-prefix=a/", "--dst-prefix=b/"];
+const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--full-index", "-M", "--src-prefix=a/", "--dst-prefix=b/"];
 const GIT_C = ["-c", "core.quotePath=false", "-c", "diff.relative=false"];
 
 const REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/+@-]*$/;
@@ -312,6 +313,7 @@ function toLines(raw: readonly string[], cap: number): { lines: ReviewDiffLine[]
 interface UntrackedInfo {
   path: string;
   size: number;
+  executable?: boolean;
   /**
    * What lstat saw. A link is shown by its target, as git would add it, and
    * never followed: one to a huge file, a pipe or a device would stall or
@@ -327,7 +329,7 @@ async function untrackedInfo(top: string, path: string): Promise<UntrackedInfo> 
   if (!info) return { path, size: 0 };
   if (info.isSymbolicLink()) return { path, size: 0, kind: "symlink" };
   if (!info.isFile()) return { path, size: 0, kind: "other" };
-  return { path, size: info.size, kind: "file" };
+  return { path, size: info.size, kind: "file", executable: Boolean(info.mode & 0o100) };
 }
 
 /** At most `limit` bytes from the start of a regular file, and whether it holds more. */
@@ -374,8 +376,11 @@ async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) 
  * `top` is the repository root: untracked paths are listed from there, like
  * the paths in a diff.
  */
-export async function untrackedFile(top: string, info: UntrackedInfo, maxLines: number, force: boolean): Promise<ReviewDiffFile> {
+export async function untrackedFile(top: string, info: UntrackedInfo, maxLines: number, force: boolean, algorithm = "sha1"): Promise<ReviewDiffFile> {
   const base: ReviewDiffFile = { path: info.path, status: "untracked", additions: 0, deletions: 0, binary: false };
+  // Match a staged addition's Git blob id, so staging alone keeps its check.
+  const mode = info.kind === "symlink" ? "120000" : info.executable ? "100755" : "100644";
+  const added = (bytes: Buffer) => mode + ":" + createHash(algorithm).update("blob " + bytes.length + "\0").update(bytes).digest("hex");
   if (!force && info.size > LARGE_UNTRACKED_BYTES) return { ...base, deferred: "large" };
   if (isRemotePath(top)) return { ...base, lines: [], error: "New files on a remote workspace are listed without their contents." };
   const full = join(top, info.path);
@@ -391,7 +396,7 @@ export async function untrackedFile(top: string, info: UntrackedInfo, maxLines: 
         `+${target}`,
         "\\ No newline at end of file",
       ];
-      return { ...base, additions: 1, lines: toLines(raw, maxLines).lines };
+      return { ...base, additions: 1, fingerprint: added(Buffer.from(target)), lines: toLines(raw, maxLines).lines };
     }
     if (info.kind === "other") {
       return {
@@ -402,14 +407,14 @@ export async function untrackedFile(top: string, info: UntrackedInfo, maxLines: 
     }
     const { buffer, partial } = await readHead(full, force ? MAX_UNTRACKED_READ_BYTES : LARGE_UNTRACKED_BYTES);
     if (partial && !force) return { ...base, deferred: "large" };
-    if (buffer.includes(0)) return { ...base, binary: true, lines: [] };
+    if (buffer.includes(0)) return { ...base, binary: true, lines: [], ...(partial ? { truncated: true } : { fingerprint: added(buffer) }) };
     const text = buffer.toString("utf8").split(/\r?\n/);
     // A cut file ends mid-line; that line is not shown.
     if (partial || (text.length && text[text.length - 1] === "")) text.pop();
     if (!force && text.length > LARGE_FILE_LINES) return { ...base, additions: text.length, deferred: "large" };
     const raw = [
       `diff --git a/${info.path} b/${info.path}`,
-      "new file mode 100644",
+      "new file mode " + mode,
       "--- /dev/null",
       `+++ b/${info.path}`,
       ...(text.length ? [`@@ -0,0 +1,${text.length} @@`] : []),
@@ -417,7 +422,7 @@ export async function untrackedFile(top: string, info: UntrackedInfo, maxLines: 
     ];
     const { lines, truncated } = toLines(raw, maxLines);
     if (partial && !truncated) lines.push({ kind: "meta", text: `… only the first ${MAX_UNTRACKED_READ_BYTES / (1024 * 1024)} MB of this file are shown` });
-    return { ...base, additions: text.length, lines, ...(truncated || partial ? { truncated: true } : {}) };
+    return { ...base, additions: text.length, lines, ...(truncated || partial ? { truncated: true } : { fingerprint: added(buffer) }) };
   } catch (err) {
     return { ...base, lines: [], error: errorText(err) };
   }
@@ -473,10 +478,14 @@ async function resolveTarget(
   cwd: string,
   request: ReviewDiffRequest,
   deps: ReviewDiffDeps,
-): Promise<{ target: string; base: string | null; mergeBase?: string | null }> {
-  const head = await runGit(cwd, ["rev-parse", "--verify", "-q", "HEAD^{commit}"]).then((r) => r.stdout.trim()).catch(() => "");
+): Promise<{ target: string; base: string | null; mergeBase?: string | null; reviewRef: string; algorithm: string }> {
+  const [head, ref] = await Promise.all([
+    runGit(cwd, ["rev-parse", "--verify", "-q", "HEAD^{commit}"]).then((r) => r.stdout.trim()).catch(() => ""),
+    runGit(cwd, ["symbolic-ref", "-q", "HEAD"]).then((r) => r.stdout.trim()).catch(() => ""),
+  ]);
+  const identity = { reviewRef: ref || head, algorithm: head.length === 64 ? "sha256" : "sha1" };
   if (request.mode === "uncommitted") {
-    return head ? { target: "HEAD", base: "HEAD" } : { target: EMPTY_TREE, base: null };
+    return { ...identity, target: head || EMPTY_TREE, base: head ? "HEAD" : null };
   }
   if (!head) throw new Error("This repository has no commits yet, so there is no base branch to compare against.");
   const requested = typeof request.base === "string" ? request.base.trim() : "";
@@ -489,7 +498,7 @@ async function resolveTarget(
   if (!resolved) throw new Error(`The base branch ${base} was not found.`);
   const shared = await runGit(cwd, ["merge-base", resolved, head]).then((r) => r.stdout.trim()).catch(() => "");
   const target = shared || resolved;
-  return { target, base, mergeBase: target.slice(0, 7) };
+  return { ...identity, target, base, mergeBase: target.slice(0, 7) };
 }
 
 async function listBases(cwd: string): Promise<string[]> {
@@ -514,7 +523,15 @@ function fileFromBlock(entry: NumstatEntry, status: ReviewFileStatus, block: Pat
   };
   if (!block) return { ...file, lines: [] };
   const { lines, truncated } = toLines(block.lines, maxLines);
-  return { ...file, lines, ...(truncated ? { truncated } : {}) };
+  if (truncated) return { ...file, lines, truncated };
+  const mode = /^new file mode (\d+)$/.exec(block.lines[1] ?? "")?.[1];
+  const blob = /^index 0+\.\.([a-f0-9]+)$/.exec(block.lines[2] ?? "")?.[1];
+  // Include metadata (rename, mode, old and new object ids) even for a
+  // binary diff or a patch with no hunks.
+  const fingerprint = mode && blob && status === "added"
+    ? mode + ":" + blob
+    : createHash("sha256").update(block.lines.join("\n")).digest("hex");
+  return { ...file, lines, fingerprint };
 }
 
 /**
@@ -548,6 +565,7 @@ export async function getReviewDiff(request: ReviewDiffRequest, deps: ReviewDiff
     mode,
     isRepo: true,
     root: top,
+    reviewRef: resolved.reviewRef,
     base: resolved.base,
     ...(resolved.mergeBase !== undefined ? { mergeBase: resolved.mergeBase } : {}),
     files: [],
@@ -600,7 +618,7 @@ export async function getReviewDiff(request: ReviewDiffRequest, deps: ReviewDiff
         files.set(entry.path, failed.has(entry.path) ? { ...file, error: failed.get(entry.path) } : file);
       }
       const sizes = await mapLimit(untracked.slice(0, MAX_REQUEST_PATHS), 8, (path) => untrackedInfo(top, path));
-      for (const info of sizes) files.set(info.path, await untrackedFile(top, info, MAX_FILE_LINES, force));
+      for (const info of sizes) files.set(info.path, await untrackedFile(top, info, MAX_FILE_LINES, force, resolved.algorithm));
       result.files = [...files.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
       return result;
     }
@@ -664,7 +682,7 @@ export async function getReviewDiff(request: ReviewDiffRequest, deps: ReviewDiff
         files.set(info.path, { path: info.path, status: "untracked", additions: 0, deletions: 0, binary: false, deferred: info.size > LARGE_UNTRACKED_BYTES ? "large" : "budget" });
         continue;
       }
-      const file = await untrackedFile(top, info, MAX_FILE_LINES, false);
+      const file = await untrackedFile(top, info, MAX_FILE_LINES, false, resolved.algorithm);
       if (!file.deferred) {
         used += file.additions;
         eager++;

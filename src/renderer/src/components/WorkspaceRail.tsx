@@ -358,6 +358,7 @@ function WorkspaceRail(props: RailProps) {
     index < sections.length ? layoutSections.indexOf(sections[index]) : layoutSections.length;
   // Nothing to catch up on folds the section to its header line.
   const [catchUpEmpty, setCatchUpEmpty] = useState(true);
+  const [viewLabel, setViewLabel] = useState(SECTION_LABELS.catchUp);
   const missingWorkspaceIds = useMissingWorkspaces(workspaces);
   // Worktrees whose project is in the rail hang under it rather than in the
   // top-level list or a folder (see WorkspaceFamily), also when the project
@@ -600,7 +601,7 @@ function WorkspaceRail(props: RailProps) {
     onDragStart: (event: React.DragEvent<HTMLButtonElement>) => {
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData(PANEL_SECTION_MIME, section);
-      event.dataTransfer.setData("text/plain", SECTION_LABELS[section]);
+      event.dataTransfer.setData("text/plain", section === "catchUp" ? viewLabel : SECTION_LABELS[section]);
       onSectionDragStart(section);
     },
     onDragEnd: () => {
@@ -1422,7 +1423,8 @@ function WorkspaceRail(props: RailProps) {
           <React.Suspense
             fallback={<SectionHeader label="Catch-up" collapsed collapsible={false} onToggleCollapse={() => undefined} {...header.headerDrag} />}
           >
-            <CatchUpPanel key={ws.id} workspaceId={ws.id} workspaceName={ws.name} {...header} onEmptyChange={setCatchUpEmpty} />
+            <CatchUpPanel key={ws.id} workspaceId={ws.id} workspaceName={ws.name} {...header}
+              onEmptyChange={setCatchUpEmpty} onLabelChange={setViewLabel} />
           </React.Suspense>
         );
       }
@@ -1491,7 +1493,7 @@ function WorkspaceRail(props: RailProps) {
                 orientation="row"
                 disabled={!catchUpResizable}
                 accent={accent}
-                ariaLabel="Resize Catch-up"
+                ariaLabel={`Resize ${viewLabel}`}
                 onResizeStart={() => {
                   catchUpAtDragStart.current = catchUpHeight;
                 }}

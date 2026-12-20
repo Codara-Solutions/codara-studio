@@ -461,7 +461,8 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await composer.fill("Keep my draft when I switch from Chat to Terminal and back. Add a regression test.");
     await composer.press("Enter");
     const steps = chat.locator(".chat-work");
-    await expect(steps).toContainText("Working for", { timeout: 15_000 });
+    await expect(steps.last()).toContainText("Working for", { timeout: 15_000 });
+    await expect(chat.getByText(/The draft is local/)).toBeVisible();
     await expect(steps.getByText("npm test -- chat", { exact: true })).toBeVisible();
     await expect(chat).not.toContainText("private contents");
     const task = chat.locator(".chat-tasks");
@@ -488,16 +489,18 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     const preview = "https://preview.example.org/";
     const opened = () => app.evaluate(() => (globalThis as { __chatLinks?: string[] }).__chatLinks);
     await writeFile(join(home, "release"), "**Drafts now follow the session.** You can switch between Chat and Terminal without losing unsent text.\n\n- Added a round-trip test for switching views.\n- All 14 chat tests passed.\n- Reports [before](before.md) and [after](after.md)\n- Screens [before](empty.png) and [after](with-draft.png)\n- [Preview](" + preview + ")");
-    await expect(steps.locator("summary")).toContainText("5 steps", { timeout: 15_000 });
-    await expect(steps.locator("summary")).toContainText("ran commands", { ignoreCase: true });
+    await expect(steps.locator("summary")).toContainText(["1 step", "3 steps"], { timeout: 15_000 });
+    await expect(steps.last().locator("summary")).toContainText("ran commands", { ignoreCase: true });
     const activity = chat.locator(".chat-activity");
-    await expect(activity).toHaveText("Activity");
+    await expect(activity).toContainText("Activity");
     await expect(activity).toHaveCSS("border-bottom-width", "1px");
     await expect(chat.locator('article[aria-label="You"] + .chat-activity + article')).toContainText("I’ll trace where");
     // Opening the task, editing a draft and settling must leave a single conversation.
     await expect(chat.getByText(/I’ll trace where/)).toHaveCount(1);
     await expect(chat.getByText(/I’ll trace where/)).toBeVisible();
-    await expect(chat.getByText(/The draft is local/)).toBeHidden();
+    await expect(chat.locator(".chat-work + article:has(+ .chat-work)")).toContainText("The draft is local");
+    await expect(chat.getByText(/The draft is local/)).toBeVisible();
+    await expect(steps.getByText("npm test -- chat", { exact: true })).toBeHidden();
     await expect(chat.getByText(/Drafts now follow/)).toBeVisible();
     const files = chat.locator(".chat-changes");
     await expect(files).toContainText("2 changed files");
@@ -542,7 +545,7 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await composer.fill("");
     await files.getByText("Show files").click();
     await expect(files.locator(".chat-file-row")).toHaveCount(2);
-    await steps.locator("summary").click();
+    await steps.last().locator("summary").click();
     await expect(chat.getByText(/The draft is local/)).toBeVisible();
     await steps.getByText("npm test -- chat", { exact: true }).click();
     await expect(steps.locator("pre").last()).toHaveText("14 passed in 1.8s");
@@ -612,7 +615,7 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await composer.press("Enter");
     await expect(chat.locator(".chat-work-heading")).toBeVisible();
     await expect(chat.locator(".chat-changes")).toHaveCount(1);
-    await expect(steps.first()).toContainText("5 steps");
+    await expect(steps.nth(1)).toContainText("3 steps");
     await expect(steps.last()).not.toContainText("npm test");
   } finally {
     await app.close();
@@ -684,8 +687,19 @@ test("Chat groups private commands, shows context compaction and opens distinct 
     expect(await work.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     if (SHOTS) await chat.screenshot({ path: join(SHOTS, "narrow-activity.png"), scale: "css" });
     await chat.evaluate(el => { el.style.width = ""; });
-    await writeFile(join(home, "release"), "Drafts stay in place when you switch views.");
+    const instruction = "Choose /tmp/fake-home/example.csv and confirm.";
+    await append([
+      { type: "assistant", message: { content: [{ type: "text", text: instruction }] } },
+      { type: "user", isMeta: true, message: { content: "Private stop hook feedback" } },
+    ]);
+    await expect(chat.getByText(instruction)).toBeVisible();
+    const followup = "Drafts stay in place when you switch views.";
+    await writeFile(join(home, "release"), followup);
     await expect(work.locator("summary")).toContainText("5 steps", { timeout: 15_000 });
+    await expect(chat.getByText(followup)).toBeVisible();
+    await expect(chat.getByText(instruction)).toBeVisible();
+    await expect(chat.locator(".chat-work + article + article")).toContainText(followup);
+    await expect(chat).not.toContainText("Private stop hook feedback");
   } finally {
     await app.close();
     await rm(root, { recursive: true, force: true });

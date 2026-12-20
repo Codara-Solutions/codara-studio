@@ -82,9 +82,11 @@ async function bundle(directory) {
         // The pane in front, as App publishes it; null is a file or a page.
         window.__focus = (paneId, tabs) => publishAgentBoardSources({ workspaces: [{ id: "ws-1", name: "Release", cwd: "/tmp/fake-home/demo" }], runs: [], layouts: tabs ? [{workspaceId: "ws-1", tabs}] : [], attention: {}, activeWorkspaceId: "ws-1", activePaneId: paneId, navigate: (target) => { window.__target = target; window.__focus(target.paneId); }, branches: { "ws-1": "topic" }, closePane: null, worktreeStates: {} });
         window.__focus("pane-a");
-        createRoot(document.getElementById("root")).render(
-          <CatchUpPanel workspaceId="ws-1" workspaceName="Release" collapsed={false} onToggleCollapse={() => {}} headerDrag={{}} onEmptyChange={() => {}} />,
-        );`,
+        const root = createRoot(document.getElementById("root"));
+        window.__workspace = id => root.render(
+          <CatchUpPanel key={id} workspaceId={id} workspaceName="Release" collapsed={false} onToggleCollapse={() => {}} headerDrag={{}} onEmptyChange={empty => { window.__empty = empty; }} />,
+        );
+        window.__workspace("ws-1");`,
       resolveDir: ROOT,
       sourcefile: "harness.tsx",
       loader: "tsx",
@@ -116,6 +118,11 @@ function fakeSpark() {
     for (const listener of window.__listeners) listener("ws-1");
   };
   window.spark = {
+    cosTasks: {
+      board: async id => { window.__boardRead = id; return { tasks: window.__tasks ?? [], inbox: [] }; },
+      changeBoard: async (id, change) => { window.__saved = [id, change]; },
+      onChanged: fn => { window.__boardChanged = fn; return () => { window.__boardChanged = null; }; },
+    },
     clipboard: { writeText: async (literal) => { window.__copied = literal; } },
     catchUp: {
       noteGotIt: async (workspace, notes) => {
@@ -200,6 +207,77 @@ function test(name, fn) {
 }
 
 const now = Date.now();
+
+test("the empty header switches by keyboard, follows task changes and remembers each workspace", async (browser, directory) => {
+  const page = await openPage(browser, directory, []);
+  page.setDefaultTimeout(5000);
+  const picker = page.getByRole("button", { name: "Workspace view" });
+  await page.getByText("Nothing new").waitFor();
+  await picker.press("ArrowDown");
+  await page.getByRole("option", { name: "Catch-up" }).waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.getByText("+ New task").click();
+  assert.equal(await page.evaluate(() => window.__empty), false);
+  await page.getByLabel("Task title").fill("Review files");
+  await page.getByLabel("Done when").fill("Report available");
+  await page.getByText("Add to ready").click();
+  assert.deepEqual(await page.evaluate(() => window.__saved), ["ws-1",
+    { action: "add", title: "Review files", doneWhen: "Report available", fromInbox: undefined }]);
+  await page.evaluate(() => {
+    document.getElementById("root").style.width = "200px";
+    window.__tasks = [{
+      id: "T9", state: "ready", title: "Review files", doneWhen: ["Report available"], kind: "code",
+      assignee: { cli: "codex", branch: "feature" }, source: { ref: "https://example.com/report" },
+      evidence: [{ checkId: "lint", ok: false }], attempts: [],
+    }];
+    window.__boardChanged({ workspaceId: "ws-1" });
+  });
+  await page.getByText("Review files").click();
+  const board = page.getByTestId("workspace-board");
+  assert.match(await board.innerText(), /Failed · lint/);
+  assert.match(await board.innerText(), /Codex/);
+  assert.equal(await board.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  await page.getByText("Move to inbox").click();
+  assert.deepEqual(await page.evaluate(() => window.__saved), ["ws-1", { action: "move", id: "T9", from: "ready", to: "inbox" }]);
+  await page.evaluate(() => window.__workspace("ws-2"));
+  await page.getByText("Nothing new").waitFor();
+  assert.equal(await page.evaluate(() => window.__boardChanged), null);
+  await page.evaluate(() => window.__workspace("ws-1"));
+  await board.waitFor();
+  await page.reload();
+  await board.waitFor();
+  await page.close();
+});
+
+test("Results reuses the viewer, scopes to the workspace and follows a rollback", async (browser, directory) => {
+  const initial = [
+    pane("a", [exchange("a", "Check release", "See `release.md`", now)]),
+    pane("b", [exchange("b", "Show chart", "See `chart.png`", now + MIN)]),
+    { ...pane("c", [exchange("c", "Unrelated", "See `other.md`", now)]), workspaceId: "ws-2" },
+  ];
+  const page = await openPage(browser, directory, initial);
+  page.setDefaultTimeout(5000);
+  await page.evaluate(() => {
+    window.spark.catchUp.resultFile = async (id, cwd, name, preview, paneId) => {
+      window.__file = [id, name, paneId];
+      return { path: name, excerpt: "Example text" };
+    };
+  });
+  await page.getByRole("button", { name: "Workspace view" }).click();
+  await page.getByRole("option", { name: "Results" }).click();
+  const results = page.getByTestId("workspace-results");
+  await results.getByText("release.md").waitFor();
+  assert.deepEqual(await results.locator("h3").allTextContents(), ["Agent b", "Agent a"]);
+  await results.getByText("release.md").click();
+  await page.getByRole("dialog").getByText("Example text").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.__file), ["ws-1", "release.md", "pane-a"]);
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => window.__push([]));
+  await results.getByText(/open agent sessions/).waitFor();
+  assert.equal(await results.locator("h3").count(), 0);
+  await page.close();
+});
 const A = [
   exchange("ask@1", "Did the release work?", "Releasing now. The new version is rolling out.", now - 30 * MIN, { updates: [{ at: now - 10 * MIN, line: "It's live and healthy: three checks pass." }], quiet: 2 }),
   exchange("ask@2", "Is the cache per user?", "**No, it is shared.** One cache serves every user of the server.", now - 8 * MIN),

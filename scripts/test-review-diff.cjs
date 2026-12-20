@@ -26,6 +26,7 @@ async function load() {
     stdin: {
       contents: `
         export * from "./main/review/review-diff";
+        export { reviewScope, reviewProgress } from "./renderer/src/components/review/review-progress";
         export { fileStructure, hunkPatch, quoteFor } from "./renderer/src/components/review/review-model";
       `,
       resolveDir: path.join(ROOT, "src"),
@@ -187,6 +188,34 @@ const numbered = (count, prefix = "line") => Array.from({ length: count }, (_, i
     );
     assert.ok(!byPath.has("ignored.log"), "ignored files stay out");
 
+    // Review marks follow the complete change, independent of other files,
+    // the index and line counts. A missing section stays unverified.
+    assert.ok(diff.files.every((file) => file.fingerprint));
+    const marks = new Map(diff.files.map((file) => [file.path, file.fingerprint]));
+    const scope = lib.reviewScope(diff);
+    assert.equal(diff.reviewRef, "refs/heads/main");
+    for (const other of [{ root: "/another" }, { reviewRef: "refs/heads/another" }, { mode: "base" }, { base: "another" }]) {
+      assert.notEqual(scope, lib.reviewScope({ ...diff, ...other }));
+    }
+    const reread = () => lib.getReviewDiff({ cwd: main, mode: "uncommitted" });
+    write(main, "a.txt", a.join("\n").replace("line 2 changed", "line 2 revised"));
+    write(main, "bin.dat", Buffer.from([0, 9, 9, 8]));
+    write(main, untracked.path, "first\nsecond");
+    const revised = await reread();
+    const progress = lib.reviewProgress(revised.files, marks);
+    assert.equal(progress.reviewed, diff.files.length - 3);
+    assert.deepEqual(progress.changed.map((file) => file.path), ["a.txt", "bin.dat", untracked.path]);
+    write(main, "a.txt", a.join("\n"));
+    write(main, "bin.dat", Buffer.from([0, 9, 9, 9]));
+    write(main, untracked.path, "first\nsecond\n");
+    git(main, "add", untracked.path);
+    assert.equal(lib.reviewProgress((await reread()).files, marks).remaining.length, 0, "staging alone keeps a new file reviewed");
+    git(main, "reset", "-q", "--", untracked.path);
+    const pending = lib.reviewProgress([{ ...aFile, fingerprint: undefined }, { path: "unseen" }], marks);
+    assert.equal(pending.pending, 1);
+    assert.equal(pending.remaining.length, 2);
+    assert.equal(pending.changed.length, 0);
+
     // A one-hunk patch from the review model stages that hunk alone.
     const structure = lib.fileStructure(aFile);
     assert.equal(structure.hunks.length, 2);
@@ -291,6 +320,7 @@ const numbered = (count, prefix = "line") => Array.from({ length: count }, (_, i
     const huge = budget.files.find((file) => file.path === "huge.txt");
     assert.equal(huge.deferred, "large");
     assert.equal(huge.lines, undefined);
+    assert.equal(huge.fingerprint, undefined);
     assert.equal(huge.additions, lib.LARGE_FILE_LINES + 10);
     const parts = budget.files.filter((file) => file.path.startsWith("part-"));
     const eager = parts.filter((file) => !file.deferred);
@@ -385,6 +415,7 @@ const numbered = (count, prefix = "line") => Array.from({ length: count }, (_, i
     assert.equal(oddFiles.get("capped.txt").deferred, "large");
     const capped = (await lib.getReviewDiff({ cwd: odd, mode: "uncommitted", paths: ["capped.txt"], force: true })).files[0];
     assert.equal(capped.truncated, true, "a file past the read cap is cut");
+    assert.equal(capped.fingerprint, undefined);
     assert.ok(capped.lines.length <= lib.MAX_FILE_LINES + 2, `capped lines: ${capped.lines.length}`);
     assert.ok(capped.additions > 0 && capped.additions < Math.ceil(lib.MAX_UNTRACKED_READ_BYTES / 9) + 50_000);
 
@@ -422,6 +453,7 @@ const numbered = (count, prefix = "line") => Array.from({ length: count }, (_, i
     const minFile = wideDiff.files.find((file) => file.path === "min.js");
     const smallFile = wideDiff.files.find((file) => file.path === "small.txt");
     assert.match(minFile.error, /too large/);
+    assert.equal(minFile.fingerprint, undefined);
     assert.ok(smallFile.lines.some((line) => line.text === "+s2"));
 
     console.log("review diff: ok");

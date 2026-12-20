@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
+import type { SqlitePreview } from "@shared/preview-kind";
 import type { ProjectAction, ProjectCatalog, ProjectDocuments, ProjectResult, TeamProject } from "@shared/project-catalog";
 import { scopedEvents, type EventScope } from "@shared/live-events";
 import type { DiscardCheckpoint } from "@shared/git-discard-checkpoints";
@@ -748,6 +749,8 @@ const api = {
       ipcRenderer.invoke("fs:statFile", path),
     // Raw bytes (capped main-side) — pdf.js document data and the blob-URL
     // fallback path for previews when file:// subresources are unavailable.
+    sqlitePreview: (path: string, table?: string): Promise<SqlitePreview> =>
+      ipcRenderer.invoke("fs:sqlitePreview", path, table),
     readFileBytes: (path: string): Promise<Uint8Array> =>
       ipcRenderer.invoke("fs:readFileBytes", path),
     // Editor save. `expectedMtimeMs` (autosave) makes the write conditional:

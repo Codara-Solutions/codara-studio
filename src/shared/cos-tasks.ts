@@ -1,7 +1,7 @@
 // Cora's task list: one per workspace, the "what's on my plate" any agent and
 // the user can read. Shared by main, which stores it (src/main/cos/), the
 // codara_task_* tools that change it, and the renderer, which shows the
-// count line in the rail. Pure, so the unit suite loads it without Electron
+// Board and rail summary. Pure, so the unit suite loads it without Electron
 // and the web build without Node.
 
 export const TASK_STATES = ["inbox", "ready", "dispatched", "verifying", "needs_you", "done", "dropped"] as const;
@@ -200,3 +200,14 @@ export interface TaskSummaryChange {
   workspaceId: string;
   summary: TaskSummary | null;
 }
+
+export interface TaskBoard {
+  tasks: Task[];
+  inbox: InboxItem[];
+}
+
+// The Board can organize the queue. Dispatch and verification stay with
+// the agent tools, and only the gate can mark a task done.
+export type BoardChange =
+  | { action: "add"; title: string; doneWhen: string; fromInbox?: string }
+  | { action: "move"; id: string; from: TaskState; to: "ready" | "inbox" | "dropped" };
