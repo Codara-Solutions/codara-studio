@@ -89,7 +89,9 @@ export function registerNotebookIpc(handle: IpcHandle): void {
         if (session.lifetime.signal.aborted || answer.response !== 1) throw new Error("Notebook execution was cancelled.");
         session.kernel = new NotebookKernel(dirname(file), () => close(id, session));
       }
-      return await session.kernel.run(code);
+      const start = performance.now();
+      const result = await session.kernel.run(code);
+      return { ...result, elapsedMs: performance.now() - start };
     } catch (error) {
       if (!session.kernel) close(id, session);
       throw error;

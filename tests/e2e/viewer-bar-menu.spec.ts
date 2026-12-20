@@ -666,6 +666,7 @@ test("Notebook runs trusted cells in sequence and saves their outputs", async ()
     await expect(notebook.locator(".jp-outputs")).toHaveCount(0);
     await notebook.getByRole("button", { name: "Run All" }).click();
     await expect(notebook.locator(".jp-outputs pre")).toHaveText(["32", "34"]);
+    await expect(notebook.locator(".jp-timing")).toHaveCount(2);
     await notebook.locator('[data-cell="1"]').focus();
     await page.keyboard.press("Control+s");
     const saved = async () => JSON.parse(await readFile(join(cwd, "hosting.ipynb"), "utf8"));
@@ -676,6 +677,7 @@ test("Notebook runs trusted cells in sequence and saves their outputs", async ()
     await expect(notebook).toHaveCount(0);
     await open("hosting.ipynb");
     await expect(notebook.locator(".jp-outputs pre")).toHaveText(["32", "34"]);
+    await expect(notebook.locator(".jp-timing")).toHaveCount(0);
     await notebook.getByRole("button", { name: "Run cell 2" }).click();
     await expect(notebook.getByRole("button", { name: "Reset Python" })).toBeVisible();
     await notebook.getByRole("button", { name: "Reset Python" }).click();

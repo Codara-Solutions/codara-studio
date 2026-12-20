@@ -12,6 +12,7 @@ export function useNotebookRun(path: string, text: string, book: Book | null, on
   const current = useRef(text);
   current.current = text;
   const job = useRef<symbol>();
+  const timings = useRef(new Map<number, { count: number; elapsed: number; failed: boolean; code: string }>());
   const python = !book?.language || /^python[\d.]*$/i.test(book.language);
   const reason = !python ? "Only Python cells can run here" : isRemotePath(path) ? "Open a local file to run cells"
     : !window.spark.notebook ? "Restart Studio to load Python support" : "";
@@ -33,6 +34,12 @@ export function useNotebookRun(path: string, text: string, book: Book | null, on
     }
   }
 
+  function timing(index: number) {
+    const time = timings.current.get(index);
+    const cell = book?.cells[index];
+    return cell && time && cell.execution_count === time.count && lines(cell.source) === time.code ? time : undefined;
+  }
+
   async function run(only?: number) {
     if (job.current || !book || reason) return false;
     const token = job.current = Symbol();
@@ -52,6 +59,9 @@ export function useNotebookRun(path: string, text: string, book: Book | null, on
         if (new TextEncoder().encode(next).length > FS_READ_TEXT_LIMIT_BYTES) {
           throw new Error("The output would make this file too large to reopen. Clear earlier outputs first.");
         }
+        if (result.elapsedMs != null) {
+          timings.current.set(index, { count: result.executionCount, elapsed: result.elapsedMs, failed: result.failed, code });
+        }
         current.current = next;
         onChange(next);
         if (result.failed) return false;
@@ -68,5 +78,5 @@ export function useNotebookRun(path: string, text: string, book: Book | null, on
     }
   }
 
-  return { busy, started, stop, run, reason };
+  return { busy, started, stop, run, reason, timing, clearTimes: () => timings.current.clear() };
 }

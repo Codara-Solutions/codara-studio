@@ -2199,7 +2199,10 @@ or more. Only the lanes fell under them.
 ## Jupyter file tabs (2026-12)
 
 Follow [VS Code notebooks](https://code.visualstudio.com/docs/datascience/jupyter-notebooks)
-for the cell layout and keyboard controls. Use the Studio theme by default,
+for the cell layout and keyboard controls. Layout A was chosen on 20 December.
+Show the selected cell with a slim accent rail and raised controls. Display
+the latest execution time below code, excluding time spent approving it.
+Use the Studio theme by default,
 with Paper and Charcoal in View. Keep the run button and execution count in
 the gutter, results below their input, and cell actions on hover or focus.
 Render Markdown until editing starts. Opening a file only shows saved results.
