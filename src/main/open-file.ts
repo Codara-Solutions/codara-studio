@@ -8,7 +8,7 @@
 import { promises as fsp } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { looksLikeText, previewKindForPath, previewLoadsBytes, previewReadsText, sniffPreviewContent, type PreviewKind } from "@shared/preview-kind";
+import { SQLITE_PREVIEW_BYTES, looksLikeText, previewKindForPath, previewLoadsBytes, previewReadsText, sniffPreviewContent, type PreviewKind } from "@shared/preview-kind";
 import { isSecretFilePath } from "@shared/secret-files";
 import { FS_READ_BYTES_LIMIT_BYTES, FS_READ_TEXT_LIMIT_BYTES } from "@shared/types";
 
@@ -35,6 +35,7 @@ const KIND_NOUNS: Record<PreviewKind, string> = {
   docx: "a Word document",
   pptx: "a presentation",
   spreadsheet: "a spreadsheet",
+  sqlite: "a SQLite database",
   whiteboard: "a whiteboard",
   html: "a web page",
 };
@@ -103,7 +104,7 @@ export async function checkOpenFile(rawPath: unknown, rawLine: unknown, deps: Op
   const kind = isSecretFilePath(target) ? null : previewKindForPath(target);
   const viewer = kind !== null && !previewReadsText(kind);
   // Images and media stream from disk and have no cap, as in the Explorer.
-  const limit = !viewer ? FS_READ_TEXT_LIMIT_BYTES : kind !== null && previewLoadsBytes(kind) ? FS_READ_BYTES_LIMIT_BYTES : Infinity;
+  const limit = !viewer ? FS_READ_TEXT_LIMIT_BYTES : kind === "sqlite" ? SQLITE_PREVIEW_BYTES : kind !== null && previewLoadsBytes(kind) ? FS_READ_BYTES_LIMIT_BYTES : Infinity;
   if (size > limit) {
     return {
       ok: false,

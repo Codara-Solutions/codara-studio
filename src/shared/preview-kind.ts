@@ -16,6 +16,7 @@ export type PreviewKind =
   | "docx"
   | "pptx"
   | "spreadsheet"
+  | "sqlite"
   | "whiteboard"
   | "html";
 
@@ -38,6 +39,7 @@ export const PREVIEW_EXTENSIONS: Readonly<Record<PreviewKind, readonly string[]>
   // parsed; macros never run. Legacy .xls/.xlsb and OpenDocument .ods need
   // other parsers.
   spreadsheet: ["xlsx", "xlsm", "xltx", "xltm"],
+  sqlite: ["sqlite", "sqlite3", "db"],
   whiteboard: ["coraboard"],
   // HTML keeps the document flow (real markup, editable in CodeMirror) and
   // gets a rendered view, the same toggle as SVG.
@@ -73,6 +75,16 @@ export function previewReadsText(kind: PreviewKind): boolean {
   return kind === "svg" || kind === "html" || kind === "whiteboard";
 }
 
+export const SQLITE_PREVIEW_BYTES = 32 * 1024 * 1024;
+
+export interface SqlitePreview {
+  tables: string[];
+  active: number;
+  rows: (string | null)[][];
+  limited: boolean;
+  checkpoint: boolean;
+}
+
 export interface SniffedContent {
   /** What the bytes are, for a message: "a PNG image". */
   label: string;
@@ -98,6 +110,7 @@ const MEDIA: readonly PreviewKind[] = ["video", "audio"];
  * has no view for).
  */
 export function sniffPreviewContent(head: Uint8Array): SniffedContent | null {
+  if (ascii(head, 0, 16) === "SQLite format 3\0") return { label: "a SQLite database", kinds: ["sqlite"] };
   if (startsWith(head, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return { label: "a PNG image", kinds: ["image"] };
   if (startsWith(head, [0xff, 0xd8, 0xff])) return { label: "a JPEG image", kinds: ["image"] };
   if (ascii(head, 0, 6) === "GIF87a" || ascii(head, 0, 6) === "GIF89a") return { label: "a GIF image", kinds: ["image"] };

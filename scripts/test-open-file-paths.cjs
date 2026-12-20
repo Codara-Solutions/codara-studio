@@ -378,6 +378,7 @@ async function main() {
     audio: Buffer.from([0x49, 0x44, 0x33, 0x03, 0, 0, 0, 0, 0, 0x0a]),
     docx: Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0, 0, 0, 0x08, 0]),
     pptx: Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0, 0, 0, 0x08, 0]),
+    sqlite: Buffer.from("SQLite format 3\0"),
     spreadsheet: Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0, 0, 0, 0x08, 0]),
     whiteboard: Buffer.from('{"version":1,"items":[]}\n'),
     html: Buffer.from("<!doctype html><p>hello</p>\n"),
