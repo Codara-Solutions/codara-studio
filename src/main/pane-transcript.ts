@@ -10,7 +10,7 @@ import {
 export type FileRuntime = Exclude<PublicAgentRuntime, "antigravity">;
 export interface PaneTranscript {
   messages: IndexedMessage[];
-  pendingFinal?: boolean;
+  finalStatus?: "pending" | "retry" | "complete";
   turns?: PaneChatTurn[];
   complete: boolean;
   removed: IndexedMessage[];
@@ -112,7 +112,7 @@ export function transcriptEntry(
   // continues the same turn. Keep the verdict separate from the prose so a
   // warm append and a cold replay can project the same immutable entries.
   if (runtime === "claude") {
-    if (row.type === "assistant" && record(row.message) && row.message.stop_reason === "end_turn" &&
+    if (row.type === "assistant" && !row.isApiErrorMessage && record(row.message) && row.message.stop_reason === "end_turn" &&
         row.message.model !== "<synthetic>") entry.finalReply = true;
     if (row.type === "system" && (row.subtype === "stop_hook_summary" || row.subtype === "turn_duration")) {
       entry.stop = "complete";
@@ -227,7 +227,7 @@ export function projectHistory<T extends TranscriptEntry>(
   const removed: IndexedMessage[] = [];
   const pending: IndexedMessage[] = [];
   let { parent, turns = 0 } = branch;
-  let pendingFinal = false;
+  let finalStatus: PaneTranscript["finalStatus"];
   let piFinal: boolean | undefined;
   let lastPromptHasImage: boolean | undefined;
   let imagePromptText: string | undefined;
@@ -265,8 +265,9 @@ export function projectHistory<T extends TranscriptEntry>(
       }
       if (entries[index].stop) branch.stop = entries[index].stop;
       if (message?.role === "user") branch.stop = "complete";
-      if (message && entries[index].finalReply && branch.stop !== "complete") {
-        if (!branch.stop) pendingFinal = true;
+      if (message && entries[index].finalReply) {
+        if (!messages.length) finalStatus ??= branch.stop ?? "pending";
+        if (branch.stop === "complete") messages.push(message);
       } else if (message) messages.push(message);
       parent = next;
     }
@@ -274,7 +275,7 @@ export function projectHistory<T extends TranscriptEntry>(
   branch.parent = parent;
   branch.turns = turns;
   trim(removed);
-  return { messages, complete: trim(messages) && complete && !parent && !turns, removed, pendingFinal: pendingFinal || undefined,
+  return { messages, complete: trim(messages) && complete && !parent && !turns, removed, finalStatus,
     piFinal, lastPromptHasImage, imagePromptText };
 }
 

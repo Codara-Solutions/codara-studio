@@ -199,9 +199,20 @@ async function checkHistory(runtime, file) {
       linked({ type: "attachment", attachment: { type: "hook_blocking_error", hookEvent: "Stop" } }, "b", "m"),
       linked(summary, "s", "b"),
     ];
-    const corrected = linked(final("complete"), "c", "s");
+    const tool = codex
+      ? { type: "response_item", payload: { type: "function_call", call_id: "check", name: "exec_command",
+        arguments: JSON.stringify({ cmd: "npm test" }) } }
+      : linked({ type: "assistant", message: { role: "assistant", content: [
+        { type: "tool_use", id: "check", name: "Bash", input: { command: "npm test" } },
+      ] } }, "call", "s");
+    const result = codex
+      ? { type: "response_item", payload: { type: "function_call_output", call_id: "check", output: "OK" } }
+      : linked({ type: "user", message: { role: "user", content: [
+        { type: "tool_result", tool_use_id: "check", content: "OK" },
+      ] } }, "result", "call");
+    const corrected = linked(final("complete"), "c", "result");
     const finished = codex ? event("task_complete", { last_agent_message: "complete" }) : linked(summary, "end", "c");
-    const stream = [...start, draft, ...feedback, corrected, finished];
+    const stream = [...start, draft, ...feedback, tool, result, corrected, finished];
     write(...start);
     let view = await readPaneChat(target);
     const visible = ["prompt", "Checking"];
@@ -210,10 +221,20 @@ async function checkHistory(runtime, file) {
       append(row);
       const delta = await readPaneChat({ ...target, revision: view.revision });
       view = compiled.exports.mergePaneChat(view, delta);
+      if (row === draft || row === corrected) assert.equal((await read()).finalStatus, "pending");
+      if (row === feedback.at(-1)) assert.equal((await read()).finalStatus, "retry");
+      if (row === tool || row === result) {
+        assert.equal(view.turns[0].steps[0].status, row === tool ? "running" : "done");
+        assert.equal(view.turns[0].steps[0].after, 1);
+      }
       if (row === finished) visible.push("complete");
       assert.deepEqual(texts(view.messages), visible, runtime + " stream " + row.type);
     }
-    write(...stream, { type: "padding", value: "force a cold read" });
+    write();
+    assert.equal(await read(), null);
+    write(...stream);
+    assert.equal((await expect(visible)).finalStatus, "complete");
+    write(...start, linked(final("complete"), "c", "p"), finished);
     await expect(visible);
     write(...start, draft);
     await expect(visible.slice(0, 2));

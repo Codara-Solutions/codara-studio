@@ -351,7 +351,7 @@ async function loadSnapshot(
       (file.size > READ_LIMIT || runtime === "codex" && history.header) &&
       history.snapshot.messages.filter((m) => m.role === "user").length < 4) {
     history = await readHistory(path, runtime, sessionId, file.size, undefined, RECOVERY_LIMIT);
-  } else if (cached && !(history?.snapshot.pendingFinal && Date.now() - file.mtimeMs >= FINAL_WAIT_MS)) {
+  } else if (cached && !(history?.snapshot.finalStatus === "pending" && Date.now() - file.mtimeMs >= FINAL_WAIT_MS)) {
     return history?.snapshot ?? null;
   }
   const after = await stat(path);
@@ -365,7 +365,7 @@ async function loadSnapshot(
   }
   const newer = tails.get(key);
   if (newer?.history?.expanded && unchanged(newer.file, file) && newer !== prior) return newer.history.snapshot;
-  if (history?.snapshot.pendingFinal && Date.now() - file.mtimeMs >= FINAL_WAIT_MS) {
+  if (history?.snapshot.finalStatus === "pending" && Date.now() - file.mtimeMs >= FINAL_WAIT_MS) {
     history = { ...history, snapshot: projectChatHistory(history.entries, history.snapshot.complete, { stop: "complete" }) };
   }
   if (history) {
