@@ -156,10 +156,9 @@ export default function PaneChatTimeline({ paneId, messages, turns, live, visibl
     while (messages[end]?.role === "assistant") end++;
     const active = live && end === messages.length;
     const key = offset + i + ":" + user.at;
-    if (!active && (end > i + 1 || steps.length)) {
-      const ended = messages[end - 1].at;
-      const elapsed = steps.length && ended && user.at && ended - user.at >= 1000 ? duration(ended - user.at) : null;
-      rows.push(<div className="chat-activity" key={"activity:" + key}>Activity{elapsed && " · " + elapsed}</div>);
+    const ended = messages[end - 1].at;
+    if (!active && steps.length && ended && user.at && ended - user.at >= 1000) {
+      rows.push(<div className="chat-activity" key={"activity:" + key}>Worked for {duration(ended - user.at)}</div>);
     }
     // A stop hook can trigger another reply without a new prompt. Only tool
     // calls belong in a fold, between the messages that surround them.
