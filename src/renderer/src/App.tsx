@@ -71,8 +71,9 @@ import {
 } from "./components/rail/railFamilyMoves";
 import { playNotificationSound } from "./components/notification-sounds";
 import TabBar, { TAB_GROUP_MENU_EVENT, type PickerHints, type TabGroupActions } from "./tabs/TabBar";
-import { saveWorkspaceView, type WorkspaceView } from "./components/catch-up/workspace-views";
-import { WorkspaceMenuContext } from "./tabs/WorkspaceMenuItems";
+import { readWorkspaceView, saveWorkspaceView, type WorkspaceView } from "./components/catch-up/workspace-views";
+import { WorkspaceMenuContext, type PaneSource } from "./tabs/WorkspaceMenuItems";
+import DockedSurface from "./tabs/DockedSurface";
 import { LazyPartBoundary, lazyPart, preloadWhenIdle, useLatch } from "./lazyParts";
 import TerminalStack from "./tabs/TerminalStack";
 import { buildDockIndex, isDockLeaf } from "./tabs/dock";
@@ -320,6 +321,7 @@ const EditorStack = lazy(() => import("./tabs/EditorStack"));
 const RunsStack = lazy(() => import("./tabs/RunsStack"));
 const AutomationsStack = lazy(() => import("./tabs/AutomationsStack"));
 const UsageStack = lazy(() => import("./tabs/UsageStack"));
+const WorkspaceTool = lazy(() => import("./components/catch-up/CatchUpPanel").then(m => ({ default: m.WorkspaceTool })));
 const WhiteboardStack = lazy(() => import("./tabs/WhiteboardStack"));
 
 // React StrictMode intentionally remounts effects in development. The ready
@@ -4714,16 +4716,37 @@ export default function App() {
 
   // ── Tab toolbar handlers ───────────────────────────────────────────────────
 
-  const showWorkspaceView = useCallback((view: WorkspaceView) => {
-    if (!activeWorkspace) return;
-    saveWorkspaceView(activeWorkspace.id, view);
-    const layout = panelsRef.current;
-    const side = layout.sections.left.includes("catchUp") ? "left" : "right";
-    if (compactWorkbenchRef.current) setCompactPanel(side);
-    else if (side === "left") setShowLeft(true);
-    else setShowRight(true);
-    layout.revealSection("catchUp");
-  }, [activeWorkspace]);
+  const workspaceTools = useMemo(() => {
+    const id = activeWorkspace?.id;
+    if (!id) return null;
+    return {
+      open(view: WorkspaceView, source?: PaneSource) {
+        const current = tabsRef.current;
+        if (id !== current.tabsWorkspaceId) return;
+        if (view !== "catchUp" && readWorkspaceView(id) === view) saveWorkspaceView(id, "catchUp");
+        current.openWorkspaceTab(view, source);
+      },
+      resolve(tabId: string, paneId?: string) {
+        const current = tabsRef.current;
+        if (id !== current.tabsWorkspaceId) return;
+        const tab = current.tabs.find(t => t.id === tabId);
+        if (!paneId) return tab?.kind === "workspace" ? tab.tool : undefined;
+        if (tab?.kind !== "terminal") return;
+        const cell = findLeafByPaneId(tab.root, paneId)?.content;
+        if (cell?.type !== "tab") return;
+        const tool = current.tabs.find(t => t.id === cell.tabId);
+        return tool?.kind === "workspace" ? tool.tool : undefined;
+      },
+      dock(view: WorkspaceView) {
+        const current = tabsRef.current;
+        if (id !== current.tabsWorkspaceId) return;
+        const tab = current.tabs.find(t => t.kind === "workspace" && t.tool === view);
+        if (tab) current.closeTab(tab.id);
+        saveWorkspaceView(id, view);
+        panelsRef.current.revealSection("catchUp");
+      },
+    };
+  }, [activeWorkspace?.id]);
 
   const handleNewTerminalTab = useCallback(() => {
     tabs.newTerminalTab(activeWorkspace?.cwd ?? undefined);
@@ -6935,6 +6958,7 @@ export default function App() {
       />
 
       <div style={{ flex: 1, display: "flex", minHeight: 0, position: "relative" }}>
+        <WorkspaceMenuContext.Provider value={workspaceTools}>
         {leftPanelVisible && (
           <div
             data-responsive-panel="left"
@@ -7049,7 +7073,6 @@ export default function App() {
               <NoWorkspace onCreate={createWs} />
             </>
           ) : (
-            <WorkspaceMenuContext.Provider value={activeWorkspace && preferences.catchUpPanel !== false ? showWorkspaceView : null}>
               <Workspace
                 tabs={tabs}
                 workspace={activeWorkspace}
@@ -7092,7 +7115,6 @@ export default function App() {
                 closeTabsOnMiddleClick={shortcutPreferences.closeTabsOnMiddleClick}
                 markupOpenMode={preferences.markupOpenMode}
               />
-            </WorkspaceMenuContext.Provider>
           )}
         </main>
 
@@ -7192,7 +7214,7 @@ export default function App() {
           />
           </div>
         )}
-
+        </WorkspaceMenuContext.Provider>
         {remoteConnectOpen && (
           <LazyPartBoundary>
             <Suspense fallback={null}>
@@ -8428,6 +8450,13 @@ const Workspace = React.memo(function Workspace({
             />
           </Suspense>
         )}
+        {workspace && tabs.tabsWorkspaceId === workspace.id && visibleTabs.map(tab => tab.kind === "workspace" && (
+          <DockedSurface key={tab.id} tabId={tab.id} active={effectiveActiveId === tab.id} docked={dockIndex.has(tab.id)}>
+            {visible => <Suspense fallback={null}>
+              <WorkspaceTool workspaceId={workspace.id} view={tab.tool} visible={visible} />
+            </Suspense>}
+          </DockedSurface>
+        ))}
         {visibleTabs.some((tab) => tab.kind === "whiteboard") && (
           <Suspense fallback={null}>
             <WhiteboardStack

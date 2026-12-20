@@ -17,6 +17,7 @@ export const DOCKABLE_KINDS: ReadonlySet<string> = new Set([
   "editor",
   "chat",
   "diff",
+  "workspace",
   "whiteboard",
   "usage",
   "automations",

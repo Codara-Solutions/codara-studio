@@ -11,8 +11,10 @@ details open on a press, in place (the Catch-up panel's Finished is the model).
 
 ## Workspace views
 
-Both + menus open workspace views. Keep the header free of a second
-picker. The panel remembers one choice per workspace and starts in Catch-up.
+The tab strip + opens workspace views as tabs. A terminal's + splits that
+pane to the right. Move a view by dragging its menu entry, tab or pane grip
+onto Catch-up. Remember only explicit drops per workspace. Closing the
+docked view restores Catch-up. Keep the header free of a second picker.
 Keep Add pane short. New shell and Agent precede the workspace shortcuts.
 Agent opens the installed agents in a compact grid with the same marks
 and Chat or Terminal preference as Start a session. Keep command strings

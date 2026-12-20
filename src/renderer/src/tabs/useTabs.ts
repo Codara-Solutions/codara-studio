@@ -7,6 +7,7 @@ import {
 } from "@shared/types";
 import { sanitizeTerminalAgentOwner, type TerminalAgentOwner } from "@shared/agent-terminal-owner";
 import { isAgentHibernationRuntime, validSleepSummary } from "@shared/agent-hibernation";
+import { WORKSPACE_VIEWS, type WorkspaceView } from "../components/catch-up/workspace-views";
 import { makeId } from "@shared/ids";
 import { SPLIT_TITLE_BASE, TERMINAL_TITLE_BASE } from "@shared/tab-default-titles";
 import { basename } from "../path-utils";
@@ -681,6 +682,7 @@ function loadPersisted(workspaceId: string | null, scrollbackLineLimit: number):
             // blobs persisted by builds that had it may still carry one — drop
             // it rather than restore a ghost tab no stack renders.
             (tab.kind as string) !== "board" &&
+            (tab.kind !== "workspace" || (typeof tab.tool === "string" && Object.hasOwn(WORKSPACE_VIEWS, tab.tool))) &&
             // Untitled whiteboard drafts hold their board in renderer memory
             // only; restoring the tab shell after a relaunch would open an
             // empty husk. Saved boards come back as editor tabs instead.
@@ -1706,6 +1708,7 @@ export interface UseTabsApi {
   // Append a fresh untitled whiteboard tab and focus it (one draft per call,
   // not a singleton). See WhiteboardTab in types.ts for the draft contract.
   newWhiteboardTab: () => TabId;
+  openWorkspaceTab: (tool: WorkspaceView, source?: { tabId: string; paneId: string }) => void;
   saveWhiteboardTabAs: (id: TabId, entry: FsEntry) => void;
   // Open (or focus) the diff tab for a changed file. Identity is
   // (path, staged) — the same file can have a Working Tree tab and a Staged
@@ -4096,6 +4099,23 @@ export function useTabs(
     return resultId;
   }, []);
 
+  // A workspace has one editable notebook. Move the existing surface so a
+  // second editor cannot overwrite changes from the first.
+  const openWorkspaceTab = useCallback((tool: WorkspaceView, source?: { tabId: string; paneId: string }) => {
+    const current = tabsRef.current;
+    const existing = current.find(t => t.kind === "workspace" && t.tool === tool);
+    const id = existing?.id ?? makeId("workspace");
+    if (!existing) setTabs(curr => [...curr, { id, kind: "workspace", tool, title: WORKSPACE_VIEWS[tool] }]);
+    if (source) {
+      dockTabInTerminal(id, source.tabId, {
+        paneId: source.paneId, direction: "horizontal", position: "after", mode: "split",
+      });
+    } else {
+      if (existing) undockTab(id);
+      setActiveId(id);
+    }
+  }, [dockTabInTerminal, undockTab]);
+
   // Append a fresh untitled whiteboard tab and focus it. NOT a singleton:
   // each "+ New whiteboard" starts its own draft board. The board content is
   // owned by the WhiteboardFilePreview draft map (keyed by this tab id); the
@@ -4851,6 +4871,7 @@ export function useTabs(
       hideRunsTabs,
       openAutomationsTab,
       openUsageTab,
+      openWorkspaceTab,
       newWhiteboardTab,
       saveWhiteboardTabAs,
       openDiffTab,

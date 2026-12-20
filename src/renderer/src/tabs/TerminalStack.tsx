@@ -2608,7 +2608,7 @@ function PaneToolbar({
     }
   }, [visible]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!menuOpen) {
       setMenuPosition(null);
       return;
@@ -2616,7 +2616,7 @@ function PaneToolbar({
     const updatePosition = () => {
       const anchor = plusRef.current?.getBoundingClientRect();
       if (!anchor) return;
-      const menuWidth = menuRef.current?.offsetWidth ?? 238;
+      const menuWidth = menuRef.current?.offsetWidth ?? 198;
       const menuHeight = menuRef.current?.offsetHeight ?? 140;
       const gap = 6;
       const margin = 8;
@@ -2773,6 +2773,7 @@ function PaneToolbar({
         {menuOpen && menuPosition && createPortal(
           <AddPaneMenu
             ref={menuRef}
+            source={dragPayload}
             close={() => setMenuOpen(false)}
             position={menuPosition}
             paneCwd={paneCwd}
@@ -2868,10 +2869,11 @@ const AddPaneMenu = React.forwardRef<
   {
     onPick: (command: string | undefined, cwd?: string) => void;
     close(): void;
+    source: TerminalPaneDragPayload;
     position: { top: number; left: number };
     paneCwd?: string;
   }
->(function AddPaneMenu({ onPick, close, position, paneCwd }, ref) {
+>(function AddPaneMenu({ onPick, close, position, paneCwd, source }, ref) {
   const [choosing, setChoosing] = useState(false);
   const agentButton = useRef<HTMLButtonElement>(null);
   const back = useRef<HTMLButtonElement>(null);
@@ -2881,6 +2883,26 @@ const AddPaneMenu = React.forwardRef<
     else agentButton.current?.focus();
   }, [choosing]);
 
+  const launchRows = (pick?: () => void, detail?: string, disabled = true) => <>
+    <button type="button" className="spark-menu-item" role="menuitem" disabled={disabled}
+      title={detail} onClick={pick}>
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+        strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="m2 3 5 5-5 5m6 0h6" />
+      </svg>
+      <span>New shell</span>
+    </button>
+    <button type="button" ref={agentButton} disabled={!pick} className="spark-menu-item" role="menuitem"
+      onKeyDown={event => { if (event.key === "ArrowRight") setChoosing(true); }}
+      onClick={() => setChoosing(true)}>
+      <svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor"
+        strokeWidth="1.5" strokeLinecap="round" aria-hidden>
+        <rect x="2" y="5" width="14" height="10" rx="3" /><path d="M9 2v3M6.5 9v2M11.5 9v2" />
+      </svg>
+      <span>Agent</span><span aria-hidden style={{ marginLeft: "auto" }}>›</span>
+    </button>
+  </>;
+  const pending = choosing ? null : launchRows();
   return (
     <div
       ref={ref}
@@ -2903,29 +2925,11 @@ const AddPaneMenu = React.forwardRef<
         overflowY: "auto",
       }}
     >
-      <React.Suspense fallback={null}>
-        <WhereLaunch key={paneCwd} paneCwd={paneCwd} onPick={onPick}>
-          {({ available, remote, disabled, detail, pick }) => {
+      <React.Suspense fallback={pending}>
+        <WhereLaunch pending={pending} key={paneCwd} paneCwd={paneCwd} onPick={onPick}>
+          {({ available, loadingAgents, remote, disabled, detail, pick }) => {
             const agents = SESSION_LAUNCHERS.filter(([id]) => available.includes(id));
-            if (!choosing) return <>
-              <button type="button" className="spark-menu-item" role="menuitem" disabled={disabled}
-                title={detail("shell")} onClick={() => pick()}>
-                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-                  strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                  <path d="m2 3 5 5-5 5m6 0h6" />
-                </svg>
-                <span>New shell</span>
-              </button>
-              <button type="button" ref={agentButton} className="spark-menu-item" role="menuitem"
-                onKeyDown={event => { if (event.key === "ArrowRight") setChoosing(true); }}
-                onClick={() => setChoosing(true)}>
-                <svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor"
-                  strokeWidth="1.5" strokeLinecap="round" aria-hidden>
-                  <rect x="2" y="5" width="14" height="10" rx="3" /><path d="M9 2v3M6.5 9v2M11.5 9v2" />
-                </svg>
-                <span>Agent</span><span aria-hidden style={{ marginLeft: "auto" }}>›</span>
-              </button>
-            </>;
+            if (!choosing) return launchRows(() => pick(), detail("shell"), disabled);
             return <div className="pane-agent-picker">
               <div className="pane-agent-heading">
                 <button ref={back} type="button" className="spark-menu-item" role="menuitem"
@@ -2951,12 +2955,12 @@ const AddPaneMenu = React.forwardRef<
                   </button>
                 ))}
               </div>
-              {!agents.length && <div role="status">No agents available here.</div>}
+              {!agents.length && <div role="status">{loadingAgents ? "Loading agents…" : "No agents available here."}</div>}
             </div>;
           }}
         </WhereLaunch>
       </React.Suspense>
-      {!choosing && <WorkspaceMenuItems close={close} />}
+      {!choosing && <WorkspaceMenuItems source={source} close={close} />}
     </div>
   );
 });

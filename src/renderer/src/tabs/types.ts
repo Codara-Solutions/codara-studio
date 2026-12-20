@@ -155,6 +155,7 @@ export type DockableTabKind =
   | "editor"
   | "chat"
   | "diff"
+  | "workspace"
   | "whiteboard"
   | "usage"
   | "automations";
@@ -444,7 +445,13 @@ export interface WhiteboardTab extends BaseTab {
   kind: "whiteboard";
 }
 
+export interface WorkspaceTab extends BaseTab {
+  kind: "workspace";
+  tool: import("../components/catch-up/workspace-views").WorkspaceView;
+}
+
 export type Tab =
+  | WorkspaceTab
   | ChatTab
   | EditorTab
   | TerminalTab

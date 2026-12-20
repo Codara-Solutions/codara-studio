@@ -17,7 +17,8 @@ import { useConversationLinks } from "../Terminal/TerminalLinkMenu";
 import { CatchUpBody, CatchUpInlineText } from "./CatchUpBody";
 import { getAgentBoardSources, useActivePaneOf, useAgentBoardSources, useAgentTabs } from "../agent-board/agentBoardSources";
 import ResultsButton from "./ResultsButton";
-import { paneResults, readWorkspaceView, resultLinkLabel, watchWorkspaceView, WORKSPACE_VIEWS } from "./workspace-views";
+import { useWorkspaceDrop } from "./useWorkspaceDrop";
+import { paneResults, readWorkspaceView, resultLinkLabel, saveWorkspaceView, watchWorkspaceView, WORKSPACE_VIEWS, type WorkspaceView } from "./workspace-views";
 import WorkspaceResults from "./WorkspaceResults";
 import { TERMINAL_REVEAL_EVENT, type TerminalRevealDetail, type TerminalRevealResult } from "../Terminal/terminalReveal";
 import { catchUpAway, catchUpNewMark, type CatchUpNewMark } from "./catch-up-away";
@@ -32,6 +33,21 @@ const RemoteChat = lazy(() => import("../Terminal/RemoteChat"));
 const WorkspaceBoard = lazy(() => import("./WorkspaceBoard"));
 const WorkspaceNotebook = lazy(() => import("../notebook/WorkspaceNotebook").then(module => ({ default: module.WorkspaceNotebook })));
 
+export function WorkspaceTool({ workspaceId, view, visible }: {
+  workspaceId: string; view: WorkspaceView; visible: boolean;
+}) {
+  const tabs = useAgentTabs(workspaceId);
+  const routes = useMemo(() => catchUpRoutes(tabs, workspaceId), [tabs, workspaceId]);
+  return <section className="catch-up workspace-tool" data-workspace-tool={view} aria-label={WORKSPACE_VIEWS[view]}>
+    <Suspense fallback={null}>
+      {view === "board" ? <WorkspaceBoard workspaceId={workspaceId} routes={routes} />
+        : view === "notebook" ? <WorkspaceNotebook workspaceId={workspaceId} />
+        : visible && <CatchUpPanel workspaceId={workspaceId} workspaceName="" surface={view}
+          collapsed={false} onToggleCollapse={() => {}} headerDrag={{}} onEmptyChange={() => {}} />}
+    </Suspense>
+  </section>;
+}
+
 // The Catch-up panel under the Explorer's file tree (DESIGN.md, "Catch-up
 // panel"). Questions and pinned actions precede the focused session's brief.
 // The full turns remain available for the context and links behind each result.
@@ -43,7 +59,9 @@ export default function CatchUpPanel({
   headerDrag,
   onEmptyChange,
   onLabelChange,
+  surface,
 }: {
+  surface?: "catchUp" | "results";
   workspaceId: string;
   workspaceName: string;
   // The fold, the height and the place are the panel layout's, like every
@@ -54,8 +72,8 @@ export default function CatchUpPanel({
   onEmptyChange: (empty: boolean) => void;
   onLabelChange?: (label: string) => void;
 }) {
-  const [view, setView] = useState(() => readWorkspaceView(workspaceId));
-  useLayoutEffect(() => watchWorkspaceView(workspaceId, setView), [workspaceId]);
+  const [view, setView] = useState(() => surface ?? readWorkspaceView(workspaceId));
+  useLayoutEffect(() => surface ? undefined : watchWorkspaceView(workspaceId, setView), [workspaceId, surface]);
   useEffect(() => onLabelChange?.(WORKSPACE_VIEWS[view]), [view, onLabelChange]);
   const [latest, setLatest] = useState<CatchUpPane[]>([]);
   const [pointerIn, setPointerIn] = useState(false);
@@ -64,6 +82,7 @@ export default function CatchUpPanel({
   // An open link menu sits outside the panel, and holds it like the pointer.
   const held = view === "catchUp" && (pointerIn || focusIn || links.menuOpen);
   const rootRef = useRef<HTMLDivElement>(null);
+  const drop = useWorkspaceDrop(rootRef, !surface);
   // A focused link that goes with the thread it sat in sends no blur, so
   // after each render the hold lets go if focus is no longer inside.
   useEffect(() => {
@@ -91,7 +110,7 @@ export default function CatchUpPanel({
   }, [workspaceId]);
 
   useEffect(() => onTabPick((workspace, tab) => {
-    if (workspace !== workspaceId) return;
+    if (surface || workspace !== workspaceId) return;
     const link = tabLink(workspace, tab.id);
     const notes = latest.flatMap(pane => catchUpListedQuestions(pane).flatMap(question => {
       // Only a request whose entire action was opening this exact destination.
@@ -102,7 +121,7 @@ export default function CatchUpPanel({
         ? [{ paneId: pane.paneId, key: question.key }] : [];
     }));
     if (notes.length) void window.spark.catchUp.noteGotIt(workspaceId, notes).catch(() => {});
-  }), [workspaceId, latest]);
+  }), [workspaceId, latest, surface]);
 
   const lines = useWorkspaceAgentLinesWithSteps(workspaceId);
   const focusPane = useActivePaneOf(workspaceId);
@@ -211,7 +230,7 @@ export default function CatchUpPanel({
 
   // Chat already reports revisions. Only the visible, working terminal needs
   // a check between native hooks. Never fan it out to the other open tabs.
-  const terminal = !remote && !folded && (view === "catchUp" || view === "results") && current.session && !routes?.get(current.session)?.chat &&
+  const terminal = !surface && !remote && !folded && (view === "catchUp" || view === "results") && current.session && !routes?.get(current.session)?.chat &&
     current.pane?.runtime !== "antigravity" ? current.session : null;
   const working = wanted.some((entry) => entry.key === "pane:" + terminal && entry.kind === "running");
   useEffect(() => {
@@ -283,7 +302,8 @@ export default function CatchUpPanel({
     <div
       className={`catch-up${folded ? " is-collapsed" : ""}`}
       ref={rootRef}
-      data-testid="catch-up-panel"
+      data-testid={surface ? undefined : "catch-up-panel"}
+      {...drop}
       onPointerEnter={() => setPointerIn(true)}
       onPointerLeave={() => setPointerIn(false)}
       // Keyboard focus holds the panel; a mouse click's focus does not, or it
@@ -293,8 +313,12 @@ export default function CatchUpPanel({
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusIn(false);
       }}
     >
-      <SectionHeader
+      {(!surface || empty) && <SectionHeader
         label={WORKSPACE_VIEWS[view]}
+        actions={view !== "catchUp" && <button className="spark-icon-btn" title="Return to Catch-up"
+          aria-label="Return to Catch-up" onClick={() => saveWorkspaceView(workspaceId, "catchUp")}>
+          <CloseIcon size={13} />
+        </button>}
         collapsed={folded}
         // With no agent tab to show there is nothing to unfold: one header line.
         collapsible={!empty}
@@ -318,7 +342,7 @@ export default function CatchUpPanel({
             </>
           )
         }
-      />
+      />}
       {!folded && view === "board" && <Suspense fallback={<span role="status">Loading tasks…</span>}>
         <WorkspaceBoard workspaceId={workspaceId} routes={routes} />
       </Suspense>}

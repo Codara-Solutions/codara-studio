@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import AnchoredMenu from "../components/chat/composer/AnchoredMenu";
-import WorkspaceMenuItems from "./WorkspaceMenuItems";
+import WorkspaceMenuItems, { WorkspaceToolIcon } from "./WorkspaceMenuItems";
 import "./tab-strip-menus.css";
 import type { ChatTab, Tab, TabGroup, TabGroupColor, TabId, TerminalTab } from "./types";
 import { buildDockIndex, canDockTab, isDockLeaf } from "./dock";
@@ -2038,6 +2038,7 @@ function KindIcon({ tab, agents }: { tab: Tab; agents: TabAgents | null }) {
       </span>
     );
   }
+  if (tab.kind === "workspace") return <WorkspaceToolIcon view={tab.tool} />;
   if (tab.kind === "whiteboard") {
     return (
       <span style={{ display: "inline-flex", flex: "0 0 14px", color: "var(--accent-text)" }}>

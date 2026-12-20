@@ -4,7 +4,7 @@ import { sessionResults, type SessionResult } from "@shared/session-results";
 export const WORKSPACE_VIEWS = { catchUp: "Catch-up", board: "Board", notebook: "Notebook", results: "Results" };
 export type WorkspaceView = keyof typeof WORKSPACE_VIEWS;
 
-const viewKey = (workspaceId: string) => "codara.workspaceView:v1:" + workspaceId;
+const viewKey = (workspaceId: string) => "codara.workspaceDock:v1:" + workspaceId;
 const listeners = new Set<(id: string, view: WorkspaceView) => void>();
 
 export function watchWorkspaceView(id: string, change: (view: WorkspaceView) => void) {

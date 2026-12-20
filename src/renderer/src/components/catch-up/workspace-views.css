@@ -1,3 +1,19 @@
+.catch-up[data-workspace-drop] {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  background: var(--accent-soft);
+  border-radius: 6px;
+}
+
+.workspace-tool {
+  width: 100%;
+  max-width: 980px;
+  margin-inline: auto;
+  padding: clamp(6px, 2%, 24px);
+  box-sizing: border-box;
+}
+
+.workspace-tool :is(.notebook, .workspace-view) { font-size: 13px; }
+
 .workspace-view {
   font-size: 12px;
   line-height: 1.45;

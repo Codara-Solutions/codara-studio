@@ -38,10 +38,12 @@ test("New tab offers Terminal and Browser and Auto opens Automations directly", 
     const add = page.getByRole("button", { name: "New tab", exact: true });
     await add.click();
     const menu = page.getByRole("menu", { name: "New tab" });
-    await expect(menu.getByRole("menuitem")).toHaveCount(2);
+    await expect(menu.getByRole("menuitem")).toHaveCount(6);
     await expect(menu.getByRole("menuitem", { name: "Terminal" })).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await expect(menu.getByRole("menuitem", { name: "Browser" })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(menu.getByRole("menuitem", { name: "Board" })).toBeFocused();
     await expect(page.getByText("AGENTS", { exact: true }).last()).toBeVisible();
     await expect(page.getByText("WORKERS", { exact: true })).toHaveCount(0);
 

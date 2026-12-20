@@ -1,7 +1,15 @@
 import React from "react";
 import { WORKSPACE_VIEWS, type WorkspaceView } from "../components/catch-up/workspace-views";
 
-export const WorkspaceMenuContext = React.createContext<((view: WorkspaceView) => void) | null>(null);
+export interface PaneSource { tabId: string; paneId: string }
+export const WorkspaceMenuContext = React.createContext<{
+  open(view: WorkspaceView, source?: PaneSource): void;
+  dock(view: WorkspaceView): void;
+  resolve(tabId: string, paneId?: string): WorkspaceView | undefined;
+} | null>(null);
+
+let dragging: WorkspaceView | undefined;
+export const draggedWorkspaceView = () => dragging;
 
 const icons: Record<WorkspaceView, string> = {
   board: "M3 4h18v16H3z M8 8v7M12 8v4M16 8v8",
@@ -10,18 +18,29 @@ const icons: Record<WorkspaceView, string> = {
   catchUp: "M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2",
 };
 
-export default function WorkspaceMenuItems({ close }: { close(): void }) {
+export function WorkspaceToolIcon({ view }: { view: WorkspaceView }) {
+  return <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d={icons[view]} />
+  </svg>;
+}
+
+export default function WorkspaceMenuItems({ close, source }: { close(): void; source?: PaneSource }) {
   const reveal = React.useContext(WorkspaceMenuContext);
   if (!reveal) return null;
   return <>
-    <div className="tab-strip-heading" role="presentation">Workspace panel</div>
+    <div className="tab-strip-heading" role="presentation">{source ? "Open in split" : "Workspace"}</div>
     {(["board", "notebook", "results", "catchUp"] as const).map(view => (
       <button type="button" className="spark-menu-item" role="menuitem" key={view}
-        onClick={() => { close(); reveal(view); }}>
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-          strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-          <path d={icons[view]} />
-        </svg>
+        draggable
+        onDragStart={event => {
+          dragging = view;
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("application/x-codara-workspace-view", view);
+        }}
+        onDragEnd={() => { dragging = undefined; close(); }}
+        onClick={() => { close(); reveal.open(view, source); }}>
+        <WorkspaceToolIcon view={view} />
         <span>{view === "notebook" ? "Workspace notebook" : WORKSPACE_VIEWS[view]}</span>
       </button>
     ))}
