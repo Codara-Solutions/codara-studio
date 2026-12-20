@@ -20,9 +20,14 @@
   font: 400 14px/1.625 var(--font-sans);
 }
 .pane-chat-log { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; user-select: text; }
-.pane-chat-body, .pane-chat > footer { width: min(100% - 32px, 760px); margin-inline: auto; }
-.pane-chat-body { display: flex; flex-direction: column; gap: 24px; padding: 20px 0 24px; }
-.pane-chat-prompt { margin-left: auto; width: fit-content; max-width: 80%; padding: 10px 16px; background: color-mix(in oklab, var(--panel-2) 95%, var(--ink)); border-radius: 18px; }
+.pane-chat-body, .pane-chat > footer { width: calc(100% - 32px); margin-inline: auto; }
+.pane-chat > footer { max-width: 736px; }
+.pane-chat-body { display: flex; flex-direction: column; gap: 24px; padding: 24px 0 30px; max-width: 860px; }
+.pane-chat-body > article:has(+ .chat-work) > .cora-md { color: var(--ink-dim); font-size: 13px; }
+@container pane-chat (width >= 680px) {
+  .pane-chat-body > article > .cora-md { font-size: 15px; line-height: 1.65; }
+}
+.pane-chat-prompt { margin-left: auto; width: fit-content; max-width: 80%; padding: 10px 16px; background: color-mix(in oklab, var(--panel-2) 96%, var(--ink)); border-radius: 17px 17px 5px 17px; }
 .pane-chat article { position: relative; min-width: 0; border-radius: 8px; }
 .pane-chat-author {
   display: flex; align-items: center; gap: 5px; margin-top: 6px; min-height: 23px;
@@ -62,8 +67,10 @@
 .pane-chat-notice span { flex: 1 1 180px; }
 .pane-chat-notice button:last-child { background: var(--panel-2); color: var(--ink); }
 .pane-chat-editor {
-  background: color-mix(in srgb, var(--ink) 5%, var(--bg)); border: 1px solid var(--rule); border-radius: 20px;
-  padding: 13px 10px 9px 16px; box-shadow: var(--shadow-1);
+  background: color-mix(in srgb, var(--panel-2) 74%, var(--bg));
+  border: 1px solid var(--rule); border-radius: 18px;
+  padding: 14px 11px 10px 16px;
+  box-shadow: inset 0 1px color-mix(in srgb, var(--ink) 4%, transparent), var(--shadow-1);
 }
 .pane-chat-editor:focus-within { border-color: color-mix(in srgb, var(--ink-dim) 55%, var(--rule)); }
 .pane-chat-editor > textarea:focus-visible, .pane-input textarea:focus-visible { box-shadow: none; }

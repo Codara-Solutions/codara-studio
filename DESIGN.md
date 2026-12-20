@@ -9,6 +9,14 @@ A list that can grow shows a summary by subject first: one line per thing it
 is about, where that stands now, and how many updates are behind it. The
 details open on a press, in place (the Catch-up panel's Finished is the model).
 
+## Agent Chat
+
+Follow the Reader layout in Tern and Studio's Markdown reader for every
+harness. Center the text with a slightly narrower composer. Group tool calls
+between replies, keep the failure count visible in a narrow split, and show
+the total time once on the final group. Keep every assistant message in order.
+Only show context usage when both counts are available.
+
 ## Catch-up by request (Studio Next preview, 2026-12-14)
 
 Keep unanswered questions and pins first. Pair each request
