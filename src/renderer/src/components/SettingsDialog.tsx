@@ -6,13 +6,8 @@ import React, {
   useRef,
   useState,
 } from "react";
-import {
-  AGENT_FAMILIES,
-  AGENT_FAMILY_IDS,
-  familyForModelId,
-  runtimeForSubscription,
-} from "@shared/agent-families";
-import { ALLOWED_WORKER_MODELS } from "@shared/worker-model-roster";
+import { runtimeForSubscription } from "@shared/agent-families";
+import { GIT_AGENTS, gitModelKey, resolveGitModel, type GitDraftModel } from "@shared/git-draft-models";
 import type { NativeCliShellProfileLeftover } from "@shared/native-cli-shell-leftover";
 import type { ClaudeFollowStatus } from "@shared/claude-follow";
 import type { GitHubWebhookStatus } from "@shared/github";
@@ -155,69 +150,8 @@ export type { SettingsTab } from "./settings/settings-index";
 // one page at a time on the right. Every page is drawn with the primitives
 // in ./settings, so rows, sections and controls line up across pages.
 
-// The commit-message picker offers every native model Cora workers may launch
-// on, the same roster as the worker model picker, derived from the shared
-// table so a roster change reaches this picker without a second edit.
-// Rendered like the Cora picker: friendly names under vendor headers, vendors
-// in family-table order.
-
-// "claude-fable-5" -> "Claude Fable 5", "gpt-5.6-sol" -> "GPT-5.6 Sol",
-// "grok-4.6" -> "Grok 4.6". Generic title-casing over the id's segments, with
-// the gpt prefix uppercased, so there is no per-model table to drift.
 const TAB_CLOSE_GRANTS = tabActionGrantSource("close");
 const TAB_MOVE_GRANTS = tabActionGrantSource("move");
-
-function friendlyModelLabel(id: string): string {
-  return id
-    .split("-")
-    .map((part) =>
-      part === "gpt"
-        ? "GPT"
-        : /^\d/.test(part)
-          ? part
-          : part.charAt(0).toUpperCase() + part.slice(1),
-    )
-    .join(" ")
-    .replace(/^GPT (\d)/, "GPT-$1");
-}
-
-// Within a vendor group, order by tier like the Cora picker: premium and
-// flagship first, fast tiers last, the newest version first within a tier.
-// Unrecognized ids sort after the known lineup, still selectable.
-const COMMIT_MODEL_TIER_RANK: Array<{ match: RegExp; rank: number }> = [
-  { match: /fable/i, rank: 0 },
-  { match: /-sol$/i, rank: 0 },
-  { match: /opus/i, rank: 1 },
-  { match: /-astra$/i, rank: 1 },
-  { match: /^grok-/i, rank: 1 },
-  { match: /-terra$/i, rank: 2 },
-  { match: /sonnet/i, rank: 2 },
-  { match: /-luna$/i, rank: 3 },
-  { match: /haiku/i, rank: 3 },
-];
-
-function commitModelRank(id: string): number {
-  return COMMIT_MODEL_TIER_RANK.find(({ match }) => match.test(id))?.rank ?? 9;
-}
-
-function newerModelFirst(a: string, b: string): number {
-  const va = (a.match(/\d+/g) ?? []).map(Number);
-  const vb = (b.match(/\d+/g) ?? []).map(Number);
-  for (let index = 0; index < Math.max(va.length, vb.length); index += 1) {
-    const diff = (vb[index] ?? -1) - (va[index] ?? -1);
-    if (diff !== 0) return diff;
-  }
-  return 0;
-}
-
-const COMMIT_MESSAGE_NATIVE_MODELS: { id: string; label: string; group: string }[] =
-  AGENT_FAMILY_IDS.flatMap((familyId) => {
-    const vendor = AGENT_FAMILIES[familyId].vendorLabel;
-    return ALLOWED_WORKER_MODELS.filter((id) => familyForModelId(id) === familyId)
-      .slice()
-      .sort((a, b) => commitModelRank(a) - commitModelRank(b) || newerModelFirst(a, b) || a.localeCompare(b))
-      .map((id) => ({ id, label: friendlyModelLabel(id), group: vendor }));
-  });
 
 interface SettingsDialogProps {
   settings: AppSettings;
@@ -267,7 +201,7 @@ export default function SettingsDialog({
   const [draft, setDraft] = useState<AppSettings>(settings);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
-  // Keys edited on the Terminal and API pages: a save from another page
+  // Keys edited on the Terminal page: a save from another page
   // refreshes `settings` and must not throw these unsaved edits away.
   const dirtyKeysRef = useRef<Set<keyof AppSettings>>(new Set());
   const updateDraft: React.Dispatch<React.SetStateAction<AppSettings>> = useCallback((next) => {
@@ -294,10 +228,10 @@ export default function SettingsDialog({
   useEffect(() => {
     setActiveResult(0);
   }, [query]);
-  // Terminal and API edit a draft that only Save persists; every other page
+  // Terminal edits a draft that only Save persists; every other page
   // applies each change as it is made. The footer says which, and only the
   // draft pages offer Cancel and Save.
-  const isDraftTab = activeTab === "terminal" || activeTab === "api";
+  const isDraftTab = activeTab === "terminal";
   const dirty = useMemo(
     () => JSON.stringify(draft) !== JSON.stringify(settings),
     [draft, settings],
@@ -451,11 +385,7 @@ export default function SettingsDialog({
     setSaving(true);
     setError(null);
     try {
-      await onSave({
-        ...draft,
-        openRouterApiKey: draft.openRouterApiKey.trim(),
-        openRouterModel: draft.openRouterModel.trim(),
-      });
+      await onSave(draft);
       dirtyKeysRef.current.clear();
       onClose();
     } catch (err) {
@@ -540,9 +470,9 @@ export default function SettingsDialog({
                 />
               )}
               {renderedTab === "quick-commands" && <QuickCommandsSettings />}
-              {renderedTab === "git" && <GitSettings workspaceCwd={workspaceCwd} />}
+              {renderedTab === "git" && <GitSettings workspaceCwd={workspaceCwd} selection={settings.commitMessageModel}
+                onSelect={(commitMessageModel) => onSave({ ...settingsRef.current, commitMessageModel })} />}
               {renderedTab === "browser" && <BrowserSettings />}
-              {renderedTab === "api" && <ApiSettings draft={draft} onChange={updateDraft} />}
               {renderedTab === "agents" && <AgentsSettings onClose={onClose} />}
               {renderedTab === "sessions" && (
                 <SessionsSettings onOpenWorkerSession={onOpenWorkerSession} />
@@ -970,225 +900,6 @@ function formatResourceBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
-function ApiSettings({
-  draft,
-  onChange,
-}: {
-  draft: AppSettings;
-  onChange: (settings: AppSettings) => void;
-}) {
-  const [checking, setChecking] = useState(false);
-  const [checkMessage, setCheckMessage] = useState<{
-    tone: "ok" | "error";
-    text: string;
-  } | null>(null);
-  const coraModels = draft.openRouterCoraModels;
-
-  const replaceCoraModel = (index: number, value: string) => {
-    const previous = draft.openRouterCoraModels[index]?.trim();
-    const models = draft.openRouterCoraModels.length > 0
-      ? [...draft.openRouterCoraModels]
-      : [""];
-    models[index] = value;
-    const nextWorkerModels = draft.coraWorkerModels.filter((id) => id !== previous);
-    if (value.trim()) nextWorkerModels.push(value.trim());
-    setCheckMessage(null);
-    onChange({
-      ...draft,
-      openRouterCoraModels: models,
-      openRouterVerifiedKeyHash: "",
-      coraWorkerModels: [...new Set(nextWorkerModels)],
-    });
-  };
-
-  const removeCoraModel = (index: number) => {
-    const removed = draft.openRouterCoraModels[index]?.trim();
-    const models = draft.openRouterCoraModels.filter((_, itemIndex) => itemIndex !== index);
-    setCheckMessage(null);
-    onChange({
-      ...draft,
-      openRouterCoraModels: models,
-      openRouterVerifiedKeyHash: "",
-      coraWorkerModels: removed
-        ? draft.coraWorkerModels.filter((id) => id !== removed)
-        : draft.coraWorkerModels,
-    });
-  };
-
-  const checkOpenRouter = async () => {
-    setChecking(true);
-    setCheckMessage(null);
-    try {
-      const result = await window.spark.openRouter.validate({
-        apiKey: draft.openRouterApiKey,
-        coraModelIds: draft.openRouterCoraModels,
-      });
-      if (!result.ok || !result.keyHash) {
-        onChange({ ...draft, openRouterVerifiedKeyHash: "" });
-        setCheckMessage({ tone: "error", text: result.error || "OpenRouter check failed." });
-        return;
-      }
-      onChange({ ...draft, openRouterVerifiedKeyHash: result.keyHash });
-      const count = result.models?.length ?? 0;
-      setCheckMessage({
-        tone: "ok",
-        text: count > 0
-          ? `Connected. ${count} worker model${count === 1 ? "" : "s"} verified.`
-          : "Connected. Add a model below for automation workers.",
-      });
-    } catch (error) {
-      onChange({ ...draft, openRouterVerifiedKeyHash: "" });
-      setCheckMessage({
-        tone: "error",
-        text: error instanceof Error ? error.message : String(error),
-      });
-    } finally {
-      setChecking(false);
-    }
-  };
-
-  return (
-    <>
-      <SettingsSection
-        title="OpenRouter"
-        description="One key for inline edits, optional commit drafts and your favorite worker models."
-      >
-        <SettingRow
-          title="OpenRouter API key"
-          htmlFor="settings-openrouter-key"
-          desc={
-            checkMessage ? (
-              <span
-                role={checkMessage.tone === "error" ? "alert" : "status"}
-                className={checkMessage.tone === "error" ? "st-text-danger" : "st-text-ok"}
-              >
-                {checkMessage.text}
-              </span>
-            ) : (
-              "Stored on this computer. Check it to verify the key and your worker models."
-            )
-          }
-          stacked
-        >
-          <span className="st-input-group">
-            <input
-              id="settings-openrouter-key"
-              className="spark-input"
-              type="password"
-              value={draft.openRouterApiKey}
-              onChange={(event) => {
-                setCheckMessage(null);
-                onChange({
-                  ...draft,
-                  openRouterApiKey: event.currentTarget.value,
-                  openRouterVerifiedKeyHash: "",
-                });
-              }}
-              placeholder="sk-or-..."
-            />
-            <button
-              type="button"
-              className="spark-btn"
-              disabled={checking || !draft.openRouterApiKey.trim()}
-              onClick={() => void checkOpenRouter()}
-            >
-              {checking ? "Checking…" : "Check key and models"}
-            </button>
-          </span>
-        </SettingRow>
-        <SettingRow
-          title="Inline edit and commit model"
-          htmlFor="settings-openrouter-model"
-          desc="Used for ghost-text completions, inline edits and OpenRouter commit drafts."
-          stacked
-        >
-          <input
-            id="settings-openrouter-model"
-            className="spark-input spark-mono"
-            type="text"
-            value={draft.openRouterModel}
-            onChange={(event) => onChange({ ...draft, openRouterModel: event.currentTarget.value })}
-            placeholder="google/gemini-flash-latest"
-          />
-        </SettingRow>
-        <SettingRow
-          title="Models for workers"
-          desc={
-            coraModels.length > 0
-              ? "Automation workers can use verified OpenRouter models. Each CLI manages its own chat model."
-              : "Add models and check the API key to make them available to automation workers."
-          }
-          control={
-            <button
-              type="button"
-              className="spark-btn"
-              onClick={() => onChange({
-                ...draft,
-                openRouterCoraModels: [...draft.openRouterCoraModels, ""],
-                openRouterVerifiedKeyHash: "",
-              })}
-            >
-              Add model
-            </button>
-          }
-        >
-          {coraModels.length > 0 ? (
-            <div className="st-model-list">
-              {coraModels.map((modelId, index) => (
-                <span key={`${index}:${coraModels.length}`} className="st-input-group">
-                  <input
-                    className="spark-input spark-mono"
-                    aria-label={`OpenRouter worker model ${index + 1}`}
-                    type="text"
-                    value={modelId}
-                    onChange={(event) => replaceCoraModel(index, event.currentTarget.value)}
-                    placeholder="anthropic/claude-sonnet-4.5"
-                  />
-                  <button
-                    type="button"
-                    className="spark-icon-btn st-icon-btn"
-                    aria-label={`Remove OpenRouter worker model ${index + 1}`}
-                    title="Remove"
-                    onClick={() => removeCoraModel(index)}
-                  >
-                    <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                      <path d="M6 6l12 12M18 6L6 18" />
-                    </svg>
-                  </button>
-                </span>
-              ))}
-            </div>
-          ) : null}
-        </SettingRow>
-      </SettingsSection>
-
-      <SettingsSection title="Git commit messages">
-        <SelectRow
-          title="Commit message model"
-          desc="Automatic picks a fast model on your first usable subscription. Native models use their own subscription; OpenRouter uses the model above."
-          width={260}
-          value={draft.commitMessageModel}
-          options={[
-            { value: "auto", label: "Automatic (fast model, OpenAI first)" },
-            { value: "openrouter", label: `OpenRouter, ${draft.openRouterModel || "model above"}` },
-            ...COMMIT_MESSAGE_NATIVE_MODELS.map((model) => ({
-              value: model.id,
-              label: model.label,
-              group: model.group,
-            })),
-          ]}
-          onChange={(value) =>
-            onChange({
-              ...draft,
-              commitMessageModel: value as AppSettings["commitMessageModel"],
-            })
-          }
-        />
-      </SettingsSection>
-    </>
-  );
-}
-
 function FooterButton({
   onClick,
   disabled,
@@ -1464,7 +1175,37 @@ function NotificationSettings() {
   );
 }
 
-function GitSettings({ workspaceCwd }: { workspaceCwd?: string | null }) {
+function GitSettings({ workspaceCwd, selection, onSelect }: {
+  workspaceCwd?: string | null;
+  selection: string;
+  onSelect: (value: string) => Promise<void>;
+}) {
+  const [models, setModels] = useState<GitDraftModel[]>();
+  const [savingModel, setSavingModel] = useState(false);
+  const [modelError, setModelError] = useState("");
+  useEffect(() => {
+    let active = true;
+    window.spark.git.draftModels().then(rows => {
+      if (active) setModels(rows);
+    }).catch(() => {
+      if (active) setModelError("Couldn’t load models. Reopen Git settings to retry.");
+    });
+    return () => { active = false; };
+  }, []);
+  const selected = resolveGitModel(selection, models ?? []);
+  const preferred = resolveGitModel("auto", models ?? []);
+  const options = [
+    { value: "auto", label: preferred ? `Auto · ${preferred.label}` : "Local summary" },
+    ...(models ?? []).map(row => ({
+      value: gitModelKey(row), label: row.label, group: GIT_AGENTS[row.runtime],
+    })),
+  ];
+  if (!models) options[0].label = modelError ? "Unavailable" : "Loading models…";
+  else if (!selected && selection !== "auto") options.unshift({ value: selection, label: "Model unavailable" });
+  const hint = !models ? "Checking connected accounts…"
+    : !preferred ? "Sign in to Claude Code, Codex or Antigravity in Accounts to use your subscription."
+    : !selected ? "Choose another model or reconnect your account. Drafts use a local summary for now."
+    : `Uses your ${GIT_AGENTS[selected.runtime]} subscription to draft commits and pull requests.`;
   const { preferences, hydrated, setPreference } = usePreferences();
   if (!hydrated) return null;
   const fetchMinutes =
@@ -1472,6 +1213,27 @@ function GitSettings({ workspaceCwd }: { workspaceCwd?: string | null }) {
   const fetching = preferences.gitAutoFetchEnabled !== false;
   return (
     <>
+      <SettingsSection title="Commit messages">
+        <SelectRow
+          title="Commit message model"
+          desc={modelError || hint}
+          width={260}
+          value={!models ? "auto" : selected && selection !== "auto" ? gitModelKey(selected) : selection}
+          options={options}
+          disabled={!preferred || savingModel}
+          onChange={async value => {
+            setSavingModel(true);
+            setModelError("");
+            try {
+              await onSelect(value);
+            } catch {
+              setModelError("Couldn’t save this model. Try again.");
+            } finally {
+              setSavingModel(false);
+            }
+          }}
+        />
+      </SettingsSection>
       <SettingsSection
         title="Remotes"
         description="One fetch per repository, at most two at a time, never while offline."
@@ -2087,7 +1849,7 @@ function EditorSettings() {
 
       <SettingsSection
         title="Inline AI"
-        description="Ghost-text suggestions use the OpenRouter key and model set in API and model."
+        description="Ghost-text suggestions require a previously configured OpenRouter key."
       >
         <ToggleRow
           title="Inline AI autocomplete"

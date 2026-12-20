@@ -2454,6 +2454,7 @@ export function registerIpc(): void {
     },
   );
 
+  handle("git:draftModels", async () => (await import("./git-draft")).gitDraftModels(true));
   handle("git:generateCommitMessage", async (_e, cwd: string): Promise<GitCommitMessageResult> => {
     const { generateCommitMessage } = await getGitCommitMessage();
     return generateCommitMessage(cwd);

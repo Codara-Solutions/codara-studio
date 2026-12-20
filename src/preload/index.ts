@@ -842,6 +842,8 @@ const api = {
       ipcRenderer.invoke("git:restoreDiscardCheckpoint", cwd, id),
     commit: (cwd: string, message: string, amend?: boolean): Promise<GitOpResult> =>
       ipcRenderer.invoke("git:commit", { cwd, message, amend }),
+    draftModels: (): Promise<import("@shared/git-draft-models").GitDraftModel[]> =>
+      ipcRenderer.invoke("git:draftModels"),
     generateCommitMessage: (cwd: string): Promise<GitCommitMessageResult> =>
       ipcRenderer.invoke("git:generateCommitMessage", cwd),
     push: (cwd: string): Promise<GitOpResult> => ipcRenderer.invoke("git:push", cwd),

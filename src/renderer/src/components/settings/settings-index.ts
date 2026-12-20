@@ -20,7 +20,6 @@ export type SettingsTab =
   | "git"
   | "browser"
   | "shared-pages"
-  | "api"
   | "agents"
   | "sessions"
   | "machines"
@@ -80,7 +79,7 @@ export const SETTINGS_TABS: ReadonlyArray<SettingsTabMeta> = [
     id: "git",
     label: "Git",
     title: "Git",
-    description: "Background fetch, pull request alerts and worktrees.",
+    description: "Commit messages, background fetch, pull request alerts and worktrees.",
   },
   {
     id: "browser",
@@ -93,12 +92,6 @@ export const SETTINGS_TABS: ReadonlyArray<SettingsTabMeta> = [
     label: "Shared pages",
     title: "Shared pages",
     description: "Pages you shared from the editor as links, and when they expire.",
-  },
-  {
-    id: "api",
-    label: "API and model",
-    title: "API and model",
-    description: "Your OpenRouter key and the models behind inline edits and commit messages.",
   },
   {
     id: "agents",
@@ -150,7 +143,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
 }> = [
   { label: "App", tabs: ["general", "appearance", "notifications", "keybindings"] },
   { label: "Workspace", tabs: ["editor", "terminal", "quick-commands", "git", "browser", "shared-pages"] },
-  { label: "Agents and models", tabs: ["agents", "api", "sessions", "runs"] },
+  { label: "Agents and models", tabs: ["agents", "sessions", "runs"] },
   { label: "System", tabs: ["machines", "remote-access", "about"] },
 ];
 
@@ -212,6 +205,7 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   { tab: "general", title: "Workspace switch badge", desc: "Show the workspace and branch after a switch.", section: "Window", keywords: "hud overlay workspace name branch duration" },
   { tab: "general", title: "Keep awake", desc: "Keep the computer from sleeping while agents work, always, or never.", section: "Sleep", keywords: "awake sleep caffeinate caffeine amphetamine insomnia power suspend idle standby hibernate prevent stay on agents working long runs" },
   { tab: "general", title: "Keep awake with the lid closed", desc: "On a Linux laptop, a closed lid does not suspend it while Codara keeps it awake.", section: "Sleep", keywords: "lid laptop closed clamshell suspend sleep linux systemd logind inhibit" },
+  { tab: "git", title: "Commit message model", desc: "Use a signed-in subscription for Git drafts.", section: "Commit messages", keywords: "source control git commit draft model claude code codex antigravity subscription" },
   { tab: "git", title: "Let agents create and remove worktrees", desc: "Agents may create worktrees and remove merged ones.", section: "Worktrees", keywords: "worktree branch git agent claude codex cora merged remove", toggle: "agentWorktreesEnabled" },
   { tab: "git", title: "Agent worktrees per repository", desc: "Set a limit or allow unlimited agent-created worktrees in each repository.", section: "Worktrees", keywords: "git worktree branch agent cap limit maximum unlimited" },
   { tab: "git", title: "Let agents remove worktrees I created", desc: "Agents may also remove merged worktrees you created.", section: "Worktrees", keywords: "worktree branch git agent delete merged", toggle: "agentsMayRemoveUserWorktrees" },
@@ -268,10 +262,6 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   { tab: "terminal", title: "Run panes", desc: "When worker panes close.", section: "Resource overview", keywords: "worker panes close lifecycle run terminal" },
   { tab: "quick-commands", title: "Saved commands", label: "Quick commands", desc: "Shell commands and agent prompts you run in one click.", keywords: "quick command snippet saved script prompt macro favorite run button play add edit delete reorder branch cwd variables" },
   { tab: "quick-commands", title: "Right-click in a terminal", desc: "Copy or paste, or open the menu with your quick commands.", section: "Terminal", keywords: "context menu mouse right click shift copy paste quick commands" },
-  { tab: "api", title: "OpenRouter API key", desc: "The key behind inline edits and OpenRouter models.", section: "OpenRouter", keywords: "key token openrouter secret" },
-  { tab: "api", title: "Inline edit and commit model", desc: "The OpenRouter model for inline edits.", section: "OpenRouter", keywords: "model gemini autocomplete" },
-  { tab: "api", title: "Models for workers", desc: "Verified OpenRouter models for automation workers.", section: "OpenRouter", keywords: "model picker openrouter favorite" },
-  { tab: "api", title: "Commit message model", desc: "The model that drafts commit messages.", section: "Git commit messages", keywords: "commit draft model git" },
   { tab: "agents", title: "Add account", desc: "Sign in to Claude, ChatGPT, xAI or Google.", keywords: "new sign in login another account connect claude codex grok antigravity" },
   { tab: "agents", title: "Usage forecast", desc: "Say whether a limit runs out before it resets.", section: "Usage", keywords: "usage limit forecast predict run out reset quota title bar", toggle: "usageForecast" },
   { tab: "agents", title: "How switching works", desc: "What a switch moves, and which sessions follow.", keywords: "switch account active use change sessions" },

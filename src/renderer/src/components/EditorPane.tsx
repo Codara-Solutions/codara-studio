@@ -1284,7 +1284,7 @@ function AIStatusBadge({
   switch (status.kind) {
     case "no-api-key":
       color = "var(--danger, #e06c75)";
-      text = "AI: API key needed (Settings → API and model)";
+      text = "Inline AI needs a configured OpenRouter key";
       break;
     case "no-model":
       color = "var(--danger, #e06c75)";

@@ -67,7 +67,6 @@ const DIALOG_FUNCTION_TABS = {
   AgentWorktreeIgnoredField: "git",
   EditorSettings: "editor",
   TerminalSettings: "terminal",
-  ApiSettings: "api",
   AccountsSettings: "agents",
   AgentsSettings: "agents",
   FastModeRow: "agents",

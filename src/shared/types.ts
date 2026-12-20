@@ -656,13 +656,8 @@ export function trimTerminalScrollbackLines(value: string, maxLines: number): st
   return lines.slice(-limit).join("\n");
 }
 
-// "auto" routes to a cheap/fast model on the first usable subscription;
-// "openrouter" uses the shared inline-AI model; any other value is a native
-// model id from the Cora worker roster (claude-fable-5, gpt-5.6-sol, …) and
-// runs on the matching subscription. Storage validates ids against
-// ALLOWED_WORKER_MODELS so a stale/unknown id degrades to "auto".
-// `string & {}` keeps literal autocomplete while admitting roster ids.
-export type CommitMessageModel = "auto" | "openrouter" | (string & {});
+// "auto", an agent default, or an exact agent:model selection.
+export type CommitMessageModel = "auto" | (string & {});
 
 export const DEFAULT_COMMIT_MESSAGE_MODEL: CommitMessageModel = "auto";
 
@@ -672,10 +667,7 @@ export interface AppSettings {
   // Programs in a terminal (tmux, nvim, anything over SSH) may put text on
   // the system clipboard with OSC 52. Write only, size capped; absent = on.
   terminalOsc52Clipboard?: boolean;
-  // OpenRouter API access. `openRouterModel` is the inexpensive utility model
-  // shared by editor inline AI and git commit drafts when OpenRouter is picked
-  // below. Cora models are kept separately so changing the editor model never
-  // silently changes a chat's manager model.
+  // Preserve editor and legacy worker configuration independently of Git.
   openRouterApiKey: string;
   openRouterModel: string;
   openRouterCoraModels: string[];
@@ -683,9 +675,6 @@ export interface AppSettings {
   // /api/v1/key probe together with the configured Cora model lookups. It is
   // not a credential. Editing the key or model list clears it in Settings.
   openRouterVerifiedKeyHash: string;
-  // Auto prefers OpenAI when its subscription is usable, then Anthropic.
-  // Either concrete model is an explicit provider override; "openrouter"
-  // uses openRouterModel above.
   commitMessageModel: CommitMessageModel;
   // Exact model ids Cora may launch for implementation and verification
   // workers. The launch chokepoint enforces this list even when a manager

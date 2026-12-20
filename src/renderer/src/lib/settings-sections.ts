@@ -13,7 +13,6 @@ const SETTINGS_SECTIONS: Record<SettingsTab, true> = {
   "quick-commands": true,
   git: true,
   browser: true,
-  api: true,
   agents: true,
   sessions: true,
   machines: true,

@@ -202,7 +202,7 @@ export async function resolveCodaraOpenRouterApiKey(model: string): Promise<stri
     !configuredOpenRouterCoraModels(settings).includes(model)
   ) {
     throw new Error(
-      `OpenRouter model ${model} is not verified for Cora. Check the key and model in Settings > API and model.`,
+      `OpenRouter model ${model} is not verified for Cora.`,
     );
   }
   return settings.openRouterApiKey.trim();
