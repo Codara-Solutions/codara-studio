@@ -50,6 +50,10 @@ test("Workspace views retain tasks and notebook outputs between visits", async (
     await expect(chart).toBeVisible();
     await shortcut("Results");
     await expect(page.getByTestId("workspace-results")).toBeVisible();
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("agentCliUpdates:installed");
+      ipcMain.handle("agentCliUpdates:installed", () => ["claude", "codex", "grok", "pi", "omp", "antigravity"]);
+    });
     await shortcut("Terminal");
     const addPane = page.getByRole("button", { name: "Add pane…" });
     await addPane.click();
@@ -61,6 +65,21 @@ test("Workspace views retain tasks and notebook outputs between visits", async (
     if (process.env.VIEWER_BAR_SHOTS) {
       await paneMenu.screenshot({ path: join(process.env.VIEWER_BAR_SHOTS, "pane-plus.png") });
     }
+    await expect(paneMenu.getByRole("menuitem")).toHaveCount(6);
+    await expect(paneMenu).not.toContainText(/--yolo|--dangerously/);
+    const agent = paneMenu.getByRole("menuitem", { name: "Agent", exact: true });
+    await agent.click();
+    await expect(paneMenu.getByRole("menuitem", { name: "Claude Code" })).toBeVisible();
+    if (process.platform !== "win32") {
+      const mode = paneMenu.getByRole("group", { name: "Open session in" });
+      await mode.getByRole("button", { name: "Chat" }).click();
+      await expect(mode.getByRole("button", { name: "Chat" })).toHaveAttribute("aria-pressed", "true");
+    }
+    if (process.env.VIEWER_BAR_SHOTS) {
+      await paneMenu.screenshot({ path: join(process.env.VIEWER_BAR_SHOTS, "pane-agents.png") });
+    }
+    await page.keyboard.press("Escape");
+    await expect(agent).toBeFocused();
     await paneMenu.getByRole("menuitem", { name: "Board", exact: true }).click();
     await expect(paneMenu).toBeHidden();
     await expect(addPane).toHaveCount(1);

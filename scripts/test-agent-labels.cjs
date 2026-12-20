@@ -43,20 +43,12 @@ for (const [runtime, command] of SESSION_LAUNCHERS) {
 }
 
 // ── A pane's + menu ────────────────────────────────────────────────────────
-const addPane = terminalStack.slice(terminalStack.indexOf("kind: AddPaneKind;"), terminalStack.indexOf('aria-label="Add terminal pane"'));
-const paneRows = [...addPane.matchAll(/title: "([^"]+)",\s*hint: "([^"]+)"/g)].map((m) => [m[1], m[2]]);
-assert.deepEqual(
-  paneRows,
-  [
-    ["New shell", "default"],
-    ["Claude agent", "agent"],
-    ["Codex agent", "agent"],
-    ["Grok agent", "agent"],
-    ["Pi agent", "agent"],
-    ["Antigravity agent", "agent"],
-  ],
-  "the pane's + menu rows",
-);
+const addPane = terminalStack.slice(terminalStack.indexOf('aria-label="Add terminal pane"'), terminalStack.indexOf("</WhereLaunch>"));
+assert.match(addPane, /New shell/);
+assert.match(addPane, /<span>Agent<\/span>/);
+assert.match(addPane, /SESSION_LAUNCHERS\.filter/);
+assert.match(addPane, /<LaunchViewSwitch/);
+assert.doesNotMatch(addPane, /_LAUNCH_COMMAND|--yolo|--dangerously/);
 
 // ── Commands: labels and group (the ids are stored keybindings: unchanged) ─
 const runtimes = ["Claude", "Codex", "Grok", "Pi"];

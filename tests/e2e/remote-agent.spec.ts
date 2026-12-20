@@ -230,7 +230,8 @@ async function openClaudePane(page: Page): Promise<string> {
   await page.getByRole("tab", { name: /terminals/i }).first().click();
   const before = await paneIds(page);
   await page.getByTitle("Add pane…").first().click();
-  await page.getByRole("menuitem", { name: /Claude agent/i }).click();
+  await page.getByRole("menuitem", { name: "Agent", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Claude Code", exact: true }).click();
   let added = "";
   await expect
     .poll(async () => {

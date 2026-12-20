@@ -11,8 +11,12 @@ details open on a press, in place (the Catch-up panel's Finished is the model).
 
 ## Workspace views
 
-The View menu in the panel header remembers one choice per workspace.
-Catch-up is the default. Keep the menu available on the empty header.
+Both + menus open workspace views. Keep the header free of a second
+picker. The panel remembers one choice per workspace and starts in Catch-up.
+Keep Add pane short. New shell and Agent precede the workspace shortcuts.
+Agent opens the installed agents in a compact grid with the same marks
+and Chat or Terminal preference as Start a session. Keep command strings
+out of the menu and keep the selected destination through the choice.
 Board groups tasks by status with decisions first and finished work folded.
 Open a task in place to see its owner, criteria, evidence and links.
 Notebook keeps notes and small calculation cells on this device. A formula

@@ -16,6 +16,7 @@ interface Props {
   onPick: (command?: string, cwd?: string) => void;
   children: (props: {
     available: readonly AgentCliToolId[];
+    remote: boolean;
     disabled: boolean;
     detail: (tool: AgentCliToolId | "shell") => string | undefined;
     pick: (command?: string) => void;
@@ -149,7 +150,7 @@ export default function WhereLaunch({ paneCwd, initialHost, onPick, children }: 
   const remotes = machines.filter((m) => m.kind !== "local");
   const choices = whereChoicesFrom(remotes, remotes, here);
   if (!choices.length && !routes.pin && host === null && !machineId(here)) return children({
-    available: installed ?? [], disabled: false, detail: () => undefined, pick: (command) => onPick(command, here || undefined),
+    available: installed ?? [], remote: false, disabled: false, detail: () => undefined, pick: (command) => onPick(command, here || undefined),
   });
   if (!choices.length) choices.push({ id: "here", label: "This computer", hostId: null });
   if (host && !choices.some((choice) => choice.hostId === host)) {
@@ -220,7 +221,7 @@ export default function WhereLaunch({ paneCwd, initialHost, onPick, children }: 
           </>
         )}
       </div>
-      {!browse && children({ available, disabled, pick,
+      {!browse && children({ available, remote: !!host, disabled, pick,
         detail: (id) => host ? `on ${host}` + (id === "shell" ? "" :
           stats?.loginHints?.includes(binary(id)) ? " · Login found" : " · Login unverified") : undefined })}
     </>
