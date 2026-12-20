@@ -31,6 +31,7 @@ import "./workspace-views.css";
 
 const RemoteChat = lazy(() => import("../Terminal/RemoteChat"));
 const WorkspaceBoard = lazy(() => import("./WorkspaceBoard"));
+const WorkspaceNotebook = lazy(() => import("../notebook/WorkspaceNotebook").then(module => ({ default: module.WorkspaceNotebook })));
 
 // The Catch-up panel under the Explorer's file tree (DESIGN.md, "Catch-up
 // panel"). Questions and pinned actions precede the focused session's brief.
@@ -325,6 +326,9 @@ export default function CatchUpPanel({
       />
       {!folded && view === "board" && <Suspense fallback={<span role="status">Loading tasks…</span>}>
         <WorkspaceBoard workspaceId={workspaceId} routes={routes} />
+      </Suspense>}
+      {!folded && view === "notebook" && <Suspense fallback={<span role="status">Opening notebook…</span>}>
+        <WorkspaceNotebook workspaceId={workspaceId} />
       </Suspense>}
       {!folded && view === "results" && (
         <WorkspaceResults workspaceId={workspaceId} panes={latest} routes={routes} names={names} />

@@ -8,7 +8,7 @@ import CopyMessageControl from "../chat/CopyMessageControl";
 import SessionAgentMark from "../session-search/SessionAgentMark";
 import { shouldCollapseUserMessage } from "../chat/turn-fold";
 import PaneChatTimeline, { Working } from "./PaneChatTimeline";
-import { InlineAnswerView } from "./InlineAnswer";
+import { useAnswerRows } from "./InlineAnswer";
 import PaneChatTasks from "./PaneChatTasks";
 import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, CHAT_IMAGE_TYPES, IMAGE_LIMIT_MESSAGE, imageLabel, imageSegments, labelChatImagePaths } from "@shared/pane-chat-images";
 import { Picture } from "./PaneChatImages";
@@ -260,6 +260,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
   const label = runtime === "claude" ? "Claude Code" : SESSION_SEARCH_AGENT_LABEL[runtime];
   const display = useMemo(() => prefix && snapshot ? joinPages(prefix, snapshot) : snapshot, [prefix, snapshot]);
   const messages = display?.messages ?? [];
+  const answers = useAnswerRows(messages, !!display?.earlier);
   const working = snapshot?.state === "working";
   const identity = snapshot?.identity;
   const changed = (draft || images.length > 0) && draftOwner && identity && draftOwner !== identity;
@@ -584,8 +585,11 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
               });
             }}
             start={snapshot?.turnStartedAt} activity={snapshot?.activity} renderMessage={(message, index) => (
-            <ChatMessage key={offset + index + ":" + message.at} message={message} label={label} photo={photos.get(index)}
-              latest={index === messages.length - 1 && !working} undo={index === messages.length - 1 && undoAction} />
+            <React.Fragment key={offset + index + ":" + message.at}>
+              <ChatMessage message={message} label={label} photo={photos.get(index)}
+                latest={index === messages.length - 1 && !working} undo={index === messages.length - 1 && undoAction} />
+              {answers.get(index)}
+            </React.Fragment>
           )} />
           {!fallback && !recorded && pending && <UserMessage text={pending.prompt} pictures={pending.pictures} />}
           {fallback && runtime === "antigravity" && pending &&
@@ -609,7 +613,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
           {visible && working && !showLiveWork && <Working start={snapshot.turnStartedAt} activity={snapshot.activity} />}
           {visible && identity && (runtime === "claude" || runtime === "codex") &&
             <PaneChatTasks key={"tasks:" + identity} paneId={paneId} identity={identity} runtime={runtime} sessionId={sessionId} onTerminal={onTerminal} />}
-          <InlineAnswerView paneId={paneId} />
+          {answers.get(-1)}
         </div>
         </MarkdownWorkspaceContext.Provider>
       </div>

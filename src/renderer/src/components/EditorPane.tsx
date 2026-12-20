@@ -295,6 +295,10 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     requestedMode ?? viewMemory.read()?.mode ?? defaultMode,
   );
   const viewModeRef = useRef(viewMode);
+  const [source, setSource] = useState(requestedMode === "edit");
+  useEffect(() => {
+    if (requestedMode !== "preview") setSource(requestedMode === "edit");
+  }, [path, requestedMode, revealRequest]);
   viewModeRef.current = viewMode;
   const setViewMode = useCallback(
     (next: ViewMode) => {
@@ -381,9 +385,16 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     }),
     onAutosaved: (savedPath) => onSavedRef.current?.(savedPath),
     skip: previewOnly,
-    syncContent: isCsv,
+    syncContent: isCsv || isMarkdown,
   });
   const codeVisible = doc.status === "ready" && (!hasViewToggle || viewMode === "edit");
+  const writing = codeVisible && isMarkdown && secretKnown && !source;
+  // CodeMirror normalizes line endings internally. Restore the file's convention
+  // at the document boundary, keeping both editing modes on the same buffer.
+  const crlf = isMarkdown && doc.status === "ready" && doc.content.includes("\r\n");
+  const changeText = useCallback((text: string) => {
+    onChange(crlf ? text.replaceAll("\n", "\r\n") : text);
+  }, [onChange, crlf]);
   // The code editor of a tab with the viewer bar: a code file, or Markdown and
   // HTML in Edit. It has full screen (F11), Go to line and its text size.
   const barEditor = barKind !== null && codeVisible;
@@ -645,7 +656,11 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   // Language pack — dynamic-import per file extension.
   useEffect(() => {
     let cancelled = false;
-    void resolveLanguage(path).then((ext) => {
+    if (!codeVisible) return;
+    const language = writing
+      ? import("./editor-cm/visualMarkdown").then(m => m.visualMarkdown)
+      : resolveLanguage(path);
+    void language.then((ext) => {
       if (cancelled) return;
       const view = cmRef.current?.view;
       if (!view) return;
@@ -656,7 +671,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     return () => {
       cancelled = true;
     };
-  }, [path, doc.status]);
+  }, [path, codeVisible, writing, cmViews]);
 
   // A link to path:line opens the file and asks for that line. The view
   // mounts a frame or two after the document is ready, so the reveal waits
@@ -773,8 +788,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   const offerOpenInApp = !isRemotePath(path) && openInAppAllowed(path);
   // Main ignores a remote path, so the row is not offered for one.
   const reveal = isRemotePath(path) ? null : () => void window.spark.fs.revealInOS(path).catch(() => {});
-  // What the editor holds when it is on screen: `doc.content` is the text as
-  // loaded (typed text only reaches it for a CSV) until a save reloads it.
+  // Only CSV and Markdown keep doc.content in sync as the editor changes.
   const handleCopy = useCallback(async () => {
     if (doc.status !== "ready") return;
     const view = cmRef.current?.view;
@@ -927,7 +941,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             // Edit has nothing to show for a page the editor cannot read.
             control={
               hasViewToggle && (doc.status === "ready" || doc.status === "loading") ? (
-                <ModeSwitch mode={viewMode} onSetMode={setViewMode} />
+                <ModeSwitch mode={viewMode} onSetMode={setViewMode} markdown={isMarkdown ? { source, setSource } : undefined} />
               ) : null
             }
             viewButtonRef={viewButtonRef}
@@ -1097,11 +1111,11 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
           <div aria-hidden style={{ position: "absolute", inset: 0, zIndex: 5, background: "var(--bg)" }} />
         )}
         {codeVisible && (
-          <div ref={editorHostRef} className="codara-find-host codara-editor-host">
+          <div ref={editorHostRef} className="codara-find-host codara-editor-host" data-reader-background={writing ? background.value : undefined}>
             <CodeMirror
               ref={cmRef}
-              value={doc.content}
-              onChange={onChange}
+              value={crlf ? doc.content.replaceAll("\r\n", "\n") : doc.content}
+              onChange={changeText}
               onCreateEditor={onCreateEditor}
               extensions={extensions}
               theme="none"
@@ -1141,6 +1155,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             VIM
           </span>
         )}
+        {writing && <span>Type / on a new line to insert a block</span>}
         <span style={{ flex: 1 }} />
         {doc.status === "ready" && codeVisible && !menuInput && !isCsv && (
           <button
@@ -1412,10 +1427,12 @@ function MarkdownToolbar({
 function ModeSwitch({
   mode,
   onSetMode,
+  markdown,
   table = false,
 }: {
   mode: ViewMode;
   onSetMode: (next: ViewMode) => void;
+  markdown?: { source: boolean; setSource: (source: boolean) => void };
   table?: boolean;
 }) {
   return (
@@ -1432,12 +1449,21 @@ function ModeSwitch({
           {table ? "Table" : "Preview"}
         </SegmentedButton>
         <SegmentedButton
-          active={mode === "edit"}
-          onClick={() => onSetMode("edit")}
-          title="Return to editor (⌘⇧V)"
+          active={mode === "edit" && !markdown?.source}
+          onClick={() => { markdown?.setSource(false); onSetMode("edit"); }}
+          title={markdown ? "Edit the formatted document" : "Return to editor (⌘⇧V)"}
         >
           {table ? "Source" : "Edit"}
         </SegmentedButton>
+        {markdown && (
+          <SegmentedButton
+            active={mode === "edit" && markdown.source}
+            onClick={() => { markdown.setSource(true); onSetMode("edit"); }}
+            title="Edit Markdown source"
+          >
+            Source
+          </SegmentedButton>
+        )}
       </div>
   );
 }

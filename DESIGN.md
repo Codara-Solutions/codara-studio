@@ -15,8 +15,20 @@ The View menu in the panel header remembers one choice per workspace.
 Catch-up is the default. Keep the menu available on the empty header.
 Board groups tasks by status with decisions first and finished work folded.
 Open a task in place to see its owner, criteria, evidence and links.
+Notebook keeps notes and small calculation cells on this device. A formula
+or chart runs only on Run or Shift+Enter. Keep the saved result until
+the cell is edited.
 Results shows the latest file or link per open session. Open it for the
 other results, earlier requests and comparisons in the existing viewer.
+
+## Conversational comparisons (Studio Next preview)
+
+Use the Handbook reader's spacing and Chat's quiet actions. Comparisons sit
+in the flow of the reply, with the selected metric, values and a single bar
+color doing the work. Keep fold and close separate and reachable. In Terminal,
+use the empty cells beside output when available. Keep the comparison within
+reach in the pane controls when the terminal is full. Never reflow a CLI or
+write display markup to the shell.
 
 ## Catch-up by request (Studio Next preview, 2026-12-14)
 

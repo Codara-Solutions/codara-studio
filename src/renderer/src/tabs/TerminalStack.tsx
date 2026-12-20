@@ -4,7 +4,7 @@ import { isRewinding, subscribeRewindStatus } from "../components/Terminal/codex
 import { isRemotePath } from "@shared/remote";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import { IS_WINDOWS } from "../shortcuts/platform";
-import { AnswerScope } from "../components/Terminal/InlineAnswer";
+import { AnswerScope, AnswerToggle } from "../components/Terminal/InlineAnswer";
 import { TerminalPane, type TerminalPaneHandle } from "../components/Terminal/TerminalPane";
 import "../components/Terminal/pane-chat.css";
 import { KeepAwakeButton, SleepingPaneChip, SleepNowAnnouncer, SleepNowButton, SleepNowNotice } from "../components/Terminal/AgentSleepControls";
@@ -1468,13 +1468,13 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                 />}
               </React.Suspense>
             ) : null}
-            </AnswerScope>
             {!placeOffScreen && !workerTerminal && leaf.hibernation ? (
               <SleepingPaneChip hibernation={leaf.hibernation} waking={leaf.hibernation.resumeRequested === true} />
             ) : !placeOffScreen && !workerTerminal && !switchable && workerChip ? (
               <WorkerChip worker={workerChip} />
             ) : null}
             {!chat && paneControls}
+            </AnswerScope>
             {!placeOffScreen && !workerTerminal && !overlay && leaf.hibernation ? (
               <React.Suspense fallback={null}>
                 <SleepingPaneCard
@@ -2700,6 +2700,7 @@ function PaneToolbar({
   );
   return (
     <div className={chat ? "pane-chat-tools" : "spark-pane-controls"}>
+      {!chat && <AnswerToggle />}
       {viewSwitch?.worker && <PaneAgentStatus worker={viewSwitch.worker} paneId={dragPayload.paneId} announceOnly={chat} />}
       {viewSwitch?.agents && <React.Suspense fallback={null}>
         <PaneChatChildren key={JSON.stringify(viewSwitch.agents)} {...viewSwitch.agents} chat={chat} />
