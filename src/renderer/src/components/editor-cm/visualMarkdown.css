@@ -1,0 +1,115 @@
+/* Handbook's measure and type scale, scoped to the editable surface. */
+.cm-editor.md-writing .cm-gutters { display: none; }
+.cm-editor.md-writing .cm-scroller {
+  font: calc(15px * var(--codara-editor-zoom, 1))/1.68 var(--font-sans, sans-serif);
+  color: var(--ink);
+  background: var(--bg) !important;
+}
+.cm-editor.md-writing .cm-content {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 812px;
+  margin-inline: auto;
+  padding: clamp(20px, 5%, 44px) clamp(16px, 5%, 44px) 80px;
+  caret-color: var(--ink) !important;
+}
+.cm-editor.md-writing .cm-line { padding-inline: 0; }
+.cm-editor.md-writing .cm-activeLine { background: transparent; }
+.cm-editor.md-writing .cm-line span {
+  color: inherit;
+  font: inherit;
+  text-decoration: inherit;
+}
+.cm-editor.md-writing .cm-line:is(.md-h1, .md-h2, .md-h3, .md-h4, .md-h5, .md-h6) {
+  font-weight: 600;
+  line-height: 1.25;
+  padding-block: .6em .2em;
+  letter-spacing: -.015em;
+}
+.cm-editor.md-writing .cm-line:first-child { padding-top: 0; }
+.md-writing .md-h1 { font-size: 2.1em; }
+.md-writing .md-h2 { font-size: 1.4em; }
+.md-writing .md-h3 { font-size: 1.15em; }
+.md-writing :is(.md-h5, .md-h6) { font-size: .875em; }
+.cm-editor.md-writing .cm-line .md-strong { font-weight: 700; }
+.cm-editor.md-writing .cm-line .md-em { font-style: italic; }
+.cm-editor.md-writing .cm-line .md-strike { text-decoration: line-through; }
+.cm-editor.md-writing .cm-line .md-link {
+  color: color-mix(in oklab, var(--accent-text) 68%, var(--ink));
+  text-decoration: underline;
+  text-underline-offset: .18em;
+}
+.cm-editor.md-writing .cm-line.md-item { padding-block: .1em; }
+.cm-editor.md-writing .cm-line .md-marker {
+  display: inline-block;
+  min-width: 1.5em;
+  text-align: center;
+  color: var(--muted);
+}
+.md-writing .md-item input[type="checkbox"] {
+  margin: 0 .6em .1em .2em;
+  vertical-align: middle;
+  accent-color: var(--accent-text);
+  cursor: pointer;
+}
+.cm-editor.md-writing .cm-line.md-quote {
+  background: var(--accent-soft);
+  border-left: 3px solid var(--accent-edge);
+  padding: .3em 1em;
+}
+.md-writing .md-rule { background: linear-gradient(var(--rule), var(--rule)) center/100% 1px no-repeat; }
+.cm-editor.md-writing .cm-line:is(.md-pre, .md-metadata),
+.cm-editor.md-writing .cm-line .md-code {
+  font: .89em/1.7 var(--font-mono, monospace);
+  background: color-mix(in oklab, var(--ink) 5%, var(--bg));
+  padding-inline: 1em;
+}
+.cm-editor.md-writing .cm-line .md-code { border-radius: 4px; padding: .12em .32em; }
+.cm-editor.md-writing .cm-line:is(.md-fence, .md-metadata) { color: var(--muted); font-size: .8em; }
+.cm-editor.md-writing .cm-line.md-row {
+  display: flex;
+  border-bottom: 1px solid var(--rule-soft);
+}
+.cm-editor.md-writing .cm-line.md-header { font-weight: 600; background: var(--panel); }
+.cm-editor.md-writing .cm-line .md-cell { flex: 1 1 0; min-width: 0; padding: .45em .65em; overflow-wrap: anywhere; }
+.cm-editor.md-writing .cm-line.md-separator { font-size: 1px; line-height: 1; }
+
+.cm-editor.md-writing .cm-tooltip:is(.md-commands, .md-formats) {
+  padding: 4px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--lift-hi), 0 6px 24px #0002;
+}
+.cm-editor.md-writing .cm-tooltip.md-commands {
+  width: 202px;
+  max-height: min(320px, 46vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+:is(.md-commands, .md-formats) button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: 500 13px var(--font-sans, sans-serif);
+}
+.md-commands button span {
+  width: 22px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.md-commands button[aria-selected="true"] { background: var(--accent-soft); }
+:is(.md-commands, .md-formats) button:hover { background: var(--panel-3); }
+.md-writing:not(.cm-focused) .md-formats { display: none; }
+.md-formats { display: flex; }
+.md-formats button { width: 30px; justify-content: center; }
+.md-formats button:nth-child(1) { font-weight: 700; }
+.md-formats button:nth-child(2) { font-style: italic; }
+.md-formats button:nth-child(3) { text-decoration: line-through; }
