@@ -60,6 +60,7 @@ import type { PaneChatDiscoveryTarget, PaneChatEntry } from "@shared/pane-chat-d
 import type { PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
 import type { PaneChatTask, PaneChatTaskStop } from "@shared/pane-chat-tasks";
 import { agentBoardApi } from "./areas/agent-board";
+import type { NotebookRunRequest, NotebookRunResult, NotebookSessionRequest } from "@shared/notebook-execution";
 import { catchUpApi } from "./areas/catch-up";
 import { sessionRelayApi } from "./areas/session-relay";
 import { captureApi } from "./areas/capture";
@@ -1451,6 +1452,10 @@ const api = {
     },
   },
   agentBoard: agentBoardApi,
+  notebook: {
+    run: (request: NotebookRunRequest): Promise<NotebookRunResult> => ipcRenderer.invoke("notebook:run", request),
+    stop: (request: NotebookSessionRequest): Promise<void> => ipcRenderer.invoke("notebook:stop", request),
+  },
   catchUp: catchUpApi,
   sessionRelay: sessionRelayApi,
   windowControls: {

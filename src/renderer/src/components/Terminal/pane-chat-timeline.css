@@ -1,13 +1,10 @@
 .chat-work, .chat-tasks, .chat-working {
   color: var(--ink-dim); font-size: 13px; line-height: 1.55; min-width: 0;
 }
-.chat-activity {
-  margin: 8px 0 -8px; padding-bottom: 7px; color: var(--muted);
-  font-size: 13px; line-height: 20px; border-bottom: 1px solid var(--rule);
-}
+.chat-activity { margin: 2px 0 -14px; color: var(--muted); font-size: 12px; }
 .chat-work-heading {
-  padding: 2px 0 9px; margin-bottom: 6px; color: var(--ink); font-weight: 500;
-  border-bottom: 1px solid var(--rule-soft); font-size: 14px;
+  padding: 2px 0 5px; margin-bottom: 6px; color: var(--ink); font-weight: 500;
+  font-size: 14px;
 }
 .chat-work-heading::before {
   content: ""; display: inline-block; vertical-align: 2px; margin-right: 8px;
@@ -45,8 +42,9 @@
 .chat-work svg, .chat-task svg { flex: none; }
 .chat-work + article { margin-top: -5px; }
 .pane-chat-body > article:has(+ .chat-work) { margin-bottom: -6px; }
-.chat-step-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-step-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-step-text span, .chat-step-title .chat-elapsed, .chat-file-hint { color: var(--ink-dim); }
+.chat-work :is(.chat-step-error, .chat-step-running, .chat-elapsed) { flex: none; white-space: nowrap; }
 .chat-step-error { color: var(--danger); }
 .chat-step-more {
   flex: none; width: 6px; height: 6px; margin: 0 3px 3px 2px; transform: rotate(45deg);

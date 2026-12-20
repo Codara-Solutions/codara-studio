@@ -49,6 +49,7 @@ import { DocumentFindContext, useFindSession } from "./find/useFindSession";
 import { FIND_CHORD, openFindIn } from "./find/find-router";
 import { usePreferences } from "../preferences/usePreferences";
 const MarkdownPreview = lazy(() => import("./markdown-preview/MarkdownPreview"));
+const JupyterNotebook = lazy(() => import("./file-preview/JupyterNotebook"));
 const CsvPreview = lazy(() => import("./file-preview/CsvPreview"));
 import { isCsvPath } from "./file-preview/csv";
 import FilePreview from "./file-preview/FilePreview";
@@ -210,6 +211,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   const secret = nameSecret || (diskSecret?.path === path && diskSecret.secret);
   const isMarkdown = useMemo(() => !secret && isMarkdownPath(path), [path, secret]);
   const isCsv = !secret && isCsvPath(path);
+  const isNotebook = !secret && /\.ipynb$/i.test(path);
   const previewKind = useMemo(() => (secret ? null : previewKindForPath(path)), [path, secret]);
   // Image/pdf/media panes never mount CodeMirror or read text over IPC —
   // FilePreview loads them via file:// URLs. SVG and HTML are real markup,
@@ -217,7 +219,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   // markdown.
   const toggleKind = previewKind === "svg" || previewKind === "html";
   const previewOnly = previewKind !== null && !toggleKind;
-  const hasViewToggle = isMarkdown || toggleKind || isCsv;
+  const hasViewToggle = isMarkdown || toggleKind || isCsv || isNotebook;
 
   // What the person set here (mode, zoom, scroll) is saved on the tab, so it
   // is back when this pane mounts again: a workspace switch unmounts it.
@@ -285,7 +287,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   // Settings says (markupOpenMode), unless the person chose otherwise for
   // this file.
   const { preferences, setPreference } = usePreferences();
-  const defaultMode: ViewMode = firstOpenMode(
+  const defaultMode: ViewMode = isNotebook ? "preview" : firstOpenMode(
     isCsv ? "csv" : isMarkdown ? "markdown" : toggleKind ? "markup" : "other",
     markupOpenMode ?? preferences.markupOpenMode,
   );
@@ -310,7 +312,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   );
   // Markdown, HTML and code or text files carry the viewer bar and its View
   // menu; the viewer inside hands its zoom and tools up through this store.
-  const barKind: FileMenuKind | null = isMarkdown
+  const barKind: FileMenuKind | null = isNotebook ? "notebook" : isMarkdown
     ? "markdown"
     : previewKind === "html"
       ? "html"
@@ -385,7 +387,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     }),
     onAutosaved: (savedPath) => onSavedRef.current?.(savedPath),
     skip: previewOnly,
-    syncContent: isCsv || isMarkdown,
+    syncContent: isCsv || isMarkdown || isNotebook,
   });
   const codeVisible = doc.status === "ready" && (!hasViewToggle || viewMode === "edit");
   const writing = codeVisible && isMarkdown && secretKnown && !source;
@@ -788,7 +790,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   const offerOpenInApp = !isRemotePath(path) && openInAppAllowed(path);
   // Main ignores a remote path, so the row is not offered for one.
   const reveal = isRemotePath(path) ? null : () => void window.spark.fs.revealInOS(path).catch(() => {});
-  // Only CSV and Markdown keep doc.content in sync as the editor changes.
+  // Editable previews share their buffer with the source editor.
   const handleCopy = useCallback(async () => {
     if (doc.status !== "ready") return;
     const view = cmRef.current?.view;
@@ -845,7 +847,20 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     [path, focusEditor],
   );
 
-  const background: FileTabBar["background"] = {
+  const [notebookBackground, setNotebookBackground] = useState<FileTabBar["background"]["value"]>(() => {
+    try {
+      const value = localStorage.getItem("codara.notebookBackground");
+      if (value === "paper" || value === "charcoal") return value;
+    } catch { /* Storage is optional. */ }
+    return "theme";
+  });
+  const background: FileTabBar["background"] = isNotebook ? {
+    value: notebookBackground,
+    set: value => {
+      setNotebookBackground(value);
+      try { localStorage.setItem("codara.notebookBackground", value); } catch { /* Keep the tab choice. */ }
+    },
+  } : {
     value: preferences.readerBackground,
     set: value => void setPreference("readerBackground", value),
   };
@@ -941,7 +956,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             // Edit has nothing to show for a page the editor cannot read.
             control={
               hasViewToggle && (doc.status === "ready" || doc.status === "loading") ? (
-                <ModeSwitch mode={viewMode} onSetMode={setViewMode} markdown={isMarkdown ? { source, setSource } : undefined} />
+                <ModeSwitch mode={viewMode} onSetMode={setViewMode} notebook={isNotebook} markdown={isMarkdown ? { source, setSource } : undefined} />
               ) : null
             }
             viewButtonRef={viewButtonRef}
@@ -1081,6 +1096,15 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             title="File too large"
             detail={`${formatBytes(doc.size)} exceeds the ${formatBytes(doc.limit)} editor limit.`}
           />
+        )}
+        {doc.status === "ready" && isNotebook && previewVisible && (
+          <Suspense fallback={<EditorMessage text="Opening notebook..." />}>
+            <JupyterNotebook key={path} path={path} text={doc.content} background={background.value}
+              onChange={onChange} onSource={() => setViewMode("edit")} onSave={async () => {
+                await saveRef.current();
+                onSavedRef.current?.(pathRef.current);
+              }} />
+          </Suspense>
         )}
         {doc.status === "ready" && isMarkdown && secretKnown && viewMode === "preview" && (
           <Suspense fallback={null}>
@@ -1429,11 +1453,13 @@ function ModeSwitch({
   onSetMode,
   markdown,
   table = false,
+  notebook = false,
 }: {
   mode: ViewMode;
   onSetMode: (next: ViewMode) => void;
   markdown?: { source: boolean; setSource: (source: boolean) => void };
   table?: boolean;
+  notebook?: boolean;
 }) {
   return (
       <div
@@ -1446,14 +1472,14 @@ function ModeSwitch({
           onClick={() => onSetMode("preview")}
           title={table ? "Show table (⌘⇧V)" : "Show rendered preview (⌘⇧V)"}
         >
-          {table ? "Table" : "Preview"}
+          {notebook ? "Notebook" : table ? "Table" : "Preview"}
         </SegmentedButton>
         <SegmentedButton
           active={mode === "edit" && !markdown?.source}
           onClick={() => { markdown?.setSource(false); onSetMode("edit"); }}
           title={markdown ? "Edit the formatted document" : "Return to editor (⌘⇧V)"}
         >
-          {table ? "Source" : "Edit"}
+          {table || notebook ? "Source" : "Edit"}
         </SegmentedButton>
         {markdown && (
           <SegmentedButton

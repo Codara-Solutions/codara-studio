@@ -1,5 +1,6 @@
 import { ipcMain, dialog, BrowserWindow, app, shell, webContents, clipboard, nativeImage, type WebContents } from "electron";
 import { randomUUID } from "node:crypto";
+import { registerNotebookIpc } from "./notebook-ipc";
 import { promises as fs } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -848,6 +849,7 @@ function notifyViewFromIpc(
 }
 
 export function registerIpc(): void {
+  registerNotebookIpc(handle);
   handle("onboarding:load", () => loadOnboardingProgress());
   handle("onboarding:save", (_event, value: unknown) => saveOnboardingProgress(value));
   handle("onboarding:check", () => setupService.check());

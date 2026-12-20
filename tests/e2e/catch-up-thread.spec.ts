@@ -491,10 +491,7 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await writeFile(join(home, "release"), "**Drafts now follow the session.** You can switch between Chat and Terminal without losing unsent text.\n\n- Added a round-trip test for switching views.\n- All 14 chat tests passed.\n- Reports [before](before.md) and [after](after.md)\n- Screens [before](empty.png) and [after](with-draft.png)\n- [Preview](" + preview + ")");
     await expect(steps.locator("summary")).toContainText(["1 step", "3 steps"], { timeout: 15_000 });
     await expect(steps.last().locator("summary")).toContainText("ran commands", { ignoreCase: true });
-    const activity = chat.locator(".chat-activity");
-    await expect(activity).toContainText("Activity");
-    await expect(activity).toHaveCSS("border-bottom-width", "1px");
-    await expect(chat.locator('article[aria-label="You"] + .chat-activity + article')).toContainText("I’ll trace where");
+    await expect(chat.getByText("Activity", { exact: true })).toHaveCount(0);
     // Opening the task, editing a draft and settling must leave a single conversation.
     await expect(chat.getByText(/I’ll trace where/)).toHaveCount(1);
     await expect(chat.getByText(/I’ll trace where/)).toBeVisible();
@@ -650,9 +647,9 @@ test("Chat groups private commands, shows context compaction and opens distinct 
         payload: { session_id: sessionId, source: "compact", cwd: project, transcript_path: transcript } }));
       await rename(file + ".tmp", file);
     };
-    const command = (id: string, command: string, content: string) => [
+    const command = (id: string, command: string, content: string, result = {}) => [
       { type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command } }] } },
-      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content, ...result }] } },
     ];
     const append = (rows: object[]) => appendFile(transcript, rows.map(row =>
       JSON.stringify({ sessionId, timestamp: new Date().toISOString(), ...row }) + "\n").join(""));
@@ -673,19 +670,37 @@ test("Chat groups private commands, shows context compaction and opens distinct 
     if (SHOTS) await chat.screenshot({ path: join(SHOTS, "compacting.png"), scale: "css" });
     await append([
       { type: "system", subtype: "compact_boundary", content: "private summary" },
-      ...command("d", "npm test -- chat", "14 tests passed in 1.8s"),
+      ...command("d", "cd /tmp/fake-home/projects/studio/fixtures/long-command-output && npm test -- chat",
+        "1 chat test failed", { is_error: true, duration_ms: 2700 }),
     ]);
     await hook("SessionStart");
     await expect(work.locator(".chat-work-heading")).toContainText("Working");
     await expect(work.getByText("Context compacted")).toBeVisible();
-    await work.getByRole("button", { name: /npm test/ }).click();
-    await expect(work.locator("pre")).toHaveText(["14 tests passed in 1.8s"]);
+    const commandRow = work.getByRole("button", { name: /npm test/ });
+    const checkStatus = async () => {
+      for (const label of ["Failed", "2.7s"]) {
+        const status = commandRow.getByText(label, { exact: true });
+        await expect(status).toBeVisible();
+        expect(await status.evaluate(el => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return range.getClientRects().length;
+        }), label).toBe(1);
+      }
+      await expect(commandRow.locator(".chat-step-more")).toBeVisible();
+    };
+    await checkStatus();
+    await commandRow.click();
+    await expect(work.locator("pre")).toHaveText(["1 chat test failed"]);
     await expect(work).not.toContainText("private");
     if (SHOTS) await chat.screenshot({ path: join(SHOTS, "activity.png"), scale: "css" });
     await chat.evaluate(el => { el.style.width = "280px"; });
     await expect(work.getByText("Review changes")).toBeVisible();
     expect(await work.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await checkStatus();
     if (SHOTS) await chat.screenshot({ path: join(SHOTS, "narrow-activity.png"), scale: "css" });
+    await commandRow.click();
+    await checkStatus();
     await chat.evaluate(el => { el.style.width = ""; });
     const instruction = "Choose /tmp/fake-home/example.csv and confirm.";
     await append([
