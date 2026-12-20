@@ -58,7 +58,7 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "codara-cos-tools-"));
 
 (async () => {
   const m = await load();
-  const store = m.createTaskStore({ root: path.join(TMP, "cos") });
+  const store = m.createTaskStore({ root: path.join(TMP, "cos"), now: () => 1_800_000_000_000 });
   const names = { "ws-pane": "Pane workspace", "ws-run": "Run workspace" };
   const verifies = [];
   m.provideCosService({
@@ -149,10 +149,12 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "codara-cos-tools-"));
   await assert.rejects(m.readBoard("../ws-pane"), /no longer available/);
 
   await m.changeBoard("ws-pane", { action: "add", title: "Check preview", doneWhen: "Opens", fromInbox: "I1" });
-  await m.changeBoard("ws-pane", { action: "add", title: "From the rail", doneWhen: "Ready", state: "done" });
+  await m.changeBoard("ws-pane", { action: "add", title: "From the rail", doneWhen: "Ready\nVisible", priority: "low", state: "done" });
   const shared = await call("task.list", {});
   assert.deepEqual(shared.inbox, []);
   assert.equal(shared.tasks.at(-1).state, "ready");
+  assert.equal(shared.tasks.at(-1).priority, "low");
+  assert.deepEqual(shared.tasks.at(-1).doneWhen, ["Ready", "Visible"]);
   assert.equal(shared.tasks.at(-1).source.kind, "you");
   assert.deepEqual((await m.readBoard("ws-run")).tasks.map(task => task.title), ["Run task"]);
   const move = (from, to) => m.changeBoard("ws-pane", { action: "move", id: "T4", from, to });
@@ -164,7 +166,88 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "codara-cos-tools-"));
   await call("task.update", { id: "T4", state: "dispatched" });
   await assert.rejects(move("ready", "dropped"), /has moved/);
   assert.equal((await call("task.list", {})).tasks.at(-1).state, "dispatched");
-  assert.equal(verifies.length, 1, "the board cannot run commands");
+  assert.equal(verifies.length, 1, "board moves cannot run commands");
+
+  const addedNotes = await call("task.add", {
+    title: "Test form", done_when: ["Opens"], priority: "low", progress: "Created",
+    report: "Initial observation", assignee: { cli: "omp" },
+  });
+  const { id } = addedNotes.task;
+  assert.equal(addedNotes.task.priority, "low");
+  assert.equal(addedNotes.task.assignee.cli, "omp");
+  assert.equal(addedNotes.task.progress, "Created");
+  assert.equal(addedNotes.task.report, "Initial observation");
+  await refused(call("task.update", { id, priority: "urgent" }), /Priority/);
+  await refused(call("task.update", { id, report: { ok: true } }), /text/);
+  await refused(call("task.update", { id, assignee: { cli: "unknown" } }), /cli/);
+  const note = await call("task.update", {
+    id, priority: "high", progress: "Tested", report: "All green\nsee /tmp/test.log",
+    evidence: [{ ok: true }], verify: { ok: true }, expected_updated_at: addedNotes.task.updatedAt,
+  });
+  assert.equal(note.task.state, "inbox");
+  assert.equal(note.task.verify, undefined);
+  assert.equal(note.task.evidence, undefined);
+  assert.deepEqual((await call("task.list", {})).tasks.at(-1), note.task);
+  await refused(call("task.update", { id, progress: "Late", expected_updated_at: addedNotes.task.updatedAt }), /has changed/);
+
+  const current = async () => (await m.readBoard("ws-pane")).tasks.at(-1);
+  const change = (task, action, args = {}) => m.changeBoard("ws-pane", { id: task.id, updatedAt: task.updatedAt, action, ...args });
+  const details = { title: "Test login form", doneWhen: "Opens\r\n\nSubmits", priority: "normal" };
+  await assert.rejects(change(addedNotes.task, "edit", details), /has changed/);
+  await assert.rejects(change({ id }, "edit", details), /revision/);
+  await assert.rejects(change(addedNotes.task, "move", { from: "inbox", to: "ready" }), /has changed/);
+  await change(note.task, "edit", details);
+  const edited = await current();
+  assert.deepEqual(edited.doneWhen, ["Opens", "Submits"]);
+  assert.equal(edited.priority, "normal");
+  assert.equal(edited.progress, "Tested");
+  assert.deepEqual(edited.evidence, []);
+  await assert.rejects(change(edited, "verify"), /has moved/);
+  const assign = { assignee: { cli: "pi", model: "custom", worktree: "/tmp/ignored" } };
+  const race = await Promise.allSettled([change(edited, "claim", assign), change(edited, "claim", assign)]);
+  assert.deepEqual(race.map(r => r.status), ["fulfilled", "rejected"]);
+  const claimed = race[0].value;
+  assert.deepEqual(claimed.assignee, { cli: "pi", model: "custom" });
+  assert.equal(claimed.state, "dispatched");
+  await change(claimed, "release", { to: "inbox" });
+  const released = await current();
+  assert.equal(released.assignee, undefined);
+  assert.equal(released.state, "inbox");
+  const again = await change(released, "claim", assign);
+  await assert.rejects(change(claimed, "release", { to: "inbox" }), /has changed/);
+  await change(again, "attach", { paneId: "pane-pi" });
+  await call("task.update", { id, assignee: { cli: "pi", worktree: "/tmp/checkout" } });
+  assert.equal((await current()).assignee.paneId, "pane-pi");
+  await assert.rejects(change(again, "release", { to: "inbox" }), /has changed/);
+  await change(await current(), "move", { from: "dispatched", to: "ready" });
+  const ready = await current();
+  assert.equal(ready.assignee, undefined);
+  await change(ready, "verify", { runId: "fake", evidence: [{ ok: true }] });
+  const checking = await current();
+  assert.equal(checking.state, "verifying");
+  assert.notEqual(checking.verify.runId, "fake");
+  assert.deepEqual(verifies.at(-1), { workspaceId: "ws-pane", taskId: id, runId: checking.verify.runId });
+  await assert.rejects(change(checking, "verify"), /has moved/);
+  await assert.rejects(change(checking, "edit", details), /cannot be edited/);
+  await refused(call("task.update", { id, assignee: { cli: "grok" } }), /cannot be edited/);
+  const blocked = await store.finishVerify("ws-pane", id, { runId: checking.verify.runId, evidence: [], blocked: "Missing config" });
+  await assert.rejects(change(blocked, "move", { from: "needs_you", to: "ready" }), /prerequisite/);
+  await refused(call("task.update", { id, state: "verifying" }), /Only the user/);
+  await change(blocked, "verify");
+  const { runId } = verifies.at(-1);
+  assert.notEqual(runId, checking.verify.runId);
+  const done = await store.finishVerify("ws-pane", id, { runId, evidence: [{ runId, checkId: "unit", kind: "command", ok: true }] });
+  assert.equal(done.state, "done");
+  await assert.rejects(change(done, "edit", details), /cannot be edited/);
+  await assert.rejects(change(done, "verify"), /has moved/);
+  assert.equal(verifies.length, 3);
+
+  const replayed = await m.createTaskStore({ root: path.join(TMP, "cos") }).read("ws-pane");
+  assert.deepEqual(replayed.tasks.at(-1), done);
+  const markdown = fs.readFileSync(addedNotes.tasksFile, "utf8");
+  assert.match(markdown, /Priority: normal/);
+  assert.match(markdown, /Progress: Tested/);
+  assert.match(markdown, /Agent report \(unverified\): All green\n    see \/tmp\/test.log/);
 
   fs.rmSync(TMP, { recursive: true, force: true });
   console.log("cos task tools: all passed");

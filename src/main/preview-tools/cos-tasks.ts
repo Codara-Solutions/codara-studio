@@ -34,6 +34,9 @@ function taskView(task: Task): Record<string, unknown> {
     state: task.state,
     ...(task.needsYouReason ? { needsYouReason: task.needsYouReason } : {}),
     doneWhen: task.doneWhen,
+    priority: task.priority ?? "normal",
+    ...(task.progress ? { progress: task.progress } : {}),
+    ...(task.report ? { report: task.report } : {}),
     kind: task.kind,
     ...(task.assignee ? { assignee: task.assignee } : {}),
     source: task.source,
@@ -82,6 +85,9 @@ async function runTaskTool(params: Record<string, unknown>, method: string, host
   if (method === "task.add") {
     const input: NewTaskInput = {
       title: params.title,
+      priority: params.priority,
+      progress: params.progress,
+      report: params.report,
       doneWhen: params.done_when ?? params.doneWhen,
       kind: params.kind,
       state: params.state,
@@ -112,6 +118,10 @@ async function runTaskTool(params: Record<string, unknown>, method: string, host
       return { workspace: name, item: { ...inboxView(item), triaged: item.triaged }, tasksFile };
     }
     const input: TaskUpdateInput = {
+      expectedUpdatedAt: params.expected_updated_at ?? params.expectedUpdatedAt,
+      priority: params.priority,
+      progress: params.progress,
+      report: params.report,
       state: params.state,
       reason: params.reason,
       title: params.title,

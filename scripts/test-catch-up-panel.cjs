@@ -238,7 +238,7 @@ test("the header stays simple while workspace shortcuts change views and remembe
   assert.match(await board.innerText(), /Codex/);
   assert.equal(await board.evaluate(el => el.scrollWidth <= el.clientWidth), true);
   await page.getByText("Move to inbox").click();
-  assert.deepEqual(await page.evaluate(() => window.__saved), ["ws-1", { action: "move", id: "T9", from: "ready", to: "inbox" }]);
+  assert.deepEqual(await page.evaluate(() => window.__saved), ["ws-1", { action: "move", id: "T9", from: "ready", to: "inbox", updatedAt: undefined }]);
   await page.evaluate(() => window.__workspace("ws-2"));
   await page.getByText("Nothing new").waitFor();
   assert.equal(await page.evaluate(() => window.__boardChanged), null);
@@ -246,6 +246,49 @@ test("the header stays simple while workspace shortcuts change views and remembe
   await board.waitFor();
   await page.reload();
   await board.waitFor();
+  await page.close();
+});
+
+test("Board keeps decisions and evidence distinct and refuses a stale draft", async (browser, directory) => {
+  const page = await openPage(browser, directory, []);
+  page.setDefaultTimeout(5000);
+  await page.evaluate(() => {
+    document.getElementById("root").style.width = "1160px";
+    const task = { workspaceId: "ws-1", kind: "code", doneWhen: ["All tests pass"], source: {}, updatedAt: "1",
+      attempts: [], evidence: [] };
+    window.__tasks = [
+      { ...task, id: "T1", state: "needs_you", title: "Review extension update",
+        needsYouReason: "Publish the new upload permission?", assignee: { cli: "claude" } },
+      { ...task, id: "T2", state: "ready", title: "Polish notebook cells", priority: "low" },
+      { ...task, id: "T3", state: "ready", title: "Improve chat search", priority: "high" },
+      { ...task, id: "T4", state: "dispatched", title: "Test split panes", assignee: { cli: "codex" },
+        progress: "Checking drag and drop", report: "https://example.com/report" },
+      { ...task, id: "T5", state: "done", title: "Keep replies in order", evidence: [{ checkId: "lint", ok: true }] },
+    ];
+    window.__view("board");
+  });
+  const board = page.getByTestId("workspace-board");
+  const ready = board.locator('[data-lane="ready"]');
+  await board.getByText("Checking drag and drop").waitFor();
+  assert.match(await board.innerText(), /Publish the new upload permission/);
+  assert.deepEqual(await ready.locator("summary strong").allTextContents(), ["Improve chat search", "Polish notebook cells"]);
+  await board.getByText("Test split panes").click();
+  assert.match(await board.innerText(), /Agent report\s+https:\/\/example.com\/report/);
+  assert.equal(await board.locator(".is-passed:visible").count(), 0);
+  await board.getByText("Keep replies in order").click();
+  assert.equal(await board.locator(".is-passed:visible").count(), 1);
+  await board.getByText("Improve chat search").click();
+  await ready.getByRole("button", { name: "Edit", exact: true }).click();
+  await ready.getByLabel("Task title").fill("My edit");
+  await page.evaluate(() => {
+    window.__tasks[2] = { ...window.__tasks[2], title: "Updated from another pane", updatedAt: "2" };
+    window.__boardChanged({ workspaceId: "ws-1" });
+  });
+  await ready.getByText("Updated from another pane").waitFor();
+  assert.match(await ready.innerText(), /This task changed/);
+  assert.equal(await ready.getByLabel("Task title").inputValue(), "My edit");
+  assert.equal(await ready.getByRole("button", { name: "Save changes" }).count(), 0);
+  assert.equal(await page.evaluate(() => window.__saved), undefined);
   await page.close();
 });
 

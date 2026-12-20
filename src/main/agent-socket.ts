@@ -2248,6 +2248,7 @@ const userSessionStarts = new WeakSet<Record<string, unknown>>();
 export async function startAgentSessionForUser(input: {
   brief: string;
   runtime: AgentSessionRuntime;
+  model?: string;
   workspace: string;
   title?: string;
   worktree?: { branch?: string; base?: string; purpose?: string };

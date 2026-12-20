@@ -4,6 +4,8 @@
 // Board and rail summary. Pure, so the unit suite loads it without Electron
 // and the web build without Node.
 
+import { AGENT_SESSION_RUNTIMES } from "./agent-sessions";
+
 export const TASK_STATES = ["inbox", "ready", "dispatched", "verifying", "needs_you", "done", "dropped"] as const;
 export type TaskState = (typeof TASK_STATES)[number];
 
@@ -13,8 +15,12 @@ export type TaskKind = (typeof TASK_KINDS)[number];
 export const TASK_SOURCE_KINDS = ["you", "ci", "issue", "preview_inbox", "schedule", "agent"] as const;
 export type TaskSourceKind = (typeof TASK_SOURCE_KINDS)[number];
 
-export const TASK_CLIS = ["claude", "codex"] as const;
+// A task can outlive the Studio version that dispatched it.
+export const TASK_CLIS = [...new Set([...AGENT_SESSION_RUNTIMES, "omp"] as const)];
 export type TaskCli = (typeof TASK_CLIS)[number];
+
+export const TASK_PRIORITIES = ["high", "normal", "low"] as const;
+export type TaskPriority = (typeof TASK_PRIORITIES)[number];
 
 export type TaskDoor = "two_way" | "one_way";
 
@@ -68,6 +74,10 @@ export interface Task {
   title: string;
   /** Plain-language checks the user reads; the gate's commands prove them. */
   doneWhen: string[];
+  priority?: TaskPriority;
+  progress?: string;
+  /** Agent-supplied prose. Only evidence from a gate run can close the task. */
+  report?: string;
   kind: TaskKind;
   /** Set by the door policy, never by an agent. */
   door: TaskDoor;
@@ -124,6 +134,10 @@ export function isTaskSourceKind(value: unknown): value is TaskSourceKind {
 
 export function isTaskCli(value: unknown): value is TaskCli {
   return typeof value === "string" && (TASK_CLIS as readonly string[]).includes(value);
+}
+
+export function isTaskPriority(value: unknown): value is TaskPriority {
+  return typeof value === "string" && (TASK_PRIORITIES as readonly string[]).includes(value);
 }
 
 export function canMoveTask(from: TaskState, to: TaskState): boolean {
@@ -206,8 +220,14 @@ export interface TaskBoard {
   inbox: InboxItem[];
 }
 
-// The Board can organize the queue. Dispatch and verification stay with
-// the agent tools, and only the gate can mark a task done.
+// Match the revision the user saw, including on rollback after a failed launch.
+type BoardRevision = { id: string; updatedAt: string };
+
 export type BoardChange =
-  | { action: "add"; title: string; doneWhen: string; fromInbox?: string }
-  | { action: "move"; id: string; from: TaskState; to: "ready" | "inbox" | "dropped" };
+  | { action: "add"; title: string; doneWhen: string; priority?: TaskPriority; fromInbox?: string }
+  | { action: "move"; id: string; from: TaskState; to: "ready" | "inbox" | "dropped"; updatedAt?: string }
+  | (BoardRevision & { action: "edit"; title: string; doneWhen: string; priority: TaskPriority })
+  | (BoardRevision & { action: "claim"; assignee: Pick<TaskAssignee, "cli" | "model"> })
+  | (BoardRevision & { action: "attach"; paneId: string })
+  | (BoardRevision & { action: "release"; to: "ready" | "inbox" })
+  | (BoardRevision & { action: "verify" });

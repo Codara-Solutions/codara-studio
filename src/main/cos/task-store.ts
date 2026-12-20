@@ -20,9 +20,11 @@ import {
   canMoveTask,
   isTaskCli,
   isTaskKind,
+  isTaskPriority,
   isTaskSourceKind,
   isTaskState,
   summarizeTasks,
+  TASK_CLIS,
   TASK_TRANSITIONS,
   type InboxItem,
   type Task,
@@ -48,6 +50,8 @@ const TITLE_MAX = 200;
 const DONE_WHEN_ITEM_MAX = 300;
 const DONE_WHEN_MAX_ITEMS = 12;
 const REASON_MAX = 240;
+const PROGRESS_MAX = 500;
+const REPORT_MAX = 4_000;
 const INBOX_TEXT_MAX = 4_000;
 const REF_MAX = 500;
 const AUTHOR_MAX = 40;
@@ -69,15 +73,18 @@ interface TaskLogBase {
   by: TaskAuthor;
 }
 
+type TaskNotes = Partial<Pick<Task, "priority" | "progress" | "report">>;
+type TaskPatch = TaskNotes & { title?: string; doneWhen?: string[]; kind?: TaskKind; assignee?: TaskAssignee | null };
+
 export type TaskLogEvent = TaskLogBase &
   (
     | { type: "task.added"; task: Task }
     | {
         type: "task.edited";
         taskId: string;
-        patch: { title?: string; doneWhen?: string[]; kind?: TaskKind; assignee?: TaskAssignee | null };
+        patch: TaskPatch;
       }
-    | { type: "task.moved"; taskId: string; to: TaskState; reason?: string; runId?: string }
+    | { type: "task.moved"; taskId: string; to: TaskState; reason?: string; runId?: string; assignee?: TaskAssignee | null }
     | { type: "task.attempt"; taskId: string; attempt: TaskAttempt }
     | {
         type: "verify.finished";
@@ -151,11 +158,26 @@ function cleanSource(raw: unknown, fallback: TaskSource): TaskSource {
   return ref ? { kind: value.kind, ref } : { kind: value.kind };
 }
 
+function cleanNotes(input: TaskNotesInput): TaskNotes {
+  const notes: TaskNotes = {};
+  if (input.priority !== undefined) {
+    if (!isTaskPriority(input.priority)) throw new TaskRuleError("Priority must be high, normal or low.");
+    notes.priority = input.priority;
+  }
+  if (input.progress !== undefined) notes.progress = requireLine(input.progress, PROGRESS_MAX, "Progress", true);
+  if (input.report !== undefined) {
+    if (typeof input.report !== "string") throw new TaskRuleError("Report must be text.");
+    notes.report = cleanText(input.report, REPORT_MAX, true, true);
+    if (!notes.report) throw new TaskRuleError("Report is required.");
+  }
+  return notes;
+}
+
 function cleanAssignee(raw: unknown): TaskAssignee | null {
   if (raw === null) return null;
   if (!raw || typeof raw !== "object") throw new TaskRuleError("assignee must be an object.");
   const value = raw as Record<string, unknown>;
-  if (!isTaskCli(value.cli)) throw new TaskRuleError('assignee.cli must be "claude" or "codex".');
+  if (!isTaskCli(value.cli)) throw new TaskRuleError(`assignee.cli must be one of ${TASK_CLIS.join(", ")}.`);
   const assignee: TaskAssignee = { cli: value.cli };
   for (const key of ["model", "paneId", "worktree", "branch"] as const) {
     const text = oneLine(value[key], REF_MAX);
@@ -210,6 +232,9 @@ export function applyTaskEvent(state: TaskListState, event: TaskLogEvent): TaskL
       if (event.patch.title !== undefined) next.title = event.patch.title;
       if (event.patch.doneWhen !== undefined) next.doneWhen = event.patch.doneWhen;
       if (event.patch.kind !== undefined) next.kind = event.patch.kind;
+      if (event.patch.priority !== undefined) next.priority = event.patch.priority;
+      if (event.patch.progress !== undefined) next.progress = event.patch.progress;
+      if (event.patch.report !== undefined) next.report = event.patch.report;
       if (event.patch.assignee === null) delete next.assignee;
       else if (event.patch.assignee !== undefined) next.assignee = event.patch.assignee;
       return replaceTask(state, next, seq);
@@ -217,7 +242,8 @@ export function applyTaskEvent(state: TaskListState, event: TaskLogEvent): TaskL
     case "task.moved": {
       const task = findTask(state, event.taskId);
       if (event.to === "done") throw new TaskRuleError("Only the verify gate closes a task.");
-      if (!canMoveTask(task.state, event.to)) {
+      const rollback = task.state === "dispatched" && event.to === "inbox" && event.by.kind === "user" && event.assignee === null;
+      if (!rollback && !canMoveTask(task.state, event.to)) {
         throw new TaskRuleError(
           `Task ${task.id} cannot go from ${task.state} to ${event.to}; from ${task.state} it can go to ${TASK_TRANSITIONS[task.state].join(", ")}.`,
         );
@@ -234,6 +260,8 @@ export function applyTaskEvent(state: TaskListState, event: TaskLogEvent): TaskL
         );
       }
       const next: Task = { ...task, state: event.to, updatedAt: at };
+      if (event.assignee === null) delete next.assignee;
+      else if (event.assignee !== undefined) next.assignee = event.assignee;
       delete next.needsYouReason;
       delete next.needsYouFromGate;
       if (event.to === "needs_you") next.needsYouReason = event.reason;
@@ -354,6 +382,9 @@ function taskMarkdown(task: Task): string[] {
   const label = task.state === "verifying" ? " (verifying)" : task.state === "dispatched" ? " (working)" : "";
   const lines = [`- **${task.id}** ${task.title}${label}`];
   if (task.needsYouReason) lines.push(`  - Needs you: ${task.needsYouReason}`);
+  if (task.priority) lines.push(`  - Priority: ${task.priority}`);
+  if (task.progress) lines.push(`  - Progress: ${task.progress}`);
+  if (task.report) lines.push(`  - Agent report (unverified): ${task.report.replace(/\n/g, "\n    ")}`);
   for (const item of task.doneWhen) lines.push(`  - [${task.state === "done" ? "x" : " "}] ${item}`);
   if (task.assignee) {
     const where = [task.assignee.cli, task.assignee.model, task.assignee.branch].filter(Boolean).join(", ");
@@ -396,7 +427,13 @@ export function renderTasksMarkdown(state: TaskListState, workspaceName: string 
 
 // ── the store ───────────────────────────────────────────────────────────────
 
-export interface NewTaskInput {
+interface TaskNotesInput {
+  priority?: unknown;
+  progress?: unknown;
+  report?: unknown;
+}
+
+export interface NewTaskInput extends TaskNotesInput {
   title: unknown;
   doneWhen?: unknown;
   kind?: unknown;
@@ -406,8 +443,10 @@ export interface NewTaskInput {
   fromInbox?: unknown;
 }
 
-export interface TaskUpdateInput {
-  expectedState?: TaskState;
+export interface TaskUpdateInput extends TaskNotesInput {
+  expectedState?: TaskState | TaskState[];
+  expectedUpdatedAt?: unknown;
+  attachPaneId?: string;
   state?: unknown;
   reason?: unknown;
   title?: unknown;
@@ -520,7 +559,15 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
   // so a refused change leaves both the log and the cache as they were.
   async function commit(workspaceId: string, bodies: TaskLogEventBody[], by: TaskAuthor): Promise<TaskListState> {
     const current = await load(workspaceId);
-    const at = new Date(now()).toISOString();
+    // updatedAt is also the optimistic lock. Two writes can share a clock tick.
+    let timestamp = now();
+    for (const body of bodies) {
+      if ("taskId" in body && body.type !== "inbox.triaged") {
+        const previous = Date.parse(findTask(current, body.taskId).updatedAt);
+        if (previous >= timestamp) timestamp = previous + 1;
+      }
+    }
+    const at = new Date(timestamp).toISOString();
     const author = cleanAuthor(by);
     let state = current;
     const events: TaskLogEvent[] = [];
@@ -626,6 +673,7 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
           workspaceId,
           title,
           doneWhen,
+          ...cleanNotes(input),
           kind: (input.kind as TaskKind | undefined) ?? "code",
           door: "two_way",
           state,
@@ -646,11 +694,18 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
       return enqueue(workspaceId, async () => {
         const current = await load(workspaceId);
         const task = findTask(current, taskId);
-        if (input.expectedState !== undefined && task.state !== input.expectedState) {
+        const expected = input.expectedState;
+        if (expected !== undefined && !(Array.isArray(expected) ? expected.includes(task.state) : expected === task.state)) {
           throw new TaskRuleError("This task has moved. Check its current status before trying again.");
         }
+        if (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== task.updatedAt) {
+          throw new TaskRuleError("This task has changed. Check its current details before trying again.");
+        }
+        if (task.needsYouFromGate && (input.state === "ready" || input.state === "inbox")) {
+          throw new TaskRuleError("Resolve the verification prerequisite and retry the checks.");
+        }
         const bodies: TaskLogEventBody[] = [];
-        const patch: Extract<TaskLogEventBody, { type: "task.edited" }>["patch"] = {};
+        const patch: TaskPatch = cleanNotes(input);
         if (input.title !== undefined) patch.title = requireLine(input.title, TITLE_MAX, "A title", true);
         if (input.doneWhen !== undefined) {
           patch.doneWhen = cleanDoneWhen(input.doneWhen);
@@ -660,7 +715,19 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
           if (!isTaskKind(input.kind)) throw new TaskRuleError(`Unknown kind "${String(input.kind)}".`);
           patch.kind = input.kind;
         }
-        if (input.assignee !== undefined) patch.assignee = cleanAssignee(input.assignee);
+        if (input.attachPaneId !== undefined) {
+          if (!task.assignee || task.assignee.paneId) throw new TaskRuleError("This task has no pending assignment.");
+          patch.assignee = { ...task.assignee, paneId: requireLine(input.attachPaneId, REF_MAX, "Pane ID") };
+        }
+        const assignee = input.assignee === undefined ? undefined : cleanAssignee(input.assignee);
+        // Reporting a worktree through MCP must keep the board's link to the running pane.
+        if (assignee && by.kind === "agent" && task.state === "dispatched" && task.assignee?.cli === assignee.cli && task.assignee.paneId) {
+          assignee.paneId = task.assignee.paneId;
+        }
+        if (input.state === undefined && assignee !== undefined) patch.assignee = assignee;
+        if ((Object.keys(patch).length || assignee !== undefined) && ["verifying", "done", "dropped"].includes(task.state)) {
+          throw new TaskRuleError("A task being checked or already closed cannot be edited.");
+        }
         if (Object.keys(patch).length) bodies.push({ type: "task.edited", taskId, patch });
         if (input.attempt !== undefined) bodies.push({ type: "task.attempt", taskId, attempt: parseAttempt(input.attempt) });
         let verifyRunId: string | undefined;
@@ -675,6 +742,8 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
             type: "task.moved",
             taskId,
             to: input.state,
+            // A torn append must never leave a claim without its state change.
+            ...(assignee !== undefined ? { assignee } : {}),
             ...(reason && input.state === "needs_you" ? { reason } : {}),
             ...(verifyRunId ? { runId: verifyRunId } : {}),
           });
