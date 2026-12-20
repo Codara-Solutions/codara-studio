@@ -4,12 +4,12 @@
 
 import { ipcRenderer } from "electron";
 
-import type { BoardChange, TaskBoard, TaskSummary, TaskSummaryChange } from "@shared/cos-tasks";
+import type { BoardChange, Task, TaskBoard, TaskSummary, TaskSummaryChange } from "@shared/cos-tasks";
 import { subscribe } from "../subscribe";
 
 export const cosTasksApi = {
   board: (workspaceId: string): Promise<TaskBoard> => ipcRenderer.invoke("cosTasks:board", workspaceId),
-  changeBoard: (workspaceId: string, change: BoardChange): Promise<void> => ipcRenderer.invoke("cosTasks:changeBoard", workspaceId, change),
+  changeBoard: (workspaceId: string, change: BoardChange): Promise<Task | void> => ipcRenderer.invoke("cosTasks:changeBoard", workspaceId, change),
   summaries: (): Promise<Record<string, TaskSummary>> => ipcRenderer.invoke("cosTasks:summaries"),
   /** Records `url` as the workspace's origin; false when it is no longer the one waiting. */
   confirmOrigin: (workspaceId: string, url: string): Promise<boolean> => ipcRenderer.invoke("cosTasks:confirmOrigin", workspaceId, url),

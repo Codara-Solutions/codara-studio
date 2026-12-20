@@ -324,18 +324,36 @@ const WORKSPACE_STATUS_TOOL = {
 // takes state done. The store is src/main/cos/ and the socket methods
 // src/main/preview-tools/cos-tasks.ts.
 const TASK_STATE_NAMES = ["inbox", "ready", "dispatched", "verifying", "needs_you", "done", "dropped"];
+const TASK_DETAILS = {
+  priority: { type: "string", enum: ["high", "normal", "low"] },
+  progress: { type: "string", maxLength: 500 },
+  report: { type: "string", maxLength: 4000, description: "Unverified evidence." },
+  assignee: {
+    type: "object",
+    description: "worktree must be absolute.",
+    properties: {
+      cli: { type: "string", enum: ["claude", "codex", "grok", "pi", "antigravity", "omp"] },
+      model: { type: "string" },
+      worktree: { type: "string" },
+      branch: { type: "string" },
+    },
+    required: ["cli"],
+    additionalProperties: false,
+  },
+};
 const TASK_TOOLS = [
   {
     name: "codara_task_add",
-    description: "Add a task to your workspace's shared task list (TASKS.md). Starts in inbox unless state says otherwise.",
+    description: "Add to shared TASKS.md (default inbox).",
     inputSchema: {
       type: "object",
       properties: {
         title: { type: "string" },
-        done_when: { type: "array", items: { type: "string" }, description: "How anyone can tell it is finished." },
+        done_when: { type: "array", items: { type: "string" } },
+        ...TASK_DETAILS,
         kind: { type: "string", enum: ["code", "browser_op", "research", "chore"] },
         state: { type: "string", enum: ["inbox", "ready", "dispatched"] },
-        from_inbox: { type: "string", description: "Inbox item id it comes from." },
+        from_inbox: { type: "string", description: "Inbox ID." },
       },
       required: ["title", "done_when"],
       additionalProperties: false,
@@ -353,18 +371,8 @@ const TASK_TOOLS = [
         reason: { type: "string", description: "needs_you: one plain sentence." },
         title: { type: "string" },
         done_when: { type: "array", items: { type: "string" } },
-        assignee: {
-          type: "object",
-          description: "worktree: absolute path the checks run in.",
-          properties: {
-            cli: { type: "string", enum: ["claude", "codex"] },
-            model: { type: "string" },
-            worktree: { type: "string" },
-            branch: { type: "string" },
-          },
-          required: ["cli"],
-          additionalProperties: false,
-        },
+        ...TASK_DETAILS,
+        expected_updated_at: { type: "string", description: "Match updatedAt." },
         merge_into: { type: "string", description: "Inbox item: the task it joins." },
       },
       required: ["id"],
@@ -373,7 +381,7 @@ const TASK_TOOLS = [
   },
   {
     name: "codara_task_list",
-    description: "Your workspace's task list: counts, open tasks with evidence, untriaged inbox, TASKS.md path.",
+    description: "Shared tasks, agent reports, checks, inbox and TASKS.md path.",
     inputSchema: {
       type: "object",
       properties: { state: { type: "string", enum: TASK_STATE_NAMES }, all: { type: "boolean" } },
@@ -2484,7 +2492,7 @@ function buildInstructions() {
   }
   if (listed.has("codara_task_list")) {
     parts.push(
-      "Task list (TASKS.md, shared with other agents and the user): when the user asks for work worth tracking, add it with codara_task_add and done-when lines anyone can check; set dispatched when you start, verifying when you think it is done. Only the repo's checks close it; a red run returns it to dispatched: fix and verify again. Use needs_you with one plain sentence when only the user can decide. File what you notice but will not do with codara_inbox_add.",
+      "Task list (shared TASKS.md): when the user asks for work worth tracking, add it with codara_task_add unless assigned. Use codara_task_update for dispatched, progress, then report evidence and set verifying. Only the repo's checks close it. Fix failures and retry. Use needs_you with one plain sentence for decisions. File other findings with codara_inbox_add.",
     );
   }
   if (listed.has("codara_worktree_create")) {
