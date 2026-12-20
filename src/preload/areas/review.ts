@@ -4,6 +4,7 @@
 
 import { ipcRenderer } from "electron";
 import { AGENT_REVIEW_CHANGED_CHANNEL, type AgentReviewState } from "@shared/agent-review";
+import type { AgentSessionRuntime } from "@shared/agent-sessions";
 import type { ReviewDiff, ReviewDiffRequest, ReviewNote } from "@shared/review-notes";
 import { subscribe } from "../subscribe";
 
@@ -18,7 +19,8 @@ export interface AgentReviewRequest {
 
 export interface NewAgentRequest {
   brief: string;
-  runtime: "claude" | "codex";
+  runtime: AgentSessionRuntime;
+  model?: string;
   workspace: string;
   worktree?: { base?: string; purpose?: string };
 }
@@ -45,6 +47,6 @@ export const reviewApi = {
   dismissAgentReview: (id: string): Promise<void> => ipcRenderer.invoke("agentReview:dismiss", id),
   onAgentReviewChanged: subscribe<AgentReviewState>(AGENT_REVIEW_CHANGED_CHANNEL),
   /** Starts an agent on the user's task, through the same path agents use. */
-  startAgent: (request: NewAgentRequest): Promise<{ id: string; title: string; branch: string | null; workspace: string }> =>
+  startAgent: (request: NewAgentRequest): Promise<{ id: string; title: string; paneId: string; branch: string | null; workspace: string }> =>
     ipcRenderer.invoke("sourceAgents:start", request),
 };

@@ -6,6 +6,7 @@ import { BrowserWindow } from "electron";
 import type { ReviewDiff, ReviewDiffRequest, ReviewNote } from "@shared/review-notes";
 import type { IpcHandle } from "../ipc";
 import { AGENT_REVIEW_CHANGED_CHANNEL, type AgentReviewState } from "@shared/agent-review";
+import { AGENT_SESSION_RUNTIMES } from "@shared/agent-sessions";
 import { isRemotePath } from "@shared/remote";
 import { AgentReviews, type AgentReviewStartRequest } from "./agent-review";
 import { createReviewNotesStore } from "./notes-store";
@@ -105,11 +106,15 @@ export function registerReviewIpc(handle: IpcHandle): void {
   });
   handle("sourceAgents:start", async (_event, raw: unknown) => {
     const value = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+    const runtime = AGENT_SESSION_RUNTIMES.find(id => id === value.runtime);
+    if (!runtime) throw new Error("Choose a supported agent.");
+    if (value.model !== undefined && typeof value.model !== "string") throw new Error("Choose a valid model.");
     const { startAgentSessionForUser } = await import("../agent-socket");
     const worktree = value.worktree && typeof value.worktree === "object" ? (value.worktree as { base?: string; purpose?: string }) : undefined;
     return startAgentSessionForUser({
       brief: typeof value.brief === "string" ? value.brief : "",
-      runtime: value.runtime === "codex" ? "codex" : "claude",
+      runtime,
+      model: value.model,
       workspace: typeof value.workspace === "string" ? value.workspace : "",
       ...(worktree ? { worktree: { ...(worktree.base ? { base: worktree.base } : {}), ...(worktree.purpose ? { purpose: worktree.purpose } : {}) } } : {}),
     });
