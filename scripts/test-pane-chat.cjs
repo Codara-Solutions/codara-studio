@@ -172,6 +172,70 @@ async function checkHistory(runtime, file) {
   append(assistant("tail"));
   assert.equal((await read()).complete, false, "append must remember omitted history");
   const target = { paneId: "demo", sessionId: id, runtime, incremental: true };
+  if (runtime === "claude" || runtime === "codex") {
+    const codex = runtime === "codex";
+    const event = (type, fields) => ({ type: "event_msg", payload: { type, ...fields } });
+    const linked = (row, uuid, parentUuid) => ({ ...row, uuid, parentUuid });
+    const progress = assistant("Checking");
+    const final = text => {
+      const row = assistant(text);
+      if (codex) row.payload.phase = "final_answer";
+      else row.message.stop_reason = "end_turn";
+      return row;
+    };
+    const summary = { type: "system", subtype: "stop_hook_summary" };
+    const start = codex ? [user("prompt"), progress] :
+      [linked(user("prompt"), "u", null), linked(progress, "p", "u")];
+    if (codex) progress.payload.phase = "commentary";
+    else progress.message.stop_reason = "tool_use";
+    const draft = linked(final("incomplete"), "a", "p");
+    const feedback = codex ? [
+      { type: "response_item", payload: { type: "message", role: "user", content: [
+        { type: "input_text", text: '<hook_prompt hook_run_id="stop:1:example">retry</hook_prompt>' },
+      ] } },
+      event("item_completed", { item: { type: "HookPrompt", fragments: [{ hookRunId: "stop:1:example" }] } }),
+    ] : [
+      linked({ ...user("Stop hook feedback"), isMeta: true, rowSource: "hook" }, "m", "a"),
+      linked({ type: "attachment", attachment: { type: "hook_blocking_error", hookEvent: "Stop" } }, "b", "m"),
+      linked(summary, "s", "b"),
+    ];
+    const corrected = linked(final("complete"), "c", "s");
+    const finished = codex ? event("task_complete", { last_agent_message: "complete" }) : linked(summary, "end", "c");
+    const stream = [...start, draft, ...feedback, corrected, finished];
+    write(...start);
+    let view = await readPaneChat(target);
+    const visible = ["prompt", "Checking"];
+    assert.deepEqual(texts(view.messages), visible);
+    for (const row of stream.slice(start.length)) {
+      append(row);
+      const delta = await readPaneChat({ ...target, revision: view.revision });
+      view = compiled.exports.mergePaneChat(view, delta);
+      if (row === finished) visible.push("complete");
+      assert.deepEqual(texts(view.messages), visible, runtime + " stream " + row.type);
+    }
+    write(...stream, { type: "padding", value: "force a cold read" });
+    await expect(visible);
+    write(...start, draft);
+    await expect(visible.slice(0, 2));
+    const now = Date.now;
+    try {
+      Date.now = () => now() + 60_000;
+      await expect([...visible.slice(0, 2), "incomplete"]);
+      append(...feedback);
+      await expect(visible.slice(0, 2));
+    } finally { Date.now = now; }
+    if (codex) {
+      append(event("turn_aborted"));
+      await expect(visible.slice(0, 2));
+      append(event("thread_rolled_back", { num_turns: 1 }));
+      assert.deepEqual((await read()).messages, [], "a hook prompt never consumes a rewind");
+    } else {
+      append(linked({ ...assistant("Failed"), isApiErrorMessage: true }, "error", "s"));
+      await expect(["prompt", "Checking", "Failed"]);
+      append(linked(assistant("different branch"), "new", "p"));
+      assert.deepEqual(texts((await read()).messages), ["prompt", "Checking", "different branch"]);
+    }
+  }
   const allPages = async () => {
     let page = await readPaneChat(target);
     const all = texts(page.messages);
