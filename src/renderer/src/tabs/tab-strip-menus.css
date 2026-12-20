@@ -60,6 +60,38 @@ body:has(.spark-tabbar-picker, .tab-search, .tab-strip-menu) webview {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
+.tab-strip-heading {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  padding: 9px 10px 4px;
+  border-top: 1px solid var(--rule-soft);
+  margin-top: 4px;
+}
+.pane-agent-picker { padding: 3px; }
+.pane-agent-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 5px;
+}
+.pane-agent-heading .spark-menu-item { width: auto; font-weight: 600; }
+.pane-agent-heading .spark-segmented-item { font-size: 11px; padding: 4px 8px; }
+.pane-agent-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
+.pane-agent-grid .spark-menu-item {
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11px;
+  padding: 10px 0;
+}
+.pane-agent-grid .ss-mark-icon { display: flex; }
+.pane-agent-grid button:not(:hover, :focus-visible) .ss-mark-icon svg { color: var(--ink-dim); }
+.pane-agent-picker [role="status"] { color: var(--ink-dim); padding: 8px; font-size: 12px; }
+
 .tab-strip-menu kbd {
   margin-left: auto;
   color: var(--ink-dim);

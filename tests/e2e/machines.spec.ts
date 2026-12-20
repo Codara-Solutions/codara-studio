@@ -107,20 +107,23 @@ test("add a machine, confirm its key, see its limits, and start an agent on it f
     await page.getByRole("tab", { name: /terminals/i }).first().click();
     const before = await paneIds(page);
     await page.getByTitle("Add pane…").first().click();
+    await page.getByRole("menuitem", { name: "Agent", exact: true }).click();
     const where = page.getByRole("radiogroup", { name: "Where" });
     await expect(where).toBeVisible({ timeout: 10_000 });
     await where.getByRole("radio", { name: MACHINE }).click();
-    await expect(page.getByRole("menuitem", { name: /Claude agent/i })).toBeDisabled();
-    await expect(page.getByRole("menuitem", { name: /Codex agent/i })).toHaveCount(0);
+    await expect(page.getByRole("menuitem", { name: "Claude Code", exact: true })).toBeDisabled();
+    await expect(page.getByRole("menuitem", { name: "Codex", exact: true })).toHaveCount(0);
     await page.getByLabel("Working folder").fill("/home/dev/missing-folder");
     await expect(page.getByText("Folder unavailable. Browse to locate it.")).toBeVisible();
     await page.getByLabel("Working folder").fill("/home/dev/project");
     await page.getByRole("button", { name: "Pin", exact: true }).click();
     await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
     await page.getByTitle("Add pane…").first().click();
+    await page.getByRole("menuitem", { name: "Agent", exact: true }).click();
     await expect(page.getByLabel("Working folder")).toHaveValue("/home/dev/project");
-    await expect(page.getByRole("menuitem", { name: /Claude agent/i })).toContainText(`on ${MACHINE}`);
-    await page.getByRole("menuitem", { name: /Claude agent/i }).click();
+    await expect(page.getByRole("menuitem", { name: "Claude Code", exact: true })).toHaveAttribute("title", new RegExp("on " + MACHINE));
+    await page.getByRole("menuitem", { name: "Claude Code", exact: true }).click();
     let paneId = "";
     await expect
       .poll(async () => {
@@ -245,9 +248,11 @@ test("with no SSH machines, Machines on by default changes nothing you would not
     await page.waitForLoadState("domcontentloaded");
     await page.getByRole("tab", { name: /terminals/i }).first().click();
     await page.getByTitle("Add pane…").first().click();
-    await expect(page.getByRole("menuitem", { name: /Claude agent/i })).toBeVisible({ timeout: 10_000 });
+    await page.getByRole("menuitem", { name: "Agent", exact: true }).click();
+    await expect(page.getByRole("menuitem", { name: "Claude Code", exact: true })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole("radiogroup", { name: "Where" })).toHaveCount(0);
-    await expect(page.getByRole("menuitem", { name: /Claude agent/i })).not.toContainText(/\son\s/);
+    await expect(page.getByRole("menuitem", { name: "Claude Code", exact: true })).not.toHaveAttribute("title", /on /);
+    await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
 
     await openMachines(page);

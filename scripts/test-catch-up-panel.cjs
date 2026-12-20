@@ -76,6 +76,8 @@ async function bundle(directory) {
       contents: `import React from "react";
         import { createRoot } from "react-dom/client";
         import CatchUpPanel from "./src/renderer/src/components/catch-up/CatchUpPanel";
+        import { saveWorkspaceView } from "./src/renderer/src/components/catch-up/workspace-views";
+        window.__view = view => saveWorkspaceView("ws-1", view);
         import { tabPicked } from "./src/renderer/src/tabs/tabPick";
         window.__pick = tabPicked;
         import { publishAgentBoardSources } from "./src/renderer/src/components/agent-board/agentBoardSources";
@@ -208,15 +210,12 @@ function test(name, fn) {
 
 const now = Date.now();
 
-test("the empty header switches by keyboard, follows task changes and remembers each workspace", async (browser, directory) => {
+test("the header stays simple while workspace shortcuts change views and remember tasks", async (browser, directory) => {
   const page = await openPage(browser, directory, []);
   page.setDefaultTimeout(5000);
-  const picker = page.getByRole("button", { name: "Workspace view" });
   await page.getByText("Nothing new").waitFor();
-  await picker.press("ArrowDown");
-  await page.getByRole("option", { name: "Catch-up" }).waitFor();
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("Enter");
+  assert.equal(await page.getByRole("button", { name: "Workspace view" }).count(), 0);
+  await page.evaluate(() => window.__view("board"));
   await page.getByText("+ New task").click();
   assert.equal(await page.evaluate(() => window.__empty), false);
   await page.getByLabel("Task title").fill("Review files");
@@ -264,8 +263,7 @@ test("Results reuses the viewer, scopes to the workspace and follows a rollback"
       return { path: name, excerpt: "Example text" };
     };
   });
-  await page.getByRole("button", { name: "Workspace view" }).click();
-  await page.getByRole("option", { name: "Results" }).click();
+  await page.evaluate(() => window.__view("results"));
   const results = page.getByTestId("workspace-results");
   await results.getByText("release.md").waitFor();
   assert.deepEqual(await results.locator("h3").allTextContents(), ["Agent b", "Agent a"]);

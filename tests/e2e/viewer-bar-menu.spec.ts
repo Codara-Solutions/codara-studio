@@ -634,6 +634,29 @@ test("Share as link: shown on Markdown and HTML, and its prompt sits above full 
   }
 });
 
+test("File modes remain accessible in wide and narrow Markdown panes", async () => {
+  const { app, page, open } = await studio();
+  try {
+    await open("guide.md");
+    const bar = page.locator(".viewer-bar:visible").first();
+    const group = bar.getByRole("group", { name: "File view mode" });
+    for (const width of [620, 370, 280]) {
+      await bar.evaluate((el, width) => { el.style.width = width + "px"; }, width);
+      for (const name of ["Preview", "Edit", "Source"]) {
+        const button = group.getByRole("button", { name, exact: true });
+        await button.click();
+        await expect(button).toHaveAttribute("aria-pressed", "true");
+        await expect(group.locator("[aria-pressed=true]")).toHaveCount(1);
+        await expect(group.locator("svg:visible")).toHaveCount(3);
+        await expect(group.locator("span:visible")).toHaveCount(width > 320 ? 1 : 0);
+        if (width > 320) await expect(group.locator("span:visible")).toHaveText(name);
+        expect(await bar.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      }
+      if (SHOTS) await bar.screenshot({ path: join(SHOTS, "modes-" + width + ".png") });
+    }
+  } finally { await app.close(); }
+});
+
 test("Notebook runs trusted cells in sequence and saves their outputs", async () => {
   test.skip(process.platform !== "linux", "The fixture uses the system Python 3 interpreter.");
   const fixture = JSON.stringify({
@@ -666,6 +689,7 @@ test("Notebook runs trusted cells in sequence and saves their outputs", async ()
     await expect(notebook.locator(".jp-outputs")).toHaveCount(0);
     await notebook.getByRole("button", { name: "Run All" }).click();
     await expect(notebook.locator(".jp-outputs pre")).toHaveText(["32", "34"]);
+    await expect(notebook.locator(".jp-timing")).toHaveCount(2);
     await notebook.locator('[data-cell="1"]').focus();
     await page.keyboard.press("Control+s");
     const saved = async () => JSON.parse(await readFile(join(cwd, "hosting.ipynb"), "utf8"));
@@ -676,11 +700,13 @@ test("Notebook runs trusted cells in sequence and saves their outputs", async ()
     await expect(notebook).toHaveCount(0);
     await open("hosting.ipynb");
     await expect(notebook.locator(".jp-outputs pre")).toHaveText(["32", "34"]);
+    await expect(notebook.locator(".jp-timing")).toHaveCount(0);
     await notebook.getByRole("button", { name: "Run cell 2" }).click();
     await expect(notebook.getByRole("button", { name: "Reset Python" })).toBeVisible();
     await notebook.getByRole("button", { name: "Reset Python" }).click();
     await notebook.getByRole("button", { name: "Run cell 3" }).click();
-    await expect(notebook.locator(".jp-error")).toContainText("NameError");
+    await expect(notebook.getByTitle("Execution failed")).toBeVisible();
+    await expect(notebook.locator(".jp-outputs .jp-error")).toContainText("NameError");
   } finally {
     await app.close();
   }

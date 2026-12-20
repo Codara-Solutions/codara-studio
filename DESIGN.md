@@ -11,8 +11,14 @@ details open on a press, in place (the Catch-up panel's Finished is the model).
 
 ## Workspace views
 
-The View menu in the panel header remembers one choice per workspace.
-Catch-up is the default. Keep the menu available on the empty header.
+The tab strip + opens workspace views as tabs. A terminal's + splits that
+pane to the right. Move a view by dragging its menu entry, tab or pane grip
+onto Catch-up. Remember only explicit drops per workspace. Closing the
+docked view restores Catch-up. Keep the header free of a second picker.
+Keep Add pane short. New shell and Agent precede the workspace shortcuts.
+Agent opens the installed agents in a compact grid with the same marks
+and Chat or Terminal preference as Start a session. Keep command strings
+out of the menu and keep the selected destination through the choice.
 Board groups tasks by status with decisions first and finished work folded.
 Open a task in place to see its owner, criteria, evidence and links.
 Notebook keeps notes and small calculation cells on this device. A formula
@@ -29,6 +35,14 @@ color doing the work. Keep fold and close separate and reachable. In Terminal,
 use the empty cells beside output when available. Keep the comparison within
 reach in the pane controls when the terminal is full. Never reflow a CLI or
 write display markup to the shell.
+
+## Agent Chat
+
+Follow the Reader layout in Tern and Studio's Markdown reader for every
+harness. Center the text with a slightly narrower composer. Group tool calls
+between replies, keep the failure count visible in a narrow split, and show
+the total time once on the final group. Keep every assistant message in order.
+Only show context usage when both counts are available.
 
 ## Catch-up by request (Studio Next preview, 2026-12-14)
 
@@ -2234,10 +2248,20 @@ or more. Only the lanes fell under them.
 ## Jupyter file tabs (2026-12)
 
 Follow [VS Code notebooks](https://code.visualstudio.com/docs/datascience/jupyter-notebooks)
-for the cell layout and keyboard controls. Use the Studio theme by default,
+for the cell layout and keyboard controls. Layout A was chosen on 20 December.
+Show the selected cell with a slim accent rail and raised controls. Display
+the latest execution time below code, excluding time spent approving it.
+Use the Studio theme by default,
 with Paper and Charcoal in View. Keep the run button and execution count in
 the gutter, results below their input, and cell actions on hover or focus.
 Render Markdown until editing starts. Opening a file only shows saved results.
+
+## File view controls (2026-12)
+
+Use Compact (C), chosen on 20 December. Mirror the viewer bar's icon style
+and group the controls in a single inset surface. Show a raised icon and
+label for the selected mode and icons for the others. Retain accessible
+names, tooltips and focus outlines when only the icons fit.
 
 ## Viewer bar and View menu (2026-12)
 

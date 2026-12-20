@@ -1446,8 +1446,6 @@ function MarkdownToolbar({
   );
 }
 
-// Both options visible at once, the active one filled. Clicking the active
-// segment is a no-op: the control says "switch to that view", not "toggle".
 function ModeSwitch({
   mode,
   onSetMode,
@@ -1465,60 +1463,53 @@ function ModeSwitch({
       <div
         role="group"
         aria-label="File view mode"
-        style={segmentedGroup}
+        className="file-mode"
       >
         <SegmentedButton
           active={mode === "preview"}
           onClick={() => onSetMode("preview")}
-          title={table ? "Show table (⌘⇧V)" : "Show rendered preview (⌘⇧V)"}
-        >
-          {notebook ? "Notebook" : table ? "Table" : "Preview"}
-        </SegmentedButton>
+          title={notebook ? "Show notebook" : table ? "Show table" : "Show rendered preview"}
+          label={notebook ? "Notebook" : table ? "Table" : "Preview"}
+        />
         <SegmentedButton
           active={mode === "edit" && !markdown?.source}
           onClick={() => { markdown?.setSource(false); onSetMode("edit"); }}
-          title={markdown ? "Edit the formatted document" : "Return to editor (⌘⇧V)"}
-        >
-          {table || notebook ? "Source" : "Edit"}
-        </SegmentedButton>
+          title={markdown ? "Edit the formatted document" : table || notebook ? "Edit source" : "Edit file"}
+          label={table || notebook ? "Source" : "Edit"}
+        />
         {markdown && (
           <SegmentedButton
             active={mode === "edit" && markdown.source}
             onClick={() => { markdown.setSource(true); onSetMode("edit"); }}
             title="Edit Markdown source"
-          >
-            Source
-          </SegmentedButton>
+            label="Source"
+          />
         )}
       </div>
   );
 }
 
-function SegmentedButton({
-  active,
-  onClick,
-  title,
-  children,
-}: {
+const MODE_PATHS = {
+  Preview: "M2 12Q12 -3 22 12Q12 27 2 12Z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+  Edit: "M4 20l5-1L21 7 17 3 5 15zM14 6l4 4",
+  Source: "M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16",
+  Notebook: "M5 3h14v18H5z M3 7h4M3 12h4M3 17h4M11 8h5",
+  Table: "M3 4h18v16H3z M3 9h18M3 14h18M9 9v11",
+};
+
+function SegmentedButton({ active, onClick, title, label }: {
   active: boolean;
   onClick: () => void;
   title: string;
-  children: React.ReactNode;
+  label: keyof typeof MODE_PATHS;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={title}
-      aria-pressed={active}
-      style={{
-        ...segmentedButtonBase,
-        background: active ? "var(--panel-3, var(--panel-2))" : "transparent",
-        color: active ? "var(--ink)" : "var(--muted)",
-        boxShadow: active ? "var(--lift-hi)" : "none",
-      }}
-    >
-      {children}
+    <button type="button" onClick={onClick} title={title} aria-label={label} aria-pressed={active}>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d={MODE_PATHS[label]} />
+      </svg>
+      <span>{label}</span>
     </button>
   );
 }
@@ -1541,38 +1532,6 @@ const toolbarIconButton: React.CSSProperties = {
   pointerEvents: "auto",
   transition:
     "background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)",
-};
-
-const segmentedGroup: React.CSSProperties = {
-  display: "inline-flex",
-  alignItems: "stretch",
-  height: 24,
-  padding: 2,
-  background: "var(--panel-2, var(--panel))",
-  border: "1px solid var(--rule-soft)",
-  borderRadius: 6,
-  gap: 2,
-  boxShadow: "var(--well)",
-  flex: "0 0 auto",
-  // See toolbarIconButton: interactive in the chrome band's pointer-none slot.
-  pointerEvents: "auto",
-};
-
-const segmentedButtonBase: React.CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-  minWidth: 56,
-  padding: "0 10px",
-  border: "none",
-  borderRadius: 4,
-  cursor: "default",
-  fontSize: 11,
-  fontWeight: 500,
-  letterSpacing: 0.2,
-  lineHeight: 1,
-  transition:
-    "background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out)",
 };
 
 function CopyIcon() {

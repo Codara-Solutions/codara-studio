@@ -106,8 +106,9 @@ export function Working({ start, activity }: Pick<Props, "start" | "activity">) 
   </div>;
 }
 
-function StepGroup({ steps, live, visible, start, activity }: Pick<Props, "live" | "visible" | "start" | "activity"> & {
+function StepGroup({ steps, live, visible, start, activity, turnTime }: Pick<Props, "live" | "visible" | "start" | "activity"> & {
   steps: PaneChatStep[];
+  turnTime?: string;
 }) {
   const last = steps.at(-1);
   const compacting = live && (activity === COMPACTING_CONTEXT || last?.kind === "compact" && last.status === "running");
@@ -133,8 +134,9 @@ function StepGroup({ steps, live, visible, start, activity }: Pick<Props, "live"
   return <details className="chat-work chat-work-fold">
     <summary>
       <ActivityIcon kind={steps[0].kind} />
-      <span>{workSummary(steps)}</span>
+      <span className="chat-work-name">{workSummary(steps)}</span>
       <span className="chat-work-count">{steps.length === 1 ? "1 step" : steps.length + " steps"}</span>
+      {turnTime && <span className="chat-turn-time" title="Total time for this turn">{turnTime}</span>}
       {failed > 0 && <span className="chat-step-error">{failed} failed</span>}
     </summary>
     <div className="chat-work-list">{work}</div>
@@ -157,9 +159,8 @@ export default function PaneChatTimeline({ paneId, messages, turns, live, visibl
     const active = live && end === messages.length;
     const key = offset + i + ":" + user.at;
     const ended = messages[end - 1].at;
-    if (!active && steps.length && ended && user.at && ended - user.at >= 1000) {
-      rows.push(<div className="chat-activity" key={"activity:" + key}>Worked for {duration(ended - user.at)}</div>);
-    }
+    const elapsed = !active && ended && user.at ? ended - user.at : 0;
+    const turnTime = elapsed > 0 ? (elapsed < 1000 ? "<1s" : duration(elapsed)) : undefined;
     // A stop hook can trigger another reply without a new prompt. Only tool
     // calls belong in a fold, between the messages that surround them.
     let cursor = 0;
@@ -170,6 +171,7 @@ export default function PaneChatTimeline({ paneId, messages, turns, live, visibl
       const running = active && j === end - 1;
       if (cursor > from || running) rows.push(
         <StepGroup key={"work:" + key + ":" + (j - i)} steps={steps.slice(from, cursor)}
+          turnTime={cursor === steps.length ? turnTime : undefined}
           live={running} visible={visible} start={start || user.at || undefined} activity={activity} />
       );
     }

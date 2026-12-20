@@ -9,14 +9,20 @@
 .jp-host button:enabled:hover { color: var(--ink); background: var(--panel-2); }
 .jp-host button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 .jp-host button:disabled { opacity: .38; cursor: default; }
-.jp-toolbar { display: flex; padding: 4px 10px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--rule-soft); }
+.jp-toolbar { display: flex; padding: 7px 10px; align-items: center; gap: 2px; flex-wrap: wrap; background: color-mix(in srgb, var(--panel) 60%, var(--bg)); border-bottom: 1px solid var(--rule-soft); }
+.jp-toolbar .jp-run-all { margin-left: 6px; position: relative; }
+.jp-run-all::before { content: ""; height: 13px; position: absolute; left: -5px; width: 1px; background: var(--rule); }
+.jp-lang::before { content: ""; display: inline-block; vertical-align: 2px; margin-right: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+.jp-toolbar[data-connected=true] .jp-lang::before { background: var(--ok); }
 .jp-lang { padding: 0 8px; margin-left: auto; color: var(--muted); font-size: 12px; max-width: 150px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .jp-empty { margin: 20vh auto 20px; text-align: center; color: var(--muted); font-size: 14px; }
 .jp-cell { display: flex; position: relative; margin-bottom: 34px; outline: none; }
 .jp-cell[data-selected=true]::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; border-radius: 3px; background: var(--accent-text); }
 .jp-gutter { color: var(--muted); font: 11px/21px var(--font-mono, monospace); flex: 0 0 54px; text-align: center; padding: 6px 0 0; overflow-wrap: anywhere; min-width: 0; }
 .jp-body { flex: 1; min-width: 0; position: relative; }
-.jp-input, .jp-prose, .jp-page .jp-start { border-radius: 5px; padding: 14px 16px; }
+.jp-input, .jp-prose, .jp-page .jp-start { border-radius: 8px; padding: 14px 16px; }
+.jp-timing { display: flex; gap: 6px; align-items: center; margin-top: 8px; color: var(--muted); font: 11px var(--font-mono, monospace); }
+.jp-timing span:not(.jp-error) { color: var(--ok); }
 .jp-input, .jp-page .jp-start { border: 1px solid var(--rule); background: var(--panel); cursor: text; }
 .jp-page .jp-start { width: 100%; justify-content: start; color: var(--muted); white-space: normal; font: 13px/1.6 var(--font-mono, monospace); min-height: 60px; }
 .jp-cell[data-selected=true] :is(.jp-input, .jp-start), .jp-prose:has(.cm-editor) { border-color: var(--accent-edge); }
@@ -26,7 +32,8 @@
 .jp-host .cm-line, .jp-host .cm-content { padding: 0; }
 .jp-page pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .jp-actions, .jp-between { position: absolute; display: flex; align-items: center; opacity: 0; transition: opacity .12s; }
-.jp-actions { top: -15px; right: 12px; z-index: 1; border-radius: 7px; background: var(--panel); border: 1px solid var(--rule); padding: 1px; }
+.jp-actions { top: -15px; right: 12px; z-index: 1; border-radius: 7px; background: var(--panel-2); border: 1px solid var(--rule); padding: 1px 3px; box-shadow: var(--shadow-1); }
+.jp-actions button:enabled:hover { background: var(--panel-3); }
 .jp-actions button { min-width: 26px; height: 24px; padding: 0 6px; font-size: 14px; }
 .jp-between { inset: 100% 0 auto; justify-content: center; height: 32px; }
 .jp-between button { color: var(--muted); }

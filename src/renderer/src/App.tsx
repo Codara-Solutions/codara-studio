@@ -71,6 +71,9 @@ import {
 } from "./components/rail/railFamilyMoves";
 import { playNotificationSound } from "./components/notification-sounds";
 import TabBar, { TAB_GROUP_MENU_EVENT, type PickerHints, type TabGroupActions } from "./tabs/TabBar";
+import { readWorkspaceView, saveWorkspaceView, type WorkspaceView } from "./components/catch-up/workspace-views";
+import { WorkspaceMenuContext, type PaneSource } from "./tabs/WorkspaceMenuItems";
+import DockedSurface from "./tabs/DockedSurface";
 import { LazyPartBoundary, lazyPart, preloadWhenIdle, useLatch } from "./lazyParts";
 import TerminalStack from "./tabs/TerminalStack";
 import { buildDockIndex, isDockLeaf } from "./tabs/dock";
@@ -319,6 +322,7 @@ const EditorStack = lazy(() => import("./tabs/EditorStack"));
 const RunsStack = lazy(() => import("./tabs/RunsStack"));
 const AutomationsStack = lazy(() => import("./tabs/AutomationsStack"));
 const UsageStack = lazy(() => import("./tabs/UsageStack"));
+const WorkspaceTool = lazy(() => import("./components/catch-up/CatchUpPanel").then(m => ({ default: m.WorkspaceTool })));
 const WhiteboardStack = lazy(() => import("./tabs/WhiteboardStack"));
 
 // React StrictMode intentionally remounts effects in development. The ready
@@ -4713,6 +4717,38 @@ export default function App() {
 
   // ── Tab toolbar handlers ───────────────────────────────────────────────────
 
+  const workspaceTools = useMemo(() => {
+    const id = activeWorkspace?.id;
+    if (!id) return null;
+    return {
+      open(view: WorkspaceView, source?: PaneSource) {
+        const current = tabsRef.current;
+        if (id !== current.tabsWorkspaceId) return;
+        if (view !== "catchUp" && readWorkspaceView(id) === view) saveWorkspaceView(id, "catchUp");
+        current.openWorkspaceTab(view, source);
+      },
+      resolve(tabId: string, paneId?: string) {
+        const current = tabsRef.current;
+        if (id !== current.tabsWorkspaceId) return;
+        const tab = current.tabs.find(t => t.id === tabId);
+        if (!paneId) return tab?.kind === "workspace" ? tab.tool : undefined;
+        if (tab?.kind !== "terminal") return;
+        const cell = findLeafByPaneId(tab.root, paneId)?.content;
+        if (cell?.type !== "tab") return;
+        const tool = current.tabs.find(t => t.id === cell.tabId);
+        return tool?.kind === "workspace" ? tool.tool : undefined;
+      },
+      dock(view: WorkspaceView) {
+        const current = tabsRef.current;
+        if (id !== current.tabsWorkspaceId) return;
+        const tab = current.tabs.find(t => t.kind === "workspace" && t.tool === view);
+        if (tab) current.closeTab(tab.id);
+        saveWorkspaceView(id, view);
+        panelsRef.current.revealSection("catchUp");
+      },
+    };
+  }, [activeWorkspace?.id]);
+
   const handleNewTerminalTab = useCallback(() => {
     tabs.newTerminalTab(activeWorkspace?.cwd ?? undefined);
   }, [tabs, activeWorkspace?.cwd]);
@@ -6925,6 +6961,7 @@ export default function App() {
       />
 
       <div style={{ flex: 1, display: "flex", minHeight: 0, position: "relative" }}>
+        <WorkspaceMenuContext.Provider value={workspaceTools}>
         {leftPanelVisible && (
           <div
             data-responsive-panel="left"
@@ -7039,48 +7076,48 @@ export default function App() {
               <NoWorkspace onCreate={createWs} />
             </>
           ) : (
-            <Workspace
-              tabs={tabs}
-              workspace={activeWorkspace}
-              validWorkspaceIds={validWorkspaceIds}
-              liveTerminalWorkspaceIds={liveTerminalWorkspaceIds}
-              shell={terminalShell}
-              terminalScrollbackLineLimit={settings.terminalScrollbackLineLimit}
-              runs={runs}
-              runsWorkspaceId={runsWorkspaceId}
-              activeRunId={activeRunId}
-              onSelectRun={handleSelectRun}
-              openDraft={openDraft}
-              onDetectedUrl={handleDetectedUrl}
-              onSparkOpenFile={openFileByPath}
-              gitStatus={sharedGit.status}
-              gitCwd={gitCwd}
-              gitVersion={sharedGit.gitVersion}
-              onGitChanged={sharedGit.notifyChanged}
-              onFileSaved={sharedGit.notifyChanged}
-              onTerminalPaneExit={onTerminalPaneExit}
-              onHiddenTerminalPaneExit={onHiddenTerminalPaneExit}
-              onPreviewUrlChange={handlePreviewUrlChange}
-              onPreviewViewChange={setPreviewView}
-              onPaneCwd={handlePaneCwd}
-              onPaneActivity={handlePaneActivity}
-              onPaneUserInput={handlePaneUserInput}
-              onPaneScrollback={handlePaneScrollback}
-              onTerminalPaneAgentState={onTerminalPaneAgentState}
-              onTerminalPaneRuntimeState={onTerminalPaneRuntimeState}
-              onNewTerminalTab={handleNewTerminalTab}
-              onNewPreviewTab={handleNewPreviewTab}
-              onNewChat={openLauncher}
-              onStartSession={startSession}
-              onRenameChat={handleRenameChatTab}
-              onCloseChat={handleCloseChatTab}
-              onTerminalPaneDrop={handleTerminalPaneDropToTab}
-              onPinEditorTab={tabs.pinEditorTab}
-              onPinDiffTab={tabs.pinDiffTab}
-              pickerHints={pickerHints}
-              closeTabsOnMiddleClick={shortcutPreferences.closeTabsOnMiddleClick}
-              markupOpenMode={preferences.markupOpenMode}
-            />
+              <Workspace
+                tabs={tabs}
+                workspace={activeWorkspace}
+                validWorkspaceIds={validWorkspaceIds}
+                liveTerminalWorkspaceIds={liveTerminalWorkspaceIds}
+                shell={terminalShell}
+                terminalScrollbackLineLimit={settings.terminalScrollbackLineLimit}
+                runs={runs}
+                runsWorkspaceId={runsWorkspaceId}
+                activeRunId={activeRunId}
+                onSelectRun={handleSelectRun}
+                openDraft={openDraft}
+                onDetectedUrl={handleDetectedUrl}
+                onSparkOpenFile={openFileByPath}
+                gitStatus={sharedGit.status}
+                gitCwd={gitCwd}
+                gitVersion={sharedGit.gitVersion}
+                onGitChanged={sharedGit.notifyChanged}
+                onFileSaved={sharedGit.notifyChanged}
+                onTerminalPaneExit={onTerminalPaneExit}
+                onHiddenTerminalPaneExit={onHiddenTerminalPaneExit}
+                onPreviewUrlChange={handlePreviewUrlChange}
+                onPreviewViewChange={setPreviewView}
+                onPaneCwd={handlePaneCwd}
+                onPaneActivity={handlePaneActivity}
+                onPaneUserInput={handlePaneUserInput}
+                onPaneScrollback={handlePaneScrollback}
+                onTerminalPaneAgentState={onTerminalPaneAgentState}
+                onTerminalPaneRuntimeState={onTerminalPaneRuntimeState}
+                onNewTerminalTab={handleNewTerminalTab}
+                onNewPreviewTab={handleNewPreviewTab}
+                onNewChat={openLauncher}
+                onStartSession={startSession}
+                onRenameChat={handleRenameChatTab}
+                onCloseChat={handleCloseChatTab}
+                onTerminalPaneDrop={handleTerminalPaneDropToTab}
+                onPinEditorTab={tabs.pinEditorTab}
+                onPinDiffTab={tabs.pinDiffTab}
+                pickerHints={pickerHints}
+                closeTabsOnMiddleClick={shortcutPreferences.closeTabsOnMiddleClick}
+                markupOpenMode={preferences.markupOpenMode}
+              />
           )}
         </main>
 
@@ -7180,7 +7217,7 @@ export default function App() {
           />
           </div>
         )}
-
+        </WorkspaceMenuContext.Provider>
         {remoteConnectOpen && (
           <LazyPartBoundary>
             <Suspense fallback={null}>
@@ -8416,6 +8453,13 @@ const Workspace = React.memo(function Workspace({
             />
           </Suspense>
         )}
+        {workspace && tabs.tabsWorkspaceId === workspace.id && visibleTabs.map(tab => tab.kind === "workspace" && (
+          <DockedSurface key={tab.id} tabId={tab.id} active={effectiveActiveId === tab.id} docked={dockIndex.has(tab.id)}>
+            {visible => <Suspense fallback={null}>
+              <WorkspaceTool workspaceId={workspace.id} view={tab.tool} visible={visible} />
+            </Suspense>}
+          </DockedSurface>
+        ))}
         {visibleTabs.some((tab) => tab.kind === "whiteboard") && (
           <Suspense fallback={null}>
             <WhiteboardStack
