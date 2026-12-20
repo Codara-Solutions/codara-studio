@@ -682,7 +682,8 @@ test("Notebook runs trusted cells in sequence and saves their outputs", async ()
     await expect(notebook.getByRole("button", { name: "Reset Python" })).toBeVisible();
     await notebook.getByRole("button", { name: "Reset Python" }).click();
     await notebook.getByRole("button", { name: "Run cell 3" }).click();
-    await expect(notebook.locator(".jp-error")).toContainText("NameError");
+    await expect(notebook.getByTitle("Execution failed")).toBeVisible();
+    await expect(notebook.locator(".jp-outputs .jp-error")).toContainText("NameError");
   } finally {
     await app.close();
   }
