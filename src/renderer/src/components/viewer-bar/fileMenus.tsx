@@ -121,7 +121,7 @@ export function backgroundRow(choice: BackgroundChoice): MenuItemRow {
     ),
     label: "Background",
     value: labels[choice.value],
-    title: "Use this background for Markdown, notebooks and tables",
+    title: "Change the reading background",
     options: READER_BACKGROUNDS.map(id => ({
       id, label: labels[id], selected: id === choice.value, onSelect: () => choice.set(id),
     })),

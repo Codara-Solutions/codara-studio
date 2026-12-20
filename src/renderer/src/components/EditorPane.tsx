@@ -847,7 +847,20 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     [path, focusEditor],
   );
 
-  const background: FileTabBar["background"] = {
+  const [notebookBackground, setNotebookBackground] = useState<FileTabBar["background"]["value"]>(() => {
+    try {
+      const value = localStorage.getItem("codara.notebookBackground");
+      if (value === "paper" || value === "charcoal") return value;
+    } catch { /* Storage is optional. */ }
+    return "theme";
+  });
+  const background: FileTabBar["background"] = isNotebook ? {
+    value: notebookBackground,
+    set: value => {
+      setNotebookBackground(value);
+      try { localStorage.setItem("codara.notebookBackground", value); } catch { /* Keep the tab choice. */ }
+    },
+  } : {
     value: preferences.readerBackground,
     set: value => void setPreference("readerBackground", value),
   };
@@ -1086,7 +1099,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         )}
         {doc.status === "ready" && isNotebook && previewVisible && (
           <Suspense fallback={<EditorMessage text="Opening notebook..." />}>
-            <JupyterNotebook key={path} text={doc.content} background={background.value}
+            <JupyterNotebook key={path} path={path} text={doc.content} background={background.value}
               onChange={onChange} onSource={() => setViewMode("edit")} onSave={async () => {
                 await saveRef.current();
                 onSavedRef.current?.(pathRef.current);

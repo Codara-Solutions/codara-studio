@@ -3,12 +3,13 @@ import type { SyntaxNode } from "@lezer/common";
 
 type Obj = Record<string, unknown>;
 export type Cell = {
+  id?: string;
   cell_type: "markdown" | "code" | "raw";
   source: string | string[];
   outputs?: unknown[];
   execution_count?: number | null;
 };
-type Book = { cells: Cell[]; language: string; minor: number };
+export type Book = { cells: Cell[]; language: string; minor: number };
 
 export function object(value: unknown): Obj | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Obj : undefined;
@@ -31,7 +32,7 @@ export function parseBook(text: string): Book | null {
   try {
     const data = JSON.parse(text.replace(/^\uFEFF/, ""));
     if (data.nbformat !== 4 || !Array.isArray(data.cells) || !data.cells.every(isCell)) return null;
-    const language = data.metadata?.language_info?.name ?? data.metadata?.kernelspec?.language;
+    const language = data.metadata?.language_info?.name ?? data.metadata?.kernelspec?.language ?? data.metadata?.kernelspec?.name;
     return { cells: data.cells, language: typeof language === "string" ? language : "", minor: data.nbformat_minor };
   } catch {
     return null;
@@ -49,7 +50,7 @@ function field(text: string, node: SyntaxNode | null, name: string) {
 }
 
 function cellArray(text: string) {
-  const root = jsonLanguage.parser.parse(text).topNode.getChild("Object");
+  const root = jsonLanguage.parser.parse(text.replace(/^\uFEFF/, " ")).topNode.getChild("Object");
   const array = field(text, root, "cells");
   if (array?.name !== "Array") throw new Error("Cannot locate notebook cells");
   return array;
@@ -65,17 +66,54 @@ export function editSource(text: string, index: number) {
   return (value: string) => prefix + JSON.stringify(source.name === "String" ? value : value.split(/(?<=\n)/)) + suffix;
 }
 
-export function addCell(text: string, book: Book, type: "markdown" | "code") {
-  const cell = {
-    cell_type: type, metadata: {}, source: [],
-    ...(book.minor >= 5 && { id: crypto.randomUUID() }),
-    ...(type === "code" && { execution_count: null, outputs: [] }),
-  };
-  if (!text.trim()) return JSON.stringify({ cells: [cell], metadata: {}, nbformat: 4, nbformat_minor: 5 }, null, 1) + "\n";
-  const array = cellArray(text);
-  const last = array.getChildren("Object").at(-1);
-  const at = last?.to ?? array.from + 1;
+
+export type CellAction = "up" | "down" | "duplicate" | "delete" | "markdown" | "code";
+export function changeCells(text: string, book: Book, index: number, action: CellAction) {
   const nl = text.includes("\r\n") ? "\r\n" : "\n";
-  const block = JSON.stringify(cell, null, 1).replaceAll("\n", nl + "  ");
-  return text.slice(0, at) + (last ? "," : "") + nl + "  " + block + text.slice(at);
+  const fresh = () => crypto.randomUUID();
+  const insert = action === "code" || action === "markdown";
+  const cell = {
+    cell_type: action, metadata: {}, source: [],
+    ...(book.minor >= 5 && { id: fresh() }),
+    ...(action === "code" && { execution_count: null, outputs: [] }),
+  };
+  if (!text.trim() && insert) {
+    return JSON.stringify({ cells: [cell], metadata: {}, nbformat: 4, nbformat_minor: 5 }, null, 1) + nl;
+  }
+  const array = cellArray(text);
+  const nodes = array.getChildren("Object");
+  const parts = nodes.map(node => text.slice(node.from, node.to));
+  if (nodes.length !== book.cells.length || index < 0 || index >= nodes.length + Number(insert)) {
+    throw new Error("Cannot locate cell");
+  }
+  if (insert) {
+    parts.splice(index, 0, JSON.stringify(cell, null, 1).replaceAll("\n", nl + "  "));
+  } else if (action === "delete") {
+    parts.splice(index, 1);
+  } else if (action === "duplicate") {
+    const node = nodes[index];
+    const id = field(text, node, "id");
+    const copy = id ? text.slice(node.from, id.from) + JSON.stringify(fresh()) + text.slice(id.to, node.to)
+      : book.minor < 5 ? parts[index] : '{"id":' + JSON.stringify(fresh()) + "," + parts[index].slice(1);
+    parts.splice(index + 1, 0, copy);
+  } else {
+    const to = action === "up" ? index - 1 : index + 1;
+    if (!nodes[to]) return text;
+    [parts[index], parts[to]] = [parts[to], parts[index]];
+  }
+  const body = parts.length ? nl + "  " + parts.join("," + nl + "  ") + nl + " " : "";
+  return text.slice(0, array.from + 1) + body + text.slice(array.to - 1);
+}
+
+// Preserve the original output JSON until the person explicitly runs or clears a cell.
+export function setOutputs(text: string, index: number, outputs: unknown[], count: number | null) {
+  const node = cellArray(text).getChildren("Object")[index];
+  const output = field(text, node, "outputs");
+  const execution = field(text, node, "execution_count");
+  if (!output || !execution) throw new Error("Missing code cell fields. Check Source.");
+  const patches = [{ node: output, value: JSON.stringify(outputs) }, { node: execution, value: JSON.stringify(count) }];
+  for (const patch of patches.sort((a, b) => b.node.from - a.node.from)) {
+    text = text.slice(0, patch.node.from) + patch.value + text.slice(patch.node.to);
+  }
+  return text;
 }
