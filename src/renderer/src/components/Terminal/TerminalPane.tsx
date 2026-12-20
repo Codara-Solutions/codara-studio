@@ -1,4 +1,4 @@
-import { InlineAnswerView } from "./InlineAnswer";
+import { TerminalAnswers } from "./InlineAnswer";
 import type { SearchAddon } from "@xterm/addon-search";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type {
@@ -284,7 +284,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
             queueMicrotask(() => session.focus());
           }}
         />
-        {visible && <InlineAnswerView paneId={sessionId} dock />}
+        {visible && <TerminalAnswers paneId={sessionId} terminal={session.terminal} />}
         {linkMenu ? <TerminalLinkMenu request={linkMenu} onClose={closeLinkMenu} /> : null}
       </div>
     );

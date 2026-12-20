@@ -42,15 +42,66 @@ test("An inline comparison follows its pane across views without changing the ch
     await send("different");
     await expect(card).toContainText("20 USD");
     await page.locator(".pane-chat-tools").getByRole("button", { name: "Terminal", exact: true }).click();
-    await expect(page.locator(".inline-answer-dock")).toContainText("20 USD");
+    const panel = page.locator(".inline-answer-terminal");
+    await expect(panel).toBeVisible();
+    await expect(panel).toContainText("20 USD");
+    const screen = page.locator(".xterm-screen").first();
+    const size = await screen.boundingBox();
+    await card.getByRole("button", { name: "Plan <img>" }).click();
+    await expect(panel).toHaveCount(0);
+    await page.getByRole("button", { name: "Show comparison: Plan <img>" }).click();
     await card.getByText("Reset").click();
     await expect(card).toContainText("12 USD");
     await card.getByRole("button", { name: "Dismiss answer" }).click();
     await expect(card).toHaveCount(0);
+    expect(await screen.boundingBox()).toEqual(size);
     await page.locator(".spark-pane-toolbar").getByRole("button", { name: /^(Chat|Transcript)$/ }).click();
     await expect(composer).toHaveValue("Keep this");
     await expect(card).toHaveCount(0);
+    await send(id!);
+    await card.getByRole("spinbutton").fill("7");
+    await send(id!);
+    await expect(card).toHaveCount(2);
+    await card.last().getByRole("spinbutton").press("Escape");
+    await expect(card).toHaveCount(1);
+    await expect(card).toContainText("28 USD");
+    await card.getByRole("button", { name: "Plan <img>" }).click();
+    await expect(card.getByRole("spinbutton")).toHaveCount(0);
+    await card.getByRole("button", { name: "Dismiss answer" }).click();
+    await expect(card).toHaveCount(0);
+    await expect(composer).toHaveValue("Keep this");
     await expect(page.locator("[role=tab][data-tab-id]")).toHaveCount(1);
+
+    await app.evaluate(({ ipcMain, BrowserWindow }, paneId) => {
+      const now = Date.now();
+      ipcMain.removeHandler("paneChat:read");
+      ipcMain.handle("paneChat:read", () => ({
+        identity: "fixture", activity: null, refusal: null, state: "done",
+        messages: [
+          { role: "user", text: "Which review will take the longest?", at: now - 2400 },
+          { role: "assistant", text: "The agent update touches the most files.", at: now - 1000 },
+          { role: "user", text: "Show me the smallest change.", at: now + 60000 },
+          { role: "assistant", text: "The window controls changed in five files.", at: now + 62000 },
+        ],
+      }));
+      for (const window of BrowserWindow.getAllWindows()) window.webContents.send("paneChat:answer", {
+        paneId, answer: { title: "Changes by feature", columns: ["Files", "Lines added", "Lines removed"],
+          rows: [
+            { label: "Paper reader", values: [24, 593, 84] },
+            { label: "Agent update", values: [128, 1003, 228] },
+            { label: "Shared skills", values: [12, 240, 104] },
+            { label: "Window controls", values: [5, 48, 3] },
+          ] },
+      });
+    }, id!);
+    const comparison = page.getByRole("region", { name: "Changes by feature" });
+    await expect(page.locator(".pane-chat-body > article + .inline-answer + article"))
+      .toContainText("Show me the smallest change.");
+    await comparison.getByRole("button", { name: "Lines added" }).click();
+    await expect(comparison).toContainText("593");
+    await test.info().attach("Comparison in the conversation", {
+      body: await page.locator(".pane-chat-body").screenshot(), contentType: "image/png",
+    });
   } finally {
     await app.close();
   }

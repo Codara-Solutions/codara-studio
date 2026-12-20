@@ -9,6 +9,15 @@ A list that can grow shows a summary by subject first: one line per thing it
 is about, where that stands now, and how many updates are behind it. The
 details open on a press, in place (the Catch-up panel's Finished is the model).
 
+## Conversational comparisons (Studio Next preview)
+
+Use the Handbook reader's spacing and Chat's quiet actions. Comparisons sit
+in the flow of the reply, with the selected metric, values and a single bar
+color doing the work. Keep fold and close separate and reachable. In Terminal,
+use the empty cells beside output when available. Keep the comparison within
+reach in the pane controls when the terminal is full. Never reflow a CLI or
+write display markup to the shell.
+
 ## Catch-up by request (Studio Next preview, 2026-12-14)
 
 Keep unanswered questions and pins first. Pair each request
