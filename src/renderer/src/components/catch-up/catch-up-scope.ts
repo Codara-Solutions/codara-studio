@@ -37,6 +37,13 @@ export function catchUpRoutes(tabs: readonly Tab[] | undefined, workspaceId: str
   return routes;
 }
 
+export function activePanes(panes: readonly CatchUpPane[], routes: ReturnType<typeof catchUpRoutes>) {
+  return panes.filter((pane) => {
+    const route = routes?.get(pane.paneId);
+    return !routes || (route && (!route.key || route.key === catchUpSessionKey(pane)));
+  });
+}
+
 export function catchUpScope(
   panes: readonly CatchUpPane[],
   live: readonly CatchUpLive[],
@@ -44,10 +51,7 @@ export function catchUpScope(
   names: ReadonlyMap<string, string>,
   routes: ReturnType<typeof catchUpRoutes> = null,
 ) {
-  const active = panes.filter((pane) => {
-    const route = routes?.get(pane.paneId);
-    return !routes || (route && (!route.key || route.key === catchUpSessionKey(pane)));
-  });
+  const active = activePanes(panes, routes);
   const session = focused && (!routes || routes.has(focused)) && (routes?.get(focused)?.key || routes?.get(focused)?.remote || names.has(focused) ||
     active.some((pane) => pane.paneId === focused) || live.some((entry) => entry.key === `pane:${focused}`)) ? focused : null;
   const pane = active.find((entry) => entry.paneId === session) ?? null;

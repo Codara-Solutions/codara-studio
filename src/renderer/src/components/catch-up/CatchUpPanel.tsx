@@ -1,7 +1,7 @@
 import { catchUpClock, catchUpResultText, catchUpSubjectState } from "@shared/catch-up-summary";
 import type { CatchUpHighlight } from "@shared/catch-up";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
-import { isResultLink, sessionResults, type SessionResult, type SessionResultGroup } from "@shared/session-results";
+import { isResultLink, type SessionResult, type SessionResultGroup } from "@shared/session-results";
 import { parseRemotePath } from "@shared/remote";
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { catchUpListedQuestions, catchUpLiveLines, throttleCatchUpLive, type CatchUpLive, type CatchUpLiveMemo, type CatchUpPane, type CatchUpPin } from "@shared/catch-up";
@@ -17,6 +17,9 @@ import { useConversationLinks } from "../Terminal/TerminalLinkMenu";
 import { CatchUpBody, CatchUpInlineText } from "./CatchUpBody";
 import { getAgentBoardSources, useActivePaneOf, useAgentBoardSources, useAgentTabs } from "../agent-board/agentBoardSources";
 import ResultsButton from "./ResultsButton";
+import { paneResults, readWorkspaceView, resultLinkLabel, saveWorkspaceView, WORKSPACE_VIEWS } from "./workspace-views";
+import WorkspaceViewPicker from "./WorkspaceViewPicker";
+import WorkspaceResults from "./WorkspaceResults";
 import { TERMINAL_REVEAL_EVENT, type TerminalRevealDetail, type TerminalRevealResult } from "../Terminal/terminalReveal";
 import { catchUpAway, catchUpNewMark, type CatchUpNewMark } from "./catch-up-away";
 import { useCatchUpVisit, type CatchUpVisit } from "./useCatchUpVisit";
@@ -24,8 +27,10 @@ import { requestSessionSearch } from "../session-search/sessionSearchStore";
 import { pressable } from "./catch-up-press";
 import { useWorkspaceAgentLinesWithSteps } from "../workspace-status/agentLinesStore";
 import "./catch-up.css";
+import "./workspace-views.css";
 
 const RemoteChat = lazy(() => import("../Terminal/RemoteChat"));
+const WorkspaceBoard = lazy(() => import("./WorkspaceBoard"));
 
 // The Catch-up panel under the Explorer's file tree (DESIGN.md, "Catch-up
 // panel"). Questions and pinned actions precede the focused session's brief.
@@ -37,6 +42,7 @@ export default function CatchUpPanel({
   onToggleCollapse,
   headerDrag,
   onEmptyChange,
+  onLabelChange,
 }: {
   workspaceId: string;
   workspaceName: string;
@@ -46,13 +52,16 @@ export default function CatchUpPanel({
   onToggleCollapse: () => void;
   headerDrag: SectionHeaderDragProps;
   onEmptyChange: (empty: boolean) => void;
+  onLabelChange?: (label: string) => void;
 }) {
+  const [view, setView] = useState(() => readWorkspaceView(workspaceId));
+  useEffect(() => onLabelChange?.(WORKSPACE_VIEWS[view]), [view, onLabelChange]);
   const [latest, setLatest] = useState<CatchUpPane[]>([]);
   const [pointerIn, setPointerIn] = useState(false);
   const [focusIn, setFocusIn] = useState(false);
   const links = useConversationLinks();
   // An open link menu sits outside the panel, and holds it like the pointer.
-  const held = pointerIn || focusIn || links.menuOpen;
+  const held = view === "catchUp" && (pointerIn || focusIn || links.menuOpen);
   const rootRef = useRef<HTMLDivElement>(null);
   // A focused link that goes with the thread it sat in sends no blur, so
   // after each render the hold lets go if focus is no longer inside.
@@ -181,7 +190,7 @@ export default function CatchUpPanel({
   useLayoutEffect(() => {
     links.close();
     setHint(null);
-  }, [scope.key, scope.session, workspaceId]);
+  }, [scope.key, scope.session, workspaceId, view]);
   /** Returns the pane it shows, the one his keys go to after the press. */
   const reveal = (key: string, needles: string[]): string | null => {
     const session = scope.session;
@@ -193,14 +202,15 @@ export default function CatchUpPanel({
     return session;
   };
 
-  const empty = scope.session === null && scope.overview.length === 0;
+  const empty = view === "catchUp" && scope.session === null && scope.overview.length === 0;
   useEffect(() => onEmptyChange(empty), [empty, onEmptyChange]);
   const folded = collapsed || empty;
+  const showThread = !folded && view === "catchUp";
   const remote = scope.session && routes?.get(scope.session)?.remote;
 
   // Chat already reports revisions. Only the visible, working terminal needs
   // a check between native hooks. Never fan it out to the other open tabs.
-  const terminal = !remote && !folded && current.session && !routes?.get(current.session)?.chat &&
+  const terminal = !remote && !folded && (view === "catchUp" || view === "results") && current.session && !routes?.get(current.session)?.chat &&
     current.pane?.runtime !== "antigravity" ? current.session : null;
   const working = wanted.some((entry) => entry.key === "pane:" + terminal && entry.kind === "running");
   useEffect(() => {
@@ -221,10 +231,7 @@ export default function CatchUpPanel({
   }, [terminal, current.key, working, workspaceId]);
 
   const brief = useMemo(() => sessionBrief(scope.pane), [scope.pane]);
-  const groups = useMemo(() => scope.pane?.results ?? sessionResults((scope.pane?.asked ?? []).flatMap(turn => [
-    { role: "user" as const, text: turn.headline, at: turn.lastAt },
-    { role: "assistant" as const, text: [turn.answer, ...(turn.updates ?? []).map(update => update.line)].join("\n"), at: turn.doneAt ?? null },
-  ])), [scope.pane]);
+  const groups = useMemo(() => paneResults(scope.pane), [scope.pane]);
   const latestGroup = groups.at(-1);
   const files = useMemo(() => groups.map(group => ({ ...group,
     items: group.items.filter(item => item.kind === "report" || item.kind === "image"),
@@ -269,7 +276,7 @@ export default function CatchUpPanel({
     const since = scroll.querySelector<HTMLElement>('[data-testid="catch-up-since"]');
     const top = since ? since.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop - 6 : null;
     scroll.scrollTop = top !== null && scroll.scrollHeight - top > scroll.clientHeight ? top : scroll.scrollHeight;
-  }, [tail, folded, compact]);
+  }, [tail, showThread, compact]);
 
   return (
     <div
@@ -286,14 +293,19 @@ export default function CatchUpPanel({
       }}
     >
       <SectionHeader
-        label="Catch-up"
+        label={WORKSPACE_VIEWS[view]}
+        actions={<WorkspaceViewPicker view={view} choose={next => {
+          setView(next);
+          saveWorkspaceView(workspaceId, next);
+          if (collapsed) onToggleCollapse();
+        }} />}
         collapsed={folded}
         // With no agent tab to show there is nothing to unfold: one header line.
         collapsible={!empty}
         onToggleCollapse={onToggleCollapse}
         {...headerDrag}
         meta={
-          empty ? (
+          view !== "catchUp" ? null : empty ? (
             <span className="catch-up__quiet">Nothing new</span>
           ) : (
             <>
@@ -311,7 +323,13 @@ export default function CatchUpPanel({
           )
         }
       />
-      {!folded && !scope.session && (
+      {!folded && view === "board" && <Suspense fallback={<span role="status">Loading tasks…</span>}>
+        <WorkspaceBoard workspaceId={workspaceId} routes={routes} />
+      </Suspense>}
+      {!folded && view === "results" && (
+        <WorkspaceResults workspaceId={workspaceId} panes={latest} routes={routes} names={names} />
+      )}
+      {showThread && !scope.session && (
         <div className="catch-up__scroll catch-up__overview" data-testid="catch-up-overview">
           {scope.overview.map(({ paneId, tabId, name, text, asks, working }) => (
             <div className="catch-up__session" key={paneId} {...pressable(() => {
@@ -326,10 +344,10 @@ export default function CatchUpPanel({
           ))}
         </div>
       )}
-      {!folded && scope.session && remote && <Suspense fallback={null}>
+      {showThread && scope.session && remote && <Suspense fallback={null}>
         <RemoteChat key={scope.session + remote} runtime={remote} paneId={scope.session} compact visible open />
       </Suspense>}
-      {!folded && scope.session && !remote && (
+      {showThread && scope.session && !remote && (
         <div className="catch-up__body">
           {away && !compact && (
             <section className="catch-up__away" data-testid="catch-up-away" aria-label="While you were away">
@@ -423,10 +441,7 @@ function BriefLinks({ items, onLink }: { items: SessionResult[]; onLink: ReturnT
   const [limit, setLimit] = useState(2);
   return <>
     {items.slice(0, limit).map(item => {
-      const pr = item.text.match(/\/pull\/(\d+)/)?.[1];
-      const label = item.kind === "pull-request" ? "Pull request #" + pr :
-        item.kind === "workflow-run" ? "Workflow #" + item.text.match(/\/runs\/(\d+)/)?.[1] :
-        item.text.split("/")[2];
+      const label = resultLinkLabel(item);
       return <button type="button" className="catch-up__switch" key={item.text} title={item.text}
         onClick={event => onLink(event, item.text)}><span aria-hidden="true">↗</span>{label}</button>;
     })}

@@ -1,0 +1,76 @@
+.workspace-view-picker.catch-up__switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-dim);
+  margin: 0;
+}
+
+.workspace-view {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-dim);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.workspace-view > p { margin: 8px 4px; color: var(--muted); }
+.workspace-view .catch-up__results { margin-top: 5px; }
+.workspace-view .catch-up__switch { margin: 0; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.workspace-view .catch-up__switch:disabled { opacity: 0.6; cursor: default; }
+.workspace-view .catch-up__switch svg { flex: none; }
+.workspace-view__request {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 3px;
+}
+
+.workspace-board summary {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  cursor: pointer;
+  padding: 5px;
+  border-radius: 5px;
+}
+
+.workspace-board summary:hover { background: color-mix(in oklab, var(--ink) 6%, transparent); }
+.workspace-board summary::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  flex: none;
+  align-self: center;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+.workspace-board details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
+.workspace-board small { flex: none; margin-left: auto; font-size: 11px; font-weight: 400; color: var(--muted); }
+.workspace-board__lane { margin-top: 4px; }
+.workspace-board__lane + .workspace-board__lane { border-top: 1px solid var(--rule-soft); }
+.workspace-board__lane > summary { font-weight: 600; }
+.workspace-board__lane.is-needs_you > summary, .workspace-board__reason { color: var(--warn); }
+.workspace-board__lane.is-dispatched > summary, .workspace-board__lane.is-verifying > summary { color: var(--accent-text); }
+.workspace-board__lane.is-done > summary, .workspace-board .is-passed { color: var(--ok); }
+.workspace-board .is-failed, .workspace-board [role="alert"] { color: var(--danger); }
+.workspace-board__row { padding-left: 10px; }
+.workspace-board__row > summary { color: var(--ink); }
+.workspace-board__row:not([open]) > summary > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.workspace-board__detail, .workspace-board__reason { padding: 1px 5px 6px 18px; }
+.workspace-board__detail h4 { font-weight: 600; margin: 6px 0 1px; }
+.workspace-board__detail ul { padding-left: 16px; margin: 0; }
+.workspace-board__detail code { display: block; font-size: 11px; }
+.workspace-board__form { display: grid; gap: 5px; margin: 4px; }
+.workspace-board__form input {
+  font: inherit;
+  color: var(--ink);
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  background: var(--group-surface);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+}

@@ -3532,7 +3532,7 @@ function SessionsSettings({
         {hydrated ? (
           <ToggleRow
             title="Catch-up panel"
-            desc="A section under the Explorer's file tree with what the agents of the workspace asked you and finished since you last pressed Got it, read from their own end-of-turn messages. Fold it from its header, drag the line above it to resize it, or drag its header to move it, like the other sections. It changes only when a turn ends, never while your pointer is on it."
+            desc="Under Explorer, use View to choose Catch-up for agent updates, Board for shared tasks or Results for files and links. Studio remembers the view for each workspace. Drag the header to move the panel or the line above it to resize it."
             {...bindToggle("catchUpPanel", preferences, setPreference)}
           />
         ) : null}

@@ -407,6 +407,7 @@ export interface NewTaskInput {
 }
 
 export interface TaskUpdateInput {
+  expectedState?: TaskState;
   state?: unknown;
   reason?: unknown;
   title?: unknown;
@@ -644,7 +645,10 @@ export function createTaskStore(options: TaskStoreOptions): TaskStore {
     updateTask(workspaceId, taskId, input, by) {
       return enqueue(workspaceId, async () => {
         const current = await load(workspaceId);
-        findTask(current, taskId);
+        const task = findTask(current, taskId);
+        if (input.expectedState !== undefined && task.state !== input.expectedState) {
+          throw new TaskRuleError("This task has moved. Check its current status before trying again.");
+        }
         const bodies: TaskLogEventBody[] = [];
         const patch: Extract<TaskLogEventBody, { type: "task.edited" }>["patch"] = {};
         if (input.title !== undefined) patch.title = requireLine(input.title, TITLE_MAX, "A title", true);

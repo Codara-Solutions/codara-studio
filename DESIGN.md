@@ -9,6 +9,15 @@ A list that can grow shows a summary by subject first: one line per thing it
 is about, where that stands now, and how many updates are behind it. The
 details open on a press, in place (the Catch-up panel's Finished is the model).
 
+## Workspace views
+
+The View menu in the panel header remembers one choice per workspace.
+Catch-up is the default. Keep the menu available on the empty header.
+Board groups tasks by status with decisions first and finished work folded.
+Open a task in place to see its owner, criteria, evidence and links.
+Results shows the latest file or link per open session. Open it for the
+other results, earlier requests and comparisons in the existing viewer.
+
 ## Catch-up by request (Studio Next preview, 2026-12-14)
 
 Keep unanswered questions and pins first. Pair each request
