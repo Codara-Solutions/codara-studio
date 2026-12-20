@@ -42,8 +42,9 @@
 .chat-work svg, .chat-task svg { flex: none; }
 .chat-work + article { margin-top: -5px; }
 .pane-chat-body > article:has(+ .chat-work) { margin-bottom: -6px; }
-.chat-step-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-step-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-step-text span, .chat-step-title .chat-elapsed, .chat-file-hint { color: var(--ink-dim); }
+.chat-work :is(.chat-step-error, .chat-step-running, .chat-elapsed) { flex: none; white-space: nowrap; }
 .chat-step-error { color: var(--danger); }
 .chat-step-more {
   flex: none; width: 6px; height: 6px; margin: 0 3px 3px 2px; transform: rotate(45deg);
