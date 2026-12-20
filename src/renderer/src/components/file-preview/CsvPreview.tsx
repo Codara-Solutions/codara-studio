@@ -4,9 +4,11 @@ import {
 } from "react";
 import { TableVirtuoso, type TableComponents, type TableVirtuosoHandle } from "react-virtuoso";
 import {
-  compareCsvCells, csvColumnLabel, CSV_COLUMN_LIMIT, CSV_ROW_LIMIT, isCsvNumber,
+  csvColumnLabel, CSV_COLUMN_LIMIT, CSV_ROW_LIMIT, isCsvNumber,
   replaceCsvCell, resolveCsv, type CsvDelimiter,
 } from "./csv";
+import TableQuery from "./TableQuery";
+import { initialFilter, isFiltering, nextSort, queryRows, type RowSort } from "./queryRows";
 import FindBar from "../find/FindBar";
 import { useGridFind, type GridSource } from "../find/useGridFind";
 import { isShown } from "../find/find-router";
@@ -92,7 +94,10 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave, backgr
   const [settings, setSettings] = useState(() => readSettings(path));
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
-  const [sort, setSort] = useState<{ column: number; direction: 1 | -1 } | null>(null);
+  const [filter, setFilter] = useState(initialFilter);
+  const deferredFilter = useDeferredValue(filter);
+  const searching = !!deferredQuery.trim() || isFiltering(deferredFilter);
+  const [sort, setSort] = useState<RowSort>(null);
   const { hidden, widths } = settings;
   const setWidths = (next: Record<number, number> | ((current: Record<number, number>) => Record<number, number>)) => {
     setSettings((current) => ({ ...current, widths: typeof next === "function" ? next(current.widths) : next }));
@@ -119,15 +124,10 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave, backgr
     .map((cells, index) => ({ cells, index })), [parsed, settings.header]);
   const rows = useMemo(() => {
     const needle = deferredQuery.trim().toLocaleLowerCase();
-    const result = needle ? data.filter((row) => row.cells.some((cell) => cell.toLocaleLowerCase().includes(needle))) : [...data];
-    if (sort) result.sort((a, b) => {
-      const left = a.cells[sort.column] ?? "", right = b.cells[sort.column] ?? "";
-      // Empty cells stay at the end in either direction.
-      if (!left.trim() || !right.trim()) return compareCsvCells(left, right);
-      return compareCsvCells(left, right) * sort.direction;
-    });
-    return result;
-  }, [data, deferredQuery, sort]);
+    const result = needle ? data.filter((row) => row.cells.some((cell) => cell.toLocaleLowerCase().includes(needle))) : data;
+    return queryRows(result, (row, column) => row.cells[column] ?? "", deferredFilter, sort);
+  }, [data, deferredQuery, deferredFilter, sort]);
+  const values = useCallback((column: number) => rows.map(row => row.cells[column] ?? ""), [rows]);
   const sourceRows = Math.max(0, parsed.sourceRows - (settings.header && parsed.sourceRows ? 1 : 0));
   const truncated = parsed.truncated || sourceRows > CSV_ROW_LIMIT;
   const selectedRow = selection ? data[selection.row] : null;
@@ -183,6 +183,7 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave, backgr
   useEffect(() => {
     if (schemaRef.current === schema) return;
     schemaRef.current = schema;
+    setFilter(initialFilter);
     setSort(null);
     if (!edit) setSelection(null);
     setSettings((current) => ({ ...current, hidden: [], widths: {} }));
@@ -260,7 +261,7 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave, backgr
   // Read when the copy runs, so the menu's handle does not change at each render.
   // The table's rows: the file's own count, unless a search narrows it to
   // what the preview holds (a file past CSV_ROW_LIMIT is loaded only in part).
-  const tableRows = deferredQuery.trim() ? rows.length : Math.max(rows.length, sourceRows);
+  const tableRows = searching ? rows.length : Math.max(rows.length, sourceRows);
   const shownTable = useRef({ rows, visibleColumns, tableRows });
   shownTable.current = { rows, visibleColumns, tableRows };
   const csvView = useMemo<CsvViewHandle>(() => {
@@ -305,6 +306,7 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave, backgr
       showAllColumns: () => update({ hidden: [] }),
       reset: () => {
         setSettings(defaults);
+        setFilter(initialFilter);
         setSort(null);
       },
     };
@@ -423,17 +425,19 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave, backgr
         {sort && <button className="csv-button csv-sort-reset" onClick={() => setSort(null)} title="Restore original row order"><CsvIcon name="sort" />Clear sort</button>}
         {(dirty || edit || saving || saveError) && <button className="csv-button is-active" disabled={saving} onClick={() => void saveChanges()}>{saving ? "Saving…" : "Save file"}</button>}
       </div>
+      {columnCount > 0 && <TableQuery key={schema} columns={columns.map(column => column.name)} filter={filter}
+        onChange={setFilter} total={data.length} matches={rows.length} values={values} />}
       {saveError && <div className="csv-notice" role="alert">{saveError}</div>}
       {(parsed.malformed || truncated || mismatch) && <div className="csv-notice" role="status">
         {parsed.malformed ? "Some quotes are incomplete or unexpected. Check Source if values look misaligned. " : ""}
-        {truncated ? `Preview limited to ${CSV_ROW_LIMIT.toLocaleString()} rows and ${CSV_COLUMN_LIMIT} columns. Search and sorting apply to this preview. ` : ""}
+        {truncated ? `Preview limited to ${CSV_ROW_LIMIT.toLocaleString()} rows and ${CSV_COLUMN_LIMIT} columns. Search, filters, sorting and summaries apply to this preview. ` : ""}
         {mismatch && !parsed.malformed ? "Rows have different column counts. Missing cells are shown empty." : ""}
       </div>}
       <div className="csv-body">
         <div className="codara-find-host">
           <div ref={gridRef} tabIndex={-1} className={`csv-grid${settings.stripes ? " csv-striped" : ""}${settings.wrap ? " csv-wrapped" : ""}`} onKeyDown={onTableKeyDown}>
             {columnCount === 0 ? <EmptyState title="A clean slate" detail="This file is empty. Add data in Source to see it here." />
-              : rows.length === 0 ? <EmptyState title={query ? "No matching rows" : "Just the headers"} detail={query ? "Try another search. All columns are included, even hidden ones." : "This file has column names but no data rows."} action={query ? <button className="csv-button" onClick={() => setQuery("")}>Clear search</button> : undefined} />
+              : rows.length === 0 ? <EmptyState title={searching ? "No matching rows" : "Just the headers"} detail={searching ? "Try a different search or filter." : "This file has column names but no data rows."} action={searching ? <button className="csv-button" onClick={() => { setQuery(""); setFilter(initialFilter); }}>Show all rows</button> : undefined} />
               : <TableVirtuoso
                 ref={tableRef}
                 scrollerRef={(element) => { scrollerRef.current = element instanceof HTMLElement ? element : null; }}
@@ -448,7 +452,7 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave, backgr
                 fixedHeaderContent={() => <tr>
                   {settings.rowNumbers && <th className="csv-row-number csv-corner" scope="col" aria-label="Row number">#</th>}
                   {visibleColumns.map((column) => <th key={column.index} scope="col" className={cellClass(column.index)} style={{ width: widthFor(column.index) }} aria-sort={sort?.column === column.index ? sort.direction === 1 ? "ascending" : "descending" : "none"}>
-                    <button className="csv-column-button" aria-label={`Sort by ${column.name}`} title={`Sort by ${column.name}`} onClick={() => setSort((current) => current?.column === column.index ? current.direction === 1 ? { column: column.index, direction: -1 } : null : { column: column.index, direction: 1 })}>
+                    <button className="csv-column-button" aria-label={`Sort by ${column.name}`} title={`Sort by ${column.name}`} onClick={() => setSort(current => nextSort(current, column.index))}>
                       <span className="csv-column-letter">{csvColumnLabel(column.index)}</span><span className="csv-column-name">{column.name}</span>
                       <span className={`csv-sort-icon${sort?.column === column.index ? " is-active" : ""}`}>{sort?.column === column.index ? sort.direction === 1 ? "↑" : "↓" : "↕"}</span>
                     </button>
@@ -512,7 +516,7 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave, backgr
         </> : <div className="csv-inspector-value" tabIndex={0} key={`${selection.row}:${selection.column}`}>{selectedValue || <span className="csv-help">Empty cell</span>}</div>}
         <span className="csv-sr-only" role="status">{copyStatus}</span>
       </div>}
-      <footer className="csv-footer"><span className="csv-live-dot" /><span role="status">{query ? `${rows.length.toLocaleString()} of ${data.length.toLocaleString()} rows match` : `${data.length.toLocaleString()} rows in view`}</span><span className="csv-footer-spacer" /><span>{delimiterLabel}</span><span className="csv-footer-hint">Double-click a cell to edit</span></footer>
+      <footer className="csv-footer"><span className="csv-live-dot" /><span role="status">{searching ? `${rows.length.toLocaleString()} of ${data.length.toLocaleString()} rows match` : `${data.length.toLocaleString()} rows in view`}</span><span className="csv-footer-spacer" /><span>{delimiterLabel}</span><span className="csv-footer-hint">Double-click a cell to edit</span></footer>
     </section>
   );
 }

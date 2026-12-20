@@ -174,7 +174,8 @@ async function main() {
     const read = (name) =>
       require("node:fs").readFileSync(path.join(ROOT, "src", "renderer", "src", "components", "file-preview", name), "utf8");
     const csv = read("CsvPreview.tsx");
-    assert.match(csv, /const tableRows = deferredQuery\.trim\(\) \? rows\.length : Math\.max\(rows\.length, sourceRows\);/);
+    assert.match(csv, /const searching = !!deferredQuery\.trim\(\) \|\| isFiltering\(deferredFilter\);/);
+    assert.match(csv, /const tableRows = searching \? rows\.length : Math\.max\(rows\.length, sourceRows\);/);
     assert.match(csv, /shownRows: tableRows,/);
     assert.match(csv, /tableRows: total \} = shownTable\.current/);
     assert.match(csv, /undefined,\s*total,\s*\);/);

@@ -275,6 +275,7 @@ export function sheetFacts(rows: number, columns: number): string {
 export function SheetBar({
   left,
   sheets,
+  sqlite,
   active,
   onPick,
   zoom,
@@ -282,6 +283,7 @@ export function SheetBar({
 }: {
   left: string;
   sheets: string[];
+  sqlite?: boolean;
   active: number;
   onPick: (index: number) => void;
   zoom: ViewerZoomHandle | null;
@@ -292,8 +294,8 @@ export function SheetBar({
   const control =
     sheets.length > 1 ? (
       <label className="viewer-bar__pick">
-        <span>Sheet</span>
-        <select value={active} onChange={(event) => onPick(Number(event.target.value))} aria-label="Spreadsheet sheet">
+        <span>{sqlite ? "Table" : "Sheet"}</span>
+        <select value={active} onChange={(event) => onPick(Number(event.target.value))} aria-label={sqlite ? "SQLite table" : "Spreadsheet sheet"}>
           {sheets.map((name, index) => (
             <option key={`${name}-${index}`} value={index}>
               {name}
@@ -303,7 +305,7 @@ export function SheetBar({
       </label>
     ) : sheets.length === 1 ? (
       <span className="viewer-bar__pick">
-        <span>Sheet</span>
+        <span>{sqlite ? "Table" : "Sheet"}</span>
         <span className="viewer-bar__pick-name">{sheets[0]}</span>
       </span>
     ) : null;

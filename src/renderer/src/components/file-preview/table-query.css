@@ -1,0 +1,44 @@
+.table-query {
+  flex: 0 1 auto;
+  max-height: 40%;
+  overflow: auto;
+  background: var(--bg);
+  border-bottom: 1px solid var(--rule-soft);
+  color: var(--ink-dim);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.table-query-row { display: flex; align-items: center; gap: 7px; padding: 8px 12px; flex-wrap: wrap; }
+.table-query-row :is(input, select, button) {
+  font: inherit;
+  color: var(--ink);
+  height: 28px;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 6px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  padding: 0 8px;
+}
+.csv-view .csv-toolbar { padding-bottom: 4px; }
+.csv-view .table-query { border-bottom: none; }
+.csv-view .table-query-row { padding-inline: 22px; }
+@container (max-width: 740px) { .csv-view .table-query-row { padding-inline: 16px; } }
+.table-query-row input[aria-invalid=true] { border-color: var(--danger); }
+.table-query-row select { max-width: min(190px, 42%); text-overflow: ellipsis; cursor: pointer; }
+.table-query-row input { flex: 1 1 120px; max-width: 420px; }
+.table-query-row button { cursor: pointer; }
+.table-query-row button[aria-expanded] { margin-left: auto; }
+.table-query-row button:hover, .table-query-row button[aria-expanded=true] {
+  background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-edge);
+}
+.table-query-row :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; }
+.table-summary { background: var(--panel); padding-bottom: 8px; }
+.table-summary .table-query-row { column-gap: 16px; }
+.table-summary strong { color: var(--ink); font-weight: 550; }
+.table-frequencies { padding: 0 14px; }
+.table-frequencies > div { display: grid; grid-template-columns: minmax(0, 30%) 1fr auto; align-items: center; gap: 12px; height: 20px; }
+.table-frequencies span { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.table-frequencies i { background: var(--accent); height: 6px; border-radius: 2px; }
+.sheet-sort { width: 100%; background: transparent; padding: 0; border: 0; cursor: pointer; font: inherit; color: inherit; }
+.sheet-sort:hover, th[aria-sort]:not([aria-sort=none]) .sheet-sort { color: var(--accent-text); }
