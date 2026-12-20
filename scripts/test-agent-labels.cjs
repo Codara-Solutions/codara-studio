@@ -29,7 +29,8 @@ const picker = tabBar.slice(pickerStart, tabBar.indexOf("</AnchoredMenu>", picke
 const rows = [...picker.matchAll(/role="menuitem" aria-label="([^"]+)"/g)].map((m) => m[1]);
 assert.deepEqual(rows, ["Terminal", "Browser"], "terminal and browser stay first, separate from agent launchers");
 assert.doesNotMatch(picker, /New file|FILE_CHOICES/);
-assert.match(picker, /onWorkspaceView/);
+assert.match(picker, /<WorkspaceMenuItems /);
+assert.match(read("src/renderer/src/tabs/TerminalStack.tsx"), /<WorkspaceMenuItems /);
 assert.match(tabBar, /aria-label="New session"/);
 const launcher = read("src/renderer/src/components/session-search/SessionLauncher.tsx");
 assert.match(launcher, /SESSION_LAUNCHERS\.filter/);

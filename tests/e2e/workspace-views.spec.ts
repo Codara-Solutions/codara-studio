@@ -16,10 +16,6 @@ test("Workspace views retain tasks and notebook outputs between visits", async (
   try {
     const page = await app.firstWindow();
     const panel = page.getByTestId("catch-up-panel");
-    const choose = async (name: string) => {
-      await panel.getByRole("button", { name: "Workspace view" }).click();
-      await page.getByRole("option", { name, exact: true }).click();
-    };
     const newTab = page.getByRole("button", { name: "New tab", exact: true });
     const shortcut = async (name: string) => {
       await newTab.click();
@@ -54,9 +50,24 @@ test("Workspace views retain tasks and notebook outputs between visits", async (
     await expect(chart).toBeVisible();
     await shortcut("Results");
     await expect(page.getByTestId("workspace-results")).toBeVisible();
-    await choose("Board");
+    await shortcut("Terminal");
+    const addPane = page.getByRole("button", { name: "Add pane…" });
+    await addPane.click();
+    const paneMenu = page.getByRole("menu", { name: "Add terminal pane" });
+    await expect(paneMenu.getByRole("menuitem", { name: /New shell/ })).toBeVisible();
+    for (const name of ["Board", "Workspace notebook", "Results", "Catch-up"]) {
+      await expect(paneMenu.getByRole("menuitem", { name, exact: true })).toBeVisible();
+    }
+    if (process.env.VIEWER_BAR_SHOTS) {
+      await paneMenu.screenshot({ path: join(process.env.VIEWER_BAR_SHOTS, "pane-plus.png") });
+    }
+    await paneMenu.getByRole("menuitem", { name: "Board", exact: true }).click();
+    await expect(paneMenu).toBeHidden();
+    await expect(addPane).toHaveCount(1);
     await expect(panel.getByText("Review changes")).toBeVisible();
-    await shortcut("Catch-up");
+    await addPane.click();
+    await paneMenu.getByRole("menuitem", { name: "Catch-up", exact: true }).click();
+    await expect(panel.getByRole("button", { name: "Workspace view" })).toHaveCount(0);
     await expect(panel.getByText("Catch-up", { exact: true })).toBeVisible();
   } finally { await app.close(); }
 });

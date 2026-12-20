@@ -17,8 +17,7 @@ import { useConversationLinks } from "../Terminal/TerminalLinkMenu";
 import { CatchUpBody, CatchUpInlineText } from "./CatchUpBody";
 import { getAgentBoardSources, useActivePaneOf, useAgentBoardSources, useAgentTabs } from "../agent-board/agentBoardSources";
 import ResultsButton from "./ResultsButton";
-import { paneResults, readWorkspaceView, resultLinkLabel, saveWorkspaceView, watchWorkspaceView, WORKSPACE_VIEWS } from "./workspace-views";
-import WorkspaceViewPicker from "./WorkspaceViewPicker";
+import { paneResults, readWorkspaceView, resultLinkLabel, watchWorkspaceView, WORKSPACE_VIEWS } from "./workspace-views";
 import WorkspaceResults from "./WorkspaceResults";
 import { TERMINAL_REVEAL_EVENT, type TerminalRevealDetail, type TerminalRevealResult } from "../Terminal/terminalReveal";
 import { catchUpAway, catchUpNewMark, type CatchUpNewMark } from "./catch-up-away";
@@ -296,10 +295,6 @@ export default function CatchUpPanel({
     >
       <SectionHeader
         label={WORKSPACE_VIEWS[view]}
-        actions={<WorkspaceViewPicker view={view} choose={next => {
-          saveWorkspaceView(workspaceId, next);
-          if (collapsed) onToggleCollapse();
-        }} />}
         collapsed={folded}
         // With no agent tab to show there is nothing to unfold: one header line.
         collapsible={!empty}

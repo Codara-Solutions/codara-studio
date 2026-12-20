@@ -72,6 +72,7 @@ import {
 import { playNotificationSound } from "./components/notification-sounds";
 import TabBar, { TAB_GROUP_MENU_EVENT, type PickerHints, type TabGroupActions } from "./tabs/TabBar";
 import { saveWorkspaceView, type WorkspaceView } from "./components/catch-up/workspace-views";
+import { WorkspaceMenuContext } from "./tabs/WorkspaceMenuItems";
 import { LazyPartBoundary, lazyPart, preloadWhenIdle, useLatch } from "./lazyParts";
 import TerminalStack from "./tabs/TerminalStack";
 import { buildDockIndex, isDockLeaf } from "./tabs/dock";
@@ -7048,49 +7049,50 @@ export default function App() {
               <NoWorkspace onCreate={createWs} />
             </>
           ) : (
-            <Workspace
-              tabs={tabs}
-              workspace={activeWorkspace}
-              validWorkspaceIds={validWorkspaceIds}
-              liveTerminalWorkspaceIds={liveTerminalWorkspaceIds}
-              shell={terminalShell}
-              terminalScrollbackLineLimit={settings.terminalScrollbackLineLimit}
-              runs={runs}
-              runsWorkspaceId={runsWorkspaceId}
-              activeRunId={activeRunId}
-              onSelectRun={handleSelectRun}
-              openDraft={openDraft}
-              onDetectedUrl={handleDetectedUrl}
-              onSparkOpenFile={openFileByPath}
-              gitStatus={sharedGit.status}
-              gitCwd={gitCwd}
-              gitVersion={sharedGit.gitVersion}
-              onGitChanged={sharedGit.notifyChanged}
-              onFileSaved={sharedGit.notifyChanged}
-              onTerminalPaneExit={onTerminalPaneExit}
-              onHiddenTerminalPaneExit={onHiddenTerminalPaneExit}
-              onPreviewUrlChange={handlePreviewUrlChange}
-              onPreviewViewChange={setPreviewView}
-              onPaneCwd={handlePaneCwd}
-              onPaneActivity={handlePaneActivity}
-              onPaneUserInput={handlePaneUserInput}
-              onPaneScrollback={handlePaneScrollback}
-              onTerminalPaneAgentState={onTerminalPaneAgentState}
-              onTerminalPaneRuntimeState={onTerminalPaneRuntimeState}
-              onNewTerminalTab={handleNewTerminalTab}
-              onWorkspaceView={showWorkspaceView}
-              onNewPreviewTab={handleNewPreviewTab}
-              onNewChat={openLauncher}
-              onStartSession={startSession}
-              onRenameChat={handleRenameChatTab}
-              onCloseChat={handleCloseChatTab}
-              onTerminalPaneDrop={handleTerminalPaneDropToTab}
-              onPinEditorTab={tabs.pinEditorTab}
-              onPinDiffTab={tabs.pinDiffTab}
-              pickerHints={pickerHints}
-              closeTabsOnMiddleClick={shortcutPreferences.closeTabsOnMiddleClick}
-              markupOpenMode={preferences.markupOpenMode}
-            />
+            <WorkspaceMenuContext.Provider value={activeWorkspace && preferences.catchUpPanel !== false ? showWorkspaceView : null}>
+              <Workspace
+                tabs={tabs}
+                workspace={activeWorkspace}
+                validWorkspaceIds={validWorkspaceIds}
+                liveTerminalWorkspaceIds={liveTerminalWorkspaceIds}
+                shell={terminalShell}
+                terminalScrollbackLineLimit={settings.terminalScrollbackLineLimit}
+                runs={runs}
+                runsWorkspaceId={runsWorkspaceId}
+                activeRunId={activeRunId}
+                onSelectRun={handleSelectRun}
+                openDraft={openDraft}
+                onDetectedUrl={handleDetectedUrl}
+                onSparkOpenFile={openFileByPath}
+                gitStatus={sharedGit.status}
+                gitCwd={gitCwd}
+                gitVersion={sharedGit.gitVersion}
+                onGitChanged={sharedGit.notifyChanged}
+                onFileSaved={sharedGit.notifyChanged}
+                onTerminalPaneExit={onTerminalPaneExit}
+                onHiddenTerminalPaneExit={onHiddenTerminalPaneExit}
+                onPreviewUrlChange={handlePreviewUrlChange}
+                onPreviewViewChange={setPreviewView}
+                onPaneCwd={handlePaneCwd}
+                onPaneActivity={handlePaneActivity}
+                onPaneUserInput={handlePaneUserInput}
+                onPaneScrollback={handlePaneScrollback}
+                onTerminalPaneAgentState={onTerminalPaneAgentState}
+                onTerminalPaneRuntimeState={onTerminalPaneRuntimeState}
+                onNewTerminalTab={handleNewTerminalTab}
+                onNewPreviewTab={handleNewPreviewTab}
+                onNewChat={openLauncher}
+                onStartSession={startSession}
+                onRenameChat={handleRenameChatTab}
+                onCloseChat={handleCloseChatTab}
+                onTerminalPaneDrop={handleTerminalPaneDropToTab}
+                onPinEditorTab={tabs.pinEditorTab}
+                onPinDiffTab={tabs.pinDiffTab}
+                pickerHints={pickerHints}
+                closeTabsOnMiddleClick={shortcutPreferences.closeTabsOnMiddleClick}
+                markupOpenMode={preferences.markupOpenMode}
+              />
+            </WorkspaceMenuContext.Provider>
           )}
         </main>
 
@@ -7724,7 +7726,6 @@ interface WorkspaceProps {
   ) => void;
   onTerminalPaneRuntimeState: (tabId: string, paneId: string, state: RuntimeState) => void;
   onNewTerminalTab: () => void;
-  onWorkspaceView: (view: WorkspaceView) => void;
   onNewPreviewTab: () => void;
   onNewChat: () => void;
   onStartSession: (command: string) => void;
@@ -7779,7 +7780,6 @@ const Workspace = React.memo(function Workspace({
   onTerminalPaneAgentState,
   onTerminalPaneRuntimeState,
   onNewTerminalTab,
-  onWorkspaceView,
   onNewPreviewTab,
   onNewChat,
   onStartSession,
@@ -8242,7 +8242,6 @@ const Workspace = React.memo(function Workspace({
         onSelect={handleTabSelect}
         onClose={handleTabClose}
         onNewTerminal={onNewTerminalTab}
-        onWorkspaceView={onWorkspaceView}
         onNewPreview={onNewPreviewTab}
         onNewChat={onNewChat}
         onRenameChat={onRenameChat}

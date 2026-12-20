@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import WorkspaceMenuItems from "./WorkspaceMenuItems";
 import { isRewinding, subscribeRewindStatus } from "../components/Terminal/codexRewindStatus";
 import { isRemotePath } from "@shared/remote";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
@@ -2774,6 +2775,7 @@ function PaneToolbar({
         {menuOpen && menuPosition && createPortal(
           <AddPaneMenu
             ref={menuRef}
+            close={() => setMenuOpen(false)}
             position={menuPosition}
             paneCwd={paneCwd}
             onPick={(command, cwd) => {
@@ -2873,10 +2875,11 @@ const AddPaneMenu = React.forwardRef<
   HTMLDivElement,
   {
     onPick: (command: string | undefined, cwd?: string) => void;
+    close(): void;
     position: { top: number; left: number };
     paneCwd?: string;
   }
->(function AddPaneMenu({ onPick, position, paneCwd }, ref) {
+>(function AddPaneMenu({ onPick, close, position, paneCwd }, ref) {
   const items: Array<{
     kind: AddPaneKind;
     title: string;
@@ -2942,7 +2945,7 @@ const AddPaneMenu = React.forwardRef<
       ref={ref}
       role="menu"
       aria-label="Add terminal pane"
-      className="spark-menu"
+      className="spark-menu tab-strip-menu"
       style={{
         position: "fixed",
         top: position.top,
@@ -2974,6 +2977,7 @@ const AddPaneMenu = React.forwardRef<
           )}
         </WhereLaunch>
       </React.Suspense>
+      <WorkspaceMenuItems close={close} />
     </div>
   );
 });

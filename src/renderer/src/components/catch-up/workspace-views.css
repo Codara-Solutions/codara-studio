@@ -1,11 +1,3 @@
-.workspace-view-picker.catch-up__switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--ink-dim);
-  margin: 0;
-}
-
 .workspace-view {
   font-size: 12px;
   line-height: 1.45;
