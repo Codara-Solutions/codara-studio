@@ -358,7 +358,12 @@ startup pass) and `startStudioClaudeLoginKeeper` are called from `index.ts`.
 - **Review notes.** The review tab (`components/review/`, opened from the
   Source Control header or the `review.open` command) shows every change of
   the workspace in one virtualized diff, uncommitted or against the base
-  branch, read by `src/main/review/review-diff.ts`. Notes on lines, ranges,
+  branch, read by `src/main/review/review-diff.ts`. Each complete change
+  carries a fingerprint. The renderer's `review-progress.ts` keeps reviewed
+  paths and fingerprints in local storage by checkout, branch and comparison.
+  Needs review includes new and changed files. Changed since review shows
+  only files with a different fingerprint from the one last reviewed.
+  Notes on lines, ranges,
   files and selected text of a rendered Markdown file are kept per workspace
   under `<codaraHome>/workspace-data/<workspace>/review/` and go to an agent
   as one batch (`src/shared/review-notes.ts` formats it) through

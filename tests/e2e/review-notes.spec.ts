@@ -118,6 +118,63 @@ async function storedNotes(home: string): Promise<Array<{ body: string; startLin
   return JSON.parse(await readFile(notesFile(home), "utf8")).notes;
 }
 
+test("review progress follows each diff across reloads, edits and comparison switches", async () => {
+  test.setTimeout(120_000);
+  const fixture = await launch();
+  const { page, workspaceDir } = fixture;
+  try {
+    const review = await openReview(page);
+    const mark = (path: string) => fileHeader(review, path).getByRole("checkbox");
+    const progress = review.getByTestId("review-progress");
+    const changed = review.getByRole("button", { name: /Changed since review/ });
+    await review.getByRole("button", { name: "Collapse all" }).click();
+    await mark("big.txt").press("Space");
+    await mark("new file.txt").check();
+    await expect(progress).toHaveText("2 of 3 reviewed");
+    const stored = await page.evaluate(() => localStorage.getItem("codara.review.progress.v1"));
+    expect(stored).toContain("new file.txt");
+    expect(stored).not.toContain("fresh");
+    expect(stored).not.toContain("BIG 1");
+
+    await review.getByRole("button", { name: "Branch", exact: true }).click();
+    await expect(progress).toHaveText("0 of 4 reviewed");
+    await review.getByRole("button", { name: "Uncommitted", exact: true }).click();
+    await expect(progress).toHaveText("2 of 3 reviewed");
+    await page.reload();
+    await expect(page.getByText("Review test", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+    if (!(await review.isVisible())) await openReview(page);
+    await expect(progress).toHaveText("2 of 3 reviewed");
+
+    await writeFile(join(workspaceDir, "new file.txt"), "fresh\nrevised\n");
+    await review.getByTitle("Refresh", { exact: true }).click();
+    await expect(progress).toHaveText("1 of 3 reviewed");
+    await expect(mark("big.txt")).toBeChecked();
+    await test.info().attach("Review progress after an edit", { body: await review.screenshot(), contentType: "image/png" });
+    await changed.click();
+    await expect(review.getByTestId("review-file")).toHaveCount(1);
+    await expect(fileHeader(review, "new file.txt")).toContainText("Changed again");
+    await mark("new file.txt").press("Space");
+    await expect(progress).toHaveText("2 of 3 reviewed");
+    await expect(changed).toBeFocused();
+    await expect(review.getByTestId("review-file")).toHaveCount(0);
+    await review.getByRole("button", { name: /Needs review/ }).click();
+    await expect(fileHeader(review, "src/app.ts")).toBeVisible();
+    await review.getByRole("button", { name: "All files", exact: true }).click();
+    await mark("big.txt").uncheck();
+    await expect(progress).toHaveText("1 of 3 reviewed");
+
+    await page.evaluate(() => {
+      localStorage.setItem("codara.review.progress.v1", "invalid");
+      window.dispatchEvent(new StorageEvent("storage", { key: "codara.review.progress.v1" }));
+    });
+    await expect(progress).toHaveText("0 of 3 reviewed");
+    await mark("big.txt").check();
+    await expect(progress).toHaveText("1 of 3 reviewed");
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("review notes on lines, ranges and files are edited, kept and sent to the inbox as one batch", async () => {
   test.setTimeout(180_000);
   const fixture = await launch();
@@ -229,6 +286,8 @@ test("review notes on lines, ranges and files are edited, kept and sent to the i
     await expect(fileHeader(review, "src/app.ts")).toHaveCount(0);
     const panel = review.getByTestId("review-notes-panel");
     await expect(panel.getByTestId("review-panel-note")).toHaveCount(3);
+    await review.getByRole("button", { name: /Changed since review/ }).click();
+    await expect(review.getByTestId("review-diff")).toHaveCount(0);
     await panel.getByTestId("review-panel-note").filter({ hasText: "unit test" }).locator(".rv-notes__item").click();
     const target = review.getByTestId("review-note").filter({ hasText: "This block needs a unit test." });
     await expect(target).toBeInViewport();
@@ -395,9 +454,13 @@ test("a large change set opens at once and loads the rest as it scrolls or when 
     await late.getByRole("button", { name: /part-11\.txt/ }).click();
     await fileHeader(review, "zz-huge.txt").getByRole("button", { name: /zz-huge\.txt/ }).click();
     const placeholder = review.locator(".rv-placeholder[data-reason=\"large\"]");
+    const reviewed = fileHeader(review, "zz-huge.txt").getByRole("checkbox");
+    await expect(reviewed).toBeDisabled();
     await expect(placeholder).toContainText("Large diff, 3,500 changed lines.");
     await placeholder.getByRole("button", { name: "Show diff" }).click();
     await expect(review.locator(".rv-text", { hasText: /^huge 1$/ })).toBeVisible({ timeout: 20_000 });
+    await reviewed.check();
+    await expect(review.getByTestId("review-progress")).toHaveText("1 of 16 reviewed");
   } finally {
     await fixture.close();
   }

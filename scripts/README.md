@@ -640,7 +640,8 @@ that was kept then, except through that proof), `test-agent-worktrees-docs` (eve
 removal refusal code is documented in `docs/mcp-tools.md`),
 `test-review-diff` (the review tab's combined diff against throwaway
 repositories: every kind of change, no commit yet, the branch view from the
-merge base, the line budget and deferred files, untracked links shown by
+merge base, file fingerprints across edits and staging, the line budget
+and deferred files, untracked links shown by
 their target and never followed, a nested repository, the capped read of a
 huge untracked file, a conflict, a diff too large for one read, and a
 one-hunk patch git applies), `test-lane-size` (a Source Control lane's

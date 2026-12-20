@@ -555,6 +555,20 @@ with changes.
 - New agent offers Claude Code and Codex only, because a session cannot run Cora. Cora
   can review through a new chat.
 
+**Review progress (2026-12-20)**
+
+Keep a Reviewed checkbox in each sticky file header. It belongs to this
+checkout, branch and comparison. Staging and folding stay independent. The
+count above the diff always covers the entire comparison.
+
+- Needs review includes both new work and edits to reviewed files. Changed
+  since review shows only files whose current change differs from the one
+  the reviewer checked. Keep the saved mark so reverting an edit restores it.
+- If a file still needs to load, leave its mark unverified. A partial read
+  cannot confirm a saved mark or earn a new one.
+- Filtering changes only the diff. Keep every note available to send, and
+  reveal its file when the reviewer jumps to it.
+
 **Branch size split (2026-11-30):** a lane's number is its lines of code, green,
 then a small dim `*`. Pointing at it or focusing it opens a small box: Code, Tests,
 Docs and generated, Total, each with lines added and removed, and under them what

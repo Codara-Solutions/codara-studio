@@ -15,6 +15,7 @@ import { IconButton, RefreshIcon, Spinner } from "../git/git-ui";
 import ReviewDiffList, { type HunkAction, type ReviewListContext } from "./ReviewDiffList";
 import ReviewMenu, { type MenuRow } from "./ReviewMenus";
 import ReviewNotesPanel from "./ReviewNotesPanel";
+import { reviewScope, saveReviewMark, useReviewProgress, type ReviewFilter } from "./review-progress";
 import { useAgentReviewOf } from "./agentReviewStore";
 import {
   anchorFor,
@@ -237,7 +238,7 @@ export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpen
         pathRequests(paths, (path) => listed.get(path)).map((request) =>
           window.spark.review
             .diff({ cwd, mode, base: result.base, paths: request.paths, force })
-            .then((extra) => extra.files.filter((file) => request.files.includes(file.path)))
+            .then((extra) => (reviewScope(extra) === reviewScope(result) ? extra.files.filter((file) => request.files.includes(file.path)) : []))
             .catch(() => [] as ReviewDiffFile[]),
         ),
       );
@@ -349,7 +350,13 @@ export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpen
         };
         void window.spark.review
           .diff({ cwd, mode: current.mode, base: current.base, paths: request.paths, force })
-          .then((result) => settle(new Map(result.files.map((file) => [file.path, file])), result.error ?? null))
+          .then((result) => {
+            if (reviewScope(current) !== reviewScope(result)) {
+              settle(new Map(), result.error ?? "The comparison changed. Refresh to see the latest diff.");
+              return;
+            }
+            settle(new Map(result.files.map((file) => [file.path, file])), result.error ?? null);
+          })
           .catch((err: Error) => settle(new Map(), err.message));
       }
     },
@@ -387,6 +394,20 @@ export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpen
 
   const files = useMemo(() => (diff?.files ?? []).map((file) => overrides.get(file.path) ?? file), [diff, overrides]);
   const fileByPath = useMemo(() => new Map(files.map((file) => [file.path, file])), [files]);
+  const progressScope = reviewScope(diff);
+  const progress = useReviewProgress(progressScope, files);
+  const [filter, setFilter] = useState<ReviewFilter>("all");
+  useEffect(() => setFilter("all"), [progressScope]);
+  const shownFiles = progress[filter];
+  const activeFilter = useRef<HTMLButtonElement>(null);
+  const onReviewed = useCallback((file: ReviewDiffFile, reviewed: boolean) => {
+    if (!progressScope || !saveReviewMark(progressScope, file, reviewed)) {
+      setMessage({ text: "Could not save review progress on this device.", tone: "error" });
+      return;
+    }
+    // The checkbox leaves the DOM when its file leaves a filtered list.
+    if (filter !== "all") activeFilter.current?.focus({ preventScroll: true });
+  }, [filter, progressScope]);
 
   // Anything that may have changed the diff marks it dirty; it reloads once
   // the tab is on screen and no note is being written, so a refresh never
@@ -394,11 +415,11 @@ export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpen
   // collapsed file, or in one the diff no longer has, is not on screen and
   // holds nothing back; its words are kept for when it shows again.
   const composing = useMemo(() => {
-    const shown = (path: string) => fileByPath.has(path) && !collapsed.has(path);
+    const shown = (path: string) => shownFiles.some((file) => file.path === path) && !collapsed.has(path);
     if (draft && shown(draft.path)) return true;
     const edited = editingId ? notes.find((note) => note.id === editingId) : undefined;
     return Boolean(edited && edited.source === "diff" && shown(edited.filePath));
-  }, [collapsed, draft, editingId, fileByPath, notes]);
+  }, [collapsed, draft, editingId, shownFiles, notes]);
   useEffect(() => {
     if (!visible || composing || dirty === loadedFor.current) return;
     // Marks that arrive together (a git action bumps the status and the
@@ -432,7 +453,7 @@ export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpen
   const groups = useMemo((): FileGroup[] => {
     const next = new Map<string, { file: ReviewDiffFile; collapsed: boolean; notes: ReviewNote[]; draftAt: number | null; loading: boolean; rows: ReviewRow[] }>();
     const out: FileGroup[] = [];
-    for (const file of files) {
+    for (const file of shownFiles) {
       const isCollapsed = collapsed.has(file.path);
       const fileNotes = byPath.get(file.path) ?? NO_NOTES;
       const anchor = draft && draft.path === file.path ? draftAnchorFor(file, draft) : null;
@@ -453,7 +474,7 @@ export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpen
     }
     rowCache.current = next;
     return out;
-  }, [byPath, collapsed, draft, draftAnchorFor, files, loadingPaths]);
+  }, [byPath, collapsed, draft, draftAnchorFor, shownFiles, loadingPaths]);
 
   const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
   const keys = useMemo(() => groups.flatMap((group) => [`g:${group.file.path}`, ...group.rows.map((row) => row.key)]), [groups]);
@@ -627,18 +648,11 @@ export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpen
         next.delete(note.filePath);
         return next;
       });
+      if (!shownFiles.some((file) => file.path === note.filePath)) setFilter("all");
       setPendingJump(note.id);
     },
-    [fileByPath, onOpenFile],
+    [fileByPath, onOpenFile, shownFiles],
   );
-  useEffect(() => {
-    if (!pendingJump) return;
-    const index = rows.findIndex((row) => row.kind === "note" && row.note.id === pendingJump);
-    if (index < 0) return;
-    setPendingJump(null);
-    listRef.current?.scrollToIndex({ index, align: "center" });
-    setFlashId(pendingJump);
-  }, [pendingJump, rows]);
   useEffect(() => {
     if (!flashId) return;
     const timer = setTimeout(() => setFlashId(null), 1600);
@@ -829,6 +843,8 @@ export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpen
       conflicted,
       canOpenFileDiff,
       onToggleFile,
+      reviewStates: progress.states,
+      onReviewed,
       onFileNote,
       onOpenFile: openFile,
       onOpenFileDiff: openFileDiff,
@@ -865,6 +881,8 @@ export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpen
       onSaveEdit,
       onCancelEdit,
       onToggleFile,
+      progress.states,
+      onReviewed,
       openFile,
       openFileDiff,
       selection,
@@ -880,20 +898,40 @@ export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpen
     }
     return { additions, deletions };
   }, [files]);
-  const allCollapsed = files.length > 0 && files.every((file) => collapsed.has(file.path));
+  const allCollapsed = shownFiles.length > 0 && shownFiles.every((file) => collapsed.has(file.path));
+  const toggleShown = () => {
+    const next = new Set(collapsed);
+    for (const file of shownFiles) {
+      if (allCollapsed) next.delete(file.path);
+      else next.add(file.path);
+    }
+    setCollapsed(next);
+  };
 
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLElement | null>(null);
   const setScroller = useCallback((element: HTMLElement | Window | null) => {
     scrollerRef.current = element instanceof HTMLElement ? element : null;
   }, []);
-  useScrollMemory({
+  const stopRestore = useScrollMemory({
     rootRef,
     scrollerRef,
     surface: "preview",
-    enabled: !!diff?.isRepo && files.length > 0,
+    enabled: !!diff?.isRepo && files.length > 0 && filter === "all",
     memory: useTabScrollMemory(memory),
   });
+  useEffect(() => {
+    if (!pendingJump) return;
+    const index = rows.findIndex((row) => row.kind === "note" && row.note.id === pendingJump);
+    if (index < 0) return;
+    stopRestore();
+    const frame = requestAnimationFrame(() => {
+      setPendingJump(null);
+      listRef.current?.scrollToIndex({ index, align: "center" });
+      setFlashId(pendingJump);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [pendingJump, rows, stopRestore]);
 
   const baseRows = useMemo((): MenuRow[] => (diff?.bases ?? []).map((name) => ({ id: name, label: name })), [diff?.bases]);
   const baseLabel = mode === "base" ? diff?.base ?? prefs.base ?? "base" : null;
@@ -918,9 +956,21 @@ export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpen
         )}
       </div>
     );
+  } else if (!shownFiles.length) {
+    body = (
+      <div className="rv-empty rv-filter-empty">
+        <span>
+          {filter === "remaining" ? "All files reviewed."
+            : progress.pending ? "Open the unverified files to check for changes."
+            : "No reviewed files have changed."}
+        </span>
+        <button type="button" className="rv-textbtn" onClick={() => setFilter("all")}>Show all files</button>
+      </div>
+    );
   } else {
     body = (
       <ReviewDiffList
+        key={filter}
         groups={groups}
         rows={rows}
         keys={keys}
@@ -1003,11 +1053,11 @@ export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpen
           </span>
         ) : null}
         <span className="rv-toolbar__group">
-          {files.length > 0 ? (
+          {shownFiles.length > 0 ? (
             <button
               type="button"
               className="rv-chip-btn"
-              onClick={() => setCollapsed(allCollapsed ? new Set() : new Set(files.map((file) => file.path)))}
+              onClick={toggleShown}
             >
               {allCollapsed ? "Expand all" : "Collapse all"}
             </button>
@@ -1033,6 +1083,34 @@ export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpen
           </button>
         </span>
       </div>
+      {files.length > 0 && progressScope ? (
+        <div className="rv-progress">
+          <span className="rv-progress__summary" role="status" data-testid="review-progress">
+            <progress aria-hidden value={progress.reviewed} max={files.length} />
+            {progress.reviewed} of {files.length} reviewed
+          </span>
+          <div className="rv-progress__filters" role="group" aria-label="Filter reviewed files">
+            {(["all", "remaining", "changed"] as const).map((id) => (
+              <button
+                type="button"
+                key={id}
+                ref={filter === id ? activeFilter : undefined}
+                className="rv-chip-btn"
+                aria-pressed={filter === id}
+                onClick={() => setFilter(id)}
+              >
+                {id === "all" ? "All files" : id === "remaining" ? "Needs review" : "Changed since review"}
+                {id !== "all" ? <span className="rv-count">{progress[id].length}</span> : null}
+              </button>
+            ))}
+          </div>
+          {progress.pending > 0 ? (
+            <button type="button" className="rv-textbtn" onClick={() => setFilter("remaining")} title="Open these diffs to check their saved review marks">
+              {progress.pending} to verify
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {diff?.error && files.length > 0 ? (
         <div className="rv-banner" data-tone="error">
           {diff.error}
