@@ -8242,8 +8242,6 @@ const Workspace = React.memo(function Workspace({
         onSelect={handleTabSelect}
         onClose={handleTabClose}
         onNewTerminal={onNewTerminalTab}
-        cwd={workspace?.cwd}
-        onFileCreated={entry => tabs.openEditorTab(entry, { preview: false })}
         onWorkspaceView={onWorkspaceView}
         onNewPreview={onNewPreviewTab}
         onNewChat={onNewChat}

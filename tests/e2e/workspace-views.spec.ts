@@ -1,5 +1,5 @@
 import { test, expect, _electron as electron } from "@playwright/test";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -27,29 +27,16 @@ test("Workspace views retain tasks and notebook outputs between visits", async (
     };
     await newTab.click();
     const menu = page.getByRole("menu", { name: "New tab" });
-    await expect(menu.getByRole("menuitem")).toHaveCount(9);
+    await expect(menu.getByRole("menuitem")).toHaveCount(6);
+    await expect(menu).not.toContainText(/New file|Jupyter notebook|Markdown|CSV table/);
+    for (const name of ["Terminal", "Browser", "Board", "Workspace notebook", "Results", "Catch-up"]) {
+      await expect(menu.getByRole("menuitem", { name, exact: true })).toBeVisible();
+    }
     if (process.env.VIEWER_BAR_SHOTS) {
       await menu.screenshot({ path: join(process.env.VIEWER_BAR_SHOTS, "new-tab.png") });
     }
     await page.keyboard.press("Escape");
     await expect(newTab).toBeFocused();
-    await writeFile(join(home, "report.ipynb"), "existing");
-    await shortcut("Jupyter notebook");
-    const input = page.getByRole("textbox", { name: "File name" });
-    await expect(input).toBeFocused();
-    await input.fill("report");
-    await input.press("Enter");
-    await expect(page.getByRole("alert").filter({ hasText: "report.ipynb already exists" })).toBeVisible();
-    expect(await readFile(join(home, "report.ipynb"), "utf8")).toBe("existing");
-    await input.fill("study.ipynb");
-    await input.press("Enter");
-    await expect(page.getByRole("tab", { name: "study.ipynb" })).toBeVisible();
-    for (const [label, name, ext] of [["Markdown", "notes", "md"], ["CSV table", "counts", "csv"]]) {
-      await shortcut(label);
-      await input.fill(name);
-      await input.press("Enter");
-      await expect(page.getByRole("tab", { name: name + "." + ext })).toBeVisible();
-    }
     await shortcut("Board");
     await panel.getByText("+ New task").click();
     await panel.getByLabel("Task title").fill("Review changes");

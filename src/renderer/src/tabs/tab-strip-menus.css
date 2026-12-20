@@ -70,12 +70,6 @@ body:has(.spark-tabbar-picker, .tab-search, .tab-strip-menu) webview {
   border-top: 1px solid var(--rule-soft);
   margin-top: 4px;
 }
-.new-tab-file form { display: grid; gap: 9px; width: min(282px, 100vw - 42px); padding: 10px; }
-.new-tab-file label { font-weight: 600; }
-.new-tab-file form > span { text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; color: var(--muted); }
-.new-tab-file form > div, .new-tab-file footer { display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
-.new-tab-file form > div[role="alert"] { display: block; color: var(--danger); overflow-wrap: anywhere; font-size: 12px; }
-.new-tab-file input { min-width: 0; width: 100%; }
 .tab-strip-menu kbd {
   margin-left: auto;
   color: var(--ink-dim);

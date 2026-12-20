@@ -28,7 +28,7 @@ assert.ok(pickerStart > 0, "the tab strip's + menu is gone from TabBar.tsx");
 const picker = tabBar.slice(pickerStart, tabBar.indexOf("</AnchoredMenu>", pickerStart));
 const rows = [...picker.matchAll(/role="menuitem" aria-label="([^"]+)"/g)].map((m) => m[1]);
 assert.deepEqual(rows, ["Terminal", "Browser"], "terminal and browser stay first, separate from agent launchers");
-assert.match(picker, /FILE_CHOICES/);
+assert.doesNotMatch(picker, /New file|FILE_CHOICES/);
 assert.match(picker, /onWorkspaceView/);
 assert.match(tabBar, /aria-label="New session"/);
 const launcher = read("src/renderer/src/components/session-search/SessionLauncher.tsx");
