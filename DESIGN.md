@@ -15,6 +15,9 @@ The View menu in the panel header remembers one choice per workspace.
 Catch-up is the default. Keep the menu available on the empty header.
 Board groups tasks by status with decisions first and finished work folded.
 Open a task in place to see its owner, criteria, evidence and links.
+Notebook keeps notes and small calculation cells on this device. A formula
+or chart runs only on Run or Shift+Enter. Keep the saved result until
+the cell is edited.
 Results shows the latest file or link per open session. Open it for the
 other results, earlier requests and comparisons in the existing viewer.
 

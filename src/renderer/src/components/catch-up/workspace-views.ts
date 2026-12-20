@@ -1,7 +1,7 @@
 import type { CatchUpPane } from "@shared/catch-up";
 import { sessionResults, type SessionResult } from "@shared/session-results";
 
-export const WORKSPACE_VIEWS = { catchUp: "Catch-up", board: "Board", results: "Results" };
+export const WORKSPACE_VIEWS = { catchUp: "Catch-up", board: "Board", notebook: "Notebook", results: "Results" };
 export type WorkspaceView = keyof typeof WORKSPACE_VIEWS;
 
 const viewKey = (workspaceId: string) => "codara.workspaceView:v1:" + workspaceId;

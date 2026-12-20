@@ -3532,7 +3532,7 @@ function SessionsSettings({
         {hydrated ? (
           <ToggleRow
             title="Catch-up panel"
-            desc="Under Explorer, use View to choose Catch-up for agent updates, Board for shared tasks or Results for files and links. Studio remembers the view for each workspace. Drag the header to move the panel or the line above it to resize it."
+            desc="Under Explorer, use View to choose Catch-up for agent updates, Board for shared tasks, Notebook for notes and calculations or Results for files and links. Studio remembers the view for each workspace. Drag the header to move the panel or the line above it to resize it."
             {...bindToggle("catchUpPanel", preferences, setPreference)}
           />
         ) : null}
