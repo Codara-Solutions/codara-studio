@@ -263,14 +263,30 @@ function WindowChrome({
   notifyDescribeTarget,
   notifyWorkspaces,
 }: Props) {
-  // The native buttons stay the same physical size when the UI zooms.
+  // The native buttons hide in full screen and stay the same physical size when the UI zooms.
   React.useLayoutEffect(() => {
     if (platform !== "darwin") return;
     const style = document.documentElement.style;
-    const reserve = () => style.setProperty("--mac-inset", `${82 / window.spark.view.getZoomFactor()}px`);
+    const controls = window.spark.windowControls;
+    let fullScreen = false;
+    let pending = true;
+    const reserve = () => style.setProperty("--mac-inset", fullScreen ? "0px" : `${82 / window.spark.view.getZoomFactor()}px`);
+    const off = controls.onStateChanged((state) => {
+      pending = false;
+      fullScreen = state.fullScreen;
+      reserve();
+    });
+    // A renderer reload may already be in full screen. A newer event wins.
+    void controls.isFullScreen?.().then((value) => {
+      if (!pending) return;
+      fullScreen = value;
+      reserve();
+    }).catch(() => undefined);
     reserve();
     window.addEventListener("resize", reserve);
     return () => {
+      pending = false;
+      off();
       window.removeEventListener("resize", reserve);
       style.removeProperty("--mac-inset");
     };

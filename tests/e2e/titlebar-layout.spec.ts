@@ -116,6 +116,27 @@ test("tabs and desktop controls share one row, even with both panels and a crowd
     await checkRow();
     const toggle = (await left.boundingBox())!;
     expect((await strip.boundingBox())!.x).toBeGreaterThanOrEqual(toggle.x + toggle.width);
+
+    // Simulate native transitions even on hosts without a window manager.
+    const fullScreen = (on: boolean) => app.evaluate(({ BrowserWindow }, value) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      win.isFullScreen = () => value;
+      win.emit(value ? "enter-full-screen" : "leave-full-screen");
+    }, on);
+    const toggleX = async () => (await left.boundingBox())?.x;
+    await fullScreen(true);
+    await expect.poll(toggleX).toBe(0);
+    await expect.poll(async () => (await strip.boundingBox())?.x).toBe(toggle.width);
+    await page.reload();
+    await expect(captions).toHaveCount(0);
+    await expect.poll(toggleX).toBe(0);
+    await page.evaluate(() => window.spark.view.setZoomLevel(1));
+    await expect.poll(() => page.evaluate(() => window.spark.view.getZoomFactor())).toBeCloseTo(1.2);
+    await expect.poll(toggleX).toBe(0);
+    await fullScreen(false);
+    await expect.poll(toggleX).toBeCloseTo(toggle.x / 1.2, 1);
+    await page.evaluate(() => window.spark.view.setZoomLevel(0));
+    await expect.poll(toggleX).toBe(toggle.x);
     await left.click();
 
     // Exercise Windows caption buttons on every CI host without changing the OS.

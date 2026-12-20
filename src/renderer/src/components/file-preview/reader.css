@@ -1,0 +1,54 @@
+/* Only the reading surface changes. The tab bar and View menu keep Studio's theme. */
+[data-reader-background] {
+  --reader-column-rule: color-mix(in srgb, var(--ink) 3%, var(--bg));
+}
+
+[data-reader-background="paper"] {
+  color-scheme: light;
+  --bg: #f8f6f1;
+  --ink: #302f2c;
+  --accent: #80562f;
+  --danger: #a13132;
+  --warn: #875013;
+  --ok: #24644d;
+}
+
+[data-reader-background="charcoal"] {
+  color-scheme: dark;
+  --bg: #202020;
+  --ink: #e6e5e3;
+  --accent: #98d7c6;
+  --danger: #ff9a94;
+  --warn: #f4c778;
+  --ok: #9bd597;
+}
+
+[data-reader-background="paper"],
+[data-reader-background="charcoal"] {
+  --panel: color-mix(in srgb, var(--ink) 4%, var(--bg));
+  --panel-2: color-mix(in srgb, var(--ink) 8%, var(--bg));
+  --panel-3: color-mix(in srgb, var(--ink) 12%, var(--bg));
+  --rule-soft: color-mix(in srgb, var(--ink) 9%, var(--bg));
+  --rule: color-mix(in srgb, var(--ink) 16%, var(--bg));
+  --rule-strong: color-mix(in srgb, var(--ink) 30%, var(--bg));
+  --ink-dim: color-mix(in srgb, var(--ink) 92%, var(--bg));
+  --muted: color-mix(in srgb, var(--ink) 77%, var(--bg));
+  --muted-2: var(--muted);
+  --accent-text: var(--accent);
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+  --accent-edge: color-mix(in srgb, var(--accent) 58%, transparent);
+  --focus-ring: inset 0 0 0 2px var(--accent);
+  background: var(--bg);
+}
+
+.column-resize {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.column-resize:is(:hover, :focus-visible, :active) {
+  box-shadow: inset -3px 0 var(--accent-text);
+  outline: none;
+}

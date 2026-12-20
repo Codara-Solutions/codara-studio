@@ -202,6 +202,24 @@ async function main() {
       index.close();
     });
 
+    await check("Picker deletion scrubs the index, including file names, search terms and WAL", async () => {
+      const { index, ids, files, sync, dbPath } = await setup();
+      const key = `claude:${ids.otter}`;
+      assert.ok(index.session(key).fingerprint);
+      fs.rmSync(files.otter);
+      index.erase(key);
+      await sync(index, true);
+      assert.equal(index.session(key), null);
+      assert.equal(search(index, "lynxwing").length, 1);
+      for (const suffix of ["", "-wal"]) {
+        if (!fs.existsSync(dbPath + suffix)) continue;
+        const data = fs.readFileSync(dbPath + suffix);
+        assert.equal(data.includes("otterfjord"), false);
+        assert.equal(data.includes(ids.otter), false);
+      }
+      index.close();
+    });
+
     await check("A session deleted in Codara leaves at once and is never kept", async () => {
       const { index, ids, files, sync } = await setup();
       fs.rmSync(files.otter);

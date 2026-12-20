@@ -16,7 +16,10 @@ import { useScrollMemory } from "../viewerMemory";
 import { usePublishViewerControl } from "../viewer-bar/viewerControls";
 import { CSV_SEPARATORS, type CsvViewHandle } from "../viewer-bar/dataMenus";
 import { markdownTable } from "../viewer-bar/markdownCopy";
+import ColumnResize from "./ColumnResize";
 import "./csv.css";
+import "./reader.css";
+import { DEFAULT_PREFERENCES, type ReaderBackground } from "@shared/types";
 
 // Cmd+wheel zooms on macOS only, as in the other viewers (useViewerZoom).
 const IS_MAC = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
@@ -78,7 +81,8 @@ interface CellEdit {
   parsed: ReturnType<typeof resolveCsv>;
 }
 
-export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
+export default function CsvPreview({ path, text, onChange, dirty, onSave, background = DEFAULT_PREFERENCES.readerBackground }: {
+  background?: ReaderBackground;
   path: string;
   text: string;
   onChange: (text: string) => void;
@@ -391,7 +395,7 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
   };
 
   return (
-    <section ref={viewRef} className="csv-view" aria-label="CSV table viewer" onKeyDown={(event) => {
+    <section ref={viewRef} className="csv-view" data-reader-background={background} aria-label="CSV table viewer" onKeyDown={(event) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
         event.stopPropagation();
@@ -448,25 +452,11 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
                       <span className="csv-column-letter">{csvColumnLabel(column.index)}</span><span className="csv-column-name">{column.name}</span>
                       <span className={`csv-sort-icon${sort?.column === column.index ? " is-active" : ""}`}>{sort?.column === column.index ? sort.direction === 1 ? "↑" : "↓" : "↕"}</span>
                     </button>
-                    <div className="csv-resize" role="separator" aria-label={`Resize ${column.name}`} aria-orientation="vertical" aria-valuemin={80} aria-valuemax={640} aria-valuenow={Math.round(widthFor(column.index))} tabIndex={0}
-                      onDoubleClick={() => setWidths((current) => ({ ...current, [column.index]: baseWidths[column.index] }))}
-                      onKeyDown={(event) => {
-                        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-                        event.preventDefault();
-                        setWidths((current) => ({ ...current, [column.index]: Math.max(80, Math.min(640, widthFor(column.index) + (event.key === "ArrowRight" ? 16 : -16))) }));
-                      }}
-                      onPointerDown={(event) => {
-                        event.preventDefault();
-                        event.currentTarget.setPointerCapture(event.pointerId);
-                        event.currentTarget.dataset.startX = String(event.clientX);
-                        event.currentTarget.dataset.startWidth = String(widthFor(column.index));
-                      }}
-                      onPointerMove={(event) => {
-                        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-                        const width = Number(event.currentTarget.dataset.startWidth) + event.clientX - Number(event.currentTarget.dataset.startX);
-                        setWidths((current) => ({ ...current, [column.index]: Math.max(80, Math.min(640, width)) }));
-                      }}
-                      onPointerUp={(event) => event.currentTarget.releasePointerCapture(event.pointerId)}
+                    <ColumnResize
+                      label={column.name}
+                      width={widthFor(column.index)}
+                      defaultWidth={baseWidths[column.index]}
+                      onResize={width => setWidths(current => ({ ...current, [column.index]: width }))}
                     />
                   </th>)}
                 </tr>}
@@ -519,7 +509,7 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
             }} />
           {editError ? <div className="csv-edit-error" role="alert">{editError}</div>
             : <div className="csv-edit-help">Enter to apply · Shift+Enter for a new line · Esc to cancel</div>}
-        </> : <div className="csv-inspector-value">{selectedValue || <span className="csv-help">Empty cell</span>}</div>}
+        </> : <div className="csv-inspector-value" tabIndex={0} key={`${selection.row}:${selection.column}`}>{selectedValue || <span className="csv-help">Empty cell</span>}</div>}
         <span className="csv-sr-only" role="status">{copyStatus}</span>
       </div>}
       <footer className="csv-footer"><span className="csv-live-dot" /><span role="status">{query ? `${rows.length.toLocaleString()} of ${data.length.toLocaleString()} rows match` : `${data.length.toLocaleString()} rows in view`}</span><span className="csv-footer-spacer" /><span>{delimiterLabel}</span><span className="csv-footer-hint">Double-click a cell to edit</span></footer>

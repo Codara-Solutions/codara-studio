@@ -1,4 +1,4 @@
-import { MARKDOWN_STYLES, type MarkdownStyle } from "@shared/types";
+import { MARKDOWN_STYLES, READER_BACKGROUNDS, type MarkdownStyle, type ReaderBackground } from "@shared/types";
 import { DevToolsIcon, ExternalLinkIcon, ReloadIcon } from "../icons";
 import { DevicesIcon } from "../Preview/capture/icons";
 import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
@@ -39,6 +39,7 @@ export interface FileMenuInput {
   /** The Markdown preview's outline beside the text: null where it is not offered. */
   outline?: boolean | null;
   readingStyle?: { value: MarkdownStyle; set: (style: MarkdownStyle) => void };
+  background?: BackgroundChoice;
   /** An HTML preview at phone, tablet and desktop widths (the browser's sizes view): null where it is not offered. */
   responsive?: boolean | null;
   /** Find's bound keys; none when the user unbound them. */
@@ -103,6 +104,30 @@ export function fileBarShown(kind: FileMenuKind, docStatus: string, preview: boo
   return docStatus === "ready" || (kind === "html" && preview);
 }
 
+export interface BackgroundChoice {
+  value: ReaderBackground;
+  set: (background: ReaderBackground) => void;
+}
+
+export function backgroundRow(choice: BackgroundChoice): MenuItemRow {
+  const labels = { theme: "Theme", paper: "Paper", charcoal: "Charcoal" };
+  return {
+    id: "background",
+    icon: (
+      <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden>
+        <circle cx="7" cy="7" r="5.5" stroke="currentColor" strokeWidth="1.2" fill="none" />
+        <path d="M7 1.5a5.5 5.5 0 0 1 0 11Z" fill="currentColor" />
+      </svg>
+    ),
+    label: "Background",
+    value: labels[choice.value],
+    title: "Use this background for all Markdown, CSV and spreadsheet previews",
+    options: READER_BACKGROUNDS.map(id => ({
+      id, label: labels[id], selected: id === choice.value, onSelect: () => choice.set(id),
+    })),
+  };
+}
+
 export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
   const { kind, run } = input;
   const editor = input.wrap !== null;
@@ -130,6 +155,9 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
         id, label: labels[id], selected: id === reading.value, onSelect: () => reading.set(id),
       })),
     });
+  }
+  if (kind === "markdown" && input.preview && input.background) {
+    view.push(backgroundRow(input.background));
   }
   if (kind === "markdown" && input.preview && input.outline != null) {
     view.push({ id: "outline", icon: <OutlineIcon />, label: "Outline", checked: input.outline, onSelect: run.toggleOutline });

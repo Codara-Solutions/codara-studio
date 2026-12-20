@@ -252,7 +252,7 @@ type HostResumeHandler = (info: {
 }) => void;
 type OrchestrationEventHandler = (event: SparkEvent) => void;
 type FsChangeHandler = (event: FsChangeEvent) => void;
-type WindowStateHandler = (state: { maximized: boolean }) => void;
+type WindowStateHandler = (state: { maximized: boolean; fullScreen: boolean }) => void;
 type PreferencesChangeHandler = (change: PreferencesChange) => void;
 type InAppNotificationHandler = (payload: NotifyEvent) => void;
 type NotificationSoundHandler = (info: { kind: NotificationSoundKind }) => void;
@@ -1454,6 +1454,7 @@ const api = {
     minimize: (): Promise<void> => ipcRenderer.invoke("window:minimize"),
     toggleMaximize: (): Promise<boolean> => ipcRenderer.invoke("window:toggleMaximize"),
     isMaximized: (): Promise<boolean> => ipcRenderer.invoke("window:isMaximized"),
+    isFullScreen: (): Promise<boolean> => ipcRenderer.invoke("window:isFullScreen"),
     close: (): Promise<void> => ipcRenderer.invoke("window:close"),
     // Hide the window to the system tray without quitting (close-to-tray).
     setTitleBarTheme: (theme: { color: string; symbolColor: string }): Promise<void> =>

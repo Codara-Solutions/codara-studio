@@ -41,6 +41,7 @@ async function main() {
     applySessionStart,
     initAgentSessionRegistry,
     agentSessionBackfillSettled,
+    forgetSessionStart,
     recordSessionStart,
     lastExplicitSwitch,
     latestSessionStart,
@@ -320,6 +321,14 @@ async function main() {
     saveSessionCronHolds("p-cron", "sess-new", [], now);
     check("cron holds: an empty save for the pane's next session forgets the old one", savedSessionCronHolds("p-cron", "sess-c") === null);
     await flushAgentSessionRegistry();
+
+    saveSessionCronHolds("p-cron", "sess-c", [cron()], now);
+    await forgetSessionStart("codex", "sess-c");
+    check("delete: another CLI with the same id is untouched", !!latestSessionStart("p-cron"));
+    await forgetSessionStart("claude", "sess-c");
+    check("delete: restore and hold data leave the registry",
+      latestSessionStart("p-cron") === null && savedSessionCronHolds("p-cron", "sess-c") === null &&
+      !fs.readFileSync(path.join(cronDir, "agent-session-starts.json"), "utf8").includes("sess-c"));
 
     // A hand-made file: malformed and stale entries are dropped on load.
     fs.writeFileSync(

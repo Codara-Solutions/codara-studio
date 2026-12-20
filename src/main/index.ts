@@ -388,6 +388,7 @@ function sendWindowState(win: BrowserWindow): void {
   if (win.webContents.isDestroyed()) return;
   win.webContents.send("window:state-changed", {
     maximized: win.isMaximized(),
+    fullScreen: win.isFullScreen(),
   });
 }
 
@@ -1002,6 +1003,8 @@ function createWindow(): void {
 
   windowForEvents.on("maximize", () => sendWindowState(windowForEvents));
   windowForEvents.on("unmaximize", () => sendWindowState(windowForEvents));
+  windowForEvents.on("enter-full-screen", () => sendWindowState(windowForEvents));
+  windowForEvents.on("leave-full-screen", () => sendWindowState(windowForEvents));
   // Chromium can throttle/freeze the renderer as soon as the whole window is
   // minimized or hidden to the tray. Park terminal delivery from main as well
   // as from the renderer's visibility listener, closing the small race before

@@ -193,6 +193,7 @@ export interface IndexSessionRecord {
   agent: SessionSearchAgent;
   sessionId: string;
   transcriptPath: string | null;
+  fingerprint: string | null;
 }
 
 /** The bounded session excerpt used for an encrypted transfer to another machine. */
@@ -1090,6 +1091,12 @@ export class SessionIndex {
     return this.eraseSessions("kept_at IS NOT NULL", []);
   }
 
+  /** A confirmed deletion also erases live rows and their free pages. */
+  erase(key: string): void {
+    const parsed = parseSessionKey(key);
+    if (parsed) this.eraseSessions("agent = ? AND session_id = ?", [parsed.agent, parsed.sessionId]);
+  }
+
   private eraseSessions(where: string, params: SqlValue[]): string[] {
     const rows = this.db.prepare(`SELECT id, agent, session_id FROM sessions WHERE ${where}`).all(...params);
     // A Forget whose rewrite failed is finished by the next one, whatever it finds.
@@ -1413,9 +1420,13 @@ export class SessionIndex {
   session(key: string): IndexSessionRecord | null {
     const parsed = parseSessionKey(key);
     if (!parsed) return null;
-    const row = this.stmt("SELECT transcript FROM sessions WHERE agent = ? AND session_id = ?").get(parsed.agent, parsed.sessionId);
+    const row = this.stmt(`
+      SELECT s.transcript, f.ino || ':' || f.size || ':' || f.mtime AS fingerprint
+      FROM sessions s LEFT JOIN files f ON f.path = s.transcript AND f.session_row = s.id
+      WHERE s.agent = ? AND s.session_id = ?
+    `).get(parsed.agent, parsed.sessionId);
     if (!row) return null;
-    return { agent: parsed.agent, sessionId: parsed.sessionId, transcriptPath: strOrNull(row.transcript) };
+    return { agent: parsed.agent, sessionId: parsed.sessionId, transcriptPath: strOrNull(row.transcript), fingerprint: strOrNull(row.fingerprint) };
   }
 
   /** The session's messages as indexed, oldest first, for a read-only view. */

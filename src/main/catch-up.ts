@@ -422,9 +422,9 @@ export class CatchUpStore {
     this.flushBindings(changed);
   }
 
-  private flushBindings(changed: Set<string>): void {
+  private flushBindings(changed: Set<string>, reportFailure = false): void {
     if (!changed.size) return;
-    this.save();
+    this.save(reportFailure);
     if (this.enabled) for (const workspaceId of changed) this.deps.changed(workspaceId);
   }
 
@@ -489,6 +489,22 @@ export class CatchUpStore {
     const session = pane.runtime === undefined && pane.sessionId ? { ...pane, runtime: "claude" as const } : pane;
     const key = catchUpSessionKey(session);
     if (key) this.saved.set(key, { ...applyCatchUpAskEnded(session, this.now()), running: [] });
+  }
+
+  forgetSession(runtime: string, sessionId: string): void {
+    this.load();
+    if (!this.loaded) throw new Error("Could not read Catch-up.");
+    const changed = new Set<string>();
+    const matches = (pane: CatchUpPane) => pane.sessionId === sessionId && (pane.runtime ?? "claude") === runtime;
+    for (const pane of this.panes.values()) {
+      if (matches(pane)) this.unbind(pane.paneId, changed);
+    }
+    for (const [key, pane] of this.saved) {
+      if (!matches(pane)) continue;
+      this.saved.delete(key);
+      changed.add(pane.workspaceId);
+    }
+    this.flushBindings(changed, true);
   }
 
   /** Closing or replacing a pane forgets the route, but keeps unresolved asks for a real resume. */
@@ -930,7 +946,7 @@ export class CatchUpStore {
     for (const workspaceId of touched) this.deps.changed(workspaceId);
   }
 
-  private save(): void {
+  private save(reportFailure = false): void {
     // Never over a file this run could not read yet.
     if (!this.loaded) return;
     this.prune(this.now());
@@ -939,6 +955,7 @@ export class CatchUpStore {
       const panes = [...this.panes.values()].filter((pane) => pane.runtime !== "antigravity" || catchUpSessionKey(pane));
       writeAtomic(this.deps.file, JSON.stringify({ version: FILE_VERSION, panes: panes.map(forDisk), saved: [...this.saved.values()].map(forDisk) }));
     } catch (err) {
+      if (reportFailure) throw err;
       this.deps.log?.(`could not save ${CATCH_UP_FILE}: ${String(err)}`);
     }
   }

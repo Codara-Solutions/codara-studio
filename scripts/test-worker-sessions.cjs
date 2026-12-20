@@ -43,6 +43,7 @@ async function main() {
   });
   const {
     deleteWorkerSession,
+    deleteIndexedSessionFiles,
     listAllWorkerSessions,
     listWorkerSessions,
     parseClaudeSessionHead,
@@ -579,6 +580,81 @@ async function main() {
       segmentedSessions[0].transcriptPath === laterSegment &&
       segmentedSessions[0].title === "Segmented Codex conversation",
   );
+  // The picker names only the key. Its record and home come from the index.
+  {
+    const assert = require("node:assert/strict");
+    const id = "32fcbebb-25b8-4794-ab43-e26cf191696f";
+    const other = "a61d7bc4-f357-4f90-bd7a-67235661d989";
+    const dir = fs.realpathSync(fixtureRoot);
+    const put = (file, content = "") => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, content);
+      return file;
+    };
+    const record = (agent, file) => {
+      const stat = fs.lstatSync(file);
+      const fingerprint = `${stat.dev}:${stat.ino}:${stat.size}:${Math.floor(stat.mtimeMs)}`;
+      return { agent, sessionId: id, transcriptPath: file, fingerprint };
+    };
+    const closed = () => {};
+    for (const agent of ["pi", "omp"]) {
+      const root = path.join(dir, agent, "sessions");
+      const file = put(path.join(root, "-test", `2026-07-17T10-01-00-000Z_${id}.jsonl`), jsonl({ type: "session", id }));
+      const row = record(agent, file);
+      await assert.rejects(() => deleteIndexedSessionFiles(row, root, () => { throw new Error("Open"); }), /Open/);
+      await assert.rejects(() => deleteIndexedSessionFiles(row, path.join(dir, "other"), closed));
+      put(file, jsonl({ type: "session", id: other }));
+      await assert.rejects(() => deleteIndexedSessionFiles(record(agent, file), root, closed));
+      fs.appendFileSync(file, "\n");
+      await assert.rejects(() => deleteIndexedSessionFiles(row, root, closed));
+      put(file, jsonl({ type: "session", id }));
+      await deleteIndexedSessionFiles(record(agent, file), root, closed);
+      assert.equal(fs.existsSync(file), false);
+    }
+    const grok = path.join(dir, "picker-grok", "sessions");
+    const chat = put(path.join(grok, "bucket", id, "chat_history.jsonl"));
+    const updates = put(path.join(grok, "bucket", id, "updates.jsonl"));
+    const active = put(path.join(dir, "picker-grok", "active_sessions.json"), JSON.stringify([{ pid: process.pid, session_id: id }]));
+    await assert.rejects(() => deleteIndexedSessionFiles(record("grok", chat), grok, closed), /Close this session/);
+    put(active, "[]");
+    await deleteIndexedSessionFiles(record("grok", chat), grok, closed);
+    assert.ok(!fs.existsSync(chat) && !fs.existsSync(updates));
+    const claude = path.join(dir, "picker-claude");
+    const projects = path.join(claude, "projects");
+    const folder = path.join(projects, "-test");
+    const file = put(path.join(folder, id + ".jsonl"), jsonl({ sessionId: id }));
+    const sub = put(path.join(folder, id, "subagents", "agent-0.jsonl"));
+    const memory = put(path.join(folder, "memory", "MEMORY.md"));
+    const debug = put(path.join(claude, "debug", id + ".txt"));
+    const names = put(path.join(folder, "sessions-index.json"), JSON.stringify({ entries: [{ sessionId: id }, { sessionId: other }] }));
+    const history = put(path.join(claude, "history.jsonl"), jsonl({ sessionId: id }, { sessionId: other }));
+    if (process.platform !== "win32") {
+      const linked = path.join(projects, "-link");
+      fs.symlinkSync(folder, linked, "dir");
+      const linkedFile = path.join(linked, id + ".jsonl");
+      await assert.rejects(() => deleteIndexedSessionFiles(record("claude", linkedFile), projects, closed));
+    }
+    await deleteIndexedSessionFiles(record("claude", file), projects, closed);
+    assert.ok(!fs.existsSync(file) && !fs.existsSync(sub) && !fs.existsSync(debug) && fs.existsSync(memory));
+    const codex = path.join(dir, "picker-codex");
+    const archive = path.join(codex, "archived_sessions");
+    const meta = jsonl({ type: "session_meta", payload: { id, cwd: workspace } });
+    const old = put(path.join(archive, `rollout-old-${id}.jsonl`), meta);
+    const piece = put(path.join(codex, "sessions", "2026", `rollout-new-${id}_${other}.jsonl`), meta);
+    const keep = put(path.join(codex, "sessions", `rollout-old-${other}_${id}.jsonl`));
+    const snapshot = put(path.join(codex, "shell_snapshots", id + ".sh"));
+    const threads = put(path.join(codex, "session_index.jsonl"), jsonl({ id }, { id: other }) + "unfinished");
+    const prompts = put(path.join(codex, "history.jsonl"), jsonl({ session_id: id }, { session_id: other }));
+    await deleteIndexedSessionFiles(record("codex", old), archive, closed);
+    assert.ok(!fs.existsSync(old) && !fs.existsSync(piece) && !fs.existsSync(snapshot) && fs.existsSync(keep));
+    for (const list of [history, names, threads, prompts]) {
+      const text = fs.readFileSync(list, "utf8");
+      assert.ok(!text.includes(id) && text.includes(other));
+    }
+    assert.ok(fs.readFileSync(threads, "utf8").endsWith("unfinished"));
+    check("Picker deletion validates the selected files, erases history and preserves neighbors", true);
+  }
+
   const otherClaudeSessions = await listWorkerSessions("claude", workspace, {
     claudeStateDir: otherClaudeHome,
   });

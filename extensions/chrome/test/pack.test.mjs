@@ -33,6 +33,7 @@ export function run() {
   assert.deepEqual(problems, [], "the extension passes its own checks");
   assert.deepEqual(manifest.permissions.sort(), ["alarms", "debugger", "storage", "tabGroups", "tabs"], "no permission beyond what the link needs");
   assert.equal(manifest.host_permissions, undefined);
+  assert.deepEqual(manifest.optional_host_permissions, ["file:///*"], "store installs need the file access switch, without website access");
 
   const files = extensionFiles();
   for (const required of ["manifest.json", "background.js", "popup.html", "popup.js", "options.html", "lib/policy.js", "lib/link-client.js", "icons/icon-128.png"]) {

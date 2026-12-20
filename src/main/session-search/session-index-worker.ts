@@ -34,7 +34,7 @@ export type SessionIndexJob =
   | { id: number; type: "labels"; labels: SessionLabels }
   | { id: number; type: "forget"; key: string }
   | { id: number; type: "forget-kept" }
-  | { id: number; type: "drop"; key: string }
+  | { id: number; type: "drop" | "erase"; key: string }
   | { id: number; type: "rebuild"; dbPath: string; platform: string; keepRemoved: boolean }
   | { id: number; type: "remove" }
   | { id: number; type: "close" };
@@ -164,12 +164,13 @@ function startThread(): void {
         return requireIndex().forget(job.key);
       case "forget-kept":
         return requireIndex().forgetKept();
+      case "erase":
       case "drop":
         // A pass mid-way through that session would write it again with the
         // row ids it holds: it stops and rolls back first.
         if (pacer) pacer.aborted = true;
         await running?.catch(() => undefined);
-        return requireIndex().drop(job.key);
+        return job.type === "erase" ? requireIndex().erase(job.key) : requireIndex().drop(job.key);
       case "rebuild": {
         // Kept copies cannot be read again from disk, so they move to the new file.
         if (pacer) pacer.aborted = true;

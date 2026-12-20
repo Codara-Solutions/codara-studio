@@ -80,6 +80,7 @@ test("CSV: Table and Source, the chip, and every View and Data row, by keyboard 
       "Freeze first column",
       "Row density, Regular",
       "Fit columns",
+      "Background, Paper",
       "Full screen",
       "First row is a header",
       "Separator, Auto",
@@ -91,7 +92,7 @@ test("CSV: Table and Source, the chip, and every View and Data row, by keyboard 
       "Find",
       "Reset view settings",
     ]);
-    await expect(b.menu).toContainText("Saved for this file. Display only: the file is not changed.");
+    await expect(b.menu).toContainText("Background applies to all Markdown and table previews.");
     await b.walkTo("Wrap cell text");
     await page.keyboard.press("Enter");
     await expect(b.toggle("Wrap cell text")).toHaveAttribute("aria-checked", "true");
@@ -259,6 +260,7 @@ test("spreadsheet: rows and columns, the sheet picker, the chip and every View r
       "Zoom 100%, reset",
       "Zoom in",
       "Freeze top row",
+      "Background, Paper",
       "Full screen",
       "Copy as Markdown table",
       "Copy path",
