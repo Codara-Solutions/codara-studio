@@ -634,6 +634,29 @@ test("Share as link: shown on Markdown and HTML, and its prompt sits above full 
   }
 });
 
+test("File modes remain accessible in wide and narrow Markdown panes", async () => {
+  const { app, page, open } = await studio();
+  try {
+    await open("guide.md");
+    const bar = page.locator(".viewer-bar:visible").first();
+    const group = bar.getByRole("group", { name: "File view mode" });
+    for (const width of [620, 370, 280]) {
+      await bar.evaluate((el, width) => { el.style.width = width + "px"; }, width);
+      for (const name of ["Preview", "Edit", "Source"]) {
+        const button = group.getByRole("button", { name, exact: true });
+        await button.click();
+        await expect(button).toHaveAttribute("aria-pressed", "true");
+        await expect(group.locator("[aria-pressed=true]")).toHaveCount(1);
+        await expect(group.locator("svg:visible")).toHaveCount(3);
+        await expect(group.locator("span:visible")).toHaveCount(width > 320 ? 1 : 0);
+        if (width > 320) await expect(group.locator("span:visible")).toHaveText(name);
+        expect(await bar.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      }
+      if (SHOTS) await bar.screenshot({ path: join(SHOTS, "modes-" + width + ".png") });
+    }
+  } finally { await app.close(); }
+});
+
 test("Notebook runs trusted cells in sequence and saves their outputs", async () => {
   test.skip(process.platform !== "linux", "The fixture uses the system Python 3 interpreter.");
   const fixture = JSON.stringify({

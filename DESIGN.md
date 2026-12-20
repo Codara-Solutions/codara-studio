@@ -2207,6 +2207,13 @@ with Paper and Charcoal in View. Keep the run button and execution count in
 the gutter, results below their input, and cell actions on hover or focus.
 Render Markdown until editing starts. Opening a file only shows saved results.
 
+## File view controls (2026-12)
+
+Use Compact (C), chosen on 20 December. Mirror the viewer bar's icon style
+and group the controls in a single inset surface. Show a raised icon and
+label for the selected mode and icons for the others. Retain accessible
+names, tooltips and focus outlines when only the icons fit.
+
 ## Viewer bar and View menu (2026-12)
 
 **Chosen:** every file viewer gets one short bar and one menu (variant B of
