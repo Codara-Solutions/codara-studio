@@ -8,12 +8,7 @@
 //
 // Bundles src/main/git-commit-message.ts (or, with --split, the
 // git-split-commits planner) with the production prompt builder, sanitizer,
-// and Pi one-shot spawn (real subscription accounts from ~/.codara), stubbing
-// only the Electron shell (storage/app). Prints the generated message / plan
-// so prompt changes can be evaluated on real diffs instead of shipped blind.
-//
-// The app stores the OpenRouter key encrypted, which only Electron can read,
-// so an OpenRouter model needs the key in OPENROUTER_API_KEY.
+// and the active subscription CLI. Only use with diffs you can share.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -39,10 +34,7 @@ async function main() {
   const { repo, model, showPrompt, split } = parseArgs(process.argv.slice(2));
   const codaraHome = process.env.CODARA_HOME_DIR ?? path.join(os.homedir(), ".codarastudio");
   const settingsFile = path.join(codaraHome, "spark-settings.json");
-  const settings = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
-  if (model) settings.commitMessageModel = model;
-  delete settings.openRouterApiKeyEncrypted;
-  if (process.env.OPENROUTER_API_KEY) settings.openRouterApiKey = process.env.OPENROUTER_API_KEY;
+  const settings = { commitMessageModel: model || JSON.parse(fs.readFileSync(settingsFile, "utf8")).commitMessageModel || "auto" };
   console.error(`[preview] repo=${repo}`);
   console.error(`[preview] commitMessageModel=${settings.commitMessageModel ?? "auto"}`);
 
@@ -82,12 +74,6 @@ async function main() {
               path: "storage-stub",
               namespace: "stub",
             }));
-            // inline-ai pulls the whole OpenRouter client; only needed when
-            // commitMessageModel === "openrouter".
-            build.onResolve({ filter: /^\.\/inline-ai$/ }, () => ({
-              path: "inline-ai-stub",
-              namespace: "stub",
-            }));
             // pi-runtime-electron expects Electron; give the plain-node
             // equivalents (repo-pinned Pi runtime + current node binary).
             build.onResolve({ filter: /\.\/pi-runtime-electron$/ }, () => ({
@@ -97,10 +83,6 @@ async function main() {
             build.onLoad({ filter: /^storage-stub$/, namespace: "stub" }, () => ({
               loader: "js",
               contents: `module.exports = { loadSettings: async () => (${JSON.stringify(settings)}) };`,
-            }));
-            build.onLoad({ filter: /^inline-ai-stub$/, namespace: "stub" }, () => ({
-              loader: "js",
-              contents: `module.exports = { runInlineAiChatCompletion: async () => { throw new Error("openrouter path not supported in preview harness"); } };`,
             }));
             build.onLoad({ filter: /^pi-runtime-electron-stub$/, namespace: "stub" }, () => ({
               loader: "js",

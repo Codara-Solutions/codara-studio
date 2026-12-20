@@ -273,8 +273,19 @@ test("a native chat opens in its own tab beside a shell on compact screens", asy
   }
 });
 
-test("settings dialog saves default terminal, OpenRouter, commit, and inline settings", async () => {
+test("settings dialog saves default terminal, Git model and inline settings", async () => {
   const { root, userDataDir } = await prepareElectronWorkspace("spark-agent-settings-e2e-");
+  const agy = join(userDataDir, "agy");
+  await writeFile(agy, `#!/bin/sh
+case "$1" in
+  login) echo 'Signed in as test@example.com (Google OAuth).' ;;
+  models) printf 'gemini-next\\tGemini Next\\n' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+  await writeFile(join(userDataDir, "spark-settings.json"), JSON.stringify({
+    openRouterApiKey: "test-openrouter-key", openRouterModel: "test/settings-model",
+  }), { mode: 0o600 });
   const piAuthDir = join(userDataDir, "pi-agent");
   await mkdir(piAuthDir, { recursive: true });
   await writeFile(
@@ -323,8 +334,8 @@ test("settings dialog saves default terminal, OpenRouter, commit, and inline set
         SPARK_HOME_DIR: userDataDir,
         SPARK_SKIP_LEGACY_MIGRATION: "1",
         CODARA_E2E_SEED_TERMINAL: "0",
-        // The test saves an OpenRouter key. Keep the OS keychain out of it:
-        // the key stays in plain text, as on a system without encryption.
+        SPARK_E2E_BACKGROUND: "1",
+        CODARA_E2E_BIN_AGY: agy,
         CODARA_DISABLE_KEYCHAIN: "1",
       },
     });
@@ -416,13 +427,18 @@ test("settings dialog saves default terminal, OpenRouter, commit, and inline set
     await expect(shellOption).toBeVisible();
     await clickAttached(shellOption);
 
-    await clickAttached(page.getByRole("button", { name: "API and model" }));
-    await page.getByLabel("OPENROUTER API KEY").fill("test-openrouter-key");
-    await page.getByLabel("Inline edit and commit model").fill("test/settings-model");
-    await clickAttached(page.getByLabel("Commit message model"));
-    // The commit picker groups the available models by provider.
-    await clickAttached(page.getByRole("option", { name: "Claude Fable 5" }));
     await clickButton(page, "Save");
+    await expect(page.getByRole("dialog", { name: "Settings" })).toBeHidden();
+    await clickAttached(settingsButton);
+    await expect(settingsNav(page).getByText("API and model")).toHaveCount(0);
+    await clickAttached(settingsNav(page).getByRole("button", { name: "Git", exact: true }));
+    const picker = page.getByLabel("Commit message model");
+    await expect(picker).toBeEnabled({ timeout: 15_000 });
+    await clickAttached(picker);
+    await expect(page.getByRole("option", { name: /OpenRouter/ })).toHaveCount(0);
+    await clickAttached(page.getByRole("option", { name: "Gemini Next", exact: true }));
+    await expect(picker).toHaveText(/Gemini Next/);
+    await clickButton(page, "Done");
     await expect(page.getByRole("dialog", { name: "Settings" })).toBeHidden();
 
     const settings = JSON.parse(await readFile(join(userDataDir, "spark-settings.json"), "utf8")) as {
@@ -434,7 +450,7 @@ test("settings dialog saves default terminal, OpenRouter, commit, and inline set
     expect(settings.defaultShellId).toBeTruthy();
     expect(settings.openRouterApiKey).toBe("test-openrouter-key");
     expect(settings.openRouterModel).toBe("test/settings-model");
-    expect(settings.commitMessageModel).toBe("claude-fable-5");
+    expect(settings.commitMessageModel).toBe("antigravity:gemini-next");
 
     await expect
       .poll(async () => {

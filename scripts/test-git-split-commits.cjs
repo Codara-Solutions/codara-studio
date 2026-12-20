@@ -62,9 +62,9 @@ async function loadModules() {
   extractDiffSymbols = shared.extractDiffSymbols;
   orderSplitGroups = shared.orderSplitGroups;
   const mainMod = await bundle("src/main/git-split-commits.ts", {
-    stub: /orchestration\/pi-commit-one-shot|^\.\/storage$|^\.\/inline-ai$/,
+    stub: /git-draft|^\.\/storage$|^\.\/inline-ai$/,
     stubSource: `
-      export const runSessionlessPiCommitMessage = async () => { throw new Error("no model in tests"); };
+      export const runGitDraft = async () => { throw new Error("no model in tests"); };
       export const loadSettings = async () => ({ commitMessageModel: "auto", openRouterModel: "x" });
       export const runInlineAiChatCompletion = async () => ({ error: "no model in tests" });
     `,

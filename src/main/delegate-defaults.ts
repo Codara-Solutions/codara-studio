@@ -44,7 +44,7 @@ async function readConfig(path: string): Promise<Record<string, unknown>> {
   }
 }
 
-async function nativeHome(runtime: "claude" | "codex" | "grok"): Promise<string> {
+export async function nativeHome(runtime: "claude" | "codex" | "grok"): Promise<string> {
   const store = runtime === "claude" ? nativeClaudeProfileStore
     : runtime === "codex" ? nativeCodexProfileStore : nativeGrokProfileStore;
   // The launch resolver provisions directories and reconciles credentials.

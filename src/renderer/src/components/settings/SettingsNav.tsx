@@ -84,15 +84,6 @@ function NavIcon({ tab }: { tab: SettingsTab }) {
           <line x1="12.5" y1="15" x2="16.5" y2="15" />
         </svg>
       );
-    case "api":
-      return (
-        <svg {...common}>
-          <circle cx="8" cy="8" r="3.5" />
-          <path d="M10.5 10.5L20 20" />
-          <path d="M16 16l2-2" />
-          <path d="M18.5 18.5l2-2" />
-        </svg>
-      );
     case "agents":
       return (
         <svg {...common}>
