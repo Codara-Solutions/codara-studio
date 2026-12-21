@@ -71,6 +71,7 @@ test("on by default: the panel says when a limit runs out, and the Usage tab cha
 
     await page.keyboard.press("Escape");
     await openUsage(page);
+    await expect(page.getByRole("region", { name: "Account limits" })).toContainText("Likely to run out");
     await page.getByText("Forecast and weekly patterns", { exact: true }).click();
     const section = page.locator("[data-usage-forecast]");
     await expect(section).toBeVisible({ timeout: 20_000 });

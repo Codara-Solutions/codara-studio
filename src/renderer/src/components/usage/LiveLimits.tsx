@@ -29,7 +29,9 @@ export function LiveLimits({ overview, account, forecast, loading, error }: {
       hint: hairlineSentence(name, limit, now),
       used: limit.usedPercent,
       reset: limit.resetsAtMs,
-      forecast: limit.outlook.kind === "end" ? "Expected " + percentText(limit.outlook.endPercent) : null,
+      forecast: limit.outlook.kind === "out"
+        ? "Likely to run out " + formatClock(limit.outlook.atMs, now)
+        : limit.outlook.kind === "end" ? "Expected " + percentText(limit.outlook.endPercent) : null,
       risk: limit.risk,
     }];
   });
