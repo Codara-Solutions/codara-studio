@@ -74,6 +74,19 @@ async function main() {
     fs.writeFileSync(path.join(directory, "index.html"), '<!doctype html><html><head><link rel="stylesheet" href="view.css"><style>html,body,#root{width:100%;height:100%;margin:0}#root{display:flex}</style></head><body><div id="root"></div><script src="view.js"></script></body></html>');
     browser = await launchBrowser();
     const page = await browser.newPage({ viewport: { width: 1180, height: 800 } });
+    const holdFrames = () => page.evaluate(() => {
+      window.originalRaf = window.requestAnimationFrame;
+      window.heldFrames = [];
+      window.requestAnimationFrame = (callback) => {
+        window.heldFrames.push(callback);
+        return window.heldFrames.length;
+      };
+    });
+    const releaseFrames = () => page.evaluate(() => {
+      window.requestAnimationFrame = window.originalRaf;
+      for (const callback of window.heldFrames) callback(performance.now());
+      window.heldFrames = [];
+    });
     const errors = [];
     // Let Chromium resolve color-mix() before measuring text against its surface.
     const contrast = async (label, text, surface) => {
@@ -358,23 +371,12 @@ async function main() {
     await expect(page.locator('[data-cell="0:1"]')).toHaveText('applied by Enter');
     await page.locator('[data-cell="0:1"]').dblclick();
     await page.getByRole('textbox', { name: 'Edit selected cell' }).fill('focus race value');
-    await page.evaluate(() => {
-      window.csvOriginalRaf = window.requestAnimationFrame;
-      window.csvHeldFrames = [];
-      window.requestAnimationFrame = (callback) => {
-        window.csvHeldFrames.push(callback);
-        return window.csvHeldFrames.length;
-      };
-    });
+    await holdFrames();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('textbox', { name: 'Edit selected cell' })).toHaveCount(0);
     await page.keyboard.press('Enter');
     await expect(page.getByRole('textbox', { name: 'Edit selected cell' })).toBeFocused();
-    await page.evaluate(() => {
-      window.requestAnimationFrame = window.csvOriginalRaf;
-      for (const callback of window.csvHeldFrames) callback(performance.now());
-      window.csvHeldFrames = [];
-    });
+    await releaseFrames();
     await expect(page.getByRole('textbox', { name: 'Edit selected cell' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: 'Edit cell', exact: true })).toBeVisible();
@@ -609,12 +611,21 @@ async function main() {
       const box = value.getBoundingClientRect();
       return box.bottom <= value.parentElement.getBoundingClientRect().bottom && value.scrollHeight > value.clientHeight;
     }), 'large cell scrolls inside the inspector on a small screen');
+    // Finish navigating before the remounted list can measure the viewport.
+    await holdFrames();
     await chip.click();
     await page.setViewportSize({ width: 820, height: 490 });
     await surface.focus();
     for (let i = 0; i < 30; i++) await page.keyboard.press('ArrowDown');
+    await expect(surface.locator('.sheet-inspector strong')).toHaveText('H31');
+    await expect(surface.locator('tbody [data-cell]')).toHaveCount(0);
+    await releaseFrames();
     await expect(surface.locator('.sheet-selected')).toHaveAttribute('data-cell', '30:7');
     await expect(surface.locator('.sheet-selected')).toBeInViewport();
+    // Scrolling away should not pull the selected row back into view.
+    await surface.locator('[data-virtuoso-scroller]').evaluate(scroller => { scroller.scrollTop = 0; });
+    await expect(surface.locator('[data-cell="1:7"]')).toBeInViewport();
+    await expect(surface.locator('.sheet-inspector strong')).toHaveText('H31');
     await picker.selectOption('0');
     await expect(notes).toHaveCSS('width', '194px');
     await handle.dblclick();
