@@ -1256,11 +1256,7 @@ const api = {
     workCwds: (ids: string[]): Promise<Record<string, string | null>> => ipcRenderer.invoke("pty:workCwds", ids),
     /** Lets the Explorer show the folder the pane works in, when it is the one `named` (main checks). */
     showFolder: (paneId: string, named: string): Promise<PaneFolderAnswer> => ipcRenderer.invoke("fs:showPaneFolder", paneId, named),
-    onShellBusy: (handler: (change: { id: string; busy: boolean }) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, change: { id: string; busy: boolean }) => handler(change);
-      ipcRenderer.on("pty:shell-busy", listener);
-      return () => ipcRenderer.off("pty:shell-busy", listener);
-    },
+    onShellBusy: (handler: (change: { id: string; busy: boolean }) => void) => onPayload("pty:shell-busy", handler),
     pause: (id: string): Promise<void> => ipcRenderer.invoke("pty:pause", { id }),
     resume: (id: string, redraw = false): Promise<void> =>
       ipcRenderer.invoke("pty:resume", { id, redraw }),
