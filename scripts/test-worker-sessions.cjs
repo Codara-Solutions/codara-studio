@@ -645,6 +645,11 @@ async function main() {
     const snapshot = put(path.join(codex, "shell_snapshots", id + ".sh"));
     const threads = put(path.join(codex, "session_index.jsonl"), jsonl({ id }, { id: other }) + "unfinished");
     const prompts = put(path.join(codex, "history.jsonl"), jsonl({ session_id: id }, { session_id: other }));
+    let removing = 0;
+    await assert.rejects(() => deleteIndexedSessionFiles(record("codex", old), archive, () => {
+      throw new Error("Open");
+    }, () => removing++), /Open/);
+    assert.equal(removing, 0);
     await deleteIndexedSessionFiles(record("codex", old), archive, closed);
     assert.ok(!fs.existsSync(old) && !fs.existsSync(piece) && !fs.existsSync(snapshot) && fs.existsSync(keep));
     for (const list of [history, names, threads, prompts]) {
@@ -652,6 +657,21 @@ async function main() {
       assert.ok(!text.includes(id) && text.includes(other));
     }
     assert.ok(fs.readFileSync(threads, "utf8").endsWith("unfinished"));
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      // The second rollout cannot be unlinked after the first one is gone.
+      const partial = path.join(dir, "picker-codex-partial");
+      const locked = path.join(partial, "archived_sessions");
+      const first = put(path.join(partial, "sessions", `rollout-new-${id}.jsonl`), meta);
+      const second = put(path.join(locked, `rollout-old-${id}.jsonl`), meta);
+      fs.chmodSync(locked, 0o555);
+      try {
+        await assert.rejects(() => deleteIndexedSessionFiles(record("codex", first), path.join(partial, "sessions"), closed, () => removing++));
+      } finally {
+        fs.chmodSync(locked, 0o755);
+      }
+      assert.ok(!fs.existsSync(first) && fs.existsSync(second));
+      assert.equal(removing, 1);
+    }
     check("Picker deletion validates the selected files, erases history and preserves neighbors", true);
   }
 
