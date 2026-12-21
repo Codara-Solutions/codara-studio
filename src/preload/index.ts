@@ -1,3 +1,4 @@
+import { subscribe, subscribeSignal } from "./subscribe";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 import type { SqlitePreview } from "@shared/preview-kind";
 import type { ProjectAction, ProjectCatalog, ProjectDocuments, ProjectResult, TeamProject } from "@shared/project-catalog";
@@ -318,12 +319,6 @@ interface AgentSessionStartRecord {
   timestamp: string;
 }
 
-function onPayload<T>(channel: string, handler: (value: T) => void): () => void {
-  const listener = (_event: Electron.IpcRendererEvent, value: T) => handler(value);
-  ipcRenderer.on(channel, listener);
-  return () => ipcRenderer.off(channel, listener);
-}
-
 const api = {
   onboarding: {
     load: (): Promise<import("@shared/onboarding").OnboardingProgress> => ipcRenderer.invoke("onboarding:load"),
@@ -338,12 +333,12 @@ const api = {
     // Main-side clients such as the `cora` CLI can create a workspace while
     // the renderer is already open. Push the authoritative state immediately
     // so the new Cora session appears without requiring an app restart.
-    onChanged: (handler: (state: AppState) => void) => onPayload("state:changed", handler),
+    onChanged: subscribe<AppState>("state:changed"),
   },
   workspace: {
     // An agent created or removed a worktree through the Codara Studio MCP.
     // The rail itself follows state:changed; this only carries the toast.
-    onAgentEvent: (handler: (event: AgentWorktreeEvent) => void) => onPayload("workspace:agentEvent", handler),
+    onAgentEvent: subscribe<AgentWorktreeEvent>("workspace:agentEvent"),
   },
   settings: {
     load: (): Promise<AppSettings> => ipcRenderer.invoke("settings:load"),
@@ -390,11 +385,7 @@ const api = {
       input: NativeCliAccountProfileInput,
     ): Promise<NativeCliAccountDeleteResult> =>
       ipcRenderer.invoke("native-cli-accounts:delete", input),
-    onChanged: (handler: () => void): (() => void) => {
-      const listener = () => handler();
-      ipcRenderer.on("native-cli-accounts:changed", listener);
-      return () => ipcRenderer.off("native-cli-accounts:changed", listener);
-    },
+    onChanged: subscribeSignal("native-cli-accounts:changed"),
   },
   piSubscriptions: {
     status: (): Promise<PiSubscriptionOverview> => ipcRenderer.invoke("pi-subscriptions:status"),
@@ -441,8 +432,7 @@ const api = {
     // Re-sends this window's open sign-in as events; resolves to its request.
     resumeLogin: (): Promise<PiSubscriptionProfileLoginRequest | null> =>
       ipcRenderer.invoke("pi-subscriptions:resume-login"),
-    onEvent: (handler: (event: PiSubscriptionAuthEvent) => void) =>
-      onPayload("pi-subscriptions:event", handler),
+    onEvent: subscribe<PiSubscriptionAuthEvent>("pi-subscriptions:event"),
     installRuntime: (): Promise<PiSubscriptionOverview> =>
       ipcRenderer.invoke("pi-runtime:install"),
     usage: (force = false): Promise<PiUsageOverview> =>
@@ -455,8 +445,7 @@ const api = {
     // back to its curated rows instead of failing to render.
     catalog: (force = false): Promise<PiCatalogModel[]> =>
       ipcRenderer.invoke("pi-models:catalog", { force }).catch(() => []),
-    onRuntimeInstallEvent: (handler: (event: PiRuntimeInstallEvent) => void) =>
-      onPayload("pi-runtime:install-event", handler),
+    onRuntimeInstallEvent: subscribe<PiRuntimeInstallEvent>("pi-runtime:install-event"),
   },
   omp: {
     models: (): Promise<PiAutomationModel[]> => ipcRenderer.invoke("omp:models"),
@@ -607,7 +596,7 @@ const api = {
       key: K,
       value: AppPreferences[K],
     ): Promise<AppPreferences> => ipcRenderer.invoke("preferences:set", { key, value }),
-    onChanged: (handler: PreferencesChangeHandler): (() => void) => onPayload("preferences:changed", handler),
+    onChanged: subscribe<Parameters<PreferencesChangeHandler>[0]>("preferences:changed"),
   },
   // Renderer surface of the unified notifications pipeline: the two
   // renderer-side delivery channels (in-app toast + embedded sound clip),
@@ -615,9 +604,9 @@ const api = {
   // notification clicks for every kind), and the notification-center store.
   notifications: {
     actions: (cmd: ActionsCommand): Promise<ActionsWatch[]> => ipcRenderer.invoke("notify:actions", cmd),
-    onActionsChanged: (handler: () => void): (() => void) => onPayload("notify:actionsChanged", handler),
-    onInAppNotification: (handler: InAppNotificationHandler): (() => void) => onPayload("notification:in-app", handler),
-    onNotificationSound: (handler: NotificationSoundHandler): (() => void) => onPayload("notification:sound", handler),
+    onActionsChanged: subscribeSignal("notify:actionsChanged"),
+    onInAppNotification: subscribe<Parameters<InAppNotificationHandler>[0]>("notification:in-app"),
+    onNotificationSound: subscribe<Parameters<NotificationSoundHandler>[0]>("notification:sound"),
     // Where a clicked notification should navigate. Main sends this after
     // focusing the window (native-notification clicks); the renderer's
     // single routing listener dispatches on the target type. entryId is the
@@ -656,16 +645,7 @@ const api = {
     mute: (key: string, label: string, durationMs: number): Promise<void> =>
       ipcRenderer.invoke("notify:mute", { key, label, durationMs }),
     unmute: (key: string): Promise<void> => ipcRenderer.invoke("notify:unmute", key),
-    onCenterUpdated: (
-      handler: (summary: NotificationCenterSummary) => void,
-    ): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        summary: NotificationCenterSummary,
-      ) => handler(summary);
-      ipcRenderer.on("notify:center-updated", listener);
-      return () => ipcRenderer.off("notify:center-updated", listener);
-    },
+    onCenterUpdated: subscribe<NotificationCenterSummary>("notify:center-updated"),
   },
   shells: {
     list: (): Promise<ShellInfo[]> => ipcRenderer.invoke("shells:list"),
@@ -812,7 +792,7 @@ const api = {
     revealInOS: (path: string): Promise<void> => ipcRenderer.invoke("fs:revealInOS", path),
     // Opens the file in the system's app for its type; main refuses anything that could run.
     openInDefaultApp: (path: string): Promise<OpenInAppResult> => ipcRenderer.invoke("fs:openInDefaultApp", path),
-    onChanged: (handler: FsChangeHandler) => onPayload("fs:changed", handler),
+    onChanged: subscribe<Parameters<FsChangeHandler>[0]>("fs:changed"),
   },
   git: {
     status: (cwd: string): Promise<GitStatus> => ipcRenderer.invoke("git:status", cwd),
@@ -855,7 +835,7 @@ const api = {
     fetch: (cwd: string): Promise<GitOpResult> => ipcRenderer.invoke("git:fetch", cwd),
     // Main→renderer push: the background auto-fetcher moved remote refs for
     // the listed workspace roots (see git-auto-fetch.ts).
-    onRemoteUpdated: (handler: (payload: GitRemoteUpdatedPayload) => void) => onPayload("git:remote-updated", handler),
+    onRemoteUpdated: subscribe<GitRemoteUpdatedPayload>("git:remote-updated"),
     undoLastCommit: (cwd: string): Promise<GitOpResult> =>
       ipcRenderer.invoke("git:undoLastCommit", cwd),
     checkout: (cwd: string, ref: string): Promise<GitOpResult> =>
@@ -1104,8 +1084,7 @@ const api = {
     update: (
       input: RunBoardUpdateInput & { workspaceCwd?: string },
     ): Promise<RunBoardUpdateResult> => ipcRenderer.invoke("board:update", input),
-    onChanged: (handler: (payload: RunBoardChangedPayload) => void) =>
-      onPayload("board:changed", handler),
+    onChanged: subscribe<RunBoardChangedPayload>("board:changed"),
   },
   // Scheduler registry: cron-style jobs that enqueue autopilot runs on a
   // schedule. Channels registered in main (T4); backed by the scheduler
@@ -1182,7 +1161,7 @@ const api = {
       ipcRenderer.invoke("agent:deliver", request),
   },
   paneChat: {
-    onAnswer: (handler: (event: import("@shared/inline-answer").PaneAnswer) => void) => onPayload("paneChat:answer", handler),
+    onAnswer: subscribe<import("@shared/inline-answer").PaneAnswer>("paneChat:answer"),
     children: (target: PaneChatTarget): Promise<PaneChatChild[]> => ipcRenderer.invoke("paneChat:children", target),
     inspectChild: (target: PaneChatTarget, id: string): Promise<string[]> => ipcRenderer.invoke("paneChat:inspectChild", target, id),
     delegateDefaults: (runtime: PaneChatDelegate["runtime"]): Promise<Pick<PaneChatDelegate, "model" | "effort">> =>
@@ -1259,11 +1238,7 @@ const api = {
     workCwds: (ids: string[]): Promise<Record<string, string | null>> => ipcRenderer.invoke("pty:workCwds", ids),
     /** Lets the Explorer show the folder the pane works in, when it is the one `named` (main checks). */
     showFolder: (paneId: string, named: string): Promise<PaneFolderAnswer> => ipcRenderer.invoke("fs:showPaneFolder", paneId, named),
-    onShellBusy: (handler: (change: { id: string; busy: boolean }) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, change: { id: string; busy: boolean }) => handler(change);
-      ipcRenderer.on("pty:shell-busy", listener);
-      return () => ipcRenderer.off("pty:shell-busy", listener);
-    },
+    onShellBusy: subscribe<{ id: string; busy: boolean }>("pty:shell-busy"),
     pause: (id: string): Promise<void> => ipcRenderer.invoke("pty:pause", { id }),
     resume: (id: string, redraw = false): Promise<void> =>
       ipcRenderer.invoke("pty:resume", { id, redraw }),
@@ -1271,17 +1246,7 @@ const api = {
     ack: (id: string, bytes: number): void => {
       ipcRenderer.send("pty:ack", { id, bytes });
     },
-    onHostResume: (handler: HostResumeHandler): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        info: {
-          reason: "resume" | "unlock-screen" | "window-visible";
-          at: number;
-        },
-      ) => handler(info);
-      ipcRenderer.on("terminal:host-resumed", listener);
-      return () => ipcRenderer.off("terminal:host-resumed", listener);
-    },
+    onHostResume: subscribe<Parameters<HostResumeHandler>[0]>("terminal:host-resumed"),
     // Raw-tail-reattach variant of pause: drops main's renderer sink and
     // discards the pause/backlog state so the next spawn() replays the raw pty
     // tail into a fresh xterm (like a first attach). Used by ChatPanel's
@@ -1381,7 +1346,7 @@ const api = {
       ipcRenderer.invoke("agentSession:latestStart", { paneId }),
     // Live SessionStart events, fired as Claude sessions start / resume /
     // clear inside Codara panes. Returns an unsubscribe.
-    onStarted: (handler: (rec: AgentSessionStartRecord) => void) => onPayload("agentSession:started", handler),
+    onStarted: subscribe<AgentSessionStartRecord>("agentSession:started"),
   },
   terminalState: {
     /**
@@ -1423,32 +1388,14 @@ const api = {
     // Fires alongside every terminal-agent alert (regardless of channel
     // settings) so the workspace rail can mark the owning workspace as
     // needing attention until the user visits the pane's tab.
-    onAttention: (
-      handler: (payload: TerminalAgentAttentionPayload) => void,
-    ): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        payload: TerminalAgentAttentionPayload,
-      ) => handler(payload);
-      ipcRenderer.on("terminal-agent:attention", listener);
-      return () => ipcRenderer.off("terminal-agent:attention", listener);
-    },
+    onAttention: subscribe<TerminalAgentAttentionPayload>("terminal-agent:attention"),
     // Focus-independent live chip state from the main-process notifier. Fires
     // on every turn-boundary transition the notifier detects on the raw pty
     // stream — including while the pane is hidden, which is exactly when the
     // renderer's own visible-buffer poller is frozen and the chip would
     // otherwise stay stuck on "working". The renderer routes `state` onto the
     // matching leaf.worker.runtimeState (never minting a worker).
-    onState: (
-      handler: (payload: TerminalAgentStatePayload) => void,
-    ): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        payload: TerminalAgentStatePayload,
-      ) => handler(payload);
-      ipcRenderer.on("terminal-agent:state", listener);
-      return () => ipcRenderer.off("terminal-agent:state", listener);
-    },
+    onState: subscribe<TerminalAgentStatePayload>("terminal-agent:state"),
   },
   agentBoard: agentBoardApi,
   catchUp: catchUpApi,
@@ -1462,15 +1409,11 @@ const api = {
     // Hide the window to the system tray without quitting (close-to-tray).
     setTitleBarTheme: (theme: { color: string; symbolColor: string }): Promise<void> =>
       ipcRenderer.invoke("window:setTitleBarTheme", theme),
-    onStateChanged: (handler: WindowStateHandler) => onPayload("window:state-changed", handler),
+    onStateChanged: subscribe<Parameters<WindowStateHandler>[0]>("window:state-changed"),
     // Fired by the tray menu's "Open Automations" item and the global
     // CommandOrControl+Shift+A accelerator so the renderer can switch to the
     // Automations view. Returns an unsubscribe function.
-    onOpenAutomations: (handler: () => void): (() => void) => {
-      const listener = () => handler();
-      ipcRenderer.on("window:open-automations", listener);
-      return () => ipcRenderer.off("window:open-automations", listener);
-    },
+    onOpenAutomations: subscribeSignal("window:open-automations"),
     // Fired for the desktop command socket. The handler says whether the
     // command ran, which main relays to the caller outside Studio.
     onDesktopNewTerminal: (handler: () => boolean): (() => void) => {
@@ -1600,16 +1543,16 @@ const api = {
     answerAuthPrompt: (answer: RemoteAuthPromptAnswer): void => {
       ipcRenderer.send("remote:authPromptAnswer", answer);
     },
-    onAuthPrompt: (handler: (request: RemoteAuthPromptRequest) => void): (() => void) => onPayload("remote:authPrompt", handler),
-    onStatus: (handler: (status: RemoteConnectionStatus) => void): (() => void) => onPayload("remote:status", handler),
+    onAuthPrompt: subscribe<RemoteAuthPromptRequest>("remote:authPrompt"),
+    onStatus: subscribe<RemoteConnectionStatus>("remote:status"),
     // Which agent CLIs (claude/codex) are installed on the host — used to
     // hint before launching a remote agent terminal.
     answerHostKeyPrompt: (answer: HostKeyPromptAnswer): void => {
       ipcRenderer.send("remote:hostKeyPromptAnswer", answer);
     },
-    onHostKeyPrompt: (handler: (request: HostKeyPromptRequest) => void): (() => void) => onPayload("remote:hostKeyPrompt", handler),
+    onHostKeyPrompt: subscribe<HostKeyPromptRequest>("remote:hostKeyPrompt"),
     /** A prompt ended (answered here or in another window, cancelled, or timed out). */
-    onHostKeyPromptClosed: (handler: (requestId: string) => void): (() => void) => onPayload("remote:hostKeyPromptClosed", handler),
+    onHostKeyPromptClosed: subscribe<string>("remote:hostKeyPromptClosed"),
     /** Trusts the changed key only if it is still `fingerprint`, the one the user was shown. */
     trustChangedHostKey: (hostId: string, fingerprint: string): Promise<RemoteConnectionStatus> =>
       ipcRenderer.invoke("remote:trustChangedHostKey", hostId, fingerprint),
@@ -1651,8 +1594,8 @@ const api = {
     // decides. Nothing reaches the trust store without an approve.
     approvePairing: (): Promise<void> => ipcRenderer.invoke("remoteAccess:approvePairing"),
     denyPairing: (): Promise<void> => ipcRenderer.invoke("remoteAccess:denyPairing"),
-    onStatusChanged: (handler: (status: RemoteAccessStatus) => void): (() => void) => onPayload("remoteAccess:statusChanged", handler),
-    onPairingChanged: (handler: (state: RemotePairingState) => void): (() => void) => onPayload("remoteAccess:pairingChanged", handler),
+    onStatusChanged: subscribe<RemoteAccessStatus>("remoteAccess:statusChanged"),
+    onPairingChanged: subscribe<RemotePairingState>("remoteAccess:pairingChanged"),
   },
   // cora-preview MCP bridge: main forwards preview-tool requests here, the
   // renderer dispatches against the picked preview tab and sends a response
@@ -1721,7 +1664,7 @@ const api = {
     // Subscribe to electron-updater lifecycle events. The returned function
     // unsubscribes the listener; callers should invoke it in a useEffect
     // cleanup so the banner component doesn't leak listeners on remount.
-    onEvent: (handler: UpdaterEventHandler) => onPayload("updater:event", handler),
+    onEvent: subscribe<Parameters<UpdaterEventHandler>[0]>("updater:event"),
     // Triggered by the "Restart and install" button after the
     // update-downloaded event. Main quits and runs the installer, or first
     // waits while an agent is in the middle of a turn.

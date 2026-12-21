@@ -882,9 +882,19 @@ async function deleteSession(key: unknown, deps: SessionDeletion): Promise<strin
     assertClosed();
     const root = (await resolveSessionRoots(true)).find((candidate) =>
       candidate.agent === agent && isUnder(transcriptPath, candidate.dir));
-    if (!root) throw new Error("Could not verify the session folder.");
+    if (!root) throw new Error("Could not verify the session folder. Codara does not delete from a linked session folder.");
     const { deleteIndexedSessionFiles } = await import("../worker-sessions");
-    const warnings = await deleteIndexedSessionFiles(record, root.dir, assertClosed);
+    let removing = false;
+    let failure: { error: unknown } | null = null;
+    let warnings: string[] = [];
+    try {
+      warnings = await deleteIndexedSessionFiles(record, root.dir, assertClosed, () => { removing = true; });
+    } catch (error) {
+      if (!removing) throw error;
+      // Part of the session is gone: the index must not keep the rest as a
+      // copy the agent removed, and Studio's details go as they would have.
+      failure = { error };
+    }
     transferModule?.forgetTransfer(key);
     await restartPass(async () => {
       try {
@@ -902,6 +912,7 @@ async function deleteSession(key: unknown, deps: SessionDeletion): Promise<strin
       await reloadStats();
     });
     await deps.clearSaved(agent, sessionId).catch(() => warnings.push("Could not clear all Studio session details."));
+    if (failure) throw failure.error;
     return warnings;
   } finally {
     deletingSession = false;
