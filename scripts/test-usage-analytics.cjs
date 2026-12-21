@@ -413,9 +413,9 @@ async function main() {
     10,
   );
   eq(
-    "pricing: an unlisted point release falls back to its family's major version",
-    lookupUsagePrice("claude-opus-5-2", "claude").input,
-    5,
+    "pricing: an unlisted point release cannot borrow another version's price",
+    lookupUsagePrice("claude-opus-5-2", "claude"),
+    null,
   );
   eq(
     "pricing: a dated unlisted point release still resolves",
@@ -427,9 +427,9 @@ async function main() {
   eq("pricing: the claude-test fixture model prices at zero", lookupUsagePrice("claude-test", "claude").input, 0);
   eq("pricing: an unknown model stays unpriced", lookupUsagePrice("llama-9", "codex"), null);
   eq(
-    "pricing: a model without a cacheRead rate falls back to the input rate",
+    "pricing: GPT-5.5 has a published cache read rate",
     lookupUsagePrice("gpt-5.5", "codex").cacheRead,
-    1.25,
+    0.5,
   );
 
   const totals = {
@@ -449,9 +449,15 @@ async function main() {
     priceUsageRecord(lookupUsagePrice, "cora", "claude-opus-5", totals, 0.5).costUsd,
     0.5,
   );
-  const astra = priceUsageRecord(lookupUsagePrice, "codex", "gpt-6-astra", totals, null);
+  const astra = priceUsageRecord(lookupUsagePrice, "codex", "gpt-6-astra", {
+    uncachedInputTokens: 10_000,
+    cachedInputTokens: 10_000,
+    cacheCreationTokens: 10_000,
+    outputTokens: 10_000,
+    reasoningTokens: 0,
+  }, null);
   eq("pricing: Astra usage is priced instead of unpriced", astra.costSource, "priced");
-  near("pricing: Astra charges input, output, cache reads and writes", astra.costUsd, 73.5);
+  near("pricing: Astra charges input, output, cache reads and writes", astra.costUsd, 0.735);
   const priced = priceUsageRecord(lookupUsagePrice, "claude", "claude-opus-5", totals, null);
   eq("pricing: no reported cost falls to the table", priced.costSource, "priced");
   // 5 (input) + 0.5 (cache read) + 6.25 (cache write) + 25 (output).
@@ -591,8 +597,8 @@ async function main() {
     );
     near(
       "cache savings: a model without a write rate pays no premium",
-      cacheSavingsUsd(lookupUsagePrice, "codex", "gpt-5.6-sol", only({ cachedInputTokens: 1_000_000, cacheCreationTokens: 1_000_000 })),
-      4.5,
+      cacheSavingsUsd(lookupUsagePrice, "codex", "gpt-5.3-codex", only({ cachedInputTokens: 1_000_000, cacheCreationTokens: 1_000_000 })),
+      1.575,
     );
     eq("cache savings: an unpriced model saves nothing", cacheSavingsUsd(lookupUsagePrice, "claude", "opus", only({ cachedInputTokens: 5 })), 0);
     // A real-shaped Claude Code turn: almost nothing uncached, a sizeable write.
