@@ -5,14 +5,17 @@ import type { NotebookRunResult } from "@shared/notebook-execution";
 import { notebookWorker } from "./notebook-worker";
 
 function pythonExecutable(): string {
-  let candidates = ["/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3"];
+  let candidates = process.platform === "darwin"
+    ? ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"]
+    : ["/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3"];
   if (process.platform === "win32") {
     candidates = [];
     // python.org installs into one of these locations. Never search the
     // notebook directory, inherited PATH, or a kernelspec for executables.
     for (const root of [process.env.ProgramFiles, process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs", "Python")]) {
       if (!root || !existsSync(root)) continue;
-      for (const entry of readdirSync(root).filter(name => /^Python3\d+$/.test(name)).sort().reverse()) {
+      for (const entry of readdirSync(root).filter(name => /^Python3\d+$/.test(name))
+        .sort((a, b) => Number(b.slice(7)) - Number(a.slice(7)))) {
         candidates.push(join(root, entry, "python.exe"));
       }
     }

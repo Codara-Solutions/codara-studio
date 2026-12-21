@@ -67,6 +67,9 @@ async function main() {
     const error = await run("1 / 0");
     assert.equal(error.failed, true);
     assert.equal(error.outputs[0].ename, "ZeroDivisionError");
+    const broken = await run("class Broken(Exception):\n    def __str__(self): raise ValueError()\nraise Broken()");
+    assert.equal(broken.outputs[0].evalue, "Cannot format this exception");
+    assert.equal((await run("x")).outputs[0].data["text/plain"], "20");
     const large = await run("print('x' * 100000)");
     assert.ok(large.outputs[0].text.length <= 65536 && large.outputs[1].text.includes("truncated"));
     const sleeping = run("import time\ntime.sleep(10)");
