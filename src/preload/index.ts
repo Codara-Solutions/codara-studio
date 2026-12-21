@@ -389,11 +389,7 @@ const api = {
       input: NativeCliAccountProfileInput,
     ): Promise<NativeCliAccountDeleteResult> =>
       ipcRenderer.invoke("native-cli-accounts:delete", input),
-    onChanged: (handler: () => void): (() => void) => {
-      const listener = () => handler();
-      ipcRenderer.on("native-cli-accounts:changed", listener);
-      return () => ipcRenderer.off("native-cli-accounts:changed", listener);
-    },
+    onChanged: (handler: () => void) => onPayload("native-cli-accounts:changed", () => handler()),
   },
   piSubscriptions: {
     status: (): Promise<PiSubscriptionOverview> => ipcRenderer.invoke("pi-subscriptions:status"),
@@ -655,16 +651,7 @@ const api = {
     mute: (key: string, label: string, durationMs: number): Promise<void> =>
       ipcRenderer.invoke("notify:mute", { key, label, durationMs }),
     unmute: (key: string): Promise<void> => ipcRenderer.invoke("notify:unmute", key),
-    onCenterUpdated: (
-      handler: (summary: NotificationCenterSummary) => void,
-    ): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        summary: NotificationCenterSummary,
-      ) => handler(summary);
-      ipcRenderer.on("notify:center-updated", listener);
-      return () => ipcRenderer.off("notify:center-updated", listener);
-    },
+    onCenterUpdated: (handler: (summary: NotificationCenterSummary) => void) => onPayload("notify:center-updated", handler),
   },
   shells: {
     list: (): Promise<ShellInfo[]> => ipcRenderer.invoke("shells:list"),
@@ -1264,17 +1251,7 @@ const api = {
     ack: (id: string, bytes: number): void => {
       ipcRenderer.send("pty:ack", { id, bytes });
     },
-    onHostResume: (handler: HostResumeHandler): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        info: {
-          reason: "resume" | "unlock-screen" | "window-visible";
-          at: number;
-        },
-      ) => handler(info);
-      ipcRenderer.on("terminal:host-resumed", listener);
-      return () => ipcRenderer.off("terminal:host-resumed", listener);
-    },
+    onHostResume: (handler: HostResumeHandler) => onPayload("terminal:host-resumed", handler),
     // Raw-tail-reattach variant of pause: drops main's renderer sink and
     // discards the pause/backlog state so the next spawn() replays the raw pty
     // tail into a fresh xterm (like a first attach). Used by ChatPanel's
@@ -1416,32 +1393,14 @@ const api = {
     // Fires alongside every terminal-agent alert (regardless of channel
     // settings) so the workspace rail can mark the owning workspace as
     // needing attention until the user visits the pane's tab.
-    onAttention: (
-      handler: (payload: TerminalAgentAttentionPayload) => void,
-    ): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        payload: TerminalAgentAttentionPayload,
-      ) => handler(payload);
-      ipcRenderer.on("terminal-agent:attention", listener);
-      return () => ipcRenderer.off("terminal-agent:attention", listener);
-    },
+    onAttention: (handler: (payload: TerminalAgentAttentionPayload) => void) => onPayload("terminal-agent:attention", handler),
     // Focus-independent live chip state from the main-process notifier. Fires
     // on every turn-boundary transition the notifier detects on the raw pty
     // stream — including while the pane is hidden, which is exactly when the
     // renderer's own visible-buffer poller is frozen and the chip would
     // otherwise stay stuck on "working". The renderer routes `state` onto the
     // matching leaf.worker.runtimeState (never minting a worker).
-    onState: (
-      handler: (payload: TerminalAgentStatePayload) => void,
-    ): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        payload: TerminalAgentStatePayload,
-      ) => handler(payload);
-      ipcRenderer.on("terminal-agent:state", listener);
-      return () => ipcRenderer.off("terminal-agent:state", listener);
-    },
+    onState: (handler: (payload: TerminalAgentStatePayload) => void) => onPayload("terminal-agent:state", handler),
   },
   agentBoard: agentBoardApi,
   catchUp: catchUpApi,
@@ -1459,11 +1418,7 @@ const api = {
     // Fired by the tray menu's "Open Automations" item and the global
     // CommandOrControl+Shift+A accelerator so the renderer can switch to the
     // Automations view. Returns an unsubscribe function.
-    onOpenAutomations: (handler: () => void): (() => void) => {
-      const listener = () => handler();
-      ipcRenderer.on("window:open-automations", listener);
-      return () => ipcRenderer.off("window:open-automations", listener);
-    },
+    onOpenAutomations: (handler: () => void) => onPayload("window:open-automations", () => handler()),
     // Fired for the desktop command socket. The handler says whether the
     // command ran, which main relays to the caller outside Studio.
     onDesktopNewTerminal: (handler: () => boolean): (() => void) => {
