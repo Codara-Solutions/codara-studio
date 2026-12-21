@@ -347,12 +347,7 @@ const api = {
     // A paired phone can flip a global setting (fast mode) while the renderer
     // is open. Push the saved record so the composer bolt and App's settings
     // copy re-hydrate instead of reverting it on the next Settings save.
-    onChanged: (handler: (settings: AppSettings) => void): (() => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, settings: AppSettings) =>
-        handler(settings);
-      ipcRenderer.on("settings:changed", listener);
-      return () => ipcRenderer.off("settings:changed", listener);
-    },
+    onChanged: subscribe<AppSettings>("settings:changed"),
   },
   openRouter: {
     validate: (input: OpenRouterValidationInput): Promise<OpenRouterValidationResult> =>
