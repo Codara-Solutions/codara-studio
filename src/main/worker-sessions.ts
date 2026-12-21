@@ -782,6 +782,9 @@ async function rewriteSessionRecords(path: string, filter: (text: string) => str
     } finally {
       await handle.close();
     }
+    // An append landing between this check and the rename is lost. The CLIs
+    // take no lock Codara could share and the window is a few system calls
+    // wide, so that risk is accepted.
     const now = await fs.lstat(path);
     if (stat.ino !== now.ino || stat.size !== now.size || stat.mtimeMs !== now.mtimeMs) {
       throw new Error("Session history changed during deletion.");
@@ -909,11 +912,16 @@ async function codexSessionFiles(home: string, id: string): Promise<Map<string, 
   return files;
 }
 
-/** Only the search service supplies the root and record. No path comes from IPC. */
+/**
+ * Only the search service supplies the root and record. No path comes from IPC.
+ * `removing` runs before the first destructive step, so a caller can still
+ * forget a session whose removal later fails partway.
+ */
 export async function deleteIndexedSessionFiles(
   record: IndexSessionRecord,
   root: string,
   assertClosed: () => void,
+  removing: () => void = () => undefined,
 ): Promise<string[]> {
   const { agent, sessionId: id, transcriptPath: path } = record;
   if (!path || !isAbsolute(path) || path !== resolve(path) || agent === "antigravity" ||
@@ -938,6 +946,7 @@ export async function deleteIndexedSessionFiles(
     const files = await codexSessionFiles(home, id);
     if (files.get(path) !== record.fingerprint) throw new Error(staleSession);
     assertClosed();
+    removing();
     // The CLI also owns thread metadata in its local database. A missing
     // or older CLI must not prevent removing the verified files.
     if (await runCodexDelete(id, home).catch(() => true)) warnings.push("Codex may retain thread metadata.");
@@ -976,6 +985,7 @@ export async function deleteIndexedSessionFiles(
       }
     }
     assertClosed();
+    removing();
     await fs.rm(dir, { recursive: true });
     return warnings;
   }
@@ -987,6 +997,7 @@ export async function deleteIndexedSessionFiles(
     if (match?.[1] !== id || header?.type !== "session" || header.id !== id) throw new Error(staleSession);
     if (await fs.lstat(path + ".lock").catch(missing)) throw new Error("Close the locked session before deleting it.");
     assertClosed();
+    removing();
     await fs.unlink(path);
     return warnings;
   }
@@ -998,6 +1009,7 @@ export async function deleteIndexedSessionFiles(
   const names = join(folder, "sessions-index.json");
   await assertSafeClaudeStoragePath(home, names, { includeLeaf: true, leafType: "file" });
   assertClosed();
+  removing();
   await fs.unlink(path);
   await clean("Claude history or session files", () => removeClaudeCompanionState(id, home));
   await clean("Claude subagent files", () => removeIfPresent(join(folder, id)));

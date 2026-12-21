@@ -707,6 +707,15 @@ test("Notebook runs trusted cells in sequence and saves their outputs", async ()
     await notebook.getByRole("button", { name: "Run cell 3" }).click();
     await expect(notebook.getByTitle("Execution failed")).toBeVisible();
     await expect(notebook.locator(".jp-outputs .jp-error")).toContainText("NameError");
+    await notebook.locator('[data-cell="1"] .jp-input').click();
+    const input = notebook.locator(".cm-content");
+    await input.press("Control+a");
+    const replacement = "total = 1234567890";
+    await input.pressSequentially(replacement);
+    await input.press("Escape");
+    await expect(notebook.locator('[data-cell="1"]')).toBeFocused();
+    await page.keyboard.press("Control+s");
+    await expect.poll(async () => (await saved()).cells[1].source.replace(/\r?\n$/, "")).toBe(replacement);
   } finally {
     await app.close();
   }
