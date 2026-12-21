@@ -119,6 +119,18 @@ async function main() {
     assert.ok(nasty.includes("&lt;script&gt;"));
   });
 
+  // The page Codara serves itself drops an icon over its size limit without an
+  // error, so an oversized export would ship a sign-in page with no mark.
+  check("the app icon fits the limit of the page Codara serves itself", () => {
+    const limit = fs
+      .readFileSync(path.join(ROOT, "src", "main", "orchestration", "pi-oauth-callback-page.ts"), "utf8")
+      .match(/LOGO_MAX_BYTES = (\d+) \* 1024;/);
+    assert.ok(limit, "LOGO_MAX_BYTES not found in pi-oauth-callback-page.ts");
+    const maxBytes = Number(limit[1]) * 1024;
+    const { size } = fs.statSync(path.join(ROOT, "build", "icon.png"));
+    assert.ok(size > 0 && size <= maxBytes, `build/icon.png is ${size} bytes, the limit is ${maxBytes}`);
+  });
+
   // Every browser sign-in renders this one module, through the shared callback
   // server or (ChatGPT) directly; if one ever stopped, it would start showing
   // Pi's page again without any of the checks above noticing.
