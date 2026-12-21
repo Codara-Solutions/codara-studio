@@ -47,7 +47,7 @@ import {
   RESERVED_MCP_SERVER_NAMES,
   normalizePiMcpServersDetailed,
 } from "./orchestration/pi-mcp-config";
-import { AGENT_SESSION_RUNTIMES } from "@shared/agent-sessions";
+import { AGENT_SESSION_RUNTIMES } from "../shared/agent-sessions";
 import { piAgentDir } from "./pi-agent-dir";
 import { ompAgentDir } from "./omp-session-paths";
 import { outsideWriteCapability } from "./outside-write-guard";
