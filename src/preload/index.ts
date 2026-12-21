@@ -1253,30 +1253,15 @@ const api = {
     // tail into a fresh xterm (like a first attach). Used by ChatPanel's
     // backend terminal so a live Ink TUI reattaches cleanly instead of garbling.
     detach: (id: string): Promise<void> => ipcRenderer.invoke("pty:detach", { id }),
-    onData: (id: string, handler: PtyDataHandler): (() => void) => {
-      const channel = `pty:data:${id}`;
-      const listener = (_e: Electron.IpcRendererEvent, data: Uint8Array | string) => handler(data);
-      ipcRenderer.on(channel, listener);
-      return () => ipcRenderer.off(channel, listener);
-    },
+    onData: (id: string, handler: PtyDataHandler) => subscribe<Uint8Array | string>(`pty:data:${id}`)(handler),
     // Replay marker: main fires this right before pushing N bytes of REPLAYED
     // history down the data channel (raw-tail reattach frame, post-sleep
     // backlog drain). Subscribe alongside onData and count the announced bytes
     // off the next chunks to tell history from live output — the URL sniffer
     // must not read a dev-server banner from last week as a server that just
     // started. See announceReplay in src/main/pty-manager.ts.
-    onReplay: (id: string, handler: PtyReplayHandler): (() => void) => {
-      const channel = `pty:replay:${id}`;
-      const listener = (_e: Electron.IpcRendererEvent, info: { bytes: number }) => handler(info);
-      ipcRenderer.on(channel, listener);
-      return () => ipcRenderer.off(channel, listener);
-    },
-    onExit: (id: string, handler: PtyExitHandler): (() => void) => {
-      const channel = `pty:exit:${id}`;
-      const listener = (_e: Electron.IpcRendererEvent, info: PtyExitInfo) => handler(info);
-      ipcRenderer.on(channel, listener);
-      return () => ipcRenderer.off(channel, listener);
-    },
+    onReplay: (id: string, handler: PtyReplayHandler) => subscribe<{ bytes: number }>(`pty:replay:${id}`)(handler),
+    onExit: (id: string, handler: PtyExitHandler) => subscribe<PtyExitInfo>(`pty:exit:${id}`)(handler),
   },
   system: {
     resourceSnapshot: (options?: SystemResourceSnapshotOptions): Promise<SystemResourceSnapshot> =>
@@ -1461,11 +1446,7 @@ const api = {
     // should synchronously flush any state it wouldn't want to lose if the
     // process is torn down during sleep (terminal tab tree + scrollback).
     // Returns an unsubscribe function.
-    onCheckpoint: (handler: () => void): (() => void) => {
-      const listener = () => handler();
-      ipcRenderer.on("app:checkpoint", listener);
-      return () => ipcRenderer.off("app:checkpoint", listener);
-    },
+    onCheckpoint: subscribeSignal("app:checkpoint"),
     // Fired by main at the START of a quit (before-quit / window-all-closed),
     // BEFORE it kills the PTYs, so the renderer can mark teardown and stop
     // deactivating running agents' restore pointers as their shells die. Returns
