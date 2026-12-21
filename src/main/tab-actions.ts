@@ -2,9 +2,9 @@
 // rules are testable without Electron (scripts/test-tab-actions.cjs).
 //
 // Focus is free: it shows the user a tab, as clicking the link would. Close,
-// split and unsplit act at once on tabs the agent opened; any other tab, the
-// user's or another agent's, needs the user's Allow on a card that lists
-// exactly what changes. A link the user pasted is not that consent. Another
+// split and unsplit act at once on individual tabs the agent opened. Other
+// tabs and group closes that stop terminals need the user's Allow on a card
+// listing what changes. A link the user pasted is not that consent. Another
 // workspace is never touched without the cross-workspace grant the user gave
 // for terminals there, and an agent never closes the terminal it runs in.
 
@@ -52,8 +52,7 @@ export type TabActionDecision =
   | {
       kind: "act";
       tabIds: string[];
-      // Tabs the caller may not act on alone, with the card's rows; null
-      // when every tab is the caller's own.
+      // One row per affected tab, or null when the caller can act alone.
       approval: TabActionApprovalTab[] | null;
       skipped: Array<{ tabId: string; reason: string }>;
     };
@@ -77,12 +76,13 @@ async function ownsTab(member: TabActionMember, caller: TabActionCaller, deps: T
   return false;
 }
 
-function cardRow(member: TabActionMember, deps: TabActionDeps): TabActionApprovalTab {
+function cardRow(member: TabActionMember, deps: TabActionDeps, groupClose: boolean): TabActionApprovalTab {
   const agent = (member.paneIds ?? []).some((paneId) => deps.agentRunningIn(paneId));
+  const warning = agent ? "agent" : member.dirty ? "unsaved" : groupClose && member.kind === "terminal" ? "terminal" : null;
   return {
     title: member.title || member.kind,
     kind: member.kind,
-    ...(agent ? { warning: "agent" as const } : member.dirty ? { warning: "unsaved" as const } : {}),
+    ...(warning ? { warning } : {}),
   };
 }
 
@@ -145,9 +145,12 @@ export async function decideTabAction(
       reason: skipped.length > 0 ? `Nothing to ${action}: ${skipped.map((entry) => entry.reason).join("; ")}.` : `Nothing to ${action}.`,
     };
   }
+  // A parent can own every child. Neither ownership nor a saved grant
+  // authorizes stopping the whole group, even before a new agent reports.
+  const groupClose = action === "close" && target.kind === "group";
   let needsApproval = false;
   for (const member of acting) {
-    if (!(await ownsTab(member, caller, deps))) {
+    if ((groupClose && member.kind === "terminal") || !(await ownsTab(member, caller, deps))) {
       needsApproval = true;
       break;
     }
@@ -155,7 +158,7 @@ export async function decideTabAction(
   return {
     kind: "act",
     tabIds: acting.map((member) => member.tabId),
-    approval: needsApproval ? acting.map((member) => cardRow(member, deps)) : null,
+    approval: needsApproval ? acting.map((member) => cardRow(member, deps, groupClose)) : null,
     skipped,
   };
 }

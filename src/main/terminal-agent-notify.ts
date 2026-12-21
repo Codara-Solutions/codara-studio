@@ -37,7 +37,7 @@ import { nextWorkingSince, type TerminalAgentActivity } from "@shared/agent-boar
 import { agentStepText } from "@shared/agent-step";
 import { STUDIO_MAILBOX_LABEL } from "@shared/studio-message";
 import type { RuntimeState, TerminalAgentStatePayload } from "@shared/types";
-import type { AgentHibernationEvidence } from "@shared/agent-hibernation";
+import { judgeAgentEvidence, type AgentHibernationEvidence } from "@shared/agent-hibernation";
 import type { AgentSessionLive } from "@shared/agent-sessions";
 import type { RelayAnswerEvidence } from "@shared/session-relay";
 import type { PaneTranscript } from "./pane-transcript";
@@ -2235,6 +2235,23 @@ export function terminalAgentHibernationEvidence(paneId: string): AgentHibernati
       w.lastSubmitAt,
     ),
   };
+}
+
+// Idle also describes a fresh prompt. Bulk close needs an actual successful
+// turn end for this session, plus the same checks that protect sleeping agents.
+export function finishedAgentPanes(): string[] {
+  const finished: string[] = [];
+  for (const w of watchers.values()) {
+    const end = w.lastTurnEnd;
+    if (!w.runtime || w.agentProcGone || w.runtimeFromScreen || !end || end.failed ||
+        !end.origin || end.origin === "heuristic" || w.lastEmittedState !== "idle" ||
+        end.at < w.activity.sessionSince || end.at < w.lastTurnStartedAt ||
+        w.lastUserInputAt >= end.at || w.heldDone || !pty.hasSession(w.paneId)) continue;
+    if (judgeAgentEvidence(terminalAgentHibernationEvidence(w.paneId), w.runtime) === null) {
+      finished.push(w.paneId);
+    }
+  }
+  return finished;
 }
 
 // Snapshot foreground agent panes before app-level PTY teardown begins.

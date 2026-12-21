@@ -13,7 +13,7 @@ import { createSessionTitleCache } from "./agent-session-titles";
 import { readTranscriptTitles } from "./agent-sleep-summary";
 import { activeWindow } from "./notify/deliver";
 import * as pty from "./pty-manager";
-import { terminalAgentActivitySnapshot } from "./terminal-agent-notify";
+import { finishedAgentPanes, terminalAgentActivitySnapshot } from "./terminal-agent-notify";
 
 function accountProfileId(entry: TerminalAgentActivity): string | null {
   if (entry.runtime === "claude") return pty.nativeClaudeProfileId(entry.paneId) ?? null;
@@ -52,6 +52,7 @@ export function agentBoardActivity(): TerminalAgentActivity[] {
 
 export function registerAgentBoardIpc(handle: IpcHandle): void {
   handle("agentBoard:activity", async () => agentBoardActivity());
+  handle("agentBoard:finishedPanes", async () => finishedAgentPanes());
   onAgentBoardChanged(() => {
     const win = activeWindow();
     if (!win || win.webContents.isDestroyed()) return;
