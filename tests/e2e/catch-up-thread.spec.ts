@@ -1127,6 +1127,10 @@ test("Chat keeps its draft across view switches and shares the session transcrip
     await expect(add).toHaveAttribute("aria-expanded", "true");
     await expect(toolbar).toHaveCSS("opacity", "1");
     await page.keyboard.press("Escape");
+    await expect(add).not.toHaveAttribute("aria-expanded", "true");
+    await expect(add).toBeFocused();
+    await expect(toolbar).toHaveCSS("opacity", "1");
+    await add.blur();
     await faded();
     await add.focus();
     await page.keyboard.press("Tab");
@@ -1214,10 +1218,11 @@ test("Chat keeps its draft across view switches and shares the session transcrip
       await page.setViewportSize({ width, height: 850 });
       await expect(reply).toBeVisible();
       const bounds = await chat.evaluate((body) => ({
+        available: body.parentElement!.clientWidth,
         width: body.clientWidth, overflow: body.scrollWidth - body.clientWidth,
         prompt: body.querySelector(".pane-chat-prompt")!.getBoundingClientRect().width,
       }));
-      expect(bounds.width).toBeLessThanOrEqual(760);
+      expect(bounds.width).toBe(Math.min(860, bounds.available - 32));
       expect(bounds.prompt).toBeLessThanOrEqual(bounds.width * 0.8 + 1);
       expect(bounds.overflow).toBeLessThanOrEqual(1);
     }
