@@ -1,6 +1,6 @@
 import { test, expect, type ElectronApplication, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -629,6 +629,67 @@ test("Share as link: shown on Markdown and HTML, and its prompt sits above full 
     await expect.poll(fullscreenOn).toBe(true);
     await page.keyboard.press("Escape");
     await expect.poll(fullscreenOn).toBe(false);
+  } finally {
+    await app.close();
+  }
+});
+
+test("Notebook runs trusted cells in sequence and saves their outputs", async () => {
+  test.skip(process.platform !== "linux", "The fixture uses the system Python 3 interpreter.");
+  const fixture = JSON.stringify({
+    nbformat: 4, nbformat_minor: 4, metadata: { language_info: { name: "python" } },
+    cells: [
+      { cell_type: "markdown", source: "# Monthly hosting costs\n\nCompare plans for **3 servers** and 200 GB of storage.", metadata: {} },
+      ...["servers, storage = 3, 2\ncost = servers * 8 + storage * 4\nprint(cost)", "other = servers * 10 + storage * 2\nother"].map(source =>
+        ({ cell_type: "code", source, execution_count: null, metadata: {}, outputs: [] })),
+    ],
+  });
+  const { app, page, cwd, open } = await studio({ "hosting.ipynb": fixture });
+  try {
+    await app.evaluate(({ dialog }) => {
+      let accepted = false;
+      dialog.showMessageBox = ((...args: unknown[]) => {
+        if ((args.at(-1) as { title?: string }).title === "Run notebook code?") {
+          const response = accepted ? 1 : 0;
+          accepted = true;
+          return Promise.resolve({ response, checkboxChecked: false });
+        }
+        throw new Error("Unexpected dialog");
+      }) as typeof dialog.showMessageBox;
+    });
+    await open("hosting.ipynb");
+    const notebook = page.locator(".jp-host");
+    await expect(notebook.getByRole("heading")).toHaveText("Monthly hosting costs");
+    await expect(notebook.locator(".jp-outputs")).toHaveCount(0);
+    await notebook.getByRole("button", { name: "Run All" }).click();
+    await expect(notebook.getByRole("alert")).toContainText("cancelled");
+    await expect(notebook.locator(".jp-outputs")).toHaveCount(0);
+    await notebook.getByRole("button", { name: "Run All" }).click();
+    await expect(notebook.locator(".jp-outputs pre")).toHaveText(["32", "34"]);
+    await notebook.locator('[data-cell="1"]').focus();
+    await page.keyboard.press("Control+s");
+    const saved = async () => JSON.parse(await readFile(join(cwd, "hosting.ipynb"), "utf8"));
+    await expect.poll(async () => (await saved()).cells[2].execution_count).toBe(2);
+    expect((await saved()).cells[2].outputs[0].data["text/plain"]).toBe("34");
+    if (SHOTS) await notebook.screenshot({ path: join(SHOTS, "notebook.png") });
+    await page.getByRole("tab", { name: "hosting.ipynb" }).click({ button: "middle" });
+    await expect(notebook).toHaveCount(0);
+    await open("hosting.ipynb");
+    await expect(notebook.locator(".jp-outputs pre")).toHaveText(["32", "34"]);
+    await notebook.getByRole("button", { name: "Run cell 2" }).click();
+    await expect(notebook.getByRole("button", { name: "Reset Python" })).toBeVisible();
+    await notebook.getByRole("button", { name: "Reset Python" }).click();
+    await notebook.getByRole("button", { name: "Run cell 3" }).click();
+    await expect(notebook.locator(".jp-error")).toContainText("NameError");
+    await notebook.locator('[data-cell="1"] .jp-input').click();
+    const input = notebook.locator(".cm-content");
+    await input.press("Control+a");
+    const replacement = "total = 1234567890";
+    await input.pressSequentially(replacement);
+    await input.press("Escape");
+    await expect(notebook.locator('[data-cell="1"]')).toBeFocused();
+    await page.keyboard.press("Control+s");
+    await expect.poll(async () => (await saved()).cells[1].source.replace(/\r?\n$/, "")).toBe(replacement);
   } finally {
     await app.close();
   }

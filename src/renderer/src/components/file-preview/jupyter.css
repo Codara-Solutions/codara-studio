@@ -1,0 +1,65 @@
+.jp-host { color: var(--ink); background: var(--bg); font-family: var(--font-sans, system-ui); container-type: inline-size; }
+.jp-scroll { overflow: auto; flex: 1; min-height: 0; }
+.jp-page { padding: 28px clamp(14px, 2%, 36px) 25vh 8px; user-select: text; }
+.jp-page button, .jp-toolbar button {
+  display: inline-flex; gap: 5px; align-items: center; justify-content: center;
+  font: 500 12px var(--font-sans, system-ui); padding: 5px 8px; border: 0; white-space: nowrap;
+  border-radius: 5px; color: var(--ink-dim); background: transparent; cursor: pointer;
+}
+.jp-host button:enabled:hover { color: var(--ink); background: var(--panel-2); }
+.jp-host button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+.jp-host button:disabled { opacity: .38; cursor: default; }
+.jp-toolbar { display: flex; padding: 4px 10px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--rule-soft); }
+.jp-lang { padding: 0 8px; margin-left: auto; color: var(--muted); font-size: 12px; max-width: 150px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.jp-empty { margin: 20vh auto 20px; text-align: center; color: var(--muted); font-size: 14px; }
+.jp-cell { display: flex; position: relative; margin-bottom: 34px; outline: none; }
+.jp-cell[data-selected=true]::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; border-radius: 3px; background: var(--accent-text); }
+.jp-gutter { color: var(--muted); font: 11px/21px var(--font-mono, monospace); flex: 0 0 54px; text-align: center; padding: 6px 0 0; overflow-wrap: anywhere; min-width: 0; }
+.jp-body { flex: 1; min-width: 0; position: relative; }
+.jp-input, .jp-prose, .jp-page .jp-start { border-radius: 5px; padding: 14px 16px; }
+.jp-input, .jp-page .jp-start { border: 1px solid var(--rule); background: var(--panel); cursor: text; }
+.jp-page .jp-start { width: 100%; justify-content: start; color: var(--muted); white-space: normal; font: 13px/1.6 var(--font-mono, monospace); min-height: 60px; }
+.jp-cell[data-selected=true] :is(.jp-input, .jp-start), .jp-prose:has(.cm-editor) { border-color: var(--accent-edge); }
+.jp-prose:has(.cm-editor) { box-shadow: inset 0 0 0 1px var(--accent-edge); }
+.jp-host .cm-editor, .jp-host .cm-focused { background: transparent; outline: none; }
+.jp-host .cm-scroller, .jp-page pre { font: 13px/1.65 var(--font-mono, monospace); }
+.jp-host .cm-line, .jp-host .cm-content { padding: 0; }
+.jp-page pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.jp-actions, .jp-between { position: absolute; display: flex; align-items: center; opacity: 0; transition: opacity .12s; }
+.jp-actions { top: -15px; right: 12px; z-index: 1; border-radius: 7px; background: var(--panel); border: 1px solid var(--rule); padding: 1px; }
+.jp-actions button { min-width: 26px; height: 24px; padding: 0 6px; font-size: 14px; }
+.jp-between { inset: 100% 0 auto; justify-content: center; height: 32px; }
+.jp-between button { color: var(--muted); }
+.jp-cell:is(:hover, [data-selected=true], :focus-within) .jp-actions, .jp-between:is(:hover, :focus-within) { opacity: 1; }
+.jp-cell:not(:hover, [data-selected=true], :focus-within) .jp-actions { pointer-events: none; }
+.jp-actions button[title="Delete cell"]:hover { color: var(--danger); }
+@media (prefers-reduced-motion: reduce) { .jp-actions, .jp-between { transition: none; } }
+.jp-input :is(.hljs-keyword, .hljs-title) { color: var(--accent-text); }
+.jp-input :is(.hljs-number, .hljs-built_in) { color: var(--warn); }
+.jp-input .hljs-string { color: var(--ok); }
+.jp-input .hljs-comment { color: var(--muted); }
+.jp-outputs { overflow: auto; max-height: 55vh; margin: 10px 16px; color: var(--ink-dim); font-size: 13px; }
+.jp-outputs img { max-width: 100%; height: auto; }
+.jp-error, .jp-outputs .jp-error { color: var(--danger); }
+.jp-prose { font: 15px/1.65 var(--font-sans, system-ui); overflow-wrap: anywhere; }
+.jp-prose > :first-child { margin-top: 0; }
+.jp-prose > :last-child { margin-bottom: 0; }
+.jp-prose :is(h1, h2, h3) { line-height: 1.3; font-weight: 600; letter-spacing: -.025em; }
+.jp-prose :is(code, pre) { background: var(--panel); border-radius: 5px; padding: 2px 4px; }
+.jp-prose .jp-link { color: var(--accent-text); }
+.jp-prose table { display: block; overflow: auto; border-collapse: collapse; }
+.jp-prose :is(td, th) { padding: 4px 10px; border: 1px solid var(--rule); }
+@container (max-width: 500px) {
+  .jp-gutter { flex-basis: 38px; }
+  .jp-input, .jp-prose { padding-inline: 9px; }
+  .jp-actions { right: 4px; }
+  .jp-toolbar { padding-inline: 4px; }
+  .jp-lang { display: none; }
+}
+.jp-host .jp-run { display: flex; padding: 3px 6px; margin: auto; }
+.jp-host .jp-run:hover, .jp-run-all svg { color: var(--ok); }
+.jp-host .jp-stop, .jp-host > .jp-error { color: var(--danger); }
+.jp-host > .jp-error { padding: 8px 14px; font-size: 13px; overflow-wrap: anywhere; }
+.jp-host > .jp-error button { background: transparent; border: 0; color: inherit; }
+.jp-outputs .jp-clear { float: right; padding: 0 6px; font-size: 16px; opacity: 0; }
+.jp-outputs:hover .jp-clear, .jp-clear:focus-visible { opacity: 1; }

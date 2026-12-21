@@ -47,10 +47,20 @@ async function main() {
           import { createRoot } from "react-dom/client";
           import EditorPane from "./src/renderer/src/components/EditorPane";
           import { requestEditorReveal, requestedEditorMode } from "./src/renderer/src/components/editor-cm/reveal";
+          import { EditorView } from "@codemirror/view";
+          window.EditorView = EditorView;
           window.requestedMode = requestedEditorMode;
           window.showResult = path => requestEditorReveal(path, "preview");
           window.showSource = path => requestEditorReveal(path, { line: 1 });
+          window.runs = [];
           window.spark = {
+            notebook: {
+              run: async ({ code }) => ({
+                executionCount: window.runs.push(code), failed: code === "fail",
+                outputs: [{ output_type: "stream", name: "stdout", text: "Ran " + code }],
+              }),
+              stop: async () => {},
+            },
             preferences: {
               // Never answers: the pane only knows the choice it is handed.
               load: () => new Promise(() => {}),
@@ -147,6 +157,7 @@ async function main() {
     assert.equal((await seen()).preview, false, "the one-time preview leaves everyday opens unchanged");
 
     await exerciseWriting(page, openFile);
+    await exerciseNotebook(page, openFile);
     assert.deepEqual(errors, []);
     console.log("PASS editor open mode: a new pane opens Markdown and HTML straight in the chosen mode, with no flash of the other");
   } finally {
@@ -154,6 +165,101 @@ async function main() {
     fs.rmSync(directory, { recursive: true, force: true });
   }
 }
+async function exerciseNotebook(page, openFile) {
+  const load = async (path, text) => {
+    await page.evaluate(value => { window.fixture = value; window.saved = null; }, text);
+    await openFile(path, "edit");
+  };
+  const button = name => page.getByRole("button", { name, exact: true });
+  const cell = page.getByRole("textbox", { name: "Edit cell 1" });
+  await load("/workspace/empty.ipynb", "");
+  await expect(page.locator(".jp-start")).toBeVisible();
+  assert.equal(await page.evaluate(() => window.saved), null);
+  if (process.env.NOTEBOOK_SHOTS) await page.screenshot({ path: path.join(process.env.NOTEBOOK_SHOTS, "empty.png") });
+  await page.locator(".jp-start").click();
+  await cell.pressSequentially("print");
+  await cell.press("End");
+  await page.keyboard.insertText("(42)");
+  await cell.press("ControlOrMeta+s");
+  await expect.poll(() => page.evaluate(() => window.saved)).toContain("print(42)");
+  const first = await page.evaluate(() => JSON.parse(window.saved));
+  assert.equal(first.nbformat, 4);
+  assert.ok(first.cells[0].id);
+  assert.deepEqual(first.cells[0].outputs, []);
+  await page.locator(".jp-toolbar").getByText("Markdown").click();
+  const note = page.getByRole("textbox", { name: "Edit cell 2" });
+  await note.focus();
+  await page.keyboard.insertText("# Res");
+  // Shift+Enter in the same task as the typing, before React renders the new text.
+  const typeAndRun = (label, insert) => page.evaluate(([label, insert]) => {
+    const content = document.querySelector('[aria-label="' + label + '"]');
+    const view = window.EditorView.findFromDOM(content);
+    view.dispatch({ changes: { from: view.state.doc.length, insert } });
+    content.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true }));
+  }, [label, insert]);
+  await typeAndRun("Edit cell 2", "ults");
+  await expect(page.getByRole("heading", { name: "Results" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Edit cell 3" })).toBeFocused();
+  await typeAndRun("Edit cell 3", "print(3)");
+  await expect(page.getByRole("textbox", { name: "Edit cell 4" })).toBeFocused();
+  assert.deepEqual(await page.evaluate(() => window.runs.splice(0)), ["print(3)"]);
+  await expect(page.locator(".jp-outputs pre")).toHaveText("Ran print(3)");
+  await button("Undo").click();
+  await button("Source").click();
+  await expect(page.locator(".cm-content")).toContainText("# Results");
+  await expect(page.locator(".cm-content")).toContainText("print(3)");
+  await button("Notebook").click();
+  await expect(page.locator(".jp-input").first()).toContainText("print(42)");
+
+  const fixture = JSON.stringify({
+    nbformat: 4, nbformat_minor: 4, metadata: { language_info: { name: "python" }, precision: "PLACEHOLDER" },
+    cells: [
+      { cell_type: "markdown", source: ["# Sales\n", "Weekly **revenue**"], metadata: {} },
+      { cell_type: "code", source: "print(sum([3, 5]))", execution_count: 7, metadata: {}, outputs: [
+        { output_type: "stream", name: "stdout", text: ["8\n"] },
+        { output_type: "display_data", metadata: {}, data: { "text/html": "<iframe src='https://example.invalid'></iframe>", "text/plain": "Text alternative" } },
+      ] },
+      { cell_type: "raw", metadata: {}, source: "Notes for export" },
+    ],
+  }).replace('"PLACEHOLDER"', "9007199254740993");
+  await load("/workspace/data.IPYNB", fixture);
+  await expect(page.locator(".jp-prose strong")).toHaveText("revenue");
+  await expect(page.locator(".jp-outputs pre")).toHaveText(["8", "Text alternative"]);
+  await expect(page.locator(".jp-host iframe")).toHaveCount(0);
+  await expect(page.getByText("Notes for export")).toBeVisible();
+  if (process.env.NOTEBOOK_SHOTS) await page.screenshot({ path: path.join(process.env.NOTEBOOK_SHOTS, "filled.png") });
+  assert.deepEqual(await page.evaluate(() => window.runs), []);
+  await page.locator(".jp-input").first().click();
+  await note.press("ControlOrMeta+a");
+  await page.keyboard.insertText("print(8)");
+  await note.press("ControlOrMeta+s");
+  await expect.poll(() => page.evaluate(() => window.saved)).toBe(fixture.replace("print(sum([3, 5]))", "print(8)"));
+  await note.press("ControlOrMeta+Enter");
+  await expect(page.locator(".jp-outputs pre")).toHaveText("Ran print(8)");
+  await button("Clear output").click();
+  await expect(page.locator(".jp-outputs")).toHaveCount(0);
+  const selected = page.locator("[data-selected=true]");
+  await selected.getByTitle("Duplicate cell").click();
+  await expect(page.locator(".jp-cell")).toHaveCount(4);
+  await selected.getByTitle("Move cell down").click();
+  await expect(selected).toHaveAttribute("data-cell", "3");
+  await selected.getByTitle("Delete cell").click();
+  await expect(page.locator(".jp-cell")).toHaveCount(3);
+  await button("Undo").click();
+  await expect(page.locator(".jp-cell")).toHaveCount(4);
+  await selected.press("a");
+  await expect(page.locator(".jp-cell")).toHaveCount(5);
+  await page.keyboard.insertText("fail");
+  await button("Run All").click();
+  await expect(page.locator(".jp-outputs pre")).toHaveText(["Ran print(8)", "Ran fail"]);
+  assert.deepEqual(await page.evaluate(() => window.runs), ["print(8)", "print(8)", "fail"]);
+  await load("/workspace/broken.ipynb", '{"cells":');
+  await button("Open source").click();
+  await expect(page.locator(".cm-content")).toContainText('{"cells":');
+  assert.equal(await page.evaluate(() => window.saved), null);
+  console.log("PASS Jupyter notebook opening, cell edits, saved outputs, source and recovery");
+}
+
 async function exerciseWriting(page, openFile) {
   const fixture = [
     "---", "title: Original", "---", "", "# Guide", "",

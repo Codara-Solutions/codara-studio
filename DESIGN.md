@@ -2231,6 +2231,14 @@ or more. Only the lanes fell under them.
   the `ALLOWED` list at the top of the spec, each with its reason.
   `TEXT_EDGE_SHOTS` and `TEXT_EDGE_REPORT` write the pictures and every gap.
 
+## Jupyter file tabs (2026-12)
+
+Follow [VS Code notebooks](https://code.visualstudio.com/docs/datascience/jupyter-notebooks)
+for the cell layout and keyboard controls. Use the Studio theme by default,
+with Paper and Charcoal in View. Keep the run button and execution count in
+the gutter, results below their input, and cell actions on hover or focus.
+Render Markdown until editing starts. Opening a file only shows saved results.
+
 ## Viewer bar and View menu (2026-12)
 
 **Chosen:** every file viewer gets one short bar and one menu (variant B of

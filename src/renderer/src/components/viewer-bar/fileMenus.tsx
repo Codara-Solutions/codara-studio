@@ -17,7 +17,7 @@ import type { ViewerZoomHandle } from "./viewerControls";
 // Markdown tab Copy as rich text. An HTML preview adds Phone, tablet and
 // desktop, the browser pane's sizes view on the file.
 
-export type FileMenuKind = "markdown" | "html" | "code";
+export type FileMenuKind = "markdown" | "html" | "code" | "notebook";
 
 /** The editor's keys for full screen and Go to line (its keymap in EditorPane). */
 const EDITOR_FULLSCREEN_CHORD: Chord = { ctrl: false, meta: false, alt: false, shift: false, key: "F11" };
@@ -121,7 +121,7 @@ export function backgroundRow(choice: BackgroundChoice): MenuItemRow {
     ),
     label: "Background",
     value: labels[choice.value],
-    title: "Use this background for all Markdown, CSV and spreadsheet previews",
+    title: "Change the reading background",
     options: READER_BACKGROUNDS.map(id => ({
       id, label: labels[id], selected: id === choice.value, onSelect: () => choice.set(id),
     })),
@@ -156,7 +156,7 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
       })),
     });
   }
-  if (kind === "markdown" && input.preview && input.background) {
+  if ((kind === "markdown" || kind === "notebook") && input.preview && input.background) {
     view.push(backgroundRow(input.background));
   }
   if (kind === "markdown" && input.preview && input.outline != null) {

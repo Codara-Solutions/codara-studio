@@ -2,12 +2,13 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSy
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import type { FsEntry, GitFileStatus, GitStatus } from "@shared/types";
 import { statusColor, statusGlyph } from "./git/git-ui";
-import { ChevronIcon } from "./icons";
+import { ChevronIcon, CloseIcon } from "./icons";
 import type { ProjectDocuments } from "@shared/project-catalog";
 import { WorkspaceIconGlyph } from "./workspace-icons";
 import FileNodeIcon from "./file-icons/LazyFileNodeIcon";
 import { InlineInput } from "./file-icons/InlineInput";
 import { basename, dirname } from "../path-utils";
+import { unwrapIpcError } from "../lib/ipc-error";
 import { pathToFileUrl } from "../lib/pathToFileUrl";
 import { isRemotePath } from "@shared/remote";
 import {
@@ -384,7 +385,17 @@ export default function FileTree({
     moveSources: string[];
     folderNames: string[];
   } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorNotice] = useState<{ message: string } | null>(null);
+  const setError = useCallback((reason: unknown, createName?: string) => {
+    const message = reason == null ? "" : unwrapIpcError(reason);
+    setErrorNotice(message ? {
+      message: createName && message.startsWith("EEXIST:") ? `${createName} already exists.` : message,
+    } : null);
+  }, []);
+  const dismissError = useCallback(() => setErrorNotice(null), []);
+  useEffect(() => {
+    dismissError();
+  }, [cwd, collapsed, dismissError]);
   const [, force] = useState(0);
   const rootRef = useRef(root);
   rootRef.current = root;
@@ -853,7 +864,7 @@ export default function FileTree({
         await refreshDir(create.parentPath);
         setError(null);
       } catch (err) {
-        setError((err as Error).message);
+        setError(err, trimmed);
       } finally {
         setPendingCreate(null);
       }
@@ -1810,37 +1821,7 @@ export default function FileTree({
       {!collapsed && (
         <>
       {topRow}
-      {error && (
-        <div
-          role="alert"
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 2,
-            padding: "6px 16px",
-            margin: "4px 8px",
-            borderRadius: 6,
-            background: "var(--danger-soft)",
-            boxShadow: "inset 0 0 0 1px color-mix(in oklch, var(--danger) 32%, transparent)",
-          }}
-        >
-          <span
-            style={{
-              fontFamily: "var(--font-sans)",
-              fontSize: 9,
-              fontWeight: 700,
-              letterSpacing: "0.14em",
-              textTransform: "uppercase",
-              color: "var(--danger)",
-            }}
-          >
-            Error
-          </span>
-          <span style={{ color: "var(--danger)", fontSize: 11, wordBreak: "break-word" }}>
-            {error}
-          </span>
-        </div>
-      )}
+      {error && <ExplorerError notice={error} onDismiss={dismissError} />}
       {/*
         The visible-row list is virtualized with `react-virtuoso` (same
         pattern as SearchPanel.tsx), so only on-screen rows mount. Rows have
@@ -3233,6 +3214,48 @@ function workspaceRelativePath(cwd: string, path: string): string {
     return normPath.slice(normCwd.length + 1);
   }
   return normPath;
+}
+
+function ExplorerError({
+  notice,
+  onDismiss,
+}: {
+  notice: { message: string };
+  onDismiss: () => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (hovered || focused) return;
+    const timer = window.setTimeout(onDismiss, 6000);
+    return () => window.clearTimeout(timer);
+  }, [notice, hovered, focused, onDismiss]);
+
+  return (
+    <div
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 6,
+        padding: "6px 8px",
+        margin: "4px 8px",
+        borderRadius: 6,
+        background: "var(--danger-soft)",
+        boxShadow: "inset 0 0 0 1px color-mix(in oklch, var(--danger) 32%, transparent)",
+      }}
+    >
+      <span role="alert" style={{ flex: 1, color: "var(--danger)", fontSize: 11, overflowWrap: "anywhere" }}>
+        {notice.message}
+      </span>
+      <HeaderIconButton title="Dismiss Explorer error" onClick={onDismiss}>
+        <CloseIcon size={12} />
+      </HeaderIconButton>
+    </div>
+  );
 }
 
 function HeaderIconButton({
