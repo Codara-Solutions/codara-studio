@@ -285,6 +285,7 @@ test("spreadsheet: Freeze top row keeps the first row in view, across a tab and 
       "Zoom 100%, reset",
       "Zoom in",
       "Freeze top row",
+      "Background, Paper",
       "Full screen",
       "Copy as Markdown table, First 1,000 rows",
       "Copy path",

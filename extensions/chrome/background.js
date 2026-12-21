@@ -295,8 +295,13 @@ async function attachFor(requestedTabId, link) {
 async function relayCommand(request, link) {
   const child = childSessionError(request);
   if (child) throw new Error(child);
-  const tab = await usableTab(request.tabId);
   const method = String(request.method ?? "");
+  if (method === "DOM.setFileInputFiles" && !(await chrome.extension.isAllowedFileSchemeAccess())) {
+    throw new Error(
+      'To attach local files, right-click the Codara Studio extension, choose Manage Extension and turn on "Allow access to file URLs". Share the tab again after the extension reloads.',
+    );
+  }
+  const tab = await usableTab(request.tabId);
   const permission = cdpPermission(method);
   if (permission === "never") throw new Error(`${method} is not available on tabs of your own browser.`);
   if (permission === "storage" && !state.storageTabs.includes(tab.id)) {

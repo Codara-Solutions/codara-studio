@@ -55,7 +55,8 @@ export function updateTransfer(read: Source): Promise<void> | undefined {
   return updating;
 }
 
-export function forgetTransfer() {
+export function forgetTransfer(key?: string) {
+  if (key && following?.status.key !== key) return;
   generation++;
   following = undefined;
 }

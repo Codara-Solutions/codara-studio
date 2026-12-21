@@ -489,6 +489,25 @@ function tempDir() {
     assert.equal(reopened.holdsPane(rec.paneId), false);
     await reopened.flush();
   }
+  {
+    const dir = tempDir();
+    const deps = { dir, now: () => T0, live: () => null };
+    const saved = new sessions.AgentSessions(deps);
+    await saved.load();
+    const brief = await saved.writeBrief("as-1", "discard brief");
+    await saved.add(record({ nativeSessionId: "gone", finalMessage: "discard answer", closedAt: T0 }));
+    await saved.add(record({ id: "as-2", runtime: "codex", nativeSessionId: "gone" }));
+    await saved.add(record({ id: "as-3", nativeSessionId: "child", parent: { runtime: "claude", sessionId: "gone" } }));
+    await saved.forgetConversation("claude", "gone");
+    assert.equal(fs.existsSync(brief), false);
+    assert.ok(!fs.readFileSync(path.join(dir, sessions.AGENT_SESSIONS_FILE), "utf8").includes("discard answer"));
+    const reopened = new sessions.AgentSessions(deps);
+    await reopened.load();
+    assert.equal(reopened.get("as-1"), null);
+    assert.equal(reopened.get("as-2").nativeSessionId, "gone");
+    assert.equal(reopened.get("as-3").nativeSessionId, "child");
+    assert.equal(reopened.get("as-3").parent, undefined);
+  }
   const storeDir = tempDir();
   let panes = new Map();
   let now = T0;

@@ -130,7 +130,8 @@ import {
   resolveFrozenNativeGrokProfile,
   resolveNewNativeGrokProfile,
 } from "./orchestration/native-grok-profile-runtime";
-import { latestSessionStart } from "./agent-session-registry";
+import { agentSessions } from "./agent-session-store";
+import { forgetSessionStart, latestSessionStart } from "./agent-session-registry";
 import { findOmpSessionFile } from "./omp-session-tracker";
 import { findPiSessionFile } from "./pi-session-tracker";
 import { parseManualAgentStartupCommand, startupCommandRunsUserAgent } from "./manual-agent-startup";
@@ -192,8 +193,8 @@ import {
   terminalPanePlacement,
   type TerminalNotifyPaneEntry,
 } from "./terminal-agent-notify";
-import { registerAgentBoardIpc } from "./agent-board";
-import { catchUpInput, catchUpRevision, forgetCatchUpPane, provideCatchUpMessages, registerCatchUpIpc, syncCatchUpPanes } from "./catch-up-ipc";
+import { agentBoardActivity, registerAgentBoardIpc } from "./agent-board";
+import { catchUpInput, catchUpRevision, forgetCatchUpPane, forgetCatchUpSession, provideCatchUpMessages, registerCatchUpIpc, syncCatchUpPanes } from "./catch-up-ipc";
 import { registerSessionRelayIpc } from "./session-relay";
 import type {
   InlineAiCompletionRequest,
@@ -3992,6 +3993,10 @@ export function registerIpc(): void {
     return BrowserWindow.fromWebContents(e.sender)?.isMaximized() ?? false;
   });
 
+  handle("window:isFullScreen", async (e): Promise<boolean> => {
+    return BrowserWindow.fromWebContents(e.sender)?.isFullScreen() ?? false;
+  });
+
   handle("window:close", async (e): Promise<void> => {
     BrowserWindow.fromWebContents(e.sender)?.close();
   });
@@ -4447,7 +4452,21 @@ export function registerIpc(): void {
   registerFeatureTipsIpc(handle);
   registerPortForwardIpc(handle);
   registerShareIpc(handle);
-  registerSessionSearchIpc(handle);
+  registerSessionSearchIpc(handle, {
+    assertClosed(agent, id) {
+      if (agentBoardActivity().some((pane) => pane.runtime === agent && pane.conversationId === id)) {
+        throw new Error("Close this session’s tab before deleting it.");
+      }
+    },
+    async clearSaved(agent, id) {
+      const results = await Promise.allSettled([
+        forgetSessionStart(agent, id),
+        agentSessions().forgetConversation(agent, id),
+        Promise.resolve().then(() => forgetCatchUpSession(agent, id)),
+      ]);
+      if (results.some((result) => result.status === "rejected")) throw new Error("Session cleanup incomplete.");
+    },
+  });
   registerFeedbackIpc(handle);
 }
 

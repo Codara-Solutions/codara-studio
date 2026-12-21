@@ -55,8 +55,7 @@ async function writeClaudeSession(
   lines.push({ type: "ai-title", aiTitle: title });
   const dir = join(fixture.homeDir, ".claude", "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
   await mkdir(dir, { recursive: true });
-  // Settings' session list, which delete goes through, only trusts sessions the
-  // prompt history names. The old prototype stays out, to cover one it cannot delete.
+  // A deleted workspace can still have an indexed file without prompt history.
   if (cwd === fixture.workspaceDir) {
     await appendFile(
       join(fixture.homeDir, ".claude", "history.jsonl"),
@@ -286,7 +285,7 @@ process.stdin.on("data", bytes => log(bytes.toString()));
     CODARA_E2E_SEED_TERMINAL: "0",
     CODARA_E2E_BIN_CODEX: codex,
     CODARA_E2E_BIN_CLAUDE: join(fixture.binDir, "claude"),
-    SPARK_DISABLE_RUNTIMES: "grok,pi,antigravity",
+    SPARK_DISABLE_RUNTIMES: "grok,pi,antigravity,omp",
   });
   try {
     await page.setViewportSize({ width: 1400, height: 875 });
@@ -694,7 +693,7 @@ test("one box finds sessions by name and by what either side said, and a new nam
     await showAll(picker);
     const search = picker.getByRole("combobox");
     await expect(picker.getByRole("group", { name: "Agent" }).locator("button[aria-pressed]")).toHaveText([
-      "Claude", "Codex", "Grok", "Pi", "Antigravity",
+      "Claude", "Codex", "Grok", "Pi", "Antigravity", "Oh My Pi",
     ]);
     const detail = picker.getByTestId("session-picker-detail");
     const matches = picker.getByTestId("session-picker-matches");
@@ -832,17 +831,19 @@ test("resume, fork, pin, delete and a session whose folder is gone", async () =>
     await expect(transcript).toHaveCount(0);
     await expect(picker).toBeVisible();
 
-    // A session delete cannot reach says so, without asking first.
-    await picker.getByRole("button", { name: "More actions" }).click();
-    await page.getByRole("menuitem", { name: "Delete…" }).click();
-    await expect(picker.getByRole("status")).toContainText("can't be deleted from here");
-    await expect(picker.getByTestId("session-picker-confirm-delete")).toHaveCount(0);
-
-    // Delete asks first, and Cancel keeps it.
-    await row(picker, IDS.login).click();
-    await picker.getByRole("button", { name: "More actions" }).click();
-    await page.getByRole("menuitem", { name: "Delete…" }).click();
+    // A transcript absent from Settings and whose workspace is gone can
+    // still be removed directly in the picker.
+    const remove = picker.getByRole("button", { name: "Delete…", exact: true });
+    await remove.click();
     const confirm = picker.getByTestId("session-picker-confirm-delete");
+    await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await expect(confirm).toContainText("cannot be undone");
+    await confirm.getByRole("button", { name: "Delete permanently" }).click();
+    await expect(row(picker, IDS.gone)).toHaveCount(0, { timeout: 15_000 });
+
+    // Cancel keeps the selected session.
+    await row(picker, IDS.login).click();
+    await remove.click();
     await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(confirm).toHaveCount(0);
@@ -850,9 +851,8 @@ test("resume, fork, pin, delete and a session whose folder is gone", async () =>
     await expect(row(picker, IDS.login)).toBeVisible();
     const loginFile = join(fixture.homeDir, ".claude", "projects", fixture.workspaceDir.replace(/[^a-zA-Z0-9]/g, "-"), `${IDS.login}.jsonl`);
     await stat(loginFile);
-    await picker.getByRole("button", { name: "More actions" }).click();
-    await page.getByRole("menuitem", { name: "Delete…" }).click();
-    await confirm.getByRole("button", { name: "Delete" }).click();
+    await remove.click();
+    await confirm.getByRole("button", { name: "Delete permanently" }).click();
     await expect(picker.getByRole("status")).toContainText("Session deleted", { timeout: 15_000 });
     await expect(row(picker, IDS.login)).toHaveCount(0, { timeout: 15_000 });
     await expect(stat(loginFile)).rejects.toThrow();
@@ -879,6 +879,7 @@ test("resume, fork, pin, delete and a session whose folder is gone", async () =>
     picker = await openWithChord(page);
     await picker.getByRole("combobox").fill("invoice totals");
     await expect(picker.getByRole("button", { name: /^Go to its tab/ })).toBeVisible({ timeout: 15_000 });
+    await expect(picker.getByRole("button", { name: "Delete…", exact: true })).toBeDisabled();
     await expect(picker.getByRole("button", { name: "Split here" })).toHaveCount(0);
     await page.keyboard.press("Enter");
     await expect(picker).toHaveCount(0);
@@ -977,7 +978,8 @@ test("a session the agent removed stays as a kept copy: found, marked, read, nev
     await picker.getByRole("button", { name: "More actions" }).click();
     await expect(page.getByRole("menuitem", { name: "Reveal transcript" })).toHaveCount(0);
     await expect(page.getByRole("menuitem", { name: "Delete…" })).toHaveCount(0);
-    await page.getByRole("menuitem", { name: "Forget kept copy…" }).click();
+    await page.keyboard.press("Escape");
+    await picker.getByRole("button", { name: "Forget kept copy…" }).click();
     const confirm = picker.getByTestId("session-picker-confirm-forget");
     await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
     await confirm.getByRole("button", { name: "Forget" }).click();
@@ -1058,7 +1060,33 @@ test("an encrypted handoff survives shutdown and becomes an unsent draft on a di
   }
 });
 
-test("moving on while delete checks a session never aims the confirm at the wrong one", async () => {
+test("deleting an OMP session preserves a Pi session with the same id", async () => {
+  const fixture = await prepareFixture();
+  const id = "ffffffff-6666-4666-8666-666666666666";
+  const path = (agent: string) => join(fixture.homeDir, agent, "agent", "sessions", "--sample-shop--");
+  const file = (agent: string) => join(path(agent), "2026-08-03T12-00-00-000Z_" + id + ".jsonl");
+  let app: ElectronApplication | null = null;
+  try {
+    await writePiSession(fixture, id, "Test one", "First answer", 2);
+    await mkdir(path(".omp"), { recursive: true });
+    await writeFile(file(".omp"), await readFile(file(".pi")));
+    const launched = await launch(fixture, { PI_CODING_AGENT_DIR: "", OMP_PROFILE: "", PI_CONFIG_DIR: "" });
+    app = launched.app;
+    const picker = await openWithChord(launched.page);
+    await row(picker, id, "omp").click({ timeout: 30_000 });
+    await picker.getByRole("button", { name: "Delete…", exact: true }).click();
+    await picker.getByRole("button", { name: "Delete permanently" }).click();
+    await expect(row(picker, id, "omp")).toHaveCount(0, { timeout: 15_000 });
+    await expect(stat(file(".omp"))).rejects.toThrow();
+    await expect(row(picker, id, "pi")).toBeVisible();
+    await stat(file(".pi"));
+  } finally {
+    await app?.close().catch(() => undefined);
+    await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
+test("moving to another session cancels the delete confirmation", async () => {
   test.setTimeout(120_000);
   const fixture = await prepareFixture();
   let app: ElectronApplication | null = null;
@@ -1070,29 +1098,16 @@ test("moving on while delete checks a session never aims the confirm at the wron
     const picker = await openWithChord(page);
     await showAll(picker);
 
-    // The check answers slowly, and it answers for the session it was asked about.
     const cwd = fixture.workspaceDir;
     const loginFile = join(fixture.homeDir, ".claude", "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${IDS.login}.jsonl`);
-    await app.evaluate(
-      ({ ipcMain }, summary) => {
-        ipcMain.removeHandler("agentSession:listAll");
-        ipcMain.handle("agentSession:listAll", async () => {
-          await new Promise((done) => setTimeout(done, 1_000));
-          return [summary];
-        });
-      },
-      { runtime: "claude", sessionId: IDS.login, cwd, transcriptPath: loginFile, title: "Login page copy", updatedAt: at(0) },
-    );
-
     await row(picker, IDS.login).click();
-    await picker.getByRole("button", { name: "More actions" }).click();
-    await page.getByRole("menuitem", { name: "Delete…" }).click();
+    await picker.getByRole("button", { name: "Delete…", exact: true }).click();
+    await expect(picker.getByTestId("session-picker-confirm-delete")).toBeVisible();
     await row(picker, IDS.theme).click();
     await expect(picker.getByTestId("session-picker-detail").getByRole("heading")).toHaveText("Dark theme contrast");
-    await page.waitForTimeout(1_500);
     await expect(picker.getByTestId("session-picker-confirm-delete")).toHaveCount(0);
 
-    // Coming back after it landed does not bring up a confirm nobody asked for.
+    // Returning to the original row must not reopen the confirmation.
     await row(picker, IDS.login).click();
     await page.waitForTimeout(300);
     await expect(picker.getByTestId("session-picker-confirm-delete")).toHaveCount(0);

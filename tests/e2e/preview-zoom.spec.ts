@@ -230,12 +230,12 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
         const style = getComputedStyle(el);
         return `${style.fontSize} ${style.height}`;
       });
-    expect(await cellStyle()).toBe("11px 31px");
+    expect(await cellStyle()).toBe("13px 36px");
     await sheetCell.click();
     await page.keyboard.press("Control+=");
     await page.keyboard.press("Control+=");
     await expect(level).toHaveText("125%");
-    await expect.poll(cellStyle).toBe("14px 39px");
+    await expect.poll(cellStyle).toBe("16px 45px");
     const sheetBox = (await page.locator("table:visible").first().boundingBox())!;
     await ctrlWheel(page, sheetBox.x + 60, sheetBox.y + 80, 100);
     await expect(level).not.toHaveText("125%");
@@ -249,9 +249,9 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
     // The last row is still reachable at a zoomed row height.
     await page.keyboard.press("Control+=");
     await expect(level).toHaveText("110%");
-    // The list remounts at the new row height and is whole: 700 rows of 34 px.
+    // The list remounts at the new row height and is whole: 700 rows of 40 px.
     const list = page.locator("[data-virtuoso-scroller]:visible");
-    await expect.poll(() => list.evaluate((el) => el.scrollHeight)).toBeGreaterThanOrEqual(700 * 34);
+    await expect.poll(() => list.evaluate((el) => el.scrollHeight)).toBeGreaterThanOrEqual(700 * 40);
     await expect(async () => {
       await list.evaluate((el) => el.scrollTo(0, el.scrollHeight));
       await expect(page.locator('td[data-cell="699:0"]:visible')).toBeInViewport({ timeout: 500 });
@@ -261,7 +261,7 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
     // Far down the sheet, the row under the pointer stays under it.
     const row500 = page.locator('td[data-cell="505:0"]:visible');
     await expect(async () => {
-      await list.evaluate((el) => el.scrollTo(0, 500 * 31));
+      await list.evaluate((el) => el.scrollTo(0, 500 * 36));
       await expect(row500).toBeInViewport({ timeout: 500 });
     }).toPass({ timeout: 5_000 });
     const r500 = (await row500.boundingBox())!;

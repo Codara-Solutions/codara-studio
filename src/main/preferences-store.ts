@@ -16,6 +16,7 @@ import {
   LEGACY_DEFAULT_INLINE_AUTOCOMPLETE_MODEL_IDS,
   LINK_OPEN_TARGETS,
   MARKDOWN_STYLES,
+  READER_BACKGROUNDS,
   MARKUP_OPEN_MODES,
   type AppPreferences,
   type EditorThemeId,
@@ -373,6 +374,7 @@ function normalize(
       ? (src.markupOpenMode as MarkupOpenMode)
       : DEFAULT_PREFERENCES.markupOpenMode,
     markdownStyle: MARKDOWN_STYLES.find(style => style === src.markdownStyle) ?? DEFAULT_PREFERENCES.markdownStyle,
+    readerBackground: READER_BACKGROUNDS.find(value => value === src.readerBackground) ?? DEFAULT_PREFERENCES.readerBackground,
     copyBranchSetupCommandByRepo: normalizeStringMap(
       src.copyBranchSetupCommandByRepo,
     ),

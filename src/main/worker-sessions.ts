@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { spawn } from "node:child_process";
-import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type {
   DeleteWorkerSessionInput,
@@ -17,6 +18,7 @@ import {
   resolveSafeClaudeTranscriptPath,
 } from "./orchestration/claude-paths";
 import { buildCodexCliProfileEnvironment } from "./orchestration/codex-cli-profile-execution";
+import type { IndexSessionRecord } from "./session-search/session-index";
 import { noteSessionDeleted } from "./session-search/deleted-sessions";
 import {
   resolveCodexHomePaths,
@@ -327,13 +329,16 @@ async function listClaudeSessions(
   });
 }
 
-async function collectCodexRollouts(root: string): Promise<string[]> {
+async function collectCodexRollouts(root: string, strict = false): Promise<string[]> {
   const paths: string[] = [];
   const pending = [root];
   while (pending.length > 0) {
     const dir = pending.pop();
     if (!dir) break;
-    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      if (strict && error.code !== "ENOENT") throw error;
+      return [];
+    });
     for (const entry of entries) {
       const path = join(dir, entry.name);
       if (entry.isDirectory()) pending.push(path);
@@ -734,13 +739,13 @@ async function assertSafeClaudeCompanionState(
 }
 
 async function removeIfPresent(path: string): Promise<void> {
-  const stat = await fs.lstat(path).catch(() => null);
+  const stat = await fs.lstat(path).catch(missing);
   if (!stat) return;
   // Never recurse through a link. This matters for selected-home memory and
   // shell-snapshot cleanup, where a malicious link must not reach another
   // account (or any path outside Codex state).
   if (stat.isSymbolicLink()) {
-    await fs.unlink(path).catch(() => undefined);
+    await fs.unlink(path);
     return;
   }
   await fs.rm(path, { recursive: true, force: true });
@@ -760,46 +765,55 @@ async function removeClaudeCompanionState(
   await removeSessionHistoryEntries(join(root, "history.jsonl"), sessionId);
 }
 
-async function removeSessionHistoryEntries(path: string, sessionId: string): Promise<void> {
-  const text = await fs.readFile(path, "utf8").catch(() => null);
-  if (text === null) return;
-  let changed = false;
-  const kept = text.split(/\r?\n/).filter((line) => {
-    if (!line.trim()) return false;
-    try {
-      const record: unknown = JSON.parse(line);
-      if (!isRecord(record)) return true;
-      const recordedId =
-        typeof record.sessionId === "string"
-          ? record.sessionId
-          : typeof record.session_id === "string"
-            ? record.session_id
-            : null;
-      if (recordedId?.toLowerCase() === sessionId.toLowerCase()) {
-        changed = true;
-        return false;
-      }
-    } catch {
-      // Preserve unknown or partially-written history records verbatim.
-    }
-    return true;
-  });
-  if (!changed) return;
-  // history.jsonl in a managed account is a share link to the personal file
-  // (cli-account-homes.ts); the rewrite must rename over the REAL file,
-  // or the link would be replaced by a private fork of the history.
-  const target = await fs.realpath(path).catch(() => path);
-  const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
-  const mode = await fs.stat(target).then((stat) => stat.mode & 0o777).catch(() => 0o600);
+// History is shared with other sessions. Preserve unknown lines and refuse
+// to overwrite a file the CLI changed while the replacement was written.
+async function rewriteSessionRecords(path: string, filter: (text: string) => string): Promise<void> {
+  const stat = await fs.lstat(path).catch(missing);
+  if (!stat) return;
+  if (!stat.isFile()) throw new Error("Unsafe session history file.");
+  const text = await fs.readFile(path, "utf8");
+  const kept = filter(text);
+  if (text === kept) return;
+  const temp = `${path}.${randomUUID()}.tmp`;
+  const handle = await fs.open(temp, "wx", stat.mode & 0o777);
   try {
-    await fs.writeFile(temp, kept.length > 0 ? `${kept.join("\n")}\n` : "", {
-      encoding: "utf8",
-      mode,
-    });
-    await fs.rename(temp, target);
+    try {
+      await handle.writeFile(kept);
+    } finally {
+      await handle.close();
+    }
+    // An append landing between this check and the rename is lost. The CLIs
+    // take no lock Codara could share and the window is a few system calls
+    // wide, so that risk is accepted.
+    const now = await fs.lstat(path);
+    if (stat.ino !== now.ino || stat.size !== now.size || stat.mtimeMs !== now.mtimeMs) {
+      throw new Error("Session history changed during deletion.");
+    }
+    await fs.rename(temp, path);
   } finally {
     await fs.rm(temp, { force: true }).catch(() => undefined);
   }
+}
+
+function missing(error: NodeJS.ErrnoException): null {
+  if (error.code === "ENOENT") return null;
+  throw error;
+}
+
+async function removeSessionHistoryEntries(path: string, sessionId: string, threadNames = false): Promise<void> {
+  // Managed homes link history.jsonl to the personal file. Only resolve
+  // those links after the caller has verified their exact destination.
+  const target = threadNames ? path : await fs.realpath(path).catch(missing);
+  if (!target) return;
+  await rewriteSessionRecords(target, (text) => text.split(/(?<=\n)/).filter((line) => {
+    try {
+      const row = JSON.parse(line);
+      const id = threadNames ? row?.id : row?.sessionId ?? row?.session_id;
+      return typeof id !== "string" || id.toLowerCase() !== sessionId.toLowerCase();
+    } catch {
+      return true;
+    }
+  }).join(""));
 }
 
 async function removeCodexCompanionState(
@@ -808,9 +822,7 @@ async function removeCodexCompanionState(
 ): Promise<void> {
   const pathsForHome = resolveCodexHomePaths(codexHome);
   await removeSessionHistoryEntries(pathsForHome.historyPath, sessionId);
-  const snapshots = await fs
-    .readdir(pathsForHome.shellSnapshotsRoot)
-    .catch(() => [] as string[]);
+  const snapshots = await fs.readdir(pathsForHome.shellSnapshotsRoot).catch(missing) ?? [];
   await Promise.all(
     snapshots
       .filter((name) => name === sessionId || name.startsWith(`${sessionId}.`))
@@ -869,6 +881,152 @@ async function runCodexDelete(
   });
   if (result.code === 0) return null;
   return `Codex's delete command failed, so Codara removed the validated rollout directly: ${result.stderr.trim() || `exit ${result.code}`}`;
+}
+
+const staleSession = "The session files changed or could not be verified. Refresh sessions and try again.";
+
+async function fingerprint(path: string): Promise<string> {
+  const stat = await fs.lstat(path);
+  if (!stat.isFile() || await fs.realpath(path) !== path) throw new Error(staleSession);
+  return `${stat.dev}:${stat.ino}:${stat.size}:${Math.floor(stat.mtimeMs)}`;
+}
+
+// The index deduplicates copies and lists only the newest segment. All
+// rollouts of this id in the same home must go, including archived ones.
+async function codexSessionFiles(home: string, id: string): Promise<Map<string, string>> {
+  const files = new Map<string, string>();
+  resolveCodexHomePaths(home);
+  for (const name of ["session_index.jsonl", "archived_sessions", "sessions"]) {
+    if ((await fs.lstat(join(home, name)).catch(missing))?.isSymbolicLink()) throw new Error(staleSession);
+  }
+  for (const root of ["sessions", "archived_sessions"]) {
+    for (const file of await collectCodexRollouts(join(home, root), true)) {
+      if (extractSessionUuid(basename(file))?.toLowerCase() !== id) continue;
+      const before = await fingerprint(file);
+      const meta = recordsFromHead(await readHead(file)).find((row) => row.type === "session_meta")?.payload;
+      const recordedId = isRecord(meta) ? meta.id ?? meta.session_id : null;
+      if (typeof recordedId !== "string" || recordedId.toLowerCase() !== id) throw new Error(staleSession);
+      files.set(file, before);
+    }
+  }
+  return files;
+}
+
+/**
+ * Only the search service supplies the root and record. No path comes from IPC.
+ * `removing` runs before the first destructive step, so a caller can still
+ * forget a session whose removal later fails partway.
+ */
+export async function deleteIndexedSessionFiles(
+  record: IndexSessionRecord,
+  root: string,
+  assertClosed: () => void,
+  removing: () => void = () => undefined,
+): Promise<string[]> {
+  const { agent, sessionId: id, transcriptPath: path } = record;
+  if (!path || !isAbsolute(path) || path !== resolve(path) || agent === "antigravity" ||
+      !(agent === "pi" ? /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id) : isGrokSessionId(id))) {
+    throw new Error(staleSession);
+  }
+  const rel = relative(root, path);
+  const components = rel.split(sep);
+  const home = dirname(root);
+  if (isAbsolute(rel) || components.includes("..") || await fs.realpath(root) !== root ||
+      await fingerprint(path) !== record.fingerprint) throw new Error(staleSession);
+
+  const warnings: string[] = [];
+  const clean = async (label: string, action: () => Promise<unknown>) => {
+    try {
+      await action();
+    } catch {
+      warnings.push(`Could not clear ${label}.`);
+    }
+  };
+  if (agent === "codex") {
+    const files = await codexSessionFiles(home, id);
+    if (files.get(path) !== record.fingerprint) throw new Error(staleSession);
+    assertClosed();
+    removing();
+    // The CLI also owns thread metadata in its local database. A missing
+    // or older CLI must not prevent removing the verified files.
+    if (await runCodexDelete(id, home).catch(() => true)) warnings.push("Codex may retain thread metadata.");
+    for (const [file, before] of files) {
+      if (!await fs.lstat(file).catch(missing)) continue;
+      if (await fingerprint(file) !== before) throw new Error(staleSession);
+      await fs.unlink(file);
+    }
+    await clean("Codex history or snapshots", () => removeCodexCompanionState(id, home));
+    await clean("the Codex thread name", () => removeSessionHistoryEntries(join(home, "session_index.jsonl"), id, true));
+    return warnings;
+  }
+  if (agent === "grok") {
+    if (components.length !== 3 || components[1] !== id || basename(path) !== "chat_history.jsonl") throw new Error(staleSession);
+    const dir = dirname(path);
+    const summary = await readGrokSessionSummary(dir, home);
+    if (summary && summary.sessionId !== id) throw new Error(staleSession);
+    // Grok can switch conversations without a Studio pane binding.
+    const active = join(home, "active_sessions.json");
+    const stat = await fs.lstat(active).catch(missing);
+    if (stat) {
+      if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error(staleSession);
+      const registry = JSON.parse(await fs.readFile(active, "utf8"));
+      const rows = Array.isArray(registry) ? registry : registry?.sessions;
+      if (!Array.isArray(rows)) throw new Error(staleSession);
+      for (const row of rows) {
+        if (row?.session_id !== id) continue;
+        if (Number.isSafeInteger(row.pid) && row.pid > 0) {
+          try {
+            process.kill(row.pid, 0);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ESRCH") continue;
+          }
+        }
+        throw new Error("Close this session in Grok before deleting it.");
+      }
+    }
+    assertClosed();
+    removing();
+    await fs.rm(dir, { recursive: true });
+    return warnings;
+  }
+  if (components.length !== 2) throw new Error(staleSession);
+  const head = recordsFromHead(await readHead(path));
+  if (agent === "pi" || agent === "omp") {
+    const match = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z_(.+)\.jsonl$/.exec(basename(path));
+    const header = head[0]?.type === "title" ? head[1] : head[0];
+    if (match?.[1] !== id || header?.type !== "session" || header.id !== id) throw new Error(staleSession);
+    if (await fs.lstat(path + ".lock").catch(missing)) throw new Error("Close the locked session before deleting it.");
+    assertClosed();
+    removing();
+    await fs.unlink(path);
+    return warnings;
+  }
+  if (agent !== "claude" || basename(path) !== `${id}.jsonl` ||
+      head.some((row) => typeof row.sessionId === "string" && row.sessionId !== id)) throw new Error(staleSession);
+  await assertSafeClaudeCompanionState(id, home);
+  await assertSafeClaudeStoragePath(home, join(home, "todos", id));
+  const folder = dirname(path);
+  const names = join(folder, "sessions-index.json");
+  await assertSafeClaudeStoragePath(home, names, { includeLeaf: true, leafType: "file" });
+  assertClosed();
+  removing();
+  await fs.unlink(path);
+  await clean("Claude history or session files", () => removeClaudeCompanionState(id, home));
+  await clean("Claude subagent files", () => removeIfPresent(join(folder, id)));
+  await clean("Claude debug logs", () => fs.rm(join(home, "debug", id + ".txt"), { force: true }));
+  await clean("Claude tasks", async () => {
+    const todos = join(home, "todos");
+    for (const name of await fs.readdir(todos).catch(missing) ?? []) {
+      if (name.startsWith(id + "-agent-") && name.endsWith(".json")) await fs.unlink(join(todos, name));
+    }
+  });
+  await clean("the Claude session name", () => rewriteSessionRecords(names, (text) => {
+    const index = JSON.parse(text);
+    if (!Array.isArray(index?.entries)) throw new Error("Unknown session index format.");
+    const entries = index.entries.filter((row: JsonRecord) => row?.sessionId !== id);
+    return entries.length === index.entries.length ? text : JSON.stringify({ ...index, entries }, null, 2);
+  }));
+  return warnings;
 }
 
 export async function deleteWorkerSession(

@@ -164,11 +164,13 @@
   line-height: 1.7;
   tab-size: 4;
 }
-:root[data-theme-mode="light"] .spark-markdown {
+:root[data-theme-mode="light"] [data-reader-background="theme"] .spark-markdown,
+[data-reader-background="paper"] .spark-markdown {
   --syntax-ink: 66%;
   --reader-link: color-mix(in oklab, var(--accent-text) 48%, var(--ink));
 }
-:root[data-theme-mode="light"] .spark-markdown pre {
+:root[data-theme-mode="light"] [data-reader-background="theme"] .spark-markdown pre,
+[data-reader-background="paper"] .spark-markdown pre {
   background: color-mix(in oklab, var(--ink) 5%, var(--bg));
 }
 .spark-markdown pre code {

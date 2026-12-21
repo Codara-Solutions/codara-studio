@@ -66,7 +66,10 @@ Description:
   user's sharing choices.
 - `alarms`: reconnect to Codara after the service worker was suspended or
   Codara restarted.
-- No host permissions, no content scripts, no remote code.
+- Optional `file:///*` makes **Allow access to file URLs** available in
+  Chrome's extension details. Chrome requires this setting to attach local
+  files to forms in shared tabs and to work with shared local file tabs.
+- No website host permissions, no content scripts, no remote code.
 
 ## Privacy practices
 

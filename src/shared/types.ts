@@ -1336,6 +1336,8 @@ export const EDITOR_WORD_WRAP_VALUES: readonly EditorWordWrap[] = ["auto", "on",
 
 export const MARKDOWN_STYLES = ["handbook", "reader", "technical"] as const;
 export type MarkdownStyle = (typeof MARKDOWN_STYLES)[number];
+export const READER_BACKGROUNDS = ["theme", "paper", "charcoal"] as const;
+export type ReaderBackground = (typeof READER_BACKGROUNDS)[number];
 
 // With no saved mode, "auto" opens Markdown in Edit and HTML or SVG in Preview.
 export type MarkupOpenMode = "auto" | "preview" | "edit";
@@ -1473,6 +1475,7 @@ export interface AppPreferences {
   // when rememberFileViews is off).
   markupOpenMode: MarkupOpenMode;
   markdownStyle: MarkdownStyle;
+  readerBackground: ReaderBackground;
   // "Create copy branch" setup command, keyed by absolute repo cwd. Run live
   // in a terminal in the new worktree after creation. Repos with no entry use
   // DEFAULT_COPY_BRANCH_SETUP_COMMAND.
@@ -1744,6 +1747,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   rememberFileViews: true,
   markupOpenMode: "auto",
   markdownStyle: "handbook",
+  readerBackground: "paper",
   copyBranchSetupCommandByRepo: {},
   quickCommands: [],
   terminalRightClick: "paste",

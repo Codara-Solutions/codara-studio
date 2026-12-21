@@ -111,7 +111,7 @@ function messageOf(err: unknown): string {
  * home links its projects folder to the personal one). Missing folders are
  * left out.
  */
-export async function resolveSessionRoots(): Promise<SessionSourceRoot[]> {
+export async function resolveSessionRoots(forDeletion = false): Promise<SessionSourceRoot[]> {
   const candidates: SessionSourceRoot[] = [];
   try {
     const { defaultPersonalClaudeConfigDir, codaraClaudeCliAccountRootDir } = await import(
@@ -149,6 +149,11 @@ export async function resolveSessionRoots(): Promise<SessionSourceRoot[]> {
   for (const candidate of candidates) {
     let real: string;
     try {
+      // Reading through a linked folder is harmless. Deletion must stay in
+      // the original store. Managed links to a personal store are already
+      // covered by that store's own candidate.
+      if (forDeletion && ((await fs.lstat(candidate.dir)).isSymbolicLink() ||
+          (await fs.lstat(dirname(candidate.dir))).isSymbolicLink())) continue;
       real = await fs.realpath(candidate.dir);
       if (!(await fs.stat(real)).isDirectory()) continue;
     } catch {
@@ -791,7 +796,7 @@ async function sessionRecord(key: unknown): Promise<IndexSessionRecord | null> {
 }
 
 /** The transcript file, only when it sits inside a folder the index reads. */
-async function verifiedTranscriptPath(record: IndexSessionRecord): Promise<string | null> {
+async function verifiedTranscriptPath(record: Pick<IndexSessionRecord, "agent" | "transcriptPath">): Promise<string | null> {
   if (!record.transcriptPath) return null;
   let real: string;
   try {
@@ -854,6 +859,64 @@ export async function revealSessionTranscript(key: unknown): Promise<boolean> {
   if (!path) return false;
   shell.showItemInFolder(path);
   return true;
+}
+
+interface SessionDeletion {
+  assertClosed(agent: SessionSearchAgent, id: string): void;
+  clearSaved(agent: SessionSearchAgent, id: string): Promise<void>;
+}
+
+let deletingSession = false;
+
+async function deleteSession(key: unknown, deps: SessionDeletion): Promise<string[]> {
+  if (deletingSession) throw new Error("Another session is being deleted.");
+  if (!isSessionLabelKey(key)) throw new Error("Not a session.");
+  deletingSession = true;
+  try {
+    const record = await sessionRecord(key);
+    if (!record?.transcriptPath || !preferences().agents.includes(record.agent)) {
+      throw new Error("Refresh sessions and choose a transcript that still exists.");
+    }
+    const { agent, sessionId, transcriptPath } = record;
+    const assertClosed = () => deps.assertClosed(agent, sessionId);
+    assertClosed();
+    const root = (await resolveSessionRoots(true)).find((candidate) =>
+      candidate.agent === agent && isUnder(transcriptPath, candidate.dir));
+    if (!root) throw new Error("Could not verify the session folder. Codara does not delete from a linked session folder.");
+    const { deleteIndexedSessionFiles } = await import("../worker-sessions");
+    let removing = false;
+    let failure: { error: unknown } | null = null;
+    let warnings: string[] = [];
+    try {
+      warnings = await deleteIndexedSessionFiles(record, root.dir, assertClosed, () => { removing = true; });
+    } catch (error) {
+      if (!removing) throw error;
+      // Part of the session is gone: the index must not keep the rest as a
+      // copy the agent removed, and Studio's details go as they would have.
+      failure = { error };
+    }
+    transferModule?.forgetTransfer(key);
+    await restartPass(async () => {
+      try {
+        await ensureOpen();
+        await call({ type: "erase", key });
+      } catch {
+        pendingDrops.add(key);
+        warnings.push("Could not finish erasing search data.");
+      }
+      try {
+        await setSessionLabel(key, { name: null, pinned: false });
+      } catch {
+        warnings.push("Could not clear the name and pin.");
+      }
+      await reloadStats();
+    });
+    await deps.clearSaved(agent, sessionId).catch(() => warnings.push("Could not clear all Studio session details."));
+    if (failure) throw failure.error;
+    return warnings;
+  } finally {
+    deletingSession = false;
+  }
 }
 
 export async function rebuildSessionIndex(): Promise<SessionSearchStatus> {
@@ -1076,7 +1139,8 @@ provideAgentSessionSearch(searchSessionsForAgent);
 
 // ── Channels ──────────────────────────────────────────────────────────────
 
-export function registerSessionSearchIpc(handle: IpcHandle): void {
+export function registerSessionSearchIpc(handle: IpcHandle, deletion: SessionDeletion): void {
+  handle("sessionSearch:delete-session", (_event, key: unknown) => deleteSession(key, deletion));
   handle("sessionSearch:transfer", async (_event, action: TransferAction) => {
     transferModule ??= await import("./transfer");
     return transferModule.transfer(action, transferSource);

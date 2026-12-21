@@ -313,16 +313,17 @@ function serialize(): string {
   });
 }
 
-function persistEntries(): Promise<void> {
+function persistEntries(reportFailure = false): Promise<void> {
   const path = filePath();
   if (!path) return Promise.resolve();
   const payload = serialize();
-  writeChain = writeChain.then(async () => {
+  const write = writeChain.then(async () => {
     const tmp = `${path}.tmp`;
     await fs.writeFile(tmp, payload, "utf8");
     await fs.rename(tmp, path);
-  }).catch(() => undefined);
-  return writeChain;
+  });
+  writeChain = write.catch(() => undefined);
+  return reportFailure ? write : writeChain;
 }
 
 /** For an exit Electron started itself: Node stops before an async write lands. */
@@ -339,6 +340,25 @@ export function flushAgentSessionRegistrySync(): void {
   } catch {
     /* best effort: the last debounced write stands */
   }
+}
+
+export async function forgetSessionStart(runtime: string, sessionId: string): Promise<void> {
+  await agentSessionBackfillSettled();
+  let changed = false;
+  for (const [paneId, row] of entries) {
+    if (row.runtime !== runtime || row.sessionId !== sessionId) continue;
+    entries.delete(paneId);
+    coldEntries.delete(paneId);
+    changed = true;
+  }
+  if (runtime === "claude") {
+    for (const [paneId, holds] of cronHolds) {
+      if (holds.sessionId !== sessionId) continue;
+      cronHolds.delete(paneId);
+      changed = true;
+    }
+  }
+  if (changed) await persistEntries(true);
 }
 
 export function flushAgentSessionRegistry(): Promise<void> {
