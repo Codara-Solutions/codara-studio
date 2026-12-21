@@ -2238,7 +2238,8 @@ export function terminalAgentHibernationEvidence(paneId: string): AgentHibernati
 }
 
 // Idle also describes a fresh prompt. Bulk close needs an actual successful
-// turn end for this session, plus the same checks that protect sleeping agents.
+// turn end for this session, plus the state checks that protect sleeping agents.
+// Work outside the turn is closableFinishedPanes' to refuse (agent-hibernation.ts).
 export function finishedAgentPanes(): string[] {
   const finished: string[] = [];
   for (const w of watchers.values()) {

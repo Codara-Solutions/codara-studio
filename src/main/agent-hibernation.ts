@@ -47,9 +47,11 @@ import * as pty from "./pty-manager";
 import { loadPreferences } from "./preferences-store";
 import { readAvailableMemory } from "./system-metrics";
 import {
+  finishedAgentPanes,
   prepareTerminalAgentComposer,
   terminalAgentActivitySnapshot,
   terminalAgentHibernationEvidence,
+  terminalAgentSessionLive,
   terminalAgentTaskHints,
   terminalPanePlacement,
 } from "./terminal-agent-notify";
@@ -326,6 +328,18 @@ export function sessionWork(paneId: string, runtime: AgentHibernationRequest["ru
   if (!place) return null;
   const children = agentSessions().childrenFor({ paneId, runtime, sessionId }, place.workspaceId, terminalPanePlacement, false);
   return children.some(child => child.status !== "available" && agentSessionLive(child.status)) ? "active-child" : null;
+}
+
+// Finished panes a bulk close may stop. No process census runs here, so a
+// Codex shell that outlived its call keeps the pane. Codex does not report
+// when that shell ends, so this can only keep a tab too long.
+export function closableFinishedPanes(): string[] {
+  return finishedAgentPanes().filter((paneId) => {
+    const runtime = terminalAgentSessionLive(paneId)?.runtime;
+    if (!isAgentHibernationRuntime(runtime) || sessionWork(paneId, runtime)) return false;
+    const sessionId = latestSessionStart(paneId)?.sessionId;
+    return !sessionId || !terminalAgentTaskHints(paneId, runtime, sessionId).some((task) => task.terminal);
+  });
 }
 
 const defaultDeps: AgentHibernationDeps = {

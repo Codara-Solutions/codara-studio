@@ -7,13 +7,14 @@
 import type { TerminalAgentActivity } from "@shared/agent-board";
 import type { IpcHandle } from "./ipc";
 import { onAgentBoardChanged, signalAgentBoardChanged, subscribeAgentBoardChanged } from "./agent-board-signal";
+import { closableFinishedPanes } from "./agent-hibernation";
 import { createPaneConversations } from "./agent-pane-conversation";
 import { latestSessionStart, subscribeSessionBinds } from "./agent-session-registry";
 import { createSessionTitleCache } from "./agent-session-titles";
 import { readTranscriptTitles } from "./agent-sleep-summary";
 import { activeWindow } from "./notify/deliver";
 import * as pty from "./pty-manager";
-import { finishedAgentPanes, terminalAgentActivitySnapshot } from "./terminal-agent-notify";
+import { terminalAgentActivitySnapshot } from "./terminal-agent-notify";
 
 function accountProfileId(entry: TerminalAgentActivity): string | null {
   if (entry.runtime === "claude") return pty.nativeClaudeProfileId(entry.paneId) ?? null;
@@ -52,7 +53,7 @@ export function agentBoardActivity(): TerminalAgentActivity[] {
 
 export function registerAgentBoardIpc(handle: IpcHandle): void {
   handle("agentBoard:activity", async () => agentBoardActivity());
-  handle("agentBoard:finishedPanes", async () => finishedAgentPanes());
+  handle("agentBoard:finishedPanes", async () => closableFinishedPanes());
   onAgentBoardChanged(() => {
     const win = activeWindow();
     if (!win || win.webContents.isDestroyed()) return;
