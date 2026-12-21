@@ -27,8 +27,20 @@ export interface ModelPrice {
   cacheWrite?: number;
 }
 
+// NEAR AI uses namespaced model IDs. Pi and OMP can also include the route.
+// https://near.ai/pricing
+// https://near.ai/models/deepseek-ai/DeepSeek-V4.1-Flash-1214-abliterated
+// https://near.ai/models/moonshotai/kimi-k3.1-pro-abliterated
+const NEAR_AI_PRICES: Record<string, ModelPrice> = {
+  "deepseek-ai/deepseek-v4.1-flash-1214-abliterated": { input: 0.3, output: 1.2, cacheRead: 0.006 },
+  "moonshotai/kimi-k3.1-pro-abliterated": { input: 2, output: 10, cacheRead: 0.2 },
+};
+
 // Standard base rates. Long-context prices apply per request in the Usage scan.
 export const MODEL_PRICES: Record<string, ModelPrice> = {
+  ...NEAR_AI_PRICES,
+  ...Object.fromEntries(Object.entries(NEAR_AI_PRICES).map(([id, price]) => [`nearai/${id}`, price])),
+
   // https://platform.claude.com/docs/en/about-claude/pricing
   // Five-minute writes. Cache reads differ even within one generation.
   "anthropic/claude-opus-5-6": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },

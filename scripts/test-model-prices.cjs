@@ -51,6 +51,16 @@ check("google/gemini-3.5-flash:nitro", "pi", [1.5, 9, 0.15, 1.5]);
 check("grok-4.7", "grok", [2, 6, 0.5, 2], 200_000);
 check("xai/grok-4.6", "pi", [4, 12, 1, 4], 200_001);
 
+for (const [id, rates] of [
+  ["deepseek-ai/DeepSeek-V4.1-Flash-1214-abliterated", [0.3, 1.2, 0.006, 0.3]],
+  ["moonshotai/kimi-k3.1-pro-abliterated", [2, 10, 0.2, 2]],
+]) {
+  check(id, "pi", rates);
+  check(`nearai/${id}`, "omp", rates);
+}
+assert.equal(lookup("nearai/deepseek-ai/DeepSeek-V4.1-Flash-9999-abliterated", "omp"), null);
+assert.equal(lookup("nearai/moonshotai/kimi-k3.2-pro-abliterated", "pi"), null);
+
 // Exercises chat entries, routed ids and long prompts from Pi's bundled data.
 check("mistral/codestral-latest", "pi", [0.3, 0.9, 0.03, 0.3]);
 check("openrouter/qwen/qwen3-coder", "omp", [0.3, 1, 0.1, 0.3]);
