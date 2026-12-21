@@ -25,6 +25,10 @@ export function normalizeGitSelection(raw: unknown): string {
   // Old settings stored bare ids. Keep the family so upgrades follow the
   // account's newest version until the user pins an exact model.
   if (/^(claude-|gpt-)[\w.-]+$/.test(value) && value.length <= 128) return value;
+  // OpenRouter and Grok were explicit choices with no subscription route now.
+  // Keeping them matches no model, so drafts stay local instead of moving the
+  // diff to a provider the user never picked.
+  if (value === "openrouter" || (/^grok-[\w.-]+$/.test(value) && value.length <= 128)) return value;
   return "auto";
 }
 

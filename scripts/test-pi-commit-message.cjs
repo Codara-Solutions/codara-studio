@@ -576,7 +576,7 @@ async function main() {
     );
     assert.equal(
       storage.normalizeSettings({ commitMessageModel: "grok-4.6" }).commitMessageModel,
-      "auto",
+      "grok-4.6",
     );
     assert.equal(
       storage.normalizeSettings({ commitMessageModel: "invalid" }).commitMessageModel,
@@ -636,7 +636,8 @@ async function main() {
     for (const id of ["codex:gpt-next", "claude:claude-sonnet-next", "antigravity:gemini-next"]) {
       assert.equal(storage.normalizeSettings({ commitMessageModel: id }).commitMessageModel, id);
     }
-    for (const id of ["openrouter", "codex:--flag", "claude:a b", "other:model"]) {
+    assert.equal(storage.normalizeSettings({ commitMessageModel: "openrouter" }).commitMessageModel, "openrouter");
+    for (const id of ["codex:--flag", "claude:a b", "other:model", "grok-$(x)"]) {
       assert.equal(storage.normalizeSettings({ commitMessageModel: id }).commitMessageModel, "auto");
     }
     const routing = await bundle(
@@ -676,6 +677,9 @@ async function main() {
     globalThis.accounts[1].profiles[0].accountFingerprint = undefined;
     assert.equal(await draft("codex:gpt-next"), undefined);
     assert.equal(await draft("auto"), "claude/undefined");
+    // Legacy OpenRouter and Grok picks never fall through to another provider.
+    assert.equal(await draft("openrouter"), undefined);
+    assert.equal(await draft("grok-4.6"), undefined);
     globalThis.accounts[0].profiles[0].connected = false;
     assert.equal(await draft("claude-sonnet-5"), undefined);
     assert.equal(await draft("auto"), "antigravity/undefined");

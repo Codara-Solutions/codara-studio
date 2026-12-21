@@ -41,6 +41,7 @@ import type { AgentHibernationEvidence } from "@shared/agent-hibernation";
 import type { AgentSessionLive } from "@shared/agent-sessions";
 import type { RelayAnswerEvidence } from "@shared/session-relay";
 import type { PaneTranscript } from "./pane-transcript";
+import { cleanIndexText } from "./session-search/transcript-parsers";
 
 // Terminal-agent notifier: tells the user when a Claude Code, Codex, Grok
 // or Pi CLI they ran in a NORMAL terminal pane finished a turn, or stopped to
@@ -1950,10 +1951,12 @@ function checkClaudeStop(w: PaneWatcher, sessionId: string, payload: Record<stri
     w.pendingStop = undefined;
     if (snapshot?.finalStatus === "retry") return;
     // A delayed envelope can arrive after the replacement is already on disk.
+    // The transcript text has its control characters (CR, ESC) blanked, so
+    // the hook's copy is cleaned the same way or a matching reply is dropped.
     const text = snapshot?.messages.at(-1)?.text;
     if (snapshot?.finalStatus === "complete" && text &&
         typeof payload.last_assistant_message === "string" &&
-        !payload.last_assistant_message.trimEnd().includes(text.slice(0, 16_000))) return;
+        !cleanIndexText(payload.last_assistant_message, true).includes(text.slice(0, 16_000))) return;
     w.scheduled.turnEnded();
     handleClaudeStop(w, Date.now(), "Stop", payload);
   };

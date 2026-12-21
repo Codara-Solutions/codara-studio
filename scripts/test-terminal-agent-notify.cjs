@@ -959,12 +959,20 @@ async function main() {
     await sleep(1000);
     check("Stop: only the replacement reaches Catch-up and alerts", seen.join() === "Replacement" &&
       alertCount() === base + 1 && T.alerts.at(-1).body === "Replacement");
+    // The transcript blanks control characters; the hook keeps CRLF as sent.
+    feed("s3", "\x1b]7501;state=working:app=claude-code\x1b\\");
+    verdict = { finalStatus: "complete", messages: [{ role: "assistant", text: "Line one \nline two" }] };
+    stop("Line one\r\nline two");
+    feed("s3", "\x1b]7501;state=done:app=claude-code\x1b\\");
+    await sleep(1000);
+    check("Stop: a CRLF reply still reaches Catch-up", seen.at(-1) === "Line one\r\nline two" &&
+      mod.terminalAgentStateSnapshot().find((c) => c.paneId === "s3")?.state === "idle");
     verdict = { finalStatus: "pending", messages: [] };
     stop("Interrupted");
     feed("s3", "\x1b]7501;state=working:app=claude-code\x1b\\");
     feed("s3", "\x1b]7501;state=idle:app=claude-code\x1b\\");
     await sleep(31_000);
-    check("Stop: interrupt cancels a pending check", seen.join() === "Replacement" && alertCount() === base + 1);
+    check("Stop: interrupt cancels a pending check", seen.length === 2 && alertCount() === base + 1);
     unsubscribe();
   }
 
