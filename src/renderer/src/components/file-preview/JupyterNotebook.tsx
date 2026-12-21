@@ -138,13 +138,13 @@ export default function JupyterNotebook({ path, text, background, onChange, onSa
     focusCell(undo.index);
   }
 
-  async function run(index?: number, advance = false) {
+  async function run(index?: number, advance = false, latest = text) {
     if (running || !book) return;
     if (index != null && !advance) focusCell(index);
     else setEditing(null);
     const code = index == null || book.cells[index].cell_type === "code";
     if (code && kernel.reason) return setError(kernel.reason);
-    const result = code ? await kernel.run(index) : text;
+    const result = code ? await kernel.run(index, latest) : latest;
     if (!advance || index == null) return;
     if (result === false) focusCell(index);
     else if (index + 1 < book.cells.length) focusCell(index + 1);
@@ -223,7 +223,8 @@ export default function JupyterNotebook({ path, text, background, onChange, onSa
                 const key = event.key;
                 if (key === "Escape" && active) focusCell(index);
                 else if (key === "Enter" && (event.shiftKey || event.metaKey || event.ctrlKey)) {
-                  run(index, event.shiftKey);
+                  // CodeMirror reports typing outside React, so the open draft can be newer than text.
+                  run(index, event.shiftKey, active && draft.current === active ? active.text : text);
                 } else if (active || event.target !== event.currentTarget) return;
                 else if (key === "Enter") begin(text, index);
                 else if (key === "ArrowUp") focusCell(Math.max(0, index - 1));

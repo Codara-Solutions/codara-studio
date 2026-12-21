@@ -47,6 +47,8 @@ async function main() {
           import { createRoot } from "react-dom/client";
           import EditorPane from "./src/renderer/src/components/EditorPane";
           import { requestEditorReveal, requestedEditorMode } from "./src/renderer/src/components/editor-cm/reveal";
+          import { EditorView } from "@codemirror/view";
+          window.EditorView = EditorView;
           window.requestedMode = requestedEditorMode;
           window.showResult = path => requestEditorReveal(path, "preview");
           window.showSource = path => requestEditorReveal(path, { line: 1 });
@@ -187,15 +189,27 @@ async function exerciseNotebook(page, openFile) {
   await page.locator(".jp-toolbar").getByText("Markdown").click();
   const note = page.getByRole("textbox", { name: "Edit cell 2" });
   await note.focus();
-  await page.keyboard.insertText("# Results");
-  await note.press("Shift+Enter");
+  await page.keyboard.insertText("# Res");
+  // Shift+Enter in the same task as the typing, before React renders the new text.
+  const typeAndRun = (label, insert) => page.evaluate(([label, insert]) => {
+    const content = document.querySelector('[aria-label="' + label + '"]');
+    const view = window.EditorView.findFromDOM(content);
+    view.dispatch({ changes: { from: view.state.doc.length, insert } });
+    content.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true }));
+  }, [label, insert]);
+  await typeAndRun("Edit cell 2", "ults");
   await expect(page.getByRole("heading", { name: "Results" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Edit cell 3" })).toBeFocused();
+  await typeAndRun("Edit cell 3", "print(3)");
+  await expect(page.getByRole("textbox", { name: "Edit cell 4" })).toBeFocused();
+  assert.deepEqual(await page.evaluate(() => window.runs.splice(0)), ["print(3)"]);
+  await expect(page.locator(".jp-outputs pre")).toHaveText("Ran print(3)");
   await button("Undo").click();
   await button("Source").click();
   await expect(page.locator(".cm-content")).toContainText("# Results");
+  await expect(page.locator(".cm-content")).toContainText("print(3)");
   await button("Notebook").click();
-  await expect(page.locator(".jp-input")).toContainText("print(42)");
+  await expect(page.locator(".jp-input").first()).toContainText("print(42)");
 
   const fixture = JSON.stringify({
     nbformat: 4, nbformat_minor: 4, metadata: { language_info: { name: "python" }, precision: "PLACEHOLDER" },

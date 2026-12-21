@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { FS_READ_TEXT_LIMIT_BYTES } from "@shared/types";
 import { isRemotePath } from "@shared/remote";
 import { unwrapIpcError } from "../../lib/ipc-error";
-import { lines, setOutputs, type Book } from "./jupyter";
+import { lines, parseBook, setOutputs, type Book } from "./jupyter";
 
 export function useNotebookRun(path: string, text: string, book: Book | null, onChange: (text: string) => void,
   fail: (message: string) => void) {
@@ -10,7 +10,9 @@ export function useNotebookRun(path: string, text: string, book: Book | null, on
   const [started, setStarted] = useState(false);
   const [session] = useState(() => crypto.randomUUID());
   const current = useRef(text);
-  current.current = text;
+  const rendered = useRef(text);
+  // A render can still carry the text from before the cell draft a run started from.
+  if (rendered.current !== text) current.current = rendered.current = text;
   const job = useRef<symbol>();
   const python = !book?.language || /^python[\d.]*$/i.test(book.language);
   const reason = !python ? "Only Python cells can run here" : isRemotePath(path) ? "Open a local file to run cells"
@@ -33,13 +35,16 @@ export function useNotebookRun(path: string, text: string, book: Book | null, on
     }
   }
 
-  async function run(only?: number) {
-    if (job.current || !book || reason) return false;
+  async function run(only?: number, from = text) {
+    const cells = from === text ? book : parseBook(from);
+    if (job.current || !cells || reason) return false;
     const token = job.current = Symbol();
     fail("");
-    let next = text;
+    // A cell draft can already be in the buffer before React renders it.
+    current.current = from;
+    let next = from;
     try {
-      for (const [index, cell] of book.cells.entries()) {
+      for (const [index, cell] of cells.cells.entries()) {
         if (cell.cell_type !== "code" || (only != null && only !== index)) continue;
         const code = lines(cell.source)!;
         if (!code.trim()) continue;
