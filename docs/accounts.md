@@ -22,7 +22,8 @@ design behind it, with file references, is in
   and new Cora chats use it.
 - Your own login on this computer (the **System login**) can be used as an
   account too. Codara uses it as it is and never changes it.
-- Pi is separate: Pi panes run your own Pi with your own `~/.pi`.
+- Pi panes run your own Pi. On macOS and Linux they follow compatible active
+  Studio accounts by default. See [Pi sessions](#pi-sessions).
 
 ## Adding an account
 
@@ -114,9 +115,11 @@ account, because that sign-in belongs to the account.
 ### Pi sessions
 
 Start Pi from **New session**. It uses the Pi CLI installed on this computer.
-With **Automatic** in Settings, Accounts, it can also use compatible active
-Studio plans. Pi's own login and any custom endpoint take priority. For the
-differences between automatic, private and pinned logins, see
+On macOS and Linux, **Follow Studio** in Settings, Accounts is the default: a
+compatible active Studio account takes priority over a personal Pi
+subscription for the same provider. Explicit API keys and custom endpoints
+stay in use. **Pi providers only** keeps Pi on its own sign-ins, as Windows
+and SSH always do. For pinned accounts and other details, see
 [Accounts in local sessions](./agent-session-search.md#accounts-in-local-sessions).
 
 ## Keeping logins fresh

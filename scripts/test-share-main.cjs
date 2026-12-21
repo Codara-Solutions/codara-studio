@@ -298,6 +298,15 @@ async function main() {
       );
     });
 
+    await check("the README offers sharing only once the service is live", () => {
+      const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+      const mentions = readme.split("\n").filter((line) => line.includes("./docs/share-links.md"));
+      assert.ok(mentions.length > 0, "the README links docs/share-links.md");
+      for (const line of mentions) {
+        assert.equal(/not available yet/.test(line), !protocol.SHARE_SERVICE_LIVE, line);
+      }
+    });
+
     await check("the share host is the one the docs and the codara-share service name", () => {
       const docs = fs.readFileSync(path.join(ROOT, "docs", "share-links.md"), "utf8");
       assert.ok(docs.includes(protocol.DEFAULT_SHARE_BASE_URL), "docs/share-links.md names the production host");

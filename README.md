@@ -112,8 +112,6 @@ compare your whole branch with its base.
   CSV, SQLite and HTML. Older `.doc`, `.ppt` and `.xls` files and OpenDocument
   spreadsheets are not supported.
 - **Whiteboards** are saved as `.coraboard` files in your project.
-- **Sharing** turns an HTML or Markdown file into a
-  [link that expires](./docs/share-links.md). Anyone with the link can open it.
 - **Jupyter notebooks** open, edit and run in local workspaces.
 
 Studio asks you to trust a notebook before it runs any code. Cells use the
@@ -162,7 +160,12 @@ agents with shell, script, HTTP, file and notification steps.
 
 Keep several Claude, ChatGPT and Grok accounts and choose which one is active.
 Accounts you add in Codara stay in Codara's own folder, and the logins you
-already have in your terminal are not changed. Pi keeps using its own sign-ins.
+already have in your terminal are not changed.
+
+On macOS and Linux, local Pi sessions follow your compatible active Studio
+accounts by default, ahead of a personal Pi subscription for the same provider.
+To keep Pi on its own sign-ins, set **Pi session account** to **Pi providers
+only** in Settings, **Accounts**. On Windows and over SSH, Pi always uses its own.
 
 By default, the active Claude account also works in your other terminals. For
 that, Studio backs up your shell startup files and adds one line to each. You
@@ -215,7 +218,7 @@ been merged.
 | [Agent session search](./docs/agent-session-search.md) | Start, find and resume sessions, and use Chat. |
 | [MCP tools](./docs/mcp-tools.md) | See which Codara tools an agent gets and what each one does. |
 | [Worktree setup](./docs/worktree-setup.md) | Make every new worktree start with its .env files, dependencies and terminals. |
-| [Share as link](./docs/share-links.md) | Share a page and control when its link expires. |
+| [Share as link](./docs/share-links.md) | See how sharing a page by link will work. It is not available yet. |
 | [Remote access](./docs/remote-access.md) | Pair a phone and understand what a paired device can do. |
 | [Team projects](./docs/team-projects.md) | Connect workspaces to shared documents and an existing memory provider. |
 | [What Codara writes on your machine](./docs/on-your-machine.md) | Audit or undo every file and setting Codara touches. |
