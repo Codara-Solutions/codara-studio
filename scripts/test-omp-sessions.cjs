@@ -46,13 +46,14 @@ async function main() {
         message: { role: "assistant", content: "Late reply on discarded branch" } },
     ];
     await fs.writeFile(nativePath, rows.map(row => JSON.stringify(row)).join("\n") + "\n");
-    assert.equal(await m.findOmpSessionFile(cwd, id, sessions), nativePath);
+    const transcriptPath = await fs.realpath(nativePath);
+    assert.equal(await m.findOmpSessionFile(cwd, id, sessions), transcriptPath);
     assert.equal(await m.findOmpSessionFile(home, id, sessions), null);
     assert.equal(await m.ompOpenSession([nativePath], home), null);
-    assert.deepEqual(await m.ompOpenSession([nativePath], sessions), { cwd, sessionId: id, transcriptPath: nativePath });
+    assert.deepEqual(await m.ompOpenSession([nativePath], sessions), { cwd, sessionId: id, transcriptPath });
     if (process.platform === "linux") {
       const handle = await fs.open(nativePath, "a");
-      try { assert((await m.ompOpenFiles([process.pid])).get(process.pid).includes(nativePath)); }
+      try { assert((await m.ompOpenFiles([process.pid])).get(process.pid).includes(transcriptPath)); }
       finally { await handle.close(); }
     }
     let paths = [nativePath];
