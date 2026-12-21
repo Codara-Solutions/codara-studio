@@ -71,8 +71,11 @@ for line in requests:
                     scope["_"] = value
                     result = repr(value)
     except BaseException as exc:
-        error = dict(output_type="error", ename=type(exc).__name__[:256], evalue=str(exc)[:8192],
-                     traceback=["".join(traceback.format_exception(type(exc), exc, exc.__traceback__, limit=-10))[:16384]])
+        try:
+            error = dict(output_type="error", ename=type(exc).__name__[:256], evalue=str(exc)[:8192],
+                         traceback=["".join(traceback.format_exception(type(exc), exc, exc.__traceback__, limit=-10))[:16384]])
+        except BaseException:
+            error = dict(output_type="error", ename="Error", evalue="Cannot format this exception", traceback=[])
     capture.finish()
     if error is not None:
         capture.outputs.append(error)

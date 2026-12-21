@@ -210,7 +210,7 @@ export default function JupyterNotebook({ path, text, background, onChange, onSa
             const source = lines(cell.source)!;
             const code = cell.cell_type === "code";
             const markdown = cell.cell_type === "markdown";
-            const active = editing === index && draft.current?.text === text;
+            const active = editing === index && draft.current?.text === text ? draft.current : null;
             const count = typeof cell.execution_count === "number" ? cell.execution_count : " ";
             return <article className="jp-cell" key={index} data-cell={index} data-selected={selected === index}
               tabIndex={selected === index ? 0 : -1} aria-label={"Cell " + (index + 1)}
@@ -264,10 +264,10 @@ export default function JupyterNotebook({ path, text, background, onChange, onSa
                     light={background === "paper" || (background === "theme" && document.documentElement.dataset.themeMode === "light")}
                     language={markdown ? "md" : code ? book.language || "python" : "txt"}
                     onChange={value => {
-                      const edit = draft.current;
-                      if (!edit || edit.text !== text) return;
-                      edit.text = edit.replace(value);
-                      onChange(edit.text);
+                      // CodeMirror can deliver multiple edits before React refreshes its callback.
+                      if (draft.current !== active) return;
+                      active.text = active.replace(value);
+                      onChange(active.text);
                     }} /> : !source ? <button onClick={() => begin(text, index)}>Edit empty cell</button>
                       : markdown ? <Markdown value={source} /> : <Code source={source} language={code ? book.language || "python" : ""} />}
                 </div>
