@@ -74,9 +74,15 @@ test("the usage page explains an empty window and reports a year's figures", asy
 
     // 3. The figures the transcript implies.
     const stat = (label: string) => page.locator(`[data-usage-stat="${label}"]`);
-    await expect(stat("Est. cost")).toContainText("$5.55*");
+    await expect(stat("API equivalent")).toContainText("$5.55");
     await expect(stat("Total tokens")).toContainText("2.10M");
     await expect(stat("Sessions")).toContainText("1");
+    await expect(page.getByRole("group", { name: "Breakdown grouping" }).getByRole("button", { name: "Agent" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("[data-usage-page]")).not.toContainText("Studio runs");
+    await expect(page.locator(".usage-agents")).toContainText("Claude Code");
+    await expect(page.locator('[aria-label="Account limits"]')).toBeVisible();
+    await expect(page.locator('[data-usage-stat="Cache hits"]')).toBeHidden();
+    await page.getByText("Token mix and cache", { exact: true }).click();
     await expect(stat("Active days")).toContainText("1 / 365");
     await expect(stat("Per active day")).toContainText("2.10M");
     await expect(stat("Cache hits")).toContainText("80.0%");

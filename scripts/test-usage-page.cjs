@@ -277,4 +277,20 @@ check("a provider read from two folders sums them on its card", () => {
   assert.equal(codex.source.status, "ok");
 });
 
+check("partial estimates keep priced usage and flag missing rates in each breakdown", () => {
+  const rows = [
+    bucket({ costUsd: 2, costSource: "reported", hasUnpriced: true }),
+    bucket({ provider: "codex", costSource: "unpriced", totals: totals({ outputTokens: 7 }) }),
+  ];
+  const [day] = buildDailyTotals([rows[0].day], rows);
+  assert.equal(day.costUsd, 2);
+  assert.equal(day.tokens, 7);
+  assert.equal(day.hasUnpriced, true);
+  assert.equal(day.byProvider.get("claude").hasUnpriced, true);
+  assert.equal(day.byProvider.get("codex").hasUnpriced, true);
+  assert.ok(buildModelRows(rows).every(row => row.unpriced));
+  assert.ok(buildProviderCards(rows, [], 7).filter(row => row.records).every(row => row.hasUnpriced));
+  assert.ok(summarizeBuckets(rows).unpricedRecords > 0);
+});
+
 console.log(`\n${checks} usage page checks passed`);

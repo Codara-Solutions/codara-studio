@@ -2709,3 +2709,13 @@ paths and memory details for the selected project. Keep the system folder
 chooser one click away for people without a catalog. In Explorer, a cloud
 and a small availability dot identify shared documents. Show one tree per
 destination and keep unrelated attachments separate.
+
+## Usage details (2026-12-21)
+
+Etienne delegated the layout choice. We chose A, Overview, from the three
+Usage studies. Put the date range above the daily chart and the current
+account limits beside it. Use the same quota readings and agent marks as
+the status bar. The breakdown starts with agents and switches to models,
+projects or days. Keep forecast history, accuracy and local paths collapsed
+until requested. Label API equivalents separately from plan charges, and
+distinguish missing prices from zero.

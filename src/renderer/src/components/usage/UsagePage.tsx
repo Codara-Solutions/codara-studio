@@ -18,6 +18,10 @@ import { ClaudeMark, CodexMark } from "../BrandMarks";
 import Segmented from "./Segmented";
 import { UsageForecastSection } from "./UsageForecast";
 import { useUsageForecast } from "./useUsageForecast";
+import { useSubscriptionUsage } from "../SubscriptionUsage";
+import { LiveLimits } from "./LiveLimits";
+import { useAntigravityQuota } from "./useAntigravityQuota";
+import "./usage-page.css";
 import { usePreferences } from "../../preferences/usePreferences";
 import { SparkIcon } from "../icons";
 import { useTabViewMemory, type TabViewPatch } from "../../tabs/tabView";
@@ -33,8 +37,8 @@ import {
   spansYears,
 } from "./usage-format";
 import {
-  PROVIDER_ORDER,
-  PROVIDER_READING_ORDER,
+  PROVIDER_ORDER as STACK_ORDER,
+  PROVIDER_READING_ORDER as READING_ORDER,
   buildDailyTotals,
   buildModelRows,
   buildProjectRows,
@@ -49,15 +53,23 @@ import {
   type SummaryTotals,
 } from "./usage-derive";
 
-// The Usage page: what the three harnesses on this machine actually spent.
+// The Usage page: local agent usage and estimated cost.
 // The scan lives in the main process; this file is display only.
-//
-// Layout, top to bottom: a row of stat cards that answer the money and volume
-// questions at a glance, a daily intensity grid beside the token mix, the one
-// loud element (the stacked daily chart), a card per provider with its share,
-// a breakdown table (model, project, or day), the most recent sessions, and
-// the sources the scan read. Everything but the chart stays in the app's quiet
-// register: hairline cards, mono numerals, uppercase micro-labels.
+
+// Older main processes can still return retired internal runs.
+const PROVIDER_ORDER = STACK_ORDER.filter(agent => agent !== "cora");
+const PROVIDER_READING_ORDER = READING_ORDER.filter(agent => agent !== "cora");
+
+function currentAgents(summary: UsageSummary): UsageSummary {
+  const active = (row: { provider: UsageProviderKind }) => row.provider !== "cora";
+  return {
+    ...summary,
+    buckets: summary.buckets.filter(active),
+    projects: summary.projects.filter(active),
+    recentSessions: summary.recentSessions.filter(active),
+    sources: summary.sources.filter(active),
+  };
+}
 
 const WINDOW_OPTIONS: ReadonlyArray<{ days: number; label: string }> = [
   { days: 7, label: "7d" },
@@ -124,6 +136,7 @@ function ProviderBadge({
   return (
     <span
       title={PROVIDER_LABEL[provider]}
+      aria-label={PROVIDER_LABEL[provider]}
       style={{ display: "flex", color: PROVIDER_COLOR[provider] }}
     >
       <ProviderMark provider={provider} size={size} />
@@ -133,7 +146,7 @@ function ProviderBadge({
 }
 
 type UsageMetric = "cost" | "tokens";
-type UsageBreakdown = "model" | "project" | "day";
+type UsageBreakdown = "agent" | "model" | "project" | "day";
 
 // Reopening the tab, or flipping back to a window already fetched, reuses the
 // last answer inside this window instead of re-running a scan that takes
@@ -199,6 +212,10 @@ export default function UsagePage({
   const { preferences } = usePreferences();
   const forecastOn = preferences.usageForecast !== false;
   const forecast = useUsageForecast(forecastOn);
+  const { overview, loading: limitsLoading, error: limitsError, load: loadLimits } = useSubscriptionUsage();
+  const { account, refresh: refreshQuota } = useAntigravityQuota();
+  const limits = <LiveLimits overview={overview} account={account} forecast={forecastOn ? forecast.report : null}
+    loading={limitsLoading} error={limitsError} />;
   // A workspace switch unmounts this page: what was chosen comes back from
   // the tab, written at once since each is a click.
   const memory = useTabViewMemory({ scope: USAGE_SCOPE, view, save: onViewChange, active });
@@ -206,10 +223,10 @@ export default function UsagePage({
     const saved = memory.read()?.windowDays;
     return WINDOW_OPTIONS.some((option) => option.days === saved) ? (saved as number) : 30;
   });
-  const [metric, setMetric] = useState<UsageMetric>(() => (memory.read()?.metric === "tokens" ? "tokens" : "cost"));
+  const [metric, setMetric] = useState<UsageMetric>(() => (memory.read()?.metric === "cost" ? "cost" : "tokens"));
   const [breakdown, setBreakdown] = useState<UsageBreakdown>(() => {
     const saved = memory.read()?.breakdown;
-    return saved === "project" || saved === "day" ? saved : "model";
+    return saved === "project" || saved === "day" || saved === "model" ? saved : "agent";
   });
   const chosen = useRef({ windowDays, metric, breakdown });
   useEffect(() => {
@@ -256,7 +273,7 @@ export default function UsagePage({
       setLoading(true);
       setError(null);
       try {
-        const next = await window.spark.usageAnalytics.summary(input);
+        const next = currentAgents(await window.spark.usageAnalytics.summary(input));
         if (requestRef.current !== request) return;
         summaryCache.set(key, { fetchedAtMs: Date.now(), summary: next });
         setSummary(next);
@@ -277,9 +294,11 @@ export default function UsagePage({
   }, [load, range]);
 
   const refresh = useCallback(() => {
+    loadLimits(true);
+    refreshQuota();
     pendingForceRef.current = true;
     setRangeEpoch((epoch) => epoch + 1);
-  }, []);
+  }, [loadLimits, refreshQuota]);
 
   // Every number on screen comes from `summary`, so the dates, the axis and
   // the day counts come from it too. While another window loads, the last
@@ -305,6 +324,7 @@ export default function UsagePage({
   );
 
   const totals = useMemo(() => summarizeBuckets(buckets), [buckets]);
+  const peak = busiestDay(daily);
   const activeDays = daily.filter((day) => day.tokens > 0).length;
   const perActiveDay = activeDays === 0 ? 0 : totals.tokens / activeDays;
 
@@ -325,7 +345,7 @@ export default function UsagePage({
     [daily],
   );
   const providerCards = useMemo(
-    () => buildProviderCards(buckets, summary?.sources ?? [], totals.tokens),
+    () => buildProviderCards(buckets, summary?.sources ?? [], totals.tokens).filter(card => card.provider !== "cora"),
     [buckets, summary, totals.tokens],
   );
   const intensityDays = useMemo(() => daily.slice(-INTENSITY_DAYS), [daily]);
@@ -334,6 +354,7 @@ export default function UsagePage({
   return (
     <div
       data-usage-page
+      className="usage-page"
       style={{
         position: "absolute",
         inset: 0,
@@ -347,7 +368,7 @@ export default function UsagePage({
         style={{
           maxWidth: 1080,
           margin: "0 auto",
-          padding: "22px 26px 44px",
+          padding: "22px clamp(12px, 3cqw, 26px) 44px",
           display: "flex",
           flexDirection: "column",
           gap: 18,
@@ -363,7 +384,7 @@ export default function UsagePage({
           }}
         >
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <span style={LABEL}>Usage</span>
+            <h1 style={{ fontSize: 22, fontWeight: 600, margin: 0 }}>Usage</h1>
             <span
               data-usage-range
               aria-live="polite"
@@ -392,9 +413,7 @@ export default function UsagePage({
           </div>
         </header>
 
-        {forecastOn ? (
-          <UsageForecastSection report={forecast.report} loading={forecast.loading} error={forecast.error} />
-        ) : null}
+        {!summary && limits}
 
         {error !== null && (
           <div
@@ -436,198 +455,42 @@ export default function UsagePage({
             }}
           >
             {totals.records === 0 ? (
-              <EmptyWindow
-                summary={summary}
-                windowDays={windowDays}
-                onShowLongest={() => setWindowDays(LONGEST_WINDOW_DAYS)}
-              />
+              <>
+                {limits}
+                <EmptyWindow summary={summary} windowDays={windowDays} onShowLongest={() => setWindowDays(LONGEST_WINDOW_DAYS)} />
+              </>
             ) : (
               <>
-                {/* The money and volume answers, first. */}
-                <section
-                  style={{ display: "flex", flexDirection: "column", gap: 8 }}
-                >
-                  <div
-                    data-usage-stats
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns:
-                        "repeat(auto-fit, minmax(190px, 1fr))",
-                      gap: 10,
-                    }}
-                  >
-                    <StatCard
-                      label="Est. cost"
-                      value={`${formatUsd(totals.costUsd)}${totals.pricedRecords > 0 ? "*" : ""}`}
-                      hint="What this usage costs at API prices."
-                      icon={<CoinsGlyph />}
-                      emphasis
-                    />
-                    <StatCard
-                      label="Total tokens"
-                      value={formatTokens(totals.tokens)}
-                      hint="New input, cache reads, cache writes and output."
-                      icon={<SparkGlyph />}
-                    />
-                    <StatCard
-                      label="Sessions"
-                      value={formatCount(sessionCount)}
-                      hint="Sessions with at least one turn in this window."
-                      icon={<SessionsGlyph />}
-                    />
-                    <StatCard
-                      label="Active days"
-                      value={`${activeDays} / ${days.length}`}
-                      hint="Days in this window with any usage."
-                      icon={<CalendarGlyph />}
-                    />
-                    <StatCard
-                      label="Per active day"
-                      value={formatTokens(perActiveDay)}
-                      hint="Total tokens divided by the days with usage."
-                      icon={<GaugeGlyph />}
-                    />
-                    <StatCard
-                      label="Cache hits"
-                      value={
-                        totals.cacheHitShare === null
-                          ? "–"
-                          : formatPercent(totals.cacheHitShare)
-                      }
-                      hint="Share of prompt tokens read from the cache instead of sent again or written to it."
-                      icon={<CacheGlyph />}
-                    />
-                    <StatCard
-                      label="Cache saved"
-                      value={formatUsd(totals.cacheSavingsUsd)}
-                      hint="What cache reads saved over the input price, less the premium paid to write the cache."
-                      icon={<SavedGlyph />}
-                    />
-                    <StatCard
-                      label="Output tokens"
-                      value={formatTokens(totals.outputTokens)}
-                      hint="Tokens the models generated, reasoning included."
-                      icon={<OutputGlyph />}
-                    />
-                  </div>
-                  {totals.pricedRecords > 0 && (
-                    <p style={NOTE}>
-                      * Estimated where the transcript reported no cost, from
-                      Codara&apos;s local rate table, which can drift from vendor
-                      list prices. Studio uses reported costs when available.
-                      Usage on a subscription is shown at what it would cost at
-                      API prices, not what the plan charged.
-                    </p>
-                  )}
+                <section data-usage-stats className="usage-summary">
+                  <Stat label="Total tokens" value={formatTokens(totals.tokens)}
+                    note={totals.cacheHitShare === null ? "Input and output" : formatPercent(totals.cacheHitShare) + " prompt cache hits"} />
+                  <Stat label="Sessions" value={formatCount(sessionCount)}
+                    note={activeDays === 1 ? "1 active day" : activeDays + " active days"} />
+                  <Stat label="API equivalent" value={costText(totals.costUsd, totals.unpricedRecords > 0)}
+                    note={totals.unpricedRecords ? "Some prices unavailable" : "At model rates"} />
+                  <Stat label="Busiest day" value={peak ? formatDayShort(peak.day, false) : "—"}
+                    note={peak ? formatTokens(peak.tokens) + " tokens" : "No recorded tokens"} />
                 </section>
-
-                <section
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "minmax(0, 1.25fr) minmax(0, 0.9fr)",
-                    gap: 12,
-                  }}
-                >
-                  <IntensityGrid
-                    days={intensityDays}
-                    truncated={daily.length > intensityDays.length}
-                  />
-                  <TokenMix totals={totals} />
-                </section>
-
-                <section
-                  style={{
-                    ...CARD,
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 12,
-                  }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      flexWrap: "wrap",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 12,
-                    }}
-                  >
-                    <div>
-                      <div style={CARD_TITLE}>Daily usage</div>
-                      <div style={CARD_HINT}>
-                        Stacked by provider. Hover a day for the split.
-                      </div>
+                <div className="usage-overview">
+                  <section style={{ ...CARD, display: "grid", gap: 12 }}>
+                    <div className="usage-spread">
+                      <b>Daily usage</b>
+                      <Segmented label="Chart metric" options={[
+                        { value: "tokens", label: "Tokens" },
+                        { value: "cost", label: "API value" },
+                      ]} value={metric} onChange={(value) => setMetric(value as UsageMetric)} />
                     </div>
-                    <div
-                      style={{
-                        display: "flex",
-                        flexWrap: "wrap",
-                        alignItems: "center",
-                        gap: 14,
-                      }}
-                    >
-                      <Legend />
-                      <Segmented
-                        label="Chart metric"
-                        options={[
-                          { value: "cost", label: "Cost" },
-                          { value: "tokens", label: "Tokens" },
-                        ]}
-                        value={metric}
-                        onChange={(value) => setMetric(value as UsageMetric)}
-                      />
-                    </div>
-                  </div>
-                  <UsageChart days={days} byDay={byDay} metric={metric} />
-                </section>
-
-                <section
-                  style={{ display: "flex", flexDirection: "column", gap: 10 }}
-                >
-                  <div
-                    style={{ display: "flex", alignItems: "baseline", gap: 10 }}
-                  >
-                    <span style={LABEL}>Providers</span>
-                    <span style={{ fontSize: 11, color: "var(--muted)" }}>
-                      {providerCards.filter((card) => card.tokens > 0).length}{" "}
-                      with usage in this window
-                    </span>
-                  </div>
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns:
-                        "repeat(auto-fit, minmax(260px, 1fr))",
-                      gap: 10,
-                    }}
-                  >
-                    {providerCards.map((card) => (
-                      <ProviderCard key={card.provider} card={card} />
-                    ))}
-                  </div>
-                </section>
-
-                <section
-                  style={{
-                    ...CARD,
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 10,
-                  }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      flexWrap: "wrap",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 12,
-                    }}
-                  >
+                    <UsageChart days={days} byDay={byDay} metric={metric} />
+                    <Legend providers={providerCards.filter(card => card.records > 0)} />
+                  </section>
+                  {limits}
+                </div>
+                <section style={{ ...CARD, display: "flex", flexDirection: "column", gap: 12 }}>
+                  <div className="usage-spread">
                     <div>
-                      <div style={CARD_TITLE}>Breakdown</div>
+                      <b>Breakdown</b>
                       <div style={CARD_HINT}>
-                        {breakdown === "model"
+                        {breakdown === "agent" ? "Local history for each agent." : breakdown === "model"
                           ? "Every model that ran, costliest first."
                           : breakdown === "project"
                             ? "Every working directory the agents ran in, costliest first."
@@ -637,6 +500,7 @@ export default function UsagePage({
                     <Segmented
                       label="Breakdown grouping"
                       options={[
+                        { value: "agent", label: "Agent" },
                         { value: "model", label: "Model" },
                         { value: "project", label: "Project" },
                         { value: "day", label: "Day" },
@@ -647,7 +511,9 @@ export default function UsagePage({
                       }
                     />
                   </div>
-                  {breakdown === "model" ? (
+                  {breakdown === "agent" ? (
+                    <AgentTable rows={providerCards} />
+                  ) : breakdown === "model" ? (
                     <ModelTable rows={modelRows} />
                   ) : breakdown === "project" ? (
                     <ProjectTable rows={projectRows} />
@@ -657,18 +523,28 @@ export default function UsagePage({
                       withYear={spansYears(shownSince, shownUntil)}
                     />
                   )}
+                  <p style={NOTE}>
+                    API equivalent uses reported costs or estimated model rates. Your subscription bill can differ.
+                    {totals.unpricedRecords > 0 && " Missing rates are excluded. A plus sign marks a partial estimate."}
+                  </p>
                 </section>
-
-                <section
-                  style={{
-                    ...CARD,
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 10,
-                  }}
-                >
+                <details className="usage-fold">
+                  <summary>Token mix and cache</summary>
+                  <div className="usage-summary">
+                    <Stat label="Active days" value={activeDays + " / " + days.length} />
+                    <Stat label="Per active day" value={formatTokens(perActiveDay)} />
+                    <Stat label="Cache hits" value={totals.cacheHitShare === null ? "—" : formatPercent(totals.cacheHitShare)} />
+                    <Stat label="Cache saved" value={totals.unpricedRecords ? "—" : formatUsd(totals.cacheSavingsUsd)} />
+                    <Stat label="Output tokens" value={formatTokens(totals.outputTokens)} />
+                  </div>
+                  <div className="usage-mix">
+                    <IntensityGrid days={intensityDays} truncated={daily.length > intensityDays.length} />
+                    <TokenMix totals={totals} />
+                  </div>
+                </details>
+                <details className="usage-fold">
+                  <summary>Recent sessions</summary>
                   <div>
-                    <div style={CARD_TITLE}>Recent sessions</div>
                     <div style={CARD_HINT}>
                       {recentShown.length === 1
                         ? "The one session with activity in this window."
@@ -676,11 +552,20 @@ export default function UsagePage({
                     </div>
                   </div>
                   <SessionsTable rows={recentShown} />
-                </section>
+                </details>
               </>
             )}
 
-            <SourcesFooter summary={summary} />
+            {forecastOn && (
+              <details className="usage-fold">
+                <summary>Forecast and weekly patterns</summary>
+                <UsageForecastSection report={forecast.report} loading={forecast.loading} error={forecast.error} />
+              </details>
+            )}
+            <details className="usage-fold" open={totals.records === 0 || summary.sources.some(source => source.status === "error")}>
+              <summary>Local sources</summary>
+              <SourcesFooter summary={summary} />
+            </details>
           </div>
         )}
       </div>
@@ -723,8 +608,8 @@ function EmptyWindow({
       </div>
       <div style={{ ...CARD_HINT, maxWidth: 460, lineHeight: 1.5 }}>
         {anyTranscripts
-          ? "No local Claude Code, Codex or Studio run transcripts show activity in this period."
-          : "No Claude Code, Codex or Studio run transcripts were found on this computer."}
+          ? "No local agent history shows activity in this period."
+          : "No agent history was found on this computer."}
       </div>
       {anyTranscripts && windowDays < LONGEST_WINDOW_DAYS && (
         <button
@@ -772,156 +657,20 @@ function projectLabel(project: string): string {
   return parts[parts.length - 1] || trimmed;
 }
 
-/* ── Stat cards ──────────────────────────────────────────────────────────── */
-
-function StatCard({
-  label,
-  value,
-  hint,
-  icon,
-  emphasis = false,
-}: {
-  label: string;
-  value: string;
-  /** What the number counts, for the tooltip and screen readers. */
-  hint: string;
-  icon: React.ReactNode;
-  emphasis?: boolean;
-}) {
+function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
-    <div
-      data-usage-stat={label}
-      title={hint}
-      style={{
-        ...CARD,
-        display: "flex",
-        alignItems: "center",
-        gap: 12,
-        padding: "12px 14px",
-      }}
-    >
-      <span
-        aria-hidden
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          width: 32,
-          height: 32,
-          flex: "0 0 32px",
-          borderRadius: 8,
-          background: emphasis
-            ? "color-mix(in oklab, var(--accent) 16%, transparent)"
-            : "color-mix(in oklab, var(--ink) 6%, transparent)",
-          color: emphasis ? "var(--accent)" : "var(--muted)",
-        }}
-      >
-        {icon}
-      </span>
-      <div
-        style={{
-          minWidth: 0,
-          display: "flex",
-          flexDirection: "column",
-          gap: 2,
-        }}
-      >
-        <span
-          style={{
-            ...MONO,
-            fontSize: emphasis ? 20 : 16,
-            fontWeight: 600,
-            lineHeight: 1.1,
-            color: "var(--ink)",
-            whiteSpace: "nowrap",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-          }}
-        >
-          {value}
-        </span>
-        <span style={LABEL}>{label}</span>
-        <span className="spark-sr-only">{hint}</span>
-      </div>
+    <div data-usage-stat={label}>
+      <small>{label}</small>
+      <strong>{value}</strong>
+      {note && <small>{note}</small>}
     </div>
   );
 }
 
-const GLYPH_PROPS = {
-  width: 15,
-  height: 15,
-  viewBox: "0 0 16 16",
-  fill: "none",
-  stroke: "currentColor",
-  strokeWidth: 1.4,
-  strokeLinecap: "round" as const,
-  strokeLinejoin: "round" as const,
-  "aria-hidden": true,
-};
-
-function CoinsGlyph() {
-  return (
-    <svg {...GLYPH_PROPS}>
-      <ellipse cx="8" cy="4.5" rx="5" ry="2" />
-      <path d="M3 4.5v3c0 1.1 2.2 2 5 2s5-.9 5-2v-3" />
-      <path d="M3 7.5v3c0 1.1 2.2 2 5 2s5-.9 5-2v-3" />
-    </svg>
-  );
-}
-function SparkGlyph() {
-  return (
-    <svg {...GLYPH_PROPS}>
-      <path d="M8 2c.4 3.2 2.6 5.4 5.8 5.8v.4C10.6 8.6 8.4 10.8 8 14c-.4-3.2-2.6-5.4-5.8-5.8v-.4C5.4 7.4 7.6 5.2 8 2z" />
-    </svg>
-  );
-}
-function SessionsGlyph() {
-  return (
-    <svg {...GLYPH_PROPS}>
-      <rect x="2" y="3" width="12" height="10" rx="2" />
-      <path d="M5 7l2 1.5L5 10M8.5 10h3" />
-    </svg>
-  );
-}
-function CalendarGlyph() {
-  return (
-    <svg {...GLYPH_PROPS}>
-      <rect x="2.5" y="3.5" width="11" height="10" rx="1.5" />
-      <path d="M2.5 7h11M5.5 2v3M10.5 2v3" />
-    </svg>
-  );
-}
-function GaugeGlyph() {
-  return (
-    <svg {...GLYPH_PROPS}>
-      <path d="M2.5 11.5a5.5 5.5 0 1 1 11 0" />
-      <path d="M8 11.5l2.6-3.6" />
-    </svg>
-  );
-}
-function CacheGlyph() {
-  return (
-    <svg {...GLYPH_PROPS}>
-      <ellipse cx="8" cy="4" rx="5" ry="2" />
-      <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4" />
-      <path d="M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" />
-    </svg>
-  );
-}
-function SavedGlyph() {
-  return (
-    <svg {...GLYPH_PROPS}>
-      <path d="M8 2.5l4.5 2.2v3.6c0 2.7-1.9 4.6-4.5 5.7-2.6-1.1-4.5-3-4.5-5.7V4.7L8 2.5z" />
-      <path d="M6 8l1.5 1.5L10.2 6.7" />
-    </svg>
-  );
-}
-function OutputGlyph() {
-  return (
-    <svg {...GLYPH_PROPS}>
-      <path d="M3 8h9M8.5 4.5L12 8l-3.5 3.5" />
-    </svg>
-  );
+function costText(cost: number, partial = false): string {
+  if (partial && cost === 0) return "Unpriced";
+  const amount = cost > 0 && cost < 0.01 ? "<$0.01" : formatUsd(cost);
+  return partial ? amount + "+" : amount;
 }
 
 /* ── Intensity grid and token mix ────────────────────────────────────────── */
@@ -978,7 +727,7 @@ function IntensityGrid({
         {bestDay && (
           <span
             data-usage-peak
-            title={`${formatTokens(bestDay.tokens)} tokens · ${formatUsd(bestDay.costUsd)}`}
+            title={`${formatTokens(bestDay.tokens)} tokens · ${costText(bestDay.costUsd, bestDay.hasUnpriced)}`}
             style={{
               ...LABEL,
               padding: "3px 8px",
@@ -1007,7 +756,7 @@ function IntensityGrid({
         {days.map((day) => (
           <span
             key={day.day}
-            title={`${formatDayShort(day.day)}: ${formatTokens(day.tokens)} tokens · ${formatUsd(day.costUsd)}`}
+            title={`${formatDayShort(day.day)}: ${formatTokens(day.tokens)} tokens · ${costText(day.costUsd, day.hasUnpriced)}`}
             style={{
               aspectRatio: "1 / 1",
               minHeight: 10,
@@ -1198,133 +947,34 @@ function TokenMix({ totals }: { totals: SummaryTotals }) {
   );
 }
 
-/* ── Provider cards ──────────────────────────────────────────────────────── */
-
-function ProviderCard({ card }: { card: ProviderCardData }) {
-  const status = card.source?.status ?? "missing";
-  const statusLabel =
-    status === "ok"
-      ? card.tokens > 0
-        ? "Active"
-        : "Quiet"
-      : status === "error"
-        ? "Error"
-        : "Not found";
-  const statusColor =
-    status === "error"
-      ? "var(--danger)"
-      : status === "ok" && card.tokens > 0
-        ? "var(--ok)"
-        : "var(--muted-2)";
+function AgentTable({ rows }: { rows: ProviderCardData[] }) {
   return (
-    <div
-      style={{
-        ...CARD,
-        display: "flex",
-        flexDirection: "column",
-        gap: 10,
-        padding: "12px 14px",
-      }}
-    >
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span
-          aria-hidden
-          style={{ display: "flex", color: PROVIDER_COLOR[card.provider] }}
-        >
-          <ProviderMark provider={card.provider} size={14} />
-        </span>
-        <span
-          style={{
-            fontSize: 12,
-            fontWeight: 600,
-            color: "var(--ink)",
-            flex: 1,
-            minWidth: 0,
-          }}
-        >
-          {PROVIDER_LABEL[card.provider]}
-        </span>
-        <span
-          title={card.source?.message ?? card.source?.dir ?? ""}
-          style={{
-            ...LABEL,
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 5,
-          }}
-        >
-          <span
-            aria-hidden
-            style={{
-              width: 5,
-              height: 5,
-              borderRadius: "50%",
-              background: statusColor,
-            }}
-          />
-          {statusLabel}
-        </span>
-      </div>
-      <div
-        title={card.topModel ?? undefined}
-        style={{
-          ...MONO,
-          fontSize: 11,
-          color: "var(--muted)",
-          whiteSpace: "nowrap",
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-        }}
-      >
-        {card.topModel ?? "No model yet"}
-      </div>
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "1fr 1fr 1fr",
-          gap: 8,
-          fontSize: 11,
-        }}
-      >
-        <Mini label="Tokens" value={formatTokens(card.tokens)} />
-        <Mini label="Sessions" value={formatCount(card.sessions)} />
-        <Mini label="Cost" value={formatUsd(card.costUsd)} />
-      </div>
-      <div
-        role="img"
-        aria-label={`${PROVIDER_LABEL[card.provider]}: ${formatShare(card.share)} of tokens`}
-        title={`${formatShare(card.share)} of tokens`}
-        style={{
-          height: 5,
-          borderRadius: 99,
-          overflow: "hidden",
-          background: "color-mix(in oklab, var(--ink) 6%, transparent)",
-        }}
-      >
-        <span
-          style={{
-            display: "block",
-            height: "100%",
-            width: `${Math.max(card.share * 100, card.tokens > 0 ? 2 : 0)}%`,
-            background: PROVIDER_COLOR[card.provider],
-            borderRadius: 99,
-          }}
-        />
-      </div>
-    </div>
-  );
-}
-
-function Mini({ label, value }: { label: string; value: string }) {
-  return (
-    <div
-      style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}
-    >
-      <span style={{ ...MONO, fontSize: 12, color: "var(--ink-dim)" }}>
-        {value}
-      </span>
-      <span style={LABEL}>{label}</span>
-    </div>
+    <TableScroll>
+      <table style={TABLE} className="usage-agents">
+        <thead>
+          <tr>{["Agent", "Most used model", "Sessions", "Tokens", "API value"].map((label, index) => (
+            <th key={label} style={{ ...HEAD_CELL, textAlign: index < 2 ? "left" : "right" }}>{label}</th>
+          ))}</tr>
+        </thead>
+        <tbody>
+          {rows.map(row => {
+            const empty = row.source?.status === "error" ? "Couldn’t read history"
+              : row.source?.status === "ok" ? "No activity in range" : "No local history";
+            return (
+              <tr key={row.provider}>
+                <td style={CELL}><span className="usage-identity">
+                  <span aria-hidden style={{ display: "flex", color: PROVIDER_COLOR[row.provider] }}><ProviderMark provider={row.provider} size={15} /></span>{PROVIDER_LABEL[row.provider]}
+                </span></td>
+                <td style={{ ...CELL, color: "var(--muted)" }}>{row.topModel ?? empty}</td>
+                <td style={NUM_CELL}>{row.sessions ? formatCount(row.sessions) : "—"}</td>
+                <td style={NUM_CELL}>{row.records ? formatTokens(row.tokens) : "—"}</td>
+                <td style={NUM_CELL}>{row.records ? costText(row.costUsd, row.hasUnpriced) : "—"}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </TableScroll>
   );
 }
 
@@ -1410,9 +1060,9 @@ function UsageChart({
                 : cell.tokens;
           const base = stackTop;
           stackTop += value;
-          return { provider, value, base, top: stackTop };
+          return { provider, value, base, top: stackTop, partial: cell?.hasUnpriced, present: !!cell };
         });
-        return { day, bands, total: stackTop };
+        return { day, bands, total: stackTop, partial: entry?.hasUnpriced };
       }),
     [days, byDay, metric],
   );
@@ -1452,9 +1102,9 @@ function UsageChart({
         <div
           style={{
             position: "relative",
-            width: 46,
-            height: 208,
-            flex: "0 0 46px",
+            width: 68,
+            height: 168,
+            flex: "0 0 68px",
           }}
         >
           {ticks.map((tick) => (
@@ -1479,7 +1129,7 @@ function UsageChart({
           ref={plotRef}
           onMouseMove={handleMove}
           onMouseLeave={() => setHoverIndex(null)}
-          style={{ position: "relative", height: 208, flex: 1 }}
+          style={{ position: "relative", height: 168, flex: 1 }}
         >
           <svg
             width="100%"
@@ -1544,7 +1194,7 @@ function UsageChart({
             })}
           </svg>
 
-          {hovered !== undefined && hovered.total > 0 && (
+          {hovered !== undefined && (hovered.total > 0 || hovered.partial) && (
             <div
               className="spark-menu spark-fade-in"
               style={{
@@ -1565,7 +1215,7 @@ function UsageChart({
               <div style={{ ...LABEL, marginBottom: 1 }}>
                 {formatDayShort(hovered.day, withYear)}
               </div>
-              {[...hovered.bands].reverse().map((band) => (
+              {hovered.bands.filter(band => band.present).reverse().map((band) => (
                 <div
                   key={band.provider}
                   style={{
@@ -1585,7 +1235,7 @@ function UsageChart({
                     <Swatch provider={band.provider} />
                     {PROVIDER_LABEL[band.provider]}
                   </span>
-                  <span style={MONO}>{format(band.value)}</span>
+                  <span style={MONO}>{metric === "cost" ? costText(band.value, band.partial) : format(band.value)}</span>
                 </div>
               ))}
               <div
@@ -1599,7 +1249,7 @@ function UsageChart({
                 }}
               >
                 <span style={{ color: "var(--muted)" }}>Total</span>
-                <span style={MONO}>{format(hovered.total)}</span>
+                <span style={MONO}>{metric === "cost" ? costText(hovered.total, hovered.partial) : format(hovered.total)}</span>
               </div>
             </div>
           )}
@@ -1611,7 +1261,7 @@ function UsageChart({
         style={{
           display: "flex",
           justifyContent: "space-between",
-          paddingLeft: 56,
+          paddingLeft: 78,
           ...MONO,
           fontSize: 9,
           color: "var(--muted)",
@@ -1642,7 +1292,7 @@ function UsageChart({
 // Cells never wrap: a model id or project name broken over two lines reads as
 // two values. A table wider than a narrow pane scrolls inside TableScroll.
 const CELL: React.CSSProperties = {
-  padding: "6px 8px",
+  padding: "9px 8px",
   borderBottom: "1px solid var(--rule-soft)",
   fontSize: 12,
   whiteSpace: "nowrap",
@@ -1687,7 +1337,7 @@ function ModelTable({ rows }: { rows: ModelRow[] }) {
             <th style={{ ...HEAD_CELL, textAlign: "right" }}>Cache read</th>
             <th style={{ ...HEAD_CELL, textAlign: "right" }}>Cache write</th>
             <th style={{ ...HEAD_CELL, textAlign: "right" }}>Output</th>
-            <th style={{ ...HEAD_CELL, textAlign: "right" }}>Cost</th>
+            <th style={{ ...HEAD_CELL, textAlign: "right" }}>API value</th>
           </tr>
         </thead>
         <tbody>
@@ -1711,7 +1361,7 @@ function ModelTable({ rows }: { rows: ModelRow[] }) {
               <td style={NUM_CELL}>{formatTokens(row.cacheCreationTokens)}</td>
               <td style={NUM_CELL}>{formatTokens(row.outputTokens)}</td>
               <td style={{ ...NUM_CELL, color: "var(--ink)" }}>
-                {formatUsd(row.costUsd)}
+                {costText(row.costUsd, row.unpriced)}
               </td>
             </tr>
           ))}
@@ -1732,7 +1382,7 @@ function ProjectTable({ rows }: { rows: ProjectRow[] }) {
             <th style={{ ...HEAD_CELL, textAlign: "right" }}>Sessions</th>
             <th style={{ ...HEAD_CELL, textAlign: "right" }}>Turns</th>
             <th style={{ ...HEAD_CELL, textAlign: "right" }}>Tokens</th>
-            <th style={{ ...HEAD_CELL, textAlign: "right" }}>Cost</th>
+            <th style={{ ...HEAD_CELL, textAlign: "right" }}>API value</th>
           </tr>
         </thead>
         <tbody>
@@ -1779,7 +1429,7 @@ function ProjectTable({ rows }: { rows: ProjectRow[] }) {
               <td style={NUM_CELL}>{formatCount(row.records)}</td>
               <td style={NUM_CELL}>{formatTokens(row.tokens)}</td>
               <td style={{ ...NUM_CELL, color: "var(--ink)" }}>
-                {formatUsd(row.costUsd)}
+                {costText(row.costUsd, "hasUnpriced" in row && row.hasUnpriced === true)}
               </td>
             </tr>
           ))}
@@ -1820,11 +1470,11 @@ function DayTable({
               </td>
               {PROVIDER_READING_ORDER.map((provider) => (
                 <td key={provider} style={NUM_CELL}>
-                  {formatUsd(row.byProvider.get(provider)?.costUsd ?? 0)}
+                  {row.byProvider.has(provider) ? costText(row.byProvider.get(provider)!.costUsd, row.byProvider.get(provider)!.hasUnpriced) : "—"}
                 </td>
               ))}
               <td style={{ ...NUM_CELL, color: "var(--ink)" }}>
-                {formatUsd(row.costUsd)}
+                {costText(row.costUsd, "hasUnpriced" in row && row.hasUnpriced === true)}
               </td>
               <td style={NUM_CELL}>{formatTokens(row.tokens)}</td>
             </tr>
@@ -1849,7 +1499,7 @@ function SessionsTable({ rows }: { rows: UsageSessionRow[] }) {
             <th style={{ ...HEAD_CELL, textAlign: "right" }}>Input</th>
             <th style={{ ...HEAD_CELL, textAlign: "right" }}>Output</th>
             <th style={{ ...HEAD_CELL, textAlign: "right" }}>Cache</th>
-            <th style={{ ...HEAD_CELL, textAlign: "right" }}>Cost</th>
+            <th style={{ ...HEAD_CELL, textAlign: "right" }}>API value</th>
           </tr>
         </thead>
         <tbody>
@@ -1890,7 +1540,7 @@ function SessionsTable({ rows }: { rows: UsageSessionRow[] }) {
                 )}
               </td>
               <td style={{ ...NUM_CELL, color: "var(--ink)" }}>
-                {formatUsd(row.costUsd)}
+                {costText(row.costUsd, "hasUnpriced" in row && row.hasUnpriced === true)}
               </td>
             </tr>
           ))}
@@ -1954,7 +1604,7 @@ function SourcesFooter({ summary }: { summary: UsageSummary }) {
           <span style={{ color: "var(--ink-dim)", minWidth: 78 }}>
             {PROVIDER_LABEL[source.provider]}
           </span>
-          <span>{source.dir || "—"}</span>
+          <span style={{ overflowWrap: "anywhere" }}>{source.dir || "—"}</span>
           {source.status === "ok" ? (
             <span>
               {formatCount(source.scannedFiles)}{" "}
@@ -1975,10 +1625,7 @@ function SourcesFooter({ summary }: { summary: UsageSummary }) {
         </div>
       ))}
       <span style={{ ...MONO, fontSize: 10, color: "var(--muted)" }}>
-        Scanned in {(summary.scanDurationMs / 1000).toFixed(1)}s · managed
-        accounts link their transcripts into the personal home, so each session
-        is counted once · Grok sessions are not counted: their transcripts
-        record no token usage
+        Scanned locally in {(summary.scanDurationMs / 1000).toFixed(1)}s
       </span>
     </section>
   );
@@ -2057,7 +1704,7 @@ function Swatch({ provider }: { provider: UsageProviderKind }) {
   );
 }
 
-function Legend() {
+function Legend({ providers }: { providers: ProviderCardData[] }) {
   return (
     <div
       style={{
@@ -2067,7 +1714,7 @@ function Legend() {
         gap: "4px 14px",
       }}
     >
-      {PROVIDER_READING_ORDER.map((provider) => (
+      {providers.map(({ provider }) => (
         <span
           key={provider}
           style={{
@@ -2095,7 +1742,7 @@ function Legend() {
 function UnpricedBadge() {
   return (
     <span
-      title="This model is not in Codara's rate table, so its calls contribute no cost."
+      title="At least one request has no recorded cost or known model price."
       style={{
         ...LABEL,
         fontSize: 9,

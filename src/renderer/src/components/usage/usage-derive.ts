@@ -18,10 +18,11 @@ export const PROVIDER_ORDER: readonly UsageProviderKind[] = ["cora", "codex", "c
 export const PROVIDER_READING_ORDER: readonly UsageProviderKind[] = [...PROVIDER_ORDER].reverse();
 
 export interface DayTotals {
+  hasUnpriced?: boolean;
   day: string;
   costUsd: number;
   tokens: number;
-  byProvider: Map<UsageProviderKind, { costUsd: number; tokens: number }>;
+  byProvider: Map<UsageProviderKind, { costUsd: number; tokens: number; hasUnpriced?: boolean }>;
 }
 
 export function buildDailyTotals(days: string[], buckets: UsageDayBucket[]): DayTotals[] {
@@ -40,6 +41,7 @@ export function buildDailyTotals(days: string[], buckets: UsageDayBucket[]): Day
     const provider = row.byProvider.get(bucket.provider) ?? { costUsd: 0, tokens: 0 };
     provider.costUsd += bucket.costUsd;
     provider.tokens += tokens;
+    if (missingPrice(bucket)) row.hasUnpriced = provider.hasUnpriced = true;
     row.byProvider.set(bucket.provider, provider);
   }
   return [...rows.values()];
@@ -83,6 +85,10 @@ export interface SummaryTotals {
   cacheHitShare: number | null;
 }
 
+function missingPrice(bucket: UsageDayBucket): boolean {
+  return bucket.costSource === "unpriced" || ("hasUnpriced" in bucket && bucket.hasUnpriced === true);
+}
+
 export function summarizeBuckets(buckets: UsageDayBucket[]): SummaryTotals {
   const totals: SummaryTotals = {
     costUsd: 0,
@@ -109,7 +115,7 @@ export function summarizeBuckets(buckets: UsageDayBucket[]): SummaryTotals {
     totals.reasoningTokens += bucket.totals.reasoningTokens;
     totals.records += bucket.recordCount;
     if (bucket.costSource === "priced") totals.pricedRecords += bucket.recordCount;
-    if (bucket.costSource === "unpriced") totals.unpricedRecords += bucket.recordCount;
+    if (missingPrice(bucket)) totals.unpricedRecords += bucket.recordCount;
   }
   totals.cacheHitShare = cacheHitShare(totals);
   return totals;
@@ -145,7 +151,7 @@ export function buildModelRows(buckets: UsageDayBucket[]): ModelRow[] {
     row.cacheCreationTokens += bucket.totals.cacheCreationTokens;
     row.outputTokens += bucket.totals.outputTokens;
     row.costUsd += bucket.costUsd;
-    if (bucket.costSource === "unpriced") row.unpriced = true;
+    if (missingPrice(bucket)) row.unpriced = true;
     rows.set(key, row);
   }
   return [...rows.values()].sort(
@@ -154,6 +160,7 @@ export function buildModelRows(buckets: UsageDayBucket[]): ModelRow[] {
 }
 
 export interface ProjectRow {
+  hasUnpriced?: boolean;
   key: string;
   project: string;
   providers: UsageProviderKind[];
@@ -182,6 +189,7 @@ export function buildProjectRows(projects: UsageProjectRow[]): ProjectRow[] {
     row.tokens += totalTokens(entry.totals);
     row.sessions += entry.sessions;
     row.records += entry.records;
+    if ("hasUnpriced" in entry && entry.hasUnpriced === true) row.hasUnpriced = true;
     row.costUsd += entry.costUsd;
     rows.set(entry.project, row);
   }
@@ -194,6 +202,7 @@ export function buildProjectRows(projects: UsageProjectRow[]): ProjectRow[] {
 }
 
 export interface ProviderCardData {
+  hasUnpriced?: boolean;
   provider: UsageProviderKind;
   source: UsageSource | null;
   tokens: number;
@@ -248,6 +257,7 @@ export function buildProviderCards(
     return {
       provider,
       source,
+      hasUnpriced: buckets.some((bucket) => bucket.provider === provider && missingPrice(bucket)),
       tokens,
       costUsd,
       sessions: source?.distinctSessions ?? 0,

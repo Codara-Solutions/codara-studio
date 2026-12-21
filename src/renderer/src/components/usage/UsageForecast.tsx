@@ -196,13 +196,13 @@ export function UsageForecastSection({
             </div>
           </div>
           {report && report.windows.length > 1 ? (
-            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--muted)" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--muted)", maxWidth: "100%" }}>
               Window
               <select
                 className="spark-select"
                 value={view?.key ?? ""}
                 onChange={(event) => setPicked(event.target.value)}
-                style={{ fontSize: 11.5 }}
+                style={{ fontSize: 11.5, minWidth: 0 }}
               >
                 {report.windows.map((entry) => (
                   <option key={entry.key} value={entry.key}>
@@ -263,15 +263,22 @@ export function UsageForecastSection({
       </div>
 
       {report ? (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 12 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: 12 }}>
           {report.patterns.map((pattern) => (
             <WeekPattern key={pattern.provider} pattern={pattern} />
           ))}
-          <BacktestCard tracks={report.backtest} />
+
         </div>
       ) : null}
 
-      <IdeaControls report={report} />
+      {report && <details className="usage-fold">
+        <summary>Forecast accuracy</summary>
+        <BacktestCard tracks={report.backtest} />
+      </details>}
+      <details className="usage-fold">
+        <summary>Usage reminders</summary>
+        <IdeaControls report={report} />
+      </details>
     </section>
   );
 }
@@ -401,7 +408,6 @@ const IDEA_ROWS: Array<{ key: keyof ForecastIdeas; title: string; desc: string }
   { key: "burnNudge", title: "Burn nudge", desc: "\"5 agents are burning 3× your usual rate\" when a window is draining early." },
   { key: "goAhead", title: "Go ahead", desc: "Says so when plenty is left close to a reset." },
   { key: "nextAccount", title: "Next account", desc: "Which account of the same provider has the most room." },
-  { key: "coraHint", title: "Worker forecast", desc: "Check the forecast before dispatching several workers." },
 ];
 
 function IdeaControls({ report }: { report: UsageForecastReport | null }) {
