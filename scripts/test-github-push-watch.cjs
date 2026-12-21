@@ -677,7 +677,17 @@ test("only signed, bounded repository events reach alerts, once across replays a
   assert.equal(await post(body, "bad", "push", "wrong"), 403);
   assert.equal(await post({ ...body, repository: { full_name: "o/two" } }, "wrong-repo"), 403);
   assert.equal(await post({ ...body, repository: { full_name: "unknown/repo" } }, "unknown"), 403);
-  assert.equal(await post({ ...body, extra: "x".repeat(2 * 1024 * 1024) }, "large"), 413);
+  // Send only headers so a write racing the early 413 cannot hide it on macOS.
+  assert.equal(await new Promise((resolve, reject) => {
+    const req = require("node:http").request(url, {
+      method: "POST", signal: AbortSignal.timeout(5000), headers: {
+        "content-type": "application/json", "content-length": 2 * 1024 * 1024 + 1,
+        "x-github-delivery": "large", "x-github-event": "push",
+        "x-hub-signature-256": "sha256=" + "a".repeat(64),
+      },
+    }, res => { res.resume(); resolve(res.statusCode); });
+    req.on("error", reject).flushHeaders();
+  }), 413);
   assert.equal(h.nudges, undefined);
   assert.equal(http.calls.length, 0);
   assert.equal(await post({ repository: body.repository, zen: "Test" }, "ping", "ping"), 204);
