@@ -2709,3 +2709,10 @@ paths and memory details for the selected project. Keep the system folder
 chooser one click away for people without a catalog. In Explorer, a cloud
 and a small availability dot identify shared documents. Show one tree per
 destination and keep unrelated attachments separate.
+
+## Desktop icon (2026-12-21)
+
+Graphite (option A) keeps the original Codara double C. The silver finish
+and charcoal tile follow Studio's Graphite theme. Use the same artwork for
+the app, window and favicon. Keep the separate tray mark transparent so
+the macOS template icon follows the letter contours.
