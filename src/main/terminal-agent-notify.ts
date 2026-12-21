@@ -40,6 +40,8 @@ import type { RuntimeState, TerminalAgentStatePayload } from "@shared/types";
 import type { AgentHibernationEvidence } from "@shared/agent-hibernation";
 import type { AgentSessionLive } from "@shared/agent-sessions";
 import type { RelayAnswerEvidence } from "@shared/session-relay";
+import type { PaneTranscript } from "./pane-transcript";
+import { cleanIndexText } from "./session-search/transcript-parsers";
 
 // Terminal-agent notifier: tells the user when a Claude Code, Codex, Grok
 // or Pi CLI they ran in a NORMAL terminal pane finished a turn, or stopped to
@@ -241,6 +243,7 @@ interface PaneWatcher {
   state: "idle" | "working" | "blocked" | "failed";
   turn: AgentTurn | null;
   pendingDone: PendingDone | null;
+  pendingStop?: object;
   signals: PaneSignals;
   // Renderer-owned close/dispose in progress. A killed PTY can report a
   // non-zero exit even though the user intentionally closed the pane.
@@ -732,6 +735,7 @@ function removeWatcher(paneId: string): void {
 // Everything that belongs to one agent session in the pane. A new agent
 // (or the same CLI relaunched) starts with no turn and no trusted signals.
 function resetAgentSession(w: PaneWatcher): void {
+  w.pendingStop = undefined;
   if (w.clockBusy) stampWork(w, Date.now(), true);
   w.clockBusy = false;
   w.clockCwds.clear();
@@ -1092,6 +1096,7 @@ function leadTurnRunning(w: PaneWatcher): boolean {
 
 function startTurn(w: PaneWatcher, now: number, source: AgentTurn["source"], sessionId: string | null): void {
   if (w.replayingTail) return;
+  w.pendingStop = undefined;
   cancelPendingDone(w, "new turn");
   if (w.state !== "working") {
     w.workingSince = 0;
@@ -1123,6 +1128,7 @@ function interruptedThisTurn(w: PaneWatcher, now: number): boolean {
 
 // The turn is over without anything worth announcing (the user stopped it).
 function closeTurnSilently(w: PaneWatcher, now: number, reason: string): void {
+  w.pendingStop = undefined;
   cancelPendingDone(w, reason);
   w.heldDone = null;
   if (!w.turn || w.turn.announced) return;
@@ -1660,6 +1666,7 @@ export function noteTerminalHookEvent(
   switch (hookName) {
     case "UserPromptSubmit": {
       if (agentId) return;
+      w.pendingStop = undefined;
       const prompt = stringField(payload, "prompt") ?? "";
       followBackgroundSession(w, sessionId, now);
       w.pendingToolCalls = 0;
@@ -1706,6 +1713,7 @@ export function noteTerminalHookEvent(
       const step = agentId ? null : agentStepText(tool, input);
       noteActivity(w, step ? { tool: w.lastToolDetail, step } : { tool: w.lastToolDetail });
       if (!agentId) {
+        w.pendingStop = undefined;
         cancelPendingDone(w, `lead tool call ${tool}`);
         recoverFromFailure(w, now, `lead tool call ${tool}`);
       }
@@ -1768,6 +1776,12 @@ export function noteTerminalHookEvent(
     case "Stop":
     case "StopFailure":
       if (agentId) return;
+      w.pendingStop = undefined;
+      if (hookName === "Stop" && sessionId && payload && stringField(payload, "transcript_path") &&
+          typeof payload.last_assistant_message === "string" && readClaudeTranscript) {
+        checkClaudeStop(w, sessionId, payload, readClaudeTranscript);
+        return;
+      }
       w.scheduled.turnEnded();
       handleClaudeStop(w, now, hookName, payload);
       return;
@@ -1906,6 +1920,51 @@ function restoreCronHolds(w: PaneWatcher, sessionId: string, transcriptPath: str
   );
 }
 
+type StopTranscript = (paneId: string, sessionId: string) => Promise<PaneTranscript | null>;
+let readClaudeTranscript: StopTranscript | undefined;
+
+export function provideClaudeStopTranscript(read: StopTranscript): void {
+  readClaudeTranscript = read;
+}
+
+// Claude runs Studio's Stop hook alongside other hooks. Before reporting to
+// Catch-up or notifying another pane, wait for the verdict in the same
+// verified transcript as Chat. Never open a path from the hook payload.
+function checkClaudeStop(w: PaneWatcher, sessionId: string, payload: Record<string, unknown>, read: StopTranscript): void {
+  const token = {};
+  w.pendingStop = token;
+  const current = () => w.pendingStop === token && watchers.get(w.paneId) === w && !w.disposing && !w.excluded;
+  const started = Date.now();
+  let observed = false;
+  cancelPendingDone(w, "checking Stop hooks");
+  const check = async () => {
+    if (!current()) return;
+    const snapshot = await read(w.paneId, sessionId).catch(() => null);
+    if (!current()) return;
+    // Missing or unreadable older transcripts should not impose a hook
+    // timeout on every ordinary turn. Once pending, tolerate transient gaps.
+    observed ||= snapshot?.finalStatus === "pending";
+    if ((!snapshot || snapshot.finalStatus === "pending") && Date.now() - started < (observed ? 30_000 : 800)) {
+      setTimeout(check, 250).unref();
+      return;
+    }
+    w.pendingStop = undefined;
+    if (snapshot?.finalStatus === "retry") return;
+    // A delayed envelope can arrive after the replacement is already on disk.
+    // The transcript text has its control characters (CR, ESC) blanked, so
+    // the hook's copy is cleaned the same way or a matching reply is dropped.
+    const text = snapshot?.messages.at(-1)?.text;
+    if (snapshot?.finalStatus === "complete" && text &&
+        typeof payload.last_assistant_message === "string" &&
+        !cleanIndexText(payload.last_assistant_message, true).includes(text.slice(0, 16_000))) return;
+    w.scheduled.turnEnded();
+    handleClaudeStop(w, Date.now(), "Stop", payload);
+  };
+  // Give the watcher time to bind this session and the CLI to append the
+  // usual immediate summary. Most stops need just this one read.
+  setTimeout(check, 100).unref();
+}
+
 function handleClaudeStop(
   w: PaneWatcher,
   now: number,
@@ -1941,7 +2000,7 @@ function handleClaudeStop(
   }
   const activeAfter = backgroundActive(w, now);
   const drained = activeBefore && !activeAfter;
-  if (!w.signals.programStatus) {
+  if (!w.signals.programStatus || w.lastProgramState === "done") {
     w.state = "idle";
     emitPaneState(w, "idle");
   }
@@ -2151,7 +2210,7 @@ export function terminalAgentHibernationEvidence(paneId: string): AgentHibernati
     state: w.state,
     chipState: w.lastEmittedState,
     turnActive: turnActive(w),
-    pendingDone: w.pendingDone !== null,
+    pendingDone: w.pendingDone !== null || !!w.pendingStop,
     pendingToolCalls: w.pendingToolCalls,
     backgroundRunning: w.background.size,
     teammatesActive: w.teammatesActive,
@@ -2407,7 +2466,7 @@ function blockedBody(kind: string | null, msg: string | null): string {
 }
 
 function handleProgramStatus(w: PaneWatcher, report: ProgramStatusReport, now: number): void {
-  if (report.state === "done" && !report.id && report.msg) w.finalMessage = report.msg;
+  if (report.state === "done" && !report.id && report.msg && !w.pendingStop) w.finalMessage = report.msg;
   // Child tasks can run on after the parent reports its turn done.
   if (report.id) {
     if (report.state === "clear") w.background.end(report.id, now);
@@ -2465,6 +2524,7 @@ function handleProgramStatus(w: PaneWatcher, report: ProgramStatusReport, now: n
         `program status blocked${report.kind ? ` ${report.kind}` : ""}`, report.kind === "auth");
       return;
     case "done":
+      if (w.pendingStop) return;
       w.state = "idle";
       emitPaneState(w, "idle");
       if (w.runtime === "codex") {
@@ -3589,7 +3649,7 @@ export function terminalAgentAnswerEvidence(paneId: string): RelayAnswerEvidence
     state: w.state,
     chipState: w.lastEmittedState,
     turnActive: turnActive(w),
-    pendingDone: w.pendingDone !== null || w.heldDone !== null,
+    pendingDone: w.pendingDone !== null || !!w.pendingStop || w.heldDone !== null,
     pendingToolCalls: w.pendingToolCalls,
     backgroundRunning: w.background.size,
     teammatesActive: w.teammatesActive,

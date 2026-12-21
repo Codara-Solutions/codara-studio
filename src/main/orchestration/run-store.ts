@@ -22620,7 +22620,7 @@ async function runPiWorkerSession({
       !configuredOpenRouterCoraModels(settings).includes(model)
     )) {
       throw new Error(
-        `OpenRouter worker model ${model} is not verified for Cora. Check it in Settings > API and model.`,
+        `OpenRouter worker model ${model} is not verified for Cora.`,
       );
     }
     const managerChat = resolveChatBackendConfig(run);

@@ -1,4 +1,4 @@
-// The Terminal and API pages edit a draft that only Save persists, while
+// The Terminal page edits a draft that only Save persists, while
 // every other page saves at once. A save elsewhere refreshes the settings the
 // dialog holds; the draft keeps the keys edited here and takes the rest.
 

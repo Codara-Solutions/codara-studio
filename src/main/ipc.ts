@@ -189,6 +189,7 @@ import {
   noteTerminalWillDispose,
   noteTerminalUserInput,
   paneWorkCwd,
+  provideClaudeStopTranscript,
   syncTerminalNotifyPanes,
   terminalAgentActivitySnapshot,
   terminalAgentStateSnapshot,
@@ -2466,6 +2467,7 @@ export function registerIpc(): void {
     },
   );
 
+  handle("git:draftModels", async () => (await import("./git-draft")).gitDraftModels(true));
   handle("git:generateCommitMessage", async (_e, cwd: string): Promise<GitCommitMessageResult> => {
     const { generateCommitMessage } = await getGitCommitMessage();
     return generateCommitMessage(cwd);
@@ -3900,6 +3902,7 @@ export function registerIpc(): void {
   registerAgentBoardIpc(handle);
   // The Catch-up panel: agents' reports, read only while its setting is on.
   provideCatchUpMessages(async (...args) => (await import("./pane-chat-messages")).paneTranscript(...args));
+  provideClaudeStopTranscript(async (pane, id) => (await import("./pane-chat-messages")).paneTranscript(pane, "claude", id));
   registerCatchUpIpc(handle);
   // Messages an outside caller asked to send, waiting for the user's Send.
   registerSessionRelayIpc(handle);

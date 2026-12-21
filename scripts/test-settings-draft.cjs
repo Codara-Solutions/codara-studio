@@ -2,7 +2,7 @@
 "use strict";
 
 // The Settings dialog's draft (src/renderer/src/components/settings/settings-draft.ts):
-// Terminal and API edits wait for Save, every other page saves at once. A save
+// Terminal edits wait for Save, every other page saves at once. A save
 // from another page refreshes the settings; the unsaved edits made here must
 // survive it, and everything else must follow the refresh.
 
@@ -53,7 +53,7 @@ const BASE = {
   terminalScrollbackLineLimit: 3000,
   terminalOsc52Clipboard: true,
   openRouterApiKey: "",
-  openRouterModel: "model-a",
+  defaultShellId: "model-a",
   theme: "dark",
   fontSize: 13,
 };
@@ -70,17 +70,17 @@ async function main() {
     assert.equal(d.state.draft.theme, "light", "the other page's save is taken");
   }
 
-  // Edits on two draft pages both survive, and a later refresh too.
+  // Two edits on the Terminal page both survive, and a later refresh too.
   {
     const d = dialog(mod, BASE);
     d.edit({ terminalOsc52Clipboard: false });
-    d.edit({ openRouterModel: "model-b" });
+    d.edit({ defaultShellId: "model-b" });
     d.refresh({ ...BASE, fontSize: 15 });
     d.refresh({ ...BASE, fontSize: 16, theme: "light" });
     assert.deepEqual(d.state.draft, {
       ...BASE,
       terminalOsc52Clipboard: false,
-      openRouterModel: "model-b",
+      defaultShellId: "model-b",
       fontSize: 16,
       theme: "light",
     });
@@ -108,7 +108,7 @@ async function main() {
   const source = fs.readFileSync(path.join(ROOT, "src", "renderer", "src", "components", "SettingsDialog.tsx"), "utf8");
   assert.match(source, /trackDraftEdit\(dirtyKeysRef\.current, current, resolved, settingsRef\.current\)/);
   assert.match(source, /setDraft\(\(current\) => mergeSettingsRefresh\(settings, current, dirtyKeysRef\.current\)\)/);
-  assert.match(source, /<ApiSettings draft=\{draft\} onChange=\{updateDraft\} \/>/);
+  assert.match(source, /onSave\(\{ \.\.\.settingsRef\.current, commitMessageModel \}\)/);
 
   console.log("test-settings-draft: ok");
 }

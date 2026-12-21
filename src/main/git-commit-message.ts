@@ -1,16 +1,10 @@
 import { gitChangeCount, type GitCommitMessageResult, type GitFileChange, type GitStatus } from "@shared/types";
 import { computeGitStatus, readUntrackedAsDiff } from "./git-ops";
 import { readGitText } from "./git-exec";
-import { runSessionlessPiCommitMessage } from "./orchestration/pi-commit-one-shot";
+import { runGitDraft } from "./git-draft";
 import { loadSettings } from "./storage";
-import { runInlineAiChatCompletion } from "./inline-ai";
-import { randomUUID } from "node:crypto";
 
-// Drafts an editable commit message from the current changes using an
-// isolated, subscription-backed Pi one-shot. The model does the real
-// summarizing; the deterministic fallback below runs when no subscription is
-// usable or generation fails, and it stays fully
-// general — no repository-specific phrasing.
+// Fall back to a local summary when the selected subscription is unavailable.
 
 // Budgets. The prompt travels over stdin (not argv), so these are cost/latency
 // guards, not hard transport limits. The diff budget must comfortably fit a
@@ -340,24 +334,11 @@ export async function generateCommitMessage(cwd: string): Promise<GitCommitMessa
       untrackedDiff,
     });
 
-    const generated = settings.commitMessageModel === "openrouter"
-      ? await runInlineAiChatCompletion({
-          modelId: settings.openRouterModel,
-          requestId: `git-commit-${randomUUID()}`,
-          maxTokens: 700,
-          temperature: 0.2,
-          reasoningEffort: "low",
-          messages: [
-            { role: "system", content: SYSTEM_PROMPT },
-            { role: "user", content: prompt },
-          ],
-        }).then((result) => result.error ? null : result).catch(() => null)
-      : await runSessionlessPiCommitMessage({
-          cwd,
-          modelSelection: settings.commitMessageModel,
-          systemPrompt: SYSTEM_PROMPT,
-          prompt,
-        }).catch(() => null);
+    const generated = await runGitDraft({
+      modelSelection: settings.commitMessageModel,
+      systemPrompt: SYSTEM_PROMPT,
+      prompt,
+    }).catch(() => null);
     let message = sanitize(generated?.text ?? "");
     if (!message || looksWeak(message)) {
       message = buildFallbackMessage(files, recentSubjects);

@@ -22,23 +22,13 @@ import { UNREADABLE_STATE } from "./worktree-folders";
 import { normalizeWorkspaceColor } from "@shared/workspace-colors";
 import { normalizeAutoCompactPercent } from "@shared/context-compaction";
 import { normalizeCoraRouteOrder } from "@shared/cora-routes";
-import { ALLOWED_WORKER_MODELS, DEFAULT_CORA_WORKER_MODELS } from "@shared/worker-model-roster";
+import { normalizeGitSelection } from "@shared/git-draft-models";
+import { DEFAULT_CORA_WORKER_MODELS } from "@shared/worker-model-roster";
 
 const STATE_FILE = "spark-state.json";
 const SETTINGS_FILE = "spark-settings.json";
 // Shared inexpensive utility model for editor inline AI and optional commit drafts.
 const DEFAULT_OPENROUTER_MODEL = "google/gemini-flash-latest";
-
-// Commit-message model: "auto" / "openrouter" are modes; anything else must be
-// a native model id on the Cora worker roster (the same catalog the Cora model
-// picker offers). Unknown or stale ids fall back to auto.
-function normalizeCommitMessageModel(value: unknown): AppSettings["commitMessageModel"] {
-  if (value === "auto" || value === "openrouter") return value;
-  if (typeof value === "string" && ALLOWED_WORKER_MODELS.includes(value.trim())) {
-    return value.trim();
-  }
-  return DEFAULT_COMMIT_MESSAGE_MODEL;
-}
 
 const EMPTY: AppState = {
   workspaces: [],
@@ -396,11 +386,7 @@ export function normalizeSettings(settings: Partial<AppSettings>): AppSettings {
       /^[0-9a-f]{64}$/i.test(settings.openRouterVerifiedKeyHash.trim())
         ? settings.openRouterVerifiedKeyHash.trim().toLowerCase()
         : "",
-    // Existing settings files have no commitMessageModel. They migrate to auto
-    // without changing the preserved OpenRouter key or editor model. Explicit
-    // selections are validated against the Cora worker roster so a removed or
-    // misspelled model id degrades to auto instead of failing generation.
-    commitMessageModel: normalizeCommitMessageModel(settings.commitMessageModel),
+    commitMessageModel: normalizeGitSelection(settings.commitMessageModel),
     coraWorkerModels:
       settings.coraWorkerModels === undefined
         ? [...DEFAULT_CORA_WORKER_MODELS]

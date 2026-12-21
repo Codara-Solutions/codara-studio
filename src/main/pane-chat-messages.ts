@@ -18,6 +18,9 @@ import { initialTranscriptState, type IndexedMessage } from "./session-search/tr
 
 const READ_LIMIT = 4 * 1024 * 1024;
 const RECOVERY_LIMIT = 6 * READ_LIMIT;
+// Older clients and interrupted sessions can leave a final with no
+// completion record. Only an unconfirmed reply can age out of the hold.
+const FINAL_WAIT_MS = 30_000;
 const CODEX_DAY_FILE = /[\\/]sessions[\\/]\d{4}[\\/]\d\d[\\/]\d\d[\\/][^\\/]+$/;
 export interface CodexHistoryBase {
   thread_id: string;
@@ -182,7 +185,8 @@ async function readHistory(
   }
   fromStart = boundHistory(entries) && fromStart;
   const header = window.header || !!(append && previous.header);
-  const snapshot = projectChatHistory(entries, fromStart && offset === size && (header || entries.some(entry => entry.message)), { parent });
+  const snapshot = projectChatHistory(entries, fromStart && offset === size && (header || entries.some(entry => entry.message)),
+    { parent, stop: parent !== undefined || depth ? "complete" : undefined });
   const expanded = append ? previous.expanded : budget > READ_LIMIT;
   return { entries, fromStart, expanded, header, offset, boundary: await boundary(path, offset), snapshot };
 }
@@ -215,7 +219,7 @@ async function recoverHistory(
   path: string, runtime: FileRuntime, sessionId: string, end: number, history: History,
   parent?: string, ancestor?: Stats,
 ): Promise<void> {
-  const branch: TranscriptBranch = { parent };
+  const branch: TranscriptBranch = { parent, stop: parent === undefined ? undefined : "complete" };
   const visited = new Set([path]);
   const active: TranscriptEntry[] = [];
   let ordinal: number | undefined;
@@ -347,7 +351,9 @@ async function loadSnapshot(
       (file.size > READ_LIMIT || runtime === "codex" && history.header) &&
       history.snapshot.messages.filter((m) => m.role === "user").length < 4) {
     history = await readHistory(path, runtime, sessionId, file.size, undefined, RECOVERY_LIMIT);
-  } else if (cached) return history?.snapshot ?? null;
+  } else if (cached && !(history?.snapshot.finalStatus === "pending" && Date.now() - file.mtimeMs >= FINAL_WAIT_MS)) {
+    return history?.snapshot ?? null;
+  }
   const after = await stat(path);
   if (!unchanged(file, after)) {
     if (!focused || after.size <= file.size || after.dev !== file.dev || after.ino !== file.ino) return null;
@@ -358,7 +364,10 @@ async function loadSnapshot(
       ? prior.history.snapshot : null;
   }
   const newer = tails.get(key);
-  if (newer?.history?.expanded && unchanged(newer.file, file)) return newer.history.snapshot;
+  if (newer?.history?.expanded && unchanged(newer.file, file) && newer !== prior) return newer.history.snapshot;
+  if (history?.snapshot.finalStatus === "pending" && Date.now() - file.mtimeMs >= FINAL_WAIT_MS) {
+    history = { ...history, snapshot: projectChatHistory(history.entries, history.snapshot.complete, { stop: "complete" }) };
+  }
   if (history) {
     sources.set(history.snapshot.messages, { path, file });
     if (growing && prior.history) retainPages(prior.history.snapshot, history.snapshot);

@@ -6,7 +6,7 @@
 // transaction's branch-creation authorization boundary.
 
 const assert = require("node:assert/strict");
-const { mkdirSync, rmSync } = require("node:fs");
+const { mkdtempSync, rmSync, rmdirSync } = require("node:fs");
 const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
@@ -48,8 +48,7 @@ async function bundle(entry, outfile, stubs) {
 }
 
 async function main() {
-  const cacheDir = path.join(ROOT, "node_modules", ".cache");
-  mkdirSync(cacheDir, { recursive: true });
+  const cacheDir = mkdtempSync(path.join(require("node:os").tmpdir(), "github-share-"));
   const outfile = path.join(cacheDir, `github-share-test-${process.pid}.cjs`);
 
   // Shared mutable state the stubs read/write per scenario.
@@ -113,8 +112,8 @@ async function main() {
         };
       `;
     })(),
-    "./orchestration/pi-commit-one-shot": `module.exports = {
-      runSessionlessPiCommitMessage: async () => globalThis.__shareTest.piResponse,
+    "./git-draft": `module.exports = {
+      runGitDraft: async () => globalThis.__shareTest.piResponse,
     };`,
     "./storage": `module.exports = {
       loadSettings: async () => globalThis.__shareTest.settings,
@@ -273,6 +272,7 @@ async function main() {
   } finally {
     rmSync(outfile, { force: true });
     rmSync(path.join(cacheDir, `github-shared-types-${process.pid}.cjs`), { force: true });
+    rmdirSync(cacheDir);
     delete globalThis.__shareTest;
   }
 }
