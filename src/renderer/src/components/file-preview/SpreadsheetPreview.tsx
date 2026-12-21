@@ -299,8 +299,22 @@ export default function SpreadsheetPreview({
     scroller.scrollLeft = reveal(scroller.scrollLeft, left, columnWidths[column], available);
     if (!frozen || row > 0) {
       const start = (row - (frozen ? 1 : 0)) * cells.rowHeight;
-      const height = scroller.clientHeight - (frozen ? 2 : 1) * cells.rowHeight;
-      scroller.scrollTop = reveal(scroller.scrollTop, start, cells.rowHeight, height);
+      const revealRow = () => {
+        const height = scroller.clientHeight - (frozen ? 2 : 1) * cells.rowHeight;
+        scroller.scrollTop = reveal(scroller.scrollTop, start, cells.rowHeight, height);
+      };
+      // After zoom remounts the list, arrow keys can arrive before it has
+      // any scroll range. Wait only for the first rows so manual scrolling
+      // stays independent of the selection.
+      const body = scroller.querySelector("tbody");
+      if (!body || body.querySelector("[data-cell]")) return revealRow();
+      const observer = new MutationObserver(() => {
+        if (!body.querySelector("[data-cell]")) return;
+        observer.disconnect();
+        revealRow();
+      });
+      observer.observe(body, { childList: true });
+      return () => observer.disconnect();
     }
   }, [selection]);
 
