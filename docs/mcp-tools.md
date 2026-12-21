@@ -1289,6 +1289,12 @@ task list and inbox that its agents, Cora and you share. It lives in
 | `codara_task_list` | The count line ("3 running · 1 needs you · 5 done today"), the oldest task that needs you and why, the open tasks with the evidence of their latest verify run, the inbox items nobody triaged, and the `TASKS.md` path. `state` filters; `all` adds every done and dropped task. |
 | `codara_inbox_add` | Files `text` (with an optional `link` and `source`) in the inbox without making it a task. |
 
+Both add and update accept `assignee`, `priority` (`high`, `normal` or `low`),
+`progress` (the latest milestone) and `report` (agent-supplied results or
+links). The list shows these alongside the gate's independent checks.
+Pass the listed `updatedAt` as `expected_updated_at` on update to reject
+an edit if somebody else changed the task in the meantime.
+
 The states are `inbox`, `ready`, `dispatched`, `verifying`, `needs_you`,
 `done` and `dropped`. No tool moves a task to `done`: moving it to
 `verifying` starts the verify gate (`src/main/cos/verify-gate.ts`), which

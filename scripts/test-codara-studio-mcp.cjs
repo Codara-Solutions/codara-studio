@@ -153,7 +153,8 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // acknowledged before it repeats it). Pins, inbox and owned cleanup fit within that budget.
 // The terminal roster adds the workspace rail's actions and arguments.
 // The local interactive roster includes the in-pane comparison schema.
-const LIST_BUDGET = { studio: 42_550, run: 39_000, worker: 35_000, execute: 104_950, automation: 69_000 };
+// Task priority, progress, report, assignment and revision checks add 600 to studio and execute.
+const LIST_BUDGET = { studio: 43_150, run: 39_000, worker: 35_000, execute: 105_550, automation: 69_000 };
 const EXECUTE_TOOLS = [
   "codara_spawn_terminals",
   "codara_spawn_workers",
@@ -409,6 +410,14 @@ function sortedEqual(actual, expected, label) {
       studio.definitions.find((tool) => tool.name === "codara_task_update").description,
       /verifying runs the repo's \.codara\/verify\.json checks, which alone close a task/,
     );
+    for (const name of ["codara_task_add", "codara_task_update"]) {
+      const { properties } = studio.definitions.find((tool) => tool.name === name).inputSchema;
+      assert.deepEqual(properties.priority.enum, ["high", "normal", "low"]);
+      assert.equal(properties.progress.type, "string");
+      assert.equal(properties.report.type, "string");
+      assert.equal(properties.evidence, undefined);
+      assert.deepEqual(properties.assignee.properties.cli.enum, ["claude", "codex", "grok", "pi", "antigravity", "omp"]);
+    }
     assert.match(
       studio.init.instructions,
       /milestone.*codara_workspace_status: .*why you are blocked/,

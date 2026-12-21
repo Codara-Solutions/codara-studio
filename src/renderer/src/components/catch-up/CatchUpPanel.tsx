@@ -40,7 +40,7 @@ export function WorkspaceTool({ workspaceId, view, visible }: {
   const routes = useMemo(() => catchUpRoutes(tabs, workspaceId), [tabs, workspaceId]);
   return <section className="catch-up workspace-tool" data-workspace-tool={view} aria-label={WORKSPACE_VIEWS[view]}>
     <Suspense fallback={null}>
-      {view === "board" ? <WorkspaceBoard workspaceId={workspaceId} routes={routes} />
+      {view === "board" ? <WorkspaceBoard key={workspaceId} workspaceId={workspaceId} routes={routes} />
         : view === "notebook" ? <WorkspaceNotebook workspaceId={workspaceId} />
         : visible && <CatchUpPanel workspaceId={workspaceId} workspaceName="" surface={view}
           collapsed={false} onToggleCollapse={() => {}} headerDrag={{}} onEmptyChange={() => {}} />}
@@ -344,7 +344,7 @@ export default function CatchUpPanel({
         }
       />}
       {!folded && view === "board" && <Suspense fallback={<span role="status">Loading tasks…</span>}>
-        <WorkspaceBoard workspaceId={workspaceId} routes={routes} />
+        <WorkspaceBoard key={workspaceId} workspaceId={workspaceId} routes={routes} />
       </Suspense>}
       {!folded && view === "notebook" && <Suspense fallback={<span role="status">Opening notebook…</span>}>
         <WorkspaceNotebook workspaceId={workspaceId} />

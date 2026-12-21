@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 test("Workspace views retain tasks and notebook outputs between visits", async () => {
   const home = await mkdtemp(join(tmpdir(), "studio-views-"));
+  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ theme: "dracula" }));
   await writeFile(join(home, "spark-state.json"), JSON.stringify({
     activeWorkspaceId: "ws-demo",
     workspaces: [{ id: "ws-demo", name: "Release", cwd: home, color: "#34D3C3", workers: [] }],
@@ -15,6 +16,7 @@ test("Workspace views retain tasks and notebook outputs between visits", async (
   } });
   try {
     const page = await app.firstWindow();
+    await page.setViewportSize({ width: 1720, height: 900 });
     const panel = page.getByTestId("catch-up-panel");
     const board = page.locator('[data-workspace-tool="board"]');
     const notebook = page.locator('[data-workspace-tool="notebook"]');
@@ -48,7 +50,53 @@ test("Workspace views retain tasks and notebook outputs between visits", async (
     await board.getByLabel("Done when").fill("All tests pass");
     await board.getByText("Add to ready").click();
     await expect(board.getByText("Review changes")).toBeVisible();
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("agentCliUpdates:installed");
+      ipcMain.handle("agentCliUpdates:installed", () => ["claude", "codex", "pi"]);
+      ipcMain.removeHandler("sourceAgents:start");
+      ipcMain.handle("sourceAgents:start", (_event, input) => {
+        if (input.workspace !== "ws-demo" || input.runtime !== "pi" || !input.brief.includes("Review changes")) {
+          throw new Error("Wrong task or workspace");
+        }
+        return { paneId: "pane-fake" };
+      });
+    });
+    const card = board.locator('[data-card="T1"]');
+    const lane = (name: string) => board.locator('[data-lane="' + name + '"]');
+    await card.locator("summary").click();
+    await card.getByText("Edit", { exact: true }).click();
+    await card.getByLabel("Done when").fill("All tests pass\nReview the diff");
+    await card.getByRole("button", { name: "High" }).click();
+    await card.getByText("Save changes").click();
+    await expect(card.getByText("Save changes")).toHaveCount(0);
+    await expect(card.getByText("Review the diff")).toBeVisible();
+    await card.locator("summary").click();
+    await card.dragTo(lane("inbox"));
+    await expect(lane("inbox").getByText("Review changes")).toBeVisible();
+    await card.dragTo(lane("ready"));
+    await expect(lane("ready").getByText("Review changes")).toBeVisible();
+    await card.dragTo(lane("done"));
+    await expect(card.getByText("Run checks")).toBeVisible();
+    await card.getByText("Cancel").click();
+    await card.dragTo(lane("dispatched"));
+    await card.getByLabel("Agent", { exact: true }).selectOption("pi");
+    await expect(lane("ready").getByText("Review changes")).toBeVisible();
+    await shot("board-launch");
+    await card.getByText("Start agent", { exact: true }).click();
+    await expect(lane("dispatched").getByText("Pi", { exact: true })).toBeVisible();
+    await expect(card.getByText("↑ High")).toBeVisible();
+    await expect(card.getByText("Waiting for progress")).toBeVisible();
+    await board.getByText("+ New task").click();
+    await board.getByLabel("Task title").fill("Polish notebook cells");
+    await board.getByLabel("Done when").fill("Keep the run button aligned");
+    await board.getByText("Add to ready").click();
+    await expect(lane("ready").getByText("Polish notebook cells")).toBeVisible();
     await shot("board-tab");
+    await board.locator('[data-card="T2"]').dragTo(lane("done"));
+    await board.getByText("Run checks").click();
+    // A folder without a repo has no trusted checks to close this card.
+    await expect(lane("needs_you").getByText("Polish notebook cells")).toBeVisible();
+    await expect(lane("done").locator("[data-card]")).toHaveCount(0);
     await shortcut("Workspace notebook");
     await notebook.getByLabel("Note 1").fill("Weekly review");
     await notebook.getByRole("button", { name: "Add chart" }).click();
