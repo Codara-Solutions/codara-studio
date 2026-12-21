@@ -13,13 +13,7 @@ import { paneIdleMs } from "./agent-hibernation";
 import { worktreeArchiveRoot } from "./worktree-cleanup/archive";
 import { writeFileAtomic } from "./fs-atomic";
 import { requestPreviewOp } from "./preview-bridge";
-import {
-  hasPreviewTool,
-  PreviewToolParamsError,
-  previewToolRefusesUntrustedRuns,
-  runPreviewTool,
-  type PreviewToolHost,
-} from "./preview-tools";
+import { PreviewToolParamsError, type PreviewToolHost } from "./preview-tools/types";
 import { parseInlineAnswer } from "@shared/inline-answer";
 import { getTrustedMainWindow } from "./main-window-trust";
 import { listProcessesWithCommands, processChain, processChainIn, processStartMs } from "./owned-process-tree";
@@ -728,7 +722,7 @@ function midCompactionBlocked(method: string, params: Record<string, unknown>): 
   );
 }
 
-function isUntrustedPullRequestBlockedMethod(method: string): boolean {
+function isUntrustedPullRequestBlockedMethod(method: string, previewToolRefusesUntrustedRuns: (name: string) => boolean): boolean {
   return (
     UNTRUSTED_PULL_REQUEST_BLOCKED_METHODS.has(method) ||
     method.startsWith("automation.") ||
@@ -776,7 +770,8 @@ async function dispatch(
       delete params.runId;
       params.paneId = auth.paneId;
     }
-    if (isUntrustedPullRequestBlockedMethod(method)) {
+    const { hasPreviewTool, previewToolRefusesUntrustedRuns } = await import("./preview-tools");
+    if (isUntrustedPullRequestBlockedMethod(method, previewToolRefusesUntrustedRuns)) {
       const runId = stringParam(params, "runId");
       if (runId) {
         const run = await (await getRunStore()).getRun(runId);
@@ -3089,6 +3084,7 @@ async function handlePreviewToolRpc(
   };
   res.once("close", onClose);
   try {
+    const { runPreviewTool } = await import("./preview-tools");
     const result = await runPreviewTool(method, params, { ...PREVIEW_TOOL_HOST, signal: callerGone.signal });
     if (method === "workspace.status" && result && typeof result === "object") {
       return successResponse(id, { ...result, ...await inboxHint(scopedCallers.get(params)?.paneId) });

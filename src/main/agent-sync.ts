@@ -47,6 +47,7 @@ import {
   RESERVED_MCP_SERVER_NAMES,
   normalizePiMcpServersDetailed,
 } from "./orchestration/pi-mcp-config";
+import { AGENT_SESSION_RUNTIMES } from "../shared/agent-sessions";
 import { piAgentDir } from "./pi-agent-dir";
 import { ompAgentDir } from "./omp-session-paths";
 import { outsideWriteCapability } from "./outside-write-guard";
@@ -887,6 +888,11 @@ async function installAgentAssetToRuntimeUnlocked(input: {
 }): Promise<AgentAssetInstallResult> {
   const parsed = parseAssetId(input.id);
   if (!parsed) return { ok: false, installed: [], error: "Invalid agent asset id." };
+  // The target names a folder for skills, so a value from IPC that is not a
+  // known runtime could point the copy outside the workspace.
+  if (!(AGENT_SESSION_RUNTIMES as readonly string[]).includes(input.target)) {
+    return { ok: false, installed: [], error: "Unknown target runtime." };
+  }
   if (parsed.runtime === input.target) {
     return { ok: false, installed: [], error: `'${parsed.name}' is already installed for ${input.target}.` };
   }
@@ -1002,7 +1008,7 @@ async function installSkillAssetToRuntime(
   if (!sourceDir) {
     return { ok: false, installed: [], error: `Could not locate skill '${asset.name}' under ${asset.path}.` };
   }
-  if (protectedSkill(sourceDir)) {
+  if (protectedSkill(sourceDir, asset.path)) {
     return { ok: false, installed: [], error: "Linked and bundled skills cannot be copied." };
   }
   if (target === "omp" && !readSkillFrontmatter(findSkillFile(sourceDir))?.description) {
@@ -1010,7 +1016,7 @@ async function installSkillAssetToRuntime(
   }
   const workspace = dirname(dirname(asset.path));
   const destRoot = asset.scope === "user" ? userSkillRoot(target) : workspaceSkillRoot(workspace, target);
-  if (hasLinkedPath(destRoot)) return { ok: false, installed: [], error: "The destination skill folder is linked." };
+  if (hasLinkedPath(destRoot, destRoot)) return { ok: false, installed: [], error: "The destination skill folder is linked." };
   const dest = join(destRoot, basename(sourceDir));
   if (pathExists(dest) || indexSkillDirsByName(destRoot).dirs.has(asset.name)) {
     return { ok: false, installed: [], error: `${target} already has skill '${asset.name}'.` };
@@ -1360,7 +1366,7 @@ function sourcesToInventory(
         enabledForCoraManager: source.kind === "mcp" && coraAssigned.has(key),
         enabledForPiWorkers: source.kind === "mcp" && workerAssigned.has(key),
         detail: source.path,
-        canDelete: !skillDir || !protectedSkill(skillDir),
+        canDelete: !skillDir || !protectedSkill(skillDir, source.path),
         compatibility: compatibility.compatibility,
         compatibilityReason: compatibility.reason,
         syncable: compatibility.syncable,
@@ -1414,7 +1420,7 @@ function describeAssetCompatibility(
   if (skillDir && !directoryExists(skillDir)) {
     return { compatibility: "pi", reason: "Pi single-file skills are read-only here.", syncable: false };
   }
-  if (skillDir && isLinkedSkill(skillDir)) {
+  if (skillDir && isLinkedSkill(skillDir, source.path)) {
     return { compatibility: "both", reason: "Linked skills are read-only.", syncable: false };
   }
   if (source.runtime === "shared") {
@@ -1431,20 +1437,25 @@ function describeAssetCompatibility(
   };
 }
 
-function hasLinkedPath(path: string): boolean {
-  for (let dir = resolve(path); dir !== dirname(dir); dir = dirname(dir)) {
+// Only links from `path` up to its skill root count. A linked home, config
+// folder or workspace above the root (stow, a moved Documents, macOS /tmp) is
+// where the user keeps their real files, not a shared skill to protect. A
+// path outside its root fails closed.
+function hasLinkedPath(path: string, root: string): boolean {
+  const stop = resolve(root);
+  for (let dir = resolve(path); ; dir = dirname(dir)) {
     if (isSymlink(dir)) return true;
-    if (dir === homedir()) break;
+    if (dir === stop) return false;
+    if (dir === dirname(dir)) return true;
   }
-  return false;
 }
 
-function isLinkedSkill(dir: string): boolean {
-  return hasLinkedPath(dir) || isSymlink(findSkillFile(dir) ?? "");
+function isLinkedSkill(dir: string, root: string): boolean {
+  return hasLinkedPath(dir, root) || isSymlink(findSkillFile(dir) ?? "");
 }
 
-function protectedSkill(dir: string): boolean {
-  return normalizePathForMatch(dir).includes(CODEX_SYSTEM_SKILL_ROOT) || isLinkedSkill(dir) || !directoryExists(dir);
+function protectedSkill(dir: string, root: string): boolean {
+  return normalizePathForMatch(dir).includes(CODEX_SYSTEM_SKILL_ROOT) || isLinkedSkill(dir, root) || !directoryExists(dir);
 }
 
 function skillReaders(source: SyncSource, dir: string | null, description?: string): { readBy: CliRuntime[]; note?: string } {
@@ -1537,7 +1548,7 @@ function resolveSkillDir(asset: ParsedAssetId): string | null {
 
 async function deleteSkillAsset(asset: ParsedAssetId): Promise<string[]> {
   const dir = resolveSkillDir(asset);
-  if (!dir || protectedSkill(dir)) return [];
+  if (!dir || protectedSkill(dir, asset.path)) return [];
   if (trashItem) await trashItem(dir);
   else await fs.rm(dir, { recursive: true, force: true });
   return [dir];
@@ -2087,7 +2098,7 @@ async function copyMissingSkills(
 ): Promise<void> {
   const skillDirs = findSkillDirs(sourceRoot).dirs;
   if (skillDirs.length === 0) return;
-  if (hasLinkedPath(destRoot)) {
+  if (hasLinkedPath(destRoot, destRoot)) {
     result.skills.skipped.push(`${destRuntime} ${scope} skill folder is linked.`);
     return;
   }
@@ -2101,7 +2112,7 @@ async function copyMissingSkills(
       );
       continue;
     }
-    if (isLinkedSkill(source)) {
+    if (isLinkedSkill(source, sourceRoot)) {
       result.skills.skipped.push(`${sourceRuntime} ${scope} skill '${name}' is a symlink; skipped direct copy.`);
       continue;
     }
