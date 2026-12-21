@@ -9652,6 +9652,10 @@ button.st-list__row:hover,
 .usage-limit__lab {
   font-size: 12px;
 }
+.usage-prov[data-provider="antigravity"] .usage-limit__lab {
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
 .usage-limit__lab small,
 .usage-limit__end small {
   display: block;

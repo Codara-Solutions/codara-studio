@@ -18,7 +18,7 @@ import type {
   PiUsageOverview,
 } from "@shared/types";
 import { formatClock, type UsageForecastReport } from "@shared/usage-forecast";
-import { ClaudeMark, CodexMark, GrokMark } from "../BrandMarks";
+import { AntigravityMark, ClaudeMark, CodexMark, GrokMark } from "../BrandMarks";
 import { openAccountsSettings } from "../chat/account-readiness";
 import {
   expiryWords,
@@ -50,15 +50,19 @@ interface AppRegionStyle extends React.CSSProperties {
   WebkitAppRegion?: "drag" | "no-drag";
 }
 
+export type MeterProvider = PiSubscriptionProvider | "antigravity";
+
 /** The provider marks from the Settings account cards, in currentColor. */
-export function ProviderGlyph({ provider, size }: { provider: PiSubscriptionProvider; size?: number }) {
+export function ProviderGlyph({ provider, size }: { provider: MeterProvider; size?: number }) {
+  if (provider === "antigravity") return <AntigravityMark size={size} />;
   if (provider === "anthropic") return <ClaudeMark size={size} />;
   if (provider === "openai-codex") return <CodexMark size={size} />;
   return <GrokMark size={size} />;
 }
 
 /** The subscription's name, as the user pays for it. */
-export function providerName(provider: PiSubscriptionProvider): string {
+export function providerName(provider: MeterProvider): string {
+  if (provider === "antigravity") return "Antigravity";
   if (provider === "anthropic") return "Claude";
   if (provider === "openai-codex") return "ChatGPT";
   return "Grok";
@@ -150,7 +154,7 @@ function LimitRow({ limit, nowMs, forecastOn }: { limit: GlanceLimit; nowMs: num
         aria-label={`${limit.title} limit used`}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={Math.round(limit.usedPercent)}
+        aria-valuenow={limit.usedPercent}
         aria-valuetext={`${percentText(limit.usedPercent)} used${endWords ? `, ${endWords}` : ""}`}
       >
         {end !== null ? (
@@ -163,6 +167,44 @@ function LimitRow({ limit, nowMs, forecastOn }: { limit: GlanceLimit; nowMs: num
         ) : null}
       </span>
     </div>
+  );
+}
+
+function ProviderSection({
+  provider, label, email, switchMenu, limits, nowMs, forecastOn, children,
+}: {
+  provider: MeterProvider;
+  label?: string;
+  email?: string | null;
+  switchMenu?: React.ReactNode;
+  limits: GlanceLimit[];
+  nowMs: number;
+  forecastOn: boolean;
+  children?: React.ReactNode;
+}) {
+  return (
+    <section className="usage-prov" data-provider={provider} aria-label={`${providerName(provider)} usage`}>
+      <div className="usage-prov__hd">
+        <span className="usage-prov__mark" aria-hidden>
+          <ProviderGlyph provider={provider} size={13} />
+        </span>
+        <span className="usage-prov__name">{providerName(provider)}</span>
+        {label ? <span className="usage-prov__acct">{label}</span> : null}
+        <span className="usage-prov__right">
+          {switchMenu ?? (email ? <span className="usage-prov__email">{email}</span> : null)}
+        </span>
+      </div>
+      <div className="usage-limit usage-limit--head" aria-hidden>
+        <span />
+        <span className="usage-limit__now">now</span>
+        <span />
+        <span className="usage-limit__end">{forecastOn ? "at reset" : ""}</span>
+      </div>
+      {limits.map((limit) => (
+        <LimitRow key={limit.windowId} limit={limit} nowMs={nowMs} forecastOn={forecastOn} />
+      ))}
+      {children}
+    </section>
   );
 }
 
@@ -381,7 +423,9 @@ function ProviderLine({ entry, onConnect }: { entry: RosterProvider; onConnect: 
 export interface UsagePanelProps {
   /** The hairline (or hairline group) it opened from; the panel hangs under it. */
   anchor: DOMRect;
+  openFrom: MeterProvider;
   usage: PiUsageOverview | null;
+  antigravity: { email?: string; limits: GlanceLimit[] } | null;
   usageLoading: boolean;
   accounts: PiSubscriptionOverview | null;
   cli: NativeCliAccountsInspection | null;
@@ -403,7 +447,9 @@ interface SwitchState {
 
 export default function UsagePanel({
   anchor,
+  openFrom,
   usage,
+  antigravity,
   usageLoading,
   accounts,
   cli,
@@ -424,21 +470,26 @@ export default function UsagePanel({
   const [resetMessage, setResetMessage] = useState<{ text: string; danger: boolean } | null>(null);
 
   // Providers with limits first, in the Accounts order; the rest as lines.
-  const roster = useMemo(() => {
-    const entries = buildUsageRoster({ usage, accounts, cli, usageLoading });
-    return [...entries.filter((entry) => entry.windows.length > 0), ...entries.filter((entry) => entry.windows.length === 0)];
-  }, [usage, accounts, cli, usageLoading]);
+  const roster = useMemo(
+    () => buildUsageRoster({ usage, accounts, cli, usageLoading }),
+    [usage, accounts, cli, usageLoading],
+  );
 
   // Countdowns stay true while the panel is open.
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
-  useEffect(() => setNowMs(Date.now()), [usage, forecast]);
+  useEffect(() => setNowMs(Date.now()), [usage, forecast, antigravity]);
 
   useEffect(() => {
     panelRef.current?.focus({ preventScroll: true });
   }, []);
+
+  // On short screens the provider that opened the panel can be below the fold.
+  useEffect(() => {
+    panelRef.current?.querySelector(`[data-provider="${openFrom}"]`)?.scrollIntoView({ block: "start" });
+  }, [openFrom]);
 
   const closeMenu = useCallback((provider: PiSubscriptionProvider | null) => {
     setMenu(null);
@@ -593,13 +644,10 @@ export default function UsagePanel({
         } as AppRegionStyle
       }
     >
-      {roster.length === 0 ? (
+      {roster.length === 0 && !antigravity ? (
         <p className="usage-pop__empty">{usageLoading ? "Checking limits…" : "No accounts yet. Add one in Accounts."}</p>
       ) : null}
-      {roster.map((entry) => {
-        if (entry.windows.length === 0) {
-          return <ProviderLine key={entry.provider} entry={entry} onConnect={openAccounts} />;
-        }
+      {roster.filter((entry) => entry.windows.length > 0).map((entry) => {
         const limits = glanceLimits(entry.usage, forecast, forecastOn);
         const suggestion = switchSuggestion(entry, limits);
         // A Switch menu only when there is somewhere to switch to.
@@ -609,41 +657,24 @@ export default function UsagePanel({
         const busyKey =
           switching?.provider === entry.provider && switching.error === undefined ? switching.key : null;
         return (
-          <section
+          <ProviderSection
             key={entry.provider}
-            className="usage-prov"
-            data-provider={entry.provider}
-            aria-label={`${providerName(entry.provider)} usage`}
+            provider={entry.provider}
+            label={several ? entry.active?.label : (plan ?? entry.active?.label)}
+            email={entry.active?.email}
+            limits={limits}
+            nowMs={nowMs}
+            forecastOn={forecastOn}
+            switchMenu={several ? (
+              <SwitchMenu
+                entry={entry}
+                open={menu === entry.provider}
+                onOpen={(open) => (open ? setMenu(entry.provider) : closeMenu(entry.provider))}
+                busyKey={busyKey}
+                onSwitch={(account) => switchTo(entry, account)}
+              />
+            ) : null}
           >
-            <div className="usage-prov__hd">
-              <span className="usage-prov__mark" aria-hidden>
-                <ProviderGlyph provider={entry.provider} size={13} />
-              </span>
-              <span className="usage-prov__name">{providerName(entry.provider)}</span>
-              <span className="usage-prov__acct">{several ? entry.active?.label : (plan ?? entry.active?.label)}</span>
-              <span className="usage-prov__right">
-                {several ? (
-                  <SwitchMenu
-                    entry={entry}
-                    open={menu === entry.provider}
-                    onOpen={(open) => (open ? setMenu(entry.provider) : closeMenu(entry.provider))}
-                    busyKey={busyKey}
-                    onSwitch={(account) => switchTo(entry, account)}
-                  />
-                ) : entry.active?.email ? (
-                  <span className="usage-prov__email">{entry.active.email}</span>
-                ) : null}
-              </span>
-            </div>
-            <div className="usage-limit usage-limit--head" aria-hidden>
-              <span />
-              <span className="usage-limit__now">now</span>
-              <span />
-              <span className="usage-limit__end">{forecastOn ? "at reset" : ""}</span>
-            </div>
-            {limits.map((limit) => (
-              <LimitRow key={limit.windowId} limit={limit} nowMs={nowMs} forecastOn={forecastOn} />
-            ))}
             {suggestion ? (
               <div className="usage-nudge" role="status">
                 <span className="usage-nudge__text">
@@ -687,9 +718,27 @@ export default function UsagePanel({
                 onReset={(target) => redeemReset(entry, target)}
               />
             ) : null}
-          </section>
+          </ProviderSection>
         );
       })}
+      {antigravity?.limits.length ? (
+        <ProviderSection
+          provider="antigravity"
+          email={antigravity.email}
+          limits={antigravity.limits}
+          nowMs={nowMs}
+          forecastOn={false}
+        />
+      ) : null}
+      {roster.filter((entry) => entry.windows.length === 0).map((entry) => (
+        <ProviderLine key={entry.provider} entry={entry} onConnect={openAccounts} />
+      ))}
+      {antigravity && antigravity.limits.length === 0 ? (
+        <div className="usage-line" data-provider="antigravity">
+          <span className="usage-line__mark" aria-hidden><AntigravityMark size={12} /></span>
+          <span className="usage-line__text">Antigravity: limits unavailable</span>
+        </div>
+      ) : null}
       <div className="usage-pop__foot">
         {onOpenUsage ? (
           <button
