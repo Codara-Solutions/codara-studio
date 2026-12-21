@@ -91,13 +91,15 @@ function RuntimeFlagsField({
 
 export function LaunchArgsSection() {
   const [settings, setSettings] = useState<LaunchArgsSettings | null>(null);
+  const saved = useRef<LaunchArgsSettings | null>(null);
+  const pending = useRef(Promise.resolve<string | null>(null));
 
   useEffect(() => {
     let live = true;
     void window.spark.servers.launchArgs
       .get()
       .then((loaded) => {
-        if (live) setSettings(loaded);
+        if (live) setSettings(saved.current = loaded);
       })
       .catch(() => {
         if (live) setSettings({ args: {}, claudeChrome: false });
@@ -109,13 +111,18 @@ export function LaunchArgsSection() {
 
   if (!settings) return null;
 
-  const save = async (next: LaunchArgsSettings): Promise<string | null> => {
-    try {
-      setSettings(await window.spark.servers.launchArgs.set(next));
-      return null;
-    } catch (error) {
-      return error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, "") : String(error);
-    }
+  const save = (update: (current: LaunchArgsSettings) => LaunchArgsSettings) => {
+    // Each IPC write replaces all flags. A second blur can precede the first response.
+    pending.current = pending.current.then(async () => {
+      try {
+        saved.current = await window.spark.servers.launchArgs.set(update(saved.current ?? settings));
+        setSettings(saved.current);
+        return null;
+      } catch (error) {
+        return error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, "") : String(error);
+      }
+    });
+    return pending.current;
   };
 
   return (
@@ -127,7 +134,7 @@ export function LaunchArgsSection() {
         title="Connect to Chrome"
         desc="Starts Claude Code with --chrome, its own link to your Chrome. Codex, Grok and Pi have no such flag; they use Codara's browser tools and the Chrome extension."
         checked={settings.claudeChrome}
-        onChange={(claudeChrome) => void save({ ...settings, claudeChrome })}
+        onChange={(claudeChrome) => void save(current => ({ ...current, claudeChrome }))}
       />
       {RUNTIME_ROWS.map((row) => (
         <RuntimeFlagsField
@@ -136,7 +143,7 @@ export function LaunchArgsSection() {
           title={row.title}
           placeholder={row.placeholder}
           stored={settings.args[row.runtime] ?? ""}
-          onSave={(runtime, text) => save({ ...settings, args: { ...settings.args, [runtime]: text } })}
+          onSave={(runtime, text) => save(current => ({ ...current, args: { ...current.args, [runtime]: text } }))}
         />
       ))}
     </SettingsSection>
