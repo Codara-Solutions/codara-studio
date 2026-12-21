@@ -657,6 +657,7 @@ interface Options {
 }
 
 export interface TerminalSessionApi {
+  terminal: React.RefObject<Terminal | null>;
   write: (data: string) => void;
   focus: () => void;
   getBuffer: (maxLines?: number) => string | null;
@@ -4684,7 +4685,7 @@ export function useTerminalSession({
     return sel.length > 0 ? sel : null;
   }, []);
 
-  return { write, focus, getBuffer, getSelection };
+  return { write, focus, getBuffer, getSelection, terminal: termRef };
 }
 
 function normalizeForTerminalReplay(value: string): string {

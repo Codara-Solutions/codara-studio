@@ -35,3 +35,22 @@ export function parseInlineAnswer(data: Record<string, unknown>): InlineAnswer |
   }
   return { title, unit, columns, rows: items, quantities };
 }
+
+// A tool can arrive between two pieces of the same assistant reply. Once the
+// next user turn arrives its answer must stay on the original side of it.
+export function answerPosition(
+  messages: readonly { role: string; at: number | null }[], received: number, earlier: boolean,
+): number | undefined {
+  let index = -1;
+  for (let i = 0; i < messages.length; i++) {
+    const { at, role } = messages[i];
+    if (at != null && at > received) {
+      if (index >= 0 && role === "assistant" && messages[index].role === "user") return i;
+      break;
+    }
+    if (at != null) index = i;
+  }
+  if (index >= 0) return index;
+  if (earlier && messages.some(m => m.at != null)) return undefined;
+  return -1;
+}
