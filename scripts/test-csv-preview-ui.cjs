@@ -87,6 +87,19 @@ async function main() {
       for (const callback of window.heldFrames) callback(performance.now());
       window.heldFrames = [];
     });
+    // A failed step must not leave later steps without animation frames.
+    const whileFramesHeld = async (steps) => {
+      await holdFrames();
+      try {
+        await steps();
+      } finally {
+        await releaseFrames();
+      }
+    };
+    const nextFrames = (count) => page.evaluate(count => new Promise(resolve => {
+      const step = () => --count > 0 ? requestAnimationFrame(step) : resolve();
+      requestAnimationFrame(step);
+    }), count);
     const errors = [];
     // Let Chromium resolve color-mix() before measuring text against its surface.
     const contrast = async (label, text, surface) => {
@@ -371,12 +384,12 @@ async function main() {
     await expect(page.locator('[data-cell="0:1"]')).toHaveText('applied by Enter');
     await page.locator('[data-cell="0:1"]').dblclick();
     await page.getByRole('textbox', { name: 'Edit selected cell' }).fill('focus race value');
-    await holdFrames();
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('textbox', { name: 'Edit selected cell' })).toHaveCount(0);
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('textbox', { name: 'Edit selected cell' })).toBeFocused();
-    await releaseFrames();
+    await whileFramesHeld(async () => {
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('textbox', { name: 'Edit selected cell' })).toHaveCount(0);
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('textbox', { name: 'Edit selected cell' })).toBeFocused();
+    });
     await expect(page.getByRole('textbox', { name: 'Edit selected cell' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: 'Edit cell', exact: true })).toBeVisible();
@@ -612,20 +625,41 @@ async function main() {
       return box.bottom <= value.parentElement.getBoundingClientRect().bottom && value.scrollHeight > value.clientHeight;
     }), 'large cell scrolls inside the inspector on a small screen');
     // Finish navigating before the remounted list can measure the viewport.
-    await holdFrames();
-    await chip.click();
-    await page.setViewportSize({ width: 820, height: 490 });
-    await surface.focus();
-    for (let i = 0; i < 30; i++) await page.keyboard.press('ArrowDown');
-    await expect(surface.locator('.sheet-inspector strong')).toHaveText('H31');
-    await expect(surface.locator('tbody [data-cell]')).toHaveCount(0);
-    await releaseFrames();
+    await whileFramesHeld(async () => {
+      await chip.click();
+      await page.setViewportSize({ width: 820, height: 490 });
+      await surface.focus();
+      for (let i = 0; i < 30; i++) await page.keyboard.press('ArrowDown');
+      await expect(surface.locator('.sheet-inspector strong')).toHaveText('H31');
+      await expect(surface.locator('tbody [data-cell]')).toHaveCount(0);
+    });
     await expect(surface.locator('.sheet-selected')).toHaveAttribute('data-cell', '30:7');
     await expect(surface.locator('.sheet-selected')).toBeInViewport();
     // Scrolling away should not pull the selected row back into view.
-    await surface.locator('[data-virtuoso-scroller]').evaluate(scroller => { scroller.scrollTop = 0; });
+    const scroller = surface.locator('[data-virtuoso-scroller]');
+    await scroller.evaluate(scroller => { scroller.scrollTop = 0; });
     await expect(surface.locator('[data-cell="1:7"]')).toBeInViewport();
     await expect(surface.locator('.sheet-inspector strong')).toHaveText('H31');
+    // Zooming in from the top reopens the list below its first row. The list
+    // jumps there a few frames after it mounts, and the selection must stay
+    // in view after that jump.
+    await openView();
+    await whileFramesHeld(async () => {
+      await zoomIn.click();
+      await closeView();
+      await surface.focus();
+      for (let i = 0; i < 30; i++) await page.keyboard.press('ArrowDown');
+      await expect(surface.locator('.sheet-inspector strong')).toHaveText('H61');
+      await expect(surface.locator('tbody [data-cell]')).toHaveCount(0);
+    });
+    await nextFrames(10);
+    await expect(surface.locator('.sheet-selected')).toHaveAttribute('data-cell', '60:7');
+    await expect(surface.locator('.sheet-selected')).toBeInViewport();
+    await scroller.evaluate(scroller => { scroller.scrollTop = 0; });
+    await nextFrames(10);
+    await expect(surface.locator('[data-cell="1:7"]')).toBeInViewport();
+    await expect(surface.locator('.sheet-inspector strong')).toHaveText('H61');
+    await chip.click();
     await picker.selectOption('0');
     await expect(notes).toHaveCSS('width', '194px');
     await handle.dblclick();
