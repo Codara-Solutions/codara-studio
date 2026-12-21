@@ -12,10 +12,8 @@ import { createBranch } from "./git-branches";
 import { readGitText } from "./git-exec";
 import { createGitHubCliAdapter } from "./github-cli";
 import { publishGitHubWorktree, parsePublishInput } from "./github-publish";
-import { runSessionlessPiCommitMessage } from "./orchestration/pi-commit-one-shot";
+import { runGitDraft } from "./git-draft";
 import { loadSettings } from "./storage";
-import { runInlineAiChatCompletion } from "./inline-ai";
-import { randomUUID } from "node:crypto";
 
 // "Share for review" — the one-button flow that turns whatever the user (or
 // Cora) changed into a pull request without asking them to learn Git ceremony.
@@ -179,27 +177,11 @@ Draft the pull request JSON now.`,
   );
 
   const settings = await loadSettings();
-  const generated =
-    settings.commitMessageModel === "openrouter"
-      ? await runInlineAiChatCompletion({
-          modelId: settings.openRouterModel,
-          requestId: `github-share-${randomUUID()}`,
-          maxTokens: 1400,
-          temperature: 0.3,
-          reasoningEffort: "low",
-          messages: [
-            { role: "system", content: DRAFT_SYSTEM_PROMPT },
-            { role: "user", content: prompt },
-          ],
-        })
-          .then((result) => (result.error ? null : result))
-          .catch(() => null)
-      : await runSessionlessPiCommitMessage({
-          cwd,
-          modelSelection: settings.commitMessageModel,
-          systemPrompt: DRAFT_SYSTEM_PROMPT,
-          prompt,
-        }).catch(() => null);
+  const generated = await runGitDraft({
+    modelSelection: settings.commitMessageModel,
+    systemPrompt: DRAFT_SYSTEM_PROMPT,
+    prompt,
+  }).catch(() => null);
 
   const parsed = generated?.text ? parseDraftJson(generated.text) : null;
   if (!parsed) return fallback;

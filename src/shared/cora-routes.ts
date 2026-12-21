@@ -131,7 +131,7 @@ export function workerModelsByIdentity(
 export interface CoraRouteAvailability {
   /** Subscription providers with a usable sign-in. */
   subscriptions: ReadonlySet<PiSubscriptionProvider>;
-  /** OpenRouter ids verified for Cora (Settings > API and model). */
+  /** OpenRouter ids verified for Cora. */
   openRouterModels: ReadonlySet<string>;
   /** Native ids the sign-ins serve (Pi's catalog); the worker roster when
    *  absent. */

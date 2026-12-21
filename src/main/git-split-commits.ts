@@ -18,10 +18,8 @@ import {
   readUntrackedAsDiff,
 } from "./git-ops";
 import { readGitText } from "./git-exec";
-import { runSessionlessPiCommitMessage } from "./orchestration/pi-commit-one-shot";
+import { runGitDraft } from "./git-draft";
 import { loadSettings } from "./storage";
-import { runInlineAiChatCompletion } from "./inline-ai";
-import { randomUUID } from "node:crypto";
 
 // "Split into commits": ask a model to group the working tree's changes into
 // a few coherent commits, let the user review/edit the plan, then execute it
@@ -132,30 +130,15 @@ export function parsePlanText(text: string): unknown {
 
 /** One model call with the configured commit-message model; null on any failure. */
 async function runModel(
-  cwd: string,
   settings: Awaited<ReturnType<typeof loadSettings>>,
   systemPrompt: string,
   prompt: string,
-  maxTokens: number,
 ): Promise<string | null> {
-  const generated = settings.commitMessageModel === "openrouter"
-    ? await runInlineAiChatCompletion({
-        modelId: settings.openRouterModel,
-        requestId: `git-split-${randomUUID()}`,
-        maxTokens,
-        temperature: 0.2,
-        reasoningEffort: "low",
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: prompt },
-        ],
-      }).then((r) => (r.error ? null : r)).catch(() => null)
-    : await runSessionlessPiCommitMessage({
-        cwd,
-        modelSelection: settings.commitMessageModel,
-        systemPrompt,
-        prompt,
-      }).catch(() => null);
+  const generated = await runGitDraft({
+    modelSelection: settings.commitMessageModel,
+    systemPrompt,
+    prompt,
+  }).catch(() => null);
   return generated?.text ?? null;
 }
 
@@ -218,7 +201,7 @@ ${truncate(diff, perGroupBudget)}
 Write the commit message for this diff.`,
         MAX_PROMPT_CHARS,
       );
-      const text = await runModel(cwd, settings, MESSAGE_SYSTEM_PROMPT, prompt, 900);
+      const text = await runModel(settings, MESSAGE_SYSTEM_PROMPT, prompt);
       const cleaned = text?.trim().replace(/^```[a-z]*\s*/i, "").replace(/\s*```$/, "").trim();
       return cleaned || null;
     }),
@@ -274,7 +257,7 @@ Group the changed files into separate commits and answer with the JSON object on
       MAX_PROMPT_CHARS,
     );
 
-    const planText = await runModel(cwd, settings, PLAN_SYSTEM_PROMPT, prompt, 2_400);
+    const planText = await runModel(settings, PLAN_SYSTEM_PROMPT, prompt);
 
     const normalized = normalizeSplitGroups(parsePlanText(planText ?? ""), paths);
     if (!normalized) return fallbackPlan(paths);

@@ -565,7 +565,7 @@ async function main() {
       storage.normalizeSettings({ commitMessageModel: "claude-sonnet-5" }).commitMessageModel,
       "claude-sonnet-5",
     );
-    // The full Cora worker roster is selectable, big tiers included.
+    // Bare ids keep the original provider and tier.
     assert.equal(
       storage.normalizeSettings({ commitMessageModel: "claude-fable-5" }).commitMessageModel,
       "claude-fable-5",
@@ -585,8 +585,6 @@ async function main() {
 
     globalThis.__piCommitResponse = null;
     globalThis.__commitSettings = { commitMessageModel: "auto" };
-    globalThis.__openRouterCommitResponse = null;
-    globalThis.__openRouterCommitRequest = null;
     const generator = await bundle(
       path.join(ROOT, "src", "main", "git-commit-message.ts"),
       path.join(temporaryRoot, "generator.cjs"),
@@ -604,22 +602,15 @@ async function main() {
             readGitText: async (_cwd, args) => args[0] === "log" ? "Add prior feature\\nFix prior bug\\nRefactor prior code" : "synthetic diff",
           };`],
           ["storage", `module.exports = { loadSettings: async () => globalThis.__commitSettings };`],
-          ["inline-ai", `module.exports = {
-            runInlineAiChatCompletion: async (request) => {
-              globalThis.__openRouterCommitRequest = request;
-              if (globalThis.__openRouterCommitResponse instanceof Error) throw globalThis.__openRouterCommitResponse;
-              return globalThis.__openRouterCommitResponse;
-            },
-          };`],
-          ["orchestration/pi-commit-one-shot", `module.exports = {
-            runSessionlessPiCommitMessage: async () => {
+          ["git-draft", `module.exports = {
+            runGitDraft: async () => {
               if (globalThis.__piCommitResponse instanceof Error) throw globalThis.__piCommitResponse;
               return globalThis.__piCommitResponse;
             },
           };`],
         ]);
         build.onResolve(
-          { filter: /^(\.\/git-ops|\.\/git-exec|\.\/storage|\.\/inline-ai|\.\/orchestration\/pi-commit-one-shot)$/ },
+          { filter: /^(\.\/git-ops|\.\/git-exec|\.\/storage|\.\/git-draft)$/ },
           (args) => ({ path: args.path.slice(2), namespace: "commit-stub" }),
         );
         build.onLoad({ filter: /.*/, namespace: "commit-stub" }, (args) => ({
@@ -642,50 +633,63 @@ async function main() {
       ok: true,
       message: "Update widget",
     });
-    globalThis.__commitSettings = {
-      commitMessageModel: "openrouter",
-      openRouterModel: "google/gemini-flash-latest",
-    };
-    globalThis.__openRouterCommitResponse = { text: "feat: OpenRouter commit draft", error: null };
-    assert.deepEqual(await generator.generateCommitMessage(ROOT), {
-      ok: true,
-      message: "feat: OpenRouter commit draft",
-    });
-    assert.equal(
-      globalThis.__openRouterCommitRequest.modelId,
-      "google/gemini-flash-latest",
+    for (const id of ["codex:gpt-next", "claude:claude-sonnet-next", "antigravity:gemini-next"]) {
+      assert.equal(storage.normalizeSettings({ commitMessageModel: id }).commitMessageModel, id);
+    }
+    assert.equal(storage.normalizeSettings({ commitMessageModel: "openrouter" }).commitMessageModel, "openrouter");
+    for (const id of ["codex:--flag", "claude:a b", "other:model", "grok-$(x)"]) {
+      assert.equal(storage.normalizeSettings({ commitMessageModel: id }).commitMessageModel, "auto");
+    }
+    const routing = await bundle(
+      path.join(ROOT, "src", "main", "git-draft.ts"),
+      path.join(temporaryRoot, "routes.cjs"),
+      (build) => {
+        build.onResolve({ filter: /^(\.\/orchestration\/|\.\/delegate-defaults|\.\/antigravity-account|\.\/git-draft-cli)/ },
+          () => ({ path: "git", namespace: "route" }));
+        build.onLoad({ filter: /.*/, namespace: "route" }, () => ({
+          contents: `
+            export const nativeCliAccounts = { inspect: async () => ({ runtimes: globalThis.accounts }) };
+            export const nativeHome = async () => "/tmp/fake-home";
+            export const readCodexCliAccountIdentity = async () => ({ fingerprint: globalThis.accounts[1].profiles[0].accountFingerprint });
+            export const antigravityAccount = async () => ({ state: "signed-in" });
+            export const antigravityModels = async () => [{ id: "gemini-next", label: "Gemini Next" }];
+            export const runGitDraftCli = async input => input.runtime + "/" + input.model;
+            export const inspectWorkerModelCatalog = async () => ({ models: [
+              { provider: "anthropic", id: "claude-sonnet-9", sources: ["provider"], unavailable: "Not signed in" },
+              { provider: "anthropic", id: "claude-sonnet-5", sources: ["provider"] },
+              { provider: "anthropic", id: "claude-haiku-8", sources: ["pi"] },
+              { provider: "openai-codex", id: "gpt-next", sources: ["cli"], unavailable: "Not signed in" },
+              { provider: "openai-codex", id: "gpt-old", sources: ["cli"], unavailable: "No longer listed" },
+            ] });
+          `,
+        }));
+      },
     );
+    const profile = { connected: true, isDefault: true, accountFingerprint: "fixture" };
+    globalThis.accounts = ["claude", "codex"].map(runtime => ({ runtime, profiles: [{ ...profile }] }));
+    const draft = async modelSelection => (await routing.runGitDraft({ modelSelection, prompt: "", systemPrompt: "" }))?.text;
+    assert.equal(await draft("claude-sonnet-5"), "claude/claude-sonnet-9");
+    assert.equal(await draft("claude:claude-sonnet-5"), "claude/claude-sonnet-5");
+    assert.equal(await draft("claude:claude-haiku-8"), undefined);
+    assert.equal(await draft("codex:gpt-next"), "codex/gpt-next");
+    assert.equal(await draft("codex:gpt-old"), undefined);
+    assert.equal(await draft("antigravity:gemini-next"), "antigravity/gemini-next");
+    globalThis.accounts[1].profiles[0].accountFingerprint = undefined;
+    assert.equal(await draft("codex:gpt-next"), undefined);
+    assert.equal(await draft("auto"), "claude/undefined");
+    // Legacy OpenRouter and Grok picks never fall through to another provider.
+    assert.equal(await draft("openrouter"), undefined);
+    assert.equal(await draft("grok-4.6"), undefined);
+    globalThis.accounts[0].profiles[0].connected = false;
+    assert.equal(await draft("claude-sonnet-5"), undefined);
+    assert.equal(await draft("auto"), "antigravity/undefined");
 
     const settingsSource = fs.readFileSync(
       path.join(ROOT, "src", "renderer", "src", "components", "SettingsDialog.tsx"),
       "utf8",
     );
-    assert.match(
-      settingsSource,
-      /<SelectRow\s+title="Commit message model"/,
-    );
-    assert.doesNotMatch(settingsSource, /aria-label="Git commit message model"/);
-    assert.match(settingsSource, /Automatic \(fast model, OpenAI first\)/);
-    // The native options are derived from the shared worker roster rather than
-    // hardcoded, and render grouped under vendor headers like the Cora picker.
-    assert.match(settingsSource, /COMMIT_MESSAGE_NATIVE_MODELS/);
-    assert.match(settingsSource, /ALLOWED_WORKER_MODELS/);
-    assert.match(settingsSource, /friendlyModelLabel/);
-    assert.match(settingsSource, /group: model\.group/);
-    assert.doesNotMatch(
-      settingsSource,
-      /value: "gpt-5\.6-luna"/,
-      "commit picker must not hardcode model ids the roster already owns",
-    );
-    assert.match(settingsSource, /Inline edit and commit model/);
-    assert.match(settingsSource, /Models for workers/);
-    assert.match(settingsSource, /Check key and models/);
-    assert.doesNotMatch(settingsSource, /Cora worker models/);
-    assert.match(settingsSource, /OpenRouter, \$\{draft\.openRouterModel/);
-    assert.doesNotMatch(
-      settingsSource,
-      /Ghost-text autocomplete and git commit-message drafts share/,
-    );
+    assert.match(settingsSource, /window.spark.git.draftModels/);
+    assert.doesNotMatch(settingsSource, /COMMIT_MESSAGE_NATIVE_MODELS|ALLOWED_WORKER_MODELS|ApiSettings/);
 
     const commitComposerSource = fs.readFileSync(
       path.join(ROOT, "src", "renderer", "src", "components", "git", "CommitComposer.tsx"),
@@ -694,22 +698,7 @@ async function main() {
     assert.doesNotMatch(commitComposerSource, /Generate commit message with Inline AI/);
     assert.ok(
       commitComposerSource.includes('title="Draft a commit message with your configured model"'),
-      "CommitComposer must describe both subscription and OpenRouter generation",
-    );
-
-    const orchestrationSmokeSource = fs.readFileSync(
-      path.join(ROOT, "tests", "e2e", "orchestration-smoke.spec.ts"),
-      "utf8",
-    );
-    assert.ok(
-      orchestrationSmokeSource.includes('page.getByLabel("Inline edit and commit model")'),
-      "OpenRouter utility model must use its visible settings label",
-    );
-    assert.ok(
-      orchestrationSmokeSource.includes(
-        'expect(settings.commitMessageModel).toBe("claude-fable-5")',
-      ),
-      "Settings smoke test must assert the persisted commit model",
+      "CommitComposer must describe configured generation",
     );
 
     console.log("sessionless Pi commit prototype: ok (stdin, EOF, argv privacy, UTF-8, lifecycle)");

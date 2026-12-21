@@ -10,6 +10,7 @@ import {
 export type FileRuntime = Exclude<PublicAgentRuntime, "antigravity">;
 export interface PaneTranscript {
   messages: IndexedMessage[];
+  finalStatus?: "pending" | "retry" | "complete";
   turns?: PaneChatTurn[];
   complete: boolean;
   removed: IndexedMessage[];
@@ -22,6 +23,8 @@ export interface PaneTranscript {
 // back to an older branch, so discarded text cannot just be spliced away.
 export interface TranscriptEntry {
   message?: IndexedMessage;
+  finalReply?: boolean;
+  stop?: "complete" | "retry";
   activity?: PaneActivity[];
   editEvents?: PaneEditEvent[];
   id?: string;
@@ -109,12 +112,43 @@ export function transcriptEntry(
   }
   if (runtime === "claude" && row.isSidechain === true) return null;
   const entry: TranscriptEntry = runtime === "claude" || runtime === "pi" || runtime === "omp" ? transcriptLink(runtime, row) : {};
+  // Both CLIs persist the answer before running Stop. A blocking hook then
+  // continues the same turn. Keep the verdict separate from the prose so a
+  // warm append and a cold replay can project the same immutable entries.
+  if (runtime === "claude") {
+    if (row.type === "assistant" && !row.isApiErrorMessage && record(row.message) && row.message.stop_reason === "end_turn" &&
+        row.message.model !== "<synthetic>") entry.finalReply = true;
+    if (row.type === "system" && (row.subtype === "stop_hook_summary" || row.subtype === "turn_duration")) {
+      entry.stop = "complete";
+    }
+    if (row.type === "attachment" && record(row.attachment) &&
+        row.attachment.type === "hook_blocking_error" && row.attachment.hookEvent === "Stop") entry.stop = "retry";
+  }
+  if (runtime === "codex" && row.type === "event_msg" && record(row.payload)) {
+    if (row.payload.type === "task_complete" || row.payload.type === "turn_complete" ||
+        row.payload.type === "turn_aborted") entry.stop = "complete";
+    const item = row.payload.item;
+    if (row.payload.type === "item_completed" && record(item) && item.type === "HookPrompt" &&
+        Array.isArray(item.fragments) && item.fragments.some(part => record(part) &&
+          typeof part.hookRunId === "string" && part.hookRunId.startsWith("stop:"))) entry.stop = "retry";
+  }
   if (runtime === "grok" && (row.type === "user" || row.type === "assistant")) validateMessage(row);
   if (runtime === "codex" && (row.type === "response_item" || row.type === "session_meta")) {
     const payload = row.payload;
     if (!record(payload)) throw new Error("Invalid Codex payload");
     if (payload.type === "message") {
       validateMessage(payload);
+      if (payload.role === "assistant" && payload.phase === "final_answer") entry.finalReply = true;
+      // The serialized hook result carries the user role, but is neither
+      // a prompt for the native rewind picker nor a new turn in Chat.
+      if (payload.role === "user" && Array.isArray(payload.content) && payload.content.length === 1) {
+        const [part] = payload.content;
+        const meta = payload.internal_chat_message_metadata_passthrough;
+        const kinds = record(meta) ? meta.content_item_kinds : null;
+        if (record(part) && part.type === "input_text" && typeof part.text === "string" &&
+            part.text.startsWith('<hook_prompt hook_run_id="stop:') && part.text.endsWith("</hook_prompt>") &&
+            !(Array.isArray(kinds) && kinds.includes("user.text"))) return { stop: "retry" };
+      }
       // An image-only prompt still consumes one rollback turn.
       if (payload.role === "user" && Array.isArray(payload.content) &&
           payload.content.some(part => record(part) && part.type === "input_image")) {
@@ -155,7 +189,7 @@ export function transcriptEntry(
   if (entry.piFinal && !entry.message) entry.piFinal = false;
   entry.activity = parsePaneActivity(runtime, row);
   entry.editEvents = parsePaneEditEvents(runtime, row);
-  return entry.message || entry.id || entry.imagePrompt || entry.activity || entry.editEvents || entry.piFinal !== undefined ? entry : null;
+  return entry.message || entry.id || entry.stop || entry.imagePrompt || entry.activity || entry.editEvents || entry.piFinal !== undefined ? entry : null;
 }
 
 const MAX_MESSAGES = 120;
@@ -187,6 +221,7 @@ function trim(messages: IndexedMessage[]): boolean {
 export interface TranscriptBranch {
   parent?: string | null;
   turns?: number;
+  stop?: TranscriptEntry["stop"];
 }
 
 export function projectHistory<T extends TranscriptEntry>(
@@ -196,6 +231,7 @@ export function projectHistory<T extends TranscriptEntry>(
   const removed: IndexedMessage[] = [];
   const pending: IndexedMessage[] = [];
   let { parent, turns = 0 } = branch;
+  let finalStatus: PaneTranscript["finalStatus"];
   let piFinal: boolean | undefined;
   let lastPromptHasImage: boolean | undefined;
   let imagePromptText: string | undefined;
@@ -206,7 +242,12 @@ export function projectHistory<T extends TranscriptEntry>(
     // OMP can append late usage and messages on a different branch while
     // recording which leaf stayed selected.
     if (parent === undefined && entries[index].activeLeaf !== undefined) parent = entries[index].activeLeaf;
-    if (linkOnly && parent !== id) continue;
+    if (linkOnly && parent !== id) {
+      // A trailing Claude hook summary is not the leaf of the conversation.
+      // Its preceding blocking attachment takes precedence on this walk.
+      if (parent === undefined && entries[index].stop) branch.stop = entries[index].stop;
+      continue;
+    }
     if (rollback) {
       turns += rollback;
     } else if (turns) {
@@ -229,14 +270,19 @@ export function projectHistory<T extends TranscriptEntry>(
         lastPromptHasImage = !!imagePrompt;
         imagePromptText = entries[index].imagePromptText;
       }
-      if (message) messages.push(message);
+      if (entries[index].stop) branch.stop = entries[index].stop;
+      if (message?.role === "user") branch.stop = "complete";
+      if (message && entries[index].finalReply) {
+        if (!messages.length) finalStatus ??= branch.stop ?? "pending";
+        if (branch.stop === "complete") messages.push(message);
+      } else if (message) messages.push(message);
       parent = next;
     }
   }
   branch.parent = parent;
   branch.turns = turns;
   trim(removed);
-  return { messages, complete: trim(messages) && complete && !parent && !turns, removed,
+  return { messages, complete: trim(messages) && complete && !parent && !turns, removed, finalStatus,
     piFinal, lastPromptHasImage, imagePromptText };
 }
 

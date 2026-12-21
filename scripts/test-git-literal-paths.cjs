@@ -57,13 +57,13 @@ async function load() {
       {
         name: "stubs",
         setup(build) {
-          build.onResolve({ filter: /orchestration\/pi-commit-one-shot$|^\.\/storage$|^\.\/inline-ai$/ }, (args) => ({
+          build.onResolve({ filter: /git-draft$|^\.\/storage$|^\.\/inline-ai$/ }, (args) => ({
             path: args.path,
             namespace: "stub",
           }));
           build.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
             contents: `
-              export const runSessionlessPiCommitMessage = async () => { throw new Error("no model in tests"); };
+              export const runGitDraft = async () => { throw new Error("no model in tests"); };
               export const loadSettings = async () => ({});
               export const runInlineAiChatCompletion = async () => ({ error: "no model in tests" });
             `,
