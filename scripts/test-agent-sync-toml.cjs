@@ -531,6 +531,36 @@ async function main() {
     assert.equal(fs.existsSync(path.join(external, "current")), false);
     fs.unlinkSync(destination);
     fs.renameSync(destination + "-saved", destination);
+
+    const bogus = await sync.installAgentAssetToRuntime({ id: current.id, target: "/../../escaped" });
+    assert.equal(bogus.ok, false);
+    assert.equal(fs.existsSync(path.join(FAKE_HOME, "escaped")), false);
+  });
+
+  await check("a link above the skill root leaves its skills syncable and deletable", async () => {
+    const real = path.join(FAKE_HOME, "stowed-real");
+    const linked = path.join(FAKE_HOME, "stowed-link");
+    const skill = path.join(real, ".codex", "skills", "stowed");
+    fs.mkdirSync(path.join(real, ".git"), { recursive: true });
+    fs.mkdirSync(skill, { recursive: true });
+    fs.writeFileSync(path.join(skill, "SKILL.md"), "---\nname: stowed\ndescription: Lives under a linked folder\n---\n");
+    fs.symlinkSync(real, linked, "junction");
+    const list = () => sync.listAgentAssets({ cwd: linked, settings: settings() }).skills;
+    const item = list().find((entry) => entry.name === "stowed" && entry.runtime === "codex");
+    assert.equal(item.syncable, true);
+    assert.equal(item.canDelete, true);
+
+    const preview = await sync.syncAgentAssets({ cwd: linked, dryRun: true });
+    assert.ok(preview.skills.toClaude.includes("workspace:stowed"), JSON.stringify(preview.skills));
+    assert.ok(!preview.skills.skipped.some((line) => /folder is linked/.test(line)), JSON.stringify(preview.skills));
+
+    const copied = await sync.installAgentAssetToRuntime({ id: item.id, target: "claude" });
+    assert.equal(copied.ok, true, copied.error);
+    assert.ok(fs.existsSync(path.join(real, ".claude", "skills", "stowed", "SKILL.md")));
+    const claudeCopy = list().find((entry) => entry.name === "stowed" && entry.runtime === "claude");
+    assert.equal((await sync.deleteAgentAsset({ id: claudeCopy.id })).ok, true);
+    assert.equal(fs.existsSync(path.join(real, ".claude", "skills", "stowed")), false);
+    fs.unlinkSync(linked);
   });
 
   await check("a large ~/.claude.json is read and name collisions are refused", async () => {
