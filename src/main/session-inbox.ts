@@ -77,7 +77,7 @@ export class SessionInbox {
   key(pane: InboxPane, use: "inbox" | "create" | "remove" = "inbox"): string | undefined {
     const old = this.live.get(pane.paneId);
     const last = old?.pane;
-    const delayed = pane.runtime === "pi" || pane.runtime === "codex";
+    const delayed = pane.runtime === "pi" || pane.runtime === "omp" || pane.runtime === "codex";
     if (last && last.process === pane.process && last.sessionSince === pane.sessionSince &&
         last.runtime === pane.runtime && last.workspaceId === pane.workspaceId) {
       if (last.conversationId && !pane.conversationId) return;

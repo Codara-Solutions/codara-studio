@@ -377,13 +377,16 @@ export async function livePath(paneId: string, runtime: FileRuntime, id: string)
   if (!isSafeSessionId(id)) return null;
   const record = latestSessionStart(paneId);
   let candidate: string | null = null;
-  if (runtime === "grok" || runtime === "pi" && record?.runtime !== "pi") {
+  if (runtime === "grok" || (runtime === "pi" || runtime === "omp") && record?.runtime !== runtime) {
     const { sessionCwd } = await import("./pty-manager");
     const cwd = sessionCwd(paneId);
     if (!cwd) return null;
     if (runtime === "grok") {
       const { resolveGrokSessionGroupDir } = await import("./orchestration/grok-sessions");
       candidate = join(await resolveGrokSessionGroupDir(cwd), id, "chat_history.jsonl");
+    } else if (runtime === "omp") {
+      const { findOmpSessionFile } = await import("./omp-session-tracker");
+      candidate = await findOmpSessionFile(cwd, id);
     } else {
       const { findPiSessionFile } = await import("./pi-session-tracker");
       candidate = await findPiSessionFile(cwd, id);

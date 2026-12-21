@@ -382,7 +382,7 @@ export class AgentSessions {
    * prompt in memory only, and bind the transcript to this launch and turn. */
   trackReply(record: AgentSessionRecord, read: TranscriptReply["read"], recipient?: (record: AgentSessionRecord) => void): void {
     if (recipient) this.recipients.set(record, recipient);
-    if (record.runtime !== "pi" && record.runtime !== "grok") return;
+    if (record.runtime !== "pi" && record.runtime !== "omp" && record.runtime !== "grok") return;
     const first = agentSessionBriefPrompt(this.briefPath(record.id));
     this.replies.set(record, { first, expected: first, turn: 1, read });
   }

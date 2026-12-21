@@ -108,6 +108,10 @@ function Global:__Spark-AgentExec {
     } else {
         @('-h', '--help', '-v', '--version')
     }
+    if ($cli -eq 'omp' -and (($first -ne '' -and -not $first.StartsWith('-')) -or
+        $first -ceq '-V' -or $rest -ccontains '--no-extensions' -or $rest -ccontains '--no-tools')) {
+        $passThrough = @($first)
+    }
     if ($cli -eq 'agy' -and $first -ne '' -and -not $first.StartsWith('-')) { $passThrough = @($first) }
     $extra = @()
     $argsFile = 'args.txt'
@@ -174,6 +178,9 @@ if ($env:SPARK_AGENT_ARGS_DIR) {
     # Pi also gets Studio extensions unless the user opts out.
     if (-not (Get-Command -Name pi -CommandType Function, Alias -ErrorAction SilentlyContinue)) {
         function Global:pi { __Spark-AgentExec 'pi' $args }
+    }
+    if (-not (Get-Command -Name omp -CommandType Function, Alias -ErrorAction SilentlyContinue)) {
+        function Global:omp { __Spark-AgentExec 'omp' $args }
     }
     if (-not (Get-Command -Name agy -CommandType Function, Alias -ErrorAction SilentlyContinue)) {
         function Global:agy { __Spark-AgentExec 'agy' $args }

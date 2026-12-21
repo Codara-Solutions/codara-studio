@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { codaraHome } from "./codara-home";
 import { unpackedPath } from "./session-loss-relaunch";
 import { resolveBundledResourcePath } from "./bundled-resources";
-import type { RawMcpServer } from "./orchestration/pi-mcp-config";
+import type { PiMcpServerConfig, RawMcpServer } from "./orchestration/pi-mcp-config";
 import {
   buildCodexNotifyArgv,
   ensureCodexNotifyScript,
@@ -432,6 +432,21 @@ async function refreshPiRoster(dir: string): Promise<void> {
   const sdkDir = app.isPackaged
     ? unpackedPath(join(app.getAppPath(), "out", "shell-integration"))
     : dirname(require.resolve("@modelcontextprotocol/sdk/client/index.js", { paths: [app.getAppPath()] }));
+  await writeStudioBridge(root, roster, sdkDir);
+}
+
+export async function writeOmpIntegration(dir = integrationsDir()): Promise<void> {
+  const { normalizePiMcpServers } = await import("./orchestration/pi-mcp-config");
+  const servers = readSparkBuiltinOptOuts().has("omp") ? []
+    : [{ name: SPARK_BUILTIN_SERVER_NAME, ...codaraStudioServerSpec("studio") }];
+  await writeStudioBridge(join(dir, "omp"), normalizePiMcpServers(servers, { keepReservedNames: true }));
+}
+
+// OMP's bundled Bun loader cannot resolve all transitive CommonJS dependencies
+// in a development checkout. Use the same self-contained SDK as packaged builds.
+async function writeStudioBridge(
+  root: string, roster: PiMcpServerConfig[], sdkDir = unpackedPath(join(app.getAppPath(), "out", "shell-integration")),
+): Promise<void> {
   await writeIfChanged(join(root, "studio.json"), JSON.stringify({
     version: 1, audience: "studio", sdkDir, servers: roster,
   }) + "\n");
@@ -449,6 +464,12 @@ export async function writeShellArgsFiles(): Promise<void> {
   } catch {
     // A missing Pi extension dependency must not disable other CLIs.
     await writeIfChanged(join(state.dir, "pi", "args.txt"), argsFile(extraLaunchArgs("pi")));
+  }
+  try {
+    await writeOmpIntegration(state.dir);
+    await writeIfChanged(join(state.dir, "omp", "args.txt"), argsFile(plainAgentLaunchArgs("omp", { userArgs: [] })));
+  } catch {
+    await writeIfChanged(join(state.dir, "omp", "args.txt"), argsFile(extraLaunchArgs("omp")));
   }
   await writeIfChanged(join(state.dir, "agy", "args.txt"), argsFile(plainAgentLaunchArgs("antigravity", { userArgs: [] })));
 }
@@ -558,7 +579,7 @@ export function codexLaunchArgs(input: {
  * rule to a typed command.
  */
 export function plainAgentLaunchArgs(
-  runtime: "grok" | "pi" | "antigravity",
+  runtime: "grok" | "pi" | "omp" | "antigravity",
   input: { userArgs: readonly string[] },
 ): string[] {
   const first = input.userArgs[0];
@@ -568,9 +589,10 @@ export function plainAgentLaunchArgs(
         runtime === "grok" ? GROK_SUBCOMMANDS.has(first) : !first.startsWith("-")) return [];
   }
   const args = extraLaunchArgs(runtime);
-  if (runtime !== "pi" || !state ||
-      [...input.userArgs, ...args].some((arg) => arg === "--no-extensions" || arg === "-ne")) return args;
-  const extension = resolveBundledResourcePath("pi-cora", "studio.ts");
+  if ((runtime !== "pi" && runtime !== "omp") || !state ||
+      [...input.userArgs, ...args].some((arg) => arg === "--no-extensions" || arg === "-ne" ||
+        (runtime === "omp" && arg === "--no-tools"))) return args;
+  const extension = resolveBundledResourcePath("pi-cora", runtime === "omp" ? "omp-studio.ts" : "studio.ts");
   if (input.userArgs.includes(extension) || args.includes(extension)) return args;
   return ["--extension", extension, ...args];
 }

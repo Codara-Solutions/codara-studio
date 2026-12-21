@@ -45,6 +45,7 @@
   --agent-claude: oklch(0.76 0.16 52);
   --agent-codex: oklch(0.74 0.13 175);
   --agent-grok: oklch(0.82 0.18 128);
+  --agent-omp: oklch(0.82 0.13 77);
   --agent-pi: oklch(0.74 0.14 300);
   --agent-antigravity: oklch(0.72 0.13 255);
 
@@ -706,6 +707,7 @@
   --agent-claude: oklch(0.58 0.17 50);
   --agent-codex: oklch(0.50 0.13 175);
   --agent-grok: oklch(0.48 0.16 128);
+  --agent-omp: oklch(0.48 0.11 65);
   --agent-pi: oklch(0.50 0.15 300);
   --agent-antigravity: oklch(0.50 0.15 255);
 }
@@ -4334,34 +4336,34 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
    first line, the five switches sit side by side with their labels, and the
    actions and test result follow underneath. */
 @container capabilities (max-width: 760px) {
-  .agent-capability-row--mcp {
+  .agent-capability-row--runtimes {
     display: flex !important;
     flex-wrap: wrap;
     align-items: center !important;
     column-gap: 18px !important;
     row-gap: 8px !important;
   }
-  .agent-capability-row--mcp > *:first-child {
+  .agent-capability-row--runtimes > *:first-child {
     flex: 1 0 100%;
   }
-  .agent-capability-row--mcp > .agent-capability-cell {
+  .agent-capability-row--runtimes > .agent-capability-cell {
     display: inline-flex !important;
     align-items: center;
     gap: 6px !important;
   }
-  .agent-capability-row--mcp > .agent-capability-actions,
-  .agent-capability-row--mcp > .agent-capability-probe {
+  .agent-capability-row--runtimes > .agent-capability-actions,
+  .agent-capability-row--runtimes > .agent-capability-probe {
     flex: 1 0 100%;
     justify-content: flex-start !important;
     flex-wrap: wrap;
   }
-  .agent-capability-row--mcp > .agent-capability-actions:empty {
+  .agent-capability-row--runtimes > .agent-capability-actions:empty {
     display: none;
   }
-  .agent-capability-head--mcp {
+  .agent-capability-head--runtimes {
     display: none !important;
   }
-  .agent-capability-row--mcp .agent-capability-cell-label {
+  .agent-capability-row--runtimes .agent-capability-cell-label {
     display: inline;
   }
 }

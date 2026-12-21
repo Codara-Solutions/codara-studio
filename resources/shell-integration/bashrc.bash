@@ -280,12 +280,21 @@ _spark_agent_exec() {
     claude:-v|claude:--version|claude:-h|claude:--help|\
     grok:agent|grok:clone|grok:completions|grok:cursor-worker|grok:dashboard|grok:doctor|grok:du|grok:disk-usage|grok:export|grok:help|grok:inspect|grok:leader|grok:login|grok:logout|grok:mcp|grok:memory|grok:models|grok:plugin|grok:sessions|grok:setup|grok:trace|grok:update|grok:usage|grok:version|grok:v|grok:worktree|grok:wrap|grok:-h|grok:--help|grok:-v|grok:-V|grok:--version|\
     pi:install|pi:remove|pi:uninstall|pi:update|pi:list|pi:config|pi:auth|pi:mcp|pi:login|pi:logout|pi:help|pi:version|pi:-h|pi:--help|pi:-v|pi:-V|pi:--version|\
+    omp:-h|omp:--help|omp:-v|omp:-V|omp:--version|omp:[^-]*|\
     agy:-h|agy:--help|agy:-v|agy:--version|agy:[!-]*|\
     codex:login|codex:logout|codex:mcp|codex:completion|codex:update|codex:doctor|codex:sandbox|codex:debug|codex:apply|codex:plugin|codex:app-server|codex:remote-control|codex:agents|codex:--version|codex:-V|codex:--help|codex:-h)
       command "${program[@]}" "$@"
       return ;;
   esac
   file="${SPARK_AGENT_ARGS_DIR-}/$cli/args.txt"
+  if [[ "$cli" = omp ]]; then
+    for arg in "$@"; do
+      case "$arg" in
+        --) break ;;
+        --no-tools|--no-extensions) command "${program[@]}" "$@"; return ;;
+      esac
+    done
+  fi
   if [[ "$cli" = pi ]]; then
     for arg in "$@"; do
       case "$arg" in
@@ -364,6 +373,9 @@ if [ -n "${SPARK_AGENT_ARGS_DIR-}" ]; then
   # Pi also gets Studio extensions unless the user opts out.
   if ! declare -F pi >/dev/null 2>&1; then
     function pi { _spark_agent_exec pi "$@"; }
+  fi
+  if ! declare -F omp >/dev/null 2>&1; then
+    function omp { _spark_agent_exec omp "$@"; }
   fi
   if ! declare -F agy >/dev/null 2>&1; then
     function agy { _spark_agent_exec agy "$@"; }

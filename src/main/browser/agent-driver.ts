@@ -19,6 +19,7 @@ export const RUNTIME_NAMES: Readonly<Record<string, string>> = {
   grok: "Grok",
   gemini: "Gemini CLI",
   pi: "Cora",
+  omp: "Oh My Pi",
   opencode: "opencode",
   aider: "aider",
   amp: "Amp",

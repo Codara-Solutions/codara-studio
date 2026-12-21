@@ -23,7 +23,7 @@ export type CapabilityKind = "mcp" | "skill";
 export type RuntimeColumn = AgentAssetRuntime;
 export type CliRuntime = TerminalAgentRuntime;
 
-export const CLI_RUNTIMES: CliRuntime[] = ["claude", "codex", "grok", "pi", "antigravity"];
+export const CLI_RUNTIMES: CliRuntime[] = ["claude", "codex", "grok", "pi", "omp", "antigravity"];
 export const RUNTIME_COLUMNS: RuntimeColumn[] = ["codara", ...CLI_RUNTIMES, "shared"];
 export const PAGE_SIZE = 40;
 
@@ -33,6 +33,7 @@ export const RUNTIME_LABEL: Record<RuntimeColumn, string> = {
   codex: "Codex",
   grok: "Grok",
   pi: "Pi",
+  omp: "Oh My Pi",
   antigravity: "Antigravity",
   shared: "Shared",
 };
@@ -43,6 +44,7 @@ export const CLI_LABEL: Record<CliRuntime, string> = {
   codex: "Codex CLI",
   grok: "Grok Build",
   pi: "Pi",
+  omp: "Oh My Pi",
   antigravity: "Antigravity",
 };
 
@@ -151,14 +153,14 @@ export function groupByName(items: AgentAssetInventoryItem[], kind: CapabilityKi
         kind,
         name: item.name,
         sessionKey: item.sessionKey,
-        installs: { codara: [], claude: [], codex: [], grok: [], pi: [], antigravity: [], shared: [] },
+        installs: { codara: [], claude: [], codex: [], grok: [], pi: [], omp: [], antigravity: [], shared: [] },
         any: item,
         differs: false,
       };
       map.set(key, group);
     }
     group.installs[item.runtime].push(item);
-    if (item.piDefinition && !group.any.piDefinition) group.any = item;
+    if ((item.piDefinition && !group.any.piDefinition) || (kind === "skill" && item.syncable && !group.any.syncable)) group.any = item;
   }
   for (const group of map.values()) {
     if (kind !== "mcp") continue;
@@ -212,8 +214,9 @@ export function cliState(group: NameGroup, cli: CliRuntime): CliState {
       reason: parked.find((item) => item.readByNote)?.readByNote ?? `${CLI_LABEL[cli]} does not load this file.`,
     };
   }
-  if (group.kind === "skill" && cli === "grok") {
-    return { kind: "blocked", reason: "Grok Build has no skill folder." };
+  if (group.kind === "mcp" && cli === "omp") return { kind: "blocked", reason: "Manage additional tools in Oh My Pi." };
+  if (group.kind === "skill" && cli === "omp" && !group.any.skillDescription) {
+    return { kind: "blocked", reason: "Oh My Pi requires a description in SKILL.md." };
   }
   if (group.kind === "mcp" && (cli === "pi" || cli === "antigravity") && group.any.scope === "workspace") {
     return { kind: "blocked", reason: "Save a private copy before adding a workspace server to every workspace." };

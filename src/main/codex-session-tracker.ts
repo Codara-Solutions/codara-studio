@@ -53,12 +53,14 @@ export function codexProcessForPane(rootPid: number, processes: readonly Process
   return agent?.runtime === "codex" ? agent.pid : null;
 }
 
-export function parseCodexOpenFiles(output: string): Map<number, string[]> {
+type FileMatch = (path: string) => unknown;
+
+export function parseCodexOpenFiles(output: string, match: FileMatch = extractSessionUuid): Map<number, string[]> {
   const result = new Map<number, string[]>();
   let pid = 0;
   for (const field of output.split(/\r?\n/)) {
     if (/^p\d+$/.test(field)) pid = Number(field.slice(1));
-    else if (pid && field.startsWith("n") && extractSessionUuid(field.slice(1))) {
+    else if (pid && field.startsWith("n") && match(field.slice(1))) {
       const paths = result.get(pid) ?? [];
       if (!paths.includes(field.slice(1))) paths.push(field.slice(1));
       result.set(pid, paths);
@@ -68,26 +70,26 @@ export function parseCodexOpenFiles(output: string): Map<number, string[]> {
 }
 
 // Linux names every open file under /proc/<pid>/fd, so no lsof is needed.
-async function procOpenRollouts(pids: number[]): Promise<Map<number, string[]>> {
+async function procOpenRollouts(pids: number[], match: FileMatch): Promise<Map<number, string[]>> {
   const result = new Map<number, string[]>();
   await Promise.all(pids.map(async (pid) => {
     const descriptors = await fs.readdir(`/proc/${pid}/fd`).catch(() => [] as string[]);
     const targets = await Promise.all(descriptors.map((fd) => fs.readlink(`/proc/${pid}/fd/${fd}`).catch(() => "")));
-    const paths = [...new Set(targets.filter((target) => target.startsWith("/") && extractSessionUuid(target)))];
+    const paths = [...new Set(targets.filter((target) => target.startsWith("/") && match(target)))];
     if (paths.length > 0) result.set(pid, paths);
   }));
   return result;
 }
 
-export async function openRollouts(pids: number[]): Promise<Map<number, string[]> | null> {
+export async function openRollouts(pids: number[], match: FileMatch = extractSessionUuid): Promise<Map<number, string[]> | null> {
   if (pids.length === 0) return new Map();
   if (process.platform === "win32") return null;
-  if (process.platform === "linux") return procOpenRollouts(pids);
+  if (process.platform === "linux") return procOpenRollouts(pids, match);
   return new Promise((resolve) => {
     execFile(process.platform === "darwin" ? "/usr/sbin/lsof" : "lsof",
       ["-nP", "-a", "-p", pids.join(","), "-Fpn"],
       { timeout: 1500, maxBuffer: 2 * 1024 * 1024, windowsHide: true },
-      (error, stdout) => resolve(error ? null : parseCodexOpenFiles(stdout)));
+      (error, stdout) => resolve(error ? null : parseCodexOpenFiles(stdout, match)));
   });
 }
 

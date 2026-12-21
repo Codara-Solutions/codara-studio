@@ -6,7 +6,7 @@ import { normalizeCodexModelId } from "@shared/model-catalog";
 import { getProvider } from "../providers";
 import type { SpawnOpts } from "../providers/types";
 
-export type StandingTerminalRuntime = "claude" | "codex" | "grok" | "pi";
+export type StandingTerminalRuntime = "claude" | "codex" | "grok" | "pi" | "omp";
 
 // Effort levels accepted by the current Claude and Codex CLIs for standing
 // interactive terminals. GPT-5.6 adds Max as a first-class quality setting;
@@ -48,7 +48,7 @@ export function standingTerminalArgv(
   compaction?: { codexTokenLimit?: number | null; claudeSettingsPath?: string | null },
 ): string[] {
   let effectiveEffort: SpawnOpts["effort"];
-  if (effort && STANDING_TERMINAL_EFFORTS.has(effort)) {
+  if (effort && (STANDING_TERMINAL_EFFORTS.has(effort) || (runtime === "omp" && effort === "minimal"))) {
     effectiveEffort = effort as SpawnOpts["effort"];
   }
 
@@ -57,12 +57,12 @@ export function standingTerminalArgv(
     effectiveModel = normalizeCodexModelId(effectiveModel);
   }
 
-  if (runtime === "pi") {
+  if (runtime === "pi" || runtime === "omp") {
     const args = [
       ...(effectiveModel ? ["--model", effectiveModel] : []),
       ...(effectiveEffort ? ["--thinking", effectiveEffort] : []),
     ];
-    return ["pi", ...args];
+    return [runtime, ...args];
   }
 
   const provider = getProvider(runtime);
@@ -87,6 +87,7 @@ function runtimeLabel(runtime: string): string {
   if (runtime === "codex") return "Codex";
   if (runtime === "grok") return "Grok";
   if (runtime === "pi") return "Pi";
+  if (runtime === "omp") return "Oh My Pi";
   return "Claude";
 }
 

@@ -7,7 +7,7 @@ type Receipt = CatchUpInboxSender & { recipient: InboxPane["runtime"]; sentAt: n
 // A peer may collect while the sender is still writing its end-of-turn report.
 const REPORT_GRACE_MS = 2 * 60_000;
 const MAX_RECEIPTS = 200;
-const agent = "(?:the )?(claude(?: code)?|codex|grok|pi|antigravity)(?: agent)?";
+const agent = "(?:the )?(claude(?: code)?|codex|grok|pi|omp|oh my pi|antigravity)(?: agent)?";
 const check = "(?:check|read|pick up) (?:its|their|the) (?:studio |codara )?inbox";
 const nudge = new RegExp("^(?:please )?(?:ask|tell|nudge|remind|prompt|ping) " + agent + " to " + check + "[.!?]?$", "i");
 const typeInTab = new RegExp("^(?:when you want |to get )" + agent + " to " + check +
@@ -18,7 +18,7 @@ function inboxNudge(question: CatchUpQuestion): string | undefined {
   // Match the whole ask, including any extra steps omitted from its headline.
   const text = (question.body ?? question.text).replace(/\*\*|__|\x60/g, "").replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
   const named = (nudge.exec(text) ?? typeInTab.exec(text))?.[1].toLowerCase();
-  return named === "claude code" ? "claude" : named;
+  return named === "claude code" ? "claude" : named === "oh my pi" ? "omp" : named;
 }
 
 export class CatchUpInboxReceipts {

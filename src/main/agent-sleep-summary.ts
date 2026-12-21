@@ -108,6 +108,7 @@ const TITLE_LINE: Partial<Record<AgentHibernationRuntime, (line: string) => bool
     !line.includes('"type":"assistant"') &&
     (line.includes('"ai-title"') || line.includes('"custom-title"') || line.includes('"type":"summary"')),
   codex: (line) => line.includes('"session_meta"'),
+  omp: (line) => /"type"\s*:\s*"(?:session|title|title_change)"/.test(line) && line.includes('"title"'),
   pi: (line) => line.includes('"session_info"'),
 };
 
@@ -194,7 +195,7 @@ function clean(text: string | null | undefined, max: number): string | null {
 }
 
 // Tab titles Codara gives on its own say nothing about the session.
-const GENERIC_TAB_TITLE_RE = /^(?:terminals?|shell|pwsh|powershell|bash|zsh|cmd|claude(?: code)?|codex|grok|pi|antigravity|agy)$/i;
+const GENERIC_TAB_TITLE_RE = /^(?:terminals?|shell|pwsh|powershell|bash|zsh|cmd|claude(?: code)?|codex|grok|pi|omp|oh my pi|antigravity|agy)$/i;
 
 /**
  * The card's line: the user's name for the session, the title the agent gave

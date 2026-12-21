@@ -28,6 +28,7 @@ export type AgentRuntime =
   | "grok"
   | "hermes"
   | "pi"
+  | "omp"
   | "antigravity"
   | "kimi"
   | "kiro"
@@ -40,13 +41,14 @@ export type AgentRuntime =
 // Antigravity are public for terminal tracking only: each is the user's own
 // CLI (`pi`, `agy`) with the user's own sign-in, not one of the account
 // families in agent-families.ts.
-export type PublicAgentRuntime = "claude" | "codex" | "grok" | "pi" | "antigravity";
+export type PublicAgentRuntime = "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity";
 
 export const KNOWN_PUBLIC_RUNTIMES: ReadonlySet<AgentRuntime> = new Set([
   "claude",
   "codex",
   "grok",
   "pi",
+  "omp",
   "antigravity",
 ]);
 
@@ -103,6 +105,8 @@ export const RUNTIME_BANNERS: ReadonlyArray<{ runtime: AgentRuntime; pattern: Re
   // Third-party CLIs (alphabetical within tier). Each pattern is anchored
   // on banner-style text (product name + version, or a vendor-specific
   // header) so README mentions and stray log lines don't trigger them.
+  // Oh My Pi's terminal protocol handshake (omp 19.8.4).
+  { runtime: "omp", pattern: /\x1b_tsp;q;\{"q":"hello","v":\[\d+(?:,\d+)*\],"app":"omp",/ },
   { runtime: "aider",      pattern: /\baider\s*v\d|\baider\s*chat\b/i },
   { runtime: "amp",        pattern: /\bSourcegraph\s*Amp\b|\bAmp\s*CLI\b/i },
   // Antigravity (`agy`) greets with "Welcome to the Antigravity CLI." (live
@@ -328,6 +332,7 @@ function runtimeFromExecutable(exe: string): AgentRuntime | null {
   ) {
     return "pi";
   }
+  if (processBasename(normalized) === "omp" || normalized === "@oh-my-pi/pi-coding-agent") return "omp";
   if (normalized === "agy" || normalized.endsWith("/agy") || normalized.endsWith("\\agy")) {
     return "antigravity";
   }
@@ -470,7 +475,13 @@ export function runtimeFromProcessCommand(command: string): PublicAgentRuntime |
   // A shell wrapper (`/bin/zsh -ic "claude …"`) names the agent in its
   // arguments but is not the agent process; the real one is its child.
   if (SHELL_PROCESS_RE.test(first)) return null;
-  const candidates = AGENT_PROCESS_WRAPPERS.has(first.replace(/\.exe$/, ""))
+  const program = first.replace(/\.exe$/, "");
+  if (program === "omp") return "omp";
+  if (["bun", "node", "nodejs"].includes(program)) {
+    const script = tokens[1]?.replace(/\\/g, "/");
+    if (script && (processBasename(script) === "omp" || /\/@oh-my-pi\/pi-coding-agent\/dist\/cli\.js$/.test(script))) return "omp";
+  }
+  const candidates = AGENT_PROCESS_WRAPPERS.has(program)
     ? tokens.slice(1).filter((token) => !token.startsWith("-"))
     : [tokens[0]];
   for (const token of candidates) {
@@ -690,6 +701,14 @@ export const RUNTIME_PATTERNS: Record<PublicAgentRuntime, RuntimePatterns> = {
   // ("Requesting permission for:", "Yes, allow tool call", "No, deny
   // access", "Allow access to this file?") and its interrupt hint. Like
   // Grok, absence of these never clears a chip.
+  omp: {
+    working: [
+      /(?:⎋|\besc)\s*Working(?:…|\.\.\.)/i,
+      /\b(?:Compacting context|Retrying \(\d+\/\d+\) in)[^\r\n]{0,90}\(\S+ to cancel\)/i,
+    ],
+    blocked: [/\bAlways for this session\b/, /Waiting for authorization\.\.\. \(Press \S+ to cancel/],
+    done: [],
+  },
   antigravity: {
     working: [
       /esc\s*to\s*interrupt/i,
@@ -976,7 +995,7 @@ export function hasPromptMarker(text: string): boolean {
 // so inside a Pi pane only those mean the shell is back.
 export const PI_PROMPT_MARKER_RE = /\x1b\]633;[ABDP](?:;|\x07|\x1b\\)|\x1b\]133;[AD]\x1b\\/;
 export function promptMarkerPattern(runtime: PublicAgentRuntime | null): RegExp {
-  return runtime === "pi" ? PI_PROMPT_MARKER_RE : PROMPT_MARKER_RE;
+  return runtime === "pi" || runtime === "omp" ? PI_PROMPT_MARKER_RE : PROMPT_MARKER_RE;
 }
 
 // Pi's interactive quit (Ctrl+D, Ctrl+C twice, /quit) stops the TUI and then
@@ -1068,6 +1087,7 @@ const AGENT_UI_ANCHORS: Record<PublicAgentRuntime, RegExp[]> = {
     PI_FOOTER_CONTEXT_RE,
     PI_HEADER_RE,
   ],
+  omp: [/π\s*(?:>|·)\s*⬢/, /⇧⇥\s*to change thinking effort/],
   antigravity: [
     /\bAntigravity\s*CLI\b/,
     /\?\s*for\s*shortcuts/i,

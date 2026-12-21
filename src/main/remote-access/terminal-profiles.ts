@@ -6,6 +6,7 @@ export type RemoteTerminalProfile =
   | "claude"
   | "codex"
   | "grok"
+  | "omp"
   | "pi"
   | "antigravity";
 
@@ -14,6 +15,7 @@ const REMOTE_TERMINAL_PROFILES: readonly string[] = [
   "claude",
   "codex",
   "grok",
+  "omp",
   "pi",
   "antigravity",
 ] satisfies readonly RemoteTerminalProfile[];

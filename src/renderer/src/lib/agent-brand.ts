@@ -9,7 +9,7 @@ export type AgentBrandRuntime = AgentFamilyId;
 
 // Pi and Antigravity are the user's own CLIs, not account families, but they
 // get a fixed brand color the same way.
-export type AgentTerminalBrand = AgentBrandRuntime | "pi" | "antigravity";
+export type AgentTerminalBrand = AgentBrandRuntime | "pi" | "omp" | "antigravity";
 
 export function agentBrandColor(runtime: AgentTerminalBrand): string {
   return `var(--agent-${runtime})`;

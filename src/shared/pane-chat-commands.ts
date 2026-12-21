@@ -21,6 +21,7 @@ const commands: Record<PublicAgentRuntime, (keyof typeof descriptions)[]> = {
   claude: ["model", "effort", "context", "usage", "status", "permissions", "diff"],
   codex: ["model", "status", "permissions", "diff"],
   grok: ["model", "effort", "context", "usage", "settings", "help"],
+  omp: ["model", "effort", "session", "settings", "usage"],
   pi: ["model", "thinking", "session", "settings", "hotkeys"],
   antigravity: ["model", "effort", "context", "usage", "permissions", "diff"],
 };

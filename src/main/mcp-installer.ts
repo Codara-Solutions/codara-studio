@@ -236,7 +236,7 @@ function buildServerEnv(): Record<string, string> {
 // Codara get no codara-studio server, and the opt-in global install skips
 // them. An explicit install clears the mark.
 const OPT_OUT_FILE = "builtin-mcp.json";
-const BUILTIN_RUNTIMES: readonly SparkBuiltinRuntime[] = ["claude", "codex", "grok", "pi"];
+const BUILTIN_RUNTIMES: readonly SparkBuiltinRuntime[] = ["claude", "codex", "grok", "pi", "omp"];
 let optOutWrite: Promise<void> = Promise.resolve();
 
 function optOutPath(): string {
@@ -1146,6 +1146,7 @@ export async function getSparkBuiltinStatus(input: {
   codexRuntimeAvailable: boolean;
   grokRuntimeAvailable?: boolean;
   piRuntimeAvailable?: boolean;
+  ompRuntimeAvailable?: boolean;
   antigravityRuntimeAvailable?: boolean;
 }): Promise<SparkBuiltinMcpStatus[]> {
   const optedOut = readSparkBuiltinOptOuts();
@@ -1159,6 +1160,7 @@ export async function getSparkBuiltinStatus(input: {
     claude: injectionState("claude", input.claudeRuntimeAvailable, optedOut),
     codex: injectionState("codex", input.codexRuntimeAvailable, optedOut),
     grok: injectionState("grok", Boolean(input.grokRuntimeAvailable), optedOut),
+    omp: injectionState("omp", Boolean(input.ompRuntimeAvailable), optedOut),
     pi: injectionState("pi", Boolean(input.piRuntimeAvailable), optedOut),
     antigravity: antigravityStatus(Boolean(input.antigravityRuntimeAvailable)),
   }));
@@ -1177,7 +1179,7 @@ export async function installSparkBuiltin(
   try {
     if (runtime === "antigravity") return await setAntigravityBuiltin(true);
     await setSparkBuiltinOptOut(runtime, false);
-    if (runtime === "pi") return { ok: true };
+    if (runtime === "pi" || runtime === "omp") return { ok: true };
     if (!options.otherApps || (await globalInstallBlockedReason())) return { ok: true };
     const outcome =
       runtime === "claude"
@@ -1202,7 +1204,7 @@ export async function uninstallSparkBuiltin(
   try {
     if (runtime === "antigravity") return await setAntigravityBuiltin(false);
     await setSparkBuiltinOptOut(runtime, true);
-    if (runtime === "pi") return { ok: true };
+    if (runtime === "pi" || runtime === "omp") return { ok: true };
     if (!options.otherApps) return { ok: true };
     return runtime === "claude"
       ? await uninstallManagedClaudeServer(SERVER_NAME)

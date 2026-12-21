@@ -28,6 +28,7 @@ export interface TranscriptEntry {
   parent?: string | null;
   rollback?: number;
   linkOnly?: boolean;
+  activeLeaf?: string | null;
   imagePrompt?: boolean;
   imagePromptText?: string;
   piFinal?: boolean;
@@ -57,7 +58,7 @@ function validateMessage(value: unknown): void {
 
 // Usage needs the same branch links through tool results as Chat, without
 // retaining the message text, activity or edits for an entire recovery read.
-export function transcriptLink(runtime: "claude" | "pi", row: RecordValue): TranscriptEntry {
+export function transcriptLink(runtime: "claude" | "pi" | "omp", row: RecordValue): TranscriptEntry {
   if (typeof row.type !== "string") throw new Error("Invalid transcript entry");
   const entry: TranscriptEntry = {};
   const prose = row.type === "user" || row.type === "assistant";
@@ -77,11 +78,14 @@ export function transcriptLink(runtime: "claude" | "pi", row: RecordValue): Tran
       else if (row.parentUuid === null && !entry.linkOnly) entry.parent = null;
     }
   }
-  if (runtime === "pi" && row.type !== "session") {
+  if ((runtime === "pi" || runtime === "omp") && row.type !== "session") {
     if (row.type === "message") {
       if (!record(row.message) || typeof row.message.role !== "string") throw new Error("Invalid Pi message");
       if (row.message.role === "user" || row.message.role === "assistant") validateMessage(row.message);
       entry.piFinal = row.message.role === "assistant" && row.message.stopReason === "stop";
+    }
+    if (runtime === "omp" && "activeLeafId" in row && row.activeLeafId !== row.id) {
+      entry.activeLeaf = row.activeLeafId === null ? null : link(row.activeLeafId);
     }
     if ("id" in row || "parentId" in row) entry.id = link(row.id);
     if ("parentId" in row) entry.parent = row.parentId === null ? null : link(row.parentId);
@@ -104,7 +108,7 @@ export function transcriptEntry(
     }
   }
   if (runtime === "claude" && row.isSidechain === true) return null;
-  const entry: TranscriptEntry = runtime === "claude" || runtime === "pi" ? transcriptLink(runtime, row) : {};
+  const entry: TranscriptEntry = runtime === "claude" || runtime === "pi" || runtime === "omp" ? transcriptLink(runtime, row) : {};
   if (runtime === "grok" && (row.type === "user" || row.type === "assistant")) validateMessage(row);
   if (runtime === "codex" && (row.type === "response_item" || row.type === "session_meta")) {
     const payload = row.payload;
@@ -126,7 +130,7 @@ export function transcriptEntry(
   const emit = (message: IndexedMessage) => { entry.message = message; };
   if (runtime === "codex") parseCodexRecord(row, state, emit);
   else LINE_PARSERS[runtime](/"type"\s+:|"type":\s/.test(line) ? JSON.stringify(row) : line, state, emit);
-  if ((runtime === "pi" && row.type === "session" || runtime === "codex" && row.type === "session_meta") && !state.sessionId) {
+  if (((runtime === "pi" || runtime === "omp") && row.type === "session" || runtime === "codex" && row.type === "session_meta") && !state.sessionId) {
     throw new Error("Missing session ID");
   }
   // Search omits pictures. Keep the native positions for an opened chat
@@ -144,7 +148,7 @@ export function transcriptEntry(
       entry.message = { role: "user", text: caption, at: timestampOf(row.timestamp) };
     }
     entry.message ??= { role: "user", text: "[Image #1]", at: timestampOf(row.timestamp) };
-  } else if (entry.message?.role === "user" && (runtime === "pi" || runtime === "grok")) {
+  } else if (entry.message?.role === "user" && (runtime === "pi" || runtime === "omp" || runtime === "grok")) {
     entry.message.text = labelChatImagePaths(entry.message.text);
   }
   // A tool result or an empty error can follow the last visible text.
@@ -199,6 +203,9 @@ export function projectHistory<T extends TranscriptEntry>(
   // finding its fork point or the user prompt for the rolled-back turn.
   for (let index = entries.length - 1; index >= 0; index--) {
     const { message, id, parent: next, rollback, linkOnly, imagePrompt } = entries[index];
+    // OMP can append late usage and messages on a different branch while
+    // recording which leaf stayed selected.
+    if (parent === undefined && entries[index].activeLeaf !== undefined) parent = entries[index].activeLeaf;
     if (linkOnly && parent !== id) continue;
     if (rollback) {
       turns += rollback;

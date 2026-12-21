@@ -59,7 +59,7 @@ export default function SessionSearchIntro({ onClosed }: { onClosed: () => void 
           Indexing your agent sessions
         </h2>
         <p className="ss-intro__body">
-          Use Sessions in the rail to search Claude, Codex, Grok and Pi messages or Antigravity titles and previews.
+          Use Sessions in the rail to search Claude, Codex, Grok, Pi and Oh My Pi messages or Antigravity titles and previews.
           The index stays on this computer and leaves out tool output.
         </p>
         <div className="ss-intro__progress">

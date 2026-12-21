@@ -27,6 +27,7 @@ const RUNTIME_LABEL: Record<string, string> = {
   codex: "Codex",
   grok: "Grok",
   pi: "Pi",
+  omp: "Oh My Pi",
 };
 
 function runtimeLabel(runtime: string): string {
@@ -325,7 +326,7 @@ function ServerRow({ server, onChanged }: { server: DevServerStatus; onChanged: 
 function toolsText(agent: StatusAgentSession): { text: string; tone: "ok" | "warn" | "muted" } {
   if (agent.toolsConnected) return { text: "Codara tools connected", tone: "ok" };
   if (agent.toolsAttached) return { text: "Codara tools attached, not connected yet", tone: "warn" };
-  if (agent.runtime === "pi" || agent.runtime === "antigravity") {
+  if (agent.runtime === "pi" || agent.runtime === "omp" || agent.runtime === "antigravity") {
     return { text: "Studio tools via codara-tool list · Agent messages via codara-tool session_inbox", tone: "muted" };
   }
   return { text: "Codara tools off", tone: "muted" };

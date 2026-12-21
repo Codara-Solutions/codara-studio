@@ -4,6 +4,7 @@ import { isRewinding, subscribeRewindStatus } from "../components/Terminal/codex
 import { isRemotePath } from "@shared/remote";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import { IS_WINDOWS } from "../shortcuts/platform";
+import { AnswerScope } from "../components/Terminal/InlineAnswer";
 import { TerminalPane, type TerminalPaneHandle } from "../components/Terminal/TerminalPane";
 import "../components/Terminal/pane-chat.css";
 import { KeepAwakeButton, SleepingPaneChip, SleepNowAnnouncer, SleepNowButton, SleepNowNotice } from "../components/Terminal/AgentSleepControls";
@@ -80,6 +81,7 @@ import {
   CLAUDE_LAUNCH_COMMAND,
   CODEX_LAUNCH_COMMAND,
   GROK_LAUNCH_COMMAND,
+  OMP_LAUNCH_COMMAND,
   PI_LAUNCH_COMMAND,
   workerSessionsRuntime,
 } from "../workers/launch-commands";
@@ -1355,6 +1357,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                 }
               />
             ) : null}
+            <AnswerScope paneId={leaf.paneId} session={leaf.agentSession?.sessionId}>
             <TerminalPane
               ref={(h) => setHandle(leaf.paneId, h)}
               sessionId={leaf.paneId}
@@ -1465,6 +1468,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                 />}
               </React.Suspense>
             ) : null}
+            </AnswerScope>
             {!placeOffScreen && !workerTerminal && leaf.hibernation ? (
               <SleepingPaneChip hibernation={leaf.hibernation} waking={leaf.hibernation.resumeRequested === true} />
             ) : !placeOffScreen && !workerTerminal && !switchable && workerChip ? (
@@ -2925,6 +2929,14 @@ const AddPaneMenu = React.forwardRef<
       glyph: <RuntimeGlyph runtime="pi" />,
     },
     {
+      kind: "omp",
+      title: "Oh My Pi agent",
+      hint: "agent",
+      command: OMP_LAUNCH_COMMAND,
+      accent: "omp",
+      glyph: <RuntimeGlyph runtime="omp" />,
+    },
+    {
       kind: "antigravity",
       title: "Antigravity agent",
       hint: "agent",
@@ -3205,7 +3217,7 @@ interface ChipTone {
 }
 
 function workerBrandColor(worker: TerminalLeafWorker): string {
-  if (worker.runtime === "pi" || worker.runtime === "antigravity") return agentBrandColor(worker.runtime);
+  if (worker.runtime === "pi" || worker.runtime === "omp" || worker.runtime === "antigravity") return agentBrandColor(worker.runtime);
   const runtime = agentBrandRuntime(worker.runtime);
   return runtime ? agentBrandColor(runtime) : "var(--accent)";
 }
@@ -3402,6 +3414,7 @@ function WorkerPaneHeader({
         ? "Codex"
         : worker.runtime === "grok"
           ? "Grok"
+          : worker.runtime === "omp" ? "Oh My Pi"
           : worker.runtime === "antigravity"
             ? "Antigravity"
             : null;

@@ -92,7 +92,7 @@ function commandPurpose(line: string): string {
     case "cat": case "head": case "tail": case "less": return "Read file";
     case "ls": case "stat": case "wc": return "Inspect files";
     case "curl": case "wget": return "Make network request";
-    case "claude": case "codex": case "grok": case "pi": case "agy": return "Run agent CLI";
+    case "claude": case "codex": case "grok": case "pi": case "omp": case "agy": return "Run agent CLI";
     case "printenv": case "export": case "set": return "Check environment";
     case "bash": case "sh": case "zsh": case "pwsh": return "Run shell script";
     default: return i && !program ? "Check environment" : "Run terminal command";
@@ -110,7 +110,7 @@ function shell(raw?: string): Pick<Call, "summary" | "hideOutput"> {
   const line = raw?.split(/[\r\n]/, 1)[0].trim();
   // Do not turn a command preview into a script, a prompt or a credential dump.
   const hide = !line || line.length > 2_000 ||
-    /(?:^|[\s/;|&])(?:printenv|env|secret-tool|security|pass|keyring|claude|codex|grok|pi|agy)(?:[\s;|&]|$)|\bgh\s+auth\b|--prompt\b|<<|(?:^|\s)-(?:e|[li]*c)\s/.test(line) ||
+    /(?:^|[\s/;|&])(?:printenv|env|secret-tool|security|pass|keyring|claude|codex|grok|pi|omp|agy)(?:[\s;|&]|$)|\bgh\s+auth\b|--prompt\b|<<|(?:^|\s)-(?:e|[li]*c)\s/.test(line) ||
     line.split(/[\s"'=;|&]+/).some(path => looksLikeSecretsFile(path) || isSecretFilePath(path));
   const title = hide ? commandPurpose(line ?? "") : clean(line) ?? "Run terminal command";
   return { summary: { kind: "command", title }, hideOutput: hide || line !== raw?.trim() };
@@ -197,7 +197,7 @@ export function parsePaneActivity(runtime: FileRuntime, row: Fields): PaneActivi
   const events: PaneActivity[] = [];
   const message = object(row.message);
   const at = timestampOf(row.timestamp ?? row.created_at ?? message?.timestamp) ?? undefined;
-  if (runtime === "pi" && row.type === "compaction" ||
+  if ((runtime === "pi" || runtime === "omp") && row.type === "compaction" ||
       runtime === "claude" && !row.isSidechain && row.type === "system" && row.subtype === "compact_boundary" ||
       runtime === "codex" && row.type === "compacted") {
     return [{ type: "compact", at, started: false }];
@@ -267,7 +267,7 @@ export function parsePaneActivity(runtime: FileRuntime, row: Fields): PaneActivi
         events.push({ type: "end" });
         break;
     }
-  } else if (runtime === "pi" && row.type === "message" && message) {
+  } else if ((runtime === "pi" || runtime === "omp") && row.type === "message" && message) {
     if (message.role === "toolResult") finish(message.toolCallId, message, message.content);
     if (message.role === "assistant") {
       if (Array.isArray(message.content)) for (const part of message.content) {

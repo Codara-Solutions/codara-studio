@@ -3,7 +3,7 @@
 // needs (the FTS query a typed search becomes, the snippet markers, the
 // progress line). The index itself is src/main/session-search/.
 
-export type SessionSearchAgent = "claude" | "codex" | "grok" | "pi" | "antigravity";
+export type SessionSearchAgent = "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity";
 
 export const SESSION_SEARCH_AGENTS: readonly SessionSearchAgent[] = [
   "claude",
@@ -11,6 +11,7 @@ export const SESSION_SEARCH_AGENTS: readonly SessionSearchAgent[] = [
   "grok",
   "pi",
   "antigravity",
+  "omp",
 ];
 
 /**
@@ -25,6 +26,7 @@ export const SESSION_SEARCH_AGENT_LABEL: Readonly<Record<SessionSearchAgent, str
   codex: "Codex",
   grok: "Grok",
   pi: "Pi",
+  omp: "Oh My Pi",
   antigravity: "Antigravity",
 };
 

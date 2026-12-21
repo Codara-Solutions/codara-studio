@@ -349,8 +349,7 @@ export function applyGrokSummary(raw: string, state: TranscriptState): void {
 
 // ── Pi: ~/.pi/agent/sessions/--<folder>--/<created>_<session>.jsonl ────────
 
-export const parsePiLine: LineParser = (line, state, emit) => {
-  const record = parseRecord(line);
+function parsePiRecord(record: JsonRecord | null, state: TranscriptState, emit: (message: IndexedMessage) => void) {
   if (!record) return;
   const at = timestampOf(record.timestamp);
   switch (record.type) {
@@ -383,13 +382,25 @@ export const parsePiLine: LineParser = (line, state, emit) => {
     if (model) state.model = model;
     emitAssistant(state, blockText(message.content, ["text"]), at, emit);
   }
+}
+
+const parseOmpLine: LineParser = (line, state, emit) => {
+  const record = parseRecord(line);
+  if (record?.type === "title" || record?.type === "title_change" || record?.type === "session" && !state.customTitle) {
+    const title = str(record.title);
+    if (title) state.customTitle = oneLine(title, TITLE_CHARS);
+  }
+  parsePiRecord(record, state, emit);
 };
+
+export const parsePiLine: LineParser = (line, state, emit) => parsePiRecord(parseRecord(line), state, emit);
 
 export const LINE_PARSERS: Readonly<Record<Exclude<SessionSearchAgent, "antigravity">, LineParser>> = {
   claude: parseClaudeLine,
   codex: parseCodexLine,
   grok: parseGrokLine,
   pi: parsePiLine,
+  omp: parseOmpLine,
 };
 
 /** The title a session shows: the user's own, the agent's, then the first prompt. */

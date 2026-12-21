@@ -142,7 +142,8 @@ async function main() {
   fs.mkdirSync(skill, { recursive: true });
   fs.writeFileSync(path.join(skill, "SKILL.md"), "---\nname: review\ndescription: Review code\n---\nRead the diff.\n");
   const skillId = assetId("review", "skill");
-  await assert.rejects(remote.updateRemoteAgentAsset(context, { action: "install", assetId: skillId, runtime: "grok" }), /cannot be copied/);
+  await remote.updateRemoteAgentAsset(context, { action: "install", assetId: skillId, runtime: "grok" });
+  assert.ok(inventory().skills.some((item) => item.name === "review" && item.runtime === "grok"));
   await remote.updateRemoteAgentAsset(context, { action: "install", assetId: skillId, runtime: "claude" });
   assert.ok(inventory().skills.some((item) => item.name === "review" && item.runtime === "claude"));
   await remote.updateRemoteAgentAsset(context, { action: "remove", assetId: skillId });

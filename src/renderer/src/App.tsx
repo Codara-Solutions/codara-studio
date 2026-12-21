@@ -213,11 +213,11 @@ import {
   CLAUDE_LAUNCH_COMMAND,
   CODEX_LAUNCH_COMMAND,
   GROK_LAUNCH_COMMAND,
+  OMP_LAUNCH_COMMAND,
   PI_LAUNCH_COMMAND,
   SESSION_LAUNCHERS,
   type AgentSessionResumeRequest,
   workerSessionsRuntime,
-  runtimeFromAgentSessionLaunchCommand,
 } from "./workers/launch-commands";
 import {
   antigravityConversationsNamed,
@@ -275,6 +275,7 @@ function workerTabBrandColor(
 ): string | undefined {
   const brand = agentBrandRuntime(runtime);
   if (brand) return agentBrandColor(brand);
+  if (runtime === "omp" || launchCommand === OMP_LAUNCH_COMMAND) return agentBrandColor("omp");
   // Pi has no session runtime of its own here; its launch command names it.
   return launchCommand === PI_LAUNCH_COMMAND ? agentBrandColor("pi") : undefined;
 }
@@ -2831,7 +2832,7 @@ export default function App() {
         tabTitle: string;
         excluded: boolean;
         catchUpSession?: Pick<TerminalAgentSession, "runtime" | "sessionId"> | null;
-        runtimeHint?: "claude" | "codex" | "grok" | "pi" | "antigravity" | null;
+        runtimeHint?: "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity" | null;
       }> = [];
       for (const tab of layout.tabs) {
         if (tab.kind !== "terminal") continue;
@@ -4915,8 +4916,8 @@ export default function App() {
               ? CODEX_LAUNCH_COMMAND
               : runtime === "grok"
                 ? GROK_LAUNCH_COMMAND
-                : PI_LAUNCH_COMMAND;
-        const launchRuntime = runtimeFromAgentSessionLaunchCommand(command);
+                : runtime === "omp" ? OMP_LAUNCH_COMMAND : PI_LAUNCH_COMMAND;
+        const launchRuntime = workerSessionsRuntime(command);
         return tabsRef.current.newTerminalTab(cwd, command, {
           manualAgentRuntime: launchRuntime ?? undefined,
           color: workerTabBrandColor(launchRuntime, command),
@@ -6080,6 +6081,8 @@ export default function App() {
       "worker.claudeSessions": () => offerWorkerPane("claude", CLAUDE_LAUNCH_COMMAND),
       "worker.codexSessions": () => offerWorkerPane("codex", CODEX_LAUNCH_COMMAND),
       "worker.grokSessions": () => offerWorkerPane("grok", GROK_LAUNCH_COMMAND),
+      "worker.newOmp": () => handleNewWorkerPane(OMP_LAUNCH_COMMAND),
+      "worker.ompSessions": () => offerWorkerPane("omp", OMP_LAUNCH_COMMAND),
       "worker.piSessions": () => offerWorkerPane("pi", PI_LAUNCH_COMMAND),
       "tab.close": () => {
         if (!activeVisibleTabId) return;
@@ -6181,7 +6184,7 @@ export default function App() {
         }
         emitLocalToast(
           "Nothing to switch models on",
-          "Focus a live Claude Code, Codex, Grok or Pi session.",
+          "Focus a live agent session.",
           "warning",
         );
       },
@@ -6223,7 +6226,7 @@ export default function App() {
         }
         emitLocalToast(
           "Nothing to set the effort on",
-          "Focus a live Claude Code, Codex, Grok or Pi session.",
+          "Focus a live agent session.",
           "warning",
         );
       },
@@ -6713,7 +6716,7 @@ export default function App() {
         }
       } else if (
         state.running &&
-        (state.runtime === "claude" || state.runtime === "codex" || state.runtime === "grok" || state.runtime === "pi" || state.runtime === "antigravity") &&
+        (state.runtime === "claude" || state.runtime === "codex" || state.runtime === "grok" || state.runtime === "pi" || state.runtime === "omp" || state.runtime === "antigravity") &&
         leaf.agentSession?.sessionId &&
         leaf.agentSession.runtime === state.runtime &&
         leaf.agentSession.active !== true
@@ -7864,7 +7867,7 @@ const Workspace = React.memo(function Workspace({
   );
   const launchReviewAgent = useCallback(
     (command: string, cwd: string) => {
-      const runtime = runtimeFromAgentSessionLaunchCommand(command);
+      const runtime = workerSessionsRuntime(command);
       newTerminalTabFromReview(cwd, command, {
         agentSession: null,
         manualAgentRuntime: runtime ?? undefined,

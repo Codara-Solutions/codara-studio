@@ -101,7 +101,7 @@ export interface TerminalLeafRestoreAsleep {
 // itself lives in the CLI's own on-disk history and is rehydrated by --resume.
 // Unlike `worker`/`autorun` (transient, stripped on save), this survives restart.
 export interface TerminalAgentSession {
-  runtime: "claude" | "codex" | "grok" | "pi" | "antigravity";
+  runtime: "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity";
   /** Frozen native Claude account. Undefined is legacy personal/unset. */
   nativeClaudeProfileId?: string;
   /** Frozen native Codex account home. Undefined is legacy/personal. */

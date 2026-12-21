@@ -28,7 +28,8 @@
 
 import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
-import { homedir } from "node:os";
+import { piAgentDir } from "./pi-agent-dir";
+export { piAgentDir } from "./pi-agent-dir";
 import { join, resolve } from "node:path";
 import { runtimeFromProcessCommand } from "@shared/agent-patterns";
 import { agentProcessForPane } from "./codex-session-tracker";
@@ -51,13 +52,6 @@ const STARTUP_SESSION_WINDOW_MS = 10_000;
 // registry and the resume command accept.
 const SESSION_FILE_RE =
   /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z_([A-Za-z0-9][A-Za-z0-9_-]{0,127})\.jsonl$/;
-
-/** The agent directory a Studio pane's `pi` uses, unless its shell overrides it. */
-export function piAgentDir(env: NodeJS.ProcessEnv = process.env): string {
-  const override = env.PI_CODING_AGENT_DIR?.trim();
-  if (override) return resolve(override.replace(/^~(?=$|[\\/])/, homedir()));
-  return join(homedir(), ".pi", "agent");
-}
 
 /** Pi's per-cwd session directory (getDefaultSessionDirPath). */
 export function piSessionBucket(cwd: string, agentDir: string): string {

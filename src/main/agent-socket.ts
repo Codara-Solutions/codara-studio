@@ -13,13 +13,8 @@ import { paneIdleMs } from "./agent-hibernation";
 import { worktreeArchiveRoot } from "./worktree-cleanup/archive";
 import { writeFileAtomic } from "./fs-atomic";
 import { requestPreviewOp } from "./preview-bridge";
-import {
-  hasPreviewTool,
-  PreviewToolParamsError,
-  previewToolRefusesUntrustedRuns,
-  runPreviewTool,
-  type PreviewToolHost,
-} from "./preview-tools";
+import { PreviewToolParamsError, type PreviewToolHost } from "./preview-tools/types";
+import { parseInlineAnswer } from "@shared/inline-answer";
 import { getTrustedMainWindow } from "./main-window-trust";
 import { listProcessesWithCommands, processChain, processChainIn, processStartMs } from "./owned-process-tree";
 import { latestSessionStart } from "./agent-session-registry";
@@ -697,6 +692,7 @@ const UNTRUSTED_PULL_REQUEST_BLOCKED_METHODS = new Set<string>([
   "terminal.run",
   "terminal.list",
   "agent.notify",
+  "agent.present",
   "project.context",
   "workspace.action",
   "share.offer",
@@ -726,7 +722,7 @@ function midCompactionBlocked(method: string, params: Record<string, unknown>): 
   );
 }
 
-function isUntrustedPullRequestBlockedMethod(method: string): boolean {
+function isUntrustedPullRequestBlockedMethod(method: string, previewToolRefusesUntrustedRuns: (name: string) => boolean): boolean {
   return (
     UNTRUSTED_PULL_REQUEST_BLOCKED_METHODS.has(method) ||
     method.startsWith("automation.") ||
@@ -774,7 +770,8 @@ async function dispatch(
       delete params.runId;
       params.paneId = auth.paneId;
     }
-    if (isUntrustedPullRequestBlockedMethod(method)) {
+    const { hasPreviewTool, previewToolRefusesUntrustedRuns } = await import("./preview-tools");
+    if (isUntrustedPullRequestBlockedMethod(method, previewToolRefusesUntrustedRuns)) {
       const runId = stringParam(params, "runId");
       if (runId) {
         const run = await (await getRunStore()).getRun(runId);
@@ -834,6 +831,17 @@ async function dispatch(
         return await handleTerminalList(params, id);
       case "pane.open":
         return await handlePaneOpen(params, id);
+      case "agent.present": {
+        const answer = parseInlineAnswer(params);
+        if (!answer) return errorResponse(id, ERR_INVALID_PARAMS, "Use 1 to 6 distinct columns, 1 to 24 named rows, one number per column and matching optional quantities.");
+        const paneId = await resolveCallerPaneId(params);
+        const win = getTrustedMainWindow();
+        if (!paneId || !win || win.webContents.isDestroyed()) {
+          return successResponse(id, { sent: false, note: "No local Studio pane. Give a text answer instead." });
+        }
+        win.webContents.send("paneChat:answer", { paneId, answer });
+        return successResponse(id, { sent: true });
+      }
       case "agent.notify":
         return await handleAgentNotify(params, id);
       case "share.offer":
@@ -1440,6 +1448,7 @@ const AGENT_NOTIFY_LABELS: Record<string, string> = {
   codex: "Codex",
   grok: "Grok",
   pi: "Pi",
+  omp: "Oh My Pi",
 };
 
 // An agent's own "I finished" or "I need you". It shares the pane's sourceKey
@@ -2289,7 +2298,7 @@ async function sessionTranscript(record: AgentSessionRecord) {
   if (!nativeId) return [];
   const { paneTranscript } = await import("./pane-chat-messages");
   const transcript = await paneTranscript(paneId, runtime, nativeId, true);
-  return transcript?.complete && (runtime !== "pi" || transcript.piFinal) ? transcript.messages : [];
+  return transcript?.complete && ((runtime !== "pi" && runtime !== "omp") || transcript.piFinal) ? transcript.messages : [];
 }
 
 async function handleReviewFindings(params: Record<string, unknown>, id: JsonRpcId): Promise<JsonRpcResponse> {
@@ -3075,6 +3084,7 @@ async function handlePreviewToolRpc(
   };
   res.once("close", onClose);
   try {
+    const { runPreviewTool } = await import("./preview-tools");
     const result = await runPreviewTool(method, params, { ...PREVIEW_TOOL_HOST, signal: callerGone.signal });
     if (method === "workspace.status" && result && typeof result === "object") {
       return successResponse(id, { ...result, ...await inboxHint(scopedCallers.get(params)?.paneId) });
@@ -4903,9 +4913,10 @@ function handleOrchestratorSpawnTerminals(
       terminal.runtime !== "claude" &&
       terminal.runtime !== "codex" &&
       terminal.runtime !== "grok" &&
-      terminal.runtime !== "pi"
+      terminal.runtime !== "pi" &&
+      terminal.runtime !== "omp"
     ) {
-      return errorResponse(id, ERR_INVALID_PARAMS, "terminal runtime must be claude, codex, grok, or pi");
+      return errorResponse(id, ERR_INVALID_PARAMS, "terminal runtime must be claude, codex, grok, pi, or omp");
     }
     if (
       typeof terminal.count !== "number" ||

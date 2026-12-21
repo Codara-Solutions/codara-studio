@@ -56,6 +56,7 @@ const FAKE_CODARA_HOME = path.join(FAKE_HOME, ".codarastudio");
 process.env.CODARA_HOME_DIR = FAKE_CODARA_HOME;
 process.env.SPARK_HOME_DIR = FAKE_CODARA_HOME;
 delete process.env.SPARK_USER_DATA_DIR;
+for (const key of ["PI_CODING_AGENT_DIR", "PI_CONFIG_DIR", "PI_PROFILE", "OMP_PROFILE"]) delete process.env[key];
 process.on("exit", () => fs.rmSync(FAKE_HOME, { recursive: true, force: true }));
 
 const tsModuleCache = new Map();
@@ -469,6 +470,97 @@ async function main() {
     assert.deepEqual(trashed, [path.join(skillsRoot, "a")]);
     assert.equal(fs.existsSync(path.join(skillsRoot, "a")), false);
     assert.equal(fs.existsSync(path.join(skillsRoot, "b", "SKILL.md")), true);
+  });
+
+  await check("skill copies preserve user and workspace scope for each additional CLI", async () => {
+    for (const [scope, base, sourceRoot] of [
+      ["user", FAKE_HOME, sync.codaraSkillsDir()],
+      ["workspace", FAKE_CWD, path.join(FAKE_CWD, ".claude", "skills")],
+    ]) {
+      const name = `portable-${scope}`;
+      const source = path.join(sourceRoot, name);
+      fs.mkdirSync(source, { recursive: true });
+      fs.writeFileSync(path.join(source, "SKILL.md"), `---\nname: ${name}\ndescription: Can be copied\n---\nBody.\n`);
+      const item = inventory().skills.find((entry) => entry.skillDir === source);
+      for (const [runtime, userRoot, workspaceRoot] of [
+        ["grok", ".grok/skills", ".grok/skills"],
+        ["pi", ".pi/agent/skills", ".pi/skills"],
+        ["omp", ".omp/agent/skills", ".omp/skills"],
+        ["antigravity", ".gemini/config/skills", ".agents/skills"],
+      ]) {
+        const copied = await sync.installAgentAssetToRuntime({ id: item.id, target: runtime });
+        assert.equal(copied.ok, true, copied.error);
+        assert.equal(copied.path, path.join(base, scope === "user" ? userRoot : workspaceRoot, name));
+        const installed = inventory().skills.find((entry) => entry.skillDir === copied.path);
+        assert.equal(installed.scope, scope);
+        assert.ok(installed.readBy.includes(runtime), runtime);
+        if (runtime === "antigravity" && scope === "workspace") {
+          assert.deepEqual(installed.readBy, ["codex", "grok", "pi", "omp", "antigravity"]);
+        }
+        assert.equal((await sync.deleteAgentAsset({ id: installed.id })).ok, true);
+        assert.equal(fs.existsSync(copied.path), false);
+        assert.equal(fs.existsSync(path.join(source, "SKILL.md")), true);
+      }
+    }
+  });
+
+  await check("hidden skill directories stay hidden and linked folders stay read-only", async () => {
+    const root = path.join(FAKE_CWD, ".grok", "skills");
+    for (const rel of [".trash/removed", "team/.cache/stale", "team/current"]) {
+      fs.mkdirSync(path.join(root, rel), { recursive: true });
+      fs.writeFileSync(path.join(root, rel, "SKILL.md"), `# ${path.basename(rel)}\n`);
+    }
+    const names = inventory().skills.filter((item) => item.path === root).map((item) => item.name);
+    assert.deepEqual(names, ["current"]);
+    const external = path.join(FAKE_HOME, "external", "linked");
+    fs.mkdirSync(external, { recursive: true });
+    fs.writeFileSync(path.join(external, "SKILL.md"), "# linked\n");
+    fs.symlinkSync(external, path.join(root, "linked"), "junction");
+    const link = inventory().skills.find((entry) => entry.name === "linked");
+    assert.equal(link.canDelete, false);
+    assert.equal(link.syncable, false);
+    assert.equal((await sync.deleteAgentAsset({ id: link.id })).ok, false);
+    assert.equal((await sync.installAgentAssetToRuntime({ id: link.id, target: "pi" })).ok, false);
+    assert.ok(fs.existsSync(path.join(external, "SKILL.md")));
+
+    const current = inventory().skills.find((entry) => entry.name === "current");
+    const destination = path.join(FAKE_CWD, ".pi", "skills");
+    fs.renameSync(destination, destination + "-saved");
+    fs.symlinkSync(external, destination, "junction");
+    assert.equal((await sync.installAgentAssetToRuntime({ id: current.id, target: "pi" })).ok, false);
+    assert.equal(fs.existsSync(path.join(external, "current")), false);
+    fs.unlinkSync(destination);
+    fs.renameSync(destination + "-saved", destination);
+
+    const bogus = await sync.installAgentAssetToRuntime({ id: current.id, target: "/../../escaped" });
+    assert.equal(bogus.ok, false);
+    assert.equal(fs.existsSync(path.join(FAKE_HOME, "escaped")), false);
+  });
+
+  await check("a link above the skill root leaves its skills syncable and deletable", async () => {
+    const real = path.join(FAKE_HOME, "stowed-real");
+    const linked = path.join(FAKE_HOME, "stowed-link");
+    const skill = path.join(real, ".codex", "skills", "stowed");
+    fs.mkdirSync(path.join(real, ".git"), { recursive: true });
+    fs.mkdirSync(skill, { recursive: true });
+    fs.writeFileSync(path.join(skill, "SKILL.md"), "---\nname: stowed\ndescription: Lives under a linked folder\n---\n");
+    fs.symlinkSync(real, linked, "junction");
+    const list = () => sync.listAgentAssets({ cwd: linked, settings: settings() }).skills;
+    const item = list().find((entry) => entry.name === "stowed" && entry.runtime === "codex");
+    assert.equal(item.syncable, true);
+    assert.equal(item.canDelete, true);
+
+    const preview = await sync.syncAgentAssets({ cwd: linked, dryRun: true });
+    assert.ok(preview.skills.toClaude.includes("workspace:stowed"), JSON.stringify(preview.skills));
+    assert.ok(!preview.skills.skipped.some((line) => /folder is linked/.test(line)), JSON.stringify(preview.skills));
+
+    const copied = await sync.installAgentAssetToRuntime({ id: item.id, target: "claude" });
+    assert.equal(copied.ok, true, copied.error);
+    assert.ok(fs.existsSync(path.join(real, ".claude", "skills", "stowed", "SKILL.md")));
+    const claudeCopy = list().find((entry) => entry.name === "stowed" && entry.runtime === "claude");
+    assert.equal((await sync.deleteAgentAsset({ id: claudeCopy.id })).ok, true);
+    assert.equal(fs.existsSync(path.join(real, ".claude", "skills", "stowed")), false);
+    fs.unlinkSync(linked);
   });
 
   await check("a large ~/.claude.json is read and name collisions are refused", async () => {

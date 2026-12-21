@@ -6,7 +6,7 @@ import type { HostKeyChange, RemoteConnectionState } from "./remote";
 import type { TerminalAgentActivity } from "./agent-board";
 
 /** CLIs the probe looks for on a machine's login PATH. */
-export const MACHINE_AGENTS = ["claude", "codex", "grok", "pi", "agy"] as const;
+export const MACHINE_AGENTS = ["claude", "codex", "grok", "pi", "omp", "agy"] as const;
 export const MACHINE_CLIS = [...MACHINE_AGENTS, "tmux", "git", "node", "docker"] as const;
 export type MachineCli = (typeof MACHINE_CLIS)[number];
 

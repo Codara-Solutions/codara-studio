@@ -12,7 +12,9 @@ import { delegateMatches, delegateStartupDefaults, nativeDelegateModels } from "
 export function useDelegateModels(runtime: AgentSessionRuntime) {
   const { preferences, hydrated } = usePreferences();
   const pinned = runtime === "pi" && !!piSessionModelRefusal(preferences.piSessionProfileId);
-  const pi = usePiCatalog(runtime === "pi" && hydrated && !pinned);
+  const catalogRuntime = runtime === "pi" || runtime === "omp";
+  const name = runtime === "omp" ? "Oh My Pi" : "Pi";
+  const pi = usePiCatalog(catalogRuntime && hydrated && !pinned, runtime === "omp" ? "omp" : "pi");
   const agy = useAntigravityModels(runtime === "antigravity");
   const [native, setNative] = useState<WorkerCatalogModel[]>([]);
   const [startup, setStartup] = useState<{ runtime: AgentSessionRuntime } & ReturnType<typeof delegateStartupDefaults>>();
@@ -31,7 +33,7 @@ export function useDelegateModels(runtime: AgentSessionRuntime) {
     });
     return () => { active = false; };
   }, [runtime, pinned]);
-  const needsNative = runtime !== "pi" && runtime !== "antigravity";
+  const needsNative = !catalogRuntime && runtime !== "antigravity";
   useEffect(() => {
     if (!needsNative) return;
     let active = true;
@@ -40,7 +42,7 @@ export function useDelegateModels(runtime: AgentSessionRuntime) {
     }).catch(() => {});
     return () => { active = false; };
   }, [needsNative]);
-  const models = runtime === "pi" ? (pinned ? [] : pi.models ?? []) : nativeDelegateModels(runtime, native, agy.models);
+  const models = catalogRuntime ? (pinned ? [] : pi.models ?? []) : nativeDelegateModels(runtime, native, agy.models);
   const defaults = startup?.runtime === runtime ? startup : undefined;
   const defaultRow = models.find(row => row.id === defaults?.model)
     ?? models.find(row => row.name === defaults?.model);
@@ -49,8 +51,8 @@ export function useDelegateModels(runtime: AgentSessionRuntime) {
     defaultModel: defaultRow?.id ?? defaults?.model,
     defaultEffort: defaults?.effort,
     pinned,
-    status: runtime === "antigravity" ? agy.status : runtime !== "pi" ? "" : pinned ? "Your pinned Pi account sets the model."
-      : pi.error || (!pi.models ? "Checking Pi models…" : !pi.models.length ? "No Pi models found. Check Settings → Accounts." : ""),
+    status: runtime === "antigravity" ? agy.status : !catalogRuntime ? "" : pinned ? "Your pinned Pi account sets the model."
+      : pi.error || (!pi.models ? `Checking ${name} models…` : !pi.models.length ? (runtime === "omp" ? "No Oh My Pi models found. Check your omp sign-in." : "No Pi models found. Check Settings → Accounts.") : ""),
     refresh: runtime === "antigravity" ? agy.refresh : !pinned && (pi.error || pi.models?.length === 0) ? pi.refresh : undefined,
   };
 }
@@ -68,7 +70,7 @@ export function DelegateModelPicker({ runtime, model, models, selected, defaultM
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const { matches, custom } = delegateMatches(runtime, models, query);
-  const pi = runtime === "pi";
+  const pi = runtime === "pi" || runtime === "omp";
   const current = model || defaultModel;
   const choose = (id: string) => {
     onSelect(id === defaultModel ? "" : id);
@@ -112,7 +114,7 @@ export function DelegateModelPicker({ runtime, model, models, selected, defaultM
         </button>}
         {query.trim() && !matches.length && !custom && <div className="automation-quiet">No matching models</div>}
       </div>
-      {pi && <PiGoogleHint models={models} query={query} close={() => setOpen(false)} />}
+      {runtime === "pi" && <PiGoogleHint models={models} query={query} close={() => setOpen(false)} />}
     </AnchoredMenu>
   </>;
 }

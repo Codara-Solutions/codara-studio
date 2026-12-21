@@ -101,7 +101,7 @@ export default function PaneChatComposer({
   const action = working ? "Stop generation" : selected?.path ? "Insert file" : selected ? "Choose command" : delivery === "message" ? "Send message"
     : delivery === "command" ? "Run in Terminal" : "Continue in Terminal";
   const rawModel = applied?.model || info?.model;
-  const model = runtime === "pi" && rawModel ? piModelLabel(rawModel) : rawModel;
+  const model = (runtime === "pi" || runtime === "omp") && rawModel ? piModelLabel(rawModel) : rawModel;
   const effort = applied ? applied.effort : info?.effort;
 
   useLayoutEffect(() => {

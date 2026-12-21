@@ -97,6 +97,7 @@ const TERMINAL_STUDIO_TOOLS = [
   ...PREVIEW_TOOLS,
   ...TERMINAL_TOOLS,
   "codara_notify_user",
+  "codara_present",
   ...(hasWorkspaceTool ? ["codara_workspace"] : []),
   "codara_workspace_status",
   ...TASK_TOOLS,
@@ -151,7 +152,8 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // codara_catch_up_read, about 380, so an agent can see what the user already
 // acknowledged before it repeats it). Pins, inbox and owned cleanup fit within that budget.
 // The terminal roster adds the workspace rail's actions and arguments.
-const LIST_BUDGET = { studio: 41_550, run: 39_000, worker: 35_000, execute: 104_950, automation: 69_000 };
+// The local interactive roster includes the in-pane comparison schema.
+const LIST_BUDGET = { studio: 42_550, run: 39_000, worker: 35_000, execute: 104_950, automation: 69_000 };
 const EXECUTE_TOOLS = [
   "codara_spawn_terminals",
   "codara_spawn_workers",
@@ -492,7 +494,7 @@ function sortedEqual(actual, expected, label) {
     const spawnTerminals = execute.definitions.find((tool) => tool.name === "codara_spawn_terminals");
     assert.deepStrictEqual(
       spawnTerminals?.inputSchema.properties.terminals.items.properties.runtime.enum,
-      ["claude", "codex", "grok", "pi"],
+      ["claude", "codex", "grok", "pi", "omp"],
       "codara_spawn_terminals must offer every agent the + menu opens",
     );
     const complete = execute.definitions.find((tool) => tool.name === "codara_complete");
@@ -635,7 +637,7 @@ function sortedEqual(actual, expected, label) {
       ["harness", "model", "effort", "timeoutMinutes"],
       "worker schema property set mismatch",
     );
-    sortedEqual(workerSchema.properties.harness.enum, ["claude", "codex", "grok", "pi", "antigravity"], "harness choices");
+    sortedEqual(workerSchema.properties.harness.enum, ["claude", "codex", "grok", "pi", "omp", "antigravity"], "harness choices");
     assert.deepStrictEqual(
       workerSchema.properties.effort.enum,
       ["minimal", "low", "medium", "high", "xhigh", "max"],
@@ -721,7 +723,7 @@ function sortedEqual(actual, expected, label) {
     assert.match(delegate.description, /parent’s subagent list/);
     assert.match(delegate.inputSchema.properties.workspace.description, /inherit the current agent’s folder/);
     assert.deepEqual(delegate.inputSchema.properties.runtime.enum,
-      ["claude", "codex", "grok", "pi", "antigravity"]);
+      ["claude", "codex", "grok", "pi", "omp", "antigravity"]);
     assert.strictEqual(byName(studio, "codara_terminal_read").annotations.readOnlyHint, true);
     assert.equal(byName(studio, "codara_session_inbox").annotations.destructiveHint, false);
     const inboxArgs = byName(studio, "codara_session_inbox").inputSchema.properties;
@@ -1202,6 +1204,14 @@ function sortedEqual(actual, expected, label) {
     assert.strictEqual(received.at(-1).method, "agent.notify");
     assert.strictEqual(received.at(-1).params.callerPaneId, "pane-caller");
     assert.strictEqual(received.at(-1).params.kind, "done");
+    await terminalAgentBridge.callToolByName("codara_present", {
+      title: "Time", columns: ["Build"], rows: [{ label: "Local", values: [5] }],
+      callerPid: 1, callerPaneId: "other", workspaceId: "elsewhere",
+    });
+    assert.equal(received.at(-1).method, "agent.present");
+    assert.equal(received.at(-1).params.callerPaneId, "pane-caller");
+    assert.equal(received.at(-1).params.callerPid, process.pid);
+    assert.ok(!("workspaceId" in received.at(-1).params));
     await terminalAgentBridge.callToolByName("codara_catch_up_pin", {
       kind: "next", text: "Check the output.", callerPid: 1, callerPaneId: "pane-spoofed", workspaceId: "ws-other",
     });

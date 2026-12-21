@@ -212,6 +212,18 @@ async function main() {
     assert.notEqual(roster().servers[0].command, "unrelated");
   });
 
+  await check("Oh My Pi has an independent Studio roster and bundled SDK", async () => {
+    const args = ["--extension", path.join(ROOT, "resources", "pi-cora", "omp-studio.ts")];
+    assert.deepEqual(launch.plainAgentLaunchArgs("omp", { userArgs: ["--resume", "abc"] }), args);
+    for (const flag of ["--no-tools", "--no-extensions", "--help", "models", "auth", "config"]) {
+      assert.deepEqual(launch.plainAgentLaunchArgs("omp", { userArgs: [flag] }), []);
+    }
+    const roster = JSON.parse(fs.readFileSync(path.join(dir, "omp", "studio.json"), "utf8"));
+    assert.deepEqual(roster.servers.map(server => server.name), ["codara-studio"]);
+    assert.equal(path.basename(roster.sdkDir), "shell-integration");
+    assert.deepEqual(fs.readFileSync(path.join(dir, "omp", "args.txt"), "utf8").trim().split("\n"), args);
+  });
+
   await check("Claude: hooks and the server, with the user's own flags respected", async () => {
     assert.deepEqual(launch.claudeLaunchArgs({ userArgs: ["--model", "opus"] }), ["--settings", settingsPath, `--mcp-config=${studioMcp}`]);
     assert.deepEqual(launch.claudeLaunchArgs({ userArgs: [], mode: "execute" }), [
@@ -432,11 +444,12 @@ async function main() {
   });
 
   await check("switching the server off for a CLI drops it from launches and the args files", async () => {
-    fs.writeFileSync(path.join(CODARA, "builtin-mcp.json"), JSON.stringify({ version: 1, removedFrom: ["claude", "codex"] }));
+    fs.writeFileSync(path.join(CODARA, "builtin-mcp.json"), JSON.stringify({ version: 1, removedFrom: ["claude", "codex", "omp"] }));
     await launch.writeShellArgsFiles();
     assert.deepEqual(launch.claudeLaunchArgs({ userArgs: [] }), ["--settings", settingsPath]);
     assert.ok(!launch.codexLaunchArgs({ userArgs: [] }).some((arg) => arg.startsWith("mcp_servers.")));
     assert.ok(!fs.readFileSync(path.join(dir, "claude", "args.txt"), "utf8").includes("--mcp-config"));
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "omp", "studio.json"), "utf8")).servers, []);
     fs.rmSync(path.join(CODARA, "builtin-mcp.json"));
     await launch.writeShellArgsFiles();
   });

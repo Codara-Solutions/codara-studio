@@ -8,6 +8,7 @@ import { EFFORT_LABELS } from "@shared/chat-models";
 import type { AgentEffortLevel } from "@shared/types";
 import { DelegateModelPicker, useDelegateModels } from "./DelegateModelPicker";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
+import { useInstalledAgentTools } from "../agent-cli-updates/useInstalledAgentTools";
 import SessionAgentMark from "../session-search/SessionAgentMark";
 
 const labels: Record<PaneChatChild["status"], string> = {
@@ -53,13 +54,15 @@ function NativeReply({ target, id }: { target: PaneChatTarget; id: string }) {
 
 function Delegate({ target, onEdit, close }: { target: PaneChatTarget; onEdit(): void; close(): void }) {
   const [runtime, setRuntime] = useState(target.runtime);
+  const installed = useInstalledAgentTools(true);
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState<AgentEffortLevel | "">("");
   const catalog = useDelegateModels(runtime);
   const selected = catalog.models.find(row => row.id === (model || catalog.defaultModel));
-  const efforts = selected?.efforts ?? (runtime === "pi" ? [] : harnessEfforts(runtime));
+  const needsCatalog = runtime === "pi" || runtime === "omp";
+  const efforts = selected?.efforts ?? (needsCatalog ? [] : harnessEfforts(runtime));
   const defaultEffort = catalog.defaultEffort && efforts.includes(catalog.defaultEffort) ? catalog.defaultEffort : "";
-  const unavailable = runtime === "pi" && !!model && !selected;
+  const unavailable = needsCatalog && !!model && !selected;
   const [brief, setBrief] = useState("");
   const [identity, setIdentity] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -94,7 +97,7 @@ function Delegate({ target, onEdit, close }: { target: PaneChatTarget; onEdit():
           setModel("");
           setEffort("");
         }} disabled={busy}>
-          {AGENT_SESSION_RUNTIMES.map(id => <option value={id} key={id}>{SESSION_SEARCH_AGENT_LABEL[id]}</option>)}
+          {AGENT_SESSION_RUNTIMES.filter(id => id !== "omp" || id === target.runtime || installed?.includes(id)).map(id => <option value={id} key={id}>{SESSION_SEARCH_AGENT_LABEL[id]}</option>)}
         </select>
       </label>
       <label>Model

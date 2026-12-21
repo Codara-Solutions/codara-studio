@@ -63,7 +63,8 @@ export function normalizeCliTerminalRequests(
       item.runtime === "claude" ||
       item.runtime === "codex" ||
       item.runtime === "grok" ||
-      item.runtime === "pi"
+      item.runtime === "pi" ||
+      item.runtime === "omp"
         ? item.runtime
         : null;
     if (!runtime) continue;

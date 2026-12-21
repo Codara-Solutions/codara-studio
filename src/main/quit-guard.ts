@@ -51,6 +51,7 @@ const RUNTIME_LABELS: Record<TerminalAgentMidTurn["runtime"], string> = {
   codex: "Codex",
   grok: "Grok",
   pi: "Pi",
+  omp: "Oh My Pi",
   antigravity: "Antigravity",
 };
 

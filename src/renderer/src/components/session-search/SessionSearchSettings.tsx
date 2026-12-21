@@ -93,7 +93,7 @@ export default function SessionSearchSettings() {
   return (
     <SettingsSection
       title="Agent session search"
-      description="Search Claude, Codex, Grok and Pi messages or Antigravity titles and previews from Sessions in the rail. Codara leaves the original transcripts untouched and excludes tool output. The index stays on this computer."
+      description="Search Claude, Codex, Grok, Pi and Oh My Pi messages or Antigravity titles and previews from Sessions in the rail. Codara leaves the original transcripts untouched and excludes tool output. The index stays on this computer."
     >
       <ToggleRow
         title="Search agent sessions"

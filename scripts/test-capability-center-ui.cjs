@@ -80,6 +80,7 @@ check("the MCP and skill tables align their columns", () => {
   assert.match(skillsSection, /gridTemplateColumns: SKILL_GRID/);
   assert.match(mcpSection, /template=\{MCP_GRID\}/);
   assert.match(skillsSection, /template=\{SKILL_GRID\}/);
+  assert.match(skillsSection, /CLI_RUNTIMES\.map\(\(runtime\) => \(\s*<CliCell/);
   assert.match(model, /export const CLI_LABEL: Record<CliRuntime, string> = \{\s*\n\s*claude: "Claude CLI",/);
 });
 
@@ -105,19 +106,19 @@ check("the built-in server keeps its row, its controls and a placeholder while l
   // when the pane itself, not the window, leaves the fixed columns too little.
   assert.match(styles, /\.agent-capabilities-surface \{\s*\n\s*position: relative;\s*\n\s*width: min\(1000px, calc\(100vw - 48px\)\);/);
   assert.match(styles, /container: capabilities \/ inline-size;/);
-  assert.match(styles, /@container capabilities \(max-width: 760px\) \{\s*\n\s*\.agent-capability-row--mcp \{\s*\n\s*display: flex !important;/);
+  assert.match(styles, /@container capabilities \(max-width: 760px\) \{\s*\n\s*\.agent-capability-row--runtimes \{\s*\n\s*display: flex !important;/);
 });
 
-check("the built-in and the server list use all five runtime columns", () => {
+check("the built-in and the server list use all runtime columns", () => {
   const box = { module: { exports: {} } };
   const compiled = require("esbuild").transformSync(model, { loader: "ts", format: "cjs" });
   require("node:vm").runInNewContext(compiled.code, box);
   const { CLI_RUNTIMES, CLI_LABEL, cliState, groupByName, groupItems } = box.module.exports;
-  assert.deepEqual([...CLI_RUNTIMES].map((id) => CLI_LABEL[id]), ["Claude CLI", "Codex CLI", "Grok Build", "Pi", "Antigravity"]);
+  assert.deepEqual([...CLI_RUNTIMES].map((id) => CLI_LABEL[id]), ["Claude CLI", "Codex CLI", "Grok Build", "Pi", "Oh My Pi", "Antigravity"]);
   const item = { name: "tickets", runtime: "codara", scope: "user", syncable: true, compatibility: "both", mcpTransport: "stdio" };
   const group = (...copies) => groupByName(copies, "mcp")[0];
   const local = group(item);
-  for (const cli of CLI_RUNTIMES) assert.equal(cliState(local, cli).kind, "ready", cli);
+  for (const cli of CLI_RUNTIMES) assert.equal(cliState(local, cli).kind, cli === "omp" ? "blocked" : "ready", cli);
   for (const cli of ["pi", "antigravity"]) {
     const installed = group(item, { ...item, runtime: cli, readBy: [cli] });
     assert.equal(cliState(installed, cli).kind, "reads");

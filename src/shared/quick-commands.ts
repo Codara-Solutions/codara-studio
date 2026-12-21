@@ -5,9 +5,9 @@
 // Pure and isomorphic: shared by main's preference store and the renderer.
 
 /** The agent CLI a prompt starts when it goes to a new agent. */
-export type QuickCommandAgent = "claude" | "codex" | "grok" | "pi";
+export type QuickCommandAgent = "claude" | "codex" | "grok" | "pi" | "omp";
 
-export const QUICK_COMMAND_AGENTS: readonly QuickCommandAgent[] = ["claude", "codex", "grok", "pi"];
+export const QUICK_COMMAND_AGENTS: readonly QuickCommandAgent[] = ["claude", "codex", "grok", "pi", "omp"];
 
 /**
  * Where a command is offered: everywhere, or only in workspaces of one

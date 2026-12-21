@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseToml } from "smol-toml";
+import { parse as parseYaml } from "yaml";
 import { validSessionModel, type AgentSessionRuntime } from "../shared/agent-sessions";
 import { piSessionModelRefusal } from "../shared/pi-session-account";
 import type { AgentEffortLevel } from "../shared/types";
@@ -12,6 +13,7 @@ import { nativeClaudeProfileStore } from "./orchestration/native-claude-profile-
 import { nativeCodexProfileStore } from "./orchestration/native-codex-profile-runtime";
 import { nativeGrokProfileStore } from "./orchestration/native-grok-profile-runtime";
 import { piAgentDir } from "./pi-session-tracker";
+import { ompAgentDir } from "./omp-session-paths";
 import { loadPreferences } from "./preferences-store";
 import { antigravityCliDir } from "./session-search/antigravity-summaries";
 
@@ -35,6 +37,7 @@ async function readConfig(path: string): Promise<Record<string, unknown>> {
       offset += bytesRead;
     }
     const text = buffer.toString("utf8", 0, offset).replace(/^\uFEFF/, "");
+    if (/\.ya?ml$/.test(path)) return record(parseYaml(text, { logLevel: "silent" }));
     return record(path.endsWith(".toml") ? parseToml(text) : JSON.parse(text));
   } finally {
     await file.close();
@@ -72,6 +75,14 @@ function defaults(runtime: AgentSessionRuntime, model: unknown, effort?: unknown
 
 export async function readDelegateDefaults(runtime: AgentSessionRuntime): Promise<Defaults> {
   try {
+    if (runtime === "omp") {
+      const dir = ompAgentDir();
+      const settings = await readConfig(join(dir, "config.yml")).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return readConfig(join(dir, "config.yaml"));
+      });
+      return defaults(runtime, record(settings.modelRoles).default, settings.defaultThinkingLevel);
+    }
     if (runtime === "antigravity") {
       const settings = await readConfig(join(antigravityCliDir(), "settings.json"));
       // /effort persists the selected model variant, for example "Gemini 4 Neon (XHigh)".

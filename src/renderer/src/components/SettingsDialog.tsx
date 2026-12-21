@@ -3471,7 +3471,7 @@ function SessionsSettings({
         {hydrated ? (
           <ToggleRow
             title="Resume running agent sessions when Codara reopens"
-            desc="Reopens terminal tabs that still had Claude Code, Codex, Grok or Pi running and resumes their exact session. A pane whose shell dies under a live agent resumes in place."
+            desc="Reopens terminal tabs that still had Claude Code, Codex, Grok, Pi or Oh My Pi running and resumes their exact session. A pane whose shell dies under a live agent resumes in place."
             {...bindToggle("restoreAgentSessions", preferences, setPreference)}
           />
         ) : null}
@@ -3491,7 +3491,7 @@ function SessionsSettings({
             desc={
               hibernationMinutes === 0
                 ? "Agents keep running however long they wait, except in workspaces with their own time below."
-                : `A finished terminal agent (Claude Code, Codex, Grok, Pi, Antigravity) you are not typing in stops after ${formatIdleMinutes(hibernationMinutes)} to free its memory. Press Resume in its pane to bring it back. Agents waiting for you, pinned with Keep running, or sharing a pane with another program stay awake.`
+                : `A finished terminal agent (Claude Code, Codex, Grok, Pi, Oh My Pi, Antigravity) you are not typing in stops after ${formatIdleMinutes(hibernationMinutes)} to free its memory. Press Resume in its pane to bring it back. Agents waiting for you, pinned with Keep running, or sharing a pane with another program stay awake.`
             }
             control={
               <span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap", justifyContent: "flex-end" }}>

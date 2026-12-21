@@ -634,12 +634,15 @@ export class SessionIndex {
           }
         }
         return;
+      case "omp":
       case "pi":
         // sessions/--<folder>--/<created>_<session>.jsonl
         for (const bucket of await dirs(root.dir)) {
           for (const entry of await files(join(root.dir, bucket.name))) {
             const match = PI_SESSION_FILE.exec(entry.name);
-            if (match) await add(join(root.dir, bucket.name, entry.name), match[1]);
+            if (match && (root.agent === "pi" || UUID_SESSION_ID.test(match[1]))) {
+              await add(join(root.dir, bucket.name, entry.name), match[1]);
+            }
           }
         }
         return;

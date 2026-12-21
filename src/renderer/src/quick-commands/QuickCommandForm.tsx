@@ -291,7 +291,7 @@ export default function QuickCommandForm({ initial, mode, repoOptions, onSave, o
                 ? "Choose an agent and review the draft in Chat before sending."
                 : draft.promptTarget === "new"
                   ? "Opens a terminal with this agent and sends the prompt once it is ready."
-                  : "Goes to the agent in the terminal you were last in: Claude Code, Codex, Grok or Pi."}
+                  : "Goes to the agent in the terminal you were last in: Claude Code, Codex, Grok, Pi or Oh My Pi."}
             </span>
           </div>
           {draft.promptTarget !== "cora" ? (

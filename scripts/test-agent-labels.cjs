@@ -34,7 +34,11 @@ assert.match(launcher, /SESSION_LAUNCHERS\.filter/);
 const compiled = { exports: {} };
 new Function("module", require("esbuild").transformSync(launchCommands, { loader: "ts", format: "cjs" }).code)(compiled);
 const { SESSION_LAUNCHERS, workerSessionsRuntime, ANTIGRAVITY_LAUNCH_COMMAND } = compiled.exports;
-assert.deepEqual(SESSION_LAUNCHERS.map(([runtime]) => runtime), ["claude", "codex", "grok", "pi", "antigravity"]);
+assert.deepEqual(SESSION_LAUNCHERS.map(([runtime]) => runtime), ["claude", "codex", "grok", "pi", "omp", "antigravity"]);
+const id = "0198aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee";
+assert.deepEqual(SESSION_LAUNCHERS.filter(([runtime]) => runtime === "omp"), [["omp", "omp"]]);
+assert.equal(compiled.exports.buildAgentResumeCommand({ runtime: "omp", sessionId: id }), `omp --resume ${id}`);
+assert.deepEqual(compiled.exports.buildAgentForkCommand("omp", id), { command: `omp --fork ${id}`, sessionId: null });
 for (const [runtime, command] of SESSION_LAUNCHERS) {
   assert.equal(command === ANTIGRAVITY_LAUNCH_COMMAND ? "antigravity" : workerSessionsRuntime(command), runtime);
 }
@@ -50,6 +54,7 @@ assert.deepEqual(
     ["Codex agent", "agent"],
     ["Grok agent", "agent"],
     ["Pi agent", "agent"],
+    ["Oh My Pi agent", "agent"],
     ["Antigravity agent", "agent"],
   ],
   "the pane's + menu rows",

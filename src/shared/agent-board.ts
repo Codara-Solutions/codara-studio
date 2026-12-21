@@ -297,6 +297,7 @@ const RUNTIME_LABEL: Record<AgentBoardRuntime, string> = {
   codex: "Codex",
   grok: "Grok",
   pi: "Pi",
+  omp: "Oh My Pi",
   antigravity: "Antigravity",
   cora: "Automation",
 };

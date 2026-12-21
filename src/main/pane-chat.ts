@@ -92,6 +92,14 @@ async function inspect(
       rollout = await newestResumedRollout(paneId, sessionId);
     }
   }
+  if (verifySession && runtime === "omp") {
+    const { ompOpenFiles, ompOpenSession } = await import("./omp-session-tracker");
+    const files = await ompOpenFiles([pid]);
+    if (!files) return unavailable;
+    const paths = files.get(pid) ?? [];
+    const active = await ompOpenSession(paths);
+    if (paths.length && !active || (active?.sessionId ?? null) !== sessionId) return unavailable;
+  }
   if (verifySession && runtime === "grok") {
     // Grok can switch tabs without changing the foreground process. The
     // cwd and the session chosen when Studio launched it are insufficient.
@@ -499,7 +507,7 @@ async function openNativePicker(action: RewindAction): Promise<string | null> {
       if (check.identity !== identity || check.refusal || check.state !== "idle" || evidence.state !== "idle" ||
           evidence.turnActive || evidence.pendingDone || evidence.pendingToolCalls > 0 ||
           input !== pty.inputRevision(paneId) || messages && !paneChatUnchanged(messages)) return;
-      if (runtime === "claude" || runtime === "pi") {
+      if (runtime === "claude" || runtime === "pi" || runtime === "omp") {
         const current = latestSessionStart(paneId);
         if (current?.runtime !== runtime || current.sessionId !== sessionId || current.restoreOnBoot || current.active === false) return;
       }

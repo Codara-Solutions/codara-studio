@@ -1,0 +1,37 @@
+export interface InlineAnswer {
+  title: string;
+  unit?: string;
+  columns: string[];
+  rows: { label: string; values: number[] }[];
+  quantities?: number[];
+}
+
+export interface PaneAnswer {
+  paneId: string;
+  answer: InlineAnswer;
+}
+
+function label(value: unknown, limit: number): value is string {
+  return typeof value === "string" && value.length <= limit && !!value.trim() &&
+    !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(value);
+}
+
+// Construct a fresh display-only value at the socket boundary. Routing and
+// identity come from the caller, never the model's data.
+export function parseInlineAnswer(data: Record<string, unknown>): InlineAnswer | null {
+  const { title, unit, columns, rows, quantities } = data;
+  if (!label(title, 100) || (unit !== undefined && !label(unit, 16)) ||
+      !Array.isArray(columns) || columns.length < 1 || columns.length > 6 ||
+      !columns.every(c => label(c, 40)) || new Set(columns).size !== columns.length ||
+      !Array.isArray(rows) || rows.length < 1 || rows.length > 24) return null;
+  if (quantities !== undefined && (!Array.isArray(quantities) || quantities.length !== columns.length ||
+      !quantities.every(n => Number.isSafeInteger(n) && n >= 0 && n <= 1e6))) return null;
+
+  const items: InlineAnswer["rows"] = [];
+  for (const row of rows) {
+    if (!row || !label(row.label, 64) || !Array.isArray(row.values) || row.values.length !== columns.length ||
+        !row.values.every((n: unknown) => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= 1e12)) return null;
+    items.push({ label: row.label, values: row.values });
+  }
+  return { title, unit, columns, rows: items, quantities };
+}

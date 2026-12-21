@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { MachineAttachment } from "@shared/machines";
-import { parseManualAgentStartupCommand } from "../manual-agent-startup";
+import { parseManualAgentStartupCommand, parseOmpStartup } from "../manual-agent-startup";
 import { shQuote } from "./connections";
 
 // Agent CLIs on an SSH machine (Machines, phase 1; docs/machines-plan.md).
@@ -16,7 +16,7 @@ import { shQuote } from "./connections";
 // so their key bindings and status bar never change how the pane behaves,
 // and Codara's sessions never show up in their own `tmux ls`.
 
-export type RemoteAgentRuntime = "claude" | "codex" | "grok" | "pi";
+export type RemoteAgentRuntime = "claude" | "codex" | "grok" | "pi" | "omp";
 
 export const REMOTE_TMUX_SOCKET = "codara";
 const TMUX = `tmux -L ${REMOTE_TMUX_SOCKET} -f /dev/null`;
@@ -55,12 +55,14 @@ const RUNTIME_LABEL: Record<RemoteAgentRuntime, string> = {
   codex: "Codex",
   grok: "Grok",
   pi: "Pi",
+  omp: "Oh My Pi",
 };
 
 /** The agent a remote pane's startup command launches, or null for a plain shell. */
 export function remoteAgentRuntime(startup: string | null | undefined): RemoteAgentRuntime | null {
   const parsed = parseManualAgentStartupCommand(startup);
   if (parsed) return parsed.runtime;
+  if (parseOmpStartup(startup ?? undefined)) return "omp";
   // Pi gets no flags from Studio: the pane menu types a bare `pi`.
   return /^pi(?:\s+--resume)?$/.test(startup?.trim() ?? "") ? "pi" : null;
 }

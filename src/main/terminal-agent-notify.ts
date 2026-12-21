@@ -426,7 +426,7 @@ export interface TerminalNotifyPaneEntry {
 }
 
 function knownRuntimeHint(value: unknown): PublicAgentRuntime | null {
-  return value === "claude" || value === "codex" || value === "grok" || value === "pi" || value === "antigravity"
+  return value === "claude" || value === "codex" || value === "grok" || value === "pi" || value === "omp" || value === "antigravity"
     ? value
     : null;
 }
@@ -2243,7 +2243,7 @@ export function terminalAgentTurnsSignaled(paneId: string): boolean {
 }
 
 function delegatedPane(w: PaneWatcher): boolean {
-  return (w.runtime === "grok" || w.runtime === "pi" || w.runtime === "antigravity") &&
+  return (w.runtime === "grok" || w.runtime === "pi" || w.runtime === "omp" || w.runtime === "antigravity") &&
     parseDelegatedStartup(pty.sessionStartupCommand(w.paneId))?.runtime === w.runtime;
 }
 
@@ -2723,7 +2723,7 @@ function onChunk(w: PaneWatcher, chunk: Buffer): void {
       applyProblem || w.codexScreen || programOwned
         ? null
         : classifyTail(w.runtime, plain, fresh, { preStripped: true });
-    if (cls === "blocked" && (w.runtime === "claude" || w.runtime === "pi" || w.runtime === "antigravity" ||
+    if (cls === "blocked" && (w.runtime === "claude" || w.runtime === "pi" || w.runtime === "omp" || w.runtime === "antigravity" ||
         delegatedPane(w))) {
       // With hooks, a permission dialog exists only while a tool call waits;
       // anything else that matches is transcript text that looks like one.
@@ -2768,13 +2768,13 @@ function onChunk(w: PaneWatcher, chunk: Buffer): void {
     // Agent exit: the shell prompt is back, the TUI left the alt screen, or
     // Pi printed the resume line it writes on an interactive quit.
     const promptReturned =
-      newMatches(w.runtime === "pi" ? PI_PROMPT_MARKER_G : PROMPT_MARKER_G, text, carryLen).length > 0;
+      newMatches(w.runtime === "pi" || w.runtime === "omp" ? PI_PROMPT_MARKER_G : PROMPT_MARKER_G, text, carryLen).length > 0;
     const leftAltScreen = text.indexOf(ALT_SCREEN_LEAVE, Math.max(0, carryLen - ALT_SCREEN_LEAVE.length + 1)) !== -1;
     const piQuit = w.runtime === "pi" && newMatches(PI_EXIT_LINE_G, plain, fresh).length > 0;
     // Pi 1.x draws fullscreen and leaves the alternate screen while it keeps
     // running (Ctrl+G opens the editor). Its quit prints the resume line and
     // gives the shell its prompt back, so those two end a Pi session.
-    const altScreenExit = leftAltScreen && !w.codexScreen && w.runtime !== "pi";
+    const altScreenExit = leftAltScreen && !w.codexScreen && w.runtime !== "pi" && w.runtime !== "omp";
     if (promptReturned || altScreenExit || piQuit) {
       markAgentExited(w, now, piQuit ? "pi exit line" : promptReturned ? "prompt marker" : "alt-screen leave");
     }
@@ -3110,6 +3110,7 @@ function runtimeLabel(runtime: PublicAgentRuntime | null): string {
   if (runtime === "codex") return "Codex";
   if (runtime === "grok") return "Grok";
   if (runtime === "pi") return "Pi";
+  if (runtime === "omp") return "Oh My Pi";
   if (runtime === "antigravity") return "Antigravity";
   return "Terminal";
 }

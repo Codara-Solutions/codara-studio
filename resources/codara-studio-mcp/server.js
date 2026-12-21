@@ -263,6 +263,27 @@ const NOTIFY_TOOL = {
   },
 };
 
+const PRESENT_TOOL = {
+  name: "codara_present",
+  description: "Compare numeric rows in this pane without opening a tab. One value per column. For a live calculator, supply starting quantities per column and unit rates in rows. No code.",
+  inputSchema: {
+    type: "object", required: ["title", "columns", "rows"], additionalProperties: false,
+    properties: {
+      title: { type: "string", maxLength: 100 },
+      unit: { type: "string", maxLength: 16 },
+      columns: { type: "array", minItems: 1, maxItems: 6, items: { type: "string", maxLength: 40 } },
+      quantities: { type: "array", maxItems: 6, items: { type: "integer", minimum: 0, maximum: 1000000 } },
+      rows: { type: "array", minItems: 1, maxItems: 24, items: {
+        type: "object", required: ["label", "values"], additionalProperties: false,
+        properties: {
+          label: { type: "string", maxLength: 64 },
+          values: { type: "array", maxItems: 6, items: { type: "number" } },
+        },
+      } },
+    },
+  },
+};
+
 const WORKSPACE_EDITS = ["create", "update", "createGroup", "updateGroup"];
 const WORKSPACE_FIELDS = {
   id: { type: "string" },
@@ -430,7 +451,7 @@ const SESSION_TOOLS = [
         brief: { type: "string", maxLength: 60000, description: "Lead with the task. Include files, limits and expected result once." },
         launchReason: { type: "string", description: "Local hooks only, e.g. tab-ok: <reason>" },
         userRequestedHarness: { type: "boolean", description: "Only for an explicit user request." },
-        runtime: { type: "string", enum: ["claude", "codex", "grok", "pi", "antigravity"] },
+        runtime: { type: "string", enum: ["claude", "codex", "grok", "pi", "omp", "antigravity"] },
         model: { type: "string" },
         effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
         workspace: { type: "string", description: "Omit to inherit the current agent’s folder. Other workspaces require approval." },
@@ -1225,7 +1246,7 @@ const WORKER_SCHEMA = {
     "Run the installed CLI with its own sign-in and permissions. Set the harness, model and effort for each worker.",
   required: ["harness", "model", "effort"],
   properties: {
-    harness: { type: "string", enum: ["claude", "codex", "grok", "pi", "antigravity"] },
+    harness: { type: "string", enum: ["claude", "codex", "grok", "pi", "omp", "antigravity"] },
     model: {
       type: "string",
       description: "Exact model ID accepted by the selected CLI. Pi accepts provider/model.",
@@ -1568,7 +1589,7 @@ const EXECUTE_TOOLS = [
             properties: {
               runtime: {
                 type: "string",
-                enum: ["claude", "codex", "grok", "pi"],
+                enum: ["claude", "codex", "grok", "pi", "omp"],
                 description: "Agent CLI to launch in each pane.",
               },
               count: {
@@ -1579,7 +1600,7 @@ const EXECUTE_TOOLS = [
               },
               model: {
                 type: "string",
-                description: "Optional engine-native model id (for Pi, a Pi model pattern such as provider/id). Omit to use the CLI default.",
+                description: "Optional engine-native model id (for Pi or Oh My Pi, use provider/id). Omit to use the CLI default.",
               },
               effort: {
                 type: "string",
@@ -2201,6 +2222,7 @@ if (IS_AUTOMATION_MODE) {
   TOOLS = [
     ...STUDIO_TOOLS,
     NOTIFY_TOOL,
+    PRESENT_TOOL,
     WORKSPACE_STATUS_TOOL,
     ...TASK_TOOLS,
     ...WORKTREE_TOOLS,
@@ -2216,6 +2238,7 @@ if (IS_AUTOMATION_MODE) {
   TOOL_TO_RPC = {
     ...STUDIO_TOOL_TO_RPC,
     codara_notify_user: "agent.notify",
+    codara_present: "agent.present",
     codara_workspace_status: "workspace.status",
     ...TASK_TOOL_TO_RPC,
     ...WORKTREE_TOOL_TO_RPC,
@@ -2586,6 +2609,7 @@ const CALLER_LOCATED_RPCS = new Set([
   "terminal.list",
   "terminal.servers",
   "agent.notify",
+  "agent.present",
   "workspace.status",
   "workspace.action",
   "project.context",
@@ -3389,7 +3413,7 @@ function toolManifest() {
   return {
     ...Object.fromEntries(Object.entries(TOOL_REGISTRY.families).map(([family, list]) => [family, names(list.map((name) => ({ name })))])),
     terminal: names(TERMINAL_TOOLS),
-    notify: names([NOTIFY_TOOL]),
+    notify: names([NOTIFY_TOOL, PRESENT_TOOL]),
     status: names([WORKSPACE_STATUS_TOOL]),
     workspace: names([WORKSPACE_TOOL]),
     tasks: names(TASK_TOOLS),

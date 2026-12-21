@@ -40,7 +40,7 @@ export type ResumeDecision =
 // PTY, no IPC, and no filesystem.
 export function decideResume(
   probe: ResumeProbe,
-  runtime: "claude" | "codex" | "grok" | "pi" | "antigravity",
+  runtime: "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity",
 ): ResumeDecision {
   if (probe.error) return { kind: "keep" };
   const resumable = probe.exists && probe.resumable !== false;
@@ -88,7 +88,7 @@ export function relocateResumePointer<P extends AgentSessionPointer>(
 // Structural twin of tabs/types.ts TerminalAgentSession, redeclared here so
 // this module stays dep-free for the node test harnesses.
 export interface AgentSessionPointer {
-  runtime: "claude" | "codex" | "grok" | "pi" | "antigravity";
+  runtime: "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity";
   nativeClaudeProfileId?: string;
   nativeCodexProfileId?: string;
   nativeGrokProfileId?: string;
@@ -103,7 +103,7 @@ export interface AgentSessionPointer {
 // (src/main/agent-session-registry.ts).
 export interface SessionStartRecord {
   paneId?: string;
-  runtime: "claude" | "codex" | "pi";
+  runtime: "claude" | "codex" | "pi" | "omp";
   active?: boolean;
   restoreOnBoot?: boolean;
   nativeClaudeProfileId?: string;

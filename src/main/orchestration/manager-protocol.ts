@@ -74,7 +74,7 @@ export interface SparkManagerDecision {
 
 export interface SparkManagerTerminalRequest {
   // Pi is the user's own `pi`, opened as the + menu opens it.
-  runtime: "claude" | "codex" | "grok" | "pi";
+  runtime: "claude" | "codex" | "grok" | "pi" | "omp";
   count: number;
   model?: string;
   effort?: string;

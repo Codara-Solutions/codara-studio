@@ -516,7 +516,7 @@ test("prepareGitFix refuses bad input and remote workspaces", async (mod) => {
 
 test("availableFixAgents reports which CLIs can start", async (mod) => {
   const found = await mod.availableFixAgents({ resolveBinary: async (name) => (name === "claude" || name === "pi" ? `/bin/${name}` : null) });
-  assert.deepEqual(found, { claude: true, codex: false, grok: false, pi: true });
+  assert.deepEqual(found, { claude: true, codex: false, grok: false, pi: true, omp: false });
 });
 
 // ── Runner ──────────────────────────────────────────────────────────────────

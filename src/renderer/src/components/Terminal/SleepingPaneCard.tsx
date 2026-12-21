@@ -14,6 +14,7 @@ const RUNTIME_NAME: Record<TerminalLeafHibernation["runtime"], string> = {
   codex: "Codex",
   grok: "Grok",
   pi: "Pi",
+  omp: "Oh My Pi",
   antigravity: "Antigravity",
 };
 

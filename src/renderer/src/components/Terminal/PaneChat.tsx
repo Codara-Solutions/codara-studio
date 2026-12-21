@@ -8,6 +8,7 @@ import CopyMessageControl from "../chat/CopyMessageControl";
 import SessionAgentMark from "../session-search/SessionAgentMark";
 import { shouldCollapseUserMessage } from "../chat/turn-fold";
 import PaneChatTimeline, { Working } from "./PaneChatTimeline";
+import { InlineAnswerView } from "./InlineAnswer";
 import PaneChatTasks from "./PaneChatTasks";
 import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, CHAT_IMAGE_TYPES, IMAGE_LIMIT_MESSAGE, imageLabel, imageSegments, labelChatImagePaths } from "@shared/pane-chat-images";
 import { Picture } from "./PaneChatImages";
@@ -42,6 +43,7 @@ const rewindHelp: Record<PaneChatTarget["runtime"], string> = {
   codex: "Move your last message back to the composer and remove the reply? Files stay as they are.",
   claude: "In Claude Code, choose a message. Restore only the conversation to keep your files.",
   grok: "Choose a prompt in Grok. This can remove later turns immediately. Files stay as they are. If the picker doesn’t open, use /rewind.",
+  omp: "Choose an earlier message in Oh My Pi. The original conversation stays available as a branch.",
   pi: "Choose your message in Pi’s Session Tree, then No summary if asked. Pi restores the prompt for editing. If needed, use /tree.",
   antigravity: "Choose a prompt and press R in transcript mode, or select it in the chat-only picker. Avoid /rewind and /undo, which also revert files.",
 };
@@ -607,6 +609,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
           {visible && working && !showLiveWork && <Working start={snapshot.turnStartedAt} activity={snapshot.activity} />}
           {visible && identity && (runtime === "claude" || runtime === "codex") &&
             <PaneChatTasks key={"tasks:" + identity} paneId={paneId} identity={identity} runtime={runtime} sessionId={sessionId} onTerminal={onTerminal} />}
+          <InlineAnswerView paneId={paneId} />
         </div>
         </MarkdownWorkspaceContext.Provider>
       </div>

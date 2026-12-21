@@ -137,6 +137,7 @@ export function toolsByRuntime(): Record<string, boolean> {
     claude: !optOuts.has("claude"),
     codex: !optOuts.has("codex"),
     grok: !optOuts.has("grok"),
+    omp: !optOuts.has("omp"),
     // A pane's own Pi has no MCP client; it reaches the same tools with `cora tool`.
     pi: false,
   };

@@ -126,7 +126,7 @@ export default function FixWithAgentDialog({ cwd, kind, output, commitMessage, o
         if (!cancelled) setAgents(found);
       },
       () => {
-        if (!cancelled) setAgents({ claude: false, codex: false, grok: false, pi: false });
+        if (!cancelled) setAgents({ claude: false, codex: false, grok: false, pi: false, omp: false });
       },
     );
     return () => {

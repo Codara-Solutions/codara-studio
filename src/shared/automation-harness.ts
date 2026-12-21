@@ -5,12 +5,13 @@ export const HARNESS_LABELS: Record<AutomationHarness, string> = {
   codex: "Codex",
   grok: "Grok",
   pi: "Pi CLI",
+  omp: "Oh My Pi",
   antigravity: "Antigravity",
 };
 
 export function harnessEfforts(harness: AutomationHarness): AgentEffortLevel[] {
   if (harness === "grok") return ["low", "medium", "high"];
-  if (harness === "pi") return ["minimal", "low", "medium", "high", "xhigh", "max"];
+  if (harness === "pi" || harness === "omp") return ["minimal", "low", "medium", "high", "xhigh", "max"];
   return ["low", "medium", "high", "xhigh", "max"];
 }
 
@@ -30,7 +31,7 @@ export function nativeWorkerProblem(
   const { harness, model, effort } = worker;
   if (typeof harness !== "string" || !Object.hasOwn(HARNESS_LABELS, harness)) return "Choose an automation harness.";
   // The model must stay a single literal argument even for npm's Windows shims.
-  const pattern = harness === "pi" ? /^[a-z0-9][a-z0-9._/@+:\[\]-]{0,199}$/i : /^[a-z0-9][a-z0-9._/@+\[\]-]{0,199}$/i;
+  const pattern = harness === "pi" || harness === "omp" ? /^[a-z0-9][a-z0-9._/@+:\[\]-]{0,199}$/i : /^[a-z0-9][a-z0-9._/@+\[\]-]{0,199}$/i;
   if (typeof model !== "string" || !pattern.test(model)) {
     return "Enter the model ID as it appears in the CLI.";
   }

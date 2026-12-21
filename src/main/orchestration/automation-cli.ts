@@ -14,7 +14,7 @@ import { killPrecheckTree } from "./automation-precheck";
 
 const MAX_OUTPUT = 2 * 1024 * 1024;
 
-function argumentsFor(harness: Exclude<AutomationHarness, "pi">, model: string, effort: string): string[] {
+function argumentsFor(harness: Exclude<AutomationHarness, "pi" | "omp">, model: string, effort: string): string[] {
   const options = ["--model", model, "--effort", effort];
   switch (harness) {
     case "claude": return [...options, "--output-format", "json", "--print"];
@@ -25,7 +25,7 @@ function argumentsFor(harness: Exclude<AutomationHarness, "pi">, model: string, 
 }
 
 function parseReply(harness: AutomationHarness, text: string): { summary: string; costUsd?: number } {
-  if (harness === "pi" || harness === "codex") return { summary: text };
+  if (harness === "pi" || harness === "omp" || harness === "codex") return { summary: text };
   try {
     if (harness === "antigravity") {
       // Only the final result is an answer. Tool events can contain arbitrary workspace text.
@@ -69,8 +69,13 @@ export async function runAutomationCli(
   for (const key of Object.keys(env)) {
     if (/^SPARK_(RUN|MCP|PANE|AGENT|HOOK)_/.test(key)) delete env[key];
   }
-  const argv = argumentsFor(harness, model, effort);
   if (!binary) throw new Error(`Install ${HARNESS_LABELS[harness]} (${name}) to run this automation.`);
+  if (harness === "omp") {
+    const { listOmpModels, ompAutomationArgs } = await import("./omp-models");
+    const argv = ompAutomationArgs(await listOmpModels(signal), model, effort);
+    return execute(binary, name, harness, argv, task.description, env, cwd, signal);
+  }
+  const argv = argumentsFor(harness, model, effort);
   // Keep the profile in use until the CLI exits. Two attempts of the same
   // worker can overlap while a cancelled process is shutting down.
   const owner = "automation:" + randomUUID();
@@ -103,7 +108,7 @@ async function execute(
   env: NodeJS.ProcessEnv, cwd: string, signal: AbortSignal,
 ): Promise<{ summary: string; costUsd?: number }> {
   // Only the resolved npm shim and validated, single-word options enter cmd.
-  // All five CLIs receive the actual request through stdin, including on Windows.
+  // All CLIs receive the actual request through stdin, including on Windows.
   const shim = process.platform === "win32" && /\.(cmd|bat)$/i.test(binary);
   if (shim) env.CODARA_AUTOMATION_BINARY = binary;
   const prompt = harness === "antigravity"

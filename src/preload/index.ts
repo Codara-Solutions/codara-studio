@@ -304,7 +304,7 @@ function isMissingIpcHandlerError(err: unknown, channel: string): boolean {
 // local so the preload stays free of main-process imports.
 interface AgentSessionStartRecord {
   paneId: string;
-  runtime: "claude" | "codex" | "pi";
+  runtime: "claude" | "codex" | "pi" | "omp";
   nativeClaudeProfileId?: string;
   nativeCodexProfileId?: string;
   active?: boolean;
@@ -456,6 +456,9 @@ const api = {
       ipcRenderer.invoke("pi-models:catalog", { force }).catch(() => []),
     onRuntimeInstallEvent: (handler: (event: PiRuntimeInstallEvent) => void) =>
       onPayload("pi-runtime:install-event", handler),
+  },
+  omp: {
+    models: (): Promise<PiAutomationModel[]> => ipcRenderer.invoke("omp:models"),
   },
   piProviders: {
     automationModels: (): Promise<PiAutomationModel[]> => ipcRenderer.invoke("pi-providers:automation-models"),
@@ -1176,6 +1179,7 @@ const api = {
       ipcRenderer.invoke("agent:deliver", request),
   },
   paneChat: {
+    onAnswer: (handler: (event: import("@shared/inline-answer").PaneAnswer) => void) => onPayload("paneChat:answer", handler),
     children: (target: PaneChatTarget): Promise<PaneChatChild[]> => ipcRenderer.invoke("paneChat:children", target),
     inspectChild: (target: PaneChatTarget, id: string): Promise<string[]> => ipcRenderer.invoke("paneChat:inspectChild", target, id),
     delegateDefaults: (runtime: PaneChatDelegate["runtime"]): Promise<Pick<PaneChatDelegate, "model" | "effort">> =>
@@ -1252,11 +1256,7 @@ const api = {
     workCwds: (ids: string[]): Promise<Record<string, string | null>> => ipcRenderer.invoke("pty:workCwds", ids),
     /** Lets the Explorer show the folder the pane works in, when it is the one `named` (main checks). */
     showFolder: (paneId: string, named: string): Promise<PaneFolderAnswer> => ipcRenderer.invoke("fs:showPaneFolder", paneId, named),
-    onShellBusy: (handler: (change: { id: string; busy: boolean }) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, change: { id: string; busy: boolean }) => handler(change);
-      ipcRenderer.on("pty:shell-busy", listener);
-      return () => ipcRenderer.off("pty:shell-busy", listener);
-    },
+    onShellBusy: (handler: (change: { id: string; busy: boolean }) => void) => onPayload("pty:shell-busy", handler),
     pause: (id: string): Promise<void> => ipcRenderer.invoke("pty:pause", { id }),
     resume: (id: string, redraw = false): Promise<void> =>
       ipcRenderer.invoke("pty:resume", { id, redraw }),
@@ -1347,7 +1347,7 @@ const api = {
     // (has a real user message; stillborn transcripts make `--resume` refuse)
     // — before resuming it.
     probe: (args: {
-      runtime: "claude" | "codex" | "grok" | "pi" | "antigravity";
+      runtime: "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity";
       sessionId: string;
       cwd: string;
       transcriptPath?: string;
@@ -1405,7 +1405,7 @@ const api = {
         tabTitle: string;
         excluded: boolean;
         catchUpSession?: import("@shared/catch-up").CatchUpSession | null;
-        runtimeHint?: "claude" | "codex" | "grok" | "pi" | "antigravity" | null;
+        runtimeHint?: "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity" | null;
       }>;
     }): Promise<TerminalAgentStatePayload[]> => ipcRenderer.invoke("terminalNotify:sync", input),
     // Level-triggered recovery for renderer reload/cold hydration. Live events

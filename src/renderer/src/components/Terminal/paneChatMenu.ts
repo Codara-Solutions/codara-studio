@@ -29,7 +29,7 @@ export function chatMenuItems(runtime: AgentCliToolId, menu: ChatMenu, text: str
   const options: ChatCommand[] = commands.slice(0, -1).map(item => {
     const picker = ["/model", "/effort", "/thinking"].includes(item.text);
     const details = ["/usage", "/context"].includes(item.text);
-    const action = picker && ["codex", "claude", "pi"].includes(runtime) ? "model" :
+    const action = picker && ["codex", "claude", "pi", "omp"].includes(runtime) ? "model" :
       details && runtime !== "antigravity" ? "usage" : "terminal";
     return { ...item, action, hint: action === "terminal" ? "Terminal" : undefined };
   });

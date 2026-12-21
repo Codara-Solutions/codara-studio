@@ -37,8 +37,8 @@ export type GitFixPrepareResult =
   | { ok: false; error: string };
 
 /** Agent CLIs a fix can start in a new terminal. */
-export type GitFixAgentRuntime = "claude" | "codex" | "grok" | "pi";
-export const GIT_FIX_AGENT_RUNTIMES: readonly GitFixAgentRuntime[] = ["claude", "codex", "grok", "pi"];
+export type GitFixAgentRuntime = "claude" | "codex" | "grok" | "pi" | "omp";
+export const GIT_FIX_AGENT_RUNTIMES: readonly GitFixAgentRuntime[] = ["claude", "codex", "grok", "pi", "omp"];
 export type GitFixAgentsAvailable = Record<GitFixAgentRuntime, boolean>;
 
 /** Commit hooks that can reject a commit, in the order git runs them. */

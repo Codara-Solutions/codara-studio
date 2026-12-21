@@ -26,6 +26,7 @@ import {
   CLAUDE_LAUNCH_COMMAND,
   CODEX_LAUNCH_COMMAND,
   GROK_LAUNCH_COMMAND,
+  OMP_LAUNCH_COMMAND,
   PI_LAUNCH_COMMAND,
 } from "../workers/launch-commands";
 import type { UseTabsApi } from "../tabs/useTabs";
@@ -74,6 +75,7 @@ const LAUNCH_COMMANDS: Record<QuickCommandAgent, string> = {
   codex: CODEX_LAUNCH_COMMAND,
   grok: GROK_LAUNCH_COMMAND,
   pi: PI_LAUNCH_COMMAND,
+  omp: OMP_LAUNCH_COMMAND,
 };
 
 function baseName(path: string): string {
@@ -282,7 +284,7 @@ export function useQuickCommandsApi(inputs: QuickCommandsInputs): QuickCommandsA
       const plan = planPrompt(command, focused, activity);
       switch (plan.kind) {
         case "refuse":
-          warn("No agent in the focused terminal", "Click into a terminal running Claude Code, Codex, Grok or Pi, then run it again.");
+          warn("No agent in the focused terminal", "Click into a terminal running Claude Code, Codex, Grok, Pi or Oh My Pi, then run it again.");
           return;
         case "pane": {
           // Nothing runs in a sleeping pane to take the prompt, and the

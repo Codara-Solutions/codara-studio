@@ -1,7 +1,7 @@
 import React from "react";
 import type { ClaudePluginSkillList } from "@shared/skill-origins";
 import type { NameGroup, CliRuntime } from "./model";
-import { groupItems } from "./model";
+import { CLI_RUNTIMES, RUNTIME_LABEL, groupItems } from "./model";
 import {
   EmptyRow,
   ErrorRow,
@@ -26,7 +26,7 @@ import { CheckUpdatesButton, SkillOriginLine } from "./SkillOrigin";
 import { originsForGroup } from "./skill-origins";
 import type { SkillOriginsView } from "./useSkillOrigins";
 
-export const SKILL_GRID = "var(--skill-grid)";
+export const SKILL_GRID = `minmax(0, 1fr) repeat(${CLI_RUNTIMES.length}, 65px) 84px`;
 
 export default function SkillsSection({
   loading,
@@ -92,11 +92,9 @@ export default function SkillsSection({
         </div>
       ) : null}
 
-      <div className="agent-capability-list" style={{ ...listStyle,
-        "--skill-grid": "minmax(0, 1fr) 76px 76px 124px",
-      } as React.CSSProperties}>
+      <div className="agent-capability-list" style={listStyle}>
         {totalGroups > 0 || loading ? (
-          <TableHeader template={SKILL_GRID} labels={["Skill", "Claude CLI", "Codex CLI", ""]} />
+          <TableHeader template={SKILL_GRID} variant="runtimes" labels={["Skill", ...CLI_RUNTIMES.map((runtime) => RUNTIME_LABEL[runtime]), ""]} />
         ) : null}
         {loadError ? (
           <ErrorRow text={`Could not read your skill folders: ${loadError}`} onRetry={onRetry} />
@@ -153,15 +151,14 @@ function SkillRow({
   group: NameGroup;
   busy: ReadonlySet<string>;
   onRemove: (group: NameGroup, scope: RemoveScope) => void;
-  // Skills render the Claude and Codex columns only: Grok Build has no skill
-  // folder.
+
   onInstall: (group: NameGroup, target: CliRuntime) => void;
   origins?: SkillOriginsView;
 }) {
   const folder = group.any.skillDir ?? group.any.path;
-  const systemSkill = groupItems(group).every((item) => item.piLoads === false && item.enabledForSessions);
+  const systemSkill = groupItems(group).every((item) => item.compatibility === "codex" && !item.syncable);
   return (
-    <div className="agent-capability-row" style={skillRowStyle}>
+    <div className="agent-capability-row agent-capability-row--runtimes" style={skillRowStyle}>
       <div style={{ minWidth: 0 }}>
         <div style={rowNameStyle} title={group.name}>
           {group.name}
@@ -180,9 +177,10 @@ function SkillRow({
           <div style={{ ...rowNoteStyle, marginTop: 3 }}>Included with Codex.</div>
         ) : null}
       </div>
-      <CliCell group={group} runtime="claude" busy={busy} onInstall={onInstall} />
-      <CliCell group={group} runtime="codex" busy={busy} onInstall={onInstall} />
-      <div style={rowActionsStyle}>
+      {CLI_RUNTIMES.map((runtime) => (
+        <CliCell key={runtime} group={group} runtime={runtime} busy={busy} onInstall={onInstall} />
+      ))}
+      <div className="agent-capability-actions" style={rowActionsStyle}>
         <RemoveControl
           group={group}
           busy={busy.has(group.sessionKey)}

@@ -9,7 +9,7 @@
 // rule here fails closed: when the evidence is missing or unclear the agent
 // stays awake, because a sleeping pane must never cost the user any work.
 
-export type AgentHibernationRuntime = "claude" | "codex" | "grok" | "pi" | "antigravity";
+export type AgentHibernationRuntime = "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity";
 
 // Quick picks shown next to the minutes field in Settings. Any whole number
 // of minutes from 0 (off) to AGENT_HIBERNATION_MAX_MINUTES is valid.
@@ -65,7 +65,7 @@ export function normalizeAgentHibernationWorkspaces(value: unknown): Record<stri
 export const MAYBE_AGY_RE = /(?:^|[\s/\\])agy(?:\.exe)?(?=\s|$)/i;
 
 export function isAgentHibernationRuntime(value: unknown): value is AgentHibernationRuntime {
-  return value === "claude" || value === "codex" || value === "grok" || value === "pi" || value === "antigravity";
+  return value === "claude" || value === "codex" || value === "grok" || value === "pi" || value === "omp" || value === "antigravity";
 }
 
 // Where the pane was when the renderer asked: for the log only, main judges
@@ -427,6 +427,7 @@ const RUNTIME_NAMES: Record<AgentHibernationRuntime, string> = {
   codex: "Codex",
   grok: "Grok",
   pi: "Pi",
+  omp: "Oh My Pi",
   antigravity: "Antigravity",
 };
 

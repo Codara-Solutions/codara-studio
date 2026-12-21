@@ -54,6 +54,9 @@ async function bundle(entry, name) {
   assert.equal(standing.buildStandingTerminalCommand("pi", " ", "turbo"), "pi", "blank models and unknown efforts are dropped");
 
   assert.equal(standing.standingTerminalTitle("pi"), "Pi");
+  assert.equal(standing.standingTerminalTitle("omp"), "Oh My Pi");
+  assert.equal(standing.buildStandingTerminalCommand("omp", "fixture/chat", "minimal"), "omp --model fixture/chat --thinking minimal");
+  assert.deepEqual(decision.normalizeCliTerminalRequests([{ runtime: "omp", count: 1 }]).map(t => t.runtime), ["omp"]);
   assert.equal(standing.standingTerminalTitle("grok", "grok-5"), "Grok grok-5");
   const batch = [{ runtime: "claude" }, { runtime: "pi" }, { runtime: "pi" }];
   assert.equal(

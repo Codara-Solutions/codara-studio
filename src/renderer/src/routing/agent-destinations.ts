@@ -21,6 +21,7 @@ const RUNTIME_NAMES: Record<string, string> = {
   codex: "Codex",
   grok: "Grok",
   pi: "Pi",
+  omp: "Oh My Pi",
 };
 
 export function runtimeLabel(runtime: string | null | undefined): string | null {

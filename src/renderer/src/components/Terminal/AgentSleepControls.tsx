@@ -13,6 +13,7 @@ const RUNTIME_LABEL: Record<TerminalLeafHibernation["runtime"], string> = {
   codex: "CODEX",
   grok: "GROK",
   pi: "PI",
+  omp: "OMP",
   antigravity: "ANTIGRAVITY",
 };
 

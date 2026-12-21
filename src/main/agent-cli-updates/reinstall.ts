@@ -33,6 +33,7 @@ export function reinstallCommand(tool: UpdatableAgentCliToolId, version: string,
   if (!PLAIN_VERSION.test(version)) return null;
   const windows = platform === "win32";
   switch (tool) {
+    case "omp":
     case "pi":
     case "antigravity":
       return null;
