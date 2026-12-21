@@ -1,110 +1,234 @@
 # Codara Studio
 
-Codara Studio is a desktop app for working with Claude Code, Codex, Grok,
-Pi and Antigravity. Switch between a chat and the live terminal in a single
-session. Keep the editor, browser and Git changes alongside the conversation.
+Codara Studio is a desktop workspace for coding agents. Run Claude Code,
+Codex, Grok, Pi, Oh My Pi and Antigravity side by side, with your editor,
+browser, Git changes and task board in the same window.
 
-It is for developers who already use terminal coding agents and want one
-place to run several of them side by side, across projects and accounts.
+**[Download for macOS or Windows](https://studio.codarasolutions.com)** ·
+[Get started](./docs/getting-started.md) ·
+[Build on Linux](#build-from-source)
 
-- **Download:** [studio.codarasolutions.com](https://studio.codarasolutions.com)
-  (macOS and Windows). macOS builds are signed and notarized. Windows builds
-  are not signed yet, so SmartScreen warns on first run;
-  [SECURITY.md](./SECURITY.md) shows how to verify an installer. On Linux,
-  build it yourself (see [Build from source](#build-from-source)).
-- **Updates:** releases are cut nightly whenever something new has been
-  merged, and a running app hears about a new release within seconds.
-- **License:** MIT.
+![A Claude Code chat in Codara Studio beside the built-in browser showing the page it changed, with workspaces and Source Control on the left](./docs/images/studio-chat-and-browser.webp)
 
-## What you get
+In this example, an agent adds an elevation chart to a trail guide. You can
+check the page in the browser while the conversation and changed files stay
+in view. All four screenshots show Studio with fictional workspaces.
 
-- **Terminals and workspaces.** Tabs and split panes, grouped into one
-  workspace per project folder, local or over SSH. Shell integration for zsh,
-  bash and PowerShell lets Codara tell when a command or an agent turn starts
-  and ends. Your shell startup files are never edited. An optional
-  [team project list](docs/team-projects.md) connects local workspaces to
+## What you can do
+
+- [Chat with six coding agents](#six-agents-one-window) or use their live terminals.
+- [Plan and hand out work](#a-board-that-checks-the-work) on a board you share with your agents.
+- [Review every change](#review-before-you-commit) line by line and send your notes back.
+- [Commit, branch and open pull requests](#git-and-github) without leaving the app.
+- [Edit code, documents and notebooks](#files-and-notebooks) and preview most common files.
+- [Let agents test in a real browser](#a-browser-agents-can-use) while you watch.
+- [Work over SSH or from your phone](#remote-machines-and-your-phone).
+- [Automate repeat jobs](#automations) on a schedule or a Git event.
+
+## Six agents, one window
+
+Choose **New session**, pick **Chat** or **Terminal**, then select an agent.
+Both views show the same running agent, so you can switch at any time without
+starting a second one. Studio runs the agent CLIs installed on your computer.
+
+- **Workspaces** keep each project's tabs, splits and terminals together.
+  Organize projects into groups with icons and colors. An optional
+  [team setup](./docs/team-projects.md) connects local folders to repositories,
   shared documents and an existing memory provider.
-- **Chat and Terminal.** Start or resume an agent from **New session**.
-  Both views follow the same process, account and working directory.
-  Use Terminal for sign-in, permissions and interactive prompts.
-- **Catch-up.** The right panel follows the selected session. See pending
-  questions, recent answers and a short note or copyable snippet an agent
-  can leave for you. When you open a file, see the workspace overview.
-- **A browser agents can use.** Agents connected to Studio's MCP server
-  can navigate, take screenshots and read the console and network.
-- **Automations.** Choose a CLI, model and effort for each worker. Combine
-  workers with shell, script, HTTP, file or notification steps and run the
-  graph on demand, on a schedule or on a Git or folder event.
+- **Chat** offers `/` commands, `@` file references and up to six images per
+  message. Expand tool steps to see what ran or inspect a failure.
+- **Delegate** gives a task to another agent in its own session. For example,
+  ask Codex to review a change while Claude Code works on the next file.
+  Follow the child session from its parent or copy a tab link to message an
+  existing agent through Studio's MCP server.
+- **MCP & skills** shows which tools and skills are available to each agent.
+  Connected agents can show interactive comparisons alongside their answers.
+- **Models** and reasoning levels can be changed from the chat in Claude Code,
+  Codex and Pi.
+- **Session search** finds past conversations by their words. Resume, fork
+  or delete a local session where the agent supports it.
+- **Catch-up** follows the selected session and shows open questions, the latest
+  update and anything the agent pinned for you.
+- **Notifications** tell you when an agent finishes or needs an answer.
+- **Usage** shows token counts, costs and account limits where the agent
+  supplies them.
+- **Sleep** frees the memory of idle agents and resumes them when you return.
 
-- **Several accounts per CLI.** Keep more than one Claude, ChatGPT or Grok
-  sign-in and switch which one is Active. For Claude Code and Codex a switch
-  works like `/login` as another account, so your settings, history and MCP
-  sign-ins stay put.
-- **Workspace tools.** A code editor, file search, Git and GitHub pull
-  requests, usage and cost meters, desktop notifications, and optional
-  pairing with the Codara phone app.
+Some views depend on the agent or the system. On Windows, Chat is a read-only
+transcript and you type in Terminal. Remote workspaces open agents in Terminal.
+Antigravity shows its terminal output in Chat, and session search covers only
+its titles and previews.
+
+## A board that checks the work
+
+![The Codara Studio board with tasks in the Needs you, Ready, Working, Done and Inbox lanes, assigned to different agents](./docs/images/studio-board.webp)
+
+Write a task, say what done means, then drag it to **Working** and choose an
+agent. Agents connected to Studio can add and update tasks on the same board.
+
+A task moves to **Done** only when the checks in your repository pass. You list
+those checks in `.codara/verify.json` on the base branch. Without that file, a
+finished task waits in **Needs you** for your decision.
+
+Use **+** on the tab strip to open the board, workspace notebook or results
+in a tab. Use **+** in a terminal to open one alongside your session.
+Keep notes in the workspace notebook and check recent replies in **Catch-up**.
+
+## Review before you commit
+
+![Review changes showing a unified diff of the trail guide and two notes for the agent](./docs/images/studio-review.webp)
+
+**Review changes** puts every edit in one place. Look at uncommitted work or
+compare your whole branch with its base.
+
+- Leave notes on a line, a range, a file or rendered Markdown.
+- Mark files as reviewed and see which ones changed since.
+- Send all your notes to an agent in one message.
+
+## Git and GitHub
+
+- Stage, commit, stash and browse history in **Source Control**.
+- See which agent changed which files.
+- Choose a connected Claude Code, Codex or Antigravity model under
+  **Settings → Git** to draft commit messages. Review the files you stage
+  first. With nothing staged, drafts can include untracked changes.
+- Give each task its own worktree, with
+  [setup steps](./docs/worktree-setup.md) that copy settings and install
+  dependencies.
+- Open, follow and merge pull requests, browse issues, and get an alert when CI
+  fails. This part uses the GitHub CLI, `gh`.
+
+## Files and notebooks
+
+![A Jupyter notebook in Codara Studio with a table and a chart, beside the file explorer](./docs/images/studio-notebook.webp)
+
+- **Code** opens in an editor with search, split views and an optional Vim mode.
+- **Markdown** has visual editing, slash commands, source and preview modes.
+  Preview Mermaid diagrams and math.
+- **Tables** let you sort and filter data, resize columns and read long values
+  below the grid. Open a local SQLite database to browse its tables.
+  Choose a paper background for reading or match the app theme.
+- **Previews** cover images, SVG, PDF, video, audio, Word, PowerPoint, Excel,
+  CSV, SQLite and HTML. Older `.doc`, `.ppt` and `.xls` files and OpenDocument
+  spreadsheets are not supported.
+- **Whiteboards** are saved as `.coraboard` files in your project.
+- **Sharing** turns an HTML or Markdown file into a
+  [link that expires](./docs/share-links.md). Anyone with the link can open it.
+- **Jupyter notebooks** open, edit and run in local workspaces.
+
+Studio asks you to trust a notebook before it runs any code. Cells use the
+Python 3 on your computer and do not use a project's virtual environment. New
+runs show text results. Text and images already saved in the file are displayed
+too.
+
+## A browser agents can use
+
+Open your site next to the chat. Point at an element, leave a comment or record
+your steps, then send them to the agent. You can also check your page at
+different device sizes.
+
+Agents connected to [Studio's MCP server](./docs/mcp-tools.md) can open pages,
+click, type, take screenshots and read the console and network. You see the
+agent's pointer as it works and can stop it at any time.
+
+Extensions for [Chrome](./extensions/chrome/README.md) and
+[Firefox](./extensions/firefox/README.md) let agents use the tabs you choose to
+share from your own browser. The Firefox extension is a developer install for
+now.
+
+## Remote machines and your phone
+
+**SSH workspaces** open a folder on another machine, with its files and
+terminals. Ports are forwarded for you. With tmux 2.1 or newer on that machine,
+Claude Code, Codex, Grok and Pi can keep working after you close Studio or lose
+the connection.
+
+**Phone access** is optional and requires the separate Codara phone app.
+If you have the companion app, you can follow runs, use
+terminals, browse files, handle pull requests and get notifications from
+anywhere. It is off until you turn it on. Pairing happens on your local network,
+and you approve each phone on your computer. A paired phone can do nearly
+everything you can do at the computer, so
+pair only phones you control. [Remote access](./docs/remote-access.md) explains
+the security design.
+
+## Automations
+
+Start a job on demand, on a schedule, or when a folder or branch changes. A new
+pull request, a failed CI run or another automation can start one too. Combine
+agents with shell, script, HTTP, file and notification steps.
+
+## Accounts and privacy
+
+Keep several Claude, ChatGPT and Grok accounts and choose which one is active.
+Accounts you add in Codara stay in Codara's own folder, and the logins you
+already have in your terminal are not changed. Pi keeps using its own sign-ins.
+
+By default, the active Claude account also works in your other terminals. For
+that, Studio backs up your shell startup files and adds one line to each. You
+can turn this off in Settings, **Accounts**.
+
+Read [Accounts](./docs/accounts.md) for sign-in and switching, and
+[What Codara writes on your machine](./docs/on-your-machine.md) for every file
+and setting it touches.
 
 ## Quick start
 
-1. Install the app and open it. A first-run guide checks your tools (Git,
-   Python 3, Node.js, Claude Code, Codex), connects an account, and helps you
-   pick a project folder. See [Getting started](./docs/getting-started.md).
-2. Choose **New session**, pick **Chat** or **Terminal**, then your CLI.
-   To open a plain shell, use Cmd+T on Mac or Ctrl+T on Windows and Linux.
-3. Try a short request. Switch views in the pane to see the same agent
-   without starting a second process. Some sessions require Terminal for
-   input, including SSH sessions and sessions on Windows.
-4. Ask a connected agent to pin a command in Catch-up. **Copy** puts the
-   text on your clipboard. It never runs the command.
+1. [Download the app](https://studio.codarasolutions.com) and open it. A short
+   guide checks your tools, connects an account and helps you pick a project
+   folder.
+2. Choose **New session**, then **Chat** or **Terminal**, then an agent. For a
+   plain shell, press Cmd+T on Mac or Ctrl+T on Windows and Linux.
+3. Ask for something small, such as a summary of the project.
+4. Open **Source Control** to see what changed.
 
-**Tools & skills** in the launcher opens the Capability Center. Review
-which CLIs receive Studio tools, or open **Legacy runner** for the settings
-of existing jobs. [On your machine](./docs/on-your-machine.md) lists the
-files Studio touches.
+| System | How to get it |
+|---|---|
+| macOS | Download. The app is signed and notarized. |
+| Windows | The installer is unsigned. SmartScreen may show a warning. [Check the installer](./SECURITY.md) before you continue. |
+| Linux | No download yet. [Build an AppImage from source](#build-from-source). |
 
-Open **+**, then **Run history** to read an archived Cora conversation.
-Existing jobs keep their original worker until you choose a new one.
-The standalone CLI and bundled runner remain available for compatibility.
+The app updates itself. New releases come out nightly when something new has
+been merged.
 
-## Accounts in brief
+### Find your way around
 
-Each account is one sign-in with Claude, ChatGPT or Grok. Chat and Terminal
-share the active account of the CLI running in that session.
+| To | Do this |
+|---|---|
+| Start or resume an agent | Press Cmd+Option+N on Mac or Ctrl+Alt+N elsewhere. |
+| Jump to any workspace, tab or agent | Press Cmd+J on Mac or Ctrl+Shift+J elsewhere. |
+| Open the board, notebook, results or Catch-up | Click **+** in the tab strip. |
+| Review changes | Click the review button at the top of Source Control. |
+| Open automations | Press Cmd+Shift+A on Mac or Ctrl+Shift+A elsewhere. |
+| See token use and cost | Press Cmd+Shift+U on Mac or Ctrl+Shift+U elsewhere. |
+| Pair a phone | Open Settings, **Remote access**. |
 
-- **Claude Code and Codex** run every account in your own `~/.claude` and
-  `~/.codex`. Switching the Active account works like `/login` as another
-  account: MCP sign-ins, settings, history and project trust stay, and
-  terminals outside Codara see the new account too. It also works the other
-  way: a `/login` or `codex login` in any terminal as an account Codara knows
-  makes it the Active one within a minute.
-- **Grok** keeps a private home per managed account.
-- **Pi** panes use your own `~/.pi` and its own sign-ins.
-- While Studio runs, it refreshes the active Claude login.
-
-Manage accounts in Settings, Agents, or with `cora studio auth`. The full story is in
-[docs/accounts.md](./docs/accounts.md).
+[Shortcuts and settings](./docs/shortcuts-and-settings.md) lists the rest.
 
 ## Documentation
 
 | Page | Read it when you want to |
 |---|---|
 | [Getting started](./docs/getting-started.md) | Install the app and get through the first-run guide. |
-| [Accounts](./docs/accounts.md) | Add accounts, switch the Active one, and understand sign-in and refresh. |
+| [Accounts](./docs/accounts.md) | Add accounts, switch the active one, and understand sign-in and refresh. |
 | [Shortcuts and settings](./docs/shortcuts-and-settings.md) | Look up a key binding or find which Settings tab holds an option. |
-| [The `cora` CLI](./docs/cli.md) | Drive Cora and inspect runs from a terminal. |
+| [Agent session search](./docs/agent-session-search.md) | Start, find and resume sessions, and use Chat. |
 | [MCP tools](./docs/mcp-tools.md) | See which Codara tools an agent gets and what each one does. |
 | [Worktree setup](./docs/worktree-setup.md) | Make every new worktree start with its .env files, dependencies and terminals. |
-| [Whiteboards and review](./docs/whiteboard-review.md) | Understand Cora's project maps and what "Cora reviewed" means. |
+| [Share as link](./docs/share-links.md) | Share a page and control when its link expires. |
 | [Remote access](./docs/remote-access.md) | Pair a phone and understand what a paired device can do. |
+| [Team projects](./docs/team-projects.md) | Connect workspaces to shared documents and an existing memory provider. |
 | [What Codara writes on your machine](./docs/on-your-machine.md) | Audit or undo every file and setting Codara touches. |
-| [Glossary](./docs/glossary.md) | Look up a term: run, worker, loom, pass, Active account, and more. |
+| [The `cora` CLI](./docs/cli.md) | Inspect legacy runs from a terminal. |
+| [Whiteboards and review](./docs/whiteboard-review.md) | Read older project maps and review records. |
+| [Glossary](./docs/glossary.md) | Look up a term such as run, worker, loom or pass. |
 | [Codebase tour](./docs/codebase-tour.md) | Find your way around the code as a new contributor. |
 | [Architecture](./docs/architecture.md) | Understand how the parts fit together and why. |
 | [Tests and scripts](./scripts/README.md) | Run, debug or add a test suite. |
-| [Releasing](./docs/releasing.md) | Ship or recover a release (maintainers). |
+| [Releasing](./docs/releasing.md) | Ship or recover a release as a maintainer. |
 
 `docs/harness-lab/` and `docs/benchmarks/` hold measurement records from
-experiments on Cora's harness. They are evidence, not guides.
+experiments on the earlier Cora harness.
 
 ## Build from source
 
@@ -115,30 +239,34 @@ Code hook script.
 ```sh
 npm install              # also downloads Electron and rebuilds its native modules
 npm run dev              # hot-reloading development build
-npm run typecheck        # node, web and e2e projects
+npm run typecheck        # node, web, e2e and Pi extension projects
 npm test                 # the unit suites (scripts/test-*.{cjs,mjs})
 npm test -- hook         # only suites whose name matches a regex
 npm run test:e2e         # Playwright against a fresh build
 npm run package:linux    # an AppImage for Linux (package:mac, package:win too)
 ```
 
-Before opening a pull request, read [CONTRIBUTING.md](./CONTRIBUTING.md).
-AI agents working in this repository follow [AGENTS.md](./AGENTS.md).
-New to the code? Start with the
-[codebase tour](./docs/codebase-tour.md).
+## Contributing
+
+Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you open a pull request, and
+start with the [codebase tour](./docs/codebase-tour.md) if the code is new to
+you. AI agents working in this repository follow [AGENTS.md](./AGENTS.md).
+
+Please report security problems privately, as described in
+[SECURITY.md](./SECURITY.md).
 
 ## Releases
 
-The `Release` GitHub Actions workflow runs every night at 02:17 UTC. It tests,
-builds and signs everything merged since the last `vX.Y.Z` tag, tags the built
-commit, then publishes the installers and update feeds. A night with nothing
-new is skipped. [docs/releasing.md](./docs/releasing.md) covers version bumps,
-recovery of a failed publication, and the manual fallback.
+The `Release` GitHub Actions workflow runs every night at 02:17 UTC. It tests
+and packages the changes since the last `vX.Y.Z` tag, signs and notarizes the
+macOS app, then tags the built commit and publishes both installers and update
+feeds. A night with nothing
+new is skipped. [Releasing](./docs/releasing.md) covers version bumps, recovery
+of a failed publication, and the manual fallback.
 
 ## License
 
 Codara Studio is open source under the [MIT License](./LICENSE), copyright
 Codara Solutions. Use it, modify it, redistribute it and build on it,
-commercially or otherwise; keep the copyright and permission notice with
-copies of the software. Report security problems as described in
-[SECURITY.md](./SECURITY.md).
+commercially or otherwise. Keep the copyright and permission notice with copies
+of the software.
