@@ -83,8 +83,11 @@ test("a Claude agent on an SSH machine outlives Studio and ends with its pane", 
     expect(await launches(fixture.host)).toEqual([pid]);
     await page.screenshot({ path: join(fixture.root, "..", "codara-remote-agent-reattached.png") });
     await typeInPane(page, paneId, "again");
+    await expect(page.getByRole("status", { name: /^CLAUDE working/ })).toBeVisible({ timeout: 15_000 });
     await expect.poll(() => screen(fixture.host, paneId), { timeout: 20_000 }).toContain("Done: again");
     expect(await screen(fixture.host, paneId)).toContain("Done: hello there");
+    // tmux can show the reply before Studio has observed the end of the turn.
+    await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible({ timeout: 20_000 });
 
     // Closing the pane on purpose ends it.
     await page.locator(`[data-terminal-pane-id="${paneId}"]`).first().hover();
@@ -230,7 +233,8 @@ async function openClaudePane(page: Page): Promise<string> {
   await page.getByRole("tab", { name: /terminals/i }).first().click();
   const before = await paneIds(page);
   await page.getByTitle("Add pane…").first().click();
-  await page.getByRole("menuitem", { name: /Claude agent/i }).click();
+  await page.getByRole("menuitem", { name: "Agent", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Claude Code", exact: true }).click();
   let added = "";
   await expect
     .poll(async () => {

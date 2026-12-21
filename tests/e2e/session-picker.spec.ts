@@ -566,7 +566,8 @@ test("the pane's + menu offers history and stays in its tab; chords keep their s
 
     const openFromPane = async () => {
       await page.getByTitle("Add pane…").first().dispatchEvent("click");
-      await page.getByRole("menu", { name: "Add terminal pane" }).getByText("Claude agent", { exact: true }).click();
+      await page.getByRole("menuitem", { name: "Agent", exact: true }).click();
+      await page.getByRole("menu", { name: "Add terminal pane" }).getByRole("menuitem", { name: "Claude Code", exact: true }).click();
       await expect(row(picker, IDS.rollout)).toBeVisible({ timeout: 30_000 });
       // Keys pressed before the box has focus go to the terminal instead.
       await expect(picker.getByRole("combobox")).toBeFocused();

@@ -1,4 +1,6 @@
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
+import { WorkspaceMenuContext } from "./WorkspaceMenuItems";
+import { WORKSPACE_VIEWS } from "../components/catch-up/workspace-views";
 import type { DockableTabKind, TabId } from "./types";
 import { DOCK_CHROME_H, type FracRect } from "./dockGeometry";
 import { registerDockChromeSlot, unregisterDockChromeSlot } from "./dockChromeSlot";
@@ -25,6 +27,7 @@ const KIND_LABEL: Record<DockableTabKind, string> = {
   editor: "Editor",
   chat: "Chat",
   diff: "Diff",
+  workspace: "Workspace",
   whiteboard: "Whiteboard",
   usage: "Usage",
   automations: "Automations",
@@ -54,6 +57,8 @@ export default function DockedPaneChrome({
   onToggleZoom,
   onClose,
 }: Props) {
+  const tools = useContext(WorkspaceMenuContext);
+  const view = kind === "workspace" && tools?.resolve(contentTabId);
   // Stable callback ref that remembers its element, so unmounting can
   // element-check the unregister (a cell that moved hosts must not clear the
   // slot its replacement band already registered).
@@ -107,7 +112,7 @@ export default function DockedPaneChrome({
         className="spark-eyebrow spark-dock-chrome__label"
         style={{ pointerEvents: "none", fontSize: 10 }}
       >
-        {KIND_LABEL[kind]}
+        {view ? WORKSPACE_VIEWS[view] : KIND_LABEL[kind]}
       </span>
       {/* Toolbar slot: docked content portals its own controls here (see
           dockChromeSlot.tsx), merging what used to be a second stacked bar

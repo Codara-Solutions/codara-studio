@@ -61,7 +61,7 @@ const Markdown = memo(function Markdown({ value }: { value: string }) {
 
 function Play() {
   return <svg width="15" height="15" viewBox="0 0 16 16" stroke="currentColor" fill="none" strokeWidth="1.45" strokeLinejoin="round" aria-hidden>
-    <path d="M4 2l9 6-9 6z" />
+    <path d="M4 2l9 6-9 6z" fill="currentColor" stroke="none" />
   </svg>;
 }
 
@@ -114,6 +114,7 @@ export default function JupyterNotebook({ path, text, background, onChange, onSa
     try {
       const next = changeCells(before, book, index, action);
       if (next === before) return;
+      if ((action !== "code" && action !== "markdown") || index < book.cells.length) kernel.clearTimes();
       setUndo({ before, after: next, index: selected });
       if (action === "markdown" || action === "code") return begin(next, index);
       onChange(next);
@@ -179,7 +180,7 @@ export default function JupyterNotebook({ path, text, background, onChange, onSa
         void save();
       } else find.onKeyDown(event);
     }}>
-    {book && <div className="jp-toolbar" role="group" aria-label="Notebook actions">
+    {book && <div className="jp-toolbar" data-connected={kernel.started || running} role="group" aria-label="Notebook actions">
       {insert(Math.min(selected + 1, book.cells.length))}
       {running
         ? <button className="jp-stop" onClick={() => void kernel.stop()} title="Stop Python and clear variables">Stop</button>
@@ -212,6 +213,7 @@ export default function JupyterNotebook({ path, text, background, onChange, onSa
             const markdown = cell.cell_type === "markdown";
             const active = editing === index && draft.current?.text === text ? draft.current : null;
             const count = typeof cell.execution_count === "number" ? cell.execution_count : " ";
+            const timing = code && kernel.busy !== index && kernel.timing(index);
             return <article className="jp-cell" key={index} data-cell={index} data-selected={selected === index}
               tabIndex={selected === index ? 0 : -1} aria-label={"Cell " + (index + 1)}
               onFocus={() => {
@@ -249,8 +251,15 @@ export default function JupyterNotebook({ path, text, background, onChange, onSa
                   {markdown && (active
                     ? <button onClick={() => focusCell(index)}>Done</button>
                     : <button title="Edit Markdown" onClick={() => begin(text, index)}><PencilIcon /></button>)}
-                  <button disabled={!index} title="Move cell up" onClick={() => change("up", index)}>↑</button>
-                  <button disabled={index === book.cells.length - 1} title="Move cell down" onClick={() => change("down", index)}>↓</button>
+                  {(["up", "down"] as const).map(direction => (
+                    <button key={direction} disabled={direction === "up" ? !index : index === book.cells.length - 1}
+                      title={"Move cell " + direction} onClick={() => change(direction, index)}>
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                        strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                        <path d="M8 14V2M3 7l5-5 5 5" transform={direction === "down" ? "rotate(180 8 8)" : undefined} />
+                      </svg>
+                    </button>
+                  ))}
                   <button title="Duplicate cell" onClick={() => change("duplicate", index)}><CopyIcon size={14} /></button>
                   <button title="Delete cell" onClick={() => change("delete", index)}>
                     <svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -271,6 +280,10 @@ export default function JupyterNotebook({ path, text, background, onChange, onSa
                       onChange(active.text);
                     }} /> : !source ? <button onClick={() => begin(text, index)}>Edit empty cell</button>
                       : markdown ? <Markdown value={source} /> : <Code source={source} language={code ? book.language || "python" : ""} />}
+                  {timing && <div className="jp-timing" title={timing.failed ? "Execution failed" : "Execution completed"}>
+                    <span className={timing.failed ? "jp-error" : ""}>{timing.failed ? "×" : "✓"}</span>
+                    {timing.elapsed < 10 ? "<0.01s" : (timing.elapsed / 1000).toFixed(2) + "s"}
+                  </div>}
                 </div>
                 {code && !!cell.outputs?.length && <div className="jp-outputs" aria-label="Saved output">
                   <button className="jp-clear" disabled={running} onClick={() => clear(index)} title="Clear output" aria-label="Clear output">×</button>

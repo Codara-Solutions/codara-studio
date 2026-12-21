@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import AnchoredMenu from "../components/chat/composer/AnchoredMenu";
+import WorkspaceMenuItems, { WorkspaceToolIcon } from "./WorkspaceMenuItems";
 import "./tab-strip-menus.css";
 import type { ChatTab, Tab, TabGroup, TabGroupColor, TabId, TerminalTab } from "./types";
 import { buildDockIndex, canDockTab, isDockLeaf } from "./dock";
@@ -215,6 +216,7 @@ function TabBar({
     );
   }, []);
   const [pickerOpen, setPickerOpen] = useState(false);
+  useEffect(() => { setPickerOpen(false); }, [workspaceId]);
   const pickerRef = useRef<HTMLButtonElement>(null);
   const launchTip = useTip("Start a session", "chat.new");
   const newTabTip = useTip("New tab");
@@ -1050,8 +1052,8 @@ function TabBar({
         ref={pickerRef}
         type="button"
         className="spark-tabbar-new"
-        onClick={() => setPickerOpen((open) => !open)}
-        {...newTabTip}
+        onClick={() => setPickerOpen(open => !open)}
+        {...(!pickerOpen ? newTabTip : {})}
         aria-label="New tab"
         aria-haspopup="menu"
         aria-expanded={pickerOpen}
@@ -1087,6 +1089,7 @@ function TabBar({
           <span>Browser</span>
           {pickerHints?.preview && <kbd>{pickerHints.preview}</kbd>}
         </button>
+        <WorkspaceMenuItems close={() => setPickerOpen(false)} />
       </AnchoredMenu>
     </div>
   );
@@ -2035,6 +2038,7 @@ function KindIcon({ tab, agents }: { tab: Tab; agents: TabAgents | null }) {
       </span>
     );
   }
+  if (tab.kind === "workspace") return <WorkspaceToolIcon view={tab.tool} />;
   if (tab.kind === "whiteboard") {
     return (
       <span style={{ display: "inline-flex", flex: "0 0 14px", color: "var(--accent-text)" }}>

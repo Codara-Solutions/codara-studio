@@ -103,6 +103,8 @@ export default function PaneChatComposer({
   const rawModel = applied?.model || info?.model;
   const model = (runtime === "pi" || runtime === "omp") && rawModel ? piModelLabel(rawModel) : rawModel;
   const effort = applied ? applied.effort : info?.effort;
+  const contextUsed = info?.contextWindow && info.contextTokens !== undefined
+    ? Math.min(100, 100 * info.contextTokens / info.contextWindow) : null;
 
   useLayoutEffect(() => {
     setMenu(null);
@@ -382,15 +384,16 @@ export default function PaneChatComposer({
         </button>
         {paneControls}
         <button type="button" className="pane-usage-trigger" aria-label="Session details" aria-haspopup="dialog"
-          title="Session details and token counts" disabled={!target} aria-expanded={panel === "usage"}
+          title={contextUsed === null ? "Session details and token counts" : Math.round(contextUsed) + "% of context used · Session details"} disabled={!target} aria-expanded={panel === "usage"}
           onClick={() => { setMenu(null); setPanel(panel === "usage" ? null : "usage"); }}>
           <svg width="15" height="15" viewBox="0 0 16 16" stroke="currentColor" fill="none" aria-hidden="true">
             <circle cx="8" cy="8" r="6" strokeWidth="1.5" opacity=".45"/>
-            {info?.contextWindow && info.contextTokens !== undefined ?
+            {contextUsed !== null ?
               <circle cx="8" cy="8" r="6" strokeWidth="2" transform="rotate(-90 8 8)" pathLength="100"
-                strokeDasharray={Math.min(100, 100 * info.contextTokens / info.contextWindow) + " 100"} /> :
+                strokeDasharray={contextUsed + " 100"} /> :
               <path d="M8 11V7M8 5h.01" strokeLinecap="round" strokeWidth="1.5" />}
           </svg>
+          {contextUsed !== null && <span className="pane-usage-value">{Math.round(contextUsed)}%</span>}
         </button>
         {!selected && !working && delivery !== "message" && <span className="pane-command-action">{action}</span>}
         <button type="button" title={action} aria-label={action}

@@ -87,7 +87,11 @@
 .pane-chat .pane-command-model { min-width: 0; }
 .pane-command-model span { text-overflow: ellipsis; overflow: hidden; }
 .pane-command-model small { color: var(--ink-dim); font-size: 11px; }
-.pane-chat .pane-usage-trigger { display: flex; margin-left: auto; padding: 6px; }
+.pane-chat .pane-usage-trigger { display: flex; align-items: center; flex: none; gap: 5px; margin-left: auto; padding: 6px; }
+.pane-usage-value { font-size: 11px; font-variant-numeric: tabular-nums; }
+@container pane-chat (width < 600px) {
+  .pane-usage-value { display: none; }
+}
 .pane-chat-controls button[aria-expanded="true"] { color: var(--ink); background: var(--hover); }
 .pane-session-menu {
   max-height: min(440px, 60cqh); overflow: auto; overscroll-behavior: contain;

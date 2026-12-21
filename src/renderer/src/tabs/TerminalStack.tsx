@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import WorkspaceMenuItems from "./WorkspaceMenuItems";
 import { isRewinding, subscribeRewindStatus } from "../components/Terminal/codexRewindStatus";
 import { isRemotePath } from "@shared/remote";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
@@ -52,8 +53,10 @@ import type {
 } from "./types";
 import { BackIcon, CloseIcon, DragHandleIcon, LockIcon, PlusIcon, SplitDownIcon, SplitRightIcon, ZoomPaneIcon } from "../components/icons";
 import { workerModelLabel } from "../components/runs/run-format";
-import { RuntimeMark, type BrandRuntime } from "../components/BrandMarks";
-import { agentBrandColor, agentBrandRuntime, agentBrandTone } from "../lib/agent-brand";
+import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
+import SessionAgentMark from "../components/session-search/SessionAgentMark";
+import LaunchViewSwitch from "../components/session-search/LaunchViewSwitch";
+import { agentBrandColor, agentBrandRuntime } from "../lib/agent-brand";
 import { visibleWorkerChip, workerFault } from "./terminalAgentState";
 import {
   TERMINAL_PANE_DRAG_MIME,
@@ -77,12 +80,7 @@ import {
   type TerminalPaneDragState,
 } from "./terminalDrag";
 import {
-  ANTIGRAVITY_LAUNCH_COMMAND,
-  CLAUDE_LAUNCH_COMMAND,
-  CODEX_LAUNCH_COMMAND,
-  GROK_LAUNCH_COMMAND,
-  OMP_LAUNCH_COMMAND,
-  PI_LAUNCH_COMMAND,
+  SESSION_LAUNCHERS,
   workerSessionsRuntime,
 } from "../workers/launch-commands";
 import { offerWorkerSessions } from "../components/session-search/sessionSearchStore";
@@ -2613,7 +2611,7 @@ function PaneToolbar({
     }
   }, [visible]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!menuOpen) {
       setMenuPosition(null);
       return;
@@ -2621,7 +2619,7 @@ function PaneToolbar({
     const updatePosition = () => {
       const anchor = plusRef.current?.getBoundingClientRect();
       if (!anchor) return;
-      const menuWidth = menuRef.current?.offsetWidth ?? 238;
+      const menuWidth = menuRef.current?.offsetWidth ?? 198;
       const menuHeight = menuRef.current?.offsetHeight ?? 140;
       const gap = 6;
       const margin = 8;
@@ -2666,7 +2664,7 @@ function PaneToolbar({
       if (e.key !== "Escape") return;
       if (menuOpen) {
         setMenuOpen(false);
-        if (moreOpen) plusRef.current?.focus();
+        plusRef.current?.focus();
       } else {
         setMoreOpen(false);
         moreRef.current?.focus();
@@ -2779,6 +2777,8 @@ function PaneToolbar({
         {menuOpen && menuPosition && createPortal(
           <AddPaneMenu
             ref={menuRef}
+            source={dragPayload}
+            close={() => setMenuOpen(false)}
             position={menuPosition}
             paneCwd={paneCwd}
             onPick={(command, cwd) => {
@@ -2868,275 +2868,106 @@ export function PaneDragHandle({ payload }: { payload: TerminalPaneDragPayload }
   );
 }
 
-type AddPaneKind = "shell" | BrandRuntime;
-
-// Polished popover anchored to the toolbar's + button. The shell entry is the
-// default smart-add behavior (split the most spacious leaf); the worker
-// entries do the same split but seed the new leaf with an `autorun` so the
-// shell starts a new session of that agent once its prompt is ready.
 const AddPaneMenu = React.forwardRef<
   HTMLDivElement,
   {
     onPick: (command: string | undefined, cwd?: string) => void;
+    close(): void;
+    source: TerminalPaneDragPayload;
     position: { top: number; left: number };
     paneCwd?: string;
   }
->(function AddPaneMenu({ onPick, position, paneCwd }, ref) {
-  const items: Array<{
-    kind: AddPaneKind;
-    title: string;
-    hint: string;
-    command?: string;
-    accent: AddPaneKind;
-    glyph: React.ReactNode;
-  }> = [
-    {
-      kind: "shell",
-      title: "New shell",
-      hint: "default",
-      accent: "shell",
-      glyph: <PlusIcon size={11} />,
-    },
-    {
-      kind: "claude",
-      title: "Claude agent",
-      hint: "agent",
-      command: CLAUDE_LAUNCH_COMMAND,
-      accent: "claude",
-      glyph: <RuntimeGlyph runtime="claude" />,
-    },
-    {
-      kind: "codex",
-      title: "Codex agent",
-      hint: "agent",
-      command: CODEX_LAUNCH_COMMAND,
-      accent: "codex",
-      glyph: <RuntimeGlyph runtime="codex" />,
-    },
-    {
-      kind: "grok",
-      title: "Grok agent",
-      hint: "agent",
-      command: GROK_LAUNCH_COMMAND,
-      accent: "grok",
-      glyph: <RuntimeGlyph runtime="grok" />,
-    },
-    {
-      kind: "pi",
-      title: "Pi agent",
-      hint: "agent",
-      command: PI_LAUNCH_COMMAND,
-      accent: "pi",
-      glyph: <RuntimeGlyph runtime="pi" />,
-    },
-    {
-      kind: "omp",
-      title: "Oh My Pi agent",
-      hint: "agent",
-      command: OMP_LAUNCH_COMMAND,
-      accent: "omp",
-      glyph: <RuntimeGlyph runtime="omp" />,
-    },
-    {
-      kind: "antigravity",
-      title: "Antigravity agent",
-      hint: "agent",
-      command: ANTIGRAVITY_LAUNCH_COMMAND,
-      accent: "antigravity",
-      glyph: <RuntimeGlyph runtime="antigravity" />,
-    },
-  ];
+>(function AddPaneMenu({ onPick, close, position, paneCwd, source }, ref) {
+  const [choosing, setChoosing] = useState(false);
+  const agentButton = useRef<HTMLButtonElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (choosing) (grid.current?.querySelector<HTMLButtonElement>("button:enabled") ?? back.current)?.focus();
+    else agentButton.current?.focus();
+  }, [choosing]);
 
+  const launchRows = (pick?: () => void, detail?: string, disabled = true) => <>
+    <button type="button" className="spark-menu-item" role="menuitem" disabled={disabled}
+      title={detail} onClick={pick}>
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+        strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="m2 3 5 5-5 5m6 0h6" />
+      </svg>
+      <span>New shell</span>
+    </button>
+    <button type="button" ref={agentButton} disabled={!pick} className="spark-menu-item" role="menuitem"
+      onKeyDown={event => { if (event.key === "ArrowRight") setChoosing(true); }}
+      onClick={() => setChoosing(true)}>
+      <svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor"
+        strokeWidth="1.5" strokeLinecap="round" aria-hidden>
+        <rect x="2" y="5" width="14" height="10" rx="3" /><path d="M9 2v3M6.5 9v2M11.5 9v2" />
+      </svg>
+      <span>Agent</span><span aria-hidden style={{ marginLeft: "auto" }}>›</span>
+    </button>
+  </>;
+  const pending = choosing ? null : launchRows();
   return (
-    // The single popover language: .spark-menu (--panel-2 face, 9px radius, 1px
-    // --rule border, --shadow-2). Opaque on the tint ramp — no backdrop blur,
-    // since menus are solid surfaces, not floating-over-live chrome.
     <div
       ref={ref}
       role="menu"
+      onKeyDown={event => {
+        if (event.key === "Escape" && choosing && !(event.target instanceof HTMLInputElement)) {
+          event.stopPropagation();
+          setChoosing(false);
+        }
+      }}
       aria-label="Add terminal pane"
-      className="spark-menu"
+      className="spark-menu tab-strip-menu"
       style={{
         position: "fixed",
         top: position.top,
         left: position.left,
         zIndex: 50,
-        minWidth: 238,
+        minWidth: choosing ? "min(304px, 100vw - 16px)" : 198,
         maxHeight: "calc(100vh - 16px)",
         overflowY: "auto",
       }}
     >
-      <React.Suspense fallback={null}>
-        <WhereLaunch key={paneCwd} paneCwd={paneCwd} onPick={onPick}>
-          {({ available, disabled, detail, pick }) => (
-            <div style={{ display: "grid", gap: 1 }}>
-              {items.filter(({ kind }) => kind === "shell" || available.includes(kind)).map((item) => (
-                <AddPaneMenuItem
-                  key={item.kind}
-                  title={item.title}
-                  hint={item.hint}
-                  command={item.command}
-                  detail={detail(item.kind)}
-                  accent={item.accent}
-                  glyph={item.glyph}
-                  disabled={disabled}
-                  onClick={() => pick(item.command)}
-                />
-              ))}
-            </div>
-          )}
+      <React.Suspense fallback={pending}>
+        <WhereLaunch pending={pending} key={paneCwd} paneCwd={paneCwd} onPick={onPick}>
+          {({ available, loadingAgents, remote, disabled, detail, pick }) => {
+            const agents = SESSION_LAUNCHERS.filter(([id]) => available.includes(id));
+            if (!choosing) return launchRows(() => pick(), detail("shell"), disabled);
+            return <div className="pane-agent-picker">
+              <div className="pane-agent-heading">
+                <button ref={back} type="button" className="spark-menu-item" role="menuitem"
+                  aria-label="Back to Add pane" onClick={() => setChoosing(false)}>
+                  <span aria-hidden>‹</span> Agent
+                </button>
+                {!remote && <LaunchViewSwitch />}
+              </div>
+              <div ref={grid} className="pane-agent-grid" onKeyDown={event => {
+                const delta = { ArrowRight: 1, ArrowLeft: -1, ArrowUp: -3, ArrowDown: 3 }[event.key];
+                if (!delta) return;
+                event.preventDefault();
+                const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button"));
+                const next = buttons.indexOf(event.target as HTMLButtonElement) + delta;
+                if (next < 0) back.current?.focus();
+                else buttons[next]?.focus();
+              }}>
+                {agents.map(([id, command]) => (
+                  <button type="button" role="menuitem" key={id} className="spark-menu-item" disabled={disabled}
+                    title={detail(id)} onClick={() => pick(command)}>
+                    <SessionAgentMark agent={id} size={20} />
+                    {AGENT_CLI_LABELS[id]}
+                  </button>
+                ))}
+              </div>
+              {!agents.length && <div role="status">{loadingAgents ? "Loading agents…" : "No agents available here."}</div>}
+            </div>;
+          }}
         </WhereLaunch>
       </React.Suspense>
+      {!choosing && <WorkspaceMenuItems source={source} close={close} />}
     </div>
   );
 });
-
-function AddPaneMenuItem({
-  title,
-  hint,
-  command,
-  detail: detailOverride,
-  glyph,
-  accent,
-  disabled,
-  onClick,
-}: {
-  title: string;
-  hint: string;
-  command?: string;
-  detail?: string;
-  glyph: React.ReactNode;
-  accent: AddPaneKind;
-  disabled: boolean;
-  onClick: () => void;
-}) {
-  const [hover, setHover] = useState(false);
-  const [focus, setFocus] = useState(false);
-  const active = hover || focus;
-  const tone = menuItemTone(accent);
-  const detail = detailOverride ?? command ?? "current workspace";
-  return (
-    // .spark-menu-item supplies the shared 5px radius, --hover (ink-5%) hover
-    // fill, press beat, and the global :focus-visible accent ring; the inline
-    // style only re-shapes it into the richer glyph/title/detail grid. Keyboard
-    // focus also lights the --hover fill so focused and hovered rows read alike.
-    <button
-      type="button"
-      role="menuitem"
-      className="spark-menu-item"
-      disabled={disabled}
-      onClick={onClick}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-      onFocus={() => setFocus(true)}
-      onBlur={() => setFocus(false)}
-      style={{
-        textAlign: "left",
-        ...(focus ? { background: "var(--hover)" } : null),
-        padding: "6px 7px",
-        cursor: "default",
-        display: "grid",
-        gridTemplateColumns: "22px minmax(0, 1fr) auto",
-        gap: 8,
-        minHeight: 36,
-      }}
-    >
-      <span
-        aria-hidden
-        style={{
-          width: 22,
-          height: 22,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          // Swatch radius on the control rung (5px), nesting concentrically
-          // inside the 9px menu.
-          borderRadius: "var(--radius-control, 5px)",
-          background: tone.background,
-          color: tone.color,
-          border: `1px solid ${tone.border}`,
-        }}
-      >
-        {glyph}
-      </span>
-      <span style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-        <span
-          style={{
-            display: "flex",
-            alignItems: "baseline",
-            gap: 6,
-            minWidth: 0,
-          }}
-        >
-          <span
-            style={{
-              fontSize: 13,
-              fontWeight: 600,
-              lineHeight: 1.15,
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {title}
-          </span>
-          <span
-            style={{
-              color: "var(--muted)",
-              fontSize: 10,
-              fontWeight: 600,
-              lineHeight: 1,
-              textTransform: "uppercase",
-              flex: "0 0 auto",
-            }}
-          >
-            {hint}
-          </span>
-        </span>
-        <span
-          style={{
-            fontSize: 10,
-            color: "var(--muted)",
-            fontFamily: command ? "var(--font-mono)" : "var(--font-sans)",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-            marginTop: 1,
-          }}
-        >
-          {detail}
-        </span>
-      </span>
-      <span
-        aria-hidden
-        style={{
-          color: active ? "var(--ink-dim)" : "var(--muted-2)",
-          fontFamily: "var(--font-mono)",
-          fontSize: 12,
-          lineHeight: 1,
-        }}
-      >
-        &gt;
-      </span>
-    </button>
-  );
-}
-
-function menuItemTone(accent: AddPaneKind): {
-  color: string;
-  background: string;
-  border: string;
-} {
-  return agentBrandTone(accent);
-}
-
-function RuntimeGlyph({ runtime }: { runtime: BrandRuntime }) {
-  return (
-    <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
-      <RuntimeMark runtime={runtime} size={13} />
-    </span>
-  );
-}
 
 // Built on .spark-icon-btn so every pane-chrome glyph shares the app's
 // transparent-rest / ink-9%-hover / ink-13%-press / accent-active idiom plus

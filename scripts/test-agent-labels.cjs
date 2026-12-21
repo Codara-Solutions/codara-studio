@@ -27,7 +27,10 @@ const pickerStart = tabBar.indexOf('ariaLabel="New tab"');
 assert.ok(pickerStart > 0, "the tab strip's + menu is gone from TabBar.tsx");
 const picker = tabBar.slice(pickerStart, tabBar.indexOf("</AnchoredMenu>", pickerStart));
 const rows = [...picker.matchAll(/role="menuitem" aria-label="([^"]+)"/g)].map((m) => m[1]);
-assert.deepEqual(rows, ["Terminal", "Browser"], "the tab strip's + menu is for workspace tabs");
+assert.deepEqual(rows, ["Terminal", "Browser"], "terminal and browser stay first, separate from agent launchers");
+assert.doesNotMatch(picker, /New file|FILE_CHOICES/);
+assert.match(picker, /<WorkspaceMenuItems /);
+assert.match(read("src/renderer/src/tabs/TerminalStack.tsx"), /<WorkspaceMenuItems /);
 assert.match(tabBar, /aria-label="New session"/);
 const launcher = read("src/renderer/src/components/session-search/SessionLauncher.tsx");
 assert.match(launcher, /SESSION_LAUNCHERS\.filter/);
@@ -44,21 +47,12 @@ for (const [runtime, command] of SESSION_LAUNCHERS) {
 }
 
 // ── A pane's + menu ────────────────────────────────────────────────────────
-const addPane = terminalStack.slice(terminalStack.indexOf("kind: AddPaneKind;"), terminalStack.indexOf('aria-label="Add terminal pane"'));
-const paneRows = [...addPane.matchAll(/title: "([^"]+)",\s*hint: "([^"]+)"/g)].map((m) => [m[1], m[2]]);
-assert.deepEqual(
-  paneRows,
-  [
-    ["New shell", "default"],
-    ["Claude agent", "agent"],
-    ["Codex agent", "agent"],
-    ["Grok agent", "agent"],
-    ["Pi agent", "agent"],
-    ["Oh My Pi agent", "agent"],
-    ["Antigravity agent", "agent"],
-  ],
-  "the pane's + menu rows",
-);
+const addPane = terminalStack.slice(terminalStack.indexOf("function AddPaneMenu("), terminalStack.indexOf("</WhereLaunch>"));
+assert.match(addPane, /New shell/);
+assert.match(addPane, /<span>Agent<\/span>/);
+assert.match(addPane, /SESSION_LAUNCHERS\.filter/);
+assert.match(addPane, /<LaunchViewSwitch/);
+assert.doesNotMatch(addPane, /_LAUNCH_COMMAND|--yolo|--dangerously/);
 
 // ── Commands: labels and group (the ids are stored keybindings: unchanged) ─
 const runtimes = ["Claude", "Codex", "Grok", "Pi"];

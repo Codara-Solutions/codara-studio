@@ -11,18 +11,21 @@ import {
 import "./where.css";
 
 interface Props {
+  pending?: ReactNode;
   paneCwd?: string;
   initialHost?: string;
   onPick: (command?: string, cwd?: string) => void;
   children: (props: {
     available: readonly AgentCliToolId[];
+    loadingAgents: boolean;
+    remote: boolean;
     disabled: boolean;
     detail: (tool: AgentCliToolId | "shell") => string | undefined;
     pick: (command?: string) => void;
   }) => ReactNode;
 }
 
-export default function WhereLaunch({ paneCwd, initialHost, onPick, children }: Props) {
+export default function WhereLaunch({ pending, paneCwd, initialHost, onPick, children }: Props) {
   const { workspaces, activeWorkspaceId } = getAgentBoardSources();
   const here = paneCwd || workspaces.find((w) => w.id === activeWorkspaceId)?.cwd || "";
   const source = workspaces.map((w) => w.cwd)
@@ -145,11 +148,12 @@ export default function WhereLaunch({ paneCwd, initialHost, onPick, children }: 
     }
   };
   const retry = <button type="button" className="spark-btn" onClick={() => setRefresh(refresh + 1)}>Refresh</button>;
+  if (!machines && !problem && pending !== undefined) return pending;
   if (!machines) return <div className="where-launch">{problem || "Checking machines…"}{problem && retry}</div>;
   const remotes = machines.filter((m) => m.kind !== "local");
   const choices = whereChoicesFrom(remotes, remotes, here);
   if (!choices.length && !routes.pin && host === null && !machineId(here)) return children({
-    available: installed ?? [], disabled: false, detail: () => undefined, pick: (command) => onPick(command, here || undefined),
+    available: installed ?? [], loadingAgents: installed === null, remote: false, disabled: false, detail: () => undefined, pick: (command) => onPick(command, here || undefined),
   });
   if (!choices.length) choices.push({ id: "here", label: "This computer", hostId: null });
   if (host && !choices.some((choice) => choice.hostId === host)) {
@@ -220,7 +224,7 @@ export default function WhereLaunch({ paneCwd, initialHost, onPick, children }: 
           </>
         )}
       </div>
-      {!browse && children({ available, disabled, pick,
+      {!browse && children({ available, loadingAgents: !host && installed === null, remote: !!host, disabled, pick,
         detail: (id) => host ? `on ${host}` + (id === "shell" ? "" :
           stats?.loginHints?.includes(binary(id)) ? " · Login found" : " · Login unverified") : undefined })}
     </>

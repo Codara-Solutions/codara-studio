@@ -502,8 +502,11 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     const files = chat.locator(".chat-changes");
     await expect(files).toContainText("2 changed files");
     await expect(files).toContainText("+9−3");
+    await expect(steps.last().locator("summary .chat-turn-time")).toBeVisible();
+    await expect(steps.locator(".chat-turn-time")).toHaveCount(1);
     await expect(chat.getByText("Waiting for the turn to finish.")).toBeHidden();
     await expect(files).toBeVisible();
+    if (SHOTS) await chat.screenshot({ path: join(SHOTS, "reader-reply.png"), scale: "css" });
     const linkMenu = page.getByRole("menu", { name: "Link actions" });
     const chatLink = chat.getByRole("link", { name: "Preview", exact: true });
     await chatLink.click();
@@ -698,6 +701,7 @@ test("Chat groups private commands, shows context compaction and opens distinct 
     await expect(work.getByText("Review changes")).toBeVisible();
     expect(await work.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await checkStatus();
+    expect(await commandRow.locator(".chat-step-text").evaluate(el => el.clientWidth)).toBeGreaterThan(200);
     if (SHOTS) await chat.screenshot({ path: join(SHOTS, "narrow-activity.png"), scale: "css" });
     await commandRow.click();
     await checkStatus();
@@ -715,6 +719,12 @@ test("Chat groups private commands, shows context compaction and opens distinct 
     await expect(chat.getByText(instruction)).toBeVisible();
     await expect(chat.locator(".chat-work + article + article")).toContainText(followup);
     await expect(chat).not.toContainText("Private stop hook feedback");
+    await expect(work.locator("summary .chat-step-error")).toHaveText("1 failed");
+    await chat.evaluate(el => { el.style.width = "280px"; });
+    const summary = work.locator("summary");
+    expect(await summary.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await expect(summary.locator(".chat-step-error")).toBeVisible();
+    if (SHOTS) await chat.screenshot({ path: join(SHOTS, "reader-narrow.png"), scale: "css" });
   } finally {
     await app.close();
     await rm(root, { recursive: true, force: true });
@@ -1117,6 +1127,10 @@ test("Chat keeps its draft across view switches and shares the session transcrip
     await expect(add).toHaveAttribute("aria-expanded", "true");
     await expect(toolbar).toHaveCSS("opacity", "1");
     await page.keyboard.press("Escape");
+    await expect(add).not.toHaveAttribute("aria-expanded", "true");
+    await expect(add).toBeFocused();
+    await expect(toolbar).toHaveCSS("opacity", "1");
+    await add.blur();
     await faded();
     await add.focus();
     await page.keyboard.press("Tab");
@@ -1204,10 +1218,11 @@ test("Chat keeps its draft across view switches and shares the session transcrip
       await page.setViewportSize({ width, height: 850 });
       await expect(reply).toBeVisible();
       const bounds = await chat.evaluate((body) => ({
+        available: body.parentElement!.clientWidth,
         width: body.clientWidth, overflow: body.scrollWidth - body.clientWidth,
         prompt: body.querySelector(".pane-chat-prompt")!.getBoundingClientRect().width,
       }));
-      expect(bounds.width).toBeLessThanOrEqual(760);
+      expect(bounds.width).toBe(Math.min(860, bounds.available - 32));
       expect(bounds.prompt).toBeLessThanOrEqual(bounds.width * 0.8 + 1);
       expect(bounds.overflow).toBeLessThanOrEqual(1);
     }

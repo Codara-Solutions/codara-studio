@@ -4,7 +4,16 @@ import { sessionResults, type SessionResult } from "@shared/session-results";
 export const WORKSPACE_VIEWS = { catchUp: "Catch-up", board: "Board", notebook: "Notebook", results: "Results" };
 export type WorkspaceView = keyof typeof WORKSPACE_VIEWS;
 
-const viewKey = (workspaceId: string) => "codara.workspaceView:v1:" + workspaceId;
+const viewKey = (workspaceId: string) => "codara.workspaceDock:v1:" + workspaceId;
+const listeners = new Set<(id: string, view: WorkspaceView) => void>();
+
+export function watchWorkspaceView(id: string, change: (view: WorkspaceView) => void) {
+  const listener = (workspaceId: string, view: WorkspaceView) => {
+    if (workspaceId === id) change(view);
+  };
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
 
 export function readWorkspaceView(workspaceId: string): WorkspaceView {
   try {
@@ -22,6 +31,7 @@ export function saveWorkspaceView(workspaceId: string, view: WorkspaceView) {
   } catch {
     // The selection still works until the workspace is closed.
   }
+  for (const listener of listeners) listener(workspaceId, view);
 }
 
 export function paneResults(pane: CatchUpPane | null) {
