@@ -60,6 +60,8 @@ export interface ReviewDiffFile {
   additions: number;
   deletions: number;
   binary: boolean;
+  /** Identity of the complete change. Absent for unavailable or partial diffs. */
+  fingerprint?: string;
   /** The file's unified diff, file header included. Absent while deferred. */
   lines?: ReviewDiffLine[];
   /**
@@ -94,6 +96,8 @@ export interface ReviewDiff {
   isRepo: boolean;
   /** The repository's top folder; file paths are relative to it. */
   root?: string;
+  /** Full branch ref, or the commit when HEAD is detached. */
+  reviewRef?: string;
   /** What the diff compares against: "HEAD", a base branch, or null when there is no commit yet. */
   base: string | null;
   /** The commit the base branch and HEAD share, short form (mode "base"). */

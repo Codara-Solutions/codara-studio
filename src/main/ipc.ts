@@ -5,6 +5,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { homedir, tmpdir } from "node:os";
 import { isSecretFileOnDisk } from "./secret-file-check";
+import { readSqlitePreview } from "./sqlite-preview";
 import { kernelPath } from "./open-file";
 import { listShells, defaultShell } from "./shells";
 import { createFile, createFolder, deleteFile, deleteToStash, importEntries, listDir, listFiles, moveEntries, purgeDeleteStash, readFileBytes, readFileEx, readTextFile, readTextFileTail, renameFile, statFile, undoDeleteFromStash, writeTextFile } from "./fs-tree";
@@ -1852,6 +1853,11 @@ export function registerIpc(): void {
       return statFile(path);
     },
   );
+
+  handle("fs:sqlitePreview", async (_e, path: string, table?: string) => {
+    await assertAllowedReadPathResolved(path);
+    return readSqlitePreview(path, table);
+  });
 
   handle("fs:readFileBytes", async (_e, path: string): Promise<Uint8Array> => {
     await assertAllowedReadPathResolved(path);

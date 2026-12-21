@@ -109,8 +109,82 @@
   min-height: 0;
   display: flex;
 }
+.rv-progress,
+.rv-progress__summary,
+.rv-progress__filters,
+.rv-mark {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+.rv-progress {
+  padding: 5px 10px;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.rv-progress__filters {
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.rv-progress__filters .rv-chip-btn:not([aria-pressed="true"]) {
+  border-color: transparent;
+}
+.rv-progress__filters .rv-count {
+  background: var(--hover);
+  color: inherit;
+}
+.rv-progress__summary progress {
+  appearance: none;
+  width: 52px;
+  height: 4px;
+}
+.rv-progress__summary progress::-webkit-progress-bar {
+  background: var(--rule);
+  border-radius: 2px;
+}
+.rv-progress__summary progress::-webkit-progress-value {
+  background: var(--ok);
+  border-radius: 2px;
+}
+.rv-mark {
+  flex: none;
+  height: 26px;
+  padding: 0 4px;
+  border-radius: var(--radius-control);
+}
+@container (min-width: 511px) {
+  .rv-mark {
+    min-width: 106px;
+  }
+}
+.rv-mark:hover {
+  background: var(--hover);
+}
+.rv-mark:has(:focus-visible) {
+  box-shadow: var(--focus-ring);
+}
+.rv-mark input {
+  margin: 0;
+  accent-color: var(--ok);
+}
+.rv-mark[data-state="reviewed"] {
+  color: var(--ok);
+}
+.rv-mark[data-state="changed"] {
+  color: var(--warn);
+}
+.rv-mark:has(:disabled) {
+  color: var(--muted);
+}
+.rv-filter-empty {
+  flex: 1;
+}
 .rv-list {
   position: relative;
+  container-type: inline-size;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
@@ -190,9 +264,19 @@
 }
 .rv-file__name {
   font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
+@container (max-width: 510px) {
+  .rv-mark:not([data-state="changed"]) span,
+  .rv-file__dir {
+    display: none;
+  }
+}
 .rv-file__dir {
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -247,6 +331,12 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
+}
+@container (max-width: 410px) {
+  .rv-file__stats,
+  .rv-badge {
+    display: none;
+  }
 }
 
 /* Diff lines. */

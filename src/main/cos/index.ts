@@ -10,7 +10,8 @@ import * as os from "node:os";
 import { join } from "node:path";
 import { app, webContents } from "electron";
 
-import type { TaskSummary, TaskSummaryChange } from "@shared/cos-tasks";
+import type { BoardChange, TaskSummary, TaskSummaryChange } from "@shared/cos-tasks";
+import { changeBoard, readBoard } from "./board";
 import { WORKFLOW_DEFAULTS } from "@shared/workflow";
 import { resolveBundledResourcePath } from "../bundled-resources";
 import { codaraHome } from "../codara-home";
@@ -191,6 +192,8 @@ async function resumeInterruptedVerifies(): Promise<void> {
 export function registerCosTasksIpc(handle: IpcHandle): void {
   taskStore();
   handle("cosTasks:summaries", (): Promise<Record<string, TaskSummary>> => summaries());
+  handle("cosTasks:board", (_event, workspaceId: string) => readBoard(workspaceId));
+  handle("cosTasks:changeBoard", (_event, workspaceId: string, change: BoardChange) => changeBoard(workspaceId, change));
   // The user's click under the workspace in the rail (the trusted main
   // window; no agent tool reaches it). Only the URL the rail showed, while it
   // is still the one waiting, is recorded.

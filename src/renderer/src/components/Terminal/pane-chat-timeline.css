@@ -35,7 +35,7 @@
 .chat-work-list { max-height: min(320px, 42cqh); overflow-y: auto; scrollbar-gutter: stable; }
 .chat-work-list .chat-step-title, .chat-work-list .chat-step-label { padding-inline: 0; }
 .chat-work-fold > summary:focus-visible { outline: 1px solid var(--ink-dim); outline-offset: 3px; border-radius: 4px; }
-.pane-chat .chat-step-title, .chat-step-label, .chat-step-current, .chat-step-message, .chat-task {
+.pane-chat .chat-step-title, .chat-step-label, .chat-step-current, .chat-task {
   display: flex; align-items: center; gap: 8px; padding: 5px 6px; min-height: 31px; min-width: 0;
   text-align: left; font: inherit; overflow-wrap: anywhere;
 }
@@ -43,12 +43,6 @@
 .chat-step-title[aria-expanded=true] .chat-step-text { white-space: pre-wrap; }
 .chat-step-count, .chat-step-running { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink); }
 .chat-work svg, .chat-task svg { flex: none; }
-.chat-step-message { align-items: flex-start; }
-.chat-step-message > svg { margin-top: 3px; }
-.chat-step-message .cora-markdown, .chat-step-message article { font: inherit; color: inherit; }
-.chat-step-message article { flex: 1; }
-.pane-chat .chat-step-message .pane-chat-author { inset: 0 0 auto auto; background: var(--bg); }
-.chat-step-message .pane-chat-author time { display: none; }
 .chat-work + article { margin-top: -5px; }
 .pane-chat-body > article:has(+ .chat-work) { margin-bottom: -6px; }
 .chat-step-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -180,7 +180,7 @@ export default function FilePreview({
       kind === "pdf" ||
       kind === "docx" ||
       kind === "pptx" ||
-      kind === "spreadsheet")
+      kind === "spreadsheet" || kind === "sqlite")
   ) {
     return (
       <div style={hostStyle}>
@@ -301,7 +301,7 @@ export default function FilePreview({
     );
   }
 
-  if (kind === "spreadsheet") {
+  if (kind === "spreadsheet" || kind === "sqlite") {
     return (
       <div style={{ ...hostStyle, overflow: "hidden" }}>
         <Suspense
@@ -311,7 +311,7 @@ export default function FilePreview({
             </div>
           }
         >
-          <SpreadsheetPreview key={path} path={path} mtimeMs={stat?.mtimeMs ?? 0} />
+          <SpreadsheetPreview key={path} path={path} sqlite={kind === "sqlite"} mtimeMs={stat?.mtimeMs ?? 0} />
         </Suspense>
       </div>
     );

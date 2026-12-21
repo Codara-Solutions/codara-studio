@@ -190,6 +190,16 @@ async function main() {
     await openView();
     await expect(listRow('Columns')).toHaveAccessibleName('Columns, 5 of 6');
     await closeView();
+    await page.getByLabel('Filter column').selectOption('3');
+    await page.getByLabel('Filter condition').selectOption('>');
+    await page.getByLabel('Filter value').fill('420500');
+    await expect(page.locator('.csv-footer')).toContainText('1 of 2,400 rows match');
+    await page.getByRole('button', { name: 'Summary', exact: true }).click();
+    await expect(page.locator('.table-summary')).toContainText('mean 420,665');
+    await page.getByLabel('Summary column').selectOption('4');
+    await expect(page.locator('.table-frequencies')).toContainText('Europe');
+    await page.getByRole('button', { name: 'Summary', exact: true }).click();
+    await page.getByRole('button', { name: 'Clear filter' }).click();
     await page.getByRole('textbox', { name: 'Search CSV' }).fill('Amara');
     await expect(page.locator('.csv-footer')).toContainText('400 of 2,400 rows match');
     await run('Show all columns');
@@ -398,6 +408,10 @@ async function main() {
               watchPreviewFile: async () => {},
               unwatchPreviewFile: async () => {},
               readFileBytes: async () => new Uint8Array(),
+              sqlitePreview: async (_, name) => ({
+                tables: ["cities", "totals"], active: name ? 1 : 0,
+                rows: name ? [["count"], ["3"]] : [["name"], ["Boston"], ["Berlin"], ["Cork"]],
+              }),
               readEx: async (path) => ({ kind: "text", path, content: window.diskText, size: window.diskText.length, mtimeMs: 1 }),
               isSecretFile: async () => false,
               onChanged: () => () => {},
@@ -509,6 +523,18 @@ async function main() {
       window.switchPath('/workspace/applications.xlsx');
     }, note);
     const surface = page.locator('.sheet-reader');
+    await page.getByLabel('Filter value').fill('Software');
+    await expect(surface.locator('tbody tr')).toHaveCount(3);
+    const sortName = surface.getByRole('button', { name: 'Sort by Name' });
+    await sortName.click();
+    await sortName.click();
+    await surface.locator('tbody tr').nth(1).locator('td').nth(1).click();
+    await expect(surface.locator('.sheet-value')).toHaveText('Eli Ruiz');
+    await expect(surface.locator('.sheet-inspector strong')).toHaveText('B5');
+    await page.keyboard.press('ArrowDown');
+    await expect(surface.locator('.sheet-inspector strong')).toHaveText('B4');
+    await sortName.click();
+    await page.getByRole('button', { name: 'Clear filter' }).click();
     const notes = surface.locator('[data-cell="3:3"]');
     await notes.click();
     await expect(surface.locator('.sheet-inspector strong')).toHaveText('D4');
@@ -597,6 +623,17 @@ async function main() {
     await surface.getByRole('button', { name: 'Close cell inspector' }).click();
     await expect(surface).toBeFocused();
     await expect(surface.locator('.sheet-value')).toHaveCount(0);
+    await page.evaluate(() => window.switchPath('/workspace/example.sqlite'));
+    await expect(surface).toContainText('Boston');
+    await page.getByLabel('Filter value').fill('B');
+    await expect(surface).not.toContainText('Cork');
+    await page.getByRole('button', { name: 'Summary', exact: true }).click();
+    await expect(page.locator('.table-summary')).toContainText('2 distinct');
+    if (screenshots) await page.screenshot({ path: path.join(screenshots, 'sqlite-summary.png') });
+    await page.getByLabel('SQLite table').selectOption('1');
+    await expect(surface.locator('[data-cell="1:0"]')).toHaveText('3');
+    await expect(page.getByLabel('Filter value')).toHaveValue('');
+    await expect(page.locator('.table-summary')).toHaveCount(0);
     await page.evaluate(() => {
       window.diskText = '# Interview schedule\n\nEach interview starts with a short introduction and a walkthrough of a recent project.\n\n> Allow 15 minutes between sessions to compare notes.\n\n## Review\n\n- Check the application\n- Record feedback in the team workbook';
       window.switchPath('/workspace/notes.md');

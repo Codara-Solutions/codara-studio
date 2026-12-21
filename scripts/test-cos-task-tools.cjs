@@ -21,6 +21,7 @@ async function load() {
     stdin: {
       contents: [
         `export { cosTaskTools } from "./cos-tasks";`,
+        `export { changeBoard, readBoard } from "../cos/board";`,
         `export { PreviewToolParamsError } from "./types";`,
         `export { provideCosService } from "../cos/service";`,
         `export { createTaskStore } from "../cos/task-store";`,
@@ -139,6 +140,31 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "codara-cos-tools-"));
   assert.deepEqual((await call("task.list", { state: "needs_you" })).tasks.map((task) => task.id), ["T2"]);
   assert.deepEqual((await call("task.list", { state: "ready" })).inbox, [], "a state filter other than inbox lists no inbox items");
   await refused(call("task.list", { state: "finished" }), /not a task state/);
+
+  const board = await m.readBoard("ws-pane");
+  assert.deepEqual(board.tasks.map(task => task.id), ["T1", "T2"]);
+  assert.equal(board.tasks[0].assignee.branch, "cora/x");
+  assert.deepEqual(board.inbox.map(item => item.id), ["I1"]);
+  await assert.rejects(m.readBoard("ws-gone"), /no longer available/);
+  await assert.rejects(m.readBoard("../ws-pane"), /no longer available/);
+
+  await m.changeBoard("ws-pane", { action: "add", title: "Check preview", doneWhen: "Opens", fromInbox: "I1" });
+  await m.changeBoard("ws-pane", { action: "add", title: "From the rail", doneWhen: "Ready", state: "done" });
+  const shared = await call("task.list", {});
+  assert.deepEqual(shared.inbox, []);
+  assert.equal(shared.tasks.at(-1).state, "ready");
+  assert.equal(shared.tasks.at(-1).source.kind, "you");
+  assert.deepEqual((await m.readBoard("ws-run")).tasks.map(task => task.title), ["Run task"]);
+  const move = (from, to) => m.changeBoard("ws-pane", { action: "move", id: "T4", from, to });
+  await move("ready", "inbox");
+  assert.equal((await call("task.list", {})).tasks.at(-1).state, "inbox");
+  await move("inbox", "ready");
+  await assert.rejects(move("ready", "done"), /Unsupported/);
+  await assert.rejects(move("ready", "verifying"), /Unsupported/);
+  await call("task.update", { id: "T4", state: "dispatched" });
+  await assert.rejects(move("ready", "dropped"), /has moved/);
+  assert.equal((await call("task.list", {})).tasks.at(-1).state, "dispatched");
+  assert.equal(verifies.length, 1, "the board cannot run commands");
 
   fs.rmSync(TMP, { recursive: true, force: true });
   console.log("cos task tools: all passed");

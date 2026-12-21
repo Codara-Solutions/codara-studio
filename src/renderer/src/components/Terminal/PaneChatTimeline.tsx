@@ -15,7 +15,6 @@ const paths = {
   search: "M15 8.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0Zm-2 5 5 5",
   edit: "m3 13 11-11 4 4L7 17l-5 1zM11 5l4 4",
   tool: "M18 6a5 5 0 0 1-6.5 6.5L6 18a2.8 2.8 0 0 1-4-4l5.5-5.5A5 5 0 0 1 14 2l-3.5 3.5L14 9z",
-  message: "M3 3h14v11H8l-5 4zM7 7h6m-6 3h3",
 };
 
 export function ActivityIcon({ kind }: { kind: keyof typeof paths }) {
@@ -107,6 +106,41 @@ export function Working({ start, activity }: Pick<Props, "start" | "activity">) 
   </div>;
 }
 
+function StepGroup({ steps, live, visible, start, activity }: Pick<Props, "live" | "visible" | "start" | "activity"> & {
+  steps: PaneChatStep[];
+}) {
+  const last = steps.at(-1);
+  const compacting = live && (activity === COMPACTING_CONTEXT || last?.kind === "compact" && last.status === "running");
+  const work: React.ReactNode[] = [];
+  for (let i = 0; i < steps.length;) {
+    const from = i;
+    const step = steps[i++];
+    if (compacting && step === last && step.kind === "compact" && step.status === "running") continue;
+    while (i < steps.length && repeats(step, steps[i])) i++;
+    work.push(<Step key={"step:" + step.id} step={step} live={live} count={i - from} />);
+  }
+  if (live) return <div className="chat-work">
+    {visible && <Working start={start} activity={compacting ? COMPACTING_CONTEXT : steps.length ? null : activity} />}
+    {work.length > 5 && <details className="chat-work-fold" key="earlier">
+      <summary>{work.length - 4} earlier steps</summary>{work.slice(0, -4)}
+    </details>}
+    {work.length > 5 ? work.slice(-4) : work}
+    {compacting && <div className="chat-step-current">
+      <ActivityIcon kind="compact" />Summarizing earlier messages to make room.
+    </div>}
+  </div>;
+  const failed = steps.filter(s => s.status === "error").length;
+  return <details className="chat-work chat-work-fold">
+    <summary>
+      <ActivityIcon kind={steps[0].kind} />
+      <span>{workSummary(steps)}</span>
+      <span className="chat-work-count">{steps.length === 1 ? "1 step" : steps.length + " steps"}</span>
+      {failed > 0 && <span className="chat-step-error">{failed} failed</span>}
+    </summary>
+    <div className="chat-work-list">{work}</div>
+  </details>;
+}
+
 export default function PaneChatTimeline({ paneId, messages, turns, live, visible = true, offset = 0, activity, start, onDraft, renderMessage }: Props) {
   const cwd = React.useContext(MarkdownWorkspaceContext);
   const groups = React.useMemo(() => sessionResults(messages, turns), [messages, turns]);
@@ -121,62 +155,24 @@ export default function PaneChatTimeline({ paneId, messages, turns, live, visibl
     let end = i + 1;
     while (messages[end]?.role === "assistant") end++;
     const active = live && end === messages.length;
-    const final = end - 1;
-    const first = i + 1;
     const key = offset + i + ":" + user.at;
-    if (!active && (end > first || steps.length)) {
-      rows.push(<div className="chat-activity" key={"activity:" + key}>Activity</div>);
+    if (!active && (end > i + 1 || steps.length)) {
+      const ended = messages[end - 1].at;
+      const elapsed = steps.length && ended && user.at && ended - user.at >= 1000 ? duration(ended - user.at) : null;
+      rows.push(<div className="chat-activity" key={"activity:" + key}>Activity{elapsed && " · " + elapsed}</div>);
     }
-    const work: React.ReactNode[] = [];
+    // A stop hook can trigger another reply without a new prompt. Only tool
+    // calls belong in a fold, between the messages that surround them.
     let cursor = 0;
-    let grouped = 0;
-    const last = steps.at(-1);
-    const compacting = active && (activity === COMPACTING_CONTEXT || last?.kind === "compact" && last.status === "running");
     for (let j = i; j < end; j++) {
-      if (j === first && (j < final || active)) rows.push(renderMessage(messages[j], j));
-      else if (j > i && (j < final || active)) work.push(
-        <div className="chat-step-message" key={"note:" + (offset + j)}>
-          <ActivityIcon kind="message" />{renderMessage(messages[j], j)}
-        </div>
+      if (j > i) rows.push(renderMessage(messages[j], j));
+      const from = cursor;
+      while (cursor < steps.length && (steps[cursor].after ?? i) <= j) cursor++;
+      const running = active && j === end - 1;
+      if (cursor > from || running) rows.push(
+        <StepGroup key={"work:" + key + ":" + (j - i)} steps={steps.slice(from, cursor)}
+          live={running} visible={visible} start={start || user.at || undefined} activity={activity} />
       );
-      while (cursor < steps.length && (steps[cursor].after ?? i) <= j) {
-        const from = cursor;
-        const step = steps[cursor++];
-        if (compacting && step === last && step.kind === "compact" && step.status === "running") continue;
-        while (cursor < steps.length && repeats(step, steps[cursor])) cursor++;
-        grouped += cursor - from - 1;
-        work.push(<Step key={"step:" + step.id} step={step} live={active} count={cursor - from} />);
-      }
-    }
-    const ended = messages[final].at;
-    const elapsed = ended && user.at && ended - user.at >= 1000 ? duration(ended - user.at) : null;
-    const count = work.length;
-    const total = count + grouped;
-    const label = total + (total === 1 ? " step" : " steps");
-    const failed = steps.filter(s => s.status === "error").length;
-    if (active) {
-      rows.push(<div className="chat-work" key={"live" + key}>
-        {visible && <Working start={start || user.at || undefined}
-          activity={compacting ? COMPACTING_CONTEXT : steps.length ? null : activity} />}
-        {count > 5 && <details className="chat-work-fold" key="earlier">
-          <summary>{count - 4} earlier steps</summary>{work.slice(0, -4)}
-        </details>}
-        {count > 5 ? work.slice(-4) : work}
-        {compacting && <div className="chat-step-current">
-          <ActivityIcon kind="compact" />Summarizing earlier messages to make room.
-        </div>}
-      </div>);
-    } else {
-      if (count) rows.push(<details className="chat-work chat-work-fold" key={"past" + key}>
-        <summary>
-          <ActivityIcon kind={steps[0]?.kind ?? "message"} />
-          <span>{steps.length ? workSummary(steps) : "Progress updates"}</span>
-          <span className="chat-work-count">{label}{elapsed && " · " + elapsed}</span>
-          {failed > 0 && <span className="chat-step-error">{failed} failed</span>}
-        </summary>
-        <div className="chat-work-list">{work}</div>
-      </details>);
-      if (final > i) rows.push(renderMessage(messages[final], final));
     }
     const group = groups.find(row => row.index === i && row.items.some(item =>
       item.kind === "image" || item.kind === "report" ||

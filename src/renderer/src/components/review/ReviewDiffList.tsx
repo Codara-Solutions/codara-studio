@@ -5,6 +5,7 @@ import { IconButton, MinusGlyph, OpenFileIcon, PlusGlyph, Spinner, UndoIcon, spl
 import { DraftCard, NoteCard } from "./ReviewNoteCards";
 import { ReviewNotesIcon } from "./ReviewNotesIcon";
 import { statusWord, type FileGroup, type LineSelection, type ReviewRow } from "./review-model";
+import type { ReviewState } from "./review-progress";
 
 // The combined diff, virtualized: one sticky header per file and only the
 // rows on screen in the DOM, so a diff of tens of thousands of lines scrolls
@@ -28,6 +29,8 @@ export interface ReviewListContext {
   conflicted: ReadonlySet<string>;
   canOpenFileDiff: (file: ReviewDiffFile) => boolean;
   onToggleFile: (path: string) => void;
+  reviewStates: ReadonlyMap<string, ReviewState>;
+  onReviewed: (file: ReviewDiffFile, reviewed: boolean) => void;
   onFileNote: (path: string) => void;
   onOpenFile: (file: ReviewDiffFile) => void;
   onOpenFileDiff: (file: ReviewDiffFile) => void;
@@ -120,6 +123,11 @@ function FileHeader({ group, ctx }: { group: FileGroup; ctx: ReviewListContext }
   const conflicted = ctx.conflicted.has(file.path);
   const tone = conflicted ? "danger" : file.status === "deleted" ? "danger" : file.status === "added" || file.status === "untracked" ? "ok" : file.status === "renamed" ? "info" : undefined;
   const busyConflict = ctx.busy?.startsWith(`conflict:${file.path}:`) ?? false;
+  const state = ctx.reviewStates.get(file.path);
+  const hint = file.deferred ? "Load the diff before marking this file reviewed"
+    : !file.fingerprint ? "The complete change is unavailable"
+    : state === "changed" ? "Changed since review. Check to mark this version reviewed"
+    : state === "reviewed" ? "Mark as needing review" : "Mark this version reviewed";
   return (
     <div className="rv-file" data-testid="review-file" data-path={file.path}>
       <button
@@ -151,6 +159,16 @@ function FileHeader({ group, ctx }: { group: FileGroup; ctx: ReviewListContext }
           {group.noteCount}
         </span>
       ) : null}
+      <label className="rv-mark" data-state={state} title={hint}>
+        <input
+          type="checkbox"
+          checked={state === "reviewed"}
+          disabled={!file.fingerprint}
+          aria-label={`Reviewed ${file.path}${state === "changed" ? ", changed since review" : ""}`}
+          onChange={(event) => ctx.onReviewed(file, event.target.checked)}
+        />
+        <span>{state === "changed" ? "Changed again" : state === "pending" ? "Unverified" : "Reviewed"}</span>
+      </label>
       <span className="rv-file__actions">
         {conflicted ? (
           <>
