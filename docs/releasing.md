@@ -20,8 +20,10 @@ tree that ships. The workflow:
    minor, and anything else, including `feat:`, bumps the patch. No commits
    since the highest tag, or a HEAD beginning with `release: v`, skips the run.
    Only the canonical repository's `main` branch can release.
-2. `test` runs `npm ci`, `npm run typecheck`, `npm run build`, Playwright
-   Chromium install, and `npm run test:all`. A red test means no release.
+2. `test` calls the same macOS workflow as pull requests, at the release
+   commit. Three runners split the pool suites. A fourth runs all four
+   typechecks and the serial suites. Every runner builds the app and each
+   pool runner installs Chromium. All checks must pass before signing.
 3. `build` writes the version into its local `package.json`, signs and
    notarizes macOS, and cross-builds the unsigned Windows NSIS installer.
    Both platforms must finish before `release-bundle.cjs` validates the

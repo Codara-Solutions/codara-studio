@@ -167,11 +167,13 @@ each run `npm run build`, `npx playwright install chromium`, then
 `3/3` (a third of the pool each, balanced by `SLOW_POOL_SUITES`) and one suite at a time;
 `test (serial, typecheck)` runs the four typechecks and the build, then the
 serial suites. Each has a time budget (`CODARA_TEST_BUDGET_SECONDS`), and the
-required `test` check passes only when all four do. `.github/workflows/ci-linux.yml` runs the
-same on Linux under Xvfb for pull requests into `main` and pushes to it,
-without the typechecks (they do not depend on the platform), then a smoke set
-of Playwright specs (listed in the workflow). On your machine, run the same
-steps to reproduce a CI failure.
+required `test` check passes only when all four do. Release calls this same
+workflow before building the signed packages.
+
+`.github/workflows/ci-linux.yml` runs the same split under Xvfb without
+repeating the typechecks. Two more Linux runners run Playwright in parallel.
+One runs smoke and hibernation specs, the other tests the Firefox extension
+on the current and ESR releases. `test-linux` requires all six jobs.
 
 ## Isolation: suites leave your real data alone
 
