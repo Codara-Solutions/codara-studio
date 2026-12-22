@@ -295,18 +295,24 @@ export class TerminalScrollbackStore {
     return this.panes.get(paneId)?.untap != null;
   }
 
-  /** The pane was closed for good: stop recording and delete its file. */
-  async forget(paneId: string): Promise<void> {
-    await this.init();
+  /** Stop recording immediately without touching an older file on disk. */
+  untrack(paneId: string): Promise<void> {
+    this.known.delete(paneId);
     const state = this.panes.get(paneId);
     if (state) {
       state.generation += 1;
       this.stopTimer(state);
       this.unwatch(state);
       this.panes.delete(paneId);
-      await state.writing.catch(() => undefined);
+      return state.writing.catch(() => undefined);
     }
-    this.known.delete(paneId);
+    return Promise.resolve();
+  }
+
+  /** The pane was closed for good: stop recording and delete its file. */
+  async forget(paneId: string): Promise<void> {
+    await this.init();
+    await this.untrack(paneId);
     await this.removeFile(scrollbackFileName(paneId));
   }
 

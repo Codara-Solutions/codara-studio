@@ -85,6 +85,7 @@ function sessionTarget(paneId: string): string {
 }
 
 export interface RemoteAgentLaunchInput {
+  historyToken?: string;
   paneId: string;
   /** The machine's name as the user knows it, for messages. */
   hostLabel: string;
@@ -129,16 +130,17 @@ export function buildRemoteAgentLaunch(input: RemoteAgentLaunchInput): string {
     `tmux on ${host} is too old (%s), so this agent stops when Studio disconnects.\\n` +
     `Install tmux 2.1 or newer there to keep agents running.\\n\\n`;
   const session = sessionTarget(input.paneId);
+  const tag = historyTag(session, input.historyToken);
   const script = [
-    `t=; v=; if command -v tmux >/dev/null 2>&1; then v=$(tmux -V 2>/dev/null); ${OLD_TMUX_CASE} fi`,
+    TMUX_CHECK,
     `if [ -n "$t" ] && ${TMUX} has-session -t ${session} 2>/dev/null; then ` +
-      `exec ${TMUX} ${TMUX_OPTIONS} \\; attach-session -t ${session}; fi`,
+      `exec ${TMUX} ${TMUX_OPTIONS} \\; attach-session -t ${session}${tag}; fi`,
     `if ! command -v ${shQuote(binary)} >/dev/null 2>&1; then printf ${shQuote(missing)}; exit 0; fi`,
     // -A attaches instead of failing if the session appeared in between. The
     // folder is the one the pane's setup line cd'd into: inside this quoted
     // script a quote in it would break under fish.
     `if [ -n "$t" ]; then exec ${TMUX} ${TMUX_OPTIONS} \\; new-session -A ` +
-      `-s ${shQuote(remoteAgentSessionName(input.paneId))} -x ${cols} -y ${rows} -c "$PWD" ${shQuote(startup)}; fi`,
+      `-s ${shQuote(remoteAgentSessionName(input.paneId))} -x ${cols} -y ${rows} -c "$PWD" ${shQuote(startup)}${tag}; fi`,
     `if [ -n "$v" ]; then printf ${shQuote(oldTmux)} "\${v#tmux }"; else printf ${shQuote(noTmux)}; fi`,
     `exec ${startup}`,
   ].join("; ");
@@ -152,7 +154,7 @@ export function buildRemoteAgentLaunch(input: RemoteAgentLaunchInput): string {
 const EXTRA_PATH =
   "/usr/local/bin:/opt/homebrew/bin:/home/linuxbrew/.linuxbrew/bin:/snap/bin:/run/current-system/sw/bin:$HOME/.nix-profile/bin:$HOME/.local/bin:$HOME/bin";
 
-function execScript(command: string): string {
+export function execScript(command: string): string {
   return `sh -c ${shQuote(`PATH="$PATH:${EXTRA_PATH}"; export PATH; ${command}`)}`;
 }
 
@@ -173,13 +175,23 @@ export function buildRemoteAgentProbe(paneId: string, session?: MachineAttachmen
   return `${execScript(`${TMUX} has-session -t ${sessionTarget(paneId)}`)} >/dev/null 2>&1`;
 }
 
+export const TMUX_CHECK = `t=; v=; if command -v tmux >/dev/null 2>&1; then v=$(tmux -V 2>/dev/null); ${OLD_TMUX_CASE} fi`;
+
+// Tag the session in the same tmux command queue as the initial attach.
+// A later save must never label bytes with a replacement session's identity.
+function historyTag(target: string, token?: string) {
+  return token ? ` \\; set-option -t ${target}: @codara-history-channel ${shQuote(token)}` : "";
+}
+
 /** Typed into a plain shell pane whose agent session is alive (a restored pane). */
-export function buildRemoteAgentAttach(paneId: string, session?: MachineAttachment): string {
+export function buildRemoteAgentAttach(paneId: string, session?: MachineAttachment, token?: string): string {
+  const target = session ? shQuote("=" + session.name) : sessionTarget(paneId);
+  const tag = historyTag(target, token);
   if (session) {
-    return execScript(`if ${detachedSession(session)}; then exec ${TMUX} attach-session -t ${shQuote("=" + session.name)}; ` +
+    return execScript(`if ${detachedSession(session)}; then exec ${TMUX} attach-session -t ${target}${tag}; ` +
       `else echo "This session ended or is already open elsewhere."; fi`);
   }
-  return `${TMUX} ${TMUX_OPTIONS} \\; attach-session -t ${sessionTarget(paneId)}`;
+  return `${TMUX} ${TMUX_OPTIONS} \\; attach-session -t ${target}${tag}`;
 }
 
 /** Ends a pane's agent session: the user closed the pane on purpose. */

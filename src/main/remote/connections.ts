@@ -462,6 +462,11 @@ function emitLifecycle(hostId: string, event: ConnectionLifecycleEvent): void {
 
 class RemoteConnection {
   private client: Client | null = null;
+  private readonly verifiedKeys = new WeakMap<Client, string>();
+
+  get verifiedHostKey(): string | undefined {
+    return this.client ? this.verifiedKeys.get(this.client) : undefined;
+  }
   private connecting: Promise<Client> | null = null;
   private connectingAbort: AbortController | null = null;
   private connectingQuiet = false;
@@ -876,7 +881,10 @@ class RemoteConnection {
           tryKeyboard: typeof auth.password === "string",
           hostVerifier: (key: Buffer, verified: (ok: boolean) => void) => {
             reached();
-            void this.verifyHostKey(key, known, generation, attempt.signal).then(verified);
+            void this.verifyHostKey(key, known, generation, attempt.signal).then((ok) => {
+              if (ok) this.verifiedKeys.set(client, storedFingerprint(key));
+              verified(ok);
+            });
           },
           ...auth,
         });

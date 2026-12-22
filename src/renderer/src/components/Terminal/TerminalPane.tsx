@@ -1,4 +1,5 @@
 import { TerminalAnswers } from "./InlineAnswer";
+import { isRemotePath } from "@shared/remote";
 import type { SearchAddon } from "@xterm/addon-search";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type {
@@ -33,6 +34,7 @@ export interface TerminalPaneHandle {
 
 interface Props {
   sessionId: string;
+  workspaceId?: string;
   shell: ShellInfo;
   visible: boolean;
   scrollbackLineLimit: number;
@@ -120,6 +122,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
   function TerminalPane(
     {
       sessionId,
+      workspaceId,
       shell,
       visible,
       scrollbackLineLimit,
@@ -167,6 +170,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
       container: containerRef,
       visible,
       sessionId,
+      workspaceId,
       shell,
       scrollbackLineLimit,
       initialCwd,
@@ -234,10 +238,11 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
       () => ({
         write: (data: string) => session.write(data),
         focus: () => session.focus(),
-        getBuffer: (max?: number) => session.getBuffer(max),
+        // TerminalStack uses this for both periodic and quit-time layout snapshots.
+        getBuffer: (max?: number) => isRemotePath(initialCwd) ? null : session.getBuffer(max),
         getSelection: () => session.getSelection(),
       }),
-      [session],
+      [session, initialCwd],
     );
 
     return (

@@ -892,6 +892,17 @@ test("a message another session or Studio sent answers nothing: the asks stay th
   assert.equal(shared.catchUpListedQuestions(fx.store.list("ws-1")[0]).length, 0);
 });
 
+test("SSH prompts and reports stay out of the local Catch-up history", ({ store: mod, temp }) => {
+  const fx = storeFixture(mod, temp);
+  fx.store.setEnabled(true);
+  fx.store.sync("ws-1", [{ paneId: "pane-1", remote: true, catchUpSession: { runtime: "codex", sessionId: "s-1" } }]);
+  fx.emit({ kind: "prompt", prompt: "guest input", typed: true });
+  fx.emit({ kind: "report", message: FOUR_BLOCKS });
+  assert.deepEqual(fx.store.list("ws-1"), []);
+  fx.emit({ paneId: "pane-2", kind: "report", message: FOUR_BLOCKS });
+  assert.deepEqual(fx.store.list("ws-1").map(pane => pane.paneId), ["pane-2"]);
+});
+
 function storeFixture(mod, temp, now = { at: 10 * MIN }) {
   const listeners = new Set();
   const changed = [];

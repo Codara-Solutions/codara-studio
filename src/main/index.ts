@@ -2257,7 +2257,7 @@ app.on("before-quit", (event) => {
       // run alongside the agent drain and the graceful PTY teardown below,
       // which need the 5s budget to let agents save their sessions, and
       // flushAllStores waits for any still running.
-      void flushTerminalScrollback().catch(() => undefined);
+      const scrollback = flushTerminalScrollback().catch(() => undefined);
       // Drain orchestration-owned workers and all provider sessions before the
       // broad PTY sweep. This drain is single-flight and bounded (≤2s), leaving
       // room for graceful PTY teardown inside the 5s hard-exit fallback.
@@ -2277,6 +2277,8 @@ app.on("before-quit", (event) => {
         .then((m) => m.stopSessionSearch())
         .catch(() => undefined);
       fsWatcher.disposeAll();
+      // Guest saves use the existing SSH transport. Bound the wait inside the quit grace.
+      await Promise.race([scrollback, new Promise((resolve) => setTimeout(resolve, 750))]);
       disposeAllConnections();
       // Close the hook RPC alongside ptys so any in-flight worker post (which
       // can only land on 127.0.0.1) gets a clean close instead of a connection

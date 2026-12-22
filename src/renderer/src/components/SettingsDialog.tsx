@@ -3240,7 +3240,7 @@ function SessionsSettings({
         {hydrated ? (
           <ToggleRow
             title="Keep terminal output across restarts"
-            desc="Shows each pane's earlier output again after a quit, an update or a crash, above the new shell or resumed agent. Kept in Codara's folder on this computer until you close the pane. Turning this off deletes it all."
+            desc="Restores local panes after a restart. Turning this off clears the local copy. For SSH, choose Save terminal history on SSH host in the workspace menu. Output stays on that host and turning it off leaves saved history there."
             {...bindToggle("restoreTerminalOutput", preferences, setPreference)}
           />
         ) : null}

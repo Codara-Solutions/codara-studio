@@ -12,6 +12,7 @@ import type {
   PtySessionResourceDiagnostic,
   ProjectPolicyMode,
   ShellInfo,
+  Workspace,
 } from "@shared/types";
 import { isRemotePath, parseRemotePath } from "@shared/remote";
 import { bracketedPaste } from "../shared/terminal-text";
@@ -30,6 +31,7 @@ import { getHookRpcEnvSafe } from "./hook-rpc";
 import { codaraHome } from "./codara-home";
 import { logMain } from "./file-log";
 import { getConnection, shQuote } from "./remote/connections";
+import { guestHistory } from "./remote/terminal-history";
 import type { MachineAttachment } from "@shared/machines";
 import {
   buildRemoteAgentAttach,
@@ -121,6 +123,9 @@ export function remoteChatSource(id: string) {
 }
 
 interface Session {
+  guestHistory?: ReturnType<typeof guestHistory>;
+  guestWorkspaceId?: string;
+  guestSessionCreatedAt?: number;
   releasePiSession?: () => Promise<void>;
   resourceHomes?: { home: string; claude?: string; codex?: string; grok?: string; pi?: string };
   id: string;
@@ -477,6 +482,8 @@ const TERMINAL_ICONS_CACHE_DIR =
 let profileCacheRepairPromise: Promise<void> | null = null;
 
 export interface SpawnOptions {
+  /** Resolved by main from the saved workspace, never from a renderer flag. */
+  guestWorkspace?: () => Workspace | undefined;
   releasePiSession?: () => Promise<void>;
   piAgentDir?: string;
   id: string;
@@ -735,6 +742,13 @@ async function spawnWithSessionLock(
 
   const existing = sessions.get(opts.id);
   if (existing) {
+    if (existing.guestWorkspaceId && (existing.guestWorkspaceId !== opts.guestWorkspace?.()?.id ||
+        parseRemotePath(existing.cwd ?? "")?.hostId !== parseRemotePath(opts.cwd)?.hostId ||
+        existing.remoteSessionName !== opts.machineAttachment?.name ||
+        existing.guestSessionCreatedAt !== opts.machineAttachment?.createdAt ||
+        (opts.machineAttachment && opts.machineAttachment.hostId !== parseRemotePath(opts.cwd)?.hostId))) {
+      throw new Error("Open this pane in its original SSH workspace.");
+    }
     // A live process keeps the account it started with, and an attach
     // reports that account whatever the caller recorded. The two diverge
     // legitimately: a Claude restore resolves to the Active account rather
@@ -1187,8 +1201,12 @@ async function doSpawnRemote(
     }),
     attachment || agentRuntime ? Promise.resolve(Boolean(attachment)) : remoteAgentSessionAlive(conn, opts.id),
   ]);
-  unbindEarly();
   const agentPane = agentRuntime !== null || reattach;
+  const history = opts.guestWorkspace && guestHistory({
+    conn, workspace: opts.guestWorkspace, paneId: opts.id, cwd: opts.cwd, attachment, agentPane, cols, rows,
+  });
+  const replay = await history?.restore();
+  unbindEarly();
   endRemoteAgentOnKill.delete(opts.id);
 
   const handle: PtyHandle = createRemotePtyHandle({
@@ -1201,6 +1219,10 @@ async function doSpawnRemote(
     rows,
     agentPane,
     attachment,
+    restoreHistory: history ? async () => {
+      const text = await history.restore(true);
+      if (text && sessions.get(opts.id) === session && !session.disposed) showGuestReplay(session, text);
+    } : undefined,
     endAgentOnKill: () => endRemoteAgentOnKill.delete(opts.id),
     reportExitStatus: machines,
     exitedBeforeBind: exitedEarly,
@@ -1211,6 +1233,9 @@ async function doSpawnRemote(
   const stranded = opts.webContents ? null : consumeStrandedBinding(opts.id);
   const createdAt = Date.now();
   const session: Session = {
+    guestHistory: history,
+    guestWorkspaceId: opts.guestWorkspace?.()?.id,
+    guestSessionCreatedAt: attachment?.createdAt,
     id: opts.id,
     generationId: createSessionGeneration(opts.id),
     createdAt,
@@ -1250,10 +1275,12 @@ async function doSpawnRemote(
 
   handle.onData((data: string | Buffer) => {
     if (session.disposed) return;
+    history?.record(data);
     enqueueData(opts.id, data);
   });
 
   handle.onExit(({ exitCode, signal }) => {
+    void history?.flush();
     const current = sessions.get(opts.id);
     if (current && current !== session) return;
     const s = current ?? session;
@@ -1298,6 +1325,7 @@ async function doSpawnRemote(
   });
 
   sessions.set(opts.id, session);
+  if (replay) showGuestReplay(session, replay);
   const waiters = spawnWaiters.get(opts.id) ?? [];
   spawnWaiters.delete(opts.id);
   for (const w of waiters) {
@@ -1319,17 +1347,33 @@ async function doSpawnRemote(
         rows,
         startup,
         runtime: agentRuntime,
+        historyToken: history?.token,
       })
     : reattach
-      ? buildRemoteAgentAttach(opts.id, attachment)
+      ? buildRemoteAgentAttach(opts.id, attachment, history?.token)
       : startup;
+  // ncurses clear also erases scrollback (E3). Keep the guest replay above the new screen.
+  const clear = replay ? "printf '\\033[H\\033[2J'" : "clear";
   const setup =
-    `cd ${shQuote(parts.path)} || exit 1; export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear` +
+    `cd ${shQuote(parts.path)} || exit 1; export SPARK_TERMINAL=1 SPARK_REMOTE=1 && ${clear}` +
     (first ? ` && ${handle.chat ? "env SPARK_CHAT_CHANNEL=" + handle.chat.channelId() + " " : ""}${first}` : "") +
     "\n";
   channel.write(setup);
 
   return { id: opts.id, pid: 0, startupCommandHandled: Boolean(startup) };
+}
+
+// Bypass taps, detectors, and the live tail. Replays are display-only.
+function showGuestReplay(session: Session, text: string): void {
+  if (!session.webContents || session.webContents.isDestroyed()) return;
+  const bytes = Buffer.from(text + "\r\n".repeat(Math.min(session.rows, 500)));
+  announceReplay(session, bytes.length);
+  session.webContents.send(session.dataChannel, bytes);
+}
+
+export async function flushGuestHistory(paneId?: string): Promise<void> {
+  if (paneId) await sessions.get(paneId)?.guestHistory?.flush();
+  else await Promise.all([...sessions.values()].map((s) => s.guestHistory?.flush()));
 }
 
 function withStartupCommand(

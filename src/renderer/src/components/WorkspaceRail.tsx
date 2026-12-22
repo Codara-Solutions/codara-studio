@@ -3183,6 +3183,15 @@ function WorkspaceRow({
                   setStatusPickerOpen(true);
                 }}
               />
+              {ws.remote && (
+                <RowMenuItem
+                  label={ws.remote.guestHistory ? "Stop saving history on SSH host" : "Save terminal history on SSH host"}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    if (ws.remote) onChange({ remote: { ...ws.remote, guestHistory: !ws.remote.guestHistory } });
+                  }}
+                />
+              )}
               {menuOpen && !ws.remote ? (
                 <AgentSleepMenuItem
                   workspaceId={ws.id}
