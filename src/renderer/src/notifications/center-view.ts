@@ -1,4 +1,5 @@
 import type { NavigationTarget, NotificationCenterEntry, NotificationMute } from "@shared/types";
+import { relayIdOfSource, type PendingRelay } from "@shared/session-relay";
 import {
   NOTICE_MAX_AGE_MS,
   agentMuteKey,
@@ -85,6 +86,27 @@ function daysAgo(ms: number, now: number): number {
 // attention (badge, pin) is countsAsNeedsYou.
 export function isWaiting(entry: NotificationCenterEntry): boolean {
   return isOpenQuestion(entry);
+}
+
+// Main lists pending requests oldest first. Keep that order so a new message
+// cannot replace the one under the pointer. The bell controls visibility,
+// but only the live request supplies the destination and text for Send.
+export function relayPromptQueue(
+  pending: ReadonlyMap<string, PendingRelay>,
+  entries: readonly NotificationCenterEntry[],
+  mutes: readonly NotificationMute[],
+  now: number,
+  isGone: IsGone,
+  later: ReadonlySet<string>,
+): PendingRelay[] {
+  if (!pending.size) return [];
+  const eligible = new Set<string>();
+  for (const entry of entries) {
+    if (entry.kind !== "session.relay" || (entry.suppressed && entry.suppressed !== "grouped")) continue;
+    const id = relayIdOfSource(entry.sourceKey);
+    if (id && countsAsNeedsYou(entry, mutes, now, isGone)) eligible.add(id);
+  }
+  return [...pending.values()].filter((r) => eligible.has(r.id) && !later.has(r.id) && r.expiresAt > now);
 }
 
 // Archived runs have read-only transcripts. Only automation questions can

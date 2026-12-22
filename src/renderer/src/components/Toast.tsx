@@ -117,6 +117,8 @@ export default function ToastHost({
 
   useEffect(() => {
     const off = window.spark.notifications.onInAppNotification((payload) => {
+      // The bell hosts the persistent Send card for these requests.
+      if (payload.kind === "session.relay") return;
       if (isNotificationTargetViewed(payload.target, activeViewRef.current, payload.kind)) {
         acknowledge(payload.id);
         return;
