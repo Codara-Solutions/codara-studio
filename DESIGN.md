@@ -1919,8 +1919,12 @@ closed an agent mid-turn without a word.
 Clean up confirm sit on the solid reading surface (`.fb-solid`: `--panel`,
 `--rule`, a deep shadow), never glass. The owner found the approval dialog
 unreadable over a busy terminal ("why is it so transparent!"): even the read
-tier of glass let the text behind show through. No new tokens; layout, text
-and buttons are unchanged.
+tier of glass let the text behind show through.
+
+Agent requests open in a compact panel at the top right. Leave the terminal
+active. Minimize keeps the selection, and Escape only minimizes when focus
+is inside the panel. On confirmation, fold the panel into a progress chip
+immediately. Keep the result available until the user dismisses it.
 
 **Rules:**
 

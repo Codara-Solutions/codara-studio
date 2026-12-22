@@ -330,13 +330,18 @@ async function main() {
           import { createRoot } from "react-dom/client";
           import "./src/renderer/src/styles.css";
           import "./src/renderer/src/components/rail/workspace-children.css";
-          import WorktreeCleanupApproval from "./src/renderer/src/components/worktree-cleanup/WorktreeCleanupApproval";
+          import WorktreeCleanupHost from "./src/renderer/src/components/worktree-cleanup/WorktreeCleanupHost";
           import WorktreeCleanupDialog from "./src/renderer/src/components/worktree-cleanup/WorktreeCleanupDialog";
           import { RailConfirm } from "./src/renderer/src/components/rail/RailCleanUp";
           window.answers = [];
           window.spark = {
             worktreeCleanup: {
-              answerApproval: async (answer) => { window.answers.push(answer); return null; },
+              onApproval: (show) => { window.show = show; show(window.request); return () => {}; },
+              onApprovalClosed: (close) => { window.expire = close; return () => {}; },
+              answerApproval: async (answer) => {
+                window.answers.push(answer);
+                return answer.approved ? new Promise((resolve) => { window.finish = resolve; }) : null;
+              },
               scan: async () => ({ scannedAt: Date.now(), repos: [], rows: [], processScan: true }),
               measure: async () => ({ pending: 0 }),
               onSize: () => () => undefined,
@@ -350,7 +355,7 @@ async function main() {
             root = createRoot(document.getElementById("root"));
             root.render(element);
           };
-          window.mountApproval = (request) => render(<WorktreeCleanupApproval request={request} onDone={() => { window.done = true; }} />);
+          window.mountApproval = (request) => { window.request = request; render(<WorktreeCleanupHost />); };
           window.mountCleanup = () => render(<WorktreeCleanupDialog workspaceId={null} onClose={() => undefined} />);
           window.mountRailConfirm = () => render(
             <RailConfirm
@@ -428,11 +433,23 @@ async function main() {
           },
           { theme, text: BUSY_TEXT, glass },
         );
-        await page.evaluate((request) => window.mountApproval(request), approvalRequest());
+        await page.evaluate((request) => {
+          const input = document.createElement("input");
+          input.id = "outside";
+          input.style.cssText = "position: fixed; top: 100px; left: 10px; width: 110px";
+          document.body.append(input);
+          input.focus();
+          window.mountApproval(request);
+        }, approvalRequest());
         const dialog = page.getByRole("dialog", { name: "Remove worktrees?" });
         await expect(dialog).toBeVisible();
-        // Let the scrim's fade-in finish: a filled animation must not hold on.
-        await page.waitForTimeout(400);
+        const outside = page.locator("#outside");
+        await expect(outside).toBeFocused();
+        await outside.press("Escape");
+        await expect(dialog).toBeVisible();
+        assert.equal(await page.locator('.spark-scrim, [aria-modal="true"]').count(), 0);
+        const bounds = await dialog.boundingBox();
+        assert.ok(bounds.width <= 460 && bounds.height <= 540 && bounds.x > 0 && bounds.y < 80, label);
 
         if (shotDir) await page.screenshot({ path: path.join(shotDir, `approval-${theme.mode}-${viewport.width}.png`) });
         const look = await measureSurface(page, dialog, '[data-testid="worktree-cleanup-approval"]');
@@ -458,6 +475,14 @@ async function main() {
         await expect(row("dns-mcp").locator(".wtc-review-blocker")).toHaveText(/unsaved changes/);
         await fold.click();
         await row("abandoned").getByRole("checkbox", { name: "Remove feat/abandoned" }).check();
+        await page.keyboard.press("Escape");
+        await expect(dialog).toHaveCount(0);
+        await page.getByRole("button", { name: "Review 4 worktrees" }).click();
+        await expect(row("abandoned").getByRole("checkbox", { name: "Remove feat/abandoned" })).toBeChecked();
+        await outside.click();
+        await page.keyboard.type("still typing");
+        await expect(outside).toHaveValue("still typing");
+        assert.deepEqual(await page.evaluate(() => window.answers), []);
         await expect(dialog.getByRole("button", { name: "Remove 1 worktree" })).toBeEnabled();
         if (shotDir) await page.screenshot({ path: path.join(shotDir, `approval-${theme.mode}-${viewport.width}-ticked.png`) });
         assert.deepEqual(errors, [], `${label}: page errors`);
@@ -502,6 +527,30 @@ async function main() {
         assert.equal(answer.approved, true);
         const sent = new Map(answer.items.map((entry) => [entry.path, entry.remove]));
         for (const entry of crowded.items) assert.equal(sent.get(entry.path), entry.blocked === null, `${label}: ${entry.path} sent wrong`);
+        await expect(page.getByRole("button", { name: "Removing 17 worktrees" })).toBeVisible();
+        await expect(dialog).toHaveCount(0);
+        await page.getByRole("button", { name: "Removing 17 worktrees" }).click();
+        await expect(page.getByRole("checkbox")).toHaveCount(0);
+        await page.getByRole("button", { name: "Minimize cleanup" }).click();
+        await outside.click();
+        await page.keyboard.press("End");
+        await page.keyboard.type(" here");
+        await expect(outside).toHaveValue("still typing here");
+        await page.evaluate((next) => {
+          window.show(next);
+          window.finish({ ok: false, note: "Could not finish cleanup" });
+        }, approvalRequest());
+        await expect(outside).toBeFocused();
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByRole("button", { name: "Remove", exact: true })).toBeDisabled();
+        await page.getByRole("button", { name: "Worktree cleanup failed" }).click();
+        await expect(page.getByRole("alert")).toHaveText("Could not finish cleanup");
+        await page.getByRole("button", { name: "Done" }).click();
+        await expect(dialog).toBeVisible();
+        await dialog.getByRole("button", { name: "Minimize cleanup" }).click();
+        await page.evaluate(() => window.expire({ id: "req-1" }));
+        await expect(page.getByTestId("worktree-cleanup-chip")).toHaveCount(0);
+        assert.equal(await page.evaluate(() => window.answers.length), 1);
         assert.deepEqual(errors, [], `${label}: page errors`);
         console.log(`  ok ${label}: 17 ticked with Tick all, 18 folded and never sent`);
 
