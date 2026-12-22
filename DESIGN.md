@@ -2709,3 +2709,10 @@ paths and memory details for the selected project. Keep the system folder
 chooser one click away for people without a catalog. In Explorer, a cloud
 and a small availability dot identify shared documents. Show one tree per
 destination and keep unrelated attachments separate.
+
+## GitHub README (2026-12-22)
+
+Use the centered introduction (A) with the Studio website's Graphite mark,
+headline and agent list. Keep the download, demo and Linux build links above
+the first screenshot. Let GitHub set the text and background colors in both
+themes. Use real Studio screenshots with sample projects.
