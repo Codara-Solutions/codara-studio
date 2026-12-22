@@ -11,7 +11,7 @@ const esbuild = require("esbuild");
 
 const ROOT = path.resolve(__dirname, "..");
 
-async function load() {
+async function load(platform = "Linux x86_64") {
   const out = await esbuild.build({
     stdin: {
       contents: [
@@ -28,7 +28,7 @@ async function load() {
     platform: "node",
     write: false,
     logLevel: "silent",
-    banner: { js: 'var navigator = { platform: "Linux x86_64" };' },
+    banner: { js: `var navigator = { platform: ${JSON.stringify(platform)} };` },
   });
   const mod = { exports: {} };
   // eslint-disable-next-line no-new-func
@@ -45,6 +45,19 @@ function check(name, fn) {
 
 async function main() {
   const kb = await load();
+  for (const platform of ["Linux x86_64", "Win32", "MacIntel"]) {
+    const shortcuts = await load(platform);
+    check(`${platform} leaves Ctrl+B to xterm unless explicitly bound`, () => {
+      const target = { closest: (selector) => selector === ".xterm-helper-textarea" };
+      const event = { key: "b", ctrlKey: true, shiftKey: false, altKey: false, metaKey: false, target };
+      const id = "sidebar.toggleLeft";
+      const match = (e, overrides = {}) => shortcuts.findBinding(shortcuts.buildBindingTable(overrides), e)?.command.id;
+      assert.equal(match(event), undefined);
+      assert.equal(match(event, { [id]: "ctrl+b" }), id);
+      if (platform === "MacIntel") assert.equal(match({ ...event, ctrlKey: false, metaKey: true }), id);
+      else assert.equal(match({ ...event, target: null }), id);
+    });
+  }
   const rebindable = kb.COMMANDS.filter((c) => !c.fixed && !c.digitRange && !c.customMatch && c.defaultChords.length === 1);
   const [a, b] = rebindable;
 
