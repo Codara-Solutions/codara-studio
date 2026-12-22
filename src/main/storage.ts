@@ -293,7 +293,7 @@ function normalize(w: Workspace): Workspace {
   // cwd fallback above replace a ssh:// cwd with the local home directory.
   const remote = w.remote;
   if (remote && typeof remote === "object" && typeof remote.hostId === "string" && remote.hostId) {
-    normalized.remote = { hostId: remote.hostId };
+    normalized.remote = { hostId: remote.hostId, ...(remote.guestHistory === true ? { guestHistory: true } : {}) };
   }
   const extraFolders = normalizeExtraFolders(w.extraFolders);
   if (extraFolders.length > 0) normalized.extraFolders = extraFolders;

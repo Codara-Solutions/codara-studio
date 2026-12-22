@@ -419,6 +419,7 @@ function tanLog(msg: string): void {
 
 export interface TerminalNotifyPaneEntry {
   paneId: string;
+  remote?: boolean;
   tabId: string;
   tabTitle: string;
   excluded: boolean;

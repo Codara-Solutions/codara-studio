@@ -129,6 +129,7 @@ const PaneChat = React.lazy(() => import("../components/Terminal/PaneChat"));
 const RemoteChat = React.lazy(() => import("../components/Terminal/RemoteChat"));
 
 interface Props {
+  workspaceId?: string;
   tabs: Tab[];
   activeId: TabId | null;
   // False when this stack belongs to a workspace that is mounted-but-hidden
@@ -273,6 +274,7 @@ const TOUCH_REPORT_MS = 5_000;
 // change, so an unrelated App re-render no longer walks the whole terminal
 // stack and re-runs layoutPanes for every tab.
 function TerminalStack({
+  workspaceId,
   tabs,
   activeId,
   workspaceVisible = true,
@@ -693,6 +695,7 @@ function TerminalStack({
         // referentially stable, which is what makes the React.memo bite.
         <TerminalTabPane
           key={t.id}
+          workspaceId={workspaceId}
           tab={t}
           visible={t.id === activeId}
           shell={shell}
@@ -717,6 +720,7 @@ function TerminalStack({
 export default React.memo(TerminalStack);
 
 interface TerminalTabPaneProps {
+  workspaceId?: string;
   onPaneAgentView: Props["onPaneAgentView"];
   tab: TerminalTab;
   visible: boolean;
@@ -758,6 +762,7 @@ interface TerminalTabPaneProps {
 // referentially stable except `tab` and `visible`, so the memo only lets a
 // render through when this specific tab actually changed.
 const TerminalTabPane = React.memo(function TerminalTabPane({
+  workspaceId,
   onPaneAgentView,
   tab,
   visible,
@@ -1359,6 +1364,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
             <TerminalPane
               ref={(h) => setHandle(leaf.paneId, h)}
               sessionId={leaf.paneId}
+              workspaceId={workspaceId}
               // Pi worker panes attach to the main-owned display session and
               // must never be able to spawn a real shell of their own; every
               // other leaf keeps the workspace shell.
@@ -1433,6 +1439,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               >
                 <TerminalPane
                   sessionId={overlay.paneId}
+                  workspaceId={workspaceId}
                   shell={shell}
                   initialCwd={overlay.cwd ?? leaf.cwd}
                   initialCommand={overlayStartupCommand(overlay.command, shell.family)}

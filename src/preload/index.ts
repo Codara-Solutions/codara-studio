@@ -1190,6 +1190,7 @@ const api = {
       env?: Record<string, string>;
       startupCommand?: string;
       machineAttachment?: MachineAttachment;
+      workspaceId?: string;
       nativeCodexProfileId?: string;
       nativeClaudeProfileId?: string;
       nativeGrokProfileId?: string;
@@ -1364,6 +1365,7 @@ const api = {
         tabId: string;
         tabTitle: string;
         excluded: boolean;
+        remote?: boolean;
         catchUpSession?: import("@shared/catch-up").CatchUpSession | null;
         runtimeHint?: "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity" | null;
       }>;

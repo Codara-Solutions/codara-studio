@@ -5,6 +5,9 @@ import { ipcRenderer } from "electron";
 
 export interface TerminalScrollbackRestoreRequest {
   paneId: string;
+  /** Required before the layout registers the pane or its PTY starts. */
+  cwd?: string;
+  workspaceId?: string;
   /** The pane's scrollback line limit; main never returns more. */
   maxLines?: number;
   /** Rows of the xterm the text goes into (Windows moves the replay above them). */
