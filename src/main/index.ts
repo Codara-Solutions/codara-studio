@@ -2253,10 +2253,8 @@ app.on("before-quit", (event) => {
       snapshotAgentSessionsForQuit(live, getPreferenceCached("restoreAgentSessions") ? inspected : undefined);
       if (live) signalRendererBeforeQuit([...live.keys()]);
       await flushAgentSessionRegistry();
-      // Each pane's output, saved as it stands now. Not awaited: the writes
-      // run alongside the agent drain and the graceful PTY teardown below,
-      // which need the 5s budget to let agents save their sessions, and
-      // flushAllStores waits for any still running.
+      // Start saving before the agent drain and PTY teardown. Only wait
+      // after both have had their chance to save within the quit budget.
       const scrollback = flushTerminalScrollback().catch(() => undefined);
       // Drain orchestration-owned workers and all provider sessions before the
       // broad PTY sweep. This drain is single-flight and bounded (≤2s), leaving
