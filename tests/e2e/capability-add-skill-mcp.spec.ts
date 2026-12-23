@@ -109,6 +109,8 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     await page.screenshot({ path: testInfo.outputPath("add-server-tested.png") });
     await footer.getByRole("button", { name: "Add server" }).click();
 
+    const showActions = (name: string) => dialog.getByRole("button", { name: `Actions for ${name}`, exact: true }).click();
+    await showActions("tickets");
     await expect(dialog.getByRole("button", { name: "Test the connection to tickets" })).toBeVisible({ timeout: 20_000 });
     await expect(dialog.getByRole("switch", { name: /use tickets$/ })).toHaveCount(0);
     await expect(dialog.getByText("Always on", { exact: true })).toHaveCount(0);
@@ -172,6 +174,7 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     }));
     await page.getByRole("button", { name: "New session", exact: true }).click();
     await page.getByRole("dialog", { name: "New session" }).getByRole("button", { name: "MCP & skills" }).click();
+    await showActions("desk");
     await dialog.getByRole("button", { name: "Test the connection to desk" }).click();
     await expect(dialog.getByText("lookup_ticket", { exact: true })).toBeVisible({ timeout: 30_000 });
     await dialog.getByRole("button", { name: "Edit desk" }).click();
@@ -179,13 +182,14 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     await dialog.getByPlaceholder("my-server").fill("help-desk");
     await page.screenshot({ path: testInfo.outputPath("omp-edit-form.png") });
     await footer.getByRole("button", { name: /^Save/ }).click();
+    await showActions("help-desk");
     await expect(dialog.getByRole("button", { name: "Edit help-desk" })).toBeVisible();
     expect((await ompServers())["help-desk"]).toEqual({ type: "stdio", command: process.execPath, args: [fixture], timeout: 4321 });
     await page.screenshot({ path: testInfo.outputPath("omp-listed.png") });
     const remove = dialog.getByRole("button", { name: "Remove help-desk" });
     await remove.click();
     await remove.click();
-    await expect(dialog.getByRole("button", { name: "Edit help-desk" })).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "Actions for help-desk" })).toHaveCount(0);
     expect(Object.keys(await ompServers())).toEqual(["tickets"]);
     expect(JSON.parse(await readFile(omp, "utf8")).disabledServers).toEqual(["elsewhere"]);
     expect(await assignments()).toEqual(before);

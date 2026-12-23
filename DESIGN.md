@@ -9,6 +9,14 @@ A list that can grow shows a summary by subject first: one line per thing it
 is about, where that stands now, and how many updates are behind it. The
 details open on a press, in place (the Catch-up panel's Finished is the model).
 
+## Capability Center
+
+Matrix, selected 23 December 2026. Borrow the compact tabs from the session
+picker. Keep the dialog as wide as Settings, with one column per agent in
+the same order for servers and skills. Show installed tools with a check,
+available tools with a plus, and keep row actions behind a disclosure.
+When the columns no longer fit, repeat the agent names beside the controls.
+
 ## Workspace views
 
 The tab strip + opens workspace views as tabs. A terminal's + splits that

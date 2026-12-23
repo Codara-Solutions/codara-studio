@@ -1062,8 +1062,9 @@ function WorkspaceRail(props: RailProps) {
                         onLocal={chooseLocal} onOpen={props.onOpenProject} onClose={closeCreateMenu} />
                     ) : (
                       <div style={{ minWidth: 200, padding: 4, display: "grid", gap: 2 }}>
-                        <RowMenuItem label="New workspace…" onClick={() => void newWorkspace()} />
+                        <RowMenuItem icon="monitor" label="New workspace" onClick={() => void newWorkspace()} />
                         <RowMenuItem
+                          icon="folder"
                           label="New folder"
                           onClick={() => {
                             closeCreateMenu();
@@ -1073,7 +1074,8 @@ function WorkspaceRail(props: RailProps) {
                           }}
                         />
                         <RowMenuItem
-                          label="New remote workspace (SSH)…"
+                          icon="server"
+                          label="New remote workspace (SSH)"
                           onClick={() => {
                             closeCreateMenu();
                             props.onCreateRemote();
@@ -1230,7 +1232,7 @@ function WorkspaceRail(props: RailProps) {
                 onClose={() => setRailCtxMenu(null)}
               >
                 <RowMenuItem
-                  label="New workspace…"
+                  label="New workspace"
                   onClick={() => {
                     setRailCtxMenu(null);
                     onCreate();
@@ -3474,10 +3476,12 @@ function RowQuickAction({
 
 function RowMenuItem({
   label,
+  icon,
   onClick,
   danger = false,
 }: {
   label: string;
+  icon?: "monitor" | "folder" | "server";
   onClick: () => void;
   danger?: boolean;
 }) {
@@ -3495,6 +3499,9 @@ function RowMenuItem({
       style={{
         appearance: "none",
         textAlign: "left",
+        display: "flex",
+        gap: 9,
+        alignItems: "center",
         width: "100%",
         fontFamily: "inherit",
         fontSize: 12,
@@ -3512,6 +3519,7 @@ function RowMenuItem({
         transition: "background var(--motion-fast) var(--ease-out)",
       }}
     >
+      {icon && <WorkspaceIconGlyph icon={icon} size={14} />}
       {label}
     </button>
   );
