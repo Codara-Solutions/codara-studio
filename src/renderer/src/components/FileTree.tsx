@@ -7,6 +7,7 @@ import type { ProjectDocuments } from "@shared/project-catalog";
 import { WorkspaceIconGlyph } from "./workspace-icons";
 import FileNodeIcon from "./file-icons/LazyFileNodeIcon";
 import { InlineInput } from "./file-icons/InlineInput";
+import { TerminalLinkMenu, type TerminalLinkMenuRequest } from "./Terminal/TerminalLinkMenu";
 import { basename, dirname } from "../path-utils";
 import { unwrapIpcError } from "../lib/ipc-error";
 import { pathToFileUrl } from "../lib/pathToFileUrl";
@@ -308,6 +309,7 @@ interface FileContextMenu {
   x: number;
   y: number;
   entry: FsEntry;
+  documentLink?: TerminalLinkMenuRequest;
 }
 
 interface PendingCreate {
@@ -2229,6 +2231,18 @@ export default function FileTree({
         </>
       )}
       {contextMenu && (() => {
+        if (contextMenu.documentLink) {
+          return (
+            <TerminalLinkMenu
+              request={contextMenu.documentLink}
+              zIndex={100}
+              onClose={(refocus) => {
+                setContextMenu(null);
+                if (refocus) focusTree();
+              }}
+            />
+          );
+        }
         // The attached folder's own row: "Delete" becomes "Remove from
         // workspace" (drops the reference, never touches disk) and renaming
         // the root is disallowed — same restriction the primary workspace
@@ -2310,10 +2324,7 @@ export default function FileTree({
               : null
           }
           revealLabel={isPreviewFile(contextMenu.entry) ? "Open in Browser" : REVEAL_IN_OS_LABEL}
-          onOpenDocument={(url) => {
-            setContextMenu(null);
-            void window.spark.openExternal(url).catch((err) => setError(unwrapIpcError(err)));
-          }}
+          onOpenDocument={(documentLink) => setContextMenu({ ...contextMenu, documentLink })}
           onOpenChanges={
             onOpenChanges &&
             contextMenuEntries.length === 1 &&
@@ -3243,7 +3254,7 @@ function FileMenu({
   onRename: (() => void) | null;
   onReveal: (() => void) | null;
   revealLabel: string;
-  onOpenDocument: (url: string) => void;
+  onOpenDocument: (request: TerminalLinkMenuRequest) => void;
   onOpenChanges: (() => void) | null;
   onCopy: () => void;
   onCut: (() => void) | null;
@@ -3337,8 +3348,12 @@ function FileMenu({
               <button
                 type="button"
                 role="menuitem"
+                aria-haspopup="menu"
                 tabIndex={-1}
-                onClick={() => onOpenDocument(link.url)}
+                onClick={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  onOpenDocument({ url: link.url, x: rect.left, y: rect.bottom });
+                }}
                 style={{
                   display: "inline-flex",
                   alignItems: "center",

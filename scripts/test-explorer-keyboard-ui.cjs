@@ -29,6 +29,7 @@ return [...seen.values()].sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.
 };
 const log = (...call) => window.__log.push(call);
 window.__log = [];
+window.addEventListener("spark:open-browser-url", (event) => log("codara", event.detail.url));
 const listeners = new Set();
 // A file deleted outside the app, reported as the disk watcher does.
 window.__vanish = (path) => {
@@ -38,6 +39,7 @@ for (const listener of listeners) listener({ root: "/w", dirs: [path.slice(0, pa
 window.spark = {
 projects: { documentLink: async () => null },
 openExternal: async (url) => log("link", url),
+openInSystemBrowser: async (url) => log("system", url),
 openInNewPreview: async (url) => log("preview", url),
 fs: {
   list: async (dir) => list(dir),
@@ -66,6 +68,7 @@ fs: {
   getPathForFile: (file) => file.name.replaceAll("|", "/"),
 },
 clipboard: {
+  writeText: async (text) => log("copy", text),
   writeFilePaths: async (paths) => { log("clip", ...paths); return true; },
   readFilePaths: async () => [],
 },
@@ -222,7 +225,7 @@ keyboardTests(HARNESS, false, async (run) => {
     });
   }
 
-  await scenario("SharePoint links use the normal browser route alongside local actions",
+  await scenario("SharePoint always offers both browsers and Copy link alongside local actions",
     [...SMALL, "/w/docs/plan.docx", "/w/docs/preview.html"], async (t) => {
       const base = "https://example.sharepoint.com/sites/Design/Library/";
       await t.page.evaluate((base) => {
@@ -235,17 +238,36 @@ keyboardTests(HARNESS, false, async (run) => {
       }, base);
       const share = t.item("Open in SharePoint");
       const menuFor = (path) => t.row(path).click({ button: "right" });
-      await menuFor("/ext");
-      await share.click();
-      assert.deepEqual(await t.log(), [["link", base]]);
+      const chooseBrowser = async (path) => {
+        await menuFor(path);
+        await share.click();
+        await t.page.getByRole("menu", { name: "Link actions" }).waitFor();
+        assert.deepEqual(await t.menu.getByRole("menuitem").allTextContents(),
+          ["Open in Codara browser", "Open in default browser", "Copy link"]);
+        assert.deepEqual(await t.log(), [], "the chooser never opens a browser by itself");
+      };
+      await chooseBrowser("/ext");
+      await t.item("Open in Codara browser").click();
+      assert.deepEqual(await t.log(), [["codara", base]]);
       await menuFor("/w/docs");
       await share.waitFor();
       await t.page.getByRole("menuitem", { name: /^Reveal in / }).click();
       assert.deepEqual(await t.log(), [["reveal", "/w/docs"]]);
       await t.row("/w/docs").click();
-      await menuFor("/w/docs/plan.docx");
-      await share.click();
-      assert.deepEqual(await t.log(), [["link", base + "plan.docx?web=1"]]);
+      const plan = "/w/docs/plan.docx";
+      await chooseBrowser(plan);
+      await t.press("Escape");
+      await t.menu.waitFor({ state: "detached" });
+      await t.at(plan);
+      assert.deepEqual(await t.log(), []);
+      await chooseBrowser(plan);
+      await t.item("Open in default browser").click();
+      await t.at(plan);
+      assert.deepEqual(await t.log(), [["system", base + "plan.docx?web=1"]]);
+      await chooseBrowser(plan);
+      await t.press("End", "Enter");
+      await t.at(plan);
+      assert.deepEqual(await t.log(), [["copy", base + "plan.docx?web=1"]]);
       await menuFor("/w/docs/preview.html");
       await share.waitFor();
       await t.item("Open in Browser").click();
@@ -278,8 +300,15 @@ keyboardTests(HARNESS, false, async (run) => {
     assert.equal(await t.focusLabel(), "New File");
     await t.press("ArrowUp");
     assert.ok(await t.item("Open in SharePoint").evaluate((item) => item === document.activeElement));
-    await t.press("Enter");
-    assert.deepEqual(await t.log(), [["link", url]]);
+    await t.page.keyboard.down("Enter");
+    await t.item("Open in Codara browser").waitFor();
+    assert.equal(await t.focusLabel(), "Open in Codara browser");
+    await t.page.keyboard.down("Enter");
+    await t.page.keyboard.up("Enter");
+    assert.deepEqual(await t.log(), [], "holding Enter cannot choose a browser");
+    await t.press("ArrowDown", "Enter");
+    await t.at("/w/docs");
+    assert.deepEqual(await t.log(), [["system", url]]);
   });
 
   await scenario("a slow document lookup cannot add a link to another row", SMALL, async (t) => {

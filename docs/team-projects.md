@@ -81,9 +81,12 @@ to the matching SharePoint library or subfolder. Omit sharing links, view
 pages, query strings and credentials. If roots overlap, the closest one wins.
 
 Right-click a file or folder in Explorer and choose **Open in SharePoint**.
-Studio follows local shortcuts and checks the destination against the roots
-each time the menu opens. The link uses your usual browser preference and
-asks SharePoint to open Office files on the web. Sign in there if prompted.
+Each time, pick **Open in Codara browser**, **Open in default browser** or
+**Copy link**. Press Escape to cancel. Your browser preference stays unchanged.
+
+Studio follows local shortcuts and checks the destination against the mapped
+roots. Office links ask SharePoint to open the document on the web. Sign in
+there if prompted.
 
 ## Agent integration
 
