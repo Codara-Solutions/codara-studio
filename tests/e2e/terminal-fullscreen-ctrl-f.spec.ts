@@ -1,5 +1,6 @@
 import { test, expect, type Locator } from "@playwright/test";
 import { _electron as electron } from "playwright";
+import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -65,6 +66,58 @@ test("Ctrl+F reaches a full-screen program and opens find at a shell prompt", as
     await terminalInput.press(process.platform === "darwin" ? "Meta+F" : "Control+F");
     await expect(findInput).toBeVisible();
   } finally {
+    await app.close();
+  }
+});
+
+test("the focused terminal receives the tmux prefix and its next key", async () => {
+  test.skip(process.platform === "win32" || spawnSync("tmux", ["-V"]).status !== 0, "needs tmux");
+  test.setTimeout(60_000);
+  const { userDataDir, workspaceDir } = await prepareWorkspace();
+  // Use a short socket path even when macOS gives us a long temporary directory.
+  const tmux = (...args: string[]) => spawnSync("tmux", ["-S", "test.sock", ...args], {
+    cwd: workspaceDir, encoding: "utf8", timeout: 3000,
+  });
+  const app = await electron.launch({
+    args: ["."],
+    env: { ...process.env, SPARK_USER_DATA_DIR: userDataDir, CODARA_HOME_DIR: userDataDir, SPARK_HOME_DIR: userDataDir, SPARK_SKIP_LEGACY_MIGRATION: "1" },
+  });
+  try {
+    const page = await app.firstWindow();
+    await page.getByRole("tab", { name: /terminals/i }).first().dispatchEvent("click");
+    const input = page.locator(".spark-terminal-pane:visible .xterm-helper-textarea").first();
+    await expect(input).toBeVisible({ timeout: 15_000 });
+    await input.focus();
+    await runTerminalCommand(input, "echo ready > .shell-ready");
+    await expect.poll(() => readFile(join(workspaceDir, ".shell-ready"), "utf8").catch(() => "")).toBe("ready\n");
+    await runTerminalCommand(input, "env -u TMUX tmux -S test.sock -f /dev/null new-session -s keys");
+    const windows = () => tmux("display-message", "-p", "-t", "keys", "#{session_windows}").stdout.trim();
+    await expect.poll(windows, { timeout: 15_000 }).toBe("1");
+    await input.press("Control+b");
+    await input.press("c");
+    await expect.poll(windows).toBe("2");
+    await input.evaluate((element) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "echo pasted > paste.txt");
+      element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+    });
+    await input.press("Enter");
+    await expect.poll(() => readFile(join(workspaceDir, "paste.txt"), "utf8").catch(() => "")).toBe("pasted\n");
+
+    expect(tmux("set-option", "-t", "keys", "mouse", "on").status).toBe(0);
+    expect(tmux("split-window", "-t", "keys", "-h").status).toBe(0);
+    const activePane = () => tmux("display-message", "-p", "-t", "keys", "#{pane_index}").stdout.trim();
+    expect(activePane()).toBe("1");
+    const screen = page.locator(".spark-terminal-pane:visible .xterm-screen").first();
+    await expect(async () => {
+      await screen.click({ position: { x: 40, y: 40 } });
+      expect(activePane()).toBe("0");
+    }).toPass({ timeout: 5000 });
+    await input.press("Control+b");
+    await input.press("d");
+    await expect.poll(() => tmux("display-message", "-p", "-t", "keys", "#{session_attached}").stdout.trim()).toBe("0");
+  } finally {
+    tmux("kill-server");
     await app.close();
   }
 });

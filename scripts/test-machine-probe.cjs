@@ -18,6 +18,8 @@
 //     PATH instead of running the startup files again
 //   - a launcher gets one host's agents, or null (never another machine's)
 //     when it is offline, unreadable or a refresh failed
+//   - a new connection starts over: nothing read from the machine or user the
+//     host pointed to before an edit is shown, reused or written back
 //   - a host is probed only while connected: listing never connects one;
 //     fresh readings are reused; a cut-short reading keeps the previous one
 //   - agent sessions a pane shows are attached, the others are listed with
@@ -215,7 +217,7 @@ const GiB = 1024 ** 3;
     const deps = {
       listHosts: async () => [
         { id: "box-a", host: "10.0.0.2", port: 22, username: "dev", source: "manual" },
-        { id: "box-b", host: "10.0.0.3", port: 2222, username: "dev", source: "ssh-config" },
+        { id: "box-b", host: "10.0.0.3", port: 2222, username: "dev", source: "ssh-config", hidden: true },
       ],
       connectionStatus: (hostId) => ({ hostId, state: status[hostId] }),
       exec: async (hostId, command) => {
@@ -232,6 +234,7 @@ const GiB = 1024 ** 3;
       ],
       localStats: async () => ({ stats: { os: "linux", cpus: 8, clis: [], readAt: now }, cpu: { idle: 1, total: 2 } }),
       now: () => now,
+      onConnected: () => {},
     };
     const service = machinesLib.createMachinesService(deps);
     output = output.replace(
@@ -254,6 +257,7 @@ const GiB = 1024 ** 3;
       "the session pane-remote shows is not listed; one another computer has open says so",
     );
     assert.equal(b.stats, null);
+    assert.deepEqual([a.hidden, b.hidden], [undefined, true], "a hidden host keeps its row, marked");
     assert.deepEqual(execs.map((e) => e.hostId), ["box-a"], "a disconnected host is never probed");
 
     now += 1_000;
@@ -307,11 +311,16 @@ const GiB = 1024 ** 3;
         assert.equal(probe.reusableShellPath(bad), false, bad);
         assert.equal(probe.buildMachineProbe(bad), probe.buildMachineProbe(), "and such a PATH is asked for again");
       }
-      rc("sleep 30");
+      rc("set -m; sleep 12");
       const hung = run(null);
       assert.equal(hung.complete, true, "the rest of the probe still arrives");
       assert.equal(hung.shellPath, "");
       assert.deepEqual(agents(hung), []);
+      if (fs.existsSync("/usr/bin/perl")) {
+        const fallback = probe.buildMachineProbe().replace("command -v timeout", "false");
+        const out = execFileSync("/bin/sh", ["-c", fallback], { encoding: "utf8", env, timeout: 10_000 });
+        assert.equal(probe.parseMachineProbe(out).complete, true, "a child holding stdout cannot block the fallback reader");
+      }
       ok("agents are found on the interactive login shell's PATH, read once, and a hung startup file is cut off");
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
@@ -331,6 +340,7 @@ const GiB = 1024 ** 3;
       sessions: () => [],
       localStats: async () => ({ stats: { clis: ["claude"] }, cpu: { idle: 1, total: 2 } }),
       now: () => now,
+      onConnected: () => {},
     });
     const good = output;
     const asksShell = (command) => command.includes("printenv PATH");
@@ -360,6 +370,10 @@ const GiB = 1024 ** 3;
 
     output = () => good().replace("clis pi omp tmux", "clis tmux");
     assert.deepEqual(await service.agentTools("box"), { state: "connected", tools: [] }, "none installed is an answer");
+    output = () => good().replace("path /opt/pi/bin:/usr/bin", "path ").replace("clis pi omp tmux", "clis tmux");
+    assert.deepEqual(await service.agentTools("box", true), { state: "connected", tools: null }, "none on sh's own PATH is not, when the shell was cut off");
+    output = () => good().replace("path /opt/pi/bin:/usr/bin", "path ");
+    assert.deepEqual((await service.agentTools("box", true)).tools, ["pi", "omp"], "what it did find still counts");
 
     let release;
     output = () => new Promise((resolve) => { release = () => resolve(good()); });
@@ -373,6 +387,45 @@ const GiB = 1024 ** 3;
     assert.deepEqual(await service.agentTools("box"), { state: "disconnected", tools: null });
     assert.equal(commands.length, before, "an offline host is never probed");
     ok("a launcher gets one host's agents, or null when they are unknown");
+  }
+
+  {
+    const commands = [];
+    let connected;
+    const reading = (home, clis) => fixture("linux-host.txt").replace(/clis .*/, `path ${home}/bin:/usr/bin\n@@codara-probe:clis ${clis}`);
+    let output = () => reading("/home/builder", "pi omp");
+    const service = machinesLib.createMachinesService({
+      listHosts: async () => [{ id: "prod", host: "10.0.0.2", port: 22, username: "builder", source: "manual" }],
+      connectionStatus: (hostId) => ({ hostId, state: "connected" }),
+      exec: async (_hostId, command) => { commands.push(command); return { stdout: await output(), code: 0 }; },
+      agentActivity: () => [],
+      sessions: () => [],
+      localStats: async () => ({ stats: { clis: [] }, cpu: { idle: 1, total: 2 } }),
+      now: () => 100_000,
+      onConnected: (listener) => { connected = listener; },
+    });
+    // Each time the host is edited, disconnected and connected again, with no
+    // snapshot while it was offline.
+    assert.deepEqual((await service.agentTools("prod")).tools, ["pi", "omp"]);
+    connected("prod");
+    output = () => "cut short";
+    assert.deepEqual(await service.agentTools("prod"), { state: "connected", tools: null }, "the old machine's agents are not offered");
+    output = () => reading("/home/admin", "claude");
+    assert.deepEqual((await service.agentTools("prod")).tools, ["claude"]);
+    assert.equal(commands.some((command) => command.includes("/home/builder")), false, "nor is its PATH searched on the new one");
+
+    connected("prod");
+    let release;
+    output = () => new Promise((resolve) => { release = () => resolve(reading("/home/admin", "claude")); });
+    const late = service.agentTools("prod");
+    while (!release) await new Promise((resolve) => setImmediate(resolve));
+    connected("prod");
+    output = () => reading("/home/root", "codex");
+    assert.deepEqual((await service.agentTools("prod")).tools, ["codex"], "a new connection does not wait for the old one's probe");
+    release();
+    assert.equal((await late).tools, null);
+    assert.deepEqual((await service.agentTools("prod")).tools, ["codex"], "whose late answer is dropped");
+    ok("a new connection never gets what was read over the one before it");
   }
 
   console.log(`\n${passed} passed`);

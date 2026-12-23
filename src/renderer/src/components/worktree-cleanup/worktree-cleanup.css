@@ -1,6 +1,6 @@
 /* The worktree cleanup screen (WorktreeCleanupDialog.tsx) and an agent's
-   removal request (WorktreeCleanupApproval.tsx). Modals over the window: the
-   dim is the shared .spark-scrim and the surface the shared solid reading
+   removal request (WorktreeCleanupApproval.tsx). Only the screen dims the
+   window with .spark-scrim. Both use the shared solid reading
    surface (.fb-solid, styles.css), never glass: they ask what to delete over
    busy terminals, and even the read tier of glass let the text behind show
    through. Tokens only, so every theme follows. The scrim is a sibling under
@@ -560,10 +560,81 @@
 
 /* ── An agent's removal request (WorktreeCleanupApproval.tsx) ────────────── */
 
+.wtc-approvals {
+  position: fixed;
+  top: calc(var(--tabbar-h) + 10px);
+  right: 12px;
+  z-index: 1100;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+.wtc-approvals > * {
+  flex: none;
+  pointer-events: auto;
+}
+/* Keep older results reachable when several requests finish unattended. */
+.wtc-approvals:has(> :nth-child(4)) {
+  max-height: calc(100vh - var(--tabbar-h) - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.wtc-approval-chip {
+  display: flex;
+  border-radius: 16px;
+  overflow: hidden;
+}
+.wtc-approval-chip button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  background: transparent;
+  border: none;
+  color: var(--ink);
+  font: 600 12px var(--font-sans);
+}
+.wtc-approval-chip button:hover {
+  background: var(--hover);
+}
+.wtc-approval-chip button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
 .wtc-dialog.wtc-dialog--approval {
-  width: min(720px, calc(100vw - 48px));
+  order: -1;
+  width: min(444px, calc(100vw - 24px));
   height: auto;
-  max-height: min(720px, calc(100vh - 72px));
+  max-height: min(520px, 72vh);
+  overflow-wrap: anywhere;
+}
+.wtc-dialog--approval .wtc-header,
+.wtc-dialog--approval .wtc-footer,
+.wtc-dialog--approval .wtc-review {
+  padding: 10px 12px;
+}
+.wtc-dialog--approval .wtc-header {
+  gap: 2px;
+}
+.wtc-dialog--approval .wtc-body {
+  flex: 0 1 auto;
+}
+.wtc-dialog--approval .wtc-review,
+.wtc-dialog--approval .wtc-review-item,
+.wtc-dialog--approval .wtc-review-list {
+  grid-template-columns: minmax(0, 1fr);
+}
+.wtc-dialog--approval .wtc-footer-text {
+  white-space: normal;
+}
+.wtc-dialog--approval .wtc-review-size {
+  flex: none;
+}
+.wtc-dialog--approval .wtc-review-item {
+  gap: 3px;
+  padding: 8px 10px;
 }
 .wtc-dialog--approval .wtc-review-head > label {
   cursor: pointer;
@@ -595,12 +666,6 @@
 .wtc-agent-reason q {
   color: var(--ink);
   overflow-wrap: anywhere;
-}
-.wtc-legend {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
 }
 .wtc-approval-bar {
   display: flex;

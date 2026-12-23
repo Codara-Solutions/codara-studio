@@ -43,6 +43,7 @@ import {
 
 export interface ScanOptions {
   sizeOf?: (id: string) => WorktreeSize | null;
+  onlyPaths?: ReadonlySet<string>;
 }
 
 export interface ScannedWorktree {
@@ -185,6 +186,7 @@ export async function scanWorktreeCleanup(
 ): Promise<{ scan: WorktreeCleanupScan; worktrees: ScannedWorktree[] }> {
   const state = await deps.loadState();
   const { repos } = await discoverRepos(state, {
+    onlyPaths: options.onlyPaths,
     withPullRequests: (root) => deps.pullRequests(root).catch(() => null),
   });
   const entries: Array<{ repo: RepoContext; entry: WorktreeRegistration; real: string; mainKey: string | null }> = [];
@@ -193,7 +195,9 @@ export async function scanWorktreeCleanup(
     const mainKey = repo.mainPath ? pathKey(await canonicalPath(repo.mainPath)) : null;
     linkedByRepo.set(repo, await linkWorkspaces(repo));
     for (const entry of repo.registrations) {
-      entries.push({ repo, entry, real: await canonicalPath(entry.path), mainKey });
+      const real = await canonicalPath(entry.path);
+      if (options.onlyPaths && !options.onlyPaths.has(pathKey(real)) && !options.onlyPaths.has(pathKey(entry.path))) continue;
+      entries.push({ repo, entry, real, mainKey });
     }
   }
   const usage = await usageContext(

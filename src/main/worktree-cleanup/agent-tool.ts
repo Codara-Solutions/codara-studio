@@ -291,7 +291,7 @@ async function collect(
     }));
   const cleanupDeps: WorktreeCleanupDeps =
     options.checkMerge && deps.freshPullRequests ? { ...deps.cleanup, pullRequests: deps.freshPullRequests } : deps.cleanup;
-  const { scan } = await scanWorktreeCleanup(cleanupDeps, { sizeOf: deps.sizeOf });
+  const { scan } = await scanWorktreeCleanup(cleanupDeps, { sizeOf: deps.sizeOf, onlyPaths: options.only });
   const uses = { ...(options.askerPane ? { askerPane: options.askerPane } : {}) };
   const rows = scan.rows
     .filter((row) => !row.isMain && (!options.only || options.only.has(pathKey(row.id)) || options.only.has(pathKey(row.path))))

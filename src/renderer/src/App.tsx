@@ -894,14 +894,14 @@ export default function App() {
   }, [gitCwd, activeWorkspace?.cwd, extraFolderKey]);
 
   // Branch subtitle for every rail row. The per-row cache is slow on its own,
-  // so the shared status (fs-watched, 10s poll) acts as its trigger: whenever
-  // the active workspace's branch changes there, every row re-reads. The
-  // shared status itself is never copied across, because right after a
-  // switch it still describes the previous workspace.
-  const branchByWorkspaceId = useWorkspaceBranches(
-    workspaces,
-    `${activeWorkspace?.cwd ?? ""}:${sharedGit.status?.branch ?? ""}`,
-  );
+  // so the shared status (fs-watched, 10s poll) acts as a trigger for the rows
+  // of the active checkout. The shared status itself is never copied across,
+  // because right after a switch it still describes the previous workspace.
+  const branchByWorkspaceId = useWorkspaceBranches(workspaces, {
+    workspaceCwd: activeWorkspace?.cwd ?? null,
+    gitCwd,
+    status: sharedGit.status,
+  });
 
   const railWorkspaceHeldRef = useRef<(workspaceId: string, folders?: readonly string[]) => boolean>(() => true);
   // Main asks again right before a removal (the automatic one and

@@ -29,8 +29,9 @@ test("team projects are optional, searchable and reuse an existing workspace", a
     await page.setViewportSize({ width: 1360, height: 900 });
     await expect(page.locator('[data-workspace-id="ws-existing"]')).toBeVisible({ timeout: 10000 });
     const menu = page.getByRole("button", { name: "New…", exact: true });
-    const open = page.getByRole("menuitem", { name: "New workspace…" });
+    const open = page.getByRole("menuitem", { name: "New workspace", exact: true });
     await menu.click();
+    await expect(page.getByRole("menuitem", { name: "New remote workspace (SSH)", exact: true })).toBeVisible();
     await expect(open).toBeVisible();
     await expect(page.getByText("Open team project…")).toHaveCount(0);
     await expect(page.locator("[data-external-tree]")).toHaveCount(2);

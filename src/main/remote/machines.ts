@@ -34,10 +34,13 @@ const SHELL_PATH_TTL_MS = 5 * 60_000;
 const TOOLS_MAX_AGE_MS = 60_000;
 
 export interface MachinesDeps {
-  listHosts(): Promise<RemoteHostConfig[]>;
+  /** Hosts the user hid included, marked: workspaces already on one still use it. */
+  listHosts(): Promise<(RemoteHostConfig & { hidden?: true })[]>;
   connectionStatus(hostId: string): RemoteConnectionStatus;
   /** Runs a command on a connected host. */
   exec(hostId: string, command: string, timeoutMs: number): Promise<{ stdout: string; code: number | null }>;
+  /** Calls back each time a host gets a new connection. */
+  onConnected(listener: (hostId: string) => void): void;
   agentActivity(): TerminalAgentActivity[];
   /** Live terminal sessions and their cwd. */
   sessions(): Array<{ id: string; cwd: string | null; remoteSessionName?: string }>;
@@ -60,6 +63,14 @@ export function createMachinesService(deps: MachinesDeps) {
   const inFlight = new Map<string, Promise<HostReading | null>>();
   let localCpu: CpuTimes | null = null;
 
+  // The host may have been edited in between: a new connection can reach
+  // another machine or user, so nothing read over the old one carries over,
+  // including what a probe still under way answers.
+  deps.onConnected((hostId) => {
+    readings.delete(hostId);
+    inFlight.delete(hostId);
+  });
+
   /** `refresh` reads everything again, for a tool the user just installed. */
   const probeHost = (hostId: string, refresh = false): Promise<HostReading | null> => {
     const running = inFlight.get(hostId);
@@ -67,10 +78,11 @@ export function createMachinesService(deps: MachinesDeps) {
     const fresh = readings.get(hostId);
     if (!refresh && fresh && deps.now() - fresh.at < MIN_PROBE_MS) return Promise.resolve(fresh);
     const shellPath = !refresh && fresh && deps.now() - fresh.shellPathAt < SHELL_PATH_TTL_MS ? fresh.shellPath : null;
-    const run = (async () => {
+    const read = async (): Promise<HostReading | null> => {
       try {
         const { buildMachineProbe, machineStatsFrom, parseMachineProbe } = await import("./machine-probe");
         const { stdout } = await deps.exec(hostId, buildMachineProbe(shellPath), PROBE_TIMEOUT_MS);
+        if (inFlight.get(hostId) !== run) return null;
         const reading = parseMachineProbe(stdout);
         if (!reading.complete) return readings.get(hostId) ?? null;
         const now = deps.now();
@@ -89,9 +101,10 @@ export function createMachinesService(deps: MachinesDeps) {
       } catch {
         return readings.get(hostId) ?? null;
       } finally {
-        inFlight.delete(hostId);
+        if (inFlight.get(hostId) === run) inFlight.delete(hostId);
       }
-    })();
+    };
+    const run: Promise<HostReading | null> = read();
     inFlight.set(hostId, run);
     return run;
   };
@@ -107,9 +120,11 @@ export function createMachinesService(deps: MachinesDeps) {
     const known = connected() && reading && reading.at >= oldest;
     // A failed refresh must say so, here and in the next snapshot, instead of repeating the old answer.
     if (!connected() || (refresh && !known)) readings.delete(hostId);
+    const tools = known ? AGENT_CLI_TOOL_IDS.filter((tool) => reading.stats.clis.includes(agentBinary(tool))) : null;
     return {
       state: deps.connectionStatus(hostId).state,
-      tools: known ? AGENT_CLI_TOOL_IDS.filter((tool) => reading.stats.clis.includes(agentBinary(tool))) : null,
+      // The user's shell gave no PATH (it was cut off): finding none on sh's own proves nothing.
+      tools: tools?.length === 0 && reading?.shellPath === "" ? null : tools,
     };
   }
 
@@ -164,6 +179,7 @@ export function createMachinesService(deps: MachinesDeps) {
           tailscaleSsh: host.tailscaleSsh,
           lastSeen: lastSeen.get(host.id),
           source: host.source,
+          ...(host.hidden ? { hidden: true as const } : {}),
           state: status.state,
           error: status.error ?? null,
           hostKeyChange: status.hostKeyChange ?? null,

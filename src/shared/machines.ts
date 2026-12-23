@@ -88,6 +88,8 @@ export interface MachineRow {
   tailscaleSsh?: boolean;
   /** Where the entry came from, for SSH machines. */
   source: "ssh-config" | "manual" | "codara-cloud" | null;
+  /** The user hid this host: never offered as a new destination. */
+  hidden?: true;
   state: RemoteConnectionState;
   error: string | null;
   /** Set when the host key changed: Studio refuses until the user trusts the new one. */

@@ -51,7 +51,13 @@ async function main() {
         const root = createRoot(document.querySelector("main"));
         window.showMachines = () => { dev.state = "connected"; window.originId = "repo"; root.render(<MachinesSettings />); };
         let instance = 0;
-        window.openPicker = () => root.render(<WhereLaunch key={++instance} paneCwd={cwd} onPick={(...args) => window.picks.push(args)}>
+        window.hideDev = () => { dev.hidden = true; dev.state = "connected"; window.originId = "repo"; window.picks = []; localStorage.clear(); };
+        window.showOfflineMachines = (workspaces) => {
+          publishAgentBoardSources({ activeWorkspaceId: "w0", workspaces: workspaces.map((cwd, i) => ({ id: "w" + i, cwd })) });
+          dev.state = "disconnected";
+          root.render(<MachinesSettings key={++instance} />);
+        };
+        window.openPicker = (paneCwd = cwd) => root.render(<WhereLaunch key={++instance} paneCwd={paneCwd} onPick={(...args) => window.picks.push(args)}>
           {({ available, unread, disabled, detail, pick }) => unread ? "agents unread" : available.map((id) =>
             <button key={id} disabled={disabled} onClick={() => pick(id)}>{id} {detail(id)}</button>)}
         </WhereLaunch>);
@@ -111,6 +117,23 @@ async function main() {
       ["ssh://dev/original", undefined, { hostId: "dev", name: "codara-away", createdAt: 1792883114000 }],
       ["ssh://dev/src/repo", "claude --dangerously-skip-permissions"],
     ]);
+
+    // A host the user hid is no new destination, but the workspace on it still launches there.
+    await page.evaluate(() => { hideDev(); openPicker(); });
+    await expect(button("codex")).toBeEnabled();
+    await expect(page.getByRole("radio", { name: "dev" })).toHaveCount(0);
+    await expect(button(/Suggested · dev/)).toHaveCount(0);
+    await page.evaluate(() => openPicker("ssh://dev/src/repo"));
+    await expect(page.getByRole("radio", { name: "dev" })).toBeChecked();
+    await expect(page.getByText(/dev offline/)).toHaveCount(0);
+    await launch.click();
+    await expect.poll(() => page.evaluate(() => window.picks)).toEqual([["claude", "ssh://dev/src/repo"]]);
+    const card = page.locator('[data-machine-id="dev"]');
+    await page.evaluate(() => showOfflineMachines(["ssh://dev/src/repo"]));
+    await expect(card.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
+    await page.evaluate(() => showOfflineMachines([]));
+    await expect(page.locator('[data-machine-id="local"]')).toBeVisible();
+    await expect(card).toHaveCount(0);
     console.log("Where checks the chosen folder, filters host tools, pins and rejects a replaced or offline checkout");
   } finally {
     await browser.close();
