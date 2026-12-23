@@ -90,6 +90,15 @@ test("SSH history is opt-in and restores a guest shell after Studio restarts", a
   }
 });
 
+async function captureLauncher(page: Page, file: string) {
+  const shots = process.env.CODARA_E2E_SHOTS;
+  if (!shots) return;
+  // Electron can reject a capture before the first frame after a resize.
+  await expect(async () => {
+    await page.screenshot({ path: join(shots, file) });
+  }).toPass({ timeout: 5000 });
+}
+
 test("an SSH workspace offers only the agents its own login shell finds", async () => {
   test.skip(!(await dockerAvailable()), "Docker is not available");
   test.setTimeout(120_000);
@@ -111,10 +120,7 @@ test("an SSH workspace offers only the agents its own login shell finds", async 
     await expect(connect.or(choices.first())).toBeVisible({ timeout: 30_000 });
     if (await connect.isVisible()) await connect.click();
     await expect(choices).toHaveText(["Pi", "Oh My Pi"], { timeout: 30_000 });
-    const shots = process.env.CODARA_E2E_SHOTS;
-    if (shots) await expect(async () => {
-      await page.screenshot({ path: join(shots, "codara-remote-agent-launcher.png") });
-    }).toPass({ timeout: 5000 });
+    await captureLauncher(page, "codara-remote-agent-launcher.png");
     await choices.first().click();
     await expect.poll(() => sessions(fixture.host), { timeout: 30_000 }).toHaveLength(1);
     const [name] = await sessions(fixture.host);
@@ -124,9 +130,7 @@ test("an SSH workspace offers only the agents its own login shell finds", async 
     await page.getByRole("menuitem", { name: "Agent", exact: true }).click();
     const grid = page.locator(".pane-agent-grid").getByRole("menuitem");
     await expect(grid).toHaveText(["Pi", "Oh My Pi"], { timeout: 20_000 });
-    if (shots) await expect(async () => {
-      await page.screenshot({ path: join(shots, "codara-remote-agent-plus.png") });
-    }).toPass({ timeout: 5000 });
+    await captureLauncher(page, "codara-remote-agent-plus.png");
   } finally {
     await app?.close().catch(() => undefined);
     await cleanup(fixture);
@@ -174,7 +178,7 @@ test("past sessions are searched, previewed and resumed on the guest, and Studio
     await expect(page.getByTestId("guest-session-preview")).toHaveCount(0);
     await history.getByRole("option").click();
     await expect(page.getByTestId("guest-session-preview")).toContainText("PREVIEW-MARK-PI");
-    if (process.env.CODARA_E2E_SHOTS) await page.screenshot({ path: join(process.env.CODARA_E2E_SHOTS, "guest-sessions.png") });
+    await captureLauncher(page, "guest-sessions.png");
     await history.getByRole("button", { name: /Resume in a new tab/ }).click();
     await expect.poll(resumed, { timeout: 20_000 }).toBe(`pi --session ${piId} in ${fixture.host.projectPath}\n`);
 
