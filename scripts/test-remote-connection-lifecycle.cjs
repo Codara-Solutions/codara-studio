@@ -505,10 +505,12 @@ async function testHostEdit(api, harness) {
 
   // An open client keeps its settings until it closes.
   await edit({ host: "newer.example" });
+  assert.equal(api.getConnectionStatus(id).needsReconnect, true);
   assert.equal(await conn.ensure(), client);
   assert.equal(conn.host.host, "new.example");
   client.emit("close");
   assert.equal((await conn.ensure()).connectConfig.host, "newer.example");
+  assert.ok(!api.getConnectionStatus(id).needsReconnect);
   assert.equal(conn.isDisposed, false);
 
   // A saved password belongs to one machine and user.

@@ -682,6 +682,10 @@ async function testStudioEditsOfConfigHosts(hosts, proxy) {
   assert.deepEqual([chained.username, chained.port], ["deploy", 22]);
   const { host, username, port } = byId(await hosts.saveConfigHost(chained), "prod");
   assert.deepEqual([host, username, port], ["b", "deploy", 22], "the host ends up as it was saved");
+  const scoped = { ...chained, host: "fe80::1%en0" };
+  const zone = byId(await hosts.saveConfigHost(scoped), "prod");
+  assert.equal(zone.host, scoped.host);
+  assert.equal(zone.sshConfigRefusal, undefined);
   fs.rmSync(editsFile);
 }
 

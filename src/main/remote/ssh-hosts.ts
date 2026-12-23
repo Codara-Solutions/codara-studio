@@ -174,8 +174,9 @@ function configHosts(user: ParsedEntry[], system: ParsedEntry[], edits: SshConfi
   for (const alias of aliases) {
     try {
       const { hidden: _hidden, ...edit } = edits.get(alias) ?? {};
-      const computed = evaluateSshConfig(user, alias, edit.username, edit.host).options;
-      const combined = evaluateSshConfig(both, alias, edit.username, edit.host);
+      const literal = edit.host?.replaceAll("%", "%%");
+      const computed = evaluateSshConfig(user, alias, edit.username, literal).options;
+      const combined = evaluateSshConfig(both, alias, edit.username, literal);
       const identity = edit.identityFile ?? first(computed.identityfile);
       const proxy = first(computed.proxycommand)?.trim();
       const keyAlias = first(computed.hostkeyalias)?.trim();

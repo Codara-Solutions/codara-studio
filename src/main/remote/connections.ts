@@ -505,6 +505,10 @@ class RemoteConnection {
   private hostKeyRefusal: string | null = null;
 
   private editedHost: RemoteHostConfig | null = null;
+  get needsReconnect(): boolean {
+    const fields = ["host", "port", "username", "identityFile", "tailscaleSsh"] as const;
+    return !!this.client && !!this.editedHost && fields.some((k) => this.host[k] !== this.editedHost?.[k]);
+  }
 
   constructor(public host: RemoteHostConfig) {}
 
@@ -1310,6 +1314,7 @@ export function getConnectionStatus(hostId: string): RemoteConnectionStatus {
   return {
     hostId,
     state: conn.state,
+    ...(conn.needsReconnect ? { needsReconnect: true } : {}),
     ...(conn.lastError ? { error: conn.lastError } : {}),
     ...(conn.state === "error" && conn.hostKeyChange ? { hostKeyChange: conn.hostKeyChange } : {}),
   };

@@ -100,6 +100,7 @@ export type SshConfigHostAction = "hide" | "restore" | "reset";
 export type RemoteConnectionState = "disconnected" | "connecting" | "connected" | "error";
 
 export interface RemoteConnectionStatus {
+  needsReconnect?: boolean;
   hostId: string;
   state: RemoteConnectionState;
   /** Present when state === "error"; shown in the workspace row tooltip. */

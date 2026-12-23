@@ -124,8 +124,6 @@ function ServersTab({
   const [expanded, setExpanded] = useState<string | null>(null);
   const [section, setSection] = useState<"cloud" | "hidden" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // A host edited while connected: its open connection keeps the old settings.
-  const [stale, setStale] = useState<string | null>(null);
   // null = form closed; { initial: undefined } = adding; { initial: host } = editing.
   const [form, setForm] = useState<{ initial?: RemoteHostConfig } | null>(null);
   const [activeHost, setActiveHost] = useState<RemoteHostConfig | null>(null);
@@ -140,7 +138,6 @@ function ServersTab({
     void window.spark.remote.hiddenHosts().then(setHidden);
   }, [hosts]);
   useEffect(() => window.spark.remote.onStatus((s) => {
-    if (s.state !== "connected") setStale((prev) => (prev === s.hostId ? null : prev));
     setTestStatus((prev) => (prev[s.hostId] ? { ...prev, [s.hostId]: s } : prev));
     setStatus((prev) => (prev && prev.hostId === s.hostId ? s : s.hostId === activeHost?.id ? s : prev));
   }), [activeHost]);
@@ -152,6 +149,12 @@ function ServersTab({
     setStatus({ hostId: host.id, state: "connecting" });
     const st = await window.spark.remote.connect(host.id);
     setStatus(st);
+    if (st.needsReconnect) {
+      setTestStatus((prev) => ({ ...prev, [host.id]: st }));
+      setStage("list");
+      setBrowsing(false);
+      return;
+    }
     if (st.state !== "connected") {
       setBrowsing(false);
       return;
@@ -192,10 +195,8 @@ function ServersTab({
 
   const edited = async (hostId: string) => {
     setForm(null);
-    // An earlier result was for the old settings.
-    setTestStatus(({ [hostId]: _old, ...rest }) => rest);
-    const { state } = await window.spark.remote.status(hostId);
-    if (state === "connected") setStale(hostId);
+    const current = await window.spark.remote.status(hostId);
+    setTestStatus((prev) => ({ ...prev, [hostId]: current }));
   };
 
   const hostForm = (initial?: RemoteHostConfig) => (
@@ -205,9 +206,7 @@ function ServersTab({
       onCancel={() => setForm(null)}
       onSaved={(saved) => {
         void change(window.spark.remote.listHosts());
-        const fields = ["host", "port", "username", "identityFile", "tailscaleSsh"] as const;
-        if (initial && fields.some((field) => saved[field] !== initial[field])) void edited(initial.id);
-        else setForm(null);
+        void edited(saved.id);
       }}
     />
   );
@@ -248,7 +247,6 @@ function ServersTab({
             key={host.id}
             host={host}
             test={testStatus[host.id]}
-            stale={stale === host.id}
             expanded={expanded === host.id}
             form={form?.initial?.id === host.id ? hostForm(host) : null}
             onToggle={() => {
@@ -351,7 +349,6 @@ const REMOVE_NOTE = {
 function HostRow({
   host,
   test,
-  stale,
   expanded,
   form,
   onToggle,
@@ -364,7 +361,6 @@ function HostRow({
 }: {
   host: RemoteHostConfig;
   test?: RemoteConnectionStatus;
-  stale: boolean;
   expanded: boolean;
   form: React.ReactNode;
   onToggle: () => void;
@@ -383,7 +379,7 @@ function HostRow({
       <div className="ssh-host__main">
         <HostTitle host={host}>
           {test?.state === "connecting" && <div className="ssh-host__status">Connecting…</div>}
-          {test?.state === "connected" && <div className="ssh-host__status is-ok">✓ Connected</div>}
+          {test?.state === "connected" && !test.needsReconnect && <div className="ssh-host__status is-ok">✓ Connected</div>}
           {test?.state === "error" && <div className="ssh-host__status is-error">{test.error}</div>}
         </HostTitle>
         <button type="button" className="spark-btn" aria-label={`Open workspace on ${host.id}`} onClick={onOpen}>
@@ -400,7 +396,7 @@ function HostRow({
           <MoreIcon />
         </button>
       </div>
-      {stale && (
+      {test?.needsReconnect && (
         <div className="ssh-host__more-row" role="status">
           <span>Still connected with the old settings. Disconnect to use the new ones; its open terminals will drop.</span>
           <button type="button" className="spark-btn" onClick={onDisconnect}>Disconnect</button>
