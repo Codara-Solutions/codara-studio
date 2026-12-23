@@ -22,12 +22,14 @@ async function main() {
         publishAgentBoardSources({ activeWorkspaceId: "w0", openMachineTab: (...args) => window.tabs.push(args),
           workspaces: [cwd, "ssh://dev/unrelated", "ssh://dev/src/repo"].map((cwd, i) => ({ id: "w" + i, cwd })) });
         window.picks = [];
+        window.unreadable = (on) => { dev.stats = on ? null : devStats; };
         window.tabs = [];
         const base = { agents: [], orphanSessions: [], state: "connected" };
         const stats = { os: "linux", cpus: 2, memTotalBytes: null, diskFreeBytes: null, load1: 0.1 };
         const dev = { ...base, kind: "ssh", id: "dev", label: "dev", address: "alice@dev",
           orphanSessions: [{ name: "codara-away", createdAt: 1792883114000, cwd: "/original" }],
           stats: { ...stats, clis: ["claude", "tmux"], cpuPercent: 20, loginHints: ["claude"] } };
+        const devStats = dev.stats;
         window.spark = {
           preferences: { load: async () => ({ machinesEnabled: true }), onChanged: () => () => {} },
           remote: {
@@ -37,6 +39,7 @@ async function main() {
           },
           agentCliUpdates: { installed: async () => ["codex"] },
           machines: {
+            tools: async (...args) => { window.forced = args; },
             snapshot: async () => ({ machines: [{ ...base, kind: "local", id: "local", label: "This computer",
               stats: { ...stats, clis: ["codex"], cpuPercent: 60 } }, dev] }),
             inspect: async (folder) => {
@@ -49,7 +52,7 @@ async function main() {
         window.showMachines = () => { dev.state = "connected"; window.originId = "repo"; root.render(<MachinesSettings />); };
         let instance = 0;
         window.openPicker = () => root.render(<WhereLaunch key={++instance} paneCwd={cwd} onPick={(...args) => window.picks.push(args)}>
-          {({ available, disabled, detail, pick }) => available.map((id) =>
+          {({ available, unread, disabled, detail, pick }) => unread ? "agents unread" : available.map((id) =>
             <button key={id} disabled={disabled} onClick={() => pick(id)}>{id} {detail(id)}</button>)}
         </WhereLaunch>);
         openPicker();
@@ -84,6 +87,15 @@ async function main() {
     await expect(button("Unpin")).toBeVisible();
     await expect(pathField).toHaveValue("/src/repo");
     await launch.click();
+    await page.evaluate(() => { window.unreadable(true); });
+    await button("Refresh").click();
+    await expect(page.getByText("agents unread")).toBeVisible();
+    await expect(page.getByRole("button", { name: /codex/ })).toHaveCount(0);
+    assert.deepEqual(await page.evaluate(() => window.forced), ["dev", true], "Refresh reads the chosen machine again");
+    await page.evaluate(() => { window.unreadable(false); });
+    await button("Refresh").click();
+    await expect(launch).toBeEnabled();
+    await expect(page.getByText("agents unread")).toHaveCount(0);
     await page.evaluate(() => { window.originId = "different"; });
     await launch.click();
     await expect(launch).toBeDisabled();

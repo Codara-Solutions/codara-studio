@@ -3,6 +3,7 @@
 // Share; it never sees the share key.
 
 import { ipcRenderer } from "electron";
+import { subscribe } from "../subscribe";
 
 import type {
   ShareCreateInput,
@@ -33,11 +34,8 @@ export const shareApi = {
   setExpiry: (id: string, ttlDays: ShareExpiryDays): Promise<SharedPage> =>
     ipcRenderer.invoke("share:setExpiry", { id, ttlDays }),
   /** An agent asked to offer sharing a file (codara_share_offer). Only opens the prompt. */
-  onOffer: (listener: (offer: ShareOffer) => void): (() => void) => {
-    const wrapped = (_event: unknown, payload: ShareOffer): void => {
+  onOffer: (listener: (offer: ShareOffer) => void): (() => void) =>
+    subscribe<ShareOffer>("share:offer")((payload) => {
       if (payload && typeof payload.path === "string") listener({ path: payload.path });
-    };
-    ipcRenderer.on("share:offer", wrapped);
-    return () => ipcRenderer.removeListener("share:offer", wrapped);
-  },
+    }),
 };

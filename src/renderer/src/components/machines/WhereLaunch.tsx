@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AGENT_CLI_LABELS, AGENT_CLI_TOOL_IDS, type AgentCliToolId } from "@shared/agent-cli-updates";
-import type { MachineFolder, MachineRow } from "@shared/machines";
+import { agentBinary as binary, type MachineFolder, type MachineRow } from "@shared/machines";
 import type { RemoteBrowseResult } from "@shared/remote";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
 import { useInstalledAgentTools } from "../agent-cli-updates/useInstalledAgentTools";
 import BrowsePane from "../remote/BrowsePane";
 import {
-  binary, machineFor, machineId, machinePath, rankDestinations, readRoutes, remember, whereChoicesFrom, whereCwd,
+  machineFor, machineId, machinePath, rankDestinations, readRoutes, remember, whereChoicesFrom, whereCwd,
 } from "./whereChoices";
 import "./where.css";
 
@@ -18,6 +18,8 @@ interface Props {
   children: (props: {
     available: readonly AgentCliToolId[];
     loadingAgents: boolean;
+    /** The chosen machine gave no list of its agents, which is not an empty one. */
+    unread: boolean;
     remote: boolean;
     disabled: boolean;
     detail: (tool: AgentCliToolId | "shell") => string | undefined;
@@ -47,6 +49,7 @@ export default function WhereLaunch({ pending, paneCwd, initialHost, onPick, chi
   const [refresh, setRefresh] = useState(0);
   const installed = useInstalledAgentTools(host === null);
   const active = useRef(true);
+  const reread = useRef(false);
   const cwd = whereCwd(host, path);
   const machine = machineFor(machines ?? [], host);
   const online = machine?.state === "connected";
@@ -62,6 +65,8 @@ export default function WhereLaunch({ pending, paneCwd, initialHost, onPick, chi
 
   useEffect(() => {
     let alive = true;
+    const force = reread.current;
+    reread.current = false;
     setMachines(null);
     setProblem("");
     setFolders(new Map());
@@ -69,6 +74,8 @@ export default function WhereLaunch({ pending, paneCwd, initialHost, onPick, chi
       const { machinesEnabled } = await window.spark.preferences.load();
       const localOnly = !initialHost && !machineId(here) && !routes.pin &&
         (!machinesEnabled || !(await window.spark.remote.listHosts()).length);
+      // The snapshot reuses this reading. A failure shows there as a missing one.
+      if (force && host) await window.spark.machines.tools(host, true).catch(() => null);
       const rows = localOnly ? [] : (await window.spark.machines.snapshot()).machines;
       if (!alive) return;
       setMachines(rows);
@@ -147,13 +154,16 @@ export default function WhereLaunch({ pending, paneCwd, initialHost, onPick, chi
       setBusy(false);
     }
   };
-  const retry = <button type="button" className="spark-btn" onClick={() => setRefresh(refresh + 1)}>Refresh</button>;
+  const retry = <button type="button" className="spark-btn" onClick={() => {
+    reread.current = true;
+    setRefresh(refresh + 1);
+  }}>Refresh</button>;
   if (!machines && !problem && pending !== undefined) return pending;
   if (!machines) return <div className="where-launch">{problem || "Checking machines…"}{problem && retry}</div>;
   const remotes = machines.filter((m) => m.kind !== "local");
   const choices = whereChoicesFrom(remotes, remotes, here);
   if (!choices.length && !routes.pin && host === null && !machineId(here)) return children({
-    available: installed ?? [], loadingAgents: installed === null, remote: false, disabled: false, detail: () => undefined, pick: (command) => onPick(command, here || undefined),
+    available: installed ?? [], loadingAgents: installed === null, unread: false, remote: false, disabled: false, detail: () => undefined, pick: (command) => onPick(command, here || undefined),
   });
   if (!choices.length) choices.push({ id: "here", label: "This computer", hostId: null });
   if (host && !choices.some((choice) => choice.hostId === host)) {
@@ -224,7 +234,7 @@ export default function WhereLaunch({ pending, paneCwd, initialHost, onPick, chi
           </>
         )}
       </div>
-      {!browse && children({ available, loadingAgents: !host && installed === null, remote: !!host, disabled, pick,
+      {!browse && children({ available, loadingAgents: !host && installed === null, unread: !!host && !stats, remote: !!host, disabled, pick,
         detail: (id) => host ? `on ${host}` + (id === "shell" ? "" :
           stats?.loginHints?.includes(binary(id)) ? " · Login found" : " · Login unverified") : undefined })}
     </>

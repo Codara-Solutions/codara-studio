@@ -2939,7 +2939,7 @@ const AddPaneMenu = React.forwardRef<
     >
       <React.Suspense fallback={pending}>
         <WhereLaunch pending={pending} key={paneCwd} paneCwd={paneCwd} onPick={onPick}>
-          {({ available, loadingAgents, remote, disabled, detail, pick }) => {
+          {({ available, loadingAgents, unread, remote, disabled, detail, pick }) => {
             const agents = SESSION_LAUNCHERS.filter(([id]) => available.includes(id));
             if (!choosing) return launchRows(() => pick(), detail("shell"), disabled);
             return <div className="pane-agent-picker">
@@ -2967,7 +2967,7 @@ const AddPaneMenu = React.forwardRef<
                   </button>
                 ))}
               </div>
-              {!agents.length && <div role="status">{loadingAgents ? "Loading agents…" : "No agents available here."}</div>}
+              {!agents.length && <div role="status">{loadingAgents ? "Loading agents…" : unread ? "Couldn’t check agents on this machine." : "No agents available here."}</div>}
             </div>;
           }}
         </WhereLaunch>

@@ -43,7 +43,7 @@ import {
   setStatusSender,
   trustChangedHostKey,
 } from "./remote/connections";
-import type { MachineAttachment, MachinesSnapshot } from "@shared/machines";
+import type { MachineAgentTools, MachineAttachment, MachinesSnapshot } from "@shared/machines";
 import type { OpenInAppResult } from "@shared/open-in-app";
 import { isRemotePath } from "@shared/remote";
 import { RUN_ID_SHAPE } from "@shared/run-delete-guard";
@@ -4193,6 +4193,8 @@ export function registerIpc(): void {
     });
   }
   handle("machines:snapshot", async (): Promise<MachinesSnapshot> => (await getMachines()).snapshot());
+  handle("machines:tools", async (_e, hostId: string, refresh?: boolean): Promise<MachineAgentTools> =>
+    (await getMachines()).agentTools(String(hostId), refresh === true));
   handle("machines:inspect", async (_e, cwd: string) => {
     if (typeof cwd !== "string") throw new Error("Choose a folder.");
     if (!isRemotePath(cwd)) await assertAllowedReadPathResolved(cwd);

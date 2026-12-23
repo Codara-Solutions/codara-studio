@@ -1824,7 +1824,7 @@ async function main() {
       "a phone-side settings write is pushed to the open renderer",
       productionSource.includes('contents.send("settings:changed", settings)') &&
         productionSource.includes("broadcastSettingsChanged(saved)") &&
-        preloadSource.includes('ipcRenderer.on("settings:changed", listener)') &&
+        preloadSource.includes('onChanged: subscribe<AppSettings>("settings:changed")') &&
         appSource.includes("window.spark.settings.onChanged?.(publishSettings)"),
     );
   }

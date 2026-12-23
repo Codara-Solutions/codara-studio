@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
-import { useInstalledAgentTools } from "../agent-cli-updates/useInstalledAgentTools";
+import { useWorkspaceAgentTools } from "../agent-cli-updates/useInstalledAgentTools";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import type { PickerHints } from "../../tabs/TabBar";
 import { SESSION_LAUNCHERS } from "../../workers/launch-commands";
@@ -63,9 +63,16 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
   onShell: () => void;
   onClose?: () => void;
 }) {
-  const installed = useInstalledAgentTools(Boolean(cwd));
+  const hostId = guest?.hostId ?? null;
+  const { tools: installed, state, refresh } = useWorkspaceAgentTools(hostId);
   const agents = SESSION_LAUNCHERS.filter(([id]) => installed?.includes(id));
   const [expanded, setExpanded] = useState(false);
+  const offline = state === "disconnected" || state === "error";
+  const status = !hostId ? (installed ? "No local agent CLIs found." : "Checking installed agents…")
+    : installed ? `No agents found on ${hostId}.`
+    : state === "connecting" ? `Connecting to ${hostId}…`
+    : offline ? `${hostId} is not connected.`
+    : state ? `Couldn’t check agents on ${hostId}.` : `Checking agents on ${hostId}…`;
   const heading = draft ? "Choose an agent" : "Start a session";
   const hint = !cwd ? "Remote agents open in Terminal."
     : IS_WINDOWS ? (draft ? "Copy your draft from Transcript and paste it into Terminal." : "Send messages in Terminal. Read replies in Transcript.")
@@ -100,6 +107,13 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
     setExpanded(false);
     (first.current ?? choices.current)?.focus({ preventScroll: true });
   }
+  function retry() {
+    // The button leaves while the host is read; keep the launcher's keys working.
+    choices.current?.focus({ preventScroll: true });
+    // Once connected, the status event reads the host's agents.
+    if (offline && hostId) void window.spark.remote.connect(hostId).catch(() => {});
+    else refresh();
+  }
   function choose(action: () => void) {
     if (!draft) onClose?.();
     action();
@@ -116,7 +130,11 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
         )}
       </header>
       {hint && <p>{hint}</p>}
-      {!agents.length && <p role="status">{installed ? "No local agent CLIs found." : "Checking installed agents…"}</p>}
+      {!agents.length && <p role="status">{status}
+        {hostId && state && state !== "connecting" && <button type="button" className="session-link" onClick={retry}>
+          {offline ? "Connect" : "Refresh"}
+        </button>}
+      </p>}
       <div ref={choices} tabIndex={-1} className="session-agents" role="group" aria-label="Start with an agent"
         style={agents.length ? { gridTemplateColumns: `repeat(${agents.length}, minmax(0, 1fr))` } : undefined}>
         {agents.map(([agent, command], index) => (
