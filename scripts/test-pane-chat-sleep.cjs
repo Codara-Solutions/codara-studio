@@ -92,6 +92,18 @@ async function main() {
     await call("show", { visible: true }, live("new", 1, hello));
     assert.equal(await focused(), "TEXTAREA", "opening Chat still focuses its draft");
 
+    await call("mount", { paneId: "inside", asleep: true }, { ...gone, revision: 1, messages: hello });
+    await page.locator(".pane-chat").evaluate(chat => {
+      const field = document.createElement("input");
+      field.type = "number";
+      field.id = "answer-control";
+      chat.append(field);
+      field.focus();
+    });
+    await call("show", { asleep: false }, live("new", 1, hello));
+    await composer.waitFor();
+    assert.equal(await focused(), "answer-control", "a wake respects an input inside the same Chat");
+
     await call("mount", { paneId: "empty", runtime: "grok", sessionCwd: "/repo/started-here", asleep: true },
       { ...gone, revision: 0, messages: [] });
     await page.getByText("Open Terminal to see this session’s output.").waitFor();

@@ -258,6 +258,13 @@ test("Chat keeps the transcript and draft while the agent sleeps and resumes in 
     if (!WINDOWS) {
       await expect(composer).toHaveValue("Continue with the tests");
       await expect(composer).toBeFocused();
+      // A command that continues in Terminal takes the keyboard with it.
+      await composer.fill("/usage ");
+      if (await chat.getByRole("button", { name: "Choose command" }).isVisible()) await composer.press("Escape");
+      await expect(chat.getByRole("button", { name: "Run in Terminal" })).toBeEnabled({ timeout: 20_000 });
+      await composer.press("Enter");
+      await expect(agent.locator(".codara-terminal-session")).toBeVisible({ timeout: 15_000 });
+      await expect(agent.locator(".xterm-helper-textarea")).toBeFocused();
     }
   } finally {
     await app.close();
@@ -285,10 +292,60 @@ test("Sleep now in Chat stays in Chat across a relaunch without a live worker", 
     await expect(chat.locator(".pane-chat-prompt")).toContainText("hello");
     await expectNoLaunchFor(fixture, 1, TICK_MS);
     await resume.click();
+    // The user moves on to another field while the agent is still waking.
+    await page.evaluate(() => {
+      const field = document.createElement("input");
+      field.dataset.testid = "other-field";
+      field.style.cssText = "position: fixed; top: 0; left: 0; z-index: 9999";
+      document.body.append(field);
+      field.focus();
+    });
     const launches = await waitForLaunches(fixture, 2);
     expect(launches[1].args).toEqual(expect.arrayContaining(["--resume", SESSION_ID]));
     await expect(chat.locator(".pane-chat-prompt")).toBeVisible();
     await expect(resume).toHaveCount(0);
+    if (!WINDOWS) await expect(chat.locator("[data-pane-chat-composer]")).toBeVisible();
+    await page.keyboard.type("commit message");
+    await expect(page.getByTestId("other-field")).toHaveValue("commit message");
+  } finally {
+    await app.close();
+    await cleanup(fixture);
+  }
+});
+
+test("agents restored asleep in Chat show their history, or say where it is", async () => {
+  test.setTimeout(TEST_TIMEOUT);
+  const fixture = await prepareFixture("plain");
+  const sessionId = "22222222-3333-4444-8555-666666666666";
+  const history = join(fixture.userDataDir, "grok-home", "sessions", encodeURIComponent(fixture.workspaceA), sessionId);
+  await mkdir(history, { recursive: true });
+  await writeFile(
+    join(history, "chat_history.jsonl"),
+    `${JSON.stringify({ type: "user", content: [{ type: "text", text: "Check the importer" }] })}\n`,
+  );
+  const tabs = ["grok", "antigravity"].map((runtime) => ({
+    id: `${runtime}-tab`,
+    kind: "terminal",
+    title: runtime,
+    activePaneId: `${runtime}-pane`,
+    root: {
+      kind: "leaf",
+      paneId: `${runtime}-pane`,
+      cwd: fixture.workspaceA,
+      agentView: "chat",
+      agentSession: { runtime, sessionId, cwd: fixture.workspaceA, capturedAt: "2026-07-18T00:00:00.000Z", active: true },
+      restoreAsleep: { runtime, sleptAt: Date.now() - 40 * 60_000 },
+    },
+  }));
+  const { app, page, logs } = await launch(fixture, { layout: { tabs, activeId: "grok-tab" } });
+  try {
+    const grok = pane(page, "grok-pane").locator(".pane-chat");
+    await expect(grok.getByTestId("pane-resume"), logs.join("\n")).toBeVisible({ timeout: 30_000 });
+    await expect(grok.locator(".pane-chat-prompt")).toContainText("Check the importer");
+    await stripTab(page, "antigravity-tab").click();
+    const antigravity = pane(page, "antigravity-pane").locator(".pane-chat");
+    await expect(antigravity.getByTestId("pane-resume")).toBeVisible();
+    await expect(antigravity.locator(".pane-chat-empty")).toContainText("Open Terminal to see this session’s output.");
   } finally {
     await app.close();
     await cleanup(fixture);
@@ -525,9 +582,9 @@ test("a Codex restored asleep shows Codex asleep on its tab and in the jump pale
     await expectAwakeAgentTab(stripTab(page), "claude");
     await expectAsleepAgentTab(stripTab(page, "codex-asleep"), "codex");
     await expectPlainTerminalTab(stripTab(page, "plain-terminal"));
-    await expect(stripTab(page, "codex-asleep")).toHaveAttribute("title", "terminals, Codex asleep");
-    await expect(stripTab(page, "restored-terminal")).toHaveAttribute("title", "terminals 2");
-    await expect(stripTab(page, "plain-terminal")).toHaveAttribute("title", "terminals 3");
+    await expect(stripTab(page, "codex-asleep")).toHaveAttribute("data-tip", "terminals, Codex asleep");
+    await expect(stripTab(page, "restored-terminal")).toHaveAttribute("data-tip", "terminals 2");
+    await expect(stripTab(page, "plain-terminal")).toHaveAttribute("data-tip", "terminals 3");
 
     // Shown, it is the same sleeping Codex the pane says it is.
     await stripTab(page, "codex-asleep").click();

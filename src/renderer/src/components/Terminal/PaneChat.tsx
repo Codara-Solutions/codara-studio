@@ -390,7 +390,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
     // A wake takes a while. It must not pull the keyboard out of a field the
     // user has moved to since Resume.
     const focused = document.activeElement;
-    if (!woke || !focused || focused === document.body || node.closest(".pane-chat")?.contains(focused)) {
+    if (!woke || !focused || focused === document.body) {
       node.focus({ preventScroll: true });
     }
     if (selection.current) node.setSelectionRange(...selection.current);
