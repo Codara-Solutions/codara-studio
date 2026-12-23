@@ -95,14 +95,6 @@ function requestTargets(cwd: string | null): Promise<AgentMcpTarget[]> {
   return promise;
 }
 
-// The one line under each page's title, as Settings pages have. It is the
-// page's only description: sections open straight on their toolbar or first
-// row, and finer detail lives in row descriptions.
-const TAB_DESCRIPTION: Record<CapabilityTab, string> = {
-  mcp: "Connect Studio tools to a CLI. Chat and Terminal share the same tools in each session.",
-  skills: "Instructions an agent loads when a task needs them, like a release checklist.",
-};
-
 // What the footer says while no action has reported: there is no Save step,
 // and when each kind of change takes effect. One line at the smallest window.
 const STANDING_NOTE: Record<CapabilityTab, string> = {
@@ -570,7 +562,7 @@ export default function AgentCapabilitiesDialog({
           return;
         }
         const comparable = (value: typeof detail) =>
-          value ? JSON.stringify({ ...value, id: "", targetId: "" }) : "";
+          value ? JSON.stringify({ ...value, id: "", targetId: "", keptFields: undefined }) : "";
         const copies: EditorCopy[] = [];
         otherDetails.forEach((other, index) => {
           if (!other) return;
@@ -606,9 +598,11 @@ export default function AgentCapabilitiesDialog({
     targetId: string,
     replaceId: string | null,
     server: AgentMcpServerDraft,
+    onCopyProblem?: (problem: string) => void,
   ): Promise<string | null> => {
     try {
       const result = await window.spark.agents.saveMcpServer({ cwd: workspaceCwd, targetId, replaceId, server });
+      if (result.copyProblem) onCopyProblem?.(result.copyProblem);
       return result.ok ? null : result.error ?? "Could not save this server.";
     } catch (err) {
       return errorText(err);
@@ -659,7 +653,8 @@ export default function AgentCapabilitiesDialog({
     setEditorBusy(true);
     setEditorError(null);
     void (async () => {
-      const primaryError = await saveTo(current.targetId, current.replaceId, server);
+      let copyProblem = "";
+      const primaryError = await saveTo(current.targetId, current.replaceId, server, (problem) => { copyProblem = problem; });
       if (primaryError) {
         reportEditorProblem(primaryError);
         setEditorBusy(false);
@@ -670,6 +665,10 @@ export default function AgentCapabilitiesDialog({
       for (const copy of current.copies.filter((item) => item.selected)) {
         if (copy.runtime === "grok" && server.headers) {
           failed.push(`Grok: Grok Build's config cannot carry request headers, so that copy was left as it was`);
+          continue;
+        }
+        if (copyProblem && copy.runtime !== "omp") {
+          failed.push(`${RUNTIME_LABEL[copy.runtime]}: ${copyProblem}`);
           continue;
         }
         const error = await saveTo(copy.targetId, copy.id, server);
@@ -700,7 +699,7 @@ export default function AgentCapabilitiesDialog({
     setEditorError(null);
     setEditorProbe({ busy: true, result: null });
     void window.spark.agents
-      .probeMcp({ cwd: workspaceCwd, draft: { ...server, name: server.name || "draft" } })
+      .probeMcp({ cwd: workspaceCwd, draft: { ...server, name: server.name || "draft" }, id: editor.replaceId ?? undefined })
       .catch((err): AgentMcpProbeResult => ({ ok: false, tools: [], durationMs: 0, error: errorText(err) }))
       .then((result) => setEditorProbe({ busy: false, result }));
   };
@@ -730,12 +729,12 @@ export default function AgentCapabilitiesDialog({
     return skillGroups.length > 0 ? String(skillGroups.length) : null;
   };
 
-  // Arrow keys move through the sections like any vertical tab list.
+  // Arrow keys move through the sections like the horizontal tab list.
   const onNavKeyDown = (event: React.KeyboardEvent) => {
     const index = tabs.findIndex((tab) => tab.id === activeTab);
     let next = -1;
-    if (event.key === "ArrowDown") next = (index + 1) % tabs.length;
-    else if (event.key === "ArrowUp") next = (index - 1 + tabs.length) % tabs.length;
+    if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
     else if (event.key === "Home") next = 0;
     else if (event.key === "End") next = tabs.length - 1;
     if (next === -1) return;
@@ -769,15 +768,14 @@ export default function AgentCapabilitiesDialog({
         style={dialogStyle}
         onMouseDown={(event) => event.stopPropagation()}
       >
-        {/* The Settings layout: the dialog's name over the nav, the page's
-            title and one line in the bar over the content. */}
-        <div className="st-nav agent-capabilities-nav">
-          <div className="st-nav__brand">Capability Center</div>
+        <header className="st-topbar agent-capabilities-header">
+          <h2 className="agent-capabilities-brand" data-capability-tab={renderedTab}
+            aria-busy={renderedTab !== activeTab}>Capability Center</h2>
           <nav
             ref={navRef}
             style={tabListStyle}
             role="tablist"
-            aria-orientation="vertical"
+            aria-orientation="horizontal"
             aria-label="Capability Center sections"
             onKeyDown={onNavKeyDown}
           >
@@ -792,33 +790,6 @@ export default function AgentCapabilitiesDialog({
               />
             ))}
           </nav>
-        </div>
-
-        <header className="st-topbar agent-capabilities-header">
-          <div className="st-topbar__titles">
-            <h2
-              className="st-topbar__title"
-              data-capability-tab={renderedTab}
-              aria-busy={renderedTab !== activeTab}
-            >
-              {editor
-                ? editor.mode === "add"
-                  ? "Add a tool server"
-                  : `Edit ${editor.originalName}`
-                : skillEditor
-                  ? "Add a skill"
-                  : CAPABILITY_TABS.find((tab) => tab.id === renderedTab)?.label}
-            </h2>
-            <p className="st-topbar__desc">
-              {editor
-                ? editor.mode === "add"
-                  ? "Fill in the form, or paste the snippet from the server's README."
-                  : "Changes are written to the config file when you save."
-                : skillEditor
-                  ? "Write a skill, or import one from a folder, a zip file or a git repository."
-                  : TAB_DESCRIPTION[renderedTab]}
-            </p>
-          </div>
           <CloseButton onClick={() => requestLeave({ kind: "close" })} />
         </header>
 
@@ -833,6 +804,18 @@ export default function AgentCapabilitiesDialog({
           id="capability-panel"
           aria-labelledby={`capability-tab-${activeTab}`}
         >
+          {(editor || skillEditor) && (
+            <div className="st-topbar__titles">
+              <h3 className="st-topbar__title">
+                {editor ? editor.mode === "add" ? "Add a tool server" : `Edit ${editor.originalName}` : "Add a skill"}
+              </h3>
+              <p className="st-topbar__desc">
+                {!editor ? "Write a skill, or import one from a folder, a zip file or a git repository."
+                  : editor.mode === "add" ? "Fill in the form, or paste the snippet from the server's README."
+                  : "Changes are written to the config file when you save."}
+              </p>
+            </div>
+          )}
           {editor ? (
             <McpServerForm
               editor={editor}
@@ -996,7 +979,6 @@ function TabButton({
   active: boolean;
   onClick: () => void;
 }) {
-  // The Settings sidebar row (.st-nav__item), so both dialogs share one nav.
   return (
     <button
       type="button"
@@ -1067,9 +1049,8 @@ const dialogStyle: React.CSSProperties = {
 
 const tabListStyle: React.CSSProperties = {
   display: "flex",
-  flexDirection: "column",
-  gap: 1,
-  paddingTop: 2,
+  gap: 4,
+  flexWrap: "wrap",
 };
 
 const navLabelStyle: React.CSSProperties = {

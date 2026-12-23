@@ -372,12 +372,8 @@ export default function FileTree({
   const [selectionAnchorPath, setSelectionAnchorPath] = useState<string | null>(
     () => treeViewByRoot.get(cwd)?.anchor ?? null,
   );
-  // The row the keyboard is on. DOM focus stays on the list box, which names
-  // this row through aria-activedescendant: Virtuoso unmounts rows that scroll
-  // away, and focus on such a row would be lost with it.
+  // Focus stays on the tree because Virtuoso unmounts offscreen rows.
   const [cursorPath, setCursorPath] = useState<string | null>(null);
-  // The list box holds focus and the person is using the keyboard: the
-  // current row then draws its ring.
   const [keyboardFocus, setKeyboardFocus] = useState(false);
   const treeId = useId();
   const [selectionRect, setSelectionRect] = useState<SelectionRect | null>(null);
@@ -415,10 +411,8 @@ export default function FileTree({
   selectedFilePathsRef.current = selectedFilePaths;
   const selectionAnchorPathRef = useRef(selectionAnchorPath);
   selectionAnchorPathRef.current = selectionAnchorPath;
-  // The rows of the last render, to find the neighbour of one that left.
   const previousFlatRef = useRef<FlatRow[]>([]);
-  // An inline name input that Enter or Escape closed gives focus back to the
-  // tree; one closed by a click elsewhere does not.
+  // A click outside the name input keeps focus where the user clicked.
   const returnFocusFromInputRef = useRef(false);
   const marqueeSelectionRef = useRef<MarqueeSelection | null>(null);
   const suppressNextClickRef = useRef(false);
@@ -437,6 +431,8 @@ export default function FileTree({
   // sender the watcher effect installs once the root is armed.
   const watchedDirsRef = useRef<string[]>([]);
   const scheduleWatchedDirsSyncRef = useRef<() => void>(() => undefined);
+  // Whether the load effect's own read of this root listed it.
+  const initialLoadRef = useRef<Promise<boolean>>(Promise.resolve(false));
   // The scroll offset this root had when the tree last unmounted, applied
   // once the list is on screen; and the open file the tree last scrolled to.
   const pendingScrollTopRef = useRef<number | null>(treeViewByRoot.get(cwd)?.scrollTop || null);
@@ -559,11 +555,12 @@ export default function FileTree({
     // their ref callbacks. A cached tree mounts its rows in the same commit as
     // this effect, after their refs ran, so clearing here would forget every
     // on-screen row and the marquee would select nothing.
-    void (async () => {
+    initialLoadRef.current = (async () => {
       if (next.loaded) {
-        // Paint the retained tree now; reconcile it in the background. The
-        // watcher effect below performs another safe reconciliation once the
-        // main-process watch root is armed, covering changes made while away.
+        // Paint the retained tree now; reconcile it in the background. For a
+        // local root the watcher effect below performs another safe
+        // reconciliation once the main-process watch root is armed, covering
+        // changes made while away.
         try {
           await reloadExpandedTreeInPlace(next);
           await openRememberedFolders(cwd, next, () => cancelled);
@@ -573,8 +570,9 @@ export default function FileTree({
           }
         } catch {
           // Keep the usable cached tree; the watcher/retry path can heal it.
+          return false;
         }
-        return;
+        return true;
       }
       // A freshly-created workspace can race the main-process read sandbox:
       // this effect runs before App finishes registering `cwd` as an allowed
@@ -582,7 +580,7 @@ export default function FileTree({
       // with a short bounded backoff so the panel self-heals once the root
       // lands in the allowlist a tick later, instead of sitting at "Loading…".
       const children = await loadDirWithRetry(cwd, () => cancelled);
-      if (cancelled || children === null) return;
+      if (cancelled || children === null) return false;
       // The watcher-arm reconciliation can finish before this initial read.
       // Preserve any directory nodes it already installed (including a folder
       // the user expanded meanwhile) instead of replacing them with closed
@@ -601,6 +599,7 @@ export default function FileTree({
       force((n) => n + 1);
       await openRememberedFolders(cwd, next, () => cancelled);
       if (!cancelled) force((n) => n + 1);
+      return true;
     })();
     return () => {
       cancelled = true;
@@ -704,6 +703,9 @@ export default function FileTree({
     // watcher has a warm-up window where early changes are missed, so this
     // makes the visible tree match on-disk state once watching is actually
     // live. Both steps bail if the cwd changed / the component unmounted.
+    // Nothing watches a remote root, so there is no arming gap to cover: the
+    // load effect's read is enough, and listing every open folder over SSH
+    // again only repeats it. It is read here only when that one failed.
     void (async () => {
       // `addWatchRoot` resolves to `undefined` on success; `callWithRetry`
       // returns `null` only when cancelled or every attempt failed, so test
@@ -716,6 +718,7 @@ export default function FileTree({
       armed = true;
       // The reconciling reload below re-lists every expanded folder anyway.
       await syncWatchedDirs(false);
+      if (!cancelled && isRemotePath(cwd) && (await initialLoadRef.current)) return;
       if (cancelled) return;
       try {
         await reloadExpandedTreeInPlace(rootRef.current);
@@ -791,13 +794,9 @@ export default function FileTree({
     };
   }, [blankMenu]);
 
-  // Focus the Explorer moves itself (a press, a menu or name input that
-  // closed) must not pick a row or scroll as Tab does: the list would jump
-  // under the pointer. `:focus-visible` alone cannot tell the two apart, it
-  // also matches a scripted focus when nothing had focus before.
+  // Scripted focus can match :focus-visible. Scrolling here would move the row under the pointer.
   const ownFocusRef = useRef(false);
-  // The window lost focus while the list had it, so the list's next focus is
-  // the window coming back, not Tab.
+  // Returning from another window should preserve the scroll position.
   const leftWithWindowRef = useRef(false);
   const focusTree = useCallback(() => {
     ownFocusRef.current = true;
@@ -1650,9 +1649,7 @@ export default function FileTree({
   })();
   flatRef.current = flat;
   const cursorIndex = cursorPath === null ? -1 : nodeRowIndex(flat, cursorPath);
-  // The current row left the tree (deleted, moved, renamed on disk): the
-  // keyboard goes on from its neighbour. The neighbour is not selected, so a
-  // repeated command cannot reach a row nobody chose.
+  // Move focus without selecting the neighbour, so a repeated Delete is safe.
   useLayoutEffect(() => {
     const before = previousFlatRef.current;
     if (flat.length === 0) return;
@@ -1706,8 +1703,6 @@ export default function FileTree({
       if (!inTree) return;
       setSelectedFilePaths((prev) => (prev.size > 0 ? new Set<string>() : prev));
       setSelectionAnchorPath(null);
-      // With no current row the Menu key offers the root's menu, as a
-      // right-click on blank space does.
       setCursorPath(null);
     };
     window.addEventListener("keydown", onKey);
@@ -1741,8 +1736,14 @@ export default function FileTree({
     const row = flatRef.current[index];
     if (row?.kind !== "node") return;
     const mounted = rowElementsRef.current.get(row.node.entry.path);
-    if (mounted) mounted.scrollIntoView({ block: "nearest", behavior: "auto" });
-    else virtuosoRef.current?.scrollIntoView({ index, behavior: "auto" });
+    const scroller = listViewportRef.current?.firstElementChild;
+    if (mounted) {
+      pendingScrollTopRef.current = null;
+      mounted.scrollIntoView({ block: "nearest", behavior: "auto" });
+    } else if (scroller && scroller.scrollHeight < flatRef.current.length * ROW_HEIGHT) {
+      // Virtuoso ignores an early End before its first measurement.
+      pendingScrollTopRef.current = index * ROW_HEIGHT;
+    } else virtuosoRef.current?.scrollIntoView({ index, behavior: "auto" });
   };
 
   // Keep the active node scrolled into view. With the list virtualized the
@@ -1792,7 +1793,6 @@ export default function FileTree({
     if (height >= fullListHeight) applyPendingScroll(10);
   };
 
-  // The row the keyboard starts from when there is no current one.
   const startIndex = (): number => {
     for (const path of [selectionAnchorPath, selectedEntries[0]?.path, activePath]) {
       const index = path ? nodeRowIndex(flat, path) : -1;

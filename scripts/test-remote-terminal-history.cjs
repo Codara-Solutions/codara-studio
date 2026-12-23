@@ -100,6 +100,52 @@ async function main() {
     assert.match(await agent.restore(true), /OFFLINE_MARK/);
     assert.equal(await agent.restore(true), "");
     assert.match(await open({ agentPane: true }).restore(), /OFFLINE_MARK/);
+    const savedOutput = () => {
+      const saved = fs.readdirSync(dir).map((name) => fs.readFileSync(path.join(dir, name), "utf8"))
+        .filter((content) => content.startsWith("codara-test "));
+      assert.equal(saved.length, 1);
+      const record = JSON.parse(saved[0].split("\n")[1]);
+      return { cols: record.cols, text: Buffer.from(record.raw, "base64").toString() };
+    };
+    const printPaused = (mark) => {
+      ws.remote.guestHistory = false;
+      tmux("send-keys", "-t", "=codara-test:", `echo ${mark}; seq 30; echo ${mark}; tmux wait-for -S ${mark}`, "Enter");
+      assert.equal(tmux("wait-for", mark).status, 0);
+      ws.remote.guestHistory = true;
+    };
+    // Attaching makes tmux draw the whole screen again, as fresh output.
+    const redraw = () => tmux("capture-pane", "-p", "-t", "=codara-test:").stdout;
+    printPaused("PAUSED_REOPEN");
+    const resumed = open({ agentPane: true, cols: 91 });
+    assert.equal(tmux("set-option", "-t", "=codara-test:", "@codara-history-channel", resumed.token).status, 0);
+    assert.match(await resumed.restore(), /PAUSED_REOPEN/);
+    resumed.record("after reopening");
+    await resumed.flush();
+    assert.equal(savedOutput().cols, 91);
+    assert.doesNotMatch(savedOutput().text, /PAUSED/, "a replay must not be saved");
+    printPaused("PAUSED_RECONNECT");
+    assert.match(await resumed.restore(true), /PAUSED_RECONNECT/);
+    assert.match(redraw(), /PAUSED_RECONNECT/);
+    resumed.record(redraw());
+    await resumed.flush();
+    assert.doesNotMatch(savedOutput().text, /PAUSED/, "a reconnect redraw must not be saved");
+    assert.match(await open({ agentPane: true }).restore(), /PAUSED_REOPEN[\s\S]+PAUSED_RECONNECT/);
+    console.log("ok: tmux output printed while saving was off is shown but never saved");
+    // An agent without a usable tmux has no other copy of its output.
+    const oldTmux = path.join(home, "old-tmux");
+    fs.mkdirSync(oldTmux);
+    fs.writeFileSync(path.join(oldTmux, "tmux"), "#!/bin/sh\necho 'tmux 1.8'\n", { mode: 0o755 });
+    env.PATH = `${oldTmux}:${process.env.PATH}`;
+    const direct = open({ agentPane: true, paneId: "direct" });
+    direct.record("DIRECT_MARK\r\n");
+    await direct.flush();
+    const directAgain = open({ agentPane: true, paneId: "direct" });
+    assert.match(await directAgain.restore(), /DIRECT_MARK/);
+    directAgain.record("DIRECT_NEXT\r\n");
+    await directAgain.flush();
+    assert.match(await open({ agentPane: true, paneId: "direct" }).restore(), /DIRECT_MARK[\s\S]+DIRECT_NEXT/);
+    env.PATH = process.env.PATH;
+    console.log("ok: an agent without tmux keeps its saved output across restarts");
     const late = open({ agentPane: true });
     late.record("unflushed before replacement");
     tmux("kill-session", "-t", "=codara-test");

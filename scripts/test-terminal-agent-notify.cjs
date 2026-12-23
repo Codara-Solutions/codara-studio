@@ -1993,6 +1993,51 @@ async function main() {
       check("grok delegation: a permission prompt needs a person", store.view(rec).status === "needs_you");
     }
   }
+  // A follow-up the user stopped, then the sleep and the resume: the pane
+  // reads "launching" through both, which is also how a new agent starts.
+  {
+    const paneId = "c-slept";
+    mod.syncTerminalNotifyPanes({ workspaceId: "ws-slept", panes: [
+      { paneId, tabId: "t-slept", tabTitle: "Claude", excluded: false, runtimeHint: "claude" },
+    ] });
+    const at = Date.now();
+    const rec = { ...sessionRecord, id: "as-slept", paneId, runtime: "claude", startedAt: at, promptAt: at, turnEndedAt: null, finalMessage: null };
+    await store.add(rec);
+    const read = () => [mod.terminalAgentSessionLive(paneId).state, store.state(rec).status];
+    const hook = (event) => mod.noteTerminalHookEvent(paneId, event, { session_id: "slept" });
+    const banner = () => feed(paneId, "\x1b]633;E;claude\x07Claude Code v2.1.170\r\n");
+    banner();
+    assert.deepEqual(read(), ["launching", "starting"], "a first launch is still starting");
+    hook("UserPromptSubmit");
+    assert.equal(read()[1], "working");
+    feed(paneId, "\x1b]7501;state=working:app=claude-code\x1b\\");
+    feed(paneId, "\x1b]7501;state=idle:app=claude-code\x1b\\");
+    await sleep(2_100);
+    const send = () => {
+      mod.noteTerminalUserInput(paneId, undefined, "one more thing");
+      store.notePrompt(rec.id, "one more thing");
+      hook("UserPromptSubmit");
+    };
+    const stop = () => {
+      feed(paneId, "\x1b]7501;state=working:app=claude-code\x1b\\");
+      mod.noteTerminalUserInput(paneId, "\x1b");
+      feed(paneId, "\x1b]7501;state=idle:app=claude-code\x1b\\");
+    };
+    send();
+    assert.equal(read()[1], "working", "a follow-up is working");
+    stop();
+    assert.deepEqual(read(), ["idle", "finished"], "stopping it ends it");
+    T.exits.get(paneId)({ exitCode: null, hibernated: true });
+    assert.deepEqual(read(), ["launching", "finished"], "it stays ended while asleep");
+    banner();
+    assert.deepEqual(read(), ["launching", "finished"], "and once resumed");
+    await sleep(20);
+    send();
+    assert.equal(read()[1], "working", "a message after the resume is a new turn");
+    stop();
+    assert.equal(read()[1], "finished");
+    check("sleeping child: a stopped follow-up stays ended through the sleep and the resume", true);
+  }
   stopStore();
   await store.flush();
   fs.rmSync(sessionsDir, { recursive: true, force: true });
