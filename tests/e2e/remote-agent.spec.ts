@@ -111,7 +111,10 @@ test("an SSH workspace offers only the agents its own login shell finds", async 
     await expect(connect.or(choices.first())).toBeVisible({ timeout: 30_000 });
     if (await connect.isVisible()) await connect.click();
     await expect(choices).toHaveText(["Pi", "Oh My Pi"], { timeout: 30_000 });
-    await page.screenshot({ path: join(fixture.root, "..", "codara-remote-agent-launcher.png") });
+    const shots = process.env.CODARA_E2E_SHOTS;
+    if (shots) await expect(async () => {
+      await page.screenshot({ path: join(shots, "codara-remote-agent-launcher.png") });
+    }).toPass({ timeout: 5000 });
     await choices.first().click();
     await expect.poll(() => sessions(fixture.host), { timeout: 30_000 }).toHaveLength(1);
     const [name] = await sessions(fixture.host);
@@ -121,7 +124,9 @@ test("an SSH workspace offers only the agents its own login shell finds", async 
     await page.getByRole("menuitem", { name: "Agent", exact: true }).click();
     const grid = page.locator(".pane-agent-grid").getByRole("menuitem");
     await expect(grid).toHaveText(["Pi", "Oh My Pi"], { timeout: 20_000 });
-    await page.screenshot({ path: join(fixture.root, "..", "codara-remote-agent-plus.png") });
+    if (shots) await expect(async () => {
+      await page.screenshot({ path: join(shots, "codara-remote-agent-plus.png") });
+    }).toPass({ timeout: 5000 });
   } finally {
     await app?.close().catch(() => undefined);
     await cleanup(fixture);
