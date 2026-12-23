@@ -165,6 +165,9 @@ const RICH = {
     assert.equal((await sync.deleteAgentAsset({ id: find("desk").id })).ok, true);
     assert.equal(find("desk"), undefined);
     assert.ok(find("tickets", "codara"), "the source copy stays");
+    write(CODARA, { mcpServers: { bare: { command: "node", args: [], env: {} } } });
+    assert.equal((await install(find("bare", "codara"), "omp")).ok, true);
+    assert.deepEqual(draftOf(find("bare")), draftOf(find("bare", "codara")));
   });
 
   await check("an edit and a removal keep everything Studio does not show", async () => {
@@ -177,6 +180,7 @@ const RICH = {
     Object.assign(expected.mcpServers.rich, { type: "stdio", command: "bun" });
     expected.mcpServers.rich.env.PLAIN = "two";
     assert.deepEqual(readJson(OMP), expected);
+    await refuses(OMP, () => save(find("rich"), { name: "rich", transport: "http", url: "https://example.test/mcp" }), /cwd/);
     const remote = await save(find("remote"), { ...draftOf(find("remote")), url: "https://example.test/v2" });
     assert.equal(remote.ok, true, remote.error);
     expected.mcpServers.remote.url = "https://example.test/v2";
@@ -267,6 +271,8 @@ const RICH = {
     const spaced = await save(find("my server"), { ...draftOf(find("my server")), command: "bun" });
     assert.equal(spaced.ok, true, spaced.error);
     assert.equal(readJson(OMP).mcpServers["my server"].command, "bun");
+    assert.equal(find("my server").syncable, false);
+    await refuses(OMP, () => install(find("my server"), "claude"), /name/i);
     assert.equal((await sync.deleteAgentAsset({ id: find("streamable").id })).ok, true);
   });
 

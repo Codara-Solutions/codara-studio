@@ -224,7 +224,10 @@ export function renderOmpMcpEntry(
   }
 
   const next: JsonRecord = { ...before, type: remote ? (server.type === "sse" ? "sse" : "http") : "stdio" };
-  for (const field of remote ? STDIO_FIELDS : REMOTE_FIELDS) delete next[field];
+  const removed = remote ? STDIO_FIELDS : REMOTE_FIELDS;
+  const lost = ompKeptFields(before).filter((key) => removed.includes(key.split(".")[0]));
+  if (lost.length) throw new Error(`Switching transport would discard ${lost.join(", ")}. Change it in Oh My Pi first.`);
+  for (const field of removed) delete next[field];
   if (remote) next.url = server.url;
   else {
     next.command = server.command;

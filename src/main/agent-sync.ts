@@ -56,7 +56,7 @@ import {
   ompKeptFields,
   ompListsServer,
   ompMcpServers,
-  ompOnlyReason,
+  ompOnlyReason as ompValueProblem,
   ompTurnedOff,
   ompUserMcpPaths,
   ompWorkspaceMcpPaths,
@@ -610,10 +610,10 @@ export function readMcpServerDetail(input: { id: string }): AgentMcpServerDetail
     name: server.name,
     transport: mcpTransportOf(server),
     command: server.command,
-    args: server.args,
-    env: server.env,
+    args: server.args?.length ? server.args : undefined,
+    env: server.env && Object.keys(server.env).length ? server.env : undefined,
     url: server.url,
-    headers: server.headers,
+    headers: server.headers && Object.keys(server.headers).length ? server.headers : undefined,
     ...(kept.length > 0 ? { keptFields: kept } : {}),
   };
 }
@@ -2032,6 +2032,11 @@ function placeholderSecrets(server: McpServerConfig, notes: string[]): McpServer
 // Names are used as TOML bare-or-quoted keys, JSON object keys, and Pi tool
 // prefixes, so keep them to the charset every one of those accepts.
 const MCP_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+function ompOnlyReason(raw: unknown, server: McpServerConfig): string | null {
+  if (!MCP_NAME_PATTERN.test(server.name)) return "Rename this server in Oh My Pi before copying it to another agent.";
+  return ompValueProblem(raw, server);
+}
 
 function validateMcpDraft(draft: AgentMcpServerDraft, currentName?: string): { server: McpServerConfig } | { error: string } {
   const name = draft.name.trim();
