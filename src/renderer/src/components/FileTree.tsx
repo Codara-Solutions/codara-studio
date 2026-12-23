@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import type { FsEntry, GitFileStatus, GitStatus } from "@shared/types";
 import { statusColor, statusGlyph } from "./git/git-ui";
@@ -18,6 +18,7 @@ import {
   subscribeExplorerClipboard,
 } from "../lib/explorerClipboard";
 import { explorerOpenFolders } from "../lib/explorerOpenFolders";
+import { isHeldActivation, menuKeyTarget, survivingNeighbour, treeKeyAction } from "../lib/listKeyboard";
 import SectionHeader, { type SectionHeaderDragProps } from "../panels/SectionHeader";
 
 // Tree row geometry. Hoisted to module scope so the values are shared by
@@ -371,6 +372,14 @@ export default function FileTree({
   const [selectionAnchorPath, setSelectionAnchorPath] = useState<string | null>(
     () => treeViewByRoot.get(cwd)?.anchor ?? null,
   );
+  // The row the keyboard is on. DOM focus stays on the list box, which names
+  // this row through aria-activedescendant: Virtuoso unmounts rows that scroll
+  // away, and focus on such a row would be lost with it.
+  const [cursorPath, setCursorPath] = useState<string | null>(null);
+  // The list box holds focus and the person is using the keyboard: the
+  // current row then draws its ring.
+  const [keyboardFocus, setKeyboardFocus] = useState(false);
+  const treeId = useId();
   const [selectionRect, setSelectionRect] = useState<SelectionRect | null>(null);
   // The directory an in-flight external-file drag would copy into, or null when
   // no file drag is hovering the Explorer. Equal to `cwd` for a drop onto empty
@@ -406,6 +415,11 @@ export default function FileTree({
   selectedFilePathsRef.current = selectedFilePaths;
   const selectionAnchorPathRef = useRef(selectionAnchorPath);
   selectionAnchorPathRef.current = selectionAnchorPath;
+  // The rows of the last render, to find the neighbour of one that left.
+  const previousFlatRef = useRef<FlatRow[]>([]);
+  // An inline name input that Enter or Escape closed gives focus back to the
+  // tree; one closed by a click elsewhere does not.
+  const returnFocusFromInputRef = useRef(false);
   const marqueeSelectionRef = useRef<MarqueeSelection | null>(null);
   const suppressNextClickRef = useRef(false);
   // Paste destination anchor: the last row the user clicked or right-clicked.
@@ -488,7 +502,10 @@ export default function FileTree({
       firstSelected ??= path;
     }
     setSelectedFilePaths(next);
-    if (firstSelected) setSelectionAnchorPath(firstSelected);
+    if (firstSelected) {
+      setSelectionAnchorPath(firstSelected);
+      setCursorPath(firstSelected);
+    }
   }, []);
 
   const finishMarqueeSelection = useCallback(() => {
@@ -774,21 +791,47 @@ export default function FileTree({
     };
   }, [blankMenu]);
 
+  // Focus the Explorer moves itself (a press, a menu or name input that
+  // closed) must not pick a row or scroll as Tab does: the list would jump
+  // under the pointer. `:focus-visible` alone cannot tell the two apart, it
+  // also matches a scripted focus when nothing had focus before.
+  const ownFocusRef = useRef(false);
+  const focusTree = useCallback(() => {
+    ownFocusRef.current = true;
+    listViewportRef.current?.focus({ preventScroll: true });
+    ownFocusRef.current = false;
+  }, []);
+
+  const noteInputClosing = useCallback(() => {
+    returnFocusFromInputRef.current =
+      listViewportRef.current?.contains(document.activeElement) ?? false;
+  }, []);
+
+  useEffect(() => {
+    if (renamingPath || pendingCreate || !returnFocusFromInputRef.current) return;
+    returnFocusFromInputRef.current = false;
+    // The write behind a name takes a moment; focus may have moved on since.
+    if (nothingFocused()) focusTree();
+  }, [renamingPath, pendingCreate, focusTree]);
+
   // Rename ----------------------------------------------------------------
   const beginRename = useCallback((entry: FsEntry) => {
     setContextMenu(null);
     setPendingCreate(null);
     setSelectedFilePaths(new Set([entry.path]));
     setSelectionAnchorPath(entry.path);
+    setCursorPath(entry.path);
     setRenamingPath(entry.path);
   }, []);
 
   const cancelRename = useCallback(() => {
+    noteInputClosing();
     setRenamingPath(null);
-  }, []);
+  }, [noteInputClosing]);
 
   const commitRename = useCallback(
     async (path: string, value: string) => {
+      noteInputClosing();
       const nextName = value.trim();
       const target = findEntry(rootRef.current, path);
       if (!target) {
@@ -801,6 +844,7 @@ export default function FileTree({
       }
       try {
         const renamed = await window.spark.fs.renameFile({ path, newName: nextName });
+        setCursorPath((cursor) => (cursor === path ? renamed.path : cursor));
         await refreshDir(parentPath(path));
         onRenameFile?.(path, renamed);
         setSelectedFilePaths((prev) => {
@@ -823,7 +867,7 @@ export default function FileTree({
         setRenamingPath(null);
       }
     },
-    [onRenameFile, refreshDir],
+    [noteInputClosing, onRenameFile, refreshDir],
   );
 
   // Create ----------------------------------------------------------------
@@ -844,12 +888,16 @@ export default function FileTree({
     [expandDir],
   );
 
-  const cancelCreate = useCallback(() => setPendingCreate(null), []);
+  const cancelCreate = useCallback(() => {
+    noteInputClosing();
+    setPendingCreate(null);
+  }, [noteInputClosing]);
 
   const commitCreate = useCallback(
     async (value: string) => {
       const create = pendingCreate;
       if (!create) return;
+      noteInputClosing();
       const trimmed = value.trim();
       if (!trimmed) {
         setPendingCreate(null);
@@ -869,7 +917,7 @@ export default function FileTree({
         setPendingCreate(null);
       }
     },
-    [pendingCreate, refreshDir],
+    [noteInputClosing, pendingCreate, refreshDir],
   );
 
   // Delete ----------------------------------------------------------------
@@ -957,6 +1005,7 @@ export default function FileTree({
     if (batch.cwd === cwd && restoredPaths.length > 0) {
       setSelectedFilePaths(new Set(restoredPaths));
       setSelectionAnchorPath(restoredPaths[0]);
+      setCursorPath(restoredPaths[0]);
     }
   }, [cwd, refreshDir]);
 
@@ -1124,6 +1173,8 @@ export default function FileTree({
     if (!pendingMove) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Enter") {
+        // A focused button answers for itself: Enter on Cancel cancels.
+        if (e.target instanceof HTMLButtonElement && e.target.closest('[role="alertdialog"]')) return;
         e.preventDefault();
         confirmPendingMove();
       } else if (e.key === "Escape") {
@@ -1344,6 +1395,7 @@ export default function FileTree({
       // The one in-tree exception is the inline rename INPUT, which must keep
       // native text editing.
       const inTree = listViewportRef.current?.contains(document.activeElement) ?? false;
+      if (!inTree && explorerListHasFocus()) return;
       // A whiteboard canvas holding focus owns these chords (board-card
       // clipboard) — a lingering tree selection must not also act on files.
       if (!inTree && document.activeElement?.closest(".cora-board-editor")) return;
@@ -1393,6 +1445,7 @@ export default function FileTree({
     // Right-clicking a row anchors paste at it (folder → into it; file → into
     // its parent), matching the FileMenu Paste destination below.
     pasteAnchorRef.current = { path: entry.path, isDir: entry.isDir };
+    setCursorPath(entry.path);
     // A row already inside the selection keeps the whole selection (the menu
     // then acts on all of it, folders included). An unselected row — file or
     // folder — becomes the sole selection, so the menu's target is visibly
@@ -1424,6 +1477,7 @@ export default function FileTree({
       // Any row anchors paste: a folder pastes INTO itself, a file into its
       // parent (all click variants below).
       pasteAnchorRef.current = { path, isDir: node.entry.isDir };
+      setCursorPath(path);
       // Modified clicks (Ctrl/Cmd toggle, Shift range) treat folder rows and
       // file rows identically — a folder is one selectable entry, and a
       // modified click never expands/collapses it. This matches the marquee,
@@ -1484,7 +1538,8 @@ export default function FileTree({
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.isContentEditable);
-      if (!targetEditable) listViewportRef.current?.focus({ preventScroll: true });
+      if (!targetEditable) focusTree();
+      setKeyboardFocus(false);
       if (event.button !== 0 || renamingPath) return;
       if (
         target?.closest("button, input, textarea, [contenteditable='true']")
@@ -1500,6 +1555,7 @@ export default function FileTree({
       // Blank-space press: no destination row under the pointer, so clear the
       // paste anchor (a later Cmd+V then falls back to selection anchor / cwd).
       pasteAnchorRef.current = null;
+      setCursorPath(null);
       setContextMenu(null);
       marqueeSelectionRef.current = {
         startX: event.clientX,
@@ -1515,7 +1571,7 @@ export default function FileTree({
       window.addEventListener("mousemove", updateMarqueeSelection);
       window.addEventListener("mouseup", finishMarqueeSelection, { once: true });
     },
-    [finishMarqueeSelection, renamingPath, updateMarqueeSelection],
+    [finishMarqueeSelection, focusTree, renamingPath, updateMarqueeSelection],
   );
 
   const handleListContextMenu = useCallback(
@@ -1528,6 +1584,7 @@ export default function FileTree({
       if (target?.closest("[data-fs-row]")) return;
       event.preventDefault();
       pasteAnchorRef.current = null;
+      setCursorPath(null);
       setContextMenu(null);
       setBlankMenu({ x: event.clientX, y: event.clientY });
     },
@@ -1549,9 +1606,7 @@ export default function FileTree({
     if (variant === "external") {
       rows.push(...flatten(root, 0));
     } else if (root.open) {
-      for (const child of root.children) {
-        flatten(child, 0, rows);
-      }
+      root.children.forEach((child, i) => flatten(child, 0, rows, i + 1, root.children.length));
     }
     if (pendingCreate) {
       const insertIdx = rows.findIndex(
@@ -1577,6 +1632,19 @@ export default function FileTree({
     return rows;
   })();
   flatRef.current = flat;
+  const cursorIndex = cursorPath === null ? -1 : nodeRowIndex(flat, cursorPath);
+  // The current row left the tree (deleted, moved, renamed on disk): the
+  // keyboard goes on from its neighbour. The neighbour is not selected, so a
+  // repeated command cannot reach a row nobody chose.
+  useLayoutEffect(() => {
+    const before = previousFlatRef.current;
+    if (flat.length === 0) return;
+    previousFlatRef.current = flat;
+    if (cursorPath === null || cursorIndex !== -1) return;
+    const paths = (rows: FlatRow[]) => visibleNodeRows(rows).map((row) => row.path);
+    const next = survivingNeighbour(paths(before), new Set(paths(flat)), cursorPath);
+    if (next !== null) setCursorPath(next);
+  });
   const watchedDirs = expandedDirPaths(flat, cwd);
   const watchedDirsKey = watchedDirs.join("\0");
   useEffect(() => {
@@ -1621,12 +1689,16 @@ export default function FileTree({
       if (!inTree) return;
       setSelectedFilePaths((prev) => (prev.size > 0 ? new Set<string>() : prev));
       setSelectionAnchorPath(null);
+      // With no current row the Menu key offers the root's menu, as a
+      // right-click on blank space does.
+      setCursorPath(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [renamingPath, pendingCreate, contextMenu, blankMenu, pendingMove]);
 
-  // Handle F2 (rename) when a single file is selected, otherwise the active entry.
+  // Handle F2 (rename) on the tree's current row while the tree has focus,
+  // then when a single file is selected, otherwise the active entry.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "F2") return;
@@ -1634,7 +1706,9 @@ export default function FileTree({
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
       const selectedPath =
         selectedFilePaths.size === 1 ? Array.from(selectedFilePaths)[0] : null;
-      const renamePath = selectedPath ?? activePath;
+      const inTree = listViewportRef.current?.contains(document.activeElement) ?? false;
+      if (!inTree && explorerListHasFocus()) return;
+      const renamePath = (inTree ? cursorPath : null) ?? selectedPath ?? activePath;
       if (!renamePath) return;
       const entry = findEntry(rootRef.current, renamePath);
       if (entry) {
@@ -1644,7 +1718,15 @@ export default function FileTree({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [activePath, beginRename, selectedFilePaths]);
+  }, [activePath, beginRename, cursorPath, selectedFilePaths]);
+
+  const scrollRowIntoView = (index: number) => {
+    const row = flat[index];
+    if (row?.kind !== "node") return;
+    const mounted = rowElementsRef.current.get(row.node.entry.path);
+    if (mounted) mounted.scrollIntoView({ block: "nearest", behavior: "auto" });
+    else virtuosoRef.current?.scrollIntoView({ index, behavior: "auto" });
+  };
 
   // Keep the active node scrolled into view. With the list virtualized the
   // active row may not be mounted at all (it scrolled off, or was opened from
@@ -1661,12 +1743,7 @@ export default function FileTree({
       (r) => r.kind === "node" && r.node.entry.path === activePath,
     );
     if (index === -1) return;
-    const directRow = rowElementsRef.current.get(activePath);
-    if (directRow) {
-      directRow.scrollIntoView({ block: "nearest", behavior: "auto" });
-      return;
-    }
-    virtuosoRef.current?.scrollIntoView({ index, behavior: "auto" });
+    scrollRowIntoView(index);
     // `flat` is rebuilt every render; depending on `activePath` alone keeps
     // this from firing on unrelated re-renders while still re-running when
     // the selection changes (the only time we want to scroll).
@@ -1698,6 +1775,122 @@ export default function FileTree({
     if (height >= fullListHeight) applyPendingScroll(10);
   };
 
+  // The row the keyboard starts from when there is no current one.
+  const startIndex = (): number => {
+    for (const path of [selectionAnchorPath, selectedEntries[0]?.path, activePath]) {
+      const index = path ? nodeRowIndex(flat, path) : -1;
+      if (index !== -1) return index;
+    }
+    return flat.findIndex((row) => row.kind === "node");
+  };
+
+  const handleListFocus = (event: React.FocusEvent<HTMLDivElement>) => {
+    const list = event.currentTarget;
+    // A press on the scroller would leave focus there, where no row is named.
+    if (event.target === list.firstElementChild) {
+      focusTree();
+      return;
+    }
+    if (event.target !== list || !list.matches(":focus-visible")) return;
+    setKeyboardFocus(true);
+    if (ownFocusRef.current) return;
+    const index = cursorIndex === -1 ? startIndex() : cursorIndex;
+    const row = flat[index];
+    if (row?.kind !== "node") return;
+    setCursorPath(row.node.entry.path);
+    scrollRowIntoView(index);
+  };
+
+  // Opens the row's menu under the row. A row scrolled out of a virtualized
+  // list mounts a frame or two after the scroll, and only then has a place.
+  const openRowMenu = (entry: FsEntry, index: number) => {
+    scrollRowIntoView(index);
+    const place = (framesLeft: number) => {
+      const list = listViewportRef.current;
+      if (!list || document.activeElement !== list) return;
+      const element = rowElementsRef.current.get(entry.path);
+      if (!element && framesLeft > 0) {
+        window.requestAnimationFrame(() => place(framesLeft - 1));
+        return;
+      }
+      const box = (element ?? list).getBoundingClientRect();
+      handleContextMenu(entry, box.left + 24, element ? box.bottom : box.top);
+    };
+    place(10);
+  };
+
+  const handleListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    // The inline name inputs live in the list and keep their own keys.
+    if (event.target !== event.currentTarget || event.nativeEvent.isComposing) return;
+    const list = event.currentTarget;
+    const action = treeKeyAction(
+      event,
+      flat.map((row) =>
+        row.kind === "node"
+          ? { depth: row.depth, isDir: row.node.kind === "dir", open: row.node.kind === "dir" && row.node.open }
+          : null,
+      ),
+      cursorIndex,
+      startIndex(),
+      Math.max(1, Math.floor(list.clientHeight / ROW_HEIGHT) - 1),
+    );
+    if (!action) return;
+    event.preventDefault();
+    setKeyboardFocus(true);
+    if (action.type === "none") return;
+
+    if (action.type === "move") {
+      const row = flat[action.index];
+      if (row?.kind !== "node") return;
+      const { path, isDir } = row.node.entry;
+      setCursorPath(path);
+      pasteAnchorRef.current = { path, isDir };
+      if (action.select === "row") {
+        setSelectedFilePaths(new Set([path]));
+        setSelectionAnchorPath(path);
+      } else if (action.select === "range") {
+        const anchor = selectionAnchorPath ?? cursorPath ?? path;
+        setSelectedFilePaths(new Set(rowRange(flat, anchor, path)));
+        setSelectionAnchorPath(anchor);
+      }
+      scrollRowIntoView(action.index);
+      return;
+    }
+
+    const row = flat[cursorIndex];
+    if (row?.kind !== "node") {
+      if (action.type === "menu") {
+        const box = list.getBoundingClientRect();
+        setContextMenu(null);
+        setBlankMenu({ x: box.left + 24, y: box.top + 8 });
+      }
+      return;
+    }
+    const { node } = row;
+    const { path } = node.entry;
+    if (action.type === "menu") {
+      openRowMenu(node.entry, cursorIndex);
+      return;
+    }
+    if (action.type === "toggle-selected") {
+      setSelectedFilePaths((prev) => {
+        const next = new Set(prev);
+        if (!next.delete(path)) next.add(path);
+        return next;
+      });
+      setSelectionAnchorPath(path);
+      return;
+    }
+    // Only the current row stays selected: folding must not leave hidden rows
+    // selected for a later cut or delete.
+    pasteAnchorRef.current = { path, isDir: node.entry.isDir };
+    setSelectedFilePaths(new Set([path]));
+    setSelectionAnchorPath(path);
+    if (node.kind === "file") onOpenFile(node.entry, { preview: true });
+    // A second toggle while the folder loads would undo the first.
+    else if (!node.loading) void (action.type === "expand" ? expandDir(node) : toggleDir(node));
+  };
+
   const renderFlatRow = (row: FlatRow): React.ReactNode => {
     if (row.kind === "placeholder") {
       return (
@@ -1716,6 +1909,10 @@ export default function FileTree({
         sharedAvailable={sharedFolder && (row.node.entry.path === sharedFolder.shortcut ||
           (variant === "external" && row.node.entry.path === sharedFolder.documents)) ? sharedFolder.available : undefined}
         depth={row.depth}
+        position={row.position}
+        siblings={row.siblings}
+        treeId={treeId}
+        current={keyboardFocus && row.node.entry.path === cursorPath}
         externalRoot={variant === "external" && row.node.entry.path === cwd}
         active={row.node.entry.path === activePath}
         selected={selectedFilePaths.has(row.node.entry.path)}
@@ -1835,11 +2032,20 @@ export default function FileTree({
       <div
         ref={listViewportRef}
         data-fs-row-count={flat.length}
-        // Programmatically focusable (not tab-reachable) so a tree press can
-        // move keyboard focus here — that's what lets Cmd+C/X/V act on the
-        // Explorer even when an editor/terminal had focus. `outline: none`
-        // hides the resulting focus ring on the scroll container.
-        tabIndex={-1}
+        // The tree is one Tab stop, and a press on it moves focus here too:
+        // that is what lets Cmd+C/X/V act on the Explorer even when an
+        // editor or terminal had focus. The current row draws the ring; the
+        // box draws it only while there is no such row.
+        role="tree"
+        aria-label={`Files in ${basename(cwd)}`}
+        aria-multiselectable
+        aria-activedescendant={cursorPath !== null && cursorIndex !== -1 ? rowDomId(treeId, cursorPath) : undefined}
+        tabIndex={0}
+        onKeyDown={handleListKeyDown}
+        onFocus={handleListFocus}
+        onBlur={(event) => {
+          if (event.target === event.currentTarget) setKeyboardFocus(false);
+        }}
         onMouseDown={handleListMouseDown}
         onContextMenu={handleListContextMenu}
         onDragOver={handleExternalDragOver}
@@ -1857,7 +2063,9 @@ export default function FileTree({
           boxShadow:
             externalDropDir === cwd
               ? "inset 0 0 0 2px color-mix(in oklch, var(--accent) 55%, transparent)"
-              : undefined,
+              : keyboardFocus && cursorIndex === -1
+                ? "inset 0 0 0 1px var(--accent-text)"
+                : "none",
           background:
             externalDropDir === cwd
               ? "color-mix(in oklch, var(--accent) 6%, transparent)"
@@ -1866,7 +2074,8 @@ export default function FileTree({
         }}
       >
         {direct ? (
-          <div style={{ height: "100%", width: "100%", overflow: "auto", padding: "2px 0 8px" }}>
+          // Chromium makes a scroller without a tabindex its own Tab stop.
+          <div tabIndex={-1} style={{ height: "100%", width: "100%", overflow: "auto", padding: "2px 0 8px", outline: "none", boxShadow: "none" }}>
             {flat.map((row) => (
               <React.Fragment
                 key={
@@ -1882,7 +2091,8 @@ export default function FileTree({
         ) : (
           <Virtuoso<FlatRow>
             ref={virtuosoRef}
-            style={{ height: "100%", width: "100%" }}
+            tabIndex={-1}
+            style={{ height: "100%", width: "100%", outline: "none", boxShadow: "none" }}
             // Supplying the rows as data (instead of closing over `flat` plus
             // totalCount) gives Virtuoso an explicit structural update when a
             // folder expands or a watcher adds a file.
@@ -2004,6 +2214,8 @@ export default function FileTree({
         return (
         <FileMenu
           menu={contextMenu}
+          onClose={() => setContextMenu(null)}
+          returnFocus={focusTree}
           entries={contextMenuEntries}
           runPlan={
             onRunPlan && contextMenuEntries.length === 1 && isRunnablePlan(contextMenu.entry)
@@ -2133,17 +2345,15 @@ export default function FileTree({
         );
       })()}
       {blankMenu && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="spark-glass"
+        <TreeMenu
+          label="Explorer actions"
+          openedBy={blankMenu}
+          onClose={() => setBlankMenu(null)}
+          returnFocus={focusTree}
           style={{
-            position: "fixed",
-            zIndex: 100,
             left: Math.max(8, Math.min(blankMenu.x, window.innerWidth - 196)),
             top: Math.max(8, Math.min(blankMenu.y, window.innerHeight - 212)),
             width: 188,
-            borderRadius: 8,
-            padding: 6,
           }}
         >
           <MenuButton
@@ -2183,7 +2393,7 @@ export default function FileTree({
           >
             {REVEAL_IN_OS_LABEL}
           </MenuButton>
-        </div>
+        </TreeMenu>
       )}
       {pendingMove && (
         <div
@@ -2282,20 +2492,47 @@ export default function FileTree({
 }
 
 type FlatRow =
-  | { kind: "node"; node: Node; depth: number }
+  // `position` of `siblings` in its folder: a screen reader cannot count rows
+  // the virtualized list has not mounted.
+  | { kind: "node"; node: Node; depth: number; position: number; siblings: number }
   | { kind: "placeholder"; depth: number; parentPath: string; entryKind: "file" | "dir" };
 
 // Appends into a single caller-owned array — spreading a fresh array per node
 // copies the whole subtree once per level and can blow the spread arity limit
 // on very large directories.
-function flatten(node: Node, depth: number, out: FlatRow[] = []): FlatRow[] {
-  out.push({ kind: "node", node, depth });
+function flatten(
+  node: Node,
+  depth: number,
+  out: FlatRow[] = [],
+  position = 1,
+  siblings = 1,
+): FlatRow[] {
+  out.push({ kind: "node", node, depth, position, siblings });
   if (node.kind === "dir" && node.open) {
-    for (const child of node.children) {
-      flatten(child, depth + 1, out);
-    }
+    node.children.forEach((child, i) =>
+      flatten(child, depth + 1, out, i + 1, node.children.length),
+    );
   }
   return out;
+}
+
+function nodeRowIndex(rows: FlatRow[], path: string): number {
+  return rows.findIndex((row) => row.kind === "node" && row.node.entry.path === path);
+}
+
+// An id cannot hold a space, and a path can.
+function rowDomId(treeId: string, path: string): string {
+  return `${treeId}${encodeURIComponent(path)}`;
+}
+
+function nothingFocused(): boolean {
+  return document.activeElement === null || document.activeElement === document.body;
+}
+
+// The Explorer can show several trees (attached folders), each listening on
+// the window. A key pressed in one must not also act on another's selection.
+function explorerListHasFocus(): boolean {
+  return document.activeElement?.closest("[data-fs-row-count]") != null;
 }
 
 // The expanded folders among the visible rows, in display order. The root is
@@ -2559,6 +2796,11 @@ interface RowProps {
   sharedAvailable?: boolean;
   node: Node;
   depth: number;
+  position: number;
+  siblings: number;
+  treeId: string;
+  // The keyboard is on this row.
+  current: boolean;
   // The root row of an ATTACHED external folder — styled as a linked source
   // (accent tint + LINKED chip) so it never reads as part of the workspace
   // tree proper.
@@ -2598,6 +2840,10 @@ function rowPropsEqual(prev: RowProps, next: RowProps): boolean {
   return !(
     prev.node !== next.node ||
     prev.depth !== next.depth ||
+    prev.position !== next.position ||
+    prev.siblings !== next.siblings ||
+    prev.treeId !== next.treeId ||
+    prev.current !== next.current ||
     prev.sharedAvailable !== next.sharedAvailable ||
     prev.externalRoot !== next.externalRoot ||
     prev.active !== next.active ||
@@ -2628,6 +2874,10 @@ function rowPropsEqual(prev: RowProps, next: RowProps): boolean {
 const Row = React.memo(function Row({
   node,
   depth,
+  position,
+  siblings,
+  treeId,
+  current,
   sharedAvailable,
   externalRoot = false,
   active,
@@ -2706,9 +2956,19 @@ const Row = React.memo(function Row({
       onContextMenu={handleContextMenu}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={() => setHover(false)}
+      id={rowDomId(treeId, node.entry.path)}
+      role="treeitem"
+      aria-level={depth + 1}
+      aria-posinset={position}
+      aria-setsize={siblings}
+      aria-expanded={isDir ? dirOpen : undefined}
       aria-selected={selected || active}
+      data-fs-current={current || undefined}
       style={{
         ...ROW_STYLE_BASE,
+        // An outline, because the row's own states already use its shadow.
+        outline: current ? "1px solid var(--accent-text)" : undefined,
+        outlineOffset: -1,
         padding: `0 8px 0 ${rowPaddingLeft}px`,
         background,
         color: selected || active ? "var(--ink)" : "var(--ink-dim)",
@@ -2822,8 +3082,102 @@ const Row = React.memo(function Row({
   );
 }, rowPropsEqual);
 
+// The shell of the Explorer's two right-click menus: the first item takes
+// focus, the arrows, Home and End move, and closing gives focus back to the
+// tree. Escape and a click elsewhere are the opener's window listeners.
+function TreeMenu({
+  label,
+  openedBy,
+  elementRef,
+  onClose,
+  returnFocus,
+  onMouseLeave,
+  style,
+  children,
+}: {
+  label: string;
+  // A new object each time the menu opens, also when it only moves to
+  // another row, so the first item takes focus again.
+  openedBy: object;
+  elementRef?: React.MutableRefObject<HTMLDivElement | null>;
+  onClose: () => void;
+  returnFocus: () => void;
+  onMouseLeave?: () => void;
+  style: React.CSSProperties;
+  children: React.ReactNode;
+}) {
+  const ownRef = useRef<HTMLDivElement | null>(null);
+  const hadFocusRef = useRef(false);
+  const returnFocusRef = useRef(returnFocus);
+  returnFocusRef.current = returnFocus;
+  const items = () =>
+    Array.from(ownRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+
+  useEffect(() => {
+    items()[0]?.focus({ preventScroll: true });
+  }, [openedBy]);
+
+  // Only a menu that still has focus gives it back: a click elsewhere, or an
+  // item that focused an editor, already decided where it goes. The layout
+  // cleanup runs while the menu is still in the page and the effect cleanup
+  // once it is gone.
+  useLayoutEffect(() => {
+    const element = ownRef.current;
+    return () => {
+      hadFocusRef.current = element?.contains(document.activeElement) ?? false;
+    };
+  }, []);
+  useEffect(
+    () => () => {
+      if (hadFocusRef.current && nothingFocused()) returnFocusRef.current();
+    },
+    [],
+  );
+
+  return (
+    <div
+      ref={(element) => {
+        ownRef.current = element;
+        if (elementRef) elementRef.current = element;
+      }}
+      role="menu"
+      aria-label={label}
+      onClick={(e) => e.stopPropagation()}
+      // Windows sends the Menu key's contextmenu event on key up, when focus
+      // is already here.
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      onKeyDown={(e) => {
+        if (isHeldActivation(e)) {
+          e.preventDefault();
+          return;
+        }
+        if (e.key === "Tab") {
+          e.preventDefault();
+          onClose();
+          return;
+        }
+        const all = items();
+        const target = menuKeyTarget(e.key, all.indexOf(document.activeElement as HTMLElement), all.length);
+        if (target === null) return;
+        e.preventDefault();
+        all[target].focus();
+      }}
+      onMouseLeave={onMouseLeave}
+      className="spark-glass"
+      style={{ position: "fixed", zIndex: 100, borderRadius: 8, padding: 6, ...style }}
+    >
+      {children}
+    </div>
+  );
+}
+
 function FileMenu({
   menu,
+  onClose,
+  returnFocus,
   entries,
   runPlan,
   onOpen,
@@ -2844,6 +3198,8 @@ function FileMenu({
   deleteLabel,
 }: {
   menu: FileContextMenu;
+  onClose: () => void;
+  returnFocus: () => void;
   entries: FsEntry[];
   runPlan: (() => void) | null;
   onOpen: (() => void) | null;
@@ -2890,22 +3246,16 @@ function FileMenu({
 
   // Reset confirm state if user mouse-leaves the menu briefly.
   return (
-    <div
-      ref={menuElRef}
-      onClick={(e) => e.stopPropagation()}
+    <TreeMenu
+      label={`Actions for ${headerTitle}`}
+      openedBy={menu}
+      elementRef={menuElRef}
+      onClose={onClose}
+      returnFocus={returnFocus}
       onMouseLeave={() => {
         if (confirmDelete) setTimeout(() => setConfirmDelete(false), 1500);
       }}
-      className="spark-glass"
-      style={{
-        position: "fixed",
-        zIndex: 100,
-        left: Math.max(8, x),
-        top: Math.max(8, y),
-        width: 228,
-        borderRadius: 8,
-        padding: 6,
-      }}
+      style={{ left: Math.max(8, x), top: Math.max(8, y), width: 228 }}
     >
       <div
         style={{
@@ -2978,10 +3328,12 @@ function FileMenu({
           if (confirmDelete) onDelete();
           else setConfirmDelete(true);
         }}
+        // Leaving the item disarms it, so coming back asks again.
+        onBlur={() => setConfirmDelete(false)}
       >
         {confirmDelete ? "Click again to confirm" : deleteLabel}
       </MenuButton>
-    </div>
+    </TreeMenu>
   );
 }
 
@@ -2992,6 +3344,7 @@ function MenuButton({
   danger,
   accent,
   onClick,
+  onBlur,
 }: {
   children: React.ReactNode;
   // Optional leading glyph. Only menus whose EVERY row carries one should use
@@ -3001,12 +3354,16 @@ function MenuButton({
   danger?: boolean;
   accent?: boolean;
   onClick: () => void;
+  onBlur?: () => void;
 }) {
   const [hovered, setHovered] = useState(false);
   return (
     <button
       type="button"
+      role="menuitem"
+      tabIndex={-1}
       onClick={onClick}
+      onBlur={onBlur}
       style={{
         appearance: "none",
         width: "100%",
