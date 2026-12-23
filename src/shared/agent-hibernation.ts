@@ -123,6 +123,9 @@ export type AgentHibernationRefusal =
   | "waiting-on-user"
   | "unsent-input"
   | "scheduled-work"
+  // Another agent's note, or a result it asked for, waits in its inbox. The
+  // address dies with the process, so the stop would drop it unread.
+  | "unread-inbox"
   | "unknown-state"
   | "no-agent-process"
   | "other-processes"
@@ -470,6 +473,8 @@ export function sleepNowRefusalMessage(reason: AgentHibernationRefusal | "cannot
       return "Its box may hold text you did not send. Send it, or clear it with Ctrl+C, then try again.";
     case "scheduled-work":
       return "It has a scheduled wake-up, so it keeps running.";
+    case "unread-inbox":
+      return `${name} has unread messages in its inbox, so it keeps running.`;
     case "other-processes":
       return "Another program is running in this terminal, so it keeps running.";
     case "watched-on-phone":

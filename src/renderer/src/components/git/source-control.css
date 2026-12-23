@@ -338,6 +338,33 @@
   cursor: default;
 }
 
+/* The part of a changed file's row, or of a section's header, that takes
+   focus. The row or header around it paints the hover and the selection. */
+.scm-row-open, .scm-section-toggle {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  text-align: left;
+  cursor: default;
+}
+.scm-row-open {
+  gap: 6px;
+}
+.scm-section-toggle {
+  gap: 4px;
+}
+.scm-row-open:focus-visible, .scm-section-toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
 /* A file row inside a commit opened in place. */
 .scm-row:hover {
   background: var(--hover);

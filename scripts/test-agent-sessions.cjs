@@ -97,7 +97,7 @@ function record(over = {}) {
 }
 
 function live(over = {}) {
-  return { runtime: "claude", state: "idle", tool: null, question: null, lastTurnStartedAt: 0, turnActive: false, ...over };
+  return { runtime: "claude", state: "idle", tool: null, question: null, lastTurnStartedAt: 0, turnActive: false, hibernatedAt: 0, ...over };
 }
 
 function tempDir() {
@@ -145,6 +145,28 @@ function tempDir() {
   const restarted = agentSessionState(record(), live(), T0 + 60_000, T0 + 30_000);
   assert.equal(restarted.status, "failed");
   assert.match(restarted.detail, /restarted during this turn/);
+
+  // A slept agent and its resume read "launching" too, until the next turn.
+  const slept = (over = {}) => live({ state: "launching", hibernatedAt: T0 + 30_000, ...over });
+  const followUp = (over = {}) => record({ promptAt: T0 + 10_000, ...over });
+  const LATER = T0 + 60 * 60_000;
+  for (const [label, rec] of [["brief", record()], ["follow-up", followUp()]]) {
+    const turn = { lastTurnStartedAt: rec.promptAt - 500 };
+    assert.equal(status(rec, live(turn), T0 + 20_000), "finished", `a stopped ${label} is over before the sleep`);
+    assert.equal(status(rec, slept(turn), LATER), "finished", `and a stopped ${label} stays over through it`);
+    assert.equal(status(rec, slept({ ...turn, runtime: null }), LATER), "finished", "with no runtime known while it sleeps");
+    assert.equal(status(rec, slept({ ...turn, state: "working" }), LATER), "working", "until it works again");
+    assert.equal(status(rec, slept({ ...turn, turnActive: true }), LATER), "working");
+    assert.equal(status(rec, slept({ ...turn, state: "blocked" }), LATER), "needs_you");
+    assert.equal(status(rec, slept(), T0 + 31_000), "finished", "a turn whose start was never reported is over too");
+    assert.equal(status({ ...rec, runtime: "pi" }, slept({ runtime: "pi" }), T0 + 31_000), "needs_you");
+    assert.equal(status(rec, live({ state: "launching" }), LATER, T0 + 30_000), "failed", "asleep across a restart");
+  }
+  assert.equal(status(record(), live({ state: "launching", lastTurnStartedAt: T0 + 1_000 })), "starting",
+    "a key pressed while a new agent starts does not finish its brief");
+  assert.equal(status(followUp({ promptAt: T0 + 40_000 }), slept({ lastTurnStartedAt: T0 + 9_500 }), T0 + 41_000), "working",
+    "a message sent after the resume is on its way");
+  assert.equal(status(ended, slept({ lastTurnStartedAt: T0 + 1_000 }), LATER), "finished", "an answered session keeps its answer");
 
   // 2. The brief through a real shell.
   const dir = tempDir();
@@ -620,6 +642,10 @@ function tempDir() {
   assert.match(answer.summary, /^Finished x+…$/);
   assert.ok(persisted.childrenFor(parent, "ws-caller", () => null, false).every(row => !row.summary),
     "the closed roster does not load child answers");
+  persisted.notePrompt("as-local");
+  childPanes.set("local", live({ state: "launching", lastTurnStartedAt: T0 + 60_000, hibernatedAt: T0 + 60_000 }));
+  assert.equal(lookup().find(row => row.id === "as-local").status, "finished",
+    "a stopped follow-up that went to sleep does not hold its parent awake");
   childPanes.set("local", live({ state: "working" }));
   assert.equal(lookup()[0].summary, "", "a new turn cannot show its previous answer as the current one");
   await persisted.flush();

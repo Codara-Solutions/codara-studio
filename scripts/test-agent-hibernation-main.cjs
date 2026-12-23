@@ -95,7 +95,7 @@ const harnessPlugin = (stubNotifier) => ({
           return {
             contents:
               init +
-              "export function terminalAgentHibernationEvidence(){ return null; }\n" +
+              "export function terminalAgentHibernationEvidence(){ return globalThis.__AH.evidence ?? null; }\n" +
               "export function terminalAgentTaskHints(){ return globalThis.__AH.hints ?? []; }\n" +
               "export function prepareTerminalAgentComposer(){ return Promise.resolve(); }\n" +
               "export function terminalAgentActivitySnapshot(){ return globalThis.__AH.activity ?? []; }\n" +
@@ -117,7 +117,7 @@ const harnessPlugin = (stubNotifier) => ({
           return {
             contents:
               init +
-              "export function hibernationSessionInfo(){ return null; }\n" +
+              "export function hibernationSessionInfo(){ return globalThis.__AH.session ?? null; }\n" +
               "export async function hibernate(){ return false; }\n" +
               "export function sleepOutput(){ return null; }\n" +
               "export function hasSession(id){ return globalThis.__AH.live ? globalThis.__AH.live.has(id) : true; }\n" +
@@ -226,6 +226,7 @@ async function main() {
   const shared = await bundle(dir, path.join(MAIN_DIR, "..", "shared", "agent-hibernation.ts"), "shared-agent-hibernation");
   const scheduledWork = await bundle(dir, path.join(MAIN_DIR, "agent-scheduled-work.ts"), "agent-scheduled-work");
   const presence = await bundle(dir, path.join(MAIN_DIR, "antigravity-presence.ts"), "antigravity-presence");
+  const { SessionInbox } = await bundle(dir, path.join(MAIN_DIR, "session-inbox.ts"), "session-inbox");
   const H = globalThis.__AH;
 
   let failures = 0;
@@ -300,6 +301,135 @@ async function main() {
   check("text typed after the last submit keeps it awake", r.result.reason === "unsent-input");
   r = await run((t) => { t.state.evidence.lastUserInputAt = NOW - 80 * MIN; });
   check("a key after the last submit that leaves no text does not", r.result.ok === true, r.result);
+  // The real inbox: a note another agent left, and who may still read it.
+  for (const manual of [false, true]) {
+    const label = manual ? "Sleep now" : "timed sleep";
+    const pane = (paneId, over = {}) => ({
+      paneId, workspaceId: "ws", runtime: "claude", sessionSince: 1, process: `${paneId}@1`, lastInput: 1,
+      conversationId: `${paneId}-chat`, conversationSince: null, ...over,
+    });
+    const setup = (over = {}) => {
+      let clock = NOW;
+      const inbox = new SessionInbox(() => clock);
+      const now = { pane: pane("pane-1") };
+      const peer = pane("pane-2");
+      let refreshes = 0;
+      const call = (caller, params) => inbox.call({ paneId: caller, workspaceId: "ws" }, params, [now.pane ?? pane("pane-1"), peer]);
+      const address = inbox.key(now.pane);
+      return {
+        now, address, inbox,
+        send: () => call("pane-2", { target: address, text: "The API is ready." }),
+        read: (params = {}) => call("pane-1", params).messages.length,
+        expire: () => { clock += 25 * 60 * MIN; },
+        refreshes: () => refreshes,
+        watch: {
+          unread: (paneId) => inbox.hasPending(paneId),
+          refresh: async () => {
+            refreshes += 1;
+            if (now.pane) inbox.key(now.pane);
+          },
+          ...over,
+        },
+      };
+    };
+    const slept = (box, mutate) => run((t) => { t.deps.inbox = box.watch; mutate?.(t); }, request({ manual }));
+
+    let box = setup();
+    r = await slept(box);
+    check(`${label}: an empty inbox is not looked into further`, r.result.ok && box.refreshes() === 0, r.result);
+    box = setup();
+    box.send();
+    r = await slept(box);
+    check(`${label}: an unread message keeps the agent awake before any census`,
+      r.result.reason === "unread-inbox" && r.calls.list === 0 && r.calls.stop.length === 0, r.result);
+    check(`${label}: and is still there to read`, box.read({ peek: true }) === 1);
+    r = await slept(box);
+    check(`${label}: a peek leaves it unread`, r.result.reason === "unread-inbox", r.result);
+    box.read();
+    r = await slept(box);
+    check(`${label}: once read, the agent sleeps`, r.result.ok === true, r.result);
+
+    box = setup();
+    r = await slept(box, (t) => { t.state.duringList = () => box.send(); });
+    check(`${label}: a message that arrives during the census stops the stop`,
+      r.result.reason === "unread-inbox" && r.calls.list === 1 && r.calls.stop.length === 0, r.result);
+    box = setup();
+    r = await slept(box, (t) => { t.deps.treeMemory = async () => { box.send(); return 1; }; });
+    check(`${label}: so does one that arrives at the last wait before it`,
+      r.result.reason === "unread-inbox" && r.calls.stop.length === 0, r.result);
+
+    box = setup();
+    box.send();
+    box.expire();
+    r = await slept(box);
+    check(`${label}: an expired message does not hold it`, r.result.ok === true, r.result);
+    for (const [what, change] of [["conversation", { conversationId: "other-chat" }], ["process", { process: "9@9" }]]) {
+      box = setup();
+      box.send();
+      box.now.pane = pane("pane-1", change);
+      r = await slept(box);
+      check(`${label}: a message to an earlier ${what} is dropped, never handed over`,
+        r.result.ok === true && box.inbox.recipient(box.address) === undefined && box.read() === 0, r.result);
+    }
+    box = setup();
+    box.send();
+    box.now.pane = pane("pane-1", { conversationId: null });
+    r = await slept(box);
+    check(`${label}: a conversation that cannot be read keeps the message and the agent`, r.result.reason === "unread-inbox", r.result);
+    box.now.pane = null;
+    r = await slept(box);
+    check(`${label}: so does a pane that cannot be verified`, r.result.reason === "unread-inbox", r.result);
+    box = setup({ refresh: async () => { throw new Error("no listing"); } });
+    box.send();
+    r = await slept(box);
+    check(`${label}: and a check that fails`, r.result.reason === "unread-inbox", r.result);
+
+    box = setup();
+    box.send();
+    ah.resetAgentHibernationForTests();
+    let clock = NOW;
+    const t = makeDeps({ now: () => clock, inbox: box.watch });
+    for (let tick = 0; tick < 5; tick += 1, clock += MIN) await ah.hibernateAgentPane(request({ manual }), t.deps);
+    check(`${label}: ${manual ? "each press verifies" : "the timer verifies once per five ticks"}`, box.refreshes() === (manual ? 5 : 1), box.refreshes());
+    await ah.hibernateAgentPane(request({ manual }), t.deps);
+    check(`${label}: and again after that`, box.refreshes() === (manual ? 6 : 2), box.refreshes());
+  }
+  // The app's own wiring: agent-socket.ts registers its inbox, and a decision
+  // made with the default dependencies asks it.
+  {
+    const socket = fs.readFileSync(path.join(MAIN_DIR, "agent-socket.ts"), "utf8");
+    const block = socket.match(/^setAgentInboxWatch\(\{\n[\s\S]*?^\}\);$/m)?.[0];
+    check("agent-socket registers its inbox at load", Boolean(block));
+    const pane = (paneId, conversationId) => ({
+      paneId, workspaceId: "ws", runtime: "claude", sessionSince: 1, process: `${paneId}@1`, lastInput: 1,
+      conversationId, conversationSince: null,
+    });
+    const inbox = new SessionInbox();
+    let listed = [pane("pane-1", "first")];
+    const register = (box) => new Function("inbox", "inboxPanes", "setAgentInboxWatch", block)(
+      box, async (ids) => listed.filter((row) => ids.includes(row.paneId)), ah.setAgentInboxWatch);
+    const t = makeDeps();
+    H.session = t.state.session;
+    H.evidence = t.state.evidence;
+    const decide = async () => {
+      ah.resetAgentHibernationForTests();
+      return (await ah.hibernateAgentPane(request({ manual: true }))).reason;
+    };
+    register(undefined);
+    check("no inbox opened yet: nothing is unread", (await decide()) !== "unread-inbox");
+    register(inbox);
+    inbox.call({ paneId: "pane-2", workspaceId: "ws" }, { target: inbox.key(listed[0]), text: "Ready." },
+      [...listed, pane("pane-2", "peer")]);
+    check("the registered inbox holds the agent", (await decide()) === "unread-inbox");
+    listed = [];
+    check("and still does when the pane cannot be verified", (await decide()) === "unread-inbox");
+    listed = [pane("pane-1", "second")];
+    check("but not for a conversation the pane has left", (await decide()) !== "unread-inbox" && !inbox.hasPending("pane-1"));
+    register(undefined);
+    delete H.session;
+    delete H.evidence;
+    ah.resetAgentHibernationForTests();
+  }
   {
     const draft = (t) => {
       t.state.evidence.lastUserInputAt = NOW - 80 * MIN;

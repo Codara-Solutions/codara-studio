@@ -127,6 +127,8 @@ interface IconButtonProps {
   danger?: boolean;
   active?: boolean;
   size?: number;
+  /** -1 keeps the button out of the Tab order, for a list with one Tab stop. */
+  tabIndex?: number;
 }
 
 export function IconButton({
@@ -137,6 +139,7 @@ export function IconButton({
   danger = false,
   active = false,
   size = 22,
+  tabIndex,
 }: IconButtonProps): React.ReactElement {
   const [hover, setHover] = useState(false);
   const lit = (hover || active) && !disabled;
@@ -145,6 +148,7 @@ export function IconButton({
       type="button"
       title={title}
       disabled={disabled}
+      tabIndex={tabIndex}
       onClick={() => {
         if (!disabled) onClick();
       }}
