@@ -19,7 +19,7 @@ for (const file of files) {
   if (!file.startsWith(dir + "/")) continue;
   const [name, ...rest] = file.slice(dir.length + 1).split("/");
   if (!name) continue;
-  seen.set(name, { name, path: dir + "/" + name, isDir: rest.length > 0 });
+  seen.set(name, { name, path: dir + "/" + name, isDir: rest.length > 0, ext: name.split(".").pop() });
 }
 return [...seen.values()].sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
 };
@@ -32,6 +32,9 @@ files.delete(path);
 for (const listener of listeners) listener({ root: "/w", dirs: [path.slice(0, path.lastIndexOf("/"))] });
 };
 window.spark = {
+projects: { documentLink: async () => null },
+openExternal: async (url) => log("link", url),
+openInNewPreview: async (url) => log("preview", url),
 fs: {
   list: async (dir) => list(dir),
   addWatchRoot: async () => {},
@@ -207,6 +210,56 @@ keyboardTests(HARNESS, false, async (run) => {
       await t.at("/w/three.txt");
     });
   }
+
+  await scenario("SharePoint links use the normal browser route alongside local actions",
+    [...SMALL, "/w/docs/plan.docx", "/w/docs/preview.html"], async (t) => {
+      const base = "https://example.sharepoint.com/sites/Design/Library/";
+      await t.page.evaluate((base) => {
+        window.spark.projects.documentLink = async (path) => {
+          if (path === "/ext" || path === "/w/docs") return base;
+          if (path === "/w/docs/plan.docx") return base + "plan.docx?web=1";
+          if (path === "/w/docs/preview.html") return base + "preview.html";
+          return null;
+        };
+      }, base);
+      const share = t.item("Open in SharePoint");
+      const menuFor = (path) => t.row(path).click({ button: "right" });
+      await menuFor("/ext");
+      await share.click();
+      assert.deepEqual(await t.log(), [["link", base]]);
+      await menuFor("/w/docs");
+      await share.waitFor();
+      await t.page.getByRole("menuitem", { name: /^Reveal in / }).click();
+      assert.deepEqual(await t.log(), [["reveal", "/w/docs"]]);
+      await t.row("/w/docs").click();
+      await menuFor("/w/docs/plan.docx");
+      await share.click();
+      assert.deepEqual(await t.log(), [["link", base + "plan.docx?web=1"]]);
+      await menuFor("/w/docs/preview.html");
+      await share.waitFor();
+      await t.item("Open in Browser").click();
+      assert.deepEqual(await t.log(), [["preview", "file:///w/docs/preview.html"]]);
+      await menuFor("/w/docs/guide.md");
+      await t.menu.waitFor();
+      assert.equal(await share.count(), 0);
+    });
+
+  await scenario("a slow document lookup cannot add a link to another row", SMALL, async (t) => {
+    await t.page.evaluate(() => {
+      window.spark.projects.documentLink = async (path) => path === "/w/docs"
+        ? new Promise((resolve) => { window.finishLookup = resolve; }) : null;
+    });
+    await t.enter();
+    await t.press("ContextMenu");
+    await t.page.waitForFunction(() => !!window.finishLookup);
+    await t.press("Escape", "ArrowDown", "ContextMenu");
+    await t.page.getByRole("menu", { name: "Actions for src" }).waitFor();
+    await t.page.evaluate(() => {
+      window.finishLookup("https://example.sharepoint.com/docs/");
+      return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    });
+    assert.equal(await t.item("Open in SharePoint").count(), 0);
+  });
 
   await scenario("with no current row the menu is the root's", SMALL, async (t) => {
     await t.enter();

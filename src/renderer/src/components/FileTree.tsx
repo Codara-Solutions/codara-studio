@@ -2310,6 +2310,10 @@ export default function FileTree({
               : null
           }
           revealLabel={isPreviewFile(contextMenu.entry) ? "Open in Browser" : REVEAL_IN_OS_LABEL}
+          onOpenDocument={(url) => {
+            setContextMenu(null);
+            void window.spark.openExternal(url).catch((err) => setError(unwrapIpcError(err)));
+          }}
           onOpenChanges={
             onOpenChanges &&
             contextMenuEntries.length === 1 &&
@@ -3216,6 +3220,7 @@ function FileMenu({
   onRename,
   onReveal,
   revealLabel,
+  onOpenDocument,
   onOpenChanges,
   onCopy,
   onCut,
@@ -3238,6 +3243,7 @@ function FileMenu({
   onRename: (() => void) | null;
   onReveal: (() => void) | null;
   revealLabel: string;
+  onOpenDocument: (url: string) => void;
   onOpenChanges: (() => void) | null;
   onCopy: () => void;
   onCut: (() => void) | null;
@@ -3261,6 +3267,17 @@ function FileMenu({
   const x = Math.min(menu.x, window.innerWidth - 236);
   const y = Math.min(menu.y, window.innerHeight - 8 - menuHeight);
   const multiple = entries.length > 1;
+  // Keep the menu interactive while a mounted folder resolves. A late
+  // response belongs only to the menu that requested it.
+  const [link, setLink] = useState<{ menu: FileContextMenu; url: string } | null>(null);
+  useEffect(() => {
+    if (multiple || isRemotePath(menu.entry.path)) return;
+    let active = true;
+    void window.spark.projects.documentLink?.(menu.entry.path).then((url) => {
+      if (active && url) setLink({ menu, url });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [menu, multiple]);
   const headerTitle = multiple
     ? `${entries.length} ${entries.some((entry) => entry.isDir) ? "items" : "files"} selected`
     : menu.entry.name;
@@ -3347,6 +3364,9 @@ function FileMenu({
       <div style={{ height: 1, background: "var(--rule)", margin: "4px 0" }} />
       {onRename && <MenuButton onClick={onRename}>Rename</MenuButton>}
       {onReveal && <MenuButton onClick={onReveal}>{revealLabel}</MenuButton>}
+      {!multiple && link?.menu === menu && (
+        <MenuButton onClick={() => onOpenDocument(link.url)}>Open in SharePoint</MenuButton>
+      )}
       <MenuButton onClick={onCopyPath}>Copy Path</MenuButton>
       <MenuButton onClick={onCopyRelativePath}>Copy Relative Path</MenuButton>
       <div style={{ height: 1, background: "var(--rule)", margin: "4px 0" }} />

@@ -59,6 +59,32 @@ opens the system folder chooser directly.
   retrieval and writes. Studio does not send files, chat logs or private
   notes to that service or create records there.
 
+## Open synced documents in SharePoint
+
+Save an optional `document-links.json` in the same Studio data directory.
+It works independently of `projects.json`.
+
+```json
+{
+  "version": 1,
+  "roots": [
+    {
+      "folder": "/shared/design",
+      "url": "https://example.sharepoint.com/sites/Design/Shared%20Documents/"
+    }
+  ]
+}
+```
+
+Use the real absolute path of each synced folder and the direct HTTPS path
+to the matching SharePoint library or subfolder. Omit sharing links, view
+pages, query strings and credentials. If roots overlap, the closest one wins.
+
+Right-click a file or folder in Explorer and choose **Open in SharePoint**.
+Studio follows local shortcuts and checks the destination against the roots
+each time the menu opens. The link uses your usual browser preference and
+asks SharePoint to open Office files on the web. Sign in there if prompted.
+
 ## Agent integration
 
 For a supported local session, an agent can call `codara_project_context`

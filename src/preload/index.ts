@@ -660,6 +660,7 @@ const api = {
   },
   projects: {
     documents: (cwd: string): Promise<ProjectDocuments | null> => ipcRenderer.invoke("projects:documents", cwd),
+    documentLink: (path: string): Promise<string | null> => ipcRenderer.invoke("projects:documentLink", path),
     list: (): Promise<ProjectCatalog> => ipcRenderer.invoke("projects:list"),
     prepare: (project: TeamProject, action?: ProjectAction, attach?: boolean): Promise<ProjectResult> =>
       ipcRenderer.invoke("projects:prepare", project, action, attach),
