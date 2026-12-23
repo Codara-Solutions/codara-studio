@@ -830,6 +830,8 @@ whenever it cannot tell:
   minutes;
 - nothing was typed into or printed by the pane for the whole idle time,
   and you did not open, click or scroll it in that time;
+- its session inbox holds no unread message from another agent or from
+  Studio (one nobody collects expires after 24 hours);
 - its session can be resumed exactly as it is;
 - nothing else runs in the pane: no dev server or other program you started,
   and no command the agent started after it launched (the MCP servers it

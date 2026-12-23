@@ -493,7 +493,7 @@ async function main() {
     "off", "exempt", "bad-request", "in-flight", "remote", "not-watched", "runtime-mismatch", "agent-busy",
     "waiting-on-user", "unsent-input", "scheduled-work", "unknown-state", "not-idle-long-enough", "watched-on-phone",
     "process-list-unavailable", "no-agent-process", "other-processes", "no-session", "stop-failed", "cannot-resume",
-    "recent-output", "respawned",
+    "recent-output", "respawned", "active-child", "unread-inbox",
   ];
   check("every refusal has a sentence", reasons.every((reason) => /^[A-Z].+\.$/.test(said(reason, "claude"))), reasons.map((x) => said(x, "claude")));
   check(
@@ -504,6 +504,7 @@ async function main() {
   check("a terminal that restarted is said plainly", said("respawned", "claude") === "This terminal just restarted. Try again.");
   check("another agent in the terminal is said plainly", said("runtime-mismatch", "claude") === "Another agent is running in this terminal now.");
   check("a scheduled wake-up is named", said("scheduled-work", "claude") === "It has a scheduled wake-up, so it keeps running.");
+  check("unread messages are named", said("unread-inbox", "codex") === "Codex has unread messages in its inbox, so it keeps running.");
   check("the agent is named", said("agent-busy", "codex") === "Codex is still working, so it was not put to sleep.");
   check("an agent that is gone is said plainly", said("no-agent-process", "claude") === "Claude is not running here.");
   check("a session that may not resume", said("cannot-resume", "claude") === "Codara could not confirm this session can be resumed, so it keeps running.");
