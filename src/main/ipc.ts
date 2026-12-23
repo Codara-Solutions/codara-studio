@@ -3249,6 +3249,7 @@ export function registerIpc(): void {
       const guestSession = args.guestSession;
       let projectPolicyMode: ProjectPolicyMode | undefined;
       if (
+        guestSession !== undefined ||
         parseManualAgentStartupCommand(args.startupCommand) ||
         startupCommandRunsUserAgent(args.startupCommand)
       ) {

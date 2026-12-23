@@ -10,6 +10,9 @@
 //   - links, other folders, subagents and pages out of range are left out
 //   - the search text never appears in a command line, and no session id or
 //     guest path reaches the renderer
+//   - a Codex session in several files is one session, and neither its files
+//     nor other folders' sessions keep it from being resumed
+//   - credentials are masked before a snippet is cut, by main's own rules
 //   - a resume opens the exact session once, on the same workspace and host
 //     key, and fails closed when anything changed
 
@@ -249,6 +252,68 @@ async function main() {
     assert.equal(first.rows[0].title, "Page 124", "an oversized record is skipped, not fatal");
     assert.equal(new Set([...first.rows, ...second.rows].map((row) => row.key)).size, 25);
     console.log("ok: pages are bounded and do not overlap");
+
+    // Codex 0.157+ continues a long conversation in <session>_<segment> files.
+    const codexSaid = (role, text) => ({
+      type: "response_item", payload: { type: "message", role, content: [{ type: role === "user" ? "input_text" : "output_text", text }] },
+    });
+    const rollout = (id, segment, meta, ...rows) => write(
+      `.codex/sessions/2026/02/0${segment ? 2 : 1}/rollout-2026-02-01T00-00-00-${id}${segment ? `_${uuid(segment)}` : ""}.jsonl`,
+      [{ type: "session_meta", payload: { id, cwd: project, source: "vscode", originator: "codex-tui", ...meta } }, ...rows],
+    );
+    const long = uuid(200);
+    rollout(long, 0, {}, codexSaid("user", "Segmented quokka plan"), codexSaid("assistant", "Base reply"));
+    const [beforeSegment] = await search("quokka");
+    rollout(long, 201, { cwd: other }, codexSaid("user", "Elsewhere numbat"));
+    rollout(long, 202, {}, codexSaid("user", "Later capybara turn"));
+    const segmented = await search("quokka CAPYBARA");
+    assert.deepEqual(segmented.map((row) => [row.agent, row.title]), [["codex", "Segmented quokka plan"]], "words in different files find one session");
+    assert.equal(segmented[0].key, beforeSegment.key, "a new file leaves the listed row usable");
+    assert.deepEqual(await search("numbat"), [], "a file of another folder adds nothing");
+    assert.equal((await value(guest.list("ws-1", "", 0))).rows.filter((row) => row.title === "Segmented quokka plan").length, 1);
+    const whole = await value(guest.preview("ws-1", segmented[0]));
+    assert.deepEqual(whole.messages.map((message) => message.text), ["Segmented quokka plan", "Base reply", "Later capybara turn"]);
+    assert.equal(whole.earlier, false);
+    const resumes = async (row, command) =>
+      assert.equal(guest.claim(await value(guest.resume("ws-1", row)), "ws-1", ws.cwd, "key-1").command, command);
+    await resumes(segmented[0], `codex resume ${long} --yolo`);
+    rollout(long, 203, {}, ...Array.from({ length: 12 }, (_, i) => codexSaid("user", `Turn ${i}`)));
+    const newest = await value(guest.preview("ws-1", segmented[0]));
+    assert.deepEqual([newest.messages.length, newest.messages[0].text, newest.earlier], [12, "Turn 0", true]);
+    rollout(long, 204, { cwd: other }, codexSaid("user", "Moved"));
+    await refused(guest.resume("ws-1", segmented[0]), "gone");
+    console.log("ok: a Codex session in several files is listed, searched, previewed and resumed as one");
+
+    const cutKey = `sk-ant-api03-${"Zq7".repeat(30)}`;
+    const pem = `-----BEGIN RSA PRIVATE KEY-----\n${"Zq7k".repeat(40)}\nsnippet-pem\n-----END RSA PRIVATE KEY-----`;
+    for (const [i, text] of [
+      `${cutKey} snippet-token`, `caf\u00e9${cutKey} snippet-accent`, `password=${"Zq7+".repeat(30)} snippet-name`,
+      `${pem} snippet-block`, `Bearer ${"Zq7.".repeat(30)} snippet-bearer`,
+    ].entries()) {
+      pi(uuid(300 + i), project, said("user", `Credential case ${i}`), said("assistant", text));
+      const word = /snippet-\w+$/.exec(text)[0];
+      const [row] = await search(word);
+      assert.ok(row.snippet.includes(word) && !row.snippet.includes("Zq7"), row.snippet);
+    }
+    const [inside] = await search("snippet-pem");
+    assert.ok(!inside.snippet.includes("Zq7"), "a match inside a key block shows none of it");
+    pi(uuid(310), project, said("user", `${"word ".repeat(20)}ghp_${"Zq7k".repeat(9)}`));
+    assert.ok(!(await search("word"))[0].title.includes("Zq7"), "a title is masked before it is cut");
+    pi(uuid(311), project, said("user", "<user_query>\nTagged wombat\n</user_query>"));
+    assert.equal((await search("wombat"))[0].title, "Tagged wombat");
+    console.log("ok: credentials are masked before a title or snippet is cut");
+
+    const filler = said("assistant", "y".repeat(1024 * 1024));
+    pi(uuid(320), project, said("user", "Huge transcript"), ...Array(70).fill(filler), said("user", "Final platypus"));
+    const huge = await value(guest.list("ws-1", "platypus", 0));
+    assert.deepEqual([huge.rows.map((row) => row.title), huge.partial], [["Huge transcript"], true], "the end of a huge transcript is searched");
+
+    const [older] = await search("codex work");
+    for (let i = 0; i < 1501; i++) rollout(uuid(10_000 + i), 0, { cwd: other });
+    const crowded = await value(guest.list("ws-1", "", 0));
+    assert.ok(crowded.partial && crowded.rows.length === 20 && crowded.rows.every((row) => row.agent === "pi"), "other folders' Codex files hide no other agent");
+    await resumes(older, `codex resume ${uuid(4)} --yolo`);
+    console.log("ok: a crowded Codex home hides no other agent and blocks no resume");
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }

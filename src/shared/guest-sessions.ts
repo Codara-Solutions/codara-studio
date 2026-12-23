@@ -21,7 +21,7 @@ export interface GuestSessionRow extends GuestSessionRef {
 export interface GuestSessionPage {
   rows: GuestSessionRow[];
   more: boolean;
-  /** The guest stopped at a limit, so older sessions may be missing. */
+  /** The guest stopped at a limit, so some results may be missing. */
   partial: boolean;
 }
 

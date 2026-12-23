@@ -16,7 +16,7 @@ import { parseRemotePath, type RemoteHostConfig } from "@shared/remote";
 import { isSafeSessionId } from "@shared/session-search";
 import { plainTerminalText } from "@shared/terminal-text";
 import type { Workspace } from "@shared/types";
-import { redactCredentials } from "../diagnostics/redact";
+import { CREDENTIAL_RULES, redactCredentials } from "../diagnostics/redact";
 import type { ExecOptions, ExecResult } from "./connections";
 import { GUEST_SESSION_PROBE } from "./guest-session-probe";
 import { execScript } from "./remote-agents";
@@ -135,7 +135,7 @@ export function createGuestSessions(deps: GuestSessionDeps) {
     active += 1;
     try {
       const result = await to.conn.exec(COMMAND, {
-        stdin: `${JSON.stringify(GUEST_SESSION_PROBE)}\n${JSON.stringify({ ...request, cwd: to.path })}\n`,
+        stdin: `${JSON.stringify(GUEST_SESSION_PROBE)}\n${JSON.stringify({ ...request, cwd: to.path, redact: CREDENTIAL_RULES })}\n`,
         timeoutMs: 15_000, maxBuffer: 512 * 1024, quiet: true, stillAttached: to.current,
       });
       if (!to.current()) throw new Refused("offline");

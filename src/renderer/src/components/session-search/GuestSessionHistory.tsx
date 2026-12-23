@@ -284,7 +284,7 @@ export default function GuestSessionHistory({ workspaceId, hostId, expanded, exp
           </div>
           <div className="sp-status">
             <span role="status">
-              {partial ? "Reached the search limit. Older sessions may be missing." : "Read on the SSH host. Nothing is saved here."}
+              {partial ? "Reached the search limit. Some results may be missing." : "Read on the SSH host. Nothing is saved here."}
             </span>
           </div>
         </>}

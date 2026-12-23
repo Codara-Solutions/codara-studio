@@ -181,6 +181,12 @@ async function main() {
     };
     await assert.rejects(pty.spawn({ ...options("past", CLAUDE), claimGuestSession }), /second command/);
     await assert.rejects(pty.spawn({ ...options("past"), claimGuestSession }), /choose again/);
+    const tried = claims;
+    await assert.rejects(
+      pty.spawn({ ...options("past"), claimGuestSession, projectPolicyMode: "untrusted-pull-request" }),
+      /imported pull-request workspace/,
+    );
+    assert.equal(claims, tried, "a pull request's workspace is refused before the session is claimed");
     assert.equal(state.channels.length, 0, "a refused session opens no shell");
     conn.verifiedHostKey = "key-1";
     await pty.spawn({ ...options("past"), claimGuestSession });

@@ -10,7 +10,7 @@ q = json.loads(sys.stdin.buffer.readline(65536).decode("utf-8"))
 AGENTS = ("pi", "omp", "claude", "codex", "grok")
 ID = r"([A-Za-z0-9][A-Za-z0-9_-]{0,127})"
 UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
-MAX_FILES = 1500
+MAX_SESSIONS = 1500
 LINE = 4 * 1024 * 1024
 FILE = 32 * 1024 * 1024
 HEAD = 512 * 1024
@@ -100,24 +100,36 @@ def files(agent):
             if re.search("^" + ID + "$", entry.name):
                 yield agent, entry.name, os.path.join(entry.path, "chat_history.jsonl")
 
-def candidates(agents):
+def sessions(agent):
+    """(mtime, agent, id, files), newest first. Codex continues one session in several files."""
+    found = {}
+    for kind, sid, path in files(agent):
+        try:
+            info = os.lstat(path)
+        except OSError:
+            continue
+        if stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid():
+            found.setdefault(sid if kind == "codex" else path, []).append((info.st_mtime, sid, path))
+    out = []
+    for parts in found.values():
+        parts.sort(reverse=True)
+        out.append((parts[0][0], agent, parts[0][1], [part[2] for part in parts]))
+    return sorted(out, reverse=True)
+
+def candidates():
     global partial
     found = []
-    for agent in agents:
-        for kind, sid, path in files(agent):
-            try:
-                info = os.lstat(path)
-            except OSError:
-                continue
-            if stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid():
-                found.append((info.st_mtime, kind, sid, path))
-    found.sort(reverse=True)
-    if len(found) > MAX_FILES:
-        partial = True
-    return found[:MAX_FILES]
+    for agent in AGENTS:
+        # Codex keeps every folder's sessions together. A limit of its own
+        # keeps them from pushing out the other agents'.
+        same = sessions(agent)
+        partial = partial or len(same) > MAX_SESSIONS
+        found.extend(same[:MAX_SESSIONS])
+    return sorted(found, reverse=True)
 
-def key_of(kind, sid, path):
-    return hashlib.sha256(json.dumps([kind, sid, path]).encode()).hexdigest()
+def key_of(kind, sid, paths):
+    # A Codex session keeps its key when it continues in a new file.
+    return hashlib.sha256(json.dumps([kind, sid, None if kind == "codex" else paths[0]]).encode()).hexdigest()
 
 def opened(path):
     # A file swapped for a link, a pipe or someone else's is not a transcript.
@@ -131,18 +143,17 @@ def opened(path):
 def rows(path, tail):
     """Parsed lines. With a tail, only the head and that much of the end."""
     global budget, partial
+    head, end = (HEAD, tail) if tail else (FILE, FILE)
     f, size = opened(path)
     with f:
         skipped = False
         while f.tell() < size:
-            if tail and not skipped and f.tell() > HEAD and size - f.tell() > tail:
-                f.seek(size - tail)
+            if not skipped and f.tell() > head and size - f.tell() > end:
+                f.seek(size - end)
                 f.readline(LINE)
                 skipped = True
+                partial = partial or not tail
                 yield None
-            if f.tell() > FILE and not skipped:
-                partial = True
-                return
             line = f.readline(LINE)
             budget -= len(line)
             if budget < 0 or time.monotonic() > deadline:
@@ -165,7 +176,20 @@ def rows(path, tail):
 WRAPPED = re.compile(r"<(system-reminder|command-[a-z]+|local-command-[a-z]+|user_info|environment_context|"
     r"user_instructions|recommended_plugins|turn_aborted|permissions instructions|collaboration_mode|skill)"
     r"(?:\s[^>]*)?>.*?(?:</\1>|$)", re.S)
+QUERY = re.compile(r"</?user_query>", re.I)
 INJECTED = re.compile(r"\s*(?:# AGENTS\.md instructions|# Chrome tabs:|# Files mentioned by the user|<[A-Za-z_][\w -]*>)")
+
+# Main's own rules (diagnostics/redact.ts). They run here because a cut can
+# take away the part of a credential that main would recognize it by. In
+# JavaScript a word boundary is an ASCII one.
+RULES = [(re.compile(source.replace(r"\b", r"(?a:\b)"), re.I if "i" in flags else 0), re.sub(r"\$(\d)", r"\\g<\1>", to))
+    for source, flags, to in q["redact"]]
+
+def mask(text, limit):
+    text = text[:limit]
+    for pattern, to in RULES:
+        text = pattern.sub(to, text)
+    return text
 
 def clean(text):
     text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]", " ", text)
@@ -245,8 +269,8 @@ def grok_summary(path, state):
     except (OSError, ValueError, AttributeError):
         state["here"] = False
 
-def read(kind, sid, path, tail, each):
-    """The session's state, or None when it is not this workspace's."""
+def scan(kind, sid, path, tail, each):
+    """What one file says. Its "here" stays None when it names no session."""
     state = dict(id=sid, here=None, name=None, first=None, earlier=False)
     if kind == "grok":
         grok_summary(path, state)
@@ -257,28 +281,53 @@ def read(kind, sid, path, tail, each):
             continue
         count += 1
         if state["here"] is None and count > 200:
-            return None
+            break
         said = message(kind, row, state)
         if state["here"] is False:
-            return None
-        if not said or said[0] not in ("user", "assistant") or not said[1]:
+            break
+        if not state["here"] or not said or said[0] not in ("user", "assistant") or not said[1]:
             continue
-        text = clean(WRAPPED.sub(" ", said[1]) if said[0] == "user" else said[1])
+        text = clean(QUERY.sub(" ", WRAPPED.sub(" ", said[1])) if said[0] == "user" else said[1])
         if text:
             if said[0] == "user" and state["first"] is None:
-                state["first"] = one_line(text)
+                state["first"] = one_line(mask(text, 4000))
             each(said[0], text)
-    if not state["here"] or not (state["name"] or state["first"]):
-        return None
-    state["title"] = one_line(state["name"] or "") or state["first"] or "Untitled session"
     return state
+
+def read(kind, sid, paths, tail, each, every=False):
+    """The session's title, or None when it is not this workspace's.
+
+    The newest file that names a folder decides. After it, the oldest file
+    comes first: it holds the first prompt.
+    """
+    rest, known, name, first, fallback = list(paths), False, None, None, None
+    while rest and (every or not known or not (name or first)):
+        newest = not known
+        try:
+            state = scan(kind, sid, rest.pop(0 if newest else -1), tail, each)
+        except OSError:
+            continue
+        if newest and state["here"] is False:
+            return None
+        if not state["here"]:
+            continue
+        known = True
+        name = name or state["name"]
+        if newest and rest:
+            fallback = state["first"]
+        else:
+            first = first or state["first"]
+    if not known:
+        return None
+    return one_line(mask(name or "", 4000)) or first or fallback
 
 def fold(text):
     return "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c)).lower()
 
 def excerpt(text, term):
+    text = mask(text, 200000)
     folded, at = "", []
-    for index, char in enumerate(text[:200000]):
+    for index, char in enumerate(text):
         part = fold(char)
         folded += part
         at.extend([index] * len(part))
@@ -292,7 +341,7 @@ def page():
     want = q["offset"] + q["limit"] + 1
     found = []
     try:
-        for mtime, kind, sid, path in candidates(AGENTS):
+        for mtime, kind, sid, paths in candidates():
             left, best = set(terms), [0, None]
             def each(role, text):
                 if not terms:
@@ -302,16 +351,13 @@ def page():
                 left.difference_update(hits)
                 if len(hits) > best[0]:
                     best[:] = len(hits), (text, hits[0])
-            try:
-                state = read(kind, sid, path, 0 if terms else 256 * 1024, each)
-            except OSError:
+            title = read(kind, sid, paths, 0 if terms else 256 * 1024, each, bool(terms))
+            if not title:
                 continue
-            if not state:
-                continue
-            folded = fold(state["title"])
+            folded = fold(title)
             if any(t not in folded for t in left):
                 continue
-            found.append(dict(agent=kind, key=key_of(kind, sid, path), title=state["title"], at=int(mtime * 1000),
+            found.append(dict(agent=kind, key=key_of(kind, sid, paths), title=title, at=int(mtime * 1000),
                 snippet=excerpt(*best[1]) if best[1] else None))
             if len(found) == want:
                 break
@@ -320,29 +366,42 @@ def page():
     done(dict(rows=found[q["offset"]:want - 1], more=len(found) == want, partial=partial))
 
 def chosen():
-    same = candidates([q["agent"]])
+    same = sessions(q["agent"])
     match = [c for c in same if key_of(*c[1:]) == q["key"]]
     if len(match) != 1:
         refuse()
     return same, match[0]
 
 def preview():
-    _, (_, kind, sid, path) = chosen()
-    last, total = collections.deque(maxlen=12), [0]
-    def each(role, text):
-        total[0] += 1
-        last.append(dict(role=role, text=text[:4000]))
-    state = read(kind, sid, path, 2 * 1024 * 1024, each)
-    if not state:
+    _, (_, kind, sid, paths) = chosen()
+    shown, known, earlier = [], False, False
+    for path in paths:
+        if earlier or len(shown) == 12:
+            earlier = True
+            break
+        last, total = collections.deque(maxlen=12 - len(shown)), [0]
+        def each(role, text):
+            total[0] += 1
+            last.append((role, text))
+        state = scan(kind, sid, path, 2 * 1024 * 1024, each)
+        if not known and state["here"] is False:
+            refuse()
+        if not state["here"]:
+            continue
+        known = True
+        earlier = state["earlier"] or total[0] > len(last)
+        shown = list(last) + shown
+    if not known:
         refuse()
-    done(dict(messages=list(last), earlier=state["earlier"] or total[0] > len(last)))
+    done(dict(messages=[dict(role=role, text=mask(text, 20000)[:4000]) for role, text in shown], earlier=earlier))
 
 def resolve():
-    same, (_, kind, sid, path) = chosen()
+    same, (_, kind, sid, paths) = chosen()
     # The CLIs accept the start of an id, so another match could open instead.
-    if partial or any(c[2].startswith(sid) and c[3] != path for c in same):
+    # A folder too large to list in full may hold one.
+    if partial or any(c[2].startswith(sid) and c[3] != paths for c in same):
         refuse()
-    if not read(kind, sid, path, 256 * 1024, lambda role, text: None):
+    if not read(kind, sid, paths, 256 * 1024, lambda role, text: None):
         refuse()
     done(dict(agent=kind, id=sid))
 

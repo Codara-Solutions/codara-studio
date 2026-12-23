@@ -110,6 +110,10 @@ const OTHER_HOMES: Array<[RegExp, string]> = [
 const OPAQUE = /\b(?=[A-Za-z0-9_]*[0-9])(?=[A-Za-z0-9_]*[A-Za-z])[A-Za-z0-9_]{32,}\b/g;
 const COMMIT_HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
+/** The rules of redactCredentials in order, for a guest that must mask text before it cuts it. */
+export const CREDENTIAL_RULES = [...TOKEN_SHAPES.map((shape) => [shape, REDACTED] as const), ...RULES]
+  .map(([pattern, replacement]) => [pattern.source, pattern.flags, replacement] as const);
+
 /** Mask credentials while keeping paths, email addresses and identifiers readable. */
 export function redactCredentials(text: string): string {
   let out = String(text);

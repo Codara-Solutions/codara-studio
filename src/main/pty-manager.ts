@@ -844,6 +844,9 @@ async function spawnWithSessionLock(
   } else if (startupCommandRunsUserAgent(opts.startupCommand)) {
     // The user's own agy and pi, typed into the shell, read the same files.
     assertManualAgentLaunchAllowed(opts.projectPolicyMode);
+  } else if (opts.claimGuestSession) {
+    // Its command is known only once claimed, after the shell's host answers.
+    assertManualAgentLaunchAllowed(opts.projectPolicyMode);
   }
 
   // Remote workspace pane: the cwd is a ssh://<hostId>/<path> virtual path.
