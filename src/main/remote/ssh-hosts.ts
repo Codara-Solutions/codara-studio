@@ -99,6 +99,7 @@ function isWellFormed(h: unknown): h is RemoteHostConfig {
     x.host.length > 0 &&
     typeof x.username === "string" &&
     x.username.length > 0 &&
+    (x.identityFile === undefined || typeof x.identityFile === "string") &&
     typeof x.port === "number" &&
     isValidPort(x.port)
   );
@@ -579,7 +580,13 @@ async function readHosts(): Promise<{ listed: RemoteHostConfig[]; hidden: Remote
   const [configHosts, manual] = await Promise.all([readSshConfigHosts(edits), readManualHosts()]);
   const byId = new Map<string, RemoteHostConfig>();
   for (const h of configHosts) byId.set(h.id, h);
-  for (const h of manual) byId.set(h.id, h); // manual wins on collision
+  for (const h of manual) {
+    // Resolve the form's ~/.ssh example for existing entries too, without
+    // rewriting the stored path when another host is saved.
+    byId.set(h.id, h.source === "manual" && h.identityFile
+      ? { ...h, identityFile: expandTilde(h.identityFile) }
+      : h);
+  }
   const all = Array.from(byId.values()).sort((a, b) => a.id.localeCompare(b.id));
   const isHidden = (h: RemoteHostConfig) => h.source === "ssh-config" && edits.get(h.id)?.hidden === true;
   return { listed: all.filter((h) => !isHidden(h)), hidden: all.filter(isHidden) };
@@ -602,8 +609,9 @@ export async function getHost(hostId: string): Promise<RemoteHostConfig | null> 
 
 /** Keeps what differs from ~/.ssh/config as Studio's edit of that host. */
 export async function saveConfigHost(host: RemoteHostConfig): Promise<RemoteHostConfig[]> {
+  if (!isWellFormed(host)) throw new Error("Malformed host entry.");
   const identityFile = host.identityFile ? expandTilde(host.identityFile) : "";
-  if (!isWellFormed(host) || !isConfigEdit({ ...host, identityFile })) throw new Error("Malformed host entry.");
+  if (!isConfigEdit({ ...host, identityFile })) throw new Error("Malformed host entry.");
   const edit: SshConfigEdit = {};
   // Twice: a new user or address can pick other Match blocks, and the host
   // must end up as the user saved it whatever those set.

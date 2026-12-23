@@ -552,8 +552,11 @@ async function testOnlyMainSetsProxy(hosts) {
     revokedHostKeys: ["/tmp/attacker_revoked"],
     sshConfigRefusal: "forged",
   };
-  const saved = await hosts.saveManualHost(forged);
+  const saved = await hosts.saveManualHost({ ...forged, identityFile: "~/.ssh/manual_key" });
   const entry = byId(saved, "forged");
+  assert.equal(entry.identityFile, path.join(HOME, ".ssh", "manual_key"));
+  assert.equal((await hosts.getHost("forged")).identityFile, entry.identityFile);
+  await assert.rejects(hosts.saveManualHost({ ...forged, identityFile: 42 }), /Malformed/);
   for (const field of [
     "proxyCommand",
     "proxyCommandTemplate",
