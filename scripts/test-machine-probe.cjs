@@ -311,7 +311,7 @@ const GiB = 1024 ** 3;
         assert.equal(probe.reusableShellPath(bad), false, bad);
         assert.equal(probe.buildMachineProbe(bad), probe.buildMachineProbe(), "and such a PATH is asked for again");
       }
-      rc("sleep 30");
+      rc("set -m; sleep 12");
       const hung = run(null);
       assert.equal(hung.complete, true, "the rest of the probe still arrives");
       assert.equal(hung.shellPath, "");
@@ -319,7 +319,7 @@ const GiB = 1024 ** 3;
       if (fs.existsSync("/usr/bin/perl")) {
         const fallback = probe.buildMachineProbe().replace("command -v timeout", "false");
         const out = execFileSync("/bin/sh", ["-c", fallback], { encoding: "utf8", env, timeout: 10_000 });
-        assert.equal(probe.parseMachineProbe(out).complete, true, "without timeout, a child holding stdout also stops");
+        assert.equal(probe.parseMachineProbe(out).complete, true, "a child holding stdout cannot block the fallback reader");
       }
       ok("agents are found on the interactive login shell's PATH, read once, and a hung startup file is cut off");
     } finally {

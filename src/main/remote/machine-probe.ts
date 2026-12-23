@@ -23,10 +23,10 @@ const MARK = "@@codara-probe:";
 // answer the login sh's own PATH stands.
 const PATH_MARK = "@@codara-path";
 const ASK_SHELL_PATH = [
-  // A startup command can hold stdout open after its shell dies. On macOS
-  // keep a supervisor in a private process group to time out both together.
+  // Time out the reader too. A job-control child can keep the shell's
+  // stdout open in a separate process group after the shell dies.
   `limit() { if command -v timeout >/dev/null 2>&1; then timeout -s KILL 4 "$@"; else perl -e 'setpgrp(0,0) or exit 1; $SIG{ALRM}=sub { kill 9, -$$ }; alarm 4; system @ARGV' -- "$@"; fi; }`,
-  `p=; if [ -n "$SHELL" ]; then p=$(limit "$SHELL" -ilc "echo ${PATH_MARK}; printenv PATH" </dev/null 2>/dev/null | sed -n "/${PATH_MARK}$/{n;p;q;}"); fi`,
+  `p=; if [ -n "$SHELL" ]; then p=$(limit sh -c '"$1" -ilc "echo ${PATH_MARK}; printenv PATH" | sed -n "/${PATH_MARK}$/{n;p;q;}"' sh "$SHELL" </dev/null 2>/dev/null); fi`,
   `echo "${MARK}path $p"`,
 ].join("; ");
 
