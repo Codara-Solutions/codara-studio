@@ -222,6 +222,79 @@ test("an idle Claude pane in a background workspace sleeps, shows its card, and 
   }
 });
 
+test("Chat keeps the transcript and draft while the agent sleeps and resumes in place", { tag: "@ci" }, async () => {
+  test.setTimeout(TEST_TIMEOUT);
+  const fixture = await prepareFixture("plain", { hooks: true, aiTitle: "Fix the zebra parser" });
+  const { app, page, logs } = await launch(fixture);
+  try {
+    const [first] = await waitForLaunches(fixture, 1);
+    const agent = pane(page);
+    await agent.getByRole("button", { name: WINDOWS ? "Transcript" : "Chat", exact: true }).click();
+    const chat = agent.locator(".pane-chat");
+    const prompt = chat.locator(".pane-chat-prompt");
+    await expect(prompt).toContainText("hello", { timeout: 15_000 });
+    const composer = chat.locator("[data-pane-chat-composer]");
+    if (!WINDOWS) await composer.fill("Continue with the tests");
+
+    await page.locator('[data-workspace-id="ws-b"]').evaluate(row => (row as HTMLElement).click());
+    await expectAsleep(page, logs, first);
+    await page.locator('[data-workspace-id="ws-a"]').evaluate(row => (row as HTMLElement).click());
+    await expect(sleepingCard(page)).toBeVisible();
+    await expect(prompt).toBeVisible();
+    await expect(chat.getByTestId("pane-resume")).toBeVisible();
+    await expect(agent.locator(".codara-terminal-session")).toBeHidden();
+    await expect(agent.getByTestId("pane-sleeping-scrim")).toHaveCount(0);
+    await expect(composer).toHaveCount(0);
+    await expectNoLaunchFor(fixture, 1, TICK_MS);
+    const shots = process.env.CODARA_E2E_SLEEP_NOW_SHOTS;
+    if (shots) await agent.screenshot({ path: join(shots, "chat-sleep.png") });
+
+    await chat.getByTestId("pane-resume").click();
+    const launches = await waitForLaunches(fixture, 2);
+    expect(launches[1].args).toEqual(expect.arrayContaining(["--resume", SESSION_ID]));
+    await expect(sleepingCard(page)).toHaveCount(0);
+    await expect(prompt).toBeVisible();
+    await expect(agent.locator(".codara-terminal-session")).toBeHidden();
+    if (!WINDOWS) {
+      await expect(composer).toHaveValue("Continue with the tests");
+      await expect(composer).toBeFocused();
+    }
+  } finally {
+    await app.close();
+    await cleanup(fixture);
+  }
+});
+
+test("Sleep now in Chat stays in Chat across a relaunch without a live worker", async () => {
+  test.setTimeout(RELAUNCH_TEST_TIMEOUT);
+  const fixture = await prepareFixture("plain", { hooks: true });
+  let { app, page, logs } = await launch(fixture);
+  try {
+    const [first] = await waitForLaunches(fixture, 1);
+    await pane(page).getByRole("button", { name: WINDOWS ? "Transcript" : "Chat", exact: true }).click();
+    await expect(pane(page).locator(".pane-chat-prompt")).toContainText("hello", { timeout: 15_000 });
+    await pane(page).getByRole("button", { name: "More pane actions" }).click();
+    await pane(page).getByRole("button", { name: "Sleep now" }).click();
+    await expectAsleep(page, logs, first);
+    await expect(pane(page).locator(".pane-chat").getByTestId("pane-resume")).toBeFocused();
+    await app.close();
+    ({ app, page, logs } = await launch(fixture, { seed: false }));
+    const chat = pane(page).locator(".pane-chat");
+    const resume = chat.getByTestId("pane-resume");
+    await expect(resume, logs.join("\n")).toBeVisible({ timeout: 30_000 });
+    await expect(chat.locator(".pane-chat-prompt")).toContainText("hello");
+    await expectNoLaunchFor(fixture, 1, TICK_MS);
+    await resume.click();
+    const launches = await waitForLaunches(fixture, 2);
+    expect(launches[1].args).toEqual(expect.arrayContaining(["--resume", SESSION_ID]));
+    await expect(chat.locator(".pane-chat-prompt")).toBeVisible();
+    await expect(resume).toHaveCount(0);
+  } finally {
+    await app.close();
+    await cleanup(fixture);
+  }
+});
+
 test("the rail shows a sleeping agent's moon on its line and on its row, and drops it once the line wakes it", async () => {
   test.setTimeout(TEST_TIMEOUT);
   const fixture = await prepareFixture("plain");
@@ -1276,7 +1349,7 @@ fs.writeFileSync(${JSON.stringify(childPidFile)}, String(tool.pid));
   fs.writeFileSync(file + ".tmp", body);
   fs.renameSync(file + ".tmp", file);
 };
-setTimeout(() => hook("SessionStart", { source: "resume" }), 300);
+setTimeout(() => hook("SessionStart", { source: "resume", transcript_path: ${JSON.stringify(join(claudeProjectDir, `${SESSION_ID}.jsonl`))} }), 300);
 `
     : "const hook = () => {};\n";
   const behaviour =
