@@ -26,8 +26,7 @@ async function launchBrowser() {
   }
 }
 
-
-module.exports = async function keyboardTests(contents, withStyles, tests) {
+async function keyboardTests(contents, withStyles, tests) {
   const { outputFiles } = await esbuild.build({
     stdin: { contents, resolveDir: ROOT, sourcefile: "harness.tsx", loader: "tsx" },
     bundle: true, write: false, outfile: "harness.js", jsx: "automatic",
@@ -66,4 +65,9 @@ module.exports = async function keyboardTests(contents, withStyles, tests) {
   } finally {
     await browser.close();
   }
-};
+}
+
+module.exports = (...args) => keyboardTests(...args).catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});

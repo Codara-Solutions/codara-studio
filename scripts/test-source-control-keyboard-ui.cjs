@@ -90,9 +90,7 @@ keyboardTests(HARNESS, true, async (run) => {
     const toggle = t.page.getByRole("button", { name: "Unstaged", exact: true });
     await t.move("Unstaged", "Tab");
     assert.equal(await toggle.getAttribute("aria-expanded"), "true");
-    await t.page.keyboard.down("Enter");
-    await t.page.keyboard.down("Enter");
-    await t.page.keyboard.down("Enter");
+    for (let i = 0; i < 3; i++) await t.page.keyboard.down("Enter");
     await t.page.keyboard.up("Enter");
     assert.deepEqual(await t.log(), [["toggle", "changes"]]);
     assert.equal(await toggle.getAttribute("aria-expanded"), "false");
@@ -240,7 +238,4 @@ keyboardTests(HARNESS, true, async (run) => {
     assert.deepEqual(await t.log(), [["stage", "a.ts"]]);
     assert.equal(await t.page.evaluate(() => document.activeElement === document.body), true, "the mouse moves no focus");
   });
-}).catch((err) => {
-  console.error(err);
-  process.exitCode = 1;
 });

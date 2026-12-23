@@ -814,7 +814,9 @@ export default function FileTree({
     if (renamingPath || pendingCreate || !returnFocusFromInputRef.current) return;
     returnFocusFromInputRef.current = false;
     // The write behind a name takes a moment; focus may have moved on since.
+    // Virtuoso may unmount the input one render after the rename ends.
     if (nothingFocused()) focusTree();
+    else requestAnimationFrame(() => { if (nothingFocused()) focusTree(); });
   }, [renamingPath, pendingCreate, focusTree]);
 
   // Rename ----------------------------------------------------------------
@@ -1719,8 +1721,7 @@ export default function FileTree({
       if (e.key !== "F2") return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
-      const selectedPath =
-        selectedFilePaths.size === 1 ? Array.from(selectedFilePaths)[0] : null;
+      const selectedPath = selectedFilePaths.size === 1 ? [...selectedFilePaths][0] : null;
       const inTree = listViewportRef.current?.contains(document.activeElement) ?? false;
       if (!inTree && explorerListHasFocus()) return;
       const renamePath = (inTree ? cursorPath : null) ?? selectedPath ?? activePath;
@@ -1728,6 +1729,7 @@ export default function FileTree({
       const entry = findEntry(rootRef.current, renamePath);
       if (entry) {
         e.preventDefault();
+        scrollRowIntoView(nodeRowIndex(flatRef.current, renamePath));
         beginRename(entry.entry);
       }
     };
@@ -1736,7 +1738,7 @@ export default function FileTree({
   }, [activePath, beginRename, cursorPath, selectedFilePaths]);
 
   const scrollRowIntoView = (index: number) => {
-    const row = flat[index];
+    const row = flatRef.current[index];
     if (row?.kind !== "node") return;
     const mounted = rowElementsRef.current.get(row.node.entry.path);
     if (mounted) mounted.scrollIntoView({ block: "nearest", behavior: "auto" });

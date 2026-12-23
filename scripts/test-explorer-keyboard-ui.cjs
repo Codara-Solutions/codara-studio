@@ -432,6 +432,12 @@ keyboardTests(HARNESS, false, async (run) => {
     await t.move("/w/f399.txt", "End");
     assert.equal(await t.row("/w/f000.txt").count(), 0, "the first row is unmounted");
     assert.equal(await t.row("/w/f399.txt").getAttribute("aria-posinset"), "400");
+    await t.tree.hover();
+    await t.page.mouse.wheel(0, -100_000);
+    await t.row("/w/f399.txt").waitFor({ state: "detached" });
+    await t.press("F2");
+    await t.row("/w/f399.txt").locator("input:focus").waitFor();
+    await t.move("/w/f399.txt", "Escape");
     await t.press("Home", "PageDown", "ArrowDown");
     await t.page.waitForFunction(() => document.querySelector("[data-fs-current]") !== null);
     const current = await t.page.locator("[data-fs-current]").getAttribute("data-fs-path");
@@ -450,7 +456,4 @@ keyboardTests(HARNESS, false, async (run) => {
     assert.ok(box.y >= 0);
     await t.move(current, "Escape");
   });
-}).catch((err) => {
-  console.error(err);
-  process.exitCode = 1;
 });

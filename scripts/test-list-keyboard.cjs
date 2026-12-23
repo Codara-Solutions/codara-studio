@@ -12,11 +12,8 @@ const loaded = { exports: {} };
 new Function("module", "exports", "require", built.outputFiles[0].text)(loaded, loaded.exports, require);
 const { treeKeyAction, listKeyTarget, menuKeyTarget, survivingNeighbour, isHeldActivation } = loaded.exports;
 
-const press = (key, mods = {}) => ({
-  key,
-  ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, repeat: false,
-  ...mods,
-});
+const defaults = { ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, repeat: false };
+const press = (key, mods) => ({ key, ...defaults, ...mods });
 const dir = (depth, open) => ({ depth, isDir: true, open });
 const file = (depth) => ({ depth, isDir: false, open: false });
 
