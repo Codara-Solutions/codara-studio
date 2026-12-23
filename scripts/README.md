@@ -366,7 +366,7 @@ error handling, cancellation), `test-agent-terminal-io` (terminal reads with a
 cursor, screen rendering and `terminal.run` completion in
 `agent-terminal-io.ts`), `test-standing-terminals` (what
 `codara_spawn_terminals` opens), `test-builtin-mcp-opt-out`,
-`test-builtin-mcp-ownership`, `test-grok-mcp-copy`, `test-agent-sync-toml`
+`test-builtin-mcp-ownership`, `test-grok-mcp-copy`, `test-omp-mcp`, `test-agent-sync-toml`
 (Capability Center config reads and edits, sync scope, skills, the MCP
 probe), `test-mcp-snippet-parse` (the Add server paste box),
 `test-capability-center-ui`, `test-skill-import` (Add skill: writing,

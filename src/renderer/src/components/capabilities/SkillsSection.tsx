@@ -17,16 +17,16 @@ import {
   rowNoteStyle,
   rowScopeStyle,
   rowStyle,
-  rowActionsStyle,
+  RowActions,
   sectionStyle,
 } from "./controls";
-import { CliCell, EntryFlags, RemoveControl, TableHeader, scopeLabel, shortPath, type RemoveScope } from "./McpSection";
+import { MCP_GRID, CliCell, EntryFlags, RemoveControl, TableHeader, scopeLabel, shortPath, type RemoveScope } from "./McpSection";
 import PluginSkillsList from "./PluginSkillsList";
 import { CheckUpdatesButton, SkillOriginLine } from "./SkillOrigin";
 import { originsForGroup } from "./skill-origins";
 import type { SkillOriginsView } from "./useSkillOrigins";
 
-export const SKILL_GRID = `minmax(0, 1fr) repeat(${CLI_RUNTIMES.length}, 65px) 84px`;
+export const SKILL_GRID = MCP_GRID;
 
 export default function SkillsSection({
   loading,
@@ -164,7 +164,7 @@ function SkillRow({
           {group.name}
         </div>
         {group.any.skillDescription ? (
-          <div style={{ ...rowNoteStyle, marginTop: 3 }}>{group.any.skillDescription}</div>
+          <div className="capability-description" title={group.any.skillDescription} style={{ ...rowNoteStyle, marginTop: 3 }}>{group.any.skillDescription}</div>
         ) : null}
         <div style={rowMetaStyle}>
           <span style={rowScopeStyle} title={folder}>
@@ -180,14 +180,14 @@ function SkillRow({
       {CLI_RUNTIMES.map((runtime) => (
         <CliCell key={runtime} group={group} runtime={runtime} busy={busy} onInstall={onInstall} />
       ))}
-      <div className="agent-capability-actions" style={rowActionsStyle}>
+      <RowActions name={group.name}>
         <RemoveControl
           group={group}
           busy={busy.has(group.sessionKey)}
           protectedTitle="Codara cannot delete this skill."
           onRemove={onRemove}
         />
-      </div>
+      </RowActions>
     </div>
   );
 }
