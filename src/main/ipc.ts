@@ -3216,8 +3216,9 @@ export function registerIpc(): void {
     connection: async (hostId) =>
       getConnectionStatus(hostId).state === "connected" ? getConnection(hostId) : null,
   });
-  handle("guestSessions:list", (_e, workspaceId: unknown, query: unknown, offset: unknown) =>
-    guestSessions.list(workspaceId, query, offset));
+  handle("guestSessions:list", (_e, workspaceId: unknown, query: unknown, offset: unknown, agents: unknown) =>
+    guestSessions.list(workspaceId, query, offset, agents));
+  handle("guestSessions:remove", (_e, workspaceId: unknown, ref: unknown) => guestSessions.remove(workspaceId, ref));
   handle("guestSessions:preview", (_e, workspaceId: unknown, ref: unknown) => guestSessions.preview(workspaceId, ref));
   handle("guestSessions:resume", (_e, workspaceId: unknown, ref: unknown) => guestSessions.resume(workspaceId, ref));
 

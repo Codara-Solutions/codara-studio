@@ -63,6 +63,15 @@ interface Ticket extends GuestStartup {
   expires: number;
 }
 
+interface DeleteTicket extends GuestSessionRef {
+  connection: WeakRef<GuestConnection>;
+  workspaceId: string;
+  hostKey: string;
+  cwd: string;
+  version: string;
+  expires: number;
+}
+
 const MARK = "\n@@codara-sessions\n";
 const TICKET_MS = 60_000;
 const MAX_ACTIVE = 4;
@@ -109,6 +118,9 @@ function reference(raw: unknown): GuestSessionRef {
 export function createGuestSessions(deps: GuestSessionDeps) {
   const now = deps.now ?? Date.now;
   const tickets = new Map<string, Ticket>();
+  const deletions = new Map<string, DeleteTicket>();
+  const removing = new Set<string>();
+  const launching = new Map<string, number>();
   let active = 0;
 
   async function route(workspaceId: unknown): Promise<Route> {
@@ -118,14 +130,15 @@ export function createGuestSessions(deps: GuestSessionDeps) {
     if (!ws || !parts || parts.hostId !== ws.remote?.hostId || /[\x00-\x1f\x7f]/.test(parts.path)) {
       throw new Refused("failed");
     }
+    const cwd = ws.cwd;
     const conn = await deps.connection(parts.hostId);
     const hostKey = conn?.verifiedHostKey;
     if (!conn || !hostKey || conn.host.id !== parts.hostId) throw new Refused("offline");
     return {
-      conn, hostKey, cwd: ws.cwd, path: parts.path,
+      conn, hostKey, cwd, path: parts.path,
       current: () => {
         const latest = deps.workspace(workspaceId);
-        return latest?.cwd === ws.cwd && latest.remote?.hostId === parts.hostId && conn.verifiedHostKey === hostKey;
+        return latest?.cwd === cwd && latest.remote?.hostId === parts.hostId && conn.verifiedHostKey === hostKey;
       },
     };
   }
@@ -141,6 +154,8 @@ export function createGuestSessions(deps: GuestSessionDeps) {
       if (!to.current()) throw new Refused("offline");
       if (result.code === 127) throw new Refused("python");
       if (result.code === 3) throw new Refused("gone");
+      if (result.code === 4) throw new Refused("busy");
+      if (result.code === 5) throw new Refused("linked");
       const at = result.stdout.lastIndexOf(MARK);
       if (result.code !== 0 || at < 0) throw new Refused("failed");
       const answer: unknown = JSON.parse(result.stdout.slice(at + MARK.length));
@@ -159,29 +174,66 @@ export function createGuestSessions(deps: GuestSessionDeps) {
     }
   }
 
-  function row(raw: unknown): GuestSessionRow {
-    const item = raw as Partial<GuestSessionRow> | null;
+  function row(raw: unknown, workspaceId: string, to: Route): GuestSessionRow {
+    const item = raw as (Partial<GuestSessionRow> & { version?: unknown }) | null;
     const { agent, key } = reference(item);
     if (!Number.isSafeInteger(item?.at)) throw new Refused("failed");
+    let deleteTicket: string | undefined;
+    if ((agent === "pi" || agent === "omp") && isKey(item?.version)) {
+      if (deletions.size >= 512) deletions.delete(deletions.keys().next().value!);
+      deleteTicket = randomUUID();
+      deletions.set(deleteTicket, {
+        workspaceId, agent, key, version: item.version, cwd: to.cwd, hostKey: to.hostKey,
+        connection: new WeakRef(to.conn), expires: now() + 10 * TICKET_MS,
+      });
+    }
     return {
+      deleteTicket,
       agent, key, at: item!.at!, title: text(item!.title, 160),
       snippet: item!.snippet === null ? null : text(item!.snippet, 300),
     };
   }
 
   return {
-    list: (workspaceId: unknown, query: unknown, offset: unknown) => answer(async (): Promise<GuestSessionPage> => {
+    list: (workspaceId: unknown, query: unknown, offset: unknown, agents: unknown = []) => answer(async (): Promise<GuestSessionPage> => {
       if (typeof query !== "string" || query.length > GUEST_SESSION_QUERY_MAX ||
+          !Array.isArray(agents) || agents.length > GUEST_SESSION_AGENTS.length || !agents.every(isAgent) ||
           !Number.isSafeInteger(offset) || Number(offset) < 0 || Number(offset) > GUEST_SESSION_MAX_OFFSET) {
         throw new Refused("failed");
       }
-      const raw = await ask(await route(workspaceId), { op: "list", query, offset, limit: GUEST_SESSION_PAGE });
+      const to = await route(workspaceId);
+      const raw = await ask(to, { op: "list", query, agents, offset, limit: GUEST_SESSION_PAGE });
       if (!Array.isArray(raw.rows) || raw.rows.length > GUEST_SESSION_PAGE) throw new Refused("failed");
       return {
-        rows: raw.rows.map(row),
+        rows: raw.rows.map((item) => row(item, workspaceId as string, to)),
         more: raw.more === true && Number(offset) + GUEST_SESSION_PAGE <= GUEST_SESSION_MAX_OFFSET,
         partial: raw.partial === true,
       };
+    }),
+
+    remove: (workspaceId: unknown, ref: unknown) => answer(async (): Promise<true> => {
+      const { agent, key } = reference(ref);
+      const id = (ref as GuestSessionRow).deleteTicket;
+      const ticket = id && deletions.get(id);
+      if (id) deletions.delete(id);
+      if (!ticket || ticket.key !== key || ticket.agent !== agent || ticket.workspaceId !== workspaceId ||
+          ticket.expires <= now()) throw new Refused("gone");
+      const to = await route(workspaceId);
+      if (ticket.cwd !== to.cwd || ticket.hostKey !== to.hostKey || ticket.connection.deref() !== to.conn ||
+          !to.current()) throw new Refused("gone");
+      if (removing.has(key) || (launching.get(key) ?? 0) > now()) throw new Refused("busy");
+      removing.add(key);
+      try {
+        const raw = await ask(to, { op: "remove", agent, key, version: ticket.version });
+        if (raw.removed !== ticket.version) throw new Refused("unknown");
+        return true;
+      } catch (error) {
+        // A dropped reply could mean the unlink succeeded. Never replay it.
+        if (error instanceof Refused && ["gone", "busy", "linked", "python"].includes(error.reason)) throw error;
+        throw new Refused("unknown");
+      } finally {
+        removing.delete(key);
+      }
     }),
 
     preview: (workspaceId: unknown, ref: unknown) => answer(async (): Promise<GuestSessionPreview> => {
@@ -200,6 +252,11 @@ export function createGuestSessions(deps: GuestSessionDeps) {
     resume: (workspaceId: unknown, ref: unknown) => answer(async (): Promise<string> => {
       const { agent, key } = reference(ref);
       const to = await route(workspaceId);
+      if (removing.has(key)) throw new Refused("busy");
+      // The CLI is invisible to the guest before its pane claims the ticket
+      // and the shell actually starts it.
+      for (const [k, until] of launching) if (until <= now()) launching.delete(k);
+      launching.set(key, now() + 2 * TICKET_MS);
       const raw = await ask(to, { op: "resolve", agent, key });
       if (raw.agent !== agent || !isSafeSessionId(raw.id)) throw new Refused("failed");
       for (const [id, ticket] of tickets) if (ticket.expires <= now()) tickets.delete(id);

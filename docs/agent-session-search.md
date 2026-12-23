@@ -127,7 +127,22 @@ Studio discovers installed tools and checks for updates. **Update automatically*
 applies to supported installations of all five CLIs while idle. Missing tools
 stay uninstalled. Package-manager installations may require a manual upgrade.
 
-## Finding a session
+## Finding a session on an SSH host
+
+In a connected SSH workspace, choose **New session** and **Browse sessions**.
+Select one or more agent icons to filter the list. Search and preview run
+on the host with Python 3 and cover only this workspace's folder. Studio
+saves no guest search or transcript on this computer.
+
+On Linux, **Delete** can remove a Pi or Oh My Pi transcript from its standard
+private session folder. Close that agent on the host first, including detached
+terminals. Studio checks the file again after you confirm. It refuses changed,
+linked, locked or recently written files and transcripts referenced by another
+session in the same folder. If the connection drops, refresh to check the
+result. Studio never retries a deletion automatically. Project files, backups
+and other copies stay on the host.
+
+## Finding a session on this computer
 
 Use the search field in **New session** or on the empty workspace. To go
 straight to search, choose **Resume a session** or press Mod+Shift+H.
