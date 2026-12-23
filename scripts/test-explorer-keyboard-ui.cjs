@@ -54,12 +54,18 @@ const list = (dir) => {
 };
 const log = (...call) => window.__log.push(call);
 window.__log = [];
+const listeners = new Set();
+// A file deleted outside the app, reported as the disk watcher does.
+window.__vanish = (path) => {
+  files.delete(path);
+  for (const listener of listeners) listener({ root: "/w", dirs: [path.slice(0, path.lastIndexOf("/"))] });
+};
 window.spark = {
   fs: {
     list: async (dir) => list(dir),
     addWatchRoot: async () => {},
     setWatchedDirs: async () => [],
-    onChanged: () => () => {},
+    onChanged: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
     removeWatchRoot: async () => {},
     revealInOS: async (path) => log("reveal", path),
     createFile: async ({ parentPath, name }) => { log("create", parentPath, name); files.add(parentPath + "/" + name); },
@@ -336,6 +342,51 @@ async function main() {
       assert.deepEqual(await t.log(), [], "copy does not reach the first tree's selection");
       await t.press("F2");
       assert.equal(await t.row("/w/three.txt").getByRole("textbox").count(), 0);
+    });
+
+    await scenario("F2 renames inside an attached folder, never the folder itself", SMALL, async (t) => {
+      const input = t.page.getByRole("textbox");
+      await t.enter();
+      await t.press("Tab");
+      await t.at("/ext");
+      await t.press("F2");
+      await t.page.waitForTimeout(50);
+      assert.equal(await input.count(), 0, "the attached folder keeps its name");
+      await t.at("/ext");
+      if ((await t.row("/ext").getAttribute("aria-expanded")) === "false") await t.press("ArrowRight");
+      await t.row("/ext/note.md").waitFor();
+      await t.press("ArrowDown", "F2");
+      await input.fill("renamed.md");
+      await t.press("Enter");
+      await t.at("/ext/renamed.md");
+      assert.deepEqual(await t.log(), [["rename", "/ext/note.md", "renamed.md"]]);
+    });
+
+    await scenario("after a delete, paste goes to the folder the keyboard is in", SMALL, async (t) => {
+      await t.enter();
+      await t.press("ArrowDown", "ArrowRight");
+      await t.row("/w/src/a.ts").waitFor();
+      await t.press("End", "Control+x", "Home", "ArrowDown", "ArrowDown", "ArrowDown");
+      await t.at("/w/src/a.ts");
+      await t.press("ContextMenu", "End", "Enter", "Enter");
+      await t.row("/w/src/a.ts").waitFor({ state: "detached" });
+      await t.at("/w/src/b.ts");
+      await t.log();
+      await t.press("Control+v");
+      await t.page.waitForFunction(() => window.__log.length > 0);
+      assert.deepEqual(await t.log(), [["move", "/w/src", "/w/three.txt"]]);
+    });
+
+    await scenario("Shift+Arrow extends from the current row once the anchor's file is gone", SMALL, async (t) => {
+      await t.enter();
+      await t.press("ArrowDown", "ArrowRight");
+      await t.row("/w/src/a.ts").waitFor();
+      await t.press("ArrowDown", "ArrowDown");
+      await t.at("/w/src/a.ts");
+      await t.page.evaluate(() => window.__vanish("/w/src/a.ts"));
+      await t.at("/w/src/b.ts");
+      await t.press("Shift+ArrowDown", "Shift+ArrowDown");
+      assert.deepEqual(await t.selected(), ["/w/src/b.ts", "/w/one two.txt", "/w/three.txt"]);
     });
 
     await scenario("the mouse works as before and draws no ring", SMALL, async (t) => {

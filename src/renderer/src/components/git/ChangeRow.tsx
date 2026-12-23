@@ -1,5 +1,6 @@
 import React, { useRef, useState } from "react";
 import type { GitFileChange, GitFileDiffStat, GitFileStatus } from "@shared/types";
+import { isHeldActivation } from "../../lib/listKeyboard";
 import FileNodeIcon from "../file-icons/LazyFileNodeIcon";
 import { statusHint } from "./change-list";
 import { focusAfterKeyboardAction, useKeyboardWithin } from "./row-focus";
@@ -201,6 +202,9 @@ const ChangeRow = React.memo(function ChangeRow({
         aria-current={selected || undefined}
         data-scm-row={rowKey}
         tabIndex={tabIndex}
+        onKeyDown={(e) => {
+          if (isHeldActivation(e)) e.preventDefault();
+        }}
       >
         <FileNodeIcon name={name.replace(/\/$/, "")} isDir={name.endsWith("/")} size={14} />
         <span

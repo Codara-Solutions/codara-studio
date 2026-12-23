@@ -231,7 +231,7 @@ async function main() {
       for (let i = 0; i < 4; i += 1) await t.page.keyboard.down("Enter");
       await t.page.keyboard.up("Enter");
       await t.idle();
-      assert.deepEqual((await t.log()).filter(([name]) => name === "discard"), [["discard", "a.ts"]]);
+      assert.deepEqual(await t.log(), [["discard", "a.ts"]], "and opens no diff");
       assert.equal(await t.row("src/b.ts").count(), 1);
     });
 

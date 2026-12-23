@@ -816,13 +816,15 @@ export default function FileTree({
 
   // Rename ----------------------------------------------------------------
   const beginRename = useCallback((entry: FsEntry) => {
+    // Renaming an attached folder on disk would orphan its stored path.
+    if (variant === "external" && entry.path === cwd) return;
     setContextMenu(null);
     setPendingCreate(null);
     setSelectedFilePaths(new Set([entry.path]));
     setSelectionAnchorPath(entry.path);
     setCursorPath(entry.path);
     setRenamingPath(entry.path);
-  }, []);
+  }, [cwd, variant]);
 
   const cancelRename = useCallback(() => {
     noteInputClosing();
@@ -1428,11 +1430,17 @@ export default function FileTree({
       // paste anchor, or has a selection — never when the tree was never touched.
       if (!inTree && pasteAnchorRef.current === null && selected.size === 0) return;
       e.preventDefault();
-      void pasteFromClipboard();
+      // A deleted or moved row takes the paste anchor with it, while the
+      // keyboard goes on from a neighbour: paste where the ring is.
+      const current =
+        inTree && keyboardFocus && pasteAnchorRef.current === null && cursorPath !== null
+          ? findEntry(rootRef.current, cursorPath)?.entry
+          : undefined;
+      void pasteFromClipboard(current && (current.isDir ? current.path : parentPath(current.path)));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [copyToClipboard, pasteFromClipboard]);
+  }, [copyToClipboard, cursorPath, keyboardFocus, pasteFromClipboard]);
 
   // Stable per-row handlers --------------------------------------------------
   // Every visible node renders one `<Row>`. `Row` is wrapped in `React.memo`,
@@ -1849,7 +1857,9 @@ export default function FileTree({
         setSelectedFilePaths(new Set([path]));
         setSelectionAnchorPath(path);
       } else if (action.select === "range") {
-        const anchor = selectionAnchorPath ?? cursorPath ?? path;
+        // The anchor's row may have left the tree since it was selected.
+        const anchored = selectionAnchorPath !== null && nodeRowIndex(flat, selectionAnchorPath) !== -1;
+        const anchor = (anchored ? selectionAnchorPath : cursorPath) ?? path;
         setSelectedFilePaths(new Set(rowRange(flat, anchor, path)));
         setSelectionAnchorPath(anchor);
       }
