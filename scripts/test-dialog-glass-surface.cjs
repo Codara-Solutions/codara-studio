@@ -550,8 +550,10 @@ async function main() {
         await page.getByRole("button", { name: "Done" }).click();
         await expect(dialog).toBeVisible();
         await dialog.getByRole("button", { name: "Minimize cleanup" }).click();
+        await page.getByTestId("worktree-cleanup-chip").getByRole("button").focus();
         await page.evaluate(() => window.expire({ id: "req-1" }));
         await expect(page.getByTestId("worktree-cleanup-chip")).toHaveCount(0);
+        await expect(outside).toBeFocused();
         assert.equal(await page.evaluate(() => window.answers.length), 1);
         assert.deepEqual(errors, [], `${label}: page errors`);
         console.log(`  ok ${label}: 17 ticked with Tick all, 18 folded and never sent`);

@@ -20,9 +20,10 @@ export default function WorktreeCleanupHost(): React.ReactElement | null {
     if (container.current?.contains(document.activeElement) && outsideFocus.current?.isConnected) outsideFocus.current.focus();
   }, []);
   const dismiss = useCallback((id: string) => {
+    if (document.activeElement?.closest("[data-cleanup-request]")?.getAttribute("data-cleanup-request") === id) restoreFocus();
     setApprovals((current) => current.filter((entry) => entry.request.id !== id));
     setPanel((current) => current?.id === id ? undefined : current);
-  }, []);
+  }, [restoreFocus]);
 
   useEffect(() => {
     const onOpen = (event: Event): void => {
@@ -83,10 +84,7 @@ export default function WorktreeCleanupHost(): React.ReactElement | null {
                     setApprovals((current) => current.map((item) => item.request.id === request.id ? { ...item, finished: true } : item));
                     setPanel((current) => current?.id === request.id && !current.expanded ? undefined : current);
                   }}
-                  onDone={() => {
-                    restoreFocus();
-                    dismiss(request.id);
-                  }}
+                  onDone={() => dismiss(request.id)}
                 />
               );
             })}

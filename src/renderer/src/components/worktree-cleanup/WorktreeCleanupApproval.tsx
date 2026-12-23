@@ -236,7 +236,7 @@ export default function WorktreeCleanupApproval({
   if (error !== null) status = "Worktree cleanup failed";
   return (
     !expanded ? (
-      <div className="fb-solid wtc-approval-chip" data-testid="worktree-cleanup-chip">
+      <div className="fb-solid wtc-approval-chip" data-testid="worktree-cleanup-chip" data-cleanup-request={request.id}>
         <button type="button" aria-label={status} aria-expanded={false} onClick={() => onExpand(true)} title={asker}>
           {removing ? <Spinner size={12} /> : <Chevron open={false} />}
           <span role="status">{status}</span>
@@ -252,6 +252,7 @@ export default function WorktreeCleanupApproval({
         aria-describedby="wtc-approval-asker"
         className="fb-solid wtc-dialog wtc-dialog--approval"
         data-testid="worktree-cleanup-approval"
+        data-cleanup-request={request.id}
         onKeyDown={(event) => {
           if (event.key !== "Escape" || event.defaultPrevented) return;
           event.preventDefault();
