@@ -1,14 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 
-// Unit tests for the keyboard rules of the Explorer tree and Source Control's
-// lists (src/renderer/src/lib/listKeyboard.ts): what each key does on each
-// kind of row, and which row takes over from one that left. The real
-// components run under real key presses in test-explorer-keyboard-ui.cjs and
-// test-source-control-keyboard-ui.cjs.
-//
-//   node scripts/test-list-keyboard.cjs
-
+// Check key mappings and focus recovery independently of the browser tests.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const esbuild = require("esbuild");
@@ -21,11 +14,7 @@ const { treeKeyAction, listKeyTarget, menuKeyTarget, survivingNeighbour, isHeldA
 
 const press = (key, mods = {}) => ({
   key,
-  ctrlKey: false,
-  metaKey: false,
-  shiftKey: false,
-  altKey: false,
-  repeat: false,
+  ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, repeat: false,
   ...mods,
 });
 const dir = (depth, open) => ({ depth, isDir: true, open });

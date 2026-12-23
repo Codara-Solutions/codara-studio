@@ -24,6 +24,9 @@ export function useKeyboardWithin(): [
         if (event.target.matches(":focus-visible")) setWithin(true);
       },
       onBlur: (event: React.FocusEvent<HTMLElement>) => {
+        // Another window took focus: the element gets it back with this one,
+        // so the button that has it must stay mounted.
+        if (document.activeElement === event.target) return;
         if (!event.currentTarget.contains(event.relatedTarget)) setWithin(false);
       },
     }),

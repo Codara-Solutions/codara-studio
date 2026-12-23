@@ -796,6 +796,9 @@ export default function FileTree({
   // under the pointer. `:focus-visible` alone cannot tell the two apart, it
   // also matches a scripted focus when nothing had focus before.
   const ownFocusRef = useRef(false);
+  // The window lost focus while the list had it, so the list's next focus is
+  // the window coming back, not Tab.
+  const leftWithWindowRef = useRef(false);
   const focusTree = useCallback(() => {
     ownFocusRef.current = true;
     listViewportRef.current?.focus({ preventScroll: true });
@@ -928,9 +931,11 @@ export default function FileTree({
       // De-dupe, then prune entries nested under a selected ancestor folder:
       // trashing the folder removes its children, so deleting a child
       // afterwards would fail on an already-gone path.
+      // The tree's own root (an attached folder's row) goes before the prune,
+      // which would otherwise keep it in place of the rows selected in it.
       const dedupedEntries = Array.from(
         new Map(entries.map((entry) => [entry.path, entry])).values(),
-      );
+      ).filter((entry) => entry.path !== cwd);
       const keptPaths = new Set(pruneNestedPaths(dedupedEntries.map((entry) => entry.path)));
       const uniqueEntries = dedupedEntries.filter((entry) => keptPaths.has(entry.path));
       const deletedPaths: string[] = [];
@@ -1309,7 +1314,9 @@ export default function FileTree({
     // A selected folder already carries its subtree through the recursive
     // copy/move; keeping a simultaneously-selected child would duplicate it on
     // copy and break the move (its source vanishes with the parent).
-    const paths = pruneNestedPaths(rawPaths);
+    // Pasting a cut moves it, and an attached folder's root must stay where the
+    // workspace points, so a cut takes only the rows selected inside it.
+    const paths = pruneNestedPaths(mode === "cut" ? rawPaths.filter((path) => path !== cwd) : rawPaths);
     if (paths.length === 0) return;
     setExplorerClipboard({ mode, paths });
     // Real CF_HDROP so Windows Explorer can paste these files. The text
@@ -1323,7 +1330,7 @@ export default function FileTree({
         return undefined;
       })
       .catch(() => undefined);
-  }, []);
+  }, [cwd]);
 
   const pasteFromClipboard = useCallback(
     async (destOverride?: string) => {
@@ -1794,6 +1801,8 @@ export default function FileTree({
 
   const handleListFocus = (event: React.FocusEvent<HTMLDivElement>) => {
     const list = event.currentTarget;
+    const windowReturned = leftWithWindowRef.current;
+    leftWithWindowRef.current = false;
     // A press on the scroller would leave focus there, where no row is named.
     if (event.target === list.firstElementChild) {
       focusTree();
@@ -1801,7 +1810,7 @@ export default function FileTree({
     }
     if (event.target !== list || !list.matches(":focus-visible")) return;
     setKeyboardFocus(true);
-    if (ownFocusRef.current) return;
+    if (ownFocusRef.current || windowReturned) return;
     const index = cursorIndex === -1 ? startIndex() : cursorIndex;
     const row = flat[index];
     if (row?.kind !== "node") return;
@@ -2054,7 +2063,9 @@ export default function FileTree({
         onKeyDown={handleListKeyDown}
         onFocus={handleListFocus}
         onBlur={(event) => {
-          if (event.target === event.currentTarget) setKeyboardFocus(false);
+          if (event.target !== event.currentTarget) return;
+          setKeyboardFocus(false);
+          leftWithWindowRef.current = document.activeElement === event.currentTarget;
         }}
         onMouseDown={handleListMouseDown}
         onContextMenu={handleListContextMenu}
@@ -2221,6 +2232,8 @@ export default function FileTree({
         // the root is disallowed — same restriction the primary workspace
         // root has, since an on-disk rename would orphan the stored path.
         const isExternalRoot = variant === "external" && contextMenu.entry.path === cwd;
+        // Cut and Delete leave the root out of a selection that includes it.
+        const removableEntries = contextMenuEntries.filter((entry) => entry.path !== cwd);
         return (
         <FileMenu
           menu={contextMenu}
@@ -2312,11 +2325,14 @@ export default function FileTree({
             setContextMenu(null);
             copyToClipboard(paths, "copy");
           }}
-          onCut={() => {
-            const paths = contextMenuEntries.map((entry) => entry.path);
-            setContextMenu(null);
-            copyToClipboard(paths, "cut");
-          }}
+          onCut={
+            removableEntries.length > 0
+              ? () => {
+                  setContextMenu(null);
+                  copyToClipboard(removableEntries.map((entry) => entry.path), "cut");
+                }
+              : null
+          }
           onPaste={() => {
             const entry = contextMenu.entry;
             setContextMenu(null);
@@ -2340,14 +2356,14 @@ export default function FileTree({
                   setContextMenu(null);
                   onRemoveExternalFolder?.();
                 }
-              : () => void deleteEntries(contextMenuEntries)
+              : () => void deleteEntries(removableEntries)
           }
           deleteLabel={
             isExternalRoot
               ? "Remove from workspace"
-              : contextMenuEntries.length > 1
-                ? `Delete ${contextMenuEntries.length} ${
-                    contextMenuEntries.some((entry) => entry.isDir) ? "items" : "files"
+              : removableEntries.length > 1
+                ? `Delete ${removableEntries.length} ${
+                    removableEntries.some((entry) => entry.isDir) ? "items" : "files"
                   }`
                 : "Delete"
           }
@@ -3222,7 +3238,7 @@ function FileMenu({
   revealLabel: string;
   onOpenChanges: (() => void) | null;
   onCopy: () => void;
-  onCut: () => void;
+  onCut: (() => void) | null;
   onPaste: () => void;
   onCopyPath: () => void;
   onCopyRelativePath: () => void;
@@ -3324,7 +3340,7 @@ function FileMenu({
       <MenuButton onClick={onNewFolder}>New Folder</MenuButton>
       <div style={{ height: 1, background: "var(--rule)", margin: "4px 0" }} />
       <MenuButton onClick={onCopy} hint="Ctrl+C">Copy</MenuButton>
-      <MenuButton onClick={onCut} hint="Ctrl+X">Cut</MenuButton>
+      {onCut && <MenuButton onClick={onCut} hint="Ctrl+X">Cut</MenuButton>}
       <MenuButton onClick={onPaste} hint="Ctrl+V">Paste</MenuButton>
       <div style={{ height: 1, background: "var(--rule)", margin: "4px 0" }} />
       {onRename && <MenuButton onClick={onRename}>Rename</MenuButton>}

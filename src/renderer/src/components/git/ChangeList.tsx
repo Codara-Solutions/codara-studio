@@ -200,7 +200,11 @@ function FolderRow({
       onFocus={keyboardWithinProps.onFocus}
       onBlur={(event) => {
         keyboardWithinProps.onBlur(event);
-        if (!event.currentTarget.contains(event.relatedTarget)) setArmed(false);
+        if (event.currentTarget.contains(event.relatedTarget)) return;
+        // Still focused here means the window lost focus: the question goes,
+        // and the row keeps the place for when the window is back.
+        if (document.activeElement === confirmRef.current) rowRef.current?.focus();
+        setArmed(false);
       }}
       onKeyDown={(event) => {
         if (isHeldActivation(event)) {
@@ -267,7 +271,11 @@ function FolderRow({
               tabIndex={tabIndex}
               title={`Delete the ${files} in ${dir}/ that git does not track. This cannot be undone`}
               onClick={(event) => {
-                if (event.detail > 1 || Date.now() - armedAt.current < 400) return;
+                if (event.detail > 1 || Date.now() - armedAt.current < 400) {
+                  // An ignored press must not move focus off the question.
+                  event.stopPropagation();
+                  return;
+                }
                 setArmed(false);
                 onDiscard();
               }}
