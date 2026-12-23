@@ -41,6 +41,7 @@ interface Props {
   initialCwd?: string;
   initialCommand?: string;
   machineAttachment?: import("@shared/machines").MachineAttachment;
+  guestSession?: string;
   extraEnv?: Record<string, string>;
   // Mirror-pane mode. When true the xterm attaches to the PTY's data stream
   // (so output renders) but the pane does NOT forward keystrokes or send
@@ -129,6 +130,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
       initialCwd,
       initialCommand,
       machineAttachment,
+      guestSession,
       extraEnv,
       readOnly,
       inputBlocked,
@@ -176,6 +178,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
       initialCwd,
       initialCommand,
       machineAttachment,
+      guestSession,
       extraEnv,
       readOnly,
       inputBlocked,

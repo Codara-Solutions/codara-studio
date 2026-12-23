@@ -484,6 +484,8 @@ let profileCacheRepairPromise: Promise<void> | null = null;
 export interface SpawnOptions {
   /** Resolved by main from the saved workspace, never from a renderer flag. */
   guestWorkspace?: () => Workspace | undefined;
+  /** Takes the past session chosen for this new SSH pane (remote/guest-sessions.ts). Throws when it cannot. */
+  claimGuestSession?: (hostKey: string | undefined) => { command: string; hostKey: string };
   releasePiSession?: () => Promise<void>;
   piAgentDir?: string;
   id: string;
@@ -841,6 +843,9 @@ async function spawnWithSessionLock(
   } else if (startupCommandRunsUserAgent(opts.startupCommand)) {
     // The user's own agy and pi, typed into the shell, read the same files.
     assertManualAgentLaunchAllowed(opts.projectPolicyMode);
+  } else if (opts.claimGuestSession) {
+    // Its command is known only once claimed, after the shell's host answers.
+    assertManualAgentLaunchAllowed(opts.projectPolicyMode);
   }
 
   // Remote workspace pane: the cwd is a ssh://<hostId>/<path> virtual path.
@@ -1161,6 +1166,7 @@ async function doSpawnRemote(
   if (/[\x00-\x1f\x7f]/.test(parts.path)) throw new Error("Invalid terminal folder.");
   const attachment = opts.machineAttachment;
   if (attachment && opts.startupCommand) throw new Error("A reconnected session cannot start a second command.");
+  if (opts.claimGuestSession && (attachment || opts.startupCommand)) throw new Error("A past session cannot start a second command.");
   const cols = Math.max(1, opts.cols | 0);
   const rows = Math.max(1, opts.rows | 0);
   const conn = await getConnection(parts.hostId);
@@ -1170,7 +1176,8 @@ async function doSpawnRemote(
   if (attachment && (await conn.exec(buildRemoteAgentProbe(opts.id, attachment), { timeoutMs: 8_000 })).code !== 0) {
     throw new Error("This session ended or is already open elsewhere.");
   }
-  const startup = opts.startupCommand?.trim();
+  const past = opts.claimGuestSession?.(conn.verifiedHostKey);
+  const startup = past?.command ?? opts.startupCommand?.trim();
   // The setting only decides whether a new agent starts in tmux. Any other
   // remote pane may be a restored pane whose agent still runs in tmux (the
   // setting may have been turned off since): it attaches to that agent, never
@@ -1200,6 +1207,12 @@ async function doSpawnRemote(
     }),
     attachment || agentRuntime ? Promise.resolve(Boolean(attachment)) : remoteAgentSessionAlive(conn, opts.id),
   ]);
+  // Opening the shell may have reconnected. The session belongs to the
+  // machine it was read on.
+  if (past && conn.verifiedHostKey !== past.hostKey) {
+    channel.close();
+    throw new Error("The SSH host changed. Choose this session again.");
+  }
   const agentPane = agentRuntime !== null || reattach;
   const history = opts.guestWorkspace && guestHistory({
     conn, workspace: opts.guestWorkspace, paneId: opts.id, cwd: opts.cwd, attachment, agentPane, cols, rows,

@@ -76,6 +76,7 @@ import { diagnosticsApi } from "./areas/diagnostics";
 import { pointApi } from "./areas/point";
 import { reviewApi } from "./areas/review";
 import { featureTipsApi } from "./areas/feature-tips";
+import { guestSessionsApi } from "./areas/guest-sessions";
 import { sessionSearchApi } from "./areas/session-search";
 import { serversApi } from "./areas/servers";
 import { workspaceStatusApi } from "./areas/workspace-status";
@@ -348,12 +349,7 @@ const api = {
     // A paired phone can flip a global setting (fast mode) while the renderer
     // is open. Push the saved record so the composer bolt and App's settings
     // copy re-hydrate instead of reverting it on the next Settings save.
-    onChanged: (handler: (settings: AppSettings) => void): (() => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, settings: AppSettings) =>
-        handler(settings);
-      ipcRenderer.on("settings:changed", listener);
-      return () => ipcRenderer.off("settings:changed", listener);
-    },
+    onChanged: subscribe<AppSettings>("settings:changed"),
   },
   openRouter: {
     validate: (input: OpenRouterValidationInput): Promise<OpenRouterValidationResult> =>
@@ -1064,15 +1060,13 @@ const api = {
     // per-event contract regardless of how the events crossed the boundary.
     onEvent: (handler: OrchestrationEventHandler, scope?: EventScope): (() => void) => {
       const receive = scopedEvents(handler, scope);
-      const listener = (_e: Electron.IpcRendererEvent, event: SparkEvent) => receive(event);
-      const batchListener = (_e: Electron.IpcRendererEvent, events: SparkEvent[]) => {
+      const offEvent = subscribe<SparkEvent>("orchestration:event")(receive);
+      const offBatch = subscribe<SparkEvent[]>("orchestration:events-batch")((events) => {
         for (const event of events) receive(event);
-      };
-      ipcRenderer.on("orchestration:event", listener);
-      ipcRenderer.on("orchestration:events-batch", batchListener);
+      });
       return () => {
-        ipcRenderer.off("orchestration:event", listener);
-        ipcRenderer.off("orchestration:events-batch", batchListener);
+        offEvent();
+        offBatch();
       };
     },
   },
@@ -1191,6 +1185,7 @@ const api = {
       env?: Record<string, string>;
       startupCommand?: string;
       machineAttachment?: MachineAttachment;
+      guestSession?: string;
       workspaceId?: string;
       nativeCodexProfileId?: string;
       nativeClaudeProfileId?: string;
@@ -1459,10 +1454,7 @@ const api = {
     onBeforeQuit: (
       handler: (payload: { activeAgentPaneIds: string[]; authoritative: boolean }) => void,
     ): (() => void) => {
-      const listener = (
-        _event: Electron.IpcRendererEvent,
-        payload?: { activeAgentPaneIds?: unknown; authoritative?: unknown },
-      ) =>
+      return subscribe<{ activeAgentPaneIds?: unknown; authoritative?: unknown }>("app:before-quit")((payload) =>
         handler({
           authoritative: payload?.authoritative === true,
           activeAgentPaneIds: Array.isArray(payload?.activeAgentPaneIds)
@@ -1470,9 +1462,8 @@ const api = {
                 (paneId): paneId is string => typeof paneId === "string" && paneId.length > 0,
               )
             : [],
-        });
-      ipcRenderer.on("app:before-quit", listener);
-      return () => ipcRenderer.off("app:before-quit", listener);
+        }),
+      );
     },
     // Renderer boot handshake: App calls this once React has mounted. Main's
     // boot watchdog escalates (reload → relaunch/dialog) if a loaded page never
@@ -1607,16 +1598,7 @@ const api = {
       ipcRenderer.invoke("preview:probeLocalServer", { url }),
   },
   previewBridge: {
-    onRequest: (
-      handler: (req: { reqId: string; op: string; params: Record<string, unknown> }) => void,
-    ): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        req: { reqId: string; op: string; params: Record<string, unknown> },
-      ) => handler(req);
-      ipcRenderer.on("preview-bridge:request", listener);
-      return () => ipcRenderer.off("preview-bridge:request", listener);
-    },
+    onRequest: subscribe<{ reqId: string; op: string; params: Record<string, unknown> }>("preview-bridge:request"),
     sendResponse: (response: { reqId: string; ok: boolean; result?: unknown; error?: string }): void => {
       ipcRenderer.send("preview-bridge:response", response);
     },
@@ -1638,16 +1620,7 @@ const api = {
   // previewBridge; terminal.write/read talk to the PTY directly in main and do
   // not use this channel.)
   terminalBridge: {
-    onRequest: (
-      handler: (req: { reqId: string; op: string; params: Record<string, unknown> }) => void,
-    ): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        req: { reqId: string; op: string; params: Record<string, unknown> },
-      ) => handler(req);
-      ipcRenderer.on("terminal-bridge:request", listener);
-      return () => ipcRenderer.off("terminal-bridge:request", listener);
-    },
+    onRequest: subscribe<{ reqId: string; op: string; params: Record<string, unknown> }>("terminal-bridge:request"),
     sendResponse: (response: { reqId: string; ok: boolean; result?: unknown; error?: string }): void => {
       ipcRenderer.send("terminal-bridge:response", response);
     },
@@ -1711,25 +1684,17 @@ const api = {
         "search:start",
         opts,
       )) as StartSearchResponse;
-      const hitChannel = `search:hit:${searchId}`;
-      const doneChannel = `search:done:${searchId}`;
-      const hitListener = (_e: Electron.IpcRendererEvent, hits: SearchHit[]) =>
-        callbacks.onHit(hits);
-      const doneListener = (
-        _e: Electron.IpcRendererEvent,
-        summary: SearchSummary,
-      ) => {
-        ipcRenderer.off(hitChannel, hitListener);
-        ipcRenderer.off(doneChannel, doneListener);
+      const offHits = subscribe<SearchHit[]>(`search:hit:${searchId}`)((hits) => callbacks.onHit(hits));
+      const offDone = subscribe<SearchSummary>(`search:done:${searchId}`)((summary) => {
+        offHits();
+        offDone();
         callbacks.onDone(summary);
-      };
-      ipcRenderer.on(hitChannel, hitListener);
-      ipcRenderer.on(doneChannel, doneListener);
+      });
       return {
         searchId,
         cancel: async () => {
-          ipcRenderer.off(hitChannel, hitListener);
-          ipcRenderer.off(doneChannel, doneListener);
+          offHits();
+          offDone();
           await ipcRenderer.invoke("search:cancel", searchId);
         },
       };
@@ -1768,9 +1733,9 @@ const api = {
     getZoomFactor: (): number => webFrame.getZoomFactor(),
     // Ctrl+wheel or a pinch in a browser page, by the page's webContents id.
     onGuestWheelZoom: (handler: (webContentsId: number, direction: "in" | "out") => void): (() => void) => {
-      const listener = (_e: unknown, p: { webContentsId: number; direction: "in" | "out" }) => handler(p.webContentsId, p.direction);
-      ipcRenderer.on("webview:wheel-zoom", listener);
-      return () => ipcRenderer.removeListener("webview:wheel-zoom", listener);
+      return subscribe<{ webContentsId: number; direction: "in" | "out" }>("webview:wheel-zoom")(
+        (p) => handler(p.webContentsId, p.direction),
+      );
     },
   },
   servers: serversApi,
@@ -1800,6 +1765,7 @@ const api = {
   featureTips: featureTipsApi,
   ports: portsApi,
   sessionSearch: sessionSearchApi,
+  guestSessions: guestSessionsApi,
   feedback: feedbackApi,
 };
 

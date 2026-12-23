@@ -207,8 +207,8 @@ async function main() {
     );
     assert.match(
       ptySpawnHandler,
-      /if \(\s*parseManualAgentStartupCommand\(args\.startupCommand\) \|\|\s*startupCommandRunsUserAgent\(args\.startupCommand\)\s*\) \{[\s\S]{0,500}const state = await loadState\(\)/,
-      "recognized agent autoruns must load authoritative state without making plain shells depend on it",
+      /if \(\s*guestSession !== undefined \|\|\s*parseManualAgentStartupCommand\(args\.startupCommand\) \|\|\s*startupCommandRunsUserAgent\(args\.startupCommand\)\s*\) \{[\s\S]{0,500}const state = await loadState\(\)/,
+      "past SSH sessions and recognized agent autoruns must load authoritative state without making plain shells depend on it",
     );
     assert.match(
       ptySpawnHandler,

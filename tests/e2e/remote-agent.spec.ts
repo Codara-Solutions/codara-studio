@@ -1,6 +1,6 @@
 import { test, expect, type ElectronApplication, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -90,6 +90,15 @@ test("SSH history is opt-in and restores a guest shell after Studio restarts", a
   }
 });
 
+async function captureLauncher(page: Page, file: string) {
+  const shots = process.env.CODARA_E2E_SHOTS;
+  if (!shots) return;
+  // Electron can reject a capture before the first frame after a resize.
+  await expect(async () => {
+    await page.screenshot({ path: join(shots, file) });
+  }).toPass({ timeout: 5000 });
+}
+
 test("an SSH workspace offers only the agents its own login shell finds", async () => {
   test.skip(!(await dockerAvailable()), "Docker is not available");
   test.setTimeout(120_000);
@@ -107,14 +116,11 @@ test("an SSH workspace offers only the agents its own login shell finds", async 
     await expect(launcher).toBeVisible({ timeout: 30_000 });
     await expect(launcher.getByRole("button", { name: "Open shell" })).toBeEnabled();
     const connect = launcher.getByRole("button", { name: "Connect" });
-    const choices = launcher.locator(".session-choice");
+    const choices = launcher.locator(".session-agents .session-choice");
     await expect(connect.or(choices.first())).toBeVisible({ timeout: 30_000 });
     if (await connect.isVisible()) await connect.click();
     await expect(choices).toHaveText(["Pi", "Oh My Pi"], { timeout: 30_000 });
-    const shots = process.env.CODARA_E2E_SHOTS;
-    if (shots) await expect(async () => {
-      await page.screenshot({ path: join(shots, "codara-remote-agent-launcher.png") });
-    }).toPass({ timeout: 5000 });
+    await captureLauncher(page, "codara-remote-agent-launcher.png");
     await choices.first().click();
     await expect.poll(() => sessions(fixture.host), { timeout: 30_000 }).toHaveLength(1);
     const [name] = await sessions(fixture.host);
@@ -124,9 +130,84 @@ test("an SSH workspace offers only the agents its own login shell finds", async 
     await page.getByRole("menuitem", { name: "Agent", exact: true }).click();
     const grid = page.locator(".pane-agent-grid").getByRole("menuitem");
     await expect(grid).toHaveText(["Pi", "Oh My Pi"], { timeout: 20_000 });
-    if (shots) await expect(async () => {
-      await page.screenshot({ path: join(shots, "codara-remote-agent-plus.png") });
-    }).toPass({ timeout: 5000 });
+    await captureLauncher(page, "codara-remote-agent-plus.png");
+  } finally {
+    await app?.close().catch(() => undefined);
+    await cleanup(fixture);
+  }
+});
+
+test("past sessions are searched, previewed and resumed on the guest, and Studio saves none of it", async () => {
+  test.skip(!(await dockerAvailable()), "Docker is not available");
+  test.setTimeout(150_000);
+  const fixture = await prepare({ prefs: { restoreAgentSessions: true } });
+  let app: ElectronApplication | null = null;
+  const piId = "00000000-0000-4000-8000-0000000000a1";
+  const ompId = "00000000-0000-4000-8000-0000000000b2";
+  const transcript = (id: string, asked: string, answered: string) => [
+    { type: "session", id, cwd: fixture.host.projectPath },
+    { type: "message", message: { role: "user", content: asked } },
+    { type: "message", message: { role: "assistant", content: [{ type: "text", text: answered }] } },
+  ].map((row) => JSON.stringify(row)).join("\n");
+  const put = (path: string, text: string) =>
+    fixture.host.exec(`mkdir -p "$(dirname "${path}")" && printf '%s\\n' '${text}' > "${path}"`);
+  try {
+    await put(`$HOME/.pi/agent/sessions/--home-dev-project--/2026-01-01T00-00-00-000Z_${piId}.jsonl`,
+      transcript(piId, "Repair the walrus parser", "PREVIEW-MARK-PI"));
+    await put(`$HOME/.omp/agent/sessions/-project/2026-01-01T00-00-00-000Z_${ompId}.jsonl`,
+      transcript(ompId, "Tune the harness", "PREVIEW-MARK-OMP"));
+    for (const agent of ["pi", "omp"]) {
+      await put(`$HOME/.local/bin/${agent}`, `#!/bin/sh\necho "${agent} $* in $PWD" >> /tmp/past-launches.log\nexec sleep 600`);
+      await fixture.host.exec(`chmod 755 "$HOME/.local/bin/${agent}"`);
+    }
+    const resumed = () => fixture.host.exec("cat /tmp/past-launches.log 2>/dev/null || true");
+
+    app = await launch(fixture);
+    let page = await app.firstWindow();
+    await page.getByRole("tab", { name: /terminals/i }).first().click();
+    const open = async () => {
+      await page.getByRole("button", { name: "New session", exact: true }).click();
+      return page.getByTestId("guest-session-history");
+    };
+    let history = await open();
+    await expect(history.getByRole("button", { name: /Repair the walrus parser/ })).toBeVisible({ timeout: 30_000 });
+    await expect(history.getByRole("button", { name: /Tune the harness/ })).toBeVisible();
+
+    await history.getByRole("combobox").fill("walrus");
+    await expect(history.getByRole("option")).toHaveCount(1);
+    await expect(page.getByTestId("guest-session-preview")).toHaveCount(0);
+    await history.getByRole("option").click();
+    await expect(page.getByTestId("guest-session-preview")).toContainText("PREVIEW-MARK-PI");
+    await captureLauncher(page, "guest-sessions.png");
+    await history.getByRole("button", { name: /Resume in a new tab/ }).click();
+    await expect.poll(resumed, { timeout: 20_000 }).toBe(`pi --session ${piId} in ${fixture.host.projectPath}\n`);
+
+    history = await open();
+    await history.getByRole("button", { name: /Tune the harness/ }).click();
+    await expect(page.getByTestId("guest-session-preview")).toContainText("PREVIEW-MARK-OMP");
+    await history.getByRole("combobox").press("Enter");
+    await expect.poll(resumed, { timeout: 20_000 }).toContain(`omp --resume ${ompId} in ${fixture.host.projectPath}\n`);
+    await expect.poll(async () => (await sessions(fixture.host)).length).toBe(2);
+
+    // Restored panes attach to the agents still running; none starts again.
+    await app.close();
+    app = null;
+    app = await launch(fixture);
+    page = await app.firstWindow();
+    await page.waitForLoadState("domcontentloaded");
+    await expect.poll(async () => (await fixture.host.exec(`${TMUX} list-clients 2>/dev/null || true`)).trim(), { timeout: 30_000 }).not.toBe("");
+    expect((await resumed()).trim().split("\n")).toHaveLength(2);
+
+    const stored = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
+    await app.close();
+    app = null;
+    const secrets = [piId, ompId, "walrus", "Tune the harness", "PREVIEW-MARK"];
+    for (const secret of [...secrets, "guestSession"]) expect(stored).not.toContain(secret);
+    for (const entry of await readdir(fixture.root, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const bytes = await readFile(join(entry.parentPath, entry.name)).catch(() => Buffer.alloc(0));
+      for (const secret of secrets) expect(bytes.includes(secret), `${entry.name} holds ${secret}`).toBe(false);
+    }
   } finally {
     await app?.close().catch(() => undefined);
     await cleanup(fixture);

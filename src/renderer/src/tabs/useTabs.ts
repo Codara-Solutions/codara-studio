@@ -723,6 +723,7 @@ export function cleanupTransientTerminalState(node: PaneNode, rootCwd?: string):
     if (isRemotePath(rootCwd) && !isRemotePath(node.cwd)) node.cwd = rootCwd;
     delete node.worker;
     delete node.autorun;
+    delete node.guestSession;
     delete node.chatDraft;
     delete node.origin;
     delete node.openedBy;
@@ -897,6 +898,7 @@ export function stripTransientPaneState(node: PaneNode, keepAgentState = false):
     if (
       !("worker" in node) &&
       !("autorun" in node) &&
+      !("guestSession" in node) &&
       !("chatDraft" in node) &&
       !("origin" in node) &&
       !("openedBy" in node) &&
@@ -911,6 +913,7 @@ export function stripTransientPaneState(node: PaneNode, keepAgentState = false):
     const {
       worker: _worker,
       autorun: _autorun,
+      guestSession: _guestSession,
       chatDraft: _chatDraft,
       origin: _origin,
       openedBy: _openedBy,
@@ -1463,6 +1466,7 @@ export interface UseTabsApi {
       focus?: boolean;
       agentView?: TerminalLeaf["agentView"];
       machineAttachment?: TerminalLeaf["machineAttachment"];
+      guestSession?: string;
       agentSession?: TerminalAgentSession | null;
       nativeCodexProfileId?: string;
       nativeClaudeProfileId?: string;
@@ -2451,6 +2455,7 @@ export function useTabs(
         focus?: boolean;
         agentView?: TerminalLeaf["agentView"];
         machineAttachment?: TerminalLeaf["machineAttachment"];
+        guestSession?: string;
         agentSession?: TerminalAgentSession | null;
         nativeCodexProfileId?: string;
         nativeClaudeProfileId?: string;
@@ -2465,6 +2470,7 @@ export function useTabs(
       const paneId = makeId("pane");
       const root = leaf(paneId, cwd, autorun);
       if (options?.machineAttachment) root.machineAttachment = options.machineAttachment;
+      if (options?.guestSession) root.guestSession = options.guestSession;
       // Durable resume pointer (Claude launches only) — set at creation so it is
       // persisted immediately, independent of post-hoc discovery.
       if (options?.agentSession) root.agentSession = options.agentSession;

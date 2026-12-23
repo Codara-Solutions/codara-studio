@@ -44,6 +44,7 @@ import {
 import WindowChrome, { StartupChrome } from "./components/WindowChrome";
 import { requestAutomationFocus, requestWorkflowRunFocus } from "./components/automations/focus-request";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
+import type { GuestSessionAgent } from "@shared/guest-sessions";
 import { launchView } from "./components/session-search/launch-view";
 import WorkspaceRail from "./components/WorkspaceRail";
 import { publishAgentBoardSources } from "./components/agent-board/agentBoardSources";
@@ -4152,6 +4153,16 @@ export default function App() {
     });
   }, [activeWorkspace]);
 
+  const resumeGuestSession = useCallback((agent: GuestSessionAgent, ticket: string, workspaceId: string) => {
+    if (activeWorkspace?.id !== workspaceId) return;
+    tabsRef.current.newTerminalTab(activeWorkspace.cwd, undefined, {
+      guestSession: ticket,
+      manualAgentRuntime: agent,
+      color: workerTabBrandColor(agent),
+      title: AGENT_CLI_LABELS[agent],
+    });
+  }, [activeWorkspace]);
+
   const { choice: draftChoice, openDraft } = useAgentDraft(activeWorkspace, tabs.tabsWorkspaceId, startSession);
 
   const handleOpenGitHubQueueItem = useCallback(
@@ -7114,6 +7125,7 @@ export default function App() {
                 onNewPreviewTab={handleNewPreviewTab}
                 onNewChat={openLauncher}
                 onStartSession={startSession}
+                onGuestResume={resumeGuestSession}
                 onRenameChat={handleRenameChatTab}
                 onCloseChat={handleCloseChatTab}
                 onTerminalPaneDrop={handleTerminalPaneDropToTab}
@@ -7342,7 +7354,8 @@ export default function App() {
             <SessionLauncher
               key={activeWorkspace.id}
               cwd={sessionSearchCwd}
-              hostId={activeWorkspace.remote?.hostId}
+              guest={activeWorkspace.remote && { workspaceId: activeWorkspace.id, hostId: activeWorkspace.remote.hostId }}
+              onGuestResume={resumeGuestSession}
               hints={pickerHints}
               draft={!!draftChoice}
               onStart={draftChoice ? draftChoice.finish : startSession}
@@ -7760,6 +7773,7 @@ interface WorkspaceProps {
   onNewPreviewTab: () => void;
   onNewChat: () => void;
   onStartSession: (command: string) => void;
+  onGuestResume: (agent: GuestSessionAgent, ticket: string, workspaceId: string) => void;
   onRenameChat: (id: TabId, title: string) => void;
   onCloseChat: (id: TabId) => void;
   onTerminalPaneDrop: (payload: TerminalPaneDragPayload, targetTabId?: string) => void;
@@ -7814,6 +7828,7 @@ const Workspace = React.memo(function Workspace({
   onNewPreviewTab,
   onNewChat,
   onStartSession,
+  onGuestResume,
   onRenameChat,
   onCloseChat,
   onTerminalPaneDrop,
@@ -8297,8 +8312,9 @@ const Workspace = React.memo(function Workspace({
             <SessionLauncher
               key={workspace?.id}
               cwd={workspace && !workspace.remote ? workspace.cwd : null}
-              hostId={workspace?.remote?.hostId}
+              guest={workspace?.remote && { workspaceId: workspace.id, hostId: workspace.remote.hostId }}
               onStart={onStartSession}
+              onGuestResume={onGuestResume}
               onShell={onNewTerminalTab}
               hints={pickerHints}
             />

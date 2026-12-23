@@ -63,8 +63,8 @@ export function remoteAgentRuntime(startup: string | null | undefined): RemoteAg
   const parsed = parseManualAgentStartupCommand(startup);
   if (parsed) return parsed.runtime;
   if (parseOmpStartup(startup ?? undefined)) return "omp";
-  // Pi gets no flags from Studio: the pane menu types a bare `pi`.
-  return /^pi(?:\s+--resume)?$/.test(startup?.trim() ?? "") ? "pi" : null;
+  // The pane menu types a bare `pi`; a past session of the guest is named.
+  return /^pi(?:\s+--resume|\s+--session\s+[A-Za-z0-9][A-Za-z0-9_-]{0,127})?$/.test(startup?.trim() ?? "") ? "pi" : null;
 }
 
 /**

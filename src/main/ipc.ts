@@ -554,6 +554,7 @@ import { registerWorktreeCleanupIpc } from "./worktree-cleanup";
 import { registerCrossWorkspaceIpc } from "./cross-workspace-ipc";
 import { registerTabActionIpc } from "./tab-action-ipc";
 import { registerWorktreeSetupIpc } from "./worktree-setup";
+import { createGuestSessions } from "./remote/guest-sessions";
 import { registerPortForwardIpc } from "./remote/port-forward-runtime";
 import { registerShareIpc } from "./share/ipc";
 import { registerFeedbackIpc } from "./feedback/ipc";
@@ -3213,6 +3214,16 @@ export function registerIpc(): void {
     return deleteWorkflow(input.ref, input.cwd || undefined);
   });
 
+  const guestSessions = createGuestSessions({
+    workspace: (id) => cachedState()?.workspaces.find((ws) => ws.id === id),
+    connection: async (hostId) =>
+      getConnectionStatus(hostId).state === "connected" ? getConnection(hostId) : null,
+  });
+  handle("guestSessions:list", (_e, workspaceId: unknown, query: unknown, offset: unknown) =>
+    guestSessions.list(workspaceId, query, offset));
+  handle("guestSessions:preview", (_e, workspaceId: unknown, ref: unknown) => guestSessions.preview(workspaceId, ref));
+  handle("guestSessions:resume", (_e, workspaceId: unknown, ref: unknown) => guestSessions.resume(workspaceId, ref));
+
   handle(
     "pty:spawn",
     async (
@@ -3226,6 +3237,7 @@ export function registerIpc(): void {
         env?: Record<string, string>;
         startupCommand?: string;
         machineAttachment?: MachineAttachment;
+        guestSession?: string;
         workspaceId?: string;
         nativeCodexProfileId?: string;
         nativeClaudeProfileId?: string;
@@ -3236,8 +3248,11 @@ export function registerIpc(): void {
     ) => {
       // Spawning a pty starts a real OS process; only the trusted renderer may.
       if (isRemotePath(args.cwd)) excludeRemoteTerminalScrollback(args.id);
+      else if (args.guestSession !== undefined) throw new Error("A past SSH session opens only in its workspace.");
+      const guestSession = args.guestSession;
       let projectPolicyMode: ProjectPolicyMode | undefined;
       if (
+        guestSession !== undefined ||
         parseManualAgentStartupCommand(args.startupCommand) ||
         startupCommandRunsUserAgent(args.startupCommand)
       ) {
@@ -3263,6 +3278,9 @@ export function registerIpc(): void {
         guestWorkspace: isRemotePath(args.cwd) && args.workspaceId
           ? () => cachedState()?.workspaces.find((ws) => ws.id === args.workspaceId)
           : undefined,
+        claimGuestSession: guestSession === undefined
+          ? undefined
+          : (hostKey) => guestSessions.claim(guestSession, args.workspaceId, args.cwd, hostKey),
         projectPolicyMode,
         nativeCodexProfileId: args.nativeCodexProfileId,
         nativeClaudeProfileId: args.nativeClaudeProfileId,

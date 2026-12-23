@@ -42,7 +42,7 @@ async function main() {
         };
         const root = createRoot(document.querySelector("main"));
         // No key: the hook itself must drop the previous host's answer.
-        window.show = (hostId) => root.render(<SessionLauncher cwd={null} hostId={hostId} hints={{}}
+        window.show = (hostId) => root.render(<SessionLauncher cwd={null} guest={{ hostId, workspaceId: "test" }} hints={{}}
           onStart={(command) => window.started.push(command)} onShell={() => window.shells++} />);
       `,
     },
