@@ -327,6 +327,9 @@ interface PaneWatcher {
   // The latest turn's start, kept after it ends, and its final message whole.
   // codara_session_status answers from these; the board keeps one line.
   lastTurnStartedAt: number;
+  // The last time Codara stopped this pane's idle agent to save memory. Kept
+  // through the resume, whose "launching" chip looks like a first launch's.
+  hibernatedAt: number;
   // The latest turn end announced for the current agent session, and which
   // signal ended it (null for a failure or the screen).
   lastTurnEnd: { at: number; failed: boolean; origin: DoneOrigin | null } | null;
@@ -543,6 +546,7 @@ export function syncTerminalNotifyPanes(input: {
       lastToolDetail: null,
       activity: emptyActivity(),
       lastTurnStartedAt: 0,
+      hibernatedAt: 0,
       lastTurnEnd: null,
       finalMessage: null,
       hookFollowUp: false,
@@ -634,6 +638,7 @@ function attach(w: PaneWatcher): void {
       return;
     }
     if (hibernated) {
+      w.hibernatedAt = Date.now();
       tanLog(`pane=${w.paneId} hibernated`);
     } else {
       emitPaneState(w, info.exitCode === 0 ? "done" : "error");
@@ -3632,6 +3637,7 @@ export function terminalAgentSessionLive(paneId: string): AgentSessionLive | nul
     question: state === "blocked" ? w.activity.question : null,
     lastTurnStartedAt: w.lastTurnStartedAt,
     turnActive: turnActive(w),
+    hibernatedAt: w.hibernatedAt,
   };
 }
 

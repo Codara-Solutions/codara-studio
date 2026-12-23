@@ -274,7 +274,13 @@ test("a native chat opens in its own tab beside a shell on compact screens", asy
 });
 
 test("settings dialog saves default terminal, Git model and inline settings", async () => {
-  const { root, userDataDir } = await prepareElectronWorkspace("spark-agent-settings-e2e-");
+  const { root, userDataDir, workspaceDir } = await prepareElectronWorkspace("spark-agent-settings-e2e-");
+  await writeFile(join(workspaceDir, ".mcp.json"), JSON.stringify({
+    mcpServers: {
+      docs: { url: "https://docs.example.test/mcp", type: "http" },
+      issues: { command: "fixture-issues" },
+    },
+  }));
   const agy = join(userDataDir, "agy");
   await writeFile(agy, `#!/bin/sh
 case "$1" in
@@ -516,13 +522,36 @@ esac
     expect(capabilityGlass!.height).toBe(capabilityGlass!.expectedHeight);
     // --radius-dialog, the same corners as the Settings panel.
     expect(capabilityGlass!.borderRadius).toBe("20px");
+    const actions = page.getByRole("button", { name: "Actions for docs", exact: true });
+    await expect(actions).toBeVisible();
     if (process.env.SPARK_CAPABILITY_SCREENSHOT) {
-      await page.screenshot({ path: process.env.SPARK_CAPABILITY_SCREENSHOT });
+      const path = process.env.SPARK_CAPABILITY_SCREENSHOT;
+      await expect(async () => {
+        await page.screenshot({ path, animations: "disabled" });
+      }).toPass({ timeout: 5000 });
     }
-    // The tabs sit beside one content pane. MCP is the tab that opens first,
-    // so the title bar names it; the nav button of the same name is a tab,
-    // not a heading.
-    await expect(page.getByRole("heading", { name: "MCP servers" })).toBeVisible();
+    await actions.click();
+    await expect(page.getByRole("button", { name: "Edit docs", exact: true })).toBeVisible();
+    await actions.click();
+    await expect(page.getByRole("button", { name: "Edit docs", exact: true })).toHaveCount(0);
+    const center = page.getByRole("dialog", { name: "Capability Center" });
+    const expectContinuousSurface = async () => {
+      const gap = await center.evaluate((dialog) => {
+        const header = dialog.querySelector(".agent-capabilities-header")!.getBoundingClientRect();
+        const panel = dialog.querySelector(".agent-capabilities-scroll")!.getBoundingClientRect();
+        return panel.top - header.bottom;
+      });
+      expect(gap, "glass must not expose the terminal below the tabs").toBe(0);
+    };
+    await expectContinuousSurface();
+    const servers = center.getByRole("tab", { name: /MCP servers/ });
+    await expect(servers).toHaveAttribute("aria-selected", "true");
+    await servers.press("ArrowRight");
+    const skills = center.getByRole("tab", { name: /Skills/ });
+    await expect(skills).toHaveAttribute("aria-selected", "true");
+    await expectContinuousSurface();
+    await skills.press("ArrowLeft");
+    await expect(servers).toHaveAttribute("aria-selected", "true");
     const capabilitySearch = page.getByPlaceholder("Filter servers");
     await capabilitySearch.fill("playwright");
     await expect(capabilitySearch).toHaveValue("playwright");

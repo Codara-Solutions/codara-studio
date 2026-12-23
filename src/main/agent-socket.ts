@@ -9,7 +9,7 @@ import { stripVTControlCharacters } from "node:util";
 import * as pty from "./pty-manager";
 import { toolUpdating } from "./agent-cli-updates/launch-guard";
 import { codaraHome } from "./codara-home";
-import { paneIdleMs } from "./agent-hibernation";
+import { paneIdleMs, setAgentInboxWatch } from "./agent-hibernation";
 import { worktreeArchiveRoot } from "./worktree-cleanup/archive";
 import { writeFileAtomic } from "./fs-atomic";
 import { requestPreviewOp } from "./preview-bridge";
@@ -2703,6 +2703,13 @@ export async function getInbox(): Promise<SessionInbox> {
   return inbox ??= new SessionInbox();
 }
 onTerminalPaneRemoved((paneId) => inbox?.forget(paneId));
+setAgentInboxWatch({
+  unread: (paneId) => inbox?.hasPending(paneId) ?? false,
+  refresh: async (paneId) => {
+    const [pane] = await inboxPanes([paneId]);
+    if (pane) inbox?.key(pane);
+  },
+});
 onTerminalAgentTurnEnded(({ paneId, failed }) => {
   const current = inbox;
   const notice = current?.takeNotice(paneId);

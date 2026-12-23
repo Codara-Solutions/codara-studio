@@ -30,7 +30,7 @@ export function readRemoteMcpEditor(context: InventoryContext, assetId?: string)
   if (asset.kind !== "mcp") throw new Error("Choose an MCP server to edit.");
   const detail = readMcpServerDetail({ id: asset.id });
   if (!detail) throw new Error("This server's configuration could not be read. Check it in Studio.");
-  const { id, targetId, ...server } = detail;
+  const { id, targetId, keptFields: _keptFields, ...server } = detail;
   if (Buffer.byteLength(JSON.stringify(server), "utf8") > 64 * 1024) throw new Error("This configuration is too large to edit on the phone. Edit it in Studio.");
   const target = remoteCapabilityId(targetId);
   if (!targets.some((item) => item.id === target)) {

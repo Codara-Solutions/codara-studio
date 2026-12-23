@@ -30,7 +30,7 @@ import "./worktree-cleanup.css";
 // use, unsaved changes) have no checkbox at all and fold into one line at the
 // bottom, counted by cause. Deleting a merged branch on the remote is a
 // separate, unticked choice per worktree. Nothing happens until the user
-// presses Remove, which names how many go; closing the dialog declines.
+// presses Remove, which names how many go. Minimizing keeps the choices.
 
 const BADGE_TONE: Record<ApprovalBadge, BadgeTone> = { safe: "ok", check: "warn" };
 
@@ -60,7 +60,7 @@ function ApprovalItem({
   deleteMergedBranches: boolean;
   onChange: (change: Partial<ApprovalChoice>) => void;
 }): React.ReactElement {
-  const id = `wtc-approve-${approvalKey(item).replace(/[^A-Za-z0-9]+/g, "-")}`;
+  const id = React.useId();
   const badge = approvalBadge(item);
   return (
     <li className="wtc-review-item" data-worktree-path={item.path}>
@@ -135,9 +135,15 @@ function Chevron({ open }: { open: boolean }): React.ReactElement {
 
 export default function WorktreeCleanupApproval({
   request,
+  expanded = true,
+  onExpand,
+  onFinished,
   onDone,
 }: {
   request: WorktreeCleanupApprovalRequest;
+  expanded: boolean;
+  onExpand: (expanded: boolean) => void;
+  onFinished: () => void;
   onDone: () => void;
 }): React.ReactElement {
   const [choices, setChoices] = useState<Record<string, ApprovalChoice>>(() => initialApprovalChoices(request.items));
@@ -147,17 +153,13 @@ export default function WorktreeCleanupApproval({
   const [result, setResult] = useState<WorktreeCleanupAgentResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
   const answered = useRef(false);
   const mounted = useRef(true);
 
   useEffect(() => {
     mounted.current = true;
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialogRef.current?.focus();
     return () => {
       mounted.current = false;
-      if (opener?.isConnected) opener.focus();
     };
   }, []);
 
@@ -173,8 +175,10 @@ export default function WorktreeCleanupApproval({
     async (approved: boolean): Promise<void> => {
       if (answered.current) return;
       answered.current = true;
-      setError(null);
-      if (approved) setRemoving(true);
+      if (approved) {
+        setRemoving(true);
+        onExpand(false);
+      }
       try {
         const done = await window.spark.worktreeCleanup.answerApproval({
           id: request.id,
@@ -187,54 +191,26 @@ export default function WorktreeCleanupApproval({
           onDone();
           return;
         }
-        setResult(done);
+        if (done.ok) setResult(done);
+        else setError(done.note);
+        onFinished();
       } catch (err) {
-        if (mounted.current) setError(errorMessage(err));
+        if (mounted.current) {
+          setError(errorMessage(err));
+          onFinished();
+        }
       } finally {
         if (mounted.current) setRemoving(false);
       }
     },
-    [choices, deleteMergedBranches, onDone, request.id, request.items],
+    [choices, deleteMergedBranches, onDone, onExpand, onFinished, request.id, request.items],
   );
-
-  const decline = useCallback(() => {
-    if (result || answered.current) onDone();
-    else void send(false);
-  }, [onDone, result, send]);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape" || event.defaultPrevented || removing) return;
-      event.preventDefault();
-      decline();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [decline, removing]);
 
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(null), 1600);
     return () => window.clearTimeout(timer);
   }, [notice]);
-
-  const trapTab = (event: React.KeyboardEvent<HTMLDivElement>): void => {
-    if (event.key !== "Tab" || !dialogRef.current) return;
-    const focusable = [
-      ...dialogRef.current.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled])"),
-    ].filter((element) => element.offsetParent !== null);
-    if (!focusable.length) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    const active = document.activeElement;
-    if (event.shiftKey && (active === first || active === dialogRef.current)) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && active === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
 
   const repoNames = useMemo(() => new Map(request.items.map((item) => [item.repoRoot, item.repoName])), [request.items]);
   const copy = useCallback((text: string) => {
@@ -248,67 +224,79 @@ export default function WorktreeCleanupApproval({
     : request.agent.client;
   const until = new Date(request.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
+  const waiting = !result && error === null && !removing;
+  const remoteKept = result?.remoteBranches.filter((entry) => entry.status !== "deleted").length ?? 0;
+  const count = plural(picked.length, "worktree");
+  let status = `Review ${plural(request.items.length, "worktree")}`;
+  if (removing) status = `Removing ${count}…`;
+  if (result) {
+    status = result.removed.length === picked.length ? `${count} removed` : `${result.removed.length} of ${count} removed`;
+    if (remoteKept) status += ` · ${plural(remoteKept, "remote branch", "remote branches")} kept`;
+  }
+  if (error !== null) status = "Worktree cleanup failed";
   return (
-    <div className="wtc-layer">
-      <div className="spark-scrim" />
+    !expanded ? (
+      <div className="fb-solid wtc-approval-chip" data-testid="worktree-cleanup-chip" data-cleanup-request={request.id}>
+        <button type="button" aria-label={status} aria-expanded={false} onClick={() => onExpand(true)} title={asker}>
+          {removing ? <Spinner size={12} /> : <Chevron open={false} />}
+          <span role="status">{status}</span>
+        </button>
+        {result || error !== null ? (
+          <button type="button" aria-label="Dismiss cleanup result" onClick={onDone}>×</button>
+        ) : null}
+      </div>
+    ) : (
       <div
-        ref={dialogRef}
         role="dialog"
-        aria-modal="true"
         aria-labelledby="wtc-approval-title"
         aria-describedby="wtc-approval-asker"
-        tabIndex={-1}
         className="fb-solid wtc-dialog wtc-dialog--approval"
         data-testid="worktree-cleanup-approval"
-        onKeyDown={trapTab}
+        data-cleanup-request={request.id}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.defaultPrevented) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onExpand(false);
+        }}
       >
         <header className="wtc-header">
           <div className="wtc-title-line">
-            <h2 id="wtc-approval-title">{result ? "Removal done" : "Remove worktrees?"}</h2>
-            <span className="wtc-summary" id="wtc-approval-asker">
-              {result ? "" : `${asker} asks to remove ${plural(request.items.length, "worktree")}`}
-            </span>
+            <h2 id="wtc-approval-title">{waiting ? "Remove worktrees?" : result ? "Removal done" : status}</h2>
             <button
               type="button"
               className="spark-icon-btn wtc-close"
-              aria-label={result ? "Close" : "Decline"}
-              title={result ? "Close" : "Decline"}
-              onClick={decline}
-              disabled={removing}
+              aria-label="Minimize cleanup"
+              title="Minimize cleanup"
+              aria-expanded={true}
+              onClick={() => onExpand(false)}
             >
               <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                <path d="M2 6h8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
               </svg>
             </button>
           </div>
-          {!result && request.reason ? (
-            <div className="wtc-agent-reason" data-testid="worktree-cleanup-agent-reason">
-              <span className="wtc-review-note">{`${asker} says`}</span>
-              <q>{request.reason}</q>
-            </div>
-          ) : null}
-          {!result ? (
-            <div className="wtc-review-note wtc-legend">
-              <Badge tone={BADGE_TONE.safe}>{APPROVAL_BADGE_LABELS.safe}</Badge>
-              <span>merged, nothing is lost.</span>
-              <Badge tone={BADGE_TONE.check}>{APPROVAL_BADGE_LABELS.check}</Badge>
-              <span>read why before ticking. Work that is not merged stays on its branch.</span>
-            </div>
-          ) : null}
-          {!result ? (
-            <div className="wtc-review-note">
-              {`Nothing is removed until you press Remove. Each one you tick is checked again first. The agent waits until ${until}.`}
-            </div>
-          ) : null}
-          {error ? (
-            <div className="wtc-error" role="alert">
-              {error}
-            </div>
-          ) : null}
+          <div className="wtc-summary" id="wtc-approval-asker" title={asker}>
+            {waiting ? `${asker} asks to remove ${plural(request.items.length, "worktree")}` : asker}
+          </div>
         </header>
 
         <div className="wtc-body">
-          {result ? (
+          {error !== null ? (
+            <div className="wtc-error" role="alert">{error}</div>
+          ) : removing ? (
+            <div className="wtc-review">
+              <div className="wtc-review-note" role="status"><Spinner size={12} /> Checking each worktree before removal.</div>
+              <ul className="wtc-review-list">
+                {picked.map((item) => (
+                  <li key={approvalKey(item)} className="wtc-review-item">
+                    <div className="wtc-row-name">{item.branch ?? "Detached HEAD"}</div>
+                    <div className="wtc-row-path" title={item.path}>{item.path}</div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : result ? (
             <>
               <ResultsView result={{ outcomes: result.outcomes ?? [], keptBranches: result.keptBranches ?? [] }} repoNames={repoNames} onCopy={copy} />
               {result.remoteBranches.length ? (
@@ -331,6 +319,15 @@ export default function WorktreeCleanupApproval({
             </>
           ) : (
             <div className="wtc-review">
+              {request.reason ? (
+                <div className="wtc-agent-reason" data-testid="worktree-cleanup-agent-reason">
+                  <span className="wtc-review-note">{`${asker} says`}</span>
+                  <q>{request.reason}</q>
+                </div>
+              ) : null}
+              <div className="wtc-review-note">
+                {`Each ticked worktree is checked again when you press Remove. The agent waits until ${until}.`}
+              </div>
               <label className="wtc-review-toggle">
                 <input
                   type="checkbox"
@@ -346,7 +343,7 @@ export default function WorktreeCleanupApproval({
                   type="button"
                   className="spark-btn wtc-btn-small"
                   onClick={() => setChoices((current) => tickAllApprovals(request.items, current))}
-                  disabled={removing || picked.length === layout.removable.length}
+                  disabled={picked.length === layout.removable.length}
                 >
                   {`Tick all ${layout.removable.length}`}
                 </button>
@@ -354,7 +351,7 @@ export default function WorktreeCleanupApproval({
                   type="button"
                   className="spark-btn wtc-btn-small"
                   onClick={() => setChoices(untickAllApprovals(request.items))}
-                  disabled={removing || picked.length === 0}
+                  disabled={picked.length === 0}
                 >
                   Untick all
                 </button>
@@ -415,13 +412,13 @@ export default function WorktreeCleanupApproval({
         </div>
 
         <footer className="wtc-footer">
-          {result ? (
+          {!waiting ? (
             <>
               <span className="wtc-footer-text" role="status">
-                {notice ?? ""}
+                {notice ?? (removing ? "Running in the background" : "")}
               </span>
-              <button type="button" className="spark-btn is-primary" onClick={onDone}>
-                Done
+              <button type="button" className="spark-btn is-primary" onClick={removing ? () => onExpand(false) : onDone}>
+                {removing ? "Minimize" : "Done"}
               </button>
             </>
           ) : (
@@ -433,15 +430,14 @@ export default function WorktreeCleanupApproval({
                     }`
                   : "Nothing ticked"}
               </span>
-              {removing ? <Spinner size={12} /> : null}
-              <button type="button" className="spark-btn" onClick={decline} disabled={removing}>
+              <button type="button" className="spark-btn" onClick={() => void send(false)}>
                 Decline
               </button>
               <button
                 type="button"
                 className="spark-btn is-danger"
                 onClick={() => void send(true)}
-                disabled={!picked.length || removing}
+                disabled={!picked.length}
               >
                 {picked.length ? `Remove ${plural(picked.length, "worktree")}` : "Remove"}
               </button>
@@ -449,6 +445,6 @@ export default function WorktreeCleanupApproval({
           )}
         </footer>
       </div>
-    </div>
+    )
   );
 }

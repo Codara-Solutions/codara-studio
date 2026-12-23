@@ -16,6 +16,7 @@ import type {
   RemoteBrowseResult,
   RemoteConnectionStatus,
   RemoteHostConfig,
+  SshConfigHostAction,
 } from "@shared/remote";
 import type {
   RemoteAccessStatus,
@@ -1509,6 +1510,11 @@ const api = {
       ipcRenderer.invoke("remote:saveHost", host),
     deleteHost: (hostId: string): Promise<RemoteHostConfig[]> =>
       ipcRenderer.invoke("remote:deleteHost", hostId),
+    /** SSH config hosts removed from Studio's lists. */
+    hiddenHosts: (): Promise<RemoteHostConfig[]> => ipcRenderer.invoke("remote:hiddenHosts"),
+    /** Hides, restores or resets Studio's view of an SSH config host; the file is never written. */
+    changeConfigHost: (hostId: string, action: SshConfigHostAction): Promise<RemoteHostConfig[]> =>
+      ipcRenderer.invoke("remote:changeConfigHost", hostId, action),
     codaraBoxes: {
       list: (): Promise<CodaraBoxesListResult> => ipcRenderer.invoke("remote:codara-boxes:list"),
       connectInfo: (boxId: string): Promise<CodaraBoxConnectInfoResult> =>

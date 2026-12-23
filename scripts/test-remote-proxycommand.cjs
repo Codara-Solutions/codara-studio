@@ -119,11 +119,12 @@ async function testEcho(api) {
     { onStderrLine: (l) => lines.push(l) },
   );
   const read = collect(sock);
+  const closed = once(sock.child, "close");
   sock.write("hello ");
   sock.end("proxy");
   await once(sock, "end");
   assert.equal(read(), "hello proxy");
-  await once(sock.child, "close");
+  await closed;
   assert.deepEqual(lines, ["Waking dev: waiting for a server", "Waking dev: starting the box"]);
   assert.equal(typeof sock.setNoDelay, "function");
   sock.destroy();
@@ -134,6 +135,19 @@ async function testNonZeroExit(api) {
   const [err] = await once(sock, "error").then((e) => [e]);
   assert.match(err.message, /exited with code 7/);
   assert.match(err.message, /The box did not start in time/);
+}
+
+/** The pipes close first and the reason comes last: it must still be the error. */
+async function testReasonAfterPipesClose(api) {
+  if (process.platform === "win32") return;
+  const script = "exec <&- >&-; sleep 0.2; echo 'no route to the box' >&2; exit 7";
+  const sock = api.openProxySocket({ file: "/bin/sh", args: ["-c", script] });
+  sock.on("data", () => {});
+  sock.on("end", () => assert.fail("ended without the reason"));
+  const failed = once(sock, "error");
+  await new Promise((resolve) => sock.child.stdout.once("end", resolve));
+  sock.write("SSH-2.0-test\r\n");
+  assert.match((await failed).message, /exited with code 7.*no route to the box/s);
 }
 
 async function testSpawnFailure(api) {
@@ -167,6 +181,7 @@ async function testDestroyKillsChild(api) {
   testInvocation(api);
   await testEcho(api);
   await testNonZeroExit(api);
+  await testReasonAfterPipesClose(api);
   await testSpawnFailure(api);
   await testDestroyKillsChild(api);
   console.log("remote proxycommand: ok");

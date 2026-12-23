@@ -18,13 +18,15 @@ const MARK = "@@codara-probe:";
 // A pane is an interactive login shell, and an agent starts from the PATH its
 // startup files leave (nvm, Bun and npm prefixes are often set in ~/.bashrc or
 // ~/.zshrc, which `sh -l` never reads). So that shell is asked for its PATH.
-// It runs the user's startup files: stdin is closed and it is killed after
+// It runs the user's startup files: stdin is closed and the timeout is
 // 4 seconds, and the caller passes the answer back to later probes. Without an
 // answer the login sh's own PATH stands.
 const PATH_MARK = "@@codara-path";
 const ASK_SHELL_PATH = [
-  `limit() { if command -v timeout >/dev/null 2>&1; then timeout -s KILL 4 "$@"; else perl -e "alarm 4; exec @ARGV" "$@"; fi; }`,
-  `p=; if [ -n "$SHELL" ]; then p=$(limit "$SHELL" -ilc "echo ${PATH_MARK}; printenv PATH" </dev/null 2>/dev/null | sed -n "/${PATH_MARK}$/{n;p;q;}"); fi`,
+  // Time out the reader too. A job-control child can keep the shell's
+  // stdout open in a separate process group after the shell dies.
+  `limit() { if command -v timeout >/dev/null 2>&1; then timeout -k 1 4 "$@"; else perl -e 'setpgrp(0,0) or exit 1; $SIG{ALRM}=sub { kill 9, -$$ }; alarm 4; system @ARGV' -- "$@"; fi; }`,
+  `p=; if [ -n "$SHELL" ]; then p=$(limit sh -c '"$1" -ilc "echo ${PATH_MARK}; printenv PATH" | sed -n "/${PATH_MARK}$/{n;p;q;}"' sh "$SHELL" </dev/null 2>/dev/null); fi`,
   `echo "${MARK}path $p"`,
 ].join("; ");
 

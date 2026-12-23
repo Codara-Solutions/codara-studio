@@ -443,7 +443,7 @@ test("a waiting workflow opens from its row, by keyboard, and the view is rememb
       await viewTab(page, "Agents").click();
       await expect(viewTab(page, "Agents")).toHaveAttribute("aria-selected", "true");
       await page.getByRole("button", { name: "New…", exact: true }).click({ force: true });
-      await page.getByRole("menuitem", { name: "New workspace…", exact: true }).click({ force: true });
+      await page.getByRole("menuitem", { name: "New workspace", exact: true }).click({ force: true });
       await expect(viewTab(page, "Workspaces")).toHaveAttribute("aria-selected", "true");
       // The new row's name box is open and focused, not hidden behind the view.
       const name = page.locator("[data-workspace-id]").getByRole("textbox");

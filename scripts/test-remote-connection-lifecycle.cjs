@@ -20,6 +20,7 @@ function createHarness() {
     freshKeyBudget: new Map(),
     clearedFreshKeys: [],
     hostOverrides: {},
+    deletedSecrets: [],
     getHost(hostId) {
       const host = {
         id: hostId,
@@ -121,7 +122,9 @@ function stubPlugin() {
         return key.startsWith("password:") ? "test-password" : null;
       }
       export async function setSecret() {}
-      export async function deleteSecret() {}
+      export async function deleteSecret(key) {
+        globalThis.__codaraSshLifecycleHarness.deletedSecrets.push(key);
+      }
     `,
     "../fs-atomic": "export async function writeFileAtomic() {}",
     "../codara-home": "export function codaraHome() { return '/tmp/codara-ssh-test'; }",
@@ -455,6 +458,85 @@ async function testQuietConnect(api, harness) {
   }
 }
 
+/** A proxy's last stderr line, read after the attempt failed, must not say "connecting" again. */
+async function testLateProxyLine(api, harness) {
+  if (process.platform === "win32") return;
+  const id = "late-proxy-line";
+  harness.hostOverrides[id] = {
+    source: "ssh-config",
+    proxyCommandTemplate: "trap 'echo late >&2; exit 1' TERM; echo up >&2; while :; do sleep 0.02; done",
+  };
+  const conn = await api.getConnection(id);
+  const before = harness.clients.length;
+  const result = observe(conn.ensure());
+  await waitForClientCount(harness, before + 1);
+  const client = harness.clients[before];
+  const proxy = client.connectConfig.sock;
+  // Its first line may be in already; the trap is set before it.
+  while (!harness.statuses.some((s) => s.hostId === id && s.progress === "up")) await new Promise((resolve) => setTimeout(resolve, 5));
+  const closed = new Promise((resolve) => proxy.child.once("close", resolve));
+  client.emit("error", new Error("handshake failed"));
+  assert.equal((await result).ok, false);
+  await closed;
+  assert.equal(api.getConnectionStatus(id).state, "error");
+  api.disconnectHost(id);
+}
+
+async function testHostEdit(api, harness) {
+  const id = "edited";
+  harness.hostOverrides[id] = { host: "old.example" };
+  // While dialling, the attempt to the old address stops and the same
+  // connection, which panes hold, uses the new one next.
+  const conn = await api.getConnection(id);
+  const before = harness.clients.length;
+  const stopped = observe(conn.ensure());
+  await waitForClientCount(harness, before + 1);
+  const edit = async (override) => {
+    const previous = await harness.getHost(id);
+    harness.hostOverrides[id] = override;
+    await api.applyHostEdit(id, previous);
+  };
+  await edit({ host: "new.example" });
+  assert.equal((await stopped).ok, false);
+  assert.equal(api.getConnectionStatus(id).state, "disconnected");
+  harness.onConnect = (client) => queueMicrotask(() => client.emit("ready"));
+  const client = await conn.ensure();
+  assert.equal(client.connectConfig.host, "new.example");
+
+  // An open client keeps its settings until it closes.
+  await edit({ host: "newer.example" });
+  assert.equal(api.getConnectionStatus(id).needsReconnect, true);
+  assert.equal(await conn.ensure(), client);
+  assert.equal(conn.host.host, "new.example");
+  client.emit("close");
+  assert.equal((await conn.ensure()).connectConfig.host, "newer.example");
+  assert.ok(!api.getConnectionStatus(id).needsReconnect);
+  assert.equal(conn.isDisposed, false);
+
+  // A saved password belongs to one machine and user.
+  const password = `password:${id}`;
+  assert.deepEqual(harness.deletedSecrets, [password, password], "a new address forgets it");
+  await edit({ host: "newer.example", identityFile: "/keys/other" });
+  assert.equal(harness.deletedSecrets.length, 2, "another key does not");
+  await edit({ host: "newer.example", username: "root" });
+  await edit({ host: "newer.example", username: "root", port: 2222 });
+  assert.equal(harness.deletedSecrets.length, 4, "nor does it follow to another user or port");
+
+  // Removed: the connection to the old address goes with the host, and the
+  // next one under this name starts without its password.
+  const open = await conn.ensure();
+  await api.forgetHost(id);
+  assert.equal(conn.isDisposed, true);
+  assert(open.endCalls >= 1, "removing a host closes its connection");
+  assert.equal(harness.deletedSecrets.length, 5, "and forgets its password");
+  harness.hostOverrides[id] = { host: "another.example" };
+  await api.applyHostEdit(id, null);
+  assert.equal(harness.deletedSecrets.length, 6, "one an earlier removal left behind is dropped when the name is used again");
+  assert.equal((await (await api.getConnection(id)).ensure()).connectConfig.host, "another.example");
+  harness.onConnect = null;
+  api.disconnectHost(id);
+}
+
 async function main() {
   const harness = createHarness();
   const api = await loadConnections(harness);
@@ -468,6 +550,8 @@ async function main() {
     await testProxyHost(api, harness);
     await testFreshKeyRetry(api, harness);
     await testQuietConnect(api, harness);
+    await testHostEdit(api, harness);
+    await testLateProxyLine(api, harness);
     harness.hostOverrides.tailnet = { tailscaleSsh: true, host: "dev.example.ts.net" };
     harness.onConnect = (client) => queueMicrotask(() => client.emit("ready"));
     const client = await (await api.getConnection("tailnet")).ensure();
