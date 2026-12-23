@@ -168,7 +168,7 @@ def rows(path, tail):
                 continue
             try:
                 row = json.loads(line.decode("utf-8"))
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if isinstance(row, dict):
                 yield row
@@ -266,10 +266,10 @@ def grok_summary(path, state):
         name = row.get("generated_title") or row.get("session_summary")
         if isinstance(name, str):
             state["name"] = name
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, RecursionError):
         state["here"] = False
 
-def scan(kind, sid, path, tail, each):
+def scan(kind, sid, path, tail, each, on_gap=None):
     """What one file says. Its "here" stays None when it names no session."""
     state = dict(id=sid, here=None, name=None, first=None, earlier=False)
     if kind == "grok":
@@ -278,6 +278,8 @@ def scan(kind, sid, path, tail, each):
     for row in rows(path, tail):
         if row is None:
             state["earlier"] = True
+            if on_gap:
+                on_gap()
             continue
         count += 1
         if state["here"] is None and count > 200:
@@ -383,7 +385,7 @@ def preview():
         def each(role, text):
             total[0] += 1
             last.append((role, text))
-        state = scan(kind, sid, path, 2 * 1024 * 1024, each)
+        state = scan(kind, sid, path, 2 * 1024 * 1024, each, last.clear)
         if not known and state["here"] is False:
             refuse()
         if not state["here"]:

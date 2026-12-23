@@ -3824,6 +3824,7 @@ export function useTerminalSession({
         ? { ...(extraEnv ?? {}), SPARK_NO_SHELL_INTEGRATION: "1" }
         : extraEnv;
       try {
+        const guestTicket = readOnlyRef.current || autorunFiredSessions.has(sessionId) ? undefined : guestSession;
         const spawnResult = await spawnOrSleep({
           id: sessionId,
           workspaceId,
@@ -3836,7 +3837,7 @@ export function useTerminalSession({
           machineAttachment,
           // Opened once. A pane that lost its PTY later attaches to the
           // agent still running on the guest instead.
-          guestSession: readOnlyRef.current || autorunFiredSessions.has(sessionId) ? undefined : guestSession,
+          guestSession: guestTicket,
           nativeCodexProfileId:
             agentSessionRef.current?.nativeCodexProfileId ??
             agentSession?.nativeCodexProfileId ??
@@ -3860,6 +3861,8 @@ export function useTerminalSession({
           // reattaching it must not overwrite the phone's measured PTY grid.
           preserveSizeOnAttach: externalSizeOwnerRef.current || undefined,
         });
+        // A workspace switch can unmount this pane while the guest consumes its ticket.
+        if (guestTicket && (spawnResult.startupCommandHandled || spawnResult.attached)) autorunFiredSessions.add(sessionId);
         if (disposed) {
           // The spawn attempt happened — consume the one-shot marker even
           // though this mount is already dead, so the next mount can't

@@ -253,6 +253,13 @@ async function main() {
     assert.equal(new Set([...first.rows, ...second.rows].map((row) => row.key)).size, 25);
     console.log("ok: pages are bounded and do not overlap");
 
+    pi(uuid(125), project, "[".repeat(1500) + "]".repeat(1500), said("user", "Before the gap"),
+      ...Array.from({ length: 32 }, () => ({ tool: "x".repeat(100_000) })), said("assistant", "Newest reply"));
+    const [gapped] = await search("before the gap");
+    const excerpt = await value(guest.preview("ws-1", gapped));
+    assert.equal(excerpt.earlier, true);
+    assert.deepEqual(excerpt.messages.map((m) => m.text), ["Newest reply"]);
+
     // Codex 0.157+ continues a long conversation in <session>_<segment> files.
     const codexSaid = (role, text) => ({
       type: "response_item", payload: { type: "message", role, content: [{ type: role === "user" ? "input_text" : "output_text", text }] },
