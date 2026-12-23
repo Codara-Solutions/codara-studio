@@ -334,7 +334,11 @@ async function branchTracking(root: string): Promise<Map<string, BranchTracking>
 
 export async function discoverRepos(
   state: AppState,
-  options: { withPullRequests?: (root: string) => Promise<RepoPullRequests | null> } = {},
+  options: {
+    withPullRequests?: (root: string) => Promise<RepoPullRequests | null>;
+    onlyRoots?: ReadonlySet<string>;
+    onlyPaths?: ReadonlySet<string>;
+  } = {},
 ): Promise<{ repos: RepoContext[]; errors: string[] }> {
   const byRoot = new Map<string, RepoContext>();
   const errors: string[] = [];
@@ -364,6 +368,7 @@ export async function discoverRepos(
     }
     const root = await canonicalPath(listing.mainPath);
     const key = pathKey(root);
+    if (options.onlyRoots && !options.onlyRoots.has(key)) continue;
     let repo = byRoot.get(key);
     if (!repo) {
       repo = {
@@ -381,7 +386,22 @@ export async function discoverRepos(
     }
     repo.workspaces.push(workspace);
   }
-  const repos = [...byRoot.values()];
+  // Keep the full registration list for linking nested workspaces. Only the
+  // selected repositories need tracking, merge targets and GitHub requests.
+  const repos: RepoContext[] = [];
+  for (const repo of byRoot.values()) {
+    if (options.onlyPaths) {
+      let selected = false;
+      for (const entry of repo.registrations) {
+        if (options.onlyPaths.has(pathKey(entry.path)) || options.onlyPaths.has(pathKey(await canonicalPath(entry.path)))) {
+          selected = true;
+          break;
+        }
+      }
+      if (!selected) continue;
+    }
+    repos.push(repo);
+  }
   await Promise.all(
     repos.map(async (repo) => {
       try {

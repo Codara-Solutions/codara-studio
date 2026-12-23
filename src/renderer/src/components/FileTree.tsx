@@ -437,6 +437,8 @@ export default function FileTree({
   // sender the watcher effect installs once the root is armed.
   const watchedDirsRef = useRef<string[]>([]);
   const scheduleWatchedDirsSyncRef = useRef<() => void>(() => undefined);
+  // Whether the load effect's own read of this root listed it.
+  const initialLoadRef = useRef<Promise<boolean>>(Promise.resolve(false));
   // The scroll offset this root had when the tree last unmounted, applied
   // once the list is on screen; and the open file the tree last scrolled to.
   const pendingScrollTopRef = useRef<number | null>(treeViewByRoot.get(cwd)?.scrollTop || null);
@@ -559,11 +561,12 @@ export default function FileTree({
     // their ref callbacks. A cached tree mounts its rows in the same commit as
     // this effect, after their refs ran, so clearing here would forget every
     // on-screen row and the marquee would select nothing.
-    void (async () => {
+    initialLoadRef.current = (async () => {
       if (next.loaded) {
-        // Paint the retained tree now; reconcile it in the background. The
-        // watcher effect below performs another safe reconciliation once the
-        // main-process watch root is armed, covering changes made while away.
+        // Paint the retained tree now; reconcile it in the background. For a
+        // local root the watcher effect below performs another safe
+        // reconciliation once the main-process watch root is armed, covering
+        // changes made while away.
         try {
           await reloadExpandedTreeInPlace(next);
           await openRememberedFolders(cwd, next, () => cancelled);
@@ -573,8 +576,9 @@ export default function FileTree({
           }
         } catch {
           // Keep the usable cached tree; the watcher/retry path can heal it.
+          return false;
         }
-        return;
+        return true;
       }
       // A freshly-created workspace can race the main-process read sandbox:
       // this effect runs before App finishes registering `cwd` as an allowed
@@ -582,7 +586,7 @@ export default function FileTree({
       // with a short bounded backoff so the panel self-heals once the root
       // lands in the allowlist a tick later, instead of sitting at "Loading…".
       const children = await loadDirWithRetry(cwd, () => cancelled);
-      if (cancelled || children === null) return;
+      if (cancelled || children === null) return false;
       // The watcher-arm reconciliation can finish before this initial read.
       // Preserve any directory nodes it already installed (including a folder
       // the user expanded meanwhile) instead of replacing them with closed
@@ -601,6 +605,7 @@ export default function FileTree({
       force((n) => n + 1);
       await openRememberedFolders(cwd, next, () => cancelled);
       if (!cancelled) force((n) => n + 1);
+      return true;
     })();
     return () => {
       cancelled = true;
@@ -704,6 +709,9 @@ export default function FileTree({
     // watcher has a warm-up window where early changes are missed, so this
     // makes the visible tree match on-disk state once watching is actually
     // live. Both steps bail if the cwd changed / the component unmounted.
+    // Nothing watches a remote root, so there is no arming gap to cover: the
+    // load effect's read is enough, and listing every open folder over SSH
+    // again only repeats it. It is read here only when that one failed.
     void (async () => {
       // `addWatchRoot` resolves to `undefined` on success; `callWithRetry`
       // returns `null` only when cancelled or every attempt failed, so test
@@ -716,6 +724,7 @@ export default function FileTree({
       armed = true;
       // The reconciling reload below re-lists every expanded folder anyway.
       await syncWatchedDirs(false);
+      if (!cancelled && isRemotePath(cwd) && (await initialLoadRef.current)) return;
       if (cancelled) return;
       try {
         await reloadExpandedTreeInPlace(rootRef.current);

@@ -135,6 +135,9 @@ export function findBinding(
   for (const binding of table) {
     if (!bindingMatches(binding, e)) continue;
     if (binding.customized) return binding;
+    // Ctrl+B is tmux's prefix and readline's backward-char. Keep Cmd+B on macOS.
+    if (binding.command.id === "sidebar.toggleLeft" && e.ctrlKey &&
+        (e.target as Element | null)?.closest?.(".xterm-helper-textarea")) continue;
     firstMatch ??= binding;
   }
   return firstMatch;

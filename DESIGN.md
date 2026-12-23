@@ -9,6 +9,14 @@ A list that can grow shows a summary by subject first: one line per thing it
 is about, where that stands now, and how many updates are behind it. The
 details open on a press, in place (the Catch-up panel's Finished is the model).
 
+## Capability Center
+
+Matrix, selected 23 December 2026. Borrow the compact tabs from the session
+picker. Keep the dialog as wide as Settings, with one column per agent in
+the same order for servers and skills. Show installed tools with a check,
+available tools with a plus, and keep row actions behind a disclosure.
+When the columns no longer fit, repeat the agent names beside the controls.
+
 ## Workspace views
 
 The tab strip + opens workspace views as tabs. A terminal's + splits that
@@ -1919,8 +1927,12 @@ closed an agent mid-turn without a word.
 Clean up confirm sit on the solid reading surface (`.fb-solid`: `--panel`,
 `--rule`, a deep shadow), never glass. The owner found the approval dialog
 unreadable over a busy terminal ("why is it so transparent!"): even the read
-tier of glass let the text behind show through. No new tokens; layout, text
-and buttons are unchanged.
+tier of glass let the text behind show through.
+
+Agent requests open in a compact panel at the top right. Leave the terminal
+active. Minimize keeps the selection, and Escape only minimizes when focus
+is inside the panel. On confirmation, fold the panel into a progress chip
+immediately. Keep the result available until the user dismisses it.
 
 **Rules:**
 

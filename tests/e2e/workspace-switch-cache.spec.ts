@@ -3,6 +3,7 @@ import { _electron as electron } from "playwright";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stubPanes } from "./fixtures/inert-panes";
 
 test("workspace switches retain the expanded Explorer and refresh it in the background", async () => {
   const root = await mkdtemp(join(tmpdir(), "codara-workspace-switch-cache-"));
@@ -60,13 +61,22 @@ test("workspace switches retain the expanded Explorer and refresh it in the back
 
     // The composer no longer indexes every file during the workspace switch.
     // Starting an @mention must still lazily build the index and show results.
-    const composer = page.locator(".composer-shell textarea");
+    await stubPanes(app);
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("agentCliUpdates:installed");
+      ipcMain.handle("agentCliUpdates:installed", () => ["codex"]);
+      ipcMain.removeHandler("paneChat:read");
+      ipcMain.handle("paneChat:read", () => ({
+        identity: "fixture", activity: null, refusal: null, state: "idle", messages: [],
+      }));
+    });
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    const launcher = page.getByRole("region", { name: "Start a session" });
+    await launcher.getByRole("button", { name: "Codex", exact: true }).click();
+    const composer = page.getByRole("textbox", { name: "Message Codex" });
     await composer.fill("@cached");
-    // The popover is portalled to document.body (AnchoredMenu) because the
-    // composer shell is a backdrop root, so it is NOT a descendant of
-    // .composer-shell. Match its own root class instead of the shell's.
-    const mentionMenu = page.locator(".spark-menu").filter({ hasText: "Files" });
-    await expect(mentionMenu.getByText("cached.ts", { exact: true })).toBeVisible();
+    const mentionMenu = page.getByRole("listbox", { name: "Project files" });
+    await expect(mentionMenu.getByRole("option", { name: /cached\.ts/ })).toBeVisible();
     await composer.fill("");
 
     await page.locator('[data-workspace-id="ws-b"]').dispatchEvent("click");

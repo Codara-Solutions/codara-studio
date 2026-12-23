@@ -82,6 +82,8 @@ process.env.HOME = FAKE_HOME;
 process.env.CODEX_HOME = path.join(FAKE_HOME, ".codex");
 process.env.GROK_HOME = path.join(FAKE_HOME, ".grok");
 process.env.CLAUDE_CONFIG_DIR = path.join(FAKE_HOME, ".claude");
+// Oh My Pi reads its folder from these, and discovery now looks there.
+for (const key of ["PI_CODING_AGENT_DIR", "PI_CONFIG_DIR", "PI_PROFILE", "OMP_PROFILE"]) delete process.env[key];
 // Codara's own server list is discovered first, and Codara exports
 // SPARK_HOME_DIR, so the real one would otherwise be read here.
 process.env.CODARA_HOME_DIR = path.join(FAKE_HOME, ".codarastudio");

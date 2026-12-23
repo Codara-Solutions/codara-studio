@@ -410,6 +410,38 @@ async function main() {
       assert.equal(byPath.get(openpr).blocked, null, "an open pull request may still be ticked explicitly");
       assert.equal(byPath.get(openpr).remote.offered, false);
     });
+    await check("targeted removal only checks remotes and pull requests in the selected repo", async () => {
+      const other = path.join(scratch, "other");
+      execFileSync("git", ["clone", "-q", origin, other]);
+      const selected = add("selected", "feature/selected");
+      const lookups = [];
+      const record = (fn) => async (root, ...args) => {
+        lookups.push(root);
+        return fn(root, ...args);
+      };
+      const scoped = {
+        ...deps,
+        cleanup: {
+          ...cleanup,
+          loadState: async () => {
+            const state = await cleanup.loadState();
+            state.workspaces.push({ id: "ws-other", name: "other", cwd: other, workers: [] });
+            return state;
+          },
+          pullRequests: record(cleanup.pullRequests),
+        },
+        freshPullRequests: record(cleanup.pullRequests),
+        remote: { ...deps.remote, heads: record(deps.remote.heads) },
+      };
+      const result = await tool.removeForAgent(scoped, { items: [{ path: selected }] }, context, async (request) => ({
+        id: request.id,
+        approved: true,
+        items: [{ repoRoot: repo, path: selected, remove: true, deleteRemoteBranch: false }],
+        deleteMergedBranches: false,
+      }));
+      assert.equal(result.removed.length, 1);
+      assert.deepEqual([...new Set(lookups)], [repo]);
+    });
     await check("unticked items stay, unsaved and busy ones are never removed, and an unoffered remote is never deleted", async () => {
       h.heads = null;
       const result = await tool.removeForAgent(
