@@ -15,7 +15,20 @@ import { REMOTE_TMUX_SOCKET } from "./remote-agents";
 
 const MARK = "@@codara-probe:";
 
-const SCRIPT = [
+// A pane is an interactive login shell, and an agent starts from the PATH its
+// startup files leave (nvm, Bun and npm prefixes are often set in ~/.bashrc or
+// ~/.zshrc, which `sh -l` never reads). So that shell is asked for its PATH.
+// It runs the user's startup files: stdin is closed and it is killed after
+// 4 seconds, and the caller passes the answer back to later probes. Without an
+// answer the login sh's own PATH stands.
+const PATH_MARK = "@@codara-path";
+const ASK_SHELL_PATH = [
+  `limit() { if command -v timeout >/dev/null 2>&1; then timeout -s KILL 4 "$@"; else perl -e "alarm 4; exec @ARGV" "$@"; fi; }`,
+  `p=; if [ -n "$SHELL" ]; then p=$(limit "$SHELL" -ilc "echo ${PATH_MARK}; printenv PATH" </dev/null 2>/dev/null | sed -n "/${PATH_MARK}$/{n;p;q;}"); fi`,
+  `echo "${MARK}path $p"`,
+].join("; ");
+
+const script = (shellPath: string | null) => [
   `echo "${MARK}os $(uname -s 2>/dev/null) $(uname -m 2>/dev/null)"`,
   `echo "${MARK}nproc $(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null)"`,
   `if [ -r /proc/stat ]; then echo "${MARK}stat"; head -n 1 /proc/stat; fi`,
@@ -24,7 +37,8 @@ const SCRIPT = [
   `for f in cpu.max memory.max memory.current memory.stat cpu.stat; do if [ -r "/sys/fs/cgroup/$f" ]; then echo "${MARK}cgroup $f"; cat "/sys/fs/cgroup/$f"; fi; done`,
   `if [ "$(uname -s)" = Darwin ]; then echo "${MARK}memsize $(sysctl -n hw.memsize 2>/dev/null)"; echo "${MARK}vmstat"; vm_stat 2>/dev/null; echo "${MARK}pscpu $(ps -A -o %cpu= 2>/dev/null | awk '{s+=$1} END {print s+0}')"; fi`,
   `echo "${MARK}df"; df -Pk "$HOME" 2>/dev/null | tail -n 1`,
-  `echo "${MARK}clis$(for c in ${MACHINE_CLIS.join(" ")}; do command -v "$c" >/dev/null 2>&1 && printf " %s" "$c"; done)"`,
+  shellPath === null ? ASK_SHELL_PATH : `p="${shellPath}"`,
+  `echo "${MARK}clis$(PATH="\${p:-$PATH}"; for c in ${MACHINE_CLIS.join(" ")}; do command -v "$c" >/dev/null 2>&1 && printf " %s" "$c"; done)"`,
   // Only test presence. Never invoke a provider, read its login file or print its keys.
   `printf '${MARK}login'; [ -s "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json" ] || [ -n "\${ANTHROPIC_API_KEY:+set}\${CLAUDE_CODE_OAUTH_TOKEN:+set}" ] && printf ' claude'`,
   `[ -s "\${CODEX_HOME:-$HOME/.codex}/auth.json" ] || [ -n "\${OPENAI_API_KEY:+set}" ] && printf ' codex'`,
@@ -34,9 +48,18 @@ const SCRIPT = [
   `echo "${MARK}end"`,
 ].join("; ");
 
-/** The command a connection runs: a login shell, so PATH is the one agents get. */
-export function buildMachineProbe(): string {
-  return `sh -lc '${SCRIPT.replace(/'/g, "'\\''")}'`;
+/** A PATH that can go back into a double-quoted string as it is. */
+export function reusableShellPath(path: string | null): path is string {
+  return path !== null && !/["'`$\\\x00-\x1f\x7f]/.test(path);
+}
+
+/**
+ * The command a connection runs. `shellPath` is the PATH an earlier probe of
+ * this machine read; null asks the user's shell for it.
+ */
+export function buildMachineProbe(shellPath: string | null = null): string {
+  const known = reusableShellPath(shellPath) ? shellPath : null;
+  return `sh -lc '${script(known).replace(/'/g, "'\\''")}'`;
 }
 
 /** What one probe read, before the CPU share (which needs two readings). */
@@ -57,6 +80,8 @@ export interface MachineProbeReading {
   diskFreeBytes: number | null;
   load1: number | null;
   clis: MachineCli[];
+  /** PATH of the user's shell; empty when it gave none, null when not asked. */
+  shellPath: string | null;
   loginHints: MachineCli[];
   sessions: Omit<MachineAgentSession, "attached" | "paneId">[];
   /** False when the probe's last line never arrived (cut short). */
@@ -170,6 +195,7 @@ export function parseMachineProbe(output: string): MachineProbeReading {
     diskFreeBytes,
     load1,
     clis: cliList("clis"),
+    shellPath: sections.get("path")?.arg ?? null,
     loginHints: cliList("login"),
     sessions,
     complete: sections.has("end"),

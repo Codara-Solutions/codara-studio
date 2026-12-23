@@ -1,4 +1,4 @@
-import type { MachineCli, MachineFolder, MachineRow } from "@shared/machines";
+import { agentBinary as binary, type MachineFolder, type MachineRow } from "@shared/machines";
 import type { AgentCliToolId } from "@shared/agent-cli-updates";
 import { isRemotePath, makeRemotePath, parseRemotePath } from "@shared/remote";
 
@@ -10,7 +10,6 @@ interface WhereChoice {
 
 export const machineId = (cwd: string) => parseRemotePath(cwd)?.hostId ?? null;
 export const machinePath = (cwd: string) => parseRemotePath(cwd)?.path ?? cwd;
-export const binary = (tool: AgentCliToolId): MachineCli => tool === "antigravity" ? "agy" : tool;
 
 export function whereChoicesFrom(
   hosts: readonly { id: string }[],

@@ -93,7 +93,7 @@ import { workerFeedApi } from "./areas/worker-feed";
 import { portsApi } from "./areas/ports";
 import { shareApi } from "./areas/share";
 import type { SshKeyImportResult, SshKeyInfo } from "@shared/ssh-keys";
-import type { MachineAttachment, MachineFolder, MachinesSnapshot } from "@shared/machines";
+import type { MachineAgentTools, MachineAttachment, MachineFolder, MachinesSnapshot } from "@shared/machines";
 import type { UsageSummary, UsageSummaryInput } from "@shared/usage-analytics";
 import type { UsageForecastReport } from "@shared/usage-forecast";
 import type {
@@ -1550,6 +1550,9 @@ const api = {
   // The Machines page: this computer and SSH hosts, their load and agents.
   machines: {
     snapshot: (): Promise<MachinesSnapshot> => ipcRenderer.invoke("machines:snapshot"),
+    /** The agents installed on a connected SSH host. Never opens a connection. */
+    tools: (hostId: string, refresh?: boolean): Promise<MachineAgentTools> =>
+      ipcRenderer.invoke("machines:tools", hostId, refresh),
     inspect: (cwd: string): Promise<MachineFolder> => ipcRenderer.invoke("machines:inspect", cwd),
     stopSession: (hostId: string, sessionName: string): Promise<boolean> =>
       ipcRenderer.invoke("machines:stopSession", { hostId, sessionName }),
