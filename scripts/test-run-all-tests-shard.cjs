@@ -81,6 +81,22 @@ check("every listed slow suite is a pool suite of this repo", () => {
   }
 });
 
+check("Linux matrix runs each suite exactly once, including serial suites", () => {
+  const ci = yaml.load(fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", "ci-linux.yml"), "utf8"));
+  const { strategy, steps } = ci.jobs.linux;
+  const units = steps.find((step) => step.run === "npm test");
+  assert.equal(units.if, "matrix.part == 'pool' || matrix.part == 'serial'");
+  assert.equal(units.env.CODARA_TEST_PART, "${{ matrix.part }}");
+  assert.equal(units.env.CODARA_TEST_SHARD, "${{ matrix.shard }}");
+  const all = listTests(null);
+  const selected = strategy.matrix.include.flatMap(({ part, shard }) => {
+    if (part !== "pool" && part !== "serial") return [];
+    if (part === "serial") assert.equal(shard, undefined);
+    return selectShard(selectPart(all, part), shardFromEnv({ CODARA_TEST_SHARD: shard }));
+  });
+  assert.deepEqual(selected.sort(), [...all].sort());
+});
+
 check("CI's shards get about the same listed seconds", () => {
   // As many shards as the workflow's matrix runs, so the two cannot drift.
   const ci = yaml.load(fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", "ci.yml"), "utf8"));
