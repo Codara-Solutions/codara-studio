@@ -23,6 +23,7 @@ const FAILURE: Record<GuestSessionFailure, string> = {
   failed: "Could not read past sessions on this SSH host.",
   busy: "The agent may still be running or the transcript changed recently. Close the agent and refresh in two minutes.",
   linked: "Another session refers to this transcript. It was kept.",
+  unreadable: "Another transcript in this folder could not be read, so Studio cannot tell whether it refers to this one. It was kept.",
   unknown: "The SSH host did not confirm deletion. Refresh to check before trying again.",
 };
 

@@ -33,7 +33,7 @@ export interface GuestSessionPreview {
   earlier: boolean;
 }
 
-export type GuestSessionFailure = "offline" | "python" | "gone" | "failed" | "busy" | "linked" | "unknown";
+export type GuestSessionFailure = "offline" | "python" | "gone" | "failed" | "busy" | "linked" | "unreadable" | "unknown";
 export type GuestSessionResult<T> = { ok: true; value: T } | { ok: false; reason: GuestSessionFailure };
 
 export const GUEST_SESSION_PAGE = 20;

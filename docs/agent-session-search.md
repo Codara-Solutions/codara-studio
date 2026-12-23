@@ -138,9 +138,10 @@ On Linux, **Delete** can remove a Pi or Oh My Pi transcript from its standard
 private session folder. Close that agent on the host first, including detached
 terminals. Studio checks the file again after you confirm. It refuses changed,
 linked, locked or recently written files and transcripts referenced by another
-session in the same folder. If the connection drops, refresh to check the
-result. Studio never retries a deletion automatically. Project files, backups
-and other copies stay on the host.
+session in the same folder. It also refuses while another transcript in that
+folder is damaged, because that one could refer to the file. If the connection
+drops, refresh to check the result. Studio never retries a deletion
+automatically. Project files, backups and other copies stay on the host.
 
 ## Finding a session on this computer
 

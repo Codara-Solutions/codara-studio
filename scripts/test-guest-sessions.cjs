@@ -9,6 +9,8 @@
 //     the workspace's own folder, and reads never write on the guest
 //   - only an unchanged, closed, unlinked Pi or Oh My Pi transcript on the
 //     original host can be removed, and an uncertain result is not retried
+//   - a folder writable by the user's private group alone still counts as
+//     private, and a process that hides its open files blocks no delete
 //   - links, other folders, subagents and pages out of range are left out
 //   - the search text never appears in a command line, and no session id or
 //     guest path reaches the renderer
@@ -115,7 +117,13 @@ async function main() {
   let connected = true;
   let after = () => {};
   let fake = null;
+  let accounts = "";
   let now = 1000;
+  // Stands in front of the guest's Python so a test can choose its accounts.
+  const bin = path.join(home, "bin");
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, "python3"),
+    '#!/bin/sh\nPATH="${PATH#*:}"\nexec python3 "$1" "$2" "$3" "$FAKE_ACCOUNTS\n$4"\n', { mode: 0o755 });
   const conn = {
     host: { id: "one" },
     verifiedHostKey: "key-1",
@@ -124,7 +132,9 @@ async function main() {
       assert.ok(opts.quiet && opts.stillAttached());
       if (fake) return Promise.resolve(fake);
       return new Promise((resolve) => {
-        const child = spawn("sh", ["-c", command], { cwd: home, env: { HOME: home, PATH: process.env.PATH, LC_ALL: "C" } });
+        const child = spawn("sh", ["-c", command], { cwd: home, env: {
+          HOME: home, PATH: `${bin}:${process.env.PATH}`, LC_ALL: "C", FAKE_ACCOUNTS: accounts,
+        } });
         let stdout = "";
         let stderr = "";
         child.stdout.on("data", (data) => { stdout += data; });
@@ -335,8 +345,60 @@ async function main() {
       now += 121_000;
       console.log("ok: wrong host, workspace, stale version, links, forks and active transcripts are refused");
 
+      // Ubuntu's umask 002 makes Pi's folder group-writable. That is private
+      // only while the user is the group's one member.
+      const bucket = path.dirname(file);
+      const account = (members, others, group = "dev") => `import grp, os, pwd, types
+me = types.SimpleNamespace(pw_name="dev", pw_uid=os.geteuid(), pw_gid=os.getegid())
+pwd.getpwuid = lambda uid: me
+pwd.getpwall = lambda: [me] + [types.SimpleNamespace(pw_name="eve", pw_uid=me.pw_uid + 1, pw_gid=me.pw_gid)] * ${others}
+grp.getgrgid = lambda gid: types.SimpleNamespace(gr_name="${group}", gr_mem=${JSON.stringify(members)})
+`;
+      const offered = async () => Boolean((await filtered(["pi"], "remove me"))[0].deleteTicket);
+      fs.chmodSync(bucket, 0o775);
+      for (const [members, others, group] of [[["dev", "eve"], 0], [[], 1], [[], 0, "users"]]) {
+        accounts = account(members, others, group);
+        assert.equal(await offered(), false, "a shared group is not private");
+      }
+      accounts = account([], 0);
+      fs.chmodSync(bucket, 0o777);
+      assert.equal(await offered(), false);
+      fs.chmodSync(bucket, 0o775);
+      const acl = accounts;
+      accounts += 'os.listxattr = lambda target: ["system.posix_acl_access"]\n';
+      assert.equal(await offered(), false, "an ACL can let others in behind the group bits");
+      accounts = acl;
+      const shared = await selected();
+      accounts = account(["eve"], 0);
+      await deny(shared);
+      accounts = acl;
+
+      // Another session cut short by a crash could be a fork of this one.
+      const broken = file.replace(uuid(11), uuid(13));
+      fs.writeFileSync(broken, "");
+      await deny(await selected(), "unreadable");
+      fs.writeFileSync(broken, '{"type":"sess');
+      await deny(await selected(), "unreadable");
+      fs.unlinkSync(broken);
+
+      // sshd serves each request from a process of the user whose open files
+      // the kernel hides, as it does for any non-dumpable process.
+      const hide = "import ctypes, sys; ctypes.CDLL(None).prctl(4, 0); print(1, flush=True); sys.stdin.read()";
+      const hidden = async (argv0, run) => {
+        const proc = spawn("python3", ["-c", hide], { argv0, stdio: ["pipe", "pipe", "inherit"] });
+        await once(proc.stdout, "data");
+        try {
+          if (process.geteuid() !== 0) assert.throws(() => fs.readdirSync(`/proc/${proc.pid}/fd`), { code: "EACCES" });
+          await run();
+        } finally {
+          proc.stdin.end();
+          await once(proc, "close");
+        }
+      };
+      await hidden("pi", async () => deny(await selected(), "busy"));
       const ready = await selected();
-      assert.equal(await value(guest.remove("ws-1", { ...ready, path: other })), true);
+      await hidden("sshd: dev@notty", async () => assert.equal(await value(guest.remove("ws-1", { ...ready, path: other })), true));
+      accounts = "";
       assert.ok(!fs.existsSync(file) && fs.existsSync(other));
       await refused(guest.remove("ws-1", ready), "gone");
       const ompFile = omp("omp13", project, said("user", "Disposable"));

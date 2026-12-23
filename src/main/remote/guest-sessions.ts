@@ -156,6 +156,7 @@ export function createGuestSessions(deps: GuestSessionDeps) {
       if (result.code === 3) throw new Refused("gone");
       if (result.code === 4) throw new Refused("busy");
       if (result.code === 5) throw new Refused("linked");
+      if (result.code === 6) throw new Refused("unreadable");
       const at = result.stdout.lastIndexOf(MARK);
       if (result.code !== 0 || at < 0) throw new Refused("failed");
       const answer: unknown = JSON.parse(result.stdout.slice(at + MARK.length));
@@ -229,7 +230,7 @@ export function createGuestSessions(deps: GuestSessionDeps) {
         return true;
       } catch (error) {
         // A dropped reply could mean the unlink succeeded. Never replay it.
-        if (error instanceof Refused && ["gone", "busy", "linked", "python"].includes(error.reason)) throw error;
+        if (error instanceof Refused && ["gone", "busy", "linked", "unreadable", "python"].includes(error.reason)) throw error;
         throw new Refused("unknown");
       } finally {
         removing.delete(key);

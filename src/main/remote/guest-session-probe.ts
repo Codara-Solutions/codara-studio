@@ -416,6 +416,34 @@ def stamp(path, info):
         info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_nlink]
     return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
 
+def own_group():
+    """The user's private group, or None when anyone else may be in it."""
+    import grp, pwd
+    try:
+        me = pwd.getpwuid(os.geteuid())
+        group = grp.getgrgid(me.pw_gid)
+        # A directory service may not list its other users. The shared name
+        # still tells a private group from one like "users".
+        if group.gr_name == me.pw_name and set(group.gr_mem) <= {me.pw_name} and all(
+                user.pw_uid == me.pw_uid for user in pwd.getpwall() if user.pw_gid == me.pw_gid):
+            return me.pw_gid
+    except (KeyError, OSError):
+        pass
+    return None
+
+def is_private(target, info):
+    global private_gid
+    if info.st_uid != os.geteuid() or info.st_mode & 0o002:
+        return False
+    if not info.st_mode & 0o020:
+        return True
+    if private_gid is False:
+        private_gid = own_group()
+    # With an ACL the group bits stand for everyone it names.
+    return info.st_gid == private_gid and "system.posix_acl_access" not in os.listxattr(target)
+
+private_gid = False
+
 def delete_version(kind, sid, path):
     if kind not in ("pi", "omp") or sys.platform != "linux" or not os.path.isdir("/proc/self/fd"):
         return None
@@ -425,8 +453,7 @@ def delete_version(kind, sid, path):
             r"\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z_" + re.escape(sid) + r"\.jsonl", name):
         return None
     try:
-        bucket = os.lstat(folder)
-        if bucket.st_uid != os.geteuid() or bucket.st_mode & 0o022:
+        if not is_private(folder, os.lstat(folder)):
             return None
         info = os.lstat(path)
         if stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1:
@@ -437,7 +464,9 @@ def delete_version(kind, sid, path):
 
 def check_closed(kind, path):
     # An idle CLI need not hold the file open. Refuse even a detached agent
-    # without a session id in its arguments. An unreadable check fails closed.
+    # without a session id in its arguments. An unreadable check fails closed,
+    # except for the open files of a process already known by name not to be
+    # the agent: the kernel hides them for the sshd serving this very request.
     with os.scandir("/proc") as processes:
         for proc in processes:
             if not proc.name.isdigit() or int(proc.name) == os.getpid():
@@ -452,13 +481,16 @@ def check_closed(kind, path):
                 if any(os.path.basename(n) == kind or
                         ("pi-coding-agent/" if kind == "pi" else "oh-my-pi/") in n for n in names):
                     os._exit(4)
-                with os.scandir(proc.path + "/fd") as handles:
-                    for handle in handles:
-                        try:
-                            if os.readlink(handle.path) == path:
-                                os._exit(4)
-                        except FileNotFoundError:
-                            pass
+                try:
+                    with os.scandir(proc.path + "/fd") as handles:
+                        for handle in handles:
+                            try:
+                                if os.readlink(handle.path) == path:
+                                    os._exit(4)
+                            except FileNotFoundError:
+                                pass
+                except PermissionError:
+                    pass
             except (FileNotFoundError, ProcessLookupError):
                 pass
 
@@ -469,7 +501,7 @@ def header(f):
             return data
         if not isinstance(data, dict) or data.get("type") != "title":
             break
-    refuse()
+    raise ValueError("no session header")
 
 def remove():
     same, (_, kind, sid, paths) = chosen()
@@ -485,8 +517,7 @@ def remove():
         parent = directory
         directory = os.open(part, flags, dir_fd=parent)
         os.close(parent)
-    info = os.fstat(directory)
-    if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+    if not is_private(directory, os.fstat(directory)):
         refuse()
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     with os.fdopen(fd, "rb") as selected:
@@ -503,13 +534,16 @@ def remove():
                 continue
             if other.startswith(sid) or time.monotonic() > deadline:
                 refuse()
-            sibling, _ = opened(files[0])
-            with sibling:
-                child = header(sibling)
-                for field in ("parentSession", "parentSessionId", "forkedFrom"):
-                    parent = child.get(field)
-                    if parent and (not isinstance(parent, str) or parent == sid or os.path.basename(parent) == name):
-                        os._exit(5)
+            try:
+                sibling, _ = opened(files[0])
+                with sibling:
+                    child = header(sibling)
+            except (OSError, ValueError, RecursionError):
+                os._exit(6)
+            for field in ("parentSession", "parentSessionId", "forkedFrom"):
+                parent = child.get(field)
+                if parent and (not isinstance(parent, str) or parent == sid or os.path.basename(parent) == name):
+                    os._exit(5)
         check_closed(kind, path)
         try:
             os.stat(name + ".lock", dir_fd=directory, follow_symlinks=False)
