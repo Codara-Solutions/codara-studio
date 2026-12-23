@@ -2,11 +2,12 @@ import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import type { FsEntry, GitFileStatus, GitStatus } from "@shared/types";
 import { statusColor, statusGlyph } from "./git/git-ui";
-import { ChevronIcon, CloseIcon } from "./icons";
+import { ChevronIcon, CloseIcon, ExternalLinkIcon } from "./icons";
 import type { ProjectDocuments } from "@shared/project-catalog";
 import { WorkspaceIconGlyph } from "./workspace-icons";
 import FileNodeIcon from "./file-icons/LazyFileNodeIcon";
 import { InlineInput } from "./file-icons/InlineInput";
+import { TerminalLinkMenu, type TerminalLinkMenuRequest } from "./Terminal/TerminalLinkMenu";
 import { basename, dirname } from "../path-utils";
 import { unwrapIpcError } from "../lib/ipc-error";
 import { pathToFileUrl } from "../lib/pathToFileUrl";
@@ -308,6 +309,7 @@ interface FileContextMenu {
   x: number;
   y: number;
   entry: FsEntry;
+  documentLink?: TerminalLinkMenuRequest;
 }
 
 interface PendingCreate {
@@ -2229,6 +2231,18 @@ export default function FileTree({
         </>
       )}
       {contextMenu && (() => {
+        if (contextMenu.documentLink) {
+          return (
+            <TerminalLinkMenu
+              request={contextMenu.documentLink}
+              zIndex={100}
+              onClose={(refocus) => {
+                setContextMenu(null);
+                if (refocus) focusTree();
+              }}
+            />
+          );
+        }
         // The attached folder's own row: "Delete" becomes "Remove from
         // workspace" (drops the reference, never touches disk) and renaming
         // the root is disallowed — same restriction the primary workspace
@@ -2310,6 +2324,7 @@ export default function FileTree({
               : null
           }
           revealLabel={isPreviewFile(contextMenu.entry) ? "Open in Browser" : REVEAL_IN_OS_LABEL}
+          onOpenDocument={(documentLink) => setContextMenu({ ...contextMenu, documentLink })}
           onOpenChanges={
             onOpenChanges &&
             contextMenuEntries.length === 1 &&
@@ -3216,6 +3231,7 @@ function FileMenu({
   onRename,
   onReveal,
   revealLabel,
+  onOpenDocument,
   onOpenChanges,
   onCopy,
   onCut,
@@ -3238,6 +3254,7 @@ function FileMenu({
   onRename: (() => void) | null;
   onReveal: (() => void) | null;
   revealLabel: string;
+  onOpenDocument: (request: TerminalLinkMenuRequest) => void;
   onOpenChanges: (() => void) | null;
   onCopy: () => void;
   onCut: (() => void) | null;
@@ -3261,6 +3278,17 @@ function FileMenu({
   const x = Math.min(menu.x, window.innerWidth - 236);
   const y = Math.min(menu.y, window.innerHeight - 8 - menuHeight);
   const multiple = entries.length > 1;
+  // Keep the menu interactive while a mounted folder resolves. A late
+  // response belongs only to the menu that requested it.
+  const [link, setLink] = useState<{ menu: FileContextMenu; url: string } | null>(null);
+  useEffect(() => {
+    if (multiple || isRemotePath(menu.entry.path)) return;
+    let active = true;
+    void window.spark.projects.documentLink?.(menu.entry.path).then((url) => {
+      if (active && url) setLink({ menu, url });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [menu, multiple]);
   const headerTitle = multiple
     ? `${entries.length} ${entries.some((entry) => entry.isDir) ? "items" : "files"} selected`
     : menu.entry.name;
@@ -3291,7 +3319,7 @@ function FileMenu({
           gridTemplateColumns: "22px minmax(0, 1fr)",
           gap: 8,
           alignItems: "center",
-          padding: "8px 8px 10px",
+          padding: "4px 8px 5px",
           borderBottom: "1px solid var(--rule)",
           marginBottom: 4,
         }}
@@ -3314,9 +3342,39 @@ function FileMenu({
           >
             {headerTitle}
           </span>
-          <span style={{ color: "var(--muted)", fontSize: 9 }}>
-            {headerMeta}
-          </span>
+          {/* A late lookup must never move a command under the pointer. */}
+          <div style={{ height: 20, display: "flex", alignItems: "center" }}>
+            {!multiple && link?.menu === menu ? (
+              <button
+                type="button"
+                role="menuitem"
+                aria-haspopup="menu"
+                tabIndex={-1}
+                onClick={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  onOpenDocument({ url: link.url, x: rect.left, y: rect.bottom });
+                }}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  height: "100%",
+                  padding: "0 6px",
+                  border: "none",
+                  borderRadius: 4,
+                  background: "color-mix(in oklch, var(--accent) 12%, transparent)",
+                  color: "var(--accent-text)",
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Open in SharePoint <ExternalLinkIcon size={11} />
+              </button>
+            ) : (
+              <span style={{ color: "var(--muted)", fontSize: 9 }}>{headerMeta}</span>
+            )}
+          </div>
         </div>
       </div>
       {runPlan && (

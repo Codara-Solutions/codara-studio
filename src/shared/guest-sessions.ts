@@ -12,6 +12,8 @@ export interface GuestSessionRef {
 }
 
 export interface GuestSessionRow extends GuestSessionRef {
+  /** One attempt to remove this exact version on the host that listed it. */
+  deleteTicket?: string;
   title: string;
   /** The matching text of a search, else null. */
   snippet: string | null;
@@ -31,7 +33,7 @@ export interface GuestSessionPreview {
   earlier: boolean;
 }
 
-export type GuestSessionFailure = "offline" | "python" | "gone" | "failed";
+export type GuestSessionFailure = "offline" | "python" | "gone" | "failed" | "busy" | "linked" | "unreadable" | "unknown";
 export type GuestSessionResult<T> = { ok: true; value: T } | { ok: false; reason: GuestSessionFailure };
 
 export const GUEST_SESSION_PAGE = 20;

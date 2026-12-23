@@ -23,12 +23,13 @@ for (const file of files) {
   if (!file.startsWith(dir + "/")) continue;
   const [name, ...rest] = file.slice(dir.length + 1).split("/");
   if (!name) continue;
-  seen.set(name, { name, path: dir + "/" + name, isDir: rest.length > 0 });
+  seen.set(name, { name, path: dir + "/" + name, isDir: rest.length > 0, ext: name.split(".").pop() });
 }
 return [...seen.values()].sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
 };
 const log = (...call) => window.__log.push(call);
 window.__log = [];
+window.addEventListener("spark:open-browser-url", (event) => log("codara", event.detail.url));
 const listeners = new Set();
 // A file deleted outside the app, reported as the disk watcher does.
 window.__vanish = (path) => {
@@ -36,6 +37,10 @@ files.delete(path);
 for (const listener of listeners) listener({ root: "/w", dirs: [path.slice(0, path.lastIndexOf("/"))] });
 };
 window.spark = {
+projects: { documentLink: async () => null },
+openExternal: async (url) => log("link", url),
+openInSystemBrowser: async (url) => log("system", url),
+openInNewPreview: async (url) => log("preview", url),
 fs: {
   list: async (dir) => list(dir),
   addWatchRoot: async () => {},
@@ -63,6 +68,7 @@ fs: {
   getPathForFile: (file) => file.name.replaceAll("|", "/"),
 },
 clipboard: {
+  writeText: async (text) => log("copy", text),
   writeFilePaths: async (paths) => { log("clip", ...paths); return true; },
   readFilePaths: async () => [],
 },
@@ -218,6 +224,109 @@ keyboardTests(HARNESS, false, async (run) => {
       await t.at("/w/three.txt");
     });
   }
+
+  await scenario("SharePoint always offers both browsers and Copy link alongside local actions",
+    [...SMALL, "/w/docs/plan.docx", "/w/docs/preview.html"], async (t) => {
+      const base = "https://example.sharepoint.com/sites/Design/Library/";
+      await t.page.evaluate((base) => {
+        window.spark.projects.documentLink = async (path) => {
+          if (path === "/ext" || path === "/w/docs") return base;
+          if (path === "/w/docs/plan.docx") return base + "plan.docx?web=1";
+          if (path === "/w/docs/preview.html") return base + "preview.html";
+          return null;
+        };
+      }, base);
+      const share = t.item("Open in SharePoint");
+      const menuFor = (path) => t.row(path).click({ button: "right" });
+      const chooseBrowser = async (path) => {
+        await menuFor(path);
+        await share.click();
+        await t.page.getByRole("menu", { name: "Link actions" }).waitFor();
+        assert.deepEqual(await t.menu.getByRole("menuitem").allTextContents(),
+          ["Open in Codara browser", "Open in default browser", "Copy link"]);
+        assert.deepEqual(await t.log(), [], "the chooser never opens a browser by itself");
+      };
+      await chooseBrowser("/ext");
+      await t.item("Open in Codara browser").click();
+      assert.deepEqual(await t.log(), [["codara", base]]);
+      await menuFor("/w/docs");
+      await share.waitFor();
+      await t.page.getByRole("menuitem", { name: /^Reveal in / }).click();
+      assert.deepEqual(await t.log(), [["reveal", "/w/docs"]]);
+      await t.row("/w/docs").click();
+      const plan = "/w/docs/plan.docx";
+      await chooseBrowser(plan);
+      await t.press("Escape");
+      await t.menu.waitFor({ state: "detached" });
+      await t.at(plan);
+      assert.deepEqual(await t.log(), []);
+      await chooseBrowser(plan);
+      await t.item("Open in default browser").click();
+      await t.at(plan);
+      assert.deepEqual(await t.log(), [["system", base + "plan.docx?web=1"]]);
+      await chooseBrowser(plan);
+      await t.press("End", "Enter");
+      await t.at(plan);
+      assert.deepEqual(await t.log(), [["copy", base + "plan.docx?web=1"]]);
+      await menuFor("/w/docs/preview.html");
+      await share.waitFor();
+      await t.item("Open in Browser").click();
+      assert.deepEqual(await t.log(), [["preview", "file:///w/docs/preview.html"]]);
+      await menuFor("/w/docs/guide.md");
+      await t.menu.waitFor();
+      assert.equal(await share.count(), 0);
+    });
+
+  await scenario("a late SharePoint action leaves a bottom-clamped menu and its focus in place", SMALL, async (t) => {
+    const url = "https://example.sharepoint.com/docs/";
+    await t.page.evaluate(() => {
+      window.spark.projects.documentLink = () => new Promise((resolve) => { window.finishLookup = resolve; });
+    });
+    await t.row("/w/docs").evaluate((row) => {
+      row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 50, clientY: innerHeight - 1 }));
+    });
+    await t.page.waitForFunction(() => !!window.finishLookup);
+    const positions = () => t.menu.evaluate((menu) =>
+      [menu, ...menu.querySelectorAll('[role="menuitem"]')]
+        .filter((element) => element.textContent.trim() !== "Open in SharePoint")
+        .map((element) => element.getBoundingClientRect().toJSON()),
+    );
+    const before = await positions();
+    assert.ok(Math.abs(before[0].bottom - t.page.viewportSize().height + 8) <= 1, JSON.stringify(before[0]));
+    assert.equal(await t.focusLabel(), "New File");
+    await t.page.evaluate((url) => window.finishLookup(url), url);
+    await t.item("Open in SharePoint").waitFor();
+    assert.deepEqual(await positions(), before);
+    assert.equal(await t.focusLabel(), "New File");
+    await t.press("ArrowUp");
+    assert.ok(await t.item("Open in SharePoint").evaluate((item) => item === document.activeElement));
+    await t.page.keyboard.down("Enter");
+    await t.item("Open in Codara browser").waitFor();
+    assert.equal(await t.focusLabel(), "Open in Codara browser");
+    await t.page.keyboard.down("Enter");
+    await t.page.keyboard.up("Enter");
+    assert.deepEqual(await t.log(), [], "holding Enter cannot choose a browser");
+    await t.press("ArrowDown", "Enter");
+    await t.at("/w/docs");
+    assert.deepEqual(await t.log(), [["system", url]]);
+  });
+
+  await scenario("a slow document lookup cannot add a link to another row", SMALL, async (t) => {
+    await t.page.evaluate(() => {
+      window.spark.projects.documentLink = async (path) => path === "/w/docs"
+        ? new Promise((resolve) => { window.finishLookup = resolve; }) : null;
+    });
+    await t.enter();
+    await t.press("ContextMenu");
+    await t.page.waitForFunction(() => !!window.finishLookup);
+    await t.press("Escape", "ArrowDown", "ContextMenu");
+    await t.page.getByRole("menu", { name: "Actions for src" }).waitFor();
+    await t.page.evaluate(() => {
+      window.finishLookup("https://example.sharepoint.com/docs/");
+      return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    });
+    assert.equal(await t.item("Open in SharePoint").count(), 0);
+  });
 
   await scenario("with no current row the menu is the root's", SMALL, async (t) => {
     await t.enter();

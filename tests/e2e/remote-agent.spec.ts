@@ -144,6 +144,7 @@ test("past sessions are searched, previewed and resumed on the guest, and Studio
   let app: ElectronApplication | null = null;
   const piId = "00000000-0000-4000-8000-0000000000a1";
   const ompId = "00000000-0000-4000-8000-0000000000b2";
+  const deletedId = "00000000-0000-4000-8000-0000000000c3";
   const transcript = (id: string, asked: string, answered: string) => [
     { type: "session", id, cwd: fixture.host.projectPath },
     { type: "message", message: { role: "user", content: asked } },
@@ -156,6 +157,10 @@ test("past sessions are searched, previewed and resumed on the guest, and Studio
       transcript(piId, "Repair the walrus parser", "PREVIEW-MARK-PI"));
     await put(`$HOME/.omp/agent/sessions/-project/2026-01-01T00-00-00-000Z_${ompId}.jsonl`,
       transcript(ompId, "Tune the harness", "PREVIEW-MARK-OMP"));
+    // As Pi leaves them under Ubuntu's umask 002, and too old to be in use.
+    const disposable = `$HOME/.pi/agent/sessions/--home-dev-project--/2026-01-01T00-00-00-000Z_${deletedId}.jsonl`;
+    await put(disposable, transcript(deletedId, "Disposable narwhal", "PREVIEW-MARK-DELETE"));
+    await fixture.host.exec(`chmod 775 "$(dirname "${disposable}")" && touch -d "1 hour ago" "${disposable}"`);
     for (const agent of ["pi", "omp"]) {
       await put(`$HOME/.local/bin/${agent}`, `#!/bin/sh\necho "${agent} $* in $PWD" >> /tmp/past-launches.log\nexec sleep 600`);
       await fixture.host.exec(`chmod 755 "$HOME/.local/bin/${agent}"`);
@@ -172,6 +177,14 @@ test("past sessions are searched, previewed and resumed on the guest, and Studio
     let history = await open();
     await expect(history.getByRole("button", { name: /Repair the walrus parser/ })).toBeVisible({ timeout: 30_000 });
     await expect(history.getByRole("button", { name: /Tune the harness/ })).toBeVisible();
+
+    // The sshd process serving the delete hides its open files from the user.
+    await history.getByRole("button", { name: /Disposable narwhal/ }).click();
+    await expect(page.getByTestId("guest-session-preview")).toContainText("PREVIEW-MARK-DELETE");
+    await history.getByRole("button", { name: "Delete…" }).click();
+    await history.getByRole("button", { name: "Delete permanently" }).click();
+    await expect(history.getByText(/^Deleted the transcript on/)).toBeVisible({ timeout: 20_000 });
+    expect(await fixture.host.exec('ls "$HOME/.pi/agent/sessions/--home-dev-project--"')).toBe(`2026-01-01T00-00-00-000Z_${piId}.jsonl\n`);
 
     await history.getByRole("combobox").fill("walrus");
     await expect(history.getByRole("option")).toHaveCount(1);
@@ -201,7 +214,7 @@ test("past sessions are searched, previewed and resumed on the guest, and Studio
     const stored = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
     await app.close();
     app = null;
-    const secrets = [piId, ompId, "walrus", "Tune the harness", "PREVIEW-MARK"];
+    const secrets = [piId, ompId, deletedId, "walrus", "narwhal", "Tune the harness", "PREVIEW-MARK"];
     for (const secret of [...secrets, "guestSession"]) expect(stored).not.toContain(secret);
     for (const entry of await readdir(fixture.root, { recursive: true, withFileTypes: true })) {
       if (!entry.isFile()) continue;

@@ -1,6 +1,6 @@
 // Runs on the guest with its own Python, once per request, and exits. It reads
-// the transcripts the agent CLIs already keep there, writes nothing and keeps
-// no index. Only sessions whose recorded folder is the workspace's own are
+// the transcripts the agent CLIs already keep there and keeps no index. Only
+// an explicit remove can unlink a transcript. Only sessions of this folder are
 // answered. Every read is bounded: files, bytes, time and output.
 export const GUEST_SESSION_PROBE = String.raw`
 import collections, hashlib, os, re, stat, tempfile, time, unicodedata
@@ -120,6 +120,8 @@ def candidates():
     global partial
     found = []
     for agent in AGENTS:
+        if q["agents"] and agent not in q["agents"]:
+            continue
         # Codex keeps every folder's sessions together. A limit of its own
         # keeps them from pushing out the other agents'.
         same = sessions(agent)
@@ -344,6 +346,7 @@ def page():
     found = []
     try:
         for mtime, kind, sid, paths in candidates():
+            version = delete_version(kind, sid, paths[0])
             left, best = set(terms), [0, None]
             def each(role, text):
                 if not terms:
@@ -359,7 +362,7 @@ def page():
             folded = fold(title)
             if any(t not in folded for t in left):
                 continue
-            found.append(dict(agent=kind, key=key_of(kind, sid, paths), title=title, at=int(mtime * 1000),
+            found.append(dict(agent=kind, key=key_of(kind, sid, paths), title=title, at=int(mtime * 1000), version=version,
                 snippet=excerpt(*best[1]) if best[1] else None))
             if len(found) == want:
                 break
@@ -407,8 +410,155 @@ def resolve():
         refuse()
     done(dict(agent=kind, id=sid))
 
+def stamp(path, info):
+    workspace = os.stat(root)
+    fields = [root, workspace.st_dev, workspace.st_ino, path, info.st_uid, info.st_dev, info.st_ino,
+        info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_nlink]
+    return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
+
+def own_group():
+    """The user's private group, or None when anyone else may be in it."""
+    import grp, pwd
+    try:
+        me = pwd.getpwuid(os.geteuid())
+        group = grp.getgrgid(me.pw_gid)
+        # A directory service may not list its other users. The shared name
+        # still tells a private group from one like "users".
+        if group.gr_name == me.pw_name and set(group.gr_mem) <= {me.pw_name} and all(
+                user.pw_uid == me.pw_uid for user in pwd.getpwall() if user.pw_gid == me.pw_gid):
+            return me.pw_gid
+    except (KeyError, OSError):
+        pass
+    return None
+
+def is_private(target, info):
+    global private_gid
+    if info.st_uid != os.geteuid() or info.st_mode & 0o002:
+        return False
+    if not info.st_mode & 0o020:
+        return True
+    if private_gid is False:
+        private_gid = own_group()
+    # With an ACL the group bits stand for everyone it names.
+    return info.st_gid == private_gid and "system.posix_acl_access" not in os.listxattr(target)
+
+private_gid = False
+
+def delete_version(kind, sid, path):
+    if kind not in ("pi", "omp") or sys.platform != "linux" or not os.path.isdir("/proc/self/fd"):
+        return None
+    folder, name = os.path.split(path)
+    base = os.path.join(home, "." + kind, "agent", "sessions")
+    if os.path.dirname(folder) != base or os.path.realpath(folder) != folder or not re.fullmatch(
+            r"\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z_" + re.escape(sid) + r"\.jsonl", name):
+        return None
+    try:
+        if not is_private(folder, os.lstat(folder)):
+            return None
+        info = os.lstat(path)
+        if stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1:
+            return stamp(path, info)
+    except OSError:
+        pass
+    return None
+
+def check_closed(kind, path):
+    # An idle CLI need not hold the file open. Refuse even a detached agent
+    # without a session id in its arguments. An unreadable check fails closed,
+    # except for the open files of a process already known by name not to be
+    # the agent: the kernel hides them for the sshd serving this very request.
+    with os.scandir("/proc") as processes:
+        for proc in processes:
+            if not proc.name.isdigit() or int(proc.name) == os.getpid():
+                continue
+            if time.monotonic() > deadline:
+                refuse()
+            try:
+                if proc.stat().st_uid != os.geteuid():
+                    continue
+                with open(proc.path + "/comm") as f, open(proc.path + "/cmdline", "rb") as args:
+                    names = [f.read().strip()] + [os.fsdecode(a) for a in args.read(4096).split(b"\0")[:3]]
+                if any(os.path.basename(n) == kind or
+                        ("pi-coding-agent/" if kind == "pi" else "oh-my-pi/") in n for n in names):
+                    os._exit(4)
+                try:
+                    with os.scandir(proc.path + "/fd") as handles:
+                        for handle in handles:
+                            try:
+                                if os.readlink(handle.path) == path:
+                                    os._exit(4)
+                            except FileNotFoundError:
+                                pass
+                except PermissionError:
+                    pass
+            except (FileNotFoundError, ProcessLookupError):
+                pass
+
+def header(f):
+    for _ in range(2):
+        data = json.loads(f.readline(65536))
+        if isinstance(data, dict) and data.get("type") == "session":
+            return data
+        if not isinstance(data, dict) or data.get("type") != "title":
+            break
+    raise ValueError("no session header")
+
+def remove():
+    same, (_, kind, sid, paths) = chosen()
+    path = paths[0]
+    version = q["version"]
+    if not version or partial or len(same) > MAX_SESSIONS or delete_version(kind, sid, path) != version:
+        refuse()
+    folder, name = os.path.split(path)
+    # Pin every component. No path, even a file name, comes from the caller.
+    flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
+    directory = os.open("/", flags)
+    for part in folder.split("/")[1:]:
+        parent = directory
+        directory = os.open(part, flags, dir_fd=parent)
+        os.close(parent)
+    if not is_private(directory, os.fstat(directory)):
+        refuse()
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    with os.fdopen(fd, "rb") as selected:
+        before = os.fstat(fd)
+        if stamp(path, before) != version or not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+            refuse()
+        meta = header(selected)
+        if meta.get("id") != sid or not is_here(meta.get("cwd")):
+            refuse()
+        if before.st_mtime > time.time() - 60:
+            os._exit(4)
+        for _, _, other, files in same:
+            if files == paths:
+                continue
+            if other.startswith(sid) or time.monotonic() > deadline:
+                refuse()
+            try:
+                sibling, _ = opened(files[0])
+                with sibling:
+                    child = header(sibling)
+            except (OSError, ValueError, RecursionError):
+                os._exit(6)
+            for field in ("parentSession", "parentSessionId", "forkedFrom"):
+                parent = child.get(field)
+                if parent and (not isinstance(parent, str) or parent == sid or os.path.basename(parent) == name):
+                    os._exit(5)
+        check_closed(kind, path)
+        try:
+            os.stat(name + ".lock", dir_fd=directory, follow_symlinks=False)
+            os._exit(4)
+        except FileNotFoundError:
+            pass
+        if time.monotonic() > deadline or delete_version(kind, sid, path) != version:
+            refuse()
+        if not os.path.samestat(before, os.stat(name, dir_fd=directory, follow_symlinks=False)):
+            refuse()
+        os.unlink(name, dir_fd=directory)
+    done(dict(removed=version))
+
 try:
-    {"list": page, "preview": preview, "resolve": resolve}[q["op"]]()
-except (Stop, OSError):
+    {"list": page, "preview": preview, "resolve": resolve, "remove": remove}[q["op"]]()
+except (Stop, OSError, ValueError, RecursionError):
     refuse()
 `;

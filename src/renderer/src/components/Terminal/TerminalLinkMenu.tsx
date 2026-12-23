@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEv
 import { createPortal } from "react-dom";
 import { ExternalLinkIcon, GlobeIcon } from "../icons";
 import { IS_MAC } from "../../shortcuts/platform";
+import { isHeldActivation } from "../../lib/listKeyboard";
 import { runTerminalLinkAction } from "./terminalActions";
 import { CopyGlyph } from "./TerminalGlyphs";
 import {
@@ -132,6 +133,11 @@ export function TerminalLinkMenu({
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    // Holding the key that opened this menu must not choose the first browser.
+    if (isHeldActivation(event)) {
+      event.preventDefault();
+      return;
+    }
     const items = itemsRef.current.filter((item): item is HTMLButtonElement => item !== null);
     const index = items.findIndex((item) => item === document.activeElement);
     const focusAt = (next: number) => {

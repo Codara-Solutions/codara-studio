@@ -6,7 +6,11 @@
 // stands in for the guest. Guards:
 //
 //   - every agent's transcripts are listed, searched and previewed, only for
-//     the workspace's own folder, and nothing is written on the guest
+//     the workspace's own folder, and reads never write on the guest
+//   - only an unchanged, closed, unlinked Pi or Oh My Pi transcript on the
+//     original host can be removed, and an uncertain result is not retried
+//   - a folder writable by the user's private group alone still counts as
+//     private, and a process that hides its open files blocks no delete
 //   - links, other folders, subagents and pages out of range are left out
 //   - the search text never appears in a command line, and no session id or
 //     guest path reaches the renderer
@@ -19,6 +23,7 @@
 const assert = require("node:assert/strict");
 const { spawn, spawnSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
+const { once } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -62,10 +67,10 @@ async function main() {
   fs.mkdirSync(project, { recursive: true });
   fs.mkdirSync(other);
   const dashed = (dir) => dir.replace(/[/\\:]/g, "-");
-  let clock = 1_790_000_000;
+  let clock = Math.floor(Date.now() / 1000) - 24 * 3600;
   const write = (file, rows) => {
     const full = path.join(home, file);
-    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.mkdirSync(path.dirname(full), { recursive: true, mode: 0o700 });
     fs.writeFileSync(full, rows.map((row) => (typeof row === "string" ? row : JSON.stringify(row))).join("\n") + "\n");
     clock += 60;
     fs.utimesSync(full, clock, clock);
@@ -112,7 +117,13 @@ async function main() {
   let connected = true;
   let after = () => {};
   let fake = null;
+  let accounts = "";
   let now = 1000;
+  // Stands in front of the guest's Python so a test can choose its accounts.
+  const bin = path.join(home, "bin");
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, "python3"),
+    '#!/bin/sh\nPATH="${PATH#*:}"\nexec python3 "$1" "$2" "$3" "$FAKE_ACCOUNTS\n$4"\n', { mode: 0o755 });
   const conn = {
     host: { id: "one" },
     verifiedHostKey: "key-1",
@@ -121,7 +132,9 @@ async function main() {
       assert.ok(opts.quiet && opts.stillAttached());
       if (fake) return Promise.resolve(fake);
       return new Promise((resolve) => {
-        const child = spawn("sh", ["-c", command], { cwd: home, env: { HOME: home, PATH: process.env.PATH, LC_ALL: "C" } });
+        const child = spawn("sh", ["-c", command], { cwd: home, env: {
+          HOME: home, PATH: `${bin}:${process.env.PATH}`, LC_ALL: "C", FAKE_ACCOUNTS: accounts,
+        } });
         let stdout = "";
         let stderr = "";
         child.stdout.on("data", (data) => { stdout += data; });
@@ -167,6 +180,10 @@ async function main() {
     assert.deepEqual((await search("grok title")).map((row) => row.agent), ["grok"]);
     for (const absent of ["zzz-absent", "misfiled", "sidechain", "hidden", "secret"]) assert.deepEqual(await search(absent), []);
     assert.ok(commands.every((command) => !/cafe|zzz|project/i.test(command)), "requests travel on stdin only");
+    const filtered = async (agents, query = "") => (await value(guest.list("ws-1", query, 0, agents))).rows;
+    assert.deepEqual((await filtered(["pi", "omp"])).map((row) => row.agent), ["omp", "pi"]);
+    assert.deepEqual(await filtered(["omp"], "cafe"), []);
+    for (const bad of [null, "pi", ["invalid"], ["pi", 1]]) await refused(guest.list("ws-1", "", 0, bad), "failed");
     console.log("ok: searches names and messages without putting the text in a command");
 
     const [piRow] = hit;
@@ -244,6 +261,164 @@ async function main() {
     await refused(guest.preview("ws-1", piRow), "gone");
     console.log("ok: a moved, removed or ambiguous session is refused");
 
+    if (process.platform === "linux") {
+      now += 121_000;
+      const file = pi(uuid(11), project, said("user", "Remove me"));
+      const selected = async () => {
+        const [row] = await filtered(["pi"], "remove me");
+        assert.ok(row.deleteTicket);
+        return row;
+      };
+      const deny = async (row, reason = "gone") => {
+        await refused(guest.remove("ws-1", row), reason);
+        assert.ok(fs.existsSync(file));
+      };
+      for (const row of page.rows.filter((item) => !["pi", "omp"].includes(item.agent))) {
+        assert.equal(row.deleteTicket, undefined);
+        await deny(row);
+      }
+      await deny({ ...await selected(), agent: "omp" });
+      await deny({ ...await selected(), key: "a".repeat(64) });
+      await deny({ ...await selected(), key: "../outside" }, "failed");
+      const stale = await selected();
+      now += 600_001;
+      await deny(stale);
+      const moved = await selected();
+      ws.cwd = "ssh://one" + other;
+      await deny(moved);
+      ws.cwd = "ssh://one" + project;
+      const replaced = await selected();
+      conn.verifiedHostKey = "key-2";
+      await deny(replaced);
+      conn.verifiedHostKey = "key-1";
+      await deny(replaced);
+
+      const edited = await selected();
+      fs.appendFileSync(file, "\n");
+      await deny(edited);
+      await deny(await selected(), "busy");
+      fs.utimesSync(file, clock, clock);
+      const hard = await selected();
+      const link = path.join(home, "linked");
+      fs.linkSync(file, link);
+      await deny(hard);
+      assert.equal((await filtered(["pi"], "remove me"))[0].deleteTicket, undefined);
+      fs.unlinkSync(link);
+      const swapped = await selected();
+      fs.renameSync(file, link);
+      fs.symlinkSync(link, file);
+      await deny(swapped);
+      fs.unlinkSync(file);
+      fs.renameSync(link, file);
+      const redirected = await selected();
+      const dir = path.join(home, ".pi");
+      fs.renameSync(dir, link);
+      fs.symlinkSync(link, dir);
+      await deny(redirected);
+      assert.equal((await filtered(["pi"], "remove me"))[0].deleteTicket, undefined);
+      fs.unlinkSync(dir);
+      fs.renameSync(link, dir);
+      const child = write(path.relative(home, file).replace(uuid(11), uuid(12)),
+        [{ type: "session", id: uuid(12), cwd: project, parentSession: file }, said("user", "Fork")]);
+      await deny(await selected(), "linked");
+      fs.unlinkSync(child);
+      fs.writeFileSync(file + ".lock", "");
+      await deny(await selected(), "busy");
+      fs.unlinkSync(file + ".lock");
+      const open = fs.openSync(file, "r");
+      try {
+        await deny(await selected(), "busy");
+      } finally {
+        fs.closeSync(open);
+      }
+      const launching = await selected();
+      const idle = spawn(process.execPath, ["-e", "process.stdin.resume()"], { argv0: "pi", cwd: project });
+      await once(idle, "spawn");
+      try {
+        await deny(await selected(), "busy");
+      } finally {
+        idle.stdin.end();
+        await once(idle, "close");
+      }
+      await value(guest.resume("ws-1", launching));
+      await deny(launching, "busy");
+      now += 121_000;
+      console.log("ok: wrong host, workspace, stale version, links, forks and active transcripts are refused");
+
+      // Ubuntu's umask 002 makes Pi's folder group-writable. That is private
+      // only while the user is the group's one member.
+      const bucket = path.dirname(file);
+      const account = (members, others, group = "dev") => `import grp, os, pwd, types
+me = types.SimpleNamespace(pw_name="dev", pw_uid=os.geteuid(), pw_gid=os.getegid())
+pwd.getpwuid = lambda uid: me
+pwd.getpwall = lambda: [me] + [types.SimpleNamespace(pw_name="eve", pw_uid=me.pw_uid + 1, pw_gid=me.pw_gid)] * ${others}
+grp.getgrgid = lambda gid: types.SimpleNamespace(gr_name="${group}", gr_mem=${JSON.stringify(members)})
+`;
+      const offered = async () => Boolean((await filtered(["pi"], "remove me"))[0].deleteTicket);
+      fs.chmodSync(bucket, 0o775);
+      for (const [members, others, group] of [[["dev", "eve"], 0], [[], 1], [[], 0, "users"]]) {
+        accounts = account(members, others, group);
+        assert.equal(await offered(), false, "a shared group is not private");
+      }
+      accounts = account([], 0);
+      fs.chmodSync(bucket, 0o777);
+      assert.equal(await offered(), false);
+      fs.chmodSync(bucket, 0o775);
+      const acl = accounts;
+      accounts += 'os.listxattr = lambda target: ["system.posix_acl_access"]\n';
+      assert.equal(await offered(), false, "an ACL can let others in behind the group bits");
+      accounts = acl;
+      const shared = await selected();
+      accounts = account(["eve"], 0);
+      await deny(shared);
+      accounts = acl;
+
+      // Another session cut short by a crash could be a fork of this one.
+      const broken = file.replace(uuid(11), uuid(13));
+      fs.writeFileSync(broken, "");
+      await deny(await selected(), "unreadable");
+      fs.writeFileSync(broken, '{"type":"sess');
+      await deny(await selected(), "unreadable");
+      fs.unlinkSync(broken);
+
+      // sshd serves each request from a process of the user whose open files
+      // the kernel hides, as it does for any non-dumpable process.
+      const hide = "import ctypes, sys; ctypes.CDLL(None).prctl(4, 0); print(1, flush=True); sys.stdin.read()";
+      const hidden = async (argv0, run) => {
+        const proc = spawn("python3", ["-c", hide], { argv0, stdio: ["pipe", "pipe", "inherit"] });
+        await once(proc.stdout, "data");
+        try {
+          if (process.geteuid() !== 0) assert.throws(() => fs.readdirSync(`/proc/${proc.pid}/fd`), { code: "EACCES" });
+          await run();
+        } finally {
+          proc.stdin.end();
+          await once(proc, "close");
+        }
+      };
+      await hidden("pi", async () => deny(await selected(), "busy"));
+      const ready = await selected();
+      await hidden("sshd: dev@notty", async () => assert.equal(await value(guest.remove("ws-1", { ...ready, path: other })), true));
+      accounts = "";
+      assert.ok(!fs.existsSync(file) && fs.existsSync(other));
+      await refused(guest.remove("ws-1", ready), "gone");
+      const ompFile = omp("omp13", project, said("user", "Disposable"));
+      const [ompRow] = await filtered(["omp"], "Disposable");
+      assert.equal(await value(guest.remove("ws-1", ompRow)), true);
+      assert.ok(!fs.existsSync(ompFile));
+      const lost = omp("omp14", project, said("user", "Lost receipt"));
+      const [unknown] = await filtered(["omp"], "Lost receipt");
+      after = () => { conn.verifiedHostKey = undefined; };
+      const prior = commands.length;
+      await refused(guest.remove("ws-1", unknown), "unknown");
+      after = () => {};
+      conn.verifiedHostKey = "key-1";
+      await refused(guest.remove("ws-1", unknown), "gone");
+      assert.equal(commands.length, prior + 1);
+      assert.ok(!fs.existsSync(lost));
+      assert.equal((await filtered(["omp"])).length, 1);
+      console.log("ok: removes only the chosen transcript, once, even when the answer is lost");
+    }
+
     const large = "x".repeat(5 * 1024 * 1024);
     for (let i = 100; i < 125; i++) pi(uuid(i), project, ...(i === 124 ? [said("assistant", large)] : []), said("user", `Page ${i}`));
     const first = await value(guest.list("ws-1", "page", 0));
@@ -251,6 +426,7 @@ async function main() {
     assert.deepEqual([first.rows.length, first.more, second.rows.length, second.more], [20, true, 5, false]);
     assert.equal(first.rows[0].title, "Page 124", "an oversized record is skipped, not fatal");
     assert.equal(new Set([...first.rows, ...second.rows].map((row) => row.key)).size, 25);
+    assert.equal((await filtered(["omp"]))[0].title, "Omp title", "agent filtering runs before pagination");
     console.log("ok: pages are bounded and do not overlap");
 
     pi(uuid(125), project, "[".repeat(1500) + "]".repeat(1500), said("user", "Before the gap"),

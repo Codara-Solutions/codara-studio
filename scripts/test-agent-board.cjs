@@ -482,6 +482,19 @@ async function testRendererHelpers(board) {
     path.join(ROOT, "src", "renderer", "src", "components", "agent-board", "useAgentBoard.ts"),
     "use-agent-board",
   );
+  const copyBranch = { repoCwd: "/w", branch: "b", createdAt: "2026-12-01T00:00:00.000Z" };
+  const boardIcons = helpers.boardWorkspacesOf([
+    { id: "local", name: "Local", cwd: "/w" },
+    { id: "copy", name: "Copy", cwd: "/trees/w", copyBranch },
+    { id: "ssh", name: "Ssh", cwd: "ssh://dev-box/w", remote: { hostId: "dev-box" } },
+    { id: "ssh-path", name: "Ssh path", cwd: "ssh://dev-box/w" },
+    { id: "ssh-own", name: "Ssh own", cwd: "ssh://dev-box/w", icon: "rocket" },
+  ]).map((workspace) => workspace.icon ?? null);
+  check(
+    "a workspace without its own icon shows the rail's default for its kind",
+    JSON.stringify(boardIcons) === JSON.stringify([null, "branch", "server", "server", "rocket"]),
+    boardIcons,
+  );
   const leaf = (paneId, worker, extra = {}) => ({ kind: "leaf", paneId, worker, ...extra });
   const manual = (runtime, runtimeState = "working") => ({
     runtime,
