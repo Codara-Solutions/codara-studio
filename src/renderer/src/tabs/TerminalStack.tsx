@@ -1475,6 +1475,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                   key={runtime}
                   paneControls={chat ? paneControls : null}
                   cwd={leaf.cwd}
+                  sessionCwd={leaf.agentSession?.cwd}
                   paneId={leaf.paneId}
                   runtime={runtime}
                   sessionId={sessionId}

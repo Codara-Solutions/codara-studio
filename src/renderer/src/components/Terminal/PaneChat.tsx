@@ -25,6 +25,7 @@ interface Props extends PaneChatTarget {
   active: boolean;
   paneControls?: React.ReactNode;
   sleepCard?: React.ReactNode;
+  sessionCwd?: string;
   onUserInput(): void;
   onPaneAgentView(paneId: string, view: "terminal"): void;
 }
@@ -156,7 +157,7 @@ function advance(position: ReadingPosition, prior: PaneChatSnapshot | null, delt
 
 // Keep one browsed page above the live tail. Only cursor numbers pile up.
 const EarlierMessages = React.memo(function EarlierMessages({
-  paneId, runtime, sessionId, revision, before, label, setPinned, log, visible,
+  paneId, runtime, sessionId, savedCwd, revision, before, label, setPinned, log, visible,
 }: PaneChatTarget & { label: string; setPinned(pinned: boolean): void; log: React.RefObject<HTMLDivElement>; visible: boolean }) {
   const [page, setPage] = useState<PaneChatSnapshot | null>(null);
   const [trail, setTrail] = useState<number[]>([]);
@@ -176,7 +177,7 @@ const EarlierMessages = React.memo(function EarlierMessages({
       return;
     }
     setLoading(true);
-    const result = await window.spark.paneChat.read({ paneId, runtime, sessionId, revision, before: next.at(-1) }).catch(() => null);
+    const result = await window.spark.paneChat.read({ paneId, runtime, sessionId, savedCwd, revision, before: next.at(-1) }).catch(() => null);
     setLoading(false);
     if (!result?.messages.length || result.revision !== revision) return setError(true);
     setPinned(false);
@@ -217,8 +218,9 @@ function matches(turn: Submission, message: PaneChatSnapshot["messages"][number]
 // never a draft, send permission or rewind confirmation, across that gap.
 const cached = new Map<string, PaneChatSnapshot>();
 
-function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible, active, paneControls, sleepCard, onPaneAgentView, onUserInput }: Props) {
+function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, open, visible, active, paneControls, sleepCard, onPaneAgentView, onUserInput }: Props) {
   const asleep = !!sleepCard;
+  const savedCwd = asleep ? sessionCwd || cwd || undefined : undefined;
   const onTerminal = useCallback(() => onPaneAgentView(paneId, "terminal"), [paneId, onPaneAgentView]);
   const cacheKey = JSON.stringify([paneId, runtime, sessionId]);
   const current = useRef<PaneChatSnapshot | null>(null);
@@ -313,16 +315,17 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
     const refresh = async () => {
       const prior = current.current;
       const delta = await window.spark.paneChat.read({
-        paneId, runtime, sessionId, revision: prior?.revision, incremental: true,
+        paneId, runtime, sessionId, savedCwd, revision: prior?.revision, incremental: true,
       }).catch(() => null);
       if (request.current !== id) return;
       // One read catches the last turn of a pane that slept in the background.
       // A stopped CLI may no longer have a discoverable transcript.
       if (asleep) {
+        const identity = prior?.identity ?? null;
         const tail = mergePaneChat(prior, delta);
-        if (tail?.messages.length && tail.messages !== prior?.messages) {
-          setPosition(previous => advance(previous, prior, delta));
-          current.current = { ...tail, identity: prior?.identity ?? null, state: "done", refusal: null, rewindInput: undefined };
+        if (tail?.messages.length ? tail.messages !== prior?.messages : !prior) {
+          setPosition(previous => advance(previous, prior, delta && { ...delta, identity }));
+          current.current = { messages: [], activity: null, ...tail, identity, state: "done", refusal: null, rewindInput: undefined };
           setSnapshot(current.current);
         }
         return;
@@ -376,12 +379,20 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
     };
     void refresh();
     return () => { request.current++; window.clearTimeout(timer); };
-  }, [paneId, runtime, sessionId, visible, sending, cacheKey, asleep]);
+  }, [paneId, runtime, sessionId, visible, sending, cacheKey, asleep, savedCwd]);
 
+  const wasAsleep = useRef(asleep);
   useLayoutEffect(() => {
+    const woke = wasAsleep.current && !asleep;
+    wasAsleep.current = asleep;
     const node = composer.current;
     if (!active || !visible || !node || document.querySelector('[aria-modal="true"]')) return;
-    node.focus({ preventScroll: true });
+    // A wake takes a while. It must not pull the keyboard out of a field the
+    // user has moved to since Resume.
+    const focused = document.activeElement;
+    if (!woke || !focused || focused === document.body || node.closest(".pane-chat")?.contains(focused)) {
+      node.focus({ preventScroll: true });
+    }
     if (selection.current) node.setSelectionRange(...selection.current);
     return () => { selection.current = [node.selectionStart, node.selectionEnd]; };
   }, [active, visible, asleep]);
@@ -392,7 +403,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
     // On a command handoff xterm checks for focused editors before the
     // browser has blurred the hidden composer.
     return () => { if (document.activeElement === field) field?.blur(); };
-  }, [visible]);
+  }, [visible, asleep]);
 
   useLayoutEffect(() => {
     const viewport = log.current;
@@ -596,7 +607,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
           if ((event.target as Element).closest("summary, .chat-step-title, .chat-file-toggle")) setPinned(false);
         }}>
           {display?.earlier && <EarlierMessages key={generation} paneId={paneId} runtime={runtime} log={log} visible={visible}
-            sessionId={sessionId} revision={snapshot?.revision} before={display.earlier} label={label} setPinned={setPinned} />}
+            sessionId={sessionId} savedCwd={savedCwd} revision={snapshot?.revision} before={display.earlier} label={label} setPinned={setPinned} />}
           <PaneChatTimeline paneId={paneId} key={"timeline:" + snapshot?.identity} messages={messages} turns={display?.turns} live={showLiveWork}
             offset={offset} visible={visible}
             onDraft={IS_WINDOWS || !identity || sending || changed ? undefined : text => {
@@ -629,7 +640,8 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
           {snapshot && !messages.length && !pending && <div className="pane-chat-empty">
             <SessionAgentMark agent={runtime} size={30} />
             <strong>{label}</strong>
-            {IS_WINDOWS ? <span>Waiting for messages from Terminal.</span>
+            {asleep ? <span>Open Terminal to see this session’s output.</span>
+              : IS_WINDOWS ? <span>Waiting for messages from Terminal.</span>
               : ready && <span>Send a message to continue this session.</span>}
           </div>}
           {live && <details className="pane-chat-output"><summary>Terminal output</summary><pre>{output}</pre></details>}

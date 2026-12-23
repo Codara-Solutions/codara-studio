@@ -25,6 +25,7 @@ let agy;
 let grok;
 let agyIdle = true;
 let onExit;
+let spawnCwd = dir;
 let children = [];
 let tasks = [];
 let closed = null;
@@ -38,7 +39,7 @@ const mocks = {
   "./pty-manager": {
     readTailChunks: () => [], tap: () => () => {},
     sessionDimensions: () => ({ cols: 100, rows: 24 }),
-    sessionCwd: () => dir,
+    sessionCwd: () => spawnCwd,
     hibernationSessionInfo: () => ({ ...shell }),
     inputRevision: () => input,
     nativeGrokProfileId: () => undefined,
@@ -86,7 +87,7 @@ const mocks = {
   },
   "./session-search/service": { resolveSessionRoots: async () => [{ agent: state.runtime, dir: fs.realpathSync(dir) }] },
   "./orchestration/grok-sessions": {
-    resolveGrokSessionGroupDir: async () => dir, grokHomeDir: () => dir,
+    resolveGrokSessionGroupDir: async cwd => cwd, grokHomeDir: () => dir,
     activeGrokSessions: async (home, pid, createdAt) => {
       assert.deepEqual([home, pid, createdAt], [dir, 20, shell.createdAt]);
       return grok;
@@ -685,6 +686,14 @@ async function check() {
       assert.deepEqual(shown.map(m => [m.role, m.text]), [["user", prompt], ["assistant", reply]]);
       const { revision } = await readPaneChat(target);
       assert.ok(revision);
+      if (runtime === "grok") {
+        spawnCwd = null;
+        assert.deepEqual((await readPaneChat(target)).messages, [], "no PTY names the session folder");
+        assert.deepEqual((await readPaneChat({ ...target, savedCwd: dir })).messages.map(m => m.text), [prompt, reply],
+          "a sleeping pane reads from its saved folder");
+        spawnCwd = dir;
+        assert.equal((await readPaneChat({ ...target, savedCwd: "/elsewhere" })).messages.length, 2, "a live PTY names its own folder");
+      }
       if (runtime === "codex") {
         tasks = [{ pid: 50, parentPid: 40, startedAt: "Mon Dec 14 12:00:00 2026",
           command: "python3 /bin/claude-bare --model fable --effort high" }];
