@@ -1,8 +1,10 @@
 import { execFile } from "node:child_process";
+import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { isRemotePath } from "@shared/remote";
 import type { AgentMcpProbeRequest, AgentMcpProbeResult, Workspace } from "@shared/types";
-import { mcpServerFromDraft, readMcpServerForAsset, type McpServerConfig } from "./agent-sync";
+import { mcpServerFromDraft, readMcpServerForAsset, readOmpEntryForTest, type McpServerConfig } from "./agent-sync";
+import { resolveOmpMcpEntryForTest } from "./omp-mcp-config";
 import { normalizePiMcpServersDetailed, type PiMcpServerConfig } from "./orchestration/pi-mcp-config";
 import { buildPiSubscriptionEnvironment } from "./orchestration/pi-runtime";
 import { workspaceProjectPolicyModeForTerminalCwd } from "./orchestration/project-policy";
@@ -232,22 +234,38 @@ export async function runMcpProbe(
       error: "This workspace is an imported pull request, so Codara will not start MCP servers in it.",
     };
   }
+  const fail = (error: string): AgentMcpProbeResult => ({ ok: false, tools: [], durationMs: 0, error });
+  const draft = input.draft && typeof input.draft === "object" ? input.draft : undefined;
+  // Oh My Pi resolves env and header values its own way, so its entries are
+  // tested by its rules: otherwise a pass or a failure here would mean nothing.
+  const omp = typeof input.id === "string" && input.id ? readOmpEntryForTest(input.id, cwd, draft) : null;
   let raw: McpServerConfig;
-  if (typeof input.id === "string" && input.id) {
+  if (omp) {
+    if ("error" in omp) return fail(omp.error);
+    if (omp.scope === "workspace" && (!cwd || !insideOpenWorkspace(cwd, context.workspaces))) {
+      return fail("Open the workspace this server belongs to, then test it again.");
+    }
+    const resolved = resolveOmpMcpEntryForTest(omp.name, omp.entry);
+    if ("problem" in resolved) return fail(resolved.problem);
+    raw = resolved.server;
+  } else if (typeof input.id === "string" && input.id && !draft) {
     const found = readMcpServerForAsset(input.id, cwd);
     if (!found) return { ok: false, tools: [], durationMs: 0, error: "This server's definition could not be read. Refresh the list." };
     if (found.scope === "workspace" && (!cwd || !insideOpenWorkspace(cwd, context.workspaces))) {
       return { ok: false, tools: [], durationMs: 0, error: "Open the workspace this server belongs to, then test it again." };
     }
     raw = found.server;
-  } else if (input.draft && typeof input.draft === "object") {
-    const validated = mcpServerFromDraft(input.draft);
+  } else if (draft) {
+    const validated = mcpServerFromDraft(draft);
     if ("error" in validated) return { ok: false, tools: [], durationMs: 0, error: validated.error };
     raw = validated.server;
   } else {
     return { ok: false, tools: [], durationMs: 0, error: "Choose a server to test." };
   }
-  const normalized = normalizePiMcpServersDetailed([raw], { cwd: cwd || undefined, maxServers: 1 });
+  const normalized = normalizePiMcpServersDetailed([raw], {
+    cwd: omp && raw.cwd ? resolve(cwd || homedir(), raw.cwd) : cwd || undefined,
+    maxServers: 1,
+  });
   const server = normalized.servers[0];
   if (!server) {
     return { ok: false, tools: [], durationMs: 0, error: normalized.dropped[0]?.detail ?? "This server cannot be started." };

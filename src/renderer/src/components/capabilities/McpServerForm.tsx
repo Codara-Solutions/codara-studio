@@ -209,6 +209,9 @@ function Availability({
             </select>
           </Field>
           {editTarget ? <ReadByLine target={editTarget} /> : null}
+          {editor.keptFields?.length ? (
+            <span style={fieldHintStyle}>Saving keeps these other settings: {editor.keptFields.join(", ")}.</span>
+          ) : null}
           {editor.copies.length > 0 ? (
             <div style={choiceGroupStyle} role="group" aria-label="Other copies">
               <span style={choiceCaptionStyle}>Also update the other copies</span>
