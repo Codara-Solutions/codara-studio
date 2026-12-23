@@ -16,6 +16,7 @@ import type {
   RemoteBrowseResult,
   RemoteConnectionStatus,
   RemoteHostConfig,
+  SshConfigHostAction,
 } from "@shared/remote";
 import type {
   RemoteAccessStatus,
@@ -93,7 +94,7 @@ import { workerFeedApi } from "./areas/worker-feed";
 import { portsApi } from "./areas/ports";
 import { shareApi } from "./areas/share";
 import type { SshKeyImportResult, SshKeyInfo } from "@shared/ssh-keys";
-import type { MachineAttachment, MachineFolder, MachinesSnapshot } from "@shared/machines";
+import type { MachineAgentTools, MachineAttachment, MachineFolder, MachinesSnapshot } from "@shared/machines";
 import type { UsageSummary, UsageSummaryInput } from "@shared/usage-analytics";
 import type { UsageForecastReport } from "@shared/usage-forecast";
 import type {
@@ -1518,6 +1519,11 @@ const api = {
       ipcRenderer.invoke("remote:saveHost", host),
     deleteHost: (hostId: string): Promise<RemoteHostConfig[]> =>
       ipcRenderer.invoke("remote:deleteHost", hostId),
+    /** SSH config hosts removed from Studio's lists. */
+    hiddenHosts: (): Promise<RemoteHostConfig[]> => ipcRenderer.invoke("remote:hiddenHosts"),
+    /** Hides, restores or resets Studio's view of an SSH config host; the file is never written. */
+    changeConfigHost: (hostId: string, action: SshConfigHostAction): Promise<RemoteHostConfig[]> =>
+      ipcRenderer.invoke("remote:changeConfigHost", hostId, action),
     codaraBoxes: {
       list: (): Promise<CodaraBoxesListResult> => ipcRenderer.invoke("remote:codara-boxes:list"),
       connectInfo: (boxId: string): Promise<CodaraBoxConnectInfoResult> =>
@@ -1550,6 +1556,9 @@ const api = {
   // The Machines page: this computer and SSH hosts, their load and agents.
   machines: {
     snapshot: (): Promise<MachinesSnapshot> => ipcRenderer.invoke("machines:snapshot"),
+    /** The agents installed on a connected SSH host. Never opens a connection. */
+    tools: (hostId: string, refresh?: boolean): Promise<MachineAgentTools> =>
+      ipcRenderer.invoke("machines:tools", hostId, refresh),
     inspect: (cwd: string): Promise<MachineFolder> => ipcRenderer.invoke("machines:inspect", cwd),
     stopSession: (hostId: string, sessionName: string): Promise<boolean> =>
       ipcRenderer.invoke("machines:stopSession", { hostId, sessionName }),

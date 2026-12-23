@@ -1,4 +1,4 @@
-import type { MachineCli, MachineFolder, MachineRow } from "@shared/machines";
+import { agentBinary as binary, type MachineFolder, type MachineRow } from "@shared/machines";
 import type { AgentCliToolId } from "@shared/agent-cli-updates";
 import { isRemotePath, makeRemotePath, parseRemotePath } from "@shared/remote";
 
@@ -10,10 +10,9 @@ interface WhereChoice {
 
 export const machineId = (cwd: string) => parseRemotePath(cwd)?.hostId ?? null;
 export const machinePath = (cwd: string) => parseRemotePath(cwd)?.path ?? cwd;
-export const binary = (tool: AgentCliToolId): MachineCli => tool === "antigravity" ? "agy" : tool;
 
 export function whereChoicesFrom(
-  hosts: readonly { id: string }[],
+  hosts: readonly { id: string; hidden?: true }[],
   statuses: readonly ({ state: string } | undefined)[],
   paneCwd: string | undefined,
 ): WhereChoice[] {
@@ -21,7 +20,7 @@ export function whereChoicesFrom(
   const next: WhereChoice[] = [{ id: "here", label: current ?? "This computer", hostId: current }];
   if (current) next.push({ id: "local", label: "This computer", hostId: null });
   hosts.forEach((host, index) => {
-    if (host.id !== current && statuses[index]?.state === "connected") {
+    if (host.id !== current && !host.hidden && statuses[index]?.state === "connected") {
       next.push({ id: `host:${host.id}`, label: host.id, hostId: host.id });
     }
   });
@@ -84,6 +83,7 @@ export function rankDestinations(
   return [...folders].flatMap(([cwd, folder]) => {
     const machine = machineFor(machines, machineId(cwd));
     const stats = machine?.stats;
+    if (machine?.hidden && machineId(cwd) !== machineId(source) && pin?.cwd !== cwd) return [];
     if (!origin || folder.repository !== origin || machine?.state !== "connected" || !stats?.clis.includes(cli)) return [];
     const pressure = stats.cpuPercent ?? (stats.load1 != null && stats.cpus ? stats.load1 * 100 / stats.cpus : 50);
     const busy = machine.agents.filter((a) => ["launching", "working", "background"].includes(a.state)).length + machine.orphanSessions.length;

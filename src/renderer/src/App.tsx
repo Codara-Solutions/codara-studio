@@ -7342,6 +7342,7 @@ export default function App() {
             <SessionLauncher
               key={activeWorkspace.id}
               cwd={sessionSearchCwd}
+              hostId={activeWorkspace.remote?.hostId}
               hints={pickerHints}
               draft={!!draftChoice}
               onStart={draftChoice ? draftChoice.finish : startSession}
@@ -8296,6 +8297,7 @@ const Workspace = React.memo(function Workspace({
             <SessionLauncher
               key={workspace?.id}
               cwd={workspace && !workspace.remote ? workspace.cwd : null}
+              hostId={workspace?.remote?.hostId}
               onStart={onStartSession}
               onShell={onNewTerminalTab}
               hints={pickerHints}

@@ -110,6 +110,8 @@ export interface ProxySocketOptions {
   onStderrLine?: (line: string) => void;
 }
 
+const EXIT_REASON_WAIT_MS = 1_000;
+
 /** A Duplex over a child process: reads its stdout, writes its stdin. */
 export class ProxySocket extends Duplex {
   private stderrTail = "";
@@ -124,7 +126,9 @@ export class ProxySocket extends Duplex {
     child.stdout?.on("data", (chunk: Buffer) => {
       if (!this.push(chunk)) child.stdout?.pause();
     });
-    child.stdout?.on("end", () => this.push(null));
+    // A failing proxy closes its pipes before its exit is known. Wait for the
+    // exit, which carries the reason, unless the child stays alive.
+    child.stdout?.on("end", () => setTimeout(() => this.push(null), EXIT_REASON_WAIT_MS).unref());
     child.stderr?.on("data", (chunk: Buffer) => this.onStderr(chunk));
     child.stdin?.on("error", () => {
       // EPIPE once the child is gone; the exit handler reports the cause.
@@ -178,10 +182,11 @@ export class ProxySocket extends Duplex {
   _write(chunk: Buffer, _enc: BufferEncoding, cb: (err?: Error | null) => void): void {
     const stdin = this.child.stdin;
     if (!stdin || stdin.destroyed) {
-      cb(new Error("The proxy command is not running."));
+      cb(this.childExited ? new Error("The proxy command is not running.") : null);
       return;
     }
-    stdin.write(chunk, (err) => cb(err ?? null));
+    // A write error means the child is going: its exit reports the cause.
+    stdin.write(chunk, () => cb());
   }
 
   _final(cb: (err?: Error | null) => void): void {

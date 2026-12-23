@@ -5,11 +5,15 @@ import type {
   RemoteBrowseResult,
   RemoteConnectionStatus,
   RemoteHostConfig,
+  SshConfigHostAction,
 } from "@shared/remote";
 import { isValidHostId, parseHostAddress } from "@shared/remote";
 import type { SshKeyInfo } from "@shared/ssh-keys";
 import BrowsePane from "./BrowsePane";
-import SshKeysTab from "./SshKeysTab";
+import SshKeysTab, { ipcErrorText } from "./SshKeysTab";
+import { ChevronIcon, CloseIcon, ExternalLinkIcon, MoreIcon, PlusIcon, ServerIcon } from "../icons";
+import { useTip } from "../tooltip/Tooltip";
+import "./ssh-manager.css";
 
 interface Props {
   onClose: () => void;
@@ -23,6 +27,10 @@ interface Props {
 // through the global RemoteAuthPrompt (main broadcasts prompts during connect).
 export default function SshManagerDialog({ onClose, onPick }: Props) {
   const [tab, setTab] = useState<"servers" | "keys">("servers");
+  const [hosts, setHosts] = useState<RemoteHostConfig[]>([]);
+  useEffect(() => {
+    void window.spark.remote.listHosts().then(setHosts);
+  }, []);
 
   return (
     <div
@@ -57,49 +65,65 @@ export default function SshManagerDialog({ onClose, onPick }: Props) {
           width: 640,
           maxWidth: "94vw",
           height: "min(560px, 84vh)",
-          padding: 20,
-          borderRadius: 12,
+          borderRadius: "var(--radius-popover)",
+          overflow: "hidden",
           display: "flex",
           flexDirection: "column",
-          gap: 12,
           minHeight: 0,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <span className="spark-eyebrow" style={{ color: "var(--accent-text)" }}>
-            SSH
-          </span>
-          <TabButton label="Servers" active={tab === "servers"} onClick={() => setTab("servers")} />
-          <TabButton label="Keys" active={tab === "keys"} onClick={() => setTab("keys")} />
-          <span style={{ flex: 1 }} />
-          <button type="button" className="spark-btn" onClick={onClose}>
-            Close
+        <header className="ssh-manager__header">
+          <h2>Remote workspaces</h2>
+          <div className="spark-segmented">
+            <TabButton label="Servers" count={hosts.length} active={tab === "servers"} onClick={() => setTab("servers")} />
+            <TabButton label="Keys" active={tab === "keys"} onClick={() => setTab("keys")} />
+          </div>
+          <button type="button" className="spark-icon-btn ssh-manager__end" aria-label="Close" onClick={onClose}>
+            <CloseIcon />
           </button>
-        </div>
-        {tab === "servers" ? <ServersTab onPick={onPick} /> : <SshKeysTab />}
+        </header>
+        {tab === "servers" ? (
+          <ServersTab hosts={hosts} setHosts={setHosts} onPick={onPick} />
+        ) : (
+          <div className="ssh-manager__pane">
+            <SshKeysTab />
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
-function TabButton({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
+function TabButton({ label, count, active, onClick }: { label: string; count?: number; active: boolean; onClick: () => void }) {
   return (
     <button
       type="button"
-      className={active ? "spark-btn is-primary" : "spark-btn"}
-      style={{ fontSize: 12, padding: "3px 12px" }}
+      className={`spark-segmented-item${active ? " is-selected" : ""}`}
+      aria-pressed={active}
       onClick={onClick}
     >
       {label}
+      {count ? <span className="spark-num">{count}</span> : null}
     </button>
   );
 }
 
 type Stage = "list" | "browse";
 
-function ServersTab({ onPick }: { onPick: (host: RemoteHostConfig, remotePath: string) => void }) {
+function ServersTab({
+  hosts,
+  setHosts,
+  onPick,
+}: {
+  hosts: RemoteHostConfig[];
+  setHosts: (hosts: RemoteHostConfig[]) => void;
+  onPick: (host: RemoteHostConfig, remotePath: string) => void;
+}) {
   const [stage, setStage] = useState<Stage>("list");
-  const [hosts, setHosts] = useState<RemoteHostConfig[]>([]);
+  const [hidden, setHidden] = useState<RemoteHostConfig[]>([]);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [section, setSection] = useState<"cloud" | "hidden" | null>(null);
+  const [error, setError] = useState<string | null>(null);
   // null = form closed; { initial: undefined } = adding; { initial: host } = editing.
   const [form, setForm] = useState<{ initial?: RemoteHostConfig } | null>(null);
   const [activeHost, setActiveHost] = useState<RemoteHostConfig | null>(null);
@@ -110,10 +134,9 @@ function ServersTab({ onPick }: { onPick: (host: RemoteHostConfig, remotePath: s
   // an entry; live status broadcasts keep existing entries fresh.
   const [testStatus, setTestStatus] = useState<Record<string, RemoteConnectionStatus>>({});
 
-  const refreshHosts = useCallback(() => {
-    void window.spark.remote.listHosts().then(setHosts);
-  }, []);
-  useEffect(refreshHosts, [refreshHosts]);
+  useEffect(() => {
+    void window.spark.remote.hiddenHosts().then(setHidden);
+  }, [hosts]);
   useEffect(() => window.spark.remote.onStatus((s) => {
     setTestStatus((prev) => (prev[s.hostId] ? { ...prev, [s.hostId]: s } : prev));
     setStatus((prev) => (prev && prev.hostId === s.hostId ? s : s.hostId === activeHost?.id ? s : prev));
@@ -126,6 +149,12 @@ function ServersTab({ onPick }: { onPick: (host: RemoteHostConfig, remotePath: s
     setStatus({ hostId: host.id, state: "connecting" });
     const st = await window.spark.remote.connect(host.id);
     setStatus(st);
+    if (st.needsReconnect) {
+      setTestStatus((prev) => ({ ...prev, [host.id]: st }));
+      setStage("list");
+      setBrowsing(false);
+      return;
+    }
     if (st.state !== "connected") {
       setBrowsing(false);
       return;
@@ -152,9 +181,39 @@ function ServersTab({ onPick }: { onPick: (host: RemoteHostConfig, remotePath: s
     setTestStatus((prev) => ({ ...prev, [host.id]: st }));
   }, []);
 
+  const change = async (update: Promise<RemoteHostConfig[]>) => {
+    setError(null);
+    try {
+      setHosts(await update);
+      setExpanded(null);
+    } catch (err) {
+      setError(ipcErrorText(err));
+    }
+  };
+  const changeConfigHost = (host: RemoteHostConfig, action: SshConfigHostAction) =>
+    change(window.spark.remote.changeConfigHost(host.id, action));
+
+  const edited = async (hostId: string) => {
+    setForm(null);
+    const current = await window.spark.remote.status(hostId);
+    setTestStatus((prev) => ({ ...prev, [hostId]: current }));
+  };
+
+  const hostForm = (initial?: RemoteHostConfig) => (
+    <HostForm
+      initial={initial}
+      existingIds={hosts.map((h) => h.id)}
+      onCancel={() => setForm(null)}
+      onSaved={(saved) => {
+        void change(window.spark.remote.listHosts());
+        void edited(saved.id);
+      }}
+    />
+  );
+
   if (stage === "browse") {
     return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 10, minHeight: 0, flex: 1 }}>
+      <div className="ssh-manager__pane">
         <span style={{ color: "var(--muted)", fontSize: 12 }}>Pick a folder on {activeHost?.id}</span>
         <BrowsePane
           status={status}
@@ -175,137 +234,190 @@ function ServersTab({ onPick }: { onPick: (host: RemoteHostConfig, remotePath: s
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 10, minHeight: 0, flex: 1 }}>
-      <div style={{ overflow: "auto", display: "grid", gap: 6, minHeight: 0 }}>
+    <>
+      <div className="ssh-manager__list">
+        {form && !form.initial && hostForm()}
         {hosts.length === 0 && !form && (
-          <div style={{ color: "var(--muted)", fontSize: 12, padding: "8px 2px" }}>
+          <div className="ssh-manager__note">
             No SSH hosts yet. Add one below, or entries from ~/.ssh/config appear here automatically.
           </div>
         )}
-        {hosts.map((host) => {
-          const test = testStatus[host.id];
-          return (
-            <div
-              key={host.id}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 10,
-                padding: "8px 12px",
-                borderRadius: 8,
-                border: "1px solid var(--rule)",
-                background: "var(--panel)",
-              }}
-            >
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span style={{ fontSize: 13, fontWeight: 700, color: "var(--ink)" }}>{host.id}</span>
-                  {host.source === "ssh-config" && (
-                    <span
-                      style={{
-                        fontSize: 10,
-                        padding: "1px 6px",
-                        borderRadius: 999,
-                        border: "1px solid var(--rule)",
-                        color: "var(--muted)",
-                      }}
-                    >
-                      ssh config
-                    </span>
-                  )}
-                  {host.source === "codara-cloud" && (
-                    <span
-                      style={{
-                        fontSize: 10,
-                        padding: "1px 6px",
-                        borderRadius: 999,
-                        border: "1px solid var(--rule)",
-                        color: "var(--muted)",
-                      }}
-                    >
-                      Codara Cloud
-                    </span>
-                  )}
-                </div>
-                <div style={{ fontSize: 11, color: "var(--muted)", fontFamily: "var(--font-mono)" }}>
-                  {host.username}@{host.host}:{host.port}
-                </div>
-                {test?.state === "connecting" && (
-                  <div style={{ fontSize: 11, color: "var(--muted)" }}>connecting…</div>
-                )}
-                {test?.state === "connected" && (
-                  <div style={{ fontSize: 11, color: "var(--ok)" }}>✓ connected</div>
-                )}
-                {test?.state === "error" && (
-                  <div style={{ fontSize: 11, color: "var(--danger)" }}>{test.error}</div>
-                )}
+        {hosts.map((host) => (
+          <HostRow
+            key={host.id}
+            host={host}
+            test={testStatus[host.id]}
+            expanded={expanded === host.id}
+            form={form?.initial?.id === host.id ? hostForm(host) : null}
+            onToggle={() => {
+              setForm(null);
+              setExpanded(expanded === host.id ? null : host.id);
+            }}
+            onOpen={() => void connectAndBrowse(host, null)}
+            onTest={() => void testConnection(host)}
+            onEdit={() => setForm({ initial: host })}
+            onReset={() => void changeConfigHost(host, "reset").then(() => edited(host.id))}
+            onDisconnect={() => void window.spark.remote.disconnect(host.id)}
+            onRemove={() =>
+              void (host.source === "ssh-config"
+                ? changeConfigHost(host, "hide")
+                : change(window.spark.remote.deleteHost(host.id)))
+            }
+          />
+        ))}
+        {section === "cloud" && <CodaraBoxesSection onConnect={(host) => void connectAndBrowse(host, null)} />}
+        {section === "hidden" && hidden.length > 0 && (
+          <section className="ssh-manager__section" aria-label="Hidden hosts">
+            <p className="ssh-manager__note">Still in your SSH config, hidden only in Studio.</p>
+            {hidden.map((host) => (
+              <div key={host.id} className="ssh-host__main">
+                <HostTitle host={host} />
+                <button
+                  type="button"
+                  className="spark-btn"
+                  aria-label={`Restore ${host.id}`}
+                  onClick={() => void changeConfigHost(host, "restore")}
+                >
+                  Restore
+                </button>
               </div>
-              <button
-                type="button"
-                className="spark-btn"
-                style={{ fontSize: 11, padding: "3px 8px" }}
-                onClick={() => void testConnection(host)}
-              >
-                Test
-              </button>
-              {host.source === "manual" && (
-                <button
-                  type="button"
-                  className="spark-btn"
-                  style={{ fontSize: 11, padding: "3px 8px" }}
-                  onClick={() => setForm({ initial: host })}
-                >
-                  Edit
-                </button>
-              )}
-              {host.source !== "ssh-config" && (
-                <button
-                  type="button"
-                  className="spark-btn"
-                  style={{ fontSize: 11, padding: "3px 8px" }}
-                  onClick={() => void window.spark.remote.deleteHost(host.id).then(setHosts)}
-                >
-                  Remove
-                </button>
-              )}
-              <button
-                type="button"
-                className="spark-btn is-primary"
-                style={{ fontSize: 11, padding: "3px 10px" }}
-                onClick={() => void connectAndBrowse(host, null)}
-              >
-                Open as workspace…
-              </button>
-            </div>
-          );
-        })}
+            ))}
+          </section>
+        )}
       </div>
-      <CodaraBoxesSection onConnect={(host) => void connectAndBrowse(host, null)} />
-      {form ? (
-        <HostForm
-          // Keyed by edit target: field state lives in mount-time useState
-          // initializers, so switching Edit targets (or Edit ↔ Add) must
-          // remount the form rather than show the previous host's values.
-          key={form.initial?.id ?? "__new__"}
-          initial={form.initial}
-          existingIds={hosts.map((h) => h.id)}
-          onCancel={() => setForm(null)}
-          onSaved={() => {
-            setForm(null);
-            refreshHosts();
-          }}
-        />
-      ) : (
+      {error && <div role="alert" className="ssh-manager__note is-error">{error}</div>}
+      <footer className="ssh-manager__footer">
+        <SectionButton label="Codara Cloud boxes" open={section === "cloud"} onToggle={(open) => setSection(open ? "cloud" : null)} />
+        {hidden.length > 0 && (
+          <SectionButton
+            label={`Hidden ${hidden.length}`}
+            open={section === "hidden"}
+            onToggle={(open) => setSection(open ? "hidden" : null)}
+          />
+        )}
         <button
           type="button"
-          className="spark-btn"
+          className={`spark-btn ssh-manager__end${form ? "" : " is-primary"}`}
+          disabled={form !== null && !form.initial}
           onClick={() => setForm({})}
-          style={{ alignSelf: "flex-start" }}
         >
-          + Add host
+          <PlusIcon size={12} /> Add host
         </button>
+      </footer>
+    </>
+  );
+}
+
+function SectionButton({ label, open, onToggle }: { label: string; open: boolean; onToggle: (open: boolean) => void }) {
+  return (
+    <button type="button" className="ssh-manager__disclosure" aria-expanded={open} onClick={() => onToggle(!open)}>
+      <ChevronIcon open={open} /> {label}
+    </button>
+  );
+}
+
+const SOURCE_LABEL = { "ssh-config": "SSH config", manual: "Added in Studio", "codara-cloud": "Codara Cloud" };
+
+function HostTitle({ host, children }: { host: RemoteHostConfig; children?: React.ReactNode }) {
+  return (
+    <>
+      <span className="ssh-host__icon"><ServerIcon size={16} /></span>
+      <div className="ssh-host__text">
+        <div className="ssh-host__name">
+          <b>{host.id}</b>
+          <span className="spark-badge">{SOURCE_LABEL[host.source]}</span>
+          {host.sshConfigEdited && <span className="spark-badge is-accent">Edited in Studio</span>}
+        </div>
+        <div className="ssh-host__address">{host.username}@{host.host}:{host.port}</div>
+        {children}
+      </div>
+    </>
+  );
+}
+
+const SCOPE_NOTE = {
+  "ssh-config": "Changes stay in Studio. Your SSH config file is never edited.",
+  manual: "Saved only in Studio.",
+  "codara-cloud": "Saved from Codara Cloud boxes. Removing it here keeps the box.",
+};
+const REMOVE_NOTE = {
+  "ssh-config": "It is only hidden here, and you can restore it below. Your SSH config, the machine and workspaces already on it stay as they are.",
+  manual: "Studio forgets its address, so its open terminals drop and workspaces on it cannot connect until you add it again. The machine is not touched.",
+  "codara-cloud": "The box is not touched, but its open terminals drop. Connect to it again from Codara Cloud boxes.",
+};
+
+function HostRow({
+  host,
+  test,
+  expanded,
+  form,
+  onToggle,
+  onOpen,
+  onTest,
+  onEdit,
+  onReset,
+  onDisconnect,
+  onRemove,
+}: {
+  host: RemoteHostConfig;
+  test?: RemoteConnectionStatus;
+  expanded: boolean;
+  form: React.ReactNode;
+  onToggle: () => void;
+  onOpen: () => void;
+  onTest: () => void;
+  onEdit: () => void;
+  onReset: () => void;
+  onDisconnect: () => void;
+  onRemove: () => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  useEffect(() => setConfirming(false), [expanded]);
+  const moreTip = useTip("More actions");
+  return (
+    <section className="ssh-host" aria-label={host.id}>
+      <div className="ssh-host__main">
+        <HostTitle host={host}>
+          {test?.state === "connecting" && <div className="ssh-host__status">Connecting…</div>}
+          {test?.state === "connected" && !test.needsReconnect && <div className="ssh-host__status is-ok">✓ Connected</div>}
+          {test?.state === "error" && <div className="ssh-host__status is-error">{test.error}</div>}
+        </HostTitle>
+        <button type="button" className="spark-btn" aria-label={`Open workspace on ${host.id}`} onClick={onOpen}>
+          Open workspace <ExternalLinkIcon size={12} />
+        </button>
+        <button
+          type="button"
+          className={`spark-icon-btn ssh-host__more${expanded ? " is-active" : ""}`}
+          aria-label={`More actions for ${host.id}`}
+          aria-expanded={expanded}
+          {...moreTip}
+          onClick={onToggle}
+        >
+          <MoreIcon />
+        </button>
+      </div>
+      {test?.needsReconnect && (
+        <div className="ssh-host__more-row" role="status">
+          <span>Still connected with the old settings. Disconnect to use the new ones; its open terminals will drop.</span>
+          <button type="button" className="spark-btn" onClick={onDisconnect}>Disconnect</button>
+        </div>
       )}
-    </div>
+      {expanded && (form ?? (confirming ? (
+        <div className="ssh-host__more-row" role="group" aria-label={`Remove ${host.id} from Studio?`}>
+          <span><b>Remove {host.id} from Studio?</b> {REMOVE_NOTE[host.source]}</span>
+          <button type="button" className="spark-btn" autoFocus onClick={() => setConfirming(false)}>Cancel</button>
+          <button type="button" className="spark-btn is-danger" onClick={onRemove}>Remove</button>
+        </div>
+      ) : (
+        <div className="ssh-host__more-row">
+          <button type="button" className="spark-btn" onClick={onTest}>Test</button>
+          {host.source !== "codara-cloud" && <button type="button" className="spark-btn" onClick={onEdit}>Edit</button>}
+          <button type="button" className="spark-btn is-danger" onClick={() => setConfirming(true)}>Remove</button>
+          <span>{SCOPE_NOTE[host.source]}</span>
+          {host.sshConfigEdited && <button type="button" className="spark-btn" onClick={onReset}>Undo edits</button>}
+        </div>
+      )))}
+    </section>
   );
 }
 
@@ -338,58 +450,36 @@ function CodaraBoxesSection({ onConnect }: { onConnect: (host: RemoteHostConfig)
 
   const boxes = result?.ok ? result.boxes : [];
   return (
-    <div style={{ display: "grid", gap: 6 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+    <section className="ssh-manager__section" aria-label="Codara Cloud boxes">
+      <div className="ssh-manager__section-head">
         <span className="spark-eyebrow">Codara Cloud boxes</span>
-        <span style={{ flex: 1 }} />
-        <button type="button" className="spark-btn" style={{ fontSize: 11, padding: "2px 8px" }} onClick={refresh} disabled={loading}>
+        <button type="button" className="spark-btn ssh-manager__end" onClick={refresh} disabled={loading}>
           {loading ? "Loading…" : "Refresh"}
         </button>
       </div>
       {result && !result.ok && (
-        <div style={{ fontSize: 11, color: "var(--muted)" }}>
+        <div className="ssh-manager__note">
           {result.message}
           {result.installUrl ? ` ${result.installUrl}` : ""}
         </div>
       )}
-      {result?.ok && boxes.length === 0 && (
-        <div style={{ fontSize: 11, color: "var(--muted)" }}>No boxes yet.</div>
-      )}
-      {error && <div style={{ fontSize: 11, color: "var(--danger)" }}>{error}</div>}
+      {result?.ok && boxes.length === 0 && <div className="ssh-manager__note">No boxes yet.</div>}
+      {error && <div className="ssh-manager__note is-error">{error}</div>}
       {boxes.map((box) => (
-        <div
-          key={box.id}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-            padding: "8px 12px",
-            borderRadius: 8,
-            border: "1px solid var(--rule)",
-            background: "var(--panel)",
-          }}
-        >
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 13, fontWeight: 700, color: "var(--ink)" }}>{box.name}</div>
-            <div style={{ fontSize: 11, color: "var(--muted)", fontFamily: "var(--font-mono)" }}>
+        <div key={box.id} className="ssh-host__main">
+          <span className="ssh-host__icon"><ServerIcon size={16} /></span>
+          <div className="ssh-host__text">
+            <div className="ssh-host__name">
+              <b>{box.name}</b>
+              <span className="spark-badge">{box.phase}</span>
+            </div>
+            <div className="ssh-host__address">
               {[box.clientSlug, box.projectSlug, box.environmentSlug].filter(Boolean).join(" / ")}
             </div>
           </div>
-          <span
-            style={{
-              fontSize: 10,
-              padding: "1px 6px",
-              borderRadius: 999,
-              border: "1px solid var(--rule)",
-              color: "var(--muted)",
-            }}
-          >
-            {box.phase}
-          </span>
           <button
             type="button"
-            className="spark-btn is-primary"
-            style={{ fontSize: 11, padding: "3px 10px" }}
+            className="spark-btn"
             disabled={!box.canConnect || preparing !== null}
             title={box.message ?? undefined}
             onClick={() => void connect(box)}
@@ -398,7 +488,7 @@ function CodaraBoxesSection({ onConnect }: { onConnect: (host: RemoteHostConfig)
           </button>
         </div>
       ))}
-    </div>
+    </section>
   );
 }
 
@@ -412,7 +502,7 @@ export function HostForm({
   initial?: RemoteHostConfig;
   existingIds: string[];
   onCancel: () => void;
-  onSaved: () => void;
+  onSaved: (saved: RemoteHostConfig) => void;
 }) {
   const [id, setId] = useState(initial?.id ?? "");
   const [host, setHost] = useState(initial?.host ?? "");
@@ -421,16 +511,19 @@ export function HostForm({
   const [identityFile, setIdentityFile] = useState(initial?.identityFile ?? "");
   const [tailscale, setTailscale] = useState(initial?.tailscaleSsh === true);
   const [error, setError] = useState<string | null>(null);
+  const imported = initial?.source === "ssh-config";
   const [keys, setKeys] = useState<SshKeyInfo[] | null>(null);
   const [keyPickerOpen, setKeyPickerOpen] = useState(false);
 
   const save = async () => {
-    const address = parseHostAddress(host, port);
+    // An SSH config can hold an IPv6 address, which this field cannot parse.
+    const sameHost = host.trim() === initial?.host;
+    const address = parseHostAddress(sameHost ? "same" : host, port);
     if ("error" in address) {
       setError(address.error);
       return;
     }
-    const hostName = address.host;
+    const hostName = sameHost ? host.trim() : address.host;
     const user = username.trim() || address.user || "";
     const portNumber = address.port;
     const trimmedId = id.trim() || (initial ? "" : hostName);
@@ -446,16 +539,22 @@ export function HostForm({
       setError("Host and username are required.");
       return;
     }
-    await window.spark.remote.saveHost({
+    const saved: RemoteHostConfig = {
       id: trimmedId,
       host: hostName,
       username: user,
       port: portNumber,
       identityFile: tailscale ? undefined : identityFile.trim() || undefined,
       tailscaleSsh: tailscale || undefined,
-      source: "manual",
-    });
-    onSaved();
+      source: imported ? "ssh-config" : "manual",
+    };
+    try {
+      await window.spark.remote.saveHost(saved);
+    } catch (err) {
+      setError(ipcErrorText(err));
+      return;
+    }
+    onSaved(saved);
   };
 
   const openKeyPicker = () => {
@@ -474,6 +573,7 @@ export function HostForm({
 
   return (
     <div
+      className="ssh-host-form"
       style={{
         display: "grid",
         gap: 8,
@@ -500,14 +600,22 @@ export function HostForm({
         {field("Host", <input className="spark-input" value={host} onChange={(e) => setHost(e.target.value)} placeholder="203.0.113.7 or dev@nas.tail1234.ts.net:22" />)}
         {field("User", <input className="spark-input" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="root" />)}
       </div>
-      <label style={{ fontSize: 12 }}>
-        <input type="checkbox" checked={tailscale} onChange={(e) => setTailscale(e.target.checked)} />
-        {" "}Use Tailscale SSH
-      </label>
-      <span style={{ fontSize: 11, color: "var(--muted)" }}>
-        {tailscale ? "Use the private name or IP. Your tailnet must allow this user on the machine."
-          : "Regular SSH also works over Tailscale. Enter the private name or IP above."}
-      </span>
+      {imported ? (
+        <span style={{ fontSize: 11, color: "var(--muted)" }}>
+          Only Studio uses these values. Proxy and host key settings still come from your SSH config, which is never edited.
+        </span>
+      ) : (
+        <>
+          <label style={{ fontSize: 12 }}>
+            <input type="checkbox" checked={tailscale} onChange={(e) => setTailscale(e.target.checked)} />
+            {" "}Use Tailscale SSH
+          </label>
+          <span style={{ fontSize: 11, color: "var(--muted)" }}>
+            {tailscale ? "Use the private name or IP. Your tailnet must allow this user on the machine."
+              : "Regular SSH also works over Tailscale. Enter the private name or IP above."}
+          </span>
+        </>
+      )}
       {!tailscale && field(
         "Private key (optional)",
         <div style={{ display: "flex", gap: 6 }}>

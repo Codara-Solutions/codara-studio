@@ -105,6 +105,25 @@ typography as Studio. Give headings space, quotes a soft accent, tables
 horizontal separators and wide examples their own scrolling area. Keep
 these styles in file previews so Chat keeps its compact spacing.
 
+## SSH manager (2026-12-23)
+
+**Chosen:** A, Compact list, of three (A Compact list, B Details, C Quick
+actions). One line per host: icon, name, source tag, address, **Open
+workspace** and a "…" that opens Test, Edit and Remove in place.
+
+**Rules:**
+
+- Open workspace is the only labelled action at rest. The accent goes to Add
+  host in the footer, or to Save host while a form is open.
+- Every row names its source: SSH config, Added in Studio or Codara Cloud. A
+  config host changed here also says Edited in Studio, with Undo edits.
+- Remove always asks, in the row, and says what stays: the machine, the SSH
+  config file, the Codara box. For a config host it only hides the row, and
+  Hidden in the footer restores it.
+- Codara Cloud boxes and Hidden stay folded in the footer until pressed.
+- Rows are split by a hairline, without cards. Styles are in
+  `components/remote/ssh-manager.css`, with Studio tokens only.
+
 ## Workspace icons and tabs (2026-12-14)
 
 Use recognizable outlines for common kinds of work. Draw them on the

@@ -20,7 +20,7 @@ import {
 } from "./fs-sandbox";
 import type { PaneFolderAnswer } from "@shared/explorer-follow";
 import { createPathQueryService } from "./quick-open-path";
-import { deleteManualHost, listHosts, saveCodaraHost, saveManualHost } from "./remote/ssh-hosts";
+import { changeConfigHost, deleteManualHost, getHost, listAllHosts, listHiddenHosts, listHosts, saveCodaraHost, saveConfigHost, saveManualHost } from "./remote/ssh-hosts";
 import { codaraBoxConnectInfo, isBoxId, listCodaraBoxes } from "./remote/codara-boxes";
 import {
   listKeys as listSshKeys,
@@ -33,9 +33,11 @@ import {
   answerAuthPrompt,
   answerHostKeyPrompt,
   disconnectHost,
-  forgetChangedHostKey,
+  applyHostEdit,
+  forgetHost,
   getConnection,
   getConnectionStatus,
+  onConnectionLifecycle,
   setAuthPromptSender,
   setHostKeyConfirmation,
   setHostKeyPromptClosedSender,
@@ -43,7 +45,7 @@ import {
   setStatusSender,
   trustChangedHostKey,
 } from "./remote/connections";
-import type { MachineAttachment, MachinesSnapshot } from "@shared/machines";
+import type { MachineAgentTools, MachineAttachment, MachinesSnapshot } from "@shared/machines";
 import type { OpenInAppResult } from "@shared/open-in-app";
 import { isRemotePath } from "@shared/remote";
 import { RUN_ID_SHAPE } from "@shared/run-delete-guard";
@@ -60,6 +62,7 @@ import type {
   RemoteBrowseResult,
   RemoteConnectionStatus,
   RemoteHostConfig,
+  SshConfigHostAction,
 } from "@shared/remote";
 
 // Managed orchestration (Cora chat backend, automations, autopilot,
@@ -4160,7 +4163,7 @@ export function registerIpc(): void {
   async function getMachines() {
     const { createMachinesService, readLocalStats } = await import("./remote/machines");
     return machines ??= createMachinesService({
-      listHosts,
+      listHosts: listAllHosts,
       connectionStatus: getConnectionStatus,
       exec: async (hostId, command, timeoutMs) => {
         // Never opens a connection: only hosts the snapshot saw connected get
@@ -4169,6 +4172,11 @@ export function registerIpc(): void {
         if (conn.state !== "connected") throw new Error(`${hostId} is not connected.`);
         return conn.exec(command, { timeoutMs, quiet: true });
       },
+      onConnected: (listener) => {
+        onConnectionLifecycle((hostId, event) => {
+          if (event === "connected") listener(hostId);
+        });
+      },
       agentActivity: terminalAgentActivitySnapshot,
       sessions: pty.sessionCwds,
       localStats: (previous) => readLocalStats(previous, () => readSystemCpuTimes().total),
@@ -4176,6 +4184,8 @@ export function registerIpc(): void {
     });
   }
   handle("machines:snapshot", async (): Promise<MachinesSnapshot> => (await getMachines()).snapshot());
+  handle("machines:tools", async (_e, hostId: string, refresh?: boolean): Promise<MachineAgentTools> =>
+    (await getMachines()).agentTools(String(hostId), refresh === true));
   handle("machines:inspect", async (_e, cwd: string) => {
     if (typeof cwd !== "string") throw new Error("Choose a folder.");
     if (!isRemotePath(cwd)) await assertAllowedReadPathResolved(cwd);
@@ -4214,16 +4224,29 @@ export function registerIpc(): void {
   handle(
     "remote:saveHost",
     async (_e, host: RemoteHostConfig): Promise<RemoteHostConfig[]> => {
-      // An edited host may point somewhere else: a key offered before is not its key.
-      forgetChangedHostKey(String(host?.id ?? ""));
-      return saveManualHost(host);
+      const previous = await getHost(String(host?.id ?? ""));
+      const hosts = await (host?.source === "ssh-config" ? saveConfigHost(host) : saveManualHost(host));
+      await applyHostEdit(host.id, previous);
+      return hosts;
+    },
+  );
+  handle("remote:hiddenHosts", async (): Promise<RemoteHostConfig[]> => listHiddenHosts());
+  handle(
+    "remote:changeConfigHost",
+    async (_e, hostId: string, action: SshConfigHostAction): Promise<RemoteHostConfig[]> => {
+      if (!["hide", "restore", "reset"].includes(action)) throw new Error("Unknown host action.");
+      const previous = await getHost(String(hostId));
+      const hosts = await changeConfigHost(String(hostId), action);
+      if (action === "reset") await applyHostEdit(String(hostId), previous);
+      return hosts;
     },
   );
   handle(
     "remote:deleteHost",
     async (_e, hostId: string): Promise<RemoteHostConfig[]> => {
-      forgetChangedHostKey(String(hostId));
-      return deleteManualHost(hostId);
+      const hosts = await deleteManualHost(String(hostId));
+      await forgetHost(String(hostId));
+      return hosts;
     },
   );
   // Codara Cloud boxes, read through the codaracloud CLI. connect-info saves

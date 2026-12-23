@@ -527,11 +527,13 @@ export function setsKnownHosts(parsed: ParsedEntry[]): boolean {
  * The options ssh would use for `host` (the name as typed: an alias or the
  * address), reading `parsed` in order: ~/.ssh/config, then the system's.
  * `user` is the account Codara logs in as when it does not come from the
- * config (ssh -l), which `Match user` tests.
+ * config (ssh -l), which `Match user` tests. `hostName` likewise stands for
+ * `ssh -o HostName=`: it wins over the files, and `Match host` tests it.
  */
-export function evaluateSshConfig(parsed: ParsedEntry[], host: string, user?: string): Evaluation {
+export function evaluateSshConfig(parsed: ParsedEntry[], host: string, user?: string, hostName?: string): Evaluation {
   const evaluator = new Evaluator(parsed, host, user, setsKnownHosts(parsed));
   if (user !== undefined) evaluator.options.user = user;
+  if (hostName !== undefined) evaluator.options.hostname = hostName;
   evaluator.run();
   evaluator.checkKnownHostsCommand();
   return { options: evaluator.options, ...(evaluator.refusal ? { refusal: evaluator.refusal } : {}) };

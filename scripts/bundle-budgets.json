@@ -24,7 +24,7 @@
     },
     "preload.total": {
       "raw": 51700,
-      "gzip": 12830
+      "gzip": 12990
     }
   },
   "startup": {

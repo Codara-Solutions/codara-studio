@@ -90,6 +90,49 @@ test("SSH history is opt-in and restores a guest shell after Studio restarts", a
   }
 });
 
+test("an SSH workspace offers only the agents its own login shell finds", async () => {
+  test.skip(!(await dockerAvailable()), "Docker is not available");
+  test.setTimeout(120_000);
+  const fixture = await prepare({ prefs: {} });
+  let app: ElectronApplication | null = null;
+  try {
+    // Only an interactive shell gets this PATH, and it leaves the fake claude out.
+    await fixture.host.exec(
+      'mkdir -p "$HOME/tools/bin"; for c in pi omp; do printf "#!/bin/sh\\necho FAKE-$c; exec sleep 600\\n" > "$HOME/tools/bin/$c"; ' +
+        'chmod 755 "$HOME/tools/bin/$c"; done; echo \'PATH="$HOME/tools/bin:/usr/bin:/bin"\' >> "$HOME/.bashrc"',
+    );
+    app = await launch(fixture, { CODARA_E2E_SEED_TERMINAL: "0" });
+    const page = await app.firstWindow();
+    const launcher = page.getByRole("region", { name: "Start a session" });
+    await expect(launcher).toBeVisible({ timeout: 30_000 });
+    await expect(launcher.getByRole("button", { name: "Open shell" })).toBeEnabled();
+    const connect = launcher.getByRole("button", { name: "Connect" });
+    const choices = launcher.locator(".session-choice");
+    await expect(connect.or(choices.first())).toBeVisible({ timeout: 30_000 });
+    if (await connect.isVisible()) await connect.click();
+    await expect(choices).toHaveText(["Pi", "Oh My Pi"], { timeout: 30_000 });
+    const shots = process.env.CODARA_E2E_SHOTS;
+    if (shots) await expect(async () => {
+      await page.screenshot({ path: join(shots, "codara-remote-agent-launcher.png") });
+    }).toPass({ timeout: 5000 });
+    await choices.first().click();
+    await expect.poll(() => sessions(fixture.host), { timeout: 30_000 }).toHaveLength(1);
+    const [name] = await sessions(fixture.host);
+    await expect.poll(() => screen(fixture.host, name.slice("codara-".length)), { timeout: 15_000 }).toContain("FAKE-pi");
+
+    await page.getByTitle("Add pane…").first().click();
+    await page.getByRole("menuitem", { name: "Agent", exact: true }).click();
+    const grid = page.locator(".pane-agent-grid").getByRole("menuitem");
+    await expect(grid).toHaveText(["Pi", "Oh My Pi"], { timeout: 20_000 });
+    if (shots) await expect(async () => {
+      await page.screenshot({ path: join(shots, "codara-remote-agent-plus.png") });
+    }).toPass({ timeout: 5000 });
+  } finally {
+    await app?.close().catch(() => undefined);
+    await cleanup(fixture);
+  }
+});
+
 test("a Claude agent on an SSH machine outlives Studio and ends with its pane", async () => {
   test.skip(!(await dockerAvailable()), "Docker is not available");
   test.setTimeout(180_000);
@@ -382,7 +425,7 @@ async function prepare({ prefs }: { prefs: Record<string, unknown> }): Promise<F
   return { root, userDataDir, home, host };
 }
 
-async function launch(fixture: Fixture): Promise<ElectronApplication> {
+async function launch(fixture: Fixture, extra: Record<string, string> = {}): Promise<ElectronApplication> {
   return electron.launch({
     args: ["."],
     env: {
@@ -395,6 +438,7 @@ async function launch(fixture: Fixture): Promise<ElectronApplication> {
       SPARK_HOME_DIR: fixture.userDataDir,
       SPARK_SKIP_LEGACY_MIGRATION: "1",
       SPARK_NO_SHELL_INTEGRATION: "1",
+      ...extra,
     },
   });
 }
