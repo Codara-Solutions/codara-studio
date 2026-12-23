@@ -372,12 +372,8 @@ export default function FileTree({
   const [selectionAnchorPath, setSelectionAnchorPath] = useState<string | null>(
     () => treeViewByRoot.get(cwd)?.anchor ?? null,
   );
-  // The row the keyboard is on. DOM focus stays on the list box, which names
-  // this row through aria-activedescendant: Virtuoso unmounts rows that scroll
-  // away, and focus on such a row would be lost with it.
+  // Focus stays on the tree because Virtuoso unmounts offscreen rows.
   const [cursorPath, setCursorPath] = useState<string | null>(null);
-  // The list box holds focus and the person is using the keyboard: the
-  // current row then draws its ring.
   const [keyboardFocus, setKeyboardFocus] = useState(false);
   const treeId = useId();
   const [selectionRect, setSelectionRect] = useState<SelectionRect | null>(null);
@@ -415,10 +411,8 @@ export default function FileTree({
   selectedFilePathsRef.current = selectedFilePaths;
   const selectionAnchorPathRef = useRef(selectionAnchorPath);
   selectionAnchorPathRef.current = selectionAnchorPath;
-  // The rows of the last render, to find the neighbour of one that left.
   const previousFlatRef = useRef<FlatRow[]>([]);
-  // An inline name input that Enter or Escape closed gives focus back to the
-  // tree; one closed by a click elsewhere does not.
+  // A click outside the name input keeps focus where the user clicked.
   const returnFocusFromInputRef = useRef(false);
   const marqueeSelectionRef = useRef<MarqueeSelection | null>(null);
   const suppressNextClickRef = useRef(false);
@@ -800,13 +794,9 @@ export default function FileTree({
     };
   }, [blankMenu]);
 
-  // Focus the Explorer moves itself (a press, a menu or name input that
-  // closed) must not pick a row or scroll as Tab does: the list would jump
-  // under the pointer. `:focus-visible` alone cannot tell the two apart, it
-  // also matches a scripted focus when nothing had focus before.
+  // Scripted focus can match :focus-visible. Scrolling here would move the row under the pointer.
   const ownFocusRef = useRef(false);
-  // The window lost focus while the list had it, so the list's next focus is
-  // the window coming back, not Tab.
+  // Returning from another window should preserve the scroll position.
   const leftWithWindowRef = useRef(false);
   const focusTree = useCallback(() => {
     ownFocusRef.current = true;
@@ -1659,9 +1649,7 @@ export default function FileTree({
   })();
   flatRef.current = flat;
   const cursorIndex = cursorPath === null ? -1 : nodeRowIndex(flat, cursorPath);
-  // The current row left the tree (deleted, moved, renamed on disk): the
-  // keyboard goes on from its neighbour. The neighbour is not selected, so a
-  // repeated command cannot reach a row nobody chose.
+  // Move focus without selecting the neighbour, so a repeated Delete is safe.
   useLayoutEffect(() => {
     const before = previousFlatRef.current;
     if (flat.length === 0) return;
@@ -1715,8 +1703,6 @@ export default function FileTree({
       if (!inTree) return;
       setSelectedFilePaths((prev) => (prev.size > 0 ? new Set<string>() : prev));
       setSelectionAnchorPath(null);
-      // With no current row the Menu key offers the root's menu, as a
-      // right-click on blank space does.
       setCursorPath(null);
     };
     window.addEventListener("keydown", onKey);
@@ -1750,8 +1736,14 @@ export default function FileTree({
     const row = flatRef.current[index];
     if (row?.kind !== "node") return;
     const mounted = rowElementsRef.current.get(row.node.entry.path);
-    if (mounted) mounted.scrollIntoView({ block: "nearest", behavior: "auto" });
-    else virtuosoRef.current?.scrollIntoView({ index, behavior: "auto" });
+    const scroller = listViewportRef.current?.firstElementChild;
+    if (mounted) {
+      pendingScrollTopRef.current = null;
+      mounted.scrollIntoView({ block: "nearest", behavior: "auto" });
+    } else if (scroller && scroller.scrollHeight < flatRef.current.length * ROW_HEIGHT) {
+      // Virtuoso ignores an early End before its first measurement.
+      pendingScrollTopRef.current = index * ROW_HEIGHT;
+    } else virtuosoRef.current?.scrollIntoView({ index, behavior: "auto" });
   };
 
   // Keep the active node scrolled into view. With the list virtualized the
@@ -1801,7 +1793,6 @@ export default function FileTree({
     if (height >= fullListHeight) applyPendingScroll(10);
   };
 
-  // The row the keyboard starts from when there is no current one.
   const startIndex = (): number => {
     for (const path of [selectionAnchorPath, selectedEntries[0]?.path, activePath]) {
       const index = path ? nodeRowIndex(flat, path) : -1;

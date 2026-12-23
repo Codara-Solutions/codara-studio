@@ -13,6 +13,10 @@ import { createRoot } from "react-dom/client";
 import FileTree from "./src/renderer/src/components/FileTree";
 
 const files = new Set(window.__files);
+// End can arrive after the initial rows mount but before the list measures.
+if (files.has("/ext/slow.txt")) window.ResizeObserver = class extends ResizeObserver {
+  constructor(notify) { super((...args) => setTimeout(() => notify(...args), 200)); }
+};
 const list = (dir) => {
 const seen = new Map();
 for (const file of files) {
@@ -425,7 +429,7 @@ keyboardTests(HARNESS, false, async (run) => {
     });
   }
 
-  await scenario("a virtualized tree keeps focus on rows it unmounts", BIG, async (t) => {
+  await scenario("a virtualized tree keeps focus on rows it unmounts", [...BIG, "/ext/slow.txt"], async (t) => {
     assert.ok((await t.page.locator("[data-fs-row]").count()) < 200, "the list is virtualized");
     await t.enter();
     await t.at("/w/f000.txt");
