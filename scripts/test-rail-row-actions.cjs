@@ -50,6 +50,7 @@ const HARNESS = `import React from "react";
 import { createRoot } from "react-dom/client";
 import "./src/renderer/src/styles.css";
 import WorkspaceRail from "./src/renderer/src/components/WorkspaceRail";
+import { resolveWorkspaceIcon } from "./src/renderer/src/components/workspace-icons";
 import { ThemeContext } from "./src/renderer/src/theme/theme-context";
 
 // Every other bridge call answers nothing: a value that is a resolved promise
@@ -62,6 +63,7 @@ const answer = () => {
   return value;
 };
 const known = {
+  fs: { pathExists: async ({ target }) => ({ exists: !target.startsWith("ssh://") }) },
   // The workspace menu's sleep entry reads the preferences.
   preferences: { load: async () => ({}), onChanged: () => () => undefined, set: async () => undefined },
 };
@@ -70,6 +72,11 @@ const bridge = (own = {}) => new Proxy(function () {}, {
   apply: () => answer(),
 });
 window.spark = bridge(known);
+window.matchesIcon = (svg, icon) => {
+  const expected = svg.cloneNode(false);
+  expected.innerHTML = resolveWorkspaceIcon(icon).path;
+  return svg.isEqualNode(expected);
+};
 
 const repo = "/work/widgets";
 const workspaces = [
@@ -78,8 +85,8 @@ const workspaces = [
   { id: "ws-widgets", name: "Widgets", cwd: repo, color: "#e0a050", workers: [] },
   { id: "ws-wt", name: "feat/search", cwd: "/work/trees/widgets/search", color: "#e0a050", workers: [],
     copyBranch: { repoCwd: repo, branch: "feat/search", baseBranch: "main", city: "search", mode: "fork", createdAt: "2026-11-29T10:00:00Z" } },
-  { id: "ws-notes", name: "Notes", cwd: "/work/notes", color: "#6cc08b", workers: [] },
-  { id: "ws-api", name: "Api server", cwd: "/work/api", color: "#d9708f", workers: [] },
+  { id: "ws-notes", name: "Notes", cwd: "ssh://dev-box/work/notes", remote: { hostId: "dev-box" }, color: "#6cc08b", workers: [] },
+  { id: "ws-api", name: "Api server", cwd: "ssh://staging-eu-west-development/work/api", icon: "api", color: "#d9708f", workers: [] },
 ];
 const noop = () => undefined;
 const theme = { theme: "codara-classic", resolvedTheme: "codara-classic", themeMode: "dark", setTheme: noop };
@@ -117,11 +124,13 @@ const handlers = Object.fromEntries([
 ].map((name) => [name, noop]));
 function Harness() {
   const [editingId, setEditingId] = React.useState(null);
+  const [width, setWidth] = React.useState(props.width);
+  window.setRailWidth = setWidth;
   window.setEditingId = setEditingId;
   return (
     <ThemeContext.Provider value={theme}>
       <div style={{ height: 600, display: "flex" }}>
-        <WorkspaceRail {...props} {...handlers} editingId={editingId} />
+        <WorkspaceRail {...props} {...handlers} width={width} editingId={editingId} />
       </div>
     </ThemeContext.Provider>
   );
@@ -204,6 +213,28 @@ async function main() {
     await page.waitForSelector(ROWS.worktree.row, { timeout: 10_000 });
     await rest(page);
     const clip = { x: 0, y: 0, width: 272, height: 470 };
+    // Both saved SSH metadata and a virtual cwd alone identify the host.
+    const hosts = page.getByTestId("workspace-ssh-host");
+    assert.deepEqual(await hosts.allTextContents(), ["SSH dev-box", "SSH staging-eu-west-development"]);
+    const selected = page.locator(ROWS.selected.row);
+    assert.equal(await selected.getByTestId("workspace-branch").textContent(), "main");
+    assert.equal(await selected.getByTestId("workspace-tab-count").textContent(), "2");
+    const hasIcon = (id, icon) => page.locator(`[data-workspace-id="${id}"] [data-testid="workspace-icon-tile"] svg`)
+      .evaluate((svg, name) => window.matchesIcon(svg, name), icon);
+    assert.ok(await hasIcon("ws-notes", "server"), "default server icon");
+    assert.ok(await hasIcon("ws-api", "api"), "custom icon");
+    assert.ok(await hasIcon("ws-docs", "folder"), "local folder icon");
+    assert.equal(await page.getByTestId("workspace-missing").count(), 0, "SSH paths are not local folders");
+    await page.evaluate(() => window.setRailWidth(196));
+    await page.waitForFunction(() => document.querySelector('[data-workspace-id="ws-api"]').offsetWidth < 196);
+    const longHost = hosts.last();
+    assert.equal(await longHost.getAttribute("title"), "SSH staging-eu-west-development");
+    assert.ok(await longHost.evaluate((node) =>
+      node.clientWidth > 30 && node.scrollWidth > node.clientWidth && getComputedStyle(node).textOverflow === "ellipsis"
+    ), "the SSH label should stay visible and its long alias truncate");
+    if (shots) await page.screenshot({ path: path.join(shots, "rail-compact.png"), clip: { ...clip, width: 196 } });
+    await page.evaluate(() => window.setRailWidth(272));
+    await page.waitForFunction(() => document.querySelector('[data-workspace-id="ws-api"]').offsetWidth > 196);
     if (shots) {
       await readButtons(page);
       await page.screenshot({ path: path.join(shots, "rail-rest.png"), clip });

@@ -8,6 +8,7 @@ import type {
   WorkspaceGroup,
 } from "@shared/types";
 import type { GitHubWorkQueueItem } from "@shared/github";
+import { isRemotePath, parseRemotePath } from "@shared/remote";
 import { WORKSPACE_COLORS, workspaceAccentInk } from "@shared/workspace-colors";
 import type { SharedGitStatus } from "../git/useSharedGitStatus";
 import type { SourceRepo } from "../git/useSourceRepo";
@@ -288,15 +289,14 @@ interface RailProps {
  */
 function useMissingWorkspaces(workspaces: Workspace[]): Set<string> {
   const [missing, setMissing] = useState<Set<string>>(() => new Set());
-  const localKey = workspaces
-    .filter((workspace) => !workspace.remote)
+  const local = workspaces.filter((workspace) => !workspace.remote && !isRemotePath(workspace.cwd));
+  const localKey = local
     .map((workspace) => `${workspace.id}\u0000${workspace.cwd}`)
     .join("\u0001");
 
   useEffect(() => {
     let alive = true;
     const check = async () => {
-      const local = workspaces.filter((workspace) => !workspace.remote);
       const results = await Promise.all(
         local.map(async (workspace) => {
           try {
@@ -2524,6 +2524,8 @@ function WorkspaceRow({
     return ws.color ? resolveWorkspaceAccent(ws.color).readable : "var(--accent-text)";
   }, [folderColorManaged, nested, ws.color, resolvedTheme]);
   const agentCreator = ws.copyBranch?.createdBy?.kind === "agent" ? ws.copyBranch.createdBy : null;
+  const sshHost = parseRemotePath(ws.cwd)?.hostId ?? ws.remote?.hostId;
+  const rowIcon = ws.icon ?? (ws.copyBranch ? "branch" : sshHost ? "server" : undefined);
   const merged = rowMerged(worktree, missing);
   const canRemoveFromRail = missing && Boolean(onCleanUp);
   // Nothing was ever committed here and it sat untouched for days: offered,
@@ -2791,10 +2793,7 @@ function WorkspaceRow({
               "background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out)",
           }}
         >
-          <WorkspaceIconGlyph
-            icon={ws.icon ?? (ws.copyBranch ? "branch" : undefined)}
-            size={14}
-          />
+          <WorkspaceIconGlyph icon={rowIcon} size={14} />
         </button>
         )}
         {!nested && <StatusDot tone={tone} workingRingShown={working} />}
@@ -2963,6 +2962,23 @@ function WorkspaceRow({
             </span>
             <WorkspacePinKey workspaceId={ws.id} color={ws.color?.trim() || null} />
             </span>
+            {sshHost && (
+              <span
+                data-testid="workspace-ssh-host"
+                title={`SSH ${sshHost}`}
+                style={{
+                  fontSize: 10.5,
+                  lineHeight: "13px",
+                  color: active ? "var(--ink-dim)" : "var(--muted)",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                <span style={{ fontSize: 9.5, fontWeight: 600, color: "var(--accent-text)" }}>SSH</span>{" "}
+                {sshHost}
+              </span>
+            )}
             {missing && (
               <span
                 data-testid="workspace-missing"
@@ -3260,7 +3276,7 @@ function WorkspaceRow({
             align="end"
           >
             <WorkspaceIconPicker
-              icon={ws.icon}
+              icon={rowIcon}
               color={normalizeHex(ws.color)}
               colorLocked={folderColorManaged}
               onPickIcon={(icon) => {
