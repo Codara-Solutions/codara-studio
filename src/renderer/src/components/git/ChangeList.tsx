@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { GitFileChange, GitFileDiffStat } from "@shared/types";
 import FileNodeIcon from "../file-icons/LazyFileNodeIcon";
 import { groupChanges } from "./change-list";
 import ChangeRow, { FOLDER_TEXT_STYLE, ROW_STYLE, StatusLetter } from "./ChangeRow";
 import { IconButton, PlusGlyph, UndoIcon, splitPath } from "./git-ui";
+import { focusAfterKeyboardAction, useKeyboardWithin, useRovingRows } from "./row-focus";
+import { isHeldActivation } from "../../lib/listKeyboard";
 import { ChevronIcon } from "../icons";
 import "./source-control.css";
 
@@ -69,8 +71,21 @@ export default function ChangeList({
     });
   }, [entries, selectedPath]);
 
+  const rowKeys = useMemo(
+    () =>
+      entries.flatMap((entry) =>
+        entry.kind === "file"
+          ? [fileKey(entry.file.path)]
+          : [folderKey(entry.dir), ...(open.has(entry.dir) ? entry.files.map((file) => fileKey(file.path)) : [])],
+      ),
+    [entries, open],
+  );
+  const { tabKey, listProps } = useRovingRows(rowKeys, selectedPath ? fileKey(selectedPath) : null);
+
   const row = (file: GitFileChange, indent: number, folder?: string) => (
     <ChangeRow
+      rowKey={fileKey(file.path)}
+      tabbable={tabKey === fileKey(file.path)}
       key={`${staged ? "s" : "u"}:${file.path}`}
       file={file}
       staged={staged}
@@ -90,7 +105,7 @@ export default function ChangeList({
   );
 
   return (
-    <div role="list" aria-label={staged ? "Staged changes" : "Changes"}>
+    <div role="list" aria-label={staged ? "Staged changes" : "Changes"} {...listProps}>
       {entries.map((entry) => {
         if (entry.kind === "file") return row(entry.file, ROW_INDENT);
         const unfolded = open.has(entry.dir);
@@ -98,6 +113,7 @@ export default function ChangeList({
           <React.Fragment key={`folder:${entry.dir}`}>
             <FolderRow
               dir={entry.dir}
+              tabbable={tabKey === folderKey(entry.dir)}
               count={entry.files.length}
               deletable={entry.files.filter((file) => !file.path.endsWith("/")).length}
               open={unfolded}
@@ -125,8 +141,12 @@ export default function ChangeList({
   );
 }
 
+const fileKey = (path: string): string => `file:${path}`;
+const folderKey = (dir: string): string => `folder:${dir}`;
+
 function FolderRow({
   dir,
+  tabbable,
   count,
   deletable,
   open,
@@ -136,6 +156,8 @@ function FolderRow({
   onDiscard,
 }: {
   dir: string;
+  /** The list is one Tab stop; this is the row that holds it. */
+  tabbable: boolean;
   count: number;
   /** Files a discard deletes: a nested repository inside is kept. */
   deletable: number;
@@ -146,25 +168,52 @@ function FolderRow({
   onDiscard: () => void;
 }): React.ReactElement {
   const [hover, setHover] = useState(false);
+  const [keyboardWithin, keyboardWithinProps] = useKeyboardWithin();
+  const rowRef = useRef<HTMLDivElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const tabIndex = tabbable ? 0 : -1;
   // Discarding deletes files git never had, so the folder's button asks for a
   // second click; leaving the row disarms it.
   const [armed, setArmed] = useState(false);
   // The confirm sits where the Discard icon was, so the second click of a
   // double-click, or a click right after arming, must not delete.
   const armedAt = useRef(0);
+  // Armed from the keyboard, the row has focus (focusAfterKeyboardAction):
+  // the question that took the button's place takes it from there.
+  useLayoutEffect(() => {
+    if (armed && document.activeElement === rowRef.current) confirmRef.current?.focus();
+  }, [armed]);
   const { dir: parent, name } = splitPath(dir);
   const files = `${deletable} file${deletable === 1 ? "" : "s"}`;
   return (
     <div
+      ref={rowRef}
       role="button"
-      tabIndex={0}
+      tabIndex={tabIndex}
       aria-expanded={open}
+      data-scm-row={folderKey(dir)}
       data-testid="change-folder"
       data-path={dir}
       data-count={count}
       title={`${count} new files in ${dir}/ that git does not track yet. Click to ${open ? "fold them" : "list them"}`}
       onClick={onToggle}
+      onFocus={keyboardWithinProps.onFocus}
+      onBlur={(event) => {
+        keyboardWithinProps.onBlur(event);
+        if (!event.currentTarget.contains(event.relatedTarget)) setArmed(false);
+      }}
       onKeyDown={(event) => {
+        if (isHeldActivation(event)) {
+          event.preventDefault();
+          return;
+        }
+        if (armed && event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          setArmed(false);
+          rowRef.current?.focus();
+          return;
+        }
         if (event.target !== event.currentTarget) return;
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
@@ -174,6 +223,7 @@ function FolderRow({
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => {
         setHover(false);
+        if (document.activeElement === confirmRef.current) rowRef.current?.focus();
         setArmed(false);
       }}
       style={{
@@ -201,15 +251,20 @@ function FolderRow({
         {name}
       </span>
       <span style={FOLDER_TEXT_STYLE}>{parent.replace(/\/$/, "")}</span>
-      {hover && !disabled ? (
+      {(hover || keyboardWithin) && !disabled ? (
         <span
-          onClick={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            focusAfterKeyboardAction(e, rowRef.current);
+          }}
           style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", gap: 1 }}
         >
           {deletable === 0 ? null : armed ? (
             <button
+              ref={confirmRef}
               type="button"
               className="scm-confirm"
+              tabIndex={tabIndex}
               title={`Delete the ${files} in ${dir}/ that git does not track. This cannot be undone`}
               onClick={(event) => {
                 if (event.detail > 1 || Date.now() - armedAt.current < 400) return;
@@ -224,6 +279,7 @@ function FolderRow({
               title={`Discard these ${files}`}
               danger
               size={20}
+              tabIndex={tabIndex}
               onClick={() => {
                 armedAt.current = Date.now();
                 setArmed(true);
@@ -232,7 +288,7 @@ function FolderRow({
               <UndoIcon />
             </IconButton>
           )}
-          <IconButton title={`Stage these ${count} new files`} size={20} onClick={onStage}>
+          <IconButton title={`Stage these ${count} new files`} size={20} tabIndex={tabIndex} onClick={onStage}>
             <PlusGlyph />
           </IconButton>
         </span>
