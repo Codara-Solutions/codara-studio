@@ -587,6 +587,36 @@ export function LockIcon({ size = 14 }: { size?: number }) {
   );
 }
 
+export function ServerIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 14 14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <rect x="2" y="2.5" width="10" height="4" rx="1" />
+      <rect x="2" y="7.5" width="10" height="4" rx="1" />
+      <path d="M4.25 4.5h.01 M4.25 9.5h.01 M7.5 4.5h2.25 M7.5 9.5h2.25" />
+    </svg>
+  );
+}
+
+export function MoreIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 14 14" fill="currentColor" aria-hidden>
+      <circle cx="3" cy="7" r="1.1" />
+      <circle cx="7" cy="7" r="1.1" />
+      <circle cx="11" cy="7" r="1.1" />
+    </svg>
+  );
+}
+
 export function ChevronIcon({ open }: { open: boolean }) {
   return (
     <span

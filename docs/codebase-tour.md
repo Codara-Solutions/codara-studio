@@ -498,6 +498,15 @@ elsewhere" and cannot be stopped; the kill command checks again on the
 machine. **Add a machine** reuses the SSH manager's host form, which also
 takes `user@host:port` (port 1 to 65535).
 
+- **SSH manager.** `components/remote/SshManagerDialog.tsx` lists the same
+  hosts. Hosts from `~/.ssh/config` can be edited and removed in Studio only:
+  `ssh-hosts.ts` keeps the changed address, user, port or key, and whether the
+  host is hidden, in `spark-ssh-config-edits.json` and never writes the SSH
+  config. An edit applies like an ssh command-line option, so the proxy, host
+  key alias and known-hosts settings still come from the file. A hidden host
+  leaves the lists but still resolves for workspaces already on it. An open
+  connection keeps its settings; the next one uses the edit
+  (`applyHostEdit` in `connections.ts`).
 - **Numbers.** `machines.ts` builds the rows; it probes a host only while it
   is connected, never connecting one itself, and reuses a reading younger
   than 4 seconds. The probe (`machine-probe.ts`) is one `sh -lc` exec with

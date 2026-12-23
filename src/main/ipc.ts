@@ -20,7 +20,7 @@ import {
 } from "./fs-sandbox";
 import type { PaneFolderAnswer } from "@shared/explorer-follow";
 import { createPathQueryService } from "./quick-open-path";
-import { deleteManualHost, listHosts, saveCodaraHost, saveManualHost } from "./remote/ssh-hosts";
+import { changeConfigHost, deleteManualHost, listHiddenHosts, listHosts, saveCodaraHost, saveConfigHost, saveManualHost } from "./remote/ssh-hosts";
 import { codaraBoxConnectInfo, isBoxId, listCodaraBoxes } from "./remote/codara-boxes";
 import {
   listKeys as listSshKeys,
@@ -33,6 +33,7 @@ import {
   answerAuthPrompt,
   answerHostKeyPrompt,
   disconnectHost,
+  applyHostEdit,
   forgetChangedHostKey,
   getConnection,
   getConnectionStatus,
@@ -60,6 +61,7 @@ import type {
   RemoteBrowseResult,
   RemoteConnectionStatus,
   RemoteHostConfig,
+  SshConfigHostAction,
 } from "@shared/remote";
 
 // Managed orchestration (Cora chat backend, automations, autopilot,
@@ -4214,9 +4216,19 @@ export function registerIpc(): void {
   handle(
     "remote:saveHost",
     async (_e, host: RemoteHostConfig): Promise<RemoteHostConfig[]> => {
-      // An edited host may point somewhere else: a key offered before is not its key.
-      forgetChangedHostKey(String(host?.id ?? ""));
-      return saveManualHost(host);
+      const hosts = await (host?.source === "ssh-config" ? saveConfigHost(host) : saveManualHost(host));
+      await applyHostEdit(host.id);
+      return hosts;
+    },
+  );
+  handle("remote:hiddenHosts", async (): Promise<RemoteHostConfig[]> => listHiddenHosts());
+  handle(
+    "remote:changeConfigHost",
+    async (_e, hostId: string, action: SshConfigHostAction): Promise<RemoteHostConfig[]> => {
+      if (!["hide", "restore", "reset"].includes(action)) throw new Error("Unknown host action.");
+      const hosts = await changeConfigHost(String(hostId), action);
+      if (action === "reset") await applyHostEdit(String(hostId));
+      return hosts;
     },
   );
   handle(

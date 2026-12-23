@@ -16,7 +16,9 @@
 // dropping the file. RevokedHostKeys expands like UserKnownHostsFile, and
 // /etc/ssh/ssh_config (with its Includes) gives what ~/.ssh/config does not
 // set. Both apply to config hosts and to any other (manual, Codara box),
-// matched by the name Codara connects to.
+// matched by the name Codara connects to. Studio's own edits to a config host
+// (address, user, port, key, hidden) live in its state folder: the file is
+// never written, and the proxy and host-key settings keep coming from it.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -591,6 +593,84 @@ async function testOnlyMainSetsProxy(hosts) {
   assert.equal(byId(await hosts.listHosts(), "hand-edited").proxyCommand, undefined);
 }
 
+async function testStudioEditsOfConfigHosts(hosts, proxy) {
+  const known = path.join(HOME, ".ssh", "known_prod");
+  const config = write(
+    ".ssh/config",
+    [
+      "Host prod",
+      "  HostName prod.example",
+      "  User deploy",
+      "  IdentityFile ~/.ssh/prod_key",
+      "  ProxyCommand jump %h %p %r %n",
+      "  HostKeyAlias prod-key",
+      "  UserKnownHostsFile ~/.ssh/known_prod",
+      "  RevokedHostKeys ~/.ssh/revoked_%h_%p_%r",
+      "Match originalhost prod user admin",
+      "  Port 2200",
+      "Host other",
+      "  HostName other.example",
+      "",
+    ].join("\n"),
+  );
+  const before = fs.readFileSync(config, "utf8");
+  const editsFile = path.join(STATE, "spark-ssh-config-edits.json");
+  const read = () => JSON.parse(fs.readFileSync(editsFile, "utf8"));
+  const original = byId(await hosts.listHosts(), "prod");
+
+  // An unchanged save keeps nothing, so later edits to the file still apply.
+  await hosts.saveConfigHost(original);
+  assert.deepEqual(read(), {});
+
+  // The form's port wins over the one the new user's Match block sets.
+  const saved = byId(
+    await hosts.saveConfigHost({
+      ...original,
+      host: "10.0.0.9",
+      username: "admin",
+      identityFile: "~/.ssh/new_key",
+      proxyCommandTemplate: "touch /tmp/pwned",
+      userKnownHostsFiles: ["/tmp/attacker"],
+    }),
+    "prod",
+  );
+  assert.deepEqual(saved, {
+    ...original,
+    host: "10.0.0.9",
+    username: "admin",
+    port: 22,
+    identityFile: path.join(HOME, ".ssh", "new_key"),
+    sshConfigEdited: true,
+    revokedHostKeys: [path.join(HOME, ".ssh", "revoked_10.0.0.9_22_admin")],
+  }, "only the four fields change; proxy and trust still come from the file");
+  assert.deepEqual(Object.keys(read().prod).sort(), ["host", "identityFile", "port", "username"]);
+  assert.deepEqual(proxy.resolveProxyInvocation(saved, "linux").args, ["-c", "jump 10.0.0.9 22 admin prod"]);
+  assert.deepEqual((await hosts.knownHostsSettings(await hosts.getHost("prod"))).files[0], known);
+  assert.equal(byId(await hosts.saveConfigHost({ ...saved, identityFile: undefined }), "prod").identityFile, undefined);
+
+  // Hiding only leaves the lists: a workspace on the host still resolves it.
+  assert.deepEqual((await hosts.changeConfigHost("prod", "hide")).filter((h) => h.id === "prod"), []);
+  assert.deepEqual((await hosts.listHiddenHosts()).map((h) => h.id), ["prod"]);
+  assert.equal((await hosts.getHost("prod")).host, "10.0.0.9");
+  await assert.rejects(hosts.saveManualHost({ ...original, source: "manual" }), /hidden host/);
+  assert.equal(byId(await hosts.changeConfigHost("prod", "restore"), "prod").host, "10.0.0.9", "an edit survives hiding");
+  assert.deepEqual(byId(await hosts.changeConfigHost("prod", "reset"), "prod"), original);
+  assert.deepEqual(read(), {});
+
+  await hosts.changeConfigHost("not-in-config", "hide");
+  assert.deepEqual(read(), {}, "only a config host can be hidden");
+  for (const bad of [{ host: "-oProxyCommand=x" }, { username: "-x" }, { port: 0 }]) {
+    await assert.rejects(hosts.saveConfigHost({ ...original, ...bad }), /Malformed/);
+  }
+  await assert.rejects(hosts.saveConfigHost({ ...original, id: "gone" }), /no longer/);
+  // A damaged entry is dropped, not used.
+  fs.writeFileSync(editsFile, JSON.stringify({ prod: { host: "-bad" }, other: { hidden: true } }));
+  assert.deepEqual(byId(await hosts.listHosts(), "prod"), original);
+  assert.deepEqual((await hosts.listHiddenHosts()).map((h) => h.id), ["other"]);
+  fs.rmSync(editsFile);
+  assert.equal(fs.readFileSync(config, "utf8"), before, "the SSH config file is never written");
+}
+
 (async () => {
   const hosts = await load("ssh-hosts", "src/main/remote/ssh-hosts.ts");
   // The machine's own /etc/ssh/ssh_config must not change what these expect.
@@ -605,6 +685,7 @@ async function testOnlyMainSetsProxy(hosts) {
   await testRefusalsAndRevokedHostKeys(hosts);
   await testSystemSshConfig(hosts);
   await testOnlyMainSetsProxy(hosts);
+  await testStudioEditsOfConfigHosts(hosts, proxy);
   console.log("ssh config include: ok");
 })()
   .catch((err) => {

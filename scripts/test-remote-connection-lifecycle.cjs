@@ -455,6 +455,59 @@ async function testQuietConnect(api, harness) {
   }
 }
 
+/** A proxy's last stderr line, read after the attempt failed, must not say "connecting" again. */
+async function testLateProxyLine(api, harness) {
+  if (process.platform === "win32") return;
+  const id = "late-proxy-line";
+  harness.hostOverrides[id] = {
+    source: "ssh-config",
+    proxyCommandTemplate: "trap 'echo late >&2; exit 1' TERM; echo up >&2; while :; do sleep 0.02; done",
+  };
+  const conn = await api.getConnection(id);
+  const before = harness.clients.length;
+  const result = observe(conn.ensure());
+  await waitForClientCount(harness, before + 1);
+  const client = harness.clients[before];
+  const proxy = client.connectConfig.sock;
+  // Its first line may be in already; the trap is set before it.
+  while (!harness.statuses.some((s) => s.hostId === id && s.progress === "up")) await new Promise((resolve) => setTimeout(resolve, 5));
+  const closed = new Promise((resolve) => proxy.child.once("close", resolve));
+  client.emit("error", new Error("handshake failed"));
+  assert.equal((await result).ok, false);
+  await closed;
+  assert.equal(api.getConnectionStatus(id).state, "error");
+  api.disconnectHost(id);
+}
+
+async function testHostEdit(api, harness) {
+  const id = "edited";
+  harness.hostOverrides[id] = { host: "old.example" };
+  // While dialling, the attempt to the old address stops and the same
+  // connection, which panes hold, uses the new one next.
+  const conn = await api.getConnection(id);
+  const before = harness.clients.length;
+  const stopped = observe(conn.ensure());
+  await waitForClientCount(harness, before + 1);
+  harness.hostOverrides[id] = { host: "new.example" };
+  await api.applyHostEdit(id);
+  assert.equal((await stopped).ok, false);
+  assert.equal(api.getConnectionStatus(id).state, "disconnected");
+  harness.onConnect = (client) => queueMicrotask(() => client.emit("ready"));
+  const client = await conn.ensure();
+  assert.equal(client.connectConfig.host, "new.example");
+
+  // An open client keeps its settings until it closes.
+  harness.hostOverrides[id] = { host: "newer.example" };
+  await api.applyHostEdit(id);
+  assert.equal(await conn.ensure(), client);
+  assert.equal(conn.host.host, "new.example");
+  client.emit("close");
+  assert.equal((await conn.ensure()).connectConfig.host, "newer.example");
+  assert.equal(conn.isDisposed, false);
+  harness.onConnect = null;
+  api.disconnectHost(id);
+}
+
 async function main() {
   const harness = createHarness();
   const api = await loadConnections(harness);
@@ -468,6 +521,8 @@ async function main() {
     await testProxyHost(api, harness);
     await testFreshKeyRetry(api, harness);
     await testQuietConnect(api, harness);
+    await testHostEdit(api, harness);
+    await testLateProxyLine(api, harness);
     harness.hostOverrides.tailnet = { tailscaleSsh: true, host: "dev.example.ts.net" };
     harness.onConnect = (client) => queueMicrotask(() => client.emit("ready"));
     const client = await (await api.getConnection("tailnet")).ensure();

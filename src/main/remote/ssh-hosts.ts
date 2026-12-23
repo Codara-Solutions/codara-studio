@@ -2,7 +2,7 @@ import { promises as fs, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
-import { isValidHostId, isValidPort, type RemoteHostConfig } from "@shared/remote";
+import { isValidHostId, isValidPort, type RemoteHostConfig, type SshConfigHostAction } from "@shared/remote";
 import { writeFileAtomic } from "../fs-atomic";
 import { codaraHome } from "../codara-home";
 import {
@@ -17,12 +17,58 @@ import {
 import { expandHostName, expandSshPath, expandTilde, localUser, SshExpansionError, type SshTokenContext } from "./ssh-tokens";
 import { localSshVersion, sshRuleSets, type SshRules } from "./ssh-version";
 
-// Remote host registry: hosts parsed from ~/.ssh/config (read-only in the
-// UI, refreshed on every list call) merged with manually-added hosts
+// Remote host registry: hosts parsed from ~/.ssh/config (never written,
+// refreshed on every list call) merged with manually-added hosts
 // persisted in spark-remote-hosts.json. Manual entries win on id collision —
 // the user explicitly overrode the config entry.
 
 const HOSTS_FILE = "spark-remote-hosts.json";
+
+// What the user changed in Studio about ~/.ssh/config hosts, by alias. An
+// edit applies like an ssh command-line option, so the host's proxy, host key
+// alias and known-hosts settings still come from the file.
+const CONFIG_EDITS_FILE = "spark-ssh-config-edits.json";
+
+interface SshConfigEdit {
+  host?: string;
+  username?: string;
+  port?: number;
+  /** Empty: the default keys instead of the file's IdentityFile. */
+  identityFile?: string;
+  hidden?: true;
+}
+type SshConfigEdits = Map<string, SshConfigEdit>;
+
+// ssh refuses a host or user that starts with "-": a ProxyCommand would read it as an option.
+const isSshName = (v: unknown) => v === undefined || (typeof v === "string" && /^[^-\s][^\r\n]*$/.test(v));
+
+function isConfigEdit(e: unknown): e is SshConfigEdit {
+  if (!e || typeof e !== "object") return false;
+  const { host, username, port, identityFile, hidden } = e as Record<string, unknown>;
+  return (
+    isSshName(host) &&
+    isSshName(username) &&
+    (port === undefined || (typeof port === "number" && isValidPort(port))) &&
+    (identityFile === undefined || typeof identityFile === "string") &&
+    (hidden === undefined || hidden === true)
+  );
+}
+
+async function readConfigEdits(): Promise<SshConfigEdits> {
+  try {
+    const parsed = JSON.parse(await fs.readFile(join(codaraHome(), CONFIG_EDITS_FILE), "utf8")) as object;
+    return new Map(Object.entries(parsed).filter(([, edit]) => isConfigEdit(edit)));
+  } catch {
+    return new Map();
+  }
+}
+
+async function writeConfigEdit(hostId: string, edit: SshConfigEdit): Promise<void> {
+  const edits = await readConfigEdits();
+  if (Object.keys(edit).length > 0) edits.set(hostId, edit);
+  else edits.delete(hostId);
+  await writeFileAtomic(join(codaraHome(), CONFIG_EDITS_FILE), JSON.stringify(Object.fromEntries(edits), null, 2));
+}
 
 function hostsPath(): string {
   return join(codaraHome(), HOSTS_FILE);
@@ -79,6 +125,7 @@ function stripProxyFields(h: RemoteHostConfig): RemoteHostConfig {
     globalKnownHostsFiles: _g,
     revokedHostKeys: _r,
     sshConfigRefusal: _s,
+    sshConfigEdited: _e,
     ...rest
   } = h;
   return rest;
@@ -94,10 +141,10 @@ async function writeManualHosts(hosts: RemoteHostConfig[]): Promise<void> {
 // so HostName / User / Port / IdentityFile inherit from wildcard blocks.
 // Connection fields come from ~/.ssh/config alone, as before; the known-hosts
 // files and any refusal from it and the system's together, as ssh reads them.
-export async function readSshConfigHosts(): Promise<RemoteHostConfig[]> {
+export async function readSshConfigHosts(edits: SshConfigEdits = new Map()): Promise<RemoteHostConfig[]> {
   const readings = await readSshConfigs();
   if (!readings[0].user) return [];
-  const lists = readings.map(({ user, system }) => configHosts(user ?? [], system ?? []));
+  const lists = readings.map(({ user, system }) => configHosts(user ?? [], system ?? [], edits));
   if (lists.length === 1) return lists[0];
   // The release is unknown: a host every reading lists alike, or every
   // reading refuses, is kept as the newest reads it; any other refuses.
@@ -111,7 +158,7 @@ export async function readSshConfigHosts(): Promise<RemoteHostConfig[]> {
   });
 }
 
-function configHosts(user: ParsedEntry[], system: ParsedEntry[]): RemoteHostConfig[] {
+function configHosts(user: ParsedEntry[], system: ParsedEntry[], edits: SshConfigEdits): RemoteHostConfig[] {
   const both = [...user, ...system];
   const aliases = new Set<string>();
   for (const entry of user) {
@@ -125,13 +172,14 @@ function configHosts(user: ParsedEntry[], system: ParsedEntry[]): RemoteHostConf
   const out: RemoteHostConfig[] = [];
   for (const alias of aliases) {
     try {
-      const computed = evaluateSshConfig(user, alias).options;
-      const combined = evaluateSshConfig(both, alias);
-      const identity = first(computed.identityfile);
+      const { hidden: _hidden, ...edit } = edits.get(alias) ?? {};
+      const computed = evaluateSshConfig(user, alias, edit.username, edit.host).options;
+      const combined = evaluateSshConfig(both, alias, edit.username, edit.host);
+      const identity = edit.identityFile ?? first(computed.identityfile);
       const proxy = first(computed.proxycommand)?.trim();
       const keyAlias = first(computed.hostkeyalias)?.trim();
       // ssh refuses such a port, so connecting to 22 instead would be wrong.
-      const port = Number(first(computed.port) ?? 22);
+      const port = edit.port ?? Number(first(computed.port) ?? 22);
       if (!isValidPort(port)) continue;
       const rawHostName = first(computed.hostname);
       let hostName = alias;
@@ -169,6 +217,7 @@ function configHosts(user: ParsedEntry[], system: ParsedEntry[]): RemoteHostConf
         username,
         identityFile: identity ? expandTilde(identity) : undefined,
         source: "ssh-config",
+        ...(Object.keys(edit).length > 0 ? { sshConfigEdited: true as const } : {}),
         ...(proxy && proxy.toLowerCase() !== "none" ? { proxyCommandTemplate: proxy } : {}),
         ...(keyAlias ? { hostKeyAlias: keyAlias } : {}),
         ...(known.user ? { userKnownHostsFiles: known.user } : {}),
@@ -525,22 +574,67 @@ function releaseRefusal(readings: SshConfigReading[]): string {
   );
 }
 
-export async function listHosts(): Promise<RemoteHostConfig[]> {
-  const [configHosts, manual] = await Promise.all([readSshConfigHosts(), readManualHosts()]);
+async function readHosts(): Promise<{ listed: RemoteHostConfig[]; hidden: RemoteHostConfig[] }> {
+  const edits = await readConfigEdits();
+  const [configHosts, manual] = await Promise.all([readSshConfigHosts(edits), readManualHosts()]);
   const byId = new Map<string, RemoteHostConfig>();
   for (const h of configHosts) byId.set(h.id, h);
   for (const h of manual) byId.set(h.id, h); // manual wins on collision
-  return Array.from(byId.values()).sort((a, b) => a.id.localeCompare(b.id));
+  const all = Array.from(byId.values()).sort((a, b) => a.id.localeCompare(b.id));
+  const isHidden = (h: RemoteHostConfig) => h.source === "ssh-config" && edits.get(h.id)?.hidden === true;
+  return { listed: all.filter((h) => !isHidden(h)), hidden: all.filter(isHidden) };
 }
 
+export async function listHosts(): Promise<RemoteHostConfig[]> {
+  return (await readHosts()).listed;
+}
+
+/** ~/.ssh/config hosts the user removed from Studio's lists, which can be restored. */
+export async function listHiddenHosts(): Promise<RemoteHostConfig[]> {
+  return (await readHosts()).hidden;
+}
+
+/** Hidden hosts included: a workspace already on one keeps connecting. */
 export async function getHost(hostId: string): Promise<RemoteHostConfig | null> {
-  const hosts = await listHosts();
-  return hosts.find((h) => h.id === hostId) ?? null;
+  const { listed, hidden } = await readHosts();
+  return [...listed, ...hidden].find((h) => h.id === hostId) ?? null;
+}
+
+/** Keeps what differs from ~/.ssh/config as Studio's edit of that host. */
+export async function saveConfigHost(host: RemoteHostConfig): Promise<RemoteHostConfig[]> {
+  const identityFile = host.identityFile ? expandTilde(host.identityFile) : "";
+  if (!isWellFormed(host) || !isConfigEdit({ ...host, identityFile })) throw new Error("Malformed host entry.");
+  const edit: SshConfigEdit = {};
+  // Twice: a new user or address can pick other Match blocks, and the host
+  // must end up as the user saved it whatever those set.
+  for (let pass = 0; pass < 2; pass++) {
+    const read = (await readSshConfigHosts(new Map([[host.id, edit]]))).find((h) => h.id === host.id);
+    if (!read) throw new Error(`${host.id} is no longer in your SSH config.`);
+    if (host.host !== read.host) edit.host = host.host;
+    if (host.username !== read.username) edit.username = host.username;
+    if (host.port !== read.port) edit.port = host.port;
+    if (identityFile !== (read.identityFile ?? "")) edit.identityFile = identityFile;
+  }
+  const hidden = (await readConfigEdits()).get(host.id)?.hidden;
+  await writeConfigEdit(host.id, { ...edit, ...(hidden ? { hidden } : {}) });
+  return listHosts();
+}
+
+export async function changeConfigHost(hostId: string, action: SshConfigHostAction): Promise<RemoteHostConfig[]> {
+  const { hidden, ...edit } = (await readConfigEdits()).get(hostId) ?? {};
+  if (action === "reset") await writeConfigEdit(hostId, hidden ? { hidden } : {});
+  else if (action === "restore") await writeConfigEdit(hostId, edit);
+  else if ((await readSshConfigHosts()).some((h) => h.id === hostId)) await writeConfigEdit(hostId, { ...edit, hidden: true });
+  return listHosts();
 }
 
 export async function saveManualHost(host: RemoteHostConfig): Promise<RemoteHostConfig[]> {
   if (!isWellFormed(host)) throw new Error("Malformed host entry.");
   const manual = await readManualHosts();
+  // It would take over the hidden host's workspaces and drop its proxy settings.
+  if (!manual.some((h) => h.id === host.id) && (await listHiddenHosts()).some((h) => h.id === host.id)) {
+    throw new Error(`${host.id} is a hidden host from your SSH config. Restore it in the SSH manager, or use another name.`);
+  }
   const next = manual.filter((h) => h.id !== host.id);
   next.push(stripProxyFields({ ...host, source: "manual" }));
   await writeManualHosts(next);
