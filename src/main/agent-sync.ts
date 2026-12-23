@@ -49,6 +49,20 @@ import {
 } from "./orchestration/pi-mcp-config";
 import { AGENT_SESSION_RUNTIMES } from "../shared/agent-sessions";
 import { piAgentDir } from "./pi-agent-dir";
+import {
+  isOmpMcpPath,
+  ompCopyProblem,
+  ompDeniesServer,
+  ompKeptFields,
+  ompListsServer,
+  ompMcpServers,
+  ompOnlyReason,
+  ompTurnedOff,
+  ompUserMcpPaths,
+  ompWorkspaceMcpPaths,
+  readOmpMcpEntry,
+  renderOmpMcpEntry,
+} from "./omp-mcp-config";
 import { ompAgentDir } from "./omp-session-paths";
 import { outsideWriteCapability } from "./outside-write-guard";
 import { separateBrowserLauncher } from "./separate-browser-tools";
@@ -83,6 +97,10 @@ interface SyncSource {
   // MCP only, and best effort: a name is discovered even when its definition
   // cannot be parsed, so a name may be missing from this map.
   configs?: Map<string, McpServerConfig>;
+  // Oh My Pi only: names it does not load and why, and names whose definition
+  // another agent could not hold in full.
+  unread?: Map<string, string>;
+  ompOnly?: Map<string, string>;
   // Skills only: the directory and frontmatter description behind each name.
   skillDirs?: Map<string, string>;
   skillDescriptions?: Map<string, string>;
@@ -180,8 +198,9 @@ export function renderAgentSyncPromptLines(input: {
   if (input.runtime !== "claude" && input.runtime !== "codex") return [];
 
   // A CLI never loads Codara's own servers or skills, so naming them to one
-  // would advertise tools it cannot reach.
-  const forCli = (sources: SyncSource[]) => sources.filter((source) => source.runtime !== "codara");
+  // would advertise tools it cannot reach. Oh My Pi's files are its own too.
+  const forCli = (sources: SyncSource[]) =>
+    sources.filter((source) => source.runtime !== "codara" && source.runtime !== "omp");
   const mcpSources = input.settings.agentMcpSyncEnabled
     ? filterSourcesForSessions(forCli(discoverMcpSources(input.cwd)), input.settings.agentDisabledMcpIds)
     : [];
@@ -274,6 +293,9 @@ function resolvePiMcpAssignments(input: {
   const seen = new Set<string>();
   const turnedOff = new Map<string, string>();
   for (const source of sources) {
+    // Its values follow Oh My Pi's own rules (see omp-mcp-config.ts), which the
+    // Pi bridge does not apply.
+    if (source.runtime === "omp") continue;
     for (const name of source.names) {
       const key = sessionKey("mcp", name);
       if (!assigned.has(key) || seen.has(key)) continue;
@@ -551,6 +573,9 @@ export function listMcpWriteTargets(input: { cwd?: string | null }): AgentMcpTar
   targets.push(mcpTarget("antigravity", "user", nativeMcpPath("antigravity"), "Every workspace, Antigravity", {
     readBy: ["antigravity"], hint: "Updates Antigravity's user configuration, including outside Studio.",
   }));
+  targets.push(mcpTarget("omp", "user", ompUserMcpPaths()[0], "Every workspace, Oh My Pi", {
+    readBy: ["omp"], hint: "Updates Oh My Pi's user configuration, including outside Studio.",
+  }));
   if (cwd) {
     targets.push(mcpTarget("claude", "workspace", claudeUserConfigFile(), "This workspace, Claude (private)", {
       readBy: ["claude"],
@@ -576,8 +601,9 @@ export function listMcpWriteTargets(input: { cwd?: string | null }): AgentMcpTar
 export function readMcpServerDetail(input: { id: string }): AgentMcpServerDetail | null {
   const parsed = parseAssetId(input.id);
   if (!parsed || parsed.kind !== "mcp") return null;
-  const server = readMcpServerByName(parsed.path, parsed.name, parsed.project);
+  const server = readMcpServerByName(parsed);
   if (!server) return null;
+  const kept = parsed.runtime === "omp" ? ompKeptFields(readRawMcpEntry(parsed)?.entry) : [];
   return {
     id: input.id,
     targetId: mcpTargetId(parsed.runtime, parsed.scope, parsed.path),
@@ -588,7 +614,31 @@ export function readMcpServerDetail(input: { id: string }): AgentMcpServerDetail
     env: server.env,
     url: server.url,
     headers: server.headers,
+    ...(kept.length > 0 ? { keptFields: kept } : {}),
   };
+}
+
+/**
+ * The Oh My Pi entry a connection test should start from: the stored one, or
+ * `draft` laid over it the way a save would. Null when `id` names another
+ * agent's entry or one the inventory does not list for `cwd`.
+ */
+export function readOmpEntryForTest(
+  id: string,
+  cwd: string,
+  draft?: AgentMcpServerDraft,
+): { name: string; entry: unknown; scope: SyncScope } | { error: string } | null {
+  const parsed = parseAssetId(id);
+  if (!parsed || parsed.kind !== "mcp" || parsed.runtime !== "omp" || !readMcpServerForAsset(id, cwd)) return null;
+  const stored = readRawMcpEntry(parsed)?.entry;
+  if (!draft) return { name: parsed.name, entry: stored, scope: parsed.scope };
+  const validated = validateMcpDraft(draft, parsed.name);
+  if ("error" in validated) return validated;
+  try {
+    return { name: validated.server.name, entry: renderOmpMcpEntry(validated.server, stored), scope: parsed.scope };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 /**
@@ -687,6 +737,11 @@ export function importMcpServersToCodara(input: { cwd?: string | null; ids: read
           skipped.push(`${server.name}: Codara cannot use this name.`);
           continue;
         }
+        const ompOnly = parsed.runtime === "omp" ? ompOnlyReason(readRawMcpEntry(parsed)?.entry, found.server) : null;
+        if (ompOnly) {
+          skipped.push(`${server.name}: ${ompOnly}`);
+          continue;
+        }
         const taken = mcpNameTaken(target, server.name, null);
         if (taken !== false) {
           skipped.push(taken === true ? `${server.name}: already in Codara.` : taken.error);
@@ -750,7 +805,8 @@ async function saveMcpServerUnlocked(input: {
     }
   }
   if (!target) return { ok: false, error: "Unknown config location." };
-  const validated = validateMcpDraft(input.server);
+  // Oh My Pi allows names Studio does not offer, such as "my server".
+  const validated = validateMcpDraft(input.server, previous?.runtime === "omp" && target.runtime === "omp" ? previous.name : undefined);
   if ("error" in validated) return { ok: false, error: validated.error };
   const server = validated.server;
   if (target.runtime === "grok" && server.headers) {
@@ -768,9 +824,19 @@ async function saveMcpServerUnlocked(input: {
     return { ok: false, error: "Open a workspace to save a server for this folder only." };
   }
 
-  const previousServer = previous && previous.kind === "mcp"
-    ? readMcpServerByName(previous.path, previous.name, previous.project)
-    : null;
+  const previousServer = previous && previous.kind === "mcp" ? readMcpServerByName(previous) : null;
+  // Moving an entry deletes the original, so whatever the new file cannot hold
+  // would be gone.
+  if (previous && previous.kind === "mcp" && previous.runtime !== target.runtime) {
+    const raw = readRawMcpEntry(previous);
+    const problem = target.runtime === "omp" ? ompCopyProblem(raw?.entry, raw?.format ?? "json")
+      : previous.runtime === "omp" ? ompOnlyReason(raw?.entry, server) : null;
+    if (problem) return { ok: false, error: problem };
+    if (target.runtime === "omp") {
+      server.enabled = previousServer?.enabled;
+      if (server.command) server.cwd = rawCwd(raw?.entry);
+    }
+  }
   if (isCommittableConfig(target, cwd)) {
     const secret = firstNewLiteralSecret(server, previous?.path === target.path ? previousServer : null);
     if (secret) {
@@ -796,7 +862,12 @@ async function saveMcpServerUnlocked(input: {
   }
 
   try {
-    if (target.format === "json") {
+    if (target.runtime === "omp") {
+      // Between two Oh My Pi files the whole entry moves, not just the form's part.
+      const moved = previous?.runtime === "omp" && !editingHere ? readRawMcpEntry(previous)?.entry : null;
+      await upsertOmpMcpServer(target, server, replaceName, moved);
+    }
+    else if (target.format === "json") {
       if (target.runtime === "antigravity" && server.type === "sse") return { ok: false, error: "Use a stdio or HTTP server for Antigravity." };
       await upsertClaudeMcpServer(target.path, server, { replaceName, project,
         codaraOwned: target.runtime === "codara" || target.runtime === "pi", requireNew: !replacingHere });
@@ -845,7 +916,7 @@ function mcpNameListed(asset: ParsedAssetId): boolean {
   if (!loaded) return false;
   if (loaded.format === "json") {
     if (!loaded.json) return false;
-    const container = jsonMcpContainer(loaded.json, asset.project);
+    const container = mcpContainerOf(asset.runtime, loaded.json, asset.project);
     return Boolean(container && Object.prototype.hasOwnProperty.call(container, asset.name));
   }
   return loaded.tomlNames.includes(asset.name);
@@ -924,7 +995,7 @@ function assetWorkspaceRoot(asset: ParsedAssetId): string | null {
   if (asset.project) return asset.project;
   const parent = dirname(asset.path);
   const parentName = basename(parent);
-  if (parentName === ".codex" || parentName === ".grok" || parentName === ".claude") return dirname(parent);
+  if (parentName === ".codex" || parentName === ".grok" || parentName === ".claude" || parentName === ".omp") return dirname(parent);
   return parent;
 }
 
@@ -932,8 +1003,7 @@ async function installMcpAssetToRuntime(
   asset: ParsedAssetId,
   target: TerminalAgentRuntime,
 ): Promise<AgentAssetInstallResult> {
-  if (target === "omp") return { ok: false, installed: [], error: "Manage additional MCP servers in Oh My Pi." };
-  const source = readMcpServerByName(asset.path, asset.name, asset.project);
+  const source = readMcpServerByName(asset);
   if (!source) {
     return {
       ok: false,
@@ -942,6 +1012,19 @@ async function installMcpAssetToRuntime(
     };
   }
   const workspaceRoot = assetWorkspaceRoot(asset);
+  if (asset.runtime === "omp") {
+    const problem = ompOnlyReason(readRawMcpEntry(asset)?.entry, source);
+    if (problem) return { ok: false, installed: [], error: problem };
+  }
+  if (target === "omp") {
+    if (workspaceRoot) return { ok: false, installed: [], error: "Save a private copy first. A project server cannot be installed for every workspace." };
+    if (isReservedMcpName(source.name)) return { ok: false, installed: [], error: `${source.name} is reserved for Codara's built-in server.` };
+    const raw = readRawMcpEntry(asset);
+    const problem = ompCopyProblem(raw?.entry, raw?.format ?? "json");
+    if (problem) return { ok: false, installed: [], error: `Could not add '${asset.name}' to Oh My Pi. ${problem}` };
+    await upsertOmpMcpServer({ path: ompUserMcpPaths()[0], scope: "user" }, { ...source, cwd: rawCwd(raw?.entry) }, null);
+    return { ok: true, installed: [source.name] };
+  }
   const result = blankSyncResult();
   if (target === "claude") {
     // An explicit copy of one server carries its headers: the destination is
@@ -1061,20 +1144,49 @@ function mcpNameTaken(target: AgentMcpTarget, name: string, project: string | nu
   }
   if (loaded.jsonError) return { error: `Could not read ${target.path}: ${loaded.jsonError}` };
   if (!loaded.json) return false;
-  const container = jsonMcpContainer(loaded.json, project ?? undefined);
+  const container = mcpContainerOf(target.runtime, loaded.json, project ?? undefined);
   return Boolean(container && Object.prototype.hasOwnProperty.call(container, name));
 }
 
-function readMcpServerByName(path: string, name: string, project?: string): McpServerConfig | null {
+type McpEntryRef = Pick<ParsedAssetId, "runtime" | "path" | "name" | "project">;
+
+function readMcpServerByName({ runtime, path, name, project }: McpEntryRef): McpServerConfig | null {
   const loaded = loadConfig(path);
   if (!loaded) return null;
   if (loaded.format === "json") {
     if (!loaded.json) return null;
-    const container = jsonMcpContainer(loaded.json, project);
+    const container = mcpContainerOf(runtime, loaded.json, project);
     if (!container || !Object.prototype.hasOwnProperty.call(container, name)) return null;
-    return normalizeMcpServer(name, container[name]);
+    return readMcpEntry(runtime, name, container[name]);
   }
   return loaded.tomlServers.find((server) => server.name === name) ?? null;
+}
+
+/** One entry exactly as its file holds it, for the checks that must see every field. */
+function readRawMcpEntry({ runtime, path, name, project }: McpEntryRef): { entry: unknown; format: "json" | "toml" } | null {
+  const loaded = loadConfig(path);
+  if (!loaded) return null;
+  let container: Record<string, unknown> | null = null;
+  if (loaded.format === "json") {
+    container = loaded.json && mcpContainerOf(runtime, loaded.json, project);
+  } else {
+    const parsed = parseTomlText(loaded.text);
+    container = parsed.ok ? jsonMcpContainer(parsed.value) : null;
+  }
+  return container && Object.hasOwn(container, name) ? { entry: container[name], format: loaded.format } : null;
+}
+
+// normalizeMcpServer leaves cwd out, because the other JSON writers cannot
+// carry it. Oh My Pi can.
+function rawCwd(entry: unknown): string | undefined {
+  const cwd = entry && typeof entry === "object" ? (entry as Record<string, unknown>).cwd : undefined;
+  return typeof cwd === "string" && cwd.trim() ? cwd : undefined;
+}
+
+function readMcpEntry(runtime: SyncSourceRuntime, name: string, raw: unknown): McpServerConfig | null {
+  if (runtime !== "omp") return normalizeMcpServer(name, raw);
+  const read = readOmpMcpEntry(name, raw);
+  return "server" in read ? read.server : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1155,6 +1267,14 @@ function loadConfig(path: string): LoadedConfig | null {
   return loaded;
 }
 
+function mcpContainerOf(
+  runtime: SyncSourceRuntime,
+  record: Record<string, unknown>,
+  project?: string,
+): Record<string, unknown> | null {
+  return runtime === "omp" ? ompMcpServers(record) : jsonMcpContainer(record, project);
+}
+
 function jsonMcpContainer(record: Record<string, unknown>, project?: string): Record<string, unknown> | null {
   let holder: unknown = record;
   if (project !== undefined) {
@@ -1199,6 +1319,10 @@ function findClaudeProjectKey(record: Record<string, unknown> | null, cwd: strin
   return null;
 }
 
+function ompUserConfig(): Record<string, unknown> | null {
+  return loadConfig(ompUserMcpPaths()[0])?.json ?? null;
+}
+
 function discoverMcpSources(cwd: string): SyncSource[] {
   const sources: SyncSource[] = [];
   for (const candidate of mcpConfigCandidates(cwd)) {
@@ -1207,6 +1331,8 @@ function discoverMcpSources(cwd: string): SyncSource[] {
     let names: string[];
     let configs: Map<string, McpServerConfig>;
     let project: string | undefined;
+    const unread = new Map<string, string>();
+    const ompOnly = new Map<string, string>();
     if (loaded.format === "json") {
       if (!loaded.json) continue;
       if (candidate.local) {
@@ -1214,7 +1340,7 @@ function discoverMcpSources(cwd: string): SyncSource[] {
         if (!key) continue;
         project = key;
       }
-      const container = jsonMcpContainer(loaded.json, project);
+      const container = mcpContainerOf(candidate.runtime, loaded.json, project);
       if (!container) continue;
       names = [];
       configs = new Map();
@@ -1222,6 +1348,16 @@ function discoverMcpSources(cwd: string): SyncSource[] {
         const name = rawName.trim();
         if (!name) continue;
         names.push(name);
+        if (candidate.runtime === "omp") {
+          const read = readOmpMcpEntry(name, raw);
+          const off = "problem" in read ? read.problem : ompTurnedOff(read.server, ompUserConfig());
+          if (off) unread.set(name, off);
+          if ("problem" in read) continue;
+          configs.set(name, read.server);
+          const only = ompOnlyReason(raw, read.server);
+          if (only) ompOnly.set(name, only);
+          continue;
+        }
         const server = normalizeMcpServer(name, raw);
         if (server) configs.set(name, server);
       }
@@ -1239,6 +1375,8 @@ function discoverMcpSources(cwd: string): SyncSource[] {
       names,
       configs,
       ...(project !== undefined ? { project } : {}),
+      ...(unread.size > 0 ? { unread } : {}),
+      ...(ompOnly.size > 0 ? { ompOnly } : {}),
     });
   }
   return dedupeSources(sources);
@@ -1290,7 +1428,8 @@ function mcpSourceReaders(source: Pick<SyncSource, "runtime" | "scope" | "path" 
     return { readBy: [], note: "Codara's own list. Add this server to a CLI to use it there." };
   }
   if (source.runtime === "codex") return { readBy: ["codex"] };
-  if (source.runtime === "pi" || source.runtime === "antigravity" || source.runtime === "grok") {
+  if (source.runtime === "pi" || source.runtime === "antigravity" || source.runtime === "grok" ||
+      source.runtime === "omp") {
     return { readBy: [source.runtime] };
   }
   if (source.runtime === "shared") {
@@ -1312,7 +1451,7 @@ const OFF_IN_CODARA =
 // starts (separate-browser-tools.ts). Codara's own list only reaches Cora and
 // Pi workers, which the switch does not cover.
 function offInCodaraReason(source: SyncSource, config: McpServerConfig | null): string | null {
-  if (!config || config.enabled === false || source.runtime === "codara") return null;
+  if (!config || config.enabled === false || source.runtime === "codara" || source.runtime === "omp") return null;
   if (source.runtime === "codex" && !/^[A-Za-z0-9_-]+$/.test(config.name)) return null;
   return separateBrowserLauncher(config.command, config.args) ? OFF_IN_CODARA : null;
 }
@@ -1339,11 +1478,15 @@ function sourcesToInventory(
       const key = sessionKey(source.kind, name);
       const skillDir = source.skillDirs?.get(name) ?? null;
       const config = source.kind === "mcp" ? source.configs?.get(name) ?? null : null;
-      const piDefinition = Boolean(config && config.enabled !== false && !piDefined.has(key));
+      const piDefinition = Boolean(config && source.runtime !== "omp" && config.enabled !== false && !piDefined.has(key));
       if (piDefinition) piDefined.add(key);
-      const compatibility = describeAssetCompatibility(source, skillDir, config);
+      const ompOnly = source.ompOnly?.get(name);
+      const compatibility = ompOnly
+        ? { compatibility: "omp" as const, reason: ompOnly, syncable: false }
+        : describeAssetCompatibility(source, skillDir, config);
       const skillDescription = source.skillDescriptions?.get(name);
-      const readers = mcpReaders ?? skillReaders(source, skillDir, skillDescription);
+      const unread = source.unread?.get(name);
+      const readers = unread ? { readBy: [], note: unread } : mcpReaders ?? skillReaders(source, skillDir, skillDescription);
       const offInCodara = markOffInCodara ? offInCodaraReason(source, config) : null;
       const systemSkill = Boolean(skillDir && normalizePathForMatch(skillDir).includes(CODEX_SYSTEM_SKILL_ROOT));
       items.push({
@@ -1497,7 +1640,7 @@ function parseAssetId(id: string): ParsedAssetId | null {
     const name = typeof parsed.name === "string" ? parsed.name : null;
     const path = typeof parsed.path === "string" ? parsed.path : null;
     if (!kind || !runtime || !scope || !name || !path) return null;
-    if (kind === "mcp" && runtime === "omp") return null;
+    if (kind === "mcp" && runtime === "omp" && !isOmpMcpPath(path, scope)) return null;
     if (kind === "mcp" && (runtime === "pi" || runtime === "antigravity") &&
         (scope !== "user" || path !== nativeMcpPath(runtime))) return null;
     return {
@@ -1521,6 +1664,7 @@ async function deleteMcpAsset(asset: ParsedAssetId): Promise<string[]> {
   if (asset.runtime === "pi" || asset.runtime === "antigravity") {
     return await deleteClaudeMcpServer(asset.path, asset.name, undefined, asset.runtime === "pi") ? [asset.path] : [];
   }
+  if (asset.runtime === "omp") return (await deleteOmpMcpServer(asset.path, asset.name)) ? [asset.name] : [];
   if (asset.runtime === "codara") {
     // Only Codara's own list: an id naming any other file under this runtime
     // is refused rather than deleted from.
@@ -1876,10 +2020,10 @@ function placeholderSecrets(server: McpServerConfig, notes: string[]): McpServer
 // prefixes, so keep them to the charset every one of those accepts.
 const MCP_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
-function validateMcpDraft(draft: AgentMcpServerDraft): { server: McpServerConfig } | { error: string } {
+function validateMcpDraft(draft: AgentMcpServerDraft, currentName?: string): { server: McpServerConfig } | { error: string } {
   const name = draft.name.trim();
   if (!name) return { error: "Name is required." };
-  if (!MCP_NAME_PATTERN.test(name)) {
+  if (name !== currentName && !MCP_NAME_PATTERN.test(name)) {
     return { error: "Name may use letters, digits, dot, underscore and hyphen, and must start with a letter or digit." };
   }
   if (RESERVED_MCP_NAMES.has(name.toLowerCase())) {
@@ -1987,6 +2131,81 @@ async function upsertClaudeMcpServer(
       JSON.stringify(parsed, null, 2) + "\n",
       options?.codaraOwned ? { mode: 0o600 } : { outsideWrite: AGENT_CONFIG_EDIT },
     );
+  });
+}
+
+/**
+ * Rewrite the server map of an Oh My Pi mcp.json and nothing else in it. A
+ * file that does not parse, or whose mcpServers is not a map, is refused.
+ */
+async function updateOmpMcpServers(
+  path: string,
+  update: (servers: Record<string, unknown>) => Record<string, unknown> | null,
+): Promise<boolean> {
+  return withConfigFileLock(path, async () => {
+    const text = await readTextIfExists(path);
+    let config: Record<string, unknown> = {};
+    if (text.trim()) {
+      try {
+        const value: unknown = JSON.parse(text);
+        if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object.");
+        config = value as Record<string, unknown>;
+      } catch (error) {
+        throw new Error(`Could not read ${path}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    const servers = ompMcpServers(config);
+    if (config.mcpServers !== undefined && !servers) throw new Error(`Could not read ${path}: mcpServers is not an object.`);
+    const next = update({ ...servers });
+    if (!next) return false;
+    await fs.mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    await writeConfigFileAtomic(path, JSON.stringify({ ...config, mcpServers: next }, null, 2) + "\n", { outsideWrite: AGENT_CONFIG_EDIT });
+    return true;
+  });
+}
+
+async function upsertOmpMcpServer(
+  target: Pick<AgentMcpTarget, "path" | "scope">,
+  server: McpServerConfig,
+  replaceName: string | null,
+  moved?: unknown,
+): Promise<void> {
+  const userPath = ompUserMcpPaths()[0];
+  const userConfig = loadConfig(userPath);
+  if (userConfig?.jsonError) throw new Error(`Could not read ${userPath}: ${userConfig.jsonError}`);
+  if (replaceName !== server.name) {
+    // The lists name servers, so a new name would silently change which are on.
+    if (replaceName && ompListsServer(userConfig?.json ?? null, replaceName)) {
+      throw new Error(`Oh My Pi's disabledServers or enabledServers names '${replaceName}'. Rename it in Oh My Pi.`);
+    }
+    if (ompDeniesServer(userConfig?.json ?? null, server.name)) {
+      throw new Error(`Oh My Pi has '${server.name}' turned off (disabledServers). Turn it on there first.`);
+    }
+    // Oh My Pi reads both user files and the first definition wins.
+    const other = target.scope === "user" ? ompUserMcpPaths().find((path) => path !== target.path) : undefined;
+    if (other && readRawMcpEntry({ runtime: "omp", path: other, name: server.name })) {
+      throw new Error(`'${server.name}' already exists in ${other}.`);
+    }
+  }
+  await updateOmpMcpServers(target.path, (servers) => {
+    if (replaceName && !Object.hasOwn(servers, replaceName)) {
+      throw new Error(`'${replaceName}' is no longer in ${target.path}. Refresh the list.`);
+    }
+    if (replaceName !== server.name && Object.hasOwn(servers, server.name)) {
+      throw new Error(`'${server.name}' already exists in ${target.path}.`);
+    }
+    const entry = renderOmpMcpEntry(server, replaceName ? servers[replaceName] : moved);
+    if (replaceName) delete servers[replaceName];
+    servers[server.name] = entry;
+    return servers;
+  });
+}
+
+function deleteOmpMcpServer(path: string, name: string): Promise<boolean> {
+  return updateOmpMcpServers(path, (servers) => {
+    if (!Object.hasOwn(servers, name)) return null;
+    delete servers[name];
+    return servers;
   });
 }
 
@@ -2188,6 +2407,8 @@ function mcpConfigCandidates(cwd: string): Array<{
     { runtime: "grok", scope: "user", path: tomlRuntimeConfigPath("grok") },
     { runtime: "pi", scope: "user", path: nativeMcpPath("pi") },
     { runtime: "antigravity", scope: "user", path: nativeMcpPath("antigravity") },
+    ...ompWorkspaceMcpPaths(resolve(cwd)).map((path) => ({ runtime: "omp" as const, scope: "workspace" as const, path })),
+    ...ompUserMcpPaths().map((path) => ({ runtime: "omp" as const, scope: "user" as const, path })),
   ];
 }
 

@@ -27,6 +27,7 @@ import {
   groupItems,
   isCapabilityTab,
   ok,
+  ompOnlyDraft,
   validateEditor,
   type CapabilityTab,
   type CliRuntime,
@@ -570,7 +571,7 @@ export default function AgentCapabilitiesDialog({
           return;
         }
         const comparable = (value: typeof detail) =>
-          value ? JSON.stringify({ ...value, id: "", targetId: "" }) : "";
+          value ? JSON.stringify({ ...value, id: "", targetId: "", keptFields: undefined }) : "";
         const copies: EditorCopy[] = [];
         otherDetails.forEach((other, index) => {
           if (!other) return;
@@ -672,6 +673,11 @@ export default function AgentCapabilitiesDialog({
           failed.push(`Grok: Grok Build's config cannot carry request headers, so that copy was left as it was`);
           continue;
         }
+        const ompOnly = ompOnlyDraft(current, copy);
+        if (ompOnly) {
+          failed.push(`${RUNTIME_LABEL[copy.runtime]}: ${ompOnly}`);
+          continue;
+        }
         const error = await saveTo(copy.targetId, copy.id, server);
         if (error) failed.push(`${RUNTIME_LABEL[copy.runtime]}: ${error}`);
         else updated.push(RUNTIME_LABEL[copy.runtime]);
@@ -700,7 +706,7 @@ export default function AgentCapabilitiesDialog({
     setEditorError(null);
     setEditorProbe({ busy: true, result: null });
     void window.spark.agents
-      .probeMcp({ cwd: workspaceCwd, draft: { ...server, name: server.name || "draft" } })
+      .probeMcp({ cwd: workspaceCwd, draft: { ...server, name: server.name || "draft" }, id: editor.replaceId ?? undefined })
       .catch((err): AgentMcpProbeResult => ({ ok: false, tools: [], durationMs: 0, error: errorText(err) }))
       .then((result) => setEditorProbe({ busy: false, result }));
   };

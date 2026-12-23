@@ -118,8 +118,8 @@ check("the built-in and the server list use all runtime columns", () => {
   const item = { name: "tickets", runtime: "codara", scope: "user", syncable: true, compatibility: "both", mcpTransport: "stdio" };
   const group = (...copies) => groupByName(copies, "mcp")[0];
   const local = group(item);
-  for (const cli of CLI_RUNTIMES) assert.equal(cliState(local, cli).kind, cli === "omp" ? "blocked" : "ready", cli);
-  for (const cli of ["pi", "antigravity"]) {
+  for (const cli of CLI_RUNTIMES) assert.equal(cliState(local, cli).kind, "ready", cli);
+  for (const cli of ["pi", "omp", "antigravity"]) {
     const installed = group(item, { ...item, runtime: cli, readBy: [cli] });
     assert.equal(cliState(installed, cli).kind, "reads");
     assert.equal(groupItems(installed).length, 2);
