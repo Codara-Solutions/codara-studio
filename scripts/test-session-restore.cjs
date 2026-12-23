@@ -423,6 +423,10 @@ async function main() {
   cleanupTransientTerminalState(remote);
   check("old SSH output and resume pointers never restore from a local layout",
     !remote.scrollback && !remote.agentSession && !remote.bootResume);
+  const ticket = leaf("ticket", { cwd: "ssh://guest/project", guestSession: "FAKE_ticket" });
+  check("a past guest session's ticket is never saved", !("guestSession" in stripTransientPaneState(ticket, true)));
+  cleanupTransientTerminalState(ticket);
+  check("a past guest session's ticket never restores", !("guestSession" in ticket));
   check("a machine attachment survives saving and hydration",
     mixed.a.machineAttachment === attachment && remote.machineAttachment === attachment);
   let probes = 0;

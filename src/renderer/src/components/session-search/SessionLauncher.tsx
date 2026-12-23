@@ -6,6 +6,8 @@ import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import type { PickerHints } from "../../tabs/TabBar";
 import { SESSION_LAUNCHERS } from "../../workers/launch-commands";
 import { CloseIcon } from "../icons";
+import type { GuestSessionAgent } from "@shared/guest-sessions";
+import GuestSessionHistory from "./GuestSessionHistory";
 import SessionPicker from "./SessionPicker";
 import { agentBrandColor } from "../../lib/agent-brand";
 import { IS_WINDOWS } from "../../shortcuts/platform";
@@ -50,11 +52,14 @@ function navigate(event: ReactKeyboardEvent<HTMLElement>) {
   rows[(current + (forward ? 1 : -1) + rows.length) % rows.length]?.focus();
 }
 
-export default function SessionLauncher({ cwd, draft, hints, onStart, onShell, onClose }: {
+export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onGuestResume, onShell, onClose }: {
   cwd: string | null;
+  /** The SSH workspace whose past sessions are read on its host. */
+  guest?: { workspaceId: string; hostId: string } | null;
   draft?: boolean;
   hints: PickerHints;
   onStart: (command: string) => void;
+  onGuestResume?: (agent: GuestSessionAgent, ticket: string, workspaceId: string) => void;
   onShell: () => void;
   onClose?: () => void;
 }) {
@@ -128,6 +133,11 @@ export default function SessionLauncher({ cwd, draft, hints, onStart, onShell, o
           launcher={{ cwd, expanded, expand: () => setExpanded(true), collapse }}
           onClose={() => onClose?.()}
         />
+      )}
+      {!draft && guest && onGuestResume && (
+        <GuestSessionHistory key={guest.workspaceId} {...guest} expanded={expanded}
+          expand={() => setExpanded(true)} collapse={collapse}
+          onResume={(agent, ticket) => choose(() => onGuestResume(agent, ticket, guest.workspaceId))} />
       )}
       {!draft && <footer className="session-footer">
         {cwd && <CapabilitiesButton launcher onOpen={() => choose(() => window.dispatchEvent(new CustomEvent("spark:open-capabilities")))} />}

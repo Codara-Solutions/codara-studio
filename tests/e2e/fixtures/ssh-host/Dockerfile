@@ -1,10 +1,10 @@
 # A throwaway SSH machine for the Machines tests: sshd on port 22 (key auth
-# only, for the user "dev"), tmux, git, and a fake `claude` that prints the
+# only, for the user "dev"), tmux, git, python3, and a fake `claude` that prints the
 # real CLI's banner and turn footers. Built and started by
 # scripts/ssh-test-host.cjs; nothing here reaches a real server.
 FROM ubuntu:24.04
 RUN apt-get update \
- && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server tmux git ca-certificates procps \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server tmux git ca-certificates procps python3 \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /run/sshd \
  && useradd -m -s /bin/bash dev \

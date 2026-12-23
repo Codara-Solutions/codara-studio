@@ -172,6 +172,37 @@ async function main() {
     ok("reconnect only to the same session and leave it running on tab close");
 
     reset();
+    const past = { command: "pi --session 0198-past", hostKey: "key-1" };
+    let claims = 0;
+    const claimGuestSession = (hostKey) => {
+      claims += 1;
+      if (hostKey !== past.hostKey) throw new Error("choose again");
+      return past;
+    };
+    await assert.rejects(pty.spawn({ ...options("past", CLAUDE), claimGuestSession }), /second command/);
+    await assert.rejects(pty.spawn({ ...options("past"), claimGuestSession }), /choose again/);
+    assert.equal(state.channels.length, 0, "a refused session opens no shell");
+    conn.verifiedHostKey = "key-1";
+    await pty.spawn({ ...options("past"), claimGuestSession });
+    assert.ok(state.channels[0].writes[0].includes("new-session -A -s"));
+    assert.ok(state.channels[0].writes[0].includes(past.command));
+    claims = 0;
+    assert.equal((await pty.spawn({ ...options("past"), claimGuestSession })).attached, true);
+    assert.equal(claims, 0, "a pane that attaches again opens nothing");
+    const shell = conn.shell;
+    conn.shell = async (size) => {
+      const channel = await shell(size);
+      conn.verifiedHostKey = "key-2";
+      return channel;
+    };
+    await assert.rejects(pty.spawn({ ...options("past-moved"), claimGuestSession }), /host changed/);
+    assert.deepEqual(state.channels[1].writes, [], "nothing is typed on another machine");
+    conn.shell = shell;
+    delete conn.verifiedHostKey;
+    pty.killImmediate("past");
+    ok("a past session opens once, in tmux, and only on the machine it was read on");
+
+    reset();
     for (const id of ["close-me", "stop-me", "quit-me", "window-me", "back-again"]) {
       await pty.spawn(options(id, CLAUDE, id === "window-me" ? { isDestroyed: () => false, send() {} } : null));
     }

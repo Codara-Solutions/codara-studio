@@ -518,6 +518,8 @@ interface Options {
   // user typing the flags. Fires at most once per sessionId.
   initialCommand?: string;
   machineAttachment?: import("@shared/machines").MachineAttachment;
+  // Ticket for a past session on the SSH guest (pty.spawn `guestSession`).
+  guestSession?: string;
   // Per-spawn env overrides forwarded to pty.spawn. Used to flip
   // SPARK_NO_SHELL_INTEGRATION=1 on worker panes so spark.ps1 returns
   // early (its PSReadLine Enter hook would otherwise echo the autorun
@@ -697,6 +699,7 @@ export function useTerminalSession({
   workspaceId,
   initialCommand,
   machineAttachment,
+  guestSession,
   extraEnv,
   readOnly = false,
   inputBlocked = false,
@@ -3831,6 +3834,9 @@ export function useTerminalSession({
           env: spawnEnv,
           startupCommand: cmd || resumeCommand || undefined,
           machineAttachment,
+          // Opened once. A pane that lost its PTY later attaches to the
+          // agent still running on the guest instead.
+          guestSession: readOnlyRef.current || autorunFiredSessions.has(sessionId) ? undefined : guestSession,
           nativeCodexProfileId:
             agentSessionRef.current?.nativeCodexProfileId ??
             agentSession?.nativeCodexProfileId ??

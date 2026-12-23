@@ -14,7 +14,7 @@ const path = require("node:path");
 const { promisify } = require("node:util");
 
 const run = promisify(execFile);
-const IMAGE = "codara-ssh-test-host:1";
+const IMAGE = "codara-ssh-test-host:2";
 const CONTEXT = path.join(__dirname, "..", "tests", "e2e", "fixtures", "ssh-host");
 
 async function dockerAvailable() {

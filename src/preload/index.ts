@@ -75,6 +75,7 @@ import { diagnosticsApi } from "./areas/diagnostics";
 import { pointApi } from "./areas/point";
 import { reviewApi } from "./areas/review";
 import { featureTipsApi } from "./areas/feature-tips";
+import { guestSessionsApi } from "./areas/guest-sessions";
 import { sessionSearchApi } from "./areas/session-search";
 import { serversApi } from "./areas/servers";
 import { workspaceStatusApi } from "./areas/workspace-status";
@@ -1190,6 +1191,7 @@ const api = {
       env?: Record<string, string>;
       startupCommand?: string;
       machineAttachment?: MachineAttachment;
+      guestSession?: string;
       workspaceId?: string;
       nativeCodexProfileId?: string;
       nativeClaudeProfileId?: string;
@@ -1791,6 +1793,7 @@ const api = {
   featureTips: featureTipsApi,
   ports: portsApi,
   sessionSearch: sessionSearchApi,
+  guestSessions: guestSessionsApi,
   feedback: feedbackApi,
 };
 
