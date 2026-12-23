@@ -23,7 +23,7 @@ a `spark-` prefix keep the product's old name for compatibility.
 | `notifications.json`, `notification-mutes.json` | The notification center's history (at most 200 rows; read rows are dropped after 7 days, any row after 30) and the sources you muted. A history file that cannot be read is kept beside it as `notifications.json.corrupt-<time>`. |
 | `onboarding.json` | Where you are in the first-run guide. |
 | `gpu-drawing.json` | Only on Linux with native Wayland, while **Draw with the graphics card** is on or after Codara turned it off: the process id of the run using the graphics card (removed when it quits normally), and why and when Codara turned the switch off after a graphics driver crash or an unclean exit. Deleted when you turn the switch on again. See [Draw with the graphics card](./shortcuts-and-settings.md#draw-with-the-graphics-card). |
-| `terminal-scrollback/` | Each terminal pane's recent output, one file per pane (mode 0600, in a 0700 folder), so a pane reopened after a quit, an update or a crash shows what it printed before. Up to 3,000 lines and a few MB per pane and 64 MB in all, oldest first out. A file is deleted when you close its pane, when it has not been written for 30 days, and all of them when you turn off **Keep terminal output across restarts** (Settings, Sessions). It holds whatever the pane printed, so treat it like your shell history. |
+| `terminal-scrollback/` | Each local terminal pane's recent output, one file per pane (mode 0600, in a 0700 folder), so a pane reopened after a quit, an update or a crash shows what it printed before. Up to 3,000 lines and a few MB per pane and 64 MB in all, oldest first out. A file is deleted when you close its pane, when it has not been written for 30 days, and all of them when you turn off **Keep terminal output across restarts** (Settings, Sessions). It holds whatever the pane printed, so treat it like your shell history. SSH panes are never saved here; see [Terminal history on an SSH host](#terminal-history-on-an-ssh-host). |
 | `agent-socket.json` | The loopback address and token of the running app (mode 0600), rewritten on every start. |
 | `hooks/`, `hooks/processed/` | Claude Code hook events and Codex turn-complete events, one JSON file each. Processed files are kept for 24 hours. |
 | `claude-hooks/` | A durable copy of the hook script, so the hook survives app updates. |
@@ -159,6 +159,39 @@ turn started, turn complete and turn aborted records, so a finished turn is
 announced with Codex's own last message even without the notify program.
 
 Everything about accounts is explained in [accounts.md](./accounts.md).
+
+## Terminal history on an SSH host
+
+**Save terminal history on SSH host**, in an SSH workspace's menu, is off by
+default and set per workspace. While it is on, Codara writes one file per
+pane to `~/.codara-terminal-history/` on that host (mode 0600, in a 0700
+folder), about every 10 seconds while the pane prints. Nothing is copied to
+this computer, and the local setting **Keep terminal output across restarts**
+does not affect it. What the file holds depends on the pane:
+
+- **A plain shell, or an agent running without tmux:** the last 256 KiB it
+  printed, secrets included and not encrypted. A reopened pane shows up to
+  3,000 lines of it.
+- **An agent running in tmux:** only which tmux session the pane belongs to,
+  no output. tmux keeps the output in its own memory (up to 50,000 lines)
+  until the session ends, whether saving is on or off. A reopened or
+  reconnected pane reads up to 3,000 lines from it.
+
+Local and SSH history are kept and deleted differently:
+
+| When you | Local panes | SSH panes |
+|---|---|---|
+| Quit or restart Codara | Kept, shown when the pane reopens. | Kept, shown when the pane reopens if saving is on. |
+| Close a pane | Its file is deleted. | Its file stays on the host. Closing an agent pane also ends its tmux session, and the output tmux held goes with it. |
+| Turn the setting off | Every file is deleted. | Saving and restoring stop. Files already on the host stay. |
+| Choose **Clear saved terminal output** | Every file is deleted. | Nothing changes; the size shown does not count them. |
+| Do nothing | Deleted after 30 days without a write, or oldest first above 64 MB. | No expiry and no total limit. |
+
+Output a plain shell prints while saving is off is not saved when you turn it
+back on, unless a program prints it again. For an agent in tmux, that output
+can still appear in the pane, because tmux kept it, but Codara does not write
+it to the file. To delete SSH history, turn saving off and remove
+`~/.codara-terminal-history` on the host.
 
 ## Environment variables in Studio terminals
 

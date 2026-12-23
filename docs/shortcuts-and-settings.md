@@ -703,7 +703,10 @@ while a debugger is attached, unless set to `1`), `CODARA_CRASH_REPORTER=0`
   screen. The output is saved in
   Codara's own folder (see [on-your-machine.md](./on-your-machine.md)).
   Closing a pane deletes its saved output, and turning the setting off
-  deletes all of it.
+  deletes all of it. This covers local panes only. SSH workspaces have their
+  own **Save terminal history on SSH host** in the workspace menu (off by
+  default), whose files stay on the host when you close a pane or turn it
+  off (see [Terminal history on an SSH host](./on-your-machine.md#terminal-history-on-an-ssh-host)).
 
 ### Feature tips
 

@@ -113,6 +113,11 @@ export function guestHistory(input: HistoryInput) {
   let pinned = "";
   let savedLines = 0;
 
+  // tmux keeps its session's output itself, lines printed while saving was
+  // off included, and draws them again on every attach. Those bytes cannot be
+  // told apart from new output, so a tmux session's record holds none.
+  const inTmux = () => pinned !== "" && pinned !== "plain";
+
   function checkSession(result: ExecResult) {
     if (result.code !== 0 || !current()) return false;
     const [stamp, count] = result.stdout.split("\n", 2);
@@ -121,6 +126,10 @@ export function guestHistory(input: HistoryInput) {
     if (!/^\d{1,9}$/.test(count)) return false;
     pinned = stamp;
     savedLines = Number(count);
+    if (inTmux()) {
+      chunks = [];
+      size = 0;
+    }
     return true;
   }
 
@@ -149,13 +158,12 @@ export function guestHistory(input: HistoryInput) {
         ? (reconnect && previous < savedLines ? history.slice(previous - savedLines - 1) : history).join("\n") : "";
       const raw = Buffer.from(record.raw, "base64");
       if (raw.length > LIMIT || raw.toString("base64") !== record.raw) return "";
-      // A reconnect has a live renderer. Its previous screen is still there.
-      if (reconnect && !captured.trim()) return "";
-      const text = captured.trim()
+      const text = inTmux()
         ? captured.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, "").replace(/\n/g, "\r\n")
         : await renderScrollbackForDisplay([raw], record.cols, record.rows, { maxLines: MAX_LINES, maxChars: LIMIT });
       if (!current() || !text.trim()) return "";
-      if (!reconnect) append(Buffer.from(text + "\r\n".repeat(Math.min(input.rows, 500))));
+      // The next save replaces the file, so it must carry what the file held.
+      if (!inTmux()) append(Buffer.from(text + "\r\n".repeat(Math.min(input.rows, 500))));
       return text + `\x1b[0m\r\n\x1b[2m${RESTORED_SSH_OUTPUT_MARKER_TEXT}\x1b[0m\r\n`;
     } catch {
       return "";
@@ -167,12 +175,18 @@ export function guestHistory(input: HistoryInput) {
     timer = undefined;
     if (!dirty || !current()) return pending.get(key);
     dirty = false;
-    const raw = Buffer.concat(chunks).subarray(-LIMIT).toString("base64");
-    const stdin = JSON.stringify({ key, raw, cols: input.cols, rows: input.rows }) + "\n";
+    const save = async () => {
+      // Until the host has said whether tmux holds this agent, send no output.
+      const output = input.agentPane && pinned !== "plain" ? [] : chunks;
+      const raw = Buffer.concat(output).subarray(-LIMIT).toString("base64");
+      const stdin = JSON.stringify({ key, raw, cols: input.cols, rows: input.rows }) + "\n";
+      const result = await input.conn.exec(command(key, input, pinned, token, Buffer.byteLength(stdin)), { ...options, stdin });
+      return checkSession(result);
+    };
     const write = (pending.get(key) ?? Promise.resolve()).then(async () => {
       if (!current()) return;
-      const result = await input.conn.exec(command(key, input, pinned, token, Buffer.byteLength(stdin)), { ...options, stdin });
-      if (!checkSession(result)) dirty = true;
+      const unknown = input.agentPane && !pinned;
+      if (!(await save()) || (unknown && !inTmux() && !(await save()))) dirty = true;
     }).catch(() => { dirty = true; }).finally(() => {
       if (pending.get(key) === write) pending.delete(key);
     });
@@ -184,7 +198,7 @@ export function guestHistory(input: HistoryInput) {
     token, restore, flush,
     record(data: string | Buffer) {
       if (input.workspace()?.remote?.guestHistory !== true) return;
-      append(Buffer.isBuffer(data) ? data : Buffer.from(data));
+      if (!inTmux()) append(Buffer.isBuffer(data) ? data : Buffer.from(data));
       dirty = true;
       timer ??= setTimeout(flush, input.agentPane && !pinned ? 1000 : 10_000);
     },
