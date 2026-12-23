@@ -674,6 +674,15 @@ async function testStudioEditsOfConfigHosts(hosts, proxy) {
   assert.deepEqual((await hosts.listHiddenHosts()).map((h) => h.id), ["other"]);
   fs.rmSync(editsFile);
   assert.equal(fs.readFileSync(config, "utf8"), before, "the SSH config file is never written");
+
+  // Each value kept can bring in another Match block: here the address picks
+  // a user, and keeping the saved user then picks a port.
+  write(".ssh/config", "Match user deploy\n  Port 2200\nMatch host b\n  User admin\nHost prod\n  User deploy\n");
+  const chained = { ...byId(await hosts.listHosts(), "prod"), host: "b" };
+  assert.deepEqual([chained.username, chained.port], ["deploy", 22]);
+  const { host, username, port } = byId(await hosts.saveConfigHost(chained), "prod");
+  assert.deepEqual([host, username, port], ["b", "deploy", 22], "the host ends up as it was saved");
+  fs.rmSync(editsFile);
 }
 
 (async () => {

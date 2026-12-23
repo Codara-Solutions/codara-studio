@@ -428,10 +428,21 @@ export async function applyHostEdit(hostId: string, previous: RemoteHostConfig |
   const host = await getHost(hostId);
   // A password is saved by host id: it must not be offered to another machine
   // or user. Dropped before the connection can use the new settings.
-  if (host && previous && (host.host !== previous.host || host.port !== previous.port || host.username !== previous.username)) {
+  // With no previous host, one is left from a host removed under this name.
+  if (host && (!previous || host.host !== previous.host || host.port !== previous.port || host.username !== previous.username)) {
     await deleteSecret(`password:${hostId}`);
   }
   if (host) connections.get(hostId)?.updateHost(host);
+}
+
+/**
+ * After a removal: the id may next name another machine (a host added under
+ * it, or the SSH config host it stood in for), so neither the connection nor
+ * the saved password may outlive the host.
+ */
+export async function forgetHost(hostId: string): Promise<void> {
+  disconnectHost(hostId);
+  await deleteSecret(`password:${hostId}`);
 }
 
 /** Drops the offer to trust a changed key: the host was disconnected, edited or removed. */

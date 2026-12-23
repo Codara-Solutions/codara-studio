@@ -619,9 +619,10 @@ export async function saveConfigHost(host: RemoteHostConfig): Promise<RemoteHost
   const identityFile = host.identityFile ? expandTilde(host.identityFile) : "";
   if (!isConfigEdit({ ...host, identityFile })) throw new Error("Malformed host entry.");
   const edit: SshConfigEdit = {};
-  // Twice: a new user or address can pick other Match blocks, and the host
-  // must end up as the user saved it whatever those set.
-  for (let pass = 0; pass < 2; pass++) {
+  // Until nothing is added: a new user or address can pick other Match blocks,
+  // and the host must end up as the user saved it whatever those set.
+  for (let kept = -1; kept < Object.keys(edit).length; ) {
+    kept = Object.keys(edit).length;
     const read = (await readSshConfigHosts(new Map([[host.id, edit]]))).find((h) => h.id === host.id);
     if (!read) throw new Error(`${host.id} is no longer in your SSH config.`);
     if (host.host !== read.host) edit.host = host.host;

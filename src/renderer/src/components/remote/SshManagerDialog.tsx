@@ -203,9 +203,10 @@ function ServersTab({
       initial={initial}
       existingIds={hosts.map((h) => h.id)}
       onCancel={() => setForm(null)}
-      onSaved={() => {
+      onSaved={(saved) => {
         void change(window.spark.remote.listHosts());
-        if (initial) void edited(initial.id);
+        const fields = ["host", "port", "username", "identityFile", "tailscaleSsh"] as const;
+        if (initial && fields.some((field) => saved[field] !== initial[field])) void edited(initial.id);
         else setForm(null);
       }}
     />
@@ -343,8 +344,8 @@ const SCOPE_NOTE = {
 };
 const REMOVE_NOTE = {
   "ssh-config": "It is only hidden here, and you can restore it below. Your SSH config, the machine and workspaces already on it stay as they are.",
-  manual: "Studio forgets its address, so workspaces on it cannot connect until you add it again. The machine is not touched.",
-  "codara-cloud": "The box is not touched. Connect to it again from Codara Cloud boxes.",
+  manual: "Studio forgets its address, so its open terminals drop and workspaces on it cannot connect until you add it again. The machine is not touched.",
+  "codara-cloud": "The box is not touched, but its open terminals drop. Connect to it again from Codara Cloud boxes.",
 };
 
 function HostRow({
@@ -505,7 +506,7 @@ export function HostForm({
   initial?: RemoteHostConfig;
   existingIds: string[];
   onCancel: () => void;
-  onSaved: () => void;
+  onSaved: (saved: RemoteHostConfig) => void;
 }) {
   const [id, setId] = useState(initial?.id ?? "");
   const [host, setHost] = useState(initial?.host ?? "");
@@ -557,7 +558,7 @@ export function HostForm({
       setError(ipcErrorText(err));
       return;
     }
-    onSaved();
+    onSaved(saved);
   };
 
   const openKeyPicker = () => {

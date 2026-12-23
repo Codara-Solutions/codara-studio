@@ -150,6 +150,7 @@ const prefsStore = () => load("src/main/preferences-store.ts");
         sessions: () => [{ id: "pane-1", cwd: "/home/me/project" }],
         localStats: async () => ({ stats: { os: "linux", cpus: 8, clis: [], readAt: 1 }, cpu: { idle: 1, total: 2 } }),
         now: () => 1,
+        onConnected: () => {},
       });
       const snap = await service.snapshot();
       assert.deepEqual(snap.machines.map((m) => m.id), ["local"]);

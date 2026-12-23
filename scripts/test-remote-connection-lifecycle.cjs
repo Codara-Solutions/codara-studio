@@ -519,6 +519,18 @@ async function testHostEdit(api, harness) {
   await edit({ host: "newer.example", username: "root" });
   await edit({ host: "newer.example", username: "root", port: 2222 });
   assert.equal(harness.deletedSecrets.length, 4, "nor does it follow to another user or port");
+
+  // Removed: the connection to the old address goes with the host, and the
+  // next one under this name starts without its password.
+  const open = await conn.ensure();
+  await api.forgetHost(id);
+  assert.equal(conn.isDisposed, true);
+  assert(open.endCalls >= 1, "removing a host closes its connection");
+  assert.equal(harness.deletedSecrets.length, 5, "and forgets its password");
+  harness.hostOverrides[id] = { host: "another.example" };
+  await api.applyHostEdit(id, null);
+  assert.equal(harness.deletedSecrets.length, 6, "one an earlier removal left behind is dropped when the name is used again");
+  assert.equal((await (await api.getConnection(id)).ensure()).connectConfig.host, "another.example");
   harness.onConnect = null;
   api.disconnectHost(id);
 }

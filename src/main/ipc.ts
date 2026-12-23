@@ -34,9 +34,10 @@ import {
   answerHostKeyPrompt,
   disconnectHost,
   applyHostEdit,
-  forgetChangedHostKey,
+  forgetHost,
   getConnection,
   getConnectionStatus,
+  onConnectionLifecycle,
   setAuthPromptSender,
   setHostKeyConfirmation,
   setHostKeyPromptClosedSender,
@@ -4171,6 +4172,11 @@ export function registerIpc(): void {
         if (conn.state !== "connected") throw new Error(`${hostId} is not connected.`);
         return conn.exec(command, { timeoutMs, quiet: true });
       },
+      onConnected: (listener) => {
+        onConnectionLifecycle((hostId, event) => {
+          if (event === "connected") listener(hostId);
+        });
+      },
       agentActivity: terminalAgentActivitySnapshot,
       sessions: pty.sessionCwds,
       localStats: (previous) => readLocalStats(previous, () => readSystemCpuTimes().total),
@@ -4238,8 +4244,9 @@ export function registerIpc(): void {
   handle(
     "remote:deleteHost",
     async (_e, hostId: string): Promise<RemoteHostConfig[]> => {
-      forgetChangedHostKey(String(hostId));
-      return deleteManualHost(hostId);
+      const hosts = await deleteManualHost(String(hostId));
+      await forgetHost(String(hostId));
+      return hosts;
     },
   );
   // Codara Cloud boxes, read through the codaracloud CLI. connect-info saves

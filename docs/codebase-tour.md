@@ -508,10 +508,11 @@ takes `user@host:port` (port 1 to 65535).
   machines snapshot marks it `hidden` so that only new destinations skip it.
   An open connection keeps its settings; the next one uses the edit, and a new
   address, port or user forgets the saved password (`applyHostEdit` in
-  `connections.ts`).
+  `connections.ts`). Removing a host closes its connection and forgets the
+  password too (`forgetHost`).
 - **Numbers.** `machines.ts` builds the rows; it probes a host only while it
   is connected, never connecting one itself, and reuses a reading younger
-  than 4 seconds. The probe (`machine-probe.ts`) is one `sh -lc` exec with
+  than 4 seconds, never one from an earlier connection. The probe (`machine-probe.ts`) is one `sh -lc` exec with
   marked sections. Inside a container `/proc` describes the host, so
   cgroup v2's `cpu.max` and `memory.max` win when set, and CPU share comes
   from `cpu.stat` usage over wall time. This computer reads Node's `os`.
