@@ -84,6 +84,13 @@ const BIG = Array.from({ length: 400 }, (_, i) => `/w/f${String(i).padStart(3, "
 
 keyboardTests(HARNESS, false, async (run) => {
   const scenario = (name, files, fn) => run(name, kit, fn, files);
+  // A wheel event can finish after the click on macOS. Set up the scroll
+  // position once the virtual spacer exists, without moving keyboard focus.
+  const scroll = async (t, top, count = 400) => {
+    const list = await t.tree.elementHandle();
+    await t.page.waitForFunction(([el, n]) => el.firstElementChild.scrollHeight >= n * 22, [list, count]);
+    await list.evaluate((el, y) => { el.firstElementChild.scrollTop = y; }, top);
+  };
   const kit = async (page) => {
     await page.locator("[data-fs-row]").nth(2).waitFor();
     const tree = page.getByRole("tree", { name: "Files in w" });
@@ -318,8 +325,7 @@ keyboardTests(HARNESS, false, async (run) => {
   await scenario("coming back to the window leaves a scrolled list where it is", BIG, async (t) => {
     await t.enter();
     await t.move("/w/f001.txt", "ArrowDown");
-    await t.tree.hover();
-    await t.page.mouse.wheel(0, 3000);
+    await scroll(t, 3000);
     await t.row("/w/f001.txt").waitFor({ state: "detached" });
     const scrollTop = () => t.tree.evaluate((list) => list.firstElementChild.scrollTop);
     const before = await scrollTop();
@@ -402,10 +408,8 @@ keyboardTests(HARNESS, false, async (run) => {
   for (const [name, files, last] of [["plain", Array.from({ length: 60 }, (_, i) => `/w/n${String(i).padStart(2, "0")}.txt`).concat("/ext/note.md"), "/w/n59.txt"], ["virtualized", BIG, "/w/f399.txt"]]) {
     await scenario(`a press with nothing focused leaves a scrolled ${name} list where it is`, files, async (t) => {
       const scrollTop = () => t.tree.evaluate((list) => list.firstElementChild.scrollTop);
-      await t.tree.hover();
-      await t.page.mouse.wheel(0, 100_000);
+      await scroll(t, 100_000, files.length - 1);
       await t.row(last).waitFor();
-      await t.page.waitForTimeout(100);
       const before = await scrollTop();
       assert.ok(before > 0);
       const box = await t.row(last).boundingBox();
@@ -436,8 +440,7 @@ keyboardTests(HARNESS, false, async (run) => {
     await t.move("/w/f399.txt", "End");
     assert.equal(await t.row("/w/f000.txt").count(), 0, "the first row is unmounted");
     assert.equal(await t.row("/w/f399.txt").getAttribute("aria-posinset"), "400");
-    await t.tree.hover();
-    await t.page.mouse.wheel(0, -100_000);
+    await scroll(t, 0);
     await t.row("/w/f399.txt").waitFor({ state: "detached" });
     await t.press("F2");
     await t.row("/w/f399.txt").locator("input:focus").waitFor();
@@ -445,8 +448,7 @@ keyboardTests(HARNESS, false, async (run) => {
     await t.press("Home", "PageDown", "ArrowDown");
     await t.page.waitForFunction(() => document.querySelector("[data-fs-current]") !== null);
     const current = await t.page.locator("[data-fs-current]").getAttribute("data-fs-path");
-    await t.tree.hover();
-    await t.page.mouse.wheel(0, 100_000);
+    await scroll(t, 100_000);
     await t.row(current).waitFor({ state: "detached" });
     assert.equal(await t.page.evaluate(() => document.activeElement?.getAttribute("role")), "tree", "focus survives the scroll");
     await t.press("Shift+F10");
