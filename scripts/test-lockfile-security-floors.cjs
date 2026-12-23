@@ -84,6 +84,23 @@ for (const manifest of ["package.json", "cli/package.json"]) {
   }
 }
 
+// npm applies an override without checking the range it replaces. node-gyp
+// pipes the Electron headers into tar.extract(), which tar 8 no longer returns
+// a stream for, so a fresh `npm ci` on Linux fails unless node-gyp keeps the
+// major it asks for. A machine with the headers cached never notices.
+for (const lockfile of LOCKFILES) {
+  const packages = JSON.parse(fs.readFileSync(path.join(ROOT, lockfile), "utf8")).packages || {};
+  for (const [location, entry] of Object.entries(packages)) {
+    if (!location.endsWith("node_modules/node-gyp") || !entry.dependencies?.tar) continue;
+    let base = location;
+    while (base && !packages[`${base}/node_modules/tar`]) base = base.slice(0, Math.max(0, base.lastIndexOf("/node_modules/")));
+    const copy = packages[base ? `${base}/node_modules/tar` : "node_modules/tar"];
+    const wanted = entry.dependencies.tar;
+    check(copy && parse(copy.version)[0] === parse(wanted.replace(/^[^\d]*/, ""))[0],
+      `${lockfile}: ${location} gets tar ${copy?.version}, the major of its own range ${wanted}`);
+  }
+}
+
 if (failures) {
   console.error(`\n${failures} check(s) failed`);
   process.exit(1);

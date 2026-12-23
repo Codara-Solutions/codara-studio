@@ -3240,7 +3240,7 @@ function SessionsSettings({
         {hydrated ? (
           <ToggleRow
             title="Keep terminal output across restarts"
-            desc="Restores local panes after a restart. Turning this off clears the local copy. For SSH, choose Save terminal history on SSH host in the workspace menu. Output stays on that host and turning it off leaves saved history there."
+            desc="Restores local panes after a restart. Closing a pane deletes its copy, and turning this off deletes them all. SSH panes are separate: choose Save terminal history on SSH host in the workspace menu. What it saves stays on that host when you close a pane or turn it off."
             {...bindToggle("restoreTerminalOutput", preferences, setPreference)}
           />
         ) : null}

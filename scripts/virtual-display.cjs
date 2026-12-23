@@ -28,6 +28,9 @@ const SOCKET_DIR = "/tmp/.X11-unix";
 const LOCK_DIR = "/tmp";
 const FIRST_DISPLAY = 90;
 const LAST_DISPLAY = 189;
+// A competing runner can win a number. Repeated launch failures on free
+// displays usually mean a broken server, not a hundred separate races.
+const MAX_LAUNCH_FAILURES = 3;
 const HOW_TO_FIX =
   "Install Xvfb (`sudo apt install xvfb`), point CODARA_XVFB at one, or set CODARA_TEST_ALLOW_VISIBLE=1 " +
   "to show the windows on purpose.";
@@ -174,8 +177,10 @@ function sleepSync(ms) {
 // runner killed with SIGKILL never reaches its exit handler, and an Xvfb left
 // behind would hold its display number until the next reboot.
 function startXvfb(xvfb, n) {
+  // Avoid loading the host GPU driver in a headless sandbox. The EGL probe
+  // can crash before Xvfb opens its socket.
   const script =
-    `"$0" ":${n}" -screen 0 1920x1080x24 -nolisten tcp -noreset >/dev/null 2>&1 & x=$!; ` +
+    `"$0" ":${n}" -screen 0 1920x1080x24 -extension GLX -nolisten tcp -noreset >/dev/null 2>&1 & x=$!; ` +
     `trap 'kill $x 2>/dev/null; exit 0' TERM INT HUP; ` +
     `while kill -0 ${process.pid} 2>/dev/null && kill -0 $x 2>/dev/null; do sleep 1; done; ` +
     `kill $x 2>/dev/null`;
@@ -228,11 +233,15 @@ function useVirtualDisplay(env = process.env, options = {}) {
     return null;
   }
   const listening = o.listSockets();
+  let failures = 0;
   for (let n = o.first; n <= o.last; n += 1) {
     const state = displayState(n, o, listening);
     if (state === "live" || (state === "stale" && !clearLeftovers(n, o))) continue;
     const server = o.startServer(xvfb, n);
-    if (!server) continue;
+    if (!server) {
+      if (++failures >= MAX_LAUNCH_FAILURES) break;
+      continue;
+    }
     process.on("exit", () => {
       try {
         server.kill("SIGTERM");
@@ -241,7 +250,7 @@ function useVirtualDisplay(env = process.env, options = {}) {
     pointAt(env, `:${n}`);
     return `:${n}`;
   }
-  console.warn(`[virtual-display] Could not start Xvfb on any display from :${o.first} to :${o.last}.`);
+  console.warn(`[virtual-display] No private display available after ${failures} failed Xvfb launches.`);
   return null;
 }
 

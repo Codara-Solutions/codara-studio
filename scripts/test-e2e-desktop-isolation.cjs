@@ -133,6 +133,18 @@ function checkAsync(name, fn) {
 }
 
 checkAsync(
+  "busy displays do not consume retries, but a broken Xvfb stops after three attempts",
+  withFakes(({ options, env, leftovers }) => {
+    const { useVirtualDisplay } = require("./virtual-display.cjs");
+    leftovers(5, process.pid);
+    const attempts = [];
+    const startServer = (_, n) => { attempts.push(n); return null; };
+    assert.equal(useVirtualDisplay(env(), { ...options, last: 104, startServer }), null);
+    assert.deepEqual(attempts, [6, 7, 8]);
+  }),
+);
+
+checkAsync(
   "a display whose Xvfb was killed hard (socket and lock file with a dead PID) is reused",
   withFakes(({ options, started, env, leftovers }) => {
     for (let n = 5; n <= 7; n += 1) leftovers(n, DEAD_PID);
