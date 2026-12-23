@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { WorktreeCleanupApprovalRequest } from "@shared/worktree-cleanup-agent";
 import { OPEN_WORKTREE_CLEANUP_EVENT, type OpenWorktreeCleanupDetail } from "./open-worktree-cleanup";
 
@@ -12,6 +12,13 @@ export default function WorktreeCleanupHost(): React.ReactElement | null {
   const [approvals, setApprovals] = useState<{ request: WorktreeCleanupApprovalRequest; finished: boolean }[]>([]);
   // Follow the queue unless the user minimized a request or opened a result.
   const [panel, setPanel] = useState<{ id: string; expanded: boolean }>();
+  const container = useRef<HTMLDivElement>(null);
+  const outsideFocus = useRef<HTMLElement | null>(null);
+  // Must run before the focused control unmounts, or typing goes to the body.
+  // Focus that is already elsewhere stays where the user put it.
+  const restoreFocus = useCallback(() => {
+    if (container.current?.contains(document.activeElement) && outsideFocus.current?.isConnected) outsideFocus.current.focus();
+  }, []);
   const dismiss = useCallback((id: string) => {
     setApprovals((current) => current.filter((entry) => entry.request.id !== id));
     setPanel((current) => current?.id === id ? undefined : current);
@@ -52,7 +59,14 @@ export default function WorktreeCleanupHost(): React.ReactElement | null {
       ) : null}
       {approvals.length ? (
         <Suspense fallback={null}>
-          <div className="wtc-approvals">
+          <div
+            ref={container}
+            className="wtc-approvals"
+            onFocus={(event) => {
+              const from = event.relatedTarget;
+              if (from instanceof HTMLElement && !event.currentTarget.contains(from)) outsideFocus.current = from;
+            }}
+          >
             {approvals.map((entry) => {
               if (!entry.finished && entry !== pending) return null;
               const { request } = entry;
@@ -61,12 +75,18 @@ export default function WorktreeCleanupHost(): React.ReactElement | null {
                   key={request.id}
                   request={request}
                   expanded={panel ? panel.id === request.id && panel.expanded : entry === pending}
-                  onExpand={(expanded) => setPanel({ id: request.id, expanded })}
+                  onExpand={(expanded) => {
+                    if (!expanded) restoreFocus();
+                    setPanel({ id: request.id, expanded });
+                  }}
                   onFinished={() => {
                     setApprovals((current) => current.map((item) => item.request.id === request.id ? { ...item, finished: true } : item));
                     setPanel((current) => current?.id === request.id && !current.expanded ? undefined : current);
                   }}
-                  onDone={() => dismiss(request.id)}
+                  onDone={() => {
+                    restoreFocus();
+                    dismiss(request.id);
+                  }}
                 />
               );
             })}

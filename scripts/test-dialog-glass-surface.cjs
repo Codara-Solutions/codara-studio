@@ -477,6 +477,7 @@ async function main() {
         await row("abandoned").getByRole("checkbox", { name: "Remove feat/abandoned" }).check();
         await page.keyboard.press("Escape");
         await expect(dialog).toHaveCount(0);
+        await expect(outside).toBeFocused();
         await page.getByRole("button", { name: "Review 4 worktrees" }).click();
         await expect(row("abandoned").getByRole("checkbox", { name: "Remove feat/abandoned" })).toBeChecked();
         await outside.click();
@@ -529,10 +530,11 @@ async function main() {
         for (const entry of crowded.items) assert.equal(sent.get(entry.path), entry.blocked === null, `${label}: ${entry.path} sent wrong`);
         await expect(page.getByRole("button", { name: "Removing 17 worktrees" })).toBeVisible();
         await expect(dialog).toHaveCount(0);
+        await expect(outside).toBeFocused();
         await page.getByRole("button", { name: "Removing 17 worktrees" }).click();
         await expect(page.getByRole("checkbox")).toHaveCount(0);
         await page.getByRole("button", { name: "Minimize cleanup" }).click();
-        await outside.click();
+        await expect(outside).toBeFocused();
         await page.keyboard.press("End");
         await page.keyboard.type(" here");
         await expect(outside).toHaveValue("still typing here");
