@@ -531,6 +531,8 @@ export interface Workspace {
   // so credential/host edits apply to every workspace on that host.
   remote?: {
     hostId: string;
+    /** Save this workspace's terminal output only on its SSH host. */
+    guestHistory?: boolean;
   };
   // Local folders outside `cwd` attached to this workspace's Explorer as
   // additional root nodes, in display order. Always local absolute paths

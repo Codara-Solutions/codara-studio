@@ -319,13 +319,17 @@ async function main() {
     // drain needs to let agents save their sessions: it starts before the
     // drain, runs alongside it, and the final store flush waits for it.
     const cleanup = index.slice(start, index.indexOf("await pty.disposeAllGraceful()", start));
-    const flushAt = cleanup.indexOf("void flushTerminalScrollback().catch(() => undefined);");
+    const flushAt = cleanup.indexOf("const scrollback = flushTerminalScrollback().catch(() => undefined);");
     check(
       "the quit-start output flush runs alongside the agent drain",
       flushAt >= 0 &&
         flushAt < cleanup.indexOf("shutdownRunRuntimeResources") &&
-        !/\bawait\s+(?:Promise\.\w+\(\[\s*)?flushTerminalScrollback/.test(cleanup),
+        !/\bawait\s+(?:Promise\.\w+\(\[\s*)?(?:flushTerminalScrollback|scrollback)/.test(cleanup),
     );
+    const teardown = index.slice(start + cleanup.length);
+    const waitAt = teardown.indexOf("await Promise.race([scrollback, new Promise((resolve) => setTimeout(resolve, 750))]);");
+    check("SSH stays available for a bounded final save after the agent drain",
+      waitAt >= 0 && waitAt < teardown.indexOf("disposeAllConnections();"));
     check(
       "and the final store flush waits for it",
       /async function flushAllStores\(\)[\s\S]*?flushTerminalScrollback\(\)\.catch\(\(\) => undefined\),[\s\S]*?\n\}/.test(index),

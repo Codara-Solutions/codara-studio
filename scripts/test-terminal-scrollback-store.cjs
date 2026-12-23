@@ -38,7 +38,7 @@ function check(name, cond, detail) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function bundle(entry, name, dir) {
+async function bundle(entry, name, dir, plugins = []) {
   const outfile = path.join(dir, `${name}.cjs`);
   await esbuild.build({
     entryPoints: [entry],
@@ -47,6 +47,7 @@ async function bundle(entry, name, dir) {
     format: "cjs",
     outfile,
     logLevel: "silent",
+    plugins,
     alias: { "@shared": path.join(ROOT, "src", "shared") },
   });
   return require(outfile);
@@ -262,6 +263,66 @@ async function main() {
     return { deps, state };
   }
   const fileFor = (paneId) => path.join(dir, storeMod.scrollbackFileName(paneId));
+
+  // Exercise the real IPC handlers and files across an upgrade that left an
+  // SSH record in the local store. No live PTY or layout exists at first.
+  {
+    const cwd = "ssh://guest/project";
+    const { deps, state } = fakeDeps();
+    const old = new storeMod.TerminalScrollbackStore(deps);
+    await old.init();
+    old.track(["ssh", "local"]);
+    state.feed("ssh", "old SSH output\r\n");
+    state.feed("local", "old local output\r\n");
+    await old.flush();
+    old.dispose();
+    const original = fs.readFileSync(fileFor("ssh"));
+    const routes = new Map();
+    globalThis.scrollbackHarness = {
+      ...deps, sessionCwd: id => routes.get(id), sessionDimensions: deps.dimensions,
+      codaraHome: () => path.dirname(dir), getPreferenceCached: deps.enabled,
+      cachedState: () => ({ workspaces: [{ id: "guest-ws", cwd }] }),
+      onExit: () => () => {}, flushGuestHistory: async () => {}, loadPreferences: async () => {}, logMain: () => {},
+    };
+    const main = await bundle(path.join(ROOT, "src/main/terminal-scrollback.ts"), "ipc", tmp, [{
+      name: "scrollback-ipc",
+      setup(build) {
+        build.onLoad({ filter: /[\\/](pty-manager|codara-home|preferences-store|file-log|storage)\.ts$/ }, () => ({
+          contents: "module.exports = globalThis.scrollbackHarness",
+        }));
+      },
+    }]);
+    const handlers = {};
+    main.registerTerminalScrollbackIpc((channel, fn) => { handlers[channel] = fn; });
+    const restore = args => handlers["terminalScrollback:restore"](null, args);
+    check("no local fallback before an SSH spawn, even forced",
+      await restore({ paneId: "ssh", cwd, force: true }) === null && await restore({ paneId: "ssh", force: true }) === null);
+    check("a guest workspace with an old plain path cannot read the local record",
+      await restore({ paneId: "ssh", cwd: "/project", workspaceId: "guest-ws", force: true }) === null);
+    check("unknown pane ids cannot bypass the route check through a direct read",
+      await main.readTerminalScrollbackRecord("ssh") === null && await main.readTerminalScrollbackReplay("ssh", { force: true }) === null);
+    check("a local pane can replay before spawn", (await restore({ paneId: "local", cwd: "/tmp/fake-home" }))?.text.includes("old local output"));
+    main.trackTerminalScrollbackPanes([{ paneId: "ssh", remote: true }, { paneId: "local" }, { paneId: "late" }]);
+    check("SSH layout registers no local tap", !state.taps.has("ssh") && state.taps.has("local"));
+    main.excludeRemoteTerminalScrollback("late");
+    check("an SSH spawn after a layout sync removes the local tap", !state.taps.has("late"));
+    routes.set("live", cwd);
+    main.trackTerminalScrollbackPanes([{ paneId: "live" }]);
+    routes.clear();
+    await main.setTerminalScrollbackEnabled(true);
+    check("live SSH and disconnected SSH panes stay excluded after enabling restore",
+      !state.taps.has("live") && !state.taps.has("late") && !state.taps.has("ssh"));
+    check("a stale local route cannot override the registered SSH pane",
+      await restore({ paneId: "ssh", cwd: "/tmp/fake-home", force: true }) === null && await main.readTerminalScrollbackRecord("ssh") === null);
+    state.feed("local", "new local output\r\n");
+    await main.flushTerminalScrollback();
+    await main.forgetTerminalScrollback("ssh");
+    check("closing the SSH pane leaves its old file untouched", original.equals(fs.readFileSync(fileFor("ssh"))));
+    check("local output still persists", fs.readFileSync(fileFor("local"), "utf8").includes("new local output"));
+    await main.forgetTerminalScrollback("local");
+    await old.forget("ssh");
+    delete globalThis.scrollbackHarness;
+  }
 
   {
     const { deps, state } = fakeDeps();
@@ -698,6 +759,9 @@ async function main() {
       String(narrowRow),
     );
     narrow.dispose();
+    const guest = await parse(["old output\r\n[Restored from SSH host]\r\n$ "], 16, 8);
+    check("a wrapped SSH replay marker shields detectors from old output", floor.replayFloorRow(guest) === 3);
+    guest.dispose();
     const plain = await parse(["$ echo [Restored from before\r\n$ "], 80, 10);
     check("ordinary output has no floor", floor.rowAfterMarkerLine(plain.buffer.active, 0) === 0);
     plain.dispose();

@@ -46,6 +46,50 @@ const SWITCHED_OFF = { machinesEnabled: false, machinesEnabledChosen: true };
 
 test.skip(process.platform !== "linux", "The SSH test host is a Linux container");
 
+test("SSH history is opt-in and restores a guest shell after Studio restarts", async () => {
+  test.skip(!(await dockerAvailable()), "Docker is not available");
+  test.setTimeout(100_000);
+  const fixture = await prepare({ prefs: { restoreAgentSessions: true } });
+  let app: ElectronApplication | null = null;
+  try {
+    app = await launch(fixture);
+    let page = await app.firstWindow();
+    await page.getByRole("tab", { name: /terminals/i }).first().click();
+    await expect(page.locator(".xterm-helper-textarea").first()).toBeVisible();
+    const [id] = await paneIds(page);
+    await typeInPane(page, id, "touch /tmp/ready");
+    await expect.poll(() => fixture.host.exec("test ! -e /tmp/ready || echo ready")).toContain("ready");
+    await page.evaluate((id) => window.spark.terminalScrollback.flush(id), id);
+    expect(await fixture.host.exec('test ! -d "$HOME/.codara-terminal-history" || echo saved')).toBe("");
+    await page.getByTitle("Workspace actions").first().click();
+    await page.getByRole("menuitem", { name: "Save terminal history on SSH host" }).click();
+    await expect.poll(() => page.evaluate(async () => (await window.spark.state.load()).workspaces[0]?.remote?.guestHistory)).toBe(true);
+    await typeInPane(page, id, "printf 'GUEST-%s\\n' RESTART-MARK; touch /tmp/printed");
+    await expect.poll(() => fixture.host.exec("test ! -e /tmp/printed || echo printed")).toContain("printed");
+    await page.evaluate((id) => window.spark.terminalScrollback.flush(id), id);
+    expect(await fixture.host.exec('stat -c %a "$HOME"/.codara-terminal-history/*')).toContain("600");
+    expect(await page.evaluate(() => window.spark.terminalScrollback.usage())).toEqual({ files: 0, bytes: 0 });
+    await app.close();
+    app = null;
+    app = await launch(fixture);
+    page = await app.firstWindow();
+    await page.getByRole("tab", { name: /terminals/i }).first().click();
+    expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("GUEST-RESTART-MARK");
+    await typeInPane(page, id, "touch /tmp/reopened");
+    await expect.poll(() => fixture.host.exec("test ! -e /tmp/reopened || echo reopened")).toContain("reopened");
+    const input = page.locator(".xterm-helper-textarea").first();
+    await input.press("Control+f");
+    const find = page.getByPlaceholder("Find", { exact: true }).first();
+    await find.fill("GUEST-RESTART-MARK");
+    await find.press("Enter");
+    await input.press("Control+Shift+c");
+    await expect.poll(() => app!.evaluate(({ clipboard }) => clipboard.readText())).toBe("GUEST-RESTART-MARK");
+  } finally {
+    await app?.close();
+    await cleanup(fixture);
+  }
+});
+
 test("a Claude agent on an SSH machine outlives Studio and ends with its pane", async () => {
   test.skip(!(await dockerAvailable()), "Docker is not available");
   test.setTimeout(180_000);
@@ -112,6 +156,13 @@ test("a dropped connection brings the same agent back into its pane", async () =
     await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible({ timeout: 30_000 });
     await typeInPane(page, paneId, "before the drop");
     await expect.poll(() => screen(fixture.host, paneId), { timeout: 20_000 }).toContain("Done: before the drop");
+    await page.getByTitle("Workspace actions").first().click();
+    await page.getByRole("menuitem", { name: "Save terminal history on SSH host" }).click();
+    await expect.poll(() => page.evaluate(async () => (await window.spark.state.load()).workspaces[0]?.remote?.guestHistory)).toBe(true);
+    await typeInPane(page, paneId, "history enabled");
+    await expect.poll(() => screen(fixture.host, paneId), { timeout: 20_000 }).toContain("Done: history enabled");
+    await page.evaluate((id) => window.spark.terminalScrollback.flush(id), paneId);
+    expect(await fixture.host.exec('head -n1 "$HOME"/.codara-terminal-history/*')).toContain(`codara-${paneId} `);
 
     // Every SSH session of the user dies on the machine; tmux does not. The
     // agent's session loses its client, then Studio attaches a new one.

@@ -12,6 +12,7 @@
 //     paired phone has it open (Remote Access);
 //   - the terminal agent notifier says the agent's turn ended, nothing is
 //     pending, it is not waiting on the user and no typed text is unsent;
+//   - no message waits unread in the agent's session inbox;
 //   - nothing happened in the pane for the idle time (the setting's, or a
 //     shorter one while the computer is low on memory): no input, no output,
 //     and the user did not show or touch it (noteAgentPanesTouched). When
@@ -125,6 +126,20 @@ const MANUAL_QUIET_MS = 5_000;
 // Reading the input box off a Claude pane's screen parses the pty's tail
 // once; the decision never waits on it longer than this.
 const COMPOSER_READ_TIMEOUT_MS = 3_000;
+const INBOX_REFRESH_TIMEOUT_MS = 3_000;
+
+/** The session inboxes, which agent-socket.ts owns. */
+export interface AgentInboxWatch {
+  unread: (paneId: string) => boolean;
+  // Verify which conversation the pane holds now, dropping what was addressed
+  // to an earlier one. A pane that cannot be verified keeps its messages.
+  refresh: (paneId: string) => Promise<void>;
+}
+
+let inboxWatch: AgentInboxWatch | null = null;
+export function setAgentInboxWatch(watch: AgentInboxWatch): void {
+  inboxWatch = watch;
+}
 
 export interface AgentHibernationDeps {
   now: () => number;
@@ -135,6 +150,7 @@ export interface AgentHibernationDeps {
   // Keys say text may sit unsent: have the pane's screen ready, so the
   // evidence can say what its input box shows (composerOnScreen).
   prepareComposer?: (paneId: string) => Promise<void>;
+  inbox?: AgentInboxWatch;
   // Which workspace the pane is in, as the renderer last reported it.
   placement?: (paneId: string) => { workspaceId: string } | null;
   listProcesses: () => Promise<CensusProcess[] | null>;
@@ -335,6 +351,10 @@ const defaultDeps: AgentHibernationDeps = {
   evidence: (paneId) => terminalAgentHibernationEvidence(paneId),
   sessionWork,
   prepareComposer: (paneId) => prepareTerminalAgentComposer(paneId),
+  inbox: {
+    unread: (paneId) => inboxWatch?.unread(paneId) ?? false,
+    refresh: async (paneId) => inboxWatch?.refresh(paneId),
+  },
   placement: (paneId) => terminalPanePlacement(paneId),
   listProcesses: () => listCensusProcesses(),
   terminalPids: (pane) => listPaneTerminalPids(pane),
@@ -400,6 +420,9 @@ function forgetAtNextExit(paneId: string, entry: SleepingEntry): void {
 // Census refusals per pane, reused until `until` while the pane keeps the
 // same process generation (see CENSUS_BACKOFF_TICKS).
 const censusBackoff = new Map<string, { generationId: string; until: number; result: AgentHibernationResult }>();
+// When a pane kept awake by its inbox may be verified again: that lists
+// processes too, so it is paced like the census.
+const inboxRefreshAfter = new Map<string, number>();
 // The last verdict logged per pane, so a refusal repeated every tick is
 // logged once (and again each VERDICT_RELOG_MS): when it was logged last, and
 // since when the pane has been kept awake for that reason.
@@ -413,6 +436,7 @@ export function resetAgentHibernationForTests(): void {
   inFlight.clear();
   for (const [paneId, entry] of [...sleeping]) forget(paneId, entry);
   censusBackoff.clear();
+  inboxRefreshAfter.clear();
   lastLogged.clear();
   touchedAt.clear();
 }
@@ -617,6 +641,8 @@ function judgeNow(request: AgentHibernationRequest, deps: AgentHibernationDeps, 
           : null;
     return { ok: false, result: { ok: false, reason: stateRefusal, ...(detail ? { detail } : {}) } };
   }
+  const unread = (): Judged | null =>
+    deps.inbox?.unread(request.paneId) ? { ok: false, result: { ok: false, reason: "unread-inbox" } } : null;
   const now = deps.now();
   // Sleep now: the user asked for it, so how long the pane was quiet does
   // not matter; everything above and the census still do. An agent read
@@ -631,7 +657,7 @@ function judgeNow(request: AgentHibernationRequest, deps: AgentHibernationDeps, 
         return { ok: false, result: { ok: false, reason: "recent-output", detail } };
       }
     }
-    return { ok: true, session, seen };
+    return unread() ?? { ok: true, session, seen };
   }
   // The idle clock: the newest of these starts the idle period. With
   // structured evidence of a settled agent (outputRestartsIdleClock), the
@@ -665,7 +691,7 @@ function judgeNow(request: AgentHibernationRequest, deps: AgentHibernationDeps, 
   }
   if (clockRefusal) return { ok: false, result: { ok: false, reason: clockRefusal } };
   if (unsent) return unsent;
-  return { ok: true, session, seen };
+  return unread() ?? { ok: true, session, seen };
 }
 
 // One line per change of verdict; a sleep or a failed stop always logs. The
@@ -778,10 +804,21 @@ async function decide(
     await withTimeout(deps.prepareComposer(request.paneId), COMPOSER_READ_TIMEOUT_MS, undefined);
     judged = judgeNow(request, deps, idleMs);
   }
+  const now = deps.now();
+  for (const [paneId, until] of inboxRefreshAfter) {
+    if (until <= now) inboxRefreshAfter.delete(paneId);
+  }
+  // A message to a conversation the pane has since left can never be read,
+  // and must not hold the one there now.
+  if (!judged.ok && !judged.result.ok && judged.result.reason === "unread-inbox" && deps.inbox &&
+      (request.manual || !inboxRefreshAfter.has(request.paneId))) {
+    inboxRefreshAfter.set(request.paneId, now + Math.max(1_000, tickMs) * CENSUS_BACKOFF_TICKS);
+    await withTimeout(deps.inbox.refresh(request.paneId), INBOX_REFRESH_TIMEOUT_MS, undefined);
+    judged = judgeNow(request, deps, idleMs);
+  }
   if (!judged.ok) return judged.result;
   const first = judged;
 
-  const now = deps.now();
   for (const [paneId, held] of censusBackoff) {
     if (held.until <= now) censusBackoff.delete(paneId);
   }

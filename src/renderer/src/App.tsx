@@ -843,6 +843,7 @@ export default function App() {
     settings.terminalScrollbackLineLimit,
     preferences.restoreAgentSessions === true,
     preferences.rememberFileViews !== false,
+    workspaces,
   );
 
   // Agent hibernation: stop finished, untouched agent terminals (any pane but
@@ -892,14 +893,14 @@ export default function App() {
   }, [gitCwd, activeWorkspace?.cwd, extraFolderKey]);
 
   // Branch subtitle for every rail row. The per-row cache is slow on its own,
-  // so the shared status (fs-watched, 10s poll) acts as its trigger: whenever
-  // the active workspace's branch changes there, every row re-reads. The
-  // shared status itself is never copied across, because right after a
-  // switch it still describes the previous workspace.
-  const branchByWorkspaceId = useWorkspaceBranches(
-    workspaces,
-    `${activeWorkspace?.cwd ?? ""}:${sharedGit.status?.branch ?? ""}`,
-  );
+  // so the shared status (fs-watched, 10s poll) acts as a trigger for the rows
+  // of the active checkout. The shared status itself is never copied across,
+  // because right after a switch it still describes the previous workspace.
+  const branchByWorkspaceId = useWorkspaceBranches(workspaces, {
+    workspaceCwd: activeWorkspace?.cwd ?? null,
+    gitCwd,
+    status: sharedGit.status,
+  });
 
   const railWorkspaceHeldRef = useRef<(workspaceId: string, folders?: readonly string[]) => boolean>(() => true);
   // Main asks again right before a removal (the automatic one and
@@ -2301,7 +2302,7 @@ export default function App() {
       const leaf = active?.kind === "terminal"
         ? findLeafByPaneId(active.root, rec.paneId)
         : t.findTerminalPaneInInactiveWorkspaces(rec.paneId)?.leaf;
-      if (!leaf) return;
+      if (!leaf || isRemotePath(leaf.cwd)) return;
       const healed = mergeSessionStart(leaf.agentSession ?? null, rec);
       if (!healed) return;
       t.setPaneAgentSession(rec.paneId, {
@@ -2830,11 +2831,13 @@ export default function App() {
     terminalNotifySync.retain(new Set(layouts.map((layout) => layout.workspaceId)), tabs.tabsWorkspaceId);
     for (const layout of layouts) {
       const workspaceId = layout.workspaceId;
+      const workspace = workspaces.find((w) => w.id === workspaceId);
       const panes: Array<{
         paneId: string;
         tabId: string;
         tabTitle: string;
         excluded: boolean;
+        remote: boolean;
         catchUpSession?: Pick<TerminalAgentSession, "runtime" | "sessionId"> | null;
         runtimeHint?: "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity" | null;
       }> = [];
@@ -2842,11 +2845,13 @@ export default function App() {
         if (tab.kind !== "terminal") continue;
         const workersTab = tab.scope?.kind === "workers";
         forEachTerminalLeaf(tab.root, (leaf) => {
+          const remote = isRemotePath(workspace?.cwd) || isRemotePath(leaf.cwd);
           panes.push({
             paneId: leaf.paneId,
             tabId: tab.id,
             tabTitle: tab.title,
-            catchUpSession: catchUpAttachment(leaf),
+            remote,
+            catchUpSession: remote ? null : catchUpAttachment(leaf),
             // Cora-spawned worker panes are excluded from terminal-agent alerts
             // for their WHOLE lifetime, not just while state==="running". The
             // run-store lifecycle already alerts these workers; the pty tap must
@@ -2911,7 +2916,7 @@ export default function App() {
       };
       setTerminalWorking(pruneClosedPanes);
       setTerminalAgents(pruneClosedPanes);
-      const workspaceName = workspaces.find((w) => w.id === workspaceId)?.name ?? "";
+      const workspaceName = workspace?.name ?? "";
       terminalNotifySync.sync({ workspaceId, workspaceName, panes }, reconcileTerminalAgentState);
     }
   }, [booted, tabs.tabs, tabs.tabsWorkspaceId, tabs.inactiveWorkspaceLayouts, workspaces, reconcileTerminalAgentState, terminalNotifySync]);
@@ -6628,7 +6633,7 @@ export default function App() {
       ) {
         const capRuntime = state.runtime;
         const capCwd = leaf.cwd ?? paneRuntimeRef.current.get(paneId)?.cwd;
-        if (capCwd) {
+        if (capCwd && !isRemotePath(capCwd)) {
           capturingPanesRef.current.add(paneId);
           // Session ids already bound to OTHER panes (any tab, any runtime).
           // Discovery must never rebind one of these to this pane: two agents
@@ -8353,6 +8358,7 @@ const Workspace = React.memo(function Workspace({
               }}
             >
               <TerminalStack
+                workspaceId={layer.workspaceId}
                 tabs={layer.tabs}
                 activeId={isActive ? effectiveActiveId : null}
                 workspaceVisible={isActive}

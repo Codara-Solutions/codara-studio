@@ -412,6 +412,26 @@ async function main() {
   const cleanOn = leaf("k2", { cwd: "/clean", scrollback: "s", agentSession: session() });
   check("persist(on) preserves durable-only leaf identity", stripTransientPaneState(cleanOn, true) === cleanOn);
 
+  const attachment = { hostId: "guest", name: "codara-remote", createdAt: 123 };
+  const remote = leaf("remote", {
+    cwd: "ssh://guest/project", machineAttachment: attachment,
+    scrollback: "guest output", agentSession: session({ active: true }), bootResume: true,
+  });
+  const mixed = stripTransientPaneState(split(remote, cleanOn), true);
+  check("a split saves local history only", !mixed.a.scrollback && !mixed.a.agentSession && mixed.b === cleanOn);
+  check("saving leaves the live SSH pane unchanged", remote.scrollback === "guest output");
+  cleanupTransientTerminalState(remote);
+  check("old SSH output and resume pointers never restore from a local layout",
+    !remote.scrollback && !remote.agentSession && !remote.bootResume);
+  check("a machine attachment survives saving and hydration",
+    mixed.a.machineAttachment === attachment && remote.machineAttachment === attachment);
+  let probes = 0;
+  await healColdTerminalAgentSessions(remote, async () => { probes++; return null; });
+  check("warming an SSH workspace never reads the local transcript registry", probes === 0);
+  const old = leaf("legacy", { cwd: "/project", scrollback: "old", agentSession: session({ active: true }) });
+  cleanupTransientTerminalState(old, "ssh://guest/project");
+  check("an old unqualified guest path stays remote", old.cwd === "ssh://guest/project" && !old.scrollback && !old.agentSession);
+
   const keptTree = stripTransientPaneState(
     split(leaf("k3", { scrollback: "three", bootResume: true }), leaf("k4", { agentSession: session() }), 0.4),
     true,

@@ -76,7 +76,7 @@ function assertLocalWorkspace(cwd: string, feature: string): void {
     );
   }
 }
-import { loadSettings, loadState, saveSettings, saveState } from "./storage";
+import { cachedState, loadSettings, loadState, saveSettings, saveState } from "./storage";
 import { workspaceAllowedRoots } from "./workspace-state-edits";
 import { loadOnboardingProgress, saveOnboardingProgress, setupService } from "./onboarding";
 import { codaraHome } from "./codara-home";
@@ -537,6 +537,7 @@ import { registerPullRequestWatchIpc } from "./pull-request-watch-ipc";
 import { registerCosTasksIpc } from "./cos";
 import { afterSkillAssetDeleted, afterSkillAssetInstalled, registerSkillUpdatesIpc, skillOriginsDir } from "./skill-updates-ipc";
 import {
+  excludeRemoteTerminalScrollback,
   forgetTerminalScrollback,
   registerTerminalScrollbackIpc,
   setTerminalScrollbackEnabled,
@@ -3222,6 +3223,7 @@ export function registerIpc(): void {
         env?: Record<string, string>;
         startupCommand?: string;
         machineAttachment?: MachineAttachment;
+        workspaceId?: string;
         nativeCodexProfileId?: string;
         nativeClaudeProfileId?: string;
         nativeGrokProfileId?: string;
@@ -3230,6 +3232,7 @@ export function registerIpc(): void {
       },
     ) => {
       // Spawning a pty starts a real OS process; only the trusted renderer may.
+      if (isRemotePath(args.cwd)) excludeRemoteTerminalScrollback(args.id);
       let projectPolicyMode: ProjectPolicyMode | undefined;
       if (
         parseManualAgentStartupCommand(args.startupCommand) ||
@@ -3254,6 +3257,9 @@ export function registerIpc(): void {
         env: args.env,
         startupCommand: args.startupCommand,
         machineAttachment: args.machineAttachment,
+        guestWorkspace: isRemotePath(args.cwd) && args.workspaceId
+          ? () => cachedState()?.workspaces.find((ws) => ws.id === args.workspaceId)
+          : undefined,
         projectPolicyMode,
         nativeCodexProfileId: args.nativeCodexProfileId,
         nativeClaudeProfileId: args.nativeClaudeProfileId,
@@ -3545,6 +3551,7 @@ export function registerIpc(): void {
       nativeClaudeProfileId?: string;
       nativeGrokProfileId?: string;
     } | null> => {
+      if (isRemotePath(args.cwd) || (args.paneId && isRemotePath(pty.sessionCwd(args.paneId)))) return null;
       const since = args.sinceMs;
       const spawnDate = new Date(since);
       const deadline = Date.now() + 15_000;
@@ -3710,7 +3717,7 @@ export function registerIpc(): void {
     }> => {
       // A throw here reaches the renderer as a rejected probe, which keeps
       // the pointer: "could not look" must never read as "the session is gone".
-      if (!args.sessionId) return { exists: false };
+      if (!args.sessionId || isRemotePath(args.cwd)) return { exists: false };
       if (args.runtime === "antigravity") {
         // agy keeps no transcript Codara reads: a conversation in its own
         // list reopens with `agy --conversation <id>`. An unreadable list is
@@ -3886,11 +3893,7 @@ export function registerIpc(): void {
       const states = syncTerminalNotifyPanes(input);
       if (Array.isArray(input?.panes)) {
         syncCatchUpPanes(input.workspaceId, input.panes);
-        trackTerminalScrollbackPanes(
-          input.panes
-            .filter((pane) => pane && !pane.excluded && typeof pane.paneId === "string")
-            .map((pane) => pane.paneId),
-        );
+        trackTerminalScrollbackPanes(input.panes);
       }
       return states;
     },

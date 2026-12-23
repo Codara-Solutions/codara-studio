@@ -167,11 +167,13 @@ each run `npm run build`, `npx playwright install chromium`, then
 `3/3` (a third of the pool each, balanced by `SLOW_POOL_SUITES`) and one suite at a time;
 `test (serial, typecheck)` runs the four typechecks and the build, then the
 serial suites. Each has a time budget (`CODARA_TEST_BUDGET_SECONDS`), and the
-required `test` check passes only when all four do. `.github/workflows/ci-linux.yml` runs the
-same on Linux under Xvfb for pull requests into `main` and pushes to it,
-without the typechecks (they do not depend on the platform), then a smoke set
-of Playwright specs (listed in the workflow). On your machine, run the same
-steps to reproduce a CI failure.
+required `test` check passes only when all four do. Release calls this same
+workflow before building the signed packages.
+
+`.github/workflows/ci-linux.yml` runs the same split under Xvfb without
+repeating the typechecks. Two more Linux runners run Playwright in parallel.
+One runs smoke and hibernation specs, the other tests the Firefox extension
+on the current and ESR releases. `test-linux` requires all six jobs.
 
 ## Isolation: suites leave your real data alone
 
@@ -333,7 +335,7 @@ its first send (`run-store.ts`).
 | `test-agent-board` | The rail's Agents view: which group every terminal agent and Cora chat lands in and in what order (`src/shared/agent-board.ts`), the layout panes it counts and the cards it keeps unchanged, the remembered switch, and the per-pane prompt, tool, question and last message main's notifier records for it, from hooks and OSC 7501. |
 | `test-terminal-redraw`, `test-terminal-scrollback`, `test-terminal-viewport`, `test-terminal-wake-recovery`, `test-terminal-workspace-memory` | Terminal rendering in the renderer: redraw, scrollback, viewport, recovery after sleep, memory limits. |
 | `test-terminal-dispose-leaks` | Closing a terminal: xterm 5's unregistered ScreenDprMonitor is disposed before the terminal (`terminalDispose.ts`), and `forgetTerminalSessionMemory` drops the pane's buffer snapshot so it no longer holds one of the 16 snapshot slots a hidden workspace needs. |
-| `test-terminal-replay-slices` | A hidden pane's backlog written to xterm in 128 KB slices (`writeSlices.ts`): main still delivers every byte in order through pause, resume, kill, hibernate, close and a window transfer, and holds at most a backlog for a window that stopped answering; on headless xterm the sliced pane draws the same screen as one write, and a remount while slices are still queued (an OSC string across a slice edge, more than the snapshot's 1 MB of pending bytes, a split line, random output) ends on the screen one write leaves, because the unmount drains xterm's queue first; the drain works on both xterm builds. `PTY_MANAGER_TS=<path>` runs the main schedules against another `pty-manager.ts`, `WRITE_SLICES_TS=<path>` the renderer part against another `writeSlices.ts`. |
+| `test-terminal-replay-slices` | A hidden pane's backlog written to xterm in 128 KB slices (`writeSlices.ts`): main still delivers every byte in order through pause, resume, kill, hibernate, close and a window transfer, and holds at most a backlog for a window that stopped answering; on headless xterm the sliced pane draws the same screen as one write, and a remount while slices are still queued (an OSC string across a slice edge, more than the snapshot's 1 MB of pending bytes, a split line, random output) ends on the screen one write leaves, because the unmount drains xterm's queue first; the drain works on both xterm builds. Then thousands of tiny chunks under a cap of a few hundred bytes: the backlog (`chunk-fifo.ts`) holds what a plain array trimmed from the front would, through pause, resume, snapshot, `sleepOutput` and every reset, without shifting an array. `PTY_MANAGER_TS=<path>` runs the main schedules against another `pty-manager.ts`, `WRITE_SLICES_TS=<path>` the renderer part against another `writeSlices.ts`. |
 | `test-terminal-scrollback-default` | The scrollback default (`terminalScrollbackLineLimitDefault` in `src/shared/types.ts`, read by `storage.ts` with a stand-in for `os.totalmem()`): 3,000 lines, 2,000 at 8 GB of memory or less, a stored number kept exactly, and the machine's default never written to the settings file. |
 | `test-session-registry`, `test-session-restore`, `test-resume-matrix`, `test-resume-policy`, `test-codex-session-tracker`, `test-pi-session-tracker`, `test-grok-sessions`, `test-manual-agent-startup`, `test-pane-format` | Finding agent sessions and resuming them after a restart. |
 | `test-claude-pretrust` | Claude Code's folder trust for the panes Codara opens (`claude-pretrust.ts`): the folder Claude Code records trust under (physical repository or worktree root), only workspaces and Codara worktrees in scope and never pull-request code, a nested repository or submodule, the home folder or anything above it, the record added under Claude Code's lock with every other key kept and never a missing file created, Codara's list of what it trusted that claude-follow leaves out of the user's `.claude.json` (with no readable list, no folder trust goes there at all), and a failed or slow write that never holds a launch. |
@@ -655,7 +657,10 @@ sizes and their cache, against throwaway repositories with a fake git config),
 a branch already gone counts as deleted and an unmerged one is kept with a
 note, the rail's merge state, Clean up and Remove from rail, and the automatic
 cleanup of a missing folder refusing dirty, unpushed, busy, locked and
-possibly unmounted worktrees),
+possibly unmounted worktrees), `test-workspace-refresh-scope` (heavy,
+Chromium: switching workspaces re-reads no branch, a checkout re-reads only
+its own rows, a cached SSH Explorer lists each open folder once, and a local
+one lists again once its watcher is armed),
 `test-worktree-mounts-electron` (the mount check under the Electron binary:
 an installed electron package's `.asar` is not a drive mounted inside),
 `test-worktree-auto-archive` (merged worktrees leaving on their own with their
