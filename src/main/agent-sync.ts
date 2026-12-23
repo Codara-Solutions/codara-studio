@@ -631,11 +631,23 @@ export function readOmpEntryForTest(
   const parsed = parseAssetId(id);
   if (!parsed || parsed.kind !== "mcp" || parsed.runtime !== "omp" || !readMcpServerForAsset(id, cwd)) return null;
   const stored = readRawMcpEntry(parsed)?.entry;
-  if (!draft) return { name: parsed.name, entry: stored, scope: parsed.scope };
-  const validated = validateMcpDraft(draft, parsed.name);
-  if ("error" in validated) return validated;
+  const config = loadConfig(ompUserMcpPaths()[0]);
+  if (config?.jsonError) return { error: config.jsonError };
+  let name = parsed.name;
+  let entry = stored;
   try {
-    return { name: validated.server.name, entry: renderOmpMcpEntry(validated.server, stored), scope: parsed.scope };
+    if (draft) {
+      const validated = validateMcpDraft(draft, parsed.name);
+      if ("error" in validated) return validated;
+      name = validated.server.name;
+      entry = renderOmpMcpEntry(validated.server, stored);
+    }
+    const read = readOmpMcpEntry(name, entry);
+    if ("problem" in read) return { error: read.problem };
+    const off = ompTurnedOff(read.server, config?.json ?? null);
+    if (off) return { error: off };
+    // The global enable list takes precedence over an entry's own flag.
+    return { name, entry: { ...entry as object, enabled: true }, scope: parsed.scope };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }
@@ -865,8 +877,7 @@ async function saveMcpServerUnlocked(input: {
     if (target.runtime === "omp") {
       // Between two Oh My Pi files the whole entry moves, not just the form's part.
       const moved = previous?.runtime === "omp" && !editingHere ? readRawMcpEntry(previous)?.entry : null;
-      await upsertOmpMcpServer(target, server, replaceName, moved,
-        moved && previous?.name === server.name ? previous.path : undefined);
+      await upsertOmpMcpServer(target, server, replaceName, moved, moved && previous ? previous : undefined);
     }
     else if (target.format === "json") {
       if (target.runtime === "antigravity" && server.type === "sse") return { ok: false, error: "Use a stdio or HTTP server for Antigravity." };
@@ -2171,22 +2182,24 @@ async function upsertOmpMcpServer(
   server: McpServerConfig,
   replaceName: string | null,
   moved?: unknown,
-  movingFrom?: string,
+  movingFrom?: { path: string; name: string },
 ): Promise<void> {
   const userPath = ompUserMcpPaths()[0];
   const userConfig = loadConfig(userPath);
   if (userConfig?.jsonError) throw new Error(`Could not read ${userPath}: ${userConfig.jsonError}`);
   if (replaceName !== server.name) {
     // The lists name servers, so a new name would silently change which are on.
-    if (replaceName && ompListsServer(userConfig?.json ?? null, replaceName)) {
-      throw new Error(`Oh My Pi's disabledServers or enabledServers names '${replaceName}'. Rename it in Oh My Pi.`);
+    const oldName = replaceName ?? movingFrom?.name;
+    if (oldName && oldName !== server.name && ompListsServer(userConfig?.json ?? null, oldName)) {
+      throw new Error(`Oh My Pi's disabledServers or enabledServers names '${oldName}'. Rename it in Oh My Pi.`);
     }
     if (ompDeniesServer(userConfig?.json ?? null, server.name)) {
       throw new Error(`Oh My Pi has '${server.name}' turned off (disabledServers). Turn it on there first.`);
     }
     // Oh My Pi reads both user files and the first definition wins.
     const other = target.scope === "user" ? ompUserMcpPaths().find((path) => path !== target.path) : undefined;
-    if (other && other !== movingFrom && readRawMcpEntry({ runtime: "omp", path: other, name: server.name })) {
+    const sameEntry = movingFrom?.name === server.name && movingFrom.path === other;
+    if (other && !sameEntry && readRawMcpEntry({ runtime: "omp", path: other, name: server.name })) {
       throw new Error(`'${server.name}' already exists in ${other}.`);
     }
   }

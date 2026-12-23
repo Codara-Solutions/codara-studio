@@ -259,6 +259,9 @@ const RICH = {
     assert.deepEqual(find("forced").readBy, ["omp"]);
     assert.equal(sync.readMcpServerDetail({ id: find("streamable").id }), null);
     await refuses(OMP, () => save(find("denied"), { ...draftOf(find("denied")), name: "allowed" }), /Rename it in Oh My Pi/);
+    write(OMP_ALT, { mcpServers: { blocked: { command: "node" } } });
+    await refuses(OMP_ALT, () => save(find("blocked"), { ...draftOf(find("blocked")), name: "allowed" }, target().id), /Rename it in Oh My Pi/);
+    assert.equal(readJson(OMP).mcpServers.allowed, undefined);
     write(CODARA, { mcpServers: { blocked: { command: "node" } } });
     await refuses(OMP, () => install(find("blocked", "codara"), "omp"), /turned off/);
     const spaced = await save(find("my server"), { ...draftOf(find("my server")), command: "bun" });
@@ -342,11 +345,12 @@ const RICH = {
     const marker = path.join(HOME, "command-ran");
     fs.mkdirSync(path.join(CWD, "sub"), { recursive: true });
     write(OMP, { mcpServers: {
-      live: { command: process.execPath, args: [fixture], cwd: "sub", env: { NAMED: "OMP_TEST_VALUE", FALLBACK: "${OMP_TEST_UNSET:-spare}" } },
+      live: { enabled: false, command: process.execPath, args: [fixture], cwd: "sub", env: { NAMED: "OMP_TEST_VALUE", FALLBACK: "${OMP_TEST_UNSET:-spare}" } },
+      blocked: { command: process.execPath, args: [fixture] },
       command: { command: process.execPath, args: [fixture], env: { TOKEN: `!touch ${marker}` } },
       foreign: { command: process.execPath, args: [fixture], env: { NOTE: "${env:OMP_TEST_VALUE}" } },
       login: { type: "http", url: "http://127.0.0.1:9/mcp", oauth: {} },
-    } });
+    }, enabledServers: ["live"], disabledServers: ["blocked"] });
     const context = { workspaces: [], piAgentDir: path.join(HOME, "pi-agent"), timeoutMs: 15_000 };
     const expected = ["from-environment", "spare", "sub"];
     const live = await probe.runMcpProbe({ cwd: CWD, id: find("live").id }, context);
@@ -355,7 +359,7 @@ const RICH = {
     const draft = { ...draftOf(find("live")), env: { ...draftOf(find("live")).env, FALLBACK: "edited" } };
     const edited = await probe.runMcpProbe({ cwd: CWD, id: find("live").id, draft }, context);
     assert.deepEqual(edited.tools.map((tool) => tool.name), ["from-environment", "edited", "sub"], edited.error);
-    for (const [name, reason] of [["command", /runs a command/], ["login", /signs in/], ["foreign", /does not expand/]]) {
+    for (const [name, reason] of [["command", /runs a command/], ["login", /signs in/], ["foreign", /does not expand/], ["blocked", /disabledServers/]]) {
       const result = await probe.runMcpProbe({ cwd: CWD, id: find(name).id }, context);
       assert.equal(result.ok, false);
       assert.match(result.error, reason);
