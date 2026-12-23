@@ -4,8 +4,7 @@
 // on `Workspace.icon`; renaming one here would silently reset every workspace
 // that chose it, so treat ids as persisted API.
 
-import type { Workspace } from "@shared/types";
-import { workspaceSshHost } from "@shared/remote";
+export { workspaceIconId } from "./workspace-icon-id";
 
 export type WorkspaceIconCategory =
   | "dev"
@@ -223,13 +222,6 @@ const ICON_BY_ID: ReadonlyMap<string, WorkspaceIconDef> = new Map(
 
 export function resolveWorkspaceIcon(id: string | undefined | null): WorkspaceIconDef {
   return (id && ICON_BY_ID.get(id)) || (ICON_BY_ID.get(DEFAULT_WORKSPACE_ICON) as WorkspaceIconDef);
-}
-
-/** The icon a workspace shows: its own, or the default for its kind. */
-export function workspaceIconId(
-  workspace: Pick<Workspace, "icon" | "copyBranch" | "cwd" | "remote">,
-): string | undefined {
-  return workspace.icon ?? (workspace.copyBranch ? "branch" : workspaceSshHost(workspace) ? "server" : undefined);
 }
 
 export function searchWorkspaceIcons(
