@@ -20,7 +20,7 @@ import {
 } from "./fs-sandbox";
 import type { PaneFolderAnswer } from "@shared/explorer-follow";
 import { createPathQueryService } from "./quick-open-path";
-import { changeConfigHost, deleteManualHost, listHiddenHosts, listHosts, saveCodaraHost, saveConfigHost, saveManualHost } from "./remote/ssh-hosts";
+import { changeConfigHost, deleteManualHost, getHost, listAllHosts, listHiddenHosts, listHosts, saveCodaraHost, saveConfigHost, saveManualHost } from "./remote/ssh-hosts";
 import { codaraBoxConnectInfo, isBoxId, listCodaraBoxes } from "./remote/codara-boxes";
 import {
   listKeys as listSshKeys,
@@ -4162,7 +4162,7 @@ export function registerIpc(): void {
   async function getMachines() {
     const { createMachinesService, readLocalStats } = await import("./remote/machines");
     return machines ??= createMachinesService({
-      listHosts,
+      listHosts: listAllHosts,
       connectionStatus: getConnectionStatus,
       exec: async (hostId, command, timeoutMs) => {
         // Never opens a connection: only hosts the snapshot saw connected get
@@ -4218,8 +4218,9 @@ export function registerIpc(): void {
   handle(
     "remote:saveHost",
     async (_e, host: RemoteHostConfig): Promise<RemoteHostConfig[]> => {
+      const previous = await getHost(String(host?.id ?? ""));
       const hosts = await (host?.source === "ssh-config" ? saveConfigHost(host) : saveManualHost(host));
-      await applyHostEdit(host.id);
+      await applyHostEdit(host.id, previous);
       return hosts;
     },
   );
@@ -4228,8 +4229,9 @@ export function registerIpc(): void {
     "remote:changeConfigHost",
     async (_e, hostId: string, action: SshConfigHostAction): Promise<RemoteHostConfig[]> => {
       if (!["hide", "restore", "reset"].includes(action)) throw new Error("Unknown host action.");
+      const previous = await getHost(String(hostId));
       const hosts = await changeConfigHost(String(hostId), action);
-      if (action === "reset") await applyHostEdit(String(hostId));
+      if (action === "reset") await applyHostEdit(String(hostId), previous);
       return hosts;
     },
   );

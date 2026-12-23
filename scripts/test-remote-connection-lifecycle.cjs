@@ -20,6 +20,7 @@ function createHarness() {
     freshKeyBudget: new Map(),
     clearedFreshKeys: [],
     hostOverrides: {},
+    deletedSecrets: [],
     getHost(hostId) {
       const host = {
         id: hostId,
@@ -121,7 +122,9 @@ function stubPlugin() {
         return key.startsWith("password:") ? "test-password" : null;
       }
       export async function setSecret() {}
-      export async function deleteSecret() {}
+      export async function deleteSecret(key) {
+        globalThis.__codaraSshLifecycleHarness.deletedSecrets.push(key);
+      }
     `,
     "../fs-atomic": "export async function writeFileAtomic() {}",
     "../codara-home": "export function codaraHome() { return '/tmp/codara-ssh-test'; }",
@@ -488,8 +491,12 @@ async function testHostEdit(api, harness) {
   const before = harness.clients.length;
   const stopped = observe(conn.ensure());
   await waitForClientCount(harness, before + 1);
-  harness.hostOverrides[id] = { host: "new.example" };
-  await api.applyHostEdit(id);
+  const edit = async (override) => {
+    const previous = await harness.getHost(id);
+    harness.hostOverrides[id] = override;
+    await api.applyHostEdit(id, previous);
+  };
+  await edit({ host: "new.example" });
   assert.equal((await stopped).ok, false);
   assert.equal(api.getConnectionStatus(id).state, "disconnected");
   harness.onConnect = (client) => queueMicrotask(() => client.emit("ready"));
@@ -497,13 +504,21 @@ async function testHostEdit(api, harness) {
   assert.equal(client.connectConfig.host, "new.example");
 
   // An open client keeps its settings until it closes.
-  harness.hostOverrides[id] = { host: "newer.example" };
-  await api.applyHostEdit(id);
+  await edit({ host: "newer.example" });
   assert.equal(await conn.ensure(), client);
   assert.equal(conn.host.host, "new.example");
   client.emit("close");
   assert.equal((await conn.ensure()).connectConfig.host, "newer.example");
   assert.equal(conn.isDisposed, false);
+
+  // A saved password belongs to one machine and user.
+  const password = `password:${id}`;
+  assert.deepEqual(harness.deletedSecrets, [password, password], "a new address forgets it");
+  await edit({ host: "newer.example", identityFile: "/keys/other" });
+  assert.equal(harness.deletedSecrets.length, 2, "another key does not");
+  await edit({ host: "newer.example", username: "root" });
+  await edit({ host: "newer.example", username: "root", port: 2222 });
+  assert.equal(harness.deletedSecrets.length, 4, "nor does it follow to another user or port");
   harness.onConnect = null;
   api.disconnectHost(id);
 }

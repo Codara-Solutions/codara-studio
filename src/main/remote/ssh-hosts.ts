@@ -601,6 +601,12 @@ export async function listHiddenHosts(): Promise<RemoteHostConfig[]> {
   return (await readHosts()).hidden;
 }
 
+/** Every host, the hidden ones marked: a workspace already on one still needs its machine. */
+export async function listAllHosts(): Promise<(RemoteHostConfig & { hidden?: true })[]> {
+  const { listed, hidden } = await readHosts();
+  return [...listed, ...hidden.map((h) => ({ ...h, hidden: true as const }))];
+}
+
 /** Hidden hosts included: a workspace already on one keeps connecting. */
 export async function getHost(hostId: string): Promise<RemoteHostConfig | null> {
   const { listed, hidden } = await readHosts();

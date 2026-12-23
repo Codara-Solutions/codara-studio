@@ -423,9 +423,14 @@ export async function trustChangedHostKey(hostId: string, fingerprint: string): 
 }
 
 /** After an edit: a key offered before may not be this address's, and the next connect uses the new settings. */
-export async function applyHostEdit(hostId: string): Promise<void> {
+export async function applyHostEdit(hostId: string, previous: RemoteHostConfig | null): Promise<void> {
   forgetChangedHostKey(hostId);
   const host = await getHost(hostId);
+  // A password is saved by host id: it must not be offered to another machine
+  // or user. Dropped before the connection can use the new settings.
+  if (host && previous && (host.host !== previous.host || host.port !== previous.port || host.username !== previous.username)) {
+    await deleteSecret(`password:${hostId}`);
+  }
   if (host) connections.get(hostId)?.updateHost(host);
 }
 

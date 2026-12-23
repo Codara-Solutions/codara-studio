@@ -504,9 +504,11 @@ takes `user@host:port` (port 1 to 65535).
   host is hidden, in `spark-ssh-config-edits.json` and never writes the SSH
   config. An edit applies like an ssh command-line option, so the proxy, host
   key alias and known-hosts settings still come from the file. A hidden host
-  leaves the lists but still resolves for workspaces already on it. An open
-  connection keeps its settings; the next one uses the edit
-  (`applyHostEdit` in `connections.ts`).
+  leaves the lists but still resolves for workspaces already on it, and the
+  machines snapshot marks it `hidden` so that only new destinations skip it.
+  An open connection keeps its settings; the next one uses the edit, and a new
+  address, port or user forgets the saved password (`applyHostEdit` in
+  `connections.ts`).
 - **Numbers.** `machines.ts` builds the rows; it probes a host only while it
   is connected, never connecting one itself, and reuses a reading younger
   than 4 seconds. The probe (`machine-probe.ts`) is one `sh -lc` exec with

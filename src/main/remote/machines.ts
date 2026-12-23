@@ -34,7 +34,8 @@ const SHELL_PATH_TTL_MS = 5 * 60_000;
 const TOOLS_MAX_AGE_MS = 60_000;
 
 export interface MachinesDeps {
-  listHosts(): Promise<RemoteHostConfig[]>;
+  /** Hosts the user hid included, marked: workspaces already on one still use it. */
+  listHosts(): Promise<(RemoteHostConfig & { hidden?: true })[]>;
   connectionStatus(hostId: string): RemoteConnectionStatus;
   /** Runs a command on a connected host. */
   exec(hostId: string, command: string, timeoutMs: number): Promise<{ stdout: string; code: number | null }>;
@@ -107,9 +108,11 @@ export function createMachinesService(deps: MachinesDeps) {
     const known = connected() && reading && reading.at >= oldest;
     // A failed refresh must say so, here and in the next snapshot, instead of repeating the old answer.
     if (!connected() || (refresh && !known)) readings.delete(hostId);
+    const tools = known ? AGENT_CLI_TOOL_IDS.filter((tool) => reading.stats.clis.includes(agentBinary(tool))) : null;
     return {
       state: deps.connectionStatus(hostId).state,
-      tools: known ? AGENT_CLI_TOOL_IDS.filter((tool) => reading.stats.clis.includes(agentBinary(tool))) : null,
+      // The user's shell gave no PATH (it was cut off): finding none on sh's own proves nothing.
+      tools: tools?.length === 0 && reading?.shellPath === "" ? null : tools,
     };
   }
 
@@ -164,6 +167,7 @@ export function createMachinesService(deps: MachinesDeps) {
           tailscaleSsh: host.tailscaleSsh,
           lastSeen: lastSeen.get(host.id),
           source: host.source,
+          ...(host.hidden ? { hidden: true as const } : {}),
           state: status.state,
           error: status.error ?? null,
           hostKeyChange: status.hostKeyChange ?? null,

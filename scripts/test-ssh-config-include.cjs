@@ -655,6 +655,8 @@ async function testStudioEditsOfConfigHosts(hosts, proxy) {
   assert.deepEqual((await hosts.changeConfigHost("prod", "hide")).filter((h) => h.id === "prod"), []);
   assert.deepEqual((await hosts.listHiddenHosts()).map((h) => h.id), ["prod"]);
   assert.equal((await hosts.getHost("prod")).host, "10.0.0.9");
+  assert.deepEqual((await hosts.listAllHosts()).filter((h) => h.source === "ssh-config").map((h) => [h.id, h.hidden]),
+    [["other", undefined], ["prod", true]], "the machines snapshot still gets it");
   await assert.rejects(hosts.saveManualHost({ ...original, source: "manual" }), /hidden host/);
   assert.equal(byId(await hosts.changeConfigHost("prod", "restore"), "prod").host, "10.0.0.9", "an edit survives hiding");
   assert.deepEqual(byId(await hosts.changeConfigHost("prod", "reset"), "prod"), original);

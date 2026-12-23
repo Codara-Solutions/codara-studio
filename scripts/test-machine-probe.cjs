@@ -215,7 +215,7 @@ const GiB = 1024 ** 3;
     const deps = {
       listHosts: async () => [
         { id: "box-a", host: "10.0.0.2", port: 22, username: "dev", source: "manual" },
-        { id: "box-b", host: "10.0.0.3", port: 2222, username: "dev", source: "ssh-config" },
+        { id: "box-b", host: "10.0.0.3", port: 2222, username: "dev", source: "ssh-config", hidden: true },
       ],
       connectionStatus: (hostId) => ({ hostId, state: status[hostId] }),
       exec: async (hostId, command) => {
@@ -254,6 +254,7 @@ const GiB = 1024 ** 3;
       "the session pane-remote shows is not listed; one another computer has open says so",
     );
     assert.equal(b.stats, null);
+    assert.deepEqual([a.hidden, b.hidden], [undefined, true], "a hidden host keeps its row, marked");
     assert.deepEqual(execs.map((e) => e.hostId), ["box-a"], "a disconnected host is never probed");
 
     now += 1_000;
@@ -360,6 +361,10 @@ const GiB = 1024 ** 3;
 
     output = () => good().replace("clis pi omp tmux", "clis tmux");
     assert.deepEqual(await service.agentTools("box"), { state: "connected", tools: [] }, "none installed is an answer");
+    output = () => good().replace("path /opt/pi/bin:/usr/bin", "path ").replace("clis pi omp tmux", "clis tmux");
+    assert.deepEqual(await service.agentTools("box", true), { state: "connected", tools: null }, "none on sh's own PATH is not, when the shell was cut off");
+    output = () => good().replace("path /opt/pi/bin:/usr/bin", "path ");
+    assert.deepEqual((await service.agentTools("box", true)).tools, ["pi", "omp"], "what it did find still counts");
 
     let release;
     output = () => new Promise((resolve) => { release = () => resolve(good()); });
