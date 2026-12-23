@@ -191,10 +191,13 @@ const RICH = {
     write(OMP, { mcpServers: { ...RICH.mcpServers,
       secret: { command: "node", env: { TOKEN: "!print-token" } },
       fallback: { command: "node", args: ["${PORT:-80}"] },
+      indirect: { command: "node", env: { NOTE: "OMP_TEST_VALUE" } },
+      header: { url: "https://example.test/mcp", headers: { Note: "OMP_TEST_VALUE" } },
       plain: { command: "node" },
     } });
     write(CLAUDE, { mcpServers: {} });
-    for (const [name, reason] of [["rich", /timeout/], ["remote", /oauth/], ["secret", /runs a command/], ["fallback", /default/]]) {
+    for (const [name, reason] of [["rich", /timeout/], ["remote", /oauth/], ["secret", /runs a command/], ["fallback", /default/],
+      ["indirect", /environment variable/], ["header", /environment variable/]]) {
       assert.equal(find(name).syncable, false);
       assert.equal(find(name).compatibility, "omp");
       await refuses(CLAUDE, () => install(find(name), "claude"), reason);
@@ -204,6 +207,7 @@ const RICH = {
       assert.match(imported.skipped[0], reason);
     }
     assert.equal(find("plain").syncable, true);
+    assert.match((await save(find("fallback"), draftOf(find("fallback")))).copyProblem, /default/);
     assert.equal((await install(find("plain"), "claude")).ok, true);
     assert.equal(readJson(CLAUDE).mcpServers.plain.command, "node");
   });
@@ -270,6 +274,10 @@ const RICH = {
     assert.equal(find("alt").path, OMP_ALT);
     await refuses(OMP_ALT, () => install(find("alt", "codara"), "omp"), /already exists/);
     assert.equal(fs.existsSync(OMP), false);
+    const migrated = await save(find("alt"), draftOf(find("alt")), target().id);
+    assert.equal(migrated.ok, true, migrated.error);
+    assert.equal(readJson(OMP).mcpServers.alt.timeout, 9);
+    assert.deepEqual(readJson(OMP_ALT).mcpServers, {});
     const local = find("local", "omp", "workspace");
     assert.equal(local.path, OMP_PROJECT);
     await refuses(OMP_PROJECT, () => save(local, { ...draftOf(local), env: { API_TOKEN: "FAKE_literal" } }), /usually committed/);
@@ -336,6 +344,7 @@ const RICH = {
     write(OMP, { mcpServers: {
       live: { command: process.execPath, args: [fixture], cwd: "sub", env: { NAMED: "OMP_TEST_VALUE", FALLBACK: "${OMP_TEST_UNSET:-spare}" } },
       command: { command: process.execPath, args: [fixture], env: { TOKEN: `!touch ${marker}` } },
+      foreign: { command: process.execPath, args: [fixture], env: { NOTE: "${env:OMP_TEST_VALUE}" } },
       login: { type: "http", url: "http://127.0.0.1:9/mcp", oauth: {} },
     } });
     const context = { workspaces: [], piAgentDir: path.join(HOME, "pi-agent"), timeoutMs: 15_000 };
@@ -346,7 +355,7 @@ const RICH = {
     const draft = { ...draftOf(find("live")), env: { ...draftOf(find("live")).env, FALLBACK: "edited" } };
     const edited = await probe.runMcpProbe({ cwd: CWD, id: find("live").id, draft }, context);
     assert.deepEqual(edited.tools.map((tool) => tool.name), ["from-environment", "edited", "sub"], edited.error);
-    for (const [name, reason] of [["command", /runs a command/], ["login", /signs in/]]) {
+    for (const [name, reason] of [["command", /runs a command/], ["login", /signs in/], ["foreign", /does not expand/]]) {
       const result = await probe.runMcpProbe({ cwd: CWD, id: find(name).id }, context);
       assert.equal(result.ok, false);
       assert.match(result.error, reason);

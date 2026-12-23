@@ -151,6 +151,8 @@ export function ompOnlyReason(raw: unknown, server: McpServerConfig): string | n
   }
   const command = serverValues(server).find(([, value]) => value.startsWith("!"));
   if (command) return `Oh My Pi runs a command to get ${command[0]}, which other agents do not do. Keep it in Oh My Pi.`;
+  const indirect = serverValues(server).find(([, value]) => process.env[value]);
+  if (indirect) return `Oh My Pi reads ${indirect[0]} from an environment variable. Other agents would use the variable name as text.`;
   if (serverTexts(server).some((text) => /\$\{[^}]*:-/.test(text))) {
     return "This entry uses ${VAR:-default}, which not every agent expands. Keep it in Oh My Pi.";
   }
@@ -256,6 +258,9 @@ export function resolveOmpMcpEntryForTest(
     text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (match, variable: string, fallback?: string) =>
       env[variable] ?? fallback ?? match);
   const { server } = read;
+  if ([...serverTexts(server), server.cwd].some((value) => value?.includes("${env:"))) {
+    return { problem: "Oh My Pi does not expand ${env:VAR}. Use ${VAR} before testing." };
+  }
   const values: Record<string, string> = {};
   for (const [key, stored] of serverValues(server)) {
     const value = expand(stored);

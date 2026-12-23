@@ -535,11 +535,21 @@ esac
     await actions.click();
     await expect(page.getByRole("button", { name: "Edit docs", exact: true })).toHaveCount(0);
     const center = page.getByRole("dialog", { name: "Capability Center" });
+    const expectContinuousSurface = async () => {
+      const gap = await center.evaluate((dialog) => {
+        const header = dialog.querySelector(".agent-capabilities-header")!.getBoundingClientRect();
+        const panel = dialog.querySelector(".agent-capabilities-scroll")!.getBoundingClientRect();
+        return panel.top - header.bottom;
+      });
+      expect(gap, "glass must not expose the terminal below the tabs").toBe(0);
+    };
+    await expectContinuousSurface();
     const servers = center.getByRole("tab", { name: /MCP servers/ });
     await expect(servers).toHaveAttribute("aria-selected", "true");
     await servers.press("ArrowRight");
     const skills = center.getByRole("tab", { name: /Skills/ });
     await expect(skills).toHaveAttribute("aria-selected", "true");
+    await expectContinuousSurface();
     await skills.press("ArrowLeft");
     await expect(servers).toHaveAttribute("aria-selected", "true");
     const capabilitySearch = page.getByPlaceholder("Filter servers");

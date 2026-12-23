@@ -336,15 +336,6 @@ export function editorDraft(editor: EditorState) {
   };
 }
 
-// Why a definition edited in Oh My Pi's file cannot also go to another agent:
-// a leading "!" is a command only Oh My Pi runs.
-export function ompOnlyDraft(editor: EditorState, copy: EditorCopy): string | null {
-  if (!editor.targetId.startsWith("omp:") || copy.runtime === "omp") return null;
-  const pairs = editor.transport === "stdio" ? editor.env : editor.headers;
-  const command = pairs.find((pair) => pair.value.startsWith("!"));
-  return command ? `only Oh My Pi can run the command in ${command.key}, so that copy was left as it was` : null;
-}
-
 // A new server stays in Studio until the user adds it to a CLI.
 export function editorDestinations(
   _editor: EditorState,

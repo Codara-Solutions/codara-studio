@@ -865,7 +865,8 @@ async function saveMcpServerUnlocked(input: {
     if (target.runtime === "omp") {
       // Between two Oh My Pi files the whole entry moves, not just the form's part.
       const moved = previous?.runtime === "omp" && !editingHere ? readRawMcpEntry(previous)?.entry : null;
-      await upsertOmpMcpServer(target, server, replaceName, moved);
+      await upsertOmpMcpServer(target, server, replaceName, moved,
+        moved && previous?.name === server.name ? previous.path : undefined);
     }
     else if (target.format === "json") {
       if (target.runtime === "antigravity" && server.type === "sse") return { ok: false, error: "Use a stdio or HTTP server for Antigravity." };
@@ -877,7 +878,8 @@ async function saveMcpServerUnlocked(input: {
     if (previous && previous.kind === "mcp" && !replacingHere && !renamedInPlace) {
       await deleteMcpAsset(previous);
     }
-    return { ok: true, name: server.name, path: target.path };
+    const copyProblem = target.runtime === "omp" ? ompOnlyReason({}, server) : null;
+    return { ok: true, name: server.name, path: target.path, ...(copyProblem ? { copyProblem } : {}) };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -2169,6 +2171,7 @@ async function upsertOmpMcpServer(
   server: McpServerConfig,
   replaceName: string | null,
   moved?: unknown,
+  movingFrom?: string,
 ): Promise<void> {
   const userPath = ompUserMcpPaths()[0];
   const userConfig = loadConfig(userPath);
@@ -2183,7 +2186,7 @@ async function upsertOmpMcpServer(
     }
     // Oh My Pi reads both user files and the first definition wins.
     const other = target.scope === "user" ? ompUserMcpPaths().find((path) => path !== target.path) : undefined;
-    if (other && readRawMcpEntry({ runtime: "omp", path: other, name: server.name })) {
+    if (other && other !== movingFrom && readRawMcpEntry({ runtime: "omp", path: other, name: server.name })) {
       throw new Error(`'${server.name}' already exists in ${other}.`);
     }
   }

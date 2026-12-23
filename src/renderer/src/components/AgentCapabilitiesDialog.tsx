@@ -27,7 +27,6 @@ import {
   groupItems,
   isCapabilityTab,
   ok,
-  ompOnlyDraft,
   validateEditor,
   type CapabilityTab,
   type CliRuntime,
@@ -599,9 +598,11 @@ export default function AgentCapabilitiesDialog({
     targetId: string,
     replaceId: string | null,
     server: AgentMcpServerDraft,
+    onCopyProblem?: (problem: string) => void,
   ): Promise<string | null> => {
     try {
       const result = await window.spark.agents.saveMcpServer({ cwd: workspaceCwd, targetId, replaceId, server });
+      if (result.copyProblem) onCopyProblem?.(result.copyProblem);
       return result.ok ? null : result.error ?? "Could not save this server.";
     } catch (err) {
       return errorText(err);
@@ -652,7 +653,8 @@ export default function AgentCapabilitiesDialog({
     setEditorBusy(true);
     setEditorError(null);
     void (async () => {
-      const primaryError = await saveTo(current.targetId, current.replaceId, server);
+      let copyProblem = "";
+      const primaryError = await saveTo(current.targetId, current.replaceId, server, (problem) => { copyProblem = problem; });
       if (primaryError) {
         reportEditorProblem(primaryError);
         setEditorBusy(false);
@@ -665,9 +667,8 @@ export default function AgentCapabilitiesDialog({
           failed.push(`Grok: Grok Build's config cannot carry request headers, so that copy was left as it was`);
           continue;
         }
-        const ompOnly = ompOnlyDraft(current, copy);
-        if (ompOnly) {
-          failed.push(`${RUNTIME_LABEL[copy.runtime]}: ${ompOnly}`);
+        if (copyProblem && copy.runtime !== "omp") {
+          failed.push(`${RUNTIME_LABEL[copy.runtime]}: ${copyProblem}`);
           continue;
         }
         const error = await saveTo(copy.targetId, copy.id, server);

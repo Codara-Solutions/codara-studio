@@ -2459,6 +2459,7 @@ export interface AgentMcpServerDetail extends AgentMcpServerDraft {
 
 export interface AgentMcpSaveResult {
   ok: boolean;
+  copyProblem?: string;
   name?: string;
   path?: string;
   error?: string;

@@ -4226,7 +4226,6 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   align-items: center;
   justify-content: flex-start;
   padding-block: 15px;
-  margin-bottom: 10px;
   border-bottom-color: var(--st-line);
 }
 .agent-capabilities-header .st-nav__item { width: auto; }
@@ -4236,10 +4235,14 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   font-size: 16px;
   font-weight: 600;
 }
-.agent-capabilities-surface .st-content { min-width: 0; }
+.agent-capabilities-surface .st-content {
+  min-width: 0;
+  /* The glass frame is transparent between grid rows. Keep spacing inside the painted pane. */
+  padding-top: 18px;
+}
 .agent-capability-head--runtimes {
   position: sticky;
-  top: -8px;
+  top: 0;
   z-index: 1;
   background: var(--st-surface);
 }
