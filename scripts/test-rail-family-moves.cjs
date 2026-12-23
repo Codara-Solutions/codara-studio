@@ -202,6 +202,16 @@ test("workspace batches commit once, preserve current workers and reject invalid
   }
 });
 
+test("workspace tools show an SSH workspace's default icon as the rail does", ({ workspaceAction }) => {
+  const box = project("box", "ssh://dev-box/work/box", { remote: { hostId: "dev-box" } });
+  const state = { workspaces: [garden, box], workspaceGroups: [], workspaceRailOrder: ["garden", "box"] };
+  const run = request => workspaceAction(state, request, "linux", () => assert.fail("nothing is approved"));
+  assert.deepEqual(run({ action: "list" }).workspaces.map(w => w.icon), ["folder", "server"]);
+  const [picked] = run({ action: "update", id: "box", icon: "rocket" }).rows;
+  assert.deepEqual([picked.previousIcon, picked.icon], ["server", "rocket"]);
+  assert.equal(run({ action: "update", id: "box", name: "Box" }).rows[0].icon, "server");
+});
+
 test("workspace tools preserve worktrees, reject stale approval and respect group colors", ({ workspaceAction }) => {
   let state = {
     workspaces: [garden, parser, notes, { ...shop, groupId: "g" }],

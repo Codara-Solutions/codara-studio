@@ -8,7 +8,7 @@ import type {
   WorkspaceGroup,
 } from "@shared/types";
 import type { GitHubWorkQueueItem } from "@shared/github";
-import { isRemotePath, parseRemotePath } from "@shared/remote";
+import { isRemotePath, workspaceSshHost } from "@shared/remote";
 import { WORKSPACE_COLORS, workspaceAccentInk } from "@shared/workspace-colors";
 import type { SharedGitStatus } from "../git/useSharedGitStatus";
 import type { SourceRepo } from "../git/useSourceRepo";
@@ -39,7 +39,7 @@ import {
 import { setRailFold, useRailFold } from "./rail/railFolds";
 import WorkspaceStatusPicker from "./workspace-status/WorkspaceStatusPicker";
 import { setWorkspaceStatus, useUserWorkspaceStatus } from "./workspace-status/workspaceStatusStore";
-import { WorkspaceIconGlyph } from "./workspace-icons";
+import { WorkspaceIconGlyph, workspaceIconId } from "./workspace-icons";
 import { resolveWorkspaceAccent } from "../lib/workspace-accent";
 import { useTheme } from "../theme/theme-context";
 import {
@@ -2524,8 +2524,8 @@ function WorkspaceRow({
     return ws.color ? resolveWorkspaceAccent(ws.color).readable : "var(--accent-text)";
   }, [folderColorManaged, nested, ws.color, resolvedTheme]);
   const agentCreator = ws.copyBranch?.createdBy?.kind === "agent" ? ws.copyBranch.createdBy : null;
-  const sshHost = parseRemotePath(ws.cwd)?.hostId ?? ws.remote?.hostId;
-  const rowIcon = ws.icon ?? (ws.copyBranch ? "branch" : sshHost ? "server" : undefined);
+  const sshHost = workspaceSshHost(ws);
+  const rowIcon = workspaceIconId(ws);
   const merged = rowMerged(worktree, missing);
   const canRemoveFromRail = missing && Boolean(onCleanUp);
   // Nothing was ever committed here and it sat untouched for days: offered,
