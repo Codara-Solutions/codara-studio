@@ -3,6 +3,7 @@ import { collectLeaves } from "../../tabs/paneTree";
 import { visibleWorkerChip } from "../../tabs/terminalAgentState";
 import { isRunOwnedTab, type Tab, type TerminalLeaf, type TerminalTab } from "../../tabs/types";
 import { runtimeLabel } from "../../routing/agent-destinations";
+import { workspaceIconId } from "../workspace-icon-id";
 
 // The jump palette's model: what it lists, how a query ranks it, and the
 // workspace order the 1 to 9 commands count in. Pure functions of plain data,
@@ -144,7 +145,7 @@ export function buildJumpEntries(sources: JumpSources): JumpEntry[] {
       workspaceId: workspace.id,
       workspaceName: workspace.name,
       workspaceColor: workspace.color,
-      workspaceIcon: workspace.icon,
+      workspaceIcon: workspaceIconId(workspace),
     };
     const workspaceEntry: JumpEntry = {
       ...shared,

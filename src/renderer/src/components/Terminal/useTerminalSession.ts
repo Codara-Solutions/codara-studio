@@ -507,6 +507,8 @@ const LOCAL_URL_RE =
 interface Options {
   container: React.RefObject<HTMLDivElement | null>;
   visible: boolean;
+  // Chat can resume its own pane while xterm stays hidden and unfocused.
+  chatVisible?: boolean;
   sessionId: string;
   shell: ShellInfo;
   scrollbackLineLimit: number;
@@ -692,6 +694,7 @@ function outsideEditorHasFocus(): boolean {
 export function useTerminalSession({
   container,
   visible,
+  chatVisible = false,
   sessionId,
   shell,
   scrollbackLineLimit,
@@ -736,6 +739,11 @@ export function useTerminalSession({
 }: Options): TerminalSessionApi {
   const hibernated = Boolean(hibernation);
   const resumeRequested = hibernation?.resumeRequested === true;
+  const wakeVisible = visible || chatVisible;
+  const wakeVisibleRef = useRef(wakeVisible);
+  useLayoutEffect(() => {
+    wakeVisibleRef.current = wakeVisible;
+  }, [wakeVisible]);
   // Latest-value ref so the input/resize closures (captured once per
   // sessionId) see the freshest readOnly flag without re-running the
   // expensive xterm setup effect.
@@ -3392,7 +3400,7 @@ export function useTerminalSession({
       // comes back as a working shell with a one-line notice.
       let waking = false;
       const wakeFromSleep = async () => {
-        if (disposed || waking || !sleepingRef.current || !visibleRef.current) return;
+        if (disposed || waking || !sleepingRef.current || !wakeVisibleRef.current) return;
         if (readOnlyRef.current || inputBlockedRef.current) return;
         waking = true;
         try {
@@ -4308,9 +4316,9 @@ export function useTerminalSession({
       }
 
       // A Resume pressed while this mount was still under way.
-      if (sleepingRef.current && visibleRef.current && hibernationRef.current?.resumeRequested) {
+      if (sleepingRef.current && wakeVisibleRef.current && hibernationRef.current?.resumeRequested) {
         const timer = window.setTimeout(() => {
-          if (!disposed && visibleRef.current) wakeRef.current?.();
+          if (!disposed && wakeVisibleRef.current) wakeRef.current?.();
         }, WAKE_DELAY_MS);
         cleanups.push(() => window.clearTimeout(timer));
       }
@@ -4466,12 +4474,12 @@ export function useTerminalSession({
   // it (Resume, Enter) and it is on screen. Showing it alone never does:
   // opening a workspace full of sleeping agents must not relaunch them all.
   useEffect(() => {
-    if (!visible || !resumeRequested || !(hibernated || sleepingRef.current)) return;
+    if (!wakeVisible || !resumeRequested || !(hibernated || sleepingRef.current)) return;
     const timer = window.setTimeout(() => {
-      if (visibleRef.current) wakeRef.current?.();
+      if (wakeVisibleRef.current) wakeRef.current?.();
     }, WAKE_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [visible, hibernated, resumeRequested]);
+  }, [wakeVisible, hibernated, resumeRequested]);
 
   // Let the newly selected workspace paint once, then coalesce and enqueue its
   // hidden output. requestAnimationFrame + a zero-delay task is intentional:

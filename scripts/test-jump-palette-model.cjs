@@ -339,6 +339,11 @@ function sources(extra = {}) {
 function checkEntries(lib) {
   const { buildJumpEntries } = lib;
   const entries = buildJumpEntries(sources());
+  const remote = sources();
+  remote.workspaces[0].cwd = "ssh://example/workspace";
+  assert.equal(buildJumpEntries(remote)[0].workspaceIcon, "server");
+  remote.workspaces[0].icon = "rocket";
+  assert.equal(buildJumpEntries(remote)[0].workspaceIcon, "rocket");
   const ids = entries.map((e) => e.id);
   assert.deepEqual(ids, [
     "ws:a",

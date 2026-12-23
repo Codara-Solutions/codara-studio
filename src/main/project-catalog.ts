@@ -38,26 +38,31 @@ function parseProject(item: Record<string, unknown>): TeamProject {
   return project;
 }
 
-// A per-user opt-in. Never use a manifest from the checkout or accept a
-// renderer-supplied path, URL or shell command for provisioning.
-export async function projectCatalog(): Promise<ProjectCatalog> {
-  const path = join(codaraHome(), "projects.json");
+// Only the user's own manifests can bind local paths to remote destinations.
+async function readManifest(name: "projects.json" | "document-links.json") {
+  const path = join(codaraHome(), name);
+  const info = await lstat(path);
+  if (!info.isFile() || info.size > 512 * 1024) throw new Error("Invalid catalog file");
+  const file = await open(path, "r");
   try {
-    const info = await lstat(path);
-    if (!info.isFile() || info.size > 512 * 1024) throw new Error("Invalid catalog file");
-    const file = await open(path, "r");
-    try {
-      const current = await file.stat();
-      if (current.ino !== info.ino || current.dev !== info.dev || current.size > 512 * 1024) throw new Error("Catalog changed");
-      const data = JSON.parse(await file.readFile("utf8"));
-      if (data.version !== 1 || !Array.isArray(data.projects) || data.projects.length > 500) throw new Error("Invalid catalog");
-      const projects: TeamProject[] = data.projects.map(parseProject);
-      const folders = projects.map(({ folder }) => process.platform === "win32" ? folder.toLowerCase() : folder);
-      if (new Set(folders).size !== folders.length) throw new Error("Duplicate folder");
-      return { projects };
-    } finally {
-      await file.close();
-    }
+    const current = await file.stat();
+    if (current.ino !== info.ino || current.dev !== info.dev || current.size > 512 * 1024) throw new Error("Catalog changed");
+    const data = JSON.parse(await file.readFile("utf8"));
+    if (data.version !== 1) throw new Error("Invalid version");
+    return data;
+  } finally {
+    await file.close();
+  }
+}
+
+export async function projectCatalog(): Promise<ProjectCatalog> {
+  try {
+    const data = await readManifest("projects.json");
+    if (!Array.isArray(data.projects) || data.projects.length > 500) throw new Error("Invalid catalog");
+    const projects: TeamProject[] = data.projects.map(parseProject);
+    const folders = projects.map(({ folder }) => process.platform === "win32" ? folder.toLowerCase() : folder);
+    if (new Set(folders).size !== folders.length) throw new Error("Duplicate folder");
+    return { projects };
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT"
       ? { projects: [] }
@@ -87,6 +92,50 @@ async function matchesRepository(project: TeamProject): Promise<boolean> {
 function contains(parent: string, folder: string): boolean {
   const path = relative(parent, folder);
   return path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
+}
+
+function documentRoot(item: Record<string, unknown>) {
+  const folder = local(item.folder);
+  const address = label(item.url);
+  // Only direct library paths. Sharing links may embed a token in the path.
+  if (!/^https:\/\/[a-z0-9-]+\.sharepoint\.com\//i.test(address) || /[?#\\]/.test(address)) {
+    throw new Error("Invalid SharePoint URL");
+  }
+  const segments = address.split("/").slice(3);
+  if (segments.at(-1) === "") segments.pop();
+  const names = segments.map(decodeURIComponent);
+  if (!names.length || names.some((name) =>
+    !name || name === "." || name === ".." || /[:/\\\x00-\x1f]/.test(name) || /^_layouts$|\.aspx$/i.test(name)
+  )) throw new Error("Expected a SharePoint library path");
+  const url = new URL(address);
+  url.pathname = "/" + names.map(encodeURIComponent).join("/") + "/";
+  return { folder, url };
+}
+
+export async function documentLink(path: string): Promise<string | null> {
+  try {
+    const data = await readManifest("document-links.json");
+    if (!Array.isArray(data.roots) || !data.roots.length || data.roots.length > 500) return null;
+    const roots: ReturnType<typeof documentRoot>[] = data.roots.map(documentRoot);
+    // Configured roots are canonical paths. Resolve just the selected entry,
+    // without probing unrelated mounts or opening any document.
+    const target = await realpath(local(path));
+    const [match, other] = roots.filter(({ folder }) => contains(folder, target))
+      .sort((a, b) => b.folder.length - a.folder.length);
+    if (!match || match.folder.length === other?.folder.length) return null;
+    const { folder, url } = match;
+    const suffix = relative(folder, target);
+    const info = await lstat(target);
+    if (!suffix) return info.isDirectory() ? url.href : null;
+    if (!info.isFile() && !info.isDirectory()) return null;
+    const names = suffix.split(sep);
+    if (names.some((name) => name.includes("\\"))) return null;
+    url.pathname += names.map(encodeURIComponent).join("/");
+    if (info.isFile() && /\.(?:doc[xm]?|xls[xmb]?|ppt[xm]?|pps[xm]?)$/i.test(target)) url.search = "?web=1";
+    return url.href;
+  } catch {
+    return null;
+  }
 }
 
 export async function projectContext(cwd: string, agentCwd = cwd): Promise<TeamProject | null> {

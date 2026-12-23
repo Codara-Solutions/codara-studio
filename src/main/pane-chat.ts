@@ -61,7 +61,8 @@ function holdDraft(paneId: string, identity: string, notice: string): void {
 
 function valid(target: PaneChatTarget): boolean {
   return typeof target?.paneId === "string" && target.paneId.length > 0 && KNOWN_PUBLIC_RUNTIMES.has(target.runtime) &&
-    (target.sessionId === null || isSafeSessionId(target.sessionId));
+    (target.sessionId === null || isSafeSessionId(target.sessionId)) &&
+    (target.savedCwd === undefined || typeof target.savedCwd === "string");
 }
 
 // A pane ID survives a new shell, a shell survives an agent, and a process
@@ -377,7 +378,7 @@ export async function readPaneChat(target: PaneChatTarget): Promise<PaneChatSnap
     const { remoteChat } = await import("./remote/agent-chat");
     return remoteChat(pty, target)?.read() ?? unavailable;
   }
-  const transcript = sessionId ? await paneTranscript(paneId, runtime, sessionId, true) : null;
+  const transcript = sessionId ? await paneTranscript(paneId, runtime, sessionId, true, target.savedCwd) : null;
   const messages = transcript?.messages ?? [];
   const snapshot = await inspect(target).catch(() => unavailable);
   const revision = messages.length || transcript?.lastPromptHasImage ? revisions.get(messages) ?? ++sequence : 0;

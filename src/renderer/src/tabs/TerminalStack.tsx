@@ -1135,9 +1135,11 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
         const workerChip = visibleWorkerChip(leaf.worker);
         // Keep the draft recoverable if the CLI is missing or exits at sign-in.
         const pending = leaf.chatDraft?.current ? leaf.chatDraft : undefined;
-        const runtime = !workerTerminal && workerChip?.source === "manual" ? workerChip.runtime : pending?.runtime;
         const remote = isRemotePath(leaf.cwd);
-        const switchable = runtime && !overlay && !leaf.hibernation && (!remote || runtime !== "antigravity");
+        // A restored sleeper has no live worker until Resume launches its CLI.
+        const sleepingRuntime = !workerTerminal && !remote ? leaf.hibernation?.runtime : undefined;
+        const runtime = sleepingRuntime ?? (!workerTerminal && workerChip?.source === "manual" ? workerChip.runtime : pending?.runtime);
+        const switchable = runtime && !overlay && (!remote || (!leaf.hibernation && runtime !== "antigravity"));
         const chat = !!switchable && leaf.agentView === "chat";
         const sessionId = leaf.agentSession?.runtime === runtime ? leaf.agentSession?.sessionId || null : null;
         const isZoomed = zoomedPaneId === leaf.paneId;
@@ -1194,14 +1196,25 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
         // leaf is in displayRoot unless it's the removed drag source); guard
         // anyway so a transient mismatch parks rather than throws.
         const placeOffScreen = isParkedDragged || (!flowRect && !isZoomed);
+        const chatVisible = chat && visible && !placeOffScreen && !isHiddenByZoom;
+        const sleepCard = !workerTerminal && !overlay && leaf.hibernation ? (
+          <React.Suspense fallback={null}>
+            <SleepingPaneCard
+              inline={chat}
+              hibernation={leaf.hibernation}
+              onResume={bundle.onResumeRequest}
+              onResumeKeepRunning={bundle.onResumeKeepRunning}
+            />
+          </React.Suspense>
+        ) : null;
         const paneControls = !placeOffScreen && !workerTerminal ? (
           <PaneToolbar
             dragPayload={{ tabId: tab.id, paneId: leaf.paneId }}
             viewSwitch={switchable ? {
               chat,
-              agents: !remote && visible && !isHiddenByZoom && (sessionId || runtime === "antigravity" || runtime === "grok")
+              agents: !leaf.hibernation && !remote && visible && !isHiddenByZoom && (sessionId || runtime === "antigravity" || runtime === "grok")
                 ? { paneId: leaf.paneId, sessionId, runtime } : null,
-              worker: workerChip ?? null,
+              worker: leaf.hibernation ? null : workerChip,
               toggle: () => {
                 bundle.onActivate();
                 onPaneAgentView(leaf.paneId, chat ? "terminal" : "chat");
@@ -1398,6 +1411,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               // when the overlay's command exits hands the focus back, but
               // only to a user who was in the overlay.
               visible={visible && !placeOffScreen && !overlay && !chat}
+              chatVisible={chatVisible}
               // A new split may finish mounting after the user has already
               // clicked back into its sibling. Only the selected pane may claim focus.
               mayAutoFocus={overlayJustClosed ? overlayFocusGate : isActive ? undefined : denyAutoFocus}
@@ -1456,18 +1470,20 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               <React.Suspense fallback={null}>
                 {remote ? <RemoteChat key={runtime} runtime={runtime} paneId={leaf.paneId}
                   paneControls={chat ? paneControls : null}
-                  visible={chat && visible && !placeOffScreen && !isHiddenByZoom} open={chat}
+                  visible={chatVisible} open={chat}
                   onUserInput={bundle.onUserInput} onTerminal={() => onPaneAgentView(leaf.paneId, "terminal")} />
                 : <PaneChat
                   key={runtime}
                   paneControls={chat ? paneControls : null}
                   cwd={leaf.cwd}
+                  sessionCwd={leaf.agentSession?.cwd}
                   paneId={leaf.paneId}
                   runtime={runtime}
                   sessionId={sessionId}
                   initialDraft={pending?.runtime === runtime ? pending : undefined}
+                  sleepCard={sleepCard}
                   open={chat}
-                  visible={chat && visible && !placeOffScreen && !isHiddenByZoom}
+                  visible={chatVisible}
                   active={isActive}
                   onUserInput={bundle.onUserInput}
                   onPaneAgentView={onPaneAgentView}
@@ -1481,15 +1497,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
             ) : null}
             {!chat && paneControls}
             </AnswerScope>
-            {!placeOffScreen && !workerTerminal && !overlay && leaf.hibernation ? (
-              <React.Suspense fallback={null}>
-                <SleepingPaneCard
-                  hibernation={leaf.hibernation}
-                  onResume={bundle.onResumeRequest}
-                  onResumeKeepRunning={bundle.onResumeKeepRunning}
-                />
-              </React.Suspense>
-            ) : null}
+            {!placeOffScreen && !chat && sleepCard}
           </div>
         );
       })}

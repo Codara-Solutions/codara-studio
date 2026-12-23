@@ -32,6 +32,11 @@ export function parseRemotePath(p: string): RemotePathParts | null {
   return { hostId, path };
 }
 
+/** The host an SSH workspace runs on; undefined for a local one. */
+export function workspaceSshHost(workspace: { cwd: string; remote?: { hostId: string } }): string | undefined {
+  return parseRemotePath(workspace.cwd)?.hostId ?? workspace.remote?.hostId;
+}
+
 export function makeRemotePath(hostId: string, posixPath: string): string {
   const normalized = posixPath.startsWith("/") ? posixPath : `/${posixPath}`;
   return `${REMOTE_SCHEME}${hostId}${normalized}`;

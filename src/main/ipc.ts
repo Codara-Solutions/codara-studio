@@ -1561,6 +1561,7 @@ export function registerIpc(): void {
   });
 
   handle("projects:documents", async (_event, cwd: string) => (await import("./project-catalog")).projectDocuments(cwd));
+  handle("projects:documentLink", async (_event, path: string) => (await import("./project-catalog")).documentLink(path));
   handle("projects:list", async () => (await import("./project-catalog")).projectCatalog());
   handle("projects:prepare", async (_event, project, action, attach) =>
     (await import("./project-catalog")).prepareProject(project, action, attach),
