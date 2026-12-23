@@ -244,6 +244,33 @@ keyboardTests(HARNESS, false, async (run) => {
       assert.equal(await share.count(), 0);
     });
 
+  await scenario("a late SharePoint action leaves a bottom-clamped menu and its focus in place", SMALL, async (t) => {
+    const url = "https://example.sharepoint.com/docs/";
+    await t.page.evaluate(() => {
+      window.spark.projects.documentLink = () => new Promise((resolve) => { window.finishLookup = resolve; });
+    });
+    await t.row("/w/docs").evaluate((row) => {
+      row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 50, clientY: innerHeight - 1 }));
+    });
+    await t.page.waitForFunction(() => !!window.finishLookup);
+    const positions = () => t.menu.evaluate((menu) =>
+      [menu, ...menu.querySelectorAll('[role="menuitem"]')]
+        .filter((element) => element.textContent.trim() !== "Open in SharePoint")
+        .map((element) => element.getBoundingClientRect().toJSON()),
+    );
+    const before = await positions();
+    assert.ok(Math.abs(before[0].bottom - t.page.viewportSize().height + 8) <= 1, JSON.stringify(before[0]));
+    assert.equal(await t.focusLabel(), "New File");
+    await t.page.evaluate((url) => window.finishLookup(url), url);
+    await t.item("Open in SharePoint").waitFor();
+    assert.deepEqual(await positions(), before);
+    assert.equal(await t.focusLabel(), "New File");
+    await t.press("ArrowUp");
+    assert.ok(await t.item("Open in SharePoint").evaluate((item) => item === document.activeElement));
+    await t.press("Enter");
+    assert.deepEqual(await t.log(), [["link", url]]);
+  });
+
   await scenario("a slow document lookup cannot add a link to another row", SMALL, async (t) => {
     await t.page.evaluate(() => {
       window.spark.projects.documentLink = async (path) => path === "/w/docs"

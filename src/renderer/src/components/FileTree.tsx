@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import type { FsEntry, GitFileStatus, GitStatus } from "@shared/types";
 import { statusColor, statusGlyph } from "./git/git-ui";
-import { ChevronIcon, CloseIcon } from "./icons";
+import { ChevronIcon, CloseIcon, ExternalLinkIcon } from "./icons";
 import type { ProjectDocuments } from "@shared/project-catalog";
 import { WorkspaceIconGlyph } from "./workspace-icons";
 import FileNodeIcon from "./file-icons/LazyFileNodeIcon";
@@ -3308,7 +3308,7 @@ function FileMenu({
           gridTemplateColumns: "22px minmax(0, 1fr)",
           gap: 8,
           alignItems: "center",
-          padding: "8px 8px 10px",
+          padding: "4px 8px 5px",
           borderBottom: "1px solid var(--rule)",
           marginBottom: 4,
         }}
@@ -3331,9 +3331,35 @@ function FileMenu({
           >
             {headerTitle}
           </span>
-          <span style={{ color: "var(--muted)", fontSize: 9 }}>
-            {headerMeta}
-          </span>
+          {/* A late lookup must never move a command under the pointer. */}
+          <div style={{ height: 20, display: "flex", alignItems: "center" }}>
+            {!multiple && link?.menu === menu ? (
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                onClick={() => onOpenDocument(link.url)}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  height: "100%",
+                  padding: "0 6px",
+                  border: "none",
+                  borderRadius: 4,
+                  background: "color-mix(in oklch, var(--accent) 12%, transparent)",
+                  color: "var(--accent-text)",
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Open in SharePoint <ExternalLinkIcon size={11} />
+              </button>
+            ) : (
+              <span style={{ color: "var(--muted)", fontSize: 9 }}>{headerMeta}</span>
+            )}
+          </div>
         </div>
       </div>
       {runPlan && (
@@ -3364,9 +3390,6 @@ function FileMenu({
       <div style={{ height: 1, background: "var(--rule)", margin: "4px 0" }} />
       {onRename && <MenuButton onClick={onRename}>Rename</MenuButton>}
       {onReveal && <MenuButton onClick={onReveal}>{revealLabel}</MenuButton>}
-      {!multiple && link?.menu === menu && (
-        <MenuButton onClick={() => onOpenDocument(link.url)}>Open in SharePoint</MenuButton>
-      )}
       <MenuButton onClick={onCopyPath}>Copy Path</MenuButton>
       <MenuButton onClick={onCopyRelativePath}>Copy Relative Path</MenuButton>
       <div style={{ height: 1, background: "var(--rule)", margin: "4px 0" }} />
