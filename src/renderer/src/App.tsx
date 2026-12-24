@@ -166,6 +166,7 @@ import {
   type WorkspaceTabs,
 } from "./tabs/agentTerminalPlacement";
 import { setTabGroupBridge } from "./tabs/tabGroupBridge";
+import { finishedGroupPanes } from "./tabs/tabGroups";
 import { flashTabStripItems, OPEN_TAB_LINK_EVENT, setTabLinkBridge } from "./tabs/tabLinkBridge";
 import { setEditorOpenBridge, type EditorOpenRequest } from "./tabs/editorOpenBridge";
 import { resolveTabLink, type SplitDirection, type TabLinkMember, type WorkspaceTabsSnapshot } from "./tabs/tabLinks";
@@ -7986,6 +7987,8 @@ const Workspace = React.memo(function Workspace({
   );
   const topStripTabsRef = useRef(topStripTabs);
   topStripTabsRef.current = topStripTabs;
+  const activeStripTabRef = useRef(effectiveActiveId);
+  activeStripTabRef.current = effectiveActiveId;
   // The user's close gestures read the layout at the moment they happen and
   // stay stable for the memoized strip and stacks.
   const layoutTabsRef = useRef(tabs.tabs);
@@ -8003,6 +8006,18 @@ const Workspace = React.memo(function Workspace({
       recolor: recolorTabGroup,
       toggleCollapsed: toggleTabGroupCollapsed,
       ungroup: ungroupTabGroup,
+      closeFinished: (groupId) => {
+        void finishedGroupPanes(
+          groupId,
+          () => ({ tabs: topStripTabsRef.current, activeId: activeStripTabRef.current }),
+          () => window.spark.agentBoard.finishedPanes(),
+        ).then((finished) => {
+          if (!finished.length) {
+            emitLocalToast("No finished agents to close", "Only confirmed finishes in unselected, single-pane tabs can close.");
+          }
+          for (const { tabId, paneId } of finished) closeTerminalPane(tabId, paneId);
+        }).catch(() => emitLocalToast("Could not check finished agents", "Try again in a moment.", "warning"));
+      },
       close: (groupId) => {
         const members = topStripTabsRef.current.filter((tab) => tab.group?.id === groupId);
         confirmUserClose(layoutTabsRef.current, members.map((tab) => ({ tabId: tab.id })), () => {
@@ -8022,6 +8037,7 @@ const Workspace = React.memo(function Workspace({
       recolorTabGroup,
       toggleTabGroupCollapsed,
       ungroupTabGroup,
+      closeTerminalPane,
       onCloseChat,
       closeTab,
     ],
