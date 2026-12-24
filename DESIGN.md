@@ -356,6 +356,13 @@ stops sharing every tab.
 - The pointer glides (320 ms) only without `prefers-reduced-motion`. Colours
   are Studio's agent tokens, light or dark with the page's scheme.
 
+## Messages between sessions (2026-12)
+
+A pending relay appears in the lower right without taking keyboard focus.
+Show the sender, destination and exact message together. Keep the oldest
+request in place when another arrives. Later leaves it in Notifications.
+Only a deliberate click on Send submits text to the other session.
+
 ## Tab links and agent tab approvals (2026-10)
 
 **Chosen:** a link brings its tab on screen and marks it with a short accent
