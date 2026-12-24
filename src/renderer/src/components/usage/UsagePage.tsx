@@ -14,7 +14,7 @@ import {
   type UsageSummary,
   type UsageSummaryInput,
 } from "@shared/usage-analytics";
-import { ClaudeMark, CodexMark } from "../BrandMarks";
+import { RuntimeMark } from "../BrandMarks";
 import Segmented from "./Segmented";
 import { UsageForecastSection } from "./UsageForecast";
 import { useUsageForecast } from "./useUsageForecast";
@@ -49,7 +49,7 @@ import {
   type SummaryTotals,
 } from "./usage-derive";
 
-// The Usage page: what the three harnesses on this machine actually spent.
+// The Usage page: local agent usage and estimated cost.
 // The scan lives in the main process; this file is display only.
 //
 // Layout, top to bottom: a row of stat cards that answer the money and volume
@@ -78,22 +78,20 @@ const RECENT_SESSIONS_SHOWN = 12;
 const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   claude: "Claude Code",
   codex: "Codex",
-  cora: "Studio runs",
+  grok: "Grok",
+  pi: "Pi",
+  omp: "Oh My Pi",
+  antigravity: "Antigravity",
+  cora: "Cora",
 };
 
-/**
- * Provider identity colours.
- *
- * All three derive from theme tokens rather than fixed hexes, so the seven
- * bundled themes (four of them light) re-tint them for free. Cora takes the
- * house accent because it is Codara's own spend; Codex keeps the `--info` blue
- * the app already assigns it (see BrandMarks); Claude is `--warn` pulled toward
- * `--danger`, which lands on Anthropic's terracotta and, being off the pure
- * amber, does not read as a warning next to the other two.
- */
 const PROVIDER_COLOR: Record<UsageProviderKind, string> = {
   claude: "color-mix(in oklch, var(--warn) 75%, var(--danger))",
   codex: "var(--info)",
+  grok: "var(--agent-grok)",
+  pi: "var(--agent-pi)",
+  omp: "var(--agent-omp)",
+  antigravity: "var(--agent-antigravity)",
   cora: "var(--accent)",
 };
 
@@ -104,9 +102,7 @@ function ProviderMark({
   provider: UsageProviderKind;
   size?: number;
 }) {
-  if (provider === "claude") return <ClaudeMark size={size} />;
-  if (provider === "codex") return <CodexMark size={size} />;
-  return <SparkIcon size={size} />;
+  return provider === "cora" ? <SparkIcon size={size} /> : <RuntimeMark runtime={provider} size={size} />;
 }
 
 /**

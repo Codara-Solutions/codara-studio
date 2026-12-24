@@ -3,6 +3,7 @@
 // (scripts/test-usage-page.cjs).
 
 import {
+  USAGE_AGENTS,
   cacheHitShare,
   totalTokens,
   type UsageDayBucket,
@@ -12,10 +13,10 @@ import {
 } from "@shared/usage-analytics";
 
 /** Stacking order of the daily chart, bottom band first. */
-export const PROVIDER_ORDER: readonly UsageProviderKind[] = ["cora", "codex", "claude"];
+export const PROVIDER_ORDER: readonly UsageProviderKind[] = [...USAGE_AGENTS].reverse();
 
 /** Reading order everywhere else: the legend, the cards, the table columns. */
-export const PROVIDER_READING_ORDER: readonly UsageProviderKind[] = [...PROVIDER_ORDER].reverse();
+export const PROVIDER_READING_ORDER: readonly UsageProviderKind[] = USAGE_AGENTS;
 
 export interface DayTotals {
   day: string;
