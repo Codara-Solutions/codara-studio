@@ -56,6 +56,11 @@ between replies, keep the failure count visible in a narrow split, and show
 the total time once on the final group. Keep every assistant message in order.
 Only show context usage when both counts are available.
 
+When Chat sleeps, keep the Reader layout and replace the composer with a
+quiet row below a divider. Keep the moon, agent and time together. Leave
+Resume beside Terminal and More, with the session summary available on
+hover. Reserve the floating sleep badge and centered pill for Terminal.
+
 ## Catch-up by request (Studio Next preview, 2026-12-14)
 
 Keep unanswered questions and pins first. Pair each request

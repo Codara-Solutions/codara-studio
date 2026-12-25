@@ -83,10 +83,16 @@ const pane = (page: Page, paneId = PANE_ID) => page.locator(`[data-terminal-pane
 const sleepingChip = (page: Page) => pane(page).locator('[data-testid="pane-sleeping-chip"]');
 const sleepingCard = (page: Page) => pane(page).getByTestId("pane-sleeping-card");
 
-async function expectAsleep(page: Page, logs: string[], first: Launch): Promise<void> {
-  await expect(sleepingChip(page), logs.join("\n")).toHaveAttribute("aria-label", "CLAUDE sleeping", {
-    timeout: SLEEP_TIMEOUT,
-  });
+async function expectAsleep(page: Page, logs: string[], first: Launch, view: "terminal" | "chat" = "terminal"): Promise<void> {
+  if (view === "chat") {
+    await expect(pane(page).locator(".pane-chat").getByTestId("pane-sleeping-card"), logs.join("\n"))
+      .toBeAttached({ timeout: SLEEP_TIMEOUT });
+    await expect(sleepingChip(page)).toHaveCount(0);
+  } else {
+    await expect(sleepingChip(page), logs.join("\n")).toHaveAttribute("aria-label", "CLAUDE sleeping", {
+      timeout: SLEEP_TIMEOUT,
+    });
+  }
   // Stopped for real.
   await expect.poll(() => isAlive(first.pid), { timeout: 15_000 }).toBe(false);
 }
@@ -237,19 +243,41 @@ test("Chat keeps the transcript and draft while the agent sleeps and resumes in 
     if (!WINDOWS) await composer.fill("Continue with the tests");
 
     await page.locator('[data-workspace-id="ws-b"]').evaluate(row => (row as HTMLElement).click());
-    await expectAsleep(page, logs, first);
+    await expectAsleep(page, logs, first, "chat");
     await page.locator('[data-workspace-id="ws-a"]').evaluate(row => (row as HTMLElement).click());
     await expect(sleepingCard(page)).toBeVisible();
+    await expect(sleepingChip(page)).toHaveCount(0);
+    await expect(chat.locator("footer")).not.toContainText("Fix the zebra parser");
     await expect(prompt).toBeVisible();
-    await expect(chat.getByTestId("pane-resume")).toBeVisible();
+    const resume = chat.getByTestId("pane-resume");
+    await expect(resume).toBeVisible();
     await expect(agent.locator(".codara-terminal-session")).toBeHidden();
     await expect(agent.getByTestId("pane-sleeping-scrim")).toHaveCount(0);
     await expect(composer).toHaveCount(0);
     await expectNoLaunchFor(fixture, 1, TICK_MS);
     const shots = process.env.CODARA_E2E_SLEEP_NOW_SHOTS;
-    if (shots) await agent.screenshot({ path: join(shots, "chat-sleep.png") });
+    if (shots) {
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1540, 800));
+      for (const theme of ["codara-daylight", "dracula"] as const) {
+        await page.evaluate(id => window.spark.preferences.set("theme", id), theme);
+        await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
+        await chat.locator("footer").screenshot({ path: join(shots, `chat-sleep-${theme}.png`) });
+      }
+      await agent.screenshot({ path: join(shots, "chat-sleep.png") });
+    }
 
-    await chat.getByTestId("pane-resume").click();
+    await agent.evaluate(node => { (node as HTMLElement).style.maxWidth = "330px"; });
+    await expect(agent).toHaveCSS("width", "330px");
+    await expect(prompt).toBeInViewport({ ratio: 1 });
+    for (const name of ["Terminal", "More pane actions"]) {
+      const control = chat.getByRole("button", { name, exact: true });
+      await expect(control).toBeInViewport({ ratio: 1 });
+      await control.click({ trial: true });
+    }
+    await expect(resume).toBeInViewport({ ratio: 1 });
+    if (shots) await agent.screenshot({ path: join(shots, "chat-sleep-narrow.png") });
+    await resume.click();
+    await agent.evaluate(node => { (node as HTMLElement).style.removeProperty("max-width"); });
     const launches = await waitForLaunches(fixture, 2);
     expect(launches[1].args).toEqual(expect.arrayContaining(["--resume", SESSION_ID]));
     await expect(sleepingCard(page)).toHaveCount(0);
@@ -282,7 +310,7 @@ test("Sleep now in Chat stays in Chat across a relaunch without a live worker", 
     await expect(pane(page).locator(".pane-chat-prompt")).toContainText("hello", { timeout: 15_000 });
     await pane(page).getByRole("button", { name: "More pane actions" }).click();
     await pane(page).getByRole("button", { name: "Sleep now" }).click();
-    await expectAsleep(page, logs, first);
+    await expectAsleep(page, logs, first, "chat");
     await expect(pane(page).locator(".pane-chat").getByTestId("pane-resume")).toBeFocused();
     await app.close();
     ({ app, page, logs } = await launch(fixture, { seed: false }));

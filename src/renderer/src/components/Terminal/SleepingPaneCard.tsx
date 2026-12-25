@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import type React from "react";
 import type { TerminalLeafHibernation } from "../../tabs/types";
+import { PlayGlyph } from "../../quick-commands/QuickCommandGlyphs";
 import { MoonIcon } from "./AgentSleepControls";
 
 const RUNTIME_NAME: Record<TerminalLeafHibernation["runtime"], string> = {
@@ -40,13 +41,13 @@ export function pillStep(width: number): PillStep {
   return 0;
 }
 
-function sleptFor(sleptAt: number, now: number): string {
+function sleepDuration(sleptAt: number, now: number): string {
   const minutes = Math.max(0, Math.round((now - sleptAt) / 60_000));
-  if (minutes < 1) return "asleep just now";
-  if (minutes < 60) return `asleep ${minutes} min`;
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min`;
   const hours = Math.round(minutes / 60);
-  if (hours < 48) return `asleep ${hours} h`;
-  return `asleep ${Math.round(hours / 24)} days`;
+  if (hours < 48) return `${hours} h`;
+  return `${Math.round(hours / 24)} days`;
 }
 
 function freedText(bytes: number | null | undefined): string | null {
@@ -84,7 +85,7 @@ export function SleepingPill({
   const title = hibernation.summary?.title ?? `${name} session`;
   const detail = hibernation.summary?.detail ?? null;
   const resumeOnly = step === 3;
-  const asleep = sleptFor(hibernation.sleptAt, now);
+  const asleep = `asleep ${sleepDuration(hibernation.sleptAt, now)}`;
   const freed = freedText(hibernation.freedBytes);
   const failed = hibernation.wakeError ? `Could not resume: ${hibernation.wakeError}` : null;
   const parts = [step >= 2 ? null : asleep, step >= 1 ? null : freed].filter(Boolean);
@@ -97,7 +98,6 @@ export function SleepingPill({
     : [resumeOnly ? title : null, parts.length < all.length ? all.join(" · ") : null, detail];
   const label = `${name} asleep: ${title}${failed ? `. ${failed}` : ""}`;
   const stop = (event: React.SyntheticEvent) => event.stopPropagation();
-  const resume = (keepRunning: boolean) => (keepRunning ? onResumeKeepRunning() : onResume());
   return (
     <div
       className="spark-fade-in"
@@ -188,53 +188,92 @@ export function SleepingPill({
             )}
           </span>
         )}
-        <button
-          type="button"
-          className="spark-btn is-primary"
-          data-testid="pane-resume"
-          disabled={waking}
-          title={RESUME_TITLE}
-          aria-keyshortcuts="Shift+Enter"
-          onKeyDown={(event) => {
-            // The focus lands here right after Sleep now: an Enter still
-            // held from that press must not wake the agent at once.
-            if (event.key === "Enter" && event.repeat) {
-              event.preventDefault();
-              return;
-            }
-            if (event.key !== "Enter" || !event.shiftKey) return;
-            event.preventDefault();
-            event.stopPropagation();
-            resume(true);
-          }}
-          onClick={(event) => {
-            event.stopPropagation();
-            resume(event.shiftKey);
-          }}
-          style={{ borderRadius: 999, flex: "none" }}
-        >
-          {waking ? "Resuming…" : failed ? "Try again" : "Resume"}
-        </button>
+        <ResumeButton hibernation={hibernation} onResume={onResume} onResumeKeepRunning={onResumeKeepRunning} />
       </div>
     </div>
   );
 }
 
-/**
- * Chat uses the pill in place of its composer. In Terminal a scrim dims the
- * output without blocking scrolling or selection.
- */
-export default function SleepingPaneCard({
-  inline = false,
-  hibernation,
-  onResume,
-  onResumeKeepRunning,
-}: {
-  inline?: boolean;
+interface SleepProps {
   hibernation: TerminalLeafHibernation;
   onResume: () => void;
   onResumeKeepRunning: () => void;
-}) {
+  inline?: boolean;
+  visible?: boolean;
+}
+
+function ResumeButton({ hibernation, onResume, onResumeKeepRunning, inline }: SleepProps) {
+  const waking = hibernation.resumeRequested === true;
+  const failed = hibernation.wakeError;
+  const resume = (keepRunning: boolean) => (keepRunning ? onResumeKeepRunning() : onResume());
+  return (
+    <button
+      type="button"
+      className={inline ? "pane-chat-resume" : "spark-btn is-primary"}
+      data-testid="pane-resume"
+      disabled={waking}
+      title={RESUME_TITLE}
+      aria-keyshortcuts="Shift+Enter"
+      onKeyDown={(event) => {
+        // The focus lands here right after Sleep now: an Enter still
+        // held from that press must not wake the agent at once.
+        if (event.key === "Enter" && event.repeat) {
+          event.preventDefault();
+          return;
+        }
+        if (event.key !== "Enter" || !event.shiftKey) return;
+        event.preventDefault();
+        event.stopPropagation();
+        resume(true);
+      }}
+      onClick={(event) => {
+        event.stopPropagation();
+        resume(event.shiftKey);
+      }}
+      style={inline ? undefined : { borderRadius: 999, flex: "none" }}
+    >
+      {inline && !waking && !failed && <PlayGlyph size={14} />}
+      {waking ? "Resuming…" : failed ? "Try again" : "Resume"}
+    </button>
+  );
+}
+
+function SleepingChatRow(props: SleepProps) {
+  const { hibernation, visible } = props;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!visible) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, [visible]);
+  const name = RUNTIME_NAME[hibernation.runtime] ?? "Agent";
+  const waking = hibernation.resumeRequested === true;
+  const reason = !waking && hibernation.wakeError ? `Could not resume: ${hibernation.wakeError}` : null;
+  const duration = sleepDuration(hibernation.sleptAt, now);
+  const label = waking ? `${name} waking up` : `${name} asleep`;
+  const tooltip = [reason, `${label} · ${duration}`, freedText(hibernation.freedBytes),
+    hibernation.summary?.title, hibernation.summary?.detail].filter(Boolean).join("\n");
+  return (
+    <div className="pane-chat-sleep" data-testid="pane-sleeping-card" data-waking={waking}
+      onMouseDown={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
+      <div className="pane-chat-sleep-status" role="status" title={tooltip} aria-label={reason ?? label}>
+        <MoonIcon size={16} />
+        {reason ? <span className="pane-chat-sleep-error">{reason}</span> : <>
+          <strong><span className="pane-chat-sleep-name">{name} </span>{waking ? "waking up" : "asleep"}</strong>
+          {!waking && <span className="pane-chat-sleep-time">· {duration}</span>}
+        </>}
+      </div>
+      <ResumeButton {...props} />
+    </div>
+  );
+}
+
+export default function SleepingPaneCard(props: SleepProps) {
+  return props.inline ? <SleepingChatRow {...props} /> : <SleepingTerminalCard {...props} />;
+}
+
+function SleepingTerminalCard({ hibernation, onResume, onResumeKeepRunning }: SleepProps) {
   const ref = useRef<HTMLDivElement>(null);
   // Only the step and the short flag are state: a resize re-renders the card
   // when one of them changes, not on every frame.
@@ -254,7 +293,7 @@ export default function SleepingPaneCard({
   }, []);
   return (
     <>
-      {!inline && <div
+      <div
         aria-hidden
         data-testid="pane-sleeping-scrim"
         style={{
@@ -264,10 +303,10 @@ export default function SleepingPaneCard({
           pointerEvents: "none",
           zIndex: 4,
         }}
-      />}
+      />
       <div
         ref={ref}
-        style={inline ? { flex: 1, minWidth: 0 } : {
+        style={{
           position: "absolute",
           inset: 0,
           display: "grid",
@@ -281,7 +320,7 @@ export default function SleepingPaneCard({
         <SleepingPill
           hibernation={hibernation}
           step={step}
-          short={inline || short}
+          short={short}
           now={Date.now()}
           onResume={onResume}
           onResumeKeepRunning={onResumeKeepRunning}

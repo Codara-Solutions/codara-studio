@@ -690,7 +690,9 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
           onChange={change}
           onEscape={confirming ? () => setConfirmUndo(null) : undefined}
           onSubmit={submit} />}
-        {(IS_WINDOWS || asleep) && <div className="pane-chat-transcript-controls">{open && sleepCard}{paneControls}</div>}
+        {(IS_WINDOWS || asleep) && <div className="pane-chat-transcript-controls" data-asleep={asleep || undefined}>
+          {open && sleepCard}{paneControls}
+        </div>}
       </footer>
     </section>
   );

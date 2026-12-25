@@ -90,6 +90,47 @@
 
 .pane-chat-tools { display: contents; }
 .pane-chat-transcript-controls { display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
+.pane-chat-transcript-controls[data-asleep] {
+  border-top: 1px solid var(--rule);
+  padding-top: 11px;
+  flex-wrap: wrap;
+}
+.pane-chat-sleep {
+  display: flex;
+  flex: 1 1 100px;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+  color: var(--ink-dim);
+  font-size: 13px;
+}
+.pane-chat-sleep-status { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.pane-chat-sleep-status svg { flex: none; }
+.pane-chat-sleep-status strong { color: var(--ink); font-weight: 550; }
+.pane-chat-sleep-status strong, .pane-chat-sleep-error {
+  min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.pane-chat-sleep-time { white-space: nowrap; font-size: 12px; }
+.pane-chat-sleep-error { color: color-mix(in oklab, var(--danger) 50%, var(--ink)); }
+.pane-chat .pane-chat-resume {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  flex: none; margin-left: auto; padding: 7px 12px; border-radius: 8px;
+  background: color-mix(in oklab, var(--panel-2) 92%, var(--ink));
+  color: var(--ink); font-weight: 600; white-space: nowrap;
+}
+.pane-chat .pane-chat-resume:hover:enabled { background: color-mix(in oklab, var(--panel-2) 84%, var(--ink)); }
+@container pane-chat (width < 400px) {
+  .pane-chat-sleep-time { display: none; }
+  .pane-chat .pane-chat-resume { padding-inline: 8px; }
+}
+@container pane-chat (width < 305px) {
+  .pane-chat-sleep-name { display: none; }
+  .pane-chat-sleep-status strong { text-transform: capitalize; }
+}
+@container pane-chat (width < 244px) {
+  .pane-chat-sleep-status strong, .pane-chat .pane-chat-resume svg { display: none; }
+  .pane-chat-sleep { gap: 4px; }
+}
 .pane-chat-tools .spark-icon-btn { padding: 0; width: 26px; height: 26px; flex-basis: 26px; color: var(--ink-dim); }
 .pane-chat-tools .spark-icon-btn:hover { color: var(--ink); }
 .pane-chat-actions {

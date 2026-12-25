@@ -1201,6 +1201,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
           <React.Suspense fallback={null}>
             <SleepingPaneCard
               inline={chat}
+              visible={chatVisible}
               hibernation={leaf.hibernation}
               onResume={bundle.onResumeRequest}
               onResumeKeepRunning={bundle.onResumeKeepRunning}
@@ -1490,7 +1491,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                 />}
               </React.Suspense>
             ) : null}
-            {!placeOffScreen && !workerTerminal && leaf.hibernation ? (
+            {!chat && !placeOffScreen && !workerTerminal && leaf.hibernation ? (
               <SleepingPaneChip hibernation={leaf.hibernation} waking={leaf.hibernation.resumeRequested === true} />
             ) : !placeOffScreen && !workerTerminal && !switchable && workerChip ? (
               <WorkerChip worker={workerChip} />
