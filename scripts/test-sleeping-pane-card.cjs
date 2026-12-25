@@ -89,9 +89,11 @@ async function main() {
   }));
   const row = chat();
   assert.doesNotMatch(row, /pane-sleeping-scrim|pane-sleeping-pill/);
-  assert.match(text(row), /Claude Code asleep\s*· 2 hResume/);
-  assert.doesNotMatch(text(row), /Fix the zebra parser|now add the tests|412 MB/);
-  assert.match(row, /title="Claude Code asleep · 2 h\nfreed 412 MB\nFix the zebra parser\nnow add the tests"/);
+  assert.equal(text(row), "Claude Code is asleep2 h · 412 MB freedResume");
+  assert.equal(text(chat({ freedBytes: null })), "Claude Code is asleep2 hResume");
+  assert.doesNotMatch(text(row), /Fix the zebra parser|now add the tests/);
+  assert.match(row, /title="Claude Code is asleep · 2 h\n412 MB freed\nFix the zebra parser\nnow add the tests"/);
+  assert.match(text(chat({ resumeRequested: true })), /Claude Code is waking up/);
   assert.match(chat({ resumeRequested: true }), /disabled=""[^>]*>Resuming…<\/button>/);
   assert.match(text(chat({ wakeError: "spawn failed" })), /Could not resume: spawn failedTry again/);
   console.log("PASS Chat keeps the summary in the tooltip and exposes resume progress and errors");

@@ -90,46 +90,44 @@
 
 .pane-chat-tools { display: contents; }
 .pane-chat-transcript-controls { display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
-.pane-chat-transcript-controls[data-asleep] {
-  border-top: 1px solid var(--rule);
-  padding-top: 11px;
-  flex-wrap: wrap;
+.pane-chat-editor.pane-chat-sleep {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  padding: 10px 11px 10px 14px; border-radius: 14px; color: var(--ink-dim);
 }
-.pane-chat-sleep {
-  display: flex;
-  flex: 1 1 100px;
-  align-items: center;
-  min-width: 0;
-  gap: 10px;
-  color: var(--ink-dim);
-  font-size: 13px;
+.pane-chat-sleep-status {
+  display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 82px;
+  font-size: 11px; line-height: 16px;
 }
-.pane-chat-sleep-status { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.pane-chat-sleep-status svg { flex: none; }
-.pane-chat-sleep-status strong { color: var(--ink); font-weight: 550; }
-.pane-chat-sleep-status strong, .pane-chat-sleep-error {
-  min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+.pane-chat-sleep-moon {
+  display: grid; place-items: center; width: 32px; height: 32px; flex: none;
+  border-radius: 10px; background: color-mix(in oklab, var(--ink-dim) 12%, transparent);
 }
-.pane-chat-sleep-time { white-space: nowrap; font-size: 12px; }
+.pane-chat-sleep-status > div { min-width: 0; }
+.pane-chat-sleep-status strong { color: var(--ink); font-size: 13px; font-weight: 600; line-height: 19px; }
+.pane-chat-sleep-status strong, .pane-chat-sleep-status > div > span {
+  display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
 .pane-chat-sleep-error { color: color-mix(in oklab, var(--danger) 50%, var(--ink)); }
-.pane-chat .pane-chat-resume {
+.pane-chat .pane-chat-resume.is-primary {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  flex: none; margin-left: auto; padding: 7px 12px; border-radius: 8px;
-  background: color-mix(in oklab, var(--panel-2) 92%, var(--ink));
-  color: var(--ink); font-weight: 600; white-space: nowrap;
+  flex: none; padding: 7px 12px; border-radius: 8px;
+  background: var(--accent); color: var(--accent-ink); font-weight: 600; white-space: nowrap;
 }
-.pane-chat .pane-chat-resume:hover:enabled { background: color-mix(in oklab, var(--panel-2) 84%, var(--ink)); }
+.pane-chat .pane-chat-resume.is-primary:hover:enabled {
+  background: color-mix(in oklab, var(--accent) 90%, var(--ink)); color: var(--accent-ink);
+}
 @container pane-chat (width < 400px) {
-  .pane-chat-sleep-time { display: none; }
-  .pane-chat .pane-chat-resume { padding-inline: 8px; }
+  .pane-chat-sleep-moon, .pane-chat-sleep-memory { display: none; }
+  .pane-chat-editor.pane-chat-sleep { gap: 4px; padding-inline: 8px; }
+  .pane-chat .pane-chat-resume.is-primary { padding-inline: 8px; }
 }
-@container pane-chat (width < 305px) {
+@container pane-chat (width < 315px) {
   .pane-chat-sleep-name { display: none; }
   .pane-chat-sleep-status strong { text-transform: capitalize; }
 }
-@container pane-chat (width < 244px) {
-  .pane-chat-sleep-status strong, .pane-chat .pane-chat-resume svg { display: none; }
-  .pane-chat-sleep { gap: 4px; }
+@container pane-chat (width < 260px) {
+  .pane-chat .pane-chat-resume svg { display: none; }
+  .pane-chat-sleep-status { flex-basis: 50px; }
 }
 .pane-chat-tools .spark-icon-btn { padding: 0; width: 26px; height: 26px; flex-basis: 26px; color: var(--ink-dim); }
 .pane-chat-tools .spark-icon-btn:hover { color: var(--ink); }

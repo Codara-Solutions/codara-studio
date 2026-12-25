@@ -248,6 +248,8 @@ test("Chat keeps the transcript and draft while the agent sleeps and resumes in 
     await expect(sleepingCard(page)).toBeVisible();
     await expect(sleepingChip(page)).toHaveCount(0);
     await expect(chat.locator("footer")).not.toContainText("Fix the zebra parser");
+    const sleepingComposer = chat.locator(".pane-chat-editor.pane-chat-sleep");
+    await expect(sleepingComposer.getByRole("status", { name: "Claude Code is asleep" })).toBeVisible();
     await expect(prompt).toBeVisible();
     const resume = chat.getByTestId("pane-resume");
     await expect(resume).toBeVisible();
@@ -275,6 +277,10 @@ test("Chat keeps the transcript and draft while the agent sleeps and resumes in 
       await control.click({ trial: true });
     }
     await expect(resume).toBeInViewport({ ratio: 1 });
+    const moreBox = await sleepingComposer.getByRole("button", { name: "More pane actions" }).boundingBox();
+    const resumeBox = await resume.boundingBox();
+    expect(resumeBox!.x).toBeGreaterThanOrEqual(moreBox!.x + moreBox!.width);
+    expect(Math.abs((resumeBox!.y + resumeBox!.height / 2) - (moreBox!.y + moreBox!.height / 2))).toBeLessThan(2);
     if (shots) await agent.screenshot({ path: join(shots, "chat-sleep-narrow.png") });
     await resume.click();
     await agent.evaluate(node => { (node as HTMLElement).style.removeProperty("max-width"); });

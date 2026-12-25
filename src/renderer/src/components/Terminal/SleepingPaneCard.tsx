@@ -50,10 +50,10 @@ function sleepDuration(sleptAt: number, now: number): string {
   return `${Math.round(hours / 24)} days`;
 }
 
-function freedText(bytes: number | null | undefined): string | null {
+function freedSize(bytes: number | null | undefined): string | null {
   if (typeof bytes !== "number" || !(bytes > 0)) return null;
   const mb = bytes / (1024 * 1024);
-  return mb >= 1024 ? `freed ${(mb / 1024).toFixed(1)} GB` : `freed ${Math.round(mb)} MB`;
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
 }
 
 // The error text on the pill: the danger colour taken halfway to the ink, so
@@ -86,7 +86,8 @@ export function SleepingPill({
   const detail = hibernation.summary?.detail ?? null;
   const resumeOnly = step === 3;
   const asleep = `asleep ${sleepDuration(hibernation.sleptAt, now)}`;
-  const freed = freedText(hibernation.freedBytes);
+  const size = freedSize(hibernation.freedBytes);
+  const freed = size && `freed ${size}`;
   const failed = hibernation.wakeError ? `Could not resume: ${hibernation.wakeError}` : null;
   const parts = [step >= 2 ? null : asleep, step >= 1 ? null : freed].filter(Boolean);
   const all = [asleep, freed].filter(Boolean);
@@ -200,6 +201,7 @@ interface SleepProps {
   onResumeKeepRunning: () => void;
   inline?: boolean;
   visible?: boolean;
+  paneControls?: React.ReactNode;
 }
 
 function ResumeButton({ hibernation, onResume, onResumeKeepRunning, inline }: SleepProps) {
@@ -209,7 +211,7 @@ function ResumeButton({ hibernation, onResume, onResumeKeepRunning, inline }: Sl
   return (
     <button
       type="button"
-      className={inline ? "pane-chat-resume" : "spark-btn is-primary"}
+      className={inline ? "spark-btn is-primary pane-chat-resume" : "spark-btn is-primary"}
       data-testid="pane-resume"
       disabled={waking}
       title={RESUME_TITLE}
@@ -251,19 +253,22 @@ function SleepingChatRow(props: SleepProps) {
   const waking = hibernation.resumeRequested === true;
   const reason = !waking && hibernation.wakeError ? `Could not resume: ${hibernation.wakeError}` : null;
   const duration = sleepDuration(hibernation.sleptAt, now);
-  const label = waking ? `${name} waking up` : `${name} asleep`;
-  const tooltip = [reason, `${label} · ${duration}`, freedText(hibernation.freedBytes),
+  const label = waking ? `${name} is waking up` : `${name} is asleep`;
+  const size = freedSize(hibernation.freedBytes);
+  const tooltip = [reason, `${label} · ${duration}`, size && `${size} freed`,
     hibernation.summary?.title, hibernation.summary?.detail].filter(Boolean).join("\n");
   return (
-    <div className="pane-chat-sleep" data-testid="pane-sleeping-card" data-waking={waking}
-      onMouseDown={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
+    <div className="pane-chat-editor pane-chat-sleep" data-testid="pane-sleeping-card" data-waking={waking}>
       <div className="pane-chat-sleep-status" role="status" title={tooltip} aria-label={reason ?? label}>
-        <MoonIcon size={16} />
-        {reason ? <span className="pane-chat-sleep-error">{reason}</span> : <>
-          <strong><span className="pane-chat-sleep-name">{name} </span>{waking ? "waking up" : "asleep"}</strong>
-          {!waking && <span className="pane-chat-sleep-time">· {duration}</span>}
-        </>}
+        <span className="pane-chat-sleep-moon"><MoonIcon size={16} /></span>
+        <div>
+          <strong><span className="pane-chat-sleep-name">{name} is </span>{waking ? "waking up" : "asleep"}</strong>
+          {reason ? <span className="pane-chat-sleep-error">{reason}</span> : (
+            <span>{duration}{size && <span className="pane-chat-sleep-memory"> · {size} freed</span>}</span>
+          )}
+        </div>
       </div>
+      {props.paneControls}
       <ResumeButton {...props} />
     </div>
   );
