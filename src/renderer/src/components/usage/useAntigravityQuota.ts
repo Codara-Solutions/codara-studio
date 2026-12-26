@@ -1,0 +1,53 @@
+import { useSyncExternalStore } from "react";
+import type { AntigravityAccount } from "@shared/antigravity-account";
+import { RESET_REREAD_GRACE_MS } from "../usage-reset-timer";
+
+const POLL_MS = 5 * 60_000;
+let account: AntigravityAccount | null = null;
+let pending: Promise<AntigravityAccount> | null = null;
+let timer: number | undefined;
+const listeners = new Set<() => void>();
+
+function nextRead(value: AntigravityAccount, now: number): number {
+  if (value.state !== "signed-in") return POLL_MS;
+  // Ignore past resets even when the CLI is late to roll a window over.
+  let soonest = Infinity;
+  for (const { resetAt } of value.quotas) {
+    if (resetAt && resetAt > now) soonest = Math.min(soonest, resetAt - now);
+  }
+  return soonest <= POLL_MS ? soonest + RESET_REREAD_GRACE_MS : POLL_MS;
+}
+
+// Accounts also calls this after a login change. A probe that started before
+// the switch must never restore the previous account's limits.
+export async function readAntigravityQuota(): Promise<AntigravityAccount> {
+  window.clearTimeout(timer);
+  const read = window.spark.antigravity.account().catch((): AntigravityAccount => ({ state: "unknown" }));
+  pending = read;
+  const value = await read;
+  if (pending === read) {
+    pending = null;
+    account = value;
+    if (listeners.size) timer = window.setTimeout(refresh, nextRead(value, Date.now()));
+    for (const notify of listeners) notify();
+  }
+  return value;
+}
+
+function refresh(): void {
+  if (!pending) void readAntigravityQuota();
+}
+
+function subscribe(notify: () => void) {
+  listeners.add(notify);
+  if (listeners.size === 1) refresh();
+  return () => {
+    listeners.delete(notify);
+    if (listeners.size === 0) window.clearTimeout(timer);
+  };
+}
+
+/** The status bar and Usage page share a single read and reset timer. */
+export function useAntigravityQuota() {
+  return { account: useSyncExternalStore(subscribe, () => account), refresh };
+}

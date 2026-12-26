@@ -9,6 +9,7 @@ import { _electron as electron, type ElectronApplication, type Page } from "play
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AntigravityAccount } from "../../src/shared/antigravity-account";
 import type { UsageForecastReport, WindowForecastView } from "../../src/shared/usage-forecast";
 
 export type HairlineState = "fine" | "busy";
@@ -202,7 +203,7 @@ const ACCOUNT_ROWS = [
 
 export async function launchUsageHairlinesApp(
   state: HairlineState,
-  options: { forecastOff?: boolean } = {},
+  options: { forecastOff?: boolean; antigravity?: AntigravityAccount } = {},
 ): Promise<UsageHairlinesApp> {
   const root = await mkdtemp(join(tmpdir(), "codara-usage-hairlines-e2e-"));
   const workspace = join(root, "workspace");
@@ -274,6 +275,7 @@ export async function launchUsageHairlinesApp(
         })),
       });
       const channels = [
+        "antigravity:account",
         "pi-subscriptions:status",
         "native-cli-accounts:inspect",
         "pi-subscriptions:usage",
@@ -284,6 +286,10 @@ export async function launchUsageHairlinesApp(
       ];
       for (const channel of channels) ipcMain.removeHandler(channel);
       const record = (channel: string, input: unknown) => store.requests.push({ channel, input });
+      ipcMain.handle("antigravity:account", () => {
+        record("antigravity", null);
+        return fixture.antigravity ?? { state: "missing" };
+      });
       ipcMain.handle("pi-subscriptions:status", status);
       ipcMain.handle("native-cli-accounts:inspect", () => ({
         runtimes: [
@@ -335,6 +341,7 @@ export async function launchUsageHairlinesApp(
     {
       state,
       rows: ACCOUNT_ROWS,
+      antigravity: options.antigravity,
       forecastOff: options.forecastOff === true,
       data: { fine: data("fine", now), busy: data("busy", now) },
     },

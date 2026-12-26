@@ -2761,3 +2761,13 @@ Graphite (option A) keeps the original Codara double C. The silver finish
 and charcoal tile follow Studio's Graphite theme. Use the same artwork for
 the app, window and favicon. Keep the separate tray mark transparent so
 the macOS template icon follows the letter contours.
+
+## Usage details (2026-12-21)
+
+Etienne delegated the layout choice. We chose A, Overview, from the three
+Usage studies. Put the date range above the daily chart and the current
+account limits beside it. Use the same quota readings and agent marks as
+the status bar. The breakdown starts with agents and switches to models,
+projects or days. Keep forecast history, accuracy and local paths collapsed
+until requested. Label API equivalents separately from plan charges, and
+distinguish missing prices from zero.

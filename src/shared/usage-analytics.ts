@@ -54,8 +54,8 @@ export interface UsageDayBucket {
   costUsd: number;
   cacheSavingsUsd: number;
   costSource: UsageCostSource;
-  /** Includes mixed cells where only some requests had a price. */
-  hasUnpriced?: boolean;
+  /** Some records had no known price, so costUsd is a partial figure. */
+  hasUnpriced: boolean;
   recordCount: number;
   /** Distinct session ids that contributed to this cell. */
   sessions: number;
@@ -87,7 +87,7 @@ export interface UsageProjectRow {
   project: string;
   totals: UsageTokenTotals;
   costUsd: number;
-  hasUnpriced?: boolean;
+  hasUnpriced: boolean;
   sessions: number;
   records: number;
 }
@@ -103,7 +103,7 @@ export interface UsageSessionRow {
   lastMs: number;
   totals: UsageTokenTotals;
   costUsd: number;
-  hasUnpriced?: boolean;
+  hasUnpriced: boolean;
   records: number;
 }
 
@@ -478,7 +478,8 @@ export interface UsagePriceRate {
 export type UsagePriceLookup = (
   model: string,
   provider: UsageProviderKind,
-  totals?: UsageTokenTotals,
+  /** The request's tokens: a long prompt can move the whole request to another rate. */
+  totals: UsageTokenTotals,
 ) => UsagePriceRate | null;
 
 export interface PricedUsage {
@@ -618,17 +619,16 @@ interface MutableBucket {
 }
 
 interface MutableProject {
-  hasUnpriced?: boolean;
   provider: UsageProviderKind;
   project: string;
   totals: UsageTokenTotals;
   costUsd: number;
+  hasUnpriced: boolean;
   records: number;
   sessions: Set<string>;
 }
 
 interface MutableSession {
-  hasUnpriced?: boolean;
   provider: UsageProviderKind;
   sessionId: string;
   project: string;
@@ -636,6 +636,7 @@ interface MutableSession {
   lastMs: number;
   totals: UsageTokenTotals;
   costUsd: number;
+  hasUnpriced: boolean;
   records: number;
   modelCounts: Map<string, number>;
 }
@@ -733,6 +734,7 @@ export class UsageAggregator {
         project,
         totals: EMPTY_USAGE_TOTALS,
         costUsd: 0,
+        hasUnpriced: false,
         records: 0,
         sessions: new Set<string>(),
       };
@@ -756,6 +758,7 @@ export class UsageAggregator {
           lastMs: record.timestampMs,
           totals: EMPTY_USAGE_TOTALS,
           costUsd: 0,
+          hasUnpriced: false,
           records: 0,
           modelCounts: new Map(),
         };

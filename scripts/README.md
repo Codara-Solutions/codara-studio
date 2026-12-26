@@ -796,6 +796,7 @@ only; `tests/e2e/browser-view-menu.spec.ts` runs it in the built app),
 `test-renderer-boot-ready`, `test-onboarding`, `test-usage-analytics`,
 `test-usage-roster` (who is behind each provider in the title bar's usage
 panel: provider order, every account with its email, what a switch does),
+`test-antigravity-quota` (shared refresh, resets and sign-out),
 `test-usage-glance` (what the hairlines and the panel say: the forecast as
 "at reset" or a run-out time, "not enough history yet", which limit a
 hairline draws, when another account is suggested, which banked ChatGPT

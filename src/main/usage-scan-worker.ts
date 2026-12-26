@@ -3,8 +3,9 @@
 // Built to out/main/usage-scan-worker.js beside the main bundle (see
 // electron.vite.config.ts) and started from source text by usage-analytics.ts.
 
-import { parentPort } from "node:worker_threads";
+import { parentPort, workerData } from "node:worker_threads";
 
+import { usePriceCatalogRoots } from "./model-prices";
 import {
   scanUsage,
   scanUsageTimeline,
@@ -42,6 +43,8 @@ export async function runForecastScan(
 ): Promise<ForecastScan> {
   return { timeline: await scanUsageTimeline(timeline), signals: await scanForecastSignals(signals) };
 }
+
+if (Array.isArray(workerData?.priceCatalogRoots)) usePriceCatalogRoots(workerData.priceCatalogRoots);
 
 parentPort?.on("message", (job: UsageScanJob) => {
   const work: Promise<UsageScanResult> =
