@@ -57,7 +57,7 @@ async function main() {
       window.spark = {
         paneChat: {
           read: async request => { window.requests.push(request); return window.reply; },
-          act: async action => { window.sent = action; return null; },
+          act: async action => { window.lastAction = action; return null; },
           info: async () => null, tasks: async () => [], discover: async () => [],
         },
       };
@@ -75,22 +75,22 @@ async function main() {
     await call("mount", { paneId: "feedback" }, live("report", 1, hello));
     await page.getByText("hello").waitFor();
     for (const command of ["/report", "/report Search is slow"]) {
-      await page.evaluate(() => { window.sent = null; });
+      await page.evaluate(() => { window.lastAction = null; });
       await composer.fill(command);
       if (command === "/report") await page.getByText("Ask the agent to report Studio issues to Codara").waitFor();
       await composer.press("Enter");
-      await page.waitForFunction(() => window.sent);
-      const request = await page.evaluate(() => window.sent);
+      await page.waitForFunction(() => window.lastAction);
+      const request = await page.evaluate(() => window.lastAction);
       assert.equal(request.kind, "send");
       assert.match(request.text, /^Use codara_feedback_send/);
       assert.ok(request.text.endsWith(command.slice(7)));
       assert.equal(await page.evaluate(() => window.focusAtHandoff), null);
     }
-    await page.evaluate(() => { window.sent = null; });
+    await page.evaluate(() => { window.lastAction = null; });
     await composer.fill("/report " + "x".repeat(31_900));
     await composer.press("Enter");
     await page.getByText(/Shorten the report by \d+ characters/).waitFor();
-    assert.equal(await page.evaluate(() => window.sent), null);
+    assert.equal(await page.evaluate(() => window.lastAction), null);
 
     await call("mount", { paneId: "handoff", asleep: true }, { ...gone, revision: 1, messages: hello });
     await page.getByText("hello").waitFor();
@@ -136,14 +136,22 @@ async function main() {
     const long = Array.from({ length: 20 }, (_, i) => said(i % 2 ? "assistant" : "user", "Message " + i + "\n\nmore\n\nmore"));
     await call("mount", { paneId: "reader" }, live("old", 1, long));
     await page.getByText("Message 19").waitFor();
-    await page.locator(".pane-chat-log").evaluate(log => { log.scrollTop = 40; });
+    // The last message can render before the resize observer scrolls to it.
+    await page.waitForFunction(() => {
+      const log = document.querySelector(".pane-chat-log");
+      return log.scrollTop > 40 && Math.abs(log.scrollHeight - log.clientHeight - log.scrollTop) <= 1;
+    });
+    const log = page.locator(".pane-chat-log");
+    await log.hover();
+    await page.mouse.wheel(0, 40 - await log.evaluate(el => el.scrollTop));
+    await page.waitForFunction(() => document.querySelector(".pane-chat-log").scrollTop === 40);
     const latest = page.getByRole("button", { name: "↓ Latest" });
     await latest.waitFor();
     await call("show", { visible: false }, live("old", 1, long));
     await call("show", { asleep: true }, live("old", 1, long));
     await call("show", { visible: true }, { ...gone, revision: 2, reuse: { start: 0, count: 20 }, messages: [said("assistant", "Last words")] });
     await page.getByText("Last words").waitFor();
-    assert.equal(await page.locator(".pane-chat-log").evaluate(log => log.scrollTop), 40, "a last turn does not move the reader");
+    assert.equal(await log.evaluate(el => el.scrollTop), 40, "a last turn does not move the reader");
     assert.ok(await latest.isVisible());
     console.log("Chat keeps focus, history and reading place across a sleep and a wake");
   } finally {
