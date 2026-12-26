@@ -15,7 +15,7 @@ export type ChatCommand = {
 export const isReportCommand = (text: string) => /^\/report(?:\s|$)/.test(text);
 
 export function chatMenuItems(runtime: AgentCliToolId, menu: ChatMenu, text: string, entries: PaneChatEntry[] | null,
-  installed: readonly AgentCliToolId[] | null): ChatCommand[] {
+  installed: readonly AgentCliToolId[] | null, ownReport = false): ChatCommand[] {
   const filter = menu === "typing" ? text.toLowerCase() : "";
   if (menu === "delegate" || filter.startsWith("@")) {
     return (installed ?? []).filter(id => ("@" + id).startsWith(filter)).map(agent => ({
@@ -29,7 +29,7 @@ export function chatMenuItems(runtime: AgentCliToolId, menu: ChatMenu, text: str
     { text: "/mcp", description: "Manage MCP servers", action: "mcp" },
   ];
   // The user's own /report wins, so wait for discovery before offering ours.
-  if (entries && !entries.some(entry => entry.insertText === "/report")) {
+  if (entries && !ownReport) {
     local.push({ text: "/report", description: "Ask the agent to report Studio issues to Codara", action: "report" });
   }
   const options: ChatCommand[] = commands.slice(0, -1).map(item => {

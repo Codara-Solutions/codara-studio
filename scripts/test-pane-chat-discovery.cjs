@@ -48,7 +48,7 @@ const { discoverPaneChat, paneChatCommandCollision } = compiled.exports;
 const verify = async query => query.identity === current;
 const discover = runtime => discoverPaneChat({ ...target, runtime }, verify);
 const collision = (runtime, text) => paneChatCommandCollision({ ...target, runtime }, text);
-const names = async runtime => (await discover(runtime)).map(entry => entry.insertText).sort();
+const names = async runtime => (await discover(runtime)).entries.map(entry => entry.insertText).sort();
 function write(base, file, text = "") {
   const full = path.join(base, file);
   fs.mkdirSync(path.dirname(full), { recursive: true });
@@ -77,12 +77,20 @@ async function check() {
   skill(homes.claude, "skills/private", "user-invocable: false");
   skill(repo, ".claude/skills/private");
   skill(repo, ".claude/skills/check", "description: Project copy");
-  const claude = await discoverPaneChat({ ...target, runtime: "claude", cwd: tmp, home }, verify);
+  const { entries: claude, ownReport } = await discoverPaneChat({ ...target, runtime: "claude", cwd: tmp, home }, verify);
   assert.deepEqual(claude, [
     { name: "check", kind: "skill", scope: "user", description: "Personal copy", insertText: "/check" },
     { name: "service", kind: "skill", scope: "project", description: "Check the service.", insertText: "/service" },
     { name: "team:start", kind: "command", scope: "project", description: "Start work", insertText: "/team:start" },
   ]);
+  assert.equal(ownReport, false);
+  const custom = path.join(repo, ".claude/commands/report.md");
+  write(repo, ".claude/commands/report.md", "---\nargument-hint: [quarter] [format]\n---\nPrivate instructions.");
+  const unreadable = await discover("claude");
+  assert.ok(!unreadable.entries.some(entry => entry.insertText === "/report"));
+  assert.equal(unreadable.ownReport, true, "a command we cannot parse still owns its name");
+  assert.equal((await discover("codex")).ownReport, false, "Codex has no custom /report");
+  fs.rmSync(custom);
   assert.equal(await collision("claude", "/invisible"), true);
   assert.equal(await collision("claude", "/model"), false);
   if (process.platform === "linux") {
@@ -134,11 +142,11 @@ async function check() {
   fs.mkdirSync(cwd);
   assert.deepEqual(await names("antigravity"), ["/old", "/report"], "no .git means current directory only");
   onRead = () => { cwd = repo; };
-  assert.deepEqual(await discover("codex"), [], "workspace changed during discovery");
+  assert.deepEqual(await discover("codex"), { entries: [], ownReport: true }, "workspace changed during discovery");
   onRead = () => { current = "replaced"; };
-  assert.deepEqual(await discover("codex"), [], "identity changed during discovery");
+  assert.deepEqual(await discover("codex"), { entries: [], ownReport: true }, "identity changed during discovery");
   const before = reads;
-  assert.deepEqual(await discover("codex"), [], "stale pane");
+  assert.deepEqual(await discover("codex"), { entries: [], ownReport: true }, "stale pane");
   assert.equal(reads, before, "no filesystem discovery for stale panes");
 }
 

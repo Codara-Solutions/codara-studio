@@ -58,7 +58,7 @@ async function main() {
         paneChat: {
           read: async request => { window.requests.push(request); return window.reply; },
           act: async action => { window.lastAction = action; return null; },
-          info: async () => null, tasks: async () => [], discover: async () => { await window.discovery; return window.entries ?? []; },
+          info: async () => null, tasks: async () => [], discover: async () => { await window.discovery; return { entries: window.entries ?? [], ownReport: !!window.ownReport }; },
         },
       };
     });
@@ -90,6 +90,7 @@ async function main() {
     await composer.fill("");
     await page.evaluate(() => {
       window.lastAction = null;
+      window.ownReport = true;
       window.entries = [{ name: "report", description: "Quarterly numbers", kind: "command", insertText: "/report", scope: "project" }];
       window.discovery = new Promise(resolve => { window.finishDiscovery = resolve; });
     });
@@ -107,7 +108,27 @@ async function main() {
     await composer.press("Enter");
     assert.equal(await composer.inputValue(), "/report ");
     await composer.fill("");
+    // Discovery can know the name is taken without being able to list it.
     await page.evaluate(() => { window.lastAction = null; window.entries = []; });
+    await composer.fill("/report Q3 sales");
+    await composer.press("Enter");
+    await page.waitForFunction(() => window.lastAction);
+    assert.equal(await page.evaluate(() => window.lastAction.kind), "command");
+    await call("show", { open: true, visible: true }, live("report", 1, hello));
+    // Enter before discovery ends must not leave the command menu armed.
+    await composer.fill("");
+    await page.evaluate(() => {
+      window.lastAction = null;
+      window.ownReport = false;
+      window.discovery = new Promise(resolve => { window.finishDiscovery = resolve; });
+    });
+    await composer.fill("/report");
+    await composer.press("Enter");
+    await page.evaluate(() => window.finishDiscovery());
+    await page.waitForFunction(() => window.lastAction && !document.querySelector("[data-pane-chat-composer]").value);
+    assert.equal(await page.evaluate(() => window.lastAction.kind), "send");
+    assert.equal(await page.getByRole("listbox").count(), 0);
+    await page.evaluate(() => { window.lastAction = null; });
     await composer.fill("/report " + "x".repeat(31_900));
     await composer.press("Enter");
     await page.getByText(/Shorten the report by \d+ characters/).waitFor();

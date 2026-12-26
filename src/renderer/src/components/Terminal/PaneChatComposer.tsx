@@ -1,7 +1,7 @@
 import { piModelLabel } from "@shared/pi-provider-label";
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PaneChatTarget } from "@shared/pane-chat";
-import type { PaneChatEntry } from "@shared/pane-chat-discovery";
+import type { PaneChatDiscovery } from "@shared/pane-chat-discovery";
 import type { PaneChatInfo } from "@shared/pane-chat-info";
 import { useInstalledAgentTools } from "../agent-cli-updates/useInstalledAgentTools";
 import { PaneChatSettings, PaneChatUsage } from "./PaneChatSettings";
@@ -49,7 +49,8 @@ export default function PaneChatComposer({
   const ready = canSend && !pickerBusy;
   const [menu, setMenu] = useState<ChatMenu | null>(null);
   const [panel, setPanel] = useState<"model" | "usage" | null>(null);
-  const [entries, setEntries] = useState<PaneChatEntry[] | null>(null);
+  const [discovery, setDiscovery] = useState<PaneChatDiscovery | null>(null);
+  const entries = discovery?.entries ?? null;
   const [info, setInfo] = useState<PaneChatInfo | null>(null);
   const [loadingInfo, setLoadingInfo] = useState(false);
   const details = panel === "usage";
@@ -90,14 +91,14 @@ export default function PaneChatComposer({
   const installed = useInstalledAgentTools(delegating || agentPrefix);
   const requireChoice = !!mention || delegating || menu === "skills" || menu === "typing" && text.startsWith("$");
   const reporting = isReportCommand(text);
-  const ownReport = !!entries?.some(entry => entry.insertText === "/report");
+  const ownReport = !!discovery?.ownReport;
   const discovering = (!!menu && !mention && !delegating || reporting) && browsing;
   const files = listing && listing.root === root ? listing.result : null;
   const query = mention?.query;
   const paths = useMemo(() => root && files && files !== "error" && query !== undefined
     ? fileSuggestions(root, files.files, query) : [], [root, files, query]);
   const commands = browsing && menu && (!mention || agentPrefix && (!root || files))
-    ? chatMenuItems(runtime, menu, text, entries, installed) : [];
+    ? chatMenuItems(runtime, menu, text, entries, installed, ownReport) : [];
   const options = mention ? [...paths, ...commands] : commands;
   const index = Math.min(cursor, Math.max(0, options.length - 1));
   const selected = options[index];
@@ -147,9 +148,9 @@ export default function PaneChatComposer({
     if (!target || !discovering) return;
     let current = true;
     void window.spark.paneChat.discover(target).then(result => {
-      if (current) setEntries(result);
-    }).catch(() => { if (current) setEntries([]); });
-    return () => { current = false; setEntries(null); };
+      if (current) setDiscovery(result);
+    }).catch(() => { if (current) setDiscovery({ entries: [], ownReport: true }); });
+    return () => { current = false; setDiscovery(null); };
   }, [target, discovering]);
 
   useEffect(() => {
@@ -250,7 +251,9 @@ export default function PaneChatComposer({
     if (selected) return choose(selected, menu !== "typing");
     if (!ready || requireChoice || !text && !images.length) return;
     if (reporting) {
-      if (!images.length) submitReport();
+      if (images.length) return;
+      close();
+      submitReport();
       return;
     }
     if (delivery !== "message") {

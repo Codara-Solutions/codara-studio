@@ -1389,7 +1389,8 @@ tools) or an imported pull request. In Cora, Stop withdraws the card.
 In Studio Chat, type `/report` or `/report <problem>` to ask the current agent
 for one written report about Studio, including related issues it observed.
 If you or the project already have a `/report` command or skill, that one runs
-instead. The agent needs Studio MCP access. The written report follows the review setting above.
+instead. If Studio cannot read all your commands, it leaves `/report` in the
+terminal for you to review. The agent needs Studio MCP access. The written report follows the review setting above.
 
 **Automatically report Studio issues** is off by default. You can opt in on
 the welcome screen or change your choice in **Settings > Privacy** at any time.
