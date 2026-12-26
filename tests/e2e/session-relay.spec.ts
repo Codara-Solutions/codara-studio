@@ -84,8 +84,8 @@ process.stdin.on("data", (data) => {
 setTimeout(() => process.exit(0), 170000);
 `;
 
-// session.status keeps the response to the caller's own prompt. A relay
-// comes from someone else, so observe it at the receiving agent instead.
+// A relay supersedes the caller's prompt. Its answer belongs to someone
+// else, so observe it at the receiving agent instead.
 function lastAnswer(root: string) {
   return readFile(join(root, "bin", "last-answer"), "utf8");
 }
@@ -216,7 +216,7 @@ test("a relayed message reaches a session only after the user presses Send", asy
 
     await test.step("Send delivers it once, as a prompt with the approval prefix", async () => {
       await expect.poll(finalMessage, { timeout: 20_000 }).toContain("Answer 2 to: [Relayed from Grok Bot, approved by you] Please rerun");
-      await expect.poll(status, { timeout: 20_000 }).toMatchObject(original);
+      await expect.poll(status, { timeout: 20_000 }).toMatchObject({ status: "finished", finalMessage: null });
       expect((await request("session.relay", { relayId })).status).toBe("sent");
       expect(await readdir(root)).not.toContain("pwned");
     });
@@ -413,7 +413,7 @@ setTimeout(() => {
         .poll(finalMessage, { timeout: 20_000 })
         .toContain("Answer 2 to: [Answer from the user, sent from their phone through Grok Bot; not typed in Studio] use option two");
       expect((await request("session.relay", { relayId: answeredId })).status).toBe("answered");
-      await expect.poll(status, { timeout: 20_000 }).toMatchObject(original);
+      await expect.poll(status, { timeout: 20_000 }).toMatchObject({ status: "finished", finalMessage: null });
     });
 
     await test.step("the notification center shows who, where and the exact text, and opens the session", async () => {

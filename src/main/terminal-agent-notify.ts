@@ -1100,7 +1100,7 @@ function leadTurnRunning(w: PaneWatcher): boolean {
   return turnActive(w) && w.heldDone === null;
 }
 
-function startTurn(w: PaneWatcher, now: number, source: AgentTurn["source"], sessionId: string | null): void {
+function startTurn(w: PaneWatcher, now: number, source: AgentTurn["source"], sessionId: string | null, submitted = true): void {
   if (w.replayingTail) return;
   w.pendingStop = undefined;
   cancelPendingDone(w, "new turn");
@@ -1112,6 +1112,9 @@ function startTurn(w: PaneWatcher, now: number, source: AgentTurn["source"], ses
   stampWork(w, now, true);
   w.lastTurnStartedAt = now;
   w.finalMessage = null;
+  // An empty Enter or a local slash command opens a provisional input
+  // turn too. Only a submitted prompt supersedes a delegated answer.
+  if (submitted) for (const listener of turnStartListeners) listener(w.paneId, now);
   // A turn held for background work is superseded; this one is announced.
   w.heldDone = null;
   w.screenIdleSince = null;
@@ -1483,13 +1486,12 @@ function takeAgentInput(w: PaneWatcher, inputs: unknown[]): boolean {
 // turn; other keys only matter as answers to a prompt or as an interrupt.
 // `data` undefined means an injected prompt that was submitted; `agentText`
 // is its text when the user did not write it (noteTerminalAgentPrompt).
-export function noteTerminalUserInput(paneId: string, data?: string, agentText?: string): CodexTerminalScreen | undefined {
+export function noteTerminalUserInput(paneId: string, data?: string, agentText?: string, now = Date.now()): CodexTerminalScreen | undefined {
   // xterm's onData also carries device replies, focus reports and mouse
   // reports. None of them is the user acting on the agent.
   if (data !== undefined && TERMINAL_REPLY_RE.test(data)) return;
   const w = watchers.get(paneId);
   if (!w || w.excluded) return;
-  const now = Date.now();
   // Judged before this key counts as input: it may be the one that answers
   // a dialog, and a Ctrl+C there dismisses the dialog, not the draft.
   const clears = ctrlCEmptiesComposer(w, data);
@@ -1534,7 +1536,7 @@ export function noteTerminalUserInput(paneId: string, data?: string, agentText?:
   // slash command, a turn the user stopped) leaves an idle turn behind, and
   // the turn being timed is the one this submit starts.
   if (turnActive(w) && (w.state !== "idle" || w.pendingDone !== null)) return;
-  startTurn(w, now, "input", null);
+  startTurn(w, now, "input", null, sentText);
   // Codex has no prompt hook: a message sent at its prompt answers what it
   // asked now, not when the turn it starts ends (Claude's comes from
   // UserPromptSubmit).
@@ -3273,6 +3275,12 @@ export interface TerminalAgentTurnEnd {
 }
 
 const turnEndListeners = new Set<(event: TerminalAgentTurnEnd) => void>();
+const turnStartListeners = new Set<(paneId: string, at: number) => void>();
+
+export function onTerminalAgentTurnStarted(listener: (paneId: string, at: number) => void): () => void {
+  turnStartListeners.add(listener);
+  return () => turnStartListeners.delete(listener);
+}
 
 /**
  * Every end-of-turn message of a lead agent, wake-ups after background work

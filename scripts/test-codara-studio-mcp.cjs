@@ -64,7 +64,10 @@ const TERMINAL_TOOLS = [
 ];
 const WHITEBOARD_TOOLS = ["codara_whiteboard_get", "codara_whiteboard_update", "codara_whiteboard_arrange", "codara_whiteboard_inspect", "codara_whiteboard_review"];
 const BOARD_TOOLS = ["codara_board_get", "codara_board_update"];
-const SESSION_TOOLS = ["codara_session_start", "codara_session_wait", "codara_session_status", "codara_session_message", "codara_review_findings"];
+const SESSION_TOOLS = [
+  "codara_session_start", "codara_session_run", "codara_session_wait", "codara_session_status",
+  "codara_session_message", "codara_session_close", "codara_session_interrupt", "codara_review_findings",
+];
 const WORKTREE_TOOLS = [
   "codara_worktree_create",
   "codara_worktree_list",
@@ -154,7 +157,8 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // The terminal roster adds the workspace rail's actions and arguments.
 // The local interactive roster includes the in-pane comparison schema.
 // Task priority, progress, report, assignment and revision checks add 600 to studio and execute.
-const LIST_BUDGET = { studio: 43_150, run: 39_000, worker: 35_000, execute: 105_550, automation: 69_000 };
+// One-shot sessions, owner controls, model hints and verbose fields add 2,600 to studio and execute.
+const LIST_BUDGET = { studio: 45_750, run: 39_000, worker: 35_000, execute: 108_150, automation: 69_000 };
 const EXECUTE_TOOLS = [
   "codara_spawn_terminals",
   "codara_spawn_workers",
@@ -725,7 +729,14 @@ function sortedEqual(actual, expected, label) {
     const byName = (roster, name) => roster.definitions.find((tool) => tool.name === name);
     const delegate = byName(studio, "codara_session_start");
     assert.match(studio.init.instructions.slice(0, 2048), /Prefer native subagents.*explicitly requests another harness, use codara_session_start.*userRequestedHarness=true.*instead of a shell command.*Omit workspace/);
-    assert.match(byName(studio, "codara_session_wait").description, /finished cross-harness child’s answer before codara_terminal_close/);
+    assert.match(byName(studio, "codara_session_wait").description, /answer before codara_session_close/);
+    for (const name of ["codara_session_status", "codara_session_wait"]) {
+      assert.equal(byName(studio, name).inputSchema.properties.verbose.type, "boolean");
+    }
+    for (const { id } of Object.values(require("../cli/harness/models.json").models).flat()) {
+      assert.ok(delegate.inputSchema.properties.model.description.includes(id));
+    }
+    assert.equal(byName(studio, "codara_session_run").inputSchema.properties.autoClose.default, true);
     assert.equal(delegate.inputSchema.properties.userRequestedHarness.type, "boolean");
     assert.match(delegate.inputSchema.properties.launchReason.description, /tab-ok/);
     assert.match(delegate.inputSchema.properties.brief.description, /Lead with the task/);
@@ -812,6 +823,9 @@ function sortedEqual(actual, expected, label) {
       "codara_terminal_run",
       "codara_terminal_create",
       "codara_terminal_write",
+      "codara_session_run",
+      "codara_session_close",
+      "codara_session_interrupt",
       "codara_preview_evaluate",
       "codara_preview_run",
     ]) {
@@ -1265,6 +1279,16 @@ function sortedEqual(actual, expected, label) {
     assert.strictEqual(received.at(-1).params.view, "preview");
     await terminalAgentBridge.callToolByName("codara_open_file", { path: "~/Codara SL/.env" });
     assert.strictEqual(received.at(-1).params.path, path.join(os.homedir(), "Codara SL/.env"));
+    for (const action of ["run", "close", "interrupt"]) {
+      await terminalAgentBridge.callToolByName("codara_session_" + action, {
+        callerPaneId: "spoofed", callerPid: 1, callerRole: "manager", callerClient: "spoofed",
+      });
+      const { method, params } = received.at(-1);
+      assert.equal(method, "session." + action);
+      assert.equal(params.callerPaneId, "pane-caller");
+      assert.equal(params.callerPid, process.pid);
+      if (action === "run") assert.equal(params.callerRole, "studio");
+    }
     // Worktree calls carry who is asking from the launch environment only:
     // spoofed caller fields are replaced, and a refusal reaches the model as
     // an error result that keeps its code, blockers and hint.

@@ -1,4 +1,6 @@
 import { win32 } from "node:path";
+import catalog from "../../cli/harness/models.json";
+import { CORA_WORKER_MODEL_CHOICES, runtimeForWorkerModelId } from "@shared/worker-model-roster";
 import {
   AGENT_SESSION_BRIEF_MAX_CHARS, AGENT_SESSION_EFFORTS, AGENT_SESSION_RUNTIMES, validSessionModel, type AgentSessionRuntime,
 } from "@shared/agent-sessions";
@@ -12,6 +14,52 @@ export interface AgentSessionStartRequest {
   model: string | null;
   effort: string | null;
   title: string;
+}
+
+const aliases = new Map(Object.entries(catalog.aliases));
+
+export function sessionRuntimeForModel(model: unknown): AgentSessionRuntime | undefined {
+  if (typeof model !== "string") return;
+  const id = aliases.get(model)?.id ?? model;
+  if (/^(?:claude-|haiku$|opus\[1m\]$|sonnet\[1m\]$)/.test(id)) return "claude";
+  if (/^gpt-/.test(id)) return "codex";
+  if (/^grok-/.test(id)) return "grok";
+  if (/^gemini-/.test(id)) return "antigravity";
+  if (id.includes("/")) return "pi";
+}
+
+function sessionModelId(runtime: unknown, model: string): string {
+  if (runtime === "claude") return model.replace(/^(claude-[a-z]+-\d+)\.(\d+)(?=\[1m\]$|$)/, "$1-$2");
+  const alias = aliases.get(model);
+  return runtime === "codex" && alias?.provider === "openai-codex" ? alias.id : model;
+}
+
+// Keep Claude's moving CLI aliases intact. A model released after this
+// build is also valid when the runtime's local or provider catalog lists it.
+export async function sessionModelRefusal(
+  { runtime, model }: AgentSessionStartRequest,
+  discover: (runtime: AgentSessionRuntime) => Promise<string[]>,
+): Promise<string | null> {
+  if (!model) return null;
+  const known = new Set<string>();
+  const base = runtime === "claude" ? model.replace(/\[1m\]$/, "") : model;
+  if (runtime === "claude" || runtime === "codex") {
+    const provider = runtime === "claude" ? "anthropic" : "openai-codex";
+    for (const row of catalog.models[provider]) known.add(row.id);
+    if (runtime === "claude") {
+      for (const name of ["opus", "sonnet", "haiku", "opusplan"]) known.add(name);
+    }
+  }
+  for (const id of CORA_WORKER_MODEL_CHOICES) {
+    if (runtimeForWorkerModelId(id) === runtime) known.add(id);
+  }
+  if (known.has(base)) return null;
+  for (const id of await discover(runtime).catch(() => [])) known.add(id);
+  if (known.has(base)) return null;
+  const examples = [...known].slice(0, 20).join(", ");
+  return `Unknown ${runtime} model "${model}". ` +
+    (examples ? `Valid IDs include ${examples}. ` : "No model list is available. ") +
+    "Omit model to use the CLI default.";
 }
 
 // Older agents put launch justifications at the top of the assignment.
@@ -54,7 +102,7 @@ export function parseAgentSessionStart(params: Record<string, unknown>, fromUser
   return {
     brief,
     runtime: runtime as AgentSessionRuntime,
-    model: typeof model === "string" ? model : null,
+    model: typeof model === "string" ? sessionModelId(runtime, model) : null,
     effort: typeof effort === "string" ? effort : null,
     title: (named || firstLine).slice(0, AGENT_SESSION_TITLE_MAX),
   };

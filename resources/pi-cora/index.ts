@@ -69,6 +69,7 @@ const ABANDONABLE_BRIDGE_TOOLS = new Set([
   "codara_wait_for_workers",
   "codara_wait_for_automation",
   "codara_workflow_wait",
+  "codara_session_run",
   "codara_session_wait",
   "codara_feedback_send",
 ]);
@@ -256,7 +257,7 @@ ${mcp?.promptSuffix() ?? ""}${userRules ? `\n\n${userRules}` : ""}`,
           if (reason) throw new Error(reason);
         }
         const abandonable = ABANDONABLE_BRIDGE_TOOLS.has(tool.name) ? signal : undefined;
-        const args = tool.name === "codara_session_start" ? withSessionDefaults(params) : params;
+        const args = tool.name === "codara_session_run" || tool.name === "codara_session_start" ? withSessionDefaults(params) : params;
         // Which session models are allowed is decided by Studio
         // (src/main/session-model-policy.ts), from the user's own messages.
         const result = sessionWait

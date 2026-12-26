@@ -76,6 +76,8 @@ export interface AgentSessionRecord {
   startedAt: number;
   /** When the latest brief or message was sent. */
   promptAt: number;
+  /** A turn begun outside session.message cannot supply the starter's answer. */
+  externalTurn?: boolean;
   turnEndedAt: number | null;
   /** The last turn ended with an error rather than an answer. */
   failure: string | null;
@@ -127,15 +129,16 @@ export function agentSessionState(
 ): AgentSessionState {
   const answered = record.turnEndedAt !== null && record.turnEndedAt >= record.promptAt;
   const ended = (): AgentSessionState => {
+    if (record.externalTurn) return { status: "finished", detail: "Another prompt superseded this task. Check its tab." };
     if (record.failure) return { status: "failed", detail: record.failure };
     const noReply = !record.finalMessage && ["grok", "pi", "omp", "antigravity"].includes(record.runtime);
     return { status: "finished", detail: noReply ? "No final message was captured. Read the session's tab." : null };
   };
   if (!live) {
+    if (answered) return ended();
     if (record.closedAt === null && now - record.startedAt < AGENT_SESSION_PANE_GRACE_MS) {
       return { status: "starting", detail: null };
     }
-    if (answered) return ended();
     return { status: "closed", detail: "The session left its tab before it finished." };
   }
   if (live.state === "blocked") {

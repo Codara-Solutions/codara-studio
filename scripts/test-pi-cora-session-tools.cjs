@@ -176,7 +176,7 @@ function waitResult(reason, statuses = []) {
 
   // The manager extension uses both helpers on the bridge tools.
   const indexSource = fs.readFileSync(path.join(piCora, "index.ts"), "utf8");
-  assert.match(indexSource, /codara_session_start" \? withSessionDefaults\(params\)/);
+  assert.match(indexSource, /codara_session_run" \|\| tool.name === "codara_session_start" \? withSessionDefaults\(params\)/);
   assert.match(indexSource, /hasPendingMessages: \(\) => ctx\?\.hasPendingMessages\?\.\(\) === true/);
   assert.match(indexSource, /waitForSessionsInChunks\(/);
   assert.match(indexSource, /"codara_session_wait",\n  "codara_feedback_send"/, "Stop can walk away from a session wait");

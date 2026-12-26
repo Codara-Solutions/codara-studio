@@ -1824,6 +1824,7 @@ async function main() {
   const store = new AgentSessions({ dir: sessionsDir, live: (paneId) => mod.terminalAgentSessionLive(paneId), bootAt: Date.now() - 1 });
   await store.load();
   const stopStore = mod.onTerminalAgentTurnEnded((event) => store.noteTurnEnd(event));
+  const stopStarts = mod.onTerminalAgentTurnStarted((pane, at) => store.noteTurnStart(pane, at));
   mod.syncTerminalNotifyPanes({ workspaceId: "ws-session", panes: [
     { paneId: "c-session", tabId: "tc-session", tabTitle: "Codex", excluded: false },
   ] });
@@ -1867,6 +1868,17 @@ async function main() {
     "codex session: the follow-up's notify finishes it with the new message",
     sessionView().status === "finished" && sessionView().finalMessage === "Added the test.",
   );
+  mod.noteTerminalUserInput("c-session", "\r");
+  assert.equal(sessionRecord.finalMessage, "Added the test.", "an empty Enter keeps the recorded answer");
+  await sleep(11_000);
+  mod.noteTerminalUserInput("c-session", "private turn\r");
+  assert.equal(sessionRecord.finalMessage, null, "an independent prompt supersedes the prior answer");
+  mod.noteTerminalHookEvent("c-session", "CodexNotify", {
+    type: "agent-turn-complete", "turn-id": "s-3", "input-messages": ["private turn"], "last-assistant-message": "private",
+  });
+  await sleep(50);
+  assert.equal(sessionView().finalMessage, null, "a private turn cannot supply the delegated result");
+  stopStarts();
 
   // A Codex pane at its prompt after Enters that started no Codex turn (the
   // replayed notifier log of a relay refused as "working": Codex with program
