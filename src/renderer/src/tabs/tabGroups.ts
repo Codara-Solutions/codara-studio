@@ -15,6 +15,34 @@ import type { Tab, TabGroup, TabGroupColor, TabId } from "./types";
 
 export { normalizeTabGroupName, tabGroupNameKey };
 
+// Keep the exact leaf from the click. A pane can move, split or start
+// another turn while main checks the agents' live state.
+export async function finishedGroupPanes(
+  groupId: string,
+  readStrip: () => { tabs: readonly Tab[]; activeId: TabId | null },
+  readFinished: () => Promise<string[]>,
+): Promise<Array<{ tabId: TabId; paneId: string }>> {
+  const candidates = () => {
+    const { tabs, activeId } = readStrip();
+    return tabs.flatMap((tab) => {
+      if (tab.group?.id !== groupId || tab.id === activeId || tab.kind !== "terminal" ||
+          tab.scope?.kind === "workers" || tab.root.kind !== "leaf") return [];
+      const leaf = tab.root;
+      const worker = leaf.worker;
+      if (leaf.content?.type === "tab" || leaf.hibernation || leaf.keepAwake || leaf.chatDraft?.current ||
+          leaf.origin || leaf.machineAttachment || worker?.source !== "manual" || !worker.runtime ||
+          worker.agentRunning !== true || worker.runtimeState !== "idle") return [];
+      return [{ tabId: tab.id, leaf }];
+    });
+  };
+  const original = new Map(candidates().map(({ tabId, leaf }) => [tabId, leaf]));
+  if (!original.size) return [];
+  const finished = new Set(await readFinished());
+  return candidates()
+    .filter(({ tabId, leaf }) => original.get(tabId) === leaf && finished.has(leaf.paneId))
+    .map(({ tabId, leaf }) => ({ tabId, paneId: leaf.paneId }));
+}
+
 // The order Chrome's group editor shows them in.
 export const TAB_GROUP_COLORS: readonly TabGroupColor[] = [
   "grey",

@@ -356,6 +356,13 @@ stops sharing every tab.
 - The pointer glides (320 ms) only without `prefers-reduced-motion`. Colours
   are Studio's agent tokens, light or dark with the page's scheme.
 
+## Messages between sessions (2026-12)
+
+A pending relay appears in the lower right without taking keyboard focus.
+Show the sender, destination and exact message together. Keep the oldest
+request in place when another arrives. Later leaves it in Notifications.
+Only a deliberate click on Send submits text to the other session.
+
 ## Tab links and agent tab approvals (2026-10)
 
 **Chosen:** a link brings its tab on screen and marks it with a short accent
@@ -2740,3 +2747,17 @@ paths and memory details for the selected project. Keep the system folder
 chooser one click away for people without a catalog. In Explorer, a cloud
 and a small availability dot identify shared documents. Show one tree per
 destination and keep unrelated attachments separate.
+
+## GitHub README (2026-12-22)
+
+Use the centered introduction (A) with the Studio website's Graphite mark,
+headline and agent list. Keep the download, demo and Linux build links above
+the first screenshot. Let GitHub set the text and background colors in both
+themes. Use real Studio screenshots with sample projects.
+
+## Desktop icon (2026-12-21)
+
+Graphite (option A) keeps the original Codara double C. The silver finish
+and charcoal tile follow Studio's Graphite theme. Use the same artwork for
+the app, window and favicon. Keep the separate tray mark transparent so
+the macOS template icon follows the letter contours.

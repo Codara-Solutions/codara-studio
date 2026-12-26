@@ -14,7 +14,7 @@ import {
   type UsageSummary,
   type UsageSummaryInput,
 } from "@shared/usage-analytics";
-import { ClaudeMark, CodexMark } from "../BrandMarks";
+import { RuntimeMark } from "../BrandMarks";
 import Segmented from "./Segmented";
 import { UsageForecastSection } from "./UsageForecast";
 import { useUsageForecast } from "./useUsageForecast";
@@ -49,7 +49,7 @@ import {
   type SummaryTotals,
 } from "./usage-derive";
 
-// The Usage page: what the three harnesses on this machine actually spent.
+// The Usage page: local agent usage and estimated cost.
 // The scan lives in the main process; this file is display only.
 //
 // Layout, top to bottom: a row of stat cards that answer the money and volume
@@ -78,22 +78,20 @@ const RECENT_SESSIONS_SHOWN = 12;
 const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   claude: "Claude Code",
   codex: "Codex",
-  cora: "Studio runs",
+  grok: "Grok",
+  pi: "Pi",
+  omp: "Oh My Pi",
+  antigravity: "Antigravity",
+  cora: "Cora",
 };
 
-/**
- * Provider identity colours.
- *
- * All three derive from theme tokens rather than fixed hexes, so the seven
- * bundled themes (four of them light) re-tint them for free. Cora takes the
- * house accent because it is Codara's own spend; Codex keeps the `--info` blue
- * the app already assigns it (see BrandMarks); Claude is `--warn` pulled toward
- * `--danger`, which lands on Anthropic's terracotta and, being off the pure
- * amber, does not read as a warning next to the other two.
- */
 const PROVIDER_COLOR: Record<UsageProviderKind, string> = {
   claude: "color-mix(in oklch, var(--warn) 75%, var(--danger))",
   codex: "var(--info)",
+  grok: "var(--agent-grok)",
+  pi: "var(--agent-pi)",
+  omp: "var(--agent-omp)",
+  antigravity: "var(--agent-antigravity)",
   cora: "var(--accent)",
 };
 
@@ -104,9 +102,7 @@ function ProviderMark({
   provider: UsageProviderKind;
   size?: number;
 }) {
-  if (provider === "claude") return <ClaudeMark size={size} />;
-  if (provider === "codex") return <CodexMark size={size} />;
-  return <SparkIcon size={size} />;
+  return provider === "cora" ? <SparkIcon size={size} /> : <RuntimeMark runtime={provider} size={size} />;
 }
 
 /**
@@ -375,7 +371,7 @@ export default function UsagePage({
                 : summary
                   ? ` · scanned ${formatUpdatedAt(summary.readAt)}`
                   : ""}
-              {totals.unpricedRecords > 0 ? " · some models are unpriced" : ""}
+              {totals.hasUnpriced ? " · some models are unpriced" : ""}
             </span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -1773,6 +1769,7 @@ function ProjectTable({ rows }: { rows: ProjectRow[] }) {
                       {row.project}
                     </span>
                   )}
+                  {row.unpriced && <UnpricedBadge />}
                 </span>
               </td>
               <td style={NUM_CELL}>{formatCount(row.sessions)}</td>
@@ -1874,6 +1871,7 @@ function SessionsTable({ rows }: { rows: UsageSessionRow[] }) {
                   >
                     {projectLabel(row.project)}
                   </span>
+                  {row.hasUnpriced && <UnpricedBadge />}
                 </span>
               </td>
               <td style={{ ...CELL, ...MONO, color: "var(--ink-dim)" }}>
@@ -1961,6 +1959,7 @@ function SourcesFooter({ summary }: { summary: UsageSummary }) {
               {source.scannedFiles === 1 ? "file" : "files"} ·{" "}
               {formatCount(source.distinctSessions)}{" "}
               {source.distinctSessions === 1 ? "session" : "sessions"}
+              {source.message ? ` · ${source.message}` : ""}
             </span>
           ) : (
             <span
@@ -1977,8 +1976,7 @@ function SourcesFooter({ summary }: { summary: UsageSummary }) {
       <span style={{ ...MONO, fontSize: 10, color: "var(--muted)" }}>
         Scanned in {(summary.scanDurationMs / 1000).toFixed(1)}s · managed
         accounts link their transcripts into the personal home, so each session
-        is counted once · Grok sessions are not counted: their transcripts
-        record no token usage
+        is counted once
       </span>
     </section>
   );
@@ -2095,7 +2093,7 @@ function Legend() {
 function UnpricedBadge() {
   return (
     <span
-      title="This model is not in Codara's rate table, so its calls contribute no cost."
+      title="Some calls here used a model with no known price, so they contribute no cost."
       style={{
         ...LABEL,
         fontSize: 9,

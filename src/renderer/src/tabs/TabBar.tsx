@@ -133,6 +133,7 @@ export interface TabGroupActions {
   recolor: (groupId: string, color: TabGroupColor) => void;
   toggleCollapsed: (groupId: string) => void;
   ungroup: (groupId: string) => void;
+  closeFinished: (groupId: string) => void;
   // Closes the group's tabs in this strip.
   close: (groupId: string) => void;
 }
@@ -1029,6 +1030,7 @@ function TabBar({
             onRename={(name) => groupActions.rename(group.id, name)}
             onRecolor={(color) => groupActions.recolor(group.id, color)}
             onUngroup={() => groupActions.ungroup(group.id)}
+            onCloseFinished={() => groupActions.closeFinished(group.id)}
             onCloseGroup={() => groupActions.close(group.id)}
             onDismiss={closeGroupMenu}
           />
@@ -1773,6 +1775,7 @@ function TabGroupMenu({
   onRename,
   onRecolor,
   onUngroup,
+  onCloseFinished,
   onCloseGroup,
   onDismiss,
 }: {
@@ -1784,6 +1787,7 @@ function TabGroupMenu({
   onRename: (name: string) => void;
   onRecolor: (color: TabGroupColor) => void;
   onUngroup: () => void;
+  onCloseFinished: () => void;
   onCloseGroup: () => void;
   onDismiss: (returnFocus: boolean) => void;
 }) {
@@ -1896,6 +1900,15 @@ function TabGroupMenu({
           onDismiss(false);
         }}
       />
+      {terminalCount > 0 && (
+        <PickerItem
+          label="Close finished agent tabs"
+          onClick={() => {
+            onCloseFinished();
+            onDismiss(false);
+          }}
+        />
+      )}
       <PickerItem
         label={confirmClose ? `Close group and ${terminalsLabel}` : "Close group"}
         danger={confirmClose}
