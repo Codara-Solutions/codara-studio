@@ -115,14 +115,22 @@ async function main() {
     const long = Array.from({ length: 20 }, (_, i) => said(i % 2 ? "assistant" : "user", "Message " + i + "\n\nmore\n\nmore"));
     await call("mount", { paneId: "reader" }, live("old", 1, long));
     await page.getByText("Message 19").waitFor();
-    await page.locator(".pane-chat-log").evaluate(log => { log.scrollTop = 40; });
+    // The last message can render before the resize observer scrolls to it.
+    await page.waitForFunction(() => {
+      const log = document.querySelector(".pane-chat-log");
+      return log.scrollTop > 40 && Math.abs(log.scrollHeight - log.clientHeight - log.scrollTop) <= 1;
+    });
+    const log = page.locator(".pane-chat-log");
+    await log.hover();
+    await page.mouse.wheel(0, 40 - await log.evaluate(el => el.scrollTop));
+    await page.waitForFunction(() => document.querySelector(".pane-chat-log").scrollTop === 40);
     const latest = page.getByRole("button", { name: "↓ Latest" });
     await latest.waitFor();
     await call("show", { visible: false }, live("old", 1, long));
     await call("show", { asleep: true }, live("old", 1, long));
     await call("show", { visible: true }, { ...gone, revision: 2, reuse: { start: 0, count: 20 }, messages: [said("assistant", "Last words")] });
     await page.getByText("Last words").waitFor();
-    assert.equal(await page.locator(".pane-chat-log").evaluate(log => log.scrollTop), 40, "a last turn does not move the reader");
+    assert.equal(await log.evaluate(el => el.scrollTop), 40, "a last turn does not move the reader");
     assert.ok(await latest.isVisible());
     console.log("Chat keeps focus, history and reading place across a sleep and a wake");
   } finally {

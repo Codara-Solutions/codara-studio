@@ -778,7 +778,10 @@ run of adjacent tabs the user can collapse. A name already used there, in any
 case and ignoring extra spaces, joins that group; a new name starts one with
 the next free color. Names are cut to 48 characters, and a number (as
 `cora tool` sends `--group 2024`) is read as its digits. Without `group` a tab
-opens as before. The tab never takes focus and never lands in another
+opens loose, except a session's (`codara_session_start`): it joins the group
+of its caller's tab when it opens in the same workspace, else the one group
+the caller already gave its other tabs there. With no such group, or several,
+it opens loose too, and a blank `group` asks for that. The tab never takes focus and never lands in another
 workspace, and the result names the group it joined. An agent passes the same
 short name for the tabs and terminals of one task, so they stay together.
 Groups are the user's too: they can rename, recolor, ungroup or close them, and
