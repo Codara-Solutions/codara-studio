@@ -4,7 +4,7 @@
 // only place the app is wired in. The renderer side is
 // window.spark.worktreeCleanup (src/preload/areas/worktree-cleanup.ts).
 
-import { app, BrowserWindow } from "electron";
+import { app, BrowserWindow, net } from "electron";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ import type {
   WorktreeCleanupRemoveRequest,
   WorktreeCleanupScan,
   WorktreeRailCleanupRequest,
+  WorktreeRailCleanupResult,
   WorktreeSizeEvent,
 } from "@shared/worktree-cleanup";
 import type {
@@ -25,6 +26,7 @@ import { terminalAgentLastTurnAt } from "../terminal-agent-notify";
 import { agentTurnIn } from "./agent-turns";
 import { codaraHome } from "../codara-home";
 import { E2E_BACKGROUND } from "../e2e-background";
+import { logMain } from "../file-log";
 import type { IpcHandle } from "../ipc";
 import { getTrustedMainWindow } from "../main-window-trust";
 import { isProtectedCliPath, protectedCliPaths } from "../outside-write-guard";
@@ -38,6 +40,7 @@ import { worktreeSetupService } from "../worktree-setup";
 import { publishState } from "../workspace-state-publish";
 import type { AgentCleanupDeps, ApprovalAsker } from "./agent-tool";
 import { pruneWorktreeArchive, worktreeArchiveRoot } from "./archive";
+import { startAutoSweep } from "./auto-sweep";
 import type { RepoPullRequests, WorktreeCleanupDeps } from "./inspect";
 import { systemLeftovers } from "./leftovers";
 import { pullRequestReader, readRepoPullRequests } from "./pull-request-reads";
@@ -174,6 +177,50 @@ async function autoRemoveMergedOptions(): Promise<AutoRemoveMergedOptions> {
   };
 }
 
+async function railCleanUp(request: WorktreeRailCleanupRequest): Promise<WorktreeRailCleanupResult> {
+  const { store: cache, measurer: queue } = await sizes();
+  // As for the screen's removal, unless only missing folders can go: "auto"
+  // never removes a folder that is there, so it leaves measuring alone.
+  if (request?.mode !== "auto") {
+    queue.cancel();
+    await queue.settled(5_000);
+  }
+  const { cleanUpRailWorkspace } = await import("./rail");
+  return cleanUpRailWorkspace(deps(await gitCacheInvalidator()), request, {
+    sizeOf: (id) => cache.get(id),
+    forgetSize: (id) => cache.delete(id),
+    autoRemoveMerged: await autoRemoveMergedOptions(),
+  });
+}
+
+function startMergedWorktreeSweep(): void {
+  // A test launch starts it only for the spec that times it.
+  const testMs = e2eOverrideMs("CODARA_E2E_WORKTREE_SWEEP_MS");
+  if (testMs === undefined && (E2E_BACKGROUND || process.env.SPARK_E2E_BACKGROUND !== undefined)) return;
+  startAutoSweep(
+    {
+      enabled: async () => (await autoRemoveMergedOptions()).enabled,
+      online: () => net.isOnline(),
+      codaraHome,
+      loadState,
+      overview: async (projects) => {
+        const { railWorktreeOverview } = await import("./rail");
+        return railWorktreeOverview(deps(await gitCacheInvalidator()), {
+          external: false,
+          autoRemoveMerged: await autoRemoveMergedOptions(),
+          projects,
+        });
+      },
+      held: async (workspaceId, paths) => (await deps(() => undefined).workspaceHeld?.(workspaceId, [...paths])) ?? null,
+      cleanUp: (workspaceId) => railCleanUp({ workspaceId, mode: "auto-merged" }),
+      onRemoved: (results) => broadcast("worktreeCleanup:autoRemoved", results),
+      now: () => Date.now(),
+    },
+    (line) => logMain("worktree-cleanup", line),
+    testMs === undefined ? {} : { firstMs: testMs, everyMs: testMs },
+  );
+}
+
 function stringList(value: unknown): string[] | null {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : null;
 }
@@ -185,6 +232,7 @@ export function registerWorktreeCleanupIpc(handle: IpcHandle): void {
   setTimeout(() => {
     void pruneWorktreeArchive(worktreeArchiveRoot(codaraHome()), new Date()).catch(() => undefined);
   }, 60_000).unref();
+  startMergedWorktreeSweep();
   handle("worktreeCleanup:scan", async (): Promise<WorktreeCleanupScan> => {
     const { store: cache } = await sizes();
     const { scanWorktreeCleanup } = await import("./scan");
@@ -250,22 +298,7 @@ export function registerWorktreeCleanupIpc(handle: IpcHandle): void {
     });
   });
 
-  handle("worktreeCleanup:railCleanUp", async (_event, request: WorktreeRailCleanupRequest) => {
-    const { store: cache, measurer: queue } = await sizes();
-    // As for the screen's removal, unless only missing folders can go: "auto"
-    // never removes a folder that is there, so it leaves measuring alone.
-    if (request?.mode !== "auto") {
-      queue.cancel();
-      await queue.settled(5_000);
-    }
-    const { cleanUpRailWorkspace } = await import("./rail");
-    const result = await cleanUpRailWorkspace(deps(await gitCacheInvalidator()), request, {
-      sizeOf: (id) => cache.get(id),
-      forgetSize: (id) => cache.delete(id),
-      autoRemoveMerged: await autoRemoveMergedOptions(),
-    });
-    return result;
-  });
+  handle("worktreeCleanup:railCleanUp", (_event, request: WorktreeRailCleanupRequest) => railCleanUp(request));
 
   // The approval dialog's answer. Resolves with what the removal did, so the
   // dialog can show it; null when the request is no longer waited for.

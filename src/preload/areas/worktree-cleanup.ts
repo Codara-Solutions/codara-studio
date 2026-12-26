@@ -39,6 +39,8 @@ export const worktreeCleanupApi = {
   /** Clean up one copy-branch workspace from its rail row. */
   railCleanUp: (request: WorktreeRailCleanupRequest): Promise<WorktreeRailCleanupResult> =>
     ipcRenderer.invoke("worktreeCleanup:railCleanUp", request),
+  /** Merged worktrees main removed with no request from the rail (auto-sweep.ts), once per pass. */
+  onAutoRemoved: subscribe<WorktreeRailCleanupResult[]>("worktreeCleanup:autoRemoved"),
   onSize: subscribe<WorktreeSizeEvent>("worktreeCleanup:size"),
   /** An agent asks to remove worktrees (codara_worktree_cleanup); the user answers in the approval dialog. */
   onApproval: subscribe<WorktreeCleanupApprovalRequest>("worktreeCleanup:approval"),

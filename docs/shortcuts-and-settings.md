@@ -1295,6 +1295,12 @@ on its own once what held it is gone. It never forces, and the last commit stays
 recoverable under `refs/codara/removed-worktrees/` for 30 days. Windows offers
 no process scan, so there it stays a click.
 
+The rail looks for these while the window is focused. Every 15 minutes Codara
+also looks by itself, window focused or not, so a pull request merged while
+you were elsewhere does not leave its worktree behind. That pass takes only
+worktrees an agent made inside `~/.codarastudio/worktrees/`, under the same
+conditions and the same setting; one you made waits for the rail.
+
 A workspace whose folder is gone is struck through and reads **Folder gone**.
 Hovering it shows **×** (**Remove from rail** in its menu), which drops the
 row and git's record of the worktree; for a worktree it deletes the branch
