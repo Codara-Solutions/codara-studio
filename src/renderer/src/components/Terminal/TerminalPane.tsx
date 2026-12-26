@@ -1,4 +1,5 @@
 import { TerminalAnswers } from "./InlineAnswer";
+import { isRemotePath } from "@shared/remote";
 import type { SearchAddon } from "@xterm/addon-search";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type {
@@ -33,12 +34,15 @@ export interface TerminalPaneHandle {
 
 interface Props {
   sessionId: string;
+  workspaceId?: string;
   shell: ShellInfo;
   visible: boolean;
+  chatVisible?: boolean;
   scrollbackLineLimit: number;
   initialCwd?: string;
   initialCommand?: string;
   machineAttachment?: import("@shared/machines").MachineAttachment;
+  guestSession?: string;
   extraEnv?: Record<string, string>;
   // Mirror-pane mode. When true the xterm attaches to the PTY's data stream
   // (so output renders) but the pane does NOT forward keystrokes or send
@@ -120,12 +124,15 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
   function TerminalPane(
     {
       sessionId,
+      workspaceId,
       shell,
       visible,
+      chatVisible,
       scrollbackLineLimit,
       initialCwd,
       initialCommand,
       machineAttachment,
+      guestSession,
       extraEnv,
       readOnly,
       inputBlocked,
@@ -166,12 +173,15 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
     const session = useTerminalSession({
       container: containerRef,
       visible,
+      chatVisible,
       sessionId,
+      workspaceId,
       shell,
       scrollbackLineLimit,
       initialCwd,
       initialCommand,
       machineAttachment,
+      guestSession,
       extraEnv,
       readOnly,
       inputBlocked,
@@ -234,10 +244,11 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
       () => ({
         write: (data: string) => session.write(data),
         focus: () => session.focus(),
-        getBuffer: (max?: number) => session.getBuffer(max),
+        // TerminalStack uses this for both periodic and quit-time layout snapshots.
+        getBuffer: (max?: number) => isRemotePath(initialCwd) ? null : session.getBuffer(max),
         getSelection: () => session.getSelection(),
       }),
-      [session],
+      [session, initialCwd],
     );
 
     return (

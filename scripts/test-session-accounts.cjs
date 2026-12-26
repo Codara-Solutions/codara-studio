@@ -343,6 +343,13 @@ async function testAutomatic({ fixture, home, guard, id, cwd, entry, env, piLogi
     assert.equal(slot.access, "");
     assert.equal(slot.refresh, "");
     assert.deepEqual(JSON.parse(await fs.readFile(path.join(agent, "auth.json"), "utf8")), personalAuth);
+    // The launch above put the Studio account ahead of the personal Pi login.
+    for (const page of ["README.md", "docs/accounts.md"]) {
+      const text = (await fs.readFile(path.join(__dirname, "..", page), "utf8")).replace(/\s+/g, " ");
+      assert.match(text, /On macOS and Linux[^.]*follow[^.]*by default/, `${page} states the default Pi sign-in`);
+      assert.match(text, /\*\*Pi providers only\*\*/, `${page} names the setting that keeps Pi's own sign-ins`);
+      assert.doesNotMatch(text, /Pi keeps using its own sign-ins|Pi's own login[^.]*take priority/, page);
+    }
   } finally {
     await live.release?.();
   }

@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+// test-runner: heavy (launches Chromium through Playwright)
+"use strict";
+
+// The real PaneChat across a sleep and a wake: who holds the keyboard, what a
+// sleeping pane without a transcript says, and where a reader is left.
+
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const esbuild = require("esbuild");
+const { chromium } = require("@playwright/test");
+
+const HARNESS = `
+  import { createRoot } from "react-dom/client";
+  import { flushSync } from "react-dom";
+  import "./components/Terminal/pane-chat.css";
+  import PaneChat from "./components/Terminal/PaneChat";
+  let root;
+  let props;
+  window.show = change => {
+    const { asleep, ...rest } = props = { ...props, ...change };
+    flushSync(() => root.render(<PaneChat {...rest} sleepCard={asleep ? <button>Resume</button> : undefined}
+      onUserInput={() => {}} onPaneAgentView={() => {
+        window.show({ open: false, visible: false });
+        // The terminal decides here, before the browser blurs a hidden field.
+        window.focusAtHandoff = document.activeElement.tagName;
+      }} />));
+  };
+  window.mount = change => {
+    root?.unmount();
+    root = createRoot(document.querySelector("main"));
+    window.requests = [];
+    window.focusAtHandoff = null;
+    props = { paneId: "a", runtime: "claude", sessionId: "a", cwd: "/repo", open: true, visible: true, active: true };
+    window.show(change);
+  };
+`;
+
+const said = (role, text) => ({ role, text, at: 1 });
+const live = (identity, revision, messages) => ({ identity, state: "idle", refusal: null, activity: null, revision, messages });
+const gone = { identity: null, state: "done", refusal: "gone", activity: null };
+
+async function main() {
+  const { outputFiles } = await esbuild.build({
+    stdin: { loader: "tsx", resolveDir: path.resolve(__dirname, "../src/renderer/src"), contents: HARNESS },
+    define: { "process.env.NODE_ENV": '"production"' },
+    alias: { "@shared": path.resolve(__dirname, "../src/shared") },
+    external: ["./RecordedDiff", "mermaid"], loader: { ".svg": "dataurl", ".woff2": "dataurl", ".woff": "dataurl" },
+    jsx: "automatic", bundle: true, minify: true, write: false, outfile: "pane.js",
+  });
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 700, height: 500 } });
+    page.setDefaultTimeout(5000);
+    await page.setContent('<!DOCTYPE html><style>main { position: relative; height: 400px }</style><input id="other"><main></main>');
+    await page.evaluate(() => {
+      window.spark = {
+        paneChat: {
+          read: async request => { window.requests.push(request); return window.reply; },
+          act: async () => null, info: async () => null, tasks: async () => [], discover: async () => [],
+        },
+      };
+    });
+    await page.addStyleTag({ content: outputFiles.find(file => file.path.endsWith(".css")).text });
+    await page.addScriptTag({ content: outputFiles.find(file => file.path.endsWith(".js")).text });
+    const call = (name, change, reply) => page.evaluate(([name, change, reply]) => {
+      window.reply = reply;
+      window[name](change);
+    }, [name, change, reply]);
+    const composer = page.locator("[data-pane-chat-composer]");
+    const focused = () => page.evaluate(() => document.activeElement.id || document.activeElement.tagName);
+    const hello = [said("user", "hello")];
+
+    await call("mount", { paneId: "handoff", asleep: true }, { ...gone, revision: 1, messages: hello });
+    await page.getByText("hello").waitFor();
+    assert.equal(await composer.count(), 0);
+    await page.getByRole("button", { name: "Resume" }).focus();
+    await call("show", { asleep: false }, live("new", 1, hello));
+    assert.equal(await focused(), "TEXTAREA", "a wake hands the keyboard to the draft");
+    await composer.fill("/status");
+    await page.locator('.pane-chat-editor button[aria-label="Choose command"]:enabled, .pane-chat-editor button[aria-label="Run in Terminal"]:enabled').first().waitFor();
+    await composer.press("Enter");
+    await page.waitForFunction(() => window.focusAtHandoff);
+    assert.equal(await page.evaluate(() => window.focusAtHandoff), "BODY", "a command leaves no focused editor to hold the terminal back");
+
+    await call("mount", { paneId: "moved", asleep: true }, { ...gone, revision: 1, messages: hello });
+    await page.locator("#other").focus();
+    await call("show", { asleep: false }, live("new", 1, hello));
+    await composer.waitFor();
+    assert.equal(await focused(), "other", "a late wake leaves the keyboard where the user moved it");
+    await call("show", { visible: false }, live("new", 1, hello));
+    await call("show", { visible: true }, live("new", 1, hello));
+    assert.equal(await focused(), "TEXTAREA", "opening Chat still focuses its draft");
+
+    await call("mount", { paneId: "inside", asleep: true }, { ...gone, revision: 1, messages: hello });
+    await page.locator(".pane-chat").evaluate(chat => {
+      const field = document.createElement("input");
+      field.type = "number";
+      field.id = "answer-control";
+      chat.append(field);
+      field.focus();
+    });
+    await call("show", { asleep: false }, live("new", 1, hello));
+    await composer.waitFor();
+    assert.equal(await focused(), "answer-control", "a wake respects an input inside the same Chat");
+
+    await call("mount", { paneId: "empty", runtime: "grok", sessionCwd: "/repo/started-here", asleep: true },
+      { ...gone, revision: 0, messages: [] });
+    await page.getByText("Open Terminal to see this session’s output.").waitFor();
+    assert.equal(await page.evaluate(() => window.requests[0].savedCwd), "/repo/started-here");
+    await call("show", { asleep: false }, live("new", 0, []));
+    await page.getByText("Send a message to continue this session.").waitFor();
+    assert.equal(await page.evaluate(() => window.requests.at(-1).savedCwd), undefined, "an awake pane is asked for its own folder");
+
+    const long = Array.from({ length: 20 }, (_, i) => said(i % 2 ? "assistant" : "user", "Message " + i + "\n\nmore\n\nmore"));
+    await call("mount", { paneId: "reader" }, live("old", 1, long));
+    await page.getByText("Message 19").waitFor();
+    await page.locator(".pane-chat-log").evaluate(log => { log.scrollTop = 40; });
+    const latest = page.getByRole("button", { name: "↓ Latest" });
+    await latest.waitFor();
+    await call("show", { visible: false }, live("old", 1, long));
+    await call("show", { asleep: true }, live("old", 1, long));
+    await call("show", { visible: true }, { ...gone, revision: 2, reuse: { start: 0, count: 20 }, messages: [said("assistant", "Last words")] });
+    await page.getByText("Last words").waitFor();
+    assert.equal(await page.locator(".pane-chat-log").evaluate(log => log.scrollTop), 40, "a last turn does not move the reader");
+    assert.ok(await latest.isVisible());
+    console.log("Chat keeps focus, history and reading place across a sleep and a wake");
+  } finally {
+    await browser.close();
+  }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

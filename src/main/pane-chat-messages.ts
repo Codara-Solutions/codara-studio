@@ -382,13 +382,13 @@ export async function readPaneTranscript(path: string, runtime: FileRuntime, ses
   return (await readSnapshot(path, runtime, sessionId))?.messages ?? [];
 }
 
-export async function livePath(paneId: string, runtime: FileRuntime, id: string): Promise<string | null> {
+export async function livePath(paneId: string, runtime: FileRuntime, id: string, savedCwd?: string): Promise<string | null> {
   if (!isSafeSessionId(id)) return null;
   const record = latestSessionStart(paneId);
   let candidate: string | null = null;
   if (runtime === "grok" || (runtime === "pi" || runtime === "omp") && record?.runtime !== runtime) {
     const { sessionCwd } = await import("./pty-manager");
-    const cwd = sessionCwd(paneId);
+    const cwd = sessionCwd(paneId) ?? savedCwd;
     if (!cwd) return null;
     if (runtime === "grok") {
       const { resolveGrokSessionGroupDir } = await import("./orchestration/grok-sessions");
@@ -418,10 +418,10 @@ export async function livePath(paneId: string, runtime: FileRuntime, id: string)
 }
 
 export async function paneTranscript(
-  paneId: string, runtime: PublicAgentRuntime, sessionId: string, focused = false,
+  paneId: string, runtime: PublicAgentRuntime, sessionId: string, focused = false, savedCwd?: string,
 ): Promise<PaneTranscript | null> {
   if (runtime === "antigravity" || !isSafeSessionId(sessionId)) return null;
-  const path = await livePath(paneId, runtime, sessionId).catch(() => null);
+  const path = await livePath(paneId, runtime, sessionId, savedCwd).catch(() => null);
   return path ? readSnapshot(path, runtime, sessionId, focused).catch(() => null) : null;
 }
 

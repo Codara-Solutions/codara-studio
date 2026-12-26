@@ -58,8 +58,9 @@ export default function SavedTerminalOutputRow() {
       title="Clear saved terminal output"
       desc={
         <>
-          Codara keeps what your terminals printed, secrets included, on this computer for up to 30 days and up to 64 MB,
-          so panes can show it after a restart. Clearing deletes it all now.{" "}
+          Codara keeps what your local terminals printed, secrets included, on this computer for up to 30 days and up to
+          64 MB, so panes can show it after a restart. Clearing deletes it all now. History saved on an SSH host is not
+          counted or cleared here: delete ~/.codara-terminal-history on that host.{" "}
           <span data-testid="saved-terminal-output-usage">
             {failed ? "Could not clear it. Try again." : describeSavedOutput(usage)}
           </span>

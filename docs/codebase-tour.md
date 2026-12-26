@@ -498,9 +498,21 @@ elsewhere" and cannot be stopped; the kill command checks again on the
 machine. **Add a machine** reuses the SSH manager's host form, which also
 takes `user@host:port` (port 1 to 65535).
 
+- **SSH manager.** `components/remote/SshManagerDialog.tsx` lists the same
+  hosts. Hosts from `~/.ssh/config` can be edited and removed in Studio only:
+  `ssh-hosts.ts` keeps the changed address, user, port or key, and whether the
+  host is hidden, in `spark-ssh-config-edits.json` and never writes the SSH
+  config. An edit applies like an ssh command-line option, so the proxy, host
+  key alias and known-hosts settings still come from the file. A hidden host
+  leaves the lists but still resolves for workspaces already on it, and the
+  machines snapshot marks it `hidden` so that only new destinations skip it.
+  An open connection keeps its settings; the next one uses the edit, and a new
+  address, port or user forgets the saved password (`applyHostEdit` in
+  `connections.ts`). Removing a host closes its connection and forgets the
+  password too (`forgetHost`).
 - **Numbers.** `machines.ts` builds the rows; it probes a host only while it
   is connected, never connecting one itself, and reuses a reading younger
-  than 4 seconds. The probe (`machine-probe.ts`) is one `sh -lc` exec with
+  than 4 seconds, never one from an earlier connection. The probe (`machine-probe.ts`) is one `sh -lc` exec with
   marked sections. Inside a container `/proc` describes the host, so
   cgroup v2's `cpu.max` and `memory.max` win when set, and CPU share comes
   from `cpu.stat` usage over wall time. This computer reads Node's `os`.
@@ -702,6 +714,7 @@ Debugging:
 | Detecting an agent's state in a pane | `src/shared/agent-patterns.ts` | `src/main/terminal-agent-notify.ts`, `src/main/agent-background-work.ts` (work still running after a turn); `test-agent-patterns`, `test-terminal-agent-notify`, `test-agent-background-work` |
 | Notifications | `src/main/notify/policy.ts` (whether to deliver) | `deliver.ts`; `src/renderer/src/notifications/` |
 | Agent session search (the session picker) | `src/main/session-search/session-index.ts` (the index, no Electron) | `transcript-parsers.ts`, `session-index-worker.ts` (its thread), `service.ts` (pacing, IPC, the agent tool); `components/session-search/`; `test-session-search`, `test-session-search-kept`, `tests/e2e/session-search.spec.ts`; [agent-session-search.md](./agent-session-search.md) |
+| Past sessions of an SSH workspace (Start a session) | `src/main/remote/guest-sessions.ts` (routing, checks, single-use resume and delete tickets) | `guest-session-probe.ts` (guest-side search and transcript removal), `components/session-search/GuestSessionHistory.tsx`. Nothing is indexed or saved on this computer. See `test-guest-sessions`, `test-guest-session-history-ui`, `tests/e2e/remote-agent.spec.ts` |
 | A session one agent starts for another (`codara_session_*`) | `src/shared/agent-sessions.ts` (its status) | `src/main/agent-sessions.ts` (records, the brief file, the launch command), `handleSessionStart` in `agent-socket.ts`; `test-agent-sessions`, `tests/e2e/agent-sessions.spec.ts` |
 | The rail's Agents view | `src/shared/agent-board.ts` (which group a card lands in) | `components/agent-board/`; `src/main/agent-board.ts` and `terminalAgentActivitySnapshot` in `terminal-agent-notify.ts`; `test-agent-board`, `tests/e2e/agent-board.spec.ts` |
 | A workspace's status line and its agent lines in the rail | `src/shared/agent-status.ts` (each agent's state, the summary line) | `components/workspace-status/WorkspaceAgentsLine.tsx`, `agentLinesStore.ts`; `src/main/workspace-status/agent-notes.ts` and `preview-tools/workspace-status.ts` (the note an agent writes); `test-agent-status`, `test-workspace-status` |

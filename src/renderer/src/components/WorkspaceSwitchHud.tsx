@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Workspace } from "@shared/types";
-import { WorkspaceIconGlyph } from "./workspace-icons";
+import { WorkspaceIconGlyph, workspaceIconId } from "./workspace-icons";
 
 // The one-second "you just switched to …" pill that drops in under the title
 // bar on every workspace change. It exists so a glance confirms where the next
@@ -53,7 +53,7 @@ export default function WorkspaceSwitchHud({
       style={{ ["--hud-accent" as string]: accent }}
     >
       <span className="spark-workspace-switch-hud__tile">
-        <WorkspaceIconGlyph icon={shown.workspace.icon} size={16} />
+        <WorkspaceIconGlyph icon={workspaceIconId(shown.workspace)} size={16} />
       </span>
       <span className="spark-workspace-switch-hud__text">
         <span className="spark-workspace-switch-hud__name">{shown.workspace.name}</span>

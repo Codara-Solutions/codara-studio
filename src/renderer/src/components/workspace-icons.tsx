@@ -4,6 +4,8 @@
 // on `Workspace.icon`; renaming one here would silently reset every workspace
 // that chose it, so treat ids as persisted API.
 
+export { workspaceIconId } from "./workspace-icon-id";
+
 export type WorkspaceIconCategory =
   | "dev"
   | "cloud"

@@ -49,7 +49,7 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined || key.startsWith("SPARK_PERSONAL_")) continue;
-    if (!["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"].includes(key)) env[key] = value;
+    if (!["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "PI_CONFIG_DIR", "PI_PROFILE", "OMP_PROFILE"].includes(key)) env[key] = value;
   }
   const app = await electron.launch({
     args: ["."],
@@ -109,6 +109,8 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     await page.screenshot({ path: testInfo.outputPath("add-server-tested.png") });
     await footer.getByRole("button", { name: "Add server" }).click();
 
+    const showActions = (name: string) => dialog.getByRole("button", { name: `Actions for ${name}`, exact: true }).click();
+    await showActions("tickets");
     await expect(dialog.getByRole("button", { name: "Test the connection to tickets" })).toBeVisible({ timeout: 20_000 });
     await expect(dialog.getByRole("switch", { name: /use tickets$/ })).toHaveCount(0);
     await expect(dialog.getByText("Always on", { exact: true })).toHaveCount(0);
@@ -141,7 +143,7 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     const pi = join(home, "integrations", "pi", "mcp-servers.json");
     const antigravity = join(userHome, ".gemini", "config", "mcp_config.json");
     const addTo = (label: string) => dialog.getByRole("button", { name: `Add tickets to ${label}`, exact: true });
-    for (const label of ["the Claude CLI", "the Codex CLI", "Grok Build", "Pi", "Antigravity"]) {
+    for (const label of ["the Claude CLI", "the Codex CLI", "Grok Build", "Pi", "Oh My Pi", "Antigravity"]) {
       await expect(addTo(label)).toBeEnabled();
     }
     await addTo("Pi").click();
@@ -158,6 +160,38 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     expect(JSON.parse(await readFile(antigravity, "utf8")).mcpServers.tickets).toBeUndefined();
     await expect(dialog.getByText("Pi: set up", { exact: true })).toHaveCount(1);
     expect(JSON.parse(await readFile(pi, "utf8")).mcpServers.tickets.command).toBe(process.execPath);
+
+    // ── Oh My Pi: add, then test, edit and remove a server only it has ────
+    const omp = join(userHome, ".pi", "agent", "mcp.json");
+    const ompServers = async () => JSON.parse(await readFile(omp, "utf8")).mcpServers;
+    await addTo("Oh My Pi").click();
+    await expect(dialog.getByText("Oh My Pi: set up", { exact: true })).toHaveCount(1);
+    expect((await ompServers()).tickets).toEqual({ type: "stdio", command: process.execPath, args: [fixture] });
+    await dialog.getByRole("button", { name: "Close", exact: true }).first().click();
+    await writeFile(omp, JSON.stringify({
+      mcpServers: { ...(await ompServers()), desk: { command: process.execPath, args: [fixture], timeout: 4321 } },
+      disabledServers: ["elsewhere"],
+    }));
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    await page.getByRole("dialog", { name: "New session" }).getByRole("button", { name: "MCP & skills" }).click();
+    await showActions("desk");
+    await dialog.getByRole("button", { name: "Test the connection to desk" }).click();
+    await expect(dialog.getByText("lookup_ticket", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await dialog.getByRole("button", { name: "Edit desk" }).click();
+    await expect(dialog.getByText("Saving keeps these other settings: timeout.", { exact: true })).toBeVisible();
+    await dialog.getByPlaceholder("my-server").fill("help-desk");
+    await page.screenshot({ path: testInfo.outputPath("omp-edit-form.png") });
+    await footer.getByRole("button", { name: /^Save/ }).click();
+    await showActions("help-desk");
+    await expect(dialog.getByRole("button", { name: "Edit help-desk" })).toBeVisible();
+    expect((await ompServers())["help-desk"]).toEqual({ type: "stdio", command: process.execPath, args: [fixture], timeout: 4321 });
+    await page.screenshot({ path: testInfo.outputPath("omp-listed.png") });
+    const remove = dialog.getByRole("button", { name: "Remove help-desk" });
+    await remove.click();
+    await remove.click();
+    await expect(dialog.getByRole("button", { name: "Actions for help-desk" })).toHaveCount(0);
+    expect(Object.keys(await ompServers())).toEqual(["tickets"]);
+    expect(JSON.parse(await readFile(omp, "utf8")).disabledServers).toEqual(["elsewhere"]);
     expect(await assignments()).toEqual(before);
   } finally {
     await app.close();

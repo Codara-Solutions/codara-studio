@@ -3,7 +3,7 @@ import type { SshKeyInfo } from "@shared/ssh-keys";
 
 // Electron wraps errors thrown in ipcMain handlers with a noisy prefix; strip
 // it so the user sees the handler's actual message.
-function ipcErrorText(err: unknown): string {
+export function ipcErrorText(err: unknown): string {
   return String(err)
     .replace(/^Error invoking remote method '[^']+': /, "")
     .replace(/^Error:\s*/, "");

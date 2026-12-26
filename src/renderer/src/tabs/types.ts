@@ -218,6 +218,9 @@ export interface TerminalLeaf {
   // any later re-mount (the PTY persists across remounts, so the command
   // should only fire once per session).
   autorun?: string;
+  // Single-use ticket for a past session on the SSH guest. Main holds what it
+  // opens, so the layout never learns the session and never saves the ticket.
+  guestSession?: string;
   // Durable Claude/Codex session pointer for an agent running in this pane.
   // Cold hydration validates it and marks an active session as eligible for the
   // opt-in resume-on-launch flow; the preference is checked before any command

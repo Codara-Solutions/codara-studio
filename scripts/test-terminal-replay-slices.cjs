@@ -21,6 +21,11 @@
 // another writeSlices.ts (the one at 90781d8b, which handed the queued bytes
 // to the next mount instead, fails Sol's round-3 cases).
 //
+// Part 3 fills the backlog with many tiny chunks under a cap of a few hundred
+// bytes: after every chunk main holds exactly the bytes a plain array trimmed
+// from the front would, through each path that trims, reads or resets it, and
+// trimming moves no array.
+//
 //   node scripts/test-terminal-replay-slices.cjs
 
 const assert = require("node:assert/strict");
@@ -36,6 +41,7 @@ const MB = 1024 * 1024;
 const TERMINAL_DIR = path.join(__dirname, "..", "src", "renderer", "src", "components", "Terminal");
 const SLICES_TS = process.env.WRITE_SLICES_TS ? path.resolve(process.env.WRITE_SLICES_TS) : path.join(TERMINAL_DIR, "writeSlices.ts");
 const SESSION_TS = path.join(TERMINAL_DIR, "useTerminalSession.ts");
+const FIFO_TS = path.join(__dirname, "..", "src", "main", "chunk-fifo.ts");
 const PTY_TS = process.env.PTY_MANAGER_TS ? path.resolve(process.env.PTY_MANAGER_TS) : MODULE_TS;
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -539,6 +545,259 @@ async function part2() {
   console.log("PASS the pane drains first in its unmount; its snapshot holds the hidden-era bytes as before");
 }
 
+// --- Part 3: many tiny chunks under a small cap -----------------------------
+
+const SMALL_CAP = 300;
+
+// The same pty-manager with SMALL_CAP in place of the 16 MB backlog cap.
+const smallCapPlugin = {
+  name: "small-backlog-cap",
+  setup(build) {
+    build.onLoad({ filter: /pty-manager[^/\\]*\.ts$/ }, (args) => {
+      const source = fs.readFileSync(args.path, "utf8");
+      const cap = /const DETACHED_BACKLOG_BYTES = [^;]+;/;
+      assert.match(source, cap);
+      return { contents: source.replace(cap, `const DETACHED_BACKLOG_BYTES = ${SMALL_CAP};`), loader: "ts", resolveDir: path.dirname(args.path) };
+    });
+  },
+};
+
+// What the backlog must hold: the plain array, trimmed from the front.
+function trimmed(chunks, cap) {
+  const kept = [...chunks];
+  let bytes = kept.reduce((total, chunk) => total + chunk.length, 0);
+  while (kept.length > 1 && bytes - kept[0].length > cap) bytes -= kept.shift().length;
+  return kept;
+}
+
+// `count` chunks of 0 to 7 bytes, each byte telling where it belongs.
+function tinyChunks(count, label) {
+  let at = 0;
+  return Array.from({ length: count }, (_, index) => {
+    const size = (index * 5 + 3) % 8;
+    return Buffer.from(Array.from({ length: size }, () => label.charCodeAt(0) + (at++ % 26)));
+  });
+}
+
+// Runs `work` and returns how many times it called Array.prototype.shift.
+function countShifts(work) {
+  const shift = Array.prototype.shift;
+  let calls = 0;
+  Array.prototype.shift = function counted() {
+    calls += 1;
+    return shift.call(this);
+  };
+  try {
+    work();
+  } finally {
+    Array.prototype.shift = shift;
+  }
+  return calls;
+}
+
+function part3Fifo(ChunkFifo) {
+  const fifo = new ChunkFifo();
+  const chunks = tinyChunks(6000, "a");
+  let model = [];
+  let mostSlots = 0;
+  let compactions = 0;
+  let lastHead = 0;
+  const feed = (chunk, cap) => {
+    fifo.push(chunk);
+    fifo.trim(cap);
+    model = trimmed([...model, chunk], cap);
+    assert.equal(fifo.length, model.length);
+    assert.equal(fifo.byteLength, model.reduce((total, kept) => total + kept.length, 0));
+    if (fifo.head < lastHead) compactions += 1;
+    lastHead = fifo.head;
+    mostSlots = Math.max(mostSlots, fifo.chunks.length);
+    assert.ok(fifo.chunks.slice(0, fifo.head).every((slot) => slot === null), "a dropped chunk is released at once");
+  };
+  chunks.forEach((chunk, index) => {
+    feed(chunk, SMALL_CAP);
+    if (index % 97 === 0) sameBytes(`fifo after ${index + 1} chunks`, fifo.toBuffer(), Buffer.concat(model));
+  });
+  sameBytes("fifo after every chunk", fifo.toBuffer(), Buffer.concat(model));
+  assert.deepEqual(fifo.toArray(), model, "chunk boundaries and order are kept");
+  assert.ok(compactions >= 3, `dropped slots are compacted away (${compactions} times)`);
+  assert.ok(mostSlots < 1400, `the array stays bounded: ${mostSlots} slots for about ${model.length} live chunks`);
+
+  // The newest chunk stays however large it is, and comes back uncopied.
+  const large = Buffer.alloc(SMALL_CAP * 2, "L");
+  feed(large, SMALL_CAP);
+  assert.equal(fifo.length, 1);
+  assert.equal(fifo.toBuffer(), large);
+
+  // A copy handed out does not follow later pushes, and a clear empties all.
+  const copy = fifo.toArray();
+  feed(Buffer.from("next"), SMALL_CAP);
+  assert.deepEqual(copy, [large]);
+  fifo.clear();
+  assert.deepEqual([fifo.length, fifo.byteLength, fifo.toArray().length, fifo.toBuffer().length], [0, 0, 0, 0]);
+  model = [];
+  lastHead = 0;
+  feed(Buffer.from("again"), SMALL_CAP);
+  assert.equal(fifo.toBuffer().toString(), "again");
+
+  // With more live chunks than the minimum, a compaction waits until at least
+  // as many slots were dropped as it copies.
+  const wide = new ChunkFifo();
+  let copied = 0;
+  for (let index = 0, head = 0; index < 9000; index += 1) {
+    wide.push(Buffer.from("x"));
+    wide.trim(2000);
+    if (wide.head < head) copied += wide.length;
+    head = wide.head;
+  }
+  assert.equal(wide.byteLength, 2001, "one chunk of slop stays above the cap");
+  assert.ok(copied > 0 && copied <= 6999, `compactions copied ${copied} slots for 6,999 dropped chunks`);
+  console.log("PASS a backlog of tiny chunks: bytes, boundaries and order of a plain trimmed array, bounded slots");
+}
+
+async function part3Pty() {
+  const held = (id) => session(id).detachedBacklogBytes;
+  const size = (chunks) => chunks.reduce((total, chunk) => total + chunk.length, 0);
+
+  // Every read of the backlog while it is trimmed chunk by chunk.
+  {
+    const id = "s5-tiny";
+    const { win, handle } = await open(id);
+    const pane = win.mount();
+    await win.idle();
+    pane.hide();
+    await win.idle();
+    pane.received.length = 0;
+    const chunks = tinyChunks(3000, "A");
+    const shifts = countShifts(() => {
+      for (const chunk of chunks) handle.emit(chunk);
+    });
+    const kept = trimmed(chunks, SMALL_CAP);
+    assert.ok(kept.length < 200, "the cap dropped most of the output");
+    assert.equal(shifts, 0, "trimming the backlog shifts no array");
+    assert.equal(held(id), size(kept));
+    assert.equal(pty.resourceSnapshot().totals.detachedBacklogBytes, size(kept));
+    sameBytes("sleepOutput, all of it", pty.sleepOutput(id, MB).unsent, Buffer.concat(kept));
+    const newest = [];
+    for (let index = kept.length - 1; index >= 0 && size(newest) + kept[index].length <= 100; index -= 1) newest.unshift(kept[index]);
+    sameBytes("sleepOutput, bounded", pty.sleepOutput(id, 100).unsent, Buffer.concat(newest));
+    assert.equal(held(id), size(kept), "reading the backlog leaves it whole");
+    pane.resume();
+    await win.idle();
+    assert.equal(pane.received.length, 1, "the backlog comes back as one message");
+    sameBytes("resume after trimming", got(pane), Buffer.concat(kept));
+    assert.equal(held(id), 0);
+    handle.emit(Buffer.from("LIVE"));
+    await sleep(30);
+    await win.idle();
+    sameBytes("live output after the backlog", got(pane), Buffer.concat([...kept, Buffer.from("LIVE")]));
+    pane.hide();
+    await win.idle();
+    pane.resume();
+    await win.idle();
+    sameBytes("a second resume repeats nothing", got(pane), Buffer.concat([...kept, Buffer.from("LIVE")]));
+    pty.killImmediate(id);
+  }
+  console.log("PASS trimming tiny chunks shifts no array; snapshot, sleepOutput and resume give the newest bytes in order");
+
+  // pause() takes over what waited for the next flush, and trims it too.
+  {
+    const id = "s5-pending";
+    const { win, handle } = await open(id);
+    const pane = win.mount();
+    await win.idle();
+    pane.received.length = 0;
+    const pending = tinyChunks(400, "A");
+    const later = tinyChunks(40, "a");
+    const shifts = countShifts(() => {
+      for (const chunk of pending) handle.emit(chunk);
+      pty.pause(id);
+    });
+    assert.equal(shifts, 0, "the trim in pause shifts no array");
+    assert.equal(held(id), size(trimmed(pending, SMALL_CAP)));
+    for (const chunk of later) handle.emit(chunk);
+    pane.resume();
+    await win.idle();
+    sameBytes("pending output, then paused output", got(pane), Buffer.concat(trimmed([...pending, ...later], SMALL_CAP)));
+    pty.killImmediate(id);
+  }
+  console.log("PASS output waiting for a flush joins the backlog ahead of later output, under the same cap");
+
+  // Each reset empties a trimmed backlog, and the next one starts clean.
+  const resets = {
+    detach: (id) => pty.detach(id),
+    "a lost window": (id, win) => pty.detachForWebContents(win.wc),
+    "a first window": null, // paused before any window was bound
+  };
+  for (const [how, reset] of Object.entries(resets)) {
+    const id = `s5-reset-${how.replaceAll(" ", "-")}`;
+    const win = createWindow(id);
+    await pty.spawn({ ...localOptions(id), webContents: reset ? win.wc : null });
+    const handle = controller.localSpawnCalls.at(-1).handle;
+    await sleep(30);
+    pty.pause(id);
+    const before = tinyChunks(1500, "A");
+    for (const chunk of before) handle.emit(chunk);
+    assert.equal(held(id), size(trimmed(before, SMALL_CAP)));
+    reset?.(id, win);
+    const next = createWindow(id);
+    const pane = next.mount({ resume: false });
+    await pty.spawn({ ...localOptions(id), webContents: next.wc });
+    assert.equal(controller.localSpawnCalls.at(-1).handle, handle, `${how}: the same shell is reattached`);
+    assert.equal(held(id), 0, `${how}: the backlog is empty`);
+    await next.idle();
+    assert.ok(got(pane).toString("latin1").endsWith(Buffer.concat(before).toString("latin1")), `${how}: the tail replays all of it once`);
+    pane.received.length = 0;
+    pty.pause(id);
+    const after = tinyChunks(1500, "a");
+    for (const chunk of after) handle.emit(chunk);
+    pane.resume();
+    await next.idle();
+    sameBytes(`${how}: the next backlog`, got(pane), Buffer.concat(trimmed(after, SMALL_CAP)));
+    pty.killImmediate(id);
+  }
+
+  // A window that takes over from one still bound keeps the backlog, and its
+  // resume delivers it.
+  {
+    const id = "s5-takeover";
+    await open(id);
+    const handle = controller.localSpawnCalls.at(-1).handle;
+    pty.pause(id);
+    const chunks = tinyChunks(1500, "A");
+    for (const chunk of chunks) handle.emit(chunk);
+    const next = createWindow(id);
+    await pty.spawn({ ...localOptions(id), webContents: next.wc });
+    const pane = next.mount();
+    await next.idle();
+    sameBytes("a window taking over", got(pane), Buffer.concat(trimmed(chunks, SMALL_CAP)));
+    pty.killImmediate(id);
+  }
+
+  // A pane that ends while paused leaves nothing to a respawn at its id.
+  for (const how of ["killImmediate", "disposeAllGraceful"]) {
+    const id = `s5-${how}`;
+    const { win, handle } = await open(id);
+    win.mount();
+    await win.idle();
+    pty.pause(id);
+    for (const chunk of tinyChunks(1500, "A")) handle.emit(chunk);
+    await pty[how](id);
+    assert.equal(pty.hasSession(id), false);
+    const again = await open(id);
+    const pane = again.win.mount();
+    await again.win.idle();
+    pane.received.length = 0;
+    pty.pause(id);
+    again.handle.emit(Buffer.from("fresh"));
+    assert.equal(held(id), 5);
+    pane.resume();
+    await again.win.idle();
+    sameBytes(`${how}, then a respawn`, got(pane), Buffer.from("fresh"));
+    pty.killImmediate(id);
+  }
+  console.log("PASS detach, a lost window, a first window, kill and dispose each empty the backlog; the next starts clean");
+}
+
 async function main() {
   fs.mkdirSync(CACHE_ROOT, { recursive: true });
   const tmp = fs.mkdtempSync(path.join(CACHE_ROOT, "terminal-replay-slices-"));
@@ -553,6 +812,14 @@ async function main() {
     slices = require(slicesFile);
     await part1();
     await part2();
+    const fifoFile = path.join(tmp, "fifo.cjs");
+    await esbuild.build({ entryPoints: [FIFO_TS], outfile: fifoFile, bundle: true, platform: "node", format: "cjs", logLevel: "silent" });
+    part3Fifo(require(fifoFile).ChunkFifo);
+    const smallCapFile = path.join(tmp, "pty-small-cap.cjs");
+    await esbuild.build({ entryPoints: [PTY_TS], outfile: smallCapFile, bundle: true, platform: "node", format: "cjs", plugins: [stubPlugin(), smallCapPlugin], logLevel: "silent" });
+    pty.disposeAll();
+    pty = require(smallCapFile);
+    await part3Pty();
     console.log("\nPASS terminal replay slices");
   } finally {
     pty?.disposeAll();

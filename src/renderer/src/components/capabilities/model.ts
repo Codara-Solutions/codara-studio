@@ -116,6 +116,10 @@ export interface EditorState {
   // other copies of the same name. An add always lands in Codara's own list.
   targetId: string;
   copies: EditorCopy[];
+  // Edit: the arguments as stored, which one line per argument cannot always
+  // show, and the fields of an Oh My Pi entry the form does not have.
+  savedArgs?: string[];
+  keptFields?: string[];
 }
 
 export type StatusTone = "ok" | "error" | "info";
@@ -214,11 +218,10 @@ export function cliState(group: NameGroup, cli: CliRuntime): CliState {
       reason: parked.find((item) => item.readByNote)?.readByNote ?? `${CLI_LABEL[cli]} does not load this file.`,
     };
   }
-  if (group.kind === "mcp" && cli === "omp") return { kind: "blocked", reason: "Manage additional tools in Oh My Pi." };
   if (group.kind === "skill" && cli === "omp" && !group.any.skillDescription) {
     return { kind: "blocked", reason: "Oh My Pi requires a description in SKILL.md." };
   }
-  if (group.kind === "mcp" && (cli === "pi" || cli === "antigravity") && group.any.scope === "workspace") {
+  if (group.kind === "mcp" && (cli === "pi" || cli === "omp" || cli === "antigravity") && group.any.scope === "workspace") {
     return { kind: "blocked", reason: "Save a private copy before adding a workspace server to every workspace." };
   }
   if (cli === "antigravity" && group.any.mcpTransport === "sse") {
@@ -314,16 +317,19 @@ export function editorFromDetail(
     headers: pairsFrom(detail.headers),
     targetId: detail.targetId,
     copies,
+    savedArgs: detail.args,
+    keptFields: detail.keptFields,
   };
 }
 
 export function editorDraft(editor: EditorState) {
   const remote = editor.transport !== "stdio";
+  const untouched = editor.savedArgs && editor.argsText === editor.savedArgs.join("\n");
   return {
     name: editor.name.trim(),
     transport: editor.transport,
     command: remote ? undefined : editor.command.trim(),
-    args: remote ? undefined : splitArgs(editor.argsText),
+    args: remote ? undefined : untouched ? editor.savedArgs : splitArgs(editor.argsText),
     env: remote ? undefined : pairsToRecord(editor.env),
     url: remote ? editor.url.trim() : undefined,
     headers: remote ? pairsToRecord(editor.headers) : undefined,
@@ -346,7 +352,8 @@ export function editorDestinations(
 export function validateEditor(editor: EditorState): string | null {
   const name = editor.name.trim();
   if (!name) return "Name is required.";
-  if (!MCP_NAME_PATTERN.test(name)) {
+  // Oh My Pi allows names Studio does not offer; an edit may keep one.
+  if (!MCP_NAME_PATTERN.test(name) && !(editor.targetId.startsWith("omp:") && name === editor.originalName)) {
     return "Name may use letters, digits, dot, underscore and hyphen, and must start with a letter or digit.";
   }
   if (RESERVED_MCP_NAMES.has(name.toLowerCase())) return `${name} is reserved for Codara's built-in server.`;

@@ -9,6 +9,7 @@ import { sanitizeTerminalAgentOwner, type TerminalAgentOwner } from "@shared/age
 import { isAgentHibernationRuntime, validSleepSummary } from "@shared/agent-hibernation";
 import { WORKSPACE_VIEWS, type WorkspaceView } from "../components/catch-up/workspace-views";
 import { makeId } from "@shared/ids";
+import { isRemotePath } from "@shared/remote";
 import { SPLIT_TITLE_BASE, TERMINAL_TITLE_BASE } from "@shared/tab-default-titles";
 import { basename } from "../path-utils";
 import { tabFilePaths } from "./tabsShowingPath";
@@ -616,7 +617,7 @@ export function savedLayoutTabs(workspaceId: string): Tab[] {
   }
 }
 
-function loadPersisted(workspaceId: string | null, scrollbackLineLimit: number): PersistedShape | null {
+function loadPersisted(workspaceId: string | null, scrollbackLineLimit: number, rootCwd?: string): PersistedShape | null {
   const key = storageKey(workspaceId);
   if (!key) return null;
   try {
@@ -693,7 +694,7 @@ function loadPersisted(workspaceId: string | null, scrollbackLineLimit: number):
     );
     parsed.tabs = normalizeTabGroups(validateDockLeaves(parsed.tabs));
     for (const tab of parsed.tabs) {
-      if (tab.kind === "terminal") cleanupTransientTerminalState(tab.root);
+      if (tab.kind === "terminal") cleanupTransientTerminalState(tab.root, rootCwd);
       if (tab.kind === "editor") {
         const view = sanitizeEditorView(tab.view);
         if (view) tab.view = view;
@@ -715,10 +716,14 @@ function loadPersisted(workspaceId: string | null, scrollbackLineLimit: number):
 
 // Exported for tests (scripts/test-session-restore.cjs); only loadPersisted
 // calls it in production.
-export function cleanupTransientTerminalState(node: PaneNode): void {
+export function cleanupTransientTerminalState(node: PaneNode, rootCwd?: string): void {
   if (node.kind === "leaf") {
+    // Older OSC 7 updates lost the SSH route. Restart at the workspace
+    // root rather than opening an unqualified guest path on this computer.
+    if (isRemotePath(rootCwd) && !isRemotePath(node.cwd)) node.cwd = rootCwd;
     delete node.worker;
     delete node.autorun;
+    delete node.guestSession;
     delete node.chatDraft;
     delete node.origin;
     delete node.openedBy;
@@ -730,9 +735,12 @@ export function cleanupTransientTerminalState(node: PaneNode): void {
     delete node.restoreAsleep;
     if (node.keepAwake !== true) delete node.keepAwake;
     if (node.agentView !== "chat") delete node.agentView;
-    // Scrollback is durable here: when the restore preference is off,
-    // persist() already stripped it, so whatever survived to hydration is
-    // meant to replay.
+    // Older layouts saved SSH output and local CLI pointers. Only the guest
+    // can restore an SSH pane, using its pane id or machine attachment.
+    if (isRemotePath(node.cwd)) {
+      delete node.scrollback;
+      delete node.agentSession;
+    }
     // Boot-once restore marker: minted here, at hydration, once per workspace
     // per app run, and nowhere else. Only a validated pointer whose agent was
     // RUNNING at quit (active===true) earns it; anything else (old blobs
@@ -764,8 +772,8 @@ export function cleanupTransientTerminalState(node: PaneNode): void {
     }
     return;
   }
-  cleanupTransientTerminalState(node.a);
-  cleanupTransientTerminalState(node.b);
+  cleanupTransientTerminalState(node.a, rootCwd);
+  cleanupTransientTerminalState(node.b, rootCwd);
 }
 
 function persist(
@@ -880,6 +888,7 @@ function stripTransientTerminalState(tabs: Tab[], persistAgentState: boolean): T
 // state.
 export function stripTransientPaneState(node: PaneNode, keepAgentState = false): PaneNode {
   if (node.kind === "leaf") {
+    if (isRemotePath(node.cwd)) keepAgentState = false;
     const session = keepAgentState ? validatedTerminalAgentSession(node.agentSession) : null;
     // Process state is dirty when the preference says strip it, or when a
     // kept pointer fails validation and must be dropped from the payload.
@@ -889,6 +898,7 @@ export function stripTransientPaneState(node: PaneNode, keepAgentState = false):
     if (
       !("worker" in node) &&
       !("autorun" in node) &&
+      !("guestSession" in node) &&
       !("chatDraft" in node) &&
       !("origin" in node) &&
       !("openedBy" in node) &&
@@ -903,6 +913,7 @@ export function stripTransientPaneState(node: PaneNode, keepAgentState = false):
     const {
       worker: _worker,
       autorun: _autorun,
+      guestSession: _guestSession,
       chatDraft: _chatDraft,
       origin: _origin,
       openedBy: _openedBy,
@@ -1069,6 +1080,7 @@ export async function healColdTerminalAgentSessions(
   lookup: (paneId: string) => Promise<SessionStartRecord | null>,
 ): Promise<PaneNode> {
   if (node.kind === "leaf") {
+    if (isRemotePath(node.cwd)) return node;
     const start = await lookup(node.paneId).catch(() => null);
     const session = mergeSessionStart(node.agentSession, start);
     // A pane restored asleep keeps waiting for the user's Resume: the healed
@@ -1252,7 +1264,7 @@ function initialTabsState(
   defaultCwd: string | undefined,
   scrollbackLineLimit: number,
 ): InitialTabsStateSnapshot {
-  const loaded = loadPersisted(workspaceId, scrollbackLineLimit);
+  const loaded = loadPersisted(workspaceId, scrollbackLineLimit, defaultCwd);
   if (loaded) return initialTabsStateFromPersisted(loaded);
   const seed = defaultTabs(defaultCwd);
   return { tabs: seed, activeId: seed[0]?.id ?? null, closedChatRunIds: [] };
@@ -1454,6 +1466,7 @@ export interface UseTabsApi {
       focus?: boolean;
       agentView?: TerminalLeaf["agentView"];
       machineAttachment?: TerminalLeaf["machineAttachment"];
+      guestSession?: string;
       agentSession?: TerminalAgentSession | null;
       nativeCodexProfileId?: string;
       nativeClaudeProfileId?: string;
@@ -1767,7 +1780,10 @@ export function useTabs(
   // Mirrors the rememberFileViews preference: a file opens again with the
   // view it was left with, after its tab closed too (fileViews.ts).
   rememberFileViews = true,
+  workspaces: readonly { id: string; cwd: string }[] = [],
 ): UseTabsApi {
+  const roots = useRef(workspaces);
+  roots.current = workspaces;
   const normalizedTerminalScrollbackLineLimit = normalizeTerminalScrollbackLineLimit(
     terminalScrollbackLineLimit,
   );
@@ -1912,7 +1928,8 @@ export function useTabs(
           ) {
             continue;
           }
-          const loaded = loadPersisted(candidate, normalizedTerminalScrollbackLineLimit);
+          const rootCwd = roots.current.find((ws) => ws.id === candidate)?.cwd;
+          const loaded = loadPersisted(candidate, normalizedTerminalScrollbackLineLimit, rootCwd);
           if (loaded) {
             const state = initialTabsStateFromPersisted(loaded);
             const restore = await restoreAtBoot;
@@ -2438,6 +2455,7 @@ export function useTabs(
         focus?: boolean;
         agentView?: TerminalLeaf["agentView"];
         machineAttachment?: TerminalLeaf["machineAttachment"];
+        guestSession?: string;
         agentSession?: TerminalAgentSession | null;
         nativeCodexProfileId?: string;
         nativeClaudeProfileId?: string;
@@ -2452,6 +2470,7 @@ export function useTabs(
       const paneId = makeId("pane");
       const root = leaf(paneId, cwd, autorun);
       if (options?.machineAttachment) root.machineAttachment = options.machineAttachment;
+      if (options?.guestSession) root.guestSession = options.guestSession;
       // Durable resume pointer (Claude launches only) — set at creation so it is
       // persisted immediately, independent of post-hoc discovery.
       if (options?.agentSession) root.agentSession = options.agentSession;

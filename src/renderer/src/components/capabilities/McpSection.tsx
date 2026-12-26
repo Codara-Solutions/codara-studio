@@ -26,6 +26,7 @@ import {
 import type { AgentSyncResult } from "@shared/types";
 import {
   CheckGlyph,
+  RowActions,
   ConfirmRemoveButton,
   EmptyRow,
   ErrorRow,
@@ -84,8 +85,8 @@ export type ImportState =
 // column but the first is a fixed width so the two grids resolve identically:
 // an `auto` actions column would size to each row's own buttons and the
 // "table" would stop lining up the moment one row armed its remove confirm.
-const CLI_COLUMNS = CLI_RUNTIMES.map((runtime) => CLI_LABEL[runtime]);
-export const MCP_GRID = `minmax(0, 1fr) repeat(${CLI_COLUMNS.length}, 76px) 168px`;
+const CLI_COLUMNS = CLI_RUNTIMES.map((runtime) => RUNTIME_LABEL[runtime]);
+export const MCP_GRID = `minmax(0, 1fr) repeat(${CLI_COLUMNS.length}, 76px) 32px`;
 
 export interface McpSectionProps {
   loading: boolean;
@@ -471,7 +472,7 @@ function McpRow({
           onInstall={onInstall}
         />
       ))}
-      <div className="agent-capability-actions" style={rowActionsStyle}>
+      <RowActions name={group.name}>
         <button
           type="button"
           className="spark-btn"
@@ -499,7 +500,7 @@ function McpRow({
           protectedTitle="Codara cannot delete this entry."
           onRemove={onRemove}
         />
-      </div>
+      </RowActions>
       {probe ? (
         <ProbePanel
           name={group.name}
@@ -556,7 +557,7 @@ export function ProbeResultView({
     body = (
       <div role="status" style={{ display: "grid", gap: 6 }}>
         <span style={{ ...rowNoteStyle, color: "var(--ink)" }}>
-          <CheckGlyph /> Connected{server ? ` to ${server}` : ""} in {formatDuration(result.durationMs)}.{" "}
+          <span className="capability-check"><CheckGlyph /></span> Connected{server ? ` to ${server}` : ""} in {formatDuration(result.durationMs)}.{" "}
           {result.tools.length === 0
             ? "It offers no tools."
             : `${result.tools.length} ${result.tools.length === 1 ? "tool" : "tools"}:`}
@@ -652,7 +653,7 @@ export function CliCell({
       ...state.items.map((item) => item.skillDir ?? item.path), ...notes].join("\n");
     return (
       <Cell label={label} title={title}>
-        <CheckGlyph />
+        <span className="capability-check"><CheckGlyph /></span>
         <VisuallyHidden>{`${label}: set up`}</VisuallyHidden>
       </Cell>
     );
@@ -681,8 +682,7 @@ export function CliCell({
     <Cell label={label}>
       <button
         type="button"
-        className="spark-btn"
-        style={microBtnStyle}
+        className="capability-add"
         disabled={working || unavailable}
         onClick={() => onInstall(group, runtime)}
         aria-label={`Add ${group.name} to ${cliName(runtime)}`}
@@ -692,7 +692,7 @@ export function CliCell({
             ? "Copy to this workspace's .agents/skills folder, shared with other CLIs."
             : target?.hint ?? `Copy this ${noun} into the ${label} ${group.kind === "skill" ? "skills folder" : "config"}`}
       >
-        {working ? "Adding" : "Add"}
+        {working ? "…" : "+"}
       </button>
     </Cell>
   );

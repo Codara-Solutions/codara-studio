@@ -77,7 +77,7 @@
 .session-agents {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 6px;
+  gap: 2px;
 }
 .session-agents .session-choice {
   display: flex;
@@ -86,7 +86,7 @@
   justify-content: center;
   gap: 8px;
   min-height: 74px;
-  padding: 8px 4px;
+  padding: 8px;
   color: var(--glass-muted);
   border-radius: 13px;
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);

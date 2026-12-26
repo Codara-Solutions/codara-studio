@@ -422,6 +422,29 @@ export async function trustChangedHostKey(hostId: string, fingerprint: string): 
   return true;
 }
 
+/** After an edit: a key offered before may not be this address's, and the next connect uses the new settings. */
+export async function applyHostEdit(hostId: string, previous: RemoteHostConfig | null): Promise<void> {
+  forgetChangedHostKey(hostId);
+  const host = await getHost(hostId);
+  // A password is saved by host id: it must not be offered to another machine
+  // or user. Dropped before the connection can use the new settings.
+  // With no previous host, one is left from a host removed under this name.
+  if (host && (!previous || host.host !== previous.host || host.port !== previous.port || host.username !== previous.username)) {
+    await deleteSecret(`password:${hostId}`);
+  }
+  if (host) connections.get(hostId)?.updateHost(host);
+}
+
+/**
+ * After a removal: the id may next name another machine (a host added under
+ * it, or the SSH config host it stood in for), so neither the connection nor
+ * the saved password may outlive the host.
+ */
+export async function forgetHost(hostId: string): Promise<void> {
+  disconnectHost(hostId);
+  await deleteSecret(`password:${hostId}`);
+}
+
 /** Drops the offer to trust a changed key: the host was disconnected, edited or removed. */
 export function forgetChangedHostKey(hostId: string): void {
   changedHostKeys.delete(hostId);
@@ -462,6 +485,11 @@ function emitLifecycle(hostId: string, event: ConnectionLifecycleEvent): void {
 
 class RemoteConnection {
   private client: Client | null = null;
+  private readonly verifiedKeys = new WeakMap<Client, string>();
+
+  get verifiedHostKey(): string | undefined {
+    return this.client ? this.verifiedKeys.get(this.client) : undefined;
+  }
   private connecting: Promise<Client> | null = null;
   private connectingAbort: AbortController | null = null;
   private connectingQuiet = false;
@@ -476,7 +504,28 @@ class RemoteConnection {
   // Why verifyHostKey refused, which ssh2 only reports as "verification failed".
   private hostKeyRefusal: string | null = null;
 
-  constructor(public readonly host: RemoteHostConfig) {}
+  private editedHost: RemoteHostConfig | null = null;
+  get needsReconnect(): boolean {
+    const fields = ["host", "port", "username", "identityFile", "tailscaleSsh"] as const;
+    return !!this.client && !!this.editedHost && fields.some((k) => this.host[k] !== this.editedHost?.[k]);
+  }
+
+  constructor(public host: RemoteHostConfig) {}
+
+  /**
+   * The user edited the host. An open client stays, with the settings it was
+   * opened with; the next connect uses the new ones.
+   */
+  updateHost(host: RemoteHostConfig): void {
+    this.editedHost = host;
+    if (this.client) return;
+    this.generation += 1;
+    this.connectingAbort?.abort();
+    this.connectingAbort = null;
+    this.connecting = null;
+    this.hostKeyChange = null;
+    if (this.state !== "disconnected") this.setState("disconnected");
+  }
 
   /** The user disconnected the host, or Studio is quitting: never reconnect. */
   get isDisposed(): boolean {
@@ -538,6 +587,8 @@ class RemoteConnection {
   }
 
   private async connect(generation: number, signal: AbortSignal, quiet = false): Promise<Client> {
+    if (this.editedHost) this.host = this.editedHost;
+    this.editedHost = null;
     const host = this.host;
     if (quiet) this.quietGeneration = generation;
     this.assertCurrent(generation, signal);
@@ -769,7 +820,8 @@ class RemoteConnection {
         if (invocation) {
           proxy = openProxySocket(invocation, {
             onStderrLine: (line) => {
-              if (this.isCurrent(generation, signal)) this.setState("connecting", undefined, line);
+              // A dying proxy's last line can arrive after the attempt failed.
+              if (!settled && this.isCurrent(generation, signal)) this.setState("connecting", undefined, line);
             },
           });
           // A proxy that dies destroys its socket; ssh2 then reports the close.
@@ -876,7 +928,10 @@ class RemoteConnection {
           tryKeyboard: typeof auth.password === "string",
           hostVerifier: (key: Buffer, verified: (ok: boolean) => void) => {
             reached();
-            void this.verifyHostKey(key, known, generation, attempt.signal).then(verified);
+            void this.verifyHostKey(key, known, generation, attempt.signal).then((ok) => {
+              if (ok) this.verifiedKeys.set(client, storedFingerprint(key));
+              verified(ok);
+            });
           },
           ...auth,
         });
@@ -1259,6 +1314,7 @@ export function getConnectionStatus(hostId: string): RemoteConnectionStatus {
   return {
     hostId,
     state: conn.state,
+    ...(conn.needsReconnect ? { needsReconnect: true } : {}),
     ...(conn.lastError ? { error: conn.lastError } : {}),
     ...(conn.state === "error" && conn.hostKeyChange ? { hostKeyChange: conn.hostKeyChange } : {}),
   };

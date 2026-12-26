@@ -305,6 +305,21 @@ export function SearchGlyph() {
   );
 }
 
+export function RowActions({ name, children }: { name: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="capability-more" aria-label={`Actions for ${name}`}
+        aria-expanded={open} title={`Actions for ${name}`} onClick={() => setOpen(!open)}>
+        <span aria-hidden>•••</span>
+      </button>
+      {open && <div className="agent-capability-actions" style={{ ...rowActionsStyle, gridColumn: "1 / -1" }}>
+        {children}
+      </div>}
+    </>
+  );
+}
+
 // "Yes, this one is set up here." Tinted --ok rather than inheriting, because
 // in a column of dashes and buttons the tick is the signal.
 export function CheckGlyph() {

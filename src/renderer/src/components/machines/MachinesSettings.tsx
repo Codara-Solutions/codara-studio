@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { MACHINE_AGENTS, type MachineAgentSession, type MachineRow, type MachineStats } from "@shared/machines";
-import { makeRemotePath } from "@shared/remote";
+import { makeRemotePath, parseRemotePath } from "@shared/remote";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import {
   ANTIGRAVITY_LAUNCH_COMMAND, CLAUDE_LAUNCH_COMMAND, CODEX_LAUNCH_COMMAND, GROK_LAUNCH_COMMAND, OMP_LAUNCH_COMMAND, PI_LAUNCH_COMMAND,
@@ -74,7 +74,10 @@ export default function MachinesSettings({ onClose }: { onClose?: () => void }) 
     }
   };
 
-  const hostIds = (machines ?? []).filter((m) => m.kind !== "local").map((m) => m.id);
+  // A hidden host stays while it is in use, so it can still be connected or its new key trusted.
+  const inUse = (m: MachineRow) => !m.hidden || m.state !== "disconnected" ||
+    getAgentBoardSources().workspaces.some((w) => parseRemotePath(w.cwd)?.hostId === m.id);
+  const hostIds = (machines ?? []).filter((m) => m.kind !== "local" && !m.hidden).map((m) => m.id);
 
   return (
     <>
@@ -111,7 +114,7 @@ export default function MachinesSettings({ onClose }: { onClose?: () => void }) 
         ) : null}
         <div className="machines-list">
           {machines === null ? <div className="machines-empty">Reading machines…</div> : null}
-          {(machines ?? []).map((machine) => (
+          {(machines ?? []).filter(inUse).map((machine) => (
             <MachineCard
               key={`${machine.kind}:${machine.id}`}
               machine={machine}
@@ -190,6 +193,7 @@ function MachineCard({
           <span className="machine-card__sub">
             {local ? describePlatform(stats) : machine.address}
             {machine.source === "ssh-config" ? " · ~/.ssh/config" : null}
+            {machine.hidden ? " · Hidden" : null}
             {machine.tailscaleSsh ? " · Tailscale SSH" : null}
             {!connected && machine.lastSeen ? ` · Last seen ${new Date(machine.lastSeen).toLocaleString()}` : null}
             {machine.kind === "codara-cloud" ? " · Codara Cloud" : null}

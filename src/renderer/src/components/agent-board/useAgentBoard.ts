@@ -7,6 +7,7 @@ import {
   type AgentBoardNote,
   type AgentBoardModel,
   type AgentBoardRunLive,
+  type AgentBoardWorkspace,
   type TerminalAgentActivity,
 } from "@shared/agent-board";
 import type { HeldAgentName } from "@shared/agent-session-name";
@@ -21,6 +22,7 @@ import { isDockLeaf } from "../../tabs/dock";
 import { liveTerminalRuntime } from "../../tabs/terminalAgentState";
 import type { TerminalLeaf } from "../../tabs/types";
 import { isRunningStatus } from "../../lib/run-status";
+import { workspaceIconId } from "../workspace-icons";
 import {
   useAgentBoardSources,
   type AgentBoardLayout,
@@ -400,6 +402,16 @@ export function stabilizeAgentBoard(model: AgentBoardModel, previous: Map<string
   return next;
 }
 
+/** The workspaces as the cards show them, each with the glyph the rail's tile draws. */
+export function boardWorkspacesOf(workspaces: AgentBoardSources["workspaces"]): AgentBoardWorkspace[] {
+  return workspaces.map((workspace) => ({
+    id: workspace.id,
+    name: workspace.name,
+    color: workspace.color,
+    icon: workspaceIconId(workspace),
+  }));
+}
+
 /**
  * The copy-branch workspaces a background agent may work in: every local
  * one, with who made it, its project and what the rail last read of it.
@@ -468,18 +480,7 @@ export function useAgentBoard(live: boolean): AgentBoardState {
   const openQuestions = useCatchUpOpenQuestions();
   const notes = useAgentNotes();
   const notesByKey = useMemo(() => noteTexts(notes), [notes]);
-  const workspaces = useMemo(
-    () =>
-      sources.workspaces.map((workspace) => ({
-        id: workspace.id,
-        name: workspace.name,
-        color: workspace.color,
-        // The glyph the rail's tile draws: a worktree copy without its own
-        // icon shows the branch.
-        icon: workspace.icon ?? (workspace.copyBranch ? "branch" : undefined),
-      })),
-    [sources.workspaces],
-  );
+  const workspaces = useMemo(() => boardWorkspacesOf(sources.workspaces), [sources.workspaces]);
   const model = useMemo(
     () =>
       buildAgentBoard({

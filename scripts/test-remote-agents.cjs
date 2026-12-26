@@ -142,6 +142,9 @@ function realTmux() {
   assert.equal(lib.remoteAgentRuntime("grok --yolo"), "grok");
   assert.equal(lib.remoteAgentRuntime("pi"), "pi");
   assert.equal(lib.remoteAgentRuntime(" pi "), "pi");
+  assert.equal(lib.remoteAgentRuntime("pi --session 0198-ab_c"), "pi");
+  assert.equal(lib.remoteAgentRuntime("pi --session x;id"), null);
+  assert.equal(lib.remoteAgentRuntime("pi --session ../x"), null);
   assert.equal(lib.remoteAgentRuntime(undefined), null);
   assert.equal(lib.remoteAgentRuntime(""), null);
   assert.equal(lib.remoteAgentRuntime("npm run dev"), null);

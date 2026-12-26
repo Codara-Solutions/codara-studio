@@ -118,8 +118,8 @@ check("the built-in and the server list use all runtime columns", () => {
   const item = { name: "tickets", runtime: "codara", scope: "user", syncable: true, compatibility: "both", mcpTransport: "stdio" };
   const group = (...copies) => groupByName(copies, "mcp")[0];
   const local = group(item);
-  for (const cli of CLI_RUNTIMES) assert.equal(cliState(local, cli).kind, cli === "omp" ? "blocked" : "ready", cli);
-  for (const cli of ["pi", "antigravity"]) {
+  for (const cli of CLI_RUNTIMES) assert.equal(cliState(local, cli).kind, "ready", cli);
+  for (const cli of ["pi", "omp", "antigravity"]) {
     const installed = group(item, { ...item, runtime: cli, readBy: [cli] });
     assert.equal(cliState(installed, cli).kind, "reads");
     assert.equal(groupItems(installed).length, 2);
@@ -135,17 +135,20 @@ check("the built-in and the server list use all runtime columns", () => {
 check("ticks and copy buttons are readable without the column header", () => {
   assert.match(mcpSection, /<VisuallyHidden>\{`\$\{label\}: set up`\}<\/VisuallyHidden>/);
   assert.match(mcpSection, /aria-label=\{\x60Add \$\{group\.name\} to \$\{cliName\(runtime\)\}\x60\}/);
-  assert.match(mcpSection, /\{working \? "Adding" : "Add"\}/);
+  assert.match(mcpSection, /\{working \? "…" : "\+"\}/);
+  assert.match(mcpSection, /<RowActions name=\{group.name\}>/);
+  assert.match(skillsSection, /<RowActions name=\{group.name\}>/);
   assert.doesNotMatch(mcpSection, />\s*Copy\s*</);
 });
 
 check("the section nav is a real tab list", () => {
   assert.match(dialog, /role="tablist"/);
-  assert.match(dialog, /aria-orientation="vertical"/);
+  assert.match(dialog, /aria-orientation="horizontal"/);
   assert.match(dialog, /role="tab"/);
   assert.match(dialog, /tabIndex=\{active \? 0 : -1\}/);
   assert.match(dialog, /role="tabpanel"/);
-  assert.match(dialog, /if \(event\.key === "ArrowDown"\)/);
+  assert.match(dialog, /if \(event\.key === "ArrowRight"\)/);
+  assert.match(dialog, /if \(event\.key === "ArrowLeft"\)/);
 });
 
 check("results and errors are reported honestly", () => {
@@ -197,10 +200,8 @@ check("sync previews what it would copy before it writes", () => {
   assert.match(agentSync, /dryRun/);
 });
 
-check("each page is described once, in the title bar", () => {
-  // The title bar's line is the only description: no section repeats it in
-  // an intro paragraph above its first row.
-  assert.match(dialog, /const TAB_DESCRIPTION: Record<CapabilityTab, string> = \{/);
+check("one header holds the dialog name and tabs above the matrix", () => {
+  assert.match(dialog, /<header className="st-topbar agent-capabilities-header">[\s\S]*?Capability Center<\/h2>\s*<nav/);
   for (const [name, text] of [
     ["McpSection.tsx", mcpSection],
     ["SkillsSection.tsx", skillsSection],
