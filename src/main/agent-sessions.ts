@@ -378,8 +378,9 @@ export class AgentSessions {
     for (const record of this.forPane(paneId)) {
       if (record.closedAt !== null || at <= record.promptAt) continue;
       // Stopping a turn silently produces no end event. A new submit
-      // still supersedes it, whereas a prompt hook can be the first turn.
-      if (record.turnEndedAt === null ? source !== "input" : at < record.turnEndedAt) continue;
+      // still supersedes it, whereas a prompt hook can be the first turn,
+      // unless it reports Studio's own notice, which is never the first.
+      if (record.turnEndedAt === null ? source !== "input" && !studio : at < record.turnEndedAt) continue;
       // Studio's own notice is nobody's new task: a settled answer stands. After
       // a silent stop it still supersedes: its reply is not the task's answer.
       if (studio && record.turnEndedAt !== null) continue;

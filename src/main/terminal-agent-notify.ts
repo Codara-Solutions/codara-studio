@@ -186,6 +186,8 @@ interface AgentTurn {
   /** The Catch-up feed already heard this turn's prompt (Codex, at Enter). */
   promptReported?: boolean;
   typedPrompt?: string;
+  /** Studio's own notice opened it, so it took no delegated session over. */
+  studio: boolean;
 }
 
 // "held": a turn held for its background work, announced once that work is
@@ -1111,7 +1113,7 @@ function startTurn(w: PaneWatcher, now: number, source: AgentTurn["source"], ses
     w.workingSince = 0;
     w.lastWorkingAt = 0;
   }
-  w.turn = { startedAt: now, source, sessionId, announced: false, announcedAt: 0 };
+  w.turn = { startedAt: now, source, sessionId, announced: false, announcedAt: 0, studio };
   stampWork(w, now, true);
   w.lastTurnStartedAt = now;
   w.finalMessage = null;
@@ -1477,15 +1479,15 @@ const CODEX_INPUT_CHARS = 200;
 
 // The same for Codex's notify, whose input messages are the whole
 // conversation's, oldest first: the newest one is the turn's.
-function takeAgentInput(w: PaneWatcher, inputs: unknown[]): boolean {
+function takeAgentInput(w: PaneWatcher, inputs: unknown[]): "agent" | "studio" | null {
   const newest = inputs.filter((m): m is string => typeof m === "string").at(-1) ?? "";
-  if (takeAgentPrompt(w, newest)) return true;
-  if ([...newest].length < CODEX_INPUT_CHARS) return false;
+  const origin = takeAgentPrompt(w, newest);
+  if (origin || [...newest].length < CODEX_INPUT_CHARS) return origin;
   const start = flatText(newest);
   const index = start ? w.agentPrompts.findIndex(({ text }) => text.startsWith(start)) : -1;
-  if (index < 0) return false;
-  w.agentPrompts = w.agentPrompts.filter((_, i) => i !== index);
-  return true;
+  if (index < 0) return null;
+  const [taken] = w.agentPrompts.splice(index, 1);
+  return taken.studio ? "studio" : "agent";
 }
 
 // User keystrokes / injected input reached this pane's pty. A submit starts a
@@ -1543,7 +1545,12 @@ export function noteTerminalUserInput(paneId: string, data?: string, agentText?:
   // already exists. A submit that started no work (an empty prompt, a local
   // slash command, a turn the user stopped) leaves an idle turn behind, and
   // the turn being timed is the one this submit starts.
-  if (turnActive(w) && (w.state !== "idle" || w.pendingDone !== null)) return;
+  if (turnActive(w) && (w.state !== "idle" || w.pendingDone !== null)) {
+    // The agent can take a message up within the running turn, with no turn
+    // start of its own. In a turn Studio opened, it is what takes the tab over.
+    if (w.turn?.studio && sentText && !studio) for (const listener of turnStartListeners) listener(paneId, now, "input", false);
+    return;
+  }
   startTurn(w, now, "input", null, sentText, studio);
   // Codex has no prompt hook: a message sent at its prompt answers what it
   // asked now, not when the turn it starts ends (Claude's comes from
@@ -2063,7 +2070,7 @@ function codexCompleted(
   message: unknown,
   userInput: boolean | null,
   why: string,
-  fromAgent = false,
+  fromAgent: "agent" | "studio" | null = null,
   input?: string,
   sessionId: string | null = null,
 ): void {
@@ -2078,7 +2085,7 @@ function codexCompleted(
   // be the only source. A turn opened by an Enter in this pane counts too.
   const submitted = userInput === true || (userInput === null && turnActive(w) && w.turn?.source === "input");
   if (!repeat && submitted && !w.turn?.promptReported) {
-    emitAgentReport(w, { kind: "prompt", sessionId: null, message: null, ...(fromAgent ? { fromAgent } : {}) });
+    emitAgentReport(w, { kind: "prompt", sessionId: null, message: null, ...(fromAgent ? { fromAgent: true } : {}) });
   }
   if (!repeat && typeof message === "string") {
     const prompt = w.turn?.promptReported && w.lastSubmitSource === "typed" && !fromAgent ? w.turn.typedPrompt ?? input : undefined;
@@ -2102,7 +2109,7 @@ function codexCompleted(
     // A just-announced turn is the same completion reported by the other source.
     if (w.turn?.announced && now - w.turn.announcedAt < 5_000) return;
     if (userInput !== true) return;
-    startTurn(w, now, "prompt", null);
+    startTurn(w, now, "prompt", null, true, fromAgent === "studio");
     // A new turn starts with no answer; this message is that turn's.
     if (typeof message === "string") w.finalMessage = message;
   }
@@ -2134,7 +2141,7 @@ function handleCodexNotify(w: PaneWatcher, now: number, payload: Record<string, 
   const inputs = payload["input-messages"];
   const userInput = Array.isArray(inputs) ? inputs.some((m) => typeof m === "string" && m.trim().length > 0) : null;
   // Taken also when the session file reported this turn first.
-  const fromAgent = Array.isArray(inputs) && takeAgentInput(w, inputs);
+  const fromAgent = Array.isArray(inputs) ? takeAgentInput(w, inputs) : null;
   const newest = Array.isArray(inputs) ? inputs.at(-1) : null;
   const sessionId = record?.runtime === "codex" && record.active ? record.sessionId : threadId;
   codexCompleted(w, now, stringField(payload, "turn-id"), payload["last-assistant-message"], userInput, "notify", fromAgent,

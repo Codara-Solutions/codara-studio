@@ -1880,6 +1880,16 @@ async function main() {
   await sleep(50);
   check("codex session: the answer survives a Studio notice", sessionView().status === "finished" && sessionView().finalMessage === "Added the test." && !sessionRecord.externalTurn);
   check("codex session: a Studio notice is no outside input", mod.terminalAgentOutsideInputAt("c-session") === outsideInputAt);
+  // Codex shows no work, the notice's turn is closed, and its completion comes late.
+  await sleep(1_000);
+  mod.noteTerminalUserInput("c-session", undefined, "Studio inbox: read it", undefined, true);
+  await sleep(13_000);
+  check("codex session: a notice that started no work is closed", !mod.terminalAgentSessionLive("c-session").turnActive);
+  mod.noteTerminalHookEvent("c-session", "CodexNotify", {
+    type: "agent-turn-complete", "turn-id": "s-late", "input-messages": ["Studio inbox: read it"], "last-assistant-message": "Read it late.",
+  });
+  await sleep(50);
+  check("codex session: a late completion of a notice keeps the answer", sessionView().finalMessage === "Added the test." && !sessionRecord.externalTurn);
   await sleep(11_000);
   mod.noteTerminalUserInput("c-session", "private turn\r");
   assert.equal(sessionRecord.finalMessage, null, "an independent prompt supersedes the prior answer");
@@ -1942,6 +1952,20 @@ async function main() {
   mod.noteTerminalAgentPrompt("cl-session", "relayed task");
   await claudeTurn("relayed task");
   check("claude session: another agent's prompt still supersedes it", noticedRecord.externalTurn === true && noticedRecord.finalMessage === null);
+  // The user steers a turn Studio opened: no prompt hook follows, and the tab
+  // is no longer the starter's to close.
+  const steeredRecord = { ...noticedRecord, id: "as-steered", promptAt: Date.now(), turnEndedAt: Date.now(), finalMessage: "Pushed.", externalTurn: false };
+  await store.add(steeredRecord);
+  const closeRefusal = () => sessionControlRefusal("close", steeredRecord, store.view(steeredRecord).status, { ...mod.terminalAgentHibernationEvidence("cl-session"), attached: true });
+  await sleep(20);
+  mod.noteTerminalUserInput("cl-session", undefined, notice, undefined, true);
+  mod.noteTerminalHookEvent("cl-session", "UserPromptSubmit", { ...approval, prompt: notice });
+  mod.noteTerminalUserInput("cl-session", "\r");
+  check("claude session: an empty Enter in a Studio turn takes nothing over", !steeredRecord.externalTurn);
+  mod.noteTerminalUserInput("cl-session", "also do this\r");
+  mod.noteTerminalHookEvent("cl-session", "Stop", { ...approval, last_assistant_message: "Did both." });
+  await sleep(1_100);
+  check("claude session: close is refused after the user's message in a Studio turn", store.view(steeredRecord).status === "finished" && /took over this tab/.test(closeRefusal()));
   stopStarts();
 
   // A Codex pane at its prompt after Enters that started no Codex turn (the

@@ -811,11 +811,13 @@ function tempDir() {
   changes.noteTurnStart(stopped.paneId, T0 + 100, "input");
   changes.noteTurnEnd({ paneId: stopped.paneId, at: T0 + 300, failed: false, message: "private" });
   assert.equal(stopped.finalMessage, null, "an independent submit after a silent stop has no delegated answer");
-  const noticed = record({ id: "as-noticed", paneId: "noticed" });
-  await changes.add(noticed);
-  changes.noteTurnStart(noticed.paneId, T0 + 100, "input", true);
-  changes.noteTurnEnd({ paneId: noticed.paneId, at: T0 + 300, failed: false, message: "read the notice" });
-  assert.equal(noticed.finalMessage, null, "a notice after a silent stop cannot supply the answer");
+  for (const source of ["input", "prompt"]) {
+    const noticed = record({ id: `as-noticed-${source}`, paneId: `noticed-${source}` });
+    await changes.add(noticed);
+    changes.noteTurnStart(noticed.paneId, T0 + 100, source, true);
+    changes.noteTurnEnd({ paneId: noticed.paneId, at: T0 + 300, failed: false, message: "read the notice" });
+    assert.equal(noticed.finalMessage, null, `a notice (${source}) after a silent stop cannot supply the answer`);
+  }
   await changes.flush();
   const waitDir = tempDir();
   let waitNow = T0;
