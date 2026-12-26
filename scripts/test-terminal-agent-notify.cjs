@@ -1819,7 +1819,7 @@ async function main() {
     alias: { "@shared": SHARED_DIR },
     logLevel: "silent",
   });
-  const { AgentSessions, agentSessionCommand, agentSessionMessageRefusal } = require(sessionsOut);
+  const { AgentSessions, agentSessionCommand, agentSessionMessageRefusal, sessionControlRefusal } = require(sessionsOut);
   const sessionsDir = fs.mkdtempSync(path.join(os.tmpdir(), "spark-tan-sessions-"));
   const store = new AgentSessions({ dir: sessionsDir, live: (paneId) => mod.terminalAgentSessionLive(paneId), bootAt: Date.now() - 1 });
   await store.load();
@@ -1879,6 +1879,33 @@ async function main() {
   await sleep(50);
   assert.equal(sessionView().finalMessage, null, "a private turn cannot supply the delegated result");
   stopStarts();
+
+  // The user approves a permission prompt in a session's tab with Enter: the
+  // turn stays the parent's to interrupt, until the user sends a message.
+  mod.syncTerminalNotifyPanes({ workspaceId: "ws-session", panes: [
+    { paneId: "c-session", tabId: "tc-session", tabTitle: "Codex", excluded: false },
+    { paneId: "cl-session", tabId: "tcl-session", tabTitle: "Claude", excluded: false },
+  ] });
+  const approval = { session_id: "approved", cwd: "/w" };
+  const approvedRecord = { ...sessionRecord, id: "as-approved", runtime: "claude", paneId: "cl-session", promptAt: Date.now(), turnEndedAt: null, externalTurn: false };
+  const interruptRefusal = () => {
+    const evidence = mod.terminalAgentHibernationEvidence("cl-session");
+    return sessionControlRefusal("interrupt", approvedRecord, evidence.state === "blocked" ? "needs_you" : evidence.state, { ...evidence, attached: true });
+  };
+  feed("cl-session", "\x1b]633;E;claude\x07Claude Code v2.1.296\r\n");
+  mod.noteTerminalHookEvent("cl-session", "SessionStart", approval);
+  mod.noteTerminalUserInput("cl-session", undefined, "the brief", approvedRecord.promptAt);
+  mod.noteTerminalHookEvent("cl-session", "UserPromptSubmit", { ...approval, prompt: "the brief" });
+  mod.noteTerminalHookEvent("cl-session", "PreToolUse", { ...approval, tool_name: "Bash", tool_input: { command: "git push" } });
+  check("session interrupt: allowed while the turn runs", interruptRefusal() === null);
+  mod.noteTerminalHookEvent("cl-session", "Notification", { ...approval, notification_type: "permission_prompt", message: "Claude needs your permission" });
+  check("session interrupt: refused at a permission prompt", /waiting for the user/.test(interruptRefusal()));
+  await sleep(20);
+  mod.noteTerminalUserInput("cl-session", "\r");
+  mod.noteTerminalHookEvent("cl-session", "PostToolUse", { ...approval, tool_name: "Bash" });
+  check("session interrupt: allowed again once the user approved with Enter", interruptRefusal() === null);
+  mod.noteTerminalUserInput("cl-session", "also do this\r");
+  check("session interrupt: refused after the user's own message", /No verified active turn/.test(interruptRefusal()));
 
   // A Codex pane at its prompt after Enters that started no Codex turn (the
   // replayed notifier log of a relay refused as "working": Codex with program

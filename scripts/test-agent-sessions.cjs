@@ -292,9 +292,10 @@ function tempDir() {
   assert.equal(parsed("claude-opus-5.5[1m]").model, "claude-opus-5-5[1m]");
   assert.equal(parsed("gpt-6.1-sol").model, "gpt-6.1-sol");
   assert.equal(parsed("opus").model, "opus", "CLI aliases stay on the CLI's moving version");
-  for (const model of ["opus", "claude-opus-5.5", "gpt-6.3-astra", "provider/example"]) {
+  for (const model of ["opus", "sonnet", "haiku", "fable", "fable[1m]", "claude-opus-5.5", "gpt-6.3-astra", "provider/example", "provider/example:high"]) {
     assert.equal(await sessions.sessionModelRefusal(parsed(model), discovered), null);
   }
+  assert.match(await sessions.sessionModelRefusal(parsed("provider/example:typo"), discovered), /Unknown pi model/);
   assert.match(await sessions.sessionModelRefusal(parsed("claude-typo"), async () => []), /Valid IDs include .*claude-opus-5-5/);
   assert.match(await sessions.sessionModelRefusal(parsed("gpt-6.1-sol", "claude"), async () => []), /Unknown claude model/);
   assert.match(await sessions.sessionModelRefusal(parsed("unknown", "omp"), async () => { throw new Error("private"); }),
@@ -758,6 +759,13 @@ function tempDir() {
   const control = sessions.sessionControlRefusal;
   assert.equal(control("interrupt", record(), "working", active), null);
   assert.equal(control("close", ended, "finished", idle), null);
+  const later = { lastSubmitAt: T0 + 2_000 };
+  assert.equal(control("interrupt", record(), "working", { ...active, ...later, lastComposerEditAt: T0 }), null,
+    "an Enter that answered a dialog leaves the turn the caller's");
+  assert.ok(control("interrupt", record(), "working", { ...active, ...later, lastComposerEditAt: T0 + 2_000 }),
+    "a message the user sent during the turn");
+  assert.ok(control("interrupt", record(), "working", { ...active, ...later, lastComposerEditAt: T0 + 1_000 }),
+    "a draft typed before the dialog the Enter answered");
   for (const unsafe of [{ pendingDone: true }, { lastComposerEditAt: 1 }, { screenDialog: true }, { runtime: "codex" }]) {
     assert.ok(control("interrupt", record(), "working", { ...active, ...unsafe }));
     assert.ok(control("close", ended, "finished", { ...idle, ...unsafe }));

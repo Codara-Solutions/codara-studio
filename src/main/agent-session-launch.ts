@@ -43,11 +43,14 @@ export async function sessionModelRefusal(
   if (!model) return null;
   const known = new Set<string>();
   const base = runtime === "claude" ? model.replace(/\[1m\]$/, "") : model;
+  // Pi and OMP read a trailing thinking level off the model value.
+  const bare = runtime === "pi" || runtime === "omp" ? model.replace(/:(?:off|minimal|low|medium|high|xhigh|max)$/, "") : base;
   if (runtime === "claude" || runtime === "codex") {
     const provider = runtime === "claude" ? "anthropic" : "openai-codex";
     for (const row of catalog.models[provider]) known.add(row.id);
     if (runtime === "claude") {
-      for (const name of ["opus", "sonnet", "haiku", "opusplan"]) known.add(name);
+      for (const name of ["haiku", "opusplan"]) known.add(name);
+      for (const [name, alias] of aliases) if (alias.provider === provider) known.add(name);
     }
   }
   for (const id of CORA_WORKER_MODEL_CHOICES) {
@@ -55,7 +58,7 @@ export async function sessionModelRefusal(
   }
   if (known.has(base)) return null;
   for (const id of await discover(runtime).catch(() => [])) known.add(id);
-  if (known.has(base)) return null;
+  if (known.has(base) || known.has(bare)) return null;
   const examples = [...known].slice(0, 20).join(", ");
   return `Unknown ${runtime} model "${model}". ` +
     (examples ? `Valid IDs include ${examples}. ` : "No model list is available. ") +

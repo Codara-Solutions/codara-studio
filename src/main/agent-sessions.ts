@@ -673,8 +673,10 @@ export function sessionControlRefusal(
     return "The session is waiting for the user. Leave its tab open.";
   }
   if (action === "interrupt") {
+    // An Enter that answers a dialog moves lastSubmitAt but not
+    // lastComposerEditAt, and the turn it lets continue is still the caller's.
     if (status !== "working" || evidence.state !== "working" || !evidence.turnActive || evidence.pendingDone ||
-        unsentInputBelieved(evidence) || record.turnEndedAt !== null || evidence.lastSubmitAt > record.promptAt) {
+        unsentInputBelieved(evidence) || record.turnEndedAt !== null || evidence.lastComposerEditAt > record.promptAt) {
       return "No verified active turn to interrupt. Check codara_session_status.";
     }
     return null;
