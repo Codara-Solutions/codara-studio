@@ -769,6 +769,7 @@ function tempDir() {
   let state = live({ state: "working" });
   const changes = new sessions.AgentSessions({ dir: tempDir(), live: () => state, now: () => T0 + 2_000 });
   await changes.add(turn);
+  assert.equal(changes.view(turn).turn, 1);
   assert.equal(changes.view(turn).finalMessage, null);
   assert.equal(changes.view(turn).finalMessageAt, null);
   changes.noteTurnStart(turn.paneId, T0 + 300, "prompt");
@@ -787,6 +788,9 @@ function tempDir() {
   changes.noteTurnEnd({ paneId: turn.paneId, at: T0 + 3_000, failed: false, message: "current" });
   const result = changes.view(turn);
   assert.equal(result.finalMessage, "current");
+  assert.equal(sessions.sessionResult(result).turn, 3, "hooks for the same submit don't count a second turn");
+  assert.equal(sessions.sessionResult(result).title, undefined);
+  assert.equal(sessions.sessionResult(result, false, true).title, turn.title);
   assert.equal(result.finalMessageAt, new Date(T0 + 3_000).toISOString());
   assert.equal(sessions.sessionResult(result).cwd, undefined);
   assert.equal(sessions.sessionResult(result, true).cwd, result.cwd);

@@ -957,8 +957,8 @@ Both run and wait accept `timeoutSeconds` (default 120, maximum 540).
 On `reason: "timeout"`, the session keeps running. Wait again with the
 returned id. A result in the verified parent’s inbox leaves an idle parent asleep.
 
-Status and wait return compact results with `promptAt` and, when available,
-`finishedAt` and `finalMessageAt`. Use `verbose: true` for pane, tab, workspace
+Status and wait return the turn number, `promptAt` while active, and
+`finishedAt` and `finalMessageAt` when available. Use `verbose: true` for pane, tab, workspace
 and launch details. A new prompt clears the old answer. Replies to someone
 else’s prompts stay private.
 

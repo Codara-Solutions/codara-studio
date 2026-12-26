@@ -73,6 +73,7 @@ export interface AgentSessionView {
   link: string;
   startedAt: string;
   promptAt: string;
+  turn: number;
   finalMessageAt: string | null;
   finishedAt: string | null;
   tool: string | null;
@@ -87,12 +88,12 @@ export interface AgentSessionTurnEnd {
   at: number;
 }
 
-export function sessionResult(view: AgentSessionView, verbose: unknown) {
+export function sessionResult(view: AgentSessionView, verbose: unknown, listed = false) {
   if (verbose === true) return view;
-  const { id, status, runtime, model, title, detail, promptAt, finishedAt, tool, finalMessage, finalMessageAt, finalMessageCut } = view;
+  const { id, status, turn, detail, promptAt, finishedAt, finalMessage, finalMessageAt, finalMessageCut } = view;
   return {
-    id, status, runtime, ...(model && { model }), title, promptAt,
-    ...(tool && { tool }), ...(detail && { detail }), ...(finishedAt && { finishedAt }),
+    id, status, turn, ...(listed && { runtime: view.runtime, title: view.title }),
+    ...(detail && { detail }), ...(finishedAt ? { finishedAt } : { promptAt }),
     ...(status === "needs_you" ? { link: view.link } : {}),
     finalMessage, ...(finalMessageAt && { finalMessageAt }), ...(finalMessageCut && { finalMessageCut }),
   };
@@ -497,6 +498,7 @@ export class AgentSessions {
     } else {
       this.replies.delete(record);
     }
+    record.turn = (record.turn ?? 1) + 1;
     record.promptAt = externalAt ?? this.now();
     record.externalTurn = externalAt !== undefined;
     record.turnEndedAt = null;
@@ -535,6 +537,7 @@ export class AgentSessions {
       link: tabLink(record.workspaceId, record.tabId),
       startedAt: new Date(record.startedAt).toISOString(),
       promptAt: new Date(record.promptAt).toISOString(),
+      turn: record.turn ?? 1,
       finishedAt,
       finalMessageAt: finalMessage ? finishedAt : null,
       tool: status === "working" ? this.deps.live(record.paneId)?.tool ?? null : null,

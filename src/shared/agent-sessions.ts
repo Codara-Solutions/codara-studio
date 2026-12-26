@@ -76,6 +76,8 @@ export interface AgentSessionRecord {
   startedAt: number;
   /** When the latest brief or message was sent. */
   promptAt: number;
+  /** Counted from the first observed prompt for records saved by older builds. */
+  turn?: number;
   /** A turn begun outside session.message cannot supply the starter's answer. */
   externalTurn?: boolean;
   turnEndedAt: number | null;

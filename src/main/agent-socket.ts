@@ -2623,7 +2623,7 @@ async function handleSessionStatus(params: Record<string, unknown>, id: JsonRpcI
     );
   }
   const records = sessions.visibleTo(caller).slice(0, AGENT_SESSION_LIST_LIMIT);
-  return successResponse(id, { sessions: records.map((record) => sessionResult(sessions.view(record, { cut: true }), params.verbose)) });
+  return successResponse(id, { sessions: records.map((record) => sessionResult(sessions.view(record, { cut: true }), params.verbose, true)) });
 }
 
 async function handleSessionWait(
