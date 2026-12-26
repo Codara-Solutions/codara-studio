@@ -271,8 +271,8 @@ interface PaneWatcher {
   // before it is gone, not unsent. Read by agent hibernation only; every
   // other draft guard reads lastSubmitAt as it is.
   lastComposerClearAt: number;
-  // Claude Code's screen, kept only while keys say a draft may sit in its
-  // box and hibernation asked to see it (prepareTerminalAgentComposer).
+  // Claude Code or Pi screen, kept only while keys indicate a possible draft
+  // and a reader asked to see it (prepareTerminalAgentComposer).
   // Codex reads its box from codexScreen.
   composerScreen: AgentComposerScreen | null;
   // The pane was excluded and included again, and Codex's screen could not
@@ -1380,35 +1380,35 @@ function draftBelieved(w: PaneWatcher): boolean {
 // sooner may see the box before the key or half drawn.
 const COMPOSER_ECHO_MS = 1_000;
 const COMPOSER_QUIET_MS = 500;
-// Claude's screen is seeded with what a reloaded view replays: the pty's tail.
+// Seed the screen with what a reloaded view replays: the pty's tail.
 const COMPOSER_SEED_BYTES = 4 * 1024 * 1024;
 
-// The agent's input box as its screen shows it now, for hibernation's
-// unsent-text rule only; null when it cannot be read (another runtime, a
+// The agent's input box as its screen shows it now, for the unsent-text
+// rule only; null when it cannot be read (another runtime, a
 // screen not kept or still parsing, a key or output a moment ago, a layout
 // not recognized).
-function composerOnScreen(w: PaneWatcher, now: number): ComposerReading | null {
-  if (w.runtime !== "claude" && w.runtime !== "codex") return null;
+function composerOnScreen(w: PaneWatcher, now: number, chat: boolean): ComposerReading | null {
+  if (w.runtime !== "claude" && w.runtime !== "codex" && !(chat && w.runtime === "pi")) return null;
   if (now - w.lastUserInputAt < COMPOSER_ECHO_MS || now - w.lastOutputAt < COMPOSER_QUIET_MS) return null;
   const dimensions = pty.sessionDimensions(w.paneId);
   if (!dimensions) return null;
   if (w.runtime === "codex") {
     return w.composerGap ? null : (w.codexScreen?.composer(dimensions.cols, dimensions.rows) ?? null);
   }
-  return w.composerScreen?.read("claude", dimensions.cols, dimensions.rows) ?? null;
+  return w.composerScreen?.read(w.runtime, dimensions.cols, dimensions.rows) ?? null;
 }
 
 /**
- * Before hibernation judges a pane its keys say holds unsent text: have the
- * pane's screen ready to read its box. Claude's is built here from the pty's
+ * Before judging a pane whose keys suggest unsent text, have the screen
+ * ready to read its box. Claude's and Pi's are built here from the pty's
  * tail and kept, fed every chunk, until the text is sent or cleared; Codex
  * keeps one anyway. Resolves once the screen has parsed every byte so far.
  */
-export function prepareTerminalAgentComposer(paneId: string): Promise<void> {
+export function prepareTerminalAgentComposer(paneId: string, purpose?: "chat"): Promise<void> {
   const w = watchers.get(paneId);
   if (!w || w.excluded || !draftBelieved(w)) return Promise.resolve();
   if (w.runtime === "codex") return w.codexScreen?.settled() ?? Promise.resolve();
-  if (w.runtime !== "claude") return Promise.resolve();
+  if (w.runtime !== "claude" && !(purpose === "chat" && w.runtime === "pi")) return Promise.resolve();
   if (!w.composerScreen) {
     const dimensions = pty.sessionDimensions(paneId);
     if (!dimensions) return Promise.resolve();
@@ -2203,7 +2203,7 @@ function scheduledWorkNow(w: PaneWatcher): string | null {
 // What agent hibernation (src/main/agent-hibernation.ts) needs to know about
 // a pane's agent: whether its turn ended, whether it waits on the user, and
 // whether text may sit unsent in its input box. Null for an unknown pane.
-export function terminalAgentHibernationEvidence(paneId: string): AgentHibernationEvidence | null {
+export function terminalAgentHibernationEvidence(paneId: string, purpose?: "chat"): AgentHibernationEvidence | null {
   const w = watchers.get(paneId);
   if (!w) return null;
   return {
@@ -2225,7 +2225,7 @@ export function terminalAgentHibernationEvidence(paneId: string): AgentHibernati
     lastComposerEditAt: w.lastComposerEditAt,
     lastSubmitAt: w.lastSubmitAt,
     lastComposerClearAt: w.lastComposerClearAt,
-    composerOnScreen: draftBelieved(w) ? composerOnScreen(w, Date.now()) : null,
+    composerOnScreen: draftBelieved(w) ? composerOnScreen(w, Date.now(), purpose === "chat") : null,
     scheduledWork: scheduledWorkNow(w),
     screenDialog: screenDialogOpen(w),
     lastOutputAt: w.lastOutputAt,

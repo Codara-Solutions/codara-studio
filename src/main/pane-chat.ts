@@ -152,7 +152,7 @@ async function inspect(
   const record = latestSessionStart(paneId);
   const known = record?.runtime === runtime && !record.restoreOnBoot && record.active !== false ? record.sessionId : null;
   if (known && known !== sessionId) return unavailable;
-  const evidence = terminalAgentHibernationEvidence(paneId);
+  const evidence = terminalAgentHibernationEvidence(paneId, "chat");
   const live = terminalAgentSessionLive(paneId);
   const current = pty.hibernationSessionInfo(paneId);
   if (!current || current.generationId !== pane.generationId || current.pid !== pane.pid || !evidence?.attached ||
@@ -380,6 +380,9 @@ export async function readPaneChat(target: PaneChatTarget): Promise<PaneChatSnap
   }
   const transcript = sessionId ? await paneTranscript(paneId, runtime, sessionId, true, target.savedCwd) : null;
   const messages = transcript?.messages ?? [];
+  // A stale draft blocks the Send button itself, before the action can
+  // request a screen read. Recheck the visible prompt during polling.
+  if (runtime === "pi") await prepareTerminalAgentComposer(paneId, "chat");
   const snapshot = await inspect(target).catch(() => unavailable);
   const revision = messages.length || transcript?.lastPromptHasImage ? revisions.get(messages) ?? ++sequence : 0;
   if (revision) revisions.set(messages, revision);
@@ -640,7 +643,7 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
     }
     const prefill = delivery === "prefill" || delivery === "command" &&
       await paneChatCommandCollision(action, text);
-    await prepareTerminalAgentComposer(paneId);
+    await prepareTerminalAgentComposer(paneId, "chat");
     let result: string | null = CHANGED;
     // A literal slash opens typeahead in CLIs that do not suggest on paste.
     const grokStop = stop && action.runtime === "grok";
