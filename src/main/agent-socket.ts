@@ -2794,6 +2794,7 @@ async function handleSessionAction(
     throw err;
   }
   sessions.notePrompt(record.id, text);
+  // The notifier and the session store must recognize this as one submit.
   noteTerminalUserInput(paneId, undefined, text, record.promptAt);
   return successResponse(id, sessions.view(record));
 }

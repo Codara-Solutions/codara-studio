@@ -16,7 +16,7 @@ export function agentSessions(): AgentSessions {
       log: (message) => console.warn(`[agent-sessions] ${message}`),
     });
     subscribeSessionBinds((binding) => store.noteBinding(binding));
-    onTerminalAgentTurnStarted((paneId, at) => store.noteTurnStart(paneId, at));
+    onTerminalAgentTurnStarted((paneId, at, source) => store.noteTurnStart(paneId, at, source));
     onTerminalAgentTurnEnded((event) => store.noteTurnEnd(event));
     onTerminalPaneRemoved((paneId) => store.notePaneClosed(paneId));
     // A dev server started inside a session must not open it to other agents.

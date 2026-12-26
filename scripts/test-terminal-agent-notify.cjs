@@ -1824,7 +1824,7 @@ async function main() {
   const store = new AgentSessions({ dir: sessionsDir, live: (paneId) => mod.terminalAgentSessionLive(paneId), bootAt: Date.now() - 1 });
   await store.load();
   const stopStore = mod.onTerminalAgentTurnEnded((event) => store.noteTurnEnd(event));
-  const stopStarts = mod.onTerminalAgentTurnStarted((pane, at) => store.noteTurnStart(pane, at));
+  const stopStarts = mod.onTerminalAgentTurnStarted((pane, at, source) => store.noteTurnStart(pane, at, source));
   mod.syncTerminalNotifyPanes({ workspaceId: "ws-session", panes: [
     { paneId: "c-session", tabId: "tc-session", tabTitle: "Codex", excluded: false },
   ] });
@@ -1854,7 +1854,7 @@ async function main() {
   // A follow-up (codara_session_message) types into the pane and submits it.
   await sleep(1_000);
   store.notePrompt("as-codex-1");
-  mod.noteTerminalUserInput("c-session", "now add a test\r");
+  mod.noteTerminalUserInput("c-session", undefined, "now add a test", sessionRecord.promptAt);
   await sleep(50);
   check("codex session: a follow-up reads working, and its earlier answer is gone", sessionView().status === "working" && sessionView().finalMessage === null);
   mod.noteTerminalHookEvent("c-session", "CodexNotify", {

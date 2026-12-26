@@ -373,9 +373,12 @@ export class AgentSessions {
     }
   }
 
-  noteTurnStart(paneId: string, at: number): void {
+  noteTurnStart(paneId: string, at: number, source: "input" | "prompt"): void {
     for (const record of this.forPane(paneId)) {
-      if (record.closedAt !== null || record.turnEndedAt === null || at < record.turnEndedAt) continue;
+      if (record.closedAt !== null || at <= record.promptAt) continue;
+      // Stopping a turn silently produces no end event. A new submit
+      // still supersedes it, whereas a prompt hook can be the first turn.
+      if (record.turnEndedAt === null ? source !== "input" : at < record.turnEndedAt) continue;
       this.notePrompt(record.id, undefined, at);
     }
   }

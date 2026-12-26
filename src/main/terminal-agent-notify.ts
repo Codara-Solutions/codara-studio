@@ -1114,7 +1114,7 @@ function startTurn(w: PaneWatcher, now: number, source: AgentTurn["source"], ses
   w.finalMessage = null;
   // An empty Enter or a local slash command opens a provisional input
   // turn too. Only a submitted prompt supersedes a delegated answer.
-  if (submitted) for (const listener of turnStartListeners) listener(w.paneId, now);
+  if (submitted) for (const listener of turnStartListeners) listener(w.paneId, now, source);
   // A turn held for background work is superseded; this one is announced.
   w.heldDone = null;
   w.screenIdleSince = null;
@@ -3275,9 +3275,10 @@ export interface TerminalAgentTurnEnd {
 }
 
 const turnEndListeners = new Set<(event: TerminalAgentTurnEnd) => void>();
-const turnStartListeners = new Set<(paneId: string, at: number) => void>();
+type TurnStartListener = (paneId: string, at: number, source: AgentTurn["source"]) => void;
+const turnStartListeners = new Set<TurnStartListener>();
 
-export function onTerminalAgentTurnStarted(listener: (paneId: string, at: number) => void): () => void {
+export function onTerminalAgentTurnStarted(listener: TurnStartListener): () => void {
   turnStartListeners.add(listener);
   return () => turnStartListeners.delete(listener);
 }
