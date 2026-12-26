@@ -16,6 +16,7 @@ import type {
   RemoteBrowseResult,
   RemoteConnectionStatus,
   RemoteHostConfig,
+  SshConfigHostAction,
 } from "@shared/remote";
 import type {
   RemoteAccessStatus,
@@ -75,6 +76,7 @@ import { diagnosticsApi } from "./areas/diagnostics";
 import { pointApi } from "./areas/point";
 import { reviewApi } from "./areas/review";
 import { featureTipsApi } from "./areas/feature-tips";
+import { guestSessionsApi } from "./areas/guest-sessions";
 import { sessionSearchApi } from "./areas/session-search";
 import { serversApi } from "./areas/servers";
 import { workspaceStatusApi } from "./areas/workspace-status";
@@ -93,7 +95,7 @@ import { workerFeedApi } from "./areas/worker-feed";
 import { portsApi } from "./areas/ports";
 import { shareApi } from "./areas/share";
 import type { SshKeyImportResult, SshKeyInfo } from "@shared/ssh-keys";
-import type { MachineAttachment, MachineFolder, MachinesSnapshot } from "@shared/machines";
+import type { MachineAgentTools, MachineAttachment, MachineFolder, MachinesSnapshot } from "@shared/machines";
 import type { UsageSummary, UsageSummaryInput } from "@shared/usage-analytics";
 import type { UsageForecastReport } from "@shared/usage-forecast";
 import type {
@@ -347,12 +349,7 @@ const api = {
     // A paired phone can flip a global setting (fast mode) while the renderer
     // is open. Push the saved record so the composer bolt and App's settings
     // copy re-hydrate instead of reverting it on the next Settings save.
-    onChanged: (handler: (settings: AppSettings) => void): (() => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, settings: AppSettings) =>
-        handler(settings);
-      ipcRenderer.on("settings:changed", listener);
-      return () => ipcRenderer.off("settings:changed", listener);
-    },
+    onChanged: subscribe<AppSettings>("settings:changed"),
   },
   openRouter: {
     validate: (input: OpenRouterValidationInput): Promise<OpenRouterValidationResult> =>
@@ -660,6 +657,7 @@ const api = {
   },
   projects: {
     documents: (cwd: string): Promise<ProjectDocuments | null> => ipcRenderer.invoke("projects:documents", cwd),
+    documentLink: (path: string): Promise<string | null> => ipcRenderer.invoke("projects:documentLink", path),
     list: (): Promise<ProjectCatalog> => ipcRenderer.invoke("projects:list"),
     prepare: (project: TeamProject, action?: ProjectAction, attach?: boolean): Promise<ProjectResult> =>
       ipcRenderer.invoke("projects:prepare", project, action, attach),
@@ -1063,15 +1061,13 @@ const api = {
     // per-event contract regardless of how the events crossed the boundary.
     onEvent: (handler: OrchestrationEventHandler, scope?: EventScope): (() => void) => {
       const receive = scopedEvents(handler, scope);
-      const listener = (_e: Electron.IpcRendererEvent, event: SparkEvent) => receive(event);
-      const batchListener = (_e: Electron.IpcRendererEvent, events: SparkEvent[]) => {
+      const offEvent = subscribe<SparkEvent>("orchestration:event")(receive);
+      const offBatch = subscribe<SparkEvent[]>("orchestration:events-batch")((events) => {
         for (const event of events) receive(event);
-      };
-      ipcRenderer.on("orchestration:event", listener);
-      ipcRenderer.on("orchestration:events-batch", batchListener);
+      });
       return () => {
-        ipcRenderer.off("orchestration:event", listener);
-        ipcRenderer.off("orchestration:events-batch", batchListener);
+        offEvent();
+        offBatch();
       };
     },
   },
@@ -1190,6 +1186,8 @@ const api = {
       env?: Record<string, string>;
       startupCommand?: string;
       machineAttachment?: MachineAttachment;
+      guestSession?: string;
+      workspaceId?: string;
       nativeCodexProfileId?: string;
       nativeClaudeProfileId?: string;
       nativeGrokProfileId?: string;
@@ -1364,6 +1362,7 @@ const api = {
         tabId: string;
         tabTitle: string;
         excluded: boolean;
+        remote?: boolean;
         catchUpSession?: import("@shared/catch-up").CatchUpSession | null;
         runtimeHint?: "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity" | null;
       }>;
@@ -1456,10 +1455,7 @@ const api = {
     onBeforeQuit: (
       handler: (payload: { activeAgentPaneIds: string[]; authoritative: boolean }) => void,
     ): (() => void) => {
-      const listener = (
-        _event: Electron.IpcRendererEvent,
-        payload?: { activeAgentPaneIds?: unknown; authoritative?: unknown },
-      ) =>
+      return subscribe<{ activeAgentPaneIds?: unknown; authoritative?: unknown }>("app:before-quit")((payload) =>
         handler({
           authoritative: payload?.authoritative === true,
           activeAgentPaneIds: Array.isArray(payload?.activeAgentPaneIds)
@@ -1467,9 +1463,8 @@ const api = {
                 (paneId): paneId is string => typeof paneId === "string" && paneId.length > 0,
               )
             : [],
-        });
-      ipcRenderer.on("app:before-quit", listener);
-      return () => ipcRenderer.off("app:before-quit", listener);
+        }),
+      );
     },
     // Renderer boot handshake: App calls this once React has mounted. Main's
     // boot watchdog escalates (reload → relaunch/dialog) if a loaded page never
@@ -1516,6 +1511,11 @@ const api = {
       ipcRenderer.invoke("remote:saveHost", host),
     deleteHost: (hostId: string): Promise<RemoteHostConfig[]> =>
       ipcRenderer.invoke("remote:deleteHost", hostId),
+    /** SSH config hosts removed from Studio's lists. */
+    hiddenHosts: (): Promise<RemoteHostConfig[]> => ipcRenderer.invoke("remote:hiddenHosts"),
+    /** Hides, restores or resets Studio's view of an SSH config host; the file is never written. */
+    changeConfigHost: (hostId: string, action: SshConfigHostAction): Promise<RemoteHostConfig[]> =>
+      ipcRenderer.invoke("remote:changeConfigHost", hostId, action),
     codaraBoxes: {
       list: (): Promise<CodaraBoxesListResult> => ipcRenderer.invoke("remote:codara-boxes:list"),
       connectInfo: (boxId: string): Promise<CodaraBoxConnectInfoResult> =>
@@ -1548,6 +1548,9 @@ const api = {
   // The Machines page: this computer and SSH hosts, their load and agents.
   machines: {
     snapshot: (): Promise<MachinesSnapshot> => ipcRenderer.invoke("machines:snapshot"),
+    /** The agents installed on a connected SSH host. Never opens a connection. */
+    tools: (hostId: string, refresh?: boolean): Promise<MachineAgentTools> =>
+      ipcRenderer.invoke("machines:tools", hostId, refresh),
     inspect: (cwd: string): Promise<MachineFolder> => ipcRenderer.invoke("machines:inspect", cwd),
     stopSession: (hostId: string, sessionName: string): Promise<boolean> =>
       ipcRenderer.invoke("machines:stopSession", { hostId, sessionName }),
@@ -1596,16 +1599,7 @@ const api = {
       ipcRenderer.invoke("preview:probeLocalServer", { url }),
   },
   previewBridge: {
-    onRequest: (
-      handler: (req: { reqId: string; op: string; params: Record<string, unknown> }) => void,
-    ): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        req: { reqId: string; op: string; params: Record<string, unknown> },
-      ) => handler(req);
-      ipcRenderer.on("preview-bridge:request", listener);
-      return () => ipcRenderer.off("preview-bridge:request", listener);
-    },
+    onRequest: subscribe<{ reqId: string; op: string; params: Record<string, unknown> }>("preview-bridge:request"),
     sendResponse: (response: { reqId: string; ok: boolean; result?: unknown; error?: string }): void => {
       ipcRenderer.send("preview-bridge:response", response);
     },
@@ -1627,16 +1621,7 @@ const api = {
   // previewBridge; terminal.write/read talk to the PTY directly in main and do
   // not use this channel.)
   terminalBridge: {
-    onRequest: (
-      handler: (req: { reqId: string; op: string; params: Record<string, unknown> }) => void,
-    ): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        req: { reqId: string; op: string; params: Record<string, unknown> },
-      ) => handler(req);
-      ipcRenderer.on("terminal-bridge:request", listener);
-      return () => ipcRenderer.off("terminal-bridge:request", listener);
-    },
+    onRequest: subscribe<{ reqId: string; op: string; params: Record<string, unknown> }>("terminal-bridge:request"),
     sendResponse: (response: { reqId: string; ok: boolean; result?: unknown; error?: string }): void => {
       ipcRenderer.send("terminal-bridge:response", response);
     },
@@ -1700,25 +1685,17 @@ const api = {
         "search:start",
         opts,
       )) as StartSearchResponse;
-      const hitChannel = `search:hit:${searchId}`;
-      const doneChannel = `search:done:${searchId}`;
-      const hitListener = (_e: Electron.IpcRendererEvent, hits: SearchHit[]) =>
-        callbacks.onHit(hits);
-      const doneListener = (
-        _e: Electron.IpcRendererEvent,
-        summary: SearchSummary,
-      ) => {
-        ipcRenderer.off(hitChannel, hitListener);
-        ipcRenderer.off(doneChannel, doneListener);
+      const offHits = subscribe<SearchHit[]>(`search:hit:${searchId}`)((hits) => callbacks.onHit(hits));
+      const offDone = subscribe<SearchSummary>(`search:done:${searchId}`)((summary) => {
+        offHits();
+        offDone();
         callbacks.onDone(summary);
-      };
-      ipcRenderer.on(hitChannel, hitListener);
-      ipcRenderer.on(doneChannel, doneListener);
+      });
       return {
         searchId,
         cancel: async () => {
-          ipcRenderer.off(hitChannel, hitListener);
-          ipcRenderer.off(doneChannel, doneListener);
+          offHits();
+          offDone();
           await ipcRenderer.invoke("search:cancel", searchId);
         },
       };
@@ -1757,9 +1734,9 @@ const api = {
     getZoomFactor: (): number => webFrame.getZoomFactor(),
     // Ctrl+wheel or a pinch in a browser page, by the page's webContents id.
     onGuestWheelZoom: (handler: (webContentsId: number, direction: "in" | "out") => void): (() => void) => {
-      const listener = (_e: unknown, p: { webContentsId: number; direction: "in" | "out" }) => handler(p.webContentsId, p.direction);
-      ipcRenderer.on("webview:wheel-zoom", listener);
-      return () => ipcRenderer.removeListener("webview:wheel-zoom", listener);
+      return subscribe<{ webContentsId: number; direction: "in" | "out" }>("webview:wheel-zoom")(
+        (p) => handler(p.webContentsId, p.direction),
+      );
     },
   },
   servers: serversApi,
@@ -1789,6 +1766,7 @@ const api = {
   featureTips: featureTipsApi,
   ports: portsApi,
   sessionSearch: sessionSearchApi,
+  guestSessions: guestSessionsApi,
   feedback: feedbackApi,
 };
 

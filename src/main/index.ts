@@ -2253,11 +2253,9 @@ app.on("before-quit", (event) => {
       snapshotAgentSessionsForQuit(live, getPreferenceCached("restoreAgentSessions") ? inspected : undefined);
       if (live) signalRendererBeforeQuit([...live.keys()]);
       await flushAgentSessionRegistry();
-      // Each pane's output, saved as it stands now. Not awaited: the writes
-      // run alongside the agent drain and the graceful PTY teardown below,
-      // which need the 5s budget to let agents save their sessions, and
-      // flushAllStores waits for any still running.
-      void flushTerminalScrollback().catch(() => undefined);
+      // Start saving before the agent drain and PTY teardown. Only wait
+      // after both have had their chance to save within the quit budget.
+      const scrollback = flushTerminalScrollback().catch(() => undefined);
       // Drain orchestration-owned workers and all provider sessions before the
       // broad PTY sweep. This drain is single-flight and bounded (≤2s), leaving
       // room for graceful PTY teardown inside the 5s hard-exit fallback.
@@ -2277,6 +2275,8 @@ app.on("before-quit", (event) => {
         .then((m) => m.stopSessionSearch())
         .catch(() => undefined);
       fsWatcher.disposeAll();
+      // Guest saves use the existing SSH transport. Bound the wait inside the quit grace.
+      await Promise.race([scrollback, new Promise((resolve) => setTimeout(resolve, 750))]);
       disposeAllConnections();
       // Close the hook RPC alongside ptys so any in-flight worker post (which
       // can only land on 127.0.0.1) gets a clean close instead of a connection

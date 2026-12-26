@@ -1,16 +1,29 @@
-import React, { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { WorktreeCleanupApprovalRequest } from "@shared/worktree-cleanup-agent";
 import { OPEN_WORKTREE_CLEANUP_EVENT, type OpenWorktreeCleanupDetail } from "./open-worktree-cleanup";
 
 // Always mounted, a few bytes: the screen itself loads on first open, and
-// so does the dialog an agent's removal request (codara_worktree_cleanup)
-// opens. Requests wait their turn, one dialog at a time.
+// so does an agent's removal request (codara_worktree_cleanup).
 const WorktreeCleanupDialog = lazy(() => import("./WorktreeCleanupDialog"));
 const WorktreeCleanupApproval = lazy(() => import("./WorktreeCleanupApproval"));
 
 export default function WorktreeCleanupHost(): React.ReactElement | null {
   const [open, setOpen] = useState<OpenWorktreeCleanupDetail | null>(null);
-  const [approvals, setApprovals] = useState<WorktreeCleanupApprovalRequest[]>([]);
+  const [approvals, setApprovals] = useState<{ request: WorktreeCleanupApprovalRequest; finished: boolean }[]>([]);
+  // Follow the queue unless the user minimized a request or opened a result.
+  const [panel, setPanel] = useState<{ id: string; expanded: boolean }>();
+  const container = useRef<HTMLDivElement>(null);
+  const outsideFocus = useRef<HTMLElement | null>(null);
+  // Must run before the focused control unmounts, or typing goes to the body.
+  // Focus that is already elsewhere stays where the user put it.
+  const restoreFocus = useCallback(() => {
+    if (container.current?.contains(document.activeElement) && outsideFocus.current?.isConnected) outsideFocus.current.focus();
+  }, []);
+  const dismiss = useCallback((id: string) => {
+    if (document.activeElement?.closest("[data-cleanup-request]")?.getAttribute("data-cleanup-request") === id) restoreFocus();
+    setApprovals((current) => current.filter((entry) => entry.request.id !== id));
+    setPanel((current) => current?.id === id ? undefined : current);
+  }, [restoreFocus]);
 
   useEffect(() => {
     const onOpen = (event: Event): void => {
@@ -25,27 +38,59 @@ export default function WorktreeCleanupHost(): React.ReactElement | null {
   useEffect(() => {
     const api = window.spark?.worktreeCleanup;
     if (!api?.onApproval) return;
-    const stopRequests = api.onApproval((request) => setApprovals((current) => [...current, request]));
-    const stopClosed = api.onApprovalClosed(({ id }) =>
-      setApprovals((current) => current.filter((request) => request.id !== id)),
+    const stopRequests = api.onApproval((request) =>
+      setApprovals((current) => current.some((entry) => entry.request.id === request.id) ? current : [...current, { request, finished: false }]),
     );
+    const stopClosed = api.onApprovalClosed(({ id }) => dismiss(id));
     return () => {
       stopRequests();
       stopClosed();
     };
-  }, []);
+  }, [dismiss]);
 
   const close = useCallback(() => setOpen(null), []);
-  const approval = approvals[0] ?? null;
-  const approvalDone = useCallback(
-    () => setApprovals((current) => current.filter((request) => request.id !== approval?.id)),
-    [approval?.id],
-  );
-  if (!open && !approval) return null;
+  const pending = approvals.find((entry) => !entry.finished);
+  if (!open && !approvals.length) return null;
   return (
-    <Suspense fallback={null}>
-      {open ? <WorktreeCleanupDialog workspaceId={open.workspaceId} onClose={close} /> : null}
-      {approval ? <WorktreeCleanupApproval key={approval.id} request={approval} onDone={approvalDone} /> : null}
-    </Suspense>
+    <>
+      {open ? (
+        <Suspense fallback={null}>
+          <WorktreeCleanupDialog workspaceId={open.workspaceId} onClose={close} />
+        </Suspense>
+      ) : null}
+      {approvals.length ? (
+        <Suspense fallback={null}>
+          <div
+            ref={container}
+            className="wtc-approvals"
+            onFocus={(event) => {
+              const from = event.relatedTarget;
+              if (from instanceof HTMLElement && !event.currentTarget.contains(from)) outsideFocus.current = from;
+            }}
+          >
+            {approvals.map((entry) => {
+              if (!entry.finished && entry !== pending) return null;
+              const { request } = entry;
+              return (
+                <WorktreeCleanupApproval
+                  key={request.id}
+                  request={request}
+                  expanded={panel ? panel.id === request.id && panel.expanded : entry === pending}
+                  onExpand={(expanded) => {
+                    if (!expanded) restoreFocus();
+                    setPanel({ id: request.id, expanded });
+                  }}
+                  onFinished={() => {
+                    setApprovals((current) => current.map((item) => item.request.id === request.id ? { ...item, finished: true } : item));
+                    setPanel((current) => current?.id === request.id && !current.expanded ? undefined : current);
+                  }}
+                  onDone={() => dismiss(request.id)}
+                />
+              );
+            })}
+          </div>
+        </Suspense>
+      ) : null}
+    </>
   );
 }

@@ -1,6 +1,8 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type {
   NotificationCenterEntry,
+  NotificationChannelsPref,
   NotificationMute,
   NavigationTarget,
   ResolvedRunQuestion,
@@ -24,6 +26,7 @@ import {
   nextAgeOut,
   questionRunId,
   readToggle,
+  relayPromptQueue,
   remainingLabel,
   rowTime,
   searchEntries,
@@ -198,7 +201,9 @@ export default function NotificationCenter({
   // Filtering can temporarily unmount the question a user is answering.
   const drafts = useRef(new Map<string, string>());
   const center = useNotificationCenter(open);
-  const relayOf = useSessionRelays();
+  const { relayOf, pending } = useSessionRelays();
+  const [later, setLater] = useState<ReadonlySet<string>>(() => new Set());
+  const [inApp, setInApp] = useState(false);
   const centerRef = useRef(center);
   centerRef.current = center;
   const [dnd, setDnd] = useState(false);
@@ -253,18 +258,21 @@ export default function NotificationCenter({
     listRef.current?.scrollTo(0, 0);
   }, [query, filter, grouping]);
 
-  // DND preference: seeded from disk, tracked through the preferences push
+  // Banner preferences: seeded from disk, tracked through the preferences push
   // so a toggle from anywhere stays in sync.
   useEffect(() => {
     let alive = true;
     void window.spark.preferences
       .load()
       .then((p) => {
-        if (alive) setDnd(p.notificationsDnd === true);
+        if (!alive) return;
+        setDnd(p.notificationsDnd === true);
+        setInApp(p.notificationChannels?.inApp !== false);
       })
       .catch(() => undefined);
     const off = window.spark.preferences.onChanged((change) => {
       if (change.key === "notificationsDnd") setDnd(change.value === true);
+      if (change.key === "notificationChannels") setInApp((change.value as NotificationChannelsPref).inApp);
     });
     return () => {
       alive = false;
@@ -738,9 +746,28 @@ export default function NotificationCenter({
         ? `Notifications (${counts.notable} new)`
         : "Notifications";
   const bellTip = useTip("Notifications");
+  const queue = !open && inApp && !dnd
+    ? relayPromptQueue(pending, center.entries, center.mutes, Date.now(), isGone, later)
+    : [];
+  const prompt = queue[0];
 
   return (
     <div ref={rootRef} style={{ display: "flex", alignItems: "stretch" }}>
+      {prompt && createPortal(
+        <section className="nc-relay-prompt" aria-label="Message to approve" aria-live="polite">
+          <div className="nc-head-row">
+            <NotifyGlyphSvg glyph="alert" size={15} />
+            <span className="nc-heading">Message to approve</span>
+            {queue.length > 1 && <span className="nc-relay-count">{queue.length - 1} more</span>}
+          </div>
+          <RelayApproval
+            relay={prompt}
+            onLater={() => setLater((current) => new Set([...current].filter((id) => pending.has(id))).add(prompt.id))}
+          />
+        </section>,
+        document.body,
+        prompt.id,
+      )}
       <button
         ref={bellRef}
         type="button"

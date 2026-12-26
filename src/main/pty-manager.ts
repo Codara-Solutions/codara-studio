@@ -12,6 +12,7 @@ import type {
   PtySessionResourceDiagnostic,
   ProjectPolicyMode,
   ShellInfo,
+  Workspace,
 } from "@shared/types";
 import { isRemotePath, parseRemotePath } from "@shared/remote";
 import { bracketedPaste } from "../shared/terminal-text";
@@ -29,7 +30,9 @@ import { LAUNCH_SETTLE_MS, beginToolLaunch, toolForLaunch, vendorUpdaterEnv } fr
 import { getHookRpcEnvSafe } from "./hook-rpc";
 import { codaraHome } from "./codara-home";
 import { logMain } from "./file-log";
+import { ChunkFifo } from "./chunk-fifo";
 import { getConnection, shQuote } from "./remote/connections";
+import { guestHistory } from "./remote/terminal-history";
 import type { MachineAttachment } from "@shared/machines";
 import {
   buildRemoteAgentAttach,
@@ -121,6 +124,9 @@ export function remoteChatSource(id: string) {
 }
 
 interface Session {
+  guestHistory?: ReturnType<typeof guestHistory>;
+  guestWorkspaceId?: string;
+  guestSessionCreatedAt?: number;
   releasePiSession?: () => Promise<void>;
   resourceHomes?: { home: string; claude?: string; codex?: string; grok?: string; pi?: string };
   id: string;
@@ -204,8 +210,7 @@ interface Session {
   // another workspace). Capped at DETACHED_BACKLOG_BYTES with FIFO trim —
   // worst case the very oldest bytes of a long detachment fall off, which
   // is fine since the in-memory xterm snapshot covers the pre-unmount era.
-  detachedBacklog: Buffer[];
-  detachedBacklogBytes: number;
+  detachedBacklog: ChunkFifo;
   // Set true synchronously by killNow before the underlying pty.kill() runs.
   // Gates the pty.onData closure: on Windows ConPTY drains stdout for up to
   // ~1 second after kill (FLUSH_DATA_INTERVAL in node-pty's windowsConoutConnection),
@@ -477,6 +482,10 @@ const TERMINAL_ICONS_CACHE_DIR =
 let profileCacheRepairPromise: Promise<void> | null = null;
 
 export interface SpawnOptions {
+  /** Resolved by main from the saved workspace, never from a renderer flag. */
+  guestWorkspace?: () => Workspace | undefined;
+  /** Takes the past session chosen for this new SSH pane (remote/guest-sessions.ts). Throws when it cannot. */
+  claimGuestSession?: (hostKey: string | undefined) => { command: string; hostKey: string };
   releasePiSession?: () => Promise<void>;
   piAgentDir?: string;
   id: string;
@@ -735,6 +744,13 @@ async function spawnWithSessionLock(
 
   const existing = sessions.get(opts.id);
   if (existing) {
+    if (existing.guestWorkspaceId && (existing.guestWorkspaceId !== opts.guestWorkspace?.()?.id ||
+        parseRemotePath(existing.cwd ?? "")?.hostId !== parseRemotePath(opts.cwd)?.hostId ||
+        existing.remoteSessionName !== opts.machineAttachment?.name ||
+        existing.guestSessionCreatedAt !== opts.machineAttachment?.createdAt ||
+        (opts.machineAttachment && opts.machineAttachment.hostId !== parseRemotePath(opts.cwd)?.hostId))) {
+      throw new Error("Open this pane in its original SSH workspace.");
+    }
     // A live process keeps the account it started with, and an attach
     // reports that account whatever the caller recorded. The two diverge
     // legitimately: a Claude restore resolves to the Active account rather
@@ -780,8 +796,7 @@ async function spawnWithSessionLock(
       // this, `attached=false` survives the reattach and every future byte is
       // silently accumulated in a backlog that nobody drains.
       existing.attached = true;
-      existing.detachedBacklog = [];
-      existing.detachedBacklogBytes = 0;
+      existing.detachedBacklog.clear();
       // A replacement renderer may have missed the change while detached.
       if (existing.shellBusy) shellBusySink?.({ id: existing.id, busy: true });
       const snapshot = tailSnapshot(existing);
@@ -827,6 +842,9 @@ async function spawnWithSessionLock(
     assertManualAgentLaunchAllowed(opts.projectPolicyMode);
   } else if (startupCommandRunsUserAgent(opts.startupCommand)) {
     // The user's own agy and pi, typed into the shell, read the same files.
+    assertManualAgentLaunchAllowed(opts.projectPolicyMode);
+  } else if (opts.claimGuestSession) {
+    // Its command is known only once claimed, after the shell's host answers.
     assertManualAgentLaunchAllowed(opts.projectPolicyMode);
   }
 
@@ -1148,6 +1166,7 @@ async function doSpawnRemote(
   if (/[\x00-\x1f\x7f]/.test(parts.path)) throw new Error("Invalid terminal folder.");
   const attachment = opts.machineAttachment;
   if (attachment && opts.startupCommand) throw new Error("A reconnected session cannot start a second command.");
+  if (opts.claimGuestSession && (attachment || opts.startupCommand)) throw new Error("A past session cannot start a second command.");
   const cols = Math.max(1, opts.cols | 0);
   const rows = Math.max(1, opts.rows | 0);
   const conn = await getConnection(parts.hostId);
@@ -1157,7 +1176,8 @@ async function doSpawnRemote(
   if (attachment && (await conn.exec(buildRemoteAgentProbe(opts.id, attachment), { timeoutMs: 8_000 })).code !== 0) {
     throw new Error("This session ended or is already open elsewhere.");
   }
-  const startup = opts.startupCommand?.trim();
+  const past = opts.claimGuestSession?.(conn.verifiedHostKey);
+  const startup = past?.command ?? opts.startupCommand?.trim();
   // The setting only decides whether a new agent starts in tmux. Any other
   // remote pane may be a restored pane whose agent still runs in tmux (the
   // setting may have been turned off since): it attaches to that agent, never
@@ -1187,8 +1207,18 @@ async function doSpawnRemote(
     }),
     attachment || agentRuntime ? Promise.resolve(Boolean(attachment)) : remoteAgentSessionAlive(conn, opts.id),
   ]);
-  unbindEarly();
+  // Opening the shell may have reconnected. The session belongs to the
+  // machine it was read on.
+  if (past && conn.verifiedHostKey !== past.hostKey) {
+    channel.close();
+    throw new Error("The SSH host changed. Choose this session again.");
+  }
   const agentPane = agentRuntime !== null || reattach;
+  const history = opts.guestWorkspace && guestHistory({
+    conn, workspace: opts.guestWorkspace, paneId: opts.id, cwd: opts.cwd, attachment, agentPane, cols, rows,
+  });
+  const replay = await history?.restore();
+  unbindEarly();
   endRemoteAgentOnKill.delete(opts.id);
 
   const handle: PtyHandle = createRemotePtyHandle({
@@ -1201,6 +1231,10 @@ async function doSpawnRemote(
     rows,
     agentPane,
     attachment,
+    restoreHistory: history ? async () => {
+      const text = await history.restore(true);
+      if (text && sessions.get(opts.id) === session && !session.disposed) showGuestReplay(session, text);
+    } : undefined,
     endAgentOnKill: () => endRemoteAgentOnKill.delete(opts.id),
     reportExitStatus: machines,
     exitedBeforeBind: exitedEarly,
@@ -1211,6 +1245,9 @@ async function doSpawnRemote(
   const stranded = opts.webContents ? null : consumeStrandedBinding(opts.id);
   const createdAt = Date.now();
   const session: Session = {
+    guestHistory: history,
+    guestWorkspaceId: opts.guestWorkspace?.()?.id,
+    guestSessionCreatedAt: attachment?.createdAt,
     id: opts.id,
     generationId: createSessionGeneration(opts.id),
     createdAt,
@@ -1241,8 +1278,7 @@ async function doSpawnRemote(
     tailBytes: 0,
     tailHead: 0,
     attached: true,
-    detachedBacklog: [],
-    detachedBacklogBytes: 0,
+    detachedBacklog: new ChunkFifo(),
     disposed: false,
     exitEmitted: false,
     sanctioned: false,
@@ -1250,10 +1286,12 @@ async function doSpawnRemote(
 
   handle.onData((data: string | Buffer) => {
     if (session.disposed) return;
+    history?.record(data);
     enqueueData(opts.id, data);
   });
 
   handle.onExit(({ exitCode, signal }) => {
+    void history?.flush();
     const current = sessions.get(opts.id);
     if (current && current !== session) return;
     const s = current ?? session;
@@ -1298,6 +1336,7 @@ async function doSpawnRemote(
   });
 
   sessions.set(opts.id, session);
+  if (replay) showGuestReplay(session, replay);
   const waiters = spawnWaiters.get(opts.id) ?? [];
   spawnWaiters.delete(opts.id);
   for (const w of waiters) {
@@ -1319,17 +1358,33 @@ async function doSpawnRemote(
         rows,
         startup,
         runtime: agentRuntime,
+        historyToken: history?.token,
       })
     : reattach
-      ? buildRemoteAgentAttach(opts.id, attachment)
+      ? buildRemoteAgentAttach(opts.id, attachment, history?.token)
       : startup;
+  // ncurses clear also erases scrollback (E3). Keep the guest replay above the new screen.
+  const clear = replay ? "printf '\\033[H\\033[2J'" : "clear";
   const setup =
-    `cd ${shQuote(parts.path)} || exit 1; export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear` +
+    `cd ${shQuote(parts.path)} || exit 1; export SPARK_TERMINAL=1 SPARK_REMOTE=1 && ${clear}` +
     (first ? ` && ${handle.chat ? "env SPARK_CHAT_CHANNEL=" + handle.chat.channelId() + " " : ""}${first}` : "") +
     "\n";
   channel.write(setup);
 
   return { id: opts.id, pid: 0, startupCommandHandled: Boolean(startup) };
+}
+
+// Bypass taps, detectors, and the live tail. Replays are display-only.
+function showGuestReplay(session: Session, text: string): void {
+  if (!session.webContents || session.webContents.isDestroyed()) return;
+  const bytes = Buffer.from(text + "\r\n".repeat(Math.min(session.rows, 500)));
+  announceReplay(session, bytes.length);
+  session.webContents.send(session.dataChannel, bytes);
+}
+
+export async function flushGuestHistory(paneId?: string): Promise<void> {
+  if (paneId) await sessions.get(paneId)?.guestHistory?.flush();
+  else await Promise.all([...sessions.values()].map((s) => s.guestHistory?.flush()));
 }
 
 function withStartupCommand(
@@ -1730,8 +1785,7 @@ function doSpawn(
     tailBytes: 0,
     tailHead: 0,
     attached: true,
-    detachedBacklog: [],
-    detachedBacklogBytes: 0,
+    detachedBacklog: new ChunkFifo(),
     disposed: false,
     exitEmitted: false,
     sanctioned: false,
@@ -2014,14 +2068,7 @@ function enqueueData(id: string, data: string | Buffer): void {
   // renderer-side IPC listener is unbound would drop the bytes on the floor.
   if (!s.attached) {
     s.detachedBacklog.push(chunk);
-    s.detachedBacklogBytes += chunk.length;
-    while (
-      s.detachedBacklog.length > 1 &&
-      s.detachedBacklogBytes - (s.detachedBacklog[0]?.length ?? 0) > DETACHED_BACKLOG_BYTES
-    ) {
-      const dropped = s.detachedBacklog.shift();
-      if (dropped) s.detachedBacklogBytes -= dropped.length;
-    }
+    s.detachedBacklog.trim(DETACHED_BACKLOG_BYTES);
     return;
   }
   s.pendingChunks.push(chunk);
@@ -2051,19 +2098,10 @@ export function pause(id: string): void {
   if (!s.attached) return;
   s.attached = false;
   if (s.pendingChunks.length > 0) {
-    for (const chunk of s.pendingChunks) {
-      s.detachedBacklog.push(chunk);
-      s.detachedBacklogBytes += chunk.length;
-    }
+    for (const chunk of s.pendingChunks) s.detachedBacklog.push(chunk);
     s.pendingChunks = [];
     s.pendingBytes = 0;
-    while (
-      s.detachedBacklog.length > 1 &&
-      s.detachedBacklogBytes - (s.detachedBacklog[0]?.length ?? 0) > DETACHED_BACKLOG_BYTES
-    ) {
-      const dropped = s.detachedBacklog.shift();
-      if (dropped) s.detachedBacklogBytes -= dropped.length;
-    }
+    s.detachedBacklog.trim(DETACHED_BACKLOG_BYTES);
   }
   if (s.flushTimer) {
     clearTimeout(s.flushTimer);
@@ -2100,11 +2138,7 @@ export function resume(id: string, redraw = false): void {
     s.webContents &&
     !s.webContents.isDestroyed()
   ) {
-    const total = s.detachedBacklogBytes;
-    const merged =
-      s.detachedBacklog.length === 1
-        ? s.detachedBacklog[0]
-        : Buffer.concat(s.detachedBacklog, total);
+    const merged = s.detachedBacklog.toBuffer();
     announceReplay(s, merged.byteLength);
     s.webContents.send(
       s.dataChannel,
@@ -2112,8 +2146,7 @@ export function resume(id: string, redraw = false): void {
     );
     noteRenderBytesSent(s, merged.byteLength);
   }
-  s.detachedBacklog = [];
-  s.detachedBacklogBytes = 0;
+  s.detachedBacklog.clear();
   s.attached = true;
   s.lastAttachAt = Date.now();
   if (redraw) requestTerminalRedraw(s);
@@ -2261,8 +2294,7 @@ export function detach(id: string): void {
   resetRenderFlow(s);
   s.webContents = null;
   s.attached = true;
-  s.detachedBacklog = [];
-  s.detachedBacklogBytes = 0;
+  s.detachedBacklog.clear();
   s.pendingChunks = [];
   s.pendingBytes = 0;
   if (s.flushTimer) {
@@ -2327,7 +2359,7 @@ export function resourceSnapshot(): PtyResourceSnapshot {
         hasRenderer,
         remote: session.pty.pid === 0 || isRemotePath(session.cwd),
         tailBytes: session.tailBytes,
-        detachedBacklogBytes: session.detachedBacklogBytes,
+        detachedBacklogBytes: session.detachedBacklog.byteLength,
         pendingBytes: session.pendingBytes,
       };
     })
@@ -2823,8 +2855,7 @@ export function detachForWebContents(wc: WebContents): void {
     // duplicate replay and, critically, prevents `attached=false` from
     // stranding all future output after a renderer crash/reload.
     s.attached = true;
-    s.detachedBacklog = [];
-    s.detachedBacklogBytes = 0;
+    s.detachedBacklog.clear();
     s.pendingChunks = [];
     s.pendingBytes = 0;
     if (s.flushTimer) {
@@ -2990,8 +3021,7 @@ async function disposeSessionsGraceful(
     s.tail = [];
     s.tailBytes = 0;
     s.tailHead = 0;
-    s.detachedBacklog = [];
-    s.detachedBacklogBytes = 0;
+    s.detachedBacklog.clear();
     releaseNativeProfileSessionLeases(s);
     revokePaneAccess(s);
     sessions.delete(id);
@@ -3153,14 +3183,15 @@ export function sleepOutput(
       const chunk = chunks[index];
       if (!chunk) continue;
       if (kept.length > 0 && bytes + chunk.length > maxBytes) break;
-      kept.unshift(chunk);
+      kept.push(chunk);
       bytes += chunk.length;
     }
+    kept.reverse();
     return bytes > 0 ? Buffer.concat(kept, bytes) : null;
   };
   return {
     tail: newest(s.tail.slice(s.tailHead)),
-    unsent: s.attached ? null : newest(s.detachedBacklog),
+    unsent: s.attached ? null : newest(s.detachedBacklog.toArray()),
   };
 }
 
@@ -3261,8 +3292,7 @@ function killNow(id: string): void {
   s.tail = [];
   s.tailBytes = 0;
   s.tailHead = 0;
-  s.detachedBacklog = [];
-  s.detachedBacklogBytes = 0;
+  s.detachedBacklog.clear();
   releaseNativeProfileSessionLeases(s);
   revokePaneAccess(s);
   // A same-id respawn starts a fresh shell; the rail must not keep the old one busy.

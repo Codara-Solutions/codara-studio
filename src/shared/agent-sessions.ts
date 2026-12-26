@@ -92,6 +92,8 @@ export interface AgentSessionLive {
   question: string | null;
   lastTurnStartedAt: number;
   turnActive: boolean;
+  /** When Codara last put the pane's agent to sleep; 0 when it never did. */
+  hibernatedAt: number;
 }
 
 export interface AgentSessionState {
@@ -144,7 +146,13 @@ export function agentSessionState(
   if (live.state === "error") {
     return { status: "failed", detail: record.failure ?? "The agent stopped unexpectedly." };
   }
-  const atRest = AT_REST_STATES.has(live.state);
+  // A slept or resumed agent reads "launching" until its next turn, as a new
+  // one does. Only an agent at its prompt is put to sleep, and the resume
+  // sends nothing, so a prompt from before the sleep is not still on its way.
+  // The same goes for one from before this Codara started.
+  const launching = live.state === "launching";
+  const slept = launching && live.hibernatedAt >= record.promptAt;
+  const atRest = AT_REST_STATES.has(live.state) || slept || (launching && record.promptAt < bootAt);
   // Its turn ran and closed with no answer: the user stopped it, or it ended
   // some way the hooks did not report.
   if (atRest && live.lastTurnStartedAt >= record.promptAt - PROMPT_SKEW_MS) {
@@ -159,9 +167,11 @@ export function agentSessionState(
   if (now - record.promptAt > AGENT_SESSION_LAUNCH_LIMIT_MS && !live.runtime) {
     return { status: "failed", detail: "No agent started in its tab; read the terminal for the error." };
   }
-  if (atRest && now - record.promptAt > AGENT_SESSION_LAUNCH_LIMIT_MS &&
+  if (atRest && (slept || now - record.promptAt > AGENT_SESSION_LAUNCH_LIMIT_MS) &&
       record.runtime !== "claude" && record.runtime !== "codex") {
     return { status: "needs_you", detail: "No turn was detected. Check the session's tab before continuing." };
   }
+  // Codex does not always report the start of a turn the user stopped.
+  if (slept) return { status: "finished", detail: "The session went to sleep without a final message; read its tab." };
   return { status: record.promptAt === record.startedAt ? "starting" : "working", detail: null };
 }

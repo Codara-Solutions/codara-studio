@@ -37,7 +37,7 @@ import { nextWorkingSince, type TerminalAgentActivity } from "@shared/agent-boar
 import { agentStepText } from "@shared/agent-step";
 import { STUDIO_MAILBOX_LABEL } from "@shared/studio-message";
 import type { RuntimeState, TerminalAgentStatePayload } from "@shared/types";
-import type { AgentHibernationEvidence } from "@shared/agent-hibernation";
+import { judgeAgentEvidence, type AgentHibernationEvidence } from "@shared/agent-hibernation";
 import type { AgentSessionLive } from "@shared/agent-sessions";
 import type { RelayAnswerEvidence } from "@shared/session-relay";
 import type { PaneTranscript } from "./pane-transcript";
@@ -327,6 +327,9 @@ interface PaneWatcher {
   // The latest turn's start, kept after it ends, and its final message whole.
   // codara_session_status answers from these; the board keeps one line.
   lastTurnStartedAt: number;
+  // The last time Codara stopped this pane's idle agent to save memory. Kept
+  // through the resume, whose "launching" chip looks like a first launch's.
+  hibernatedAt: number;
   // The latest turn end announced for the current agent session, and which
   // signal ended it (null for a failure or the screen).
   lastTurnEnd: { at: number; failed: boolean; origin: DoneOrigin | null } | null;
@@ -419,6 +422,7 @@ function tanLog(msg: string): void {
 
 export interface TerminalNotifyPaneEntry {
   paneId: string;
+  remote?: boolean;
   tabId: string;
   tabTitle: string;
   excluded: boolean;
@@ -542,6 +546,7 @@ export function syncTerminalNotifyPanes(input: {
       lastToolDetail: null,
       activity: emptyActivity(),
       lastTurnStartedAt: 0,
+      hibernatedAt: 0,
       lastTurnEnd: null,
       finalMessage: null,
       hookFollowUp: false,
@@ -633,6 +638,7 @@ function attach(w: PaneWatcher): void {
       return;
     }
     if (hibernated) {
+      w.hibernatedAt = Date.now();
       tanLog(`pane=${w.paneId} hibernated`);
     } else {
       emitPaneState(w, info.exitCode === 0 ? "done" : "error");
@@ -2237,6 +2243,24 @@ export function terminalAgentHibernationEvidence(paneId: string): AgentHibernati
   };
 }
 
+// Idle also describes a fresh prompt. Bulk close needs an actual successful
+// turn end for this session, plus the state checks that protect sleeping agents.
+// Work outside the turn is closableFinishedPanes' to refuse (agent-hibernation.ts).
+export function finishedAgentPanes(): string[] {
+  const finished: string[] = [];
+  for (const w of watchers.values()) {
+    const end = w.lastTurnEnd;
+    if (!w.runtime || w.agentProcGone || w.runtimeFromScreen || !end || end.failed ||
+        !end.origin || end.origin === "heuristic" || w.lastEmittedState !== "idle" ||
+        end.at < w.activity.sessionSince || end.at < w.lastTurnStartedAt ||
+        w.lastUserInputAt >= end.at || w.heldDone || !pty.hasSession(w.paneId)) continue;
+    if (judgeAgentEvidence(terminalAgentHibernationEvidence(w.paneId), w.runtime) === null) {
+      finished.push(w.paneId);
+    }
+  }
+  return finished;
+}
+
 // Snapshot foreground agent panes before app-level PTY teardown begins.
 export function activeTerminalAgentPaneIds(): string[] {
   const active: string[] = [];
@@ -3631,6 +3655,7 @@ export function terminalAgentSessionLive(paneId: string): AgentSessionLive | nul
     question: state === "blocked" ? w.activity.question : null,
     lastTurnStartedAt: w.lastTurnStartedAt,
     turnActive: turnActive(w),
+    hibernatedAt: w.hibernatedAt,
   };
 }
 

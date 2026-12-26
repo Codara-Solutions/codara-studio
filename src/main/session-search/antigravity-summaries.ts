@@ -41,6 +41,7 @@ export interface AntigravityConversation {
 
 interface SummaryStatement {
   all(...params: (string | number)[]): Record<string, unknown>[];
+  iterate(...params: (string | number)[]): Iterable<Record<string, unknown>>;
 }
 
 export interface SummaryDatabase {

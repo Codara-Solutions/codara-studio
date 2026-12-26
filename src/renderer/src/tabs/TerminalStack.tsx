@@ -129,6 +129,7 @@ const PaneChat = React.lazy(() => import("../components/Terminal/PaneChat"));
 const RemoteChat = React.lazy(() => import("../components/Terminal/RemoteChat"));
 
 interface Props {
+  workspaceId?: string;
   tabs: Tab[];
   activeId: TabId | null;
   // False when this stack belongs to a workspace that is mounted-but-hidden
@@ -273,6 +274,7 @@ const TOUCH_REPORT_MS = 5_000;
 // change, so an unrelated App re-render no longer walks the whole terminal
 // stack and re-runs layoutPanes for every tab.
 function TerminalStack({
+  workspaceId,
   tabs,
   activeId,
   workspaceVisible = true,
@@ -693,6 +695,7 @@ function TerminalStack({
         // referentially stable, which is what makes the React.memo bite.
         <TerminalTabPane
           key={t.id}
+          workspaceId={workspaceId}
           tab={t}
           visible={t.id === activeId}
           shell={shell}
@@ -717,6 +720,7 @@ function TerminalStack({
 export default React.memo(TerminalStack);
 
 interface TerminalTabPaneProps {
+  workspaceId?: string;
   onPaneAgentView: Props["onPaneAgentView"];
   tab: TerminalTab;
   visible: boolean;
@@ -758,6 +762,7 @@ interface TerminalTabPaneProps {
 // referentially stable except `tab` and `visible`, so the memo only lets a
 // render through when this specific tab actually changed.
 const TerminalTabPane = React.memo(function TerminalTabPane({
+  workspaceId,
   onPaneAgentView,
   tab,
   visible,
@@ -1130,9 +1135,11 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
         const workerChip = visibleWorkerChip(leaf.worker);
         // Keep the draft recoverable if the CLI is missing or exits at sign-in.
         const pending = leaf.chatDraft?.current ? leaf.chatDraft : undefined;
-        const runtime = !workerTerminal && workerChip?.source === "manual" ? workerChip.runtime : pending?.runtime;
         const remote = isRemotePath(leaf.cwd);
-        const switchable = runtime && !overlay && !leaf.hibernation && (!remote || runtime !== "antigravity");
+        // A restored sleeper has no live worker until Resume launches its CLI.
+        const sleepingRuntime = !workerTerminal && !remote ? leaf.hibernation?.runtime : undefined;
+        const runtime = sleepingRuntime ?? (!workerTerminal && workerChip?.source === "manual" ? workerChip.runtime : pending?.runtime);
+        const switchable = runtime && !overlay && (!remote || (!leaf.hibernation && runtime !== "antigravity"));
         const chat = !!switchable && leaf.agentView === "chat";
         const sessionId = leaf.agentSession?.runtime === runtime ? leaf.agentSession?.sessionId || null : null;
         const isZoomed = zoomedPaneId === leaf.paneId;
@@ -1189,14 +1196,25 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
         // leaf is in displayRoot unless it's the removed drag source); guard
         // anyway so a transient mismatch parks rather than throws.
         const placeOffScreen = isParkedDragged || (!flowRect && !isZoomed);
+        const chatVisible = chat && visible && !placeOffScreen && !isHiddenByZoom;
+        const sleepCard = !workerTerminal && !overlay && leaf.hibernation ? (
+          <React.Suspense fallback={null}>
+            <SleepingPaneCard
+              inline={chat}
+              hibernation={leaf.hibernation}
+              onResume={bundle.onResumeRequest}
+              onResumeKeepRunning={bundle.onResumeKeepRunning}
+            />
+          </React.Suspense>
+        ) : null;
         const paneControls = !placeOffScreen && !workerTerminal ? (
           <PaneToolbar
             dragPayload={{ tabId: tab.id, paneId: leaf.paneId }}
             viewSwitch={switchable ? {
               chat,
-              agents: !remote && visible && !isHiddenByZoom && (sessionId || runtime === "antigravity" || runtime === "grok")
+              agents: !leaf.hibernation && !remote && visible && !isHiddenByZoom && (sessionId || runtime === "antigravity" || runtime === "grok")
                 ? { paneId: leaf.paneId, sessionId, runtime } : null,
-              worker: workerChip ?? null,
+              worker: leaf.hibernation ? null : workerChip,
               toggle: () => {
                 bundle.onActivate();
                 onPaneAgentView(leaf.paneId, chat ? "terminal" : "chat");
@@ -1359,6 +1377,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
             <TerminalPane
               ref={(h) => setHandle(leaf.paneId, h)}
               sessionId={leaf.paneId}
+              workspaceId={workspaceId}
               // Pi worker panes attach to the main-owned display session and
               // must never be able to spawn a real shell of their own; every
               // other leaf keeps the workspace shell.
@@ -1366,6 +1385,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               initialCwd={leaf.cwd}
               initialCommand={leaf.autorun}
               machineAttachment={leaf.machineAttachment}
+              guestSession={leaf.guestSession}
               agentSession={leaf.agentSession}
               nativeCodexProfileId={
                 leaf.agentSession?.nativeCodexProfileId ??
@@ -1391,6 +1411,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               // when the overlay's command exits hands the focus back, but
               // only to a user who was in the overlay.
               visible={visible && !placeOffScreen && !overlay && !chat}
+              chatVisible={chatVisible}
               // A new split may finish mounting after the user has already
               // clicked back into its sibling. Only the selected pane may claim focus.
               mayAutoFocus={overlayJustClosed ? overlayFocusGate : isActive ? undefined : denyAutoFocus}
@@ -1433,6 +1454,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               >
                 <TerminalPane
                   sessionId={overlay.paneId}
+                  workspaceId={workspaceId}
                   shell={shell}
                   initialCwd={overlay.cwd ?? leaf.cwd}
                   initialCommand={overlayStartupCommand(overlay.command, shell.family)}
@@ -1448,18 +1470,20 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               <React.Suspense fallback={null}>
                 {remote ? <RemoteChat key={runtime} runtime={runtime} paneId={leaf.paneId}
                   paneControls={chat ? paneControls : null}
-                  visible={chat && visible && !placeOffScreen && !isHiddenByZoom} open={chat}
+                  visible={chatVisible} open={chat}
                   onUserInput={bundle.onUserInput} onTerminal={() => onPaneAgentView(leaf.paneId, "terminal")} />
                 : <PaneChat
                   key={runtime}
                   paneControls={chat ? paneControls : null}
                   cwd={leaf.cwd}
+                  sessionCwd={leaf.agentSession?.cwd}
                   paneId={leaf.paneId}
                   runtime={runtime}
                   sessionId={sessionId}
                   initialDraft={pending?.runtime === runtime ? pending : undefined}
+                  sleepCard={sleepCard}
                   open={chat}
-                  visible={chat && visible && !placeOffScreen && !isHiddenByZoom}
+                  visible={chatVisible}
                   active={isActive}
                   onUserInput={bundle.onUserInput}
                   onPaneAgentView={onPaneAgentView}
@@ -1473,15 +1497,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
             ) : null}
             {!chat && paneControls}
             </AnswerScope>
-            {!placeOffScreen && !workerTerminal && !overlay && leaf.hibernation ? (
-              <React.Suspense fallback={null}>
-                <SleepingPaneCard
-                  hibernation={leaf.hibernation}
-                  onResume={bundle.onResumeRequest}
-                  onResumeKeepRunning={bundle.onResumeKeepRunning}
-                />
-              </React.Suspense>
-            ) : null}
+            {!placeOffScreen && !chat && sleepCard}
           </div>
         );
       })}
@@ -2931,7 +2947,7 @@ const AddPaneMenu = React.forwardRef<
     >
       <React.Suspense fallback={pending}>
         <WhereLaunch pending={pending} key={paneCwd} paneCwd={paneCwd} onPick={onPick}>
-          {({ available, loadingAgents, remote, disabled, detail, pick }) => {
+          {({ available, loadingAgents, unread, remote, disabled, detail, pick }) => {
             const agents = SESSION_LAUNCHERS.filter(([id]) => available.includes(id));
             if (!choosing) return launchRows(() => pick(), detail("shell"), disabled);
             return <div className="pane-agent-picker">
@@ -2959,7 +2975,7 @@ const AddPaneMenu = React.forwardRef<
                   </button>
                 ))}
               </div>
-              {!agents.length && <div role="status">{loadingAgents ? "Loading agents…" : "No agents available here."}</div>}
+              {!agents.length && <div role="status">{loadingAgents ? "Loading agents…" : unread ? "Couldn’t check agents on this machine." : "No agents available here."}</div>}
             </div>;
           }}
         </WhereLaunch>

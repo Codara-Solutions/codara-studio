@@ -1,0 +1,196 @@
+/* The SSH manager (SshManagerDialog.tsx, DESIGN.md "SSH manager"). */
+
+.ssh-manager__header,
+.ssh-manager__footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+}
+
+.ssh-manager__header {
+  border-bottom: 1px solid var(--rule);
+}
+
+.ssh-manager__header h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.ssh-manager__footer {
+  border-top: 1px solid var(--rule);
+}
+
+.ssh-manager__end {
+  margin-left: auto;
+}
+
+.ssh-manager__pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 14px 18px 18px;
+}
+
+.ssh-manager__list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 18px;
+}
+
+/* The add form sits in the list, above the first host. */
+.ssh-manager__list > .ssh-host-form {
+  margin: 14px 0;
+}
+
+.ssh-manager__note {
+  margin: 0;
+  padding: 8px 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ssh-manager__note.is-error {
+  color: var(--danger);
+}
+
+.ssh-manager__list + .ssh-manager__note {
+  padding-inline: 18px;
+}
+
+.ssh-manager__section {
+  padding: 10px 0;
+}
+
+.ssh-manager__section-head {
+  display: flex;
+  align-items: center;
+}
+
+.ssh-manager__disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+}
+
+.ssh-manager__disclosure:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.ssh-host {
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.ssh-host:last-child {
+  border-bottom: 0;
+}
+
+.ssh-host__main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 8px 0;
+}
+
+.ssh-host__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+
+.ssh-host__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.ssh-host__name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.ssh-host__name b {
+  overflow: hidden;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ssh-host__name .spark-badge {
+  flex: none;
+}
+
+.ssh-host__address {
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ssh-host__status {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.ssh-host__status.is-ok {
+  color: var(--ok);
+}
+
+.ssh-host__status.is-error {
+  color: var(--danger);
+}
+
+.ssh-host__more {
+  --spark-icon-btn-size: 26px;
+}
+
+/* Indented to the host's name: 16px icon and its 12px gap. */
+.ssh-host__more-row,
+.ssh-host > .ssh-host-form {
+  margin: 0 0 12px 28px;
+}
+
+.ssh-host__more-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ssh-host__more-row > span {
+  flex: 1;
+  min-width: 0;
+  padding: 0 6px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.ssh-host__more-row > span b {
+  color: var(--ink);
+}
+
+.ssh-host__more-row > span:first-child {
+  padding-left: 0;
+}

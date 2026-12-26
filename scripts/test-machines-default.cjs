@@ -131,6 +131,9 @@ const prefsStore = () => load("src/main/preferences-store.ts");
         where.whereChoicesFrom([{ id: "vps" }], [{ state: "connected" }], "/home/me/project").map((c) => c.id),
         ["here", "host:vps"],
       );
+      const hidden = [{ id: "vps", hidden: true }];
+      assert.deepEqual(where.whereChoicesFrom(hidden, [{ state: "connected" }], "/home/me/project"), [], "a hidden host is no new destination");
+      assert.equal(where.whereChoicesFrom(hidden, [{ state: "connected" }], "ssh://vps/repo")[0].hostId, "vps", "but its own workspace keeps it");
 
       const machinesLib = await load("src/main/remote/machines.ts", {
         "./connections": "export const shQuote = (v) => `'${v.replace(/'/g, \"'\\\\''\")}'`;",
@@ -147,6 +150,7 @@ const prefsStore = () => load("src/main/preferences-store.ts");
         sessions: () => [{ id: "pane-1", cwd: "/home/me/project" }],
         localStats: async () => ({ stats: { os: "linux", cpus: 8, clis: [], readAt: 1 }, cpu: { idle: 1, total: 2 } }),
         now: () => 1,
+        onConnected: () => {},
       });
       const snap = await service.snapshot();
       assert.deepEqual(snap.machines.map((m) => m.id), ["local"]);

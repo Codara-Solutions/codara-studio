@@ -32,6 +32,11 @@ export function parseRemotePath(p: string): RemotePathParts | null {
   return { hostId, path };
 }
 
+/** The host an SSH workspace runs on; undefined for a local one. */
+export function workspaceSshHost(workspace: { cwd: string; remote?: { hostId: string } }): string | undefined {
+  return parseRemotePath(workspace.cwd)?.hostId ?? workspace.remote?.hostId;
+}
+
 export function makeRemotePath(hostId: string, posixPath: string): string {
   const normalized = posixPath.startsWith("/") ? posixPath : `/${posixPath}`;
   return `${REMOTE_SCHEME}${hostId}${normalized}`;
@@ -60,10 +65,13 @@ export interface RemoteHostConfig {
   /** Let the private network authenticate this connection without a local SSH key. */
   tailscaleSsh?: boolean;
   /**
-   * Where the entry came from. ssh-config and codara-cloud entries are
-   * read-only in the UI.
+   * Where the entry came from. An edit to an ssh-config entry is kept by
+   * Studio (ssh-hosts.ts), never written to the file; codara-cloud entries
+   * cannot be edited.
    */
   source: "ssh-config" | "manual" | "codara-cloud";
+  /** An ssh-config entry whose address, user, port or key was changed in Studio. */
+  sshConfigEdited?: true;
   /**
    * Argv spawned WITHOUT a shell; its stdio becomes the SSH transport. Only
    * entries written by main (Codara Cloud boxes) carry it: the renderer can
@@ -91,9 +99,13 @@ export interface RemoteHostConfig {
   sshConfigRefusal?: string;
 }
 
+/** What Studio can do to its own view of an ssh-config host; the file stays as it is. */
+export type SshConfigHostAction = "hide" | "restore" | "reset";
+
 export type RemoteConnectionState = "disconnected" | "connecting" | "connected" | "error";
 
 export interface RemoteConnectionStatus {
+  needsReconnect?: boolean;
   hostId: string;
   state: RemoteConnectionState;
   /** Present when state === "error"; shown in the workspace row tooltip. */

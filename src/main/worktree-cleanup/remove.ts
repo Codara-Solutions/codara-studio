@@ -214,6 +214,7 @@ export async function checkCleanupTargets(
   const valid = targets.filter(validTarget).slice(0, MAX_ITEMS);
   const state = await deps.loadState();
   const { repos } = await discoverRepos(state, {
+    onlyRoots: new Set(valid.map((target) => pathKey(target.repoRoot))),
     withPullRequests: (root) => deps.pullRequests(root).catch(() => null),
   });
   const contexts = new Map<RepoContext, Promise<CheckContext>>();
@@ -638,6 +639,7 @@ export async function removeCleanupWorktrees(
   };
   const state = await deps.loadState();
   const { repos } = await discoverRepos(state, {
+    onlyRoots: new Set(items.map((item) => pathKey(item.repoRoot))),
     withPullRequests: (root) => deps.pullRequests(root).catch(() => null),
   });
   const outcomes: WorktreeCleanupOutcome[] = [];

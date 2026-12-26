@@ -1,5 +1,5 @@
 import type { IMarker, Terminal } from "@xterm/xterm";
-import { RESTORED_OUTPUT_MARKER_TEXT } from "@shared/terminal-scrollback";
+import { RESTORED_OUTPUT_MARKER_TEXT, RESTORED_SSH_OUTPUT_MARKER_TEXT } from "@shared/terminal-scrollback";
 
 // Output a pane had before Codara restarted (src/main/terminal-scrollback.ts),
 // written into its fresh xterm before the PTY spawns, so it sits above
@@ -26,10 +26,12 @@ export async function replayPersistedScrollback(
   term: Terminal,
   paneId: string,
   maxLines: number,
+  cwd: string,
+  workspaceId?: string,
 ): Promise<boolean> {
   const restore = window.spark.terminalScrollback?.restore;
   if (!restore) return false;
-  const replay = await restore({ paneId, maxLines, rows: term.rows }).catch(() => null);
+  const replay = await restore({ paneId, cwd, workspaceId, maxLines, rows: term.rows }).catch(() => null);
   if (!replay?.text) return false;
   await new Promise<void>((resolve) => {
     try {
@@ -81,7 +83,8 @@ export function rowAfterMarkerLine(buffer: BufferReader, from: number): number {
     if (lineEnd < 0) lineEnd = row;
     text = line.translateToString(true) + text;
     if (line.isWrapped) continue;
-    if (text.trimEnd() === RESTORED_OUTPUT_MARKER_TEXT) return lineEnd + 1;
+    const lineText = text.trimEnd();
+    if (lineText === RESTORED_OUTPUT_MARKER_TEXT || lineText === RESTORED_SSH_OUTPUT_MARKER_TEXT) return lineEnd + 1;
     text = "";
     lineEnd = -1;
   }

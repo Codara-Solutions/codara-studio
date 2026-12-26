@@ -4,11 +4,22 @@
 
 import type { HostKeyChange, RemoteConnectionState } from "./remote";
 import type { TerminalAgentActivity } from "./agent-board";
+import type { AgentCliToolId } from "./agent-cli-updates";
 
 /** CLIs the probe looks for on a machine's login PATH. */
 export const MACHINE_AGENTS = ["claude", "codex", "grok", "pi", "omp", "agy"] as const;
 export const MACHINE_CLIS = [...MACHINE_AGENTS, "tmux", "git", "node", "docker"] as const;
 export type MachineCli = (typeof MACHINE_CLIS)[number];
+
+/** The command an agent is installed as. */
+export const agentBinary = (tool: AgentCliToolId): MachineCli => tool === "antigravity" ? "agy" : tool;
+
+/** What a launcher in an SSH workspace needs to know about its host. */
+export interface MachineAgentTools {
+  state: RemoteConnectionState;
+  /** Null when the host could not be read: never a guess from another machine. */
+  tools: AgentCliToolId[] | null;
+}
 
 export interface MachineFolder {
   branch: string | null;
@@ -77,6 +88,8 @@ export interface MachineRow {
   tailscaleSsh?: boolean;
   /** Where the entry came from, for SSH machines. */
   source: "ssh-config" | "manual" | "codara-cloud" | null;
+  /** The user hid this host: never offered as a new destination. */
+  hidden?: true;
   state: RemoteConnectionState;
   error: string | null;
   /** Set when the host key changed: Studio refuses until the user trusts the new one. */

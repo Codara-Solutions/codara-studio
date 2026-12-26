@@ -6,6 +6,55 @@ const path = require("node:path");
 const os = require("node:os");
 const esbuild = require("esbuild");
 
+async function checkDocumentLinks(documentLink, { home, folder, documents, sharedLink, other }) {
+  const links = path.join(home, "document-links.json");
+  const saveLinks = (...roots) => fs.writeFileSync(links, JSON.stringify({ version: 1, roots }));
+  const url = "https://example.sharepoint.com/sites/Design/Shared%20Documents/";
+  const mapping = { folder: documents, url };
+  const team = path.join(documents, "Team #1");
+  const nested = path.join(folder, "workspace", "client", "SharePoint");
+  const sheet = "résumé & 50%25.XLSX";
+  fs.mkdirSync(team);
+  fs.writeFileSync(path.join(team, sheet), "");
+  fs.mkdirSync(path.dirname(nested), { recursive: true });
+  fs.symlinkSync(team, nested, "junction");
+  assert.equal(await documentLink(nested), null, "projects.json alone cannot authorize a URL");
+  saveLinks(mapping);
+  assert.equal(await documentLink(documents), url);
+  assert.equal(await documentLink(sharedLink), url);
+  assert.equal(await documentLink(nested), url + "Team%20%231");
+  const expected = url + "Team%20%231/r%C3%A9sum%C3%A9%20%26%2050%2525.XLSX?web=1";
+  assert.equal(await documentLink(path.join(nested, sheet)), expected);
+  assert.equal(await documentLink(path.join(sharedLink, "Team #1", sheet)), expected);
+  assert.equal(await documentLink(path.join(team, sheet)), expected);
+  for (const name of ["report.docx", "slides.pptx", "notes.pdf"]) {
+    fs.writeFileSync(path.join(team, name), "");
+    assert.equal(await documentLink(path.join(nested, name)),
+      url + "Team%20%231/" + name + (name.endsWith(".pdf") ? "" : "?web=1"));
+  }
+  fs.mkdirSync(path.join(team, "folder.docx"));
+  assert.equal(await documentLink(path.join(nested, "folder.docx")), url + "Team%20%231/folder.docx");
+  const sibling = documents + "-other";
+  fs.mkdirSync(sibling);
+  fs.symlinkSync(sibling, path.join(team, "outside"), "junction");
+  for (const entry of [sibling, path.join(nested, "outside"), other, path.join(nested, "missing"),
+    "ssh://example/documents", "relative", documents + "/../documents"]) {
+    assert.equal(await documentLink(entry), null, entry);
+  }
+  saveLinks(mapping, { folder: team, url: "https://example.sharepoint.com/Team" });
+  assert.equal(await documentLink(nested), "https://example.sharepoint.com/Team/");
+  saveLinks(mapping, mapping);
+  assert.equal(await documentLink(nested), null, "ambiguous roots");
+  for (const bad of ["http://example.sharepoint.com/docs", "https://example.sharepoint.com.invalid/docs",
+    "https://user@example.sharepoint.com/docs", "https://example.sharepoint.com/:w:/s/share",
+    url + "?view=example", url + "#fragment", url + "%2e%2e", url + "Forms/AllItems.aspx"]) {
+    saveLinks({ ...mapping, url: bad });
+    assert.equal(await documentLink(nested), null, bad);
+  }
+  fs.writeFileSync(links, "{");
+  assert.equal(await documentLink(nested), null);
+}
+
 async function main() {
   // Windows TEMP may use a short name. The catalog checks canonical paths
   // with the native realpath implementation, including for parent folders.
@@ -27,7 +76,7 @@ async function main() {
     if (id === "./git-exec") return { runGit };
     return require(id);
   }, mod);
-  const { projectCatalog, prepareProject, projectContext, projectDocuments } = mod.exports;
+  const { projectCatalog, prepareProject, projectContext, projectDocuments, documentLink } = mod.exports;
   const folder = path.join(home, "app");
   const documents = path.join(home, "documents");
   const project = { name: "Example", folder, documents, provider: "example", scope: "client:a", create: true };
@@ -73,6 +122,7 @@ async function main() {
     fs.renameSync(documents, documents + "-offline");
     assert.deepEqual(await projectDocuments(folder), { documents, shortcut: sharedLink, available: false });
     fs.renameSync(documents + "-offline", documents);
+    await checkDocumentLinks(documentLink, { home, folder, documents, sharedLink, other });
     assert.equal(await projectContext(folder, documents), null);
     const child = path.join(folder, "child");
     fs.mkdirSync(child);

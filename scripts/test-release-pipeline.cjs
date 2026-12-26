@@ -201,9 +201,16 @@ test("workflow isolates the App key and gates publication on a verified tag", ()
   assert.equal(workflow.concurrency["cancel-in-progress"], false);
   assert.match(workflow.jobs.prepare.if, /refs\/heads\/main/);
   assert.equal(workflow.jobs.tag.environment, "release-tag");
+  const checks = yaml.load(fs.readFileSync(path.join(__dirname, "../.github/workflows/ci.yml"), "utf8"));
+  assert.ok(Object.hasOwn(checks.on, "workflow_call"));
+  assert.equal(checks.permissions.contents, "read");
+  assert.equal(workflow.jobs.test.uses, "./.github/workflows/ci.yml");
+  assert.equal(workflow.jobs.test.secrets, undefined);
+  assert.deepEqual(workflow.jobs.build.needs, ["prepare", "test"]);
   for (const [name, job] of Object.entries(workflow.jobs)) {
     if (name !== "tag") assert.doesNotMatch(JSON.stringify(job), /RELEASE_APP_PRIVATE_KEY/);
-    for (const step of job.steps) {
+    const steps = name === "test" ? Object.values(checks.jobs).flatMap((part) => part.steps) : job.steps;
+    for (const step of steps) {
       if (step.uses?.startsWith("actions/checkout@")) assert.equal(step.with["persist-credentials"], false);
     }
   }
@@ -211,6 +218,23 @@ test("workflow isolates the App key and gates publication on a verified tag", ()
   assert.match(workflow.jobs.publish.if, /needs\.tag\.result == 'success'/);
   assert.ok(workflow.jobs.build.steps.find((step) => step.with?.name === "release-bundle"));
   assert.match(JSON.stringify(workflow.jobs.prepare), /Re-run failed jobs/);
+});
+
+test("Linux keeps smoke, hibernation and both Firefox versions behind one gate", () => {
+  const { jobs } = yaml.load(fs.readFileSync(path.join(__dirname, "../.github/workflows/ci-linux.yml"), "utf8"));
+  const gate = jobs["test-linux"];
+  assert.equal(gate.needs, "linux");
+  assert.equal(gate.if, "${{ always() && !github.event.pull_request.draft }}");
+  assert.equal(gate.steps[0].env.RESULT, "${{ needs.linux.result }}");
+  assert.equal(gate.steps[0].run, 'test "$RESULT" = success');
+  const { strategy, steps } = jobs.linux;
+  assert.equal(strategy["fail-fast"], false);
+  const parts = strategy.matrix.include.map(({ part }) => part);
+  for (const [part, pattern] of [["smoke", /empty-new-workspace/], ["smoke", /agent-hibernation.*@ci/],
+    ["firefox", /firefox-release.*firefox-extension/], ["firefox", /firefox-esr.*firefox-extension/]]) {
+    assert.equal(parts.filter((p) => p === part).length, 1);
+    assert.equal(steps.find((s) => pattern.test(s.run))?.if, `matrix.part == '${part}'`);
+  }
 });
 
 test("direct main pushes run release checks before the next nightly", () => {

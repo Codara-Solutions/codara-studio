@@ -34,6 +34,7 @@ import {
   type PublicAgentRuntime,
 } from "@shared/agent-patterns";
 import { formatPaneExitLine } from "@shared/pane-format";
+import { isRemotePath, makeRemotePath, parseRemotePath } from "@shared/remote";
 import { pasteBody } from "@shared/terminal-text";
 import { applyUnicode11Widths } from "@shared/terminal-unicode";
 import { detectMonoFontFamily } from "../../lib/fonts";
@@ -436,6 +437,7 @@ const MAX_XTERM_SNAPSHOT_CACHE_BYTES = 16 * 1024 * 1024;
 // pre-hide snapshot → hidden-era bytes → post-pause backlog.
 interface XtermBufferSnapshot {
   text: string;
+  guestRoute?: string;
   pendingBytes: Uint8Array | null;
   viewportFromBottom: number;
 }
@@ -505,16 +507,21 @@ const LOCAL_URL_RE =
 interface Options {
   container: React.RefObject<HTMLDivElement | null>;
   visible: boolean;
+  // Chat can resume its own pane while xterm stays hidden and unfocused.
+  chatVisible?: boolean;
   sessionId: string;
   shell: ShellInfo;
   scrollbackLineLimit: number;
   initialCwd?: string;
+  workspaceId?: string;
   // One-shot shell command auto-typed into the PTY once the shell prompt has
   // settled (rough heuristic: after spawn + ~1500ms). Used by the worker
   // entries in the in-pane add-pane menu to launch claude/codex without the
   // user typing the flags. Fires at most once per sessionId.
   initialCommand?: string;
   machineAttachment?: import("@shared/machines").MachineAttachment;
+  // Ticket for a past session on the SSH guest (pty.spawn `guestSession`).
+  guestSession?: string;
   // Per-spawn env overrides forwarded to pty.spawn. Used to flip
   // SPARK_NO_SHELL_INTEGRATION=1 on worker panes so spark.ps1 returns
   // early (its PSReadLine Enter hook would otherwise echo the autorun
@@ -687,12 +694,15 @@ function outsideEditorHasFocus(): boolean {
 export function useTerminalSession({
   container,
   visible,
+  chatVisible = false,
   sessionId,
   shell,
   scrollbackLineLimit,
   initialCwd,
+  workspaceId,
   initialCommand,
   machineAttachment,
+  guestSession,
   extraEnv,
   readOnly = false,
   inputBlocked = false,
@@ -729,6 +739,11 @@ export function useTerminalSession({
 }: Options): TerminalSessionApi {
   const hibernated = Boolean(hibernation);
   const resumeRequested = hibernation?.resumeRequested === true;
+  const wakeVisible = visible || chatVisible;
+  const wakeVisibleRef = useRef(wakeVisible);
+  useLayoutEffect(() => {
+    wakeVisibleRef.current = wakeVisible;
+  }, [wakeVisible]);
   // Latest-value ref so the input/resize closures (captured once per
   // sessionId) see the freshest readOnly flag without re-running the
   // expensive xterm setup effect.
@@ -1026,6 +1041,11 @@ export function useTerminalSession({
     // so a mid-parse remount can't overwrite the cached full buffer with a
     // partially-populated one (see the snapshot replay block below).
     let replayPending = false;
+    const remote = isRemotePath(initialCwd);
+    const guestHost = parseRemotePath(initialCwd ?? "")?.hostId;
+    const guestRoute = remote
+      ? JSON.stringify([workspaceId, guestHost, machineAttachment?.name, machineAttachment?.createdAt])
+      : undefined;
 
     // Defer one tick so a strict-mode mount → unmount → mount sequence cancels
     // the first spawn before it reaches main. Without this, dev rebuilds leak
@@ -1810,6 +1830,16 @@ export function useTerminalSession({
       // remote side is doing and sends nothing to the PTY. A TUI that has since
       // exited leaves the alternate screen and its modes in its own output, and
       // the redraw requested on attach repaints the rest.
+      // Only a remount of the same running SSH pane may reuse its view. A
+      // fresh spawn must wait for the guest to supply any restored output.
+      const cached = xtermBufferSnapshots.get(sessionId);
+      if (cached && !readOnlyRef.current && (cached.guestRoute !== guestRoute ||
+          (remote && !(await window.spark.pty.exists(sessionId).catch(() => false))))) {
+        if (disposed) return;
+        forgetXtermBufferSnapshot(sessionId);
+        rememberedScreenModes.delete(sessionId);
+      }
+      if (disposed) return;
       const screenModes = readOnlyRef.current ? undefined : rememberedScreenModes.get(sessionId);
       const restoreScreenModes = () => {
         if (!screenModes) return;
@@ -1932,8 +1962,10 @@ export function useTerminalSession({
           // hover-driven match resolves relatives against the freshest
           // cwd, then forward to the parent callback (which usually drops
           // it into tab state).
-          latestCwd = cwd;
-          onCwdRef.current?.(cwd);
+          // OSC 7 carries a guest path without Studio's SSH route. Losing
+          // that route would turn the pane into a local terminal on reload.
+          latestCwd = guestHost ? makeRemotePath(guestHost, cwd) : cwd;
+          onCwdRef.current?.(latestCwd);
         }),
         registerSparkOpenHandler(term, (input) => {
           if (!readOnlyRef.current) onSparkOpenRef.current?.(input);
@@ -3257,7 +3289,7 @@ export function useTerminalSession({
       // onExit listeners keep working. Reads the FRESHEST pointer (agentSessionRef),
       // since capture may have rewritten it since first mount.
       const respawnWithResume = async () => {
-        if (disposed) return;
+        if (disposed || remote) return;
         let session = agentSessionRef.current;
         if (!session?.sessionId) return;
         if (readOnlyRef.current || inputBlockedRef.current) return;
@@ -3287,6 +3319,7 @@ export function useTerminalSession({
           try {
             await window.spark.pty.spawn({
               id: sessionId,
+              workspaceId,
               shell,
               cwd: session.cwd,
               cols: Math.max(1, term.cols),
@@ -3314,6 +3347,7 @@ export function useTerminalSession({
         try {
           const spawnResult = await window.spark.pty.spawn({
             id: sessionId,
+            workspaceId,
             shell,
             cwd: session.cwd,
             cols: rcols,
@@ -3366,7 +3400,7 @@ export function useTerminalSession({
       // comes back as a working shell with a one-line notice.
       let waking = false;
       const wakeFromSleep = async () => {
-        if (disposed || waking || !sleepingRef.current || !visibleRef.current) return;
+        if (disposed || waking || !sleepingRef.current || !wakeVisibleRef.current) return;
         if (readOnlyRef.current || inputBlockedRef.current) return;
         waking = true;
         try {
@@ -3423,6 +3457,7 @@ export function useTerminalSession({
           }
           const spawnResult = await window.spark.pty.spawn({
             id: sessionId,
+            workspaceId,
             shell,
             cwd: session?.cwd ?? (initialCwd && initialCwd.trim().length > 0 ? initialCwd : ""),
             cols: Math.max(1, term.cols),
@@ -3618,7 +3653,7 @@ export function useTerminalSession({
       // pty to spawn or attach to: it shows its saved output and waits for
       // wakeFromSleep, which resumes the session once the user asks.
       let sleepingAtMount =
-        hibernatedRef.current && !readOnlyRef.current && !inputBlockedRef.current;
+        !remote && hibernatedRef.current && !readOnlyRef.current && !inputBlockedRef.current;
       // Main remembers which panes sleep and keeps what they printed (the
       // stop dropped the pty with its tail and backlog): a view restored from
       // its own snapshot above gets only what it never received, an empty one
@@ -3627,7 +3662,7 @@ export function useTerminalSession({
       // pointer: after a reload the leaf has lost its runtime-only mark, and
       // with session restore off its pointer too, and a plain spawn here
       // would bring the pane back as a shell without its agent.
-      if (!readOnlyRef.current && !inputBlockedRef.current) {
+      if (!remote && !readOnlyRef.current && !inputBlockedRef.current) {
         const asleep = await window.spark.agentHibernation
           ?.sleepingPane?.(sessionId, { freshView: !liveSnapshot })
           .catch(() => null);
@@ -3675,7 +3710,7 @@ export function useTerminalSession({
       const spawnOrSleep: typeof window.spark.pty.spawn = sleepingAtMount
         ? async (args) => ({ id: args.id, pid: 0, attached: true, startupCommandHandled: false })
         : window.spark.pty.spawn;
-      if (!sleepingAtMount && !cmd && !readOnlyRef.current && !inputBlockedRef.current && !autorunFiredSessions.has(sessionId)) {
+      if (!remote && !sleepingAtMount && !cmd && !readOnlyRef.current && !inputBlockedRef.current && !autorunFiredSessions.has(sessionId)) {
         const start = await window.spark.agentSession.latestStart?.(sessionId).catch(() => null);
         if (start?.restoreOnBoot && start.active) {
           const healed = mergeSessionStart(bootSession, start);
@@ -3688,6 +3723,7 @@ export function useTerminalSession({
         }
       }
       if (
+        !remote &&
         !sleepingAtMount &&
         (bootResume === true || registryBootResume) &&
         bootSession?.sessionId &&
@@ -3751,12 +3787,13 @@ export function useTerminalSession({
       // in-place respawn never gets it twice. Mirrors and worker hosts do
       // not own the pane's history.
       if (
+        !remote &&
         !liveSnapshot &&
         !readOnlyRef.current &&
         !rawTailReattachRef.current &&
         !inputBlockedRef.current
       ) {
-        await replayPersistedScrollback(term, sessionId, scrollbackLineLimitRef.current);
+        await replayPersistedScrollback(term, sessionId, scrollbackLineLimitRef.current, initialCwd ?? "", workspaceId);
         if (disposed) {
           releaseAntigravityClaim();
           return;
@@ -3795,8 +3832,10 @@ export function useTerminalSession({
         ? { ...(extraEnv ?? {}), SPARK_NO_SHELL_INTEGRATION: "1" }
         : extraEnv;
       try {
+        const guestTicket = readOnlyRef.current || autorunFiredSessions.has(sessionId) ? undefined : guestSession;
         const spawnResult = await spawnOrSleep({
           id: sessionId,
+          workspaceId,
           shell,
           cwd,
           cols,
@@ -3804,6 +3843,9 @@ export function useTerminalSession({
           env: spawnEnv,
           startupCommand: cmd || resumeCommand || undefined,
           machineAttachment,
+          // Opened once. A pane that lost its PTY later attaches to the
+          // agent still running on the guest instead.
+          guestSession: guestTicket,
           nativeCodexProfileId:
             agentSessionRef.current?.nativeCodexProfileId ??
             agentSession?.nativeCodexProfileId ??
@@ -3827,6 +3869,8 @@ export function useTerminalSession({
           // reattaching it must not overwrite the phone's measured PTY grid.
           preserveSizeOnAttach: externalSizeOwnerRef.current || undefined,
         });
+        // A workspace switch can unmount this pane while the guest consumes its ticket.
+        if (guestTicket && (spawnResult.startupCommandHandled || spawnResult.attached)) autorunFiredSessions.add(sessionId);
         if (disposed) {
           // The spawn attempt happened — consume the one-shot marker even
           // though this mount is already dead, so the next mount can't
@@ -4272,9 +4316,9 @@ export function useTerminalSession({
       }
 
       // A Resume pressed while this mount was still under way.
-      if (sleepingRef.current && visibleRef.current && hibernationRef.current?.resumeRequested) {
+      if (sleepingRef.current && wakeVisibleRef.current && hibernationRef.current?.resumeRequested) {
         const timer = window.setTimeout(() => {
-          if (!disposed && visibleRef.current) wakeRef.current?.();
+          if (!disposed && wakeVisibleRef.current) wakeRef.current?.();
         }, WAKE_DELAY_MS);
         cleanups.push(() => window.clearTimeout(timer));
       }
@@ -4377,6 +4421,7 @@ export function useTerminalSession({
             const buffer = dyingTerm.buffer.active;
             rememberXtermBufferSnapshot(sessionId, {
               text,
+              guestRoute,
               pendingBytes,
               viewportFromBottom: viewportRecoveryRef.current?.distanceFromBottom() ??
                 Math.max(0, buffer.baseY - buffer.viewportY),
@@ -4429,12 +4474,12 @@ export function useTerminalSession({
   // it (Resume, Enter) and it is on screen. Showing it alone never does:
   // opening a workspace full of sleeping agents must not relaunch them all.
   useEffect(() => {
-    if (!visible || !resumeRequested || !(hibernated || sleepingRef.current)) return;
+    if (!wakeVisible || !resumeRequested || !(hibernated || sleepingRef.current)) return;
     const timer = window.setTimeout(() => {
-      if (visibleRef.current) wakeRef.current?.();
+      if (wakeVisibleRef.current) wakeRef.current?.();
     }, WAKE_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [visible, hibernated, resumeRequested]);
+  }, [wakeVisible, hibernated, resumeRequested]);
 
   // Let the newly selected workspace paint once, then coalesce and enqueue its
   // hidden output. requestAnimationFrame + a zero-delay task is intentional:

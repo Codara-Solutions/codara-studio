@@ -221,16 +221,16 @@ export function SleepingPill({
 }
 
 /**
- * A sleeping pane reads as asleep at a glance; its output is secondary. The
- * scrim takes no pointer events, so the wheel still scrolls the output under
- * it and its text can still be selected and copied. Solid like the rest of
- * the pane's chrome: no blur, no glass.
+ * Chat uses the pill in place of its composer. In Terminal a scrim dims the
+ * output without blocking scrolling or selection.
  */
 export default function SleepingPaneCard({
+  inline = false,
   hibernation,
   onResume,
   onResumeKeepRunning,
 }: {
+  inline?: boolean;
   hibernation: TerminalLeafHibernation;
   onResume: () => void;
   onResumeKeepRunning: () => void;
@@ -244,7 +244,7 @@ export default function SleepingPaneCard({
     const node = ref.current;
     if (!node || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
-      // The pane's own box (this layer fills it), not the padded content.
+      // The space available to the pill, including the terminal's padding.
       const box = node.getBoundingClientRect();
       setStep(pillStep(box.width));
       setShort(box.height < SHORT_BELOW);
@@ -254,7 +254,7 @@ export default function SleepingPaneCard({
   }, []);
   return (
     <>
-      <div
+      {!inline && <div
         aria-hidden
         data-testid="pane-sleeping-scrim"
         style={{
@@ -264,10 +264,10 @@ export default function SleepingPaneCard({
           pointerEvents: "none",
           zIndex: 4,
         }}
-      />
+      />}
       <div
         ref={ref}
-        style={{
+        style={inline ? { flex: 1, minWidth: 0 } : {
           position: "absolute",
           inset: 0,
           display: "grid",
@@ -281,7 +281,7 @@ export default function SleepingPaneCard({
         <SleepingPill
           hibernation={hibernation}
           step={step}
-          short={short}
+          short={inline || short}
           now={Date.now()}
           onResume={onResume}
           onResumeKeepRunning={onResumeKeepRunning}

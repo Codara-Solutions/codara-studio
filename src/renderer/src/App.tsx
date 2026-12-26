@@ -44,6 +44,7 @@ import {
 import WindowChrome, { StartupChrome } from "./components/WindowChrome";
 import { requestAutomationFocus, requestWorkflowRunFocus } from "./components/automations/focus-request";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
+import type { GuestSessionAgent } from "@shared/guest-sessions";
 import { launchView } from "./components/session-search/launch-view";
 import WorkspaceRail from "./components/WorkspaceRail";
 import { publishAgentBoardSources } from "./components/agent-board/agentBoardSources";
@@ -165,6 +166,7 @@ import {
   type WorkspaceTabs,
 } from "./tabs/agentTerminalPlacement";
 import { setTabGroupBridge } from "./tabs/tabGroupBridge";
+import { finishedGroupPanes } from "./tabs/tabGroups";
 import { flashTabStripItems, OPEN_TAB_LINK_EVENT, setTabLinkBridge } from "./tabs/tabLinkBridge";
 import { setEditorOpenBridge, type EditorOpenRequest } from "./tabs/editorOpenBridge";
 import { resolveTabLink, type SplitDirection, type TabLinkMember, type WorkspaceTabsSnapshot } from "./tabs/tabLinks";
@@ -843,6 +845,7 @@ export default function App() {
     settings.terminalScrollbackLineLimit,
     preferences.restoreAgentSessions === true,
     preferences.rememberFileViews !== false,
+    workspaces,
   );
 
   // Agent hibernation: stop finished, untouched agent terminals (any pane but
@@ -892,14 +895,14 @@ export default function App() {
   }, [gitCwd, activeWorkspace?.cwd, extraFolderKey]);
 
   // Branch subtitle for every rail row. The per-row cache is slow on its own,
-  // so the shared status (fs-watched, 10s poll) acts as its trigger: whenever
-  // the active workspace's branch changes there, every row re-reads. The
-  // shared status itself is never copied across, because right after a
-  // switch it still describes the previous workspace.
-  const branchByWorkspaceId = useWorkspaceBranches(
-    workspaces,
-    `${activeWorkspace?.cwd ?? ""}:${sharedGit.status?.branch ?? ""}`,
-  );
+  // so the shared status (fs-watched, 10s poll) acts as a trigger for the rows
+  // of the active checkout. The shared status itself is never copied across,
+  // because right after a switch it still describes the previous workspace.
+  const branchByWorkspaceId = useWorkspaceBranches(workspaces, {
+    workspaceCwd: activeWorkspace?.cwd ?? null,
+    gitCwd,
+    status: sharedGit.status,
+  });
 
   const railWorkspaceHeldRef = useRef<(workspaceId: string, folders?: readonly string[]) => boolean>(() => true);
   // Main asks again right before a removal (the automatic one and
@@ -2301,7 +2304,7 @@ export default function App() {
       const leaf = active?.kind === "terminal"
         ? findLeafByPaneId(active.root, rec.paneId)
         : t.findTerminalPaneInInactiveWorkspaces(rec.paneId)?.leaf;
-      if (!leaf) return;
+      if (!leaf || isRemotePath(leaf.cwd)) return;
       const healed = mergeSessionStart(leaf.agentSession ?? null, rec);
       if (!healed) return;
       t.setPaneAgentSession(rec.paneId, {
@@ -2830,11 +2833,13 @@ export default function App() {
     terminalNotifySync.retain(new Set(layouts.map((layout) => layout.workspaceId)), tabs.tabsWorkspaceId);
     for (const layout of layouts) {
       const workspaceId = layout.workspaceId;
+      const workspace = workspaces.find((w) => w.id === workspaceId);
       const panes: Array<{
         paneId: string;
         tabId: string;
         tabTitle: string;
         excluded: boolean;
+        remote: boolean;
         catchUpSession?: Pick<TerminalAgentSession, "runtime" | "sessionId"> | null;
         runtimeHint?: "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity" | null;
       }> = [];
@@ -2842,11 +2847,13 @@ export default function App() {
         if (tab.kind !== "terminal") continue;
         const workersTab = tab.scope?.kind === "workers";
         forEachTerminalLeaf(tab.root, (leaf) => {
+          const remote = isRemotePath(workspace?.cwd) || isRemotePath(leaf.cwd);
           panes.push({
             paneId: leaf.paneId,
             tabId: tab.id,
             tabTitle: tab.title,
-            catchUpSession: catchUpAttachment(leaf),
+            remote,
+            catchUpSession: remote ? null : catchUpAttachment(leaf),
             // Cora-spawned worker panes are excluded from terminal-agent alerts
             // for their WHOLE lifetime, not just while state==="running". The
             // run-store lifecycle already alerts these workers; the pty tap must
@@ -2911,7 +2918,7 @@ export default function App() {
       };
       setTerminalWorking(pruneClosedPanes);
       setTerminalAgents(pruneClosedPanes);
-      const workspaceName = workspaces.find((w) => w.id === workspaceId)?.name ?? "";
+      const workspaceName = workspace?.name ?? "";
       terminalNotifySync.sync({ workspaceId, workspaceName, panes }, reconcileTerminalAgentState);
     }
   }, [booted, tabs.tabs, tabs.tabsWorkspaceId, tabs.inactiveWorkspaceLayouts, workspaces, reconcileTerminalAgentState, terminalNotifySync]);
@@ -4144,6 +4151,16 @@ export default function App() {
       chatDraft,
       color: workerTabBrandColor(runtime),
       title: runtime === "antigravity" ? "Antigravity" : AGENT_CLI_LABELS[runtime],
+    });
+  }, [activeWorkspace]);
+
+  const resumeGuestSession = useCallback((agent: GuestSessionAgent, ticket: string, workspaceId: string) => {
+    if (activeWorkspace?.id !== workspaceId) return;
+    tabsRef.current.newTerminalTab(activeWorkspace.cwd, undefined, {
+      guestSession: ticket,
+      manualAgentRuntime: agent,
+      color: workerTabBrandColor(agent),
+      title: AGENT_CLI_LABELS[agent],
     });
   }, [activeWorkspace]);
 
@@ -6628,7 +6645,7 @@ export default function App() {
       ) {
         const capRuntime = state.runtime;
         const capCwd = leaf.cwd ?? paneRuntimeRef.current.get(paneId)?.cwd;
-        if (capCwd) {
+        if (capCwd && !isRemotePath(capCwd)) {
           capturingPanesRef.current.add(paneId);
           // Session ids already bound to OTHER panes (any tab, any runtime).
           // Discovery must never rebind one of these to this pane: two agents
@@ -7109,6 +7126,7 @@ export default function App() {
                 onNewPreviewTab={handleNewPreviewTab}
                 onNewChat={openLauncher}
                 onStartSession={startSession}
+                onGuestResume={resumeGuestSession}
                 onRenameChat={handleRenameChatTab}
                 onCloseChat={handleCloseChatTab}
                 onTerminalPaneDrop={handleTerminalPaneDropToTab}
@@ -7337,6 +7355,8 @@ export default function App() {
             <SessionLauncher
               key={activeWorkspace.id}
               cwd={sessionSearchCwd}
+              guest={activeWorkspace.remote && { workspaceId: activeWorkspace.id, hostId: activeWorkspace.remote.hostId }}
+              onGuestResume={resumeGuestSession}
               hints={pickerHints}
               draft={!!draftChoice}
               onStart={draftChoice ? draftChoice.finish : startSession}
@@ -7754,6 +7774,7 @@ interface WorkspaceProps {
   onNewPreviewTab: () => void;
   onNewChat: () => void;
   onStartSession: (command: string) => void;
+  onGuestResume: (agent: GuestSessionAgent, ticket: string, workspaceId: string) => void;
   onRenameChat: (id: TabId, title: string) => void;
   onCloseChat: (id: TabId) => void;
   onTerminalPaneDrop: (payload: TerminalPaneDragPayload, targetTabId?: string) => void;
@@ -7808,6 +7829,7 @@ const Workspace = React.memo(function Workspace({
   onNewPreviewTab,
   onNewChat,
   onStartSession,
+  onGuestResume,
   onRenameChat,
   onCloseChat,
   onTerminalPaneDrop,
@@ -7965,6 +7987,8 @@ const Workspace = React.memo(function Workspace({
   );
   const topStripTabsRef = useRef(topStripTabs);
   topStripTabsRef.current = topStripTabs;
+  const activeStripTabRef = useRef(effectiveActiveId);
+  activeStripTabRef.current = effectiveActiveId;
   // The user's close gestures read the layout at the moment they happen and
   // stay stable for the memoized strip and stacks.
   const layoutTabsRef = useRef(tabs.tabs);
@@ -7982,6 +8006,18 @@ const Workspace = React.memo(function Workspace({
       recolor: recolorTabGroup,
       toggleCollapsed: toggleTabGroupCollapsed,
       ungroup: ungroupTabGroup,
+      closeFinished: (groupId) => {
+        void finishedGroupPanes(
+          groupId,
+          () => ({ tabs: topStripTabsRef.current, activeId: activeStripTabRef.current }),
+          () => window.spark.agentBoard.finishedPanes(),
+        ).then((finished) => {
+          if (!finished.length) {
+            emitLocalToast("No finished agents to close", "Only confirmed finishes in unselected, single-pane tabs can close.");
+          }
+          for (const { tabId, paneId } of finished) closeTerminalPane(tabId, paneId);
+        }).catch(() => emitLocalToast("Could not check finished agents", "Try again in a moment.", "warning"));
+      },
       close: (groupId) => {
         const members = topStripTabsRef.current.filter((tab) => tab.group?.id === groupId);
         confirmUserClose(layoutTabsRef.current, members.map((tab) => ({ tabId: tab.id })), () => {
@@ -8001,6 +8037,7 @@ const Workspace = React.memo(function Workspace({
       recolorTabGroup,
       toggleTabGroupCollapsed,
       ungroupTabGroup,
+      closeTerminalPane,
       onCloseChat,
       closeTab,
     ],
@@ -8291,7 +8328,9 @@ const Workspace = React.memo(function Workspace({
             <SessionLauncher
               key={workspace?.id}
               cwd={workspace && !workspace.remote ? workspace.cwd : null}
+              guest={workspace?.remote && { workspaceId: workspace.id, hostId: workspace.remote.hostId }}
               onStart={onStartSession}
+              onGuestResume={onGuestResume}
               onShell={onNewTerminalTab}
               hints={pickerHints}
             />
@@ -8353,6 +8392,7 @@ const Workspace = React.memo(function Workspace({
               }}
             >
               <TerminalStack
+                workspaceId={layer.workspaceId}
                 tabs={layer.tabs}
                 activeId={isActive ? effectiveActiveId : null}
                 workspaceVisible={isActive}

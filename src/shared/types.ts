@@ -531,6 +531,8 @@ export interface Workspace {
   // so credential/host edits apply to every workspace on that host.
   remote?: {
     hostId: string;
+    /** Save this workspace's terminal output only on its SSH host. */
+    guestHistory?: boolean;
   };
   // Local folders outside `cwd` attached to this workspace's Explorer as
   // additional root nodes, in display order. Always local absolute paths
@@ -2450,10 +2452,14 @@ export interface AgentMcpServerDraft {
 export interface AgentMcpServerDetail extends AgentMcpServerDraft {
   id: string;
   targetId: string;
+  // Oh My Pi only: what else the entry holds. The form does not show it and a
+  // save keeps it.
+  keptFields?: string[];
 }
 
 export interface AgentMcpSaveResult {
   ok: boolean;
+  copyProblem?: string;
   name?: string;
   path?: string;
   error?: string;
@@ -2507,6 +2513,7 @@ export interface AgentPiMcpPreview {
 // explicit click.
 export interface AgentMcpProbeRequest {
   cwd?: string | null;
+  // The saved server to test. With `draft`, the saved server that draft edits.
   id?: string;
   draft?: AgentMcpServerDraft;
 }

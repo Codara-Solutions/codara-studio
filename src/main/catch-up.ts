@@ -247,6 +247,7 @@ export class CatchUpStore {
   /** Detached sessions are invisible to the panel, agent board, and agent read tool. */
   private saved = new Map<string, CatchUpPane>();
   private bindings = new Map<string, BoundSession>();
+  private readonly remotePanes = new Set<string>();
   private loaded = false;
   private off: (() => void) | null = null;
   /** Each pane's last report, to drop a Stop the agent sent twice. */
@@ -310,7 +311,7 @@ export class CatchUpStore {
     if (!this.enabled) return [];
     this.load();
     return [...this.panes.values()]
-      .filter((pane) => !workspaceId || pane.workspaceId === workspaceId)
+      .filter((pane) => !this.remotePanes.has(pane.paneId) && (!workspaceId || pane.workspaceId === workspaceId))
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
@@ -407,6 +408,12 @@ export class CatchUpStore {
       if (!entry || !entry.paneId || typeof entry.paneId !== "string") continue;
       const { paneId, tabId, tabTitle, catchUpSession: session } = entry;
       const before = this.bindings.get(paneId);
+      if (entry.remote) {
+        this.remotePanes.add(paneId);
+        if (before) this.unbind(paneId, changed);
+        continue;
+      }
+      this.remotePanes.delete(paneId);
       const continuing = session?.runtime === "antigravity" && session.sessionId === "continue";
       if (entry.excluded || !session || (!continuing && !catchUpSessionKey({ workspaceId, runtime: session.runtime, sessionId: session.sessionId }))) {
         if (before || ((entry.excluded || session === null) && this.panes.has(paneId))) this.unbind(paneId, changed);
@@ -509,6 +516,7 @@ export class CatchUpStore {
 
   /** Closing or replacing a pane forgets the route, but keeps unresolved asks for a real resume. */
   forget(paneId: string): void {
+    this.remotePanes.delete(paneId);
     const changed = new Set<string>();
     this.unbind(paneId, changed);
     this.flushBindings(changed);
@@ -587,7 +595,7 @@ export class CatchUpStore {
    * none when they came from another session in that pane.
    */
   readNotes(paneId: string, sessionId: string | null = null): CatchUpRead {
-    if (!this.enabled) return { openAsks: [], notes: [] };
+    if (!this.enabled || this.remotePanes.has(paneId)) return { openAsks: [], notes: [] };
     this.load();
     const pane = this.panes.get(paneId);
     if (!pane || (sessionId && pane.sessionId && pane.sessionId !== sessionId)) return { openAsks: [], notes: [] };
@@ -683,6 +691,7 @@ export class CatchUpStore {
 
   private onReport(event: TerminalAgentReport): void {
     const { paneId, workspaceId, tabId, tabTitle, at, kind } = event;
+    if (this.remotePanes.has(paneId)) return;
     const known = this.panes.get(paneId);
     const binding = this.bindings.get(paneId);
     const prior = binding?.workspaceId === workspaceId ? binding : known?.workspaceId === workspaceId ? known : null;

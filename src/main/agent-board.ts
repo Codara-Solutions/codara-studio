@@ -7,6 +7,7 @@
 import type { TerminalAgentActivity } from "@shared/agent-board";
 import type { IpcHandle } from "./ipc";
 import { onAgentBoardChanged, signalAgentBoardChanged, subscribeAgentBoardChanged } from "./agent-board-signal";
+import { closableFinishedPanes } from "./agent-hibernation";
 import { createPaneConversations } from "./agent-pane-conversation";
 import { latestSessionStart, subscribeSessionBinds } from "./agent-session-registry";
 import { createSessionTitleCache } from "./agent-session-titles";
@@ -52,6 +53,7 @@ export function agentBoardActivity(): TerminalAgentActivity[] {
 
 export function registerAgentBoardIpc(handle: IpcHandle): void {
   handle("agentBoard:activity", async () => agentBoardActivity());
+  handle("agentBoard:finishedPanes", async () => closableFinishedPanes());
   onAgentBoardChanged(() => {
     const win = activeWindow();
     if (!win || win.webContents.isDestroyed()) return;

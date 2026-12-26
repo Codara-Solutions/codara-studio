@@ -21,10 +21,12 @@
 
 import { createReadStream, promises as fs, statSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
+import { antigravityHistory, antigravityProjects } from "./antigravity-usage";
 import { sweepAtomicTemps, writeFileAtomic } from "./fs-atomic";
 import { lookupUsagePrice } from "./model-prices";
 import {
+  USAGE_AGENTS,
   UsageAggregator,
   initialCodexScanState,
   priceUsageRecord,
@@ -32,6 +34,7 @@ import {
   mightCarryUsage,
   parseClaudeLine,
   parseCodexLine,
+  parseGrokLine,
   parsePiLine,
   type UsageProviderKind,
   type UsageRecord,
@@ -57,6 +60,7 @@ const FILES_PER_YIELD = 24;
 const SCAN_CACHE_VERSION = 2;
 
 export interface CachedFile {
+  companion?: string;
   size: number;
   mtimeMs: number;
   provider: UsageProviderKind;
@@ -64,6 +68,8 @@ export interface CachedFile {
 }
 
 export interface TranscriptFile {
+  companion?: string;
+  activeWal?: boolean;
   path: string;
   size: number;
   mtimeMs: number;
@@ -121,12 +127,14 @@ function markCacheDirty(): void {
 /* ── Walking ─────────────────────────────────────────────────────────────── */
 
 /**
- * Lists `.jsonl` transcripts under `root` last modified at or after `sinceMs`.
+ * Lists usage transcripts under `root` last modified at or after `sinceMs`.
  *
  * Per-entry errors are swallowed: session files rotate and vanish while a walk
  * is in flight, and a partial listing beats failing the page.
  */
-export async function listTranscriptFiles(root: string, sinceMs: number): Promise<TranscriptFile[]> {
+export async function listTranscriptFiles(
+  root: string, sinceMs: number, provider?: UsageProviderKind,
+): Promise<TranscriptFile[]> {
   const found: TranscriptFile[] = [];
 
   const walk = async (dir: string): Promise<void> => {
@@ -143,15 +151,28 @@ export async function listTranscriptFiles(root: string, sinceMs: number): Promis
       if (entry.isSymbolicLink()) continue;
       const child = join(dir, entry.name);
       if (entry.isDirectory()) {
-        await walk(child);
+        if (provider !== "antigravity") await walk(child);
         continue;
       }
-      if (!entry.name.endsWith(".jsonl")) continue;
+      if (!entry.isFile()) continue;
+      if (provider === "grok" ? entry.name !== "updates.jsonl"
+          : provider === "antigravity" ? !entry.name.endsWith(".db")
+          : !entry.name.endsWith(".jsonl")) continue;
       try {
         const stats = await fs.stat(child);
-        if (stats.mtimeMs >= sinceMs) {
-          found.push({ path: child, size: stats.size, mtimeMs: stats.mtimeMs });
+        const file: TranscriptFile = { path: child, size: stats.size, mtimeMs: stats.mtimeMs };
+        if (provider === "antigravity") {
+          // The database file alone can stay unchanged through many turns.
+          const wal = await fs.lstat(child + "-wal").catch(() => null);
+          if (wal?.isFile()) {
+            file.activeWal = true;
+            file.mtimeMs = Math.max(file.mtimeMs, wal.mtimeMs);
+          }
+        } else if (provider === "grok") {
+          const history = await fs.lstat(join(dir, "chat_history.jsonl")).catch(() => null);
+          if (history?.isFile()) file.companion = `${history.size}:${history.mtimeMs}`;
         }
+        if (file.mtimeMs >= sinceMs) found.push(file);
       } catch {
         // Vanished between readdir and stat.
       }
@@ -160,6 +181,31 @@ export async function listTranscriptFiles(root: string, sinceMs: number): Promis
 
   await walk(root);
   return found;
+}
+
+// Grok's summary is the current selection, which can change mid-session.
+// Only use a historical fallback if all recorded answers agree on one model.
+async function grokHistoryModel(file: string): Promise<string | null> {
+  const history = join(dirname(file), "chat_history.jsonl");
+  let model: string | null = null;
+  try {
+    if (!(await fs.lstat(history)).isFile()) return null;
+    const stream = createReadStream(history);
+    try {
+      for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
+        if (!line.includes('"assistant"')) continue;
+        const row = JSON.parse(line);
+        if (row?.type !== "assistant") continue;
+        if (!row.model_id || typeof row.model_id !== "string" || (model && model !== row.model_id)) return null;
+        model = row.model_id;
+      }
+    } finally {
+      stream.destroy();
+    }
+    return model;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -174,9 +220,18 @@ export async function readTranscriptRecords(
   filePath: string,
   provider: UsageProviderKind,
 ): Promise<UsageRecord[] | null> {
+  if (provider === "antigravity") return antigravityHistory(filePath);
   const records: UsageRecord[] = [];
   const codexState = initialCodexScanState();
   const piState = initialPiScanState(basenameSessionId(filePath));
+  const grokSession = basename(dirname(filePath));
+  let grokProject: string | null = null;
+  if (provider === "grok") {
+    try {
+      const cwd = decodeURIComponent(basename(dirname(dirname(filePath))));
+      if (isAbsolute(cwd)) grokProject = cwd;
+    } catch { /* Long workspace names can use a hash instead. */ }
+  }
 
   try {
     const lines = createInterface({
@@ -201,22 +256,30 @@ export async function readTranscriptRecords(
         continue;
       }
 
-      if (provider === "cora") {
+      if (provider === "cora" || provider === "pi" || provider === "omp") {
         // Same reasoning: the header line names the session.
-        if (!mightCarryUsage(line, provider) && !line.includes('"type":"session"')) continue;
-        const record = parsePiLine(line, piState);
+        if (!mightCarryUsage(line, provider) && !line.includes('"session"')) continue;
+        const record = parsePiLine(line, piState, provider);
         if (record !== null) records.push(record);
         continue;
       }
 
       if (!mightCarryUsage(line, provider)) continue;
-      const record = parseClaudeLine(line);
+      const record = provider === "grok" ? parseGrokLine(line, grokSession, grokProject) : parseClaudeLine(line);
       if (record !== null) records.push(record);
     }
   } catch {
     return null;
   }
 
+  if (provider === "grok" && records.some(record => record.model === "Unknown model")) {
+    const model = await grokHistoryModel(filePath);
+    if (model) {
+      for (const record of records) {
+        if (record.model === "Unknown model") record.model = model;
+      }
+    }
+  }
   return records;
 }
 
@@ -263,6 +326,7 @@ type SerializedRecord = [
 ];
 
 interface SerializedFile {
+  c?: string;
   s: number;
   m: number;
   p: UsageProviderKind;
@@ -288,6 +352,7 @@ export function encodeScanCache(cache: ScanCache): string {
   const files: Record<string, SerializedFile> = {};
   for (const [path, entry] of cache) {
     files[path] = {
+      c: entry.companion,
       s: entry.size,
       m: entry.mtimeMs,
       p: entry.provider,
@@ -342,10 +407,11 @@ export function decodeScanCache(raw: string, cache: ScanCache): void {
     const entry = raw as Record<string, unknown>;
     const size = entry["s"];
     const mtimeMs = entry["m"];
-    const provider = entry["p"];
+    const provider = entry["p"] as UsageProviderKind;
+    const companion = typeof entry["c"] === "string" ? entry["c"] : undefined;
     const rows = entry["r"];
     if (typeof size !== "number" || typeof mtimeMs !== "number") continue;
-    if (provider !== "claude" && provider !== "codex" && provider !== "cora") continue;
+    if (provider !== "cora" && !USAGE_AGENTS.includes(provider)) continue;
     if (!Array.isArray(rows)) continue;
 
     const records: UsageRecord[] = [];
@@ -396,7 +462,7 @@ export function decodeScanCache(raw: string, cache: ScanCache): void {
       });
     }
     if (corrupt) continue;
-    cache.set(path, { size, mtimeMs, provider, records });
+    cache.set(path, { size, mtimeMs, provider, records, companion });
   }
 }
 
@@ -495,6 +561,8 @@ export async function readFileRecords(
   // directory, a hit parsed by the other parser must not be reused.
   if (
     cached &&
+    !file.activeWal &&
+    cached.companion === file.companion &&
     cached.size === file.size &&
     cached.mtimeMs === file.mtimeMs &&
     cached.provider === provider
@@ -507,8 +575,10 @@ export async function readFileRecords(
   // the caller apart from an empty file (null).
   if (parsed === null) return null;
   const records = dedupeWithinFile(parsed);
+  if (file.activeWal) return records;
 
   cache.set(file.path, {
+    companion: file.companion,
     size: file.size,
     mtimeMs: file.mtimeMs,
     provider,
@@ -604,9 +674,11 @@ async function scanUsageNow({ roots, cachePath, input }: UsageScanRequest): Prom
     }
 
     walkedRoots.push(root.dir);
-    const files = await listTranscriptFiles(root.dir, windowStartMs);
+    const files = await listTranscriptFiles(root.dir, windowStartMs, root.provider);
+    const projects = root.provider === "antigravity" ? antigravityProjects(root.dir) : null;
     let scannedFiles = 0;
     let skippedFiles = 0;
+    let failed = 0;
     // Only sessions that actually contributed in-window count: the mtime slack
     // admits boundary files whose records fall outside the range.
     const sessionIds = new Set<string>();
@@ -616,6 +688,7 @@ async function scanUsageNow({ roots, cachePath, input }: UsageScanRequest): Prom
       const codexName = root.provider === "codex" ? basename(file.path) : null;
       if (codexName !== null && codexFileNames.has(codexName)) continue;
       const read = await readFileRecords(fileCache, file, root.provider);
+      if (read === null) failed += 1;
       // Only a file that was read claims its name: one that vanished between
       // the listing and the read (moved to archived_sessions) must leave the
       // archived copy free to count.
@@ -626,7 +699,8 @@ async function scanUsageNow({ roots, cachePath, input }: UsageScanRequest): Prom
       } else {
         scannedFiles += 1;
         for (const record of records) {
-          if (aggregator.add(record) && record.sessionId.length > 0) {
+          const project = projects?.get(record.sessionId);
+          if (aggregator.add(project ? { ...record, project } : record) && record.sessionId.length > 0) {
             sessionIds.add(record.sessionId);
           }
         }
@@ -641,11 +715,12 @@ async function scanUsageNow({ roots, cachePath, input }: UsageScanRequest): Prom
     sources.push({
       provider: root.provider,
       dir: root.dir,
-      status: "ok",
+      status: failed && !scannedFiles ? "error" : "ok",
       scannedFiles,
       skippedFiles,
       distinctSessions: sessionIds.size,
-      message: null,
+      message: failed ? `Could not read ${failed} session ${failed === 1 ? "file" : "files"}. Usage may be incomplete.`
+        : skippedFiles && !scannedFiles ? "No recorded token counts in the scanned sessions." : null,
     });
   }
 

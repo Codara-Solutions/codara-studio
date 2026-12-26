@@ -11,7 +11,7 @@ const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 // An agent asks to remove worktrees through codara_worktree_cleanup: the scan
 // recommends, and the removal opens Codara's approval dialog naming the agent.
 // Nothing starts ticked, the one with unsaved changes cannot be ticked, an
-// unticked one stays, and closing the dialog declines. Nothing is removed
+// unticked one stays, and minimizing preserves choices. Nothing is removed
 // before the user presses Remove, which names how many go.
 
 function git(cwd: string, args: string[], env: NodeJS.ProcessEnv): string {
@@ -144,16 +144,19 @@ test("an agent's cleanup request removes only what the user approves", async ({}
     expect(reasons.get(dirty)).toMatch(/unsaved changes/);
     expect(existsSync(merged)).toBe(false);
     for (const path of [done, dirty, idea]) expect(existsSync(path)).toBe(true);
+    await page.getByRole("button", { name: "1 worktree removed" }).click();
     const finished = page.getByRole("dialog", { name: "Removal done" });
     await expect(finished.getByText(/^Removed 1 worktree/)).toBeVisible({ timeout: 30_000 });
     await finished.getByRole("button", { name: "Done" }).click();
     await expect(finished).toHaveCount(0);
 
-    // Escape declines; nothing goes.
+    // Escape inside minimizes. Only an explicit Decline answers the agent.
     const second = request("worktree.cleanup", { action: "remove", paths: [done], callerClient: "codex" });
     await expect(dialog).toBeVisible({ timeout: 60_000 });
     await expect(dialog.getByText("codex asks to remove 1 worktree")).toBeVisible();
-    await page.keyboard.press("Escape");
+    await dialog.getByRole("button", { name: "Decline" }).press("Escape");
+    await page.getByRole("button", { name: "Review 1 worktree" }).click();
+    await dialog.getByRole("button", { name: "Decline" }).click();
     const declined = await second;
     expect(declined.status).toBe("declined");
     await expect(dialog).toHaveCount(0);

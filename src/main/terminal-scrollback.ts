@@ -1,8 +1,11 @@
 import { join } from "node:path";
+import { isRemotePath } from "@shared/remote";
+import type { TerminalNotifyPaneEntry } from "./terminal-agent-notify";
 import * as pty from "./pty-manager";
 import { codaraHome } from "./codara-home";
 import { getPreferenceCached, loadPreferences } from "./preferences-store";
 import { logMain } from "./file-log";
+import { cachedState } from "./storage";
 import {
   TerminalScrollbackStore,
   type TerminalScrollbackRecord,
@@ -33,6 +36,25 @@ export type { TerminalScrollbackRecord, TerminalScrollbackReplay, TerminalScroll
 const DIR_NAME = "terminal-scrollback";
 
 let store: TerminalScrollbackStore | null = null;
+// A pane can outlive its SSH channel. Keep its route across disconnects so
+// even a forced restore cannot fall through to a file from an older build.
+const remotePanes = new Set<string>();
+
+export function excludeRemoteTerminalScrollback(paneId: string): void {
+  remotePanes.add(paneId);
+  void store?.untrack(paneId);
+}
+
+function remotePane(paneId: string): boolean {
+  return remotePanes.has(paneId) || isRemotePath(pty.sessionCwd(paneId));
+}
+
+// Before both layout sync and spawn, a pane id alone says nothing about
+// where the pane runs. Force bypasses the live-session check only.
+function canReadLocal(paneId: string, cwd?: string): boolean {
+  if (remotePane(paneId)) return false;
+  return cwd !== undefined ? !isRemotePath(cwd) : Boolean(store?.isTracked(paneId) || pty.sessionCwd(paneId));
+}
 
 function enabled(): boolean {
   return getPreferenceCached("restoreTerminalOutput") !== false;
@@ -41,10 +63,12 @@ function enabled(): boolean {
 function getStore(): TerminalScrollbackStore {
   store ??= new TerminalScrollbackStore({
     dir: join(codaraHome(), DIR_NAME),
-    tap: pty.tap,
+    tap: (paneId, handler) => pty.tap(paneId, (chunk) => {
+      if (!remotePane(paneId)) handler(chunk);
+    }),
     hasSession: pty.hasSession,
     dimensions: pty.sessionDimensions,
-    readTail: pty.readTail,
+    readTail: (paneId, maxBytes) => remotePane(paneId) ? null : pty.readTail(paneId, maxBytes),
     onExit: (paneId, handler) => pty.onExit(paneId, () => handler()),
     enabled,
     newSessionOwnsScreen: process.platform === "win32",
@@ -60,29 +84,41 @@ export async function initTerminalScrollback(): Promise<void> {
 }
 
 /** The renderer's user-facing panes (not Cora worker panes) for one layout sync. */
-export function trackTerminalScrollbackPanes(paneIds: Iterable<string>): void {
-  getStore().track(paneIds);
+export function trackTerminalScrollbackPanes(panes: readonly TerminalNotifyPaneEntry[]): void {
+  const local: string[] = [];
+  for (const pane of panes) {
+    if (!pane || typeof pane.paneId !== "string") continue;
+    if (pane.remote || remotePane(pane.paneId)) excludeRemoteTerminalScrollback(pane.paneId);
+    else if (!pane.excluded) local.push(pane.paneId);
+  }
+  getStore().track(local);
 }
 
 /** The user closed the pane: its saved output is deleted. */
 export function forgetTerminalScrollback(paneId: string): Promise<void> {
+  if (remotePanes.delete(paneId)) return Promise.resolve();
   return getStore().forget(paneId);
 }
 
 /** Write unsaved output now, for one pane or all of them. */
-export function flushTerminalScrollback(paneId?: string): Promise<void> {
-  return store ? store.flush(paneId) : Promise.resolve();
+export async function flushTerminalScrollback(paneId?: string): Promise<void> {
+  await Promise.all([store?.flush(paneId), pty.flushGuestHistory(paneId)]);
 }
 
-export function readTerminalScrollbackReplay(
+export async function readTerminalScrollbackReplay(
   paneId: string,
   options?: TerminalScrollbackReplayOptions,
+  cwd?: string,
 ): Promise<TerminalScrollbackReplay | null> {
-  return getStore().restoreReplay(paneId, options);
+  if (!canReadLocal(paneId, cwd)) return null;
+  const replay = await getStore().restoreReplay(paneId, options);
+  return remotePane(paneId) ? null : replay;
 }
 
-export function readTerminalScrollbackRecord(paneId: string): Promise<TerminalScrollbackRecord | null> {
-  return getStore().read(paneId);
+export async function readTerminalScrollbackRecord(paneId: string): Promise<TerminalScrollbackRecord | null> {
+  if (!canReadLocal(paneId)) return null;
+  const record = await getStore().read(paneId);
+  return remotePane(paneId) ? null : record;
 }
 
 export function setTerminalScrollbackEnabled(next: boolean): Promise<void> {
@@ -103,13 +139,16 @@ export function registerTerminalScrollbackIpc(handle: IpcHandle): void {
     "terminalScrollback:restore",
     async (
       _event,
-      args: { paneId?: unknown; maxLines?: unknown; rows?: unknown; force?: unknown },
+      args: { paneId?: unknown; cwd?: unknown; workspaceId?: unknown; maxLines?: unknown; rows?: unknown; force?: unknown },
     ): Promise<TerminalScrollbackReplay | null> => {
       const paneId = typeof args?.paneId === "string" ? args.paneId : "";
       if (!paneId || paneId.length > 256) return null;
+      // Old layouts can carry an unqualified guest path from OSC 7.
+      if (args.workspaceId && isRemotePath(cachedState()?.workspaces.find(ws => ws.id === args.workspaceId)?.cwd)) return null;
+      const cwd = typeof args.cwd === "string" ? args.cwd : undefined;
       const maxLines = typeof args.maxLines === "number" && Number.isFinite(args.maxLines) ? args.maxLines : undefined;
       const rows = typeof args.rows === "number" && Number.isFinite(args.rows) ? args.rows : undefined;
-      return readTerminalScrollbackReplay(paneId, { maxLines, rows, force: args.force === true });
+      return readTerminalScrollbackReplay(paneId, { maxLines, rows, force: args.force === true }, cwd);
     },
   );
 }

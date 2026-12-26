@@ -9,6 +9,14 @@ A list that can grow shows a summary by subject first: one line per thing it
 is about, where that stands now, and how many updates are behind it. The
 details open on a press, in place (the Catch-up panel's Finished is the model).
 
+## Capability Center
+
+Matrix, selected 23 December 2026. Borrow the compact tabs from the session
+picker. Keep the dialog as wide as Settings, with one column per agent in
+the same order for servers and skills. Show installed tools with a check,
+available tools with a plus, and keep row actions behind a disclosure.
+When the columns no longer fit, repeat the agent names beside the controls.
+
 ## Workspace views
 
 The tab strip + opens workspace views as tabs. A terminal's + splits that
@@ -96,6 +104,25 @@ The Handbook preview keeps a comfortable reading width and uses the same
 typography as Studio. Give headings space, quotes a soft accent, tables
 horizontal separators and wide examples their own scrolling area. Keep
 these styles in file previews so Chat keeps its compact spacing.
+
+## SSH manager (2026-12-23)
+
+**Chosen:** A, Compact list, of three (A Compact list, B Details, C Quick
+actions). One line per host: icon, name, source tag, address, **Open
+workspace** and a "…" that opens Test, Edit and Remove in place.
+
+**Rules:**
+
+- Open workspace is the only labelled action at rest. The accent goes to Add
+  host in the footer, or to Save host while a form is open.
+- Every row names its source: SSH config, Added in Studio or Codara Cloud. A
+  config host changed here also says Edited in Studio, with Undo edits.
+- Remove always asks, in the row, and says what stays: the machine, the SSH
+  config file, the Codara box. For a config host it only hides the row, and
+  Hidden in the footer restores it.
+- Codara Cloud boxes and Hidden stay folded in the footer until pressed.
+- Rows are split by a hairline, without cards. Styles are in
+  `components/remote/ssh-manager.css`, with Studio tokens only.
 
 ## Workspace icons and tabs (2026-12-14)
 
@@ -328,6 +355,13 @@ stops sharing every tab.
   if the debugger session ends without a goodbye.
 - The pointer glides (320 ms) only without `prefers-reduced-motion`. Colours
   are Studio's agent tokens, light or dark with the page's scheme.
+
+## Messages between sessions (2026-12)
+
+A pending relay appears in the lower right without taking keyboard focus.
+Show the sender, destination and exact message together. Keep the oldest
+request in place when another arrives. Later leaves it in Notifications.
+Only a deliberate click on Send submits text to the other session.
 
 ## Tab links and agent tab approvals (2026-10)
 
@@ -1919,8 +1953,12 @@ closed an agent mid-turn without a word.
 Clean up confirm sit on the solid reading surface (`.fb-solid`: `--panel`,
 `--rule`, a deep shadow), never glass. The owner found the approval dialog
 unreadable over a busy terminal ("why is it so transparent!"): even the read
-tier of glass let the text behind show through. No new tokens; layout, text
-and buttons are unchanged.
+tier of glass let the text behind show through.
+
+Agent requests open in a compact panel at the top right. Leave the terminal
+active. Minimize keeps the selection, and Escape only minimizes when focus
+is inside the panel. On confirmation, fold the panel into a progress chip
+immediately. Keep the result available until the user dismisses it.
 
 **Rules:**
 
@@ -2716,3 +2754,10 @@ Use the centered introduction (A) with the Studio website's Graphite mark,
 headline and agent list. Keep the download, demo and Linux build links above
 the first screenshot. Let GitHub set the text and background colors in both
 themes. Use real Studio screenshots with sample projects.
+
+## Desktop icon (2026-12-21)
+
+Graphite (option A) keeps the original Codara double C. The silver finish
+and charcoal tile follow Studio's Graphite theme. Use the same artwork for
+the app, window and favicon. Keep the separate tray mark transparent so
+the macOS template icon follows the letter contours.

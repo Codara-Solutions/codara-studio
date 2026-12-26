@@ -8,6 +8,7 @@ import type {
   WorkspaceGroup,
 } from "@shared/types";
 import type { GitHubWorkQueueItem } from "@shared/github";
+import { isRemotePath, workspaceSshHost } from "@shared/remote";
 import { WORKSPACE_COLORS, workspaceAccentInk } from "@shared/workspace-colors";
 import type { SharedGitStatus } from "../git/useSharedGitStatus";
 import type { SourceRepo } from "../git/useSourceRepo";
@@ -38,7 +39,7 @@ import {
 import { setRailFold, useRailFold } from "./rail/railFolds";
 import WorkspaceStatusPicker from "./workspace-status/WorkspaceStatusPicker";
 import { setWorkspaceStatus, useUserWorkspaceStatus } from "./workspace-status/workspaceStatusStore";
-import { WorkspaceIconGlyph } from "./workspace-icons";
+import { WorkspaceIconGlyph, workspaceIconId } from "./workspace-icons";
 import { resolveWorkspaceAccent } from "../lib/workspace-accent";
 import { useTheme } from "../theme/theme-context";
 import {
@@ -288,15 +289,14 @@ interface RailProps {
  */
 function useMissingWorkspaces(workspaces: Workspace[]): Set<string> {
   const [missing, setMissing] = useState<Set<string>>(() => new Set());
-  const localKey = workspaces
-    .filter((workspace) => !workspace.remote)
+  const local = workspaces.filter((workspace) => !workspace.remote && !isRemotePath(workspace.cwd));
+  const localKey = local
     .map((workspace) => `${workspace.id}\u0000${workspace.cwd}`)
     .join("\u0001");
 
   useEffect(() => {
     let alive = true;
     const check = async () => {
-      const local = workspaces.filter((workspace) => !workspace.remote);
       const results = await Promise.all(
         local.map(async (workspace) => {
           try {
@@ -1062,8 +1062,9 @@ function WorkspaceRail(props: RailProps) {
                         onLocal={chooseLocal} onOpen={props.onOpenProject} onClose={closeCreateMenu} />
                     ) : (
                       <div style={{ minWidth: 200, padding: 4, display: "grid", gap: 2 }}>
-                        <RowMenuItem label="New workspace…" onClick={() => void newWorkspace()} />
+                        <RowMenuItem icon="monitor" label="New workspace" onClick={() => void newWorkspace()} />
                         <RowMenuItem
+                          icon="folder"
                           label="New folder"
                           onClick={() => {
                             closeCreateMenu();
@@ -1073,7 +1074,8 @@ function WorkspaceRail(props: RailProps) {
                           }}
                         />
                         <RowMenuItem
-                          label="New remote workspace (SSH)…"
+                          icon="server"
+                          label="New remote workspace (SSH)"
                           onClick={() => {
                             closeCreateMenu();
                             props.onCreateRemote();
@@ -1230,7 +1232,7 @@ function WorkspaceRail(props: RailProps) {
                 onClose={() => setRailCtxMenu(null)}
               >
                 <RowMenuItem
-                  label="New workspace…"
+                  label="New workspace"
                   onClick={() => {
                     setRailCtxMenu(null);
                     onCreate();
@@ -2524,6 +2526,8 @@ function WorkspaceRow({
     return ws.color ? resolveWorkspaceAccent(ws.color).readable : "var(--accent-text)";
   }, [folderColorManaged, nested, ws.color, resolvedTheme]);
   const agentCreator = ws.copyBranch?.createdBy?.kind === "agent" ? ws.copyBranch.createdBy : null;
+  const sshHost = workspaceSshHost(ws);
+  const rowIcon = workspaceIconId(ws);
   const merged = rowMerged(worktree, missing);
   const canRemoveFromRail = missing && Boolean(onCleanUp);
   // Nothing was ever committed here and it sat untouched for days: offered,
@@ -2791,10 +2795,7 @@ function WorkspaceRow({
               "background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out)",
           }}
         >
-          <WorkspaceIconGlyph
-            icon={ws.icon ?? (ws.copyBranch ? "branch" : undefined)}
-            size={14}
-          />
+          <WorkspaceIconGlyph icon={rowIcon} size={14} />
         </button>
         )}
         {!nested && <StatusDot tone={tone} workingRingShown={working} />}
@@ -2963,6 +2964,23 @@ function WorkspaceRow({
             </span>
             <WorkspacePinKey workspaceId={ws.id} color={ws.color?.trim() || null} />
             </span>
+            {sshHost && (
+              <span
+                data-testid="workspace-ssh-host"
+                title={`SSH ${sshHost}`}
+                style={{
+                  fontSize: 10.5,
+                  lineHeight: "13px",
+                  color: active ? "var(--ink-dim)" : "var(--muted)",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                <span style={{ fontSize: 9.5, fontWeight: 600, color: "var(--accent-text)" }}>SSH</span>{" "}
+                {sshHost}
+              </span>
+            )}
             {missing && (
               <span
                 data-testid="workspace-missing"
@@ -3183,6 +3201,15 @@ function WorkspaceRow({
                   setStatusPickerOpen(true);
                 }}
               />
+              {ws.remote && (
+                <RowMenuItem
+                  label={ws.remote.guestHistory ? "Stop saving history on SSH host" : "Save terminal history on SSH host"}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    if (ws.remote) onChange({ remote: { ...ws.remote, guestHistory: !ws.remote.guestHistory } });
+                  }}
+                />
+              )}
               {menuOpen && !ws.remote ? (
                 <AgentSleepMenuItem
                   workspaceId={ws.id}
@@ -3251,7 +3278,7 @@ function WorkspaceRow({
             align="end"
           >
             <WorkspaceIconPicker
-              icon={ws.icon}
+              icon={rowIcon}
               color={normalizeHex(ws.color)}
               colorLocked={folderColorManaged}
               onPickIcon={(icon) => {
@@ -3465,10 +3492,12 @@ function RowQuickAction({
 
 function RowMenuItem({
   label,
+  icon,
   onClick,
   danger = false,
 }: {
   label: string;
+  icon?: "monitor" | "folder" | "server";
   onClick: () => void;
   danger?: boolean;
 }) {
@@ -3486,6 +3515,9 @@ function RowMenuItem({
       style={{
         appearance: "none",
         textAlign: "left",
+        display: "flex",
+        gap: 9,
+        alignItems: "center",
         width: "100%",
         fontFamily: "inherit",
         fontSize: 12,
@@ -3503,6 +3535,7 @@ function RowMenuItem({
         transition: "background var(--motion-fast) var(--ease-out)",
       }}
     >
+      {icon && <WorkspaceIconGlyph icon={icon} size={14} />}
       {label}
     </button>
   );

@@ -208,9 +208,11 @@ const USAGE_MODEL_VENDORS: ReadonlyArray<readonly [RegExp, string]> = [
 
 // Vendor used when the model id gives nothing away — the harness the transcript
 // came from is the next best signal (Cora runs mostly on the Codex backend).
-const USAGE_PROVIDER_VENDORS: Record<UsageProviderKind, string> = {
+const USAGE_PROVIDER_VENDORS: Partial<Record<UsageProviderKind, string>> = {
   claude: "anthropic",
   codex: "openai",
+  grok: "x-ai",
+  antigravity: "google",
   cora: "openai",
 };
 

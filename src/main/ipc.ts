@@ -20,7 +20,7 @@ import {
 } from "./fs-sandbox";
 import type { PaneFolderAnswer } from "@shared/explorer-follow";
 import { createPathQueryService } from "./quick-open-path";
-import { deleteManualHost, listHosts, saveCodaraHost, saveManualHost } from "./remote/ssh-hosts";
+import { changeConfigHost, deleteManualHost, getHost, listAllHosts, listHiddenHosts, listHosts, saveCodaraHost, saveConfigHost, saveManualHost } from "./remote/ssh-hosts";
 import { codaraBoxConnectInfo, isBoxId, listCodaraBoxes } from "./remote/codara-boxes";
 import {
   listKeys as listSshKeys,
@@ -33,9 +33,11 @@ import {
   answerAuthPrompt,
   answerHostKeyPrompt,
   disconnectHost,
-  forgetChangedHostKey,
+  applyHostEdit,
+  forgetHost,
   getConnection,
   getConnectionStatus,
+  onConnectionLifecycle,
   setAuthPromptSender,
   setHostKeyConfirmation,
   setHostKeyPromptClosedSender,
@@ -43,7 +45,7 @@ import {
   setStatusSender,
   trustChangedHostKey,
 } from "./remote/connections";
-import type { MachineAttachment, MachinesSnapshot } from "@shared/machines";
+import type { MachineAgentTools, MachineAttachment, MachinesSnapshot } from "@shared/machines";
 import type { OpenInAppResult } from "@shared/open-in-app";
 import { isRemotePath } from "@shared/remote";
 import { RUN_ID_SHAPE } from "@shared/run-delete-guard";
@@ -60,6 +62,7 @@ import type {
   RemoteBrowseResult,
   RemoteConnectionStatus,
   RemoteHostConfig,
+  SshConfigHostAction,
 } from "@shared/remote";
 
 // Managed orchestration (Cora chat backend, automations, autopilot,
@@ -76,7 +79,7 @@ function assertLocalWorkspace(cwd: string, feature: string): void {
     );
   }
 }
-import { loadSettings, loadState, saveSettings, saveState } from "./storage";
+import { cachedState, loadSettings, loadState, saveSettings, saveState } from "./storage";
 import { workspaceAllowedRoots } from "./workspace-state-edits";
 import { loadOnboardingProgress, saveOnboardingProgress, setupService } from "./onboarding";
 import { codaraHome } from "./codara-home";
@@ -537,6 +540,7 @@ import { registerPullRequestWatchIpc } from "./pull-request-watch-ipc";
 import { registerCosTasksIpc } from "./cos";
 import { afterSkillAssetDeleted, afterSkillAssetInstalled, registerSkillUpdatesIpc, skillOriginsDir } from "./skill-updates-ipc";
 import {
+  excludeRemoteTerminalScrollback,
   forgetTerminalScrollback,
   registerTerminalScrollbackIpc,
   setTerminalScrollbackEnabled,
@@ -550,6 +554,7 @@ import { registerWorktreeCleanupIpc } from "./worktree-cleanup";
 import { registerCrossWorkspaceIpc } from "./cross-workspace-ipc";
 import { registerTabActionIpc } from "./tab-action-ipc";
 import { registerWorktreeSetupIpc } from "./worktree-setup";
+import { createGuestSessions } from "./remote/guest-sessions";
 import { registerPortForwardIpc } from "./remote/port-forward-runtime";
 import { registerShareIpc } from "./share/ipc";
 import { registerFeedbackIpc } from "./feedback/ipc";
@@ -1556,6 +1561,7 @@ export function registerIpc(): void {
   });
 
   handle("projects:documents", async (_event, cwd: string) => (await import("./project-catalog")).projectDocuments(cwd));
+  handle("projects:documentLink", async (_event, path: string) => (await import("./project-catalog")).documentLink(path));
   handle("projects:list", async () => (await import("./project-catalog")).projectCatalog());
   handle("projects:prepare", async (_event, project, action, attach) =>
     (await import("./project-catalog")).prepareProject(project, action, attach),
@@ -3209,6 +3215,17 @@ export function registerIpc(): void {
     return deleteWorkflow(input.ref, input.cwd || undefined);
   });
 
+  const guestSessions = createGuestSessions({
+    workspace: (id) => cachedState()?.workspaces.find((ws) => ws.id === id),
+    connection: async (hostId) =>
+      getConnectionStatus(hostId).state === "connected" ? getConnection(hostId) : null,
+  });
+  handle("guestSessions:list", (_e, workspaceId: unknown, query: unknown, offset: unknown, agents: unknown) =>
+    guestSessions.list(workspaceId, query, offset, agents));
+  handle("guestSessions:remove", (_e, workspaceId: unknown, ref: unknown) => guestSessions.remove(workspaceId, ref));
+  handle("guestSessions:preview", (_e, workspaceId: unknown, ref: unknown) => guestSessions.preview(workspaceId, ref));
+  handle("guestSessions:resume", (_e, workspaceId: unknown, ref: unknown) => guestSessions.resume(workspaceId, ref));
+
   handle(
     "pty:spawn",
     async (
@@ -3222,6 +3239,8 @@ export function registerIpc(): void {
         env?: Record<string, string>;
         startupCommand?: string;
         machineAttachment?: MachineAttachment;
+        guestSession?: string;
+        workspaceId?: string;
         nativeCodexProfileId?: string;
         nativeClaudeProfileId?: string;
         nativeGrokProfileId?: string;
@@ -3230,8 +3249,12 @@ export function registerIpc(): void {
       },
     ) => {
       // Spawning a pty starts a real OS process; only the trusted renderer may.
+      if (isRemotePath(args.cwd)) excludeRemoteTerminalScrollback(args.id);
+      else if (args.guestSession !== undefined) throw new Error("A past SSH session opens only in its workspace.");
+      const guestSession = args.guestSession;
       let projectPolicyMode: ProjectPolicyMode | undefined;
       if (
+        guestSession !== undefined ||
         parseManualAgentStartupCommand(args.startupCommand) ||
         startupCommandRunsUserAgent(args.startupCommand)
       ) {
@@ -3254,6 +3277,12 @@ export function registerIpc(): void {
         env: args.env,
         startupCommand: args.startupCommand,
         machineAttachment: args.machineAttachment,
+        guestWorkspace: isRemotePath(args.cwd) && args.workspaceId
+          ? () => cachedState()?.workspaces.find((ws) => ws.id === args.workspaceId)
+          : undefined,
+        claimGuestSession: guestSession === undefined
+          ? undefined
+          : (hostKey) => guestSessions.claim(guestSession, args.workspaceId, args.cwd, hostKey),
         projectPolicyMode,
         nativeCodexProfileId: args.nativeCodexProfileId,
         nativeClaudeProfileId: args.nativeClaudeProfileId,
@@ -3545,6 +3574,7 @@ export function registerIpc(): void {
       nativeClaudeProfileId?: string;
       nativeGrokProfileId?: string;
     } | null> => {
+      if (isRemotePath(args.cwd) || (args.paneId && isRemotePath(pty.sessionCwd(args.paneId)))) return null;
       const since = args.sinceMs;
       const spawnDate = new Date(since);
       const deadline = Date.now() + 15_000;
@@ -3710,7 +3740,7 @@ export function registerIpc(): void {
     }> => {
       // A throw here reaches the renderer as a rejected probe, which keeps
       // the pointer: "could not look" must never read as "the session is gone".
-      if (!args.sessionId) return { exists: false };
+      if (!args.sessionId || isRemotePath(args.cwd)) return { exists: false };
       if (args.runtime === "antigravity") {
         // agy keeps no transcript Codara reads: a conversation in its own
         // list reopens with `agy --conversation <id>`. An unreadable list is
@@ -3886,11 +3916,7 @@ export function registerIpc(): void {
       const states = syncTerminalNotifyPanes(input);
       if (Array.isArray(input?.panes)) {
         syncCatchUpPanes(input.workspaceId, input.panes);
-        trackTerminalScrollbackPanes(
-          input.panes
-            .filter((pane) => pane && !pane.excluded && typeof pane.paneId === "string")
-            .map((pane) => pane.paneId),
-        );
+        trackTerminalScrollbackPanes(input.panes);
       }
       return states;
     },
@@ -4157,7 +4183,7 @@ export function registerIpc(): void {
   async function getMachines() {
     const { createMachinesService, readLocalStats } = await import("./remote/machines");
     return machines ??= createMachinesService({
-      listHosts,
+      listHosts: listAllHosts,
       connectionStatus: getConnectionStatus,
       exec: async (hostId, command, timeoutMs) => {
         // Never opens a connection: only hosts the snapshot saw connected get
@@ -4166,6 +4192,11 @@ export function registerIpc(): void {
         if (conn.state !== "connected") throw new Error(`${hostId} is not connected.`);
         return conn.exec(command, { timeoutMs, quiet: true });
       },
+      onConnected: (listener) => {
+        onConnectionLifecycle((hostId, event) => {
+          if (event === "connected") listener(hostId);
+        });
+      },
       agentActivity: terminalAgentActivitySnapshot,
       sessions: pty.sessionCwds,
       localStats: (previous) => readLocalStats(previous, () => readSystemCpuTimes().total),
@@ -4173,6 +4204,8 @@ export function registerIpc(): void {
     });
   }
   handle("machines:snapshot", async (): Promise<MachinesSnapshot> => (await getMachines()).snapshot());
+  handle("machines:tools", async (_e, hostId: string, refresh?: boolean): Promise<MachineAgentTools> =>
+    (await getMachines()).agentTools(String(hostId), refresh === true));
   handle("machines:inspect", async (_e, cwd: string) => {
     if (typeof cwd !== "string") throw new Error("Choose a folder.");
     if (!isRemotePath(cwd)) await assertAllowedReadPathResolved(cwd);
@@ -4211,16 +4244,29 @@ export function registerIpc(): void {
   handle(
     "remote:saveHost",
     async (_e, host: RemoteHostConfig): Promise<RemoteHostConfig[]> => {
-      // An edited host may point somewhere else: a key offered before is not its key.
-      forgetChangedHostKey(String(host?.id ?? ""));
-      return saveManualHost(host);
+      const previous = await getHost(String(host?.id ?? ""));
+      const hosts = await (host?.source === "ssh-config" ? saveConfigHost(host) : saveManualHost(host));
+      await applyHostEdit(host.id, previous);
+      return hosts;
+    },
+  );
+  handle("remote:hiddenHosts", async (): Promise<RemoteHostConfig[]> => listHiddenHosts());
+  handle(
+    "remote:changeConfigHost",
+    async (_e, hostId: string, action: SshConfigHostAction): Promise<RemoteHostConfig[]> => {
+      if (!["hide", "restore", "reset"].includes(action)) throw new Error("Unknown host action.");
+      const previous = await getHost(String(hostId));
+      const hosts = await changeConfigHost(String(hostId), action);
+      if (action === "reset") await applyHostEdit(String(hostId), previous);
+      return hosts;
     },
   );
   handle(
     "remote:deleteHost",
     async (_e, hostId: string): Promise<RemoteHostConfig[]> => {
-      forgetChangedHostKey(String(hostId));
-      return deleteManualHost(hostId);
+      const hosts = await deleteManualHost(String(hostId));
+      await forgetHost(String(hostId));
+      return hosts;
     },
   );
   // Codara Cloud boxes, read through the codaracloud CLI. connect-info saves

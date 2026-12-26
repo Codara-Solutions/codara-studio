@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import type { PendingRelay, RelayDecision, RelayOutcome } from "@shared/session-relay";
 
 // A message a caller outside the session asked to send (session.relay), as
-// its notification-center row shows it: who asks, the target, the reason and
+// shown in the prompt and the bell: who asks, the target, the reason and
 // the exact text, with Send and Dismiss. The text is untrusted and only ever
 // rendered as a React text node, never as markup or a link.
 
@@ -23,7 +23,7 @@ const EMPTY: RelayRowState = { pending: null, outcome: null };
 
 const OPEN_EVENT = "codara:open-notification-center";
 
-/** A relay's toast or native notification opens the center, where its card is. */
+/** A relay's native notification opens the center, where its card is. */
 export function openNotificationCenter(): void {
   window.dispatchEvent(new Event(OPEN_EVENT));
 }
@@ -38,36 +38,48 @@ export function onOpenNotificationCenter(listener: () => void): () => void {
 const LAUNCHED_AT = performance.timeOrigin;
 
 /** Pending relays and recent outcomes, by relay id; refreshed when main says so. */
-export function useSessionRelays(): (relayId: string | null, createdAt: number) => RelayRowState {
+export function useSessionRelays() {
   const [list, setList] = useState<{ pending: Map<string, PendingRelay>; outcomes: Record<string, RelayOutcome> }>(
     () => ({ pending: new Map(), outcomes: {} }),
   );
   useEffect(() => {
     const api = window.spark.sessionRelay;
     let alive = true;
-    const load = () =>
-      void api.list().then(
-        (next) => {
-          if (alive) setList({ pending: new Map(next.pending.map((relay) => [relay.id, relay])), outcomes: next.outcomes });
-        },
-        () => undefined,
-      );
-    load();
+    let sequence = 0;
+    let expiry: number | undefined;
+    const load = () => {
+      const request = ++sequence;
+      void api.list().then((next) => {
+        // A slow earlier snapshot cannot bring back a request just answered.
+        if (!alive || request !== sequence) return;
+        const now = Date.now();
+        const live = next.pending.filter((relay) => relay.expiresAt > now);
+        setList({ pending: new Map(live.map((relay) => [relay.id, relay])), outcomes: next.outcomes });
+        window.clearTimeout(expiry);
+        if (live.length) {
+          const first = Math.min(...live.map((relay) => relay.expiresAt));
+          expiry = window.setTimeout(load, first - now);
+        }
+      }, () => undefined);
+    };
     const off = api.onChanged(load);
+    load();
     return () => {
       alive = false;
+      window.clearTimeout(expiry);
       off();
     };
   }, []);
-  return (relayId, createdAt) => {
+  const relayOf = (relayId: string | null, createdAt: number): RelayRowState => {
     if (!relayId) return EMPTY;
     const pending = list.pending.get(relayId) ?? null;
     if (pending) return { pending, outcome: null };
     return { pending, outcome: list.outcomes[relayId] ?? (createdAt < LAUNCHED_AT ? "expired" : null) };
   };
+  return { relayOf, pending: list.pending };
 }
 
-export function RelayApproval({ relay }: { relay: PendingRelay }): React.ReactElement {
+export function RelayApproval({ relay, onLater }: { relay: PendingRelay; onLater?: () => void }): React.ReactElement {
   const [busy, setBusy] = useState<RelayDecision | null>(null);
   const [error, setError] = useState<string | null>(null);
   const decide = async (decision: RelayDecision) => {
@@ -92,14 +104,19 @@ export function RelayApproval({ relay }: { relay: PendingRelay }): React.ReactEl
       <pre className="nc-relay-text" aria-label="Message text" tabIndex={0}>
         {relay.text}
       </pre>
-      <div className="nc-relay-note">Nothing has been sent. Send types this into the session as your next prompt.</div>
+      <div className="nc-relay-note">Nothing sent yet. Send submits this as your next prompt.</div>
       <div className="nc-options" role="group" aria-label="Approve this message">
-        <button type="button" className="nc-option" disabled={busy !== null} onClick={() => void decide("dismiss")}>
+        {onLater && (
+          <button type="button" className="nc-btn" title="Keep this request in Notifications" disabled={busy !== null} onClick={onLater}>
+            Later
+          </button>
+        )}
+        <button type="button" className={onLater ? "spark-btn" : "nc-option"} disabled={busy !== null} onClick={() => void decide("dismiss")}>
           Dismiss
         </button>
         <button
           type="button"
-          className="nc-option"
+          className={onLater ? "spark-btn is-primary" : "nc-option"}
           data-recommended="true"
           disabled={busy !== null}
           onClick={(event) => {
@@ -109,6 +126,8 @@ export function RelayApproval({ relay }: { relay: PendingRelay }): React.ReactEl
               setError("Click Send with the mouse to send it.");
               return;
             }
+            // A second click can land on the next request in the same spot.
+            if (event.detail > 1) return;
             void decide("send");
           }}
         >

@@ -73,6 +73,7 @@ export interface RemotePtyInput {
   /** The pane runs (or attached to) an agent session that outlives the channel. */
   agentPane: boolean;
   attachment?: MachineAttachment;
+  restoreHistory?: () => Promise<void>;
   /** Read once, at kill: whether the user closed the pane, so its agent ends too. */
   endAgentOnKill: () => boolean;
   log?: (message: string) => void;
@@ -214,6 +215,8 @@ export function createRemotePtyHandle(input: RemotePtyInput): RemotePtyHandle {
           finish(0);
           return;
         }
+        await input.restoreHistory?.();
+        if (ended || killed) return;
         const next = await conn.shell({ cols, rows, quiet });
         if (ended || killed) {
           next.close();
@@ -222,7 +225,8 @@ export function createRemotePtyHandle(input: RemotePtyInput): RemotePtyHandle {
         channel = next;
         channelId = randomUUID();
         bind(next);
-        next.write(`cd ${shQuote(input.cwd)} || exit 1; export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear && env SPARK_CHAT_CHANNEL=${channelId} ${buildRemoteAgentAttach(paneId, input.attachment)}\n`);
+        const clear = input.restoreHistory ? "printf '\\033[H\\033[2J'" : "clear";
+        next.write(`cd ${shQuote(input.cwd)} || exit 1; export SPARK_TERMINAL=1 SPARK_REMOTE=1 && ${clear} && env SPARK_CHAT_CHANNEL=${channelId} ${buildRemoteAgentAttach(paneId, input.attachment)}\n`);
         input.log?.(`reattached pane ${paneId} on ${hostLabel} after ${attempt + 1} attempt(s)`);
         return;
       } catch (err) {

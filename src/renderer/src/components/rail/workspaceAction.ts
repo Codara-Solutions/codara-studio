@@ -1,7 +1,7 @@
 import type { Workspace, WorkspaceGroup } from "@shared/types";
 import { applyWorkspaceGroupShades, pickWorkspaceColor } from "@shared/workspace-colors";
 import { buildRailTree, RAIL_TREE_OPTIONS } from "@shared/rail-tree";
-import { resolveWorkspaceIcon, searchWorkspaceIcons } from "../workspace-icons";
+import { resolveWorkspaceIcon, searchWorkspaceIcons, workspaceIconId } from "../workspace-icons";
 import { hasWorkspaceFolder } from "../../workers/session-resume";
 import { moveWorkspaceWithFamily, placeNewRailEntries, reorderRailEntry } from "./railFamilyMoves";
 
@@ -63,8 +63,8 @@ function planChange(layout: WorkspaceLayout, request: Record<string, unknown>, p
     return {
       ok: true,
       groups: groups.map(({ id, name, color }) => ({ id, name, color })),
-      workspaces: projects.map(({ id, name, groupId, icon, color }) =>
-        ({ id, name, groupId: groupId ?? "", icon: resolveWorkspaceIcon(icon).id, color })),
+      workspaces: projects.map(w =>
+        ({ id: w.id, name: w.name, groupId: w.groupId ?? "", icon: resolveWorkspaceIcon(workspaceIconId(w)).id, color: w.color })),
       order: order.filter(id => project(id) || group(id)),
     };
   }
@@ -84,6 +84,8 @@ function planChange(layout: WorkspaceLayout, request: Record<string, unknown>, p
   const current = folder ? group(id) : project(id);
   if (!creating && !current) throw new Error("Unknown target. Move worktrees through their parent workspace.");
   if (creating && (current || !name)) throw new Error("A new entry needs a name and a fresh ID.");
+  const existing = project(id);
+  const currentIcon = existing && workspaceIconId(existing);
   const title = name ?? current!.name;
   if (name && (folder ? groups : projects).some(item => item.id !== id && item.name.toLowerCase() === name.toLowerCase())) {
     throw new Error("That name is already in use.");
@@ -134,8 +136,8 @@ function planChange(layout: WorkspaceLayout, request: Record<string, unknown>, p
     layout: { workspaces, workspaceGroups: groups, workspaceRailOrder: order },
     row: { id, name: title, heading: detail[0], detail: detail.slice(1).join(" · "),
       folderPath: typeof request.path === "string" ? request.path : undefined,
-      icon: folder ? "folder" : icon ?? project(id)?.icon, color: color ?? current?.color,
-      previousIcon: icon && !creating ? resolveWorkspaceIcon(project(id)?.icon).id : undefined },
+      icon: folder ? "folder" : icon ?? currentIcon, color: color ?? current?.color,
+      previousIcon: icon && !creating ? resolveWorkspaceIcon(currentIcon).id : undefined },
   };
 }
 

@@ -11,6 +11,8 @@ export interface PaneChatTarget {
   remote?: boolean;
   runtime: PublicAgentRuntime;
   sessionId: string | null;
+  /** The saved session folder of a sleeping pane, which has no PTY to ask. */
+  savedCwd?: string;
   revision?: number;
   incremental?: boolean;
   /** Opaque cursor issued for this revision. Omit for the live tail. */
