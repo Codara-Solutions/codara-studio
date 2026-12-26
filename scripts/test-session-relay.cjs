@@ -406,15 +406,16 @@ function harness(lib) {
         module, module.exports, (id) => (id === "react" ? react : require(id)),
         { setTimeout: (run, ms) => timers.push({ run, ms }), clearTimeout: () => undefined },
       );
-      const sendDisabled = () => {
+      const sendButton = () => {
         slot = 0;
         effects = [];
         const find = (node) => node?.attrs?.["data-recommended"] ? node : node?.children?.map(find).find(Boolean);
-        return find(module.exports.RelayApproval(props)).attrs.disabled;
+        return find(module.exports.RelayApproval(props)).attrs;
       };
+      const sendDisabled = () => sendButton().disabled;
       const first = sendDisabled();
       effects.forEach((run) => run());
-      return { first, timers, sendDisabled };
+      return { first, timers, sendDisabled, sendButton, states };
     };
     const relay = { id: "r1", sender: "Bot", text: "hi", caller: { label: "x" }, target: { title: "t", workspace: "w" } };
     const floating = mount({ relay, onLater: () => undefined });
@@ -423,6 +424,8 @@ function harness(lib) {
     assert.ok(floating.timers[0].ms >= 500, "longer than a double click");
     floating.timers[0].run();
     assert.equal(floating.sendDisabled(), false, "Send works once the card has been up");
+    floating.sendButton().onClick({ nativeEvent: { isTrusted: true }, detail: 2 });
+    assert.ok(floating.states.some(value => /Double-click ignored/.test(value)), "a quick second click explains why nothing was sent");
     assert.equal(mount({ relay }).first, false, "the bell's card was opened by the user");
     const center = fs.readFileSync(path.join(ROOT, "src", "renderer", "src", "notifications", "NotificationCenter.tsx"), "utf8");
     assert.match(center, /document\.body,\s+prompt\.id,\s+\)/, "the next request mounts its own card and waits again");
