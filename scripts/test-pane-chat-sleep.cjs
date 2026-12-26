@@ -56,8 +56,13 @@ async function main() {
     await page.evaluate(() => {
       window.spark = {
         paneChat: {
-          read: async request => { window.requests.push(request); return window.reply; },
-          act: async () => null, info: async () => null, tasks: async () => [], discover: async () => [],
+          read: async request => {
+            window.requests.push(request);
+            if (window.offline) throw new Error("unavailable");
+            return window.reply;
+          },
+          act: async action => { window.lastAction = action; return null; },
+          info: async () => null, tasks: async () => [], discover: async () => [],
         },
       };
     });
@@ -111,6 +116,24 @@ async function main() {
     await call("show", { asleep: false }, live("new", 0, []));
     await page.getByText("Send a message to continue this session.").waitFor();
     assert.equal(await page.evaluate(() => window.requests.at(-1).savedCwd), undefined, "an awake pane is asked for its own folder");
+
+    await call("mount", { paneId: "recover", runtime: "pi" }, live("pi-session", 1, hello));
+    await page.getByText("hello").waitFor();
+    await composer.fill("still here");
+    const send = page.getByRole("button", { name: "Send message" });
+    await page.evaluate(() => { window.offline = true; window.lastAction = null; });
+    await page.getByText("Can’t reach Pi. Retrying…").waitFor();
+    assert.ok(await send.isDisabled());
+    await composer.press("Enter");
+    assert.ok(await page.getByText("hello").isVisible());
+    assert.equal(await composer.inputValue(), "still here");
+    await page.evaluate(() => { window.offline = false; });
+    await page.waitForFunction(() => document.querySelector('button[aria-label="Send message"]:enabled'));
+    assert.equal(await page.evaluate(() => window.lastAction), null, "never retry a send automatically");
+    await send.click();
+    await page.waitForFunction(() => window.lastAction?.text === "still here");
+    await page.evaluate(reply => { window.reply = reply; }, live("pi-session", 2, [...hello, said("assistant", "recovered")]));
+    await page.getByText("recovered").waitFor();
 
     const long = Array.from({ length: 20 }, (_, i) => said(i % 2 ? "assistant" : "user", "Message " + i + "\n\nmore\n\nmore"));
     await call("mount", { paneId: "reader" }, live("old", 1, long));
