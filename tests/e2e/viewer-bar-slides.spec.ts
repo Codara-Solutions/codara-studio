@@ -134,11 +134,12 @@ test("Slides: Whole slide and Copy text, kept through a workspace and a tab swit
     });
 
     // Whole slide: in a short pane the width alone draws a slide taller than the pane.
-    await page.setViewportSize({ width: 1400, height: 560 });
+    const shortHeight = 480;
+    await page.setViewportSize({ width: 1400, height: shortHeight });
     await expect.poll(d.fits).toBe(false);
     await expect(d.chip).toHaveText("100%");
     if (SHOTS) {
-      await page.mouse.move(700, 554);
+      await page.mouse.move(700, shortHeight - 6);
       await takeScreenshot(page, { path: join(SHOTS, "slides-width-only-dark-default.png") });
     }
     await d.field.click();
@@ -211,10 +212,10 @@ test("Slides: Whole slide and Copy text, kept through a workspace and a tab swit
         await d.field.fill("");
         await page.keyboard.type("2");
         await page.keyboard.press("Enter");
-        await page.mouse.move(700, 554);
+        await page.mouse.move(700, shortHeight - 6);
       },
       undefined,
-      560,
+      shortHeight,
     );
     await shots(page, "menu", () => d.open(), () => d.close());
   } finally {

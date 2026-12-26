@@ -129,7 +129,7 @@ test("a browser that belongs to one workspace never opens or drives tabs in anot
       { id: agentTab, title: "Agent page 2", path: "/agent-2", workspaceId: "ws-a" },
     ]);
     // An explicit tab in a workspace the agent is not in is refused.
-    await expect(request("preview.url", { ...agent, tabId: userTab })).rejects.toThrow(/No browser tab/);
+    await expect(request("preview.url", { ...agent, tabId: userTab })).rejects.toThrow(`Browser tab ${userTab} is in another workspace.`);
     // The same agent known only by its pid resolves to its pane through the
     // process tree and lands on the same tab in A, never on B's.
     expect((await request("preview.url", pidAgent)).url).toBe(`${origin}/agent-2`);
