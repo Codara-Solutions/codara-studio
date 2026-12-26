@@ -132,7 +132,7 @@ test("the usage page explains an empty window and reports a year's figures", asy
   }
 });
 
-test("Studio's own runs count on the usage page", async () => {
+test("Studio's own runs stay off the usage page", async () => {
   test.setTimeout(90_000);
   const fixture = await prepareFixture();
   let app: ElectronApplication | null = null;
@@ -143,10 +143,12 @@ test("Studio's own runs count on the usage page", async () => {
     await page.waitForLoadState("domcontentloaded");
     await openUsage(page);
 
-    // The default window holds only the Studio run, at its reported cost.
-    await expect(page.locator('[data-usage-stat="API equivalent"]')).toContainText("$1.25", { timeout: 30_000 });
-    await expect(page.locator('[data-usage-stat="Total tokens"]')).toContainText("1.50K");
-    await expect(page.locator(".usage-agents tr").filter({ hasText: "Studio runs" })).toContainText("$1.25");
+    // The Studio run is inside the default window, yet only the older Claude
+    // transcript is scanned and the window reads as empty.
+    await expect(page.locator("[data-usage-empty]")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText("1 file · 0 sessions", { exact: true })).toBeVisible();
+    await expect(page.locator('[data-usage-stat="API equivalent"]')).toHaveCount(0);
+    await expect(page.locator("[data-usage-page]")).not.toContainText("Studio runs");
   } finally {
     await app?.close().catch(() => undefined);
     await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);
