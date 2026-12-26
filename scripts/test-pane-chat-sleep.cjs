@@ -56,13 +56,8 @@ async function main() {
     await page.evaluate(() => {
       window.spark = {
         paneChat: {
-          read: async request => {
-            window.requests.push(request);
-            if (window.offline) throw new Error("unavailable");
-            return window.reply;
-          },
-          act: async action => { window.lastAction = action; return null; },
-          info: async () => null, tasks: async () => [], discover: async () => [],
+          read: async request => { window.requests.push(request); return window.reply; },
+          act: async () => null, info: async () => null, tasks: async () => [], discover: async () => [],
         },
       };
     });
@@ -121,17 +116,25 @@ async function main() {
     await page.getByText("hello").waitFor();
     await composer.fill("still here");
     const send = page.getByRole("button", { name: "Send message" });
-    await page.evaluate(() => { window.offline = true; window.lastAction = null; });
+    await page.evaluate(() => {
+      const chat = window.spark.paneChat;
+      window.onlineRead = chat.read;
+      window.originalAct = chat.act;
+      window.lastAction = null;
+      chat.read = async () => { throw new Error("unavailable"); };
+      chat.act = async action => { window.lastAction = action; return null; };
+    });
     await page.getByText("Can’t reach Pi. Retrying…").waitFor();
     assert.ok(await send.isDisabled());
     await composer.press("Enter");
     assert.ok(await page.getByText("hello").isVisible());
     assert.equal(await composer.inputValue(), "still here");
-    await page.evaluate(() => { window.offline = false; });
+    await page.evaluate(() => { window.spark.paneChat.read = window.onlineRead; });
     await page.waitForFunction(() => document.querySelector('button[aria-label="Send message"]:enabled'));
     assert.equal(await page.evaluate(() => window.lastAction), null, "never retry a send automatically");
     await send.click();
     await page.waitForFunction(() => window.lastAction?.text === "still here");
+    await page.evaluate(() => { window.spark.paneChat.act = window.originalAct; });
     await page.evaluate(reply => { window.reply = reply; }, live("pi-session", 2, [...hello, said("assistant", "recovered")]));
     await page.getByText("recovered").waitFor();
 
