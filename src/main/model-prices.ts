@@ -80,8 +80,7 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
   // https://developers.openai.com/api/docs/models/gpt-5.6-sol
   // https://developers.openai.com/api/docs/models/gpt-5.6-terra
   // https://developers.openai.com/api/docs/models/gpt-5.6-luna
-  // Sol: Pi 1.7.0 lists 4 / 20. Its later catalogs disagree by route: OpenRouter,
-  // Vercel and Radius moved to 5 / 30 or more in December 2026, OpenAI did not.
+  // OpenAI lists 5 / 30 for Sol (checked 2026-12-27). Pi 1.7.0 still lists 4 / 20.
   "openai/gpt-5.6-sol": { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25 },
   "openai/gpt-5.6-terra": { input: 2, output: 12, cacheRead: 0.2, cacheWrite: 2.5 },
   "openai/gpt-5.6-luna": { input: 0.2, output: 1.2, cacheRead: 0.02, cacheWrite: 0.25 },
@@ -93,7 +92,7 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
   "openai/gpt-4o-mini": { input: 0.15, output: 0.6, cacheRead: 0.075 },
 
   // https://aistudio.google.com/docs/pricing
-  // Carbon: Pi 1.7.0 still lists 2 / 10. Pi 1.8.0 and later list 4 / 20.
+  // Google lists 4 / 20 for Carbon (checked 2026-12-27). Pi 1.7.0 still lists 2 / 10.
   "google/gemini-4-carbon": { input: 4, output: 20, cacheRead: 0.2 },
   "google/gemini-4-neon": { input: 3, output: 15, cacheRead: 0.15 },
   "google/gemini-4-hydrogen": { input: 1.5, output: 7.5, cacheRead: 0.075 },

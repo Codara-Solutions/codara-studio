@@ -344,6 +344,12 @@ async function main() {
     ["the process listing throws", (t) => { t.deps.listProcesses = async () => { throw new Error("ps failed"); }; }],
     ["the terminal holders are unreadable", (t) => { t.state.terminalPids = null; }],
     ["the pane is remote", (t) => { t.state.session.remote = true; }],
+    ["a message waits unread in its inbox", (t) => { t.deps.inbox = { unread: () => true, refresh: async () => {} }; }],
+    ["a message arrives during the census", (t) => {
+      let unread = false;
+      t.deps.inbox = { unread: () => unread, refresh: async () => {} };
+      t.state.duringList = () => { unread = true; };
+    }],
     ["a new turn starts during the census", (t) => { t.state.duringList = () => { H.finished = []; }; }],
     ["the pane respawns during the census", (t) => { t.state.duringList = (state) => { state.session.generationId = "gen-2"; }; }],
   ]) {

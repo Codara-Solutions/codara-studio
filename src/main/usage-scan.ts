@@ -228,9 +228,15 @@ export async function readTranscriptRecords(
   let grokProject: string | null = null;
   if (provider === "grok") {
     try {
-      const cwd = decodeURIComponent(basename(dirname(dirname(filePath))));
+      const group = dirname(dirname(filePath));
+      let cwd = decodeURIComponent(basename(group));
+      if (!isAbsolute(cwd)) {
+        // A long workspace path gets a slug and hash name; `.cwd` holds the path.
+        const marker = join(group, ".cwd");
+        if ((await fs.lstat(marker)).isFile()) cwd = (await fs.readFile(marker, "utf8")).trim();
+      }
       if (isAbsolute(cwd)) grokProject = cwd;
-    } catch { /* Long workspace names can use a hash instead. */ }
+    } catch { /* No readable workspace path: the usage still counts. */ }
   }
 
   try {

@@ -1020,6 +1020,13 @@ async function main() {
     const mixed = await scanUsage(request);
     eq("Switching Grok models invalidates the historical fallback",
       mixed.buckets.find(b => b.provider === "grok").model, "Unknown model");
+    const longCwd = path.join(tmp, "long".repeat(80));
+    const longGroup = path.join(tmp, "grok-long", "long-0123abcd");
+    write(path.join(longGroup, "session", "updates.jsonl"), [turn]);
+    fs.writeFileSync(path.join(longGroup, ".cwd"), `${longCwd}\n`);
+    const long = await scanUsage({ roots: [{ provider: "grok", dir: path.dirname(longGroup), error: null }], input,
+      cachePath: path.join(tmp, "long-cache.json") });
+    eq("A long Grok workspace path comes from the group's .cwd file", long.projects[0]?.project, longCwd);
   }
 
   const scanTree = path.join(tmp, "scan-tree");

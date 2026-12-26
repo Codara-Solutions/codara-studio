@@ -361,7 +361,9 @@ stops sharing every tab.
 A pending relay appears in the lower right without taking keyboard focus.
 Show the sender, destination and exact message together. Keep the oldest
 request in place when another arrives. Later leaves it in Notifications.
-Only a deliberate click on Send submits text to the other session.
+Only a deliberate click on Send submits text to the other session. Send stays
+disabled for a moment after the card appears, so a click meant for what was
+there before cannot approve it.
 
 ## Tab links and agent tab approvals (2026-10)
 
