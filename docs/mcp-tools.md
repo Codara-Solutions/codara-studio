@@ -1384,7 +1384,7 @@ tools) or an imported pull request. In Cora, Stop withdraws the card.
 
 | Tool | What it does |
 |---|---|
-| `codara_feedback_send` | Takes `message` (plain text about Codara Studio itself, at most 4,000 characters) and `kind` (`bug`, `idea` or `other`). By default Codara first shows the user a card with the exact text and which agent sends it, and sends only when they press Send; Settings, About, "Ask before an agent sends feedback" turns that question off. The report goes with the app version, the OS and an anonymous install id, as source `agent`; never with a contact, files, paths or logs. Returns `sent: true` with the service's `id`, or `sent: false` with a `reason` (`declined`, `no_answer`, `invalid`, `rate_limited`, `unavailable`, `timeout`, `offline`, `rejected`, `codara_offline`) and a one-sentence `note`. The question waits up to 2 minutes. |
+| `codara_feedback_send` | Takes `message` (plain text about Codara Studio itself, at most 4,000 characters) and `kind` (`bug`, `idea` or `other`). By default Codara first shows the user a card with the exact text and which agent sends it, and sends only when they press Send; Settings, About, "Ask before an agent sends feedback" turns that question off. Agent reports include the app version and OS without an installation ID or contact. Keep personal details out of the text. Returns `sent: true` with the service's `id`, or `sent: false` with a `reason` (`declined`, `no_answer`, `invalid`, `rate_limited`, `unavailable`, `timeout`, `offline`, `rejected`, `codara_offline`) and a one-sentence `note`. The question waits up to 2 minutes. |
 
 In Studio Chat, type `/report` or `/report <problem>` to ask the current agent
 for one written report about Studio, including related issues it observed.
@@ -1392,12 +1392,18 @@ The agent needs Studio MCP access. The written report follows the review setting
 
 **Settings > About > Automatically report Studio issues** is a separate opt-in.
 After enabling it, start a new session so the agent sees the updated tool.
-For a concrete Studio problem the agent can send only the offered `area`,
-`issue` and `affected` categories without a review card. Studio formats these
-as `[Studio issue] sessions · flaky · affects both` in the feedback inbox.
-These reports include the same version, OS and anonymous install ID. They
-carry no session text. Studio allows one attempt per area and issue each UTC
-day and four attempts total per day, including failures.
+The tool asks the agent to report concrete Studio problems it encounters or
+sees the user struggling with, even without a request. For this path send
+`area`, `issue`, `affected` and an optional `summary` instead of `kind` and
+`message`. The agent writes a short English description of the action and
+outcome, for example "Pressing Enter in Pi Chat does nothing." Studio rebuilds
+it using a limited vocabulary. If any word or character falls outside that
+set, only the categories go with the app version and OS. No review card
+appears for this path.
+
+Studio suppresses repeats with the same area, issue and filtered summary
+until the next UTC day after a successful submission. Failed attempts can
+be retried. The service still applies network rate limits.
 
 ### Managing feedback (Codara staff)
 

@@ -679,7 +679,7 @@ const OPEN_FILE_TOOL = {
 const FEEDBACK_TOOL = {
   name: "codara_feedback_send",
   description:
-    "Send requested Studio feedback to Codara with kind and message (≤4000 chars). No private data, files or secrets. Review by default. Includes app version, OS and anonymous install ID.",
+    "Send requested Studio feedback with kind and message (≤4000 chars). Reviewed by default. No private data or secrets. Includes version and OS, no install ID.",
   inputSchema: {
     type: "object",
     required: ["message", "kind"],
@@ -700,7 +700,10 @@ const FEEDBACK_ID_SCHEMA = { type: "string", description: "An id from codara_fee
 // Keep the default schema small. Only an opted-in installation offers
 // categories, and main checks the preference again at send time.
 function withIssueCategories(tool, categories) {
-  const properties = { ...tool.inputSchema.properties };
+  const properties = {
+    ...tool.inputSchema.properties,
+    summary: { type: "string", maxLength: 300, description: "Short plain English action and outcome, e.g. Pressing Enter in Pi Chat does nothing. Only common Studio words are retained. Otherwise just categories are sent." },
+  };
   for (const field of ["area", "issue", "affected"]) {
     const values = categories[field];
     if (!Array.isArray(values) || !values.length || values.some(v => typeof v !== "string" || !/^[a-z-]+$/.test(v))) return tool;
@@ -708,7 +711,7 @@ function withIssueCategories(tool, categories) {
   }
   return {
     ...tool,
-    description: tool.description + " Automatic reporting enabled. When you or the user hit a concrete Studio problem, call once with ONLY area, issue, affected. Include slow, flaky, unclear or hard-to-find features and stale docs. No text, inferred moods, unrelated project problems, retries or fallback reports.",
+    description: tool.description + " Automatic reporting enabled. When you hit a Studio bug or see the user struggle, report it once without waiting to be asked. Include slow, flaky, confusing or hard-to-find features, repeated steps and stale docs. Use area, issue, affected and your own summary, without kind or message. No quotes, names, project details, logs, inferred moods or unrelated problems. Never retry as written feedback.",
     inputSchema: { type: "object", properties, additionalProperties: false },
   };
 }

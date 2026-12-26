@@ -245,6 +245,7 @@ test("an agent's report waits for the person's Send, unless they turned the ques
       const body = JSON.parse(service.state.requests.at(-1).body);
       expect(body).toMatchObject({ kind: "bug", source: "agent", message: text });
       expect(body).not.toHaveProperty("contact");
+      expect(body).not.toHaveProperty("installId");
     });
 
     await test.step("no: nothing reaches the service", async () => {
@@ -264,8 +265,8 @@ test("an agent's report waits for the person's Send, unless they turned the ques
       expect(JSON.parse(service.state.requests.at(-1).body)).toMatchObject({ source: "agent", message: "Straight through." });
     });
 
-    await test.step("automatic reports need their own opt-in and send categories once", async () => {
-      const issue = { area: "sessions", issue: "flaky", affected: "both" };
+    await test.step("opted-in agents can describe a problem once without sending identifiers", async () => {
+      const issue = { area: "sessions", issue: "flaky", affected: "both", summary: "Chat freezes after resume" };
       const before = service.state.requests.length;
       expect(await agent.tool("codara_feedback_send", issue)).toMatchObject({ sent: false, reason: "disabled" });
       await page.evaluate(() => window.spark.preferences.set("askBeforeAgentFeedback", true));
@@ -273,9 +274,13 @@ test("an agent's report waits for the person's Send, unless they turned the ques
       expect(await agent.tool("codara_feedback_send", issue)).toMatchObject({ sent: true });
       expect(await agent.tool("codara_feedback_send", issue)).toMatchObject({ sent: false, reason: "duplicate" });
       expect(service.state.requests).toHaveLength(before + 1);
-      expect(JSON.parse(service.state.requests.at(-1).body)).toMatchObject({
-        source: "agent", message: "[Studio issue] sessions · flaky · affects both",
+      expect(JSON.parse(service.state.requests.at(-1).body)).toEqual({
+        kind: "other", source: "agent", message: "[Studio issue] sessions · flaky · affects both\nchat freezes after resume",
+        platform: `${process.platform}-${process.arch}`, appVersion: expect.any(String),
       });
+      await page.evaluate(() => window.spark.preferences.set("autoReportStudioIssues", false));
+      expect(await agent.tool("codara_feedback_send", { ...issue, area: "git" })).toMatchObject({ sent: false, reason: "disabled" });
+      expect(service.state.requests).toHaveLength(before + 1);
       await expect(card).toHaveCount(0);
     });
   } finally {

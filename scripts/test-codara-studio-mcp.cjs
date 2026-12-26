@@ -895,6 +895,8 @@ function sortedEqual(actual, expected, label) {
     mockResult = { configured: false, issueCategories: { area: ["chat"], issue: ["flaky"], affected: ["agent"] } };
     const optedIn = await listTools("");
     assert.deepEqual(feedback(optedIn).inputSchema.properties.area.enum, ["chat"]);
+    assert.equal(feedback(optedIn).inputSchema.properties.summary.maxLength, 300);
+    assert.equal(feedback(studio).inputSchema.properties.summary, undefined);
     assert.match(feedback(optedIn).description, /Automatic reporting enabled/);
     assert.ok(!optedIn.tools.includes("codara_feedback_list"));
     mockResult = { ok: true };

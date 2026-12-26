@@ -27,7 +27,7 @@ export async function feedbackCaller(
 }
 
 export function runAgentFeedbackSend(params: Record<string, unknown>, host: PreviewToolHost): Promise<Record<string, unknown>> {
-  if (params.area !== undefined || params.issue !== undefined || params.affected !== undefined) {
+  if (params.area !== undefined || params.issue !== undefined || params.affected !== undefined || params.summary !== undefined) {
     return reportStudioIssue(params, {
       store: feedbackStore(),
       enabled: async () => (await loadPreferences()).autoReportStudioIssues === true,
