@@ -360,6 +360,16 @@ export function useWorktreeRailStates(
     };
   }, []);
 
+  // Main also removes agents' merged worktrees by itself while the window is
+  // away (auto-sweep.ts): the same one line tells of those.
+  useEffect(
+    () =>
+      window.spark.worktreeCleanup?.onAutoRemoved?.((results) =>
+        onAutoRemovedRef.current(results.map((result) => ({ result, mode: "auto-merged" as const }))),
+      ),
+    [],
+  );
+
   // The workspaces changed (or refresh()): the round takes in news and
   // drops what left, where it stands. Nothing in flight is cancelled.
   useEffect(() => {

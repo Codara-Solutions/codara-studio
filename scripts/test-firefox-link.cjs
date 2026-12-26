@@ -238,7 +238,7 @@ function firefoxClient(LinkClient, port, { uuid = UUID, capabilities = { cdp: ["
   // With Chrome and Firefox both connected, each tab's id carries its
   // browser's link under its own word, and a bare number both have is refused.
   void firefox.client.connect();
-  await until(() => server.links().length === 2 && chromium.status.state === "connected", "both browsers connected");
+  await until(() => server.links().length === 2 && chromium.connected && firefox.client.connected, "both browsers connected");
   const firefoxLink = server.links().find((entry) => entry.extensionKind === "firefox");
   const oneTab = { type: "tabs", allowOpen: false, tabs: [{ tabId: 7, windowId: 1, url: "https://mail.example/", title: "Mail", active: true, attached: false, blocked: false, storage: false, openedByAgent: false }] };
   firefox.client.send(oneTab);
