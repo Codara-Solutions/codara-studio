@@ -58,6 +58,7 @@ import type { PaneChatDelegate, PaneChatTarget } from "@shared/pane-chat";
 import { inboxPanes } from "./session-inbox-live";
 import { parseRelayRequest, relayAnswerForgery } from "@shared/session-relay";
 import { handleSessionRelay } from "./session-relay";
+import { inheritedTabGroup } from "./session-tab-group";
 import { AGENT_SESSION_BRIEF_MAX_CHARS, AGENT_SESSION_MAX_LIVE, type AgentSessionRecord, type AgentSessionRuntime } from "@shared/agent-sessions";
 import {
   codexTrustOverride,
@@ -1976,10 +1977,14 @@ async function createTerminal(
   // Before a pane exists: the launch's own refusal would only reach the pane.
   const updating = toolUpdating(command);
   if (updating) return errorResponse(id, ERR_TERMINAL_SPAWN, updating);
-  const callerPane =
-    !run && callerPaneId
-      ? (await listStudioTerminals(deadline).catch(() => [])).find((entry) => entry.paneId === callerPaneId)
-      : undefined;
+  const terminals = !run && callerPaneId ? await listStudioTerminals(deadline).catch(() => []) : [];
+  const callerPane = terminals.find((entry) => entry.paneId === callerPaneId);
+  // Only a session (it has a launch), and only when no group was passed: a
+  // blank one asks for a loose tab.
+  const tabGroup =
+    launch && (params.group === undefined || params.group === null)
+      ? inheritedTabGroup({ caller: callerPane, callerSessionId: agentCaller.sessionId ?? null, workspaceId, terminals })
+      : group;
   const agentOwner = openingAgentOwner(run, workspaceId, callerPane, agentCaller.sessionId ?? null, rawRetention === "service");
   // A create held while the window starts is dropped when its caller goes
   // away, so it cannot leave a tab nobody drives.
@@ -1998,7 +2003,7 @@ async function createTerminal(
         ...(workspaceId ? { workspaceId } : {}),
         ...(workspaceCwd ? { workspaceCwd } : {}),
         ...(callerPaneId ? { callerPaneId } : {}),
-        ...(group ? { group } : {}),
+        ...(tabGroup ? { group: tabGroup } : {}),
         ...(crossWorkspace ? { openedBy: crossWorkspace.callerName } : {}),
         ...(agentOwner ? { agentOwner } : {}),
       },

@@ -673,6 +673,9 @@ an installed electron package's `.asar` is not a drive mounted inside),
 ignored data copied to the archive and counted first: a copy that fails keeps
 the worktree, the maker's tab quiet 5 or 31 minutes, unmerged work and an
 unreachable remote never touched, archive pruning, and codara_worktree_remove),
+`test-worktree-auto-sweep` (agents' merged worktrees leaving with the window
+unfocused: never one the user made, one outside Codara's folder, or one
+unmerged, dirty, busy, held or on screen, and the setting, backoff and clock),
 `test-worktree-cleanup-agent` (codara_worktree_cleanup: the recommendation
 rules, the scan's facts across repositories, nothing removed without the
 user's approval, unticked, unsaved and busy worktrees kept, and remote
@@ -716,7 +719,8 @@ can go, the command a new agent starts with, and main's per-workspace store
 in Codara's own folder, which a failed read never lets a save wipe),
 `test-dock-layout`, `test-split-drop`, `test-tab-reorder`, `test-tab-groups`
 (group membership, naming, colors, collapse, drops into and out of a group,
-saved groups), `test-workspace-reorder`, `test-workbench-routing`, `test-editor-tabs`,
+saved groups), `test-session-tab-group` (the group a session gets when its
+start names none), `test-workspace-reorder`, `test-workbench-routing`, `test-editor-tabs`,
 `test-workspace-colors`, `test-explorer-clipboard`, `test-file-tree-marquee`,
 `test-list-keyboard` (what each key does on an Explorer or Source Control row,
 and which row takes over from one that left), `test-explorer-keyboard-ui` (the
