@@ -1930,8 +1930,12 @@ async function main() {
   // in the mailbox, keeps the answer; another agent's prompt supersedes it.
   mod.noteTerminalHookEvent("cl-session", "Stop", { ...approval, last_assistant_message: "Pushed." });
   await sleep(1_100);
-  const noticedRecord = { ...approvedRecord, id: "as-noticed", startedAt: Date.now(), promptAt: Date.now(), turnEndedAt: Date.now(), finalMessage: "Pushed." };
+  const noticedRecord = { ...approvedRecord, id: "as-noticed", startedAt: Date.now(), promptAt: Date.now(), turnEndedAt: null, finalMessage: null, externalTurn: false };
   await store.add(noticedRecord);
+  mod.noteTerminalUserInput("cl-session", undefined, "push the update", noticedRecord.promptAt);
+  mod.noteTerminalHookEvent("cl-session", "UserPromptSubmit", { ...approval, prompt: "push the update" });
+  mod.noteTerminalHookEvent("cl-session", "Stop", { ...approval, last_assistant_message: "Pushed." });
+  check("claude session: completion is still pending when the notice arrives", mod.terminalAgentHibernationEvidence("cl-session").pendingDone);
   const notice = "[From Codara Studio, not typed by you] CI failed";
   const claudeTurn = async (prompt) => {
     mod.noteTerminalHookEvent("cl-session", "UserPromptSubmit", { ...approval, prompt });

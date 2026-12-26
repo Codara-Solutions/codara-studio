@@ -1714,6 +1714,9 @@ export function noteTerminalHookEvent(
       // Only the session on screen takes keys, so a typed prompt is the lead's.
       if (typed && sessionId) w.leadSessionId = sessionId;
       const fromAgent = takeAgentPrompt(w, prompt);
+      // A typed notice can arrive during the Stop debounce. Starting its turn
+      // would cancel the delegated answer before the session store receives it.
+      if (fromAgent === "studio" && w.pendingDone) fireDone(w, w.pendingDone);
       emitAgentReport(w, { kind: "prompt", sessionId, message: null, prompt, typed, ...(fromAgent ? { fromAgent: true } : {}), ...(w.lastInterruptKeyAt ? { interruptAt: w.lastInterruptKeyAt } : {}) });
       noteActivity(w, { prompt: oneLine(prompt, SUMMARY_MAX_CHARS) || null, question: null, tool: null });
       if (turnActive(w) && w.turn?.source === "input" && now - w.turn.startedAt < 10_000) {
