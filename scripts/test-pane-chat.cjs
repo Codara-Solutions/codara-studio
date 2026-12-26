@@ -839,6 +839,7 @@ async function check() {
     const notice = userInput.pop();
     assert.equal(notice[1], undefined, "a notice is not a user reply");
     assert.match(notice[2], /^Studio inbox:/);
+    assert.equal(notice[4], true, "a notice is marked as Studio's own");
     assert.deepEqual(writes.pop(), ["demo", "\x1b[200~" + notice[2] + "\x1b[201~\r"]);
     state.state = "working";
     assert.ok(await wake(), "busy turns are left alone");

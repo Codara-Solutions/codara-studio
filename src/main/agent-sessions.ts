@@ -374,12 +374,15 @@ export class AgentSessions {
     }
   }
 
-  noteTurnStart(paneId: string, at: number, source: "input" | "prompt"): void {
+  noteTurnStart(paneId: string, at: number, source: "input" | "prompt", studio = false): void {
     for (const record of this.forPane(paneId)) {
       if (record.closedAt !== null || at <= record.promptAt) continue;
       // Stopping a turn silently produces no end event. A new submit
       // still supersedes it, whereas a prompt hook can be the first turn.
       if (record.turnEndedAt === null ? source !== "input" : at < record.turnEndedAt) continue;
+      // Studio's own notice is nobody's new task: a settled answer stands. After
+      // a silent stop it still supersedes: its reply is not the task's answer.
+      if (studio && record.turnEndedAt !== null) continue;
       this.notePrompt(record.id, undefined, at);
     }
   }

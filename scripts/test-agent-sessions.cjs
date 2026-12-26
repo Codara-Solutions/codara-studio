@@ -292,7 +292,7 @@ function tempDir() {
   assert.equal(parsed("claude-opus-5.5[1m]").model, "claude-opus-5-5[1m]");
   assert.equal(parsed("gpt-6.1-sol").model, "gpt-6.1-sol");
   assert.equal(parsed("opus").model, "opus", "CLI aliases stay on the CLI's moving version");
-  for (const model of ["opus", "sonnet", "haiku", "fable", "fable[1m]", "claude-opus-5.5", "gpt-6.3-astra", "provider/example", "provider/example:high"]) {
+  for (const model of ["opus", "sonnet", "haiku", "fable", "fable[1m]", "opusplan", "claude-opus-5.5", "gpt-6.3-astra", "provider/example", "provider/example:high"]) {
     assert.equal(await sessions.sessionModelRefusal(parsed(model), discovered), null);
   }
   assert.match(await sessions.sessionModelRefusal(parsed("provider/example:typo"), discovered), /Unknown pi model/);
@@ -802,11 +802,20 @@ function tempDir() {
   assert.equal(result.finalMessageAt, new Date(T0 + 3_000).toISOString());
   assert.equal(sessions.sessionResult(result).cwd, undefined);
   assert.equal(sessions.sessionResult(result, true).cwd, result.cwd);
+  changes.noteTurnStart(turn.paneId, T0 + 3_100, "input", true);
+  changes.noteTurnEnd({ paneId: turn.paneId, at: T0 + 3_200, failed: false, message: "read the notice" });
+  assert.equal(changes.view(turn).finalMessage, "current", "a Studio notice keeps the settled answer");
+  assert.equal(control("close", turn, "finished", idle), null, "and the session stays its starter's to close");
   const stopped = record({ id: "as-stopped", paneId: "stopped" });
   await changes.add(stopped);
   changes.noteTurnStart(stopped.paneId, T0 + 100, "input");
   changes.noteTurnEnd({ paneId: stopped.paneId, at: T0 + 300, failed: false, message: "private" });
   assert.equal(stopped.finalMessage, null, "an independent submit after a silent stop has no delegated answer");
+  const noticed = record({ id: "as-noticed", paneId: "noticed" });
+  await changes.add(noticed);
+  changes.noteTurnStart(noticed.paneId, T0 + 100, "input", true);
+  changes.noteTurnEnd({ paneId: noticed.paneId, at: T0 + 300, failed: false, message: "read the notice" });
+  assert.equal(noticed.finalMessage, null, "a notice after a silent stop cannot supply the answer");
   await changes.flush();
   const waitDir = tempDir();
   let waitNow = T0;

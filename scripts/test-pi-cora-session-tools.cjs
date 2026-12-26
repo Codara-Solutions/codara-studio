@@ -57,6 +57,11 @@ function waitResult(reason, statuses = []) {
     sessions.withSessionDefaults({ brief: "b", runtime: "claude", model: "  " }),
     { brief: "b", runtime: "claude", model: "opus", effort: "high" },
   );
+  for (const model of ["opus", "fable[1m]", "opusplan", "claude-opus-5-5", "gpt-6.1-sol", "sol"]) {
+    assert.deepEqual(sessions.withSessionDefaults({ brief: "b", model }), { brief: "b", model, effort: "high" },
+      "a run that names only its model still gets the default effort");
+  }
+  assert.deepEqual(sessions.withSessionDefaults({ brief: "b", model: "provider/example" }), { brief: "b", model: "provider/example" });
 
   // The manager's wait schema states its own default and maximum.
   const schema = sessions.managerSessionWaitSchema({ type: "object", properties: { ids: {}, timeoutSeconds: { type: "number", description: "Default 120, max 540." } } });

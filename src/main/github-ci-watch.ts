@@ -1035,7 +1035,7 @@ async function productionDeps(): Promise<{ deps: GitHubCiWatchDeps; stop: () => 
     shellPid: (paneId) => pty.hibernationSessionInfo(paneId)?.pid ?? null,
     foregroundGroup: (pid) => foregroundProcessGroup(pid),
     inject: (paneId, line, opts) => pty.inject(paneId, line, opts),
-    noteSubmit: (paneId, line) => agents.noteTerminalUserInput(paneId, undefined, line),
+    noteSubmit: (paneId, line) => agents.noteTerminalUserInput(paneId, undefined, line, undefined, true),
   });
   const deliver = nudge.createAgentPaneDelivery({
     mailbox: leaveInPaneMailbox,

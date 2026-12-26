@@ -1824,7 +1824,7 @@ async function main() {
   const store = new AgentSessions({ dir: sessionsDir, live: (paneId) => mod.terminalAgentSessionLive(paneId), bootAt: Date.now() - 1 });
   await store.load();
   const stopStore = mod.onTerminalAgentTurnEnded((event) => store.noteTurnEnd(event));
-  const stopStarts = mod.onTerminalAgentTurnStarted((pane, at, source) => store.noteTurnStart(pane, at, source));
+  const stopStarts = mod.onTerminalAgentTurnStarted((...turn) => store.noteTurnStart(...turn));
   mod.syncTerminalNotifyPanes({ workspaceId: "ws-session", panes: [
     { paneId: "c-session", tabId: "tc-session", tabTitle: "Codex", excluded: false },
   ] });
@@ -1871,6 +1871,16 @@ async function main() {
   mod.noteTerminalUserInput("c-session", "\r");
   assert.equal(sessionRecord.finalMessage, "Added the test.", "an empty Enter keeps the recorded answer");
   await sleep(11_000);
+  const outsideInputAt = mod.terminalAgentOutsideInputAt("c-session");
+  mod.noteTerminalUserInput("c-session", undefined, "Studio inbox: read it", undefined, true);
+  check("codex session: a Studio notice runs as a turn", sessionView().status === "working");
+  mod.noteTerminalHookEvent("c-session", "CodexNotify", {
+    type: "agent-turn-complete", "turn-id": "s-notice", "input-messages": ["Studio inbox: read it"], "last-assistant-message": "Read it.",
+  });
+  await sleep(50);
+  check("codex session: the answer survives a Studio notice", sessionView().status === "finished" && sessionView().finalMessage === "Added the test." && !sessionRecord.externalTurn);
+  check("codex session: a Studio notice is no outside input", mod.terminalAgentOutsideInputAt("c-session") === outsideInputAt);
+  await sleep(11_000);
   mod.noteTerminalUserInput("c-session", "private turn\r");
   assert.equal(sessionRecord.finalMessage, null, "an independent prompt supersedes the prior answer");
   mod.noteTerminalHookEvent("c-session", "CodexNotify", {
@@ -1878,7 +1888,6 @@ async function main() {
   });
   await sleep(50);
   assert.equal(sessionView().finalMessage, null, "a private turn cannot supply the delegated result");
-  stopStarts();
 
   // The user approves a permission prompt in a session's tab with Enter: the
   // turn stays the parent's to interrupt, until the user sends a message.
@@ -1906,6 +1915,34 @@ async function main() {
   check("session interrupt: allowed again once the user approved with Enter", interruptRefusal() === null);
   mod.noteTerminalUserInput("cl-session", "also do this\r");
   check("session interrupt: refused after the user's own message", /No verified active turn/.test(interruptRefusal()));
+
+  // Claude reports each prompt by a hook too. Studio's notice, typed or left
+  // in the mailbox, keeps the answer; another agent's prompt supersedes it.
+  mod.noteTerminalHookEvent("cl-session", "Stop", { ...approval, last_assistant_message: "Pushed." });
+  await sleep(1_100);
+  const noticedRecord = { ...approvedRecord, id: "as-noticed", startedAt: Date.now(), promptAt: Date.now(), turnEndedAt: Date.now(), finalMessage: "Pushed." };
+  await store.add(noticedRecord);
+  const notice = "[From Codara Studio, not typed by you] CI failed";
+  const claudeTurn = async (prompt) => {
+    mod.noteTerminalHookEvent("cl-session", "UserPromptSubmit", { ...approval, prompt });
+    mod.noteTerminalHookEvent("cl-session", "Stop", { ...approval, last_assistant_message: "Noted." });
+    await sleep(1_100);
+  };
+  const kept = () => store.view(noticedRecord).finalMessage === "Pushed." && !noticedRecord.externalTurn;
+  await sleep(20);
+  mod.noteTerminalUserInput("cl-session", undefined, notice, undefined, true);
+  await claudeTurn(notice);
+  check("claude session: the answer survives a typed Studio notice", kept());
+  // The hook can come after the turn its submit opened has closed.
+  mod.noteTerminalAgentPrompt("cl-session", notice, true);
+  await claudeTurn(notice);
+  check("claude session: a late prompt hook of a Studio notice keeps the answer", kept());
+  await claudeTurn('<task-notification></task-notification>Stop hook blocking error from command "FileChanged": Message from Codara Studio, the app this terminal runs in (the user did not type it): CI failed');
+  check("claude session: the answer survives a Studio mailbox message", kept());
+  mod.noteTerminalAgentPrompt("cl-session", "relayed task");
+  await claudeTurn("relayed task");
+  check("claude session: another agent's prompt still supersedes it", noticedRecord.externalTurn === true && noticedRecord.finalMessage === null);
+  stopStarts();
 
   // A Codex pane at its prompt after Enters that started no Codex turn (the
   // replayed notifier log of a relay refused as "working": Codex with program

@@ -435,7 +435,7 @@ export async function wakeInboxRecipient(inbox: SessionInbox, pane: InboxPane, a
     }
     const sent = inbox.notifyIdle(pane, address, () => {
       pty.write(paneId, bracketedPaste(INBOX_NOTICE) + "\r");
-      noteTerminalUserInput(paneId, undefined, INBOX_NOTICE);
+      noteTerminalUserInput(paneId, undefined, INBOX_NOTICE, undefined, true);
       return terminalAgentHibernationEvidence(paneId)?.lastUserInputAt ?? pane.lastInput;
     });
     reason = sent ? null : "The inbox changed or reached its automatic notice limit.";

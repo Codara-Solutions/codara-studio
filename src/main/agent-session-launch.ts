@@ -21,7 +21,7 @@ const aliases = new Map(Object.entries(catalog.aliases));
 export function sessionRuntimeForModel(model: unknown): AgentSessionRuntime | undefined {
   if (typeof model !== "string") return;
   const id = aliases.get(model)?.id ?? model;
-  if (/^(?:claude-|haiku$|opus\[1m\]$|sonnet\[1m\]$)/.test(id)) return "claude";
+  if (/^(?:claude-|haiku$|opusplan$|(?:opus|sonnet|haiku|fable)\[1m\]$)/.test(id)) return "claude";
   if (/^gpt-/.test(id)) return "codex";
   if (/^grok-/.test(id)) return "grok";
   if (/^gemini-/.test(id)) return "antigravity";

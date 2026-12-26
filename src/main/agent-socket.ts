@@ -35,6 +35,7 @@ import {
   noteTerminalAgentPrompt,
   noteTerminalUserInput,
   terminalAgentHibernationEvidence,
+  terminalAgentOutsideInputAt,
   onTerminalAgentTurnEnded,
   onTerminalPaneRemoved,
   terminalAgentStateSnapshot,
@@ -2759,7 +2760,7 @@ async function handleSessionAction(
       return errorResponse(id, ERR_INVALID_PARAMS, "Session or input changed. Check its tab.");
     }
     if (method === "session.close") {
-      if (autoClose && (record.promptAt !== record.startedAt || target.lastInput > record.startedAt)) {
+      if (autoClose && (record.promptAt !== record.startedAt || terminalAgentOutsideInputAt(paneId) > record.startedAt)) {
         return errorResponse(id, ERR_INVALID_PARAMS, "New input in this session. Leave its tab open.");
       }
       return closeOwnedTerminal(paneId, runId, owner, id);
