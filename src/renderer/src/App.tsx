@@ -249,9 +249,7 @@ import { requestQuickCommands } from "./quick-commands/events";
 import { isWorkspaceRun, sameRunsList, useGlobalRuns } from "./lib/useGlobalRuns";
 import { onSettingsChanged, publishSettings } from "./lib/useOpenAiFastMode";
 import { isRunningStatus } from "./lib/run-status";
-import { isSettingsTab } from "./lib/settings-sections";
 import { leavesRunListUnchanged } from "@shared/live-events";
-import type { SettingsTab } from "./components/SettingsDialog";
 import { isAppTearingDown, markAppTearingDown } from "./lib/app-lifecycle";
 import { requestEditorReveal } from "./components/editor-cm/reveal";
 import { workspaceRailSequence, worktreeSourceWorkspace } from "./components/jump/rail-order";
@@ -623,7 +621,7 @@ export default function App() {
   const [terminalShellResolved, setTerminalShellResolved] = useState(false);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab | undefined>(undefined);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<string | undefined>(undefined);
   const [settingsInitialAnchor, setSettingsInitialAnchor] = useState<string | undefined>(undefined);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [onboardingProgress, setOnboardingProgress] = useState<OnboardingProgress>({ version: 1, step: "welcome", dismissed: false });
@@ -2335,9 +2333,10 @@ export default function App() {
   useEffect(() => {
     const handler = (event: Event) => {
       const detail = (event as CustomEvent<{ section?: unknown; anchor?: unknown } | undefined>).detail;
-      const section = detail?.section;
-      setSettingsInitialTab(isSettingsTab(section) ? section : undefined);
-      setSettingsInitialAnchor(isSettingsTab(section) && typeof detail?.anchor === "string" ? detail.anchor : undefined);
+      // The dialog checks the section against its page list, which stays out
+      // of the startup bundle.
+      setSettingsInitialTab(typeof detail?.section === "string" ? detail.section : undefined);
+      setSettingsInitialAnchor(typeof detail?.anchor === "string" ? detail.anchor : undefined);
       void loadSettingsDialog();
       setSettingsOpen(true);
     };

@@ -130,10 +130,9 @@ import {
   entryLocation,
   matchRanges,
   rankSettings,
-  tabMeta,
   type SettingsSearchEntry,
-  type SettingsTab,
 } from "./settings/settings-index";
+import { isSettingsTab, settingsPage, type SettingsTab } from "../lib/settings-sections";
 import { bindToggle } from "./settings/setting-toggles";
 import ChromeLinkSection from "./chrome/ChromeLinkSection";
 import KeepAwakeSettings from "./keep-awake/KeepAwakeSettings";
@@ -143,8 +142,6 @@ import WorktreeSetupSettingsControl from "./worktree-setup/WorktreeSetupSettings
 import CrossWorkspaceTerminalsSetting from "./cross-workspace/CrossWorkspaceTerminalsSetting";
 import CrossWorkspaceGrantsList, { tabActionGrantSource } from "./cross-workspace/CrossWorkspaceGrantsList";
 import FeedbackAdminTokenRow from "./feedback/FeedbackAdminTokenRow";
-
-export type { SettingsTab } from "./settings/settings-index";
 
 // Settings is a single in-app dialog: a grouped nav with search on the left,
 // one page at a time on the right. Every page is drawn with the primitives
@@ -158,7 +155,8 @@ interface SettingsDialogProps {
   shells: ShellInfo[];
   defaultShell: ShellInfo | null;
   workspaceCwd?: string | null;
-  initialTab?: SettingsTab;
+  /** The page a deep link named; an id that is no page opens the last one. */
+  initialTab?: string;
   /** A row or section to scroll to once the tab has rendered it. */
   initialAnchor?: string;
   onClose: () => void;
@@ -189,7 +187,9 @@ export default function SettingsDialog({
   onOpenRun,
   onOpenWorkerSession,
 }: SettingsDialogProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTab>(() => initialTab ?? lastTab);
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() =>
+    isSettingsTab(initialTab) ? initialTab : lastTab,
+  );
   useEffect(() => {
     lastTab = activeTab;
   }, [activeTab]);
@@ -222,7 +222,7 @@ export default function SettingsDialog({
   // A search result picked on another page: scrolled to once that page has
   // rendered the row carrying this anchor.
   const [pendingTarget, setPendingTarget] = useState<SearchTarget | null>(
-    initialAnchor ? { anchor: initialAnchor, fallbacks: [], focus: false } : null,
+    initialAnchor && isSettingsTab(initialTab) ? { anchor: initialAnchor, fallbacks: [], focus: false } : null,
   );
 
   useEffect(() => {
@@ -395,7 +395,45 @@ export default function SettingsDialog({
     }
   };
 
-  const meta = tabMeta(renderedTab);
+  const meta = settingsPage(renderedTab);
+  const pages: Record<SettingsTab, () => React.ReactNode> = {
+    general: () => <GeneralSettings />,
+    privacy: () => <PrivacySettings />,
+    appearance: () => <AppearanceSettings />,
+    notifications: () => <NotificationSettings />,
+    editor: () => <EditorSettings />,
+    terminal: () => (
+      <TerminalSettings
+        shells={shells}
+        selectedShellId={selectedShell?.id ?? null}
+        scrollbackLineLimit={draft.terminalScrollbackLineLimit}
+        osc52Clipboard={draft.terminalOsc52Clipboard !== false}
+        onSelect={(defaultShellId) =>
+          updateDraft((current) => ({ ...current, defaultShellId }))
+        }
+        onScrollbackLineLimitChange={(terminalScrollbackLineLimit) =>
+          updateDraft((current) => ({ ...current, terminalScrollbackLineLimit }))
+        }
+        onOsc52ClipboardChange={(terminalOsc52Clipboard) =>
+          updateDraft((current) => ({ ...current, terminalOsc52Clipboard }))
+        }
+      />
+    ),
+    "quick-commands": () => <QuickCommandsSettings />,
+    git: () => <GitSettings workspaceCwd={workspaceCwd} selection={settings.commitMessageModel}
+      onSelect={(commitMessageModel) => onSave({ ...settingsRef.current, commitMessageModel })} />,
+    browser: () => <BrowserSettings />,
+    agents: () => <AgentsSettings onClose={onClose} />,
+    sessions: () => (
+      <SessionsSettings onOpenWorkerSession={onOpenWorkerSession} />
+    ),
+    machines: () => <MachinesSettings onClose={onClose} />,
+    "remote-access": () => <RemoteAccessSettings />,
+    "shared-pages": () => <SharedPagesSettings />,
+    keybindings: () => <KeybindingsTab />,
+    runs: () => <RunsSettings onOpenRun={onOpenRun} />,
+    about: () => <AboutSettings onClose={onClose} />,
+  };
 
   return (
     <div className="st-overlay">
@@ -448,42 +486,7 @@ export default function SettingsDialog({
           ) : (
             <SettingsRevealContext.Provider value={pendingTarget?.reveal ?? null}>
             <SettingsPage>
-              {renderedTab === "general" && <GeneralSettings />}
-              {renderedTab === "privacy" && <PrivacySettings />}
-              {renderedTab === "appearance" && <AppearanceSettings />}
-              {renderedTab === "notifications" && <NotificationSettings />}
-              {renderedTab === "editor" && <EditorSettings />}
-              {renderedTab === "terminal" && (
-                <TerminalSettings
-                  shells={shells}
-                  selectedShellId={selectedShell?.id ?? null}
-                  scrollbackLineLimit={draft.terminalScrollbackLineLimit}
-                  osc52Clipboard={draft.terminalOsc52Clipboard !== false}
-                  onSelect={(defaultShellId) =>
-                    updateDraft((current) => ({ ...current, defaultShellId }))
-                  }
-                  onScrollbackLineLimitChange={(terminalScrollbackLineLimit) =>
-                    updateDraft((current) => ({ ...current, terminalScrollbackLineLimit }))
-                  }
-                  onOsc52ClipboardChange={(terminalOsc52Clipboard) =>
-                    updateDraft((current) => ({ ...current, terminalOsc52Clipboard }))
-                  }
-                />
-              )}
-              {renderedTab === "quick-commands" && <QuickCommandsSettings />}
-              {renderedTab === "git" && <GitSettings workspaceCwd={workspaceCwd} selection={settings.commitMessageModel}
-                onSelect={(commitMessageModel) => onSave({ ...settingsRef.current, commitMessageModel })} />}
-              {renderedTab === "browser" && <BrowserSettings />}
-              {renderedTab === "agents" && <AgentsSettings onClose={onClose} />}
-              {renderedTab === "sessions" && (
-                <SessionsSettings onOpenWorkerSession={onOpenWorkerSession} />
-              )}
-              {renderedTab === "machines" && <MachinesSettings onClose={onClose} />}
-              {renderedTab === "remote-access" && <RemoteAccessSettings />}
-              {renderedTab === "shared-pages" && <SharedPagesSettings />}
-              {renderedTab === "keybindings" && <KeybindingsTab />}
-              {renderedTab === "runs" && <RunsSettings onOpenRun={onOpenRun} />}
-              {renderedTab === "about" && <AboutSettings onClose={onClose} />}
+              {pages[renderedTab]()}
             </SettingsPage>
             </SettingsRevealContext.Provider>
           )}

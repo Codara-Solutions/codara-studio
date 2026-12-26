@@ -1,5 +1,5 @@
-// Where every Settings page lives in the nav, what it is called at the top of
-// its page, and the settings search index. The search index names rows by
+// The settings search index. The pages themselves are registered in
+// lib/settings-sections.ts. The search index names rows by
 // the exact title they render with (their data-setting-anchor), so a result
 // can scroll to its row; keywords add the words people search with that the
 // title itself does not contain. scripts/test-settings-search.cjs fails when
@@ -8,155 +8,8 @@
 
 import type { CapabilityTab } from "../capabilities/model";
 import { COMMANDS, type CommandId } from "../../shortcuts/commands";
+import { settingsPage, type SettingsTab } from "../../lib/settings-sections";
 import type { PreferenceToggleId } from "./setting-toggles";
-
-export type SettingsTab =
-  | "general"
-  | "appearance"
-  | "privacy"
-  | "notifications"
-  | "editor"
-  | "terminal"
-  | "quick-commands"
-  | "git"
-  | "browser"
-  | "shared-pages"
-  | "agents"
-  | "sessions"
-  | "machines"
-  | "remote-access"
-  | "keybindings"
-  | "runs"
-  | "about";
-
-export interface SettingsTabMeta {
-  id: SettingsTab;
-  /** Nav label, the same words as the page title. Specs click these by exact name. */
-  label: string;
-  /** Page title shown in the dialog's top bar. */
-  title: string;
-  /** One line under the title. */
-  description: string;
-}
-
-export const SETTINGS_TABS: ReadonlyArray<SettingsTabMeta> = [
-  {
-    id: "general",
-    label: "General",
-    title: "General",
-    description: "Getting started, the window and sleep.",
-  },
-  {
-    id: "appearance",
-    label: "Appearance",
-    title: "Appearance",
-    description: "The theme, and the glass of menus and dialogs.",
-  },
-  {
-    id: "privacy",
-    label: "Privacy",
-    title: "Privacy",
-    description: "Choose what your agents can share with Codara.",
-  },
-  {
-    id: "notifications",
-    label: "Notifications",
-    title: "Notifications",
-    description: "How you hear that a run or an agent needs you or is done.",
-  },
-  {
-    id: "editor",
-    label: "Editor",
-    title: "Editor",
-    description: "How files open, and how the editor edits, saves and suggests.",
-  },
-  {
-    id: "terminal",
-    label: "Terminal",
-    title: "Terminal",
-    description: "The shell new terminals open with, and how much output they keep.",
-  },
-  {
-    id: "quick-commands",
-    label: "Quick commands",
-    title: "Quick commands",
-    description: "Shell commands and agent prompts you run in one click.",
-  },
-  {
-    id: "git",
-    label: "Git",
-    title: "Git",
-    description: "Commit messages, background fetch, pull request alerts and worktrees.",
-  },
-  {
-    id: "browser",
-    label: "Browser",
-    title: "Browser",
-    description: "Links, idle tabs, zoom and agents in your own Chrome or Firefox.",
-  },
-  {
-    id: "shared-pages",
-    label: "Shared pages",
-    title: "Shared pages",
-    description: "Pages you shared from the editor as links, and when they expire.",
-  },
-  {
-    id: "agents",
-    label: "Accounts",
-    title: "Accounts",
-    description: "Agent sign-ins and usage limits.",
-  },
-  {
-    id: "sessions",
-    label: "Sessions",
-    title: "Sessions",
-    description: "Search, resume and clean up your past agent sessions, and choose what comes back after a restart.",
-  },
-  {
-    id: "machines",
-    label: "Machines",
-    title: "Machines",
-    description: "This computer and the ones you reach over SSH: their load, and the agents running there.",
-  },
-  {
-    id: "remote-access",
-    label: "Remote access",
-    title: "Remote access",
-    description: "Reach this computer from the Codara phone app.",
-  },
-  {
-    id: "keybindings",
-    label: "Keybindings",
-    title: "Keybindings",
-    description: "Click a shortcut to record a new key combination. Changes apply immediately.",
-  },
-  {
-    id: "runs",
-    label: "Runs",
-    title: "Runs",
-    description: "Every saved run on this computer, across all workspaces.",
-  },
-  {
-    id: "about",
-    label: "About",
-    title: "About",
-    description: "Version, platform, updates and diagnostics.",
-  },
-];
-
-export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
-  label: string;
-  tabs: ReadonlyArray<SettingsTab>;
-}> = [
-  { label: "App", tabs: ["general", "appearance", "privacy", "notifications", "keybindings"] },
-  { label: "Workspace", tabs: ["editor", "terminal", "quick-commands", "git", "browser", "shared-pages"] },
-  { label: "Agents and models", tabs: ["agents", "sessions", "runs"] },
-  { label: "System", tabs: ["machines", "remote-access", "about"] },
-];
-
-export function tabMeta(tab: SettingsTab): SettingsTabMeta {
-  return SETTINGS_TABS.find((entry) => entry.id === tab) ?? SETTINGS_TABS[0];
-}
 
 /** Settings found outside the dialog: the Capability Center's own pages. */
 export const CAPABILITY_PAGE_LABEL: Record<CapabilityTab, string> = {
@@ -383,7 +236,7 @@ export function entryLocation(entry: SettingsSearchEntry): string[] {
     const page = entry.capabilityTab ? CAPABILITY_PAGE_LABEL[entry.capabilityTab] : undefined;
     return ["Capability Center", ...(page && page !== entry.title ? [page] : [])];
   }
-  return [tabMeta(entry.tab).title, ...(entry.section ? [entry.section] : [])];
+  return [settingsPage(entry.tab).title, ...(entry.section ? [entry.section] : [])];
 }
 
 // ── Matching ──────────────────────────────────────────────────────────────

@@ -32,8 +32,13 @@ const KEYBINDINGS_PAGE = path.join(ROOT, "src", "renderer", "src", "shortcuts", 
 async function loadIndex() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "codara-settings-search-"));
   const outfile = path.join(dir, "settings-index.cjs");
+  const file = (...parts) => JSON.stringify(path.join(ROOT, "src", "renderer", "src", ...parts));
   await esbuild.build({
-    entryPoints: [path.join(COMPONENTS, "settings", "settings-index.ts")],
+    stdin: {
+      contents: `export * from ${file("components", "settings", "settings-index.ts")};
+        export * from ${file("lib", "settings-sections.ts")};`,
+      resolveDir: ROOT,
+    },
     outfile,
     bundle: true,
     platform: "node",
@@ -142,7 +147,7 @@ function topLevelFunctions(source) {
 async function main() {
   const search = await loadIndex();
   const {
-    SETTINGS_TABS,
+    SETTINGS_PAGES,
     SETTINGS_SEARCH_INDEX,
     CAPABILITY_PAGE_LABEL,
     allSettingsSearchEntries,
@@ -167,7 +172,7 @@ async function main() {
   const top = (query) => searchSettings(query)[0]?.title;
   const rankOf = (query, title) => searchSettings(query).findIndex((entry) => entry.title === title);
 
-  const tabTitle = (tab) => SETTINGS_TABS.find((meta) => meta.id === tab)?.title;
+  const tabTitle = (tab) => SETTINGS_PAGES.find((meta) => meta.id === tab)?.title;
   const findable = (tab, name) =>
     tabTitle(tab) === name ||
     entries.some((entry) => entry.tab === tab && (entry.title === name || entry.section === name));

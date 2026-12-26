@@ -97,8 +97,10 @@ async function main() {
     const source = fs.readFileSync(READINESS, "utf8");
     assert.match(source, /"spark:open-settings", \{ detail: \{ section: "agents" \} \}/);
     const app = fs.readFileSync(path.join(ROOT, "src", "renderer", "src", "App.tsx"), "utf8");
-    assert.match(app, /isSettingsTab\(section\) \? section : undefined/);
+    assert.match(app, /setSettingsInitialTab\(typeof detail\?\.section === "string" \? detail\.section : undefined\)/);
     assert.match(app, /initialTab=\{settingsInitialTab\}/);
+    const dialog = fs.readFileSync(path.join(ROOT, "src", "renderer", "src", "components", "SettingsDialog.tsx"), "utf8");
+    assert.match(dialog, /isSettingsTab\(initialTab\) \? initialTab : lastTab/);
   });
 
   test("only a settled read with no subscription and no OpenRouter needs an account", () => {
