@@ -270,7 +270,14 @@ test("an agent's report waits for the person's Send, unless they turned the ques
       const before = service.state.requests.length;
       expect(await agent.tool("codara_feedback_send", issue)).toMatchObject({ sent: false, reason: "disabled" });
       await page.evaluate(() => window.spark.preferences.set("askBeforeAgentFeedback", true));
-      await page.evaluate(() => window.spark.preferences.set("autoReportStudioIssues", true));
+      await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await settings.locator("nav").getByRole("button", { name: "Privacy", exact: true }).click();
+      const reporting = settings.getByRole("switch", { name: "Automatically report Studio issues" });
+      await expect(reporting).not.toBeChecked();
+      await reporting.click();
+      await expect.poll(() => page.evaluate(async () => (await window.spark.preferences.load()).autoReportStudioIssues)).toBe(true);
+      await expect(settings.getByRole("switch", { name: "Ask before an agent sends feedback" })).toBeChecked();
       expect(await agent.tool("codara_feedback_send", issue)).toMatchObject({ sent: true });
       expect(await agent.tool("codara_feedback_send", issue)).toMatchObject({ sent: false, reason: "duplicate" });
       expect(service.state.requests).toHaveLength(before + 1);
@@ -278,7 +285,8 @@ test("an agent's report waits for the person's Send, unless they turned the ques
         kind: "other", source: "agent", message: "[Studio issue] sessions · flaky · affects both\nchat freezes after resume",
         platform: `${process.platform}-${process.arch}`, appVersion: expect.any(String),
       });
-      await page.evaluate(() => window.spark.preferences.set("autoReportStudioIssues", false));
+      await reporting.click();
+      await expect.poll(() => page.evaluate(async () => (await window.spark.preferences.load()).autoReportStudioIssues)).toBe(false);
       expect(await agent.tool("codara_feedback_send", { ...issue, area: "git" })).toMatchObject({ sent: false, reason: "disabled" });
       expect(service.state.requests).toHaveLength(before + 1);
       await expect(card).toHaveCount(0);

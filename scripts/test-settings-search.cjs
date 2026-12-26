@@ -57,6 +57,7 @@ function launchArgsRows() {
 // renders setting rows must be listed, or the coverage check fails.
 const DIALOG_FUNCTION_TABS = {
   GeneralSettings: "general",
+  PrivacySettings: "privacy",
   AppearanceSettings: "appearance",
   NotificationSettings: "notifications",
   GitSettings: "git",

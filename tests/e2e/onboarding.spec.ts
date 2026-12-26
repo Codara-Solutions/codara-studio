@@ -135,7 +135,19 @@ test("first-run setup guides installation, sign-in, a workspace, and the live st
       "onboarding-preview",
     );
     await mkdir(screenshotDir, { recursive: true });
-    await page.screenshot({ path: join(screenshotDir, "welcome.png") });
+    const reporting = page.getByRole("switch", { name: "Automatically report Studio issues" });
+    await expect(reporting).toBeEnabled();
+    await expect(reporting).not.toBeChecked();
+    // Electron can expose the controls before the resized window paints its first frame.
+    await expect(async () => {
+      await page.screenshot({ path: join(screenshotDir, "welcome.png") });
+    }).toPass({ timeout: 5000 });
+    await page.getByRole("button", { name: "Let's get started" }).click();
+    expect(await page.evaluate(async () => (await window.spark.preferences.load()).autoReportStudioIssues)).toBe(false);
+    await page.getByRole("button", { name: "01 Welcome" }).click();
+    await reporting.click();
+    await expect(reporting).toBeChecked();
+    expect(JSON.parse(await readFile(join(userDataDir, "spark-preferences.json"), "utf8")).autoReportStudioIssues).toBe(true);
     await page.getByRole("button", { name: "Let's get started" }).click();
     await page.getByRole("button", { name: "Recheck tools" }).click();
     await expect(
@@ -225,6 +237,7 @@ test("first-run setup guides installation, sign-in, a workspace, and the live st
 
     await page.evaluate(() => window.dispatchEvent(new CustomEvent("spark:open-onboarding")));
     await page.getByRole("button", { name: "01 Welcome" }).click();
+    await expect(reporting).toBeChecked();
     await app.evaluate(({ ipcMain }) => ipcMain.removeHandler("onboarding:save"));
     await page.getByRole("button", { name: "Finish later" }).click();
     await expect(page.locator(".onboarding-dialog")).toHaveCount(0);

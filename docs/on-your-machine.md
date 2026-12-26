@@ -285,8 +285,8 @@ email if you add one.
 
 Agent reports go to the same service with the app version and OS, without
 contact details or an installation ID. Check the text of a `/report` before
-sending it. If you enable **Automatically report Studio issues** in Settings,
-About, your agent can also send issue categories and a short description
+sending it. If you enable **Automatically report Studio issues** during setup
+or in **Settings > Privacy**, your agent can also send issue categories and a short description
 without prompting. Studio omits the description if it contains words outside
 a limited vocabulary. Studio does not attach transcripts or logs. The service
 uses a temporary hash of the network address for rate limiting.

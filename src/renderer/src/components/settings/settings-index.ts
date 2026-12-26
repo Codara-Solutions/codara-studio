@@ -13,6 +13,7 @@ import type { PreferenceToggleId } from "./setting-toggles";
 export type SettingsTab =
   | "general"
   | "appearance"
+  | "privacy"
   | "notifications"
   | "editor"
   | "terminal"
@@ -50,6 +51,12 @@ export const SETTINGS_TABS: ReadonlyArray<SettingsTabMeta> = [
     label: "Appearance",
     title: "Appearance",
     description: "The theme, and the glass of menus and dialogs.",
+  },
+  {
+    id: "privacy",
+    label: "Privacy",
+    title: "Privacy",
+    description: "Choose what your agents can share with Codara.",
   },
   {
     id: "notifications",
@@ -141,7 +148,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   label: string;
   tabs: ReadonlyArray<SettingsTab>;
 }> = [
-  { label: "App", tabs: ["general", "appearance", "notifications", "keybindings"] },
+  { label: "App", tabs: ["general", "appearance", "privacy", "notifications", "keybindings"] },
   { label: "Workspace", tabs: ["editor", "terminal", "quick-commands", "git", "browser", "shared-pages"] },
   { label: "Agents and models", tabs: ["agents", "sessions", "runs"] },
   { label: "System", tabs: ["machines", "remote-access", "about"] },
@@ -328,8 +335,8 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   { tab: "about", title: "App ID", desc: "The application identifier.", section: "Details", keywords: "bundle identifier" },
   { tab: "about", title: "Software update", desc: "Check for a newer version.", section: "Details", keywords: "check for updates upgrade new version" },
   { tab: "about", title: "Earlier versions", desc: "Space freed from versions an update replaced.", section: "Details", keywords: "cleanup old versions disk" },
-  { tab: "about", title: "Ask before an agent sends feedback", desc: "See the text an agent wants to send to Codara before it goes.", section: "Feedback", keywords: "feedback agent permission confirm approval", toggle: "askBeforeAgentFeedback" },
-  { tab: "about", title: "Automatically report Studio issues", desc: "Send issue categories and a filtered agent description with version and OS, without an installation ID.", section: "Feedback", keywords: "feedback automatic pain points friction report bugs", toggle: "autoReportStudioIssues" },
+  { tab: "privacy", title: "Ask before an agent sends feedback", desc: "See the text an agent wants to send to Codara before it goes.", section: "Agent feedback", keywords: "privacy consent anonymous feedback agent permission confirm approval", toggle: "askBeforeAgentFeedback" },
+  { tab: "privacy", title: "Automatically report Studio issues", desc: "Send issue categories and a filtered agent description with version and OS, without an installation ID.", section: "Agent feedback", keywords: "privacy consent anonymous feedback automatic pain points friction report bugs", toggle: "autoReportStudioIssues" },
   { tab: "about", title: "Feedback admin token", desc: "For Codara staff: lets your agents read and manage feedback.", section: "Feedback", keywords: "feedback admin token staff list delete" },
   { tab: "about", title: "Send feedback", desc: "Tell Codara about a bug or an idea.", section: "Feedback", keywords: "feedback bug report idea suggestion contact support" },
   { tab: "about", title: "Freezes and crashes", desc: "How often Codara froze or crashed lately.", section: "Diagnostics", keywords: "hang hung unresponsive not responding crash dump minidump watchdog black box" },

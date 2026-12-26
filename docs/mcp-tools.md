@@ -1384,13 +1384,14 @@ tools) or an imported pull request. In Cora, Stop withdraws the card.
 
 | Tool | What it does |
 |---|---|
-| `codara_feedback_send` | Takes `message` (plain text about Codara Studio itself, at most 4,000 characters) and `kind` (`bug`, `idea` or `other`). By default Codara first shows the user a card with the exact text and which agent sends it, and sends only when they press Send; Settings, About, "Ask before an agent sends feedback" turns that question off. Agent reports include the app version and OS without an installation ID or contact. Keep personal details out of the text. Returns `sent: true` with the service's `id`, or `sent: false` with a `reason` (`declined`, `no_answer`, `invalid`, `rate_limited`, `unavailable`, `timeout`, `offline`, `rejected`, `codara_offline`) and a one-sentence `note`. The question waits up to 2 minutes. |
+| `codara_feedback_send` | Takes `message` (plain text about Codara Studio itself, at most 4,000 characters) and `kind` (`bug`, `idea` or `other`). By default Codara first shows the user a card with the exact text and which agent sends it, and sends only when they press Send; Settings, Privacy, "Ask before an agent sends feedback" turns that question off. Agent reports include the app version and OS without an installation ID or contact. Keep personal details out of the text. Returns `sent: true` with the service's `id`, or `sent: false` with a `reason` (`declined`, `no_answer`, `invalid`, `rate_limited`, `unavailable`, `timeout`, `offline`, `rejected`, `codara_offline`) and a one-sentence `note`. The question waits up to 2 minutes. |
 
 In Studio Chat, type `/report` or `/report <problem>` to ask the current agent
 for one written report about Studio, including related issues it observed.
 The agent needs Studio MCP access. The written report follows the review setting above.
 
-**Settings > About > Automatically report Studio issues** is a separate opt-in.
+**Automatically report Studio issues** is off by default. You can opt in on
+the welcome screen or change your choice in **Settings > Privacy** at any time.
 After enabling it, start a new session so the agent sees the updated tool.
 The tool asks the agent to report concrete Studio problems it encounters or
 sees the user struggling with, even without a request. For this path send
