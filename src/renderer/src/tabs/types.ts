@@ -196,6 +196,8 @@ export interface TerminalLeaf {
   // (codara_terminal_create with `workspace`), shown on the tab. Stripped on
   // persist like origin, since a relaunch starts a fresh shell.
   openedBy?: string;
+  // Session started through delegation, distinct from an agent's shell.
+  delegated?: boolean;
   // Durable: the agent that opened this pane through codara_terminal_create,
   // so it may still close the pane after a relaunch.
   agentOwner?: TerminalAgentOwner;

@@ -1194,6 +1194,7 @@ const TabItem = React.memo(function TabItem({
     .join(" ");
   const tabStyle = tabStyleFor(dragOffset, groupColor);
   const openedBy = openedByName(tab);
+  const delegated = tab.kind === "terminal" && collectLeaves(tab.root).some(pane => pane.delegated);
   const agents = tab.kind === "terminal" ? terminalTabAgents(tab) : null;
   const tip = useTabTip(titleFor(tab, agents) || labelFor(tab), position);
 
@@ -1341,11 +1342,12 @@ const TabItem = React.memo(function TabItem({
           <span className="spark-sr-only">, {asleepLabel(agents.runtimes)}</span>
         </span>
       ) : null}
+      {delegated && <span className="spark-tab__subagent">Subagent</span>}
       {openedBy ? (
         // The workspace's name made the tab twice as wide; it stays in the
         // tooltip (titleFor) and the tab's accessible name.
         <span style={{ flex: "0 0 auto", fontSize: 12, lineHeight: 1, color: "var(--muted)" }}>
-          <span aria-hidden>↗</span>
+          {!delegated && <span aria-hidden>↗</span>}
           <span className="spark-sr-only">, opened by an agent in {openedBy}</span>
         </span>
       ) : null}

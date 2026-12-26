@@ -1490,6 +1490,8 @@ export interface AppPreferences {
   // codara_feedback_send shows the user the text and sends only on their
   // yes. Default on; off sends an agent's feedback without asking.
   askBeforeAgentFeedback?: boolean;
+  // Only fixed Studio issue categories. Never conversation text.
+  autoReportStudioIssues?: boolean;
   // Removes a worktree from the rail on its own once its work is provably
   // merged and nothing is left in it or using it. Default on. Off leaves such
   // a worktree in its project's merged group, one click from removal.
@@ -1746,6 +1748,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   agentWorktreeLimit: DEFAULT_AGENT_WORKTREE_LIMIT,
   agentsMayRemoveUserWorktrees: false,
   askBeforeAgentFeedback: true,
+  autoReportStudioIssues: false,
   worktreeAutoRemoveMerged: true,
   agentWorktreeRegenerableIgnoredByRepo: {},
   restoreAgentSessions: false,

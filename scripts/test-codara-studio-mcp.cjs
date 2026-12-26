@@ -39,11 +39,9 @@ const CORE_PREVIEW_TOOLS = [
   "codara_preview_evaluate",
   "codara_preview_wait_for",
   "codara_preview_screenshot",
-  "codara_preview_mouse",
   "codara_preview_scroll",
   "codara_preview_hover",
   "codara_preview_drag",
-  "codara_preview_key",
   "codara_preview_upload",
   "codara_preview_console",
   "codara_preview_network",
@@ -892,6 +890,16 @@ function sortedEqual(actual, expected, label) {
         token: "f".repeat(64),
       }),
     );
+    const feedback = roster => roster.definitions.find(tool => tool.name === "codara_feedback_send");
+    assert.deepEqual(feedback(studio).inputSchema.required, ["message", "kind"]);
+    mockResult = { configured: false, issueCategories: { area: ["chat"], issue: ["flaky"], affected: ["agent"] } };
+    const optedIn = await listTools("");
+    assert.deepEqual(feedback(optedIn).inputSchema.properties.area.enum, ["chat"]);
+    assert.match(feedback(optedIn).description, /Automatic reporting enabled/);
+    assert.ok(!optedIn.tools.includes("codara_feedback_list"));
+    mockResult = { ok: true };
+    received.length = 0;
+    receivedAuthorization.length = 0;
     process.env.CODARA_HOME_DIR = HOME;
     process.env.SPARK_RUN_ID = "run-trusted";
     delete require.cache[require.resolve(SERVER)];
@@ -1159,6 +1167,13 @@ function sortedEqual(actual, expected, label) {
     process.env.SPARK_AGENT_PANE_ID = "pane-caller";
     for (const [tool, rpc, args] of [
       ["codara_preview_snapshot", "preview.snapshot", {}],
+      ["codara_preview_click", "preview.click", { selector: "#target" }],
+      ["codara_preview_click", "preview.mouse", { selector: "#target", trusted: true }],
+      ["codara_preview_click", "preview.mouse", { x: 20, y: 30, mouseAction: "rightclick" }],
+      ["codara_preview_mouse", "preview.mouse", { x: 0, y: 0 }],
+      ["codara_preview_press_key", "preview.press_key", { selector: "#target", key: "Enter" }],
+      ["codara_preview_press_key", "preview.key", { key: "Mod+K" }],
+      ["codara_preview_key", "preview.key", { key: "Escape" }],
       ["codara_terminal_list", "terminal.list", {}],
     ]) {
       await directBridge.callToolByName(tool, args);
@@ -1166,6 +1181,15 @@ function sortedEqual(actual, expected, label) {
       assert.strictEqual(received.at(-1).params.callerPaneId, "pane-caller", `${tool} names the caller's pane`);
       assert.strictEqual(received.at(-1).params.callerPid, process.pid);
     }
+    const unsafeShortcut = await directBridge.callToolByName("codara_preview_press_key", { key: "Mod+K", selector: "#other" });
+    assert.equal(unsafeShortcut.isError, true);
+    await directBridge.callToolByName("codara_preview_run", { steps: [
+      { action: "click", mouseAction: "dblclick", selector: "#link" },
+      { action: "press_key", key: "Control+K" },
+      { action: "key", key: "Enter" },
+    ] });
+    assert.deepEqual(received.slice(-3).map(item => item.method), ["preview.mouse", "preview.key", "preview.key"]);
+    assert.equal(received.at(-3).params.action, "dblclick");
     const noChat = await directBridge.callToolByName("codara_whiteboard_get", {});
     assert.strictEqual(noChat.isError, true);
     assert.match(noChat.content[0].text, /only works inside a Cora chat/);

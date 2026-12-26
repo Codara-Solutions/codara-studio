@@ -4120,8 +4120,13 @@ function AboutSettings({ onClose }: { onClose: () => void }) {
         />
         <ToggleRow
           title="Ask before an agent sends feedback"
-          desc="Shows you the exact text an agent wants to send, and sends it only if you agree. Off sends it without asking."
+          desc="Review written reports before sending. Turn this off to let agents send text without asking. Use /report in Chat to request a report."
           {...bindToggle("askBeforeAgentFeedback", preferences, setPreference)}
+        />
+        <ToggleRow
+          title="Automatically report Studio issues"
+          desc="Let agents flag problems like slow tabs or unclear controls without asking. Sends only categories, app version, platform and an anonymous installation ID. No chat text or files. Up to four a day. Start a new session to pick up changes."
+          {...bindToggle("autoReportStudioIssues", preferences, setPreference)}
         />
         <FeedbackAdminTokenRow />
       </SettingsSection>

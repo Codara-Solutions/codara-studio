@@ -263,6 +263,21 @@ test("an agent's report waits for the person's Send, unless they turned the ques
       await expect(card).toHaveCount(0);
       expect(JSON.parse(service.state.requests.at(-1).body)).toMatchObject({ source: "agent", message: "Straight through." });
     });
+
+    await test.step("automatic reports need their own opt-in and send categories once", async () => {
+      const issue = { area: "sessions", issue: "flaky", affected: "both" };
+      const before = service.state.requests.length;
+      expect(await agent.tool("codara_feedback_send", issue)).toMatchObject({ sent: false, reason: "disabled" });
+      await page.evaluate(() => window.spark.preferences.set("askBeforeAgentFeedback", true));
+      await page.evaluate(() => window.spark.preferences.set("autoReportStudioIssues", true));
+      expect(await agent.tool("codara_feedback_send", issue)).toMatchObject({ sent: true });
+      expect(await agent.tool("codara_feedback_send", issue)).toMatchObject({ sent: false, reason: "duplicate" });
+      expect(service.state.requests).toHaveLength(before + 1);
+      expect(JSON.parse(service.state.requests.at(-1).body)).toMatchObject({
+        source: "agent", message: "[Studio issue] sessions · flaky · affects both",
+      });
+      await expect(card).toHaveCount(0);
+    });
   } finally {
     agent.close();
     await app?.close().catch(() => undefined);

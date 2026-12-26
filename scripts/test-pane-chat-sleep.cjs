@@ -57,7 +57,8 @@ async function main() {
       window.spark = {
         paneChat: {
           read: async request => { window.requests.push(request); return window.reply; },
-          act: async () => null, info: async () => null, tasks: async () => [], discover: async () => [],
+          act: async action => { window.sent = action; return null; },
+          info: async () => null, tasks: async () => [], discover: async () => [],
         },
       };
     });
@@ -70,6 +71,21 @@ async function main() {
     const composer = page.locator("[data-pane-chat-composer]");
     const focused = () => page.evaluate(() => document.activeElement.id || document.activeElement.tagName);
     const hello = [said("user", "hello")];
+
+    await call("mount", { paneId: "feedback" }, live("report", 1, hello));
+    await page.getByText("hello").waitFor();
+    for (const command of ["/report", "/report Search is slow"]) {
+      await page.evaluate(() => { window.sent = null; });
+      await composer.fill(command);
+      if (command === "/report") await page.getByText("Ask the agent to report Studio issues to Codara").waitFor();
+      await composer.press("Enter");
+      await page.waitForFunction(() => window.sent);
+      const request = await page.evaluate(() => window.sent);
+      assert.equal(request.kind, "send");
+      assert.match(request.text, /^Use codara_feedback_send/);
+      assert.ok(request.text.endsWith(command.slice(7)));
+      assert.equal(await page.evaluate(() => window.focusAtHandoff), null);
+    }
 
     await call("mount", { paneId: "handoff", asleep: true }, { ...gone, revision: 1, messages: hello });
     await page.getByText("hello").waitFor();

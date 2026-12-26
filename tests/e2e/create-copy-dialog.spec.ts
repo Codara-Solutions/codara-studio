@@ -98,7 +98,7 @@ test("create-copy dialog opens remote branches and creates named branches", asyn
       const menuTrigger = page.getByTitle("Workspace actions").first();
       await expect(menuTrigger).toBeVisible({ timeout: 30_000 });
       await menuTrigger.click();
-      // The row menu names this action "Create isolated worktree…" — it is
+      // The row menu names this action "Create isolated worktree" — it is
       // what the copy IS, and the dialog's heading now says the same thing.
       await page.getByRole("menuitem", { name: /^Create isolated worktree/ }).click();
       await expect(page.getByText(/Create isolated worktree for/)).toBeVisible();

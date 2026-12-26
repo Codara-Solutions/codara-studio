@@ -6,25 +6,12 @@
 
 module.exports = {
   order: 30,
-  budget: 3262,
+  budget: 2532,
   tools: [
     {
       name: "codara_preview_mouse",
       rpc: "preview.mouse",
-      description:
-        "Trusted mouse input at a selector's center or viewport CSS-pixel x, y: click, dblclick, rightclick, down or up.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          tabId: { type: "string" },
-          action: { type: "string", enum: ["click", "dblclick", "rightclick", "down", "up"], description: "Default click." },
-          selector: { type: "string" },
-          x: { type: "number" },
-          y: { type: "number" },
-          modifiers: { type: "array", items: { type: "string" }, description: "shift, meta, control, alt." },
-        },
-        additionalProperties: false,
-      },
+      hidden: true,
     },
     {
       name: "codara_preview_scroll",
@@ -91,19 +78,7 @@ module.exports = {
       name: "codara_preview_key",
       rpc: "preview.key",
       step: { order: 110 },
-      description:
-        "Trusted key to the focused element: a named key, a character, or a chord like Control+K or Mod+Shift+P (Mod: Meta on macOS). Only the page gets it. Strings: codara_preview_type.",
-      inputSchema: {
-        type: "object",
-        required: ["key"],
-        properties: {
-          tabId: { type: "string" },
-          key: { type: "string" },
-          text: { type: "string", description: "Printable text when it differs from key." },
-          modifiers: { type: "array", items: { type: "string" } },
-        },
-        additionalProperties: false,
-      },
+      hidden: true,
     },
     {
       name: "codara_preview_dialog",

@@ -1325,6 +1325,16 @@ a { color: inherit; }
   white-space: nowrap;
 }
 
+.spark-tab__subagent {
+  flex: 0 0 auto;
+  font-size: 10px;
+  line-height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
 .spark-tab__label--preview {
   font-style: italic;
   /* body sets `font-synthesis: none`, and Inter ships here without an italic

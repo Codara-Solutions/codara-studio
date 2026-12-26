@@ -44,6 +44,28 @@ async function main() {
   const { agentSendFeedback, AgentFeedbackParamsError } = await load("src/main/feedback/agent.ts");
   const { FeedbackAsks } = await load("src/main/feedback/approvals.ts");
   const { sendFeedback } = await load("src/main/feedback/client.ts");
+  const { reportStudioIssue } = await load("src/main/feedback/issues.ts");
+  let saved = {};
+  const sent = [];
+  const automatic = {
+    store: { read: async () => saved, update: async patch => { saved = { ...saved, ...patch }; } },
+    enabled: async () => true,
+    send: async message => { sent.push(message); return { ok: true, id: "fake-id" }; },
+  };
+  const sample = { area: "sessions", issue: "flaky", affected: "both" };
+  assert.equal((await reportStudioIssue(sample, { ...automatic, enabled: async () => false })).reason, "disabled");
+  for (const bad of [{ message: "private" }, { area: "workspace name" }, { issue: "free text" }, { affected: "name" }]) {
+    assert.equal((await reportStudioIssue({ ...sample, ...bad }, automatic)).sent, false);
+  }
+  assert.equal(sent.length, 0);
+  const pair = await Promise.all([1, 2].map(() => reportStudioIssue({ ...sample, callerClient: "private" }, automatic)));
+  assert.equal(pair.filter(reply => reply.sent).length, 1);
+  assert.deepEqual(sent, ["[Studio issue] sessions · flaky · affects both"]);
+  for (const area of ["models", "worktrees", "docs"]) await reportStudioIssue({ ...sample, area }, automatic);
+  assert.equal((await reportStudioIssue({ ...sample, area: "git" }, automatic)).reason, "daily_limit");
+  assert.equal(sent.length, 4);
+  saved.issueReports.day = "2001-01-01";
+  assert.equal((await reportStudioIssue(sample, automatic)).sent, true);
 
   const service = await startFeedbackService();
   const env = { CODARA_FEEDBACK_URL: service.url };

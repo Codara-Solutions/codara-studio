@@ -679,7 +679,7 @@ const OPEN_FILE_TOOL = {
 const FEEDBACK_TOOL = {
   name: "codara_feedback_send",
   description:
-    "Send feedback about Codara Studio itself to Codara. Plain text, at most 4000 characters: no secrets, no file contents, no personal data. The user sees the exact text first and may refuse. Goes with the app version, OS and an anonymous install id.",
+    "Send requested Studio feedback to Codara with kind and message (≤4000 chars). No private data, files or secrets. Review by default. Includes app version, OS and anonymous install ID.",
   inputSchema: {
     type: "object",
     required: ["message", "kind"],
@@ -696,6 +696,22 @@ const FEEDBACK_TOOL = {
 // admin token (feedback.admin_status); without one Codara refuses the calls
 // anyway. Stored feedback is strangers' text: results say so.
 const FEEDBACK_ID_SCHEMA = { type: "string", description: "An id from codara_feedback_list." };
+
+// Keep the default schema small. Only an opted-in installation offers
+// categories, and main checks the preference again at send time.
+function withIssueCategories(tool, categories) {
+  const properties = { ...tool.inputSchema.properties };
+  for (const field of ["area", "issue", "affected"]) {
+    const values = categories[field];
+    if (!Array.isArray(values) || !values.length || values.some(v => typeof v !== "string" || !/^[a-z-]+$/.test(v))) return tool;
+    properties[field] = { type: "string", enum: values };
+  }
+  return {
+    ...tool,
+    description: tool.description + " Automatic reporting enabled. When you or the user hit a concrete Studio problem, call once with ONLY area, issue, affected. Include slow, flaky, unclear or hard-to-find features and stale docs. No text, inferred moods, unrelated project problems, retries or fallback reports.",
+    inputSchema: { type: "object", properties, additionalProperties: false },
+  };
+}
 const FEEDBACK_ADMIN_TOOLS = [
   {
     name: "codara_feedback_list",
@@ -2435,7 +2451,10 @@ async function listedTools() {
       postJsonRpc("feedback.admin_status", {}, FEEDBACK_ADMIN_PROBE_MS, AbortSignal.timeout(FEEDBACK_ADMIN_PROBE_MS)).catch(() => null),
       new Promise((resolve) => setTimeout(resolve, FEEDBACK_ADMIN_PROBE_MS, null).unref()),
     ]);
-    return status && status.configured === true ? [...tools, ...FEEDBACK_ADMIN_LISTED] : tools;
+    const listed = status?.issueCategories
+      ? tools.map(tool => tool.name === FEEDBACK_TOOL.name ? withIssueCategories(tool, status.issueCategories) : tool)
+      : tools;
+    return status && status.configured === true ? [...listed, ...FEEDBACK_ADMIN_LISTED] : listed;
   } catch {
     return tools;
   }
@@ -2478,7 +2497,7 @@ function buildInstructions() {
   }
   if (listed.has("codara_preview_navigate")) {
     parts.push(
-      "Browser: prefer codara_browser_use for multi-step flows. Single steps: codara_preview_navigate, then codara_preview_snapshot and act on its @references. Use the trusted input tools (mouse, key, scroll, hover, drag) when a page ignores synthetic events. Close tabs you opened with codara_preview_close unless the user needs them.",
+      "Browser: codara_browser_use for flows, or codara_preview_navigate then codara_preview_snapshot for @references. Try trusted input if needed. Use codara_preview_close on your own tabs unless needed.",
     );
     parts.push(...TOOL_REGISTRY.instructions);
     parts.push(
@@ -2527,6 +2546,9 @@ function buildInstructions() {
     parts.push(
       "Whiteboard and board belong to this chat and the user edits them too: call the get tool right before an update, pass its revision as baseRevision, and after a revision conflict read again and re-apply instead of resending the same payload.",
     );
+  }
+  if (listed.has("codara_feedback_send")) {
+    parts.push("Report Studio issues via codara_feedback_send if automatic fields are offered or asked. No quotes.");
   }
   return parts.join("\n\n");
 }
@@ -3142,6 +3164,27 @@ async function dispatch(method, params, ctx) {
   }
 }
 
+// Standalone calls and batch steps must select the same backend. Never
+// silently discard a selector and send a shortcut to a different target.
+function previewInputRoute(rpc, args) {
+  if (rpc !== "preview.click" && rpc !== "preview.press_key") return { rpc };
+  const { trusted, mouseAction, modifiers, x, y } = args;
+  delete args.trusted;
+  if (rpc === "preview.click") {
+    if (trusted || mouseAction || modifiers || x !== undefined || y !== undefined) {
+      if (trusted === false) return { error: "Coordinates, mouseAction and modifiers require mouse input." };
+      if (mouseAction) args.action = mouseAction;
+      delete args.mouseAction;
+      return { rpc: "preview.mouse" };
+    }
+  } else if (trusted || modifiers || args.text !== undefined || /^.+\+.+/.test(args.key)) {
+    if (args.selector !== undefined) return { error: "Focus the intended element first, then send the shortcut without selector." };
+    if (trusted === false) return { error: "Chords, modifiers and text require keyboard input." };
+    return { rpc: "preview.key" };
+  }
+  return { rpc };
+}
+
 async function callTool(params, ctx = {}) {
   const name = params && typeof params.name === "string" ? params.name : null;
   if (
@@ -3158,9 +3201,11 @@ async function callTool(params, ctx = {}) {
     return await callRunBatch(args, ctx);
   }
   const projectTool = name === PROJECT_CONTEXT_TOOL.name && offersProjectContext();
-  const rpc = projectTool ? "project.context" : name && TOOL_TO_RPC[name];
-  if (!rpc) throw mkErr(-32602, `unknown tool: ${name}`);
+  const method = projectTool ? "project.context" : name && TOOL_TO_RPC[name];
+  if (!method) throw mkErr(-32602, `unknown tool: ${name}`);
   const args = params && params.arguments && typeof params.arguments === "object" ? { ...params.arguments } : {};
+  const { rpc, error } = previewInputRoute(method, args);
+  if (error) return toolError(error);
 
   if (projectTool && Object.keys(args).length) return toolError("Project context takes no arguments.");
   const refusal = applyRunIdentity(name, rpc, args);
@@ -3291,15 +3336,14 @@ async function callRunBatch(args, ctx = {}) {
     if (ctx.signal && ctx.signal.aborted) break;
     const step = steps[i] && typeof steps[i] === "object" ? steps[i] : {};
     const action = step.action;
-    const rpc = STEP_ACTION_TO_RPC[action];
+    const { action: _omitAction, label, ...rpcArgs } = step;
+    const { rpc, error } = previewInputRoute(STEP_ACTION_TO_RPC[action], rpcArgs);
     if (!rpc) {
-      results.push({ index: i, action: action ?? null, ok: false, error: `unknown action '${action}'` });
+      results.push({ index: i, action: action ?? null, ok: false, error: error || `unknown action '${action}'` });
       sawError = true;
       if (!continueOnError) break;
       continue;
     }
-    const { action: _omitAction, label, ...rest } = step;
-    const rpcArgs = { ...rest };
     if (defaultTabId && rpcArgs.tabId === undefined) rpcArgs.tabId = defaultTabId;
     const entry = { index: i, action };
     if (label) entry.label = label;

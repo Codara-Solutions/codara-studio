@@ -304,7 +304,7 @@ async function main() {
     await page.getByRole("menu", { name: "Folder actions" }).waitFor({ state: "detached", timeout: 5_000 });
 
     // The status and icon pickers hang off the "…" outside the row: open, it stays.
-    for (const [item, dialog] of [["Set status…", "Status of Widgets"], ["Change icon…", "Change workspace icon"]]) {
+    for (const [item, dialog] of [["Set status", "Status of Widgets"], ["Change icon", "Change workspace icon"]]) {
       await page.click(ROWS.workspace.row, { button: "right", position: { x: 30, y: 8 } });
       await page.getByText(item).click();
       await page.getByRole("dialog", { name: dialog }).waitFor({ timeout: 5_000 });

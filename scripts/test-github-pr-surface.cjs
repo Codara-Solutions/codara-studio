@@ -68,7 +68,7 @@ function main() {
     "utf8",
   );
   assert.match(workQueue, /Draft in Chat/);
-  assert.match(workspaceRail, /label="Create isolated worktree…"/);
+  assert.match(workspaceRail, /label="Create isolated worktree"/);
   assert.match(
     createCopyDialog,
     /separate Git worktree,[\s\S]*agents[\s\S]*work in parallel without changing this checkout/,

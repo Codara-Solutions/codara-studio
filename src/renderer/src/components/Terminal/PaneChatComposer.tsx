@@ -5,7 +5,7 @@ import type { PaneChatEntry } from "@shared/pane-chat-discovery";
 import type { PaneChatInfo } from "@shared/pane-chat-info";
 import { useInstalledAgentTools } from "../agent-cli-updates/useInstalledAgentTools";
 import { PaneChatSettings, PaneChatUsage } from "./PaneChatSettings";
-import { chatMenuItems, insertChatCommand, type ChatCommand, type ChatMenu } from "./paneChatMenu";
+import { chatMenuItems, insertChatCommand, studioReportPrompt, type ChatCommand, type ChatMenu } from "./paneChatMenu";
 import { completeMention, fileMention, fileSuggestions } from "./paneChatMentions";
 import type { FileListResult } from "@shared/types";
 import { paneChatDelivery, paneChatEffort } from "@shared/pane-chat-commands";
@@ -17,7 +17,7 @@ import { imageLabel } from "@shared/pane-chat-images";
 import type { DraftImage } from "./chatImageDraft";
 import "./pane-chat-commands.css";
 
-export type ComposerAction = { kind: "send" } | { kind: "stop" }
+export type ComposerAction = { kind: "send"; report?: string } | { kind: "stop" }
   | { kind: "command"; text: string; keepDraft: boolean };
 
 interface Props extends PaneChatTarget {
@@ -98,7 +98,7 @@ export default function PaneChatComposer({
   const options = mention ? [...paths, ...commands] : commands;
   const index = Math.min(cursor, Math.max(0, options.length - 1));
   const selected = options[index];
-  const action = working ? "Stop generation" : selected?.path ? "Insert file" : selected ? "Choose command" : delivery === "message" ? "Send message"
+  const action = working ? "Stop generation" : /^\/report(?:\s|$)/.test(text) ? "Ask agent to report" : selected?.path ? "Insert file" : selected ? "Choose command" : delivery === "message" ? "Send message"
     : delivery === "command" ? "Run in Terminal" : "Continue in Terminal";
   const rawModel = applied?.model || info?.model;
   const model = (runtime === "pi" || runtime === "omp") && rawModel ? piModelLabel(rawModel) : rawModel;
@@ -186,6 +186,15 @@ export default function PaneChatComposer({
 
   function choose(item: ChatCommand, keepDraft: boolean) {
     if (!browsing) return;
+    if (item.action === "report") {
+      close();
+      if (!keepDraft && text === "/report" && ready && !images.length) {
+        onSubmit({ kind: "send", report: studioReportPrompt("") });
+      } else if (draft.length <= 31992 && !images.length) {
+        onChange("/report " + (keepDraft ? draft : ""));
+      }
+      return;
+    }
     if (item.action === "file") {
       if (!mention || !item.path) return;
       const update = completeMention(draft, mention, item.path);
@@ -227,6 +236,10 @@ export default function PaneChatComposer({
     if (panel) return;
     if (selected) return choose(selected, menu !== "typing");
     if (!ready || requireChoice || !text && !images.length) return;
+    if (/^\/report(?:\s|$)/.test(text)) {
+      if (!images.length) onSubmit({ kind: "send", report: studioReportPrompt(text.slice(7)) });
+      return;
+    }
     if (delivery !== "message") {
       if (images.length) return;
       const exact = chatMenuItems(runtime, "button", "", [], null).find(item => item.text === text);

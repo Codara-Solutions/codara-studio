@@ -480,7 +480,8 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
 
   async function submit(action: ComposerAction) {
     if (!identity || (action.kind === "stop" ? !canStop : !ready)) return;
-    const text = action.kind === "command" ? action.text : plainTerminalText(draft).trim();
+    const message = action.kind === "send" ? action.report ?? draft : draft;
+    const text = action.kind === "command" ? action.text : plainTerminalText(message).trim();
     const before = action.kind === "send" && runtime === "antigravity" ? screen(paneId) : "";
     request.current++;
     setOperation("send");
