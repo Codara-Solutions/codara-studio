@@ -621,8 +621,7 @@ export default function App() {
   const [terminalShellResolved, setTerminalShellResolved] = useState(false);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<string | undefined>(undefined);
-  const [settingsInitialAnchor, setSettingsInitialAnchor] = useState<string | undefined>(undefined);
+  const [settingsLink, setSettingsLink] = useState<{ section: string; anchor?: string }>();
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [onboardingProgress, setOnboardingProgress] = useState<OnboardingProgress>({ version: 1, step: "welcome", dismissed: false });
   const [remoteConnectOpen, setRemoteConnectOpen] = useState(false);
@@ -2335,8 +2334,10 @@ export default function App() {
       const detail = (event as CustomEvent<{ section?: unknown; anchor?: unknown } | undefined>).detail;
       // The dialog checks the section against its page list, which stays out
       // of the startup bundle.
-      setSettingsInitialTab(typeof detail?.section === "string" ? detail.section : undefined);
-      setSettingsInitialAnchor(typeof detail?.anchor === "string" ? detail.anchor : undefined);
+      setSettingsLink(typeof detail?.section === "string" ? {
+        section: detail.section,
+        anchor: typeof detail.anchor === "string" ? detail.anchor : undefined,
+      } : undefined);
       void loadSettingsDialog();
       setSettingsOpen(true);
     };
@@ -3424,8 +3425,7 @@ export default function App() {
   }, []);
 
   const handleOpenSettings = useCallback(() => {
-    setSettingsInitialTab(undefined);
-    setSettingsInitialAnchor(undefined);
+    setSettingsLink(undefined);
     void loadSettingsDialog();
     setSettingsOpen(true);
   }, []);
@@ -7287,11 +7287,7 @@ export default function App() {
         {settingsOpen && (
           <Suspense fallback={null}>
             <SettingsDialog
-              // A section request while the dialog is open (a chat's "Open
-              // accounts") must land on that tab, so the tab keys the mount.
-              key={`${settingsInitialTab ?? "general"}:${settingsInitialAnchor ?? ""}`}
-              initialTab={settingsInitialTab}
-              initialAnchor={settingsInitialAnchor}
+              link={settingsLink}
               settings={settings}
               shells={shells}
               defaultShell={defaultShell}

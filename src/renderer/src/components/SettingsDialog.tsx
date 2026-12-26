@@ -155,10 +155,7 @@ interface SettingsDialogProps {
   shells: ShellInfo[];
   defaultShell: ShellInfo | null;
   workspaceCwd?: string | null;
-  /** The page a deep link named; an id that is no page opens the last one. */
-  initialTab?: string;
-  /** A row or section to scroll to once the tab has rendered it. */
-  initialAnchor?: string;
+  link?: { section: string; anchor?: string };
   onClose: () => void;
   onSave: (settings: AppSettings) => Promise<void>;
   // Click "Open" on a row in the Runs tab. Caller is expected to switch
@@ -180,15 +177,14 @@ export default function SettingsDialog({
   shells,
   defaultShell,
   workspaceCwd,
-  initialTab,
-  initialAnchor,
+  link,
   onClose,
   onSave,
   onOpenRun,
   onOpenWorkerSession,
 }: SettingsDialogProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>(() =>
-    isSettingsTab(initialTab) ? initialTab : lastTab,
+    isSettingsTab(link?.section) ? link.section : lastTab,
   );
   useEffect(() => {
     lastTab = activeTab;
@@ -221,9 +217,16 @@ export default function SettingsDialog({
   const contentRef = useRef<HTMLDivElement>(null);
   // A search result picked on another page: scrolled to once that page has
   // rendered the row carrying this anchor.
-  const [pendingTarget, setPendingTarget] = useState<SearchTarget | null>(
-    initialAnchor && isSettingsTab(initialTab) ? { anchor: initialAnchor, fallbacks: [], focus: false } : null,
-  );
+  const [pendingTarget, setPendingTarget] = useState<SearchTarget | null>(null);
+
+  // Each link is a new request, even if it repeats the previous destination.
+  // Remounting the dialog here would discard unsaved Terminal edits.
+  useEffect(() => {
+    if (!link || !isSettingsTab(link.section)) return;
+    setQuery("");
+    setActiveTab(link.section);
+    setPendingTarget(link.anchor ? { anchor: link.anchor, fallbacks: [], focus: false } : null);
+  }, [link]);
 
   useEffect(() => {
     setActiveResult(0);

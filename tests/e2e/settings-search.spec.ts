@@ -186,21 +186,35 @@ test("every registered Settings page opens from the nav and from a deep link", a
       await expect(settings.locator(".st-content").locator(":scope > *").first()).not.toBeEmpty();
     }
 
-    const deepLink = async (detail: { section: string; anchor?: string }) => {
+    const deepLink = (detail: { section: string; anchor?: string }) =>
+      page.evaluate((value) => window.dispatchEvent(new CustomEvent("spark:open-settings", { detail: value })), detail);
+    for (const entry of SETTINGS_PAGES) {
       await settings.getByRole("button", { name: "Close", exact: true }).click();
       await expect(settings).toHaveCount(0);
-      await page.evaluate((value) => window.dispatchEvent(new CustomEvent("spark:open-settings", { detail: value })), detail);
-    };
-    for (const entry of SETTINGS_PAGES) {
       await deepLink({ section: entry.id });
       await expect(title).toHaveAttribute("data-settings-tab", entry.id);
     }
+    await deepLink({ section: "terminal" });
+    const lines = settings.getByRole("textbox", { name: "Scrollback lines", exact: true });
+    await lines.focus();
+    await lines.fill("8247");
+    await lines.blur();
+    await expect(settings.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+    await nav.getByRole("button", { name: "About", exact: true }).click();
+    await expect(title).toHaveAttribute("data-settings-tab", "about");
+    await deepLink({ section: "terminal" });
+    await expect(title).toHaveAttribute("data-settings-tab", "terminal");
     await deepLink({ section: "privacy", anchor: "Automatically report Studio issues" });
     await expect(settings.locator('[data-setting-anchor="Automatically report Studio issues"]')).toHaveClass(/is-flash/);
+    await deepLink({ section: "terminal" });
+    await lines.focus();
+    await expect(lines).toHaveValue("8247");
 
     // An id that is no page opens the page Settings was left on.
+    await settings.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(settings).toHaveCount(0);
     await deepLink({ section: "no-such-page", anchor: "Theme" });
-    await expect(title).toHaveAttribute("data-settings-tab", "privacy");
+    await expect(title).toHaveAttribute("data-settings-tab", "terminal");
   } finally {
     await app?.close().catch(() => undefined);
     await rm(root, { recursive: true, force: true }).catch(() => undefined);
