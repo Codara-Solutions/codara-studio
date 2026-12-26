@@ -79,9 +79,21 @@ export function useSessionRelays() {
   return { relayOf, pending: list.pending };
 }
 
+// The floating card appears unprompted over whatever the user is clicking, and
+// a caller outside Codara picks the moment: a click already on its way must
+// not send it. Each request mounts its own card, so each one waits again.
+const FLOATING_SEND_DELAY_MS = 700;
+
 export function RelayApproval({ relay, onLater }: { relay: PendingRelay; onLater?: () => void }): React.ReactElement {
   const [busy, setBusy] = useState<RelayDecision | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const floating = onLater !== undefined;
+  const [sendReady, setSendReady] = useState(!floating);
+  useEffect(() => {
+    if (!floating) return;
+    const timer = window.setTimeout(() => setSendReady(true), FLOATING_SEND_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [floating]);
   const decide = async (decision: RelayDecision) => {
     setBusy(decision);
     setError(null);
@@ -118,7 +130,7 @@ export function RelayApproval({ relay, onLater }: { relay: PendingRelay; onLater
           type="button"
           className={onLater ? "spark-btn is-primary" : "nc-option"}
           data-recommended="true"
-          disabled={busy !== null}
+          disabled={busy !== null || !sendReady}
           onClick={(event) => {
             // A pointer click on this button only: Enter on a focused button
             // fires click with detail 0, and script-made clicks are untrusted.

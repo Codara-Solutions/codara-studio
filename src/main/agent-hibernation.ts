@@ -366,12 +366,13 @@ function finishedPanesWithoutKnownWork(): Map<string, AgentHibernationRequest["r
 /**
  * Finished panes a bulk close may stop without asking: the close ends
  * everything in the pane, so its processes must pass the same census as a
- * sleep. A pane that cannot be read (remote, a failed listing) is kept.
+ * sleep. A pane that cannot be read (remote, a failed listing) is kept, and
+ * so is one with an unread inbox: closing it drops notes already accepted.
  */
 export async function closableFinishedPanes(deps: AgentHibernationDeps = defaultDeps): Promise<string[]> {
   const candidates = [...finishedPanesWithoutKnownWork()].flatMap(([paneId, runtime]) => {
     const session = deps.session(paneId);
-    return session && !session.remote && session.pid > 0 ? [{ paneId, runtime, session }] : [];
+    return session && !session.remote && session.pid > 0 && !deps.inbox?.unread(paneId) ? [{ paneId, runtime, session }] : [];
   });
   if (candidates.length === 0) return [];
   const processes = await deps.listProcesses().catch(() => null);
@@ -382,12 +383,15 @@ export async function closableFinishedPanes(deps: AgentHibernationDeps = default
       return taken?.census.ok === true;
     }),
   );
-  // The census took time: a turn or a respawn meanwhile keeps the pane.
+  // The census took time: a turn, a note or a respawn meanwhile keeps the pane.
   const still = finishedPanesWithoutKnownWork();
   return candidates
     .filter(
       ({ paneId, runtime, session }, index) =>
-        passed[index] && still.get(paneId) === runtime && deps.session(paneId)?.generationId === session.generationId,
+        passed[index] &&
+        still.get(paneId) === runtime &&
+        !deps.inbox?.unread(paneId) &&
+        deps.session(paneId)?.generationId === session.generationId,
     )
     .map(({ paneId }) => paneId);
 }
