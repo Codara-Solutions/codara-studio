@@ -42,6 +42,7 @@ check("gpt-6-luna", "codex", [0.1, 0.5, 0.01, 0.125]);
 check("claude-haiku-5-5", "claude", [0.1, 0.5, 0.01, 0.125], 100_000);
 check("claude-haiku-5-5-20261101[1m]@high", "pi", [0.5, 2.5, 0.05, 0.625], 100_001);
 check("anthropic/claude-opus-5.6", "omp", [4, 20, 0.2, 5]);
+check("claude-opus-4-1-20250805", "claude", [15, 75, 1.5, 18.75]);
 check("claude-sonnet-5-6", "cora", [2, 10, 0.1, 2.5]);
 check("claude-fable-5-2", "claude", [8, 40, 0.2, 10]);
 check("us.anthropic.claude-haiku-4-5-20251001-v1:0", "claude", [1, 5, 0.1, 1.25]);

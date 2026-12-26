@@ -50,6 +50,7 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
   "anthropic/claude-opus-4-7": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
   "anthropic/claude-opus-4-6": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
   "anthropic/claude-opus-4-5": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
+  "anthropic/claude-opus-4-1": { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 },
   "anthropic/claude-opus-4": { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 },
   "anthropic/claude-fable-5": { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
   "anthropic/claude-fable-5-1": { input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
@@ -241,16 +242,29 @@ function validRate(value: ModelPrice): boolean {
   );
 }
 
+/** App roots whose node_modules can hold the bundled Pi catalog. Electron sets
+ * process.defaultApp on the main thread only, so the scan worker is handed
+ * the main thread's answer (usePriceCatalogRoots). */
+export function priceCatalogRoots(): string[] {
+  return process.resourcesPath && !process.defaultApp
+    ? ["app.asar", "app.asar.unpacked"].map((dir) => join(process.resourcesPath, dir))
+    : [process.cwd()];
+}
+
+let catalogRoots: string[] | undefined;
+
+export function usePriceCatalogRoots(roots: string[]): void {
+  catalogRoots = roots;
+  bundledPrices = undefined;
+}
+
 // The scan runs in an eval worker without a module path. Read just the pinned
 // Pi package's provider data (never CLI configs or credentials). npm can nest
 // pi-ai below pi-coding-agent or hoist it to the app's dependency root.
 function readBundledPrices() {
   const prices = new Map<string, CatalogRate>();
   const byModel = new Map<string, string | null>();
-  const roots = process.resourcesPath && !process.defaultApp
-    ? ["app.asar", "app.asar.unpacked"].map((dir) => join(process.resourcesPath, dir))
-    : [process.cwd()];
-  for (const root of roots) {
+  for (const root of catalogRoots ?? priceCatalogRoots()) {
     const modules = join(root, "node_modules");
     for (const base of [join(modules, "@earendil-works", "pi-coding-agent", "node_modules"), modules]) {
       const dir = join(base, "@earendil-works", "pi-ai", "dist", "providers", "data");

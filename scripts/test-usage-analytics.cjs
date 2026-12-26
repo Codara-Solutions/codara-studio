@@ -639,6 +639,34 @@ async function main() {
     eq("aggregation: providers are kept apart", buckets[1].provider, "cora");
   }
 
+  {
+    // A long prompt moves the whole request to the higher rate, so it has to
+    // reach the lookup with the record, not with the day's sum.
+    const aggregate = (...records) => {
+      const aggregator = new UsageAggregator({ timeZone: "UTC", sinceDay: "2026-07-01", untilDay: "2026-07-31", lookup: lookupUsagePrice });
+      for (const over of records) aggregator.add(record(over));
+      return aggregator.finish();
+    };
+    const tokens = (over) => ({ uncachedInputTokens: 0, cachedInputTokens: 0, cacheCreationTokens: 0, outputTokens: 0, reasoningTokens: 0, ...over });
+    const long = tokens({ uncachedInputTokens: 100_000, cachedInputTokens: 200_000, outputTokens: 10_000 });
+    const astra = aggregate({ provider: "codex", model: "gpt-6.3-astra", totals: long }).buckets[0];
+    near("long context: a 300K astra prompt bills at 16/60", astra.costUsd, 1.6 + 0.16 + 0.6);
+    near("long context: cache savings use the same rate", astra.cacheSavingsUsd, 0.2 * (16 - 0.8));
+    const haiku = { model: "claude-haiku-5-5", totals: tokens({ uncachedInputTokens: 100_001 }) };
+    near("long context: haiku over 100K bills at 0.5", aggregate(haiku).buckets[0].costUsd, 0.0500005);
+    const short = { model: "claude-haiku-5-5", totals: tokens({ uncachedInputTokens: 60_000 }) };
+    near("long context: two short prompts in a day stay at the base rate", aggregate(short, short).buckets[0].costUsd, 0.012);
+
+    const unlisted = { model: "claude-opus-5-2", project: "/p/none", sessionId: "s-none" };
+    const mixed = { project: "/p/mixed", sessionId: "s-mixed" };
+    const flagged = aggregate(unlisted, mixed, { ...mixed, model: "claude-opus-5-2" }, { project: "/p/full", sessionId: "s-full" });
+    const flags = (rows, key) => rows.map((row) => `${row[key]}:${row.hasUnpriced}`).sort().join(" ");
+    eq("unpriced: projects flag missing prices", flags(flagged.projects, "project"), "/p/full:false /p/mixed:true /p/none:true");
+    eq("unpriced: sessions flag missing prices", flags(flagged.recentSessions, "sessionId"), "s-full:false s-mixed:true s-none:true");
+    const day = aggregate({ model: "opus", reportedCostUsd: 0.5 }, { model: "opus" }).buckets[0];
+    eq("unpriced: a day mixing reported and unpriced records stays flagged", `${day.costSource}:${day.hasUnpriced}`, "priced:true");
+  }
+
   /* ── Window helpers ────────────────────────────────────────────────────── */
 
   const window = makeUsageWindow(7, new Date("2026-08-10T04:00:00Z"), "UTC");
@@ -1176,6 +1204,37 @@ async function main() {
       check("worker: a refused scan comes back as an error, not a dead thread", failed.id === 8 && failed.ok === false && /YYYY-MM-DD/.test(failed.error));
     } finally {
       await thread.terminate();
+    }
+
+    // Electron's process.defaultApp is missing on a worker thread, so the
+    // worker cannot tell where the Pi catalog is and must be told.
+    const appDir = path.join(tmp, "worker-app");
+    const resources = path.join(appDir, "resources");
+    const catalog = path.join(resources, "app.asar", "node_modules", "@earendil-works", "pi-ai", "dist", "providers", "data");
+    const home = path.join(appDir, "home");
+    const sessions = path.join(home, "pi-agent", "sessions");
+    fs.mkdirSync(catalog, { recursive: true });
+    fs.mkdirSync(sessions, { recursive: true });
+    fs.writeFileSync(path.join(catalog, "acme.json"), JSON.stringify({ api: { "chat:roadrunner": { id: "roadrunner", cost: { input: 1000, output: 1000 } } } }));
+    const turn = JSON.parse(piMessage());
+    turn.message.model = "acme/roadrunner";
+    delete turn.message.usage.cost;
+    fs.writeFileSync(path.join(sessions, "run.jsonl"), `${piHeader}\n${JSON.stringify(turn)}\n`);
+    fs.writeFileSync(path.join(appDir, "usage-scan-worker.js"), built.outputFiles[0].text);
+    const analytics = await bundle(ANALYTICS_TS, path.join(appDir, "analytics.bundle.cjs"));
+    const environment = { CODARA_HOME_DIR: home, CLAUDE_CONFIG_DIR: path.join(appDir, "claude"), CODEX_HOME: path.join(appDir, "codex") };
+    const saved = Object.fromEntries(Object.keys(environment).map((key) => [key, process.env[key]]));
+    Object.assign(process.env, environment);
+    process.resourcesPath = resources;
+    try {
+      const summary = await analytics.readUsageSummary({ sinceDay: "2026-07-01", untilDay: "2026-07-31", timeZone: "UTC" });
+      eq("worker: prices come from the catalog the main thread located", summary.buckets.map((bucket) => `${bucket.model}:${bucket.costSource}`).join(), "acme/roadrunner:priced");
+    } finally {
+      delete process.resourcesPath;
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
     }
   }
 

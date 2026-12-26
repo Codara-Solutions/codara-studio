@@ -39,6 +39,7 @@ const {
   buildModelRows,
   buildProjectRows,
   buildProviderCards,
+  shownProviders,
   PROVIDER_ORDER,
   PROVIDER_READING_ORDER,
 } = shim.exports;
@@ -70,6 +71,7 @@ function bucket(overrides) {
     costUsd: 0,
     cacheSavingsUsd: 0,
     costSource: "priced",
+    hasUnpriced: overrides.costSource === "unpriced",
     recordCount: 1,
     sessions: 1,
     ...overrides,
@@ -260,6 +262,13 @@ check("provider cards follow the legend and carry their share", () => {
   );
   assert.equal(cards[1].source.status, "missing");
   assert.equal(cards[2].source, null);
+});
+
+check("Studio's own runs show once there are some or their history fails to read", () => {
+  const source = (status) => ({ provider: "cora", dir: "/s", status, scannedFiles: 0, skippedFiles: 0, distinctSessions: 0, message: null });
+  assert.deepEqual(shownProviders([bucket({})], [source("missing")]), ["claude", "codex"]);
+  assert.deepEqual(shownProviders([bucket({ provider: "cora" })], [source("ok")]), ["claude", "codex", "cora"]);
+  assert.deepEqual(shownProviders([], [source("error")]), ["claude", "codex", "cora"]);
 });
 
 check("a provider read from two folders sums them on its card", () => {

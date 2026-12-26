@@ -54,6 +54,8 @@ export interface UsageDayBucket {
   costUsd: number;
   cacheSavingsUsd: number;
   costSource: UsageCostSource;
+  /** Some records had no known price, so costUsd is a partial figure. */
+  hasUnpriced: boolean;
   recordCount: number;
   /** Distinct session ids that contributed to this cell. */
   sessions: number;
@@ -85,6 +87,7 @@ export interface UsageProjectRow {
   project: string;
   totals: UsageTokenTotals;
   costUsd: number;
+  hasUnpriced: boolean;
   sessions: number;
   records: number;
 }
@@ -100,6 +103,7 @@ export interface UsageSessionRow {
   lastMs: number;
   totals: UsageTokenTotals;
   costUsd: number;
+  hasUnpriced: boolean;
   records: number;
 }
 
@@ -429,6 +433,8 @@ export interface UsagePriceRate {
 export type UsagePriceLookup = (
   model: string,
   provider: UsageProviderKind,
+  /** The request's tokens: a long prompt can move the whole request to another rate. */
+  totals: UsageTokenTotals,
 ) => UsagePriceRate | null;
 
 export interface PricedUsage {
@@ -450,7 +456,7 @@ export function priceUsageRecord(
   if (reportedCostUsd !== null && Number.isFinite(reportedCostUsd)) {
     return { costUsd: reportedCostUsd, costSource: "reported" };
   }
-  const rate = lookup(model, provider);
+  const rate = lookup(model, provider, totals);
   if (rate === null) return { costUsd: 0, costSource: "unpriced" };
 
   const costUsd =
@@ -475,7 +481,7 @@ export function cacheSavingsUsd(
   model: string,
   totals: UsageTokenTotals,
 ): number {
-  const rate = lookup(model, provider);
+  const rate = lookup(model, provider, totals);
   if (rate === null) return 0;
   return (
     (totals.cachedInputTokens * (rate.input - rate.cacheRead) -
@@ -572,6 +578,7 @@ interface MutableProject {
   project: string;
   totals: UsageTokenTotals;
   costUsd: number;
+  hasUnpriced: boolean;
   records: number;
   sessions: Set<string>;
 }
@@ -584,6 +591,7 @@ interface MutableSession {
   lastMs: number;
   totals: UsageTokenTotals;
   costUsd: number;
+  hasUnpriced: boolean;
   records: number;
   modelCounts: Map<string, number>;
 }
@@ -681,6 +689,7 @@ export class UsageAggregator {
         project,
         totals: EMPTY_USAGE_TOTALS,
         costUsd: 0,
+        hasUnpriced: false,
         records: 0,
         sessions: new Set<string>(),
       };
@@ -688,6 +697,7 @@ export class UsageAggregator {
     }
     projectRow.totals = addUsageTotals(projectRow.totals, record.totals);
     projectRow.costUsd += priced.costUsd;
+    if (priced.costSource === "unpriced") projectRow.hasUnpriced = true;
     projectRow.records += 1;
     if (record.sessionId.length > 0) projectRow.sessions.add(record.sessionId);
 
@@ -703,6 +713,7 @@ export class UsageAggregator {
           lastMs: record.timestampMs,
           totals: EMPTY_USAGE_TOTALS,
           costUsd: 0,
+          hasUnpriced: false,
           records: 0,
           modelCounts: new Map(),
         };
@@ -713,6 +724,7 @@ export class UsageAggregator {
       session.lastMs = Math.max(session.lastMs, record.timestampMs);
       session.totals = addUsageTotals(session.totals, record.totals);
       session.costUsd += priced.costUsd;
+      if (priced.costSource === "unpriced") session.hasUnpriced = true;
       session.records += 1;
       session.modelCounts.set(record.model, (session.modelCounts.get(record.model) ?? 0) + 1);
     }
@@ -726,6 +738,7 @@ export class UsageAggregator {
         project: row.project,
         totals: row.totals,
         costUsd: row.costUsd,
+        hasUnpriced: row.hasUnpriced,
         sessions: row.sessions.size,
         records: row.records,
       }))
@@ -756,6 +769,7 @@ export class UsageAggregator {
           lastMs: session.lastMs,
           totals: session.totals,
           costUsd: session.costUsd,
+          hasUnpriced: session.hasUnpriced,
           records: session.records,
         };
       });
@@ -769,6 +783,7 @@ export class UsageAggregator {
         costUsd: bucket.costUsd,
         cacheSavingsUsd: bucket.cacheSavingsUsd,
         costSource: resolveCostSource(bucket),
+        hasUnpriced: bucket.unpricedRecords > 0,
         recordCount: bucket.records,
         sessions: bucket.sessions.size,
       });

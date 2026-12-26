@@ -37,14 +37,14 @@ import {
   spansYears,
 } from "./usage-format";
 import {
-  PROVIDER_ORDER as STACK_ORDER,
-  PROVIDER_READING_ORDER as READING_ORDER,
+  PROVIDER_ORDER,
   buildDailyTotals,
   buildModelRows,
   buildProjectRows,
   buildProviderCards,
   busiestDay,
   intensityColumns,
+  shownProviders,
   summarizeBuckets,
   type DayTotals,
   type ModelRow,
@@ -55,21 +55,6 @@ import {
 
 // The Usage page: local agent usage and estimated cost.
 // The scan lives in the main process; this file is display only.
-
-// Older main processes can still return retired internal runs.
-const PROVIDER_ORDER = STACK_ORDER.filter(agent => agent !== "cora");
-const PROVIDER_READING_ORDER = READING_ORDER.filter(agent => agent !== "cora");
-
-function currentAgents(summary: UsageSummary): UsageSummary {
-  const active = (row: { provider: UsageProviderKind }) => row.provider !== "cora";
-  return {
-    ...summary,
-    buckets: summary.buckets.filter(active),
-    projects: summary.projects.filter(active),
-    recentSessions: summary.recentSessions.filter(active),
-    sources: summary.sources.filter(active),
-  };
-}
 
 const WINDOW_OPTIONS: ReadonlyArray<{ days: number; label: string }> = [
   { days: 7, label: "7d" },
@@ -273,7 +258,7 @@ export default function UsagePage({
       setLoading(true);
       setError(null);
       try {
-        const next = currentAgents(await window.spark.usageAnalytics.summary(input));
+        const next = await window.spark.usageAnalytics.summary(input);
         if (requestRef.current !== request) return;
         summaryCache.set(key, { fetchedAtMs: Date.now(), summary: next });
         setSummary(next);
@@ -344,9 +329,11 @@ export default function UsagePage({
     () => daily.filter((day) => day.tokens > 0).reverse(),
     [daily],
   );
+  const providers = useMemo(() => shownProviders(buckets, summary?.sources ?? []), [buckets, summary]);
   const providerCards = useMemo(
-    () => buildProviderCards(buckets, summary?.sources ?? [], totals.tokens).filter(card => card.provider !== "cora"),
-    [buckets, summary, totals.tokens],
+    () => buildProviderCards(buckets, summary?.sources ?? [], totals.tokens)
+      .filter((card) => providers.includes(card.provider)),
+    [buckets, summary, totals.tokens, providers],
   );
   const intensityDays = useMemo(() => daily.slice(-INTENSITY_DAYS), [daily]);
   const recentShown = summary?.recentSessions.slice(0, RECENT_SESSIONS_SHOWN) ?? [];
@@ -520,6 +507,7 @@ export default function UsagePage({
                   ) : (
                     <DayTable
                       rows={dayRows}
+                      providers={providers}
                       withYear={spansYears(shownSince, shownUntil)}
                     />
                   )}
@@ -564,7 +552,7 @@ export default function UsagePage({
             )}
             <details className="usage-fold" open={totals.records === 0 || summary.sources.some(source => source.status === "error")}>
               <summary>Local sources</summary>
-              <SourcesFooter summary={summary} />
+              <SourcesFooter summary={summary} providers={providers} />
             </details>
           </div>
         )}
@@ -1429,7 +1417,7 @@ function ProjectTable({ rows }: { rows: ProjectRow[] }) {
               <td style={NUM_CELL}>{formatCount(row.records)}</td>
               <td style={NUM_CELL}>{formatTokens(row.tokens)}</td>
               <td style={{ ...NUM_CELL, color: "var(--ink)" }}>
-                {costText(row.costUsd, "hasUnpriced" in row && row.hasUnpriced === true)}
+                {costText(row.costUsd, row.hasUnpriced)}
               </td>
             </tr>
           ))}
@@ -1441,9 +1429,11 @@ function ProjectTable({ rows }: { rows: ProjectRow[] }) {
 
 function DayTable({
   rows,
+  providers,
   withYear,
 }: {
   rows: DayTotals[];
+  providers: UsageProviderKind[];
   withYear: boolean;
 }) {
   if (rows.length === 0) return <EmptyRow />;
@@ -1453,7 +1443,7 @@ function DayTable({
         <thead>
           <tr>
             <th style={HEAD_CELL}>Day</th>
-            {PROVIDER_READING_ORDER.map((provider) => (
+            {providers.map((provider) => (
               <th key={provider} style={{ ...HEAD_CELL, textAlign: "right" }}>
                 {PROVIDER_LABEL[provider]}
               </th>
@@ -1468,13 +1458,13 @@ function DayTable({
               <td style={{ ...CELL, ...MONO }}>
                 {formatDayShort(row.day, withYear)}
               </td>
-              {PROVIDER_READING_ORDER.map((provider) => (
+              {providers.map((provider) => (
                 <td key={provider} style={NUM_CELL}>
                   {row.byProvider.has(provider) ? costText(row.byProvider.get(provider)!.costUsd, row.byProvider.get(provider)!.hasUnpriced) : "—"}
                 </td>
               ))}
               <td style={{ ...NUM_CELL, color: "var(--ink)" }}>
-                {costText(row.costUsd, "hasUnpriced" in row && row.hasUnpriced === true)}
+                {costText(row.costUsd, row.hasUnpriced)}
               </td>
               <td style={NUM_CELL}>{formatTokens(row.tokens)}</td>
             </tr>
@@ -1540,7 +1530,7 @@ function SessionsTable({ rows }: { rows: UsageSessionRow[] }) {
                 )}
               </td>
               <td style={{ ...NUM_CELL, color: "var(--ink)" }}>
-                {costText(row.costUsd, "hasUnpriced" in row && row.hasUnpriced === true)}
+                {costText(row.costUsd, row.hasUnpriced)}
               </td>
             </tr>
           ))}
@@ -1573,11 +1563,11 @@ const SOURCE_DOT: Record<string, string> = {
   error: "var(--danger)",
 };
 
-function SourcesFooter({ summary }: { summary: UsageSummary }) {
+function SourcesFooter({ summary, providers }: { summary: UsageSummary; providers: UsageProviderKind[] }) {
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: 7 }}>
       <span style={LABEL}>Sources</span>
-      {summary.sources.map((source) => (
+      {summary.sources.filter((source) => providers.includes(source.provider)).map((source) => (
         <div
           key={`${source.provider}:${source.dir}`}
           style={{

@@ -15,6 +15,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { codaraHome } from "./codara-home";
+import { priceCatalogRoots } from "./model-prices";
 import { codexTranscriptRoots, scanUsage, type UsageScanRequest, type UsageScanRoot } from "./usage-scan";
 import type {
   ForecastScan,
@@ -111,7 +112,7 @@ function settleAll(err: Error): void {
 }
 
 function startWorker(code: string): Worker {
-  const thread = new Worker(code, { eval: true });
+  const thread = new Worker(code, { eval: true, workerData: { priceCatalogRoots: priceCatalogRoots() } });
   thread.unref();
   thread.on("message", (reply: UsageScanReply) => {
     const scan = pending.get(reply.id);

@@ -132,6 +132,45 @@ test("the usage page explains an empty window and reports a year's figures", asy
   }
 });
 
+test("Studio's own runs count on the usage page", async () => {
+  test.setTimeout(90_000);
+  const fixture = await prepareFixture();
+  let app: ElectronApplication | null = null;
+  try {
+    await seedStudioRun(fixture.userDataDir);
+    app = await launch(fixture);
+    const page = await app.firstWindow();
+    await page.waitForLoadState("domcontentloaded");
+    await openUsage(page);
+
+    // The default window holds only the Studio run, at its reported cost.
+    await expect(page.locator('[data-usage-stat="API equivalent"]')).toContainText("$1.25", { timeout: 30_000 });
+    await expect(page.locator('[data-usage-stat="Total tokens"]')).toContainText("1.50K");
+    await expect(page.locator(".usage-agents tr").filter({ hasText: "Studio runs" })).toContainText("$1.25");
+  } finally {
+    await app?.close().catch(() => undefined);
+    await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
+async function seedStudioRun(homeDir: string): Promise<void> {
+  const sessionsDir = join(homeDir, "pi-agent", "sessions");
+  await mkdir(sessionsDir, { recursive: true });
+  const lines = [
+    { type: "session", id: "run-usage-page", cwd: homeDir },
+    {
+      type: "message",
+      timestamp: new Date().toISOString(),
+      message: {
+        role: "assistant",
+        model: "claude-opus-5",
+        usage: { input: 1_000, output: 500, cacheRead: 0, cacheWrite: 0, totalTokens: 1_500, cost: { total: 1.25 } },
+      },
+    },
+  ];
+  await writeFile(join(sessionsDir, "run-usage-page.jsonl"), `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`, "utf8");
+}
+
 async function openUsage(page: Page): Promise<void> {
   await page.keyboard.press("Control+Shift+U");
   const opened = await page
