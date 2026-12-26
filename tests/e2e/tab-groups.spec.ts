@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { APP_THEME_IDS } from "../../src/shared/types";
 import { dispatchDrag, settle, waitForStableLayout } from "./drag";
 import { mcpToolInPane, runInPane } from "./in-pane-mcp";
+import { takeScreenshot } from "./screenshot";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
@@ -315,7 +316,7 @@ test("tab search reaches an offscreen local page and stays inside a narrow windo
     await expect(tabs).toHaveCount(names.length + 1);
     await tabs.filter({ hasText: "Release notes.html" }).click();
     await page.mouse.move(10, 200);
-    if (process.env.CODARA_PROOF_DIR) await page.locator(".spark-tabbar").screenshot({
+    if (process.env.CODARA_PROOF_DIR) await takeScreenshot(page.locator(".spark-tabbar"), {
       path: join(process.env.CODARA_PROOF_DIR, "busy.png"), animations: "disabled",
     });
     await page.setViewportSize({ width: 510, height: 380 });
@@ -418,7 +419,7 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
           idle !== color(".spark-tab--active");
       }), { message: theme + " keeps each tab distinct inside the group" }).toBe(true);
       await checkLine();
-      if (process.env.CODARA_PROOF_DIR) await page.locator(".spark-tabbar").screenshot({
+      if (process.env.CODARA_PROOF_DIR) await takeScreenshot(page.locator(".spark-tabbar"), {
         path: join(process.env.CODARA_PROOF_DIR, "tabs-" + theme + ".png"), animations: "disabled",
       });
     }
@@ -429,7 +430,7 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
       await expect(page.locator(tab(id))).toHaveAttribute("aria-selected", "true");
       await page.mouse.move(4, 4);
       await checkLine();
-      if (process.env.CODARA_PROOF_DIR) await page.locator(".spark-tabbar").screenshot({
+      if (process.env.CODARA_PROOF_DIR) await takeScreenshot(page.locator(".spark-tabbar"), {
         path: join(process.env.CODARA_PROOF_DIR, "selected-" + position + ".png"), animations: "disabled",
       });
     }
@@ -471,7 +472,7 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
     await input.fill("CODE REVIEW");
     await expect(page.locator(".tab-search [role=option]")).toHaveCount(3);
     await input.press("ArrowDown");
-    if (process.env.CODARA_PROOF_DIR) await page.locator(".tab-search").screenshot({
+    if (process.env.CODARA_PROOF_DIR) await takeScreenshot(page.locator(".tab-search"), {
       path: join(process.env.CODARA_PROOF_DIR, "search.png"),
     });
     await input.press("Enter");
@@ -576,7 +577,7 @@ test("a group's only tab keeps its group when dropped in the group, and leaves i
       await expect(page.locator(tab(p2)), step).toHaveAttribute("data-tab-group", solo);
       expect(await stripIds(page), step).toEqual(order);
     };
-    await testInfo.attach("solo-group-before-drag", { body: await page.screenshot(), contentType: "image/png" });
+    await testInfo.attach("solo-group-before-drag", { body: await takeScreenshot(page), contentType: "image/png" });
 
     // Points measured before the gesture, where a real pointer stays while the
     // preview slides the chip and tabs away from under it.
@@ -589,10 +590,10 @@ test("a group's only tab keeps its group when dropped in the group, and leaves i
     const release = await dispatchDrag(page, tab(p2), await pointOn(chip, 0.2), { hold: true });
     await expect(page.locator(".spark-tab-reorder-ghost--visible")).toHaveCount(0);
     expect(await page.$eval(chip, (node) => (node as HTMLElement).style.transform)).toBe("");
-    await testInfo.attach("solo-tab-held-over-its-chip", { body: await page.screenshot(), contentType: "image/png" });
+    await testInfo.attach("solo-tab-held-over-its-chip", { body: await takeScreenshot(page), contentType: "image/png" });
     await release();
     await expectStillGrouped("dropped on the left half of its own chip");
-    await testInfo.attach("solo-group-after-drop-on-chip", { body: await page.screenshot(), contentType: "image/png" });
+    await testInfo.attach("solo-group-after-drop-on-chip", { body: await takeScreenshot(page), contentType: "image/png" });
 
     await dispatchDrag(page, tab(p2), await pointOn(chip, 0, -6));
     await expectStillGrouped("dropped in the gap before its chip");

@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { takeScreenshot } from "./screenshot";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
@@ -197,11 +198,11 @@ test("a PDF and a Markdown file show in the browser by link, URL and path", asyn
       await address.press("Enter");
       await (kind === "pdf" ? expectPdf(url) : expectMarkdown(url));
     }
-    await page.screenshot({ path: test.info().outputPath("typed-markdown.png") });
+    await takeScreenshot(page, { path: test.info().outputPath("typed-markdown.png") });
     await address.fill(join(spaced, "my report.pdf"));
     await address.press("Enter");
     await expectPdf(fileUrl(join(spaced, "my report.pdf")));
-    await page.screenshot({ path: test.info().outputPath("typed-pdf-path.png") });
+    await takeScreenshot(page, { path: test.info().outputPath("typed-pdf-path.png") });
 
     // Something the browser cannot load says so instead of loading nothing.
     await address.fill("99999");

@@ -5,6 +5,7 @@ import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
+import { takeScreenshot } from "./screenshot";
 
 const execFileAsync = promisify(execFile);
 
@@ -128,7 +129,7 @@ test("a failing check reaches the agent on its branch once it is free, and the r
 async function shot(page: Page, name: string): Promise<void> {
   const dir = process.env.PR_WATCH_SHOTS;
   const path = dir ? join(dir, `${name}.png`) : test.info().outputPath(`${name}.png`);
-  await page.locator('[data-workspace-id="ws-wt"]').screenshot({ path });
+  await takeScreenshot(page.locator('[data-workspace-id="ws-wt"]'), { path });
   await test.info().attach(name, { path, contentType: "image/png" });
 }
 

@@ -3,6 +3,7 @@ import { _electron as electron } from "playwright";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 // A Mermaid diagram with a KaTeX formula in a node label renders in the
 // Markdown preview. Mermaid ships the KaTeX it renders formulas with, so a
@@ -108,7 +109,7 @@ test("the markdown preview renders mermaid math, relative images and data images
     await expect(page.locator('img[alt="Invalid image"]')).not.toHaveAttribute("src");
 
     const shot = testInfo.outputPath("mermaid-math.png");
-    await page.screenshot({ path: shot });
+    await takeScreenshot(page, { path: shot });
     await testInfo.attach("mermaid-math", { path: shot, contentType: "image/png" });
   } finally {
     await Promise.all([app?.close(), server.close()]);

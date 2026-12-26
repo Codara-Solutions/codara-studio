@@ -3,6 +3,7 @@ import { _electron as electron } from "playwright";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
@@ -57,7 +58,7 @@ test("whiteboard review requires current rendered evidence and survives reload",
         return rect.left >= canvas.left && rect.right <= canvas.right && rect.top >= canvas.top && rect.bottom <= canvas.bottom;
       });
     })).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath("whiteboard-ui.png") });
+    await takeScreenshot(page, { path: testInfo.outputPath("whiteboard-ui.png") });
     await page.reload();
     expect((await request("get", { runId })).whiteboard.review.revision).toBe(2);
     await page.evaluate(async (runId) => {

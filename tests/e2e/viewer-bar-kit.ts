@@ -3,6 +3,7 @@ import { _electron as electron } from "playwright";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 // What the viewer bar specs share: a Studio on a folder of files, the bar and
 // its View menu, the screenshots (VIEWER_BAR_SHOTS), full screen, and a hidden
@@ -157,15 +158,15 @@ export async function shots(page: Page, name: string, sub?: string) {
   await eachLook(page, async (folder, look) => {
     await page.waitForTimeout(300);
     await page.mouse.move(0, 0);
-    await page.screenshot({ path: join(folder, `${name}-${look}-bar.png`) });
+    await takeScreenshot(page, { path: join(folder, `${name}-${look}-bar.png`) });
     await b.open();
     await page.waitForTimeout(150);
-    await page.screenshot({ path: join(folder, `${name}-${look}-menu.png`) });
+    await takeScreenshot(page, { path: join(folder, `${name}-${look}-menu.png`) });
     if (sub) {
       await b.row(new RegExp(`^${sub}, `)).click();
       await expect(b.sub(sub)).toBeVisible();
       await page.waitForTimeout(150);
-      await page.screenshot({ path: join(folder, `${name}-${look}-${sub.toLowerCase()}.png`) });
+      await takeScreenshot(page, { path: join(folder, `${name}-${look}-${sub.toLowerCase()}.png`) });
     }
     await b.close();
   });

@@ -3,6 +3,7 @@ import { _electron as electron } from "playwright";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 type FixtureProfile = {
   id: string;
@@ -158,14 +159,14 @@ test("accounts switch in one click, offer the System login, and remove for good"
     // The System login is one line until the user adds it.
     const offer = dialog.getByRole("group", { name: "Claude Code login on this computer" });
     await expect(offer.getByText("Claude Code on this computer is signed in as me@example.com.")).toBeVisible();
-    await page.screenshot({ path: testInfo.outputPath("accounts-offer.png") });
+    await takeScreenshot(page, { path: testInfo.outputPath("accounts-offer.png") });
     await offer.getByRole("button", { name: "Use in Codara", exact: true }).click();
     const system = row("Your Claude Code login");
     await expect(system.getByText("Signed in", { exact: true })).toBeVisible();
     await expect(system.getByText("Studio isn't connected.")).toBeVisible();
     await expect(system.getByRole("button", { name: "Connect Studio", exact: true })).toBeVisible();
     await expect(offer).toHaveCount(0);
-    await page.screenshot({ path: testInfo.outputPath("accounts-system-row.png") });
+    await takeScreenshot(page, { path: testInfo.outputPath("accounts-system-row.png") });
     await system.getByRole("button", { name: "Switch to this account", exact: true }).click();
     await expect.poll(() => app.evaluate(() => (globalThis as FixtureGlobal).accountFixture.defaults.anthropic)).toBe("claude-system");
 
@@ -178,7 +179,7 @@ test("accounts switch in one click, offer the System login, and remove for good"
     await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
     const confirm = row("codex@example.com").getByRole("alertdialog");
     await expect(confirm).toContainText("Remove \"Codex Main\"? Codara deletes this sign-in from its own folder. Your Codex login outside Codara is not affected. This can't be undone; to use it again, add it again.");
-    await page.screenshot({ path: testInfo.outputPath("accounts-remove-confirm.png") });
+    await takeScreenshot(page, { path: testInfo.outputPath("accounts-remove-confirm.png") });
     await confirm.getByRole("button", { name: "Remove", exact: true }).click();
     await expect(dialog.getByText("Codex Main", { exact: true })).toHaveCount(0);
     await app.evaluate(({ BrowserWindow }) => {

@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { bar, clipboardText, eachLook, SHOTS, studio, type Studio } from "./viewer-bar-kit";
+import { takeScreenshot } from "./screenshot";
 
 // A slides tab's own View menu rows in the built app. Whole slide is the
 // zoom's Whole page, as in a PDF: the chip shows its level, a zoom step
@@ -79,7 +80,7 @@ async function shots(page: Page, name: string, draw: () => Promise<void>, undo?:
       await page.mouse.move(700, height - 6);
       await draw();
       await page.waitForTimeout(200);
-      await page.screenshot({ path: join(folder, `slides-${name}-${look}.png`) });
+      await takeScreenshot(page, { path: join(folder, `slides-${name}-${look}.png`) });
       await undo?.();
     },
     height,
@@ -138,7 +139,7 @@ test("Slides: Whole slide and Copy text, kept through a workspace and a tab swit
     await expect(d.chip).toHaveText("100%");
     if (SHOTS) {
       await page.mouse.move(700, 554);
-      await page.screenshot({ path: join(SHOTS, "slides-width-only-dark-default.png") });
+      await takeScreenshot(page, { path: join(SHOTS, "slides-width-only-dark-default.png") });
     }
     await d.field.click();
     await page.keyboard.type("3");

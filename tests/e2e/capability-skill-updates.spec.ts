@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { takeScreenshot } from "./screenshot";
 
 // A skill imported from git in the Capability Center shows where it came
 // from, flags an update once its folder changes upstream, updates in one
@@ -137,7 +138,7 @@ test("a git skill shows its origin, updates and rolls back; plugin skills are li
     await dialog.getByRole("button", { name: "Check for updates" }).click();
     await expect(dialog.getByText("Update available", { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(footer).toContainText("1 skill has an update.");
-    await page.screenshot({ path: testInfo.outputPath("update-available.png") });
+    await takeScreenshot(page, { path: testInfo.outputPath("update-available.png") });
 
     // ── Update in one click ───────────────────────────────────────────────
     await dialog.getByRole("button", { name: "Update release-notes" }).click();
@@ -145,7 +146,7 @@ test("a git skill shows its origin, updates and rolls back; plugin skills are li
     expect(await readFile(skillFile, "utf8")).toContain("Version two.");
     await expect(dialog.getByText("Up to date", { exact: true })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Roll back release-notes" })).toBeVisible();
-    await page.screenshot({ path: testInfo.outputPath("updated.png") });
+    await takeScreenshot(page, { path: testInfo.outputPath("updated.png") });
 
     // ── Roll back in one click ────────────────────────────────────────────
     await dialog.getByRole("button", { name: "Roll back release-notes" }).click();
@@ -153,7 +154,7 @@ test("a git skill shows its origin, updates and rolls back; plugin skills are li
     expect(await readFile(skillFile, "utf8")).toContain("Version one.");
     await expect(dialog.getByText("Update available", { exact: true })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Roll back release-notes" })).toHaveCount(0);
-    await page.screenshot({ path: testInfo.outputPath("rolled-back.png") });
+    await takeScreenshot(page, { path: testInfo.outputPath("rolled-back.png") });
 
     // ── The record lives in Codara's folder; no CLI folder was written ────
     expect((await readdir(join(home, "skill-origins", "receipts"))).length).toBe(1);

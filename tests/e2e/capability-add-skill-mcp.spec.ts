@@ -3,6 +3,7 @@ import { _electron as electron } from "playwright";
 import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 // Adding a skill and an MCP server from the Capability Center writes only to
 // Codara's own home: the skill to <home>/skills, the server to
@@ -88,7 +89,7 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     await dialog.getByLabel("Skill name").fill("ticket-triage");
     await dialog.getByLabel("Skill description").fill("Use when sorting new support tickets by urgency.");
     await dialog.getByLabel("Skill instructions").fill("# Ticket triage\n\n1. Read the ticket.\n2. Label it.");
-    await page.screenshot({ path: testInfo.outputPath("add-skill-form.png") });
+    await takeScreenshot(page, { path: testInfo.outputPath("add-skill-form.png") });
     await footer.getByRole("button", { name: "Add skill" }).click();
     await expect(dialog.getByText("ticket-triage", { exact: true }).first()).toBeVisible();
     await expect(dialog.getByRole("switch", { name: "Let legacy jobs use ticket-triage" })).toHaveCount(0);
@@ -106,7 +107,7 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     await dialog.getByRole("button", { name: "Test connection" }).click();
     await expect(dialog.getByText("lookup_ticket", { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(dialog.getByText("close_ticket", { exact: true })).toBeVisible();
-    await page.screenshot({ path: testInfo.outputPath("add-server-tested.png") });
+    await takeScreenshot(page, { path: testInfo.outputPath("add-server-tested.png") });
     await footer.getByRole("button", { name: "Add server" }).click();
 
     const showActions = (name: string) => dialog.getByRole("button", { name: `Actions for ${name}`, exact: true }).click();
@@ -121,7 +122,7 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     // The test from the list starts the saved server and lists its tools too.
     await dialog.getByRole("button", { name: "Test the connection to tickets" }).click();
     await expect(dialog.getByText("lookup_ticket", { exact: true })).toBeVisible({ timeout: 30_000 });
-    await page.screenshot({ path: testInfo.outputPath("server-added.png") });
+    await takeScreenshot(page, { path: testInfo.outputPath("server-added.png") });
 
     // ── Nothing reached a CLI's config ────────────────────────────────────
     // The app's own boot work may create CLI folders in HOME; none of them
@@ -180,12 +181,12 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     await dialog.getByRole("button", { name: "Edit desk" }).click();
     await expect(dialog.getByText("Saving keeps these other settings: timeout.", { exact: true })).toBeVisible();
     await dialog.getByPlaceholder("my-server").fill("help-desk");
-    await page.screenshot({ path: testInfo.outputPath("omp-edit-form.png") });
+    await takeScreenshot(page, { path: testInfo.outputPath("omp-edit-form.png") });
     await footer.getByRole("button", { name: /^Save/ }).click();
     await showActions("help-desk");
     await expect(dialog.getByRole("button", { name: "Edit help-desk" })).toBeVisible();
     expect((await ompServers())["help-desk"]).toEqual({ type: "stdio", command: process.execPath, args: [fixture], timeout: 4321 });
-    await page.screenshot({ path: testInfo.outputPath("omp-listed.png") });
+    await takeScreenshot(page, { path: testInfo.outputPath("omp-listed.png") });
     const remove = dialog.getByRole("button", { name: "Remove help-desk" });
     await remove.click();
     await remove.click();

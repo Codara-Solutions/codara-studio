@@ -4,6 +4,7 @@ import { appendFile, chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename,
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
@@ -469,7 +470,7 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await expect(task).toContainText("Running · Start preview server");
     await page.mouse.move(1, 1);
     const shot = async (name: string) => {
-      if (SHOTS) await chat.screenshot({ path: join(SHOTS, SET + "-" + name + ".png"), scale: "css" });
+      if (SHOTS) await takeScreenshot(chat, { path: join(SHOTS, SET + "-" + name + ".png"), scale: "css" });
     };
     await expect(steps.locator(".chat-work-heading")).not.toContainText("for 0s");
     await shot("work");
@@ -481,9 +482,9 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await task.getByText("Stop", { exact: true }).click();
     await expect(task).toBeHidden();
     await expect(composer).toHaveValue("Save this draft");
-    await chat.screenshot({ path: join(project, "with-draft.png"), scale: "css" });
+    await takeScreenshot(chat, { path: join(project, "with-draft.png"), scale: "css" });
     await composer.fill("");
-    await chat.screenshot({ path: join(project, "empty.png"), scale: "css" });
+    await takeScreenshot(chat, { path: join(project, "empty.png"), scale: "css" });
     await writeFile(join(project, "before.md"), "Draft lost");
     await writeFile(join(project, "after.md"), "Draft retained");
     const preview = "https://preview.example.org/";
@@ -506,7 +507,7 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await expect(steps.locator(".chat-turn-time")).toHaveCount(1);
     await expect(chat.getByText("Waiting for the turn to finish.")).toBeHidden();
     await expect(files).toBeVisible();
-    if (SHOTS) await chat.screenshot({ path: join(SHOTS, "reader-reply.png"), scale: "css" });
+    if (SHOTS) await takeScreenshot(chat, { path: join(SHOTS, "reader-reply.png"), scale: "css" });
     const linkMenu = page.getByRole("menu", { name: "Link actions" });
     const chatLink = chat.getByRole("link", { name: "Preview", exact: true });
     await chatLink.click();
@@ -520,15 +521,15 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await shot("reply");
     await composer.fill("Preserve my note.");
     await expect(page.getByTestId("catch-up-panel").getByRole("button", { name: /images?|reports?/ })).toBeVisible();
-    if (SHOTS) await page.screenshot({ path: join(SHOTS, SET + "-session.png"), scale: "css" });
+    if (SHOTS) await takeScreenshot(page, { path: join(SHOTS, SET + "-session.png"), scale: "css" });
     await files.getByRole("button", { name: /images?|reports?/ }).click();
     const results = page.getByRole("dialog", { name: "Results" });
     await expect(results).toContainText("Keep my draft");
     await expect(results.locator("img")).toHaveCount(2);
-    if (SHOTS) await page.screenshot({ path: join(SHOTS, SET + "-results.png"), scale: "css" });
+    if (SHOTS) await takeScreenshot(page, { path: join(SHOTS, SET + "-results.png"), scale: "css" });
     await results.locator("article", { hasText: preview }).getByRole("button", { name: "Open" }).click();
     await expect(linkMenu.getByRole("menuitem", { name: "Open in Codara browser" })).toBeFocused();
-    if (SHOTS) await page.screenshot({ path: join(SHOTS, SET + "-link-menu.png"), scale: "css" });
+    if (SHOTS) await takeScreenshot(page, { path: join(SHOTS, SET + "-link-menu.png"), scale: "css" });
     await page.keyboard.press("Escape");
     await expect(linkMenu).toBeHidden();
     expect(await opened()).toEqual([preview]);
@@ -538,7 +539,7 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await results.getByRole("button", { name: "Compare images" }).click();
     await expect.poll(() => results.locator("img").evaluateAll(nodes =>
       nodes.filter(node => node instanceof HTMLImageElement && node.naturalWidth > 0).length)).toBe(2);
-    if (SHOTS) await page.screenshot({ path: join(SHOTS, SET + "-compare.png"), scale: "css" });
+    if (SHOTS) await takeScreenshot(page, { path: join(SHOTS, SET + "-compare.png"), scale: "css" });
     await page.keyboard.press("Escape");
     await expect(results).toBeHidden();
     await expect(composer).toHaveValue("Preserve my note.");
@@ -560,7 +561,7 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     const capture = async (label: string) => {
       if (!SHOTS) return;
       await page.mouse.move(1, 1);
-      await page.screenshot({ path: join(SHOTS, SET + "-" + label + ".png"), scale: "css" });
+      await takeScreenshot(page, { path: join(SHOTS, SET + "-" + label + ".png"), scale: "css" });
     };
     await capture("diff");
     const github = diff.getByRole("button", { name: "GitHub PR" });
@@ -670,7 +671,7 @@ test("Chat groups private commands, shows context compaction and opens distinct 
     await expect(work.locator(".chat-work-heading")).toContainText("Compacting context");
     await expect(work).not.toContainText("private");
     await page.mouse.move(1, 1);
-    if (SHOTS) await chat.screenshot({ path: join(SHOTS, "compacting.png"), scale: "css" });
+    if (SHOTS) await takeScreenshot(chat, { path: join(SHOTS, "compacting.png"), scale: "css" });
     await append([
       { type: "system", subtype: "compact_boundary", content: "private summary" },
       ...command("d", "cd /tmp/fake-home/projects/studio/fixtures/long-command-output && npm test -- chat",
@@ -696,13 +697,13 @@ test("Chat groups private commands, shows context compaction and opens distinct 
     await commandRow.click();
     await expect(work.locator("pre")).toHaveText(["1 chat test failed"]);
     await expect(work).not.toContainText("private");
-    if (SHOTS) await chat.screenshot({ path: join(SHOTS, "activity.png"), scale: "css" });
+    if (SHOTS) await takeScreenshot(chat, { path: join(SHOTS, "activity.png"), scale: "css" });
     await chat.evaluate(el => { el.style.width = "280px"; });
     await expect(work.getByText("Review changes")).toBeVisible();
     expect(await work.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await checkStatus();
     expect(await commandRow.locator(".chat-step-text").evaluate(el => el.clientWidth)).toBeGreaterThan(200);
-    if (SHOTS) await chat.screenshot({ path: join(SHOTS, "narrow-activity.png"), scale: "css" });
+    if (SHOTS) await takeScreenshot(chat, { path: join(SHOTS, "narrow-activity.png"), scale: "css" });
     await commandRow.click();
     await checkStatus();
     await chat.evaluate(el => { el.style.width = ""; });
@@ -724,7 +725,7 @@ test("Chat groups private commands, shows context compaction and opens distinct 
     const summary = work.locator("summary");
     expect(await summary.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await expect(summary.locator(".chat-step-error")).toBeVisible();
-    if (SHOTS) await chat.screenshot({ path: join(SHOTS, "reader-narrow.png"), scale: "css" });
+    if (SHOTS) await takeScreenshot(chat, { path: join(SHOTS, "reader-narrow.png"), scale: "css" });
   } finally {
     await app.close();
     await rm(root, { recursive: true, force: true });
@@ -819,7 +820,7 @@ test("Chat attaches, previews and sends pictures without touching the terminal d
     await expect(page.locator(".spark-pane-agent-status:visible")).toHaveCount(0);
     await expect(page.getByTestId("catch-up-running")).toContainText("Nothing running");
     await expect(page.locator(".pane-chat-tools [aria-label='Terminal']:visible")).toBeVisible();
-    if (SHOTS) await page.screenshot({ path: join(SHOTS, "images.png") });
+    if (SHOTS) await takeScreenshot(page, { path: join(SHOTS, "images.png") });
     await composer.press("Enter");
     await expect.poll(received).toContain("The launcher is here.");
     const sent = await received();
@@ -833,7 +834,7 @@ test("Chat attaches, previews and sends pictures without touching the terminal d
     const sentImages = page.locator("article[aria-label=You]").getByRole("group", { name: "Sent images" });
     await expect(sentImages).toBeVisible();
     await expect(sentImages.locator(".pane-picture-index")).toHaveText(["#1", "#2", "#3"]);
-    if (SHOTS) await page.screenshot({ path: join(SHOTS, "sent.png") });
+    if (SHOTS) await takeScreenshot(page, { path: join(SHOTS, "sent.png") });
     await expect(page.locator(".pane-chat-prompt")).toHaveCount(1);
   } finally {
     await app.close();
@@ -872,7 +873,7 @@ test("Chat chooses a model and effort for this session only", async () => {
     await page.keyboard.press("Enter");
     await expect(sonnet).toHaveAttribute("aria-pressed", "true");
     await dialog.getByRole("button", { name: "high", exact: true }).click();
-    if (SHOTS) await page.screenshot({ path: join(SHOTS, "model.png") });
+    if (SHOTS) await takeScreenshot(page, { path: join(SHOTS, "model.png") });
     await dialog.getByRole("button", { name: "Apply" }).click();
     await expect(model).toContainText("Sonnet 5.5");
     await expect(model).toContainText("high");
@@ -924,7 +925,7 @@ test("Chat suggests commands and project files during a turn without sending or 
     await composer.pressSequentially("@docs/rel");
     const list = pane.getByRole("listbox", { name: "Project files" });
     await expect(list.getByRole("option", { selected: true })).toContainText("Release notes.md");
-    if (SHOTS) await pane.locator(".pane-chat").screenshot({ path: join(SHOTS, "working-files.png") });
+    if (SHOTS) await takeScreenshot(pane.locator(".pane-chat"), { path: join(SHOTS, "working-files.png") });
     await composer.press("Tab");
     await expect(composer).toHaveValue('Look at @"docs/Release notes.md" next');
     await composer.pressSequentially(" and @read");
@@ -974,7 +975,7 @@ test("Chat slash commands open the same Terminal and keep an unrelated draft", a
     await composer.fill("Preserve this draft");
     await page.getByRole("button", { name: "Slash commands" }).click();
     await expect(list.getByRole("option", { selected: true })).toContainText("/model");
-    if (SHOTS) await page.locator(".pane-chat:visible").screenshot({ path: join(SHOTS, "slash-commands.png") });
+    if (SHOTS) await takeScreenshot(page.locator(".pane-chat:visible"), { path: join(SHOTS, "slash-commands.png") });
     await composer.press("ArrowDown");
     await expect(list.getByRole("option", { selected: true })).toContainText("/effort");
     await composer.press("End");
@@ -1117,7 +1118,7 @@ test("Chat keeps its draft across view switches and shares the session transcrip
     expect(terminal.y + terminal.height).toBeLessThanOrEqual(frame.y + frame.height);
     if (SHOTS) {
       await mkdir(SHOTS, { recursive: true });
-      await pane.screenshot({ path: join(SHOTS, `${SET}-floating-controls.png`) });
+      await takeScreenshot(pane, { path: join(SHOTS, `${SET}-floating-controls.png`) });
     }
     await add.hover();
     await expect(toolbar).toHaveCSS("opacity", "1");
@@ -1145,7 +1146,7 @@ test("Chat keeps its draft across view switches and shares the session transcrip
     const actions = pane.getByRole("group", { name: "Pane actions" });
     await more.press("Enter");
     await expect(actions).toBeVisible();
-    if (SHOTS) await pane.screenshot({ path: join(SHOTS, `${SET}-chat-more.png`), scale: "css" });
+    if (SHOTS) await takeScreenshot(pane, { path: join(SHOTS, `${SET}-chat-more.png`), scale: "css" });
     await page.keyboard.press("Tab");
     await expect(actions.getByRole("button", { name: "Add pane…" })).toBeFocused();
     await page.keyboard.press("Enter");
@@ -1194,7 +1195,7 @@ test("Chat keeps its draft across view switches and shares the session transcrip
     await expect(details).toContainText("last reported request");
     await expect(details.locator("dd")).toHaveText(["claude-sonnet-5-5", "high", "50", "30", "10", "20"]);
     expect(await readFile(join(home, "heard.log"), "utf8")).toBe("Check project order.\n");
-    if (SHOTS) await page.screenshot({ path: join(SHOTS, "details.png") });
+    if (SHOTS) await takeScreenshot(page, { path: join(SHOTS, "details.png") });
     await composer.press("Escape");
     await expect(details).toHaveCount(0);
     const usage = page.getByRole("button", { name: "Session details", exact: true });
@@ -1333,7 +1334,7 @@ test("Chat keeps its draft across view switches and shares the session transcrip
     const send = (await pane.getByRole("button", { name: "Send message" }).boundingBox())!;
     const attach = (await pane.getByRole("button", { name: "Attach images" }).boundingBox())!;
     expect(Math.abs(send.y + send.height / 2 - attach.y - attach.height / 2)).toBeLessThanOrEqual(1);
-    if (SHOTS) await pane.screenshot({ path: join(SHOTS, `${SET}-chat-split.png`), scale: "css" });
+    if (SHOTS) await takeScreenshot(pane, { path: join(SHOTS, `${SET}-chat-split.png`), scale: "css" });
     await pane.getByRole("button", { name: "Terminal", exact: true }).click();
     await pane.hover();
     await faded();
@@ -1344,7 +1345,7 @@ test("Chat keeps its draft across view switches and shares the session transcrip
     await expectOppositeCorners();
     expect(label.x + label.width).toBeLessThanOrEqual(controls.x);
     expect(await status.locator("strong").evaluate((name) => name.scrollWidth <= name.clientWidth)).toBe(true);
-    if (SHOTS) await pane.screenshot({ path: join(SHOTS, `${SET}-floating-split.png`) });
+    if (SHOTS) await takeScreenshot(pane, { path: join(SHOTS, `${SET}-floating-split.png`) });
     await add.hover();
     await expect(tools).toHaveCSS("opacity", "1");
     await toolbar.getByRole("button", { name: "Copy terminal context" }).hover();

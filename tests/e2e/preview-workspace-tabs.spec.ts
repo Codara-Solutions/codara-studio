@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { takeScreenshot } from "./screenshot";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
@@ -51,7 +52,7 @@ test("Cora browsers persist as workspace tabs with scoped discovery, cursor feed
     await expect(cursor).toHaveCount(1);
     await expect(cursor).toHaveAttribute("style", /translate3d\(140px, 100px, 0px\)/);
     await expect(pane.locator("[data-agent-banner]")).toContainText("Cora · Browser workspace A is using this tab");
-    await page.screenshot({ path: testInfo.outputPath("browser-cursor.png") });
+    await takeScreenshot(page, { path: testInfo.outputPath("browser-cursor.png") });
     const clicked = await request("preview.evaluate", { runId, tabId, code: 'document.querySelector("#target").textContent' });
     expect(clicked.value).toBe("Clicked");
     await request("preview.type", { runId, tabId, selector: "#text", text: "keep this" });

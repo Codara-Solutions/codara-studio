@@ -3,6 +3,7 @@ import { _electron as electron, type ElectronApplication } from "playwright";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 // A workspace's status line and its agent lines in the rail, against a
 // throwaway Codara home and a fake user home. Three Claude Code stand-ins
@@ -185,7 +186,7 @@ async function shot(page: Page, name: string): Promise<void> {
   const dir = process.env.AGENT_STATUS_SHOTS;
   const path = dir ? join(dir, `${name}.png`) : test.info().outputPath(`${name}.png`);
   const rail = page.locator("aside").first();
-  await rail.screenshot({ path });
+  await takeScreenshot(rail, { path });
   await test.info().attach(name, { path, contentType: "image/png" });
 }
 

@@ -125,6 +125,10 @@ npm run build && npx playwright test tests/e2e/tab-reorder.spec.ts
 SPARK_E2E_BACKGROUND=0 npx playwright test ...    # show the app window
 ```
 
+Take pictures of the app with `takeScreenshot` from `tests/e2e/screenshot.ts`.
+Chromium refuses a capture until the window has painted its first frame; the
+helper waits that out and passes every other error on (`test-e2e-screenshot`).
+
 By default (`SPARK_E2E_BACKGROUND=1`) the test app stays off your desktop:
 on Linux the Playwright runner and `npm test` start a private Xvfb display
 and every test window opens there (`scripts/virtual-display.cjs`; install it
@@ -805,6 +809,8 @@ forecast is on by default and only the user's own choice turns it off),
 Cancel; every search result is rendered; the face is opaque; a menu closes on
 a scroll only when its anchor moved), `test-settings-search` (every rendered
 Settings row has a search entry; ranking, typos, synonyms and highlights),
+`test-settings-registry` (`lib/settings-sections.ts` is the one list of pages: nav,
+search, deep links and rendering follow it, and startup never loads it),
 `test-settings-draft` (an unsaved Terminal or API edit survives a save made on
 another Settings page, and everything not edited follows it),
 `test-account-card-keys` (an account

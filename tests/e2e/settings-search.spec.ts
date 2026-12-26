@@ -3,6 +3,8 @@ import { _electron as electron } from "playwright";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SETTINGS_PAGES } from "../../src/renderer/src/lib/settings-sections";
+import { takeScreenshot } from "./screenshot";
 
 // Settings search as the owner uses it: the keyboard reaches the field from
 // anywhere in the dialog, a misspelled query still finds the row, the arrow
@@ -154,6 +156,51 @@ test("Settings search finds, opens and flips settings from the keyboard", async 
     await expect(capabilities.getByRole("tab", { name: /^Skills/ })).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("Escape");
     await expect(capabilities).toHaveCount(0);
+  } finally {
+    await app?.close().catch(() => undefined);
+    await rm(root, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
+test("every registered Settings page opens from the nav and from a deep link", async ({}, testInfo) => {
+  test.setTimeout(120_000);
+  const root = await mkdtemp(join(tmpdir(), "codara-settings-pages-"));
+  let app: ElectronApplication | null = null;
+  try {
+    app = await launch(await prepareFixture(root));
+    const page = await app.firstWindow();
+    // The window has painted nothing yet, which a bare page.screenshot()
+    // answers with "Unable to capture screenshot".
+    const first = await takeScreenshot(page, { path: testInfo.outputPath("first-frame.png") });
+    expect(first.length).toBeGreaterThan(0);
+
+    const settings = await openSettings(page);
+    const title = settings.locator(".st-topbar__title");
+    const nav = settings.getByRole("navigation", { name: "Settings sections" });
+    await expect(nav.locator(".st-nav__item")).toHaveText(SETTINGS_PAGES.map((entry) => entry.title));
+    for (const entry of SETTINGS_PAGES) {
+      await nav.getByRole("button", { name: entry.title, exact: true }).click();
+      await expect(title).toHaveText(entry.title);
+      await expect(title).toHaveAttribute("data-settings-tab", entry.id);
+      await expect(settings.locator(".st-topbar__desc")).toHaveText(entry.description);
+      await expect(settings.locator(".st-content").locator(":scope > *").first()).not.toBeEmpty();
+    }
+
+    const deepLink = async (detail: { section: string; anchor?: string }) => {
+      await settings.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(settings).toHaveCount(0);
+      await page.evaluate((value) => window.dispatchEvent(new CustomEvent("spark:open-settings", { detail: value })), detail);
+    };
+    for (const entry of SETTINGS_PAGES) {
+      await deepLink({ section: entry.id });
+      await expect(title).toHaveAttribute("data-settings-tab", entry.id);
+    }
+    await deepLink({ section: "privacy", anchor: "Automatically report Studio issues" });
+    await expect(settings.locator('[data-setting-anchor="Automatically report Studio issues"]')).toHaveClass(/is-flash/);
+
+    // An id that is no page opens the page Settings was left on.
+    await deepLink({ section: "no-such-page", anchor: "Theme" });
+    await expect(title).toHaveAttribute("data-settings-tab", "privacy");
   } finally {
     await app?.close().catch(() => undefined);
     await rm(root, { recursive: true, force: true }).catch(() => undefined);

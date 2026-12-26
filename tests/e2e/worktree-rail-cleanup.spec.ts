@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, realpath, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
@@ -146,10 +147,10 @@ test("merged and missing worktrees leave the rail cleanly", async ({}, testInfo)
     const list = page.locator(".spark-workspace-list").first();
     await row("ws-merged").hover();
     await expect(row("ws-merged").getByTestId("workspace-clean-up")).toBeVisible();
-    await list.screenshot({ path: testInfo.outputPath("rail-merged-hover.png") });
+    await takeScreenshot(list, { path: testInfo.outputPath("rail-merged-hover.png") });
     await row("ws-missing").hover();
     await expect(row("ws-missing").getByTestId("workspace-remove-from-rail")).toBeVisible();
-    await list.screenshot({ path: testInfo.outputPath("rail-missing-hover.png") });
+    await takeScreenshot(list, { path: testInfo.outputPath("rail-missing-hover.png") });
 
     // One click: the worktree, its merged branch and the row.
     await row("ws-merged").hover();
@@ -167,7 +168,7 @@ test("merged and missing worktrees leave the rail cleanly", async ({}, testInfo)
 
     expect(existsSync(fresh)).toBe(true);
     await expect(row("ws-fresh")).toBeVisible();
-    await list.screenshot({ path: testInfo.outputPath("rail-after.png") });
+    await takeScreenshot(list, { path: testInfo.outputPath("rail-after.png") });
   } finally {
     await app.close();
     await rm(root, { recursive: true, force: true });
@@ -265,7 +266,7 @@ test("Clean up on the merged fold always says what it did", async ({}, testInfo)
     await expect(row("ws-repo")).toBeVisible({ timeout: 30_000 });
     await expect(fold("ws-repo")).toContainText("1 merged", { timeout: 30_000 });
     await expect(fold("ws-other")).toContainText("1 merged", { timeout: 30_000 });
-    await list.screenshot({ path: testInfo.outputPath("rail-clean-up-before.png") });
+    await takeScreenshot(list, { path: testInfo.outputPath("rail-clean-up-before.png") });
 
     await test.step("test output alone does not hold a merged worktree back", async () => {
       await fold("ws-repo").getByTestId("workspace-merged-clean-up").click();
@@ -291,7 +292,7 @@ test("Clean up on the merged fold always says what it did", async ({}, testInfo)
       await expect(confirm).toBeVisible({ timeout: 30_000 });
       await expect(confirm).toContainText("Secrets copy");
       await expect(confirm).toContainText(".env");
-      await page.screenshot({ path: testInfo.outputPath("rail-clean-up-confirm.png") });
+      await takeScreenshot(page, { path: testInfo.outputPath("rail-clean-up-confirm.png") });
       await confirm.getByRole("button", { name: "Cancel" }).click();
       await expect(confirm).toHaveCount(0);
       expect(existsSync(join(secrets, ".env"))).toBe(true);
@@ -309,7 +310,7 @@ test("Clean up on the merged fold always says what it did", async ({}, testInfo)
       );
       await expect(confirm).toContainText(".env.extra");
       expect(existsSync(join(secrets, ".env"))).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath("rail-clean-up-changed.png") });
+      await takeScreenshot(page, { path: testInfo.outputPath("rail-clean-up-changed.png") });
       await confirm.getByRole("button", { name: "Remove anyway" }).click();
       await expect(fold("ws-other")).toHaveCount(0, { timeout: 30_000 });
       expect(existsSync(secrets)).toBe(false);
@@ -330,7 +331,7 @@ test("Clean up on the merged fold always says what it did", async ({}, testInfo)
       await expect(fold("ws-repo")).toContainText("1 merged", { timeout: 30_000 });
       await fold("ws-repo").getByTestId("workspace-merged-clean-up").click();
       await expect(notice("ws-repo")).toContainText("The agent in the tab “usage agent” in Repo works in it. Close that tab first.", { timeout: 30_000 });
-      await list.screenshot({ path: testInfo.outputPath("rail-clean-up-held.png") });
+      await takeScreenshot(list, { path: testInfo.outputPath("rail-clean-up-held.png") });
       expect(existsSync(held.path)).toBe(true);
     });
 
@@ -340,7 +341,7 @@ test("Clean up on the merged fold always says what it did", async ({}, testInfo)
       await expect(fold("ws-repo")).toHaveCount(0, { timeout: 30_000 });
       expect(existsSync(held.path)).toBe(false);
       await expect(notice("ws-repo")).toHaveCount(0);
-      await list.screenshot({ path: testInfo.outputPath("rail-clean-up-after.png") });
+      await takeScreenshot(list, { path: testInfo.outputPath("rail-clean-up-after.png") });
       await request("terminal.close", { paneId: pane.paneId });
     });
   } finally {
@@ -445,7 +446,7 @@ test("Clean up stops a program left running in a merged worktree, after naming i
       for (const mode of ["light", "dark"] as const) {
         await setTheme(page, mode);
         await page.waitForTimeout(250);
-        await page.screenshot({ path: testInfo.outputPath(`${name}-${width}-${mode}.png`) });
+        await takeScreenshot(page, { path: testInfo.outputPath(`${name}-${width}-${mode}.png`) });
       }
     };
     try {

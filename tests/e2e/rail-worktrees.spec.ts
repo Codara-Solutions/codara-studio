@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 // Worktrees in the rail (DESIGN.md, "Worktrees in the rail"), against real
 // git worktrees of one repository and a scripted `gh` that answers for one
@@ -254,7 +255,7 @@ async function shots(page: Page, name: string): Promise<void> {
     await page.evaluate((value) => window.spark.preferences.set("theme", value), theme);
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
     const path = dir ? join(dir, `${name}-${theme}.png`) : test.info().outputPath(`${name}-${theme}.png`);
-    await page.locator('[data-rail-list="top"]').screenshot({ path });
+    await takeScreenshot(page.locator('[data-rail-list="top"]'), { path });
     await test.info().attach(`${name}-${theme}`, { path, contentType: "image/png" });
   }
   await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
@@ -394,7 +395,7 @@ test("worktrees hang under their project with their PR and their agent", async (
       await expect(confirm).toContainText("Clean up 2 merged worktrees?");
       await expect(confirm.locator("li")).toHaveText(["widgets · feat/old", "widgets · feat/older"]);
       if (process.env.RAIL_WORKTREES_SHOTS) {
-        await page.screenshot({ path: join(process.env.RAIL_WORKTREES_SHOTS, "rail-worktrees-clean-up-confirm-dracula.png") });
+        await takeScreenshot(page, { path: join(process.env.RAIL_WORKTREES_SHOTS, "rail-worktrees-clean-up-confirm-dracula.png") });
       }
       await confirm.getByRole("button", { name: "Cancel" }).click();
       await expect(confirm).toHaveCount(0);

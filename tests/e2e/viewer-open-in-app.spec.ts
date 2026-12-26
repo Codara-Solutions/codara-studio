@@ -3,6 +3,7 @@ import { chmod, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import JSZip from "jszip";
 import { bar, eachLook, SHOTS, shots, studio } from "./viewer-bar-kit";
+import { takeScreenshot } from "./screenshot";
 
 // "Open in default app" in the View menu's Share section, in the built app.
 // The system's open call is replaced in the main process, so nothing opens on
@@ -172,7 +173,7 @@ test("the ten file types open in the system's app, HTML and a board have no row,
         await b.open();
         await b.row(ROW).click();
         await expect(b.view).toContainText("Not opened: could run code");
-        await page.screenshot({ path: join(folder, `open-in-app-refused-${look}-bar.png`) });
+        await takeScreenshot(page, { path: join(folder, `open-in-app-refused-${look}-bar.png`) });
       });
       expect(await openedPaths(app)).toEqual(expected);
     }
@@ -183,7 +184,7 @@ test("the ten file types open in the system's app, HTML and a board have no row,
     await b.open();
     await b.row(ROW).click();
     await expect(b.view).toContainText("No app for this file type");
-    if (SHOTS) await page.screenshot({ path: join(SHOTS, "open-in-app-no-app-dark-default-bar.png") });
+    if (SHOTS) await takeScreenshot(page, { path: join(SHOTS, "open-in-app-no-app-dark-default-bar.png") });
     expect(await openedPaths(app)).toEqual([...expected, join(real, "main.ts")]);
   } finally {
     await app.close();
