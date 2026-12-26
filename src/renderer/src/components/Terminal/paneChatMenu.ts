@@ -12,7 +12,9 @@ export type ChatCommand = {
   hint?: string;
 };
 
-export function chatMenuItems(runtime: AgentCliToolId, menu: ChatMenu, text: string, entries: PaneChatEntry[],
+export const isReportCommand = (text: string) => /^\/report(?:\s|$)/.test(text);
+
+export function chatMenuItems(runtime: AgentCliToolId, menu: ChatMenu, text: string, entries: PaneChatEntry[] | null,
   installed: readonly AgentCliToolId[] | null): ChatCommand[] {
   const filter = menu === "typing" ? text.toLowerCase() : "";
   if (menu === "delegate" || filter.startsWith("@")) {
@@ -25,8 +27,11 @@ export function chatMenuItems(runtime: AgentCliToolId, menu: ChatMenu, text: str
     { text: "/skills", description: "Insert a skill or command", action: "skills" },
     { text: "/delegate", description: "Ask another agent to help", action: "delegate" },
     { text: "/mcp", description: "Manage MCP servers", action: "mcp" },
-    { text: "/report", description: "Ask the agent to report Studio issues to Codara", action: "report" },
   ];
+  // The user's own /report wins, so wait for discovery before offering ours.
+  if (entries && !entries.some(entry => entry.insertText === "/report")) {
+    local.push({ text: "/report", description: "Ask the agent to report Studio issues to Codara", action: "report" });
+  }
   const options: ChatCommand[] = commands.slice(0, -1).map(item => {
     const picker = ["/model", "/effort", "/thinking"].includes(item.text);
     const details = ["/usage", "/context"].includes(item.text);
@@ -37,7 +42,7 @@ export function chatMenuItems(runtime: AgentCliToolId, menu: ChatMenu, text: str
   if (!options.some(option => option.text === "/usage")) {
     local.push({ text: "/usage", description: "Show session details", action: "usage" });
   }
-  const custom: ChatCommand[] = entries.map(entry => ({
+  const custom: ChatCommand[] = (entries ?? []).map(entry => ({
     text: entry.insertText, description: entry.description || entry.name,
     action: "insert", hint: entry.scope === "project" ? "Project" : "Personal",
   }));

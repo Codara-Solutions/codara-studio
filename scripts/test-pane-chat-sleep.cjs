@@ -58,7 +58,7 @@ async function main() {
         paneChat: {
           read: async request => { window.requests.push(request); return window.reply; },
           act: async action => { window.lastAction = action; return null; },
-          info: async () => null, tasks: async () => [], discover: async () => [],
+          info: async () => null, tasks: async () => [], discover: async () => { await window.discovery; return window.entries ?? []; },
         },
       };
     });
@@ -86,7 +86,28 @@ async function main() {
       assert.ok(request.text.endsWith(command.slice(7)));
       assert.equal(await page.evaluate(() => window.focusAtHandoff), null);
     }
-    await page.evaluate(() => { window.lastAction = null; });
+    // A project's own command keeps its name, even when Enter beats discovery.
+    await composer.fill("");
+    await page.evaluate(() => {
+      window.lastAction = null;
+      window.entries = [{ name: "report", description: "Quarterly numbers", kind: "command", insertText: "/report", scope: "project" }];
+      window.discovery = new Promise(resolve => { window.finishDiscovery = resolve; });
+    });
+    await composer.fill("/report Q3 sales");
+    await composer.press("Enter");
+    assert.equal(await page.evaluate(() => window.lastAction), null);
+    await page.evaluate(() => window.finishDiscovery());
+    await page.waitForFunction(() => window.lastAction);
+    const own = await page.evaluate(() => window.lastAction);
+    assert.deepEqual([own.kind, own.text], ["command", "/report Q3 sales"]);
+    await call("show", { open: true, visible: true }, live("report", 1, hello));
+    await composer.fill("/report");
+    await page.getByText("Quarterly numbers").waitFor();
+    assert.equal(await page.getByText("Ask the agent to report Studio issues to Codara").count(), 0);
+    await composer.press("Enter");
+    assert.equal(await composer.inputValue(), "/report ");
+    await composer.fill("");
+    await page.evaluate(() => { window.lastAction = null; window.entries = []; });
     await composer.fill("/report " + "x".repeat(31_900));
     await composer.press("Enter");
     await page.getByText(/Shorten the report by \d+ characters/).waitFor();

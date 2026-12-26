@@ -5,7 +5,7 @@ import type { PaneChatEntry } from "@shared/pane-chat-discovery";
 import type { PaneChatInfo } from "@shared/pane-chat-info";
 import { useInstalledAgentTools } from "../agent-cli-updates/useInstalledAgentTools";
 import { PaneChatSettings, PaneChatUsage } from "./PaneChatSettings";
-import { chatMenuItems, insertChatCommand, studioReportPrompt, type ChatCommand, type ChatMenu } from "./paneChatMenu";
+import { chatMenuItems, insertChatCommand, isReportCommand, studioReportPrompt, type ChatCommand, type ChatMenu } from "./paneChatMenu";
 import { completeMention, fileMention, fileSuggestions } from "./paneChatMentions";
 import type { FileListResult } from "@shared/types";
 import { paneChatDelivery, paneChatEffort } from "@shared/pane-chat-commands";
@@ -54,6 +54,7 @@ export default function PaneChatComposer({
   const [loadingInfo, setLoadingInfo] = useState(false);
   const details = panel === "usage";
   const [applied, setApplied] = useState<PaneChatInfo | null>(null);
+  const [queuedReport, setQueuedReport] = useState<string | null>(null);
   const [cursor, setIndex] = useState(0);
   const [caret, setCaret] = useState(0);
   const [listing, setListing] = useState<{ root: string; result: FileListResult | "error" } | null>(null);
@@ -88,17 +89,19 @@ export default function PaneChatComposer({
   const agentPrefix = !!mention?.query && draft === "@" + mention.query;
   const installed = useInstalledAgentTools(delegating || agentPrefix);
   const requireChoice = !!mention || delegating || menu === "skills" || menu === "typing" && text.startsWith("$");
-  const discovering = !!menu && !mention && !delegating && browsing;
+  const reporting = isReportCommand(text);
+  const ownReport = !!entries?.some(entry => entry.insertText === "/report");
+  const discovering = (!!menu && !mention && !delegating || reporting) && browsing;
   const files = listing && listing.root === root ? listing.result : null;
   const query = mention?.query;
   const paths = useMemo(() => root && files && files !== "error" && query !== undefined
     ? fileSuggestions(root, files.files, query) : [], [root, files, query]);
   const commands = browsing && menu && (!mention || agentPrefix && (!root || files))
-    ? chatMenuItems(runtime, menu, text, entries ?? [], installed) : [];
+    ? chatMenuItems(runtime, menu, text, entries, installed) : [];
   const options = mention ? [...paths, ...commands] : commands;
   const index = Math.min(cursor, Math.max(0, options.length - 1));
   const selected = options[index];
-  const action = working ? "Stop generation" : /^\/report(?:\s|$)/.test(text) ? "Ask agent to report" : selected?.path ? "Insert file" : selected ? "Choose command" : delivery === "message" ? "Send message"
+  const action = working ? "Stop generation" : reporting && !ownReport ? "Ask agent to report" : selected?.path ? "Insert file" : selected ? "Choose command" : delivery === "message" ? "Send message"
     : delivery === "command" ? "Run in Terminal" : "Continue in Terminal";
   const rawModel = applied?.model || info?.model;
   const model = (runtime === "pi" || runtime === "omp") && rawModel ? piModelLabel(rawModel) : rawModel;
@@ -188,11 +191,8 @@ export default function PaneChatComposer({
     if (!browsing) return;
     if (item.action === "report") {
       close();
-      if (!keepDraft && text === "/report" && ready && !images.length) {
-        onSubmit({ kind: "send", report: studioReportPrompt("") });
-      } else if (draft.length <= 31992 && !images.length) {
-        onChange("/report " + (keepDraft ? draft : ""));
-      }
+      if (!keepDraft && text === "/report" && ready) submitReport();
+      else if (draft.length <= 31992 && !images.length) onChange("/report " + (keepDraft ? draft : ""));
       return;
     }
     if (item.action === "file") {
@@ -232,12 +232,25 @@ export default function PaneChatComposer({
     if (item) choose(item, true);
   }
 
+  function submitReport() {
+    if (!entries) setQueuedReport(draft);
+    else if (ownReport) run(text, false);
+    else onSubmit({ kind: "send", report: studioReportPrompt(text.slice(7)) });
+  }
+
+  // Enter can come before discovery ends. Never send a draft edited since.
+  useEffect(() => {
+    if (queuedReport === null || queuedReport === draft && ready && !entries) return;
+    setQueuedReport(null);
+    if (queuedReport === draft && ready && !images.length) submitReport();
+  }, [queuedReport, draft, ready, entries, images.length]);
+
   function submit() {
     if (panel) return;
     if (selected) return choose(selected, menu !== "typing");
     if (!ready || requireChoice || !text && !images.length) return;
-    if (/^\/report(?:\s|$)/.test(text)) {
-      if (!images.length) onSubmit({ kind: "send", report: studioReportPrompt(text.slice(7)) });
+    if (reporting) {
+      if (!images.length) submitReport();
       return;
     }
     if (delivery !== "message") {

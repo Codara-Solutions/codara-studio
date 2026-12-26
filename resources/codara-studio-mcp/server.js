@@ -3173,6 +3173,12 @@ function previewInputRoute(rpc, args) {
   if (rpc !== "preview.click" && rpc !== "preview.press_key") return { rpc };
   // Some clients fill optional fields with empty values.
   if (Array.isArray(args.modifiers) && !args.modifiers.length) delete args.modifiers;
+  for (const key of ["selector", "text"]) if (args[key] === "") delete args[key];
+  if (rpc === "preview.click" && args.selector !== undefined) {
+    // The mouse backend prefers coordinates, so they would replace the target.
+    delete args.x;
+    delete args.y;
+  }
   const { trusted, mouseAction, modifiers, x, y } = args;
   delete args.trusted;
   if (rpc === "preview.click") {

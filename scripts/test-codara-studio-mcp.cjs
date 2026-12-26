@@ -1176,7 +1176,9 @@ function sortedEqual(actual, expected, label) {
       ["codara_preview_press_key", "preview.press_key", { selector: "#target", key: "Enter" }],
       ["codara_preview_click", "preview.click", { selector: "#target", trusted: false, modifiers: [] }],
       ["codara_preview_press_key", "preview.press_key", { selector: "#target", key: "Enter", modifiers: [] }],
+      ["codara_preview_press_key", "preview.press_key", { selector: "#target", key: "Enter", text: "" }],
       ["codara_preview_press_key", "preview.key", { key: "Mod+K" }],
+      ["codara_preview_press_key", "preview.key", { key: "Mod+K", selector: "" }],
       ["codara_preview_key", "preview.key", { key: "Escape" }],
       ["codara_terminal_list", "terminal.list", {}],
     ]) {
@@ -1184,6 +1186,17 @@ function sortedEqual(actual, expected, label) {
       assert.strictEqual(received.at(-1).method, rpc);
       assert.strictEqual(received.at(-1).params.callerPaneId, "pane-caller", `${tool} names the caller's pane`);
       assert.strictEqual(received.at(-1).params.callerPid, process.pid);
+    }
+    for (const [extra, rpc] of [[{}, "preview.click"], [{ trusted: true }, "preview.mouse"]]) {
+      const click = { selector: "#save", x: 0, y: 0, ...extra };
+      await directBridge.callToolByName("codara_preview_click", click);
+      const single = received.at(-1);
+      await directBridge.callToolByName("codara_preview_run", { steps: [{ action: "click", ...click }] });
+      for (const { method, params } of [single, received.at(-1)]) {
+        assert.equal(method, rpc);
+        assert.equal(params.selector, "#save");
+        assert.ok(!("x" in params) && !("y" in params), "stray coordinates never replace the selector");
+      }
     }
     const unsafeShortcut = await directBridge.callToolByName("codara_preview_press_key", { key: "Mod+K", selector: "#other" });
     assert.equal(unsafeShortcut.isError, true);
