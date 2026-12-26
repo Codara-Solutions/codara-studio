@@ -139,7 +139,10 @@ export function RelayApproval({ relay, onLater }: { relay: PendingRelay; onLater
               return;
             }
             // A second click can land on the next request in the same spot.
-            if (event.detail > 1) return;
+            if (event.detail > 1) {
+              setError("Double-click ignored. Click Send once to confirm.");
+              return;
+            }
             void decide("send");
           }}
         >

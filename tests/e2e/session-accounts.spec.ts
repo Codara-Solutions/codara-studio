@@ -151,8 +151,8 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" "$@" > "$HOME/launch"
     await writeFile(state, "signed-out");
     await google.getByRole("button", { name: "Sign in with Google", exact: true }).click();
     await expect(card.getByText("other@example.com")).toBeVisible();
-    await google.getByRole("button", { name: "Add Google account" }).click();
     await expect(meter).toHaveCount(1);
+    await google.getByRole("button", { name: "Add Google account" }).click();
     await google.screenshot({ path: testInfo.outputPath("google-choices.png") });
     await setup.getByRole("button", { name: /Pi · Google AI Ultra/ }).click();
     const piGoogle = google.getByRole("region", { name: "Google AI Ultra in Pi" });
