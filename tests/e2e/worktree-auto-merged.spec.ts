@@ -88,7 +88,7 @@ function copyWorkspace(world: World, id: string, name: string, cwd: string, bran
   };
 }
 
-async function launch(world: World): Promise<{ app: ElectronApplication; page: Page }> {
+async function launch(world: World, extra: Record<string, string> = {}): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await electron.launch({
     args: ["."],
     env: {
@@ -104,6 +104,7 @@ async function launch(world: World): Promise<{ app: ElectronApplication; page: P
       CODARA_CHROME_LINK: "0",
       CODARA_E2E_WORKTREE_AUTO_QUIET_MS: "0",
       CODARA_E2E_WORKTREE_AUTO_UPTIME_MS: "0",
+      ...extra,
     } as Record<string, string>,
   });
   const page = await app.firstWindow();
@@ -304,6 +305,47 @@ test("with the setting off a merged worktree stays in the merged group, and turn
     await expect.poll(() => existsSync(dir), { timeout: 30_000 }).toBe(false);
     // The folder leaves first (moved aside), its branch a moment later.
     await expect.poll(() => branchExists(world.repo, "fix/invoice-totals", world.gitEnv), { timeout: 15_000 }).toBe(false);
+  } finally {
+    await app.close();
+    await rm(world.root, { recursive: true, force: true });
+  }
+});
+
+test("with the window away an agent's merged worktree still goes, and one the user made waits", async () => {
+  test.setTimeout(120_000);
+  const world = await makeWorld();
+  const before = new Date(Date.now() - 60_000).toISOString();
+  const mine = await mergedWorktree(world, "mine", "fix/mine");
+  const managed = join(world.home, "worktrees", "acme-web-fake");
+  await mkdir(managed, { recursive: true });
+  const agents = await mergedWorktree({ ...world, trees: managed }, "agents", "fix/agents");
+  const agentRow = copyWorkspace(world, "ws-agents", "Agent work", agents, "fix/agents", before);
+  // Off until the window is away, so the rail has no turn at either.
+  await writeFile(join(world.home, "spark-preferences.json"), JSON.stringify({ worktreeAutoRemoveMerged: false }));
+  await writeFile(
+    join(world.home, "spark-state.json"),
+    JSON.stringify({
+      activeWorkspaceId: "ws-repo",
+      workspaces: [
+        { id: "ws-repo", name: "acme-web", cwd: world.repo, color: "#42D6C7", workers: [] },
+        copyWorkspace(world, "ws-mine", "My work", mine, "fix/mine", before),
+        { ...agentRow, copyBranch: { ...agentRow.copyBranch, createdBy: { kind: "agent", client: "claude-code" } } },
+      ],
+    }),
+  );
+  const { app, page } = await launch(world, { CODARA_E2E_WORKTREE_SWEEP_MS: "1500" });
+  try {
+    const fold = page.locator('[data-rail-children-of="ws-repo"]').getByTestId("workspace-merged-fold");
+    await expect(fold).toContainText("2 merged", { timeout: 30_000 });
+    expect(existsSync(agents)).toBe(true);
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await page.evaluate(() => window.spark.preferences.set("worktreeAutoRemoveMerged", true));
+    await expect.poll(() => existsSync(agents), { timeout: 30_000 }).toBe(false);
+    await expect(page.getByText("Removed Agent work")).toBeVisible({ timeout: 15_000 });
+    await expect.poll(() => branchExists(world.repo, "fix/agents", world.gitEnv), { timeout: 15_000 }).toBe(false);
+    await page.waitForTimeout(4_000);
+    expect(existsSync(mine)).toBe(true);
+    expect(branchExists(world.repo, "fix/mine", world.gitEnv)).toBe(true);
   } finally {
     await app.close();
     await rm(world.root, { recursive: true, force: true });
