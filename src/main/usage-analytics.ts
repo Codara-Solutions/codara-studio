@@ -1,21 +1,21 @@
 // Usage analytics for the Usage tab: resolves where each provider CLI keeps
 // its transcripts and hands the scan (usage-scan.ts) to a worker thread.
 //
-// Three roots, all personal-home only:
-//   claude — <personal claude config dir>/projects/**/*.jsonl
-//   codex  — <codex home>/sessions/YYYY/MM/DD/rollout-*.jsonl, and the
-//            sessions Codex moved to <codex home>/archived_sessions
-//   cora   — <codaraHome>/pi-agent/sessions/*.jsonl
+// The Usage page reads personal CLI histories. The subscription forecast has
+// its own scope, including Studio's managed Pi runs on the same accounts.
 //
 // The worker keeps the parsed-record memo between scans and is stopped once
 // the page has been idle for a while, which returns the memo's memory; the
 // persisted cache keeps the next scan warm.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { codaraHome } from "./codara-home";
 import { priceCatalogRoots } from "./model-prices";
+import { ompSessionsDir } from "./omp-session-paths";
+import { piAgentDir } from "./pi-agent-dir";
+import { antigravityCliDir } from "./session-search/antigravity-summaries";
 import { codexTranscriptRoots, scanUsage, type UsageScanRequest, type UsageScanRoot } from "./usage-scan";
 import type {
   ForecastScan,
@@ -32,7 +32,7 @@ const WORKER_IDLE_MS = 3 * 60 * 1000;
  * reload the whole memo from disk for each scan, so it is kept past the next. */
 const FORECAST_WORKER_KEEP_MS = 20 * 60 * 1000;
 
-async function resolveProviderRoots(): Promise<UsageScanRoot[]> {
+export async function resolveProviderRoots(forecast = false): Promise<UsageScanRoot[]> {
   const roots: UsageScanRoot[] = [];
 
   try {
@@ -58,12 +58,29 @@ async function resolveProviderRoots(): Promise<UsageScanRoot[]> {
     roots.push({ provider: "codex", dir: "", error: messageOf(err) });
   }
 
-  roots.push({
-    provider: "cora",
-    dir: join(codaraHome(), "pi-agent", "sessions"),
-    error: null,
-  });
-
+  const studio = join(codaraHome(), "pi-agent", "sessions");
+  if (forecast) {
+    roots.push({ provider: "cora", dir: studio, error: null });
+    return roots;
+  }
+  try {
+    const { grokSessionsRoot } = await import("./orchestration/grok-sessions");
+    roots.push({ provider: "grok", dir: grokSessionsRoot(), error: null });
+  } catch (err) {
+    roots.push({ provider: "grok", dir: "", error: messageOf(err) });
+  }
+  // Both Pi runtimes honor PI_CODING_AGENT_DIR. A shared override or link
+  // must never bill the same directory twice or pull Studio runs back in.
+  const canonical = (dir: string) => {
+    try { return realpathSync(dir); } catch { return dir; }
+  };
+  const seen = new Set([canonical(studio)]);
+  for (const [provider, dir] of [["pi", join(piAgentDir(), "sessions")], ["omp", ompSessionsDir()]] as const) {
+    const path = canonical(dir);
+    roots.push({ provider, dir, error: seen.has(path) ? "Shared session folder excluded to prevent double counting." : null });
+    seen.add(path);
+  }
+  roots.push({ provider: "antigravity", dir: join(antigravityCliDir(), "conversations"), error: null });
   return roots;
 }
 
@@ -206,7 +223,7 @@ export async function readForecastScan(
   signalsSinceMs = sinceMs,
   keepWorker: () => boolean = () => true,
 ): Promise<ForecastScan> {
-  const roots = await resolveProviderRoots();
+  const roots = await resolveProviderRoots(true);
   const timeline = {
     roots,
     cachePath: join(codaraHome(), "usage-scan-cache.json"),

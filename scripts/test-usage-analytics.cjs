@@ -962,6 +962,66 @@ async function main() {
 
   /* ── Scanner: a whole scan, inline and on the worker thread ────────────── */
 
+  {
+    const root = path.join(tmp, "native");
+    const input = { sinceDay: "2026-07-01", untilDay: "2026-07-31", timeZone: "UTC" };
+    const roots = ["pi", "omp", "grok", "antigravity"].map(provider => ({
+      provider, dir: path.join(root, provider), error: null,
+    }));
+    const write = (file, rows) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, rows.map(row => JSON.stringify(row)).join("\n") + "\n");
+    };
+    const header = { type: "session", id: "original", cwd: "/fixture/work" };
+    const answer = JSON.parse(piMessage({ cost: { total: 0 } }));
+    write(path.join(root, "pi", "original.jsonl"), [header, answer]);
+    write(path.join(root, "pi", "fork.jsonl"), [{ ...header, id: "fork" }, answer]);
+    write(path.join(root, "omp", "omp.jsonl"), [
+      { type: "title" }, header, answer,
+      { ...answer, id: "tool", message: { ...answer.message, role: "toolResult" } },
+      { type: "model_usage", id: "extra", purpose: "title", timestamp: answer.timestamp,
+        model: "fixture-unknown", usage: { input: 5, output: 1, totalTokens: 6, cost: { total: 0 } } },
+    ]);
+    const grok = path.join(root, "grok", encodeURIComponent(tmp), "session");
+    const turn = {
+      method: "_x.ai/session/update", timestamp: Date.parse(answer.timestamp) / 1000,
+      params: { sessionId: "session", update: {
+        sessionUpdate: "turn_completed", turn_id: "one",
+        usage: { inputTokens: 120, outputTokens: 7, cachedReadTokens: 80, cachedWriteTokens: 10,
+          reasoningTokens: 3, totalTokens: 127, modelCalls: 2 },
+      } },
+    };
+    write(path.join(grok, "updates.jsonl"), [
+      turn, turn, { ...turn, params: { ...turn.params, sessionId: "other" } },
+      { ...turn, timestamp: null }, { ...turn, params: { sessionId: "session", update: {} } },
+    ]);
+    write(path.join(grok, "events.jsonl"), [turn]);
+    const grokHistory = path.join(grok, "chat_history.jsonl");
+    const grokAnswer = { type: "assistant", model_id: "grok-test" };
+    write(grokHistory, [grokAnswer]);
+    const request = { roots, input, cachePath: path.join(tmp, "native-cache.json") };
+    const scanned = await scanUsage(request);
+    const cell = provider => scanned.buckets.find(b => b.provider === provider);
+    eq("Pi forks do not bill copied answers", cell("pi").recordCount, 1);
+    eq("Pi zero cost defaults fall through to local prices", cell("pi").costSource, "priced");
+    eq("OMP keeps separate model_usage, skips tool copies", scanned.buckets.filter(b => b.provider === "omp")
+      .reduce((n, b) => n + totalTokens(b.totals), 0), 14567);
+    eq("OMP includes unpriced calls on sessions", scanned.recentSessions.find(r => r.provider === "omp").hasUnpriced, true);
+    eq("OMP includes unpriced calls on projects", scanned.projects.find(r => r.provider === "omp").hasUnpriced, true);
+    eq("Grok only reads final updates once", totalTokens(cell("grok").totals), 127);
+    eq("Grok ACP input includes cache reads and writes", cell("grok").totals.uncachedInputTokens, 30);
+    eq("Grok single-model history identifies turns", cell("grok").model, grokAnswer.model_id);
+    eq("Grok working directory comes from the session group", scanned.projects.find(r => r.provider === "grok").project, tmp);
+    eq("Missing Antigravity is not successful zero usage", scanned.sources[3].status, "missing");
+    const decoded = new Map();
+    decodeScanCache(fs.readFileSync(request.cachePath, "utf8"), decoded);
+    eq("Every native JSONL file survives a cache round trip", decoded.size, 4);
+    write(grokHistory, [grokAnswer, { ...grokAnswer, model_id: "other" }]);
+    const mixed = await scanUsage(request);
+    eq("Switching Grok models invalidates the historical fallback",
+      mixed.buckets.find(b => b.provider === "grok").model, "Unknown model");
+  }
+
   const scanTree = path.join(tmp, "scan-tree");
   const claudeRoot = path.join(scanTree, "claude", "projects");
   const codexRoot = path.join(scanTree, "codex", "sessions");
@@ -1068,6 +1128,9 @@ async function main() {
     // The forecast keeps the worker between its scans; turning it off must
     // not leave the worker holding the memo for the rest of that time.
     const analytics = await bundle(ANALYTICS_TS, path.join(tmp, "analytics.bundle.cjs"));
+    const kinds = async forecast => [...new Set((await analytics.resolveProviderRoots(forecast)).map(r => r.provider))];
+    eq("Usage history excludes Studio's managed runs", (await kinds(false)).join(","), "claude,codex,grok,pi,omp,antigravity");
+    eq("The existing quota forecast keeps its original inputs", (await kinds(true)).join(","), "claude,codex,cora");
     const now = Date.now();
     analytics.keepWorkerFor(20 * 60_000, now);
     eq("worker: a forecast scan keeps it 20 minutes", analytics.workerIdleDelayMs(now), 20 * 60_000);
@@ -1212,7 +1275,7 @@ async function main() {
     const resources = path.join(appDir, "resources");
     const catalog = path.join(resources, "app.asar", "node_modules", "@earendil-works", "pi-ai", "dist", "providers", "data");
     const home = path.join(appDir, "home");
-    const sessions = path.join(home, "pi-agent", "sessions");
+    const sessions = path.join(home, ".pi", "agent", "sessions");
     fs.mkdirSync(catalog, { recursive: true });
     fs.mkdirSync(sessions, { recursive: true });
     fs.writeFileSync(path.join(catalog, "acme.json"), JSON.stringify({ api: { "chat:roadrunner": { id: "roadrunner", cost: { input: 1000, output: 1000 } } } }));
@@ -1222,7 +1285,7 @@ async function main() {
     fs.writeFileSync(path.join(sessions, "run.jsonl"), `${piHeader}\n${JSON.stringify(turn)}\n`);
     fs.writeFileSync(path.join(appDir, "usage-scan-worker.js"), built.outputFiles[0].text);
     const analytics = await bundle(ANALYTICS_TS, path.join(appDir, "analytics.bundle.cjs"));
-    const environment = { CODARA_HOME_DIR: home, CLAUDE_CONFIG_DIR: path.join(appDir, "claude"), CODEX_HOME: path.join(appDir, "codex") };
+    const environment = { PI_CODING_AGENT_DIR: path.dirname(sessions), CODARA_HOME_DIR: home, CLAUDE_CONFIG_DIR: path.join(appDir, "claude"), CODEX_HOME: path.join(appDir, "codex") };
     const saved = Object.fromEntries(Object.keys(environment).map((key) => [key, process.env[key]]));
     Object.assign(process.env, environment);
     process.resourcesPath = resources;

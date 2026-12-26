@@ -1,35 +1,45 @@
-# Codara Studio
+<p align="center">
+  <img src="./docs/images/codara-studio.svg" width="64" height="64" alt="Codara’s silver double C on graphite">
+</p>
 
-Codara Studio is a desktop workspace for coding agents. Run Claude Code,
-Codex, Grok, Pi, Oh My Pi and Antigravity side by side, with your editor,
-browser, Git changes and task board in the same window.
+<h1 align="center">Codara Studio</h1>
 
-**[Download for macOS or Windows](https://studio.codarasolutions.com)** ·
-[Get started](./docs/getting-started.md) ·
-[Build on Linux](#build-from-source)
+<p align="center"><strong>The desk for your coding agents.</strong></p>
+
+<p align="center">
+  Run Claude Code, Codex, Grok, Pi, Oh My Pi and Antigravity side by side,
+  with your editor, browser, Git changes and task board in the same window.
+</p>
+
+<p align="center">
+  <strong><a href="https://studio.codarasolutions.com/download">Download for macOS or Windows</a></strong>
+  &nbsp; <a href="https://studio.codarasolutions.com/demo">Try&nbsp;the&nbsp;demo</a>
+  &nbsp; <a href="#build-from-source">Build&nbsp;on&nbsp;Linux</a>
+</p>
 
 ![A Claude Code chat in Codara Studio beside the built-in browser showing the page it changed, with workspaces and Source Control on the left](./docs/images/studio-chat-and-browser.webp)
 
-In this example, an agent adds an elevation chart to a trail guide. You can
-check the page in the browser while the conversation and changed files stay
-in view. All four screenshots show Studio with fictional workspaces.
+*Claude Code adds an elevation chart to a trail guide. All four screenshots use sample projects.*
 
 ## What you can do
 
-- [Chat with six coding agents](#six-agents-one-window) or use their live terminals.
-- [Plan and hand out work](#a-board-that-checks-the-work) on a board you share with your agents.
-- [Review every change](#review-before-you-commit) line by line and send your notes back.
-- [Commit, branch and open pull requests](#git-and-github) without leaving the app.
-- [Edit code, documents and notebooks](#files-and-notebooks) and preview most common files.
-- [Let agents test in a real browser](#a-browser-agents-can-use) while you watch.
-- [Work over SSH or from your phone](#remote-machines-and-your-phone).
-- [Automate repeat jobs](#automations) on a schedule or a Git event.
+<p>
+  <a href="#six-agents-one-window">Chat&nbsp;and&nbsp;Terminal</a> ·
+  <a href="#a-board-that-checks-the-work">Board</a> ·
+  <a href="#review-before-you-commit">Review</a> ·
+  <a href="#git-and-github">Git&nbsp;and&nbsp;GitHub</a> ·
+  <a href="#files-and-notebooks">Files&nbsp;and&nbsp;notebooks</a> ·
+  <a href="#a-browser-agents-can-use">Browser</a> ·
+  <a href="#remote-machines-and-your-phone">SSH&nbsp;and&nbsp;phone</a> ·
+  <a href="#automations">Automations</a>
+</p>
 
 ## Six agents, one window
 
-Choose **New session**, pick **Chat** or **Terminal**, then select an agent.
-Both views show the same running agent, so you can switch at any time without
-starting a second one. Studio runs the agent CLIs installed on your computer.
+Studio runs the agent CLIs installed on your computer with the accounts you
+already use. Choose **New session**, pick **Chat** or **Terminal**, then select
+an agent. Both views show the same running agent, so you can switch at any
+time without starting a second one.
 
 - **Workspaces** keep each project's tabs, splits and terminals together.
   Organize projects into groups with icons and colors. An optional
@@ -92,9 +102,9 @@ compare your whole branch with its base.
 - Choose a connected Claude Code, Codex or Antigravity model under
   **Settings → Git** to draft commit messages. Review the files you stage
   first. With nothing staged, drafts can include untracked changes.
-- Give each task its own worktree, with
-  [setup steps](./docs/worktree-setup.md) that copy settings and install
-  dependencies.
+- Give each task its own Git worktree so agents can work in parallel, each
+  on its own branch in a separate folder. [Setup steps](./docs/worktree-setup.md)
+  can copy settings and install dependencies.
 - Open, follow and merge pull requests, browse issues, and get an alert when CI
   fails. This part uses the GitHub CLI, `gh`.
 
@@ -129,10 +139,11 @@ Agents connected to [Studio's MCP server](./docs/mcp-tools.md) can open pages,
 click, type, take screenshots and read the console and network. You see the
 agent's pointer as it works and can stop it at any time.
 
-Extensions for [Chrome](./extensions/chrome/README.md) and
-[Firefox](./extensions/firefox/README.md) let agents use the tabs you choose to
-share from your own browser. The Firefox extension is a developer install for
-now.
+For sites you're already signed in to, [add Codara Studio to Chrome](https://chromewebstore.google.com/detail/codara-studio/naefnckhpahogojgfpgbhaomphahamfh).
+Match the six-digit code in Studio and the extension, then choose which tabs
+to share with agents. The [Chrome extension](./extensions/chrome/README.md)
+also works in Edge and Brave. The [Firefox extension](./extensions/firefox/README.md)
+requires Firefox 153 or later and a developer install for now.
 
 ## Remote machines and your phone
 
@@ -177,9 +188,9 @@ and setting it touches.
 
 ## Quick start
 
-1. [Download the app](https://studio.codarasolutions.com) and open it. A short
-   guide checks your tools, connects an account and helps you pick a project
-   folder.
+1. [Download the app](https://studio.codarasolutions.com/download) and open it.
+   A short guide checks your tools, connects an account and helps you pick a
+   project folder.
 2. Choose **New session**, then **Chat** or **Terminal**, then an agent. For a
    plain shell, press Cmd+T on Mac or Ctrl+T on Windows and Linux.
 3. Ask for something small, such as a summary of the project.

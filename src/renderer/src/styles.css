@@ -10080,3 +10080,48 @@ button.st-list__row:hover,
   user-select: text;
 }
 .nc-relay-text:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.nc-relay-prompt {
+  position: fixed;
+  right: 16px;
+  bottom: 40px;
+  z-index: 90; /* Below Settings and other modal surfaces. */
+  width: min(380px, calc(100vw - 32px));
+  max-height: calc(100vh - var(--tabbar-h) - 56px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 11px 14px 14px;
+  border: 1px solid color-mix(in oklab, var(--warn) 38%, var(--rule));
+  border-radius: var(--radius-popover, 12px);
+  background: var(--panel-2);
+  box-shadow: var(--shadow-2);
+  font-family: var(--font-sans);
+  color: var(--ink);
+  -webkit-app-region: no-drag;
+}
+.nc-relay-prompt .nc-head-row { color: var(--warn); }
+.nc-relay-count {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--ink-dim);
+}
+.nc-relay-prompt .nc-relay-who { font-size: 12.5px; }
+.nc-relay-prompt .nc-relay-text { max-height: min(168px, 30vh); padding: 9px 10px; }
+.nc-relay-prompt .nc-options { align-items: center; gap: 7px; margin-top: 4px; }
+.nc-relay-prompt .nc-btn { margin-right: auto; }
+.nc-relay-prompt .spark-btn { min-width: 70px; }
+@media (prefers-reduced-motion: no-preference) {
+  .nc-relay-prompt { animation: spark-fade-in var(--motion-fast) var(--ease-out) both; }
+}
+/* Leave setup approvals reachable while a relay is waiting. */
+@media (min-width: 808px) {
+  body:has(.wts-tray) .nc-relay-prompt { right: 408px; }
+}
+/* Keep both sets of actions reachable. In a narrow window the pending
+   message reappears as soon as the review folds into its progress chip. */
+@media (min-width: 880px) {
+  body:has(.wtc-dialog--approval) .nc-relay-prompt { right: 472px; }
+}
+@media (width < 880px) {
+  body:has(.wtc-dialog--approval) .nc-relay-prompt { display: none; }
+}

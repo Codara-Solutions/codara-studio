@@ -14,7 +14,7 @@ import {
   type UsageSummary,
   type UsageSummaryInput,
 } from "@shared/usage-analytics";
-import { ClaudeMark, CodexMark } from "../BrandMarks";
+import { RuntimeMark } from "../BrandMarks";
 import Segmented from "./Segmented";
 import { UsageForecastSection } from "./UsageForecast";
 import { useUsageForecast } from "./useUsageForecast";
@@ -44,7 +44,7 @@ import {
   buildProviderCards,
   busiestDay,
   intensityColumns,
-  shownProviders,
+  PROVIDER_READING_ORDER,
   summarizeBuckets,
   type DayTotals,
   type ModelRow,
@@ -75,22 +75,20 @@ const RECENT_SESSIONS_SHOWN = 12;
 const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   claude: "Claude Code",
   codex: "Codex",
-  cora: "Studio runs",
+  grok: "Grok",
+  pi: "Pi",
+  omp: "Oh My Pi",
+  antigravity: "Antigravity",
+  cora: "Cora",
 };
 
-/**
- * Provider identity colours.
- *
- * All three derive from theme tokens rather than fixed hexes, so the seven
- * bundled themes (four of them light) re-tint them for free. Cora takes the
- * house accent because it is Codara's own spend; Codex keeps the `--info` blue
- * the app already assigns it (see BrandMarks); Claude is `--warn` pulled toward
- * `--danger`, which lands on Anthropic's terracotta and, being off the pure
- * amber, does not read as a warning next to the other two.
- */
 const PROVIDER_COLOR: Record<UsageProviderKind, string> = {
   claude: "color-mix(in oklch, var(--warn) 75%, var(--danger))",
   codex: "var(--info)",
+  grok: "var(--agent-grok)",
+  pi: "var(--agent-pi)",
+  omp: "var(--agent-omp)",
+  antigravity: "var(--agent-antigravity)",
   cora: "var(--accent)",
 };
 
@@ -101,9 +99,7 @@ function ProviderMark({
   provider: UsageProviderKind;
   size?: number;
 }) {
-  if (provider === "claude") return <ClaudeMark size={size} />;
-  if (provider === "codex") return <CodexMark size={size} />;
-  return <SparkIcon size={size} />;
+  return provider === "cora" ? <SparkIcon size={size} /> : <RuntimeMark runtime={provider} size={size} />;
 }
 
 /**
@@ -329,7 +325,7 @@ export default function UsagePage({
     () => daily.filter((day) => day.tokens > 0).reverse(),
     [daily],
   );
-  const providers = useMemo(() => shownProviders(buckets, summary?.sources ?? []), [buckets, summary]);
+  const providers = PROVIDER_READING_ORDER;
   const providerCards = useMemo(
     () => buildProviderCards(buckets, summary?.sources ?? [], totals.tokens)
       .filter((card) => providers.includes(card.provider)),
@@ -383,7 +379,7 @@ export default function UsagePage({
                 : summary
                   ? ` · scanned ${formatUpdatedAt(summary.readAt)}`
                   : ""}
-              {totals.unpricedRecords > 0 ? " · some models are unpriced" : ""}
+              {totals.hasUnpriced ? " · some models are unpriced" : ""}
             </span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -1411,13 +1407,14 @@ function ProjectTable({ rows }: { rows: ProjectRow[] }) {
                       {row.project}
                     </span>
                   )}
+                  {row.unpriced && <UnpricedBadge />}
                 </span>
               </td>
               <td style={NUM_CELL}>{formatCount(row.sessions)}</td>
               <td style={NUM_CELL}>{formatCount(row.records)}</td>
               <td style={NUM_CELL}>{formatTokens(row.tokens)}</td>
               <td style={{ ...NUM_CELL, color: "var(--ink)" }}>
-                {costText(row.costUsd, row.hasUnpriced)}
+                {costText(row.costUsd, row.unpriced)}
               </td>
             </tr>
           ))}
@@ -1433,7 +1430,7 @@ function DayTable({
   withYear,
 }: {
   rows: DayTotals[];
-  providers: UsageProviderKind[];
+  providers: readonly UsageProviderKind[];
   withYear: boolean;
 }) {
   if (rows.length === 0) return <EmptyRow />;
@@ -1514,6 +1511,7 @@ function SessionsTable({ rows }: { rows: UsageSessionRow[] }) {
                   >
                     {projectLabel(row.project)}
                   </span>
+                  {row.hasUnpriced && <UnpricedBadge />}
                 </span>
               </td>
               <td style={{ ...CELL, ...MONO, color: "var(--ink-dim)" }}>
@@ -1563,7 +1561,7 @@ const SOURCE_DOT: Record<string, string> = {
   error: "var(--danger)",
 };
 
-function SourcesFooter({ summary, providers }: { summary: UsageSummary; providers: UsageProviderKind[] }) {
+function SourcesFooter({ summary, providers }: { summary: UsageSummary; providers: readonly UsageProviderKind[] }) {
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: 7 }}>
       <span style={LABEL}>Sources</span>
@@ -1601,6 +1599,7 @@ function SourcesFooter({ summary, providers }: { summary: UsageSummary; provider
               {source.scannedFiles === 1 ? "file" : "files"} ·{" "}
               {formatCount(source.distinctSessions)}{" "}
               {source.distinctSessions === 1 ? "session" : "sessions"}
+              {source.message ? ` · ${source.message}` : ""}
             </span>
           ) : (
             <span

@@ -45,6 +45,7 @@ export function tabActionAlwaysLabel(request: TabActionApprovalRequest): string 
 
 function warningLabel(tab: TabActionApprovalTab): string | null {
   if (tab.warning === "agent") return "agent running";
+  if (tab.warning === "terminal") return "terminal will stop";
   if (tab.warning === "unsaved") return "unsaved changes";
   return null;
 }
@@ -170,7 +171,7 @@ export default function TabActionPrompt(): React.ReactElement | null {
       </ul>
       {losesWork && (
         <p className="chrome-pairing__body tab-action-prompt__note" role="note">
-          Closing stops the agents and drops the unsaved changes marked above. Codara asks about these every time.
+          Closing stops the marked terminals and agents and discards any marked unsaved changes. Codara asks every time.
         </p>
       )}
       <div className="chrome-pairing__actions">
@@ -184,15 +185,17 @@ export default function TabActionPrompt(): React.ReactElement | null {
           Allow once
         </button>
       </div>
-      <button
-        type="button"
-        className="spark-btn tab-action-prompt__always"
-        disabled={busy}
-        title="Revoke it in Settings, Workspaces"
-        onClick={() => void decide("always")}
-      >
-        {tabActionAlwaysLabel(request)}
-      </button>
+      {!(request.action === "close" && request.groupName && request.tabs.some((tab) => tab.kind === "terminal")) && (
+        <button
+          type="button"
+          className="spark-btn tab-action-prompt__always"
+          disabled={busy}
+          title="Revoke it in Settings, Workspaces"
+          onClick={() => void decide("always")}
+        >
+          {tabActionAlwaysLabel(request)}
+        </button>
+      )}
     </section>
   );
 }

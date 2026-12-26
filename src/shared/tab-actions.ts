@@ -1,4 +1,4 @@
-// An agent asks to close, split or unsplit tabs it did not open
+// An agent asks to close a group with terminals or act on tabs it did not open
 // (codara_tab). Main shows the user one card listing exactly which tabs, and
 // acts only on an Allow there or on a grant the user stored with "Always
 // allow"; see src/main/tab-actions.ts.
@@ -22,9 +22,8 @@ export type TabActionGrant = CrossWorkspaceGrant & { action: TabActionGrantKind 
 export interface TabActionApprovalTab {
   title: string;
   kind: string;
-  // Why closing it costs something: an agent is running in it, or an editor
-  // has unsaved changes.
-  warning?: "agent" | "unsaved";
+  // A group terminal always warns, even when its agent state is unknown.
+  warning?: "agent" | "unsaved" | "terminal";
 }
 
 export interface TabActionApprovalRequest {
