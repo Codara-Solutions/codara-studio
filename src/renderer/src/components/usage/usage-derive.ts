@@ -80,6 +80,8 @@ export interface SummaryTotals {
   records: number;
   pricedRecords: number;
   unpricedRecords: number;
+  /** Also true for a cell where only some requests had a price. */
+  hasUnpriced: boolean;
   /** Prompt tokens read from cache over all prompt tokens; null with none. */
   cacheHitShare: number | null;
 }
@@ -97,6 +99,7 @@ export function summarizeBuckets(buckets: UsageDayBucket[]): SummaryTotals {
     records: 0,
     pricedRecords: 0,
     unpricedRecords: 0,
+    hasUnpriced: false,
     cacheHitShare: null,
   };
   for (const bucket of buckets) {
@@ -111,6 +114,7 @@ export function summarizeBuckets(buckets: UsageDayBucket[]): SummaryTotals {
     totals.records += bucket.recordCount;
     if (bucket.costSource === "priced") totals.pricedRecords += bucket.recordCount;
     if (bucket.costSource === "unpriced") totals.unpricedRecords += bucket.recordCount;
+    if (bucket.hasUnpriced || bucket.costSource === "unpriced") totals.hasUnpriced = true;
   }
   totals.cacheHitShare = cacheHitShare(totals);
   return totals;
@@ -146,7 +150,7 @@ export function buildModelRows(buckets: UsageDayBucket[]): ModelRow[] {
     row.cacheCreationTokens += bucket.totals.cacheCreationTokens;
     row.outputTokens += bucket.totals.outputTokens;
     row.costUsd += bucket.costUsd;
-    if (bucket.costSource === "unpriced") row.unpriced = true;
+    if (bucket.hasUnpriced || bucket.costSource === "unpriced") row.unpriced = true;
     rows.set(key, row);
   }
   return [...rows.values()].sort(
@@ -162,6 +166,7 @@ export interface ProjectRow {
   sessions: number;
   records: number;
   costUsd: number;
+  unpriced: boolean;
 }
 
 // The scan keeps one row per provider and directory; the table merges the
@@ -178,12 +183,14 @@ export function buildProjectRows(projects: UsageProjectRow[]): ProjectRow[] {
       sessions: 0,
       records: 0,
       costUsd: 0,
+      unpriced: false,
     };
     if (!row.providers.includes(entry.provider)) row.providers.push(entry.provider);
     row.tokens += totalTokens(entry.totals);
     row.sessions += entry.sessions;
     row.records += entry.records;
     row.costUsd += entry.costUsd;
+    if (entry.hasUnpriced) row.unpriced = true;
     rows.set(entry.project, row);
   }
   for (const row of rows.values()) {

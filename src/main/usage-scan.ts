@@ -755,7 +755,7 @@ async function scanUsageNow({ roots, cachePath, input }: UsageScanRequest): Prom
 /* ── Timeline (usage forecast) ───────────────────────────────────────────── */
 
 /** The subscription a record spent: Claude Code and Claude-on-Pi share the
- * Claude plan, Codex and GPT-on-Pi share ChatGPT's. Grok never reports usage. */
+ * Claude plan, Codex and GPT-on-Pi share ChatGPT's. Grok's own plan is not forecast. */
 export type UsageTimelinePool = "anthropic" | "openai-codex";
 
 export interface UsageTimelineRequest {

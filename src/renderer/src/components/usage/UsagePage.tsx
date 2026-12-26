@@ -371,7 +371,7 @@ export default function UsagePage({
                 : summary
                   ? ` · scanned ${formatUpdatedAt(summary.readAt)}`
                   : ""}
-              {totals.unpricedRecords > 0 ? " · some models are unpriced" : ""}
+              {totals.hasUnpriced ? " · some models are unpriced" : ""}
             </span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -1769,6 +1769,7 @@ function ProjectTable({ rows }: { rows: ProjectRow[] }) {
                       {row.project}
                     </span>
                   )}
+                  {row.unpriced && <UnpricedBadge />}
                 </span>
               </td>
               <td style={NUM_CELL}>{formatCount(row.sessions)}</td>
@@ -1870,6 +1871,7 @@ function SessionsTable({ rows }: { rows: UsageSessionRow[] }) {
                   >
                     {projectLabel(row.project)}
                   </span>
+                  {row.hasUnpriced && <UnpricedBadge />}
                 </span>
               </td>
               <td style={{ ...CELL, ...MONO, color: "var(--ink-dim)" }}>
@@ -1957,6 +1959,7 @@ function SourcesFooter({ summary }: { summary: UsageSummary }) {
               {source.scannedFiles === 1 ? "file" : "files"} ·{" "}
               {formatCount(source.distinctSessions)}{" "}
               {source.distinctSessions === 1 ? "session" : "sessions"}
+              {source.message ? ` · ${source.message}` : ""}
             </span>
           ) : (
             <span
@@ -1973,8 +1976,7 @@ function SourcesFooter({ summary }: { summary: UsageSummary }) {
       <span style={{ ...MONO, fontSize: 10, color: "var(--muted)" }}>
         Scanned in {(summary.scanDurationMs / 1000).toFixed(1)}s · managed
         accounts link their transcripts into the personal home, so each session
-        is counted once · Grok sessions are not counted: their transcripts
-        record no token usage
+        is counted once
       </span>
     </section>
   );
@@ -2091,7 +2093,7 @@ function Legend() {
 function UnpricedBadge() {
   return (
     <span
-      title="This model is not in Codara's rate table, so its calls contribute no cost."
+      title="Some calls here used a model with no known price, so they contribute no cost."
       style={{
         ...LABEL,
         fontSize: 9,

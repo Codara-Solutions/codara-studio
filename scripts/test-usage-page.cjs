@@ -5,6 +5,7 @@
 // usage-format.ts and usage-derive.ts, bundled as the renderer sees them.
 
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const path = require("node:path");
 const esbuild = require("esbuild");
 
@@ -279,6 +280,57 @@ check("a provider read from two folders sums them on its card", () => {
   assert.equal(codex.sessions, 31);
   assert.equal(codex.source.scannedFiles, 32);
   assert.equal(codex.source.status, "ok");
+});
+
+check("a partly priced cell marks its totals, model and project as unpriced", () => {
+  const mixed = bucket({ provider: "pi", model: "private", costSource: "priced", costUsd: 1, hasUnpriced: true, recordCount: 2 });
+  assert.equal(summarizeBuckets([mixed]).hasUnpriced, true);
+  assert.equal(summarizeBuckets([bucket({})]).hasUnpriced, false);
+  assert.equal(buildModelRows([mixed])[0].unpriced, true);
+  const project = { provider: "pi", project: "/w/app", totals: totals(), costUsd: 0, sessions: 1, records: 1 };
+  assert.equal(buildProjectRows([{ ...project, hasUnpriced: true }, { ...project, provider: "claude" }])[0].unpriced, true);
+  assert.equal(buildProjectRows([project])[0].unpriced, false);
+});
+
+/* ── The Sources footer, rendered from the real page module ─────────────── */
+
+function renderSourcesFooter(sources) {
+  const page = path.join(USAGE_DIR, "UsagePage.tsx");
+  const built = esbuild.buildSync({
+    stdin: {
+      contents:
+        `${fs.readFileSync(page, "utf8")}\n` +
+        'import { renderToStaticMarkup as renderForTest } from "react-dom/server";\n' +
+        "export const footerForTest = (summary: UsageSummary) => renderForTest(<SourcesFooter summary={summary} />);\n",
+      resolveDir: USAGE_DIR,
+      sourcefile: page,
+      loader: "tsx",
+    },
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    jsx: "automatic",
+    write: false,
+    outdir: "out",
+    logLevel: "silent",
+    loader: { ".css": "empty", ".svg": "dataurl", ".png": "dataurl", ".woff2": "empty" },
+    alias: { "@shared": path.join(ROOT, "src/shared"), "@": path.join(ROOT, "src/renderer/src") },
+  });
+  const loaded = { exports: {} };
+  const code = built.outputFiles.find((file) => file.path.endsWith(".js")).text;
+  new Function("module", "exports", "require", code)(loaded, loaded.exports, require);
+  return loaded.exports.footerForTest({ sources, scanDurationMs: 1200 });
+}
+
+check("the Sources footer counts Grok and names a partly failed read", () => {
+  const source = { status: "ok", scannedFiles: 3, skippedFiles: 0, distinctSessions: 2, message: null };
+  const html = renderSourcesFooter([
+    { ...source, provider: "grok", dir: "/g" },
+    { ...source, provider: "antigravity", dir: "/a", message: "Could not read 1 session file. Usage may be incomplete." },
+  ]);
+  assert.match(html, /Grok/);
+  assert.doesNotMatch(html, /not counted|no token usage/);
+  assert.match(html, /2 sessions · Could not read 1 session file\. Usage may be incomplete\./);
 });
 
 console.log(`\n${checks} usage page checks passed`);
