@@ -8013,7 +8013,7 @@ const Workspace = React.memo(function Workspace({
           () => window.spark.agentBoard.finishedPanes(),
         ).then((finished) => {
           if (!finished.length) {
-            emitLocalToast("No finished agents to close", "Only confirmed finishes in unselected, single-pane tabs can close.");
+            emitLocalToast("No finished agents to close", "Only confirmed finishes in unselected, single-pane tabs with nothing else running can close.");
           }
           for (const { tabId, paneId } of finished) closeTerminalPane(tabId, paneId);
         }).catch(() => emitLocalToast("Could not check finished agents", "Try again in a moment.", "warning"));

@@ -68,6 +68,7 @@ import {
   withExecutables,
   withStandardInputs,
   type CensusProcess,
+  type CensusVerdict,
 } from "./agent-hibernation-census";
 import {
   agentBusyDetail,
@@ -346,16 +347,49 @@ export function sessionWork(paneId: string, runtime: AgentHibernationRequest["ru
   return children.some(child => child.status !== "available" && agentSessionLive(child.status)) ? "active-child" : null;
 }
 
-// Finished panes a bulk close may stop. No process census runs here, so a
-// Codex shell that outlived its call keeps the pane. Codex does not report
-// when that shell ends, so this can only keep a tab too long.
-export function closableFinishedPanes(): string[] {
-  return finishedAgentPanes().filter((paneId) => {
+// Finished panes whose own records show no work left. The records miss what
+// an agent started outside its tracked tasks: closableFinishedPanes adds the
+// process census. Antigravity's subagents live inside the agy process, where
+// neither can see them.
+function finishedPanesWithoutKnownWork(): Map<string, AgentHibernationRequest["runtime"]> {
+  const panes = new Map<string, AgentHibernationRequest["runtime"]>();
+  for (const paneId of finishedAgentPanes()) {
     const runtime = terminalAgentSessionLive(paneId)?.runtime;
-    if (!isAgentHibernationRuntime(runtime) || sessionWork(paneId, runtime)) return false;
+    if (!isAgentHibernationRuntime(runtime) || runtime === "antigravity" || sessionWork(paneId, runtime)) continue;
     const sessionId = latestSessionStart(paneId)?.sessionId;
-    return !sessionId || !terminalAgentTaskHints(paneId, runtime, sessionId).some((task) => task.terminal);
+    if (sessionId && terminalAgentTaskHints(paneId, runtime, sessionId).some((task) => task.terminal)) continue;
+    panes.set(paneId, runtime);
+  }
+  return panes;
+}
+
+/**
+ * Finished panes a bulk close may stop without asking: the close ends
+ * everything in the pane, so its processes must pass the same census as a
+ * sleep. A pane that cannot be read (remote, a failed listing) is kept.
+ */
+export async function closableFinishedPanes(deps: AgentHibernationDeps = defaultDeps): Promise<string[]> {
+  const candidates = [...finishedPanesWithoutKnownWork()].flatMap(([paneId, runtime]) => {
+    const session = deps.session(paneId);
+    return session && !session.remote && session.pid > 0 ? [{ paneId, runtime, session }] : [];
   });
+  if (candidates.length === 0) return [];
+  const processes = await deps.listProcesses().catch(() => null);
+  if (!processes) return [];
+  const passed = await Promise.all(
+    candidates.map(async ({ runtime, session }) => {
+      const taken = await takePaneCensus(processes, session, runtime, deps).catch(() => null);
+      return taken?.census.ok === true;
+    }),
+  );
+  // The census took time: a turn or a respawn meanwhile keeps the pane.
+  const still = finishedPanesWithoutKnownWork();
+  return candidates
+    .filter(
+      ({ paneId, runtime, session }, index) =>
+        passed[index] && still.get(paneId) === runtime && deps.session(paneId)?.generationId === session.generationId,
+    )
+    .map(({ paneId }) => paneId);
 }
 
 const defaultDeps: AgentHibernationDeps = {
@@ -804,6 +838,39 @@ async function sleepNow(request: AgentHibernationRequest, deps: AgentHibernation
   });
 }
 
+// The census of one pane from a listing already taken. `classify` judges a
+// later listing with the same terminal holders and evidence.
+async function takePaneCensus(
+  processes: CensusProcess[],
+  session: pty.HibernationSessionInfo,
+  runtime: AgentHibernationRequest["runtime"],
+  deps: AgentHibernationDeps,
+): Promise<{ census: CensusVerdict; classify: (list: CensusProcess[]) => CensusVerdict }> {
+  // An unknown terminal answers null: without it, a process holding the
+  // pane's terminal from outside its tree could not be seen.
+  const terminalPids = await deps.terminalPids({ pid: session.pid, ttyPath: session.ttyPath });
+  if (!terminalPids) {
+    const census: CensusVerdict = { ok: false, reason: "process-list-unavailable", detail: "terminal holders unreadable" };
+    return { census, classify: () => census };
+  }
+  // A read that hangs is no evidence: the census then refuses as without it.
+  const inputs = deps.terminalInputs
+    ? await withTimeout(deps.terminalInputs(terminalPids).catch(() => null), TERMINAL_INPUTS_TIMEOUT_MS, null)
+    : null;
+  const helperPids = codexHelperProbePids(processes, session.pid, runtime);
+  const executables =
+    helperPids.length > 0 && deps.executables
+      ? await withTimeout(deps.executables(helperPids).catch(() => null), TERMINAL_INPUTS_TIMEOUT_MS, null)
+      : null;
+  const classify = (list: CensusProcess[]): CensusVerdict => {
+    const read = inputs?.size ? withStandardInputs(list, inputs) : list;
+    return classifyPaneProcessTree(executables?.size ? withExecutables(read, executables) : read, session.pid, runtime, {
+      terminalPids,
+    });
+  };
+  return { census: classify(processes), classify };
+}
+
 // A sleep comes back with the line its log entry describes it by.
 async function decide(
   request: AgentHibernationRequest,
@@ -852,28 +919,7 @@ async function decide(
 
   const processes = await deps.listProcesses();
   if (!processes) return holdCensus({ ok: false, reason: "process-list-unavailable", detail: "process listing failed" });
-  // An unknown terminal answers null: without it, a process holding the
-  // pane's terminal from outside its tree could not be seen.
-  const terminalPids = await deps.terminalPids({ pid: first.session.pid, ttyPath: first.session.ttyPath });
-  if (!terminalPids) {
-    return holdCensus({ ok: false, reason: "process-list-unavailable", detail: "terminal holders unreadable" });
-  }
-  // A read that hangs is no evidence: the census then refuses as without it.
-  const inputs = deps.terminalInputs
-    ? await withTimeout(deps.terminalInputs(terminalPids).catch(() => null), TERMINAL_INPUTS_TIMEOUT_MS, null)
-    : null;
-  const helperPids = codexHelperProbePids(processes, first.session.pid, request.runtime);
-  const executables =
-    helperPids.length > 0 && deps.executables
-      ? await withTimeout(deps.executables(helperPids).catch(() => null), TERMINAL_INPUTS_TIMEOUT_MS, null)
-      : null;
-  const withInputs = (list: CensusProcess[]): CensusProcess[] => {
-    const read = inputs?.size ? withStandardInputs(list, inputs) : list;
-    return executables?.size ? withExecutables(read, executables) : read;
-  };
-  const census = classifyPaneProcessTree(withInputs(processes), first.session.pid, request.runtime, {
-    terminalPids,
-  });
+  const { census, classify } = await takePaneCensus(processes, first.session, request.runtime, deps);
   if (!census.ok) {
     return holdCensus({ ok: false, reason: census.reason, ...(census.detail ? { detail: census.detail } : {}) });
   }
@@ -899,7 +945,7 @@ async function decide(
     // The proof took time: the processes the stop will end must still be
     // the ones the census passed, with the agy it read, and no other agy.
     const again = await deps.listProcesses();
-    const recount = again ? classifyPaneProcessTree(withInputs(again), first.session.pid, request.runtime, { terminalPids }) : null;
+    const recount = again ? classify(again) : null;
     // Same processes: pid, start and command, so a pid reused by another
     // program does not pass.
     const identity = (list: readonly CensusProcess[], pids: readonly number[]) => {

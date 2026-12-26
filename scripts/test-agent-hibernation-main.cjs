@@ -302,6 +302,12 @@ async function main() {
   H.finishedRuntime = "codex";
   H.starts = { "pane-1": { runtime: "codex", sessionId: "parent" } };
   H.placed = new Set(["pane-1"]);
+  const codexTree = (t) => { t.state.processes[1].command = "/usr/local/bin/codex"; };
+  const closable = async (mutate = codexTree) => {
+    const t = makeDeps();
+    mutate(t);
+    return (await ah.closableFinishedPanes(t.deps)).join();
+  };
   for (const [label, change] of [
     ["a live Codex child", () => { H.hints = [{ kind: "agent" }]; }],
     ["a Codex background shell", () => { H.hints = [{ kind: "shell", terminal: "7" }]; }],
@@ -312,12 +318,38 @@ async function main() {
     ["an unknown runtime", () => { H.finishedRuntime = null; }],
   ]) {
     change();
-    check(`bulk close keeps a finished pane with ${label}`, ah.closableFinishedPanes().length === 0);
+    check(`bulk close keeps a finished pane with ${label}`, (await closable()) === "");
     H.approval = H.relay = H.children = H.hints = undefined;
     H.finishedRuntime = "codex";
   }
   H.children = [{ status: "available" }];
-  check("bulk close takes a finished pane whose children are done", ah.closableFinishedPanes().join() === "pane-1");
+  check("bulk close takes a finished pane whose children are done", (await closable()) === "pane-1");
+  // What the agent left running outside its tracked tasks: only the census sees it.
+  const leftRunning = { pid: 110, parentPid: 101, startMs: NOW - 70 * MIN, command: "node /w/node_modules/.bin/vite" };
+  for (const [runtime, command] of [["claude", "claude"], ["codex", "codex"], ["grok", "grok"], ["pi", "pi"], ["omp", "omp"]]) {
+    H.finishedRuntime = runtime;
+    H.starts = undefined;
+    const tree = (t) => { t.state.processes[1].command = `/usr/local/bin/${command}`; };
+    check(`bulk close takes a lone finished ${runtime}`, (await closable(tree)) === "pane-1");
+    check(`bulk close keeps a finished ${runtime} that left a dev server running`,
+      (await closable((t) => { tree(t); t.state.processes.push(leftRunning); })) === "");
+  }
+  H.finishedRuntime = "antigravity";
+  check("bulk close keeps Antigravity, whose subagents no census sees",
+    (await closable((t) => { t.state.processes[1].command = "/usr/local/bin/agy"; })) === "");
+  H.finishedRuntime = "codex";
+  for (const [label, change] of [
+    ["a detached process holds its terminal", (t) => { t.state.terminalPids = [100, 101, 102, 777]; }],
+    ["the process list is unavailable", (t) => { t.state.processes = null; }],
+    ["the process listing throws", (t) => { t.deps.listProcesses = async () => { throw new Error("ps failed"); }; }],
+    ["the terminal holders are unreadable", (t) => { t.state.terminalPids = null; }],
+    ["the pane is remote", (t) => { t.state.session.remote = true; }],
+    ["a new turn starts during the census", (t) => { t.state.duringList = () => { H.finished = []; }; }],
+    ["the pane respawns during the census", (t) => { t.state.duringList = (state) => { state.session.generationId = "gen-2"; }; }],
+  ]) {
+    check(`bulk close keeps a finished pane when ${label}`, (await closable((t) => { if (t.state.processes) codexTree(t); change(t); })) === "");
+    H.finished = ["pane-1"];
+  }
   H.finished = H.finishedRuntime = H.children = H.placed = H.starts = undefined;
   r = await run((t) => {
     t.state.evidence.lastUserInputAt = NOW - 80 * MIN;
