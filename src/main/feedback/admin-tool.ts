@@ -9,6 +9,8 @@ import { feedbackCaller } from "./agent-tool";
 import { adminDeleteFeedback, adminListFeedback, adminUpdateFeedback, type AdminAgentDeps } from "./admin-agent";
 import { feedbackAdminToken } from "./admin-token";
 import { feedbackAsks } from "./asks";
+import { issueCategories } from "./issues";
+import { loadPreferences } from "../preferences-store";
 
 const seen = new Map<string, FeedbackItem>();
 
@@ -22,8 +24,9 @@ function deps(params: Record<string, unknown>, host: PreviewToolHost, tool: stri
   };
 }
 
-export async function feedbackAdminConfigured(): Promise<{ configured: boolean }> {
-  return { configured: (await feedbackAdminToken()) !== null };
+export async function feedbackAdminConfigured() {
+  const automatic = (await loadPreferences()).autoReportStudioIssues === true;
+  return { configured: (await feedbackAdminToken()) !== null, ...(automatic ? { issueCategories } : {}) };
 }
 
 export const runFeedbackList = (params: Record<string, unknown>, host: PreviewToolHost) => adminListFeedback(params, deps(params, host, "codara_feedback_list"));

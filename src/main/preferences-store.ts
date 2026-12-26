@@ -395,6 +395,7 @@ function normalize(
         ? src.agentsMayRemoveUserWorktrees
         : DEFAULT_PREFERENCES.agentsMayRemoveUserWorktrees,
     askBeforeAgentFeedback: src.askBeforeAgentFeedback !== false,
+    autoReportStudioIssues: src.autoReportStudioIssues === true,
     worktreeAutoRemoveMerged:
       typeof src.worktreeAutoRemoveMerged === "boolean"
         ? src.worktreeAutoRemoveMerged

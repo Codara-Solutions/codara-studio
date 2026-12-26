@@ -480,7 +480,12 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
 
   async function submit(action: ComposerAction) {
     if (!identity || (action.kind === "stop" ? !canStop : !ready)) return;
-    const text = action.kind === "command" ? action.text : plainTerminalText(draft).trim();
+    const message = action.kind === "send" ? action.report ?? draft : draft;
+    const text = action.kind === "command" ? action.text : plainTerminalText(message).trim();
+    // The report instructions count toward main's limit but are not in the draft.
+    if (action.kind === "send" && action.report && text.length > 32_000) {
+      return setError(`Shorten the report by ${(text.length - 32_000).toLocaleString("en-US")} characters.`);
+    }
     const before = action.kind === "send" && runtime === "antigravity" ? screen(paneId) : "";
     request.current++;
     setOperation("send");

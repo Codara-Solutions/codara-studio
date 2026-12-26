@@ -73,7 +73,8 @@ for (const tool of registry.tools) {
   assert.ok(!/claude/i.test(JSON.stringify(tool)), `${tool.name} must not mention one agent runtime`);
 }
 for (const [action, rpc] of Object.entries(registry.stepActionToRpc)) {
-  assert.equal(registry.toRpc[`codara_preview_${action}`], rpc, `run step ${action} fires the same RPC as its tool`);
+  const name = `codara_preview_${action}`;
+  assert.equal(registry.toRpc[name] ?? registry.hiddenToRpc[name], rpc, `run step ${action} fires the same RPC as its tool`);
 }
 const run = registry.tools.find((tool) => tool.name === "codara_preview_run");
 assert.deepEqual(

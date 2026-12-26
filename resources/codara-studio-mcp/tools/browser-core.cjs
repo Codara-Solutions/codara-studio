@@ -7,7 +7,7 @@ const { PREVIEW_WAIT_MAX_MS } = require("./lib/limits.cjs");
 
 module.exports = {
   order: 10,
-  budget: 4610,
+  budget: 5340,
   tools: [
     {
       name: "codara_preview_list",
@@ -65,15 +65,19 @@ module.exports = {
     {
       name: "codara_preview_click",
       rpc: "preview.click",
-      step: { order: 20 },
+      step: { order: 20, properties: { trusted: { type: "boolean" }, mouseAction: { type: "string" } } },
       description:
-        "Click one element (@reference or unique CSS selector) with DOM events once visible and enabled; ambiguous, stale, disabled or covered targets fail. Trusted clicks: codara_preview_mouse.",
+        "Click an @reference or unique CSS selector. Use trusted:true for mouse events. Coordinates (CSS pixels), mouseAction or modifiers select mouse input too.",
       inputSchema: {
         type: "object",
-        required: ["selector"],
         properties: {
           tabId: { type: "string" },
           selector: { type: "string" },
+          trusted: { type: "boolean" },
+          mouseAction: { type: "string", enum: ["click", "dblclick", "rightclick", "down", "up"] },
+          x: { type: "number" },
+          y: { type: "number" },
+          modifiers: { type: "array", items: { type: "string" } },
         },
         additionalProperties: false,
       },
@@ -101,7 +105,7 @@ module.exports = {
       rpc: "preview.press_key",
       step: { order: 40 },
       description:
-        "One key (Enter, Escape, Tab, ArrowUp, Backspace, a character) to the focused element or selector, trusted when possible. Chords: codara_preview_key.",
+        "Key to a selector or focus. Chords like Mod+K, modifiers, text or trusted:true target focus only. Mod is Meta on macOS.",
       inputSchema: {
         type: "object",
         required: ["key"],
@@ -109,6 +113,9 @@ module.exports = {
           tabId: { type: "string" },
           key: { type: "string" },
           selector: { type: "string" },
+          trusted: { type: "boolean" },
+          modifiers: { type: "array", items: { type: "string" } },
+          text: { type: "string" },
         },
         additionalProperties: false,
       },

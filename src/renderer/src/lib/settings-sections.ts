@@ -7,6 +7,7 @@ import type { SettingsTab } from "../components/SettingsDialog";
 const SETTINGS_SECTIONS: Record<SettingsTab, true> = {
   general: true,
   appearance: true,
+  privacy: true,
   notifications: true,
   editor: true,
   terminal: true,

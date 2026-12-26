@@ -98,7 +98,7 @@ test("create-copy dialog opens remote branches and creates named branches", asyn
       const menuTrigger = page.getByTitle("Workspace actions").first();
       await expect(menuTrigger).toBeVisible({ timeout: 30_000 });
       await menuTrigger.click();
-      // The row menu names this action "Create isolated worktree…" — it is
+      // The row menu names this action "Create isolated worktree" — it is
       // what the copy IS, and the dialog's heading now says the same thing.
       await page.getByRole("menuitem", { name: /^Create isolated worktree/ }).click();
       await expect(page.getByText(/Create isolated worktree for/)).toBeVisible();
@@ -112,7 +112,8 @@ test("create-copy dialog opens remote branches and creates named branches", asyn
     await page
       .getByTitle(/^Open origin\/origin-only as a new workspace/)
       .click();
-    await expect(page.getByText("Opened existing branch")).toBeVisible({ timeout: 15_000 });
+    const activeRow = page.locator('[data-workspace-id][data-active="true"]');
+    await expect(activeRow).toContainText("origin-only", { timeout: 15_000 });
 
     const remoteWorktree = await managedWorktree("origin-only");
     expect(existsSync(remoteWorktree)).toBe(true);
@@ -138,7 +139,7 @@ test("create-copy dialog opens remote branches and creates named branches", asyn
     await expect(nameInput).toBeVisible();
     await nameInput.fill("my-feature");
     await nameInput.press("Enter");
-    await expect(page.getByText(/on new branch/)).toBeVisible({ timeout: 15_000 });
+    await expect(activeRow).toContainText("my-feature", { timeout: 15_000 });
 
     const namedWorktree = await managedWorktree("my-feature");
     expect(existsSync(namedWorktree)).toBe(true);

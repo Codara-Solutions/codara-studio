@@ -41,6 +41,7 @@ export interface CreateAgentTerminalInput {
   // Main-resolved name of the caller's workspace when an agent opens this tab
   // in another workspace; shown on the tab.
   openedBy?: string;
+  delegated?: boolean;
   // Main-resolved agent that asked for the tab, saved with the pane.
   agentOwner?: TerminalAgentOwner;
 }

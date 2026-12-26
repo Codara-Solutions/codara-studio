@@ -449,6 +449,7 @@ export default function SettingsDialog({
             <SettingsRevealContext.Provider value={pendingTarget?.reveal ?? null}>
             <SettingsPage>
               {renderedTab === "general" && <GeneralSettings />}
+              {renderedTab === "privacy" && <PrivacySettings />}
               {renderedTab === "appearance" && <AppearanceSettings />}
               {renderedTab === "notifications" && <NotificationSettings />}
               {renderedTab === "editor" && <EditorSettings />}
@@ -4017,8 +4018,27 @@ function formatRunCreated(value: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function PrivacySettings() {
+  const { preferences, hydrated, setPreference } = usePreferences();
+  return (
+    <SettingsSection title="Agent feedback" description="Agent reports include the Studio version and operating system. Studio leaves out your contact details and installation ID.">
+      <ToggleRow
+        title="Automatically report Studio issues"
+        desc="Let agents report bugs and confusing steps to Codara without asking. Reports include issue categories and a short description limited to common Studio words. No files or transcripts. Start a new agent session after turning this on."
+        disabled={!hydrated}
+        {...bindToggle("autoReportStudioIssues", preferences, setPreference)}
+      />
+      <ToggleRow
+        title="Ask before an agent sends feedback"
+        desc="Review written reports you request, including /report in Chat. This setting does not affect automatic reports."
+        disabled={!hydrated}
+        {...bindToggle("askBeforeAgentFeedback", preferences, setPreference)}
+      />
+    </SettingsSection>
+  );
+}
+
 function AboutSettings({ onClose }: { onClose: () => void }) {
-  const { preferences, setPreference } = usePreferences();
   const [platform, setPlatform] = useState<string>("");
   const [checking, setChecking] = useState(false);
   const [checkResult, setCheckResult] = useState<string | null>(null);
@@ -4117,11 +4137,6 @@ function AboutSettings({ onClose }: { onClose: () => void }) {
               Send feedback…
             </button>
           }
-        />
-        <ToggleRow
-          title="Ask before an agent sends feedback"
-          desc="Shows you the exact text an agent wants to send, and sends it only if you agree. Off sends it without asking."
-          {...bindToggle("askBeforeAgentFeedback", preferences, setPreference)}
         />
         <FeedbackAdminTokenRow />
       </SettingsSection>

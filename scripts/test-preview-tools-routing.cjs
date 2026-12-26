@@ -106,7 +106,7 @@ async function loadPreviewTools(stubs) {
   assert.equal(calls.at(-1).params.code, "document.title");
   assert.equal("expression" in calls.at(-1).params, false);
   const clicks = calls.length;
-  await assert.rejects(tools.runPreviewTool("preview.click", { callerPid: 7, x: "170", y: "515" }, host), /To click at x, y use codara_preview_mouse/);
+  await assert.rejects(tools.runPreviewTool("preview.click", { callerPid: 7, x: "170", y: "515" }, host), /To click at x, y use codara_preview_click with trusted: true/);
   assert.equal(calls.length, clicks);
   scoped.length = scopedBefore;
 

@@ -194,7 +194,9 @@ test("agents and users drive pages through keys, waits, dialogs, find and the ou
     await mcp.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "any-agent", version: "1" } });
     const { tools } = await mcp.request("tools/list");
     const byName = new Map<string, { description: string; inputSchema: { properties: Record<string, unknown> } }>(tools.map((tool: { name: string }) => [tool.name, tool]));
-    for (const name of ["codara_preview_find", "codara_preview_dialog", "codara_preview_wait_for", "codara_preview_key"]) {
+    expect(byName.has("codara_preview_key")).toBe(false);
+    expect(byName.has("codara_preview_mouse")).toBe(false);
+    for (const name of ["codara_preview_find", "codara_preview_dialog", "codara_preview_wait_for", "codara_preview_press_key"]) {
       expect(byName.has(name), name).toBe(true);
       expect(byName.get(name)!.description).not.toMatch(/claude/i);
     }
@@ -209,7 +211,7 @@ test("agents and users drive pages through keys, waits, dialogs, find and the ou
     await mcp.call("codara_preview_navigate", { url: fixture.url("/palette") });
     await hideWindows();
     expect(await focused()).toBe(false);
-    expect(await mcp.call("codara_preview_key", { key: "Control+K" })).toMatchObject({ ok: true });
+    expect(await mcp.call("codara_preview_press_key", { key: "Control+K" })).toMatchObject({ ok: true });
     await expect.poll(() => evaluate("document.getElementById('palette').hidden")).toBe(false);
     for (const key of ["Mod+K", "Control+L", "Control+P", "Control+Shift+P"]) await mcp.call("codara_preview_key", { key });
     await mcp.call("codara_preview_key", { key: "k", modifiers: ["Ctrl"] });
@@ -231,7 +233,7 @@ test("agents and users drive pages through keys, waits, dialogs, find and the ou
     expect(await request("preview.wait_for", { url: "/plain", load: "load" })).toMatchObject({ ok: true });
     await guestKey(app, fixture.url("/plain"), "K", [MOD]);
     await expect(sessionPicker(page)).toBeVisible();
-    await page.keyboard.press("Escape");
+    await sessionPicker(page).locator("input").first().press("Escape");
     await expect(sessionPicker(page)).toHaveCount(0);
     await hideWindows();
 
@@ -355,7 +357,7 @@ test("agents and users drive pages through keys, waits, dialogs, find and the ou
 
     // beforeunload: an agent's navigation leaves the page under the ask policy.
     await mcp.call("codara_preview_navigate", { url: fixture.url("/leave") });
-    await mcp.call("codara_preview_mouse", { selector: "h1" });
+    await mcp.call("codara_preview_click", { selector: "h1", trusted: true });
     const left = await mcp.call("codara_preview_navigate", { url: fixture.url("/plain") });
     expect(left.ok, JSON.stringify(left)).not.toBe(false);
     // The outcome is told once, to whichever call comes next.

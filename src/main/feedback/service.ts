@@ -39,7 +39,10 @@ export function feedbackDraftOf(raw: unknown): FeedbackDraft | null {
 }
 
 export async function sendStudioFeedback(draft: FeedbackDraft, source: FeedbackSource): Promise<FeedbackSendResult> {
-  const result = await sendFeedback({ ...draft, source, ...feedbackInfo(), installId: await feedbackStore().installId() });
+  const result = await sendFeedback({
+    source, kind: draft.kind, message: draft.message, ...feedbackInfo(),
+    ...(source === "user" ? { contact: draft.contact, installId: await feedbackStore().installId() } : {}),
+  });
   // The outcome only: never the text, the contact or the id.
   logMain("feedback", `${source} report ${result.ok ? "sent" : `not sent (${result.error})`}`);
   return result;

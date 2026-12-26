@@ -50,7 +50,7 @@ cora tool preview_click --selector @e12
 cora tool preview_wait_for --url /results --load networkidle
 cora tool preview_wait_for --selector h1 --fresh              # only an h1 added since the click
 cora tool preview_wait_for --hmr                              # after saving a file
-cora tool preview_key --key Mod+K                             # the page's palette, never Codara's
+cora tool preview_press_key --key Mod+K                       # the page's palette, never Codara's
 cora tool preview_dialog                                      # open dialogs and the policy
 cora tool preview_dialog --accept true --promptText "Ada"
 cora tool preview_dialog --policy dismiss

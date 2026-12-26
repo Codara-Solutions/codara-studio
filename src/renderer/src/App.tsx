@@ -5793,6 +5793,7 @@ export default function App() {
         requestedFromPane: input.requestedFromPane,
         group: input.group,
         openedBy: input.openedBy,
+        delegated: input.delegated,
         agentOwner: input.agentOwner,
       };
       // A background run's terminal must not land in the ACTIVE workspace's

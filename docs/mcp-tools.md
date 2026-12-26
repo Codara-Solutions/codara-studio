@@ -141,20 +141,20 @@ workspace on screen.
 | `codara_preview_navigate` | Loads a URL (http, https or file) in a tab, creating one for the run if needed. `group` puts a tab it opens in a tab group; with `tabId` it moves that tab into the group, and `url` may then be left out. |
 | `codara_preview_close` | Closes a browser tab: this session's own by default, or the `tabId` given. A `chrome:` tabId closes a Chrome tab an agent opened or the user shared. |
 | `codara_preview_snapshot` | Reads the page as a compact outline with `@references` that other tools accept as selectors, link targets (`-> /path`) and names for icon-only links and buttons. Can return only what changed since a previous snapshot. |
-| `codara_preview_click` | Clicks one element by `@reference` or unique CSS selector. |
+| `codara_preview_click` | Clicks an `@reference` or CSS selector. Use `trusted: true`, coordinates or `mouseAction` for mouse input. |
 | `codara_preview_type` | Types into a field, or picks an option in a native dropdown. |
-| `codara_preview_press_key` | Sends a key (Enter, Escape, Tab, arrows, a character) to the focused element or a selector. |
+| `codara_preview_press_key` | Sends a key to the focused element or a selector. Focus the target first for chords like `Mod+K` or `trusted: true`. |
 | `codara_preview_evaluate` | Runs JavaScript in the page and returns the result. |
 | `codara_preview_wait_for` | Waits for page conditions: a selector (optionally only elements added since the last action), a URL, a committed navigation, load or network idle, a quiet DOM, or a finished dev-server hot update. A timeout says what it saw. |
 | `codara_preview_find` | Finds elements by description ("the search button") and returns ranked `@references` with role, name and box. |
 | `codara_preview_screenshot` | Captures the tab, the full page, one element or a zoomed region as a compact image (JPEG, quality 70, at most 1280 px wide unless asked otherwise), with the scale needed to turn image pixels into page coordinates. The image is also saved under Codara's workspace data folder and its `path` returned. |
 | `codara_preview_compare` | Before/after visual diffs (save a named baseline, then get the percent changed, the changed regions as boxes and a highlighted image) and several screen sizes side by side in one image, in light, dark or both. |
 | `codara_preview_record` | Records the tab to a GIF, or an MP4 or WebM video (nothing to install), for a pull request: call once to start, drive the flow, call with `stop: true` for the file's path. |
-| `codara_preview_mouse` | Trusted mouse input (click, double-click, right-click, down, up) at a selector or coordinates. |
+| `codara_preview_mouse` | Legacy alias for trusted mouse input. Use `codara_preview_click` with `trusted: true` or `mouseAction`. |
 | `codara_preview_scroll` | Scrolls with a trusted mouse-wheel event. |
 | `codara_preview_hover` | Moves the mouse over an element, triggering real hover styles and tooltips. |
 | `codara_preview_drag` | Trusted drag from one point or element to another. |
-| `codara_preview_key` | Trusted keyboard input: a key, a character or a chord such as `Control+K` or `Mod+Shift+P`. Only the page receives it, never Codara's own shortcuts. |
+| `codara_preview_key` | Legacy alias for trusted keyboard input. Use `codara_preview_press_key` with `trusted: true` or a chord such as `Mod+Shift+P`. |
 | `codara_preview_dialog` | Lists the page's open alert, confirm, prompt and beforeunload dialogs, answers one, or sets the tab's policy for dialogs nobody answers. |
 | `codara_preview_upload` | Sets the files of an `<input type=file>`. |
 | `codara_preview_console` | Reads the tab's console messages, recorded since the tab opened, filtered by level. |
@@ -508,7 +508,7 @@ from a real user's.
 
 ### Keys, waits, dialogs and finding elements
 
-- **Keys.** `codara_preview_key` takes `key: "Control+K"` (or `key: "k"` with
+- **Keys.** `codara_preview_press_key` takes `key: "Control+K"` (or `key: "k"` with
   `modifiers: ["control"]`). `Mod` is Meta on macOS and Control elsewhere.
   Chords an agent sends go only to the page, so a page's own Ctrl+K palette
   opens and Codara's does not, with the window hidden or unfocused too. When
@@ -1384,7 +1384,29 @@ tools) or an imported pull request. In Cora, Stop withdraws the card.
 
 | Tool | What it does |
 |---|---|
-| `codara_feedback_send` | Takes `message` (plain text about Codara Studio itself, at most 4,000 characters) and `kind` (`bug`, `idea` or `other`). By default Codara first shows the user a card with the exact text and which agent sends it, and sends only when they press Send; Settings, About, "Ask before an agent sends feedback" turns that question off. The report goes with the app version, the OS and an anonymous install id, as source `agent`; never with a contact, files, paths or logs. Returns `sent: true` with the service's `id`, or `sent: false` with a `reason` (`declined`, `no_answer`, `invalid`, `rate_limited`, `unavailable`, `timeout`, `offline`, `rejected`, `codara_offline`) and a one-sentence `note`. The question waits up to 2 minutes. |
+| `codara_feedback_send` | Takes `message` (plain text about Codara Studio itself, at most 4,000 characters) and `kind` (`bug`, `idea` or `other`). By default Codara first shows the user a card with the exact text and which agent sends it, and sends only when they press Send; Settings, Privacy, "Ask before an agent sends feedback" turns that question off. Agent reports include the app version and OS without an installation ID or contact. Keep personal details out of the text. Returns `sent: true` with the service's `id`, or `sent: false` with a `reason` (`declined`, `no_answer`, `invalid`, `rate_limited`, `unavailable`, `timeout`, `offline`, `rejected`, `codara_offline`) and a one-sentence `note`. The question waits up to 2 minutes. |
+
+In Studio Chat, type `/report` or `/report <problem>` to ask the current agent
+for one written report about Studio, including related issues it observed.
+If you or the project already have a `/report` command or skill, that one runs
+instead. If Studio cannot read all your commands, it leaves `/report` in the
+terminal for you to review. The agent needs Studio MCP access. The written report follows the review setting above.
+
+**Automatically report Studio issues** is off by default. You can opt in on
+the welcome screen or change your choice in **Settings > Privacy** at any time.
+After enabling it, start a new session so the agent sees the updated tool.
+The tool asks the agent to report concrete Studio problems it encounters or
+sees the user struggling with, even without a request. For this path send
+`area`, `issue`, `affected` and an optional `summary` instead of `kind` and
+`message`. The agent writes a short English description of the action and
+outcome, for example "Pressing Enter in Pi Chat does nothing." Studio rebuilds
+it using a limited vocabulary. If any word or character falls outside that
+set, only the categories go with the app version and OS. No review card
+appears for this path.
+
+Studio suppresses repeats with the same area, issue and filtered summary
+until the next UTC day after a successful submission. Failed attempts can
+be retried. The service still applies network rate limits.
 
 ### Managing feedback (Codara staff)
 

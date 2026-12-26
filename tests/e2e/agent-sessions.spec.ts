@@ -407,6 +407,8 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     await navigation.getByRole("button", { name: "Open Check release notes in its tab" }).click();
     const childTab = page.locator(`[data-tab-id="${child.tabId}"]`);
     await expect(childTab).toHaveAttribute("aria-selected", "true");
+    await expect(childTab.getByText("Subagent", { exact: true })).toBeVisible();
+    await expect(tab.getByText("Subagent", { exact: true })).toHaveCount(0);
     await childTab.getByRole("button", { name: "Close tab" }).click({ timeout: 5000 });
     await tab.click();
     await expect(page.locator(`[data-terminal-pane-id="${parent.paneId}"]:visible`)).toBeVisible();

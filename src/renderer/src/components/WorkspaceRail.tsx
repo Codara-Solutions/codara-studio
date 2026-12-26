@@ -70,7 +70,6 @@ import {
   railAutoScrollDelta,
   type VerticalReorderSlot,
 } from "./workspaceReorder";
-import { openWorktreeCleanup } from "./worktree-cleanup/open-worktree-cleanup";
 import { PullRequestMark } from "../git/PullRequestMark";
 import { setRepositoryWatched, usePullRequestWatch } from "../git/pullRequestWatchStore";
 import { railRowMerged, type WorktreeRailCleanupResult, type WorktreeRailExternal, type WorktreeRailState } from "@shared/worktree-cleanup";
@@ -3152,6 +3151,82 @@ function WorkspaceRow({
               </div>
             ) : (
             <div style={{ minWidth: 168, maxWidth: 240, padding: 4, display: "grid", gap: 2 }}>
+              <RowMenuItem
+                label="Rename"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onEdit();
+                }}
+              />
+              <RowMenuItem
+                label="Change icon"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setIconPickerOpen(true);
+                }}
+              />
+              <RowMenuItem label={pin === null ? "Pin as" : `Pin as (now ${pin})`} submenu onClick={() => setPinView(true)} />
+              {pin !== null && (
+                <RowMenuItem
+                  label="Unpin"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    unpinWorkspace(ws.id);
+                  }}
+                />
+              )}
+              <RowMenuItem
+                label="Set status"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setStatusPickerOpen(true);
+                }}
+              />
+              {statusEntry && (
+                <RowMenuItem
+                  label="Clear status"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void setWorkspaceStatus(ws.id, { clear: true }).catch(() => undefined);
+                  }}
+                />
+              )}
+              <div role="separator" style={{ height: 1, margin: "3px 6px", background: "var(--rule)" }} />
+              {!ws.remote && (
+                <RowMenuItem
+                  label="Create isolated worktree"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onCreateCopyBranch();
+                  }}
+                />
+              )}
+              {menuOpen && !ws.remote ? (
+                <AgentSleepMenuItem
+                  workspaceId={ws.id}
+                  onDone={() => setMenuOpen(false)}
+                  render={(item) => <RowMenuItem label={item.label} onClick={item.onClick} />}
+                />
+              ) : null}
+              {ws.remote && (
+                <RowMenuItem
+                  label={ws.remote.guestHistory ? "Stop saving history on SSH host" : "Save terminal history on SSH host"}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    if (ws.remote) onChange({ remote: { ...ws.remote, guestHistory: !ws.remote.guestHistory } });
+                  }}
+                />
+              )}
+              {prWatch && (
+                <RowMenuItem
+                  label={prWatch.watching ? "Stop watching pull requests in this repo" : "Watch pull requests in this repo"}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void setRepositoryWatched(prWatch.repository, !prWatch.watching).catch(() => undefined);
+                  }}
+                />
+              )}
+              <div role="separator" style={{ height: 1, margin: "3px 6px", background: "var(--rule)" }} />
               {canRemoveFromRail && (
                 <RowMenuItem
                   label="Remove from rail"
@@ -3167,89 +3242,6 @@ function WorkspaceRow({
                   onClick={() => {
                     setMenuOpen(false);
                     runCleanUp();
-                  }}
-                />
-              )}
-              <RowMenuItem
-                label="Change icon…"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setIconPickerOpen(true);
-                }}
-              />
-              <RowMenuItem
-                label="Rename"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onEdit();
-                }}
-              />
-              <RowMenuItem label={pin === null ? "Pin as" : `Pin as (now ${pin})`} onClick={() => setPinView(true)} />
-              {pin !== null && (
-                <RowMenuItem
-                  label="Unpin"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    unpinWorkspace(ws.id);
-                  }}
-                />
-              )}
-              <RowMenuItem
-                label="Set status…"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setStatusPickerOpen(true);
-                }}
-              />
-              {ws.remote && (
-                <RowMenuItem
-                  label={ws.remote.guestHistory ? "Stop saving history on SSH host" : "Save terminal history on SSH host"}
-                  onClick={() => {
-                    setMenuOpen(false);
-                    if (ws.remote) onChange({ remote: { ...ws.remote, guestHistory: !ws.remote.guestHistory } });
-                  }}
-                />
-              )}
-              {menuOpen && !ws.remote ? (
-                <AgentSleepMenuItem
-                  workspaceId={ws.id}
-                  onDone={() => setMenuOpen(false)}
-                  render={(item) => <RowMenuItem label={item.label} onClick={item.onClick} />}
-                />
-              ) : null}
-              {statusEntry && (
-                <RowMenuItem
-                  label="Clear status"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    void setWorkspaceStatus(ws.id, { clear: true }).catch(() => undefined);
-                  }}
-                />
-              )}
-              {!ws.remote && (
-                <RowMenuItem
-                  label="Create isolated worktree…"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onCreateCopyBranch();
-                  }}
-                />
-              )}
-              {prWatch && (
-                <RowMenuItem
-                  label={prWatch.watching ? "Stop watching pull requests in this repo" : "Watch pull requests in this repo"}
-                  onClick={() => {
-                    setMenuOpen(false);
-                    void setRepositoryWatched(prWatch.repository, !prWatch.watching).catch(() => undefined);
-                  }}
-                />
-              )}
-              {!ws.remote && (
-                <RowMenuItem
-                  label="Clean up worktrees…"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    openWorktreeCleanup(ws.id);
                   }}
                 />
               )}
@@ -3491,6 +3483,7 @@ function RowQuickAction({
 }
 
 function RowMenuItem({
+  submenu,
   label,
   icon,
   onClick,
@@ -3498,6 +3491,7 @@ function RowMenuItem({
 }: {
   label: string;
   icon?: "monitor" | "folder" | "server";
+  submenu?: boolean;
   onClick: () => void;
   danger?: boolean;
 }) {
@@ -3537,6 +3531,7 @@ function RowMenuItem({
     >
       {icon && <WorkspaceIconGlyph icon={icon} size={14} />}
       {label}
+      {submenu && <span aria-hidden style={{ marginLeft: "auto", color: "var(--muted)" }}>›</span>}
     </button>
   );
 }
