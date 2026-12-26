@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, mkdir, realpath, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
@@ -213,14 +214,14 @@ test("Clean up on the merged fold takes every worktree it counts", async ({}, te
     await expect(row("ws-app-home")).toBeVisible();
     await expect(row("ws-app-home").getByTestId("workspace-merged")).toHaveCount(0);
     await expect(row("ws-app-home").getByTestId("worktree-agent-line")).toContainText("Codara runs from here");
-    await list.screenshot({ path: testInfo.outputPath("rail-states-before.png") });
+    await takeScreenshot(list, { path: testInfo.outputPath("rail-states-before.png") });
 
     await fold.getByTestId("workspace-merged-clean-up").click();
     const confirm = page.getByTestId("workspace-merged-clean-up-confirm");
     // One question for all four: the .env is named on its worktree's line.
     await expect(confirm).toContainText("Clean up 4 merged worktrees?", { timeout: 60_000 });
     await expect(confirm).toContainText("Secrets copy: deletes .env");
-    await page.screenshot({ path: testInfo.outputPath("rail-states-ask.png") });
+    await takeScreenshot(page, { path: testInfo.outputPath("rail-states-ask.png") });
     await confirm.getByRole("button", { name: "Clean up" }).click();
     for (const dir of [deps, squash, made.path]) await expect.poll(() => existsSync(dir), { timeout: 60_000 }).toBe(false);
     // A removal deletes its branch after its folder: the last folder can be
@@ -234,7 +235,7 @@ test("Clean up on the merged fold takes every worktree it counts", async ({}, te
     expect(existsSync(secrets)).toBe(false);
     expect(existsSync(appHome)).toBe(true);
     await expect(row("ws-app-home")).toBeVisible();
-    await list.screenshot({ path: testInfo.outputPath("rail-states-after.png") });
+    await takeScreenshot(list, { path: testInfo.outputPath("rail-states-after.png") });
 
     // Every press is in the audit log, the question about the .env included.
     await expect

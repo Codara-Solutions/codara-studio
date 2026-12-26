@@ -5,6 +5,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
@@ -128,7 +129,7 @@ test("a browser that belongs to one workspace never opens or drives tabs in anot
       { id: agentTab, title: "Agent page 2", path: "/agent-2", workspaceId: "ws-a" },
     ]);
     // An explicit tab in a workspace the agent is not in is refused.
-    await expect(request("preview.url", { ...agent, tabId: userTab })).rejects.toThrow(/No browser tab/);
+    await expect(request("preview.url", { ...agent, tabId: userTab })).rejects.toThrow(`Browser tab ${userTab} is in another workspace.`);
     // The same agent known only by its pid resolves to its pane through the
     // process tree and lands on the same tab in A, never on B's.
     expect((await request("preview.url", pidAgent)).url).toBe(`${origin}/agent-2`);
@@ -144,7 +145,7 @@ test("a browser that belongs to one workspace never opens or drives tabs in anot
     ]);
     await expect(p.locator(`[data-tab-id="${userTab}"]`)).toHaveAttribute("aria-selected", "true");
     await expect(p.locator("[data-browser-pane]").locator("visible=true").locator("[data-agent-cursor][data-active]")).toHaveCount(0);
-    await p.screenshot({ path: testInfo.outputPath("b-after-agent-in-a.png") });
+    await takeScreenshot(p, { path: testInfo.outputPath("b-after-agent-in-a.png") });
 
     // A Cora run of A clicks a target=_blank link in its browser while the
     // user is still in B. The new tab joins A and the run, not B.
@@ -179,7 +180,7 @@ test("a browser that belongs to one workspace never opens or drives tabs in anot
         }, popupTab.id),
       )
       .toBe(runId);
-    await p.screenshot({ path: testInfo.outputPath("b-after-run-link-in-a.png") });
+    await takeScreenshot(p, { path: testInfo.outputPath("b-after-run-link-in-a.png") });
 
     // Back in A, both of A's agents' tabs are there; B's tab is not.
     await p.locator('[data-workspace-id="ws-a"]').click();

@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { APP_THEME_IDS } from "../../src/shared/types";
+import { takeScreenshot } from "./screenshot";
 
 // The Agents tab as an inbox (after T3 Code) against a throwaway Codara
 // home. Main's per-pane activity, the pull request watcher and GitHub are
@@ -300,7 +301,7 @@ async function railShot(page: Page, name: string, extra?: { height?: number }): 
   const box = await page.locator(".agent-inbox").boundingBox();
   if (!box) return;
   await page.waitForTimeout(250);
-  await page.screenshot({
+  await takeScreenshot(page, {
     path: join(SHOTS, name),
     clip: { x: Math.max(0, box.x - 8), y: Math.max(0, box.y - 44), width: box.width + 16, height: (extra?.height ?? box.height) + 52 },
   });
@@ -357,7 +358,7 @@ async function workspaceGridShots(page: Page, workspaceRow: Locator): Promise<vo
       const menuBox = await menu.boundingBox();
       if (!rowBox || !menuBox) continue;
       const top = Math.max(0, Math.min(rowBox.y, menuBox.y) - 60);
-      await page.screenshot({
+      await takeScreenshot(page, {
         path: join(SHOTS, `workspace-pin-as-${name}-${mode}.png`),
         clip: { x: 0, y: top, width: Math.max(rowBox.x + rowBox.width, menuBox.x + menuBox.width) + 24, height: Math.max(rowBox.y + rowBox.height, menuBox.y + menuBox.height) - top + 24 },
       });
@@ -557,7 +558,7 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
       await expect(settle).toBeVisible();
       await expect(row(page, "p-usage").getByRole("button", { name: /^Snooze/ })).toHaveCount(0);
       await expect(row(page, "p-usage").locator(".agent-inbox-row__age")).toBeHidden();
-      if (SHOTS) await row(page, "p-usage").screenshot({ path: join(SHOTS, "agents-hover.png") });
+      if (SHOTS) await takeScreenshot(row(page, "p-usage"), { path: join(SHOTS, "agents-hover.png") });
     });
 
     await test.step("the menu offers Merge only for a ready pull request", async () => {
@@ -585,7 +586,7 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
         const rail = await page.locator(".agent-inbox").boundingBox();
         const box = await menu.boundingBox();
         if (rail && box) {
-          await page.screenshot({
+          await takeScreenshot(page, {
             path: join(SHOTS, "agents-menu.png"),
             clip: { x: Math.max(0, rail.x - 8), y: Math.max(0, rail.y - 44), width: Math.max(rail.width, box.x + box.width - rail.x) + 24, height: Math.max(rail.height, box.y + box.height - rail.y) + 60 },
           });
@@ -713,7 +714,7 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
       if (SHOTS) {
         const box = await menu.boundingBox();
         if (box) {
-          await page.screenshot({
+          await takeScreenshot(page, {
             path: join(SHOTS, "agents-pin-as.png"),
             clip: { x: Math.max(0, box.x - 200), y: Math.max(0, box.y - 40), width: box.width + 224, height: box.height + 64 },
           });
@@ -728,13 +729,13 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
         "data-agent-card",
         "pane:p-forge",
       );
-      if (SHOTS) await row(page, "p-forge").screenshot({ path: join(SHOTS, "agents-pin-keycap.png") });
+      if (SHOTS) await takeScreenshot(row(page, "p-forge"), { path: join(SHOTS, "agents-pin-keycap.png") });
       // A taken number names its holder in the grid of another row.
       await row(page, "p-e2e").locator("[data-agent-card-open]").click({ button: "right" });
       const other = page.getByRole("menu", { name: "Actions for Full e2e on Cora" });
       await other.getByRole("menuitem", { name: "Pin as" }).click();
       await expect(other.getByRole("menuitemradio", { name: "3, taken by Backtest 2026, swaps" })).toBeVisible();
-      if (SHOTS) await other.screenshot({ path: join(SHOTS, "agents-pin-taken.png") });
+      if (SHOTS) await takeScreenshot(other, { path: join(SHOTS, "agents-pin-taken.png") });
       // The digit key picks its number by position, as on AZERTY, where the
       // 7 key types "è" unshifted. The grid takes focus a frame after it
       // shows (AnchoredMenu's autofocus): the key goes in once it has it.
@@ -779,7 +780,7 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
       await page.keyboard.press("5");
       await expect(menu).toHaveCount(0);
       await expect(finance.locator("[data-agent-pin]").first()).toHaveText("5");
-      if (SHOTS) await finance.screenshot({ path: join(SHOTS, "workspace-pin-keycap.png") });
+      if (SHOTS) await takeScreenshot(finance, { path: join(SHOTS, "workspace-pin-keycap.png") });
       await page.locator('[data-workspace-id="ws-trading"]').first().click();
       await expect(page.locator('[data-workspace-id="ws-trading"]').first()).toHaveAttribute("data-active", "true");
       await page.keyboard.press(PINNED(5));
@@ -918,7 +919,7 @@ test("Done keeps interleaved sessions together in visual and keyboard order", as
         expect(colors.group).not.toBe("rgba(0, 0, 0, 0)");
         expect(colors.group).not.toBe(colors.panel);
         const box = (await page.locator(".agent-inbox").boundingBox())!;
-        await page.screenshot({
+        await takeScreenshot(page, {
           path: join(process.env.CODARA_PROOF_DIR, theme + ".png"),
           clip: { x: box.x, y: box.y - 36, width: box.width, height: box.height + 36 },
           animations: "disabled",

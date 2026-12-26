@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, realpath, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
@@ -132,7 +133,7 @@ test("an agent's cleanup request removes only what the user approves", async ({}
     await expect(dialog.getByRole("button", { name: "Remove 1 worktree" })).toBeEnabled();
     expect(existsSync(merged)).toBe(true);
     await page.waitForTimeout(400);
-    await page.screenshot({ path: process.env.CODARA_WT_CLEANUP_SHOT ?? testInfo.outputPath("approval-dialog.png") });
+    await takeScreenshot(page, { path: process.env.CODARA_WT_CLEANUP_SHOT ?? testInfo.outputPath("approval-dialog.png") });
 
     // The user leaves the other safe one out.
     await dialog.getByRole("button", { name: "Remove 1 worktree" }).click();

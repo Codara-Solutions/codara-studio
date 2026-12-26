@@ -3,6 +3,7 @@ import { _electron as electron } from "playwright";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 // Agents on an SSH machine (Machines phase 1, src/main/remote/remote-agents.ts)
 // against a real sshd and tmux in a throwaway container
@@ -93,10 +94,7 @@ test("SSH history is opt-in and restores a guest shell after Studio restarts", a
 async function captureLauncher(page: Page, file: string) {
   const shots = process.env.CODARA_E2E_SHOTS;
   if (!shots) return;
-  // Electron can reject a capture before the first frame after a resize.
-  await expect(async () => {
-    await page.screenshot({ path: join(shots, file) });
-  }).toPass({ timeout: 5000 });
+  await takeScreenshot(page, { path: join(shots, file) });
 }
 
 test("an SSH workspace offers only the agents its own login shell finds", async () => {
@@ -262,7 +260,7 @@ test("a Claude agent on an SSH machine outlives Studio and ends with its pane", 
     await page.getByRole("tab", { name: /terminals/i }).first().click();
     await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible({ timeout: 30_000 });
     expect(await launches(fixture.host)).toEqual([pid]);
-    await page.screenshot({ path: join(fixture.root, "..", "codara-remote-agent-reattached.png") });
+    await takeScreenshot(page, { path: join(fixture.root, "..", "codara-remote-agent-reattached.png") });
     await typeInPane(page, paneId, "again");
     await expect(page.getByRole("status", { name: /^CLAUDE working/ })).toBeVisible({ timeout: 15_000 });
     await expect.poll(() => screen(fixture.host, paneId), { timeout: 20_000 }).toContain("Done: again");

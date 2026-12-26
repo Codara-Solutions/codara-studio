@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { takeScreenshot } from "./screenshot";
 
 // The review tab end to end: every change of a workspace in one diff, notes
 // on a line, on a range dragged down the gutter, on a whole file and on
@@ -149,7 +150,7 @@ test("review progress follows each diff across reloads, edits and comparison swi
     await review.getByTitle("Refresh", { exact: true }).click();
     await expect(progress).toHaveText("1 of 3 reviewed");
     await expect(mark("big.txt")).toBeChecked();
-    await test.info().attach("Review progress after an edit", { body: await review.screenshot(), contentType: "image/png" });
+    await test.info().attach("Review progress after an edit", { body: await takeScreenshot(review), contentType: "image/png" });
     await changed.click();
     await expect(review.getByTestId("review-file")).toHaveCount(1);
     await expect(fileHeader(review, "new file.txt")).toContainText("Changed again");

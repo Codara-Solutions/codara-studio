@@ -530,9 +530,8 @@ async function main() {
   });
 
   check("an open button opens a Settings page that exists", () => {
-    const index = read(path.join(RENDERER, "components", "settings", "settings-index.ts"));
-    const union = /export type SettingsTab =([^;]+);/.exec(index)?.[1] ?? "";
-    const tabs = new Set([...union.matchAll(/"([\w-]+)"/g)].map((match) => match[1]));
+    const registry = read(path.join(RENDERER, "lib", "settings-sections.ts"));
+    const tabs = new Set([...registry.matchAll(/\{ id: "([\w-]+)", title: /g)].map((match) => match[1]));
     assert.ok(tabs.size > 3, "Settings tabs were read");
     // A listener names the event itself or a constant set to it (the
     // worktree cleanup host listens through OPEN_WORKTREE_CLEANUP_EVENT).

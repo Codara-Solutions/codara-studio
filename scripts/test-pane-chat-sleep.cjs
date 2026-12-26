@@ -56,7 +56,11 @@ async function main() {
     await page.evaluate(() => {
       window.spark = {
         paneChat: {
-          read: async request => { window.requests.push(request); return window.reply; },
+          read: async request => {
+            window.requests.push(request);
+            if (window.offline) throw new Error("unavailable");
+            return window.reply;
+          },
           act: async action => { window.lastAction = action; return null; },
           info: async () => null, tasks: async () => [], discover: async () => [],
         },

@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 test("Accounts discovers native Pi models and confirms edits without touching other logins", async ({}, testInfo) => {
   test.setTimeout(60_000);
@@ -49,7 +50,7 @@ test("Accounts discovers native Pi models and confirms edits without touching ot
     await expect(section.getByText("lab/existing")).toHaveCount(1);
     await expect(section.getByText("lab/offline")).toBeVisible();
     await expect(section).not.toContainText("FAKE_local");
-    await section.screenshot({ path: testInfo.outputPath("pi-models.png") });
+    await takeScreenshot(section, { path: testInfo.outputPath("pi-models.png") });
     await click("Add…");
     expect(await readFile(file, "utf8")).toEqual(original);
     await click("Add to Pi");

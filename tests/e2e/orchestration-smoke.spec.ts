@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stubPanes } from "./fixtures/inert-panes";
+import { takeScreenshot } from "./screenshot";
 
 test("autopilot runs from a selected markdown plan", async () => {
   // Manual-fallback plan → pause → notes → resume → the TEST plays the worker
@@ -526,9 +527,7 @@ esac
     await expect(actions).toBeVisible();
     if (process.env.SPARK_CAPABILITY_SCREENSHOT) {
       const path = process.env.SPARK_CAPABILITY_SCREENSHOT;
-      await expect(async () => {
-        await page.screenshot({ path, animations: "disabled" });
-      }).toPass({ timeout: 5000 });
+      await takeScreenshot(page, { path, animations: "disabled" });
     }
     await actions.click();
     await expect(page.getByRole("button", { name: "Edit docs", exact: true })).toBeVisible();
