@@ -3,12 +3,12 @@ import { CODEX_LIVE_IDENTITY, codexComposerSparkle } from "@shared/agent-pattern
 import { applyUnicode11Widths } from "@shared/terminal-unicode";
 
 // What an agent's input box shows on its screen, read from terminal cells for
-// agent hibernation's unsent-text rule. Keys alone cannot tell an empty box
+// Chat and hibernation. Keys alone cannot tell an empty box
 // from a draft (Backspace, Esc, a recalled prompt, a removed paste), so the
 // screen is asked once keys say a draft may be there.
 //
 // Only a layout recognized in full counts. Anything else reads as null and
-// the key belief stands, so a misread can only keep a pane awake:
+// the key belief stands, keeping the pane awake or blocking a Chat send:
 // - Claude Code: a full-width rule, one row starting with its prompt glyph,
 //   a full-width rule, and its lowest footer at most a few rows below, with
 //   no rule or glyph row under it. Draft rows are indented under the glyph,
@@ -16,14 +16,14 @@ import { applyUnicode11Widths } from "@shared/terminal-unicode";
 // - Codex: the last row starting with "›" at the left edge, then at most
 //   one blank row down to its lowest footer (CODEX_LIVE_IDENTITY or "? for
 //   shortcuts"), with no "›" row under that footer.
-// A box that shows nothing but dim text is empty: both CLIs draw their
+// For these two CLIs a box that shows nothing but dim text is empty: they draw their
 // placeholder and suggestions dim (Claude Code inverts the placeholder's
 // first letter as its caret), and never draw typed text dim. Any other
 // color, a pasted-text marker or a second row with text reads as text. An
 // empty-looking box of several rows (a draft that may have scrolled) is null.
 
 export type ComposerReading = "empty" | "text";
-export type ComposerRuntime = "claude" | "codex";
+export type ComposerRuntime = "claude" | "codex" | "pi";
 
 export interface ScreenCell {
   ch: string;
@@ -197,9 +197,30 @@ function readCodex(rows: readonly ScreenRow[], cols: number): ComposerReading | 
   return below.length <= 1 ? "empty" : null;
 }
 
+// Pi marks scrolled borders and draws its caret in reverse video. Only
+// accept the lowest box with its own context meter or compact TPS footer.
+function readPi(rows: readonly ScreenRow[], cols: number): ComposerReading | null {
+  const rule = "─".repeat(cols);
+  for (let bottom = rows.length - 2; bottom >= Math.max(2, rows.length - 5); bottom--) {
+    if (rowText(rows[bottom]) !== rule) continue;
+    if (rowText(rows[bottom - 2]) !== rule) return null;
+    const meter = rows.slice(bottom + 1).some((row) => {
+      const text = rowText(row);
+      return /(?:\d+(?:\.\d+)?%|\?)\/\d+(?:\.\d+)?[kM]?\b/i.test(text) ||
+        /\bTPS\b.*\d+(?:\.\d+)?[kM]?\s*\/\s*\d+(?:\.\d+)?[kM]?\b/i.test(text);
+    });
+    if (!meter) return null;
+    const input = rows[bottom - 1];
+    if (input.some((cell) => cell.ch !== " ")) return "text";
+    return input.length === cols && input[0]?.inverse ? "empty" : null;
+  }
+  return null;
+}
+
 /** What the input box on these screen rows holds; null when the layout is not recognized. */
 export function readComposer(rows: readonly ScreenRow[], runtime: ComposerRuntime, cols: number): ComposerReading | null {
   if (rows.length === 0) return null;
+  if (runtime === "pi") return readPi(rows, cols);
   return runtime === "claude" ? readClaude(rows, cols) : readCodex(rows, cols);
 }
 

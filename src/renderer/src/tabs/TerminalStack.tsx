@@ -1197,16 +1197,6 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
         // anyway so a transient mismatch parks rather than throws.
         const placeOffScreen = isParkedDragged || (!flowRect && !isZoomed);
         const chatVisible = chat && visible && !placeOffScreen && !isHiddenByZoom;
-        const sleepCard = !workerTerminal && !overlay && leaf.hibernation ? (
-          <React.Suspense fallback={null}>
-            <SleepingPaneCard
-              inline={chat}
-              hibernation={leaf.hibernation}
-              onResume={bundle.onResumeRequest}
-              onResumeKeepRunning={bundle.onResumeKeepRunning}
-            />
-          </React.Suspense>
-        ) : null;
         const paneControls = !placeOffScreen && !workerTerminal ? (
           <PaneToolbar
             dragPayload={{ tabId: tab.id, paneId: leaf.paneId }}
@@ -1236,6 +1226,18 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
             }
             sleepNow={sleepNowFor(leaf, bundle)}
           />
+        ) : null;
+        const sleepCard = !workerTerminal && !overlay && leaf.hibernation ? (
+          <React.Suspense fallback={null}>
+            <SleepingPaneCard
+              inline={chat}
+              paneControls={chat ? paneControls : null}
+              visible={chatVisible}
+              hibernation={leaf.hibernation}
+              onResume={bundle.onResumeRequest}
+              onResumeKeepRunning={bundle.onResumeKeepRunning}
+            />
+          </React.Suspense>
         ) : null;
         // Zoomed pane occupies the full tab area; everything else stays
         // mounted but is hidden so its xterm/PTY survives the toggle.
@@ -1490,7 +1492,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                 />}
               </React.Suspense>
             ) : null}
-            {!placeOffScreen && !workerTerminal && leaf.hibernation ? (
+            {!chat && !placeOffScreen && !workerTerminal && leaf.hibernation ? (
               <SleepingPaneChip hibernation={leaf.hibernation} waking={leaf.hibernation.resumeRequested === true} />
             ) : !placeOffScreen && !workerTerminal && !switchable && workerChip ? (
               <WorkerChip worker={workerChip} />

@@ -10,12 +10,21 @@ const cli = String.raw`#!/usr/bin/env node
 const fs = require("node:fs");
 const tty = process.stdout;
 const codex = process.argv[1].endsWith("/codex");
+const pi = process.argv[1].endsWith("/pi");
+let draft = "";
 let working = codex;
 process.stdin.setRawMode(true);
 function draw() {
-  const y = tty.rows - (codex ? 3 : 2);
+  const y = tty.rows - (codex || pi ? 3 : 2);
   const rule = "─".repeat(tty.columns);
   const at = i => "\x1b[" + i + ";1H";
+  if (pi) {
+    tty.write("\x1b[2J" + at(2) + "▀▀█  v1.11.0\r\n█▀ █ escape interrupt" +
+      at(y-1) + rule + at(y) + draft + "\x1b[7m \x1b[0m" + at(y+1) + rule +
+      at(y+2) + "~/project" + at(y+3) + "1.1%/128k (auto)     local" +
+      "\x1b[" + y + ";" + (draft.length + 1) + "H");
+    return;
+  }
   if (codex) {
     const dot = "\x1b[38;2;98;98;98m⠂\x1b[39m";
     const shade = row => "\x1b[48;2;47;47;49m" + row +
@@ -43,11 +52,21 @@ if (codex) {
     draw();
     tty.write("\x1b]7501;app=codex:state=idle\x07");
   });
-} else tty.write("\x1b]7501;app=claude:state=idle\x07");
-process.stdin.on("data", data => fs.appendFileSync(process.env.TEST_INPUT, data));
+} else tty.write("\x1b]7501;app=" + (pi ? "pi" : "claude") + ":state=idle\x07");
+process.stdin.on("data", data => {
+  fs.appendFileSync(process.env.TEST_INPUT, data);
+  if (!pi) return;
+  for (const key of data.toString()) {
+    if (key === "\x7f") draft = draft.slice(0, -1);
+    else if (key === "\r") draft = "";
+    else draft += key;
+  }
+  draw();
+});
 `;
 
-for (const runtime of ["claude", "codex"] as const) test(runtime + " keeps native Terminal input separate from the Chat draft", async () => {
+for (const [runtime, submit] of [["claude"], ["codex"], ["pi", "Enter"], ["pi", "Send"]] as const)
+test(runtime + " keeps native Terminal input separate from the Chat draft" + (submit ? " with " + submit : ""), async () => {
   test.skip(process.platform !== "linux", "The foreground-process check uses a Linux PTY.");
   test.setTimeout(75_000);
   const root = await mkdtemp(join(tmpdir(), "studio-native-input-"));
@@ -90,6 +109,29 @@ for (const runtime of ["claude", "codex"] as const) test(runtime + " keeps nativ
     await terminal.press("Enter");
     await expect(status).toContainText(runtime === "codex" ? "Working" : "Ready", { timeout: 15_000 });
     await expect(terminal).toBeFocused();
+    if (runtime === "pi") {
+      await terminal.press("x");
+      await expect.poll(received).toBe("x");
+      await chat();
+      const send = pane.getByRole("button", { name: "Send message" });
+      await composer.fill("Hello Pi");
+      await expect(pane.locator(".pane-chat-notice")).toContainText("draft in Terminal");
+      await expect(send).toBeDisabled();
+      await composer.press("Enter");
+      await expect(composer).toHaveValue("Hello Pi");
+      await consoleView();
+      await expect(terminal).toBeFocused();
+      await terminal.press("Backspace");
+      await expect.poll(received).toBe("x\x7f");
+      await chat();
+      await expect(composer).toHaveValue("Hello Pi");
+      await expect(send).toBeEnabled({ timeout: 10_000 });
+      if (submit === "Enter") await composer.press("Enter");
+      else await send.click();
+      await expect(composer).toHaveValue("");
+      await expect.poll(received).toBe("x\x7f\x1b[200~Hello Pi\x1b[201~\r");
+      return;
+    }
     if (runtime === "codex") {
       // Paste first into Codex's empty, shaded prompt during a turn.
       await copyImage(12);

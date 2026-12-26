@@ -233,6 +233,8 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
   const [dragging, setDragging] = useState(false);
   const [draft, setDraft] = useState(() => initialDraft?.current ?? "");
   const [error, setError] = useState("");
+  const [readFailed, setReadFailed] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [operation, setOperation] = useState<"send" | "rewind" | null>(null);
   const sending = operation !== null;
   const [confirmUndo, setConfirmUndo] = useState<{ identity: string; revision: number } | null>(null);
@@ -266,9 +268,10 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
   const messages = display?.messages ?? [];
   const answers = useAnswerRows(messages, !!display?.earlier);
   const working = !asleep && snapshot?.state === "working";
-  const identity = asleep || snapshot?.state === "done" ? null : snapshot?.identity;
+  const identity = asleep || readFailed || snapshot?.state === "done" ? null : snapshot?.identity;
   const changed = (draft || images.length > 0) && draftOwner && identity && draftOwner !== identity;
-  const notice = error || snapshot?.refusal || (changed ? "The session changed. Review your draft before sending." : "");
+  const notice = error || (readFailed ? `Can’t reach ${label}. Retrying…` : snapshot?.refusal) ||
+    (changed ? "The session changed. Review your draft before sending." : "");
   const ready = !notice && snapshot?.state === "idle" && !!identity && !sending;
   const canStop = visible && working && !sending && !!identity && !snapshot?.refusal;
   const fallback = !messages.length;
@@ -288,6 +291,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
     current.current = cached.get(cacheKey) ?? null;
     setSnapshot(current.current);
     setPosition(latestPosition);
+    setReadFailed(false);
     setError("");
     setOutput("");
     setSubmissions([]);
@@ -328,6 +332,13 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
           current.current = { messages: [], activity: null, ...tail, identity, state: "done", refusal: null, rewindInput: undefined };
           setSnapshot(current.current);
         }
+        return;
+      }
+      // Keep the transcript and draft on a failed read, but never send
+      // against the old process identity until a fresh read confirms it.
+      setReadFailed(!delta);
+      if (!delta) {
+        timer = window.setTimeout(refresh, 1400);
         return;
       }
       const next = mergePaneChat(prior, delta);
@@ -379,7 +390,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
     };
     void refresh();
     return () => { request.current++; window.clearTimeout(timer); };
-  }, [paneId, runtime, sessionId, visible, sending, cacheKey, asleep, savedCwd]);
+  }, [paneId, runtime, sessionId, visible, sending, cacheKey, asleep, savedCwd, refreshKey]);
 
   const wasAsleep = useRef(asleep);
   useLayoutEffect(() => {
@@ -478,6 +489,14 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
     composer.current?.focus({ preventScroll: true });
   }
 
+  function finishOperation(refusal: string | null) {
+    setOperation(null);
+    setError(refusal ?? "");
+    // A fast reply can batch both operation updates into one render. The
+    // old read was invalidated, so restart polling even in that case.
+    setRefreshKey(key => key + 1);
+  }
+
   async function submit(action: ComposerAction) {
     if (!identity || (action.kind === "stop" ? !canStop : !ready)) return;
     const text = action.kind === "command" ? action.text : plainTerminalText(draft).trim();
@@ -498,8 +517,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
     } catch {
       refusal = "Delivery could not be confirmed. Check Terminal.";
     }
-    setOperation(null);
-    setError(refusal ?? "");
+    finishOperation(refusal);
     if (refusal) return;
     onUserInput();
     if (action.kind === "stop") return;
@@ -532,8 +550,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
     setConfirmUndo(null);
     const refusal = await window.spark.paneChat.act({ paneId, runtime, sessionId, ...confirmUndo, kind: "rewind" })
       .catch(() => "Couldn’t confirm the rewind. Check Terminal.");
-    setOperation(null);
-    setError(refusal ?? "");
+    finishOperation(refusal);
     if (refusal) return;
     if (!chatUndo || !lastPrompt) {
       // Antigravity has no role transcript. A picker repaint isn't a
@@ -665,7 +682,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
         </div>}
         {!asleep && notice && <div className="pane-chat-notice" role="status"><span>{notice}</span>
           {error && <button type="button" onClick={() => setError("")}>Dismiss</button>}
-          {snapshot?.rewindInput !== undefined && <button type="button"
+          {!readFailed && snapshot?.rewindInput !== undefined && <button type="button"
             onClick={() => void finishRewind(snapshot.rewindInput!)}>Terminal prompt is empty</button>}
           {changed && <button type="button" onClick={() => { setDraftOwner(identity ?? null); setError(""); }}>Use draft here</button>}
           {(!paneControls || !snapshot?.refusal) && <button type="button" onClick={onTerminal}>Open Terminal</button>}
@@ -690,7 +707,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
           onChange={change}
           onEscape={confirming ? () => setConfirmUndo(null) : undefined}
           onSubmit={submit} />}
-        {(IS_WINDOWS || asleep) && <div className="pane-chat-transcript-controls">{open && sleepCard}{paneControls}</div>}
+        {asleep ? open && sleepCard : IS_WINDOWS && <div className="pane-chat-transcript-controls">{paneControls}</div>}
       </footer>
     </section>
   );
