@@ -86,6 +86,11 @@ async function main() {
       assert.ok(request.text.endsWith(command.slice(7)));
       assert.equal(await page.evaluate(() => window.focusAtHandoff), null);
     }
+    await page.evaluate(() => { window.sent = null; });
+    await composer.fill("/report " + "x".repeat(31_900));
+    await composer.press("Enter");
+    await page.getByText(/Shorten the report by \d+ characters/).waitFor();
+    assert.equal(await page.evaluate(() => window.sent), null);
 
     await call("mount", { paneId: "handoff", asleep: true }, { ...gone, revision: 1, messages: hello });
     await page.getByText("hello").waitFor();

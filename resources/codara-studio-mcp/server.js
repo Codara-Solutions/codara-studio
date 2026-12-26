@@ -3171,6 +3171,8 @@ async function dispatch(method, params, ctx) {
 // silently discard a selector and send a shortcut to a different target.
 function previewInputRoute(rpc, args) {
   if (rpc !== "preview.click" && rpc !== "preview.press_key") return { rpc };
+  // Some clients fill optional fields with empty values.
+  if (Array.isArray(args.modifiers) && !args.modifiers.length) delete args.modifiers;
   const { trusted, mouseAction, modifiers, x, y } = args;
   delete args.trusted;
   if (rpc === "preview.click") {
@@ -3494,6 +3496,10 @@ function toolManifest() {
 module.exports = {
   listTools() {
     return projectTools().map((tool) => ({ ...tool }));
+  },
+  // Legacy names stay callable here but are left out of listTools.
+  isHiddenTool(name) {
+    return Object.hasOwn(HIDDEN_PREVIEW_ALIASES, name) && Object.hasOwn(TOOL_TO_RPC, name);
   },
   toolManifest,
   // Only Cora's Pi extension calls in this way; it never sends initialize.

@@ -174,7 +174,7 @@ async function tool(argv) {
   }
 
   const toolName = fullName(name);
-  if (!tools.some((entry) => entry.name === toolName)) {
+  if (!tools.some((entry) => entry.name === toolName) && !server.isHiddenTool(toolName)) {
     console.error(`unknown tool: ${toolName}. Run \`codara-tool list\`.`);
     process.exitCode = 2;
     return;

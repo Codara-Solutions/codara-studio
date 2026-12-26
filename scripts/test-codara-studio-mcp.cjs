@@ -1174,6 +1174,8 @@ function sortedEqual(actual, expected, label) {
       ["codara_preview_click", "preview.mouse", { x: 20, y: 30, mouseAction: "rightclick" }],
       ["codara_preview_mouse", "preview.mouse", { x: 0, y: 0 }],
       ["codara_preview_press_key", "preview.press_key", { selector: "#target", key: "Enter" }],
+      ["codara_preview_click", "preview.click", { selector: "#target", trusted: false, modifiers: [] }],
+      ["codara_preview_press_key", "preview.press_key", { selector: "#target", key: "Enter", modifiers: [] }],
       ["codara_preview_press_key", "preview.key", { key: "Mod+K" }],
       ["codara_preview_key", "preview.key", { key: "Escape" }],
       ["codara_terminal_list", "terminal.list", {}],
