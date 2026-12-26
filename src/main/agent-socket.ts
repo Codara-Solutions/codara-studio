@@ -35,6 +35,7 @@ import {
   noteTerminalAgentPrompt,
   noteTerminalUserInput,
   terminalAgentHibernationEvidence,
+  terminalAgentOutsideInputAt,
   onTerminalAgentTurnEnded,
   onTerminalPaneRemoved,
   terminalAgentStateSnapshot,
@@ -46,10 +47,14 @@ import {
   type AgentSessions,
   agentSessionMessageRefusal,
   agentSessionWaitMs,
+  sessionBusy,
+  sessionControlRefusal,
+  sessionResult,
   type AgentSessionCaller,
   type AgentSessionView,
 } from "./agent-sessions";
 import { agentSessions } from "./agent-session-store";
+import { subscriptionForRuntime } from "@shared/agent-families";
 import { disabledWorkerModels, hasQueuedUserInput, managerSessionModelRefusal } from "./session-model-policy";
 import { buildLiveSessions, resolveInboxTab, resolveSessionTarget, type SessionTabPane } from "@shared/live-sessions";
 import { agentBoardActivity } from "./agent-board";
@@ -673,6 +678,9 @@ const MID_COMPACTION_BLOCKED_METHODS = new Set<string>([
   "worktree.create",
   "worktree.remove",
   "session.start",
+  "session.run",
+  "session.close",
+  "session.interrupt",
   "session.message",
   "session.inbox",
   "session.relay",
@@ -705,6 +713,9 @@ const UNTRUSTED_PULL_REQUEST_BLOCKED_METHODS = new Set<string>([
   "worktree.setup",
   "worktree.cleanup",
   "session.start",
+  "session.run",
+  "session.close",
+  "session.interrupt",
   "session.status",
   "session.wait",
   "session.message",
@@ -803,6 +814,8 @@ async function dispatch(
         return await handleTerminalCreate(params, id, auth.kind, res);
       case "session.start":
         return await handleSessionStart(params, id, auth.kind, res);
+      case "session.run":
+        return await handleSessionRun(params, id, auth.kind, res);
       case "project.context":
         return await handleProjectContext(params, id, res);
       case "workspace.action":
@@ -814,7 +827,9 @@ async function dispatch(
       case "session.wait":
         return await handleSessionWait(params, id, res);
       case "session.message":
-        return await handleSessionMessage(params, id, res);
+      case "session.close":
+      case "session.interrupt":
+        return await handleSessionAction(method, params, id, res);
       case "session.inbox":
         return await handleSessionInbox(params, id, res);
       case "session.list_all":
@@ -2317,6 +2332,20 @@ function sessionCapMessage(): string {
   return `${AGENT_SESSION_MAX_LIVE} sessions are already running; wait for one to finish or ask the user`;
 }
 
+async function discoverSessionModels(runtime: AgentSessionRuntime): Promise<string[]> {
+  if (runtime === "antigravity") return (await (await import("./antigravity-account")).antigravityModels()).map(row => row.id);
+  if (runtime === "pi" || runtime === "omp") {
+    const models = runtime === "pi"
+      ? await (await import("./orchestration/pi-automation")).listPiAutomationModels()
+      : await (await import("./orchestration/omp-models")).listOmpModels();
+    return models.map(row => row.id);
+  }
+  const { inspectWorkerModelCatalog } = await import("./orchestration/worker-model-catalog");
+  const catalog = await inspectWorkerModelCatalog();
+  return catalog.models.filter(row => row.provider === subscriptionForRuntime(runtime) && row.sources.length > 0)
+    .map(row => row.id);
+}
+
 async function handleSessionStart(
   params: Record<string, unknown>,
   id: JsonRpcId,
@@ -2324,7 +2353,7 @@ async function handleSessionStart(
   res: ServerResponse,
   click?: { pane: InboxPane; identity: string },
 ): Promise<JsonRpcResponse> {
-  const { agentSessionCommand, agentSessionShellRefusal, parseAgentSessionStart } = await import("./agent-session-launch");
+  const { agentSessionCommand, agentSessionShellRefusal, parseAgentSessionStart, sessionModelRefusal } = await import("./agent-session-launch");
   const fromUser = !!click || userSessionStarts.has(params);
   const request = parseAgentSessionStart(params, fromUser);
   if (typeof request === "string") return errorResponse(id, ERR_INVALID_PARAMS, request);
@@ -2348,7 +2377,8 @@ async function handleSessionStart(
   const crossHarness = !fromUser && source !== request.runtime;
   if (crossHarness && params.userRequestedHarness !== true) {
     return errorResponse(id, ERR_INVALID_PARAMS,
-      "Use native subagents by default. Only set userRequestedHarness to true when the user explicitly requested this harness.");
+      `Switching from ${source || "an unknown runtime"} to ${request.runtime} requires userRequestedHarness=true. ` +
+      "Set it only if the user explicitly requested that runtime. Otherwise use a native subagent.");
   }
   if (pane && address) {
     const sessionId = pane.conversationId ?? (caller.parent?.runtime === pane.runtime ? caller.parent.sessionId : "");
@@ -2386,6 +2416,11 @@ async function handleSessionStart(
   if (request.runtime === "pi" && request.model) {
     const modelRefusal = piSessionModelRefusal((await loadPreferences()).piSessionProfileId);
     if (modelRefusal) return errorResponse(id, ERR_INVALID_PARAMS, modelRefusal);
+  }
+  // The user's own Delegate picker also permits custom CLI aliases.
+  if (!fromUser && request.model) {
+    const invalid = await sessionModelRefusal(request, discoverSessionModels);
+    if (invalid) return errorResponse(id, ERR_INVALID_PARAMS, invalid);
   }
   if (request.runtime !== "claude" && request.runtime !== "codex") {
     const binary = request.runtime === "antigravity" ? "agy" : request.runtime;
@@ -2500,7 +2535,7 @@ async function handleSessionStart(
       ...sessions.view(record),
       ...(opened.group ? { group: opened.group } : {}),
       ...(crossHarness ? {
-        next: "Once this cross-harness child is finished and you have collected its answer, call codara_terminal_close with this paneId. " +
+        next: "Once this cross-harness child is finished and you have collected its answer, call codara_session_close with its id. " +
           "Leave the pane open if it is active, has changed conversations or is still needed by the user or for follow-up.",
       } : {}),
     });
@@ -2575,7 +2610,7 @@ async function handleSessionStatus(params: Record<string, unknown>, id: JsonRpcI
     if ("error" in found) return errorResponse(id, ERR_INVALID_PARAMS, found.error);
     if ("record" in found) {
       await sessions.captureReply(found.record);
-      return successResponse(id, sessions.view(found.record));
+      return successResponse(id, sessionResult(sessions.view(found.record), params.verbose));
     }
     if (caller.run || !state) return errorResponse(id, ERR_INVALID_PARAMS, `no session ${sessionId.slice(0, 80)} was started from your workspace`);
     if (refusal) return errorResponse(id, ERR_FORBIDDEN, refusal.replace("start sessions", "read sessions"));
@@ -2589,7 +2624,7 @@ async function handleSessionStatus(params: Record<string, unknown>, id: JsonRpcI
     );
   }
   const records = sessions.visibleTo(caller).slice(0, AGENT_SESSION_LIST_LIMIT);
-  return successResponse(id, { sessions: records.map((record) => sessions.view(record, { cut: true })) });
+  return successResponse(id, { sessions: records.map((record) => sessionResult(sessions.view(record, { cut: true }), params.verbose, true)) });
 }
 
 async function handleSessionWait(
@@ -2613,7 +2648,8 @@ async function handleSessionWait(
     if (!record) return errorResponse(id, ERR_INVALID_PARAMS, `no session ${sessionId.slice(0, 80)} was started from your workspace`);
     records.push(record);
   }
-  const result = await sessions.wait({ records, mode, timeoutMs, cancelled: () => clientGone(res) });
+  const waited = await sessions.wait({ records, mode, timeoutMs, cancelled: () => clientGone(res) });
+  const result = { ...waited, sessions: waited.sessions.map(view => sessionResult(view, params.verbose)) };
   if (result.reason === "cancelled") return errorResponse(id, ERR_INTERNAL, "session.wait aborted: client disconnected");
   // Cora waits in short chunks; Studio holds the user's queued messages
   // itself (Pi never sees them mid-turn), so it says so here and her wait
@@ -2625,17 +2661,58 @@ async function handleSessionWait(
   return successResponse(id, result);
 }
 
-async function handleSessionMessage(params: Record<string, unknown>, id: JsonRpcId, res: ServerResponse): Promise<JsonRpcResponse> {
+async function handleSessionRun(
+  params: Record<string, unknown>, id: JsonRpcId, authKind: AgentSocketAuth["kind"], res: ServerResponse,
+): Promise<JsonRpcResponse> {
+  const timeoutMs = agentSessionWaitMs(params.timeoutSeconds);
+  if (typeof timeoutMs === "string") return errorResponse(id, ERR_INVALID_PARAMS, timeoutMs);
+  if (params.autoClose !== undefined && typeof params.autoClose !== "boolean") {
+    return errorResponse(id, ERR_INVALID_PARAMS, "autoClose must be a boolean.");
+  }
+  if (params.runtime === undefined) {
+    const { sessionRuntimeForModel } = await import("./agent-session-launch");
+    params.runtime = params.model === undefined
+      ? (await agentSessionCaller(params)).parent?.runtime ?? stringParam(params, "callerClient")?.toLowerCase().split(/[-_ ]/)[0]
+      : sessionRuntimeForModel(params.model);
+    if (!params.runtime) return errorResponse(id, ERR_INVALID_PARAMS, "Specify runtime or a recognized model ID.");
+  }
+  const started = await handleSessionStart(params, id, authKind, res);
+  if (started.error) return started;
+  const sessionId = (started.result as AgentSessionView).id;
+  const sessions = agentSessions();
+  const record = sessions.get(sessionId);
+  if (!record) return errorResponse(id, ERR_INTERNAL, `Session ${sessionId} is no longer available.`);
+  const { reason, sessions: [view] } = await sessions.wait({
+    records: [record], mode: "any", timeoutMs, cancelled: () => clientGone(res),
+  });
+  let closed = false;
+  let closeError: string | undefined;
+  if (params.autoClose !== false && reason === "any_settled" && view.status === "finished" && view.finalMessage && !clientGone(res)) {
+    params.id = sessionId;
+    const response = await handleSessionAction("session.close", params, id, res, true);
+    closed = !response.error;
+    closeError = response.error?.message;
+  }
+  return successResponse(id, { ...sessionResult(view, params.verbose), reason, closed, closeError });
+}
+
+async function handleSessionAction(
+  method: "session.message" | "session.close" | "session.interrupt",
+  params: Record<string, unknown>, id: JsonRpcId, res: ServerResponse, autoClose = false,
+): Promise<JsonRpcResponse> {
   const sessionId = stringParam(params, "id");
   if (!sessionId) return errorResponse(id, ERR_INVALID_PARAMS, "id is required");
-  const text = params.text;
-  if (typeof text !== "string" || !text.trim()) return errorResponse(id, ERR_INVALID_PARAMS, "text is required");
+  if (method !== "session.message" && !sessionId.startsWith("as-")) {
+    return errorResponse(id, ERR_INVALID_PARAMS, "Use the as- session id from codara_session_start or codara_session_status.");
+  }
+  const text = method === "session.message" && typeof params.text === "string" ? params.text : "";
+  if (method === "session.message" && !text.trim()) return errorResponse(id, ERR_INVALID_PARAMS, "text is required");
   if (text.length > AGENT_SESSION_BRIEF_MAX_CHARS) {
     return errorResponse(id, ERR_INVALID_PARAMS, `text is limited to ${AGENT_SESSION_BRIEF_MAX_CHARS} characters`);
   }
   // An agent's own session must not read a message from it as the user's
   // answer from their phone.
-  const forged = relayAnswerForgery(text);
+  const forged = text && relayAnswerForgery(text);
   if (forged) return errorResponse(id, ERR_INVALID_PARAMS, forged);
   const sessions = agentSessions();
   await sessions.load();
@@ -2649,6 +2726,8 @@ async function handleSessionMessage(params: Record<string, unknown>, id: JsonRpc
   }
   const { record } = found;
   const { paneId } = record;
+  const action = method.slice("session.".length);
+  const denied = `only the agent that started a session can ${action} it`;
   if (record.closedAt !== null) return errorResponse(id, ERR_INVALID_PARAMS, "The original session left its tab.");
   await adoptRestoredAgentTerminal(paneId, params);
   const owner = await callerForOwnedTerminal(paneId, params);
@@ -2658,18 +2737,41 @@ async function handleSessionMessage(params: Record<string, unknown>, id: JsonRpc
       ? await inboxPanes([parent.paneId], { paneId: parent.paneId, pid: params.callerPid }) : [];
     if (!active?.conversationId || active.runtime !== parent.runtime || active.conversationId !== parent.sessionId ||
         active.workspaceId !== record.callerWorkspaceId) {
-      return errorResponse(id, ERR_FORBIDDEN, "only the agent that started a session can message it");
+      return errorResponse(id, ERR_FORBIDDEN, denied);
     }
     if (owner) owner.sessionId = active.conversationId;
   }
-  if (!agentTerminals.isActiveOwnedBy(paneId, stringParam(params, "runId"), owner)) {
-    return errorResponse(id, ERR_FORBIDDEN, "only the agent that started a session can message it");
-  }
   // Probe the process now. The background tracker can lag behind /resume.
+  const runId = stringParam(params, "runId");
+  const revision = pty.inputRevision(paneId);
   const [target] = await inboxPanes([paneId]);
+  if ((!runId && !agentTerminals.openerOf(paneId)) || !agentTerminals.isActiveOwnedBy(paneId, runId, owner)) {
+    return errorResponse(id, ERR_FORBIDDEN, denied);
+  }
   const evidence = terminalAgentHibernationEvidence(paneId);
+  const { status } = sessions.state(record);
+  if (method === "session.message" && status === "working") return errorResponse(id, ERR_INVALID_PARAMS, sessionBusy(record));
+  if (method !== "session.message") {
+    const refusal = sessionControlRefusal(method === "session.close" ? "close" : "interrupt", record, status, evidence);
+    if (refusal) return errorResponse(id, ERR_INVALID_PARAMS, refusal);
+    if (record.closedAt !== null || !record.nativeSessionId || target?.runtime !== record.runtime ||
+        target.conversationId !== record.nativeSessionId || target.workspaceId !== record.workspaceId ||
+        revision !== pty.inputRevision(paneId) || !pty.hasSession(paneId) || clientGone(res)) {
+      return errorResponse(id, ERR_INVALID_PARAMS, "Session or input changed. Check its tab.");
+    }
+    if (method === "session.close") {
+      if (autoClose && (record.promptAt !== record.startedAt || terminalAgentOutsideInputAt(paneId) > record.startedAt)) {
+        return errorResponse(id, ERR_INVALID_PARAMS, "New input in this session. Leave its tab open.");
+      }
+      return closeOwnedTerminal(paneId, runId, owner, id);
+    }
+    const key = record.runtime === "grok" ? "\x03" : "\x1b";
+    pty.write(paneId, key);
+    noteTerminalUserInput(paneId, key);
+    return successResponse(id, { id: record.id, interruptRequested: true, next: "Use codara_session_wait to confirm the turn ended." });
+  }
   const refusal = agentSessionMessageRefusal({
-    status: sessions.state(record).status,
+    status,
     runtime: evidence?.runtime ?? null,
     expectedRuntime: record.runtime,
     running: pty.hasSession(paneId),
@@ -2692,8 +2794,9 @@ async function handleSessionMessage(params: Record<string, unknown>, id: JsonRpc
     if (err instanceof pty.RemotePaneDisconnectedError) return errorResponse(id, ERR_INVALID_PARAMS, err.message);
     throw err;
   }
-  noteTerminalUserInput(paneId, undefined, text);
   sessions.notePrompt(record.id, text);
+  // The notifier and the session store must recognize this as one submit.
+  noteTerminalUserInput(paneId, undefined, text, record.promptAt);
   return successResponse(id, sessions.view(record));
 }
 
@@ -2999,12 +3102,18 @@ async function handleTerminalClose(
   if (!paneId) return errorResponse(id, ERR_INVALID_PARAMS, "paneId is required");
   const runId = stringParam(params, "runId");
 
+  await adoptRestoredAgentTerminal(paneId, params);
+  return closeOwnedTerminal(paneId, runId, await callerForOwnedTerminal(paneId, params), id);
+}
+
+async function closeOwnedTerminal(
+  paneId: string, runId: string | null, caller: AgentTerminalCaller | null, id: JsonRpcId,
+): Promise<JsonRpcResponse> {
   try {
-    await adoptRestoredAgentTerminal(paneId, params);
     const result = await agentTerminals.close({
       paneId,
       runId,
-      caller: await callerForOwnedTerminal(paneId, params),
+      caller,
       stop: () => pty.killImmediate(paneId),
       destroyTab: (registration) =>
         requestTerminalOp("destroy", {

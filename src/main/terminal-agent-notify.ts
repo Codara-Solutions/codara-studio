@@ -186,6 +186,8 @@ interface AgentTurn {
   /** The Catch-up feed already heard this turn's prompt (Codex, at Enter). */
   promptReported?: boolean;
   typedPrompt?: string;
+  /** Studio's own notice opened it, so it took no delegated session over. */
+  studio: boolean;
 }
 
 // "held": a turn held for its background work, announced once that work is
@@ -271,8 +273,8 @@ interface PaneWatcher {
   // before it is gone, not unsent. Read by agent hibernation only; every
   // other draft guard reads lastSubmitAt as it is.
   lastComposerClearAt: number;
-  // Claude Code's screen, kept only while keys say a draft may sit in its
-  // box and hibernation asked to see it (prepareTerminalAgentComposer).
+  // Claude Code or Pi screen, kept only while keys indicate a possible draft
+  // and a reader asked to see it (prepareTerminalAgentComposer).
   // Codex reads its box from codexScreen.
   composerScreen: AgentComposerScreen | null;
   // The pane was excluded and included again, and Codex's screen could not
@@ -308,7 +310,9 @@ interface PaneWatcher {
   lastSubmitSource: "typed" | "injected" | null;
   // Text another session or Studio itself sent here, until its prompt event
   // comes: the Catch-up feed says the user did not write that prompt.
-  agentPrompts: string[];
+  agentPrompts: { text: string; studio: boolean }[];
+  // The newest input that was not a notice of Studio's own.
+  lastOutsideInputAt: number;
   // The Claude session that owns the pane, until it ends: a `claude -p` run
   // it started in the background shares the pane id, also while it is idle.
   leadSessionId: string | null;
@@ -539,6 +543,7 @@ export function syncTerminalNotifyPanes(input: {
       lastInterruptKeyAt: 0,
       lastSubmitSource: null,
       agentPrompts: [],
+      lastOutsideInputAt: 0,
       leadSessionId: null,
       unpromptedTurn: false,
       lastHookEventAt: 0,
@@ -1100,7 +1105,7 @@ function leadTurnRunning(w: PaneWatcher): boolean {
   return turnActive(w) && w.heldDone === null;
 }
 
-function startTurn(w: PaneWatcher, now: number, source: AgentTurn["source"], sessionId: string | null): void {
+function startTurn(w: PaneWatcher, now: number, source: AgentTurn["source"], sessionId: string | null, submitted = true, studio = false): void {
   if (w.replayingTail) return;
   w.pendingStop = undefined;
   cancelPendingDone(w, "new turn");
@@ -1108,10 +1113,13 @@ function startTurn(w: PaneWatcher, now: number, source: AgentTurn["source"], ses
     w.workingSince = 0;
     w.lastWorkingAt = 0;
   }
-  w.turn = { startedAt: now, source, sessionId, announced: false, announcedAt: 0 };
+  w.turn = { startedAt: now, source, sessionId, announced: false, announcedAt: 0, studio };
   stampWork(w, now, true);
   w.lastTurnStartedAt = now;
   w.finalMessage = null;
+  // An empty Enter or a local slash command opens a provisional input
+  // turn too. Only a submitted prompt supersedes a delegated answer.
+  if (submitted) for (const listener of turnStartListeners) listener(w.paneId, now, source, studio);
   // A turn held for background work is superseded; this one is announced.
   w.heldDone = null;
   w.screenIdleSince = null;
@@ -1380,35 +1388,35 @@ function draftBelieved(w: PaneWatcher): boolean {
 // sooner may see the box before the key or half drawn.
 const COMPOSER_ECHO_MS = 1_000;
 const COMPOSER_QUIET_MS = 500;
-// Claude's screen is seeded with what a reloaded view replays: the pty's tail.
+// Seed the screen with what a reloaded view replays: the pty's tail.
 const COMPOSER_SEED_BYTES = 4 * 1024 * 1024;
 
-// The agent's input box as its screen shows it now, for hibernation's
-// unsent-text rule only; null when it cannot be read (another runtime, a
+// The agent's input box as its screen shows it now, for the unsent-text
+// rule only; null when it cannot be read (another runtime, a
 // screen not kept or still parsing, a key or output a moment ago, a layout
 // not recognized).
-function composerOnScreen(w: PaneWatcher, now: number): ComposerReading | null {
-  if (w.runtime !== "claude" && w.runtime !== "codex") return null;
+function composerOnScreen(w: PaneWatcher, now: number, chat: boolean): ComposerReading | null {
+  if (w.runtime !== "claude" && w.runtime !== "codex" && !(chat && w.runtime === "pi")) return null;
   if (now - w.lastUserInputAt < COMPOSER_ECHO_MS || now - w.lastOutputAt < COMPOSER_QUIET_MS) return null;
   const dimensions = pty.sessionDimensions(w.paneId);
   if (!dimensions) return null;
   if (w.runtime === "codex") {
     return w.composerGap ? null : (w.codexScreen?.composer(dimensions.cols, dimensions.rows) ?? null);
   }
-  return w.composerScreen?.read("claude", dimensions.cols, dimensions.rows) ?? null;
+  return w.composerScreen?.read(w.runtime, dimensions.cols, dimensions.rows) ?? null;
 }
 
 /**
- * Before hibernation judges a pane its keys say holds unsent text: have the
- * pane's screen ready to read its box. Claude's is built here from the pty's
+ * Before judging a pane whose keys suggest unsent text, have the screen
+ * ready to read its box. Claude's and Pi's are built here from the pty's
  * tail and kept, fed every chunk, until the text is sent or cleared; Codex
  * keeps one anyway. Resolves once the screen has parsed every byte so far.
  */
-export function prepareTerminalAgentComposer(paneId: string): Promise<void> {
+export function prepareTerminalAgentComposer(paneId: string, purpose?: "chat"): Promise<void> {
   const w = watchers.get(paneId);
   if (!w || w.excluded || !draftBelieved(w)) return Promise.resolve();
   if (w.runtime === "codex") return w.codexScreen?.settled() ?? Promise.resolve();
-  if (w.runtime !== "claude") return Promise.resolve();
+  if (w.runtime !== "claude" && !(purpose === "chat" && w.runtime === "pi")) return Promise.resolve();
   if (!w.composerScreen) {
     const dimensions = pty.sessionDimensions(paneId);
     if (!dimensions) return Promise.resolve();
@@ -1437,30 +1445,33 @@ const AGENT_PROMPTS_KEPT = 8;
 const flatText = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 /** Text the user did not write is being submitted in this pane: another session's, or Studio's own line. */
-export function noteTerminalAgentPrompt(paneId: string, text: string): void {
+export function noteTerminalAgentPrompt(paneId: string, text: string, studio = false): void {
   const w = watchers.get(paneId);
   const flat = flatText(text);
   // An answer to a dialog becomes no prompt: kept, it would later pass the
   // user's own "1" off as the agent's.
   if (w && (w.state === "blocked" || screenDialogOpen(w))) return;
-  if (w && flat) w.agentPrompts = [...w.agentPrompts, flat].slice(-AGENT_PROMPTS_KEPT);
+  if (w && flat) w.agentPrompts = [...w.agentPrompts, { text: flat, studio }].slice(-AGENT_PROMPTS_KEPT);
 }
 
 // Whether a prompt is only text noted above. Matched by its words, not by the
 // newest submit: the user's own message may wait in the same queue, and
-// several queued ones may come as one prompt.
-function takeAgentPrompt(w: PaneWatcher, prompt: string): boolean {
+// several queued ones may come as one prompt. "studio" when all of it is
+// Studio's own notices.
+function takeAgentPrompt(w: PaneWatcher, prompt: string): "agent" | "studio" | null {
   const left = [...w.agentPrompts];
   let rest = flatText(prompt);
-  if (!rest) return false;
+  if (!rest) return null;
+  let studio = true;
   while (rest) {
-    const index = left.findIndex((text) => rest === text || rest.startsWith(`${text} `));
-    if (index < 0) return false;
-    rest = rest.slice(left[index].length).trim();
+    const index = left.findIndex(({ text }) => rest === text || rest.startsWith(`${text} `));
+    if (index < 0) return null;
+    studio &&= left[index].studio;
+    rest = rest.slice(left[index].text.length).trim();
     left.splice(index, 1);
   }
   w.agentPrompts = left;
-  return true;
+  return studio ? "studio" : "agent";
 }
 
 // codara-codex-notify.py cuts each input message to this many characters.
@@ -1468,28 +1479,28 @@ const CODEX_INPUT_CHARS = 200;
 
 // The same for Codex's notify, whose input messages are the whole
 // conversation's, oldest first: the newest one is the turn's.
-function takeAgentInput(w: PaneWatcher, inputs: unknown[]): boolean {
+function takeAgentInput(w: PaneWatcher, inputs: unknown[]): "agent" | "studio" | null {
   const newest = inputs.filter((m): m is string => typeof m === "string").at(-1) ?? "";
-  if (takeAgentPrompt(w, newest)) return true;
-  if ([...newest].length < CODEX_INPUT_CHARS) return false;
+  const origin = takeAgentPrompt(w, newest);
+  if (origin || [...newest].length < CODEX_INPUT_CHARS) return origin;
   const start = flatText(newest);
-  const index = start ? w.agentPrompts.findIndex((text) => text.startsWith(start)) : -1;
-  if (index < 0) return false;
-  w.agentPrompts = w.agentPrompts.filter((_, i) => i !== index);
-  return true;
+  const index = start ? w.agentPrompts.findIndex(({ text }) => text.startsWith(start)) : -1;
+  if (index < 0) return null;
+  const [taken] = w.agentPrompts.splice(index, 1);
+  return taken.studio ? "studio" : "agent";
 }
 
 // User keystrokes / injected input reached this pane's pty. A submit starts a
 // turn; other keys only matter as answers to a prompt or as an interrupt.
 // `data` undefined means an injected prompt that was submitted; `agentText`
-// is its text when the user did not write it (noteTerminalAgentPrompt).
-export function noteTerminalUserInput(paneId: string, data?: string, agentText?: string): CodexTerminalScreen | undefined {
+// is its text when the user did not write it (noteTerminalAgentPrompt), and
+// `studio` marks a notice of Studio's own, which takes no delegated session over.
+export function noteTerminalUserInput(paneId: string, data?: string, agentText?: string, now = Date.now(), studio = false): CodexTerminalScreen | undefined {
   // xterm's onData also carries device replies, focus reports and mouse
   // reports. None of them is the user acting on the agent.
   if (data !== undefined && TERMINAL_REPLY_RE.test(data)) return;
   const w = watchers.get(paneId);
   if (!w || w.excluded) return;
-  const now = Date.now();
   // Judged before this key counts as input: it may be the one that answers
   // a dialog, and a Ctrl+C there dismisses the dialog, not the draft.
   const clears = ctrlCEmptiesComposer(w, data);
@@ -1502,6 +1513,7 @@ export function noteTerminalUserInput(paneId: string, data?: string, agentText?:
   const typed = data === undefined ? "" : data.replace(/\x1b\[[0-9;]*[~A-Za-z]/g, "").replace(/[\r\n]/g, "");
   if (typed && !draftBefore && !answersDialog && canLeaveText(data)) w.draftSlash = typed.startsWith("/");
   w.lastUserInputAt = now;
+  if (!studio) w.lastOutsideInputAt = now;
   // Enter in Codex's rewind picker restores a draft even on a failed
   // revert. Treat it as an edit so Chat cannot append a send to that text.
   if (data === "\r" && w.codexScreen?.inRewindPicker()) {
@@ -1527,14 +1539,19 @@ export function noteTerminalUserInput(paneId: string, data?: string, agentText?:
   clearComposerScreen(w);
   w.composerGap = false;
   if (sentText) w.lastSubmitSource = data === undefined ? "injected" : "typed";
-  if (agentText !== undefined && !answersDialog) noteTerminalAgentPrompt(paneId, agentText);
+  if (agentText !== undefined && !answersDialog) noteTerminalAgentPrompt(paneId, agentText, studio);
   if (!answersDialog) codexTurnSeen(w, now, "submit");
   // Enter while a turn runs queues a message or answers a dialog; the turn
   // already exists. A submit that started no work (an empty prompt, a local
   // slash command, a turn the user stopped) leaves an idle turn behind, and
   // the turn being timed is the one this submit starts.
-  if (turnActive(w) && (w.state !== "idle" || w.pendingDone !== null)) return;
-  startTurn(w, now, "input", null);
+  if (turnActive(w) && (w.state !== "idle" || w.pendingDone !== null)) {
+    // The agent can take a message up within the running turn, with no turn
+    // start of its own. In a turn Studio opened, it is what takes the tab over.
+    if (w.turn?.studio && sentText && !studio) for (const listener of turnStartListeners) listener(paneId, now, "input", false);
+    return;
+  }
+  startTurn(w, now, "input", null, sentText, studio);
   // Codex has no prompt hook: a message sent at its prompt answers what it
   // asked now, not when the turn it starts ends (Claude's comes from
   // UserPromptSubmit).
@@ -1685,7 +1702,7 @@ export function noteTerminalHookEvent(
         // A background task reporting back. Claude works on it, but nobody
         // submitted anything. Studio's own message from the pane's mailbox
         // (pane-mailbox.ts) starts a turn, as the line it typed before did.
-        if (prompt.includes(`FileChanged": ${STUDIO_MAILBOX_LABEL}`) && !turnActive(w)) startTurn(w, now, "prompt", sessionId);
+        if (prompt.includes(`FileChanged": ${STUDIO_MAILBOX_LABEL}`) && !turnActive(w)) startTurn(w, now, "prompt", sessionId, true, true);
         else w.hookFollowUp = true;
         if (!w.signals.programStatus) enterWorking(w, now);
         return;
@@ -1697,13 +1714,13 @@ export function noteTerminalHookEvent(
       // Only the session on screen takes keys, so a typed prompt is the lead's.
       if (typed && sessionId) w.leadSessionId = sessionId;
       const fromAgent = takeAgentPrompt(w, prompt);
-      emitAgentReport(w, { kind: "prompt", sessionId, message: null, prompt, typed, ...(fromAgent ? { fromAgent } : {}), ...(w.lastInterruptKeyAt ? { interruptAt: w.lastInterruptKeyAt } : {}) });
+      emitAgentReport(w, { kind: "prompt", sessionId, message: null, prompt, typed, ...(fromAgent ? { fromAgent: true } : {}), ...(w.lastInterruptKeyAt ? { interruptAt: w.lastInterruptKeyAt } : {}) });
       noteActivity(w, { prompt: oneLine(prompt, SUMMARY_MAX_CHARS) || null, question: null, tool: null });
       if (turnActive(w) && w.turn?.source === "input" && now - w.turn.startedAt < 10_000) {
         w.turn.source = "prompt";
         w.turn.sessionId = sessionId;
       } else {
-        startTurn(w, now, "prompt", sessionId);
+        startTurn(w, now, "prompt", sessionId, true, fromAgent === "studio");
       }
       if (!w.signals.programStatus) enterWorking(w, now);
       return;
@@ -2053,7 +2070,7 @@ function codexCompleted(
   message: unknown,
   userInput: boolean | null,
   why: string,
-  fromAgent = false,
+  fromAgent: "agent" | "studio" | null = null,
   input?: string,
   sessionId: string | null = null,
 ): void {
@@ -2068,7 +2085,7 @@ function codexCompleted(
   // be the only source. A turn opened by an Enter in this pane counts too.
   const submitted = userInput === true || (userInput === null && turnActive(w) && w.turn?.source === "input");
   if (!repeat && submitted && !w.turn?.promptReported) {
-    emitAgentReport(w, { kind: "prompt", sessionId: null, message: null, ...(fromAgent ? { fromAgent } : {}) });
+    emitAgentReport(w, { kind: "prompt", sessionId: null, message: null, ...(fromAgent ? { fromAgent: true } : {}) });
   }
   if (!repeat && typeof message === "string") {
     const prompt = w.turn?.promptReported && w.lastSubmitSource === "typed" && !fromAgent ? w.turn.typedPrompt ?? input : undefined;
@@ -2092,7 +2109,7 @@ function codexCompleted(
     // A just-announced turn is the same completion reported by the other source.
     if (w.turn?.announced && now - w.turn.announcedAt < 5_000) return;
     if (userInput !== true) return;
-    startTurn(w, now, "prompt", null);
+    startTurn(w, now, "prompt", null, true, fromAgent === "studio");
     // A new turn starts with no answer; this message is that turn's.
     if (typeof message === "string") w.finalMessage = message;
   }
@@ -2124,7 +2141,7 @@ function handleCodexNotify(w: PaneWatcher, now: number, payload: Record<string, 
   const inputs = payload["input-messages"];
   const userInput = Array.isArray(inputs) ? inputs.some((m) => typeof m === "string" && m.trim().length > 0) : null;
   // Taken also when the session file reported this turn first.
-  const fromAgent = Array.isArray(inputs) && takeAgentInput(w, inputs);
+  const fromAgent = Array.isArray(inputs) ? takeAgentInput(w, inputs) : null;
   const newest = Array.isArray(inputs) ? inputs.at(-1) : null;
   const sessionId = record?.runtime === "codex" && record.active ? record.sessionId : threadId;
   codexCompleted(w, now, stringField(payload, "turn-id"), payload["last-assistant-message"], userInput, "notify", fromAgent,
@@ -2203,7 +2220,7 @@ function scheduledWorkNow(w: PaneWatcher): string | null {
 // What agent hibernation (src/main/agent-hibernation.ts) needs to know about
 // a pane's agent: whether its turn ended, whether it waits on the user, and
 // whether text may sit unsent in its input box. Null for an unknown pane.
-export function terminalAgentHibernationEvidence(paneId: string): AgentHibernationEvidence | null {
+export function terminalAgentHibernationEvidence(paneId: string, purpose?: "chat"): AgentHibernationEvidence | null {
   const w = watchers.get(paneId);
   if (!w) return null;
   return {
@@ -2225,7 +2242,7 @@ export function terminalAgentHibernationEvidence(paneId: string): AgentHibernati
     lastComposerEditAt: w.lastComposerEditAt,
     lastSubmitAt: w.lastSubmitAt,
     lastComposerClearAt: w.lastComposerClearAt,
-    composerOnScreen: draftBelieved(w) ? composerOnScreen(w, Date.now()) : null,
+    composerOnScreen: draftBelieved(w) ? composerOnScreen(w, Date.now(), purpose === "chat") : null,
     scheduledWork: scheduledWorkNow(w),
     screenDialog: screenDialogOpen(w),
     lastOutputAt: w.lastOutputAt,
@@ -3273,6 +3290,13 @@ export interface TerminalAgentTurnEnd {
 }
 
 const turnEndListeners = new Set<(event: TerminalAgentTurnEnd) => void>();
+type TurnStartListener = (paneId: string, at: number, source: AgentTurn["source"], studio: boolean) => void;
+const turnStartListeners = new Set<TurnStartListener>();
+
+export function onTerminalAgentTurnStarted(listener: TurnStartListener): () => void {
+  turnStartListeners.add(listener);
+  return () => turnStartListeners.delete(listener);
+}
 
 /**
  * Every end-of-turn message of a lead agent, wake-ups after background work
@@ -3639,6 +3663,11 @@ export function terminalAgentSessionLive(paneId: string): AgentSessionLive | nul
     turnActive: turnActive(w),
     hibernatedAt: w.hibernatedAt,
   };
+}
+
+/** When input other than Studio's own notices last reached the pane. */
+export function terminalAgentOutsideInputAt(paneId: string): number {
+  return watchers.get(paneId)?.lastOutsideInputAt ?? 0;
 }
 
 // Whether a relayed answer may be typed into the pane is decided from this

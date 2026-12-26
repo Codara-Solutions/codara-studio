@@ -941,18 +941,30 @@ macOS. These tasks have no separate tab or Studio inbox reply.
 
 | Tool | What it does |
 |---|---|
-| `codara_session_start` | Takes `brief`, `runtime` (`claude`, `codex`, `grok`, `pi` or `antigravity`), and optionally `model`, `effort`, `workspace`, `title`, `group`, and `worktree` (`branch`, `base`, `purpose`) to run it in a new worktree. Returns the session's `id` and its tab. |
-| `codara_session_wait` | Waits until a session in `ids` finishes or needs you (`mode: "any"`, the default) or all of them do (`mode: "all"`). It also returns on `timeoutSeconds` (default 120, at most 540) with `reason: "timeout"`, so a caller waits in short steps. |
-| `codara_session_status` | One session with `id`, with its whole final message, or the list of the workspace's sessions, newest first, with each message cut to 500 characters. `id` also takes a pane id, a `codara://tab` link or a tab id (see [Naming a session by its tab](#naming-a-session-by-its-tab)); a session you did not start reads as `codara_session_list_all` shows it. |
+| `codara_session_start` | Opens a persistent tab for a `brief` and `runtime` (`claude`, `codex`, `grok`, `pi`, `omp` or `antigravity`). Optional fields include `model`, `effort`, `workspace`, `title`, `group` and `worktree` (`branch`, `base`, `purpose`). Returns the session's `id` and its tab. |
+| `codara_session_run` | Runs one `brief` and waits for the answer. Studio can infer the runtime from `model`. The same harness permission applies. With `autoClose` on by default, Studio closes the tab only after a verified answer with no further input. Check `closed` and any `closeError`. |
+| `codara_session_wait` | Waits for any session in `ids` to finish, fail, close or need you. Set `mode: "all"` to wait for all of them. |
+| `codara_session_status` | Returns a session's current result by `id`, or lists sessions newest first with messages cut to 500 characters. A [tab link](#naming-a-session-by-its-tab), tab id or pane id also works. Sessions started elsewhere show the same details as `codara_session_list_all`. |
 | `codara_session_message` | Sends a follow-up to a session you started, as a new turn, and clears its previous answer. |
+| `codara_session_interrupt` | Requests a stop for your session's active turn by `as-` id. Wait to confirm the turn ended. The tab stays open. |
+| `codara_session_close` | Closes your verified idle session by `as-` id. Refuses active work, pending prompts, drafts or a changed conversation. |
 
-Use `codara_session_wait` when you need the answer and wait again on
-timeout. A completed turn queues a result in the verified parent’s inbox.
-That result alone does not wake an idle parent.
+Studio checks model IDs before opening a tab. For example, it translates
+`claude-opus-5.5` to `claude-opus-5-5`. For an unknown model, use an ID
+from the error or omit `model` to use the default.
+
+Both run and wait accept `timeoutSeconds` (default 120, maximum 540).
+On `reason: "timeout"`, the session keeps running. Wait again with the
+returned id. A result in the verified parent’s inbox leaves an idle parent asleep.
+
+Status and wait return the turn number, `promptAt` while active, and
+`finishedAt` and `finalMessageAt` when available. Use `verbose: true` for pane, tab, workspace
+and launch details. A new prompt clears the old answer. Replies to someone
+else’s prompts stay private.
 
 When you start a child in another harness, the start result includes a
 `next` reminder. Once its status is `finished` and you have collected the
-answer, call `codara_terminal_close` with the child's `paneId`. Studio keeps
+answer, call `codara_session_close` with the child's `id`. Studio keeps
 the recorded answer available through `codara_session_status`. Leave the
 pane open if it is active, has changed conversations or is still needed
 for follow-up or by the user. This guidance applies only to children you

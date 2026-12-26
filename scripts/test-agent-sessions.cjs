@@ -136,6 +136,7 @@ function tempDir() {
     "a turn the user stopped closes with no answer and must not read as starting forever",
   );
   assert.equal(status(ended, null, T0 + 60_000), "finished", "a closed tab keeps the answer");
+  assert.equal(status(ended, null), "finished", "auto-close during the launch grace period keeps the answer");
   assert.equal(status(record(), null, T0 + 60_000), "closed");
   assert.equal(status(record({ closedAt: T0 + 1_000 }), null, T0 + 2_000), "closed");
   assert.equal(status(record(), live({ runtime: null }), T0 + 4 * 60_000), "failed", "no agent ever started");
@@ -284,6 +285,21 @@ function tempDir() {
   const ok = sessions.parseAgentSessionStart({ brief: "First line\nmore", runtime: "codex" });
   assert.equal(ok.title, "First line");
   assert.equal(ok.model, null);
+  const parsed = (model, runtime = sessions.sessionRuntimeForModel(model)) =>
+    sessions.parseAgentSessionStart({ brief: "Do the task", runtime, model });
+  const discovered = async runtime => runtime === "pi" ? ["provider/example"] : ["gpt-6.3-astra"];
+  assert.equal(parsed("claude-opus-5.5").model, "claude-opus-5-5");
+  assert.equal(parsed("claude-opus-5.5[1m]").model, "claude-opus-5-5[1m]");
+  assert.equal(parsed("gpt-6.1-sol").model, "gpt-6.1-sol");
+  assert.equal(parsed("opus").model, "opus", "CLI aliases stay on the CLI's moving version");
+  for (const model of ["opus", "sonnet", "haiku", "fable", "fable[1m]", "opusplan", "claude-opus-5.5", "gpt-6.3-astra", "provider/example", "provider/example:high"]) {
+    assert.equal(await sessions.sessionModelRefusal(parsed(model), discovered), null);
+  }
+  assert.match(await sessions.sessionModelRefusal(parsed("provider/example:typo"), discovered), /Unknown pi model/);
+  assert.match(await sessions.sessionModelRefusal(parsed("claude-typo"), async () => []), /Valid IDs include .*claude-opus-5-5/);
+  assert.match(await sessions.sessionModelRefusal(parsed("gpt-6.1-sol", "claude"), async () => []), /Unknown claude model/);
+  assert.match(await sessions.sessionModelRefusal(parsed("unknown", "omp"), async () => { throw new Error("private"); }),
+    /No model list is available/);
   const launchReason = "tab-ok: User requested a visible review tab";
   const taskTitle = "Review the session parser";
   const assignment = [
@@ -738,6 +754,71 @@ function tempDir() {
   assert.ok(capped.reserve(), "a released place is free once");
 
   // 6. Waiting.
+  const idle = { ...live(), attached: true, chipState: "done", lastSubmitAt: 0 };
+  const active = { ...idle, state: "working", chipState: "working", turnActive: true };
+  const control = sessions.sessionControlRefusal;
+  assert.equal(control("interrupt", record(), "working", active), null);
+  assert.equal(control("close", ended, "finished", idle), null);
+  const later = { lastSubmitAt: T0 + 2_000 };
+  assert.equal(control("interrupt", record(), "working", { ...active, ...later, lastComposerEditAt: T0 }), null,
+    "an Enter that answered a dialog leaves the turn the caller's");
+  assert.ok(control("interrupt", record(), "working", { ...active, ...later, lastComposerEditAt: T0 + 2_000 }),
+    "a message the user sent during the turn");
+  assert.ok(control("interrupt", record(), "working", { ...active, ...later, lastComposerEditAt: T0 + 1_000 }),
+    "a draft typed before the dialog the Enter answered");
+  for (const unsafe of [{ pendingDone: true }, { lastComposerEditAt: 1 }, { screenDialog: true }, { runtime: "codex" }]) {
+    assert.ok(control("interrupt", record(), "working", { ...active, ...unsafe }));
+    assert.ok(control("close", ended, "finished", { ...idle, ...unsafe }));
+  }
+  assert.ok(control("close", ended, "finished", { ...idle, backgroundRunning: 1 }));
+  assert.ok(control("close", ended, "finished", { ...idle, scheduledWork: "later" }));
+  assert.match(control("close", record(), "working", active), /working since .*codara_session_interrupt/);
+  const turn = record({ turnEndedAt: T0 + 500, failure: "last error", finalMessage: "old" });
+  let state = live({ state: "working" });
+  const changes = new sessions.AgentSessions({ dir: tempDir(), live: () => state, now: () => T0 + 2_000 });
+  await changes.add(turn);
+  assert.equal(changes.view(turn).turn, 1);
+  assert.equal(changes.view(turn).finalMessage, null);
+  assert.equal(changes.view(turn).finalMessageAt, null);
+  changes.noteTurnStart(turn.paneId, T0 + 300, "prompt");
+  assert.equal(turn.finalMessage, "old", "an out-of-order start cannot erase a result");
+  changes.noteTurnStart(turn.paneId, T0 + 600, "prompt");
+  assert.equal(turn.failure, null);
+  assert.equal(turn.finalMessage, null);
+  changes.noteTurnEnd({ paneId: turn.paneId, at: T0 + 900, failed: false, message: "private" });
+  state = live();
+  assert.equal(changes.view(turn).finalMessage, null, "another sender's answer stays private");
+  assert.ok(control("close", turn, "finished", idle));
+  changes.notePrompt(turn.id, "parent follow-up");
+  changes.noteTurnStart(turn.paneId, turn.promptAt, "input");
+  changes.noteTurnStart(turn.paneId, turn.promptAt + 1, "prompt");
+  assert.equal(turn.externalTurn, false, "the submitted follow-up and its own hook are the same turn");
+  changes.noteTurnEnd({ paneId: turn.paneId, at: T0 + 3_000, failed: false, message: "current" });
+  const result = changes.view(turn);
+  assert.equal(result.finalMessage, "current");
+  assert.equal(sessions.sessionResult(result).turn, 3, "hooks for the same submit don't count a second turn");
+  assert.equal(sessions.sessionResult(result).title, undefined);
+  assert.equal(sessions.sessionResult(result, false, true).title, turn.title);
+  assert.equal(result.finalMessageAt, new Date(T0 + 3_000).toISOString());
+  assert.equal(sessions.sessionResult(result).cwd, undefined);
+  assert.equal(sessions.sessionResult(result, true).cwd, result.cwd);
+  changes.noteTurnStart(turn.paneId, T0 + 3_100, "input", true);
+  changes.noteTurnEnd({ paneId: turn.paneId, at: T0 + 3_200, failed: false, message: "read the notice" });
+  assert.equal(changes.view(turn).finalMessage, "current", "a Studio notice keeps the settled answer");
+  assert.equal(control("close", turn, "finished", idle), null, "and the session stays its starter's to close");
+  const stopped = record({ id: "as-stopped", paneId: "stopped" });
+  await changes.add(stopped);
+  changes.noteTurnStart(stopped.paneId, T0 + 100, "input");
+  changes.noteTurnEnd({ paneId: stopped.paneId, at: T0 + 300, failed: false, message: "private" });
+  assert.equal(stopped.finalMessage, null, "an independent submit after a silent stop has no delegated answer");
+  for (const source of ["input", "prompt"]) {
+    const noticed = record({ id: `as-noticed-${source}`, paneId: `noticed-${source}` });
+    await changes.add(noticed);
+    changes.noteTurnStart(noticed.paneId, T0 + 100, source, true);
+    changes.noteTurnEnd({ paneId: noticed.paneId, at: T0 + 300, failed: false, message: "read the notice" });
+    assert.equal(noticed.finalMessage, null, `a notice (${source}) after a silent stop cannot supply the answer`);
+  }
+  await changes.flush();
   const waitDir = tempDir();
   let waitNow = T0;
   const waitPanes = new Map([

@@ -177,7 +177,7 @@ function pane(paneId, workspaceId, state, stateSince, extra = {}) {
     assert.ok(check >= 0 && check < body.indexOf("sessionForTarget("), "the caller is checked before a link is resolved");
     assert.match(body, /sessionForTarget\(sessions, caller, sessionId, !!state && !caller.run && !refusal\)/,
       "a run cannot resolve arbitrary tabs even if the workspace is trusted");
-    const message = socket.slice(socket.indexOf("async function handleSessionMessage"));
+    const message = socket.slice(socket.indexOf("async function handleSessionAction"));
     assert.match(message.slice(0, message.indexOf("\n}\n")), /sessionForTarget\(sessions, caller, sessionId, false\)/);
   }
 

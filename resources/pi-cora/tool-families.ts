@@ -40,7 +40,7 @@ export const STUDIO_TOOL_LOADER_NAME = "codara_tools";
 export function studioToolFamily(name: string): StudioToolFamily | null {
   if (name.startsWith("codara_preview_") || name === "codara_browser_use") return "browser";
   if (name.startsWith("codara_terminal_")) return "terminal";
-  if (/^codara_session_(?:start|wait|status|message)$|^codara_review_findings$/.test(name)) return "terminal";
+  if (/^codara_session_(?:start|run|wait|status|message|close|interrupt)$|^codara_review_findings$/.test(name)) return "terminal";
   if (name.startsWith("codara_whiteboard_")) return "whiteboard";
   if (name.startsWith("codara_board_")) return "board";
   if (/^codara_[a-z_]*automation/.test(name)) return "automations";
@@ -142,10 +142,10 @@ Terminal tabs: start watchers and anything else that does not exit with
 codara_terminal_create (retention "service" only when the user needs it
 afterwards), poll codara_terminal_read for the ready line, then verify with the
 Browser. Close temporary terminals with codara_terminal_close when done.
-Agent sessions: codara_session_start opens Claude Code, Codex, Grok, Pi or
-Antigravity in a workspace tab with its brief. It outlives this chat. Read it
-with codara_session_wait or codara_session_status, follow up with
-codara_session_message. Prefer codara_spawn_workers for work this chat verifies:
+Use codara_session_run for one answer or codara_session_start for a persistent
+tab. Switch CLIs only at the user's explicit request. Read with codara_session_wait
+or codara_session_status, follow up with codara_session_message and close idle
+tabs you started with codara_session_close. Prefer codara_spawn_workers for work this chat verifies:
 Pi workers are the default, and Codara shows their tool calls, model and
 usage. Claude defaults to Opus at high effort. Other agents use their own model.
 Wait with one long codara_session_wait (up to 1200 s), never a polling loop.`,

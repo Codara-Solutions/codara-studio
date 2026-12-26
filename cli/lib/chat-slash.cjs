@@ -6,13 +6,11 @@
 
 const EFFORTS = Object.freeze(["minimal", "low", "medium", "high", "xhigh", "max"]);
 const MODES = Object.freeze(["auto", "direct", "managed"]);
-const FALLBACK_MODELS = Object.freeze([
-  { id: "gpt-5.6-sol", label: "GPT-5.6 Sol", thinkingLevels: ["low", "medium", "high", "xhigh", "max"] },
-  { id: "claude-fable-5", label: "Claude Fable 5", thinkingLevels: ["low", "medium", "high", "xhigh", "max"] },
-  { id: "claude-opus-5", label: "Claude Opus 5", thinkingLevels: EFFORTS },
-  { id: "gpt-5.6-terra", label: "GPT-5.6 Terra", thinkingLevels: ["low", "medium", "high", "xhigh", "max"] },
-  { id: "gpt-5.6-luna", label: "GPT-5.6 Luna", thinkingLevels: ["low", "medium", "high", "xhigh", "max"] },
-]);
+const FALLBACK_MODELS = Object.freeze(
+  Object.values(require("../harness/models.json").models).flat().map(({ id, name, thinkingLevelMap }) => ({
+    id, label: name, thinkingLevels: EFFORTS.filter(level => thinkingLevelMap[level] != null),
+  })),
+);
 
 const COMMAND_META = Object.freeze([
   { name: "help", description: "Show every command", aliases: ["?"] },

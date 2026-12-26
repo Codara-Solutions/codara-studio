@@ -309,7 +309,12 @@ assert.deepEqual(parseSlashCommand(" /m gpt-5.6-sol high "), {
 });
 assert.equal(parseSlashCommand("ordinary prompt"), null);
 assert.equal(parseSlashCommand("/id").name, "copy-id");
-assert.ok(modelItems([], "gpt-5.6-sol ").some((item) => item.value === "gpt-5.6-sol high"));
+const bundledModels = Object.values(require("../cli/harness/models.json").models).flat();
+assert.deepEqual(modelItems([], "").map(item => item.value.trim()), bundledModels.map(row => row.id));
+for (const { id, thinkingLevelMap } of bundledModels) {
+  const expected = Object.keys(thinkingLevelMap).filter(level => level !== "off" && thinkingLevelMap[level] != null);
+  assert.deepEqual(modelItems([], id + " ").map(item => item.label), expected);
+}
 const slashCommands = createSlashCommands({
   listModels: async () => [],
   listProfiles: async () => [{ id: "reviewer", name: "Reviewer", isDefault: true }],

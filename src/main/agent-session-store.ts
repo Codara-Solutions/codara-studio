@@ -2,7 +2,7 @@ import { latestSessionStart, subscribeSessionBinds } from "./agent-session-regis
 import { AgentSessions } from "./agent-sessions";
 import { agentTerminals } from "./agent-terminal-lifecycle";
 import { codaraHome } from "./codara-home";
-import { onTerminalAgentTurnEnded, onTerminalPaneRemoved, terminalAgentSessionLive } from "./terminal-agent-notify";
+import { onTerminalAgentTurnEnded, onTerminalAgentTurnStarted, onTerminalPaneRemoved, terminalAgentSessionLive } from "./terminal-agent-notify";
 
 let current: AgentSessions | null = null;
 
@@ -16,6 +16,7 @@ export function agentSessions(): AgentSessions {
       log: (message) => console.warn(`[agent-sessions] ${message}`),
     });
     subscribeSessionBinds((binding) => store.noteBinding(binding));
+    onTerminalAgentTurnStarted((...turn) => store.noteTurnStart(...turn));
     onTerminalAgentTurnEnded((event) => store.noteTurnEnd(event));
     onTerminalPaneRemoved((paneId) => store.notePaneClosed(paneId));
     // A dev server started inside a session must not open it to other agents.

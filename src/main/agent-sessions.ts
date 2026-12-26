@@ -32,6 +32,7 @@ import {
   type AgentSessionStatus,
 } from "@shared/agent-sessions";
 import type { PaneChatChild } from "@shared/pane-chat";
+import { judgeAgentEvidence, unsentInputBelieved, type AgentHibernationEvidence } from "@shared/agent-hibernation";
 import { plainTerminalText } from "@shared/terminal-text";
 import { tabLink } from "@shared/tab-links";
 import { writeFileAtomic } from "./fs-atomic";
@@ -71,6 +72,9 @@ export interface AgentSessionView {
   tabId: string;
   link: string;
   startedAt: string;
+  promptAt: string;
+  turn: number;
+  finalMessageAt: string | null;
   finishedAt: string | null;
   tool: string | null;
   finalMessage: string | null;
@@ -82,6 +86,17 @@ export interface AgentSessionTurnEnd {
   failed: boolean;
   message: string | null;
   at: number;
+}
+
+export function sessionResult(view: AgentSessionView, verbose: unknown, listed = false) {
+  if (verbose === true) return view;
+  const { id, status, turn, detail, promptAt, finishedAt, finalMessage, finalMessageAt, finalMessageCut } = view;
+  return {
+    id, status, turn, ...(listed && { runtime: view.runtime, title: view.title }),
+    ...(detail && { detail }), ...(finishedAt ? { finishedAt } : { promptAt }),
+    ...(status === "needs_you" ? { link: view.link } : {}),
+    finalMessage, ...(finalMessageAt && { finalMessageAt }), ...(finalMessageCut && { finalMessageCut }),
+  };
 }
 
 interface TranscriptReply {
@@ -359,6 +374,20 @@ export class AgentSessions {
     }
   }
 
+  noteTurnStart(paneId: string, at: number, source: "input" | "prompt", studio = false): void {
+    for (const record of this.forPane(paneId)) {
+      if (record.closedAt !== null || at <= record.promptAt) continue;
+      // Stopping a turn silently produces no end event. A new submit
+      // still supersedes it, whereas a prompt hook can be the first turn,
+      // unless it reports Studio's own notice, which is never the first.
+      if (record.turnEndedAt === null ? source !== "input" && !studio : at < record.turnEndedAt) continue;
+      // Studio's own notice is nobody's new task: a settled answer stands. After
+      // a silent stop it still supersedes: its reply is not the task's answer.
+      if (studio && record.turnEndedAt !== null) continue;
+      this.notePrompt(record.id, undefined, at);
+    }
+  }
+
   /** A turn ended in the session's pane: the answer, or how it failed. */
   noteTurnEnd(event: AgentSessionTurnEnd): void {
     const records = this.forPane(event.paneId);
@@ -376,6 +405,10 @@ export class AgentSessions {
     if (event.at < record.promptAt || record.closedAt !== null || record.turnEndedAt !== null) return;
     const runtime = this.deps.live(record.paneId)?.runtime;
     if (runtime && runtime !== record.runtime) return this.notePaneClosed(record.paneId);
+    if (record.externalTurn) {
+      record.turnEndedAt = event.at;
+      return;
+    }
     const message = record.runtime === "claude" || record.runtime === "codex" ? event.message
       : event.failed ? null : this.reports.get(record);
     this.reports.delete(record);
@@ -457,7 +490,7 @@ export class AgentSessions {
   }
 
   /** A follow-up went in: whatever came before no longer answers the caller. */
-  notePrompt(id: string, text?: string): void {
+  notePrompt(id: string, text?: string, externalAt?: number): void {
     const record = this.records.get(id);
     if (!record) return;
     this.reports.delete(record);
@@ -469,7 +502,9 @@ export class AgentSessions {
     } else {
       this.replies.delete(record);
     }
-    record.promptAt = this.now();
+    record.turn = (record.turn ?? 1) + 1;
+    record.promptAt = externalAt ?? this.now();
+    record.externalTurn = externalAt !== undefined;
     record.turnEndedAt = null;
     record.finalMessage = null;
     record.failure = null;
@@ -482,10 +517,13 @@ export class AgentSessions {
 
   view(record: AgentSessionRecord, options: { cut?: boolean } = {}): AgentSessionView {
     const { status, detail } = this.state(record);
+    const finishedAt = (status === "finished" || status === "failed") && record.turnEndedAt !== null &&
+      record.turnEndedAt >= record.promptAt ? new Date(record.turnEndedAt).toISOString() : null;
+    const finalMessage = finishedAt && !record.externalTurn ? record.finalMessage : null;
     const cut =
       options.cut === true &&
-      record.finalMessage !== null &&
-      record.finalMessage.length > AGENT_SESSION_LIST_MESSAGE_CHARS;
+      finalMessage !== null &&
+      finalMessage.length > AGENT_SESSION_LIST_MESSAGE_CHARS;
     return {
       id: record.id,
       status,
@@ -502,12 +540,12 @@ export class AgentSessions {
       tabId: record.tabId,
       link: tabLink(record.workspaceId, record.tabId),
       startedAt: new Date(record.startedAt).toISOString(),
-      finishedAt:
-        (status === "finished" || status === "failed") && record.turnEndedAt !== null
-          ? new Date(record.turnEndedAt).toISOString()
-          : null,
+      promptAt: new Date(record.promptAt).toISOString(),
+      turn: record.turn ?? 1,
+      finishedAt,
+      finalMessageAt: finalMessage ? finishedAt : null,
       tool: status === "working" ? this.deps.live(record.paneId)?.tool ?? null : null,
-      finalMessage: cut ? record.finalMessage!.slice(0, AGENT_SESSION_LIST_MESSAGE_CHARS) : record.finalMessage,
+      finalMessage: cut ? finalMessage.slice(0, AGENT_SESSION_LIST_MESSAGE_CHARS) : finalMessage,
       ...(cut ? { finalMessageCut: true } : {}),
     };
   }
@@ -621,6 +659,37 @@ export class AgentSessions {
 // The user typed here this recently: a paste would join their draft.
 export const AGENT_SESSION_QUIET_INPUT_MS = 20_000;
 export const AGENT_SESSION_LIST_LIMIT = 50;
+
+export function sessionBusy(record: AgentSessionRecord): string {
+  return `${record.id} is working since ${new Date(record.promptAt).toISOString()}. ` +
+    `Use codara_session_wait({ids:["${record.id}"]}) or codara_session_interrupt({id:"${record.id}"}) to stop this turn.`;
+}
+
+export function sessionControlRefusal(
+  action: "close" | "interrupt", record: AgentSessionRecord, status: AgentSessionStatus,
+  evidence: AgentHibernationEvidence | null,
+): string | null {
+  if (record.externalTurn) return "Another prompt took over this tab. Leave it open.";
+  if (!evidence || evidence.excluded || evidence.disposing || !evidence.attached || evidence.runtime !== record.runtime) {
+    return "Cannot verify the live agent. Check its tab.";
+  }
+  if (status === "needs_you" || evidence.state === "blocked" || evidence.screenDialog) {
+    return "The session is waiting for the user. Leave its tab open.";
+  }
+  if (action === "interrupt") {
+    // An Enter that answers a dialog moves lastSubmitAt but not
+    // lastComposerEditAt, and the turn it lets continue is still the caller's.
+    if (status !== "working" || evidence.state !== "working" || !evidence.turnActive || evidence.pendingDone ||
+        unsentInputBelieved(evidence) || record.turnEndedAt !== null || evidence.lastComposerEditAt > record.promptAt) {
+      return "No verified active turn to interrupt. Check codara_session_status.";
+    }
+    return null;
+  }
+  if (status === "working" || status === "starting") return sessionBusy(record);
+  if (status !== "finished" && status !== "failed") return "Only finished or failed sessions can be closed.";
+  const reason = judgeAgentEvidence(evidence, record.runtime);
+  return reason ? `Leave this tab open (${reason}). Check codara_session_status before retrying.` : null;
+}
 
 /**
  * Why a follow-up may not go in now. Writing is typing into a live prompt, so

@@ -53,7 +53,7 @@ const deliver = createAgentPaneDelivery({
     shellPid: (paneId) => pty.hibernationSessionInfo(paneId)?.pid ?? null,
     foregroundGroup: (pid) => foregroundProcessGroup(pid),
     inject: (paneId, line, opts) => pty.inject(paneId, line, opts),
-    noteSubmit: (paneId, line) => noteTerminalUserInput(paneId, undefined, line),
+    noteSubmit: (paneId, line) => noteTerminalUserInput(paneId, undefined, line, undefined, true),
   }),
   log: (line) => logMain("catch-up", line),
 });

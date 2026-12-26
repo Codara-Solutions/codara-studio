@@ -65,6 +65,7 @@ function delegate(collect) {
   send(1, "initialize", { clientInfo: { name: "claude-code", version: "0" } });
 }
 let count = 0;
+let interruptible = false;
 function turn(text) {
   if (coordinator && text === "Background review") {
     status("state=working");
@@ -78,6 +79,10 @@ function turn(text) {
   count += 1;
   const n = count;
   status("state=working");
+  if (text === "interruptible") {
+    interruptible = true;
+    return;
+  }
   if (process.env.FAKE_CHAT_SERVER) {
     const watcher = fs.watch(process.env.FAKE_LOG_DIR, (_, name) => {
       if (name !== "release") return;
@@ -97,6 +102,11 @@ if (!coordinator) setTimeout(() => turn(brief), 600);
 let line = "";
 process.stdin.on("data", (data) => {
   const text = data.toString();
+  if (interruptible && text === "\x1b") {
+    interruptible = false;
+    status("state=done:msg=" + b64("Interrupted"));
+    return;
+  }
   if (text.includes("\x03")) process.exit(0);
   line += text.replace(/\x1b\[20[01]~/g, "");
   if (line.includes("\r")) {
@@ -164,6 +174,13 @@ function mcp(server) {
 async function turn() {
   let answer = "no server";
   if (serverValue && brief !== "Check types") {
+    // Keep an interactive rollout open so the owner check can verify
+    // this conversation again before closing its child.
+    const id = require("node:crypto").randomUUID();
+    const rollout = path.join(process.env.HOME, ".codex", "sessions", "2026", "08", "01", "rollout-2026-08-01T00-00-00-" + id + ".jsonl");
+    fs.mkdirSync(path.dirname(rollout), { recursive: true });
+    const held = fs.openSync(rollout, "a");
+    fs.writeSync(held, JSON.stringify({ type: "session_meta", payload: { id, cwd: process.cwd(), source: "cli" } }) + "\n");
     const client = mcp(parse(serverValue)["mcp_servers"]["codara-studio"]);
     try {
       await client.call("initialize", { clientInfo: { name: "codex-mcp-client", version: "0" } });
@@ -179,8 +196,8 @@ async function turn() {
       const waited = await client.tool("codara_session_wait", { ids: [started.id], timeoutSeconds: 60 });
       const child = waited.sessions[0];
       answer = child.status + ": " + child.finalMessage;
-      if (child.status === "finished" && child.finalMessage && started.next?.includes("codara_terminal_close")) {
-        const closed = await client.tool("codara_terminal_close", { paneId: started.paneId });
+      if (child.status === "finished" && child.finalMessage && started.next?.includes("codara_session_close")) {
+        const closed = await client.tool("codara_session_close", { id: started.id });
         const saved = await client.tool("codara_session_status", { id: started.id });
         log({ closed, saved });
       }
@@ -188,6 +205,7 @@ async function turn() {
       answer = "error: " + error.message;
     }
     client.close();
+    fs.closeSync(held);
   }
   log({ answer });
   if (!notifyValue) return;
@@ -547,7 +565,7 @@ test("an agent starts a session in another workspace, gets its answer back, and 
         workspace: "ws-repo",
         brief: hostile,
         runtime: "claude",
-        model: "stand-in-model",
+        model: "claude-opus-5.5",
         effort: "high",
         title: "Fix the docs",
       });
@@ -557,7 +575,7 @@ test("an agent starts a session in another workspace, gets its answer back, and 
       await expect.poll(async () => (await briefs()).length, { timeout: 20_000 }).toBe(1);
       const [first] = await briefs();
       expect(first!.brief).toBe(hostile);
-      expect(first!.argv).toContain("stand-in-model");
+      expect(first!.argv).toContain("claude-opus-5-5");
       // Codara's own hooks and server, as on any Claude it starts: not the user's config.
       expect(first!.argv[0]).toBe("--settings");
       expect(first!.argv.filter((arg) => arg.startsWith("--mcp-config="))).toHaveLength(1);
@@ -595,8 +613,13 @@ test("an agent starts a session in another workspace, gets its answer back, and 
       const short = await request("session.wait", { ...caller, ids: [started.id], timeoutSeconds: 1 });
       expect(short.reason).toBe("timeout");
       expect(short.sessions[0].status).toBe("working");
+      expect(short.sessions[0].finalMessage).toBeNull();
+      expect(short.sessions[0]).not.toHaveProperty("cwd");
+      expect((await request("session.status", { ...caller, id: started.id, verbose: true })).cwd).toBe(repo);
       const refused = await call("session.message", { ...caller, id: started.id, text: "again" });
-      expect(refused.error?.message).toMatch(/working/);
+      expect(refused.error?.message).toMatch(/working since .*codara_session_interrupt/);
+      expect((await call("session.close", { ...caller, id: started.id })).error?.message).toMatch(/working/);
+      expect((await call("session.interrupt", { ...later, id: started.id })).error?.message).toMatch(/only the agent that started/);
       const done = await request("session.wait", { ...caller, ids: [started.id], timeoutSeconds: 30 });
       expect(done.sessions[0].finalMessage).toContain("Answer 2 to: slow follow up");
     });
@@ -606,6 +629,7 @@ test("an agent starts a session in another workspace, gets its answer back, and 
       expect(listed.sessions.map((session: { id: string }) => session.id)).toContain(started.id);
       const refused = await call("session.message", { ...later, id: started.id, text: "not yours" });
       expect(refused.error?.message).toMatch(/only the agent that started/);
+      expect((await call("session.close", { ...later, id: started.id })).error?.message).toMatch(/only the agent that started/);
     });
 
     await test.step("a different conversation in the same tab cannot receive a follow-up", async () => {
@@ -621,6 +645,28 @@ test("an agent starts a session in another workspace, gets its answer back, and 
       const refused = await call("session.message", { ...caller, id: started.id, text: "private follow up" });
       expect(refused.error?.message).toContain("left its tab");
       expect((await request("session.status", { ...caller, id: started.id })).finalMessage).toContain("Answer 2");
+      expect((await call("session.close", { ...caller, id: started.id })).error?.message).toContain("left its tab");
+    });
+
+    await test.step("a one-shot task returns the answer and closes only a verified idle session", async () => {
+      const task = { ...caller, brief: "One answer", model: "claude-opus-5.5", timeoutSeconds: 30 };
+      const result = await request("session.run", task);
+      expect(result).toMatchObject({ status: "finished", closed: true, finalMessage: "Answer 1 to: One answer" });
+      expect(result.finalMessageAt).toBe(result.finishedAt);
+      expect((await request("session.status", { ...caller, id: result.id })).finalMessage).toBe(result.finalMessage);
+      const active = await request("session.run", { ...task, brief: "slow task", timeoutSeconds: 0 });
+      expect(active).toMatchObject({ reason: "timeout", closed: false, finalMessage: null });
+      await request("session.wait", { ...caller, ids: [active.id], timeoutSeconds: 30 });
+      await request("session.message", { ...caller, id: active.id, text: "interruptible" });
+      const waiting = await request("session.wait", { ...caller, ids: [active.id], timeoutSeconds: 1 });
+      expect(waiting.sessions[0].status).toBe("working");
+      expect(await request("session.interrupt", { ...caller, id: active.id })).toMatchObject({ interruptRequested: true });
+      const stopped = await request("session.wait", { ...caller, ids: [active.id], timeoutSeconds: 10 });
+      expect(stopped.sessions[0].status).toBe("finished");
+      await request("session.close", { ...caller, id: active.id });
+      const keep = await request("session.run", { ...task, autoClose: false });
+      expect(keep).toMatchObject({ status: "finished", closed: false });
+      await request("session.close", { ...caller, id: keep.id });
     });
 
     let asking: any;
@@ -639,12 +685,19 @@ test("an agent starts a session in another workspace, gets its answer back, and 
       expect(stopped.sessions[0].detail).toContain("Allow npm test?");
       const refused = await call("session.message", { ...caller, id: asking.id, text: "yes" });
       expect(refused.error?.message).toMatch(/waiting for the user/);
+      for (const action of ["interrupt", "close"]) {
+        expect((await call("session." + action, { ...caller, id: asking.id })).error?.message).toMatch(/waiting for the user/);
+      }
       await expect.poll(async () => (await briefs()).at(-1)?.cwd).toBe(asking.cwd);
     });
 
     await test.step("requests that must not launch anything are refused", async () => {
       const flag = await call("session.start", { ...caller, brief: "x", runtime: "claude", model: "--dangerously-skip-permissions" });
       expect(flag.error?.message).toMatch(/plain model name/);
+      const count = (await briefs()).length;
+      const invalid = await call("session.run", { ...caller, brief: "x", model: "claude-bogus-1" });
+      expect(invalid.error?.message).toMatch(/Valid IDs include .*claude-opus-5-5/);
+      expect((await briefs()).length).toBe(count);
       const worker = await call("session.start", { ...caller, callerRole: "worker", brief: "x", runtime: "claude" });
       expect(worker.error?.message).toMatch(/can start sessions/);
       const unknown = await call("session.status", { ...caller, id: "as-nope" });
@@ -702,7 +755,7 @@ test("a Codex session reports its turn after collecting a Claude answer and clos
       brief: "tab-ok: the user asked for a Codex review\n\nStart a Claude session and report what it says",
       runtime: "codex",
       userRequestedHarness: true,
-      model: "stand-in-codex",
+      model: "gpt-6-astra",
       effort: "high",
     });
     expect(started.runtime).toBe("codex");
@@ -715,7 +768,7 @@ test("a Codex session reports its turn after collecting a Claude answer and clos
     const launched = entries.find((entry) => entry.argv)!;
     expect(launched.brief).toBe("Start a Claude session and report what it says");
     expect(launched.argv).toContain("--yolo");
-    expect(launched.argv).toContain("stand-in-codex");
+    expect(launched.argv).toContain("gpt-6-astra");
     expect(launched.argv).toContain("model_reasoning_effort=high");
     const tools = entries.find((entry) => entry.tools)!.tools as string[];
     for (const name of ["codara_session_start", "codara_session_wait", "codara_session_status", "codara_session_message"]) {
@@ -726,7 +779,7 @@ test("a Codex session reports its turn after collecting a Claude answer and clos
     const inner = entries.find((entry) => entry.started)!.started;
     expect(inner.workspaceId).toBe("ws-repo");
     expect(inner.cwd).toBe(repo);
-    expect(inner.next).toMatch(/finished.*collected its answer.*codara_terminal_close.*paneId/);
+    expect(inner.next).toMatch(/finished.*collected its answer.*codara_session_close.*id/);
     const cleanup = entries.find((entry) => entry.closed)!;
     expect(cleanup.closed).toMatchObject({ ok: true, paneId: inner.paneId, alreadyClosed: false });
     expect(cleanup.saved).toMatchObject({ id: inner.id, finalMessage: "Answer 1 to: from codex" });

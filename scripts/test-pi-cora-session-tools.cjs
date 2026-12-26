@@ -57,6 +57,11 @@ function waitResult(reason, statuses = []) {
     sessions.withSessionDefaults({ brief: "b", runtime: "claude", model: "  " }),
     { brief: "b", runtime: "claude", model: "opus", effort: "high" },
   );
+  for (const model of ["opus", "fable[1m]", "opusplan", "claude-opus-5-5", "gpt-6.1-sol", "sol"]) {
+    assert.deepEqual(sessions.withSessionDefaults({ brief: "b", model }), { brief: "b", model, effort: "high" },
+      "a run that names only its model still gets the default effort");
+  }
+  assert.deepEqual(sessions.withSessionDefaults({ brief: "b", model: "provider/example" }), { brief: "b", model: "provider/example" });
 
   // The manager's wait schema states its own default and maximum.
   const schema = sessions.managerSessionWaitSchema({ type: "object", properties: { ids: {}, timeoutSeconds: { type: "number", description: "Default 120, max 540." } } });
@@ -176,7 +181,7 @@ function waitResult(reason, statuses = []) {
 
   // The manager extension uses both helpers on the bridge tools.
   const indexSource = fs.readFileSync(path.join(piCora, "index.ts"), "utf8");
-  assert.match(indexSource, /codara_session_start" \? withSessionDefaults\(params\)/);
+  assert.match(indexSource, /codara_session_run" \|\| tool.name === "codara_session_start" \? withSessionDefaults\(params\)/);
   assert.match(indexSource, /hasPendingMessages: \(\) => ctx\?\.hasPendingMessages\?\.\(\) === true/);
   assert.match(indexSource, /waitForSessionsInChunks\(/);
   assert.match(indexSource, /"codara_session_wait",\n  "codara_feedback_send"/, "Stop can walk away from a session wait");

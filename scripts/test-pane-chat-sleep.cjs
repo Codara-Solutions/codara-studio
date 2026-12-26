@@ -56,8 +56,13 @@ async function main() {
     await page.evaluate(() => {
       window.spark = {
         paneChat: {
-          read: async request => { window.requests.push(request); return window.reply; },
-          act: async () => null, info: async () => null, tasks: async () => [], discover: async () => [],
+          read: async request => {
+            window.requests.push(request);
+            if (window.offline) throw new Error("unavailable");
+            return window.reply;
+          },
+          act: async action => { window.lastAction = action; return null; },
+          info: async () => null, tasks: async () => [], discover: async () => [],
         },
       };
     });
@@ -112,17 +117,43 @@ async function main() {
     await page.getByText("Send a message to continue this session.").waitFor();
     assert.equal(await page.evaluate(() => window.requests.at(-1).savedCwd), undefined, "an awake pane is asked for its own folder");
 
+    await call("mount", { paneId: "recover", runtime: "pi" }, live("pi-session", 1, hello));
+    await page.getByText("hello").waitFor();
+    await composer.fill("still here");
+    const send = page.getByRole("button", { name: "Send message" });
+    await page.evaluate(() => { window.offline = true; window.lastAction = null; });
+    await page.getByText("Can’t reach Pi. Retrying…").waitFor();
+    assert.ok(await send.isDisabled());
+    await composer.press("Enter");
+    assert.ok(await page.getByText("hello").isVisible());
+    assert.equal(await composer.inputValue(), "still here");
+    await page.evaluate(() => { window.offline = false; });
+    await page.waitForFunction(() => document.querySelector('button[aria-label="Send message"]:enabled'));
+    assert.equal(await page.evaluate(() => window.lastAction), null, "never retry a send automatically");
+    await send.click();
+    await page.waitForFunction(() => window.lastAction?.text === "still here");
+    await page.evaluate(reply => { window.reply = reply; }, live("pi-session", 2, [...hello, said("assistant", "recovered")]));
+    await page.getByText("recovered").waitFor();
+
     const long = Array.from({ length: 20 }, (_, i) => said(i % 2 ? "assistant" : "user", "Message " + i + "\n\nmore\n\nmore"));
     await call("mount", { paneId: "reader" }, live("old", 1, long));
     await page.getByText("Message 19").waitFor();
-    await page.locator(".pane-chat-log").evaluate(log => { log.scrollTop = 40; });
+    // The last message can render before the resize observer scrolls to it.
+    await page.waitForFunction(() => {
+      const log = document.querySelector(".pane-chat-log");
+      return log.scrollTop > 40 && Math.abs(log.scrollHeight - log.clientHeight - log.scrollTop) <= 1;
+    });
+    const log = page.locator(".pane-chat-log");
+    await log.hover();
+    await page.mouse.wheel(0, 40 - await log.evaluate(el => el.scrollTop));
+    await page.waitForFunction(() => document.querySelector(".pane-chat-log").scrollTop === 40);
     const latest = page.getByRole("button", { name: "↓ Latest" });
     await latest.waitFor();
     await call("show", { visible: false }, live("old", 1, long));
     await call("show", { asleep: true }, live("old", 1, long));
     await call("show", { visible: true }, { ...gone, revision: 2, reuse: { start: 0, count: 20 }, messages: [said("assistant", "Last words")] });
     await page.getByText("Last words").waitFor();
-    assert.equal(await page.locator(".pane-chat-log").evaluate(log => log.scrollTop), 40, "a last turn does not move the reader");
+    assert.equal(await log.evaluate(el => el.scrollTop), 40, "a last turn does not move the reader");
     assert.ok(await latest.isVisible());
     console.log("Chat keeps focus, history and reading place across a sleep and a wake");
   } finally {
