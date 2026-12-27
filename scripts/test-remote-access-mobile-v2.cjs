@@ -309,11 +309,11 @@ async function main() {
 
       for (const [platform, root, child] of [["linux", "/Users/test/app", "/Users/test/app/src/UI"], ["win32", "C:\\Dev\\App", "c:\\dev\\app\\src\\UI"]]) {
         const nested = sessionRemote.projectRemoteSessionSearchResult({
-          hits: [child, root, root + "/../private"].map((cwd, i) => makeSearchHit({ agent: "pi", sessionId: "nest-" + i, cwd })),
+          hits: [child, root, root + "/../private", root + "/a:b"].map((cwd, i) => makeSearchHit({ agent: "pi", sessionId: "nest-" + i, cwd })),
           status: {}, hasMore: false, tookMs: 1,
         }, [{ id: "local", name: "Local", cwd: root }], 4096, platform);
         check("nested " + platform + " sessions use a relative resume folder and exclude traversal",
-          nested.hits.length === 2 && nested.hits[0].relativeCwd === "src/UI" && nested.hits[1].relativeCwd === undefined);
+          isDeepStrictEqual(nested.hits.map((hit) => hit.relativeCwd), platform === "win32" ? ["src/UI", undefined] : ["src/UI", undefined, "a:b"]));
       }
 
       const tinyBudget = sessionRemote.projectRemoteSessionSearchResult(

@@ -207,7 +207,8 @@ export function projectRemoteSessionSearchResult(
     let relativeCwd: string | undefined;
     if (match && hit.cwd && cwdKey !== match[0]) {
       const parts = hit.cwd.replace(/[\\/]+$/, "").split(/[\\/]/).slice(match[0].split("/").length);
-      if (parts.some((part) => !part || part === "." || part === ".." || /[:\x00-\x1f]/.test(part))) continue;
+      if (parts.some((part) => !part || part === "." || part === ".." || /[\x00-\x1f]/.test(part))) continue;
+      if (platform === "win32" && parts.some((part) => part.includes(":"))) continue;
       relativeCwd = parts.join("/");
       if (!relativeCwd || relativeCwd.length > 4096) continue;
     }
