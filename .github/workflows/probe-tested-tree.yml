@@ -1,0 +1,59 @@
+name: Probe (temporary)
+
+# Proves on GitHub what ci.yml relies on; removed in the next commit.
+on:
+  push:
+    branches: [perf/ci-throughput]
+
+permissions:
+  contents: read
+
+jobs:
+  lookup:
+    runs-on: ubuntu-latest
+    outputs:
+      reused: ${{ steps.lookup.outputs.reused }}
+      direct: ${{ steps.direct.outputs.reused }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-tested-tree.cjs 73085b15ddb669c7103de70c894dcb5b3e8cdc9d
+      - id: direct
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-tested-tree.cjs "$GITHUB_SHA"
+  skipped-lookup:
+    if: ${{ github.event_name != 'push' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
+  suites-reused:
+    needs: lookup
+    if: ${{ !cancelled() && needs.lookup.outputs.reused != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
+  suites-direct-push:
+    needs: lookup
+    if: ${{ !cancelled() && needs.lookup.outputs.direct != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ran
+  suites-pull-request:
+    needs: skipped-lookup
+    if: ${{ !cancelled() && needs.skipped-lookup.outputs.reused != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ran
+  gate:
+    needs: [lookup, skipped-lookup, suites-reused, suites-direct-push, suites-pull-request]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "$GOT" = "true//skipped/success/success"
+        env:
+          GOT: ${{ needs.lookup.outputs.reused }}/${{ needs.lookup.outputs.direct }}/${{ needs.suites-reused.result }}/${{ needs.suites-direct-push.result }}/${{ needs.suites-pull-request.result }}
