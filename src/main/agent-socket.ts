@@ -61,10 +61,11 @@ import { agentBoardActivity } from "./agent-board";
 import type { InboxPane, SessionInbox } from "./session-inbox";
 import type { PaneChatDelegate, PaneChatTarget } from "@shared/pane-chat";
 import { inboxPanes } from "./session-inbox-live";
+import { isOwnFolder } from "./chat-engine/launch-trust";
 import { parseRelayRequest, relayAnswerForgery } from "@shared/session-relay";
 import { handleSessionRelay } from "./session-relay";
 import { inheritedTabGroup } from "./session-tab-group";
-import { AGENT_SESSION_BRIEF_MAX_CHARS, AGENT_SESSION_MAX_LIVE, type AgentSessionRecord, type AgentSessionRuntime } from "@shared/agent-sessions";
+import { AGENT_SESSION_BRIEF_MAX_CHARS, AGENT_SESSION_MAX_LIVE, type AgentSessionRecord, type AgentSessionRuntime, type ChatChild, type ChatParent } from "@shared/agent-sessions";
 import {
   codexTrustOverride,
   integrationFilesReady,
@@ -2495,12 +2496,19 @@ async function handleSessionStart(
       if (!inherited && click && await liveAgentKey(click.pane.paneId) !== click.identity) {
         throw new Error("The conversation changed. Reopen Delegate.");
       }
+      // Chat does not vouch for a folder that is not the user's own, and neither
+      // may a child it starts: Claude, Codex and the others then ask in the tab.
+      const fromChat = !!caller.paneId && chatInPane(caller.paneId) !== null;
+      const trusted = !fromChat || await isOwnFolder(cwd, (await loadState()).workspaces);
+      if (!trusted && request.runtime === "omp") {
+        throw new Error("Oh My Pi runs a project's own extensions without asking, so a chat starts it only in your workspaces and their worktrees.");
+      }
       return agentSessionCommand({
         runtime: request.runtime,
         model: request.model,
         effort: request.effort,
         briefPath,
-        codexTrust: codexTrustOverride(cwd),
+        codexTrust: trusted ? codexTrustOverride(cwd) : null,
         compaction,
         launchArgs: (sessionArgs) =>
           request.runtime === "codex"
@@ -2720,6 +2728,64 @@ async function handleSessionRun(
   return successResponse(id, { ...sessionResult(view, params.verbose), reason, closed, closeError });
 }
 
+/** The agent in the session's pane now. The background tracker can lag behind /resume. */
+async function seeSessionPane({ paneId }: AgentSessionRecord) {
+  const revision = pty.inputRevision(paneId);
+  const [target] = await inboxPanes([paneId]);
+  return { revision, target };
+}
+
+function controlRefusal(action: "close" | "interrupt", record: AgentSessionRecord, { revision, target }: Awaited<ReturnType<typeof seeSessionPane>>): string | null {
+  const { paneId } = record;
+  const refusal = sessionControlRefusal(action, record, agentSessions().state(record).status, terminalAgentHibernationEvidence(paneId));
+  if (refusal) return refusal;
+  return record.closedAt !== null || !record.nativeSessionId || target?.runtime !== record.runtime ||
+    target.conversationId !== record.nativeSessionId || target.workspaceId !== record.workspaceId ||
+    revision !== pty.inputRevision(paneId) || !paneRuns(paneId) ? "Session or input changed. Check its tab." : null;
+}
+
+async function interruptSession({ paneId, runtime }: AgentSessionRecord): Promise<string | null> {
+  const chat = chatInPane(paneId);
+  if (chat) {
+    const stopped = await chat.stop();
+    return stopped.ok ? null : stopped.error;
+  }
+  const key = runtime === "grok" ? "\x03" : "\x1b";
+  pty.write(paneId, key);
+  noteTerminalUserInput(paneId, key);
+  return null;
+}
+
+/** The user's Stop on a child in its parent's chat: refused where session.interrupt is. */
+export async function stopChatChild(parent: ChatParent, sessionId: string): Promise<string | null> {
+  const sessions = agentSessions();
+  await sessions.load();
+  const record = sessions.startedBy(parent).find((entry) => entry.id === sessionId);
+  if (!record) return "This chat did not start that session.";
+  return controlRefusal("interrupt", record, await seeSessionPane(record)) ?? interruptSession(record);
+}
+
+/** What a chat shows of the sessions its agent started. Reads only what Studio already knows. */
+export async function readChatChildren(parent: ChatParent): Promise<ChatChild[]> {
+  const sessions = agentSessions();
+  await sessions.load();
+  return sessions.startedBy(parent).map((record) => {
+    const { status, detail, tool, finalMessage } = sessions.view(record);
+    const place = record.closedAt === null ? terminalPanePlacement(record.paneId) : null;
+    const ended = status === "finished" || status === "failed" ? record.turnEndedAt : status === "closed" ? record.closedAt : null;
+    return {
+      id: record.id, runtime: record.runtime, model: record.model, title: record.title, status,
+      startedAt: record.startedAt, promptAt: record.promptAt,
+      ...(detail ? { detail } : {}), ...(tool ? { activity: tool } : {}), ...(ended ? { endedAt: ended } : {}),
+      ...(finalMessage ? { answer: finalMessage } : {}),
+      ...(record.workspaceId !== record.callerWorkspaceId && record.workspaceName ? { workspace: record.workspaceName } : {}),
+      ...(place?.workspaceId === record.workspaceId && place.tabId === record.tabId
+        ? { place: { workspaceId: record.workspaceId, tabId: record.tabId, paneId: record.paneId } } : {}),
+      canStop: !!place && sessionControlRefusal("interrupt", record, status, terminalAgentHibernationEvidence(record.paneId)) === null,
+    };
+  });
+}
+
 async function handleSessionAction(
   method: "session.message" | "session.close" | "session.interrupt",
   params: Record<string, unknown>, id: JsonRpcId, res: ServerResponse, autoClose = false,
@@ -2765,10 +2831,9 @@ async function handleSessionAction(
     }
     if (owner) owner.sessionId = active.conversationId;
   }
-  // Probe the process now. The background tracker can lag behind /resume.
   const runId = stringParam(params, "runId");
-  const revision = pty.inputRevision(paneId);
-  const [target] = await inboxPanes([paneId]);
+  const seen = await seeSessionPane(record);
+  const { target } = seen;
   if ((!runId && !agentTerminals.openerOf(paneId)) || !agentTerminals.isActiveOwnedBy(paneId, runId, owner)) {
     return errorResponse(id, ERR_FORBIDDEN, denied);
   }
@@ -2777,27 +2842,17 @@ async function handleSessionAction(
   const { status } = sessions.state(record);
   if (method === "session.message" && status === "working") return errorResponse(id, ERR_INVALID_PARAMS, sessionBusy(record));
   if (method !== "session.message") {
-    const refusal = sessionControlRefusal(method === "session.close" ? "close" : "interrupt", record, status, evidence);
+    const refusal = controlRefusal(method === "session.close" ? "close" : "interrupt", record, seen) ??
+      (clientGone(res) ? "Session or input changed. Check its tab." : null);
     if (refusal) return errorResponse(id, ERR_INVALID_PARAMS, refusal);
-    if (record.closedAt !== null || !record.nativeSessionId || target?.runtime !== record.runtime ||
-        target.conversationId !== record.nativeSessionId || target.workspaceId !== record.workspaceId ||
-        revision !== pty.inputRevision(paneId) || !paneRuns(paneId) || clientGone(res)) {
-      return errorResponse(id, ERR_INVALID_PARAMS, "Session or input changed. Check its tab.");
-    }
     if (method === "session.close") {
       if (autoClose && (record.promptAt !== record.startedAt || terminalAgentOutsideInputAt(paneId) > record.startedAt)) {
         return errorResponse(id, ERR_INVALID_PARAMS, "New input in this session. Leave its tab open.");
       }
       return closeOwnedTerminal(paneId, runId, owner, id);
     }
-    if (chat) {
-      const stopped = await chat.stop();
-      if (!stopped.ok) return errorResponse(id, ERR_INVALID_PARAMS, stopped.error);
-    } else {
-      const key = record.runtime === "grok" ? "\x03" : "\x1b";
-      pty.write(paneId, key);
-      noteTerminalUserInput(paneId, key);
-    }
+    const failed = await interruptSession(record);
+    if (failed) return errorResponse(id, ERR_INVALID_PARAMS, failed);
     return successResponse(id, { id: record.id, interruptRequested: true, next: "Use codara_session_wait to confirm the turn ended." });
   }
   const refusal = agentSessionMessageRefusal({

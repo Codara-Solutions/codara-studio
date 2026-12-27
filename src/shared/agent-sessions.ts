@@ -88,6 +88,37 @@ export interface AgentSessionRecord {
   closedAt: number | null;
 }
 
+/** A session as the chat that started it shows it, closed ones included. */
+export interface ChatChild {
+  id: string;
+  runtime: AgentSessionRuntime;
+  /** Null when the CLI chose it. */
+  model: string | null;
+  title: string;
+  status: AgentSessionStatus;
+  /** What it asks, or why it failed or has no answer. */
+  detail?: string;
+  /** The tool it runs now. */
+  activity?: string;
+  startedAt: number;
+  /** When the latest brief or message went in. */
+  promptAt: number;
+  endedAt?: number;
+  answer?: string;
+  /** Named only when it is not the parent's own. */
+  workspace?: string;
+  /** Where its tab is, while the session is still in it. */
+  place?: { workspaceId: string; tabId: string; paneId: string };
+  canStop: boolean;
+}
+
+/** The chat whose children are meant. No session id: the agent has not reported one yet. */
+export interface ChatParent {
+  paneId: string;
+  runtime: AgentSessionRuntime;
+  sessionId: string | null;
+}
+
 /** What the pane's notifier knows now; null while no watcher holds the pane. */
 export interface AgentSessionLive {
   runtime: string | null;

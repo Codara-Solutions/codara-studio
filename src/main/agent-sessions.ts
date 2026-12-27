@@ -30,6 +30,7 @@ import {
   type AgentSessionRuntime,
   type AgentSessionState,
   type AgentSessionStatus,
+  type ChatParent,
 } from "@shared/agent-sessions";
 import type { PaneChatChild } from "@shared/pane-chat";
 import { judgeAgentEvidence, unsentInputBelieved, type AgentHibernationEvidence } from "@shared/agent-hibernation";
@@ -576,6 +577,19 @@ export class AgentSessions {
   parentOf(child: AgentSessionParent, workspaceId: string): AgentSessionRecord | undefined {
     return this.forPane(child.paneId).find(record => record.parent && record.closedAt === null &&
       record.runtime === child.runtime && record.nativeSessionId === child.sessionId && record.workspaceId === workspaceId);
+  }
+
+  /**
+   * Every session this conversation started, oldest first, also those that
+   * left their tab. Before the agent names its session, only a launch this
+   * same process still waits to bind counts: a pane alone proves nothing.
+   */
+  startedBy(parent: ChatParent): AgentSessionRecord[] {
+    return [...this.records.values()]
+      .filter((record) => record.parent?.runtime === parent.runtime && (record.parent.sessionId
+        ? record.parent.sessionId === parent.sessionId
+        : record.parent.paneId === parent.paneId && this.delayed.has(record)))
+      .sort((a, b) => a.startedAt - b.startedAt);
   }
 
   /** Workspace visibility alone cannot place a launch in a conversation. */
