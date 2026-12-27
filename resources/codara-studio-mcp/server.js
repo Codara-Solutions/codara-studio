@@ -263,22 +263,37 @@ const NOTIFY_TOOL = {
   },
 };
 
+// One flat shape for every card. src/shared/chat-cards.ts checks what each type
+// needs and answers with the field to fix.
 const PRESENT_TOOL = {
   name: "codara_present",
-  description: "Compare numeric rows in this pane without opening a tab. One value per column. For a live calculator, supply starting quantities per column and unit rates in rows. No code.",
+  description:
+    "Show a card in this chat instead of a long text answer. numbers (default) compares rows, or is a live calculator with starting quantities per column and unit rates in rows. bar, line, area, pie: rows are x labels, columns are series, null is a gap. table: cells. diagram: mermaid. gallery: images. compare: two images, before then after. choices: prompt and options; the pick comes back as the user's reply.",
   inputSchema: {
-    type: "object", required: ["title", "columns", "rows"], additionalProperties: false,
+    type: "object", required: ["title"], additionalProperties: false,
     properties: {
+      type: { type: "string", enum: ["numbers", "bar", "line", "area", "pie", "table", "diagram", "gallery", "compare", "choices"] },
       title: { type: "string", maxLength: 100 },
       unit: { type: "string", maxLength: 16 },
-      columns: { type: "array", minItems: 1, maxItems: 6, items: { type: "string", maxLength: 40 } },
+      columns: { type: "array", maxItems: 12, items: { type: "string", maxLength: 40 } },
       quantities: { type: "array", maxItems: 6, items: { type: "integer", minimum: 0, maximum: 1000000 } },
-      rows: { type: "array", minItems: 1, maxItems: 24, items: {
-        type: "object", required: ["label", "values"], additionalProperties: false,
+      rows: { type: "array", maxItems: 200, items: {
+        type: "object", additionalProperties: false,
         properties: {
           label: { type: "string", maxLength: 64 },
-          values: { type: "array", maxItems: 6, items: { type: "number" } },
+          values: { type: "array", items: { type: ["number", "null"] } },
+          cells: { type: "array", items: { type: "string" } },
         },
+      } },
+      mermaid: { type: "string" },
+      images: { type: "array", maxItems: 12, items: {
+        type: "object", required: ["path"], additionalProperties: false,
+        properties: { path: { type: "string", description: "In this workspace." }, caption: { type: "string" } },
+      } },
+      prompt: { type: "string", maxLength: 500 },
+      options: { type: "array", maxItems: 8, items: {
+        type: "object", required: ["label"], additionalProperties: false,
+        properties: { label: { type: "string", maxLength: 100 }, description: { type: "string" } },
       } },
     },
   },

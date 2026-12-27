@@ -202,6 +202,8 @@ import {
 } from "./terminal-agent-notify";
 import { agentBoardActivity, registerAgentBoardIpc } from "./agent-board";
 import { catchUpInput, catchUpRevision, forgetCatchUpPane, forgetCatchUpSession, provideCatchUpMessages, registerCatchUpIpc, syncCatchUpPanes } from "./catch-up-ipc";
+import { registerChatVisualsIpc } from "./chat-visuals/ipc";
+import { forgetSessionVisuals } from "./chat-visuals/store";
 import { registerSessionRelayIpc } from "./session-relay";
 import type {
   InlineAiCompletionRequest,
@@ -3939,6 +3941,7 @@ export function registerIpc(): void {
   provideCatchUpMessages(async (...args) => (await import("./pane-chat-messages")).paneTranscript(...args));
   provideClaudeStopTranscript(async (pane, id) => (await import("./pane-chat-messages")).paneTranscript(pane, "claude", id));
   registerCatchUpIpc(handle);
+  registerChatVisualsIpc(handle);
   // Messages an outside caller asked to send, waiting for the user's Send.
   registerSessionRelayIpc(handle);
 
@@ -4535,6 +4538,7 @@ export function registerIpc(): void {
         agentSessions().forgetConversation(agent, id),
         Promise.resolve().then(() => forgetCatchUpSession(agent, id)),
         forgetChatSession(agent, id),
+        forgetSessionVisuals(id),
       ]);
       if (results.some((result) => result.status === "rejected")) throw new Error("Session cleanup incomplete.");
     },

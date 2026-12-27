@@ -1,0 +1,17 @@
+import type { ChatVisual } from "@shared/chat-visuals";
+import { assertAllowedReadPathResolved } from "../fs-sandbox";
+import type { IpcHandle } from "../ipc";
+import { listVisuals, readVisual, removeVisual } from "./store";
+
+const text = (value: unknown) => typeof value === "string" ? value : null;
+
+export function registerChatVisualsIpc(handle: IpcHandle): void {
+  handle("chatVisuals:list", (_event, paneId: unknown, sessionId: unknown): Promise<ChatVisual[]> =>
+    listVisuals({ paneId: text(paneId), sessionId: text(sessionId) }));
+  handle("chatVisuals:image", async (_event, id: unknown, index: unknown): Promise<string | null | undefined> => {
+    const visual = await readVisual(text(id) ?? "");
+    if (visual?.kind !== "card") return undefined;
+    return (await import("./images")).readCardImage(visual.card, index, assertAllowedReadPathResolved);
+  });
+  handle("chatVisuals:remove", (_event, id: unknown): Promise<void> => removeVisual(text(id) ?? ""));
+}

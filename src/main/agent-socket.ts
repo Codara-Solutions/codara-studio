@@ -14,7 +14,6 @@ import { worktreeArchiveRoot } from "./worktree-cleanup/archive";
 import { writeFileAtomic } from "./fs-atomic";
 import { requestPreviewOp } from "./preview-bridge";
 import { PreviewToolParamsError, type PreviewToolHost } from "./preview-tools/types";
-import { parseInlineAnswer } from "@shared/inline-answer";
 import { getTrustedMainWindow } from "./main-window-trust";
 import { listProcessesWithCommands, processChain, processChainIn, processStartMs } from "./owned-process-tree";
 import { latestSessionStart } from "./agent-session-registry";
@@ -848,15 +847,12 @@ async function dispatch(
       case "pane.open":
         return await handlePaneOpen(params, id);
       case "agent.present": {
-        const answer = parseInlineAnswer(params);
-        if (!answer) return errorResponse(id, ERR_INVALID_PARAMS, "Use 1 to 6 distinct columns, 1 to 24 named rows, one number per column and matching optional quantities.");
-        const paneId = await resolveCallerPaneId(params);
-        const win = getTrustedMainWindow();
-        if (!paneId || !win || win.webContents.isDestroyed()) {
-          return successResponse(id, { sent: false, note: "No local Studio pane. Give a text answer instead." });
-        }
-        win.webContents.send("paneChat:answer", { paneId, answer });
-        return successResponse(id, { sent: true });
+        const { presentCard } = await import("./chat-visuals/present");
+        const result = await presentCard(params, async () => {
+          const win = getTrustedMainWindow();
+          return win && !win.webContents.isDestroyed() ? resolveCallerPaneId(params) : null;
+        });
+        return "error" in result ? errorResponse(id, ERR_INVALID_PARAMS, result.error) : successResponse(id, result);
       }
       case "agent.notify":
         return await handleAgentNotify(params, id);

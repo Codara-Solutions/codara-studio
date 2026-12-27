@@ -1273,6 +1273,13 @@ function sortedEqual(actual, expected, label) {
       callerPid: 1, callerPaneId: "other", workspaceId: "elsewhere",
     });
     assert.equal(received.at(-1).method, "agent.present");
+    // The schema names exactly the cards the socket parses.
+    const present = terminalAgentBridge.listTools().find((tool) => tool.name === "codara_present");
+    const cardSource = fs.readFileSync(path.join(__dirname, "..", "src", "shared", "chat-cards.ts"), "utf8");
+    assert.deepEqual(present.inputSchema.properties.type.enum,
+      eval(cardSource.match(/CARD_TYPES = (\[[\s\S]*?\])/)[1]));
+    assert.deepEqual(present.inputSchema.required, ["title"]);
+    assert.ok(JSON.stringify(present).length < 1_900, "codara_present stays small");
     assert.equal(received.at(-1).params.callerPaneId, "pane-caller");
     assert.equal(received.at(-1).params.callerPid, process.pid);
     assert.ok(!("workspaceId" in received.at(-1).params));
