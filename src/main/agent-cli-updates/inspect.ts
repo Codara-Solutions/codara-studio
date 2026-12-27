@@ -28,18 +28,31 @@ export interface InstalledTool {
   plan: InstallPlan;
 }
 
-export function versionCheckCommand(binary: string, platform: NodeJS.Platform) {
-  return spawnableCommand({ executable: binary, args: ["--version"], display: "--version" }, platform);
+export function versionCheckCommand(binary: string, platform: NodeJS.Platform, node?: string) {
+  const args = node ? [binary, "--version"] : ["--version"];
+  return spawnableCommand({ executable: node ?? binary, args, display: "--version" }, platform);
+}
+
+// Agents that npm installs as a script with a `#!/usr/bin/env node` line.
+const NODE_SCRIPT_RE = /\/lib\/node_modules\/(?:@earendil-works\/pi-coding-agent|@openai\/codex|@anthropic-ai\/claude-code)\/.*\.js$/;
+
+/**
+ * A global npm install found under another fnm/nvm version may need that
+ * Node for its shebang. Never pass a native binary to Node.
+ */
+export async function siblingNode(
+  binaryPath: string,
+  realPath: string,
+  deps: Pick<InspectDependencies, "platform" | "exists">,
+): Promise<string | undefined> {
+  if (deps.platform === "win32" || !NODE_SCRIPT_RE.test(realPath)) return undefined;
+  const node = join(dirname(binaryPath), "node");
+  return await deps.exists(node) ? node : undefined;
 }
 
 /** The tool's version check: its `--version`, parsed. Throws when it fails or prints no version. */
 export async function runVersionCheck(binary: string, deps: Pick<InspectDependencies, "platform" | "run">, node?: string): Promise<string> {
-  const cmd = versionCheckCommand(binary, deps.platform);
-  if (node) {
-    cmd.executable = node;
-    cmd.args.unshift(binary);
-  }
-  const output = await deps.run(cmd, VERSION_CHECK_TIMEOUT_MS);
+  const output = await deps.run(versionCheckCommand(binary, deps.platform, node), VERSION_CHECK_TIMEOUT_MS);
   const version = parseCliVersion(output);
   if (!version) throw new Error(`The version check printed no version: ${output.trim().slice(0, 200) || "(nothing)"}`);
   return version;
@@ -55,11 +68,7 @@ export async function inspectInstalledTool(
   let version: string | null = null;
   let versionError: string | null = null;
   try {
-    // A global npm install found under another fnm/nvm version may need
-    // that Node for both shebangs. Never pass a native binary to Node.
-    const node = join(dirname(binaryPath), "node");
-    const piScript = tool === "pi" && deps.platform !== "win32" && /\/lib\/node_modules\/@earendil-works\/pi-coding-agent\/.*\.js$/.test(realPath);
-    version = await runVersionCheck(binaryPath, deps, piScript && await deps.exists(node) ? node : undefined);
+    version = await runVersionCheck(binaryPath, deps, await siblingNode(binaryPath, realPath, deps));
   } catch (error) {
     versionError = (error as Error).message.slice(-400);
   }

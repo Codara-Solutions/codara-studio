@@ -10,6 +10,7 @@ import {
   type SetupInstallStatus,
 } from "@shared/onboarding";
 import { resolveBinary, clearResolverCache } from "./binary-resolver";
+import { siblingNode, versionCheckCommand, VERSION_CHECK_TIMEOUT_MS } from "./agent-cli-updates/inspect";
 import { getEnrichedEnv, refreshEnrichedPath } from "./path-reconstruction";
 import { codaraHome } from "./codara-home";
 import { writeFileAtomic } from "./fs-atomic";
@@ -56,7 +57,10 @@ interface SetupPlan extends Command {
 interface SetupDependencies {
   platform: NodeJS.Platform;
   resolve: (name: string) => Promise<string | null>;
-  refresh: () => Promise<void>;
+  realpath: (path: string) => Promise<string>;
+  exists: (path: string) => Promise<boolean>;
+  /** Forgets what was resolved; with `rebuildPath`, also reads the login shell's PATH again. */
+  refresh: (rebuildPath: boolean) => Promise<void>;
   run: (
     command: Command,
     timeout: number,
@@ -176,19 +180,24 @@ export function explainInstallFailure(label: string, raw: string): string {
   if (/took too long/i.test(raw)) return `Installing ${label} took too long, so Studio stopped it.`;
   if (/no space left|ENOSPC|not enough space|disk (?:is )?full/i.test(raw))
     return "This computer is out of disk space. Free some up, then try again.";
+  // Before the security check: a failed download can name the checksum file it was fetching.
+  if (/could ?n.t resolve|could not (?:resolve|connect)|connection (?:refused|reset|timed out)|network|ENOTFOUND|ETIMEDOUT|remote name|curl: \(\d+\)|failed to (?:download|fetch)/i.test(raw))
+    return "Studio could not download the installer. Check your internet connection, then try again.";
   if (/checksum|sha-?(?:256|512)|signature/i.test(raw) && /mismatch|not match|fail|invalid|refus/i.test(raw))
     return "The download did not pass the installer's security check, so nothing was installed. Try again in a moment.";
   if (/unsupported|(?:not|only) support(?:ed|s)/i.test(raw)) return `${label} does not support this computer. The official guide lists what it needs.`;
-  if (/could ?n.t resolve|could not (?:resolve|connect)|connection (?:refused|reset|timed out)|network|ENOTFOUND|ETIMEDOUT|remote name|curl: \(\d+\)|failed to (?:download|fetch)/i.test(raw))
-    return "Studio could not download the installer. Check your internet connection, then try again.";
   if (/permission denied|EACCES|EPERM|access is denied|sudo:/i.test(raw))
     return `The installer was not allowed to change a folder it needs. The official guide explains how to fix this.`;
   return `The ${label} installer stopped before it finished.`;
 }
 
+function notStartingHelp(label: string, path: string): string {
+  return `${label} is already installed at ${path}, but it does not start. Run it in a terminal to see why, or follow the official guide.`;
+}
+
 export function createSetupService(deps: SetupDependencies) {
   let install: SetupInstallStatus | null = null;
-  let checking: Promise<SetupSnapshot> | null = null;
+  let checking: { rebuildPath: boolean; result: Promise<SetupSnapshot> } | null = null;
 
   async function vendorPlan(id: VendorAgentId): Promise<SetupPlan | null> {
     const { vendor, posix, windows } = VENDOR_INSTALLERS[id];
@@ -242,54 +251,60 @@ export function createSetupService(deps: SetupDependencies) {
     return null;
   }
 
-  async function probe(id: SetupToolId, timeout = 8_000): Promise<string | null> {
+  /** `path` is set with no version when an agent is there but its version check fails. */
+  async function probe(id: SetupToolId, timeout = VERSION_CHECK_TIMEOUT_MS): Promise<{ version: string | null; path: string | null }> {
     // Match the interpreter used by hook-installer, including Windows Store stubs.
     const name =
       id === "python" ? (deps.platform === "win32" ? "python" : "python3")
         : id === "antigravity" ? "agy" : id;
     const executable = await deps.resolve(name);
-    if (!executable) return null;
-    const command =
-      deps.platform === "win32" && /\.(cmd|bat)$/i.test(executable)
-        ? {
-            executable: "cmd.exe",
-            args: ["/d", "/s", "/c", '""' + executable + '" --version"'],
-            display: `${name} --version`,
-          }
-        : { executable, args: ["--version"], display: `${name} --version` };
+    if (!executable) return { version: null, path: null };
+    // The system's own stand-ins for project tools (the Store's python, the
+    // Mac's git) fail this check too, and an install is what replaces them.
+    const path = id in VENDOR_INSTALLERS ? executable : null;
     try {
-      const output = await deps.run(command, timeout);
-      if (id === "python" && !/^Python 3\./m.test(output)) return null;
-      if (id === "node" && !/^v\d+\./m.test(output)) return null;
-      return (
-        output
-          .split(/\r?\n/)
-          .find((line) => line.trim())
-          ?.slice(0, 160) ?? null
-      );
+      const realPath = await deps.realpath(executable).catch(() => executable);
+      const node = path ? await siblingNode(executable, realPath, deps) : undefined;
+      const output = await deps.run(versionCheckCommand(executable, deps.platform, node), timeout);
+      if (id === "python" && !/^Python 3\./m.test(output)) return { version: null, path };
+      if (id === "node" && !/^v\d+\./m.test(output)) return { version: null, path };
+      const version = output
+        .split(/\r?\n/)
+        .find((line) => line.trim())
+        ?.slice(0, 160) ?? null;
+      return { version, path };
     } catch {
-      return null;
+      return { version: null, path };
     }
   }
 
-  function check(): Promise<SetupSnapshot> {
-    if (checking) return checking;
-    checking = (async () => {
-      await deps.refresh();
+  function check(rebuildPath = true): Promise<SetupSnapshot> {
+    if (checking) {
+      if (checking.rebuildPath || !rebuildPath) return checking.result;
+      const again = () => check(true);
+      return checking.result.then(again, again);
+    }
+    const result = (async () => {
+      await deps.refresh(rebuildPath);
       const tools = await Promise.all(
-        SETUP_TOOLS.map(async ({ id }) => {
-          const [version, command] = await Promise.all([probe(id), plan(id)]);
+        SETUP_TOOLS.map(async ({ id, label }) => {
+          const [{ version, path }, command] = await Promise.all([probe(id), plan(id)]);
+          const notStarting = version === null ? path : null;
           return {
             id,
             installed: version !== null,
             version,
-            installCommand: command?.display ?? null,
-            source: command?.source ?? null,
-            help: command
-              ? "This downloads software to your computer. The installer may ask for operating system permission."
-              : deps.platform !== "win32" && id in VENDOR_INSTALLERS
-                ? "The installer needs curl and bash. Install them, or follow the official guide."
-                : "Follow the official guide, then come back here.",
+            notStarting,
+            // Never a second copy over an install that is only failing to start.
+            installCommand: notStarting ? null : command?.display ?? null,
+            source: notStarting ? null : command?.source ?? null,
+            help: notStarting
+              ? notStartingHelp(label, notStarting)
+              : command
+                ? "This downloads software to your computer. The installer may ask for operating system permission."
+                : deps.platform !== "win32" && id in VENDOR_INSTALLERS
+                  ? "The installer needs curl and bash. Install them, or follow the official guide."
+                  : "Follow the official guide, then come back here.",
           };
         }),
       );
@@ -297,7 +312,8 @@ export function createSetupService(deps: SetupDependencies) {
     })().finally(() => {
       checking = null;
     });
-    return checking;
+    checking = { rebuildPath, result };
+    return result;
   }
 
   async function installTool(value: unknown): Promise<SetupInstallStatus> {
@@ -314,8 +330,10 @@ export function createSetupService(deps: SetupDependencies) {
       return { ...status };
     };
     try {
-      await deps.refresh();
-      if (await probe(id)) return finish("succeeded", `${label} was already installed.`);
+      await deps.refresh(true);
+      const existing = await probe(id);
+      if (existing.version) return finish("succeeded", `${label} was already installed.`);
+      if (existing.path) return finish("failed", notStartingHelp(label, existing.path));
       const command = await plan(id);
       if (!command) return finish("failed", "Studio cannot install this here. Follow the official guide, then try again.");
       status.message = `Downloading and installing ${label}…`;
@@ -323,10 +341,11 @@ export function createSetupService(deps: SetupDependencies) {
         status.output = output;
       });
       status.message = `Checking that ${label} works…`;
-      await deps.refresh();
+      await deps.refresh(true);
       // The first start of a new binary can wait for the system's malware scan.
-      if (!(await probe(id, 30_000)))
-        return finish("failed", `The installer finished, but Studio cannot start ${label} yet. Try again, or follow the official guide.`);
+      const landed = await probe(id, 30_000);
+      if (!landed.version)
+        return finish("failed", `The installer finished, but Studio cannot start ${label} yet. ${landed.path ? "Follow" : "Try again, or follow"} the official guide.`);
       return finish("succeeded", `${label} is installed.`);
     } catch (error) {
       status.output = (error as Error).message.slice(-12_000);
@@ -345,8 +364,10 @@ export const setupService = createSetupService({
   platform: process.platform,
   resolve: resolveBinary,
   run: runSetupCommand,
-  refresh: async () => {
-    await refreshEnrichedPath();
+  realpath: (path) => fs.realpath(path),
+  exists: (path) => fs.stat(path).then(() => true, () => false),
+  refresh: async (rebuildPath) => {
+    if (rebuildPath) await refreshEnrichedPath();
     clearResolverCache();
   },
 });

@@ -326,7 +326,7 @@ const api = {
   onboarding: {
     load: (): Promise<import("@shared/onboarding").OnboardingProgress> => ipcRenderer.invoke("onboarding:load"),
     save: (value: import("@shared/onboarding").OnboardingProgress): Promise<import("@shared/onboarding").OnboardingProgress> => ipcRenderer.invoke("onboarding:save", value),
-    check: (): Promise<import("@shared/onboarding").SetupSnapshot> => ipcRenderer.invoke("onboarding:check"),
+    check: (rebuildPath: boolean): Promise<import("@shared/onboarding").SetupSnapshot> => ipcRenderer.invoke("onboarding:check", rebuildPath),
     install: (tool: import("@shared/onboarding").SetupToolId): Promise<import("@shared/onboarding").SetupInstallStatus> => ipcRenderer.invoke("onboarding:install", tool),
     installStatus: (): Promise<import("@shared/onboarding").SetupInstallStatus | null> => ipcRenderer.invoke("onboarding:install-status"),
   },

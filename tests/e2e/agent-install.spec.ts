@@ -10,9 +10,9 @@ import { takeScreenshot } from "./screenshot";
 // is scripted, so no installer ever runs (the plans and the shell line:
 // scripts/test-onboarding.cjs). SPARK_AGENT_INSTALL_SHOTS=<dir> keeps the pictures.
 
-type Tool = { id: string; installed: boolean; version: string | null; installCommand: string | null; source: string | null; help: string };
+type Tool = { id: string; installed: boolean; version: string | null; notStarting: string | null; installCommand: string | null; source: string | null; help: string };
 type Install = { tool: string; state: string; message: string; output: string } | null;
-type Fake = { tools: Tool[]; install: Install; asked: unknown[]; google: string; finish: ((value: Install) => void) | null };
+type Fake = { checks: unknown[]; tools: Tool[]; install: Install; asked: unknown[]; google: string; finish: ((value: Install) => void) | null };
 
 for (const theme of ["codara-daylight", "codara-classic"] as const) {
   test(`agents install with a review, progress and a next step (${theme})`, async ({}, testInfo) => {
@@ -37,9 +37,9 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       await page.setViewportSize({ width: 1280, height: 900 });
       await app.evaluate(({ ipcMain }) => {
         const fake: Fake = {
-          asked: [], install: null, google: "missing", finish: null,
+          checks: [], asked: [], install: null, google: "missing", finish: null,
           tools: ["claude", "codex", "grok", "antigravity", "pi", "omp", "git", "python", "node"].map((id) => ({
-            id, installed: id === "git", version: id === "git" ? "git version 2.50.1" : null,
+            id, installed: id === "git", version: id === "git" ? "git version 2.50.1" : null, notStarting: null,
             installCommand: id === "python" ? null : `curl -fsSL https://example.test/${id}/install.sh | bash`,
             source: "the maker's official installer, from example.test", help: "Follow the official guide, then come back here.",
           })),
@@ -49,7 +49,7 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
           ipcMain.removeHandler(channel);
           ipcMain.handle(channel, handler);
         };
-        replace("onboarding:check", () => ({ tools: fake.tools, install: fake.install }));
+        replace("onboarding:check", (_event, rebuildPath) => { fake.checks.push(rebuildPath); return { tools: fake.tools, install: fake.install }; });
         replace("onboarding:install-status", () => fake.install);
         replace("onboarding:install", (_event, tool) => {
           fake.asked.push(tool);
@@ -82,6 +82,34 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       await expect(row("Git")).toContainText("Installed · 2.50.1");
       await expect(row("Python 3").getByRole("button", { name: "Python 3 official guide" })).toBeVisible();
       await expect(guide.getByRole("group", { name: "Oh My Pi", exact: true })).toBeHidden();
+
+      // Returning to the window never starts a login shell; Recheck does.
+      const checks = () => running.evaluate(() => (globalThis as unknown as { __install: Fake }).__install.checks);
+      await expect(guide.getByRole("button", { name: "Recheck tools" })).toBeEnabled();
+      const seen = (await checks()).length;
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect.poll(async () => (await checks()).length).toBeGreaterThan(seen);
+      expect((await checks()).slice(seen)).not.toContain(true);
+      await guide.getByRole("button", { name: "Recheck tools" }).click();
+      await expect.poll(async () => (await checks()).slice(seen)).toContain(true);
+
+      // An agent that is there but does not start offers no install over it.
+      const stuck = (path: string | null) => running.evaluate((_electron, at) => {
+        const codex = (globalThis as unknown as { __install: Fake }).__install.tools.find((tool) => tool.id === "codex")!;
+        Object.assign(codex, { notStarting: at, installCommand: at ? null : "curl -fsSL https://example.test/codex/install.sh | bash",
+          help: at ? `Codex is already installed at ${at}, but it does not start.` : "" });
+      }, path);
+      // A check already under way may carry the answer from before the change.
+      const refocused = (check: () => Promise<void>) => expect(async () => {
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await check();
+      }).toPass({ timeout: 15_000 });
+      await stuck("/opt/codex");
+      await refocused(() => expect(row("Codex")).toContainText("Not starting", { timeout: 1_000 }));
+      await expect(row("Codex")).toContainText("already installed at /opt/codex");
+      await expect(row("Codex").getByRole("button", { name: "Install Codex" })).toHaveCount(0);
+      await stuck(null);
+      await refocused(() => expect(row("Codex").getByRole("button", { name: "Install Codex" })).toBeVisible({ timeout: 1_000 }));
       await shot(guide, "1-guide-not-installed");
 
       await row("Claude Code").getByRole("button", { name: "Install Claude Code" }).click();
@@ -99,6 +127,8 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       await expect(row("Claude Code")).toContainText("You can keep using Studio while this runs.");
       await expect(row("Codex").getByRole("button", { name: "Install Codex" })).toBeDisabled();
       await expect(guide.getByLabel("Installer output")).toHaveCount(0);
+      // The New session row behind the guide shows this install too, and leaves focus alone.
+      await expect(guide.getByRole("region", { name: "Claude Code install" })).toBeFocused();
       await shot(guide, "3-guide-installing");
       await row("Claude Code").getByRole("button", { name: "Details" }).click();
       await expect(guide.getByLabel("Installer output")).toContainText("Downloading release package");

@@ -155,6 +155,7 @@ export function AntigravityAccountGroup({ view, first = false }: { view: Antigra
   const brand = agentBrandColor("antigravity");
   const ready = Boolean(account);
   const missing = account?.state === "missing";
+  const panelOpen = setup > 0 && !!account && !busy && (first || !missing || intent === "add");
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   // The install's next step is the sign-in this group already offers.
@@ -179,8 +180,8 @@ export function AntigravityAccountGroup({ view, first = false }: { view: Antigra
       {!first && <div className="st-provider__head" data-setting-anchor="Add account">
         <span className="st-provider__title">Antigravity</span>
         <span className="st-acct__actions">
-          {!setup && !busy && <ActionButton quiet onClick={refresh} disabled={checking}>{checking ? "Checking…" : "Refresh"}</ActionButton>}
-          {!setup && !busy && supportsPi && <ActionButton onClick={view.add} disabled={checking}>Add Google account</ActionButton>}
+          {!panelOpen && !busy && <ActionButton quiet onClick={refresh} disabled={checking}>{checking ? "Checking…" : "Refresh"}</ActionButton>}
+          {!panelOpen && !busy && supportsPi && <ActionButton onClick={view.add} disabled={checking}>Add Google account</ActionButton>}
         </span>
       </div>}
       {!first && <div className="st-list st-acct-list" aria-busy={checking} aria-live="polite">
@@ -228,7 +229,7 @@ export function AntigravityAccountGroup({ view, first = false }: { view: Antigra
         {busy === "logout" ? "Signing out of Antigravity…" : "Finish signing in to Antigravity in your browser."}
       </InlineMessage>}
       {error && <InlineMessage tone="danger" role="alert">{error}</InlineMessage>}
-      {setup > 0 && account && !busy && (first || !missing || intent === "add") && (
+      {panelOpen && (
         <div className="st-acct-confirm st-agy-setup" ref={panel} tabIndex={-1} role="group" aria-label="Manage Google login">
           {intent === "add" ? <>
             <strong>Where do you want to use Google?</strong>

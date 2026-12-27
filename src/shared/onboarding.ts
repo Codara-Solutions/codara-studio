@@ -106,6 +106,8 @@ export interface SetupToolStatus {
   id: SetupToolId;
   installed: boolean;
   version: string | null;
+  /** Where an agent is that fails its version check. Studio does not install over it. */
+  notStarting: string | null;
   /** Exactly what main runs, shown for review. Null when only the guide applies. */
   installCommand: string | null;
   /** Where the command comes from, in plain words. */

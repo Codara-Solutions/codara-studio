@@ -19,7 +19,7 @@ export interface SetupToolsState {
 }
 
 let state: SetupToolsState = { snapshot: null, checking: false, error: null, unavailable: false };
-let checking: Promise<void> | null = null;
+let checking: { rebuildPath: boolean; result: Promise<void> } | null = null;
 let poll: number | undefined;
 const listeners = new Set<() => void>();
 
@@ -41,7 +41,8 @@ function settle(): void {
   window.clearInterval(poll);
   poll = undefined;
   // A check that began before the install finished would miss it.
-  void (checking ?? Promise.resolve()).then(checkSetupTools);
+  update({ checking: true });
+  void (checking?.result ?? Promise.resolve()).then(() => checkSetupTools());
 }
 
 function watch(): void {
@@ -58,12 +59,21 @@ function watch(): void {
   }, POLL_MS);
 }
 
-export function checkSetupTools(): Promise<void> {
-  return checking ??= (async () => {
+/**
+ * `rebuildPath` starts the login shell to read PATH again. Without it the
+ * check is a quiet one: it leaves `checking` alone, so Recheck stays usable.
+ */
+export function checkSetupTools(rebuildPath = true): Promise<void> {
+  if (checking) {
+    if (checking.rebuildPath || !rebuildPath) return checking.result;
+    update({ checking: true });
+    return checking.result.then(() => checkSetupTools());
+  }
+  const result = (async () => {
     if (!window.spark.onboarding) return update({ unavailable: true });
-    update({ checking: true, error: null });
+    update(rebuildPath ? { checking: true, error: null } : { error: null });
     try {
-      const snapshot = await window.spark.onboarding.check();
+      const snapshot = await window.spark.onboarding.check(rebuildPath);
       const before = state.snapshot?.tools;
       update({ snapshot });
       if (before && snapshot.tools.some((tool) => tool.installed && before.some((old) => old.id === tool.id && !old.installed))) {
@@ -76,8 +86,10 @@ export function checkSetupTools(): Promise<void> {
     }
   })().finally(() => {
     checking = null;
-    update({ checking: false });
+    if (rebuildPath) update({ checking: false });
   });
+  checking = { rebuildPath, result };
+  return result;
 }
 
 export async function installSetupTool(tool: SetupToolId): Promise<void> {
@@ -106,9 +118,10 @@ export function useSetupTools(): SetupToolsState {
     () => state,
   );
   useEffect(() => {
-    const check = () => void checkSetupTools();
-    check();
-    // Coming back from a terminal where the tool was installed by hand.
+    void checkSetupTools();
+    // Coming back from a terminal where the tool was installed by hand. Every
+    // return to the window gets here, so none starts a login shell.
+    const check = () => void checkSetupTools(false);
     window.addEventListener("focus", check);
     return () => window.removeEventListener("focus", check);
   }, []);

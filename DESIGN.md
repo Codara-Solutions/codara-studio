@@ -2822,6 +2822,8 @@ failure open inside the row, so the list never jumps to a separate panel.
 - Progress is a sentence and a moving bar. Installer output stays behind
   Details. A failure says what to do next, beside Retry and Official guide.
 - An installed agent's button is its next step: Sign in, or Start.
+- An agent that is there but fails its version check says Not starting and
+  where it is, with the official guide and no Install.
 - Pi and Oh My Pi stay folded under "Optional: more agents" in the guide.
 
 ## Connected accounts (2026-12-27)

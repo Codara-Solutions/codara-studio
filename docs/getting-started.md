@@ -55,7 +55,9 @@ The guide checks these by running each one's version command:
 | Pi, Oh My Pi | Optional open source agents, folded under **Optional: more agents**. |
 
 A tool only counts as installed when it actually runs: a Python 2 binary, or
-the Windows Store placeholder for Python, does not pass.
+the Windows Store placeholder for Python, does not pass. An agent that is there
+but does not start shows **Not starting** with its location, and Studio does not
+install over it.
 
 **Install** shows the exact command and where it comes from. Nothing runs
 until you choose **Install now**. The same row appears in Settings > Accounts

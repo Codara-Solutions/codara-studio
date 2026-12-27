@@ -26,6 +26,7 @@ export function AgentInstall({ id, next, anchor }: {
   const panel = useRef<HTMLDivElement>(null);
   const action = useRef<HTMLButtonElement>(null);
   const cancelled = useRef(false);
+  const started = useRef(false);
   const tool = SETUP_TOOLS.find((entry) => entry.id === id)!;
   const status = snapshot?.tools.find((entry) => entry.id === id);
   const install = snapshot?.install?.tool === id ? snapshot.install : null;
@@ -38,7 +39,9 @@ export function AgentInstall({ id, next, anchor }: {
   const version = /\d+(?:\.\d+)+[\w.-]*/.exec(status?.version ?? "")?.[0];
 
   useEffect(() => {
-    if (review || running) {
+    // Other rows show the same install; only the one it was started from takes focus.
+    if (review || (running && started.current)) {
+      if (running) started.current = false;
       panel.current?.focus({ preventScroll: true });
       panel.current?.scrollIntoView({ block: "nearest" });
     }
@@ -54,6 +57,7 @@ export function AgentInstall({ id, next, anchor }: {
     </button>
   );
   const start = () => {
+    started.current = true;
     setReviewing(false);
     setDetails(false);
     void installSetupTool(id);
@@ -79,11 +83,11 @@ export function AgentInstall({ id, next, anchor }: {
             <span className={`agent-install__state${status?.installed ? " is-ok" : ""}`} role="status">
               {status?.installed ? <><StatusGlyph tone="ok" />Installed{version ? ` · ${version}` : ""}</>
                 : running ? "Installing"
-                : status ? "Not installed" : unavailable ? "Unknown" : "Checking…"}
+                : status?.notStarting ? "Not starting" : status ? "Not installed" : unavailable ? "Unknown" : "Checking…"}
             </span>
           </span>
           <span className="agent-install__detail">{tool.detail}</span>
-          {status && !status.installed && !status.installCommand && !running &&
+          {status && !status.installed && !status.installCommand && !running && !failed &&
             <span className="agent-install__detail">{status.help}</span>}
         </span>
         <span className="agent-install__actions">
@@ -127,7 +131,7 @@ export function AgentInstall({ id, next, anchor }: {
             {install?.output ? <Disclosure open={details} onToggle={() => setDetails((open) => !open)}>Details</Disclosure> : null}
             {failed && <>
               {guide}
-              <button type="button" className="spark-btn is-primary" disabled={busy} onClick={() => setReviewing(true)}>Retry</button>
+              {status?.installCommand && <button type="button" className="spark-btn is-primary" disabled={busy} onClick={() => setReviewing(true)}>Retry</button>}
             </>}
           </span>
           {details && install?.output && <pre className="agent-install__output" tabIndex={0} aria-label="Installer output">{install.output}</pre>}

@@ -41,6 +41,8 @@ echo 'mkdir -p "$HOME/.local/bin"; printf "#!/bin/sh\\necho agy 9.9.9\\n" > "$HO
     const service = createSetupService({
       platform: process.platform,
       refresh: async () => {},
+      realpath: async (file) => file,
+      exists: async (file) => existsSync(file),
       resolve: async (name) => [bin, "/bin", local].map((dir) => path.join(dir, name)).find(existsSync) ?? null,
       run: (command, _timeout, onOutput) => new Promise((resolve, reject) => {
         const child = spawn(command.executable, command.args, { env, cwd: home, stdio: ["ignore", "pipe", "pipe"] });
@@ -76,6 +78,86 @@ echo 'mkdir -p "$HOME/.local/bin"; printf "#!/bin/sh\\necho agy 9.9.9\\n" > "$HO
   }
 }
 
+/** The app's PATH over a login shell that works, then hangs, then works again. */
+async function pathRefresh(bundle) {
+  const home = mkdtempSync(path.join(tmpdir(), "codara-path-"));
+  try {
+    const shell = path.join(home, "login-shell");
+    writeFileSync(shell, `#!/bin/sh
+case "$(cat "$HOME/mode")" in
+  slow) exec sleep 5 ;;
+esac
+PATH="$(cat "$HOME/mode"):/usr/bin:/bin"
+eval "$2"
+`, { mode: 0o755 });
+    writeFileSync(path.join(home, "mode"), "/first/bin");
+    const probe = spawnSync(process.execPath, ["-e", `
+      const { getEnrichedPath, getCachedEnrichedPath, refreshEnrichedPath } = require(${JSON.stringify(bundle)});
+      const mode = (value) => require("node:fs").writeFileSync(process.env.HOME + "/mode", value);
+      (async () => {
+        const seen = [await getEnrichedPath()];
+        mode("slow");
+        const slow = refreshEnrichedPath();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        seen.push(getCachedEnrichedPath());
+        await slow;
+        seen.push(getCachedEnrichedPath());
+        mode("/second/bin");
+        await Promise.all([refreshEnrichedPath(), refreshEnrichedPath()]);
+        seen.push(getCachedEnrichedPath());
+        console.log(JSON.stringify(seen));
+      })();
+    `], { env: { HOME: home, SHELL: shell, PATH: "/usr/bin:/bin" }, encoding: "utf8" });
+    const good = "/first/bin:/usr/bin:/bin";
+    assert.deepEqual(JSON.parse(probe.stdout.trim().split("\n").at(-1)), [good, good, good, "/second/bin:/usr/bin:/bin"],
+      `A launch during a refresh, or after one that timed out, keeps the good PATH. ${probe.stderr}`);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+/** What the window asks main for: a full check when a view opens, a quiet one on every focus. */
+async function windowFocus(root) {
+  const built = await esbuild.build({
+    entryPoints: [path.join(root, "src/renderer/src/components/agent-install/setupToolsStore.ts")],
+    bundle: true, write: false, platform: "node", format: "cjs", logLevel: "silent",
+    alias: { "@shared": path.join(root, "src/shared") },
+    plugins: [{ name: "stubs", setup(build) {
+      build.onResolve({ filter: /^react$|agentCliUpdatesStore$/ }, (args) => ({ path: args.path, namespace: "stub" }));
+      build.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: `
+        exports.useEffect = (run) => { run(); };
+        exports.useSyncExternalStore = (_subscribe, read) => read();
+        exports.checkAgentCliUpdates = async () => {};
+      ` }));
+    } }],
+  });
+  const calls = [];
+  const pending = [];
+  const window = new EventTarget();
+  window.spark = { onboarding: { check: (rebuildPath) => {
+    calls.push(rebuildPath);
+    return new Promise((resolve) => pending.push(() => resolve({ tools: [], install: null })));
+  } } };
+  const module = { exports: {} };
+  new Function("module", "exports", "require", "window", built.outputFiles[0].text)(module, module.exports, require, window);
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  const answer = async () => { pending.shift()(); await tick(); };
+  const { useSetupTools, checkSetupTools } = module.exports;
+
+  assert.equal(useSetupTools().checking, false);
+  await answer();
+  window.dispatchEvent(new Event("focus"));
+  window.dispatchEvent(new Event("focus"));
+  await tick();
+  assert.deepEqual(calls, [true, false], "Returning to the window must not start a login shell");
+  // The click that brings the window back can be the one on Recheck.
+  const recheck = checkSetupTools();
+  await answer();
+  assert.deepEqual(calls, [true, false, true]);
+  await answer();
+  await recheck;
+}
+
 async function main() {
   const root = path.resolve(__dirname, "..");
   const cache = path.join(root, "node_modules", ".cache");
@@ -84,7 +166,7 @@ async function main() {
   await esbuild.build({
     stdin: {
       contents:
-        'export * from "./src/main/onboarding"; export * from "./src/shared/onboarding"; export * from "./src/main/binary-resolver";',
+        'export * from "./src/main/onboarding"; export * from "./src/shared/onboarding"; export * from "./src/main/binary-resolver"; export * from "./src/main/path-reconstruction";',
       resolveDir: root,
     },
     bundle: true,
@@ -122,16 +204,22 @@ async function main() {
       let blocked = false;
       let installs = 0;
       let refreshes = 0;
+      const rebuilds = [];
+      const broken = new Set();
       const service = createSetupService({
         platform,
         resolve: async (name) =>
           available.has(name) || installed.has(name) ? name : null,
-        refresh: async () => {
+        realpath: async (file) => file,
+        exists: async () => false,
+        refresh: async (rebuildPath) => {
           refreshes++;
+          rebuilds.push(rebuildPath);
         },
         run: async (command, _timeout, output) => {
           commands.push(command);
           if (command.args.includes("--version")) {
+            if (broken.has(command.executable)) throw new Error("env: node: No such file or directory");
             if (command.executable === "python") return "Python 2.7.18";
             return command.executable === "node"
               ? "v22.0.0"
@@ -165,6 +253,8 @@ async function main() {
         release: () => release(),
         installs: () => installs,
         refreshes: () => refreshes,
+        rebuilds,
+        broken,
       };
     };
 
@@ -262,6 +352,45 @@ async function main() {
     notDetected.installed.add("claude");
     assert.equal((await notDetected.service.check()).tools.find((tool) => tool.id === "claude").installed, true);
 
+    // An agent that is there but fails its version check is not a missing one.
+    const stuck = fixture("darwin");
+    stuck.installed.add("codex").add("git");
+    stuck.broken.add("codex").add("git");
+    snapshot = await stuck.service.check();
+    const codex = snapshot.tools.find((tool) => tool.id === "codex");
+    assert.deepEqual([codex.installed, codex.notStarting, codex.installCommand], [false, "codex", null]);
+    assert.match(codex.help, /already installed at codex, but it does not start/);
+    const refused = await stuck.service.installTool("codex");
+    assert.equal(refused.state, "failed");
+    assert.match(refused.message, /already installed at codex/);
+    assert.equal(stuck.installs(), 0, "Never install over an agent that is there");
+    // The Mac's git stand-in fails the same way, and an install replaces it.
+    assert.equal(snapshot.tools.find((tool) => tool.id === "git").installCommand, "brew install git");
+
+    // Codex under an nvm version whose node is not on PATH starts with that node.
+    const nvm = "/home/u/.nvm/versions/node/v24.0.0";
+    const sibling = createSetupService({
+      platform: "linux",
+      refresh: async () => {},
+      resolve: async (name) => name === "codex" ? `${nvm}/bin/codex` : null,
+      realpath: async () => `${nvm}/lib/node_modules/@openai/codex/bin/codex.js`,
+      exists: async (file) => file === `${nvm}/bin/node`,
+      run: async (command, timeout) => {
+        assert.ok(timeout >= 15_000, "A cold start gets as long as the updater allows");
+        if (command.executable !== `${nvm}/bin/node`) throw new Error("env: node: No such file or directory");
+        assert.deepEqual(command.args, [`${nvm}/bin/codex`, "--version"]);
+        return "codex-cli 0.169.0";
+      },
+    });
+    assert.equal((await sibling.check()).tools.find((tool) => tool.id === "codex").version, "codex-cli 0.169.0");
+
+    // A window focus reads no PATH; a Recheck during that check still does.
+    const focus = fixture();
+    await focus.service.check(false);
+    assert.deepEqual(focus.rebuilds, [false]);
+    await Promise.all([focus.service.check(false), focus.service.check(), focus.service.check(false)]);
+    assert.deepEqual(focus.rebuilds, [false, false, true]);
+
     const agy = fixture("darwin");
     agy.lands("agy");
     assert.deepEqual(await agy.service.installTool("antigravity"), {
@@ -284,6 +413,7 @@ async function main() {
       ["Fatal: Unsupported architecture: i386.", /does not support this computer/],
       ["Security Halt: The downloaded payload checksum does not match the manifest.", /security check/],
       ["The command took too long. Check the installer, then recheck your tools.", /took too long/],
+      ["Downloading checksums...\ncurl: (22) The requested URL returned error: 503\nfailed", /internet connection/],
       ["Segmentation fault", /stopped before it finished/],
     ]) assert.match(explainInstallFailure("Codex", raw), expected, raw);
 
@@ -315,7 +445,8 @@ async function main() {
     assert.equal((await linux.service.installTool("claude")).state, "failed");
     assert.equal(linux.installs(), 0);
 
-    if (process.platform !== "win32") await realShell(createSetupService, outfile);
+    await windowFocus(root);
+    if (process.platform !== "win32") await Promise.all([realShell(createSetupService, outfile), pathRefresh(outfile)]);
     console.log(
       "Onboarding progress, dependency checks, installer routing, verification, failures, and concurrency passed.",
     );
