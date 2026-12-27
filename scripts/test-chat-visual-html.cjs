@@ -183,16 +183,19 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     const inject = (html) => shared.injectVisualBootstrap(html, theme);
     const full = inject("<!doctype html><html><head><style>:root{--background:red}</style></head><body>x</body></html>");
     const themeAt = full.indexOf('<style id="codara-theme">');
-    assert.ok(themeAt > full.indexOf("<head>") && themeAt < full.indexOf(":root{--background:red}"));
+    assert.ok(full.startsWith("<!doctype html><head>") && themeAt < full.indexOf(":root{--background:red}"));
     assert.ok(full.includes('<meta charset="utf-8">') && full.includes('name="viewport"'));
     const fragment = inject('<meta charset="utf-8"><meta data-if="a<b" name="viewport" content="width=device-width"><p>hi</p>');
     assert.ok(fragment.startsWith("<!doctype html><head>") && fragment.endsWith("<p>hi</p>"));
     assert.equal(fragment.match(/charset/g).length, 1);
     assert.equal(fragment.match(/name="viewport"/g).length, 1);
+    const early = "<!doctype html><script>first()</script><head></head>";
+    assert.ok(inject(early).endsWith(early), "nothing of the page runs ahead of the guard");
+    assert.ok(inject("\uFEFF<p>hi</p>").endsWith("</script><p>hi</p>"));
     for (const comment of ["<!-->", "<!--->", "<!-- x --!>"]) {
       const html = `${comment}<html><head><meta name="viewport" content="width=1"></head><body><!-- --></body></html>`;
       const injected = inject(html);
-      assert.equal(injected.indexOf('<meta charset="utf-8">'), html.indexOf("<head>") + "<head>".length);
+      assert.ok(injected.startsWith('<!doctype html><head><meta charset="utf-8">') && injected.endsWith(html));
       assert.equal(injected.match(/name="viewport"/g).length, 1);
     }
   });
