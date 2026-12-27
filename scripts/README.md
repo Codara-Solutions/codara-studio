@@ -813,9 +813,10 @@ panel: provider order, every account with its email, what a switch does),
 `test-usage-glance` (what the hairlines and the panel say: the forecast as
 "at reset" or a run-out time, "not enough history yet", which limit a
 hairline draws, when another account is suggested, which banked ChatGPT
-reset is spent and when spending is off), `test-usage-panel-ui` (heavy,
-Chromium: the open panel outlives its meter through an own-login switch, a
-failed reset and a failed poll), `test-usage-forecast-default` (the
+reset is spent and when spending is off, which providers get a meter and
+what it says without a number), `test-usage-panel-ui` (heavy, Chromium: the
+meter keeps its place through a slow or failed first read, an own-login
+switch, a failed reset and a failed poll), `test-usage-forecast-default` (the
 forecast is on by default and only the user's own choice turns it off),
 `test-settings-dialog` (Settings closes only through Escape, X, Done or
 Cancel; every search result is rendered; the face is opaque; a menu closes on
