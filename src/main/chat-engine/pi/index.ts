@@ -19,6 +19,8 @@ type ToolItem = Extract<ChatItem, { type: "tool" }>;
 type TextItem = Extract<ChatItem, { type: "assistant" | "reasoning" }>;
 
 interface Pending { settle(error: Error | null, data: Json): void; timer?: NodeJS.Timeout }
+/** `steers` are the messages Pi took during the turn; `settling` is true from Pi's end until a new run. */
+interface Turn { id: string; stopping: boolean; error: string | null; compacting?: string; steers: Json[]; settling: boolean }
 interface UserEntry { itemId: string; text: string; steered: boolean; images?: ChatInput["images"]; files?: string[] }
 interface Ask { type: ChatRequest["type"]; piId: string; answer(response: ChatResponse): Json; timer?: NodeJS.Timeout }
 
@@ -40,6 +42,9 @@ const PERMISSION_MODES: ChatPermissionMode[] = [
   { id: "ask", label: "Ask", description: "Pi asks before it runs commands or edits files." },
 ];
 
+const listed = (value: unknown): number => (Array.isArray(value) ? value.length : 0);
+const unreadNotice = (count: number) => `Pi was stopped before it read your last ${count === 1 ? "message" : `${count} messages`}.`;
+
 class PiRefusedError extends Error {}
 class PiUnansweredError extends Error {}
 
@@ -57,7 +62,7 @@ class PiSession implements ChatDriverSession {
   private users: UserEntry[] = [];
   private userSerial = 0;
   private blocks = 0;
-  private turn: { id: string; stopping: boolean; error: string | null; compacting?: string } | null = null;
+  private turn: Turn | null = null;
   private historyTurn: string | null = null;
   /** The reply being written, by the index of each part in the message. */
   private readonly writing = new Map<number, TextItem>();
@@ -200,7 +205,8 @@ class PiSession implements ChatDriverSession {
         }
       } else if (message.role === "toolResult") this.endTool(text(message.toolCallId), message, message.isError === true, at);
     }
-    for (const state of this.tools.values()) this.closeTool(state, "stopped");
+    // Nothing saved says when a cut-off step ended.
+    for (const { item } of this.tools.values()) if (item.status === "running") this.emitItem({ ...item, status: "stopped" });
     this.tools.clear();
     this.historyTurn = null;
   }
@@ -282,17 +288,79 @@ class PiSession implements ChatDriverSession {
       this.call(command, (error, data) => {
         if (error) return reject(error instanceof PiUnansweredError ? new DeliveryUncertainError(error.message) : error);
         const handled = data.disposition === "handled";
+        if (steered && !handled && !this.turn) return this.takeBack().then((read) => {
+          if (!read) return reject(new Error("Pi has already finished."));
+          this.showUser(input, clientId, true, this.turn?.id ?? null);
+          resolve();
+        }, reject);
+        if (steered && !handled) this.turn?.steers.push(command);
         const turnId = this.turn?.id ?? (handled ? null : randomUUID());
-        const user = this.addUser(input.text, input, steered);
-        this.emitItem({
-          id: user.itemId, type: "user", turnId, at: Date.now(), text: input.text, clientId, delivery: "accepted",
-          ...(steered ? { steered } : {}), ...(input.files?.length ? { files: input.files } : {}),
-        });
+        this.showUser(input, clientId, steered, turnId);
         if (!this.turn && turnId) this.beginTurn(turnId);
         // An extension's own command answers at once and starts no turn.
         if (handled && !this.turn) this.context.emit({ type: "patch", patch: { state: "idle" } });
         resolve();
       });
+    });
+  }
+
+  private showUser(input: ChatInput, clientId: string, steered: boolean, turnId: string | null): void {
+    const user = this.addUser(input.text, input, steered);
+    this.emitItem({
+      id: user.itemId, type: "user", turnId, at: Date.now(), text: input.text, clientId, delivery: "accepted",
+      ...(steered ? { steered } : {}), ...(input.files?.length ? { files: input.files } : {}),
+    });
+  }
+
+  /** Steers an idle Pi has queued, oldest first, waiting to hear whether it read them after all. */
+  private stranded: Array<{ resolve(read: boolean): void; reject(error: Error): void }> = [];
+
+  /**
+   * An idle Pi queues a steer without starting a run, so it would wait there
+   * for good. True when a run that has begun since took it off the queue.
+   */
+  private takeBack(): Promise<boolean> {
+    return new Promise((resolve, reject) => {
+      this.stranded.push({ resolve, reject });
+      if (this.stranded.length > 1) return;
+      this.call({ type: "clear_queue" }, (error, data) => {
+        const waiting = this.stranded.splice(0);
+        // Pi reads its queue from the front, so what came back are the last ones.
+        const read = waiting.length - listed(data.steering);
+        waiting.forEach((one, index) => error ? one.reject(new DeliveryUncertainError(error.message)) : one.resolve(index < read));
+      }, REQUEST_TIMEOUT_MS);
+    });
+  }
+
+  /**
+   * Pi counts as idle a moment before it says so, and a steer it queued in
+   * between was already accepted. The turn goes on with what was not read.
+   */
+  private settleSteers(turn: Turn, outcome: "done" | "error" | "stopped"): void {
+    turn.settling = true;
+    this.call({ type: "clear_queue" }, (error, data) => {
+      if (this.turn !== turn) return;
+      const unread = listed(data.steering);
+      const left = unread ? turn.steers.slice(-unread) : [];
+      if (left.length && !turn.stopping) return this.resend(turn, left);
+      if (left.length) this.notice("warning", unreadNotice(left.length));
+      if (turn.settling) this.endTurn(error ? "error" : outcome);
+    }, REQUEST_TIMEOUT_MS);
+  }
+
+  private resend(turn: Turn, [first, ...rest]: Json[]): void {
+    if (!first) return this.endTurn("done");
+    turn.error = null;
+    turn.steers = rest;
+    const failed = (error: Error | null) => { if (error) this.notice("error", error.message, true); };
+    // A run that began meanwhile takes them as before.
+    if (!turn.settling) return [first, ...rest].forEach((command) => this.call(command, failed));
+    this.call({ ...first, type: "prompt" }, (error, { disposition }) => {
+      if (this.turn !== turn) return;
+      failed(error);
+      if (error) return this.endTurn("error");
+      if (disposition === "handled" && turn.settling) return this.resend(turn, rest);
+      for (const command of rest) this.call(command, failed);
     });
   }
 
@@ -319,7 +387,7 @@ class PiSession implements ChatDriverSession {
   }
 
   private beginTurn(id: string): void {
-    this.turn = { id, stopping: false, error: null };
+    this.turn = { id, stopping: false, error: null, steers: [], settling: false };
     this.tools.clear();
     this.context.emit({ type: "turn-started", turnId: id, at: Date.now() });
   }
@@ -351,8 +419,8 @@ class PiSession implements ChatDriverSession {
     const work = async () => {
       // Pi would start a new run with whatever is still queued after the abort.
       const queued = await this.request({ type: "clear_queue" });
-      const unread = [queued.steering, queued.followUp].flatMap((list) => Array.isArray(list) ? list : []).length;
-      if (unread) this.notice("warning", unread === 1 ? "Pi was stopped before it read your last message." : `Pi was stopped before it read your last ${unread} messages.`);
+      const unread = listed(queued.steering) + listed(queued.followUp);
+      if (unread) this.notice("warning", unreadNotice(unread));
       await this.request({ type: "abort" });
       await ended;
     };
@@ -393,6 +461,7 @@ class PiSession implements ChatDriverSession {
       }
       case "agent_start":
         // Pi can also start by itself, when an extension sends it a message.
+        if (this.turn) this.turn.settling = false;
         if (!this.turn) this.beginTurn(randomUUID());
         // An abort that reached Pi before this run began did nothing.
         else if (this.turn.stopping) void this.request({ type: "abort" }).catch(() => undefined);
@@ -411,7 +480,8 @@ class PiSession implements ChatDriverSession {
         const { turn } = this;
         if (!turn) return;
         if (turn.error && !turn.stopping) this.notice("error", `Pi: ${turn.error}`, true);
-        return this.endTurn(message.aborted === true ? "stopped" : turn.error ? "error" : "done");
+        const outcome = message.aborted === true ? "stopped" : turn.error ? "error" : "done";
+        return turn.steers.length && !turn.stopping ? this.settleSteers(turn, outcome) : this.endTurn(outcome);
       }
       case "compaction_start":
         return this.compactItem("running");
@@ -505,7 +575,7 @@ class PiSession implements ChatDriverSession {
     state.item = { ...state.item, ...piTool(state.name, state.input, result) };
     // What comes back then is a note to the model about the refusal.
     if (state.declined) delete state.item.output;
-    this.closeTool(state, state.declined ? "declined" : failed ? "error" : "done", at);
+    this.closeTool(state, state.declined ? "declined" : !failed ? "done" : this.turn?.stopping ? "stopped" : "error", at);
   }
 
   private closeTool(state: { item: ToolItem }, status: ToolItem["status"], at = Date.now()): void {
