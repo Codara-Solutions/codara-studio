@@ -31,10 +31,47 @@ function changes(name: string, input: Json, result: Json | null): ChatFileChange
   });
 }
 
+/**
+ * Pi has no subagents of its own. Extensions add them as a tool, and the one
+ * Pi ships as an example says in `details.results` who works on what.
+ */
+export interface PiAgent { title: string; detail?: string; model?: string; status: ToolItem["status"]; output?: string }
+
+const AGENT_STATUS: Record<string, ToolItem["status"]> = { pending: "running", running: "running", completed: "done", failed: "error", aborted: "stopped" };
+
+export function piAgents(name: string, result: Json | null): PiAgent[] {
+  if (KINDS[name] !== "subagent") return [];
+  return records(record(result?.details).results).flatMap((entry) => {
+    const title = filled(entry.agent);
+    if (!title) return [];
+    const code = number(entry.exitCode);
+    // Without a status, an exit code tells; the example writes -1 while it runs.
+    const status = AGENT_STATUS[text(entry.status) ?? ""] ?? (code === undefined || code < 0 ? "running" : code === 0 ? "done" : "error");
+    const answer = records(entry.messages).filter((message) => message.role === "assistant").map((message) => messageText(message.content)).filter(Boolean).at(-1);
+    const output = answer ?? filled(entry.errorMessage) ?? (status === "error" ? filled(entry.stderr) : undefined);
+    const model = filled(entry.model);
+    const detail = filled(entry.task);
+    return [{ title, status, ...(detail ? { detail } : {}), ...(model ? { model } : {}), ...(output ? { output } : {}) }];
+  });
+}
+
 /** What a Pi tool shows, from its arguments and the result so far. */
-export function piTool(name: string, input: Json, result: Json | null): Pick<ToolItem, "kind" | "title" | "output" | "exitCode" | "changes" | "mcp"> {
+export function piTool(name: string, input: Json, result: Json | null): Pick<ToolItem, "kind" | "title" | "output" | "exitCode" | "changes" | "mcp" | "detail" | "agent"> {
   const server = /^mcp__(.+?)__(.+)$/.exec(name);
   const kind = server ? "mcp" : KINDS[name] ?? "tool";
+  if (kind === "subagent") {
+    const told = piAgents(name, result);
+    const [only] = told.length === 1 ? told : [];
+    const said = result ? messageText(result.content) : "";
+    const task = filled(input.task) ?? filled(input.prompt);
+    const many = [input.tasks, input.chain].find(Array.isArray)?.length ?? told.length;
+    const output = only?.output ?? said;
+    return {
+      kind, title: filled(input.agent) ?? filled(input.description) ?? only?.title ?? (many > 1 ? `${many} subagents` : "Subagent"),
+      ...(task ? { detail: task } : {}), ...(output ? { output: output.slice(0, MAX_OUTPUT_CHARS) } : {}),
+      agent: { runtime: "pi", ...(only?.model ? { model: only.model } : {}) },
+    };
+  }
   const edited = kind === "edit" ? changes(name, input, result) : [];
   const said = result ? messageText(result.content) : "";
   const exitCode = number(record(result?.structuredContent).exit_code);

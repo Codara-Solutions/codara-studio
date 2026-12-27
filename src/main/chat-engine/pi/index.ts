@@ -12,7 +12,7 @@ import { agentCommand, agentOutput, AgentProcess, versionAtLeast } from "../acp/
 import { answered } from "../acp/forms";
 import { filled, number, record, records, text, type Json } from "../acp/values";
 import { ALLOW, APPROVAL_TITLE, writeGate, type Gate } from "./gate";
-import { activeBranch, messageText, piTool } from "./items";
+import { activeBranch, messageText, piAgents, piTool } from "./items";
 
 type ToolItem = Extract<ChatItem, { type: "tool" }>;
 type TextItem = Extract<ChatItem, { type: "assistant" | "reasoning" }>;
@@ -60,7 +60,7 @@ class PiSession implements ChatDriverSession {
   private historyTurn: string | null = null;
   /** The reply being written, by the index of each part in the message. */
   private readonly writing = new Map<number, TextItem>();
-  private readonly tools = new Map<string, { item: ToolItem; name: string; input: Json; declined: boolean }>();
+  private readonly tools = new Map<string, { item: ToolItem; name: string; input: Json; declined: boolean; agents?: ToolItem[] }>();
   private readonly asks = new Map<string, Ask>();
   private readonly allowed = new Set<string>();
   private turnWaiters: (() => void)[] = [];
@@ -492,6 +492,7 @@ class PiSession implements ChatDriverSession {
     if (!state || state.item.status !== "running") return;
     const before = state.item.output ?? "";
     const item: ToolItem = { ...state.item, ...piTool(state.name, state.input, result) };
+    this.showAgents(state, result);
     const now = item.output ?? "";
     if (now === before) return;
     state.item = item;
@@ -503,13 +504,28 @@ class PiSession implements ChatDriverSession {
     const state = this.tools.get(id ?? "");
     if (!state) return;
     state.item = { ...state.item, ...piTool(state.name, state.input, result) };
+    this.showAgents(state, result);
     // What comes back then is a note to the model about the refusal.
     if (state.declined) delete state.item.output;
     this.closeTool(state, state.declined ? "declined" : failed ? "error" : "done", at);
   }
 
-  private closeTool(state: { item: ToolItem }, status: ToolItem["status"], at = Date.now()): void {
+  /** Several subagents of one call get a row each below it. A single one is the call's own row. */
+  private showAgents(state: { item: ToolItem; name: string; agents?: ToolItem[] }, result: Json): void {
+    const told = piAgents(state.name, result);
+    if (told.length < 2) return;
+    const before = state.agents ?? [];
+    state.agents = told.map(({ model, ...agent }, index) => ({
+      id: `${state.item.id}/${index}`, type: "tool", kind: "subagent", parentId: state.item.id, turnId: state.item.turnId, at: before[index]?.at ?? Date.now(),
+      agent: { runtime: "pi", ...(model ? { model } : {}) }, ...agent,
+      ...(agent.status === "running" ? {} : { endedAt: before[index]?.endedAt ?? Date.now() }),
+    }));
+    for (const [index, item] of state.agents.entries()) if (JSON.stringify(item) !== JSON.stringify(before[index])) this.emitItem(item);
+  }
+
+  private closeTool(state: { item: ToolItem; agents?: ToolItem[] }, status: ToolItem["status"], at = Date.now()): void {
     if (state.item.status !== "running") return;
+    for (const item of state.agents ?? []) if (item.status === "running") this.emitItem({ ...item, status: status === "done" ? "done" : "stopped", endedAt: at });
     state.item = { ...state.item, status, endedAt: at };
     this.emitItem(state.item);
   }

@@ -26,6 +26,7 @@ import { chatModels, chatSettings, CUSTOM_MODE, PERMISSION_MODES, permissionsFor
 const INITIALIZE_TIMEOUT_MS = 30_000;
 const STOP_TIMEOUT_MS = 10_000;
 const HISTORY_TURNS = 30;
+const MAX_AGENT_DEPTH = 8;
 const AGENT_HISTORY_TURNS = 20;
 const MAX_STRAY_EVENTS = 500;
 
@@ -218,7 +219,7 @@ export class CodexSession implements ChatDriverSession {
     this.initial = { approvalPolicy: opened.approvalPolicy, approvalsReviewer: opened.approvalsReviewer, sandboxPolicy: opened.sandbox };
     const custom = chatSettings({ ...this.settings, collaborationMode: null }, this.models).permissionMode === CUSTOM_MODE.id;
     this.capabilities = {
-      images: true, files: true, steer: true, fork: true, compact: true, modelChange: true, effortChange: true, mcpApps: true,
+      images: true, files: true, steer: true, fork: true, compact: true, modelChange: true, effortChange: true, mcpApps: true, stopBackground: true,
       // Codex can only cut back a thread stored in its paginated format.
       rewind: opened.thread.historyMode === "paginated",
       fastMode: chatModels(this.models, opened.model).some(model => model.fastMode),
@@ -250,16 +251,23 @@ export class CodexSession implements ChatDriverSession {
   }
 
   private async history(turns: CodexTurn[]): Promise<ChatItem[]> {
+    return this.withAgents(historyItems(turns, { cwd: this.context.request.cwd }), 0);
+  }
+
+  /** Codex keeps each subagent's work in a thread of its own, and so the work of theirs. */
+  private async withAgents(items: ChatItem[], depth: number): Promise<ChatItem[]> {
     const { cwd } = this.context.request;
-    const items = historyItems(turns, { cwd });
-    const agents = items.flatMap(item => item.id.startsWith("agent:") ? [item.id.slice("agent:".length)] : []);
-    // Codex keeps each subagent's work in a thread of its own.
-    const children = await Promise.all(agents.map(async threadId => {
-      const page = await this.listTurns(threadId, null, AGENT_HISTORY_TURNS).catch(() => null);
-      return page ? historyItems([...page.data].reverse(), { cwd, parentId: agentItemId(threadId) }) : [];
+    const whole = await Promise.all(items.map(async (item): Promise<ChatItem[]> => {
+      if (item.type !== "tool" || !item.id.startsWith("agent:") || depth >= MAX_AGENT_DEPTH) return [item];
+      const page = await this.listTurns(item.id.slice("agent:".length), null, AGENT_HISTORY_TURNS).catch(() => null);
+      if (!page) return [item];
+      const turns = [...page.data].reverse();
+      const asked = turns[0]?.items.find(entry => entry.type === "userMessage");
+      const prompt = asked?.type === "userMessage" ? toChatInput(asked.content).text.trim() : "";
+      const row = !item.detail && prompt && prompt !== item.title ? { ...item, detail: prompt } : item;
+      return [row, ...await this.withAgents(historyItems(turns, { cwd, parentId: item.id }), depth + 1)];
     }));
-    const byAgent = new Map(agents.map((threadId, index) => [agentItemId(threadId), children[index]]));
-    return items.flatMap(item => [item, ...byAgent.get(item.id) ?? []]);
+    return whole.flat();
   }
 
   async earlier(beforeItemId: string): Promise<{ items: ChatItem[]; earlier: boolean }> {
@@ -597,7 +605,7 @@ export class CodexSession implements ChatDriverSession {
   }
 
   private userRecorded(item: Extract<CodexItem, { type: "userMessage" }>, context: ItemContext): void {
-    if (context.parentId) return;
+    if (context.parentId) return this.agentPrompted(context.parentId, toChatInput(item.content).text);
     if (!this.saved) {
       this.saved = true;
       this.context.emit({ type: "patch", patch: { nativeSessionId: this.threadId } });
@@ -621,11 +629,17 @@ export class CodexSession implements ChatDriverSession {
     for (const event of waiting ?? []) this.notified(event);
   }
 
+  /** What a subagent was told to do, when its start did not say so. */
+  private agentPrompted(itemId: string, prompt: string): void {
+    const row = this.items.get(itemId);
+    if (row?.type === "tool" && prompt.trim() && !row.detail && row.title !== prompt) this.put({ ...row, detail: prompt });
+  }
+
   private agentStatus(threadId: string, status: ChatStatus, output?: string): void {
     const prior = this.items.get(agentItemId(threadId)) as ToolItem | undefined;
     if (!prior || (prior.status === status && !output)) return;
-    const { endedAt: _endedAt, ...rest } = prior;
-    this.put({ ...rest, status, ...(status === "running" ? {} : { endedAt: Date.now() }), ...(output ? { output } : {}) });
+    const { endedAt: _endedAt, background, ...rest } = prior;
+    this.put({ ...rest, status, ...(status === "running" ? (background ? { background } : {}) : { endedAt: Date.now() }), ...(output ? { output } : {}) });
   }
 
   // ---------------------------------------------------------------- turns
@@ -670,7 +684,12 @@ export class CodexSession implements ChatDriverSession {
     const commands: string[] = [];
     for (const id of this.order) {
       const item = this.items.get(id);
-      if (item?.turnId !== turnId || item.id.startsWith("agent:")) continue;
+      if (item?.turnId !== turnId) continue;
+      if (item.id.startsWith("agent:")) {
+        // It has turns of its own, and goes on when this one is over.
+        if (item.type === "tool" && item.status === "running" && status !== "stopped") this.put({ ...item, background: true });
+        continue;
+      }
       if (item.type === "tool" && item.status === "running" && this.processIds.has(id)) {
         commands.push(id);
         this.put(status === "stopped" ? settled(item, "stopped") : { ...item, background: true });
@@ -711,6 +730,24 @@ export class CodexSession implements ChatDriverSession {
       const { background: _background, ...rest } = item;
       this.put(settled(rest, "stopped"));
     }
+  }
+
+  /** Ending a subagent's turn, or its process for a command, is what Codex then reports itself. */
+  async stopBackground(itemIds?: string[]): Promise<void> {
+    const ids = this.background().map(({ id }) => id).filter(id => !itemIds || itemIds.includes(id));
+    if (itemIds && ids.length === 0) throw new Error("This has already ended.");
+    await Promise.all(ids.map(async id => {
+      if (id.startsWith("agent:")) {
+        const threadId = id.slice("agent:".length);
+        const running = [...this.turns].filter(([, thread]) => thread === threadId);
+        for (const [turnId] of running) await this.rpc.request("turn/interrupt", { threadId, turnId });
+        // Between two turns there is nothing to interrupt, and nothing of it runs.
+        if (running.length === 0) this.agentStatus(threadId, "stopped");
+        return;
+      }
+      const terminal = this.processIds.get(id);
+      if (terminal) await this.rpc.request("thread/backgroundTerminals/terminate", terminal);
+    }));
   }
 
   background(): { id: string; title: string }[] {

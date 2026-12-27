@@ -285,13 +285,13 @@ export function settled(item: ChatItem, status: ChatStatus): ChatItem {
   }
 }
 
-export interface AgentEntry { threadId: string; title: string; status: ChatStatus; detail?: string; output?: string }
+export interface AgentEntry { threadId: string; title: string; status: ChatStatus; model?: string; detail?: string; output?: string }
 
 /** The subagents a Codex item reports on, or null when it is about none. */
 export function agentEntries(item: CodexItem): AgentEntry[] | null {
   if (item.type === "subAgentActivity") {
     const status = item.kind === "completed" ? "done" : item.kind === "interrupted" ? "stopped" : "running";
-    return [{ threadId: item.agentThreadId, title: item.agentPath.split("/").filter(Boolean).at(-1) ?? "Subagent", status, ...(item.model ? { detail: item.model } : {}) }];
+    return [{ threadId: item.agentThreadId, title: item.agentPath.split("/").filter(Boolean).at(-1) ?? "Subagent", status, ...(item.model ? { model: item.model } : {}) }];
   }
   if (item.type !== "collabAgentToolCall") return null;
   return item.receiverThreadIds.flatMap(threadId => {
@@ -300,7 +300,8 @@ export function agentEntries(item: CodexItem): AgentEntry[] | null {
       : state.status === "completed" || state.status === "shutdown" ? "done"
       : state.status === "interrupted" ? "stopped" : "error";
     if (item.tool !== "spawnAgent" && !state) return [];
-    return [{ threadId, title: item.tool === "spawnAgent" ? item.prompt?.split("\n")[0].slice(0, 120) || "Subagent" : "", status, ...(state?.message ? { output: state.message } : {}) }];
+    return [{ threadId, title: item.tool === "spawnAgent" ? item.prompt?.split("\n")[0].slice(0, 120) || "Subagent" : "", status,
+      ...(item.model ? { model: item.model } : {}), ...(item.tool === "spawnAgent" && item.prompt ? { detail: item.prompt } : {}), ...(state?.message ? { output: state.message } : {}) }];
   });
 }
 
@@ -319,7 +320,7 @@ export function historyItems(turns: CodexTurn[], context: { cwd: string; parentI
     let asked = false;
     for (const item of turn.items) {
       if (item.type === "userMessage") {
-        // A subagent's prompt is its parent's text, not the user's.
+        // A subagent's prompt is its parent's text, not the user's. Its row shows it.
         if (!context.parentId) put(userItem(item, itemContext, asked));
         asked = true;
         continue;
@@ -350,11 +351,15 @@ export function historyItems(turns: CodexTurn[], context: { cwd: string; parentI
 }
 
 export function agentItem(agent: AgentEntry, context: ItemContext, prior: ToolItem | undefined, startedAt?: number | null): ToolItem {
+  const title = prior?.title && prior.title !== "Subagent" ? prior.title : agent.title || "Subagent";
+  const detail = agent.detail ?? prior?.detail;
+  const model = agent.model ?? prior?.agent?.model;
   return {
     id: agentItemId(agent.threadId), turnId: prior?.turnId ?? context.turnId, at: prior?.at ?? startedAt ?? context.at,
     ...(prior?.parentId ?? context.parentId ? { parentId: prior?.parentId ?? context.parentId } : {}),
-    type: "tool", kind: "subagent", title: prior?.title && prior.title !== "Subagent" ? prior.title : agent.title || "Subagent", status: agent.status,
-    ...(agent.detail ?? prior?.detail ? { detail: agent.detail ?? prior?.detail } : {}),
+    type: "tool", kind: "subagent", title, status: agent.status, agent: { runtime: "codex", ...(model ? { model } : {}) },
+    ...(detail && detail !== title ? { detail } : {}),
+    ...(agent.status === "running" && prior?.background ? { background: true } : {}),
     ...(agent.output ?? prior?.output ? { output: agent.output ?? prior?.output } : {}),
     ...(agent.status === "running" ? {} : { endedAt: prior?.endedAt ?? Date.now() }),
   };

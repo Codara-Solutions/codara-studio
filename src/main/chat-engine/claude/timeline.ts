@@ -59,6 +59,9 @@ export function toChatInput(content: unknown): ChatInput {
 
 const tag = (words: string, name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(words)?.[1].trim();
 
+/** Claude Code's own messages carry a name in angle brackets instead of a model. */
+const isModel = (model: unknown): model is string => typeof model === "string" && !!model && !model.startsWith("<");
+
 interface Call { name: string; input: Record<string, unknown>; background: boolean }
 
 /** Streamed blocks get the id the finished message, and later the transcript, will give them. */
@@ -204,6 +207,14 @@ export class Timeline {
       else if (shown) this.remove([id]);
     }
     if (!parentId) this.countContext(message.usage);
+    else this.workerModel(parentId, message.model);
+  }
+
+  /** The call may name no model, or only an alias; the subagent's own answers name the real one. */
+  private workerModel(callId: string, model: unknown): void {
+    const item = this.items.get(callId);
+    if (item?.type !== "tool" || item.kind !== "subagent" || !isModel(model) || item.agent?.model === model) return;
+    this.put({ ...item, agent: { runtime: "claude", ...item.agent, model } });
   }
 
   /** A live message says at its start what it read, and only at its end what it wrote. */
@@ -418,12 +429,20 @@ function subagentItems(parent: ToolItem, steps: TranscriptEntry[], cwd: string):
   return [...items.values()];
 }
 
-/** Adds the subagents' own steps, read only for the rows that are about to be shown. */
-export async function withSubagents(items: ChatItem[], cwd: string, steps: (callId: string) => Promise<TranscriptEntry[]>): Promise<ChatItem[]> {
+const MAX_AGENT_DEPTH = 8;
+
+/** Adds the subagents' own steps, and those of theirs, read only for the rows that are about to be shown. */
+export async function withSubagents(items: ChatItem[], cwd: string, steps: (callId: string) => Promise<TranscriptEntry[]>, depth = 0): Promise<ChatItem[]> {
   const all: ChatItem[] = [];
   for (const item of items) {
-    all.push(item);
-    if (item.type === "tool" && item.kind === "subagent") all.push(...subagentItems(item, await steps(item.id), cwd));
+    if (item.type !== "tool" || item.kind !== "subagent" || depth >= MAX_AGENT_DEPTH) {
+      all.push(item);
+      continue;
+    }
+    const entries = await steps(item.id);
+    const model = entries.map((entry) => entry.message?.model).find(isModel);
+    all.push(model ? { ...item, agent: { runtime: "claude", ...item.agent, model } } : item);
+    all.push(...await withSubagents(subagentItems(item, entries, cwd), cwd, steps, depth + 1));
   }
   return all;
 }

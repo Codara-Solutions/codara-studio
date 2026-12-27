@@ -99,6 +99,8 @@ export class ClaudeSession implements ChatDriverSession {
   private readonly sent = new Map<string, Sent>();
   private readonly asked = new Map<string, Asked>();
   private readonly tasks = new Map<string, string>();
+  /** The task each call started, which is how Claude names it when it asks or is asked to stop. */
+  private readonly taskCalls = new Map<string, string>();
   private wakeups: { id: string; title: string }[] = [];
   private turnWaiters: (() => void)[] = [];
   private compactError: string | null = null;
@@ -251,6 +253,7 @@ export class ClaudeSession implements ChatDriverSession {
       effortChange: this.models.some((model) => model.supportsEffort),
       permissionModes: permissionModes(this.model),
       mcpApps: supportsMcpApps(this.supports),
+      stopBackground: true,
     };
   }
 
@@ -448,7 +451,9 @@ export class ClaudeSession implements ChatDriverSession {
   private readonly canUseTool: CanUseTool = async (name, input, asked) => {
     const at = Date.now();
     const id = asked.requestId ?? randomUUID();
-    const itemId = this.timeline.item(asked.toolUseID) ? { itemId: asked.toolUseID } : {};
+    // A subagent can ask before its call is shown. Its own row then says who asks.
+    const asker = this.timeline.item(asked.toolUseID) ? asked.toolUseID : asked.agentID && this.taskCalls.get(asked.agentID);
+    const itemId = asker ? { itemId: asker } : {};
     // A background agent asks on its own time; its question outlives the turn.
     const header = { id, at, turnId: asked.agentID ? null : this.timeline.turnId, ...itemId };
     const gone: PermissionResult = { behavior: "deny", message: "The request was withdrawn." };
@@ -661,6 +666,9 @@ export class ClaudeSession implements ChatDriverSession {
         for (const task of list) if (task.ambient !== true) this.tasks.set(text(task.task_id), text(task.description) || "Background task");
         return;
       }
+      case "task_started":
+        if (text(frame.tool_use_id)) this.taskCalls.set(text(frame.task_id), text(frame.tool_use_id));
+        return;
       case "task_notification":
         return this.timeline.taskEnded(text(frame.tool_use_id), text(frame.status), text(frame.summary), Date.now());
       case "local_command_output":
@@ -843,6 +851,13 @@ export class ClaudeSession implements ChatDriverSession {
   }
 
   // ---- Ending ------------------------------------------------------------
+
+  /** Claude reports the end of each task itself, and with it the state of its row. */
+  async stopBackground(itemIds?: string[]): Promise<void> {
+    const wanted = [...this.tasks.keys()].filter((task) => !itemIds || itemIds.includes(this.taskCalls.get(task) ?? ""));
+    if (itemIds && !wanted.length) throw new Error("This has already ended.");
+    await Promise.all(wanted.map((task) => this.query.stopTask(task)));
+  }
 
   background(): { id: string; title: string }[] {
     return [...[...this.tasks].map(([id, title]) => ({ id, title })), ...this.wakeups];

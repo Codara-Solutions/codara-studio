@@ -147,7 +147,7 @@ function madeChanges(input: Input, structured: unknown, cwd: string): ChatFileCh
 
 // ---- One tool call ---------------------------------------------------------
 
-type Shown = Pick<ToolItem, "kind" | "title" | "detail" | "changes" | "mcp">;
+type Shown = Pick<ToolItem, "kind" | "title" | "detail" | "changes" | "mcp" | "agent">;
 
 /** Tools whose calls appear as something other than a tool row. */
 export const isTodoTool = (name: string) => name === "TodoWrite" || /^Task(Create|Update|List|Get)$/.test(name);
@@ -163,7 +163,7 @@ export function describeTool(name: string, input: Input, servers: McpServer[]): 
       mcp: { server: mcp.server, tool: mcp.tool, arguments: input, ...(mcp.resourceUri ? { resourceUri: mcp.resourceUri } : {}) },
     };
   }
-  if (isSubagentTool(name)) return { kind: "subagent", title: oneLine(text(input.description)) || "Subagent", ...detail(input.subagent_type) };
+  if (isSubagentTool(name)) return { kind: "subagent", title: oneLine(text(input.description)) || "Subagent", ...detail(input.subagent_type), agent: { runtime: "claude", ...(text(input.model) ? { model: text(input.model) } : {}) } };
   switch (name) {
     case "Bash":
     case "PowerShell":
