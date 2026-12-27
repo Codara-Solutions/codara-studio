@@ -34,8 +34,10 @@ export function PiGoogle({ request, onConnected, onReadFailed, onCount, onClose,
       const next = await window.spark.piProviders.google(action);
       if (request !== serial.current) return;
       setState(next);
-      // A failed sign-in is not a failed read: it stays in its own panel.
-      if (action.kind === "list") onReadFailed(!!next.error);
+      // An empty error response must not make saved profiles look deleted.
+      // A first sign-in error stays with its form.
+      if (!next.error || next.profiles.length) onReadFailed(false);
+      else if (action.kind === "list" || state?.profiles.length) onReadFailed(true);
       if (next.error) return;
       if (action.kind === "login") {
         setLabel("");
@@ -48,7 +50,7 @@ export function PiGoogle({ request, onConnected, onReadFailed, onCount, onClose,
     } catch {
       if (request !== serial.current) return;
       setState({ available: false, profiles: [], error: "Couldn’t load Pi’s Google profiles. Try refreshing." });
-      if (action.kind === "list") onReadFailed(true);
+      onReadFailed(true);
     } finally {
       if (request === serial.current) setBusy(undefined);
     }

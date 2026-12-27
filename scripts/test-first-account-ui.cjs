@@ -165,6 +165,23 @@ async function main() {
       await expect(list).toBeVisible();
     }
 
+    // Losing the last profile to a read error must keep the recovery controls.
+    for (const error of ["Profiles unreadable.", "throw"]) {
+      await open("signed-out", { profiles: [{ id: "p", label: "Work" }] });
+      await pi.getByRole("button", { name: "Remove", exact: true }).click();
+      await page.evaluate(remove => { window.pi = { remove }; }, error);
+      await pi.getByRole("button", { name: "Remove profile" }).click();
+      await expect(tab(/^Pi,.*check account status/)).toBeVisible();
+      await expect(pi.getByRole("alert")).toBeVisible();
+      await expect(list).toHaveCount(0);
+    }
+    await open("signed-out", { list: "Temporary failure" });
+    await pi.getByRole("button", { name: "Add profile" }).click();
+    await pi.getByPlaceholder("Work or Personal").fill("Personal");
+    await page.evaluate(() => { window.pi = { profiles: [{ id: "p", label: "Personal" }] }; });
+    await pi.getByRole("button", { name: "Sign in with Google" }).click();
+    await expect(tab(/^Pi, 1 account$/)).toBeVisible();
+
     // A sign-in that failed is not a failed read: it stays in its own panel.
     await open("signed-out", { login: "Google sign-in failed." });
     await list.getByRole("option", { name: /Google AI Ultra/ }).click();
