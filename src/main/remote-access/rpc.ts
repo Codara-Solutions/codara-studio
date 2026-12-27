@@ -65,6 +65,8 @@ import {
   jsonUtf8Bytes,
 } from "./remote-cora-contract";
 import type { RemoteWorkerTerminalControlStore } from "./worker-terminal-controls";
+import type { RemoteEngineChats } from "./engine-chats";
+import { ChatInputError, parseResponse } from "../chat-engine/ipc-input";
 import { MAX_REMOTE_TERMINALS_PER_DEVICE } from "./terminal-leases";
 import {
   isRemoteTerminalProfile,
@@ -1440,6 +1442,8 @@ export interface RemoteRpcServices {
   // is empty. The service keys the budget by the Noise peer key, so a phone
   // cannot refill it by reconnecting.
   allowCoraSend?(): boolean;
+  /** Agents open in Chat. Their messages spend the cora.send budget. */
+  engineChats?: RemoteEngineChats;
   resumeCoraRun?(input: {
     workspaceId: string;
     runId: string;
@@ -1846,6 +1850,69 @@ export class RpcSession {
   // rides on the unsolicited channel.
   pushTerminalsChanged(): void {
     this.pushEvent("terminals.changed", {});
+  }
+
+  // Also content-free: the phone follows with chats.list or chats.read.
+  pushEngineChatsChanged(chatIds: readonly string[]): void {
+    this.pushEvent("chats.changed", { chatIds });
+  }
+
+  private async handleEngineChat(id: number, method: string, params: unknown): Promise<void> {
+    const chats = this.services.engineChats;
+    if (!chats?.enabled()) {
+      this.replyError(id, "unknown-method", "Chat with agents is turned off on this computer.");
+      return;
+    }
+    const p = isPlainRecord(params) ? params : {};
+    const invalid = (message: string): void => this.replyError(id, "invalid-params", message);
+    if (method === "chats.list") {
+      this.reply(id, { chats: chats.list() });
+      return;
+    }
+    const { chatId } = p;
+    if (!isRemoteCoraIdentity(chatId)) return invalid(`${method} needs chatId.`);
+    switch (method) {
+      case "chats.read": {
+        const { before, ifSeq } = p;
+        if ((before !== undefined && (!before || !isBoundedString(before, 512))) ||
+            (ifSeq !== undefined && !Number.isSafeInteger(ifSeq))) {
+          return invalid("chats.read needs chatId, and optional before and ifSeq.");
+        }
+        const view = await chats.read({ chatId, ...(typeof before === "string" ? { before } : {}) });
+        this.reply(id, before === undefined && view.seq === ifSeq ? { notModified: true, seq: view.seq } : { chat: view });
+        return;
+      }
+      case "chats.send": {
+        const { message, clientMessageId } = p;
+        if (typeof message !== "string" || !message.trim() || !isRemoteCoraIdentity(clientMessageId)) {
+          return invalid("chats.send needs chatId, message, and clientMessageId.");
+        }
+        if (this.services.allowCoraSend && !this.services.allowCoraSend()) {
+          this.replyError(id, "rate-limited", "This phone is sending messages too quickly. It will try again shortly.");
+          return;
+        }
+        this.reply(id, await chats.send({ chatId, message: message.trim(), clientMessageId }));
+        return;
+      }
+      case "chats.stop":
+        await chats.stop(chatId);
+        this.reply(id, { ok: true });
+        return;
+      case "chats.respond": {
+        const { requestId } = p;
+        if (!requestId || !isBoundedString(requestId, 512)) return invalid("chats.respond needs chatId, requestId, and response.");
+        let response;
+        try {
+          response = parseResponse(p.response);
+        } catch (error) {
+          if (error instanceof ChatInputError) return invalid(error.message);
+          throw error;
+        }
+        await chats.respond({ chatId, requestId: requestId as string, response });
+        this.reply(id, { ok: true });
+        return;
+      }
+    }
   }
 
   // Live-mirror of a desktop notification for this phone. Small, unsolicited,
@@ -4110,6 +4177,13 @@ export class RpcSession {
           this.reply(id, {});
           return;
         }
+        case "chats.list":
+        case "chats.read":
+        case "chats.send":
+        case "chats.stop":
+        case "chats.respond":
+          await this.handleEngineChat(id, method, params);
+          return;
         case "terminal.list": {
           if (!this.services.terminalLeases) {
             this.replyError(

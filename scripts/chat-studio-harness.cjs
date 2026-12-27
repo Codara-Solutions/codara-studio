@@ -50,13 +50,12 @@ const STUBS = {
     export const processesUnder = async () => T.processes;`,
   "agent-turn-ledger": "export const noteAgentTurn = () => {}; export const lastAgentTurnAt = () => null;",
   "orchestration/usage-activity-refresh": "export const nudgeUsageRefresh = (...args) => (globalThis.__CS.usage ??= []).push(args);",
-  notify: `import { createPolicyState, decide, rearm as again } from "./policy";
+  notify: `export * from ${JSON.stringify(path.join(MAIN, "notify/index.ts"))};
+    import { createPolicyState, decide, rearm as again } from "./policy";
     const T = globalThis.__CS, state = createPolicyState();
     export const paneSourceKey = (id) => "pane:" + id;
     export const rearm = (key) => again(state, key);
     export const emitTerminalAgentState = (payload) => T.states.push(payload);
-    export const automationSourceKey = (id) => "automation:" + id;
-    export const settleAutomationQuestions = () => {};
     export const publish = (event) => {
       if (decide(event, { watching: T.watching, dnd: false }, state).deliver) T.alerts.push(event);
     };`,
@@ -98,6 +97,8 @@ async function loadStudio() {
       export { SessionInbox } from "./session-inbox";
       export { CallerPaneResolver } from "./caller-pane";
       export { createRemoteEngineChats } from "./remote-access/engine-chats";
+      export { wakeInboxRecipient } from "./pane-chat";
+      export { collectLiveWork } from "./quit-guard";
       export { callerAgentSession } from "@shared/agent-terminal-owner";
     `, resolveDir: MAIN, loader: "ts" },
     bundle: true, platform: "node", format: "cjs", outfile, logLevel: "silent", plugins: [stubs],

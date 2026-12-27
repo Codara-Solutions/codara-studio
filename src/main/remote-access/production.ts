@@ -128,7 +128,7 @@ import {
 import { getPreferenceCached, getPreferenceSync } from "../preferences-store";
 import * as pty from "../pty-manager";
 import { toolUpdating } from "../agent-cli-updates/launch-guard";
-import { noteTerminalUserInput } from "../terminal-agent-notify";
+import { noteTerminalUserInput, terminalPanePlacement } from "../terminal-agent-notify";
 import { codaraHome } from "../codara-home";
 import {
   loadSettings,
@@ -153,6 +153,8 @@ import {
   type RemoteWorkerTerminalOpenRequest,
 } from "./index";
 import { StudioTerminalShareStore } from "./studio-terminal-share";
+import { createRemoteEngineChats } from "./engine-chats";
+import { onChatChanged, openChats } from "../chat-engine/studio-panes";
 import {
   findRemoteCoraRetry,
   KeyedSerialQueue,
@@ -449,6 +451,11 @@ export function getRemoteAccessService(): RemoteAccessService {
         onTerminalsChanged: scheduleTerminalsChangedPush,
         log: (line) => logMain("remote-access", line),
       }),
+      engineChats: createRemoteEngineChats({
+        enabled: () => getPreferenceSync("structuredChat") === true,
+        chats: openChats,
+        placement: terminalPanePlacement,
+      }),
       createTerminal: createRemoteTerminal,
       log: (line) => logMain("remote-access", line),
     });
@@ -460,6 +467,10 @@ export function getRemoteAccessService(): RemoteAccessService {
   if (!terminalInventorySubscriptionInstalled) {
     terminalInventorySubscriptionInstalled = true;
     onStudioTerminalInventoryChanged(scheduleTerminalsChangedPush);
+  }
+  if (!engineChatSubscriptionInstalled) {
+    engineChatSubscriptionInstalled = true;
+    onChatChanged(scheduleEngineChatsChangedPush);
   }
   if (!coraSendReceiptCleanupInstalled) {
     coraSendReceiptCleanupInstalled = true;
@@ -487,6 +498,23 @@ function scheduleTerminalsChangedPush(): void {
     singleton?.notifyTerminalsChanged();
   }, TERMINALS_CHANGED_COALESCE_MS);
   terminalsChangedTimer.unref?.();
+}
+
+// An answer streams in many small events; the phone reads the chat at most
+// this often while it does.
+let engineChatSubscriptionInstalled = false;
+const changedEngineChats = new Set<string>();
+let engineChatsChangedTimer: NodeJS.Timeout | null = null;
+function scheduleEngineChatsChangedPush(chatId: string): void {
+  changedEngineChats.add(chatId);
+  if (engineChatsChangedTimer) return;
+  engineChatsChangedTimer = setTimeout(() => {
+    engineChatsChangedTimer = null;
+    const chatIds = [...changedEngineChats];
+    changedEngineChats.clear();
+    singleton?.notifyEngineChatsChanged(chatIds);
+  }, TERMINALS_CHANGED_COALESCE_MS);
+  engineChatsChangedTimer.unref?.();
 }
 
 function getCoraSendReceiptIndex(): Promise<CoraSendReceiptIndex> {
