@@ -22,6 +22,7 @@
     }
   },
   "include": [
+    "cli/harness/models.json",
     "src/main/**/*",
     "src/preload/**/*",
     "src/shared/**/*",

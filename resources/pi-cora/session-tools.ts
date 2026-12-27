@@ -31,11 +31,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+/** codara_session_run may name only a model; Studio then picks the runtime
+ *  (sessionRuntimeForModel in src/main/agent-session-launch.ts). */
+function runtimeForModel(model: unknown): "claude" | "codex" | null {
+  if (typeof model !== "string") return null;
+  if (/^(?:claude-.+|opusplan|(?:opus|sonnet|haiku|fable)(?:\[1m\])?)$/.test(model.trim())) return "claude";
+  return /^(?:gpt-.+|sol|terra|astra)$/.test(model.trim()) ? "codex" : null;
+}
+
 /** codara_session_start arguments with model and effort always set. A blank
  *  model is dropped (Studio refuses one) or replaced by the default. */
 export function withSessionDefaults(params: unknown): unknown {
   if (!isRecord(params)) return params;
-  const runtime = params.runtime === "codex" ? "codex" : params.runtime === "claude" ? "claude" : null;
+  const runtime = params.runtime === "codex" ? "codex" : params.runtime === "claude" ? "claude"
+    : params.runtime === undefined ? runtimeForModel(params.model) : null;
   if (!runtime) return params;
   const defaults = SESSION_DEFAULTS[runtime];
   const next: Record<string, unknown> = { ...params };

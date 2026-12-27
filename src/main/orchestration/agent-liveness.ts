@@ -277,6 +277,7 @@ export const PI_LONG_POLL_TOOL_NAMES: ReadonlySet<string> = new Set([
   // The manager's session wait loops in code for up to 20 min
   // (resources/pi-cora/session-tools.ts).
   "codara_session_wait",
+  "codara_session_run",
 ]);
 
 export function isLongPollToolName(name: unknown): boolean {

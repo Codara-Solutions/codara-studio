@@ -447,21 +447,35 @@ const TASK_TOOL_TO_RPC = {
 // Sessions one agent starts for another: a real agent CLI in a visible tab of
 // a workspace. The user's own agents and Cora's chats get them; a worker or an
 // automation pass never leaves something running behind it.
+// Electron ships cli/ alongside this server as cora-cli/.
+const packedModels = path.join(__dirname, "../cora-cli/harness/models.json");
+const { models } = require(fs.existsSync(packedModels) ? packedModels : "../../cli/harness/models.json");
+const sessionModel = {
+  type: "string",
+  description: "CLI model ID. Examples include " + Object.values(models).flat().map(row => row.id).join(", ") + ".",
+};
+const explicitHarness = {
+  type: "boolean",
+  description: "Required true to change runtimes only when the user explicitly requested that CLI. Otherwise omit.",
+};
+const sessionRuntime = { type: "string", enum: ["claude", "codex", "grok", "pi", "omp", "antigravity"] };
+const sessionTimeout = { type: "number", description: "Default 120, max 540." };
+const verboseSession = { type: "boolean", description: "Include pane, tab, workspace and launch details." };
 const SESSION_TOOLS = [
   {
     name: "codara_session_start",
     description:
-      "Opens a tab in the parent’s subagent list. Results won’t wake an idle parent.",
+      "Open a persistent tab in the parent’s subagent list. Wait with codara_session_wait. Results won’t wake an idle parent.",
     inputSchema: {
       type: "object",
       required: ["brief", "runtime"],
       properties: {
         brief: { type: "string", maxLength: 60000, description: "Lead with the task. Include files, limits and expected result once." },
         launchReason: { type: "string", description: "Local hooks only, e.g. tab-ok: <reason>" },
-        userRequestedHarness: { type: "boolean", description: "Only for an explicit user request." },
-        runtime: { type: "string", enum: ["claude", "codex", "grok", "pi", "omp", "antigravity"] },
-        model: { type: "string" },
-        effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
+        userRequestedHarness: explicitHarness,
+        runtime: sessionRuntime,
+        model: sessionModel,
+        effort: { type: "string", enum: ["minimal", "low", "medium", "high", "xhigh", "max"] },
         workspace: { type: "string", description: "Omit to inherit the current agent’s folder. Other workspaces require approval." },
         worktree: {
           type: "object",
@@ -473,6 +487,37 @@ const SESSION_TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "codara_session_run",
+    description: "One task in a visible tab. Infers runtime from model. Returns id, status and finalMessage. Timeout or needs_you leaves it open.",
+    inputSchema: {
+      type: "object",
+      required: ["brief"],
+      properties: {
+        brief: { type: "string", maxLength: 60000 },
+        runtime: sessionRuntime,
+        model: sessionModel,
+        userRequestedHarness: explicitHarness,
+        effort: { type: "string" },
+        launchReason: { type: "string" },
+        timeoutSeconds: sessionTimeout,
+        autoClose: { type: "boolean", default: true, description: "Close only after a verified answer with no further input." },
+      },
+      additionalProperties: false,
+    },
+  },
+  ...["close", "interrupt"].map(action => ({
+    name: "codara_session_" + action,
+    description: action === "close"
+      ? "Close a verified idle session you started. Its saved answer remains available."
+      : "Ask your session to stop its active turn. Wait to confirm. Never answers a prompt.",
+    inputSchema: {
+      type: "object",
+      required: ["id"],
+      properties: { id: { type: "string", description: "as- session ID." } },
+      additionalProperties: false,
+    },
+  })),
   {
     name: "codara_review_findings",
     description:
@@ -505,14 +550,15 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_wait",
     description:
-      "Wait for results or needs_you. Timeout keeps work running. Read your finished cross-harness child’s answer before codara_terminal_close.",
+      "Wait for results or needs_you. Timeout keeps work running. Read the answer before codara_session_close.",
     inputSchema: {
       type: "object",
       required: ["ids"],
       properties: {
         ids: { type: "array", items: { type: "string" } },
         mode: { type: "string", enum: ["any", "all"], description: "Default any." },
-        timeoutSeconds: { type: "number", description: "Default 120, max 540." },
+        timeoutSeconds: sessionTimeout,
+        verbose: verboseSession,
       },
       additionalProperties: false,
     },
@@ -523,7 +569,7 @@ const SESSION_TOOLS = [
       "Status and final message by id or tab link. Omit for all sessions your workspace started.",
     inputSchema: {
       type: "object",
-      properties: { id: { type: "string" } },
+      properties: { id: { type: "string" }, verbose: verboseSession },
       additionalProperties: false,
     },
   },
@@ -542,6 +588,9 @@ const SESSION_TOOLS = [
 
 const SESSION_TOOL_TO_RPC = {
   codara_session_start: "session.start",
+  codara_session_run: "session.run",
+  codara_session_close: "session.close",
+  codara_session_interrupt: "session.interrupt",
   codara_session_wait: "session.wait",
   codara_session_status: "session.status",
   codara_session_message: "session.message",
@@ -2325,6 +2374,9 @@ const DESTRUCTIVE_TOOL_NAMES = new Set([
   "codara_terminal_close",
   // Run an agent that can do anything the user's own agents can.
   "codara_session_start",
+  "codara_session_run",
+  "codara_session_close",
+  "codara_session_interrupt",
   "codara_session_message",
   "codara_whiteboard_update",
   "codara_board_update",
@@ -2473,7 +2525,7 @@ function buildInstructions() {
   }
   if (listed.has("codara_session_start")) {
     parts.push(
-      "Prefer native subagents. If the user explicitly requests another harness, use codara_session_start with userRequestedHarness=true instead of a shell command. Omit workspace to inherit cwd. Pass model/effort, tab-ok in launchReason. Await codara_session_wait. Report needs_you. Close per start result.",
+      "Prefer native subagents. If the user explicitly requests another harness, use codara_session_start or codara_session_run with userRequestedHarness=true instead of a shell command. Omit workspace to inherit cwd. Report needs_you.",
     );
   }
   if (listed.has("codara_preview_navigate")) {
@@ -2562,6 +2614,7 @@ const PROGRESS_RPCS = new Set([
   ...LONG_POLL_RPCS,
   "terminal.run",
   "session.wait",
+  "session.run",
   "browser.use",
   "automation.update",
   "automation.delete",
@@ -2590,6 +2643,7 @@ function rpcTimeoutMs(rpc, args) {
   if (rpc === "terminal.create" && args && args.worktree) return TERMINAL_WORKTREE_TIMEOUT_MS;
   if (rpc === "session.start" && args && args.worktree) return TERMINAL_WORKTREE_TIMEOUT_MS;
   if (rpc === "session.wait") return sessionWaitTimeoutMs(args);
+  if (rpc === "session.run") return PREVIEW_TERMINAL_TIMEOUT_MS + sessionWaitTimeoutMs(args);
   if (rpc === "terminal.run") return TERMINAL_RUN_TIMEOUT_MS;
   if (rpc === "browser.use") return BROWSER_USE_TIMEOUT_MS;
   if (rpc === "worktree.create") return args && args.workspace ? WORKTREE_CREATE_ELSEWHERE_TIMEOUT_MS : WORKTREE_CREATE_TIMEOUT_MS;
@@ -2632,6 +2686,9 @@ const CALLER_LOCATED_RPCS = new Set([
   "inbox.add",
   "tab.action",
   "session.start",
+  "session.run",
+  "session.close",
+  "session.interrupt",
   "session.status",
   "session.wait",
   "session.message",
@@ -2691,7 +2748,7 @@ function worktreeCallerRole() {
 let CLIENT_NAME = "";
 
 function stampWorktreeCaller(rpc, args, ctx) {
-  if (!rpc.startsWith("worktree.") && !(rpc === "terminal.create" && args.worktree) && rpc !== "session.start") return;
+  if (!rpc.startsWith("worktree.") && !(rpc === "terminal.create" && args.worktree) && rpc !== "session.start" && rpc !== "session.run") return;
   for (const key of ["runId", "callerPaneId", "callerPid", "callerRole", "callerClient"]) delete args[key];
   const envRunId = (process.env.SPARK_RUN_ID || "").trim();
   if (envRunId) args.runId = envRunId;
