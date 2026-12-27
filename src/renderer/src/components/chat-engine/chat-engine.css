@@ -459,6 +459,6 @@ button.ce-row:not(:disabled):hover { color: var(--ink); }
   .ce-hint:not(:empty) ~ .ce-picker > .ce-picker-effort { display: none; }
   .ce-row .chat-change-count { display: none; }
   .ce-changes-head .ce-chevron { display: none; }
-  .ce-waiting-names, .ce-agent-name small { display: none; }
+  .ce-waiting-names, .ce-agent-name small, .ce-agent[data-needs-you] .ce-agent-head .ce-num { display: none; }
   .ce-agent-name strong { max-width: 100%; flex: 0 1 auto; }
 }
