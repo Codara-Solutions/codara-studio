@@ -17,11 +17,12 @@ const SHA = "a".repeat(40);
 const HEAD = "b".repeat(40);
 const passed = { name: "test", status: "completed", conclusion: "success", app: { slug: "github-actions" }, html_url: "url" };
 
-function api({ pull = {}, headTree = "tree", checks = [passed] } = {}) {
+function api({ pull = {}, headTree = "tree", checks = [passed], comparison = "ahead" } = {}) {
   const merged = { number: 7, merged_at: "2026-12-27", merge_commit_sha: SHA, base: { ref: "main" }, head: { sha: HEAD }, ...pull };
   return async (route) => {
     if (route === `commits/${SHA}/pulls`) return [merged];
-    if (route === `git/commits/${SHA}`) return { tree: { sha: "tree" } };
+    if (route === `git/commits/${SHA}`) return { tree: { sha: "tree" }, parents: [{ sha: "base" }] };
+    if (route === `compare/base...${HEAD}?per_page=1`) return comparison && { status: comparison };
     if (route === `git/commits/${HEAD}`) return headTree && { tree: { sha: headTree } };
     if (route.startsWith(`commits/${HEAD}/check-runs?check_name=test&`)) return { check_runs: checks };
     throw new Error(`unexpected ${route}`);
@@ -48,6 +49,8 @@ test("every doubt runs the suites", async () => {
     "not merged": api({ pull: { merged_at: null } }),
     "merged elsewhere": api({ pull: { base: { ref: "other" } } }),
     "stale branch": api({ headTree: "older" }),
+    "same files after a revert but stale branch": api({ comparison: "diverged" }),
+    "missing comparison": api({ comparison: null }),
     "head gone": api({ headTree: null }),
     "never tested": api({ checks: [] }),
     "failed": api({ checks: [{ ...passed, conclusion: "failure" }] }),

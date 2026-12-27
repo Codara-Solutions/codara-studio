@@ -34,6 +34,12 @@ async function testedPullRequest(api, sha, wait = sleep) {
   if (!merged?.tree?.sha || merged.tree.sha !== head?.tree?.sha) {
     return { reused: false, reason: `${name} was merged with other files than its head has` };
   }
+  // PR jobs run on GitHub's merge with main. The tree alone cannot prove
+  // the tested branch included the previous main, for example after a revert.
+  const base = merged.parents?.[0]?.sha;
+  if (!base || (await api(`compare/${base}...${pull.head.sha}?per_page=1`))?.status !== "ahead") {
+    return { reused: false, reason: `${name} was not proven current with main` };
+  }
   const result = await api(`commits/${pull.head.sha}/check-runs?check_name=test&filter=latest&per_page=100`);
   const checks = (result?.check_runs ?? []).filter((c) => c.name === "test" && c.app?.slug === "github-actions");
   if (checks.length === 0 || !checks.every((c) => c.status === "completed" && c.conclusion === "success")) {
