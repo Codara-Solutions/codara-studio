@@ -1403,29 +1403,45 @@ tools) or an imported pull request. In Cora, Stop withdraws the card.
 
 | Tool | What it does |
 |---|---|
-| `codara_feedback_send` | Takes `message` (plain text about Codara Studio itself, at most 4,000 characters) and `kind` (`bug`, `idea` or `other`). By default Codara first shows the user a card with the exact text and which agent sends it, and sends only when they press Send; Settings, Privacy, "Ask before an agent sends feedback" turns that question off. Agent reports include the app version and OS without an installation ID or contact. Keep personal details out of the text. Returns `sent: true` with the service's `id`, or `sent: false` with a `reason` (`declined`, `no_answer`, `invalid`, `rate_limited`, `unavailable`, `timeout`, `offline`, `rejected`, `codara_offline`) and a one-sentence `note`. The question waits up to 2 minutes. |
+| `codara_feedback_send` | Takes `message` (plain text about Codara Studio itself, at most 4,000 characters) and `kind` (`bug`, `idea` or `other`). Codara always shows the user a card with the exact text and which agent sends it, and sends only when they press Send; no setting skips that. The problem report fields are described below. Agent reports include the app version and OS without an installation ID or contact. Keep personal details out of the text. Returns `sent: true` with the service's `id`, or `sent: false` with a `reason` (`declined`, `no_answer`, `invalid`, `rate_limited`, `unavailable`, `timeout`, `offline`, `rejected`, `codara_offline`) and a one-sentence `note`. The question waits up to 2 minutes. |
 
 In Studio Chat, type `/report` or `/report <problem>` to ask the current agent
 for one written report about Studio, including related issues it observed.
 If you or the project already have a `/report` command or skill, that one runs
 instead. If Studio cannot read all your commands, it leaves `/report` in the
-terminal for you to review. The agent needs Studio MCP access. The written report follows the review setting above.
+terminal for you to review. The agent needs Studio MCP access. You always see
+the written report before it is sent, whatever you chose for problem reports.
 
-**Automatically report Studio issues** is off by default. You can opt in on
-the welcome screen or change your choice in **Settings > Privacy** at any time.
-After enabling it, start a new session so the agent sees the updated tool.
-The tool asks the agent to report concrete Studio problems it encounters or
-sees the user struggling with, even without a request. For this path send
-`area`, `issue`, `affected` and an optional `summary` instead of `kind` and
-`message`. The agent writes a short English description of the action and
+**When an agent finds a problem in Studio**, in **Settings > Privacy** and on
+the welcome screen, decides what happens to problem reports:
+
+| Choice | What happens |
+|---|---|
+| Never send | Agents are not offered problem reports, and Studio refuses any that arrive (`disabled`). |
+| Ask me every time (default) | Studio shows the exact report in the same card and sends it only on Send. No answer sends nothing. |
+| Send automatically | Studio sends the report without a card. |
+
+A problem report takes `area`, `issue`, `affected` and an optional `summary`
+instead of `kind` and `message`. The tool asks the agent to report concrete
+Studio problems it encounters or sees the user struggling with, even without
+a request. The agent writes a short English description of the action and
 outcome, for example "Pressing Enter in Pi Chat does nothing." Studio rebuilds
 it using a limited vocabulary. If any word or character falls outside that
-set, only the categories go with the app version and OS. No review card
-appears for this path.
+set, only the categories go. The app version and platform (such as
+`darwin-arm64`) go with every report.
+
+Studio reads the choice when a report arrives, and again after the user
+answers, so a change also applies to agents already running. An agent started
+under Never send was not offered the fields: start a new session after
+choosing another option.
 
 Studio suppresses repeats with the same area, issue and filtered summary
-until the next UTC day after a successful submission. Failed attempts can
-be retried. The service still applies network rate limits.
+until the next UTC day after a successful submission (`duplicate`). A failed
+send can be retried. Studio asks one question at a time (`busy`) and at most
+three a day across all agents (`ask_limit`). A report the user declined or
+did not answer is not sent that day, and neither is another with the same
+area and issue (`already_asked`). The service still applies network rate
+limits.
 
 ### Managing feedback (Codara staff)
 

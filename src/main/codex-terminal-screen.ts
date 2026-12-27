@@ -85,7 +85,11 @@ export class CodexTerminalScreen {
   }
 
   alternateFrame() {
-    if (this.pending || this.disposed || this.terminal.buffer.active.type !== "alternate") return null;
+    return this.terminal.buffer.active.type === "alternate" ? this.frame() : null;
+  }
+
+  frame() {
+    if (this.pending || this.disposed) return null;
     const { cursorX, cursorY } = this.terminal.buffer.active;
     return { cursorX, cursorY, cols: this.terminal.cols, rows: viewportRows(this.terminal) };
   }

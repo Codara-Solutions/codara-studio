@@ -212,7 +212,7 @@ test("a person sends feedback from Settings and sees each state", async () => {
   }
 });
 
-test("an agent's report waits for the person's Send, unless they turned the question off", async () => {
+test("an agent's report waits for the person's Send, unless they chose to send problem reports automatically", async () => {
   test.setTimeout(180_000);
   const fixture = await prepare();
   const service = await startFeedbackService();
@@ -258,39 +258,85 @@ test("an agent's report waits for the person's Send, unless they turned the ques
       expect(service.state.requests).toHaveLength(1);
     });
 
-    await test.step("the setting off: sent without a question", async () => {
-      await page.evaluate(() => window.spark.preferences.set("askBeforeAgentFeedback", false));
-      const result = await agent.tool("codara_feedback_send", { kind: "other", message: "Straight through." });
-      expect(result).toMatchObject({ sent: true });
-      await expect(card).toHaveCount(0);
-      expect(JSON.parse(service.state.requests.at(-1).body)).toMatchObject({ source: "agent", message: "Straight through." });
-    });
+    const issue = { area: "sessions", issue: "flaky", affected: "both", summary: "Chat freezes after resume" };
+    const report = "[Studio issue] sessions · flaky · affects both\nchat freezes after resume";
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    const mode = () => page.evaluate(async () => (await window.spark.preferences.load()).agentProblemReports);
+    const choose = async (name: string, value: string) => {
+      await settings.getByRole("radio", { name, exact: true }).click();
+      await expect.poll(mode).toBe(value);
+    };
 
-    await test.step("opted-in agents can describe a problem once without sending identifiers", async () => {
-      const issue = { area: "sessions", issue: "flaky", affected: "both", summary: "Chat freezes after resume" };
+    await test.step("by default a problem report shows its exact text and waits for Send", async () => {
       const before = service.state.requests.length;
-      expect(await agent.tool("codara_feedback_send", issue)).toMatchObject({ sent: false, reason: "disabled" });
-      await page.evaluate(() => window.spark.preferences.set("askBeforeAgentFeedback", true));
-      await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
-      const settings = page.getByRole("dialog", { name: "Settings" });
-      await settings.locator("nav").getByRole("button", { name: "Privacy", exact: true }).click();
-      const reporting = settings.getByRole("switch", { name: "Automatically report Studio issues" });
-      await expect(reporting).not.toBeChecked();
-      await reporting.click();
-      await expect.poll(() => page.evaluate(async () => (await window.spark.preferences.load()).autoReportStudioIssues)).toBe(true);
-      await expect(settings.getByRole("switch", { name: "Ask before an agent sends feedback" })).toBeChecked();
-      expect(await agent.tool("codara_feedback_send", issue)).toMatchObject({ sent: true });
-      expect(await agent.tool("codara_feedback_send", issue)).toMatchObject({ sent: false, reason: "duplicate" });
-      expect(service.state.requests).toHaveLength(before + 1);
+      const declined = agent.tool("codara_feedback_send", { ...issue, area: "chat" });
+      await expect(card).toBeVisible({ timeout: 15_000 });
+      await card.getByRole("button", { name: "Don't send" }).click();
+      expect(await declined).toMatchObject({ sent: false, reason: "declined" });
+      expect(await agent.tool("codara_feedback_send", { ...issue, area: "chat" })).toMatchObject({ sent: false, reason: "already_asked" });
+      await expect(card).toHaveCount(0);
+
+      const pending = agent.tool("codara_feedback_send", issue);
+      await expect(card.locator(".chrome-pairing__title")).toHaveText("Claude Code found a problem in Studio and wants to report it to Codara", { timeout: 15_000 });
+      await expect(card.getByTestId("feedback-ask-text")).toHaveText(report);
+      expect(service.state.requests).toHaveLength(before);
+      await shots(page, "problem-report-ask");
+      await card.getByRole("button", { name: "Send", exact: true }).click();
+      expect(await pending).toMatchObject({ sent: true });
       expect(JSON.parse(service.state.requests.at(-1).body)).toEqual({
-        kind: "other", source: "agent", message: "[Studio issue] sessions · flaky · affects both\nchat freezes after resume",
+        kind: "other", source: "agent", message: report,
         platform: `${process.platform}-${process.arch}`, appVersion: expect.any(String),
       });
-      await reporting.click();
-      await expect.poll(() => page.evaluate(async () => (await window.spark.preferences.load()).autoReportStudioIssues)).toBe(false);
-      expect(await agent.tool("codara_feedback_send", { ...issue, area: "git" })).toMatchObject({ sent: false, reason: "disabled" });
+      expect(await agent.tool("codara_feedback_send", issue)).toMatchObject({ sent: false, reason: "duplicate" });
+    });
+
+    await test.step("Settings, Privacy has one choice, and it reaches a running agent", async () => {
+      await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
+      await settings.locator("nav").getByRole("button", { name: "Privacy", exact: true }).click();
+      await expect(settings.getByRole("radio")).toHaveCount(3);
+      await expect(settings.getByRole("switch")).toHaveCount(0);
+      await expect(settings.getByRole("radio", { name: "Ask me every time" })).toBeChecked();
+      await shots(page, "privacy");
+      const before = service.state.requests.length;
+
+      await choose("Send automatically", "auto");
+      expect(await agent.tool("codara_feedback_send", { ...issue, area: "git" })).toMatchObject({ sent: true });
+      expect(service.state.requests).toHaveLength(before + 1);
+
+      // Arrow keys move the choice.
+      await page.keyboard.press("ArrowUp");
+      await expect.poll(mode).toBe("ask");
+      await expect(settings.getByRole("radio", { name: "Ask me every time" })).toBeFocused();
+
+      await choose("Never send", "never");
+      expect(await agent.tool("codara_feedback_send", { ...issue, area: "docs" })).toMatchObject({ sent: false, reason: "disabled" });
       expect(service.state.requests).toHaveLength(before + 1);
       await expect(card).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(settings).toHaveCount(0);
+    });
+
+    await test.step("written feedback is reviewed under every choice, and works under Never send", async () => {
+      for (const value of ["auto", "never"] as const) {
+        await page.evaluate((next) => window.spark.preferences.set("agentProblemReports", next), value);
+        const before = service.state.requests.length;
+        const pending = agent.tool("codara_feedback_send", { kind: "other", message: `Written under ${value}.` });
+        await expect(card.getByTestId("feedback-ask-text")).toHaveText(`Written under ${value}.`, { timeout: 15_000 });
+        expect(service.state.requests).toHaveLength(before);
+        await card.getByRole("button", { name: "Send", exact: true }).click();
+        expect(await pending).toMatchObject({ sent: true });
+      }
+    });
+
+    await test.step("choosing Never send while a question is open wins over Send", async () => {
+      await page.evaluate(() => window.spark.preferences.set("agentProblemReports", "ask"));
+      const before = service.state.requests.length;
+      const pending = agent.tool("codara_feedback_send", { ...issue, area: "models" });
+      await expect(card).toBeVisible({ timeout: 15_000 });
+      await page.evaluate(() => window.spark.preferences.set("agentProblemReports", "never"));
+      await card.getByRole("button", { name: "Send", exact: true }).click();
+      expect(await pending).toMatchObject({ sent: false, reason: "disabled" });
+      expect(service.state.requests).toHaveLength(before);
     });
   } finally {
     agent.close();

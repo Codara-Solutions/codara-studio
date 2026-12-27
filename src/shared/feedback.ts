@@ -105,6 +105,8 @@ export interface FeedbackSendAsk {
   kind: FeedbackKind;
   /** Exactly what would be sent, trimmed. */
   message: string;
+  /** Studio built the text from categories and known words (issues.ts). */
+  problemReport?: boolean;
 }
 
 export type FeedbackStatus = "open" | "done";

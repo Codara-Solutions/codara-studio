@@ -1,7 +1,9 @@
 // codara_feedback_send in the running app: who is asking (the caller's agent
-// and workspace, never tool JSON), the person's ask-first preference, the
-// question card and the send. The rules are in agent.ts.
+// and workspace, never tool JSON), the person's choice for problem reports,
+// the question card and the send. The rules are in agent.ts (written feedback)
+// and issues.ts (problem reports).
 
+import { DEFAULT_AGENT_REPORT_MODE } from "@shared/agent-reports";
 import { workspaceStatusAgentLabel } from "@shared/workspace-status";
 import { loadPreferences } from "../preferences-store";
 import { loadState } from "../storage";
@@ -30,14 +32,20 @@ export function runAgentFeedbackSend(params: Record<string, unknown>, host: Prev
   if (params.area !== undefined || params.issue !== undefined || params.affected !== undefined || params.summary !== undefined) {
     return reportStudioIssue(params, {
       store: feedbackStore(),
-      enabled: async () => (await loadPreferences()).autoReportStudioIssues === true,
+      mode: async () => (await loadPreferences()).agentProblemReports ?? DEFAULT_AGENT_REPORT_MODE,
+      ask: async (message, onShown) => {
+        const { agent, workspaceName } = await feedbackCaller(params, host, "codara_feedback_send");
+        return feedbackAsks().ask(
+          { action: "send", agent, workspaceName, kind: "other", message, problemReport: true },
+          { timeoutMs: FEEDBACK_ASK_TIMEOUT_MS, signal: host.signal, onShown },
+        );
+      },
       send: (message) => sendStudioFeedback({ kind: "other", message, contact: null }, "agent"),
       signal: host.signal,
     });
   }
   return agentSendFeedback(params, {
     caller: () => feedbackCaller(params, host, "codara_feedback_send"),
-    askFirst: async () => (await loadPreferences()).askBeforeAgentFeedback !== false,
     ask: (request, signal) => feedbackAsks().ask(request, { timeoutMs: FEEDBACK_ASK_TIMEOUT_MS, signal }),
     send: (draft) => sendStudioFeedback({ ...draft, contact: null }, "agent"),
     signal: host.signal,

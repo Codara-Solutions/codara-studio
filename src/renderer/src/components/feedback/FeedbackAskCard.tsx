@@ -39,14 +39,23 @@ export default function FeedbackAskCard({
 
   const who = request.workspaceName ? `${request.agent} in ${request.workspaceName}` : request.agent;
   const deleting = request.action === "delete";
-  const title = deleting ? `${who} wants to delete feedback for good` : `${who} wants to send feedback to Codara`;
+  const problemReport = !deleting && request.problemReport === true;
+  const title = deleting
+    ? `${who} wants to delete feedback for good`
+    : problemReport
+      ? `${who} found a problem in Studio and wants to report it to Codara`
+      : `${who} wants to send feedback to Codara`;
   const quoted = deleting ? request.item.message : request.message;
   const lead = deleting
     ? `${FEEDBACK_KIND_LABELS[request.item.kind]} from ${request.item.source === "agent" ? "an agent" : "a person"}, ${new Date(request.item.createdAt).toLocaleString()}, ${request.item.status}:`
-    : `${FEEDBACK_KIND_LABELS[request.kind]}, exactly as it would be sent:`;
+    : problemReport
+      ? "The report, exactly as it would be sent:"
+      : `${FEEDBACK_KIND_LABELS[request.kind]}, exactly as it would be sent:`;
   const note = deleting
     ? "Deleting it on the feedback service cannot be undone."
-    : "Includes Studio version and operating system. Check the message for personal details before sending.";
+    : problemReport
+      ? "Your Studio version and operating system go with it. No files, transcripts or installation ID. To stop these questions, open Settings > Privacy."
+      : "Includes Studio version and operating system. Check the message for personal details before sending.";
 
   if (expired) {
     return (
