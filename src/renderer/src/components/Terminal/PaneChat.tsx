@@ -577,6 +577,13 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
     setError(refusal ?? "");
   }
 
+  async function closeMenu() {
+    if (!identity || sending) return;
+    setOperation("send");
+    finishOperation(await window.spark.paneChat.act({ paneId, runtime, sessionId, identity, kind: "close-menu" })
+      .catch(() => "Studio couldn’t close the menu. Close it in Terminal."));
+  }
+
   const recent = submissions.filter((turn) => turn.identity === snapshot?.identity);
   const pending = recent.at(-1);
   const recorded = pending && messages.some(message => matches(pending, message));
@@ -689,6 +696,8 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
           {error && <button type="button" onClick={() => setError("")}>Dismiss</button>}
           {!readFailed && snapshot?.rewindInput !== undefined && <button type="button"
             onClick={() => void finishRewind(snapshot.rewindInput!)}>Terminal prompt is empty</button>}
+          {!readFailed && snapshot?.menu && <button type="button" disabled={sending}
+            onClick={() => void closeMenu()}>Close menu</button>}
           {changed && <button type="button" onClick={() => { setDraftOwner(identity ?? null); setError(""); }}>Use draft here</button>}
           {(!paneControls || !snapshot?.refusal) && <button type="button" onClick={onTerminal}>Open Terminal</button>}
         </div>}

@@ -1,7 +1,6 @@
-import React from "react";
 import type { ClaudePluginSkillList } from "@shared/skill-origins";
 import type { NameGroup, CliRuntime } from "./model";
-import { CLI_RUNTIMES, RUNTIME_LABEL, groupItems } from "./model";
+import { RUNTIME_LABEL, groupItems } from "./model";
 import {
   EmptyRow,
   ErrorRow,
@@ -16,22 +15,20 @@ import {
   rowNameStyle,
   rowNoteStyle,
   rowScopeStyle,
-  rowStyle,
   RowActions,
   sectionStyle,
 } from "./controls";
-import { MCP_GRID, CliCell, EntryFlags, RemoveControl, TableHeader, scopeLabel, shortPath, type RemoveScope } from "./McpSection";
+import { CliCell, EntryFlags, RemoveControl, TableHeader, runtimeGrid, runtimeRowStyle, scopeLabel, shortPath, type RemoveScope } from "./McpSection";
 import PluginSkillsList from "./PluginSkillsList";
 import { CheckUpdatesButton, SkillOriginLine } from "./SkillOrigin";
 import { originsForGroup } from "./skill-origins";
 import type { SkillOriginsView } from "./useSkillOrigins";
 
-export const SKILL_GRID = MCP_GRID;
-
 export default function SkillsSection({
   loading,
   loadError,
   onRetry,
+  columns: knownColumns,
   groups,
   totalGroups,
   filteredTotal,
@@ -49,6 +46,8 @@ export default function SkillsSection({
   loading: boolean;
   loadError: string | null;
   onRetry: () => void;
+  // The agents that get a column, or null until the installed ones are known.
+  columns: readonly CliRuntime[] | null;
   groups: NameGroup[];
   totalGroups: number;
   filteredTotal: number;
@@ -64,6 +63,7 @@ export default function SkillsSection({
   origins?: SkillOriginsView;
   pluginSkills?: ClaudePluginSkillList | null;
 }) {
+  const columns = knownColumns ?? [];
   return (
     <section style={sectionStyle}>
       <SectionHead
@@ -94,17 +94,18 @@ export default function SkillsSection({
 
       <div className="agent-capability-list" style={listStyle}>
         {totalGroups > 0 || loading ? (
-          <TableHeader template={SKILL_GRID} variant="runtimes" labels={["Skill", ...CLI_RUNTIMES.map((runtime) => RUNTIME_LABEL[runtime]), ""]} />
+          <TableHeader template={runtimeGrid(columns)} variant="runtimes" labels={["Skill", ...columns.map((runtime) => RUNTIME_LABEL[runtime]), ""]} />
         ) : null}
         {loadError ? (
           <ErrorRow text={`Could not read your skill folders: ${loadError}`} onRetry={onRetry} />
-        ) : loading ? (
+        ) : loading || knownColumns === null ? (
           <LoadingRows label="Reading the skill folders" />
         ) : (
           <>
             {groups.map((group) => (
               <SkillRow
                 key={group.sessionKey}
+                columns={columns}
                 group={group}
                 busy={busy}
                 onRemove={onRemove}
@@ -142,12 +143,14 @@ export default function SkillsSection({
 }
 
 function SkillRow({
+  columns,
   group,
   busy,
   onRemove,
   onInstall,
   origins,
 }: {
+  columns: readonly CliRuntime[];
   group: NameGroup;
   busy: ReadonlySet<string>;
   onRemove: (group: NameGroup, scope: RemoveScope) => void;
@@ -158,7 +161,7 @@ function SkillRow({
   const folder = group.any.skillDir ?? group.any.path;
   const systemSkill = groupItems(group).every((item) => item.compatibility === "codex" && !item.syncable);
   return (
-    <div className="agent-capability-row agent-capability-row--runtimes" style={skillRowStyle}>
+    <div className="agent-capability-row agent-capability-row--runtimes" style={runtimeRowStyle(columns)}>
       <div style={{ minWidth: 0 }}>
         <div style={rowNameStyle} title={group.name}>
           {group.name}
@@ -170,14 +173,14 @@ function SkillRow({
           <span style={rowScopeStyle} title={folder}>
             {scopeLabel(group.any)} · {shortPath(folder)}
           </span>
-          <EntryFlags group={group} />
+          <EntryFlags group={group} columns={columns} />
         </div>
         {origins ? <SkillOriginLine name={group.name} statuses={originsForGroup(group, origins.index)} view={origins} /> : null}
         {systemSkill ? (
           <div style={{ ...rowNoteStyle, marginTop: 3 }}>Included with Codex.</div>
         ) : null}
       </div>
-      {CLI_RUNTIMES.map((runtime) => (
+      {columns.map((runtime) => (
         <CliCell key={runtime} group={group} runtime={runtime} busy={busy} onInstall={onInstall} />
       ))}
       <RowActions name={group.name}>
@@ -191,9 +194,3 @@ function SkillRow({
     </div>
   );
 }
-
-const skillRowStyle: React.CSSProperties = {
-  ...rowStyle,
-  gridTemplateColumns: SKILL_GRID,
-  gap: 10,
-};

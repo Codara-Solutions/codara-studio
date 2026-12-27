@@ -128,6 +128,9 @@ servers, turns the server off for the sessions Codara starts.
 | Your repositories' `.git/info/exclude` | A linked folder git does not already ignore is added under a `# Folders Codara Studio links into worktrees` comment, so it never shows as a change. | Link only folders the repository already ignores. |
 | `.worktreeinclude` and `.codara/worktree.json` in a repository | Written only when you save the worktree setup dialog. | Do not save it. |
 | Your repositories' refs under `refs/codara/removed-worktrees/` | When an agent removes a merged worktree, its last commit is saved there first, named by date and workspace, so the worktree can be restored. Each is kept at least 30 full days (counted from the end of the UTC day it is named after), then deleted at the next removal or cleanup. | Turn off **Let agents create and remove worktrees** in Settings, Git. |
+| `~/Library/Services/Open in Codara Studio.workflow` (macOS) | Adds an "Open in Codara Studio" Quick Action to Finder's right-click menu for the file types Studio previews, rewritten on start when it points at another build. | No setting yet. Deleting the workflow lasts until the next app start. |
+| `HKCU\Software\Classes` (Windows only): `SystemFileAssociations\.<ext>\shell\CodaraStudio.Open`, `.<ext>\OpenWithProgids` and `CodaraStudio.Preview` | Adds "Open in Codara Studio" to Explorer's right-click menu and lists Codara Studio under Open With for the file types Studio previews. Default apps are never changed. The uninstaller removes these keys. | No setting yet. |
+| `~/Library/Application Support/Codara Studio/open-with/Codara Studio (dev).app` (macOS, dev runs only) | A stand-in app registered with Launch Services so Finder's Open With lists a dev build. | A dev run (`npm run dev`) installs none of these Finder or Explorer entries unless `CODARA_DEV_OPEN_WITH=1` is set. |
 | `%APPDATA%\powershell\Community\Terminal-Icons\*.xml` (Windows only) | Deletes a cache that breaks the Terminal-Icons module inside Studio terminals. | Not configurable. |
 | Git refs in your workspace repository: `refs/spark/runs/<run>` and `refs/spark/undo/<run>` | Cora snapshots the workspace before each message so **Undo message and code** can restore it. That undo asks for a second click, puts back every file changed since the message (and removes files created since), and first saves the files as they were on `refs/spark/undo/<run>`, so an undo can be reversed with `git checkout refs/spark/undo/<run> -- <path>`. Neither ref moves a branch or HEAD. | Deleting the chat removes both refs. |
 | The same `refs/codara/removed-worktrees/` refs, from Clean up worktrees | When you remove a worktree there, its last commit is saved first (also when only git's record of a gone folder is cleared), named by date and workspace (or `wt-<hash>` when no workspace shows it), and uncommitted changes you confirmed deleting are saved as a commit under the same name ending in `-changes` when they are small enough (ignored files never are). A removal that fails keeps them, since git may already have deleted part of the folder. They are kept at least 30 full days like the others. | Do not remove worktrees from the cleanup screen. |
@@ -284,12 +287,15 @@ your operating system, the anonymous install id in `feedback.json`, and your
 email if you add one.
 
 Agent reports go to the same service with the app version and OS, without
-contact details or an installation ID. Check the text of a `/report` before
-sending it. If you enable **Automatically report Studio issues** during setup
-or in **Settings > Privacy**, your agent can also send issue categories and a short description
-without prompting. Studio omits the description if it contains words outside
-a limited vocabulary. Studio does not attach transcripts or logs. The service
-uses a temporary hash of the network address for rate limiting.
+contact details or an installation ID. Studio always shows you feedback an
+agent wrote, including a `/report`, and sends it only if you press Send. For
+problem reports, which hold issue categories and a short description,
+**Settings > Privacy** and the welcome screen offer **Never send**, **Ask me
+every time** (the default) and **Send automatically**. Only the last sends
+without showing you the report. Studio omits the description if it contains
+words outside a limited vocabulary. Studio does not attach transcripts or
+logs. The service uses a temporary hash of the network address for rate
+limiting.
 
 Freezes and crashes are recorded only on your computer, and
 **Export diagnostics** in Settings, About writes them to a zip you choose

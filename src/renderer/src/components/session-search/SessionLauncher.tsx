@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
+import { AgentInstallList } from "../agent-install/AgentInstall";
 import { useWorkspaceAgentTools } from "../agent-cli-updates/useInstalledAgentTools";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import type { PickerHints } from "../../tabs/TabBar";
@@ -67,8 +68,12 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
   const { tools: installed, state, refresh } = useWorkspaceAgentTools(hostId);
   const agents = SESSION_LAUNCHERS.filter(([id]) => installed?.includes(id));
   const [expanded, setExpanded] = useState(false);
+  // The install list stays after the first agent lands, for its next step.
+  const [adding, setAdding] = useState(false);
+  const none = !hostId && installed?.length === 0;
+  useEffect(() => { if (none) setAdding(true); }, [none]);
   const offline = state === "disconnected" || state === "error";
-  const status = !hostId ? (installed ? "No local agent CLIs found." : "Checking installed agents…")
+  const status = !hostId ? (installed ? "Install an agent to get started." : "Checking installed agents…")
     : installed ? `No agents found on ${hostId}.`
     : state === "connecting" ? `Connecting to ${hostId}…`
     : offline ? `${hostId} is not connected.`
@@ -146,6 +151,16 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
           </button>
         ))}
       </div>
+      {adding && !hostId && !expanded && <div className="session-install">
+        <AgentInstallList group="agent" next={(id) => {
+          const launcher = SESSION_LAUNCHERS.find(([agent]) => agent === id);
+          return launcher && {
+            label: "Start",
+            hint: `Start ${LABELS[launcher[0]]} and follow its sign-in in your browser.`,
+            run: () => choose(() => onStart(launcher[1])),
+          };
+        }} />
+      </div>}
       {!draft && cwd && (
         <SessionPicker
           launcher={{ cwd, expanded, expand: () => setExpanded(true), collapse }}
@@ -159,6 +174,11 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
       )}
       {!draft && <footer className="session-footer">
         {cwd && <CapabilitiesButton launcher onOpen={() => choose(() => window.dispatchEvent(new CustomEvent("spark:open-capabilities")))} />}
+        {!hostId && !none && <button type="button" className="session-link" aria-expanded={adding} onClick={() => setAdding((open) => !open)}>
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+            strokeLinecap="round" strokeWidth="1.5" aria-hidden><path d="M8 2v8m-3-3 3 3 3-3M3 13.5h10" /></svg>
+          Install agents
+        </button>}
         <button type="button" className="session-link" onClick={() => choose(onShell)}>
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor"
             strokeLinecap="round" strokeWidth="1.5" aria-hidden><path d="m2 3 5 5-5 5m6 0h6" /></svg>

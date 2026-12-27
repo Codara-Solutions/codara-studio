@@ -244,7 +244,7 @@ test("direct main pushes run release checks before the next nightly", () => {
   // "test" is the required check. The suites run in two jobs (the pool shards
   // and the serial suites), and between them they must cover both parts of the runner and all four typechecks.
   const { test: gate, ...halves } = workflow.jobs;
-  assert.deepEqual(gate.needs.slice().sort(), ["test-pool", "test-serial"]);
+  assert.deepEqual(gate.needs.slice().sort(), ["test-pool", "test-serial", "tested-tree"]);
   assert.equal(gate.if, "${{ always() && !github.event.pull_request.draft }}");
   assert.match(gate.steps.at(-1).run, /"\$POOL" = success \] && \[ "\$SERIAL" = success \]/);
   const parts = gate.needs.flatMap((name) =>
@@ -271,7 +271,7 @@ test("heavy workflows skip drafts, start on ready and only cancel pull request r
     const workflow = yaml.load(fs.readFileSync(path.join(dir, name), "utf8"));
     assert.deepEqual(workflow.on.pull_request.types, ["opened", "synchronize", "reopened", "ready_for_review"], name);
     for (const [id, job] of Object.entries(workflow.jobs)) {
-      assert.match(job.if ?? "", /^\$\{\{ (always\(\) && )?!github\.event\.pull_request\.draft \}\}$/, `${name}: ${id} runs on drafts`);
+      assert.match(job.if ?? "", /^\$\{\{ ([^|]+ && )?!github\.event\.pull_request\.draft( && [^|]+)? \}\}$/, `${name}: ${id} runs on drafts`);
     }
     // main and dispatch runs each get their own group: a shared one would
     // drop a queued main run when a third arrives, even without cancelling.
