@@ -1,38 +1,62 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Terminal } from "@xterm/xterm";
-import { answerPosition, type InlineAnswer } from "@shared/inline-answer";
+import type { ChatVisual } from "@shared/chat-visuals";
+import { answerPosition, type InlineAnswer, type PaneAnswer } from "@shared/inline-answer";
+import type { PaneChatTarget } from "@shared/pane-chat";
 import type { SessionTranscriptMessage } from "@shared/session-search";
+import { IS_WINDOWS } from "../../shortcuts/platform";
+import NumbersCard from "../chat-visuals/NumbersCard";
 import "./inline-answer.css";
 
+const ChatVisualView = lazy(() => import("../chat-visuals/ChatVisualView"));
+
+type Reply = (text: string) => void | Promise<string | null>;
+
 interface Card {
-  id: number;
+  id: string;
   received: number;
-  answer: InlineAnswer;
+  title: string;
+  /** A comparison or calculator. Everything else draws from `visual`. */
+  answer?: InlineAnswer;
+  visual?: ChatVisual;
   column: number;
   quantities?: number[];
   folded: boolean;
 }
 
+// One conversation's cards, oldest first. Main keeps more than this.
+const SHOWN = 50;
+
+function toCard({ answer, visual }: Pick<PaneAnswer, "answer" | "visual">): Card | null {
+  const numbers = visual?.kind === "card" && visual.card.type === "numbers" ? visual.card.answer : visual ? undefined : answer;
+  const title = visual?.title ?? numbers?.title;
+  if (!title) return null;
+  return { id: visual?.id ?? crypto.randomUUID(), received: visual?.at ?? Date.now(), title, answer: numbers, visual,
+    column: 0, quantities: numbers?.quantities, folded: false };
+}
+
 interface Scope {
   paneId: string;
+  session?: string | null;
+  runtime?: PaneChatTarget["runtime"];
   cards: Card[];
-  update: (id: number, card: Card | null) => void;
+  update: (id: string, card: Card | null) => void;
   mode: "auto" | "open" | "hidden";
   modeTo: (mode: Scope["mode"]) => void;
 }
 
 const Context = createContext<Scope | null>(null);
-const listeners = new Map<string, (answer: InlineAnswer) => void>();
+const listeners = new Map<string, (answer: PaneAnswer) => void>();
 let unsubscribe: (() => void) | undefined;
 
-export function AnswerScope({ paneId, session, children }: {
+export function AnswerScope({ paneId, session, runtime, children }: {
   paneId: string;
   session?: string | null;
+  runtime?: PaneChatTarget["runtime"];
   children: ReactNode;
 }) {
   const [cards, set] = useState<Card[]>([]);
   const [mode, modeTo] = useState<Scope["mode"]>("auto");
-  const next = useRef(0);
   const previous = useRef({ paneId, session });
   useLayoutEffect(() => {
     // The first tool call can arrive before Studio discovers the transcript.
@@ -41,12 +65,13 @@ export function AnswerScope({ paneId, session, children }: {
     previous.current = { paneId, session };
   }, [paneId, session]);
   useLayoutEffect(() => {
-    listeners.set(paneId, answer => {
-      const row = { id: ++next.current, received: Date.now(), answer, column: 0, quantities: answer.quantities, folded: false };
-      set(items => [...items.slice(-11), row]);
+    listeners.set(paneId, event => {
+      const card = toCard(event);
+      if (!card) return;
+      set(items => [...items.filter(item => item.id !== card.id).slice(1 - SHOWN), card]);
       modeTo("auto");
     });
-    unsubscribe ??= window.spark.paneChat?.onAnswer?.(event => listeners.get(event.paneId)?.(event.answer));
+    unsubscribe ??= window.spark.paneChat?.onAnswer?.(event => listeners.get(event.paneId)?.(event));
     return () => {
       listeners.delete(paneId);
       if (!listeners.size) {
@@ -55,21 +80,37 @@ export function AnswerScope({ paneId, session, children }: {
       }
     };
   }, [paneId]);
-  const update = (id: number, card: Card | null) => {
+  // What this conversation showed before the pane closed or the app quit.
+  useEffect(() => {
+    let live = true;
+    void window.spark.chatVisuals?.list(paneId, session ?? null).then(visuals => {
+      if (!live || !visuals.length) return;
+      const saved = visuals.flatMap(visual => toCard({ visual }) ?? []);
+      set(items => {
+        const known = new Set(items.map(item => item.id));
+        const added = saved.filter(card => !known.has(card.id));
+        // The terminal opens a new card by itself. An old one waits behind its button.
+        if (added.length && !items.length) modeTo("hidden");
+        return added.length ? [...items, ...added].sort((a, b) => a.received - b.received).slice(-SHOWN) : items;
+      });
+    }).catch(() => undefined);
+    return () => { live = false; };
+  }, [paneId, session]);
+  const update = (id: string, card: Card | null) => {
     set(items => card ? items.map(c => c.id === id ? card : c) : items.filter(c => c.id !== id));
     if (!card && cards.at(-1)?.id === id) modeTo("hidden");
   };
-  return <Context.Provider value={cards.length ? { paneId, cards, update, mode, modeTo } : null}>{children}</Context.Provider>;
+  return <Context.Provider value={cards.length ? { paneId, session, runtime, cards, update, mode, modeTo } : null}>{children}</Context.Provider>;
 }
 
-export function useAnswerRows(messages: SessionTranscriptMessage[], earlier: boolean) {
+export function useAnswerRows(messages: SessionTranscriptMessage[], earlier: boolean, onReply?: Reply) {
   const scope = useContext(Context);
   const rows = new Map<number, ReactNode[]>();
   if (scope) for (const card of scope.cards) {
     const index = answerPosition(messages, card.received, earlier);
     if (index === undefined) continue;
     const row = rows.get(index) ?? [];
-    row.push(<AnswerView key={card.id} card={card} scope={scope} />);
+    row.push(<AnswerView key={card.id} card={card} scope={scope} onReply={onReply} />);
     rows.set(index, row);
   }
   return rows;
@@ -81,7 +122,7 @@ export function AnswerToggle() {
   if (!scope || !card) return null;
   const open = scope.mode === "open";
   return <button type="button" className="answer-toggle" aria-pressed={open}
-    aria-label={"Show comparison: " + card.answer.title} title={card.answer.title}
+    aria-label={(card.answer ? "Show comparison: " : "Show visual: ") + card.title} title={card.title}
     onClick={() => {
       if (card.folded) scope.update(card.id, { ...card, folded: false });
       scope.modeTo(open ? "hidden" : "open");
@@ -89,7 +130,7 @@ export function AnswerToggle() {
     <svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" fill="none" strokeWidth="2" aria-hidden>
       <path d="M2 3h7M2 8h12M2 13h5" />
     </svg>
-    <span>{card.answer.title}</span>
+    <span>{card.title}</span>
   </button>;
 }
 
@@ -159,72 +200,57 @@ function TerminalAnswer({ scope, card, terminal }: { scope: Scope; card: Card; t
   return <div ref={ref} className={"inline-answer-terminal" + (mode === "open" ? " is-open" : "")} onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget) && mode === "open") modeTo("hidden");
   }}>
-    <AnswerView card={card} scope={scope} terminal />
+    <AnswerView card={card} scope={scope} onReply={terminalReply(scope)} terminal />
   </div>;
 }
 
-const format = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 9 });
+// Chat's composer is not on screen here, so the answer goes out on its own.
+// Main refuses it while the agent works or the terminal prompt holds text.
+function terminalReply({ paneId, session, runtime }: Scope): Reply | undefined {
+  if (!runtime || IS_WINDOWS) return undefined;
+  return async text => {
+    const target = { paneId, runtime, sessionId: session ?? null };
+    const { identity, refusal, state } = await window.spark.paneChat.read(target);
+    if (!identity || refusal || state !== "idle") return refusal ?? "Wait for the agent to finish, then choose again.";
+    return window.spark.paneChat.act({ ...target, identity, kind: "send", text });
+  };
+}
 
-function AnswerView({ card, scope, terminal }: { card: Card; scope: Scope; terminal?: boolean }) {
+function CloseGlyph() {
+  return <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.6" fill="none" aria-hidden><path d="M4 4l8 8m0-8-8 8" /></svg>;
+}
+
+function AnswerView({ card, scope, terminal, onReply }: { card: Card; scope: Scope; terminal?: boolean; onReply?: Reply }) {
   const update = (next: Card | null) => scope.update(card.id, next);
-  const { answer, column, quantities, folded } = card;
-  const values = answer.rows.map(row => quantities
-    ? row.values.reduce((total, value, i) => total + value * quantities[i], 0)
-    : row.values[column]);
-  const low = Math.min(0, ...values);
-  const high = Math.max(0, ...values);
-  const span = high - low || 1;
+  const dismiss = () => {
+    if (card.visual) void window.spark.chatVisuals.remove(card.visual.id).catch(() => undefined);
+    update(null);
+  };
+  const { answer, visual, title, folded } = card;
+  if (!answer) return visual ? <div className="chat-visual-slot" onKeyDown={event => {
+    event.stopPropagation();
+    if (event.key === "Escape" && terminal) scope.modeTo("hidden");
+  }}>
+    <Suspense fallback={null}>
+      <ChatVisualView visual={visual} chatId={scope.paneId} onReply={onReply}
+        actions={<button type="button" className="chat-visual-action" aria-label="Remove visual" title="Remove from this chat" onClick={dismiss}><CloseGlyph /></button>} />
+    </Suspense>
+  </div> : null;
   return <section className="inline-answer"
-    aria-label={answer.title} onKeyDown={event => {
+    aria-label={title} onKeyDown={event => {
       event.stopPropagation();
       if (event.key === "Escape") update(null);
     }}>
     <header>
       <button type="button" aria-expanded={!folded} onClick={() => terminal ? scope.modeTo("hidden") : update({ ...card, folded: !folded })}>
-        <strong>{answer.title}</strong>
+        <strong>{title}</strong>
         <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" fill="none" aria-hidden>
           <path d={folded ? "M4 6l4 4 4-4" : "M4 10l4-4 4 4"} />
         </svg>
       </button>
-      {quantities && !folded && <button type="button" onClick={() => update({ ...card, quantities: answer.quantities })}>Reset</button>}
-      <button type="button" aria-label="Dismiss answer" title="Close comparison" onClick={() => update(null)}>
-        <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.6" fill="none" aria-hidden><path d="M4 4l8 8m0-8-8 8" /></svg>
-      </button>
+      {card.quantities && !folded && <button type="button" onClick={() => update({ ...card, quantities: answer.quantities })}>Reset</button>}
+      <button type="button" aria-label="Dismiss answer" title="Close comparison" onClick={dismiss}><CloseGlyph /></button>
     </header>
-    {!folded && <div className="inline-answer-content">
-      <div className="inline-answer-controls">
-        {answer.columns.map((name, i) => quantities
-          ? <label key={name}>{name}
-              <input type="number" min={0} max={1000000} step={1} value={quantities[i]}
-                onFocus={event => event.target.select()}
-                onChange={event => {
-                  const n = Math.round(Math.max(0, Math.min(1e6, Number(event.target.value))));
-                  update({ ...card, quantities: quantities.map((old, j) => i === j ? n : old) });
-                }} />
-            </label>
-          : <button key={name} type="button" aria-pressed={i === column}
-              onClick={() => update({ ...card, column: i })}>{name}</button>)}
-      </div>
-      <div className="inline-answer-chart" aria-live="polite">
-        {answer.rows.map(({ label, values: rates }, i) => <div key={i} title={quantities
-          ? answer.columns.map((name, j) => name + " × " + format.format(rates[j])).join(" · ") : undefined}>
-          <span>{label}</span>
-          <div aria-hidden className="inline-answer-track"><i style={{
-            left: (Math.min(0, values[i]) - low) / span * 100 + "%",
-            width: Math.abs(values[i]) / span * 100 + "%",
-          }} /></div>
-          <b>{format.format(values[i])} {answer.unit}</b>
-        </div>)}
-      </div>
-      {quantities && <details>
-        <summary>Unit rates</summary>
-        <table>
-          <thead><tr><th />{answer.columns.map(name => <th key={name}>{name}</th>)}</tr></thead>
-          <tbody>{answer.rows.map(({ label, values: rates }, i) =>
-            <tr key={i}><th scope="row">{label}</th>{rates.map((rate, j) =>
-              <td key={j}>{format.format(rate)}</td>)}</tr>)}</tbody>
-        </table>
-      </details>}
-    </div>}
+    {!folded && <NumbersCard answer={answer} state={card} onState={next => update({ ...card, ...next })} />}
   </section>;
 }

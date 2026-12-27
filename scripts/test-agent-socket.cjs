@@ -1064,6 +1064,18 @@ async function main() {
         placeless.result?.reason === "not_in_codara_terminal",
       JSON.stringify(placeless).slice(0, 180),
     );
+    const badCard = await rpc(handshake, "agent.present", { type: "pie", title: "Share", columns: ["a"], rows: [], callerPid: 1 });
+    check(
+      "agent.present names the field to fix",
+      badCard.error?.code === -32602 && /rows of a pie chart needs 2 to 8 entries/.test(badCard.error?.message ?? ""),
+      JSON.stringify(badCard).slice(0, 180),
+    );
+    const homeless = await rpc(handshake, "agent.present", { type: "diagram", title: "Flow", mermaid: "flowchart LR", callerPid: 1 });
+    check(
+      "agent.present outside a Codara pane asks for a text answer",
+      homeless.result?.sent === false && /text answer/.test(homeless.result?.note ?? ""),
+      JSON.stringify(homeless).slice(0, 180),
+    );
     // A share offer only ever names a page in a folder the app may read, and
     // a refusal is an answer for the agent, not an error.
     const shareDir = fs.mkdtempSync(path.join(os.tmpdir(), "cora-share-offer-"));

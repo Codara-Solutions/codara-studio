@@ -1,0 +1,320 @@
+#!/usr/bin/env node
+// The structured Chat's rules without React: the client that keeps a chat
+// current, turns and their folds, drafts, the command menu and MCP forms.
+"use strict";
+
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const esbuild = require("esbuild");
+
+const root = path.resolve(__dirname, "..");
+const stored = new Map();
+globalThis.localStorage = {
+  getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key),
+};
+
+async function load() {
+  const { outputFiles } = await esbuild.build({
+    stdin: { resolveDir: path.join(root, "src/renderer/src/components/chat-engine"), loader: "ts", contents: `
+      export * from "./chatClient"; export * from "./turns"; export * from "./composerDraft";
+      export * from "./commandMenu"; export * from "./formSchema"; export { nextPinned } from "./useStickToBottom";` },
+    bundle: true, write: false, platform: "node", format: "cjs", alias: { "@shared": path.join(root, "src/shared") }, external: ["react"],
+  });
+  const module = { exports: {} };
+  new Function("module", "exports", "require", outputFiles[0].text)(module, module.exports, require);
+  return module.exports;
+}
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+const caps = { images: true, files: true, steer: true, fork: false, rewind: false, compact: true, fastMode: true, modelChange: true, effortChange: true, permissionModes: [], mcpApps: false };
+const snapshot = (patch = {}) => ({
+  id: "c", runtime: "claude", cwd: "/w", paneId: "p", nativeSessionId: "n", seq: 0, state: "idle", turnId: null, capabilities: caps,
+  settings: { model: "a" }, models: [], usage: {}, items: [], requests: [], queue: [], earlier: false, ...patch,
+});
+const said = (id, text = "", rest = {}) => ({ id, type: "assistant", turnId: "t", at: 1, text, streaming: false, ...rest });
+const asked = (id, rest = {}) => ({ id, type: "user", turnId: "t", at: 1, text: id, delivery: "accepted", ...rest });
+const tool = (id, kind = "command", rest = {}) => ({ id, type: "tool", kind, turnId: "t", at: 1, title: "Run", detail: id, status: "done", ...rest });
+
+async function main() {
+  const lib = await load();
+  const tests = [];
+  const test = (name, run) => tests.push([name, run]);
+
+  function rig(patch = {}) {
+    const state = { listener: null, calls: [], returned: [], errors: [], frames: [], live: snapshot() };
+    const api = {
+      onEvent(listener) { state.listener = listener; return () => { state.listener = null; }; },
+      open: async request => { state.calls.push(["open", request]); return { ok: true, value: state.live }; },
+      snapshot: async id => { state.calls.push(["snapshot", id]); return state.live; },
+      forPane: async () => null, close: async () => ({ ok: true }),
+      send: async (...args) => { state.calls.push(["send", ...args]); return { ok: true, value: { delivery: "accepted" } }; },
+      configure: async () => ({ ok: true }), ...patch,
+    };
+    const client = new lib.ChatClient(api, {
+      key: "k" + Math.random(), schedule: run => state.frames.push(run),
+      onReturned: (id, input, error) => state.returned.push([input, error]), onError: error => state.errors.push(error),
+    });
+    const emit = (seq, event) => state.listener({ id: "c", seq, event });
+    const frame = () => { for (const run of state.frames.splice(0)) run(); };
+    return { client, state, api, emit, frame, items: () => client.getView().snapshot.items };
+  }
+  const request = { runtime: "claude", cwd: "/w", paneId: "p" };
+
+  test("events that beat the open reply are applied after it", async () => {
+    let answer;
+    const { client, emit, frame, items } = rig({ open: () => new Promise(resolve => { answer = resolve; }) });
+    const opening = client.open(null, request);
+    await settle();
+    emit(1, { type: "item", item: said("old") });
+    emit(2, { type: "item", item: said("new") });
+    answer({ ok: true, value: snapshot({ seq: 1, items: [said("old")] }) });
+    await opening;
+    frame();
+    assert.deepEqual(items().map(item => item.id), ["old", "new"]);
+  });
+
+  test("a burst of deltas is one update, and a repeated event is ignored", async () => {
+    const { client, emit, frame, items } = rig();
+    await client.open(null, request);
+    let updates = 0;
+    client.subscribe(() => updates++);
+    emit(1, { type: "item", item: said("a", "", { streaming: true }) });
+    for (let seq = 2; seq < 50; seq++) emit(seq, { type: "delta", itemId: "a", text: "x" });
+    emit(5, { type: "delta", itemId: "a", text: "LATE" });
+    frame();
+    assert.equal(items()[0].text, "x".repeat(48));
+    assert.equal(updates, 1);
+  });
+
+  test("a gap reloads the snapshot, keeps later events and the older pages already read", async () => {
+    const { client, state, emit, frame, items } = rig();
+    state.live = snapshot({ items: [said("b")], earlier: true });
+    await client.open(null, request);
+    state.live = { ...state.live };
+    client.api.earlier = async () => ({ ok: true, value: { items: [said("a")], earlier: false } });
+    await client.loadEarlier();
+    state.live = snapshot({ seq: 4, earlier: true, items: [said("b"), said("c")] });
+    emit(1, { type: "item", item: said("lost") });
+    emit(5, { type: "item", item: said("d") });
+    frame();
+    await settle();
+    assert.deepEqual(items().map(item => item.id), ["a", "b", "c", "d"]);
+    assert.equal(client.getView().snapshot.seq, 5);
+    assert.equal(client.getView().snapshot.earlier, false);
+  });
+
+  test("a message written while the agent starts goes out once it is ready", async () => {
+    let answer;
+    const { client, state } = rig({ open: () => new Promise(resolve => { answer = resolve; }) });
+    const opening = client.open(null, request);
+    await settle();
+    client.send({ text: "hello" });
+    assert.equal(client.getView().pending[0].status, "held");
+    answer({ ok: true, value: snapshot() });
+    await opening;
+    await settle();
+    assert.equal(state.calls.filter(call => call[0] === "send").length, 1);
+    assert.equal(client.getView().pending.length, 0);
+  });
+
+  test("a refused or thrown send returns its text and images", async () => {
+    const input = { text: "hello", images: [{ name: "a.png", mime: "image/png", bytes: new Uint8Array(3) }] };
+    for (const send of [async () => ({ ok: false, error: "No" }), async () => { throw new Error("No"); }]) {
+      const { client, state } = rig({ send });
+      await client.open(null, request);
+      client.send(input);
+      await settle();
+      assert.deepEqual(state.returned, [[input, "No"]]);
+      assert.equal(client.getView().pending.length, 0);
+    }
+  });
+
+  test("an uncertain send stays visible and is never sent again by itself", async () => {
+    let sends = 0;
+    const { client, emit, frame } = rig({ send: async () => { sends++; return { ok: true, value: { delivery: "uncertain" } }; } });
+    await client.open(null, request);
+    client.send({ text: "deploy" });
+    await settle();
+    emit(1, { type: "patch", patch: { state: "working" } });
+    emit(2, { type: "patch", patch: { state: "idle" } });
+    frame();
+    await settle();
+    assert.equal(client.getView().pending[0].status, "uncertain");
+    assert.equal(sends, 1);
+  });
+
+  test("a refused setting goes back, an accepted one stays before its event", async () => {
+    let ok = false;
+    const { client, state } = rig({ configure: async () => ok ? { ok: true } : { ok: false, error: "Not now" } });
+    await client.open(null, request);
+    const change = client.configure({ model: "b" });
+    assert.equal(client.getView().settings.model, "b");
+    await change;
+    assert.equal(client.getView().settings.model, "a");
+    assert.deepEqual(state.errors, ["Not now"]);
+    ok = true;
+    await client.configure({ model: "b" });
+    assert.equal(client.getView().settings.model, "b");
+  });
+
+  test("two mounts of one pane share one open", async () => {
+    let opens = 0;
+    const api = { onEvent: () => () => {}, forPane: async () => null, open: async () => { opens++; await settle(); return { ok: true, value: snapshot() }; } };
+    const options = { key: "same", onReturned() {} };
+    await Promise.all([new lib.ChatClient(api, options).open(null, request), new lib.ChatClient(api, options).open(null, request)]);
+    assert.equal(opens, 1);
+  });
+
+  test("stopping the view hands back a message that never left", async () => {
+    const { client, state } = rig({ open: () => new Promise(() => {}) });
+    void client.open(null, request);
+    client.send({ text: "later" });
+    client.stop();
+    assert.equal(state.returned[0][0].text, "later");
+  });
+
+  const base = { active: false, outcomes: {} };
+
+  test("a finished turn keeps the answer and folds the work; a failed one stays open", () => {
+    const items = [asked("u"), said("n", "Looking"), tool("x"), tool("y", "command", { status: "error" }), said("a", "Done")];
+    const [turn] = lib.createTimeline()({ ...base, items });
+    assert.deepEqual(turn.kept.map(block => block.key), ["a"]);
+    assert.equal(turn.failures, 1);
+    assert.equal(turn.blocks.length, 3);
+    for (const outcome of ["error", "stopped"]) {
+      const [open] = lib.createTimeline()({ ...base, items, outcomes: { t: outcome } });
+      assert.equal(open.kept, null);
+    }
+    assert.equal(lib.createTimeline()({ ...base, items, active: true })[0].kept, null);
+  });
+
+  test("a delta keeps every other turn and block object", () => {
+    const derive = lib.createTimeline();
+    const items = [asked("u1"), tool("x"), said("a1", "One"), asked("u2"), tool("y"), said("a2", "Two")];
+    const before = derive({ ...base, active: true, items });
+    const after = derive({ ...base, active: true, items: [...items.slice(0, -1), { ...items[5], text: "Two and" }] });
+    assert.equal(after[0], before[0]);
+    assert.notEqual(after[1], before[1]);
+    assert.equal(after[1].blocks[0], before[1].blocks[0]);
+    assert.notEqual(after[1].blocks[1], before[1].blocks[1]);
+  });
+
+  test("subagent work nests under its agent, even after the next message", () => {
+    const [first, second] = lib.createTimeline()({ ...base, items: [
+      asked("u"), tool("agent", "subagent"), tool("agent2", "subagent"), asked("v"), { ...tool("child", "read"), parentId: "agent" }, said("a", "Hi")] });
+    assert.equal(first.blocks.length, 1);
+    assert.deepEqual(first.blocks[0].agents.map(agent => agent.children.length), [1, 0]);
+    assert.deepEqual(second.blocks.map(block => block.key), ["a"]);
+  });
+
+  test("a steered message stays inside its turn", () => {
+    assert.equal(lib.createTimeline()({ ...base, items: [asked("u"), asked("s", { steered: true }), said("a", "x")] }).length, 1);
+  });
+
+  test("work summaries say what happened", () => {
+    const say = items => lib.summarizeWork(items);
+    assert.equal(say([tool("a"), tool("b"), tool("x.ts", "read")]), "Ran 2 commands, read 1 file");
+    assert.equal(say([tool("a.ts", "edit", { status: "declined" })]), "Tried to change 1 file");
+    assert.equal(say([tool("a.ts", "edit"), tool("a.ts", "edit")]), "Changed 1 file");
+    assert.equal(say([tool("a"), tool("b", "read"), tool("c", "search"), tool("d", "web"), tool("e", "web")]), "Ran 1 command, read 1 file, searched code, performed 2 other actions");
+  });
+
+  test("diffs lose Git headers, count lines and merge edits of one file", () => {
+    const diff = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1,2 @@\n-x\n+y\n+z";
+    const [file] = lib.recordedFiles([{ path: "a", kind: "update", diff }, { path: "a", kind: "update", diff: "@@ -9 +9 @@\n+w" }]);
+    assert.ok(file.patch.startsWith("@@ -1"));
+    assert.deepEqual([file.added, file.removed], [3, 1]);
+    const [moved] = lib.recordedFiles([{ path: "a", kind: "move", movedTo: "b" }]);
+    assert.deepEqual([moved.path, moved.previousPath, moved.added], ["b", "a", undefined]);
+  });
+
+  test("command output drops colours, links and redrawn lines", () => {
+    assert.equal(lib.plainOutput("\u001b[32mok\u001b[0m\r\n 10%\r 50%\r100%\n\u001b]8;;http://x\u0007link\u001b]8;;\u0007"), "ok\n100%\nlink");
+  });
+
+  test("a draft survives a reload and seeds only once", () => {
+    lib.seedDraft("pane", "Start here");
+    assert.equal(lib.readDraft("pane").text, "Start here");
+    lib.writeDraft("pane", lib.EMPTY_DRAFT);
+    lib.seedDraft("pane", "Start here");
+    assert.equal(lib.readDraft("pane").text, "");
+    lib.writeDraft("other", { text: "kept", pictures: [], files: ["/a"] });
+    assert.deepEqual(JSON.parse(stored.get("codara:chat-draft:other")), { text: "kept", files: ["/a"] });
+  });
+
+  test("a returned message goes in front of what was typed since", async () => {
+    const draft = { text: "first", pictures: [{ id: "1", name: "a.png", mime: "image/png", blob: new Blob([new Uint8Array([1, 2])]) }], files: ["/w/n.pdf"], skill: { name: "s" } };
+    const back = lib.inputDraft(await lib.draftInput(draft, "/w", true));
+    const merged = lib.mergeDraft(back, { text: "second", pictures: [], files: [] });
+    assert.equal(merged.text, "first\n\nsecond");
+    assert.equal(merged.pictures[0].blob.size, 2);
+    assert.deepEqual([merged.files, merged.skill], [["/w/n.pdf"], { name: "s" }]);
+  });
+
+  test("a sent picture is read back from its data URL", () => {
+    assert.deepEqual([...lib.dataUrlBytes("data:image/png;base64,AQL/")], [1, 2, 255]);
+    assert.equal(lib.dataUrlBytes("https://example.com/a.png"), null);
+    assert.equal(lib.dataUrlBytes(undefined), null);
+  });
+
+  test("mentions become absolute paths, and paths stay text for an agent without files", async () => {
+    assert.deepEqual(lib.mentionedFiles('see @src/a.ts, @"docs/my notes.md" and @alice or me@x.io', "/w"), ["/w/src/a.ts", "/w/docs/my notes.md"]);
+    const input = await lib.draftInput({ text: "read", pictures: [], files: ["/w/my file"] }, "/w", false);
+    assert.deepEqual(input, { text: 'read\n\n@"/w/my file"' });
+  });
+
+  test("too many or too large pictures are refused with a reason", () => {
+    const file = (type, size) => ({ name: "x", type, size });
+    assert.equal(lib.addPictures(lib.EMPTY_DRAFT, [file("image/png", 9e6)]).draft.pictures.length, 0);
+    const many = lib.addPictures(lib.EMPTY_DRAFT, Array.from({ length: 14 }, () => file("image/png", 1)));
+    assert.equal(many.draft.pictures.length, 12);
+    assert.match(many.error, /12/);
+  });
+
+  test("the command menu opens on commands, skills and files, not on prose", () => {
+    const kind = text => lib.findTrigger(text, text.length)?.kind ?? null;
+    assert.deepEqual(["/", "/rev", "$no", "use $no", "see @src", "and/or", "/usr/bin", "a@b"].map(kind),
+      ["command", "command", "skill", "skill", "file", null, null, null]);
+    const context = { snapshot: snapshot({ commands: [{ name: "model", kind: "command" }, { name: "my-review", kind: "command" }, { name: "review", kind: "skill" }] }), cwd: "/w", files: null };
+    const names = query => lib.menuItems({ kind: "command", query, start: 0, end: 0 }, context).map(item => item.label);
+    assert.deepEqual(names("rev"), ["$review", "/my-review"]);
+    assert.deepEqual(lib.menuItems({ kind: "skill", query: "", start: 0, end: 0 }, context).map(item => item.label), ["$review"]);
+  });
+
+  test("an MCP form reads its schema, checks answers and sends typed values", () => {
+    const fields = lib.formFields({ type: "object", required: ["name", "tags"], properties: {
+      name: { type: "string", minLength: 2 }, mail: { type: "string", format: "email" }, count: { type: "integer", minimum: 1 }, on: { type: "boolean" },
+      size: { oneOf: [{ const: "s", title: "Small" }] }, tags: { type: "array", items: { enum: ["a", "b"] }, minItems: 1 }, deep: { type: "object" } } });
+    assert.deepEqual(fields.map(field => field.kind), ["text", "text", "number", "boolean", "choice", "choices", "json"]);
+    const values = lib.initialValues(fields);
+    const bad = lib.readForm(fields, { ...values, name: "x", mail: "no", count: "1.5", deep: "{" });
+    assert.deepEqual(Object.keys(bad.errors), ["name", "mail", "count", "tags", "deep"]);
+    const good = lib.readForm(fields, { ...values, name: "xy", count: "3", tags: ["b"], deep: '{"a":1}' });
+    assert.deepEqual(good, { errors: {}, content: { name: "xy", count: 3, on: false, tags: ["b"], deep: { a: 1 } } });
+    assert.deepEqual(lib.formFields(undefined), []);
+  });
+
+  test("the timeline follows the end until the reader scrolls up", () => {
+    const at = (top, height = 1000) => ({ top, height, view: 200 });
+    assert.equal(lib.nextPinned(true, at(800), at(700)), false);
+    assert.equal(lib.nextPinned(false, at(700), at(720)), false);
+    assert.equal(lib.nextPinned(false, at(700), at(780)), true);
+    assert.equal(lib.nextPinned(true, at(800), at(780, 990)), true);
+  });
+
+  for (const [name, run] of tests) {
+    try {
+      await run();
+      console.log("ok " + name);
+    } catch (error) {
+      console.error("FAILED " + name);
+      console.error(error);
+      process.exitCode = 1;
+    }
+  }
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

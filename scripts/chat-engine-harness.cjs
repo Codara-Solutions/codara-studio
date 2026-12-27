@@ -1,0 +1,156 @@
+// The real EngineChat in headless Chromium, against a scripted chat engine.
+// Used by test-chat-engine-browser.cjs.
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+const esbuild = require("esbuild");
+
+const root = path.resolve(__dirname, "..");
+const chatDir = path.join(root, "src/renderer/src/components/chat-engine");
+const visualView = path.join(root, "src/renderer/src/components/chat-visuals/ChatVisualView.tsx");
+
+const PAGE = `
+  import React from "react";
+  import { createRoot } from "react-dom/client";
+  import { applyChatEvent } from "@shared/chat-engine";
+  import EngineChat from "${chatDir}/EngineChat";
+
+  const listeners = new Set();
+  const cwd = "/work/atlas";
+  const now = Date.now();
+  const engine = window.engine = {
+    calls: [], replies: {}, openResult: null, chat: null, earlierPages: [],
+    base(patch = {}) {
+      return {
+        id: "chat-1", runtime: "claude", cwd, paneId: "pane-1", nativeSessionId: "session-1", seq: 0, state: "idle", turnId: null,
+        capabilities: { images: true, files: true, steer: true, fork: true, rewind: true, compact: true, fastMode: true, modelChange: true, effortChange: true, mcpApps: false,
+          permissionModes: [
+            { id: "ask", label: "Ask first", description: "Asks before it edits files or runs commands" },
+            { id: "edits", label: "Accept edits", description: "Edits files freely and asks before commands" },
+            { id: "plan", label: "Plan", description: "Reads and plans, and changes nothing" },
+            { id: "bypass", label: "Bypass permissions", description: "Runs everything without asking", dangerous: true },
+          ] },
+        settings: { model: "large", effort: "high", fastMode: false, permissionMode: "ask" },
+        models: [
+          { id: "large", label: "Large 5", description: "Most capable, for hard problems", efforts: ["low", "medium", "high", "max"].map(id => ({ id, label: id[0].toUpperCase() + id.slice(1) })), defaultEffort: "medium", fastMode: true, images: true, isDefault: true },
+          { id: "medium", label: "Medium 5", description: "Fast and capable for everyday work", efforts: ["low", "medium", "high"].map(id => ({ id, label: id[0].toUpperCase() + id.slice(1) })), defaultEffort: "medium", images: true },
+          { id: "small", label: "Small 4.5", description: "Quickest, for simple tasks", efforts: [], images: false },
+        ],
+        commands: [
+          { name: "review", kind: "command", description: "Review the current changes", hint: "[branch]", scope: "project" },
+          { name: "security-review", kind: "command", description: "Look for security problems in the diff" },
+          { name: "release-notes", kind: "skill", description: "Write release notes from merged pull requests", scope: "user", path: "/skills/release-notes" },
+          { name: "impeccable", kind: "skill", description: "Design and refine interfaces", scope: "user" },
+        ],
+        usage: { contextTokens: 68400, contextWindow: 200000, limits: [{ label: "5 hour limit", usedPercent: 41, resetsAt: now + 2.4 * 3600e3 }, { label: "Weekly limit", usedPercent: engine.tight ?? 63, resetsAt: now + 3 * 86400e3 }] },
+        items: [], requests: [], queue: [], earlier: false, ...patch,
+      };
+    },
+    set(patch) { engine.chat = engine.base(patch); },
+    emit(event, skip = false) {
+      engine.chat = applyChatEvent(engine.chat, { id: engine.chat.id, seq: engine.chat.seq + 1, event });
+      if (!skip) for (const listener of listeners) listener({ id: engine.chat.id, seq: engine.chat.seq, event });
+    },
+  };
+  const call = (name, fallback) => async (...args) => {
+    engine.calls.push([name, ...args]);
+    const reply = engine.replies[name];
+    return typeof reply === "function" ? reply(...args) : reply ?? fallback?.(...args) ?? { ok: true, value: undefined };
+  };
+  window.spark = {
+    chatEngine: {
+      open: call("open", async () => { engine.chat ??= engine.base(); return { ok: true, value: engine.chat }; }),
+      snapshot: async id => { engine.calls.push(["snapshot", id]); return engine.chat?.id === id ? engine.chat : null; },
+      forPane: async () => engine.live ? engine.chat : null,
+      earlier: call("earlier", async () => ({ ok: true, value: engine.earlierPages.shift() ?? { items: [], earlier: false } })),
+      send: call("send", async (id, input, { clientId }) => {
+        const images = input.images?.map((image, i) => ({ id: "i" + i, name: image.name, mime: image.mime, url: URL.createObjectURL(new Blob([image.bytes], { type: image.mime })) }));
+        if (engine.chat.state === "working") {
+          engine.emit({ type: "patch", patch: { queue: [...engine.chat.queue, { id: "q" + clientId, text: input.text, imageCount: images?.length ?? 0, at: Date.now() }] } });
+          return { ok: true, value: { delivery: "queued" } };
+        }
+        engine.emit({ type: "item", item: { id: "user:" + clientId, type: "user", turnId: null, at: Date.now(), text: input.text, images, files: input.files, delivery: "accepted", clientId } });
+        return { ok: true, value: { delivery: "accepted" } };
+      }),
+      unqueue: call("unqueue", async (id, queued) => {
+        const item = engine.chat.queue.find(entry => entry.id === queued);
+        engine.emit({ type: "patch", patch: { queue: engine.chat.queue.filter(entry => entry !== item) } });
+        return { ok: true, value: { text: item.text } };
+      }),
+      stop: call("stop"), respond: call("respond"), configure: call("configure", async (id, settings) => {
+        engine.emit({ type: "patch", patch: { settings: { ...engine.chat.settings, ...settings } } });
+        return { ok: true, value: undefined };
+      }), compact: call("compact"),
+      rewind: call("rewind", async (id, item) => ({ ok: true, value: { text: engine.chat.items.find(entry => entry.id === item).text } })),
+      fork: call("fork", async () => ({ ok: true, value: { nativeSessionId: "forked" } })), close: call("close"),
+      onEvent: listener => { listeners.add(listener); return () => listeners.delete(listener); },
+    },
+    fs: {
+      listFiles: async () => ({ files: ["src/app.ts", "src/server/router.ts", "src/server/session.ts", "README.md", "docs/routing notes.md"].map(file => ({ path: cwd + "/" + file })), truncated: false }),
+      getPathForFile: file => file.name === "notes.pdf" ? "/work/notes.pdf" : "",
+      readText: async () => ({ text: "" }), exists: async () => ({ exists: false }),
+    },
+    clipboard: { writeText: async text => { engine.copied = text; } },
+    openExternal: async url => { engine.calls.push(["openExternal", url]); },
+    preferences: { load: async () => ({}), onChanged: () => () => {} },
+  };
+  let mount = null;
+  window.opened = [];
+  let props;
+  const render = () => mount.render(<React.StrictMode><EngineChat {...props} /></React.StrictMode>);
+  window.show = (patch = {}) => {
+    mount?.unmount();
+    mount = createRoot(document.getElementById("pane"));
+    props = { chatId: null, opening: { runtime: "claude", cwd, paneId: "pane-1" }, visible: true, active: true, draftKey: "pane-1",
+      onOpened: snapshot => window.opened.push(snapshot.id), onOpenInTerminal: () => engine.calls.push(["terminal"]), onForked: id => engine.calls.push(["forked", id]), ...patch };
+    render();
+  };
+  window.update = patch => { props = { ...props, ...patch }; render(); };
+  window.hide = () => { mount?.unmount(); mount = null; };
+`;
+
+async function bundle() {
+  const { outputFiles } = await esbuild.build({
+    stdin: { loader: "tsx", resolveDir: root, contents: PAGE },
+    outdir: "out", bundle: true, write: false, jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
+    alias: { "@shared": path.join(root, "src/shared") }, external: ["mermaid"],
+    loader: { ".svg": "dataurl", ".png": "dataurl", ".woff2": "dataurl", ".woff": "dataurl" }, logLevel: "error",
+    plugins: [{
+      name: "visual-stand-in",
+      setup(build) {
+        build.onResolve({ filter: /chat-visuals\/ChatVisualView$/ }, args =>
+          // The stand-in serves only until the drawn cards are in the tree.
+          fs.existsSync(visualView) && !process.env.CODARA_CHAT_PLAIN_VISUALS ? { path: visualView } : { path: args.path, namespace: "visual" });
+        build.onLoad({ filter: /.*/, namespace: "visual" }, () => ({
+          loader: "tsx", resolveDir: root,
+          contents: `export default ({ visual, onReply }) => <button style={{ padding: 40, width: "100%", background: "var(--panel)", borderRadius: 12 }} onClick={() => onReply("Picked from " + visual.title)}>{visual.title}</button>;`,
+        }));
+      },
+    }],
+  });
+  const text = suffix => outputFiles.filter(file => file.path.endsWith(suffix)).map(file => file.text).join("\n");
+  const fonts = await esbuild.build({
+    stdin: { loader: "js", resolveDir: root, contents: `
+      import "@fontsource/inter/400.css"; import "@fontsource/inter/500.css"; import "@fontsource/inter/600.css";
+      import "@fontsource/jetbrains-mono/400.css"; import "./src/renderer/src/styles.css";` },
+    outdir: "out", bundle: true, write: false, loader: { ".woff2": "dataurl", ".woff": "dataurl", ".png": "dataurl", ".svg": "dataurl" }, logLevel: "error",
+  });
+  return { script: text(".js"), css: fonts.outputFiles.filter(file => file.path.endsWith(".css")).map(file => file.text).join("\n") + "\n" + text(".css") };
+}
+
+async function openPage(browser, built, { width = 960, height = 720, theme = "codara-graphite", mode = "dark", reducedMotion = "no-preference" } = {}) {
+  const context = await browser.newContext({ viewport: { width, height }, reducedMotion });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", error => errors.push(String(error)));
+  page.on("console", entry => { if (entry.type() === "error") errors.push(entry.text()); });
+  await page.route("https://chat.test/", route => route.fulfill({ contentType: "text/html", body:
+    `<!doctype html><html data-theme="${theme}" data-theme-mode="${mode}" data-glass="off"><body style="margin:0"><div id="pane" style="position:fixed;inset:0"></div></body></html>` }));
+  await page.goto("https://chat.test/");
+  await page.addStyleTag({ content: built.css });
+  await page.addScriptTag({ content: built.script });
+  return { page, errors, close: () => context.close() };
+}
+
+module.exports = { bundle, openPage };

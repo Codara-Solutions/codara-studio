@@ -21,6 +21,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { chatsMidTurn, closeAllChats } from "./chat-engine/ipc";
 import { broadcastGitRemoteUpdated, registerIpc, setTrayHook } from "./ipc";
 import { isTrustedOnSender, registerTrustedMainWindow } from "./main-window-trust";
 import { onMainWebContentsDestroyed } from "./main-window-teardown";
@@ -2170,7 +2171,7 @@ let quitWithLiveWorkConfirmed = false;
 function currentLiveWork(): LiveWork {
   return collectLiveWork(
     runStoreMod?.liveWorkForQuit(),
-    terminalAgentsMidTurn(),
+    [...terminalAgentsMidTurn(), ...chatsMidTurn()],
     busyTools().map((tool) => AGENT_CLI_LABELS[tool as keyof typeof AGENT_CLI_LABELS] ?? tool),
   );
 }
@@ -2341,6 +2342,8 @@ app.on("before-quit", (event) => {
       // Start saving before the agent drain and PTY teardown. Only wait
       // after both have had their chance to save within the quit budget.
       const scrollback = flushTerminalScrollback().catch(() => undefined);
+      // Beside the drains below, which together leave no room for a third wait.
+      const chats = closeAllChats(2_500).catch(() => undefined);
       // Drain orchestration-owned workers and all provider sessions before the
       // broad PTY sweep. This drain is single-flight and bounded (≤2s), leaving
       // room for graceful PTY teardown inside the 5s hard-exit fallback.
@@ -2356,6 +2359,7 @@ app.on("before-quit", (event) => {
       // session transcripts before any force-kill — fits comfortably inside
       // the 5s hard-exit fallback above. See disposeAllGraceful.
       await pty.disposeAllGraceful();
+      await chats;
       await import("./session-search/service")
         .then((m) => m.stopSessionSearch())
         .catch(() => undefined);
