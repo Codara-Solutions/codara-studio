@@ -6,8 +6,8 @@ import { delimiter, join } from "node:path";
 
 // Moving one session between Chat and Terminal in its pane, in the real app:
 // the terminal side is a real pty running a fake `claude` (a Node script the
-// process census sees as the real CLI), the chat side is a scripted engine put
-// in place of main's chatEngine channels, so the test owns its states. Each
+// process census sees as the real CLI), the chat side is the real engine with
+// its scripted driver in place of Claude's, so the test owns the turns. Each
 // open records whether any fake `claude` was still alive: it never may be.
 
 const SESSION_ID = "11111111-2222-4333-8444-555555555555";
@@ -16,9 +16,8 @@ const PANE = '[data-terminal-pane-id="p1"]';
 interface Fixture { root: string; home: string; workspace: string; launches: string; bin: string }
 interface Engine {
   calls: { name: string; args: unknown[]; claudeAlive: boolean }[];
-  chat: { state: string } | null;
-  refusal: string | null;
-  openError: string | null;
+  /** Agent processes the engine's driver has running. */
+  running: number;
 }
 
 test.skip(process.platform === "win32", "the fake CLI is a POSIX script");
@@ -29,6 +28,8 @@ async function prepare(structuredChat: boolean): Promise<Fixture> {
   const project = join(root, "claude", "projects", f.workspace.replace(/[^a-zA-Z0-9]/g, "-"));
   for (const dir of [f.home, f.workspace, f.bin, project]) await mkdir(dir, { recursive: true });
   await writeFile(join(project, `${SESSION_ID}.jsonl`), `${JSON.stringify({ type: "user", message: { role: "user", content: "hello" } })}\n`);
+  // Chat starts Claude only in a folder its own config says is trusted.
+  await writeFile(join(root, "claude", ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true, projects: { [f.workspace]: { hasTrustDialogAccepted: true } } }));
   await writeFile(join(f.bin, "claude"), `#!${process.execPath}
 require("node:fs").appendFileSync(${JSON.stringify(f.launches)}, JSON.stringify({ pid: process.pid, args: process.argv.slice(2) }) + "\\n");
 process.stdout.write("Claude Code v2.1.261\\r\\n\\u276f \\r\\n? for shortcuts\\r\\n");
@@ -43,7 +44,7 @@ setInterval(() => {}, 1 << 30);
   return f;
 }
 
-async function start(f: Fixture, seed: boolean): Promise<{ app: ElectronApplication; page: Page }> {
+async function start(f: Fixture, seed: boolean, inChat?: object): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await electron.launch({
     args: ["."],
     env: {
@@ -56,60 +57,42 @@ async function start(f: Fixture, seed: boolean): Promise<{ app: ElectronApplicat
   });
   const page = await app.firstWindow();
   await page.waitForLoadState("domcontentloaded");
-  await app.evaluate(async ({ ipcMain, webContents }, { launches, session }) => {
+  // An evaluation this early can be lost ("promise was garbage collected"); doing it again is harmless.
+  await expect(() => app.evaluate(({ app }, { launches, fakeDriver, claude }) => {
     const fs = process.getBuiltinModule("node:fs");
+    const { join } = process.getBuiltinModule("node:path");
+    const load = process.getBuiltinModule("node:module").createRequire(fakeDriver);
     const alive = () => {
       const lines = fs.existsSync(launches) ? fs.readFileSync(launches, "utf8").split("\n").filter(Boolean) : [];
       return lines.some((line) => { try { process.kill(JSON.parse(line).pid, 0); return true; } catch { return false; } });
     };
-    const state = { calls: [] as unknown[], chat: null as null | Record<string, unknown>, refusal: null as string | null, openError: null as string | null };
+    const fake = load(fakeDriver).createFakeDriver({ runtime: "claude", auto: ["open", "close", "configure", "stop"] });
+    const state = { fake, calls: [] as unknown[], openError: null as string | null };
     (globalThis as Record<string, unknown>).__engine = state;
-    let seq = 0;
-    const capabilities = {
-      images: false, files: false, steer: false, fork: false, rewind: false, compact: false, fastMode: false,
-      modelChange: false, effortChange: false, permissionModes: [], mcpApps: false,
-    };
-    const snapshot = () => state.chat && { ...state.chat, seq };
-    const answers: Record<string, (...args: never[]) => unknown> = {
-      open: (request: { nativeSessionId?: string; cwd: string }) => {
-        if (state.openError) return { ok: false, error: state.openError };
-        state.chat ??= {
-          id: "chat-1", runtime: "claude", paneId: "p1", cwd: request.cwd, nativeSessionId: request.nativeSessionId ?? session, title: null,
-          state: "idle", turnId: null, capabilities, settings: {}, models: [], usage: {}, items: [], requests: [], queue: [], earlier: false,
-        };
-        return { ok: true, value: snapshot() };
+    // The engine takes the driver object from this chunk, so its two entry
+    // points are swapped in place. Everything above the driver stays real.
+    const chunks = join(app.getAppPath(), "out", "main", "chunks");
+    const chunk = fs.readdirSync(chunks).find((name) => /exports\.claudeDriver\s*=/.test(fs.readFileSync(join(chunks, name), "utf8")));
+    if (!chunk) throw new Error("this build has no Claude driver");
+    Object.assign(load(join(chunks, chunk)).claudeDriver, {
+      unsupported: async () => state.openError,
+      open: async (context: { request: unknown; binary: string }) => {
+        if (context.binary !== claude) throw new Error("not the fake claude");
+        state.calls.push({ name: "open", args: [context.request], claudeAlive: alive() });
+        const session = await fake.driver.open(context);
+        const { close, stop } = session;
+        session.close = () => { state.calls.push({ name: "close", args: [], claudeAlive: alive() }); return close(); };
+        session.stop = () => { fake.last.end("turn-1", "stopped"); return stop(); };
+        return session;
       },
-      snapshot,
-      forPane: snapshot,
-      stop: () => {
-        if (state.chat) state.chat.state = "idle";
-        seq += 1;
-        for (const contents of webContents.getAllWebContents()) {
-          contents.send("chatEngine:event", { id: "chat-1", seq, event: { type: "patch", patch: { state: "idle" } } });
-        }
-        return { ok: true };
-      },
-      close: (_id: string, options?: { force?: boolean }) => {
-        if (state.refusal && !options?.force) return { ok: false, error: state.refusal };
-        const chat = state.chat;
-        state.chat = null;
-        return { ok: true, value: { runtime: "claude", nativeSessionId: chat?.nativeSessionId ?? null, cwd: chat?.cwd, settings: {} } };
-      },
-    };
-    for (const [name, answer] of Object.entries(answers)) {
-      ipcMain.removeHandler(`chatEngine:${name}`);
-      ipcMain.handle(`chatEngine:${name}`, (_event, ...args) => {
-        if (name === "open" || name === "close" || name === "stop") state.calls.push({ name, args, claudeAlive: alive() });
-        return (answer as (...values: unknown[]) => unknown)(...args);
-      });
-    }
-  }, { launches: f.launches, session: SESSION_ID });
+    });
+  }, { launches: f.launches, fakeDriver: join(process.cwd(), "scripts", "chat-engine-fake-driver.cjs"), claude: join(f.bin, "claude") })).toPass({ timeout: 15_000 });
   if (seed) {
-    await page.evaluate(({ cwd, sessionId }) => {
+    await page.evaluate(({ cwd, sessionId, inChat }) => {
       const agentSession = { runtime: "claude", sessionId, cwd, capturedAt: "2026-07-18T00:00:00.000Z", active: true };
-      const root = { kind: "leaf", paneId: "p1", cwd, agentSession };
+      const root = { kind: "leaf", paneId: "p1", cwd, ...(inChat ? { engineChat: { runtime: "claude", nativeSessionId: sessionId, cwd, ...inChat } } : { agentSession }) };
       sessionStorage.setItem("seed", JSON.stringify({ v: 6, activeId: "t1", tabs: [{ id: "t1", kind: "terminal", title: "terminals", activePaneId: "p1", root }] }));
-    }, { cwd: f.workspace, sessionId: SESSION_ID });
+    }, { cwd: f.workspace, sessionId: SESSION_ID, inChat });
     await page.addInitScript(() => {
       const saved = sessionStorage.getItem("seed");
       if (saved) localStorage.setItem("spark.tabs:ws-a", saved);
@@ -121,13 +104,19 @@ async function start(f: Fixture, seed: boolean): Promise<{ app: ElectronApplicat
   return { app, page };
 }
 
-const engine = (app: ElectronApplication): Promise<Engine> =>
-  app.evaluate(() => JSON.parse(JSON.stringify((globalThis as Record<string, unknown>).__engine)));
-const script = (app: ElectronApplication, patch: Partial<Omit<Engine, "chat">> & { state?: string }): Promise<void> =>
-  app.evaluate((_electron, { state, ...rest }) => {
-    const live = (globalThis as Record<string, unknown>).__engine as { chat: { state: string } | null };
-    Object.assign(live, rest);
-    if (state && live.chat) live.chat.state = state;
+const engine = (app: ElectronApplication): Promise<Engine> => app.evaluate(() => {
+  const { fake, calls } = (globalThis as Record<string, unknown>).__engine as { fake: { running(): number }; calls: Engine["calls"] };
+  return JSON.parse(JSON.stringify({ calls, running: fake.running() }));
+});
+const script = (app: ElectronApplication, patch: { turn?: "start" | "end"; background?: string[]; openError?: string | null }): Promise<void> =>
+  app.evaluate((_electron, { turn, background, openError }) => {
+    const live = (globalThis as Record<string, unknown>).__engine as {
+      fake: { last: { turn(id: string): void; end(id: string): void; background: { id: string; title: string }[] } }; openError: string | null;
+    };
+    if (openError !== undefined) live.openError = openError;
+    if (background) live.fake.last.background = background.map((title) => ({ id: title, title }));
+    if (turn === "start") live.fake.last.turn("turn-1");
+    if (turn === "end") live.fake.last.end("turn-1");
   }, patch);
 
 async function launches(f: Fixture, count: number): Promise<{ pid: number; args: string[] }[]> {
@@ -165,8 +154,8 @@ test("a session moves to Chat and back, with one owner at every step", async () 
     // Main needs a moment of evidence about a CLI that just appeared.
     await expect(async () => {
       if (await choice(page, "retry").count()) await choice(page, "retry").click();
-      else if (await bar(page).count() === 0 && (await engine(app)).chat === null) await press(page, "Open in Chat");
-      expect((await engine(app)).chat).not.toBeNull();
+      else if (await bar(page).count() === 0 && (await engine(app)).running === 0) await press(page, "Open in Chat");
+      expect((await engine(app)).running).toBe(1);
     }).toPass({ timeout: 45_000 });
     expect(alive(first.pid)).toBe(false);
     await expect(bar(page)).toHaveCount(0);
@@ -178,7 +167,8 @@ test("a session moves to Chat and back, with one owner at every step", async () 
     expect((await leaf(page)).agentSession).toBeFalsy();
 
     // A turn is running: nothing closes until the user says so.
-    await script(app, { state: "working" });
+    await page.locator(`${PANE} .ce-root textarea`).first().fill("unsent words");
+    await script(app, { turn: "start" });
     await press(page, "Open in Terminal");
     await expect(choice(page, "stop")).toBeVisible();
     await choice(page, "cancel").click();
@@ -186,14 +176,15 @@ test("a session moves to Chat and back, with one owner at every step", async () 
     expect((await engine(app)).calls.some((call) => call.name === "close")).toBe(false);
 
     // Background work: the engine's own words, then force.
-    await script(app, { state: "idle", refusal: "npm run dev is still running." });
+    await script(app, { turn: "end", background: ["npm run dev"] });
+    await expect(page.locator(`${PANE} .ce-root`)).toHaveAttribute("data-chat-state", "idle");
     await press(page, "Open in Terminal");
-    await expect(bar(page)).toContainText("npm run dev is still running.");
+    await expect(bar(page)).toContainText("Still running: npm run dev.");
     await launches(f, 1);
     await choice(page, "force").click();
     const [, second] = await launches(f, 2);
     expect(second.args).toEqual(expect.arrayContaining(["--resume", SESSION_ID]));
-    expect((await engine(app)).chat).toBeNull();
+    expect((await engine(app)).running).toBe(0);
     await expect(bar(page)).toHaveCount(0, { timeout: 20_000 });
     await expect(page.locator(`${PANE} .xterm`)).toHaveCount(1);
     await expect.poll(async () => (await leaf(page))?.engineChat ?? null).toBeNull();
@@ -225,8 +216,8 @@ test("Chat that cannot open offers the terminal back, and a chat survives a relo
     await script(app, { openError: null });
     await expect(async () => {
       if (await choice(page, "retry").count()) await choice(page, "retry").click();
-      else if (await bar(page).count() === 0 && (await engine(app)).chat === null) await press(page, "Open in Chat");
-      expect((await engine(app)).chat).not.toBeNull();
+      else if (await bar(page).count() === 0 && (await engine(app)).running === 0) await press(page, "Open in Chat");
+      expect((await engine(app)).running).toBe(1);
     }).toPass({ timeout: 45_000 });
     await expect.poll(async () => (await leaf(page))?.engineChat?.nativeSessionId).toBe(SESSION_ID);
     await page.reload();
@@ -238,6 +229,43 @@ test("Chat that cannot open offers the terminal back, and a chat survives a relo
     await expect(page.locator(`${PANE} .engine-chat-pane`)).toBeVisible({ timeout: 30_000 });
     await expect(page.locator(`${PANE} .xterm`)).toHaveCount(0);
     await launches(f, 2);
+  } finally {
+    await finish(app, f);
+  }
+});
+
+test("a session that asked first in Chat asks first at every start of its terminal", async () => {
+  test.setTimeout(150_000);
+  const f = await prepare(true);
+  let { app, page } = await start(f, true, { settings: { permissionMode: "acceptEdits" }, asksFirst: true });
+  const asksFirst = (args: string[]) => {
+    expect(args.join(" ")).toContain("--permission-mode acceptEdits");
+    expect(args).not.toContain("--dangerously-skip-permissions");
+    expect(args).toEqual(expect.arrayContaining(["--resume", SESSION_ID]));
+  };
+  try {
+    await expect(page.locator(`${PANE} .ce-root`)).toHaveAttribute("data-chat-state", "idle", { timeout: 30_000 });
+    await press(page, "Open in Terminal");
+    const [moved] = await launches(f, 1);
+    asksFirst(moved.args);
+    await expect(bar(page)).toHaveCount(0, { timeout: 20_000 });
+
+    const card = page.locator(`${PANE} [data-testid="pane-sleeping-card"]`);
+    await expect(async () => {
+      if (await card.count() === 0) await page.locator(PANE).getByRole("button", { name: "Sleep now" }).evaluate((button) => (button as HTMLElement).click());
+      await expect(card).toBeVisible({ timeout: 3_000 });
+    }).toPass({ timeout: 45_000 });
+    expect(alive(moved.pid)).toBe(false);
+    await card.getByTestId("pane-resume").click();
+    const [, woken] = await launches(f, 2);
+    asksFirst(woken.args);
+
+    await expect.poll(async () => (await leaf(page))?.agentPermission).toEqual({ runtime: "claude", mode: "acceptEdits", asksFirst: true });
+    await expect(page.locator(`${PANE} [title="Open in Chat"]`)).toBeAttached({ timeout: 30_000 });
+    await app.close();
+    ({ app, page } = await start(f, false));
+    const [, , relaunched] = await launches(f, 3);
+    asksFirst(relaunched.args);
   } finally {
     await finish(app, f);
   }

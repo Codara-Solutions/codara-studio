@@ -1421,6 +1421,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               machineAttachment={leaf.machineAttachment}
               guestSession={leaf.guestSession}
               agentSession={leaf.agentSession}
+              agentPermission={leaf.agentPermission}
               nativeCodexProfileId={
                 leaf.agentSession?.nativeCodexProfileId ??
                 leaf.worker?.nativeCodexProfileId

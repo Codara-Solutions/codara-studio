@@ -13,6 +13,7 @@ import {
   type SparkOpenInput,
 } from "./useTerminalSession";
 import type { TerminalAgentSession, TerminalLeafHibernation } from "../../tabs/types";
+import type { AgentPermission } from "../../workers/launch-commands";
 import { TerminalLinkMenu, type TerminalLinkMenuRequest } from "./TerminalLinkMenu";
 
 // TerminalPane wraps a single xterm pane in a forwardRef component so the
@@ -89,6 +90,7 @@ interface Props {
   // Durable Claude/Codex session pointer for this pane; drives capture (fresh
   // Codex) and restore (reopened panes). See useTerminalSession.
   agentSession?: TerminalAgentSession | null;
+  agentPermission?: AgentPermission;
   nativeCodexProfileId?: string;
   nativeClaudeProfileId?: string;
   nativeGrokProfileId?: string;
@@ -152,6 +154,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
       onAgentState,
       onRuntimeState,
       agentSession,
+      agentPermission,
       nativeCodexProfileId,
       nativeClaudeProfileId,
       nativeGrokProfileId,
@@ -202,6 +205,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
       onAgentState,
       onRuntimeState,
       agentSession,
+      agentPermission,
       nativeCodexProfileId,
       nativeClaudeProfileId,
       nativeGrokProfileId,

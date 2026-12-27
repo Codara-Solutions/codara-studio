@@ -4,10 +4,10 @@ import type {
 import type { AgentSessionRuntime } from "@shared/agent-sessions";
 import type { ChatHandoffApi, TerminalReleaseRisk } from "@shared/chat-handoff";
 import {
-  chatOpenRequest, chatWorker, leafInChat, sessionAccount, sessionPointer, showsEngineChat,
+  chatOpenRequest, chatPermission, chatWorker, leafInChat, sessionAccount, sessionPointer, showsEngineChat,
 } from "../tabs/engineChatLeaf";
 import type { TerminalAgentSession, TerminalLeaf, TerminalLeafEngineChat } from "../tabs/types";
-import { agentLaunchCommand, withChatSettings } from "../workers/launch-commands";
+import { agentLaunchCommand, terminalKeepsPermission, withAgentPermission, withChatSettings } from "../workers/launch-commands";
 
 // Which side owns a pane's session: Chat (the engine's process) or Terminal
 // (the CLI in the pane's pty). A switch closes one side, waits until its
@@ -500,12 +500,28 @@ export class EngineChatPanes {
     let chat = started;
     let force = false;
     let queueAccepted = false;
+    let modeAccepted: string | null = null;
     for (;;) {
       this.step(paneId, "terminal", "Closing Chat…");
       const snapshot = (await api?.forPane(paneId)) ?? null;
       const { engineChat } = this.leaf(paneId);
       if (!engineChat) return;
       chat = engineChat;
+      const live = snapshot && snapshot.capabilities.permissionModes.length > 0 ? snapshot : null;
+      const permission = chatPermission(live ? { runtime: chat.runtime, settings: live.settings, asksFirst: asksFirst(live) } : chat);
+      if (permission && !terminalKeepsPermission(permission) && !(snapshot && busy(snapshot.state)) && modeAccepted !== (permission.mode ?? "")) {
+        const mode = live?.capabilities.permissionModes.find((entry) => entry.id === permission.mode)?.label ?? permission.mode;
+        await this.ask(paneId, {
+          to: "terminal",
+          text: `${name} will not keep ${mode ? `the mode “${mode}”` : "asking first"} in Terminal.`,
+          details: [chat.runtime === "pi"
+            ? "Pi has no permission prompts there. It will run commands and edit files without asking you."
+            : `${name}'s own settings decide there, and it may run commands and edit files without asking you.`],
+          choices: [{ id: "go", label: "Open in Terminal anyway", kind: "danger" }, { id: "cancel", label: "Stay in Chat" }],
+        });
+        modeAccepted = permission.mode ?? "";
+        continue;
+      }
       if (!snapshot || !api || snapshot.state === "closed") break;
       if (busy(snapshot.state)) {
         force = false;
@@ -575,7 +591,7 @@ export class EngineChatPanes {
       this.host.forgetTerminal(paneId);
       const now = this.host.now();
       const pointer = sessionPointer(chat, new Date(now).toISOString());
-      const fromChat = { settings: chat.settings, asksFirst: chat.asksFirst };
+      const permission = chatPermission(chat);
       this.host.update(paneId, (leaf) => {
         const worker = chatWorker(chat.runtime, paneId, "starting")!;
         if (!pointer && chat.accountProfileId) {
@@ -590,8 +606,10 @@ export class EngineChatPanes {
           engineChat: { ...chat, handoff: "to-terminal" },
           worker,
           agentSession: pointer,
-          hibernation: pointer ? { runtime: chat.runtime, sleptAt: now, resumeRequested: true, fromChat } : null,
-          autorun: pointer ? undefined : withChatSettings(agentLaunchCommand(chat.runtime), chat.runtime, chat.settings, chat.asksFirst),
+          agentPermission: permission,
+          hibernation: pointer ? { runtime: chat.runtime, sleptAt: now, resumeRequested: true, fromChat: chat.settings } : null,
+          autorun: pointer ? undefined : withChatSettings(
+            withAgentPermission(agentLaunchCommand(chat.runtime), chat.runtime, permission), chat.runtime, chat.settings),
         };
       });
       this.show(paneId, { mounted: false, chatId: null, terminalMount: this.view(paneId).terminalMount + 1 });
@@ -628,6 +646,7 @@ export class EngineChatPanes {
       ...rest,
       worker: chatWorker(engineChat.runtime, leaf.paneId, "starting"),
       agentSession: sessionPointer(engineChat, new Date(this.host.now()).toISOString()),
+      agentPermission: chatPermission(engineChat),
     };
   }
 
@@ -747,6 +766,10 @@ export class EngineChatPanes {
       const cwd = found.session?.cwd ?? leaf.cwd;
       if (!cwd) throw new Error("This terminal has no folder to open Chat in.");
       chat = { runtime, nativeSessionId: found.session?.sessionId ?? null, cwd, ...(account ? { accountProfileId: account } : {}) };
+      // A session that came from Chat goes back with the mode it had there.
+      const kept = leaf.agentPermission?.runtime === runtime ? leaf.agentPermission : null;
+      if (kept?.mode) chat.settings = { permissionMode: kept.mode };
+      if (kept?.asksFirst) chat.asksFirst = true;
     }
     const { handoff: _handoff, ...target } = chat;
     this.targets.set(paneId, target);

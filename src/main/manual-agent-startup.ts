@@ -7,7 +7,8 @@ const MAX_STARTUP_ARG_COUNT = 48;
 const SAFE_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,255}$/;
 const SAFE_CLAUDE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,255}(?:\[1m\])?$/;
 const CLAUDE_PERMISSION_MODE = /^(?:default|acceptEdits|plan|auto|dontAsk|bypassPermissions)$/;
-const CODEX_ASK_FIRST = { "--ask-for-approval": "on-request", "--sandbox": "workspace-write" };
+const GROK_PERMISSION_MODE = /^(?:default|plan)$/;
+const CODEX_ASK_FIRST = { "--ask-for-approval": /^on-request$/, "--sandbox": /^(?:read-only|workspace-write)$/ };
 const SAFE_EFFORT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 // Initial prompts are one line of text, quoted again for the pane's shell.
 const MAX_PROMPT_LENGTH = 1_024;
@@ -255,7 +256,7 @@ function validCodexArgs(args: string[]): boolean {
     }
     // The other permission form Studio writes, for a chat that asked first.
     if (flag === "--ask-for-approval" || flag === "--sandbox") {
-      if (seen.has(flag) || args[++index] !== CODEX_ASK_FIRST[flag]) return false;
+      if (seen.has(flag) || !CODEX_ASK_FIRST[flag].test(args[++index] ?? "")) return false;
       seen.add(flag);
       continue;
     }
@@ -280,18 +281,25 @@ function validCodexArgs(args: string[]): boolean {
     }
     return false;
   }
-  const asksFirst = seen.has("--ask-for-approval") && seen.has("--sandbox");
-  return sawYolo ? !seen.has("--ask-for-approval") && !seen.has("--sandbox") : asksFirst;
+  // Neither form: a chat that followed the user's own Codex settings, which
+  // must not start with more than those allow.
+  return seen.has("--ask-for-approval") === seen.has("--sandbox") && !(sawYolo && seen.has("--sandbox"));
 }
 
 function validGrokArgs(args: string[]): boolean {
-  let sawYolo = false;
+  let sawPermissions = false;
   const seen = new Set<string>();
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index];
     if (flag === "--yolo" || flag === "--always-approve") {
-      if (sawYolo) return false;
-      sawYolo = true;
+      if (sawPermissions) return false;
+      sawPermissions = true;
+      continue;
+    }
+    // A terminal opened from Chat keeps the mode the chat had instead.
+    if (flag === "--permission-mode") {
+      if (sawPermissions || !GROK_PERMISSION_MODE.test(args[++index] ?? "")) return false;
+      sawPermissions = true;
       continue;
     }
     if (flag === "-m" || flag === "--model") {
@@ -317,7 +325,7 @@ function validGrokArgs(args: string[]): boolean {
     }
     return false;
   }
-  return sawYolo || seen.has("session");
+  return sawPermissions || seen.has("session");
 }
 
 function tokenizeKnownStartup(source: string): string[] | null {

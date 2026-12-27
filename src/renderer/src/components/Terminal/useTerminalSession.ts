@@ -61,6 +61,8 @@ import {
   ANTIGRAVITY_CONTINUE_SESSION_ID,
   antigravityRestoreCommand,
   buildAgentResumeCommand,
+  withAgentPermission,
+  type AgentPermission,
   buildGrokLaunch,
   isAgentSessionLaunchCommand,
   withChatSettings,
@@ -288,6 +290,7 @@ async function fetchSessionStartHeal(
 async function computeResumePlan(
   restore: TerminalAgentSession,
   paneId: string,
+  permission: AgentPermission | undefined,
   antigravityClaim: "take" | "check" = "check",
 ): Promise<ResumePlan> {
   if (
@@ -297,7 +300,7 @@ async function computeResumePlan(
   ) {
     // Resumed from the session picker: the pane names its conversation, so
     // it reopens that one and needs no claim on agy's latest.
-    const resumeCommand = buildAgentResumeCommand(restore);
+    const resumeCommand = buildAgentResumeCommand(restore, permission);
     logRestore(`plan antigravity pane=${paneId} cwd=${restore.cwd} -> ${resumeCommand}`);
     return { session: restore, resumeCommand, resumeIsFreshFallback: false, fallbackNotice: null, fallbackSession: null };
   }
@@ -311,7 +314,8 @@ async function computeResumePlan(
     const named = antigravityConversationsNamedElsewhere(paneId);
     const continues =
       (await window.spark.antigravity?.claimContinue(paneId, take, named, restore.cwd).catch(() => false)) ?? false;
-    const { command, notice } = antigravityRestoreCommand(continues);
+    const { command: plain, notice } = antigravityRestoreCommand(continues);
+    const command = withAgentPermission(plain, "antigravity", permission);
     logRestore(`plan antigravity pane=${paneId} cwd=${restore.cwd} -> ${command}`);
     return {
       session: restore,
@@ -350,7 +354,7 @@ async function computeResumePlan(
       (p.error ? ` error=${p.error.slice(0, 300)}` : ""),
   );
   if (decision.kind === "keep") {
-    const retry = buildAgentResumeCommand(restore);
+    const retry = buildAgentResumeCommand(restore, permission);
     const name = restore.runtime === "claude" ? "Claude" : "Codex";
     const reason = p.error
       ? `couldn't check ${restore.runtime} session ${restore.sessionId} (${p.error})`
@@ -383,7 +387,7 @@ async function computeResumePlan(
     }
     return {
       session: target,
-      resumeCommand: buildAgentResumeCommand(target),
+      resumeCommand: buildAgentResumeCommand(target, permission),
       resumeIsFreshFallback: false,
       fallbackNotice: null,
       fallbackSession: null,
@@ -405,7 +409,7 @@ async function computeResumePlan(
     const fresh = buildGrokLaunch();
     return {
       session: restore,
-      resumeCommand: fresh.command,
+      resumeCommand: withAgentPermission(fresh.command, "grok", permission),
       resumeIsFreshFallback: true,
       fallbackNotice: "previous Grok session couldn't be resumed, starting a fresh one",
       fallbackSession: {
@@ -627,6 +631,8 @@ interface Options {
   // exists and, if so, types the `--resume` command to relaunch the session.
   // Fresh launches are captured elsewhere (the App-level agent-detection hook).
   agentSession?: TerminalAgentSession | null;
+  /** What the pane's session may do without asking (TerminalLeaf.agentPermission). */
+  agentPermission?: AgentPermission;
   /** Frozen profile while capture has not produced agentSession yet. */
   nativeCodexProfileId?: string;
   nativeClaudeProfileId?: string;
@@ -725,6 +731,7 @@ export function useTerminalSession({
   onAgentState,
   onRuntimeState,
   agentSession,
+  agentPermission,
   nativeCodexProfileId,
   nativeClaudeProfileId,
   nativeGrokProfileId,
@@ -794,6 +801,8 @@ export function useTerminalSession({
   useEffect(() => {
     agentSessionRef.current = agentSession;
   }, [agentSession]);
+  const agentPermissionRef = useRef(agentPermission);
+  agentPermissionRef.current = agentPermission;
   // Whether an agent TUI is CURRENTLY foreground in this pane (alt-screen). Set
   // from the same running/not-running signal the owner derives `active` from, so
   // reading it at pty-exit time answers "did the agent die, or did the user
@@ -3251,7 +3260,7 @@ export function useTerminalSession({
           watchTail = (watchTail + stripAnsi(text)).slice(-512);
           if (!CLAUDE_RESUME_FAILED_RE.test(watchTail)) return;
           watchDone = true;
-          const notice = `Claude declined to resume session ${restore.sessionId}. Retry with ${buildAgentResumeCommand(restore)}`;
+          const notice = `Claude declined to resume session ${restore.sessionId}. Retry with ${buildAgentResumeCommand(restore, agentPermissionRef.current)}`;
           logRestore(`pane=${sessionId} notice: ${notice}`);
           term.write(`\r\n\x1b[2m[${notice}]\x1b[0m\r\n`);
         });
@@ -3311,7 +3320,7 @@ export function useTerminalSession({
           onResumeFallbackRef.current?.(healed);
         }
         logRestore(`pane=${sessionId} in-place re-arm after pty death (${session.runtime} id=${session.sessionId})`);
-        const plan = await computeResumePlan(session, sessionId);
+        const plan = await computeResumePlan(session, sessionId, agentPermissionRef.current);
         if (disposed) return;
         session = adoptPlanSession(session, plan);
         if (!plan.resumeCommand) {
@@ -3446,14 +3455,14 @@ export function useTerminalSession({
             const refusal = antigravityWakeRefusal(conversationId, antigravityConversationsNamedElsewhere(sessionId), held);
             if (refusal) throw new Error(refusal);
           }
-          const plan = session ? await computeResumePlan(session, sessionId) : null;
+          const plan = session ? await computeResumePlan(session, sessionId, agentPermissionRef.current) : null;
           if (disposed) return;
           if (session && plan) session = adoptPlanSession(session, plan);
           // A failed check leaves the pane asleep: its card offers Resume again.
           if (plan?.keepPointer) throw new Error(plan.fallbackNotice ?? "the session could not be checked");
           const fromChat = hibernationRef.current?.fromChat;
           const command = session && plan?.resumeCommand && fromChat
-            ? withChatSettings(plan.resumeCommand, session.runtime, fromChat.settings, fromChat.asksFirst)
+            ? withChatSettings(plan.resumeCommand, session.runtime, fromChat)
             : plan?.resumeCommand ?? null;
           logRestore(`pane=${sessionId} waking from sleep (${session?.runtime ?? "no session"}) cmd=${command ?? "none"}`);
           if (session && command && !plan?.resumeIsFreshFallback) {
@@ -3568,7 +3577,7 @@ export function useTerminalSession({
         const prior = pruneAttempts(autoResumeAttempts.get(sessionId) ?? [], now);
         if (!canAutoResume(prior, now)) {
           term.write(
-            `\x1b[2m[auto-resume paused after repeated exits. Run: ${buildAgentResumeCommand(session)}]\x1b[0m\r\n`,
+            `\x1b[2m[auto-resume paused after repeated exits. Run: ${buildAgentResumeCommand(session, agentPermissionRef.current)}]\x1b[0m\r\n`,
           );
           return;
         }
@@ -3754,7 +3763,7 @@ export function useTerminalSession({
             onResumeFallbackRef.current?.(healed);
           }
           if (restore.active !== false) {
-            const plan = await computeResumePlan(restore, sessionId, "take");
+            const plan = await computeResumePlan(restore, sessionId, agentPermissionRef.current, "take");
             heldAntigravityClaim = plan.tookAntigravityClaim === true;
             restore = adoptPlanSession(restore, plan);
             resumeCommand = plan.resumeCommand;
@@ -3986,7 +3995,7 @@ export function useTerminalSession({
           if (!disposed) {
             logRestore(`pane=${sessionId} hint: inactive pointer (${hintSession.runtime} id=${hintSession.sessionId})`);
             term.write(
-              `\x1b[2m[previous ${hintSession.runtime} session available. Resume: ${buildAgentResumeCommand(hintSession)}]\x1b[0m\r\n`,
+              `\x1b[2m[previous ${hintSession.runtime} session available. Resume: ${buildAgentResumeCommand(hintSession, agentPermissionRef.current)}]\x1b[0m\r\n`,
             );
           }
         }

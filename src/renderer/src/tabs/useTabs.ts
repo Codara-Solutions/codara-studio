@@ -55,7 +55,7 @@ import type {
 } from "./types";
 import { isRunOwnedTab } from "./types";
 import { createManualAgentLaunchWorker } from "./terminalAgentState";
-import { engineChatLaunch, leafInChat, savedEngineChat, showsEngineChat } from "./engineChatLeaf";
+import { engineChatLaunch, leafInChat, savedAgentPermission, savedEngineChat, showsEngineChat } from "./engineChatLeaf";
 import { closeEngineChat } from "../lib/engineChatPanes";
 import { openEditor, type OpenEditorOptions } from "./openEditor";
 import { moveTabInList } from "./tabReorder";
@@ -761,6 +761,7 @@ export function cleanupTransientTerminalState(node: PaneNode, rootCwd?: string):
       // boot resume beside it would start a second owner.
       node.engineChat = engineChat;
       delete node.agentSession;
+      delete node.agentPermission;
       delete node.bootResume;
       delete node.scrollback;
       delete node.delegated;
@@ -769,6 +770,10 @@ export function cleanupTransientTerminalState(node: PaneNode, rootCwd?: string):
     delete node.engineChat;
     const session = validatedTerminalAgentSession(node.agentSession);
     if (node.delegated !== true || !session) delete node.delegated;
+    // Kept without a pointer too: the hook trail can still name the session.
+    const permission = savedAgentPermission(node.agentPermission, session?.runtime);
+    if (permission) node.agentPermission = permission;
+    else delete node.agentPermission;
     if (session) {
       node.agentSession = session;
       if (restoreAsleep && restoreAsleep.runtime === session.runtime && session.sessionId) {

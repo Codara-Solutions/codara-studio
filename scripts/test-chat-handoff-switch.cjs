@@ -54,7 +54,7 @@ function world(mod, leaf) {
   };
   const snapshot = () => w.chat && {
     id: w.chat.id, runtime: "claude", paneId: "p1", cwd: "/w", nativeSessionId: w.chat.native, title: null,
-    state: w.chat.state, turnId: null, capabilities: { ...NO_CAPS, permissionModes: MODES }, settings: w.chat.settings,
+    state: w.chat.state, turnId: null, capabilities: { ...NO_CAPS, permissionModes: w.modes ?? MODES }, settings: w.chat.settings,
     models: [], usage: {}, items: [], requests: [], queue: w.chat.queue, earlier: false, seq: w.seq,
   };
   w.emit = (event) => {
@@ -108,7 +108,7 @@ function world(mod, leaf) {
       const asked = w.leaf.hibernation?.resumeRequested && !before.hibernation?.resumeRequested;
       const typed = w.leaf.autorun && w.leaf.autorun !== before.autorun;
       if (asked) {
-        w.woke = { session: w.leaf.agentSession, fromChat: w.leaf.hibernation.fromChat };
+        w.woke = { session: w.leaf.agentSession, permission: w.leaf.agentPermission, fromChat: w.leaf.hibernation.fromChat };
         if (w.wake === "ok") setTimeout(() => { startCli(); if (w.leaf) w.leaf = { ...w.leaf, hibernation: null }; }, 50);
         else if (w.wake === "error") setTimeout(() => { w.leaf = { ...w.leaf, hibernation: { ...w.leaf.hibernation, wakeError: "no transcript", resumeRequested: false } }; }, 50);
         else if (w.wake === "dies") setTimeout(() => { startCli(); w.leaf = { ...w.leaf, hibernation: null }; setTimeout(() => { w.cli = false; }, 500); }, 50);
@@ -134,8 +134,10 @@ const terminalLeaf = (extra = {}) => ({
   worker: { runtime: "claude", source: "manual", state: "running", agentRunning: true, runtimeState: "idle" }, ...extra,
 });
 
-async function openChat(mod, extra) {
+const PI_MODES = [{ id: "ask", label: "Ask" }, { id: "full", label: "Full access", dangerous: true }];
+async function openChat(mod, extra, modes) {
   const w = world(mod, chatLeaf(extra));
+  w.modes = modes;
   w.panes.setVisible("p1", true);
   await clock.advance(10);
   assert.ok(w.chat && w.view().chatId, "the chat opened");
@@ -177,7 +179,9 @@ async function main() {
     await clock.advance(5_000);
     inTerminal(w);
     assert.equal(w.woke.session.sessionId, SESSION);
-    assert.deepEqual(w.woke.fromChat, { settings: { model: "opus", permissionMode: "default" }, asksFirst: true });
+    assert.deepEqual(w.woke.fromChat, { model: "opus", permissionMode: "default" });
+    assert.deepEqual(w.woke.permission, { runtime: "claude", mode: "default", asksFirst: true });
+    assert.deepEqual(w.leaf.agentPermission, w.woke.permission, "the pane keeps it once the first start is over");
     assert.deepEqual(w.calls.filter(([call]) => call === "close"), [["close", false]]);
   });
 
@@ -188,6 +192,42 @@ async function main() {
     inTerminal(w);
     assert.equal(w.leaf.autorun, "claude --permission-mode default --model opus --effort high");
     assert.equal(w.leaf.agentSession, null);
+  });
+
+  await test("back in Chat, the session keeps the mode it left with", async () => {
+    const w = await openTerminal(mod, { agentPermission: { runtime: "claude", mode: "plan", asksFirst: true } });
+    void w.panes.toChat("p1");
+    await clock.advance(5_000);
+    inChat(w);
+    assert.equal(w.leaf.engineChat.settings.permissionMode, "plan");
+    assert.equal(w.calls.find(([call]) => call === "open")[1].settings.permissionMode, "plan");
+    assert.equal(w.leaf.agentPermission, undefined);
+  });
+
+  await test("Pi in Ask mode moves only once the user accepts that its terminal never asks", async () => {
+    const w = await openChat(mod, { runtime: "pi", settings: { permissionMode: "ask" }, asksFirst: true }, PI_MODES);
+    void w.panes.toTerminal("p1");
+    await clock.advance(5_000);
+    assert.deepEqual(w.choices(), ["go", "cancel"]);
+    assert.match(w.view().switching.text, /will not keep the mode “Ask” in Terminal/);
+    assert.match(w.view().switching.details[0], /without asking you/);
+    assert.equal(w.count("close"), 0);
+    w.answer("cancel");
+    await clock.advance(10);
+    settled(w);
+    assert.ok(w.chat, "Chat still has the session");
+    void w.panes.toTerminal("p1");
+    await clock.advance(10);
+    w.answer("go");
+    await clock.advance(5_000);
+    inTerminal(w);
+  });
+
+  await test("Pi with full access moves without a question", async () => {
+    const w = await openChat(mod, { runtime: "pi", settings: { permissionMode: "full" } }, PI_MODES);
+    void w.panes.toTerminal("p1");
+    await clock.advance(5_000);
+    inTerminal(w);
   });
 
   await test("a double click runs one switch", async () => {

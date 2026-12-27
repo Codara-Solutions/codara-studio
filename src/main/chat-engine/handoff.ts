@@ -29,6 +29,7 @@ const QUIT_GRACE_MS = 8_000;
 const GONE_TIMEOUT_MS = 6_000;
 const INTERRUPT_TIMEOUT_MS = 10_000;
 const POLL_MS = 250;
+const UNANSWERED_MS = 5_000;
 const RISKS: ReadonlySet<string> = new Set<TerminalReleaseRisk>([
   "background", "scheduled", "subagent", "programs", "typed-text", "inbox", "new-conversation",
 ]);
@@ -55,6 +56,13 @@ const defaultDeps: HandoffDeps = {
   now: () => Date.now(),
   log: (line) => logMain("chat-handoff", line),
 };
+
+// The daemon a plainly started Codex leaves behind serves every Codex window
+// and outlives them by design, so its end is not this terminal's. While it
+// still holds the conversation, Codex refuses Chat, and Chat waits for that.
+const CODEX_DAEMON = /\sapp-server\s(?:.*\s)?(?:--managed-daemon|daemon)(?:\s|$)/;
+const runsPaneAgent = (command: string, runtime: AgentSessionRuntime): boolean =>
+  commandRunsAgent(command, runtime) && !(runtime === "codex" && CODEX_DAEMON.test(command));
 
 type Identity = Pick<CensusProcess, "pid" | "startMs" | "command">;
 
@@ -90,7 +98,7 @@ function processLabel(command: string): string {
 /** The programs a close would end, named for the user. */
 export function runningPrograms(list: readonly CensusProcess[], shellPid: number, runtime: AgentSessionRuntime): string[] {
   const below = processesBelow(list, shellPid);
-  const agent = below.find((entry) => commandRunsAgent(entry.command, runtime));
+  const agent = below.find((entry) => runsPaneAgent(entry.command, runtime));
   const tools = new Set(below.filter((entry) => isToolShell(entry.command))
     .flatMap((entry) => processesBelow(list, entry.pid).map((child) => child.pid)));
   const labels = below.filter((entry) =>
@@ -138,13 +146,22 @@ function turnOver(evidence: AgentHibernationEvidence): boolean {
     (evidence.state === "failed" || evidence.chipState === "background" || evidence.backgroundRunning > 0 || evidence.teammatesActive > 0);
 }
 
+// Enter opens a turn. A local command (/status), or an answer too quick to be
+// seen working, never closes it: an agent that reports its own state, says
+// idle and has been silent since is not in a turn.
+function unanswered(evidence: AgentHibernationEvidence, now: number): boolean {
+  return evidence.structured === true && evidence.turnActive && evidence.chipState === "idle" &&
+    now - Math.max(evidence.lastSubmitAt, evidence.lastOutputAt, evidence.settledAt ?? 0) >= UNANSWERED_MS &&
+    judgeAgentEvidence({ ...evidence, turnActive: false }, evidence.runtime!) !== "agent-busy";
+}
+
 function busyNow(request: TerminalReleaseRequest, deps: HandoffDeps): TerminalReleaseResult | null {
   const evidence = deps.evidence(request.paneId);
   const refusal = judgeAgentEvidence(evidence, request.runtime);
   if (refusal === "waiting-on-user" || deps.sessionWork?.(request.paneId, request.runtime) === "waiting-on-user") {
     return { ok: false, kind: "busy", waitingForUser: true };
   }
-  if (refusal === "agent-busy" && evidence && !turnOver(evidence)) return { ok: false, kind: "busy", waitingForUser: false };
+  if (refusal === "agent-busy" && evidence && !turnOver(evidence) && !unanswered(evidence, deps.now())) return { ok: false, kind: "busy", waitingForUser: false };
   return null;
 }
 
@@ -169,7 +186,7 @@ async function check(request: TerminalReleaseRequest, deps: HandoffDeps): Promis
   }
   const { census } = taken;
   const below = processesBelow(processes, session.pid);
-  const agents = below.filter((entry) => commandRunsAgent(entry.command, runtime));
+  const agents = below.filter((entry) => runsPaneAgent(entry.command, runtime));
   const risks: { id: TerminalReleaseRisk; text: string }[] = [];
   const name = NAMES[runtime];
 
@@ -208,7 +225,7 @@ async function check(request: TerminalReleaseRequest, deps: HandoffDeps): Promis
     }
     if (deps.inbox?.unread(paneId)) risks.push({ id: "inbox", text: `${name} has not read all messages in its inbox. They will be dropped.` });
     if (request.startsNew && evidence.lastSubmitAt > 0) {
-      risks.push({ id: "new-conversation", text: "Codara found no saved conversation here. Chat will start a new one." });
+      risks.push({ id: "new-conversation", text: "Codara could not find this terminal's saved conversation. Chat will start a new one." });
     }
   }
   const programs = runningPrograms(processes, session.pid, runtime);
@@ -275,7 +292,7 @@ export async function terminalOwner(paneId: string, runtime: AgentSessionRuntime
   const list = await deps.listProcesses().catch(() => null);
   return {
     pty: true,
-    agent: list ? processesBelow(list, session.pid).some((entry) => !entry.zombie && commandRunsAgent(entry.command, runtime)) : null,
+    agent: list ? processesBelow(list, session.pid).some((entry) => !entry.zombie && runsPaneAgent(entry.command, runtime)) : null,
   };
 }
 

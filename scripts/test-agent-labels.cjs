@@ -36,7 +36,8 @@ const launcher = read("src/renderer/src/components/session-search/SessionLaunche
 assert.match(launcher, /SESSION_LAUNCHERS\.filter/);
 const compiled = { exports: {} };
 new Function("module", require("esbuild").buildSync({
-  entryPoints: [path.join(ROOT, "src/renderer/src/workers/launch-commands.ts")], bundle: true, write: false, format: "cjs", tsconfig: path.join(ROOT, "tsconfig.web.json"),
+  stdin: { contents: launchCommands, resolveDir: ROOT, loader: "ts" }, bundle: true, write: false, format: "cjs", platform: "node",
+  alias: { "@shared": path.join(ROOT, "src/shared") },
 }).outputFiles[0].text)(compiled);
 const { SESSION_LAUNCHERS, workerSessionsRuntime, ANTIGRAVITY_LAUNCH_COMMAND } = compiled.exports;
 assert.deepEqual(SESSION_LAUNCHERS.map(([runtime]) => runtime), ["claude", "codex", "grok", "pi", "omp", "antigravity"]);
