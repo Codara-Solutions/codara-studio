@@ -119,6 +119,7 @@ export class ClaudeSession implements ChatDriverSession {
   private ending = false;
   private failed = false;
   private closing: Promise<{ nativeSessionId: string | null; settings: ChatSettings }> | null = null;
+  private rewinding: Promise<unknown> | null = null;
 
   constructor(private readonly context: ChatDriverContext, private readonly spawn: SpawnClaude) {
     this.sessionId = context.request.nativeSessionId ?? randomUUID();
@@ -175,6 +176,7 @@ export class ClaudeSession implements ChatDriverSession {
 
   private async start({ resume, at }: Start): Promise<void> {
     const { query } = await import("@anthropic-ai/claude-agent-sdk");
+    this.stillOpen();
     const { cwd } = this.context.request;
     const { args, append } = splitLaunchArgs(this.context.launchArgs);
     const executable = claudeExecutable(this.context.binary);
@@ -233,6 +235,11 @@ export class ClaudeSession implements ChatDriverSession {
     await this.readSettings();
     if (running.gone) throw this.startError(null);
     this.running = true;
+  }
+
+  /** close() ends the process there is; one started after that would keep writing to the session. */
+  private stillOpen(): void {
+    if (this.closing) throw new Error("The chat was closed.");
   }
 
   private startError(error: unknown): Error {
@@ -416,8 +423,9 @@ export class ClaudeSession implements ChatDriverSession {
     this.sent.delete(uuid);
     sent.refused(new Error("Claude Code did not take the message."));
     if (!this.shown.has(uuid) || sent.hidden) return;
-    this.timeline.remove([uuid]);
-    this.timeline.notice(`unread:${uuid}`, "warning", `Stopped before Claude read this message: ${contentText(sent.content).slice(0, 500)}`, Date.now());
+    const shown = this.timeline.item(uuid);
+    if (shown?.type === "user") this.timeline.put({ ...shown, delivery: "failed" });
+    else this.timeline.user(uuid, sent.content, Date.now(), { clientId: sent.clientId, delivery: "failed", ...(sent.steered ? { steered: true } : {}) });
   }
 
   async stop(): Promise<void> {
@@ -804,7 +812,13 @@ export class ClaudeSession implements ChatDriverSession {
    * Claude continues from an earlier row when it starts, so a rewind is a
    * restart. Files stay as they are: only the conversation goes back.
    */
-  async rewind(itemId: string): Promise<ChatInput> {
+  rewind(itemId: string): Promise<ChatInput> {
+    const work = this.goBack(itemId);
+    this.rewinding = work.catch(() => undefined);
+    return work;
+  }
+
+  private async goBack(itemId: string): Promise<ChatInput> {
     const { entries } = (await this.saved()).transcript;
     const index = entries.findIndex((entry) => entry.uuid === itemId || entry.attachment?.source_uuid === itemId);
     const entry = entries[index];
@@ -813,6 +827,7 @@ export class ClaudeSession implements ChatDriverSession {
     const before = entries.slice(0, index);
     const at = before.some((row) => row.type === "assistant") ? entry.parentUuid ?? entry.logicalParentUuid ?? null : null;
     await this.endProcess();
+    this.stillOpen();
     const previous = this.sessionId;
     if (!at) this.sessionId = randomUUID();
     this.ending = false;
@@ -820,7 +835,7 @@ export class ClaudeSession implements ChatDriverSession {
       await this.start(at ? { resume: this.sessionId, at } : {});
     } catch (error) {
       this.sessionId = previous;
-      this.fail(error instanceof Error ? error.message : "Claude Code could not start again.");
+      if (!this.closing) this.fail(error instanceof Error ? error.message : "Claude Code could not start again.");
       throw error;
     }
     const history = readHistory(before, this.context.request.cwd);
@@ -912,6 +927,7 @@ export class ClaudeSession implements ChatDriverSession {
 
   private async finish(): Promise<{ nativeSessionId: string | null; settings: ChatSettings }> {
     await this.endProcess();
+    await this.rewinding;
     const nativeSessionId = await this.resumable();
     if (!this.failed) this.context.exited({ expected: true });
     return { nativeSessionId, settings: { ...this.settings } };

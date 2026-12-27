@@ -6,6 +6,7 @@
 // made-up key cannot show: plan limits, saved transcripts, copies, processes.
 
 const assert = require("node:assert/strict");
+const { randomUUID } = require("node:crypto");
 const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -265,6 +266,127 @@ async function savedConversations(built) {
   pass("a rewound message comes back as it was written");
 }
 
+// ---- What a recording cannot time --------------------------------------------
+
+/** A Claude that answers the driver's requests and does the rest as told. It exits once `leave` lets it. */
+function scripted(children, on = {}) {
+  return (_command, args) => {
+    const child = new EventEmitter();
+    children.push(child);
+    Object.assign(child, { args, pid: undefined, killed: false, exitCode: null, signalCode: null, stdout: new PassThrough(), stderr: new PassThrough() });
+    const say = (frame) => child.stdout.write(`${JSON.stringify(frame)}\n`);
+    child.say = (frame) => say({ session_id: SESSION, uuid: randomUUID(), ...frame });
+    const exit = (code, signal) => {
+      if (child.exitCode !== null || child.signalCode) return;
+      Object.assign(child, { exitCode: code, signalCode: signal });
+      child.stdout.end();
+      child.emit("exit", code, signal);
+    };
+    child.kill = (signal) => { exit(null, signal); return true; };
+    let rest = "";
+    child.stdin = new Writable({
+      write(chunk, _encoding, done) {
+        const lines = (rest + chunk).split("\n");
+        rest = lines.pop();
+        for (const line of lines.filter((entry) => entry.trim())) {
+          const frame = JSON.parse(line);
+          if (frame.type === "user") on.user?.(child, frame);
+          if (frame.type !== "control_request") continue;
+          const { subtype } = frame.request;
+          const response = subtype === "initialize" ? { commands: [], models: [{ value: "default", displayName: "D", description: "" }], capabilities: ["msg_lifecycle_v1", "interrupt_cancel_queued_v1"] }
+            : subtype === "get_settings" ? { applied: {} } : {};
+          say({ type: "control_response", response: { subtype: "success", request_id: frame.request_id, response } });
+          on[subtype]?.(child);
+        }
+        done();
+      },
+      final(done) { done(); if (on.leave) on.leave(() => exit(0, null)); else exit(0, null); },
+    });
+    return child;
+  };
+}
+
+async function closedWhileGoingBack(built) {
+  save([user(1, null, "one"), answer(2, 1, "m1", words("1")), user(3, 2, "two"), answer(4, 3, "m2", words("2"))]);
+  const env = { HOME: TMP, CLAUDE_CONFIG_DIR: path.join(TMP, "config") };
+  for (const moment of ["the old process leaves", "the SDK loads", "the new process starts"]) for (const target of [uuid(1), uuid(3)]) {
+    const children = [];
+    let closing;
+    let chat;
+    const close = (now) => { if (now === moment) closing ??= chat.session.close(); };
+    const spawn = scripted(children, { leave: (exit) => { close("the old process leaves"); exit(); } });
+    const driver = built.createClaudeDriver((...args) => {
+      const child = spawn(...args);
+      if (children.length > 1) setImmediate(close, "the new process starts");
+      return child;
+    });
+    chat = await openChat(built, driver, { env, cwd: CWD, nativeSessionId: SESSION });
+    const start = chat.session.start.bind(chat.session);
+    chat.session.start = (from) => {
+      const started = start(from);
+      close("the SDK loads");
+      return started;
+    };
+    let outcome = null;
+    const back = chat.session.rewind(target).then(() => { outcome = "went back"; }, (error) => { outcome = error.message; });
+    while (!closing) await new Promise(setImmediate);
+    const { nativeSessionId } = await closing;
+    const when = `closed as ${moment}`;
+    // Nothing of it may come after the close: the engine may open the same conversation again.
+    assert.ok(outcome, when);
+    await back;
+    assert.deepEqual(children.filter((child) => child.exitCode === null && !child.signalCode), [], `${when}: a process is left`);
+    assert.deepEqual(chat.exits, [{ expected: true }], when);
+    if (outcome !== "went back") assert.equal(nativeSessionId, SESSION, when);
+    if (moment !== "the new process starts") assert.deepEqual([children.length, outcome], [1, "The chat was closed."], when);
+  }
+  pass("a chat closed while it goes back leaves no process and keeps its conversation");
+}
+
+async function unreadMessage(built) {
+  const children = [];
+  let steer;
+  const driver = built.createClaudeDriver(scripted(children, {
+    user(child, frame) {
+      child.say({ type: "command_lifecycle", command_uuid: frame.uuid, state: "queued" });
+      if (frame.priority) steer = frame.uuid;
+      else child.say({ type: "command_lifecycle", command_uuid: frame.uuid, state: "started" });
+    },
+    interrupt(child) {
+      child.say({ type: "command_lifecycle", command_uuid: steer, state: "cancelled" });
+      child.say({ type: "result", subtype: "error_during_execution", is_error: true, num_turns: 1, terminal_reason: "aborted_streaming" });
+    },
+  }));
+  const chat = await openChat(built, driver, { env: { HOME: TMP, CLAUDE_CONFIG_DIR: path.join(TMP, "config") }, cwd: CWD });
+  await chat.session.send({ text: "go" }, randomUUID());
+  const text = `${"long ".repeat(200)}to the end`;
+  const clientId = randomUUID();
+  await chat.session.steer({ text, files: ["/tmp/x.txt"], images: [{ name: "i", mime: "image/png", bytes: Buffer.from("x") }] }, clientId);
+  await chat.session.stop();
+  const kept = await chat.until("the message to fail", (view) => view.items.find((item) => item.clientId === clientId && item.delivery === "failed"));
+  assert.deepEqual([kept.text, kept.files, kept.images.length, kept.steered], [text, ["/tmp/x.txt"], 1, true]);
+  assert.equal(chat.view.items.filter((item) => item.type === "user").length, 2);
+  await chat.session.close();
+  pass("a message Claude had not read when it was stopped stays whole, as not delivered");
+}
+
+async function endsAndTimes(built) {
+  const events = [];
+  const timeline = new built.Timeline(CWD, (event) => events.push(event), true);
+  timeline.turnId = "t";
+  timeline.assistant({ id: "m", content: [call("b", "Bash", { command: "true", run_in_background: true })] }, 1, null);
+  timeline.taskEnded("b", "completed", "done (exit code 0)", 2);
+  assert.equal(events.at(-1).item.status, "running", "the call has not returned yet");
+  timeline.toolResult({ type: "tool_result", tool_use_id: "b", content: "Command running in background with ID: x" }, { backgroundTaskId: "x", stdout: "", stderr: "" }, 3);
+  assert.deepEqual([events.at(-1).item.status, events.at(-1).item.endedAt], ["done", 2]);
+
+  save([user(1, null, "go"), answer(2, 1, "m1", call("cut", "Bash", { command: "sleep 9" }))]);
+  const { entries } = await built.readTranscript(path.join(PROJECT, `${SESSION}.jsonl`));
+  const { status, endedAt } = built.readHistory(entries, CWD).items.find((item) => item.type === "tool");
+  assert.deepEqual([status, endedAt], ["stopped", undefined]);
+  pass("a background command that ends before its call returns has ended, and a cut-off step has no made-up end");
+}
+
 async function emptyAnswers(built) {
   const header = { id: "r", at: 0, turnId: null };
   const asked = { questions: [{ question: "Which?", options: [{ label: "0" }, { label: "One" }] }] };
@@ -320,6 +442,9 @@ async function main() {
   limits(built);
   mcpNames(built);
   await savedConversations(built);
+  await closedWhileGoingBack(built);
+  await unreadMessage(built);
+  await endsAndTimes(built);
   await emptyAnswers(built);
   await oldOrMissing(built);
   onlyTheUsersOwnClaude();
