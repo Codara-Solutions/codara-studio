@@ -687,6 +687,9 @@ class PiSession implements ChatDriverSession {
   }
 }
 
+// engine-modules.ts looks for both Pi agents in this folder.
+export { ompDriver } from "../omp";
+
 export const piDriver: ChatDriver = {
   runtime: "pi",
   async unsupported(binary, env) {
