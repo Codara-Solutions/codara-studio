@@ -256,8 +256,8 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
       (left, right) =>
         (left.provider === "anthropic" ? 0 : 1) - (right.provider === "anthropic" ? 0 : 1),
     );
-  const antigravity = account?.state === "signed-in"
-    ? { email: account.email, limits: antigravityLimits(account, Date.now()) }
+  const antigravity = account?.state === "signed-in" || account?.state === "unknown"
+    ? { email: account.state === "signed-in" ? account.email : undefined, limits: antigravityLimits(account, Date.now()) }
     : null;
   const limit = antigravityHairline(antigravity?.limits ?? []);
   if (limit) connected.push({ provider: "antigravity", limit });
@@ -286,7 +286,6 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
       {connected.length === 0 && onOpenUsage ? <UsageTabButton onOpen={onOpenUsage} /> : null}
       {openFrom && anchor ? (
         <UsagePanel
-          key={openFrom}
           anchor={anchor}
           openFrom={openFrom}
           usage={overview}

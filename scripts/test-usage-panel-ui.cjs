@@ -47,7 +47,9 @@ const HARNESS = `
   const iso = (offset) => new Date(Date.now() + offset).toISOString();
   const rows = [
     { id: "claude-main", provider: "anthropic", label: "Main", isDefault: true },
+    { id: "claude-alt", provider: "anthropic", label: "Other", isDefault: false },
     { id: "codex-pro", provider: "openai-codex", label: "Account 1", isDefault: true },
+    { id: "codex-alt", provider: "openai-codex", label: "Account 2", isDefault: false },
   ].map((row) => ({ ...row, connected: true, expired: false, canRefresh: true, expiresAt: null, coraHalf: "linked", cliProfileId: row.id }));
   const state = (window.state = { rows, failed: {}, antigravity: "signed-in" });
   const listeners = new Set();
@@ -76,7 +78,7 @@ const HARNESS = `
     usageAnalytics: { forecast: async () => null },
     antigravity: {
       account: async () => state.antigravity === "signed-in"
-        ? { state: "signed-in", email: "google@example.com", quotas: [{ group: "Gemini Models", window: "weekly", remaining: 0.5, resetAt: Date.now() + DAY }] }
+        ? { state: "signed-in", email: "google@example.com", quotas: state.noQuotas ? [] : [{ group: "Gemini Models", window: "weekly", remaining: 0.5, resetAt: Date.now() + DAY }] }
         : { state: state.antigravity },
     },
     nativeCliAccounts: { inspect: async () => ({ runtimes: [] }), onChanged: off },
@@ -84,12 +86,26 @@ const HARNESS = `
       status: async () => status(),
       usage: async () => usage(),
       onEvent: (listener) => (listeners.add(listener), () => listeners.delete(listener)),
+      makeDefault: async ({ provider, profileId }) => {
+        if (state.deferSwitch) {
+          const error = await new Promise((resolve) => { state.finishSwitch = resolve; });
+          if (error) throw new Error(error);
+        }
+        state.rows = state.rows.map((row) => row.provider === provider ? { ...row, isDefault: row.id === profileId } : row);
+        window.emitUsage("changed");
+        return status();
+      },
       useSystemLogin: async (provider) => {
         state.rows = state.rows.map((row) => (row.provider === provider ? { ...row, isDefault: false } : row));
         window.emitUsage("changed");
         return status();
       },
       redeemCodexReset: async () => {
+        if (state.deferReset) {
+          const failed = await new Promise((resolve) => { state.finishReset = resolve; });
+          if (failed) throw new Error(${JSON.stringify(RESET_ERROR)});
+          return { outcome: "reset" };
+        }
         state.failed["openai-codex"] = true;
         window.emitUsage();
         await new Promise((done) => setTimeout(done, 50));
@@ -177,6 +193,85 @@ async function main() {
       });
       await expect(meter).toHaveAttribute("aria-expanded", "true");
       await expect(panel.getByRole("meter")).toHaveCount(1);
+    });
+
+    // A reply belongs to the account that spent the reset. Swapping meters
+    // while it is in flight must neither lose it nor steal keyboard focus.
+    for (const failed of [false, true]) {
+      await scenario("openai-codex", async ({ page, meter, panel }) => {
+        await page.evaluate(() => { window.state.deferReset = true; });
+        await panel.getByRole("button", { name: "Use a reset" }).click();
+        await panel.getByRole("button", { name: "Use reset" }).click();
+        const claude = page.locator('[data-usage-hairline][data-provider="anthropic"]');
+        await claude.click();
+        await meter.click();
+        await expect(panel.getByRole("button", { name: "Using…" })).toBeDisabled();
+        await claude.click();
+        const switchButton = panel.getByRole("button", { name: "Switch Claude account" });
+        await switchButton.focus();
+        await page.evaluate((fail) => window.state.finishReset(fail), failed);
+        await expect(switchButton).toBeFocused();
+        await expect(panel.getByRole("status")).toHaveCount(0);
+        await meter.click();
+        const result = failed ? RESET_ERROR : "Limits reset. The new figures load in a moment.";
+        await expect(panel.getByRole("status")).toHaveText(result);
+        await panel.getByRole("button", { name: "Switch ChatGPT account" }).click();
+        await panel.getByRole("menuitemradio", { name: /Account 2/ }).click();
+        await expect(panel.locator(".usage-prov__acct")).toHaveText("Account 2");
+        await expect(panel.getByRole("status")).toHaveCount(0);
+        await panel.getByRole("button", { name: "Switch ChatGPT account" }).click();
+        await panel.getByRole("menuitemradio", { name: /Account 1/ }).click();
+        await expect(panel.getByRole("status")).toHaveText(result);
+      });
+    }
+
+    for (const error of [null, "Could not switch Claude accounts."]) {
+      await scenario("anthropic", async ({ page, meter, panel }) => {
+        await page.evaluate(() => { window.state.deferSwitch = true; });
+        const switchButton = panel.getByRole("button", { name: "Switch Claude account" });
+        await switchButton.click();
+        const other = panel.getByRole("menuitemradio", { name: /Other/ });
+        await other.click();
+        const codex = page.locator('[data-usage-hairline][data-provider="openai-codex"]');
+        await codex.click();
+        await meter.click();
+        await switchButton.click();
+        await expect(other).toBeDisabled();
+        await codex.click();
+        await page.evaluate((message) => window.state.finishSwitch(message), error);
+        await expect(panel).toBeFocused();
+        await expect(panel.getByRole("alert")).toHaveCount(0);
+        await meter.click();
+        if (error) await expect(panel.getByRole("alert")).toHaveText(error);
+        await expect(panel.locator(".usage-prov__acct")).toHaveText(error ? "Main" : "Other");
+      });
+    }
+
+    await scenario("antigravity", async ({ page, meter, panel }) => {
+      for (const state of ["unknown", "signed-in"]) {
+        await page.evaluate((value) => {
+          window.state.antigravity = value;
+          window.state.noQuotas = true;
+          return window.readAntigravity();
+        }, state);
+        await expect(meter).toHaveCount(0);
+        await expect(panel.getByRole("status")).toHaveText("Antigravity: limits unavailable");
+        await expect(panel.getByRole("meter")).toHaveCount(0);
+        await panelHasFocus(page);
+        await page.evaluate(() => {
+          window.state.antigravity = "signed-in";
+          window.state.noQuotas = false;
+          return window.readAntigravity();
+        });
+        await expect(meter).toHaveAttribute("aria-expanded", "true");
+        await expect(panel.getByRole("meter")).toHaveCount(1);
+      }
+      await page.evaluate(() => {
+        window.state.antigravity = "missing";
+        return window.readAntigravity();
+      });
+      await expect(panel).toHaveCount(0);
+      await expect(page.locator("[data-usage-hairline]").first()).toBeFocused();
     });
 
     // Gone for good: the last account removed, Antigravity signed out.
