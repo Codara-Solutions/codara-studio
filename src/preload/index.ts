@@ -65,6 +65,7 @@ import type { PaneChatTask, PaneChatTaskStop } from "@shared/pane-chat-tasks";
 import { agentBoardApi } from "./areas/agent-board";
 import type { NotebookRunRequest, NotebookRunResult, NotebookSessionRequest } from "@shared/notebook-execution";
 import { catchUpApi } from "./areas/catch-up";
+import { chatVisualsApi } from "./areas/chat-visuals";
 import { sessionRelayApi } from "./areas/session-relay";
 import { captureApi } from "./areas/capture";
 import { chromeLinkApi } from "./areas/chrome-link";
@@ -1391,6 +1392,7 @@ const api = {
     stop: (request: NotebookSessionRequest): Promise<void> => ipcRenderer.invoke("notebook:stop", request),
   },
   catchUp: catchUpApi,
+  chatVisuals: chatVisualsApi,
   sessionRelay: sessionRelayApi,
   windowControls: {
     minimize: (): Promise<void> => ipcRenderer.invoke("window:minimize"),

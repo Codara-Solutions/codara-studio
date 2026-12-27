@@ -1375,7 +1375,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                 }
               />
             ) : null}
-            <AnswerScope paneId={leaf.paneId} session={leaf.agentSession?.sessionId}>
+            <AnswerScope paneId={leaf.paneId} session={leaf.agentSession?.sessionId} runtime={leaf.agentSession?.runtime}>
             <TerminalPane
               ref={(h) => setHandle(leaf.paneId, h)}
               sessionId={leaf.paneId}
