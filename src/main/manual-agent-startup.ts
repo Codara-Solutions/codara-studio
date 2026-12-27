@@ -174,6 +174,12 @@ function delegatedStartup(tokens: string[]) {
   if (binary === "grok") {
     if (tokens[i++] !== "--session-id" || tokens[i++] !== marker[1]) return null;
   }
+  // What a chat that asks first starts carries its limit.
+  const limit = binary === "grok" ? "--permission-mode" : binary === "agy" ? "--mode" : null;
+  if (limit && tokens[i] === limit) {
+    if (!(binary === "grok" ? GROK_PERMISSION_MODE : /^plan$/).test(tokens[i + 1] ?? "")) return null;
+    i += 2;
+  }
   if (tokens[i] === "--model") {
     const model = tokens[i + 1] ?? "";
     if (binary === "pi" || binary === "omp" ? !validSessionModel(binary, model) : !SAFE_VALUE.test(model)) return null;
@@ -398,10 +404,18 @@ function tokenizeKnownStartup(source: string): string[] | null {
  * read; the rest of the line is the shell's.
  */
 export function startupCommandRunsClaude(command: string | null | undefined): boolean {
+  return startupProgram(command) === "claude";
+}
+
+/** The agent a pane's startup command runs, by its program word alone. */
+export function startupRuntime(command: string | null | undefined) {
+  const name = startupProgram(command);
+  return name === "claude" || name === "codex" || name === "grok" ? name : startupUserAgent(command);
+}
+
+function startupProgram(command: string | null | undefined): string | undefined {
   const first = command?.trim().split(/\s+/, 1)[0]?.replace(/^["']|["']$/g, "");
-  if (!first) return false;
-  const name = posix.basename(first.replaceAll("\\", "/")).toLowerCase();
-  return name === "claude" || name === "claude.exe" || name === "claude.cmd";
+  return first && posix.basename(first.replaceAll("\\", "/")).toLowerCase().replace(/\.(?:exe|cmd)$/, "");
 }
 
 /**
@@ -415,8 +429,6 @@ export function startupCommandRunsUserAgent(command: string | null | undefined):
 }
 
 export function startupUserAgent(command: string | null | undefined) {
-  const first = command?.trim().split(/\s+/, 1)[0]?.replace(/^["']|["']$/g, "");
-  if (!first) return undefined;
-  const name = posix.basename(first.replaceAll("\\", "/")).toLowerCase().replace(/\.(?:exe|cmd)$/, "");
+  const name = startupProgram(command);
   return name === "agy" ? "antigravity" : name === "pi" || name === "omp" ? name : undefined;
 }

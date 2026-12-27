@@ -17,6 +17,7 @@ import {
   getWorkspaceAgentCounts,
   setExternalTerminalSize,
 } from "./terminalRegistry";
+import { savedAgentPermission } from "../../tabs/engineChatLeaf";
 import { closePaneOverlay, openPaneOverlay } from "./paneOverlays";
 import { assignPaneToGroup } from "../../tabs/tabGroupBridge";
 import { tabLinkBridge } from "../../tabs/tabLinkBridge";
@@ -154,6 +155,7 @@ async function create(params: Record<string, unknown>): Promise<unknown> {
   const groupName = readString(params, "group");
   const openedBy = readString(params, "openedBy");
   const agentOwner = sanitizeTerminalAgentOwner(params.agentOwner);
+  const agentPermission = savedAgentPermission(params.agentPermission, undefined);
   const resume = readResume(params.resume);
   return createAgentTerminal({
     cwd: cwd ?? undefined,
@@ -169,6 +171,7 @@ async function create(params: Record<string, unknown>): Promise<unknown> {
     ...(openedBy ? { openedBy: openedBy.slice(0, 200) } : {}),
     ...(params.delegated === true ? { delegated: true } : {}),
     ...(agentOwner ? { agentOwner } : {}),
+    ...(agentPermission ? { agentPermission } : {}),
     ...(resume ? { resume } : {}),
   });
 }

@@ -4,6 +4,7 @@
 // knows right now. Pure, so scripts/test-agent-sessions.cjs runs it without
 // the app; src/main/agent-sessions.ts keeps the records.
 
+import type { AgentPermission } from "./agent-permission";
 import type { PublicAgentRuntime } from "./agent-patterns";
 import type { RuntimeState } from "./types";
 
@@ -67,6 +68,8 @@ export interface AgentSessionRecord {
   branch: string | null;
   /** The workspace the caller ran in; every agent there can find the session. */
   callerWorkspaceId: string | null;
+  /** The limit of the chat that started it. Absent: it started with full access. */
+  permission?: AgentPermission;
   /** Only present for a launch traced to a specific CLI conversation. */
   parent?: AgentSessionParent;
   /** A tab can outlive the conversation the parent started. */
