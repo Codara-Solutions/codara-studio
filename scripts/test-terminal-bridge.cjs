@@ -120,6 +120,15 @@ async function main() {
     assert.equal(cached(), false, "the new pane is not in the copy yet");
     pushInventory([pane("pane-a"), pane("pane-4")]);
     assert.equal(cached(), true);
+    const pendingClose = ask("closePane");
+    const another = ask("create");
+    respond(another.reqId, { tabId: "tab-5", paneId: "pane-5" });
+    await another.done;
+    pushInventory([pane("pane-a"), pane("pane-4"), pane("pane-5")]);
+    assert.equal(cached(), false, "still waiting for the close");
+    respond(pendingClose.reqId, { closed: false, reason: "waiting" });
+    await pendingClose.done;
+    assert.equal(cached(), true, "the push already covered the successful create");
     console.log("PASS a refused close or resume keeps main's copy of the panes");
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });

@@ -317,7 +317,8 @@ function isInventoryEntry(value: unknown): value is StudioTerminalInventoryEntry
 function acceptInventory(payload: unknown): boolean {
   if (!Array.isArray(payload) || payload.length > MAX_INVENTORY_ENTRIES || !payload.every(isInventoryEntry)) return false;
   inventory = payload;
-  if (unansweredMutations.size === 0) mutationsSinceInventory = 0;
+  // This push covers all answered operations, even when another is pending.
+  mutationsSinceInventory = unansweredMutations.size;
   const fingerprint = JSON.stringify(
     payload.map((entry) => [entry.paneId, entry.tabId, entry.workspaceId, entry.title ?? null, entry.profile ?? null]),
   );

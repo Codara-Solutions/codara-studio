@@ -890,7 +890,8 @@ async function main() {
         "openPreviewTab strips credentials, opens one fresh tab, and closes a redirected orphan",
         opened.tabId === "tab-new" && opened.workspaceId === "ws-1" &&
           opened.url === "https://localhost:3000/home" && opened.title === "https://localhost:3000/home" &&
-          openOps.length === 1 && openOps[0].fresh === true && openOps[0].url === "https://localhost:3000/home" &&
+          openOps.length === 1 && openOps[0].fresh === true && openOps[0].returnWhileLoading === true &&
+          openOps[0].url === "https://localhost:3000/home" &&
           redirectClosed.length === 1 && redirectClosed[0].tabId === "tab-redir",
         { opened, openOps, redirectClosed },
       );

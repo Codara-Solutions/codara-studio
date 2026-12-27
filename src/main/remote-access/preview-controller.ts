@@ -281,7 +281,7 @@ export function createRemotePreviewController<
         const raw = await runBridgeCall("tab", () =>
           deps.requestPreviewOp<{ tabId?: unknown; url?: unknown; title?: unknown; loading?: unknown }>(
             "navigate",
-            { workspaceId: input.workspaceId, url: safeUrl, fresh: true },
+            { workspaceId: input.workspaceId, url: safeUrl, fresh: true, returnWhileLoading: true },
             { timeoutMs: OPEN_TIMEOUT_MS },
           ),
         );
