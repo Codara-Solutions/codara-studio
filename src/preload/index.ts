@@ -66,6 +66,7 @@ import { agentBoardApi } from "./areas/agent-board";
 import type { NotebookRunRequest, NotebookRunResult, NotebookSessionRequest } from "@shared/notebook-execution";
 import { catchUpApi } from "./areas/catch-up";
 import { chatVisualsApi } from "./areas/chat-visuals";
+import { chatVisualFramesApi } from "./areas/chat-visual-frames";
 import { sessionRelayApi } from "./areas/session-relay";
 import { captureApi } from "./areas/capture";
 import { chromeLinkApi } from "./areas/chrome-link";
@@ -1394,6 +1395,7 @@ const api = {
   },
   catchUp: catchUpApi,
   chatVisuals: chatVisualsApi,
+  chatVisualFrames: chatVisualFramesApi,
   sessionRelay: sessionRelayApi,
   windowControls: {
     minimize: (): Promise<void> => ipcRenderer.invoke("window:minimize"),

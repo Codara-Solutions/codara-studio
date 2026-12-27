@@ -54,6 +54,7 @@ import { registerPreviewBridge } from "./preview-bridge";
 import { routeGuestPopups } from "./guest-popups";
 import { isFreshPartition } from "../shared/browser-partition";
 import { openLinkFromApp } from "./open-link";
+import { registerVisualScheme, visualNavigation } from "./chat-visuals/html-frame";
 import { onHeldTerminalOp, registerTerminalBridge } from "./terminal-bridge";
 import {
   registerDesktopCommandBridge,
@@ -1179,9 +1180,14 @@ function createWindow(): void {
   };
   mainWindow.webContents.on("will-navigate", (details, url) => guardNavigation(details, url));
   mainWindow.webContents.on("will-redirect", (details, url) => guardNavigation(details, url));
-  mainWindow.webContents.on("will-frame-navigate", (details) =>
-    guardNavigation(details, details.url),
-  );
+  mainWindow.webContents.on("will-frame-navigate", (details) => {
+    // A visual loads its own document. Anywhere else it tries to go is refused
+    // here, not opened as a link: it did not ask the user.
+    const visual = visualNavigation(details.url, details.frame, details.isMainFrame);
+    if (visual === "allow") return;
+    if (visual === "refuse") details.preventDefault();
+    else guardNavigation(details, details.url);
+  });
 
   // Deny-by-default hardening for embedded <webview> guests (preview/browser
   // panes). The guest must never inherit Node or the privileged main-window
@@ -1366,6 +1372,8 @@ function createWindow(): void {
 
 // Before any account refresh writes the shell pointer.
 setClaudeSkipAccountPromptReader(claudeSkipAccountPrompt);
+
+registerVisualScheme();
 
 app.whenReady().then(async () => {
   // Lost the single-instance lock: another Codara Studio owns it. Unless that

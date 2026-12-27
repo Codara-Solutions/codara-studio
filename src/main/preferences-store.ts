@@ -342,6 +342,7 @@ function normalize(
       typeof src.keepAgentsInYourChrome === "boolean"
         ? src.keepAgentsInYourChrome
         : DEFAULT_PREFERENCES.keepAgentsInYourChrome,
+    chatVisualsNetwork: src.chatVisualsNetwork === "block" ? "block" : "allow",
     // A value counts only if the user chose it: see usageForecastChosen.
     usageForecast:
       src.usageForecastChosen === true && typeof src.usageForecast === "boolean"

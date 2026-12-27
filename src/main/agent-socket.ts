@@ -310,6 +310,9 @@ const MAX_LARGE_REQUEST_BYTES = 1024 * 1024;
 const LARGE_REQUEST_METHODS: ReadonlySet<string> = new Set([
   "orchestrator.whiteboard_update",
   "orchestrator.board_update",
+  // A page of up to 512,000 characters.
+  "html.preview",
+  "html.render",
 ]);
 const MAX_DRAINED_REQUEST_BYTES = 8 * 1024 * 1024;
 const TERMINAL_READ_MAX_BYTES = 32 * 1024;
@@ -701,6 +704,8 @@ const UNTRUSTED_PULL_REQUEST_BLOCKED_METHODS = new Set<string>([
   "terminal.list",
   "agent.notify",
   "agent.present",
+  "html.preview",
+  "html.render",
   "project.context",
   "workspace.action",
   "share.offer",
@@ -854,6 +859,9 @@ async function dispatch(
         });
         return "error" in result ? errorResponse(id, ERR_INVALID_PARAMS, result.error) : successResponse(id, result);
       }
+      case "html.preview":
+      case "html.render":
+        return await handleHtmlVisual(method, params, id);
       case "agent.notify":
         return await handleAgentNotify(params, id);
       case "share.offer":
@@ -3076,6 +3084,21 @@ export function closeAllPaneOverlays(): void {
 // pane.open (the `codara-pane` helper): a terminal over the calling pane or
 // in a new tab beside it. A pane credential always names its own pane; a root
 // caller names one explicitly. See pane-open.ts.
+async function handleHtmlVisual(
+  method: "html.preview" | "html.render",
+  params: Record<string, unknown>,
+  id: JsonRpcId,
+): Promise<JsonRpcResponse> {
+  const { previewHtmlVisual, renderHtmlVisual } = await import("./chat-visuals/html");
+  const win = getTrustedMainWindow();
+  const paneId = win && !win.webContents.isDestroyed() ? await resolveCallerPaneId(params) : null;
+  const caller = { paneId, folder: paneId ? pty.sessionCwd(paneId) : null };
+  const result = await (method === "html.preview" ? previewHtmlVisual : renderHtmlVisual)(params, caller);
+  return typeof result.error === "string"
+    ? errorResponse(id, ERR_INVALID_PARAMS, result.error)
+    : successResponse(id, result);
+}
+
 async function handlePaneOpen(
   params: Record<string, unknown>,
   id: JsonRpcId,
