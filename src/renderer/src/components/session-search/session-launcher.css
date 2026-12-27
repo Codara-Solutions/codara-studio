@@ -101,6 +101,7 @@
 .session-agents:not(:has(.session-choice:hover)) .session-choice:focus .ss-mark-icon svg {
   color: var(--choice-tint);
 }
+.session-install { margin-top: 12px; }
 .session-recents { margin: 14px 0 2px; }
 .session-recents h2 { margin: 0; font-size: 11.5px; font-weight: 600; color: var(--glass-muted); }
 .session-history { margin: 0 -8px; }

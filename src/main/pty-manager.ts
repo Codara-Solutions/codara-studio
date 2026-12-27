@@ -879,7 +879,7 @@ async function spawnWithSessionLock(
   }
   if (delegated?.runtime === "antigravity") {
     const binary = await resolveBinary("agy");
-    if (!binary) throw new Error("Cannot find the agy CLI.");
+    if (!binary) throw new Error("Cannot find Antigravity (agy). Install it in Settings > Accounts, then try again.");
     const userArgs = delegated.childArgv.slice(1);
     const extra = plainAgentLaunchArgs("antigravity", { userArgs });
     resolvedStartup = formatManualAgentStartup(
@@ -916,7 +916,7 @@ async function spawnWithSessionLock(
   if (parsedStartup) {
     const binary = await resolveBinary(parsedStartup.runtime);
     if (!binary) {
-      throw new Error(`Cannot find ${parsedStartup.runtime}. Install its CLI, restart Codara, and try again.`);
+      throw new Error(`Cannot find ${parsedStartup.runtime}. Install it in Settings > Accounts, then try again.`);
     }
     const [argv0, ...userArgs] = parsedStartup.childArgv;
     // Codara's hooks, MCP server and Codex notify ride on this command line

@@ -51,6 +51,7 @@ import { useTheme } from "../theme/theme-context";
 import { usePreferences } from "../preferences/usePreferences";
 import { PiSessionAccount, useAntigravityAccount } from "./settings/SessionAccounts";
 import { AgentToolsSection } from "./agent-cli-updates/AgentToolsSection";
+import { useSetupTools } from "./agent-install/setupToolsStore";
 import SessionSearchSettings from "./session-search/SessionSearchSettings";
 import { useFeatureTipsSetting } from "./feature-tips/useFeatureTipsSetting";
 import KeybindingsSection, { ChordChips } from "../shortcuts/KeybindingsSection";
@@ -1983,14 +1984,19 @@ export function AccountsSettings({ guided = false, onBusyChange, children, ancho
   const [overviewSettled, setOverviewSettled] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [login, setLogin] = useState<PiLoginView | null>(null);
+  const setupTools = useSetupTools().snapshot?.tools;
+  const has = (id: string) => setupTools?.some((tool) => tool.id === id && tool.installed) ?? false;
+  const guidedGoogle = guided && has("antigravity");
+  const antigravity = useAntigravityAccount(!guided || guidedGoogle);
+  const antigravityBusy = guided && !!antigravity.busy;
   const guidedLoginRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (guided && login) guidedLoginRef.current?.scrollIntoView({ block: "nearest" });
   }, [guided, login?.status, login?.promptId]);
   useEffect(() => {
-    onBusyChange?.(login?.status === "running");
+    onBusyChange?.(login?.status === "running" || antigravityBusy);
     return () => onBusyChange?.(false);
-  }, [login?.status, onBusyChange]);
+  }, [login?.status, antigravityBusy, onBusyChange]);
   const [promptValue, setPromptValue] = useState("");
   const [howSwitchingOpen, setHowSwitchingOpen] = useState(false);
   const [install, setInstall] = useState<PiInstallView | null>(null);
@@ -2009,7 +2015,6 @@ export function AccountsSettings({ guided = false, onBusyChange, children, ancho
     error: usageError,
     load: loadUsage,
   } = useSubscriptionUsage();
-  const antigravity = useAntigravityAccount(!guided);
   // Bumped on connect/disconnect to force the usage panel to re-read; the main
   // process caches usage for a minute, which is right for idle re-renders but
   // wrong immediately after the set of connected subscriptions changes.
@@ -2553,14 +2558,15 @@ export function AccountsSettings({ guided = false, onBusyChange, children, ancho
       )}
       {!overview && loading && <p role="status">Checking account setup…</p>}
       <div className="onboarding-provider-grid">
-        {providerViews.filter((view) => view.descriptor.runtime !== "grok").map((view) => {
+        {providerViews.filter((view) => view.descriptor.runtime !== "grok" || has("grok")).map((view) => {
           const connected = overview?.profiles?.find((profile) => profile.provider === view.descriptor.provider && profile.connected && (!profile.expired || profile.canRefresh));
-          const label = view.descriptor.runtime === "codex" ? "ChatGPT" : "Claude";
+          const { runtime, cliLabel } = view.descriptor;
+          const label = runtime === "codex" ? "ChatGPT" : runtime === "grok" ? "Grok" : "Claude";
           return (
             <div className="onboarding-card" key={view.descriptor.provider}>
               <RuntimeMark runtime={view.descriptor.runtime} size={28} />
               <h3>{label}</h3>
-              <p>{view.descriptor.runtime === "codex" ? "Use your ChatGPT account with Codex." : "Use your Claude account with Claude Code."}</p>
+              <p>Use your {label} account{runtime === "grok" ? "" : ` with ${cliLabel}`}.</p>
               {connected && <p role="status" style={{ color: "var(--accent)" }}>Connected: {connected.email || connected.label}</p>}
               <button className="spark-btn" disabled={view.disabled || view.busy || login?.status === "running"} onClick={() => addAccount(view.descriptor.provider, "")}>
                 Sign in with {label}
@@ -2568,6 +2574,19 @@ export function AccountsSettings({ guided = false, onBusyChange, children, ancho
             </div>
           );
         })}
+        {guidedGoogle && (
+          <div className="onboarding-card">
+            <RuntimeMark runtime="antigravity" size={28} />
+            <h3>Google</h3>
+            <p>Use your Google account with Antigravity.</p>
+            {antigravity.account?.state === "signed-in"
+              ? <p role="status" style={{ color: "var(--accent)" }}>Connected: {antigravity.account.email || "Google"}</p>
+              : antigravity.busy
+                ? <button className="spark-btn" onClick={() => void window.spark.antigravity.changeLogin({ kind: "cancel" }).catch(() => undefined)}>Cancel sign-in</button>
+                : <button className="spark-btn" disabled={antigravity.checking} onClick={() => void antigravity.change("login")}>Sign in with Google</button>}
+            {antigravity.error && <p role="alert" style={{ color: "var(--danger)" }}>{antigravity.error}</p>}
+          </div>
+        )}
       </div>
       {login && <div ref={guidedLoginRef}><PiLoginPanel login={login} promptValue={promptValue} onPromptValue={setPromptValue} onSubmitPrompt={submitPrompt} onCancel={() => {
         if (login.status === "running") {

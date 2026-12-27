@@ -2833,7 +2833,24 @@ agent’s mark and name with the account it uses. Choosing a row opens just
 that sign-in. Keep other providers and settings folded until requested,
 including by Settings search. Show existing accounts, local login offers
 and account read failures on the full management page. Keep guided onboarding
-focused on Claude and ChatGPT.
+focused on Claude and ChatGPT, plus Grok and Google once their agents are
+installed.
+
+## Installing an agent (2026-12-27)
+
+One row, `AgentInstall`, wherever an agent can be missing: the guide,
+Settings > Accounts and New session. It shows the mark, the name, its state and one
+line about the agent, with a single action at the end. Review, progress and
+failure open inside the row, so the list never jumps to a separate panel.
+
+- Install always opens a review with the exact command and its source. Only
+  Install now runs it. Retry goes through the same review.
+- Progress is a sentence and a moving bar. Installer output stays behind
+  Details. A failure says what to do next, beside Retry and Official guide.
+- An installed agent's button is its next step: Sign in, or Start.
+- An agent that is there but fails its version check says Not starting and
+  where it is, with the official guide and no Install.
+- Pi and Oh My Pi stay folded under "Optional: more agents" in the guide.
 
 ## Connected accounts (2026-12-27)
 

@@ -49,13 +49,6 @@ export function antigravityRestoreCommand(continues: boolean): { command: string
       };
 }
 
-/** The vendor's install command, for a machine without `agy`. */
-export function antigravityInstallCommand(platform: string): string {
-  return platform === "win32"
-    ? "irm https://antigravity.google/cli/install.ps1 | iex"
-    : "curl -fsSL https://antigravity.google/cli/install.sh | bash";
-}
-
 // Runtimes whose CLI sessions Codara can capture + restore across app restarts.
 export type AgentSessionRuntime = "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity";
 
