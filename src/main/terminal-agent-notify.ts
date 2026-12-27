@@ -1547,8 +1547,9 @@ export function noteTerminalUserInput(paneId: string, data?: string, agentText?:
   // the turn being timed is the one this submit starts.
   if (turnActive(w) && (w.state !== "idle" || w.pendingDone !== null)) {
     // The agent can take a message up within the running turn, with no turn
-    // start of its own. In a turn Studio opened, it is what takes the tab over.
-    if (w.turn?.studio && sentText && !studio) for (const listener of turnStartListeners) listener(paneId, now, "input", false);
+    // start of its own. The session store compares the submission time with
+    // the parent's prompt so a user steering either kind of turn owns the tab.
+    if (sentText && !studio) for (const listener of turnStartListeners) listener(paneId, now, "input", false);
     return;
   }
   startTurn(w, now, "input", null, sentText, studio);

@@ -7,8 +7,9 @@
 const EFFORTS = Object.freeze(["minimal", "low", "medium", "high", "xhigh", "max"]);
 const MODES = Object.freeze(["auto", "direct", "managed"]);
 const FALLBACK_MODELS = Object.freeze(
-  Object.values(require("../harness/models.json").models).flat().map(({ id, name, thinkingLevelMap }) => ({
-    id, label: name, thinkingLevels: EFFORTS.filter(level => thinkingLevelMap[level] != null),
+  Object.values(require("../harness/models.json").models).flat().map(({ id, name, reasoning, thinkingLevelMap = {} }) => ({
+    id, label: name, thinkingLevels: EFFORTS.filter(level => reasoning && thinkingLevelMap[level] !== null &&
+      (level !== "xhigh" && level !== "max" || thinkingLevelMap[level] !== undefined)),
   })),
 );
 

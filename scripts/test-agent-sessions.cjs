@@ -296,6 +296,12 @@ function tempDir() {
     assert.equal(await sessions.sessionModelRefusal(parsed(model), discovered), null);
   }
   assert.match(await sessions.sessionModelRefusal(parsed("provider/example:typo"), discovered), /Unknown pi model/);
+  const barePi = parsed("example:high", "pi");
+  assert.equal(await sessions.sessionModelRefusal(barePi, discovered), null);
+  assert.equal(barePi.model, "provider/example:high");
+  assert.match(await sessions.sessionModelRefusal(parsed("example", "pi"), async () => ["one/example", "two/example"]),
+    /Unknown pi model/);
+  assert.match(await sessions.sessionModelRefusal(parsed("Example", "pi"), discovered), /Unknown pi model/);
   assert.match(await sessions.sessionModelRefusal(parsed("claude-typo"), async () => []), /Valid IDs include .*claude-opus-5-5/);
   assert.match(await sessions.sessionModelRefusal(parsed("gpt-6.1-sol", "claude"), async () => []), /Unknown claude model/);
   assert.match(await sessions.sessionModelRefusal(parsed("unknown", "omp"), async () => { throw new Error("private"); }),

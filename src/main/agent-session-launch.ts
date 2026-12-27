@@ -1,5 +1,6 @@
 import { win32 } from "node:path";
 import catalog from "../../cli/harness/models.json";
+import { resolvePiModel } from "@shared/automation-harness";
 import { CORA_WORKER_MODEL_CHOICES, runtimeForWorkerModelId } from "@shared/worker-model-roster";
 import {
   AGENT_SESSION_BRIEF_MAX_CHARS, AGENT_SESSION_EFFORTS, AGENT_SESSION_RUNTIMES, validSessionModel, type AgentSessionRuntime,
@@ -37,9 +38,10 @@ function sessionModelId(runtime: unknown, model: string): string {
 // Keep Claude's moving CLI aliases intact. A model released after this
 // build is also valid when the runtime's local or provider catalog lists it.
 export async function sessionModelRefusal(
-  { runtime, model }: AgentSessionStartRequest,
+  request: AgentSessionStartRequest,
   discover: (runtime: AgentSessionRuntime) => Promise<string[]>,
 ): Promise<string | null> {
+  const { runtime, model } = request;
   if (!model) return null;
   const known = new Set<string>();
   const base = runtime === "claude" ? model.replace(/\[1m\]$/, "") : model;
@@ -59,6 +61,14 @@ export async function sessionModelRefusal(
   if (known.has(base)) return null;
   for (const id of await discover(runtime).catch(() => [])) known.add(id);
   if (known.has(base) || known.has(bare)) return null;
+  if (runtime === "pi" && !bare.includes("/")) {
+    const models = [...known].map(id => ({ id, provider: id.split("/")[0] }));
+    const match = resolvePiModel(models, bare);
+    if (match && validSessionModel(runtime, match.id + model.slice(bare.length))) {
+      request.model = match.id + model.slice(bare.length);
+      return null;
+    }
+  }
   const examples = [...known].slice(0, 20).join(", ");
   return `Unknown ${runtime} model "${model}". ` +
     (examples ? `Valid IDs include ${examples}. ` : "No model list is available. ") +

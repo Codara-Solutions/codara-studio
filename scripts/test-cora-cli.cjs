@@ -311,10 +311,9 @@ assert.equal(parseSlashCommand("ordinary prompt"), null);
 assert.equal(parseSlashCommand("/id").name, "copy-id");
 const bundledModels = Object.values(require("../cli/harness/models.json").models).flat();
 assert.deepEqual(modelItems([], "").map(item => item.value.trim()), bundledModels.map(row => row.id));
-for (const { id, thinkingLevelMap } of bundledModels) {
-  const expected = Object.keys(thinkingLevelMap).filter(level => level !== "off" && thinkingLevelMap[level] != null);
-  assert.deepEqual(modelItems([], id + " ").map(item => item.label), expected);
-}
+const effortsFor = id => modelItems([], id + " ").map(item => item.label);
+assert.deepEqual(effortsFor("claude-fable-5-1"), ["minimal", "low", "medium", "high", "xhigh", "max"]);
+assert.deepEqual(effortsFor("claude-opus-5-5"), ["low", "medium", "high", "xhigh", "max"]);
 const slashCommands = createSlashCommands({
   listModels: async () => [],
   listProfiles: async () => [{ id: "reviewer", name: "Reviewer", isDefault: true }],

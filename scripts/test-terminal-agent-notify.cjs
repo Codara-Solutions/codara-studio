@@ -1911,6 +1911,7 @@ async function main() {
   ] });
   const approval = { session_id: "approved", cwd: "/w" };
   const approvedRecord = { ...sessionRecord, id: "as-approved", runtime: "claude", paneId: "cl-session", promptAt: Date.now(), turnEndedAt: null, externalTurn: false };
+  await store.add(approvedRecord);
   const interruptRefusal = () => {
     const evidence = mod.terminalAgentHibernationEvidence("cl-session");
     return sessionControlRefusal("interrupt", approvedRecord, evidence.state === "blocked" ? "needs_you" : evidence.state, { ...evidence, attached: true });
@@ -1928,12 +1929,17 @@ async function main() {
   mod.noteTerminalHookEvent("cl-session", "PostToolUse", { ...approval, tool_name: "Bash" });
   check("session interrupt: allowed again once the user approved with Enter", interruptRefusal() === null);
   mod.noteTerminalUserInput("cl-session", "also do this\r");
-  check("session interrupt: refused after the user's own message", /No verified active turn/.test(interruptRefusal()));
+  check("session interrupt: refused after the user's own message", /took over this tab/.test(interruptRefusal()));
 
   // Claude reports each prompt by a hook too. Studio's notice, typed or left
   // in the mailbox, keeps the answer; another agent's prompt supersedes it.
   mod.noteTerminalHookEvent("cl-session", "Stop", { ...approval, last_assistant_message: "Pushed." });
   await sleep(1_100);
+  const steered = store.view(approvedRecord);
+  check("session close: steering during a delegated turn keeps the tab and reply private",
+    steered.status === "finished" && steered.finalMessage === null &&
+    /took over this tab/.test(sessionControlRefusal("close", approvedRecord, steered.status,
+      { ...mod.terminalAgentHibernationEvidence("cl-session"), attached: true })));
   const noticedRecord = { ...approvedRecord, id: "as-noticed", startedAt: Date.now(), promptAt: Date.now(), turnEndedAt: null, finalMessage: null, externalTurn: false };
   await store.add(noticedRecord);
   mod.noteTerminalUserInput("cl-session", undefined, "push the update", noticedRecord.promptAt);
