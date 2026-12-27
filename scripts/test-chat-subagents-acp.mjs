@@ -46,7 +46,7 @@ async function grok() {
   const turn = await chat.send("agentasks");
   let request = await chat.request("approval");
   const asking = chat.items.find((item) => item.id === request.itemId);
-  assert.deepEqual([request.title, asking.parentId], ["rm x", agent(chat, "Asks").id]);
+  assert.deepEqual([request.detail, asking.parentId], ["rm x", agent(chat, "Asks").id]);
   await allow(chat, request);
   assert.equal(await turn.ended(), "done");
   assert.equal(heard().find((line) => line.childAnswer).childAnswer.outcome.optionId, "yes");

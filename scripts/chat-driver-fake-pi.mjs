@@ -70,6 +70,17 @@ const TURNS = {
     write({ type: "extension_ui_request", id: "s", method: "setStatus", statusKey: "k", statusText: "v" });
     say(JSON.stringify(answers));
   },
+  // As the subagent extension Pi ships as an example reports them.
+  async agents() {
+    const tasks = [{ agent: "scout", task: "Look around" }, { agent: "tester", task: "Run it" }];
+    const answer = (text) => ({ messages: [{ role: "assistant", content: [{ type: "text", text }] }] });
+    const at = (...results) => ({ content: [{ type: "text", text: "2 agents" }], details: { results: tasks.map((entry, index) => ({ ...entry, ...results[index] })) } });
+    write({ type: "tool_execution_start", toolCallId: "t9", toolName: "subagent", args: { tasks } });
+    write({ type: "tool_execution_update", toolCallId: "t9", partialResult: at({ exitCode: -1, model: "small" }, { exitCode: -1 }) });
+    await ui({ method: "confirm", title: "Both run?" });
+    write({ type: "tool_execution_end", toolCallId: "t9", isError: false, result: at({ exitCode: 0, model: "small", ...answer("All quiet") }, { exitCode: 1, stderr: "It broke" }) });
+    say("done");
+  },
   async expire() { void ui({ method: "input", title: "Quick?", timeout: 50 }); await pause(150); },
   async hang() { event({ type: "text_delta", contentIndex: 0, delta: "wait" }); await new Promise((resolve) => { abort = resolve; }); return true; },
   late: () => TURNS.hang(),

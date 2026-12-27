@@ -125,6 +125,13 @@ try {
   await until(() => chat.snapshot.requests.length === 0, "a question that timed out to go");
   await turn.ended();
 
+  const agents = chat.run("agents");
+  request = await chat.request("question");
+  const agentRows = () => chat.items.filter((item) => item.kind === "subagent" && item.parentId).map((item) => [item.title, item.detail, item.agent?.model, item.status, item.output]);
+  assert.deepEqual(agentRows(), [["scout", "Look around", "small", "running", undefined], ["tester", "Run it", undefined, "running", undefined]]);
+  await chat.session.respond(request.id, { type: "question", answers: { answer: ["yes"] } });
+  await agents;
+  assert.deepEqual(agentRows(), [["scout", "Look around", "small", "done", "All quiet"], ["tester", "Run it", undefined, "error", "It broke"]]);
   assert.equal(await chat.run("weird"), "done");
   assert.equal(last(chat, "assistant").text, "still here");
   assert.equal(chat.snapshot.title, "Title");
