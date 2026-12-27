@@ -34,3 +34,12 @@ export function bracketedPaste(text: string): string {
 export function plainTerminalText(text: string): string {
   return text.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
 }
+
+// xterm answers the program's queries and reports focus through the same
+// stream as keys. Mouse reports are left out: a click can change a selection.
+const DEVICE_REPLY = /^(?:\x1b\[[?>=]?[\d;:]*(?:[cnRt]|\$y)|\x1b\[\?\d*u|\x1b\[[IO]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$/;
+
+/** Whether the terminal wrote this by itself, with no key or click behind it. */
+export function isDeviceReply(data: string): boolean {
+  return data.charCodeAt(0) === 0x1b && DEVICE_REPLY.test(data);
+}

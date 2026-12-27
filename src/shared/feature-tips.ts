@@ -348,7 +348,7 @@ export const FEATURE_CATALOG: readonly FeatureCatalogEntry[] = [
         {
           target: ".usage-hairlines",
           title: "Usage",
-          body: "Each line is a plan: solid is used now, faint is where it ends at the reset. Click it, or open the Usage page with {shortcut:usage.open}.",
+          body: "Each meter is a plan: how much is used now, with a faint line to where it ends at the reset. Click it, or open the Usage page with {shortcut:usage.open}.",
           placement: "bottom",
         },
       ],

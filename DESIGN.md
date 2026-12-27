@@ -11,10 +11,13 @@ details open on a press, in place (the Catch-up panel's Finished is the model).
 
 ## Reporting consent
 
-Use the standard Settings switch on the Welcome step. Automatic reporting
-starts off. Explain what agents send where the choice is made, and let
-people continue setup without answering. Settings > Privacy uses the same
-preference. Keep review of requested reports separate.
+One question, "When an agent finds a problem in Studio", with three choices:
+Never send, Ask me every time, Send automatically. Ask is the default, and
+continuing setup without answering keeps it. Draw it as radio rows
+(`RadioRows`), so what each choice does is readable before choosing. No
+choice refers to another, and one line says what a report holds. Welcome and
+Settings > Privacy share the words and the preference. Feedback an agent
+writes is always reviewed, so it has a note and no control.
 
 ## Workspace menu and delegated tabs
 
@@ -492,6 +495,13 @@ last, and the forecast that answers that was a Labs switch nobody had on. For
 ChatGPT he wanted the banked resets usable from there: how many, and when
 each expires.
 
+**Changed (2026-12):** the bar says the name and the percent. "We need to find
+a better way to show it": a glyph with an unlabelled grey line did not say
+which provider it was or how much was used, and 2% looked the same as no
+reading. A provider whose read failed also vanished until the next poll five
+minutes later, leaving Antigravity alone in the bar. The line now runs under
+"Claude 62%", and every signed-in provider keeps its place.
+
 **References:** the mock-up (round 2, `usage-variants/index.html`, with
 `round1.html` for what was rejected), built on Studio's own dark tokens.
 Orca's usage roster (github.com/stablyai/orca) still shapes the account model
@@ -508,6 +518,25 @@ account and the credit.
 - The forecast is never shown alone: the faint part and the circle always
   come with the "at reset" number or the run-out time and how early, and the
   hairline's tooltip and accessible name say it in one plain sentence.
+- Each meter reads without pointing at it: glyph, name, percent used, and the
+  line under both. In a window of 1240px or less the name goes and the glyph,
+  percent and line stay. The percent is ink; the rest is ink-dim.
+- Every provider someone is signed in to has a meter, from the moment the
+  account list is known. Without a number a word takes its place: "…" before
+  the first read, "retrying" after a failed one, "reconnect" for an expired
+  or signed-out active account (the only one in warn), "connect" for a login Studio cannot read
+  (the CLI's own), "n/a" for a provider that publishes no limits (Grok). Its
+  panel says why and holds the one action: Try again, Connect.
+- A solid empty track is a real 0%. A dashed line means there is no reading.
+- A failed check keeps the last good number, dimmed and without its forecast,
+  until its window resets; the tooltip and the panel say when it was read and
+  why the check failed. Banked resets are never offered from an old reading.
+  A failed read is tried again after 12s, 30s, then every minute
+  (Antigravity: every minute), for the accounts that failed only. A throttled
+  check waits as long as the provider asked, and a refused one (403) waits for
+  the ordinary poll.
+- Nothing shows for a provider nobody is signed in to, an own login the user
+  dismissed in Accounts, or an API key, which has no plan limits.
 - A hairline draws the limit that runs out first, else the one forecast to
   end highest; plan-wide windows before a model's cap.
 - Running out is said only when it is more likely than not (the forecast's
@@ -522,7 +551,7 @@ account and the credit.
 - Clicking a hairline opens only that provider's panel. Antigravity's line
   shows the fullest live Gemini quota when available, otherwise the fullest
   reported quota. Its panel keeps all live model groups. An open panel stays
-  when its meter disappears (own login, failed read) and says why; it closes
+  when the number goes (own login, failed read) and says why; it closes
   by itself only when the provider is gone.
 - Each panel shows the glyph, name, the active account (or the
   plan when there is no one else to switch to) and, on the right, "Switch"
@@ -1619,7 +1648,8 @@ app's own segmented control, inputs and buttons; no new tokens.
 - When an agent calls `codara_feedback_send`, the question is the tab
   approval's floating card (`chrome-pairing`) on the solid surface: who asks and from which
   workspace, the exact text as plain text on an opaque panel that scrolls
-  past 180 px, a countdown, Don't send and Send. An expired card says nothing
+  past 180 px, a countdown, Don't send and Send. A problem report uses the
+  same card and says where to stop the questions. An expired card says nothing
   was sent and stays 8 seconds.
 - An admin's delete uses the same card: the item's kind, sender, date,
   status and text, then Keep and Delete (`is-danger`). The admin token is
@@ -2807,7 +2837,24 @@ agent’s mark and name with the account it uses. Choosing a row opens just
 that sign-in. Keep other providers and settings folded until requested,
 including by Settings search. Show existing accounts, local login offers
 and account read failures on the full management page. Keep guided onboarding
-focused on Claude and ChatGPT.
+focused on Claude and ChatGPT, plus Grok and Google once their agents are
+installed.
+
+## Installing an agent (2026-12-27)
+
+One row, `AgentInstall`, wherever an agent can be missing: the guide,
+Settings > Accounts and New session. It shows the mark, the name, its state and one
+line about the agent, with a single action at the end. Review, progress and
+failure open inside the row, so the list never jumps to a separate panel.
+
+- Install always opens a review with the exact command and its source. Only
+  Install now runs it. Retry goes through the same review.
+- Progress is a sentence and a moving bar. Installer output stays behind
+  Details. A failure says what to do next, beside Retry and Official guide.
+- An installed agent's button is its next step: Sign in, or Start.
+- An agent that is there but fails its version check says Not starting and
+  where it is, with the official guide and no Install.
+- Pi and Oh My Pi stay folded under "Optional: more agents" in the guide.
 
 ## Connected accounts (2026-12-27)
 

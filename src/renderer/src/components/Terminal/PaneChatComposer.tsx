@@ -54,6 +54,7 @@ export default function PaneChatComposer({
   const [loadingInfo, setLoadingInfo] = useState(false);
   const details = panel === "usage";
   const [applied, setApplied] = useState<PaneChatInfo | null>(null);
+  const [fast, setFast] = useState<string | null>(null);
   const [queuedReport, setQueuedReport] = useState<string | null>(null);
   const [cursor, setIndex] = useState(0);
   const [caret, setCaret] = useState(0);
@@ -79,6 +80,7 @@ export default function PaneChatComposer({
   }, [composer, showMarkers]);
   const target = useMemo(() => visible && identity ? { paneId, sessionId, runtime, identity } : null,
     [visible, paneId, sessionId, runtime, identity]);
+  const activeTarget = useRef(target);
   const text = draft.trim();
   const delivery = paneChatDelivery(runtime, text);
   const browsing = ready || working && !!target && !sending && !pickerBusy;
@@ -104,6 +106,7 @@ export default function PaneChatComposer({
   const index = Math.min(cursor, Math.max(0, options.length - 1));
   const selected = options[index];
   const action = working ? "Stop generation" : reporting && !ownReport ? "Ask agent to report" : selected?.path ? "Insert file" : selected ? "Choose command" : delivery === "message" ? "Send message"
+    : runtime === "codex" && text === "/fast" ? "Change fast mode"
     : delivery === "command" ? "Run in Terminal" : "Continue in Terminal";
   const rawModel = applied?.model || info?.model;
   const model = (runtime === "pi" || runtime === "omp") && rawModel ? piModelLabel(rawModel) : rawModel;
@@ -112,6 +115,8 @@ export default function PaneChatComposer({
     ? Math.min(100, 100 * info.contextTokens / info.contextWindow) : null;
 
   useLayoutEffect(() => {
+    activeTarget.current = target;
+    setPickerBusy(false);
     setMenu(null);
     // A resumed CLI can confirm its identity after the panel opens. Keep
     // the read-only view, but never carry values or a model selection over.
@@ -119,6 +124,7 @@ export default function PaneChatComposer({
     setInfo(null);
     setLoadingInfo(false);
     setApplied(null);
+    setFast(null);
   }, [target]);
 
   useLayoutEffect(() => { setPanel(null); }, [visible, paneId, sessionId, runtime]);
@@ -208,7 +214,7 @@ export default function PaneChatComposer({
     }
     // Let users prepare a command mid-turn. Never send it to a busy
     // terminal or execute it automatically when the turn ends.
-    if (!ready && (item.action === "terminal" || item.action === "model")) {
+    if (!ready && (item.action === "terminal" || item.action === "model" || item.action === "fast")) {
       close();
       if (!keepDraft || !draft) onChange(item.text);
       return;
@@ -222,11 +228,24 @@ export default function PaneChatComposer({
       return;
     }
     if (!keepDraft) onChange("");
-    if (item.action === "mcp") window.dispatchEvent(new CustomEvent("spark:open-capabilities"));
+    if (item.action === "fast") void toggleFast();
+    else if (item.action === "mcp") window.dispatchEvent(new CustomEvent("spark:open-capabilities"));
     else if (item.action === "delegate" || item.action === "skills") {
       setMenu(item.action);
       setIndex(0);
     } else setPanel(item.action);
+  }
+
+  // Runs in the CLI without leaving Chat: there is no menu to finish there.
+  async function toggleFast() {
+    if (!target || pickerBusy) return;
+    setPickerBusy(true);
+    setFast("Changing fast mode…");
+    const result = await window.spark.paneChat.toggleFast(target).catch(() => null);
+    if (activeTarget.current !== target) return;
+    setPickerBusy(false);
+    setFast(!result ? "Couldn’t change fast mode. Check Terminal." : result.refusal ??
+      "Fast mode is " + (result.fast ? "on" : "off") + ". Codex keeps this for new sessions too.");
   }
 
   function openPicker(command: string) {
@@ -266,6 +285,7 @@ export default function PaneChatComposer({
       else run(text, false);
     } else {
       close();
+      setFast(null);
       onSubmit({ kind: "send" });
     }
   }
@@ -312,7 +332,7 @@ export default function PaneChatComposer({
         <div id={listId} ref={list} role="listbox" aria-label={mention ? "Project files" : label + " commands"}>
           {options.map((option, i) => <button key={option.path ?? option.text + option.action} id={listId + i} type="button" role="option"
             className={option.path ? "pane-file-choice" : undefined} title={option.path}
-            disabled={working && menu === "button" && !!draft && (option.action === "model" || option.action === "terminal")}
+            disabled={working && menu === "button" && !!draft && ["model", "terminal", "fast"].includes(option.action)}
             tabIndex={-1} aria-selected={i === index} onMouseMove={() => setIndex(i)}
             onMouseDown={(event) => event.preventDefault()} onClick={() => choose(option, menu !== "typing")}>
             {option.agent && <SessionAgentMark agent={option.agent} size={15} />}
@@ -322,7 +342,7 @@ export default function PaneChatComposer({
           </button>)}
         </div>
         {delegating && <p>Review and send the request to {label}. It can start a separate session.</p>}
-        {working && (selected?.action === "model" || selected?.action === "terminal") &&
+        {working && selected && ["model", "terminal", "fast"].includes(selected.action) &&
           <p>{menu === "button" && draft ? "Finish your draft before inserting a command." :
             "Inserts the command as a draft. Run it when " + label + " finishes."}</p>}
       </div>}
@@ -388,6 +408,7 @@ export default function PaneChatComposer({
         runtime !== "codex" && runtime !== "claude" &&
           <small className="pane-image-hint">{label} receives local image paths in the marked positions.</small>}
       </>}
+      {fast && <small className="pane-image-hint" role="status">{fast}</small>}
       <div className="pane-chat-controls">
         <AttachImages disabled={sending || pickerBusy} add={files => { close(); addImages(files); }} />
         <button type="button" className="pane-command-model" title={[model || "Change model", effort].filter(Boolean).join(" · ")}

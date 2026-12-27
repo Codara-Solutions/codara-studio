@@ -14,6 +14,7 @@ import AccountCard, {
   type AccountCardActions,
   type AccountCardView,
 } from "./AccountCard";
+import { MissingAgentInstall } from "./agent-install/AgentInstall";
 import { RuntimeMark, type BrandRuntime } from "./BrandMarks";
 import { PiGoogle } from "./settings/PiGoogle";
 import { AntigravityAccountGroup, type AntigravityAccountView } from "./settings/SessionAccounts";
@@ -253,6 +254,7 @@ export function AccountAddPicker({
           }}
           className="st-acct-picker__form"
         >
+          {inline && <MissingAgentInstall id={selectedView.descriptor.runtime} />}
           <input
             autoFocus
             data-menu-autofocus=""
@@ -384,6 +386,9 @@ function AccountProviderGroup({
           The {descriptor.cliLabel} sign-in status could not be loaded. Try again.
         </div>
       ) : null}
+
+      <MissingAgentInstall id={descriptor.runtime} next={view.cards.length || view.disabled || view.busy ? undefined
+        : { label: "Sign in", run: () => actions.onAdd(descriptor.provider) }} />
 
       <div className="st-list st-acct-list">
         {view.cards.map((card, position) => (
