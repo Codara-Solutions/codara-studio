@@ -1002,7 +1002,23 @@ Rules:
   can message it. A later agent cannot, and starts a new session instead.
 - A message is refused while the session is working, is waiting for you, is
   closed, or has text you were typing. Its owner can still steer a working
-  session with `codara_terminal_write`.
+  session with `codara_terminal_write`, unless it is under a limit (below).
+- A session started from structured Chat may never do more without asking than
+  that chat. When the chat asks before it acts, Claude Code starts in its
+  default mode, Codex asks and stays inside the workspace, and Grok and
+  Antigravity get no flag that skips their prompts. From a plan or read-only
+  chat, or a mode Studio does not know, they start in plan mode, Codex read
+  only. From a chat with full access they start as from a terminal.
+  - The limit stays with the tab through sleep and a restart. It also covers
+    what the session starts, what an agent starts in a terminal the chat
+    opened, and what a chat starts after it moved to Terminal.
+  - Pi and Oh My Pi cannot ask in a terminal, and flags in Settings can stop
+    another agent asking. Studio then asks you about that one start. Neither
+    Always nor the switch for any workspace answers it.
+  - An agent under a limit cannot type into the tab of a session it started,
+    so it cannot answer that session's prompts. It also cannot message one
+    that may do more than its chat may now, such as one from before you
+    changed the mode.
 - At most 12 sessions run at once, so a caller in a loop cannot run up your
   subscription.
 - Use an installed CLI with bash, zsh or PowerShell. A pinned Studio account
