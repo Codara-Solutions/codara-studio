@@ -676,7 +676,10 @@ test("a queued message can be edited and moved, and its pictures stay", async ()
   ok(await registry.editQueued(chat.id, a.id, text("a2")));
   assert.equal((await queue())[1].imageCount, 1);
   refused(await registry.editQueued(chat.id, b.id, text(" ")), /Write a message/);
+  ok(await registry.editQueued(chat.id, a.id, { text: "a2", files: ["/f"], skill: { name: "s" } }));
+  assert.deepEqual([(await queue())[1].files, (await queue())[1].skill], [["/f"], { name: "s" }]);
   ok(await registry.editQueued(chat.id, a.id, { text: "a3", images: [] }));
+  assert.equal((await queue())[1].files, undefined);
   assert.deepEqual((await queue()).map((entry) => [entry.id, entry.text, entry.imageCount]), [[b.id, "b", 0], [a.id, "a3", 0]]);
   await tick();
   assert.deepEqual(world.store.saved.get("codex/s1").queue.map((entry) => entry.input.text), ["b", "a3"]);

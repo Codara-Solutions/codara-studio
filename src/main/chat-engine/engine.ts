@@ -750,6 +750,8 @@ export class OpenChat {
     let left = ENGINE_LIMITS.shownQueue;
     return this.queue.map(({ id, clientId, at, input }) => ({
       id, at, text: input.text, imageCount: input.images?.length ?? 0,
+      ...(input.files?.length ? { files: input.files } : {}),
+      ...(input.skill ? { skill: input.skill } : {}),
       ...(input.images?.length ? { images: input.images.map((image, index) => {
         const shown = image.bytes.byteLength <= Math.min(left, ENGINE_LIMITS.shownImage);
         if (shown) left -= image.bytes.byteLength;
