@@ -37,8 +37,13 @@ delete process.env.GROK_HOME;
 // config-sync.ts the MCP servers and folder trust synced back into
 // ~/.claude.json, and shared-state.ts a shared file saved back into
 // ~/.claude when a Windows hard link broke.
+//
+// chat-engine/claude/transcript.ts writes one new session file next to the
+// original when the user branches a conversation in Chat, or closes one they
+// rewound without sending anything since. It never changes a file.
 const CAPABILITY_CALL_SITES = [
   "src/main/agent-sync.ts",
+  "src/main/chat-engine/claude/transcript.ts",
   "src/main/claude-follow/config-sync.ts",
   "src/main/claude-follow/shared-state.ts",
   "src/main/claude-follow/startup-files.ts",
