@@ -71,3 +71,10 @@ export interface ChatDriver {
 }
 
 export class DeliveryUncertainError extends Error {}
+
+/** Text for the user. Anything else thrown is logged by name only. */
+export class ChatEngineError extends Error {}
+
+export const AGENT_NAMES: Record<ChatEngineRuntime, string> = {
+  claude: "Claude Code", codex: "Codex", grok: "Grok", pi: "Pi", omp: "Oh My Pi", antigravity: "Antigravity",
+};

@@ -3,6 +3,7 @@
 
 import { ipcRenderer } from "electron";
 import type { ChatChild, ChatParent } from "@shared/agent-sessions";
+import { subscribe } from "../subscribe";
 
 export interface ChatDraftDelivery {
   paneId: string;
@@ -15,9 +16,5 @@ export const chatStudioApi = {
   /** Resolves to why a child was not stopped, or null. */
   stopChild: (parent: ChatParent, sessionId: string): Promise<string | null> => ipcRenderer.invoke("chatStudio:stopChild", parent, sessionId),
   /** Text for the composer that the user has not sent yet. */
-  onDraft(listener: (draft: ChatDraftDelivery) => void): () => void {
-    const handler = (_event: unknown, draft: ChatDraftDelivery): void => listener(draft);
-    ipcRenderer.on("chatEngine:draft", handler);
-    return () => ipcRenderer.removeListener("chatEngine:draft", handler);
-  },
+  onDraft: subscribe<ChatDraftDelivery>("chatEngine:draft"),
 };
