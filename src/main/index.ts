@@ -147,7 +147,15 @@ import { setClaudeSkipAccountPromptReader } from "./orchestration/active-cli-env
 import { credentialMirror } from "./orchestration/credential-mirror";
 import { decideGpuDrawingAtStartup, gpuDrawingQuitGoingAhead, startGpuDrawingSafetyNet } from "./gpu-drawing";
 import { OPEN_WITH_FLAG } from "@shared/open-with";
-import { installOpenWithIntegration, openPathsFromArgv, openPathsFromLockData, queueOpenPaths } from "./open-with";
+import {
+  forwardOpenPaths,
+  installOpenWithIntegration,
+  LATE_OPEN_PATHS_WAIT_MS,
+  openPathsFromArgv,
+  openPathsFromLockData,
+  queueOpenPaths,
+  takeLateOpenPaths,
+} from "./open-with";
 
 // run-store is heavy (loads the manager protocol and agent-sync transitively).
 // ipc.ts dynamically imports it for the same reason — keep startup snappy by
@@ -326,19 +334,33 @@ const lockHandoff: Promise<boolean> | null = ownsSingleInstanceLock
 // waiting for it: it exits when the holder keeps the lock, and on macOS,
 // once the holder has handed the lock over and gone, it starts again as a
 // fresh launch that macOS does finish. Elsewhere the whenReady body goes on.
+// Files that reached this process as `open-file` events were not in its lock
+// request, so they are sent on, or passed to the fresh launch, before it exits.
+const lateOpenPathsWaitMs =
+  process.platform === "darwin" && app.isPackaged && launchOpenPaths.length === 0 ? LATE_OPEN_PATHS_WAIT_MS : 0;
 void lockHandoff?.then(async (owned) => {
+  let latePaths: string[];
   if (!owned) {
     console.warn("[single-instance] the running instance kept the lock; quitting");
     const answer = readHandoffAnswer(app.getPath("userData"), handoffNonce) ?? "no answer";
-    exitWithReason(`a new launch found Studio running, which kept the single-instance lock (its answer: ${answer})`);
-    return;
+    latePaths = await takeLateOpenPaths(lateOpenPathsWaitMs);
+    const tookOver = await forwardOpenPaths(latePaths, {
+      requestLock: (data) => app.requestSingleInstanceLock({ ...data }),
+      readAnswer: (nonce) => readHandoffAnswer(app.getPath("userData"), nonce),
+    });
+    if (!tookOver) {
+      exitWithReason(`a new launch found Studio running, which kept the single-instance lock (its answer: ${answer})`);
+      return;
+    }
+  } else {
+    console.warn("[single-instance] the running instance handed the lock over");
+    if (process.platform !== "darwin") return;
+    const holder = readHandoffHolderPid(app.getPath("userData"), handoffNonce);
+    if (holder) await waitForProcessExit(holder, HANDOFF_HOLDER_EXIT_WAIT_MS);
+    latePaths = await takeLateOpenPaths(lateOpenPathsWaitMs);
   }
-  console.warn("[single-instance] the running instance handed the lock over");
-  if (process.platform !== "darwin") return;
-  const holder = readHandoffHolderPid(app.getPath("userData"), handoffNonce);
-  if (holder) await waitForProcessExit(holder, HANDOFF_HOLDER_EXIT_WAIT_MS);
   app.releaseSingleInstanceLock();
-  app.relaunch();
+  app.relaunch({ args: [...process.argv.slice(1), ...latePaths] });
   exitWithReason("the running instance handed the single-instance lock over: relaunching as a fresh launch");
 });
 if (process.env.SPARK_ALLOW_MULTI !== "1") {
@@ -443,7 +465,8 @@ function showMainWindow(): void {
 // here would load before its IPC is registered.
 function receiveOpenPaths(paths: readonly string[], launchId: string | null = null): void {
   queueOpenPaths(paths, launchId);
-  if (!bootCreatedWindow) return;
+  // Showing a window mid-quit would create one while the cleanup runs.
+  if (!bootCreatedWindow || cleanupRan || forcedQuitReason) return;
   showMainWindow();
   liveMainWebContents()?.send("app:open-paths");
 }

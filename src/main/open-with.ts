@@ -1,11 +1,12 @@
 import { app } from "electron";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { promises as fsp } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { OPEN_WITH_FLAG, OPEN_WITH_TYPES, type TakenOpenPaths } from "@shared/open-with";
+import { acquireLockAfterHandoff, type HandoffAnswer } from "./app-exit";
 import { logMain } from "./file-log";
 import { resolveOpenTarget, type PathDeps } from "./quick-open-path";
 
@@ -35,6 +36,52 @@ export function queueOpenPaths(paths: readonly string[], launchId: string | null
   logMain("open-with", `queued ${paths.length} file(s)`);
 }
 
+// macOS passes a launch its files as events that can only arrive once its event
+// loop turns, after a launch that lost the lock already has its answer.
+export const LATE_OPEN_PATHS_WAIT_MS = 1_500;
+const LATE_OPEN_PATHS_STEP_MS = 100;
+
+/**
+ * Empties the queue of a process that is about to exit, for whoever opens the
+ * files instead. Waits up to waitMs for the first one, then until a step
+ * passes with no more: several files come as one event each.
+ */
+export async function takeLateOpenPaths(
+  waitMs: number,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<string[]> {
+  let seen = 0;
+  for (let waited = 0; waited < waitMs; waited += LATE_OPEN_PATHS_STEP_MS) {
+    if (pending.length > 0 && pending.length === seen) break;
+    seen = pending.length;
+    await sleep(LATE_OPEN_PATHS_STEP_MS);
+  }
+  return pending.splice(0, pending.length);
+}
+
+export interface ForwardOpenPathsDeps {
+  requestLock: (data: { codaraHandoff: string; openPaths: readonly string[] }) => boolean;
+  readAnswer: (nonce: string) => HandoffAnswer | null;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/**
+ * Sends files to the Studio that kept the lock. The nonce is a new one because
+ * the holder takes files once per nonce. Resolves true when that Studio quit
+ * meanwhile, so this process now holds the lock and still has the files.
+ */
+export async function forwardOpenPaths(paths: readonly string[], deps: ForwardOpenPathsDeps): Promise<boolean> {
+  if (paths.length === 0) return false;
+  const nonce = randomUUID();
+  const requestLock = (): boolean => deps.requestLock({ codaraHandoff: nonce, openPaths: paths });
+  if (requestLock()) return true;
+  return acquireLockAfterHandoff({ requestLock, readAnswer: () => deps.readAnswer(nonce), sleep: deps.sleep });
+}
+
+// The first read of a cloud-only file downloads it, which outlasts the
+// deadline Quick Open uses for a drive that stopped answering.
+const OS_OPEN_TIMEOUT_MS = 8_000;
+
 export interface TakeOpenPathsDeps extends PathDeps {
   grantResolvedFile: (file: string, real: string) => void;
 }
@@ -48,7 +95,7 @@ export interface TakeOpenPathsDeps extends PathDeps {
 export async function takeOpenPaths(deps: TakeOpenPathsDeps): Promise<TakenOpenPaths> {
   const taken: TakenOpenPaths = { files: [], refused: [] };
   for (const file of pending.splice(0, pending.length)) {
-    const target = await resolveOpenTarget(file, deps);
+    const target = await resolveOpenTarget(file, deps, OS_OPEN_TIMEOUT_MS);
     if (!target.ok) {
       taken.refused.push({ name: path.basename(file), message: target.message });
     } else if (target.kind === "file") {

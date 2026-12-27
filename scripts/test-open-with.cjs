@@ -197,6 +197,53 @@ async function main() {
     assert.deepEqual((await mod.takeOpenPaths(deps)).files, [report]);
   });
 
+  await test("a launch that lost the lock waits for files that come as events, and forwards them", async () => {
+    // Finder's two files arrive one event apart, after the lock was lost.
+    let step = 0;
+    const late = await mod.takeLateOpenPaths(1_500, async () => {
+      step += 1;
+      if (step === 3) mod.queueOpenPaths([report]);
+      if (step === 4) mod.queueOpenPaths([notes]);
+    });
+    assert.deepEqual(late, [report, notes]);
+    assert.ok(step < 15, "it stops once the files are in");
+    assert.deepEqual((await mod.takeOpenPaths(deps)).files, [], "the dying process keeps none");
+
+    const sent = [];
+    const holder = (answer) => ({
+      requestLock: (data) => {
+        sent.push(data);
+        return false;
+      },
+      readAnswer: (nonce) => (nonce === sent.at(-1).codaraHandoff ? answer : null),
+      sleep: async () => {},
+    });
+    assert.equal(await mod.forwardOpenPaths(late, holder("focused")), false);
+    assert.equal(await mod.forwardOpenPaths(late, holder("focused")), false);
+    assert.deepEqual(sent.map((data) => mod.openPathsFromLockData(data)), [late, late]);
+    assert.notEqual(sent[0].codaraHandoff, sent[1].codaraHandoff, "the holder ignores a nonce it has seen");
+    assert.match(sent[0].codaraHandoff, /^[0-9a-f-]{36}$/);
+  });
+
+  await test("a launch without files gives up waiting and forwards nothing", async () => {
+    let waited = 0;
+    assert.deepEqual(await mod.takeLateOpenPaths(1_500, async (ms) => { waited += ms; }), []);
+    assert.equal(waited, 1_500);
+    assert.deepEqual(await mod.takeLateOpenPaths(0, async () => assert.fail("must not wait")), []);
+    assert.equal(await mod.forwardOpenPaths([], { requestLock: () => assert.fail("must not ask"), readAnswer: () => null }), false);
+  });
+
+  await test("files outlive a holder that quits while they are forwarded", async () => {
+    let asked = 0;
+    const tookOver = await mod.forwardOpenPaths([report], {
+      requestLock: () => (asked += 1) === 3,
+      readAnswer: () => "quitting",
+      sleep: async () => {},
+    });
+    assert.equal(tookOver, true);
+    assert.equal(asked, 3);
+  });
+
   await test("missing, mislabelled and private files are refused, folders ignored", async () => {
     const fakePng = path.join(dir, "notes.png");
     fs.writeFileSync(fakePng, "plain text");
