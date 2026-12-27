@@ -23,6 +23,7 @@ async function buildDriver(folder) {
         export * from "./src/main/chat-engine/claude/tools";
         export * from "./src/main/chat-engine/claude/mcp";
         export * from "./src/main/chat-engine/claude/process";
+        export * as rules from "./src/main/chat-engine/approval";
         export { DeliveryUncertainError } from "./src/main/chat-engine/driver";
         export { applyChatEvent } from "./src/shared/chat-engine";`,
       resolveDir: ROOT, loader: "ts",

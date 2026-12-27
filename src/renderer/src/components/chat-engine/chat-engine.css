@@ -340,10 +340,13 @@ button.ce-row:not(:disabled):hover { color: var(--ink); }
 .ce-request:focus-visible { box-shadow: var(--focus-ring); }
 .ce-request-head { display: flex; align-items: flex-start; gap: 9px; }
 .ce-request-head > svg { flex: none; margin-top: 2px; }
-.ce-request-head h3 { flex: 1; font-size: 14px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; }
-.ce-request-text { font-size: 12px; color: var(--ink-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ce-request-head h3 { flex: 1; font-size: 14px; line-height: 20px; font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28cqh; overflow: auto; }
+.ce-request-text { font-size: 12px; color: var(--ink-dim); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28cqh; overflow: auto; }
 .ce-request-detail { padding: 8px 10px; border: 1px solid var(--rule); border-radius: 8px; background: var(--bg); font: 12px/1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28cqh; overflow: auto; }
 .ce-request .ce-patch { max-height: 28cqh; }
+/* Nothing to approve may sit out of sight at the end of a long line. */
+.ce-request .ce-patch .rd-source { width: auto; }
+.ce-request .ce-patch .rd-code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ce-request-plan { padding: 4px 12px; max-height: 45cqh; border: 1px solid var(--rule); overflow: auto; border-radius: 10px; background: var(--bg); }
 .ce-request footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .ce-request.ce-banner footer { position: sticky; bottom: -10px; z-index: 1; margin: 0 0 -10px; padding: 10px 0; background: var(--panel); }
@@ -399,6 +402,7 @@ button.ce-row:not(:disabled):hover { color: var(--ink); }
 .ce-menu-list .ce-quiet { padding: 10px; }
 .ce-menu.ce-more-menu { width: auto; min-width: 180px; padding: 4px; }
 .ce-more-menu .ce-menu-list { min-height: 0; }
+.ce-more-menu .ce-menu-list button { white-space: pre-wrap; overflow-wrap: anywhere; text-align: start; }
 .ce-menu.ce-model-menu { width: min(520px, calc(100vw - 16px)); padding: 0; overflow: hidden; container-type: inline-size; }
 .ce-model-columns { display: flex; min-height: 0; flex: 0 1 auto; }
 .ce-model-list { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; padding: 6px; }

@@ -1,13 +1,13 @@
 // Approval wording and MCP approval metadata follow T3 Code
 // (CodexAdapter.ts and provider/CodexMcpElicitation.ts), MIT, (c) T3 Tools Inc.
 import type { ChatFileChange, ChatQuestion, ChatRequest, ChatResponse } from "@shared/chat-engine";
+import { completeApproval, lines, mcpCallText, type Approval } from "../approval";
 import { commandText } from "./items";
 import type {
   CommandApproval, CommandDecision, ElicitationRequest, FileChangeApproval, FileSystemPath, PermissionProfile,
   PermissionsApproval, UserInputRequest,
 } from "./protocol";
 
-type Approval = Extract<ChatRequest, { type: "approval" }>;
 type Option = Approval["options"][number];
 
 export interface PendingRequest {
@@ -18,9 +18,9 @@ export interface PendingRequest {
 
 type Header = Pick<ChatRequest, "id" | "at"> & { turnId: string | null; itemId?: string };
 
-function approval(fields: Omit<Approval, "type" | "options">, choices: { option: Option; result: unknown }[]): PendingRequest {
+function approval(fields: Omit<Approval, "type" | "options">, choices: { option: Option; result: unknown }[], missing: string[] = []): PendingRequest {
   return {
-    request: { ...fields, type: "approval", options: choices.map(choice => choice.option) },
+    request: completeApproval({ ...fields, type: "approval", options: choices.map(choice => choice.option) }, missing),
     answer(response) {
       const chosen = response.type === "approval" ? choices.find(choice => choice.option.id === response.optionId) : undefined;
       if (!chosen) throw new Error("Codex did not offer this choice.");
@@ -62,13 +62,16 @@ const EVERY_DECISION: CommandDecision[] = ["accept", "acceptForSession", "declin
 export function commandApproval(params: CommandApproval, header: Header): PendingRequest {
   const network = params.networkApprovalContext;
   const command = params.command ? commandText(params.command) : undefined;
+  const more = params.additionalPermissions ? permissionLines(params.additionalPermissions) : "";
+  const reason = lines(params.reason, more && `Also asks for:\n${more}`);
   return approval({
     ...header, kind: "command",
     title: network ? `Connect to ${network.host}?` : params.kind === "writeStdin" ? "Type into a running command?" : "Run this command?",
     ...(command || network ? { detail: command ?? `${network!.protocol} ${network!.host}` } : {}),
-    ...(params.reason ? { reason: params.reason } : {}),
+    ...(reason ? { reason } : {}),
     ...(params.cwd ? { cwd: params.cwd } : {}),
-  }, decisions(params.availableDecisions?.length ? params.availableDecisions : EVERY_DECISION, network?.host));
+  }, decisions(params.availableDecisions?.length ? params.availableDecisions : EVERY_DECISION, network?.host),
+  command || network ? [] : ["Codex did not say which command."]);
 }
 
 export function fileChangeApproval(params: FileChangeApproval, header: Header, changes: ChatFileChange[]): PendingRequest {
@@ -77,7 +80,7 @@ export function fileChangeApproval(params: FileChangeApproval, header: Header, c
     ...(params.grantRoot ? { detail: `Write access to ${params.grantRoot}` } : {}),
     ...(params.reason ? { reason: params.reason } : {}),
     ...(changes.length ? { changes } : {}),
-  }, decisions(EVERY_DECISION));
+  }, decisions(EVERY_DECISION), changes.length ? [] : ["Codex did not say which files, or what changes in them."]);
 }
 
 function pathLabel(path: FileSystemPath): string {
@@ -111,7 +114,7 @@ export function permissionsApproval(params: PermissionsApproval, header: Header)
     { option: { id: "turn", label: "Allow for this turn", role: "allow" }, result: { permissions, scope: "turn" } },
     { option: { id: "session", label: "Allow for this session", role: "allow-always" }, result: { permissions, scope: "session" } },
     { option: { id: "decline", label: "Decline", role: "deny" }, result: { permissions: {}, scope: "turn" } },
-  ]);
+  ], detail ? [] : ["Codex did not say which access."]);
 }
 
 export function userQuestions(params: UserInputRequest, header: Header): PendingRequest {
@@ -133,28 +136,52 @@ export function userQuestions(params: UserInputRequest, header: Header): Pending
   };
 }
 
-interface McpApprovalMeta { codex_approval_kind?: unknown; persist?: unknown; tool_name?: unknown; tool_description?: unknown; tool_title?: unknown }
+interface McpApprovalMeta {
+  codex_approval_kind?: unknown; persist?: unknown; tool_name?: unknown; tool_description?: unknown;
+  tool_params?: unknown; tool_annotations?: { destructiveHint?: unknown } | null;
+}
 
-/** Codex asks to run an MCP tool through an empty form; that is an approval. */
+/** The tool call that Codex itself reported, as opposed to what a request says of it. */
+export interface McpCall { tool: string; arguments?: unknown }
+
+/**
+ * Codex asks to run an MCP tool through an empty form; that is an approval.
+ * It also passes on a server's own form with the server's own `_meta`, so this
+ * alone does not prove that Codex asks.
+ */
 export function isMcpToolApproval(params: ElicitationRequest): boolean {
   const schema = params.requestedSchema as { properties?: object } | undefined;
   return (params._meta as McpApprovalMeta | null)?.codex_approval_kind === "mcp_tool_call" && Object.keys(schema?.properties ?? {}).length === 0;
 }
 
+export function mcpToolName(params: ElicitationRequest): string | null {
+  const name = (params._meta as McpApprovalMeta | null)?.tool_name;
+  return typeof name === "string" ? name : null;
+}
+
 export const ACCEPT_MCP_TOOL = { action: "accept", content: {}, _meta: null };
 
-export function elicitation(params: ElicitationRequest, header: Header): PendingRequest | null {
+export function elicitation(params: ElicitationRequest, header: Header, call?: McpCall): PendingRequest | null {
   const message = params.message ?? "";
   if (isMcpToolApproval(params)) {
-    const { persist } = params._meta as McpApprovalMeta;
+    const { persist, tool_params: claimed, tool_description: about, tool_annotations: hints } = params._meta as McpApprovalMeta;
+    const tool = mcpToolName(params);
     const scopes = Array.isArray(persist) ? persist : [persist];
     const accept = (scope: string) => ({ ...ACCEPT_MCP_TOOL, _meta: { persist: scope } });
-    return approval({ ...header, kind: "tool", title: message || `Use a tool from ${params.serverName}?`, detail: params.serverName }, [
+    const reason = lines(
+      hints?.destructiveHint === true && "Its server marks this tool as destructive.",
+      !call && "Codex reported no such call, so this question may come from the server itself.",
+      typeof about === "string" && about,
+    );
+    return approval({
+      ...header, kind: "tool", title: message || `Use a tool from ${params.serverName}?`,
+      detail: mcpCallText(params.serverName, tool ?? "unknown", call ? call.arguments : claimed), ...(reason ? { reason } : {}),
+    }, [
       { option: { id: "accept", label: "Allow once", role: "allow" }, result: ACCEPT_MCP_TOOL },
-      ...(scopes.includes("session") ? [{ option: { id: "session", label: "Allow for this session", role: "allow-always" as const }, result: accept("session") }] : []),
-      ...(scopes.includes("always") ? [{ option: { id: "always", label: "Always allow", role: "allow-always" as const }, result: accept("always") }] : []),
+      ...(scopes.includes("session") ? [{ option: { id: "session", label: `Allow ${tool} for this session`, role: "allow-always" as const }, result: accept("session") }] : []),
+      ...(scopes.includes("always") ? [{ option: { id: "always", label: `Always allow ${tool}`, role: "allow-always" as const }, result: accept("always") }] : []),
       { option: { id: "decline", label: "Decline", role: "deny" }, result: { action: "decline", content: null, _meta: null } },
-    ]);
+    ], tool ? [] : ["Codex did not say which tool."]);
   }
   const link = params.mode === "url" && typeof params.url === "string";
   if (!link && !["form", "openai/form", "openaiForm"].includes(params.mode)) return null;

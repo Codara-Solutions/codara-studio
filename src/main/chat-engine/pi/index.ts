@@ -7,6 +7,7 @@ import {
   NO_CHAT_CAPABILITIES, type ChatCapabilities, type ChatInput, type ChatItem, type ChatModel, type ChatPermissionMode,
   type ChatQuestion, type ChatRequest, type ChatResponse, type ChatSettings,
 } from "@shared/chat-engine";
+import { argumentText, completeApproval, lines, mcpCallText, otherArguments, REPLACES_FILE } from "../approval";
 import { DeliveryUncertainError, type ChatDriver, type ChatDriverContext, type ChatDriverSession } from "../driver";
 import { agentCommand, agentOutput, AgentProcess, versionAtLeast } from "../acp/agent-process";
 import { answered } from "../acp/forms";
@@ -578,15 +579,24 @@ class PiSession implements ChatDriverSession {
     }
     const view = piTool(tool, input, null);
     const state = this.tools.get(text(call.toolCallId) ?? "");
-    this.ask(piId, {
-      type: "approval", kind: view.kind === "command" ? "command" : view.kind === "edit" ? "edit" : "tool", title: view.title, cwd: this.context.request.cwd,
-      ...(view.changes ? { changes: view.changes } : {}), ...(state ? { itemId: state.item.id } : {}),
+    const command = view.kind === "command" ? filled(input.command) : undefined;
+    // Arguments Pi could not use as edits are shown as they are.
+    const changes = tool === "edit" && view.changes?.length !== (Array.isArray(input.edits) ? input.edits.length : -1) ? undefined : view.changes;
+    const reason = lines(
+      changes && tool === "write" && REPLACES_FILE,
+      command ? otherArguments(input, ["command"]) : changes && otherArguments(input, tool === "write" ? ["path", "content"] : ["path", "edits"]),
+    );
+    this.ask(piId, completeApproval({
+      type: "approval", kind: command ? "command" : view.kind === "edit" ? "edit" : "tool", cwd: this.context.request.cwd,
+      title: command ? "Run this command?" : view.title,
+      ...(changes ? { changes } : { detail: command ?? (view.mcp ? mcpCallText(view.mcp.server, view.mcp.tool, input) : argumentText(input)) }),
+      ...(reason ? { reason } : {}), ...(state ? { itemId: state.item.id } : {}),
       options: [
         { id: "allow", label: "Allow once", role: "allow" },
         { id: "always", label: tool === "bash" ? "Allow this command in this chat" : `Allow ${tool} in this chat`, role: "allow-always" },
         { id: "deny", label: "Deny", role: "deny" },
       ],
-    }, (response) => {
+    }), (response) => {
       const picked = response.type === "approval" ? response.optionId : "";
       if (!["allow", "always", "deny"].includes(picked)) throw new Error("That is not one of the choices.");
       if (picked === "always") this.allowed.add(key);

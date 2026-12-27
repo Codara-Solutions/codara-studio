@@ -4,10 +4,10 @@ import type {
   CanUseTool, ElicitationRequest, ElicitationResult, PermissionMode, PermissionResult, PermissionUpdate,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ChatQuestion, ChatRequest, ChatResponse } from "@shared/chat-engine";
+import { argumentText, completeApproval, lines, mcpCallText, otherArguments, type Approval } from "../approval";
 import { describeTool, DECLINED, isRecord, proposedChanges, text, type McpServer } from "./tools";
 
 type AskOptions = Parameters<CanUseTool>[2];
-type Approval = Extract<ChatRequest, { type: "approval" }>;
 type Option = Approval["options"][number];
 type Header = Pick<Approval, "id" | "at" | "turnId" | "itemId">;
 
@@ -35,7 +35,7 @@ function suggestionLabel(update: PermissionUpdate): string | null {
     case "addRules": {
       if (update.behavior !== "allow" || !update.rules.length) return null;
       const rules = update.rules.map(({ toolName, ruleContent }) => (ruleContent ? `${toolName}(${ruleContent})` : toolName));
-      return `Always allow ${rules.slice(0, 3).join(", ")}${rules.length > 3 ? ` and ${rules.length - 3} more` : ""} ${place}`;
+      return `Always allow ${rules.join(", ")} ${place}`;
     }
     case "addDirectories": return `Allow access to ${update.directories.join(", ")} ${place}`;
     case "setMode": return update.mode === "acceptEdits" ? "Allow all edits for this session" : null;
@@ -51,7 +51,7 @@ function approvalKind(name: string): Approval["kind"] {
 export function approval(name: string, input: Record<string, unknown>, asked: AskOptions, header: Header, cwd: string, servers: McpServer[]): Pending<PermissionResult> {
   const kind = approvalKind(name);
   const shown = describeTool(name, input, servers);
-  const changes = kind === "edit" ? proposedChanges(name, input, cwd) ?? shown.changes : undefined;
+  const changes = kind === "edit" ? proposedChanges(name, input, cwd) : undefined;
   const always = asked.suppressAlwaysAllowRule ? [] : (asked.suggestions ?? []).flatMap((update, index) => {
     const label = suggestionLabel(update);
     return label ? [{ option: { id: `always:${index}`, label, role: "allow-always" } satisfies Option, update }] : [];
@@ -63,15 +63,17 @@ export function approval(name: string, input: Record<string, unknown>, asked: As
     { id: "stop", label: "Decline and stop", role: "stop" },
   ];
   const title = asked.title ?? { command: "Run this command?", edit: "Change this file?", tool: `Use ${asked.displayName ?? shown.title}?`, permission: "Allow this?" }[kind];
-  const detail = kind === "edit" ? text(input.file_path) || text(input.notebook_path) : kind === "command" ? shown.title
-    : shown.kind === "tool" || shown.kind === "mcp" ? JSON.stringify(input, null, 2).slice(0, 4_000) : [shown.title, shown.detail].filter(Boolean).join("\n");
-  const reason = [asked.decisionReason, asked.blockedPath && `Outside the project: ${asked.blockedPath}`].filter(Boolean).join("\n")
-    || (kind === "command" ? text(input.description) : "");
+  const command = kind === "command" ? text(input.command) : "";
+  const detail = command || (changes ? "" : shown.mcp ? mcpCallText(shown.mcp.server, shown.mcp.tool, input) : argumentText(input));
+  const reason = lines(
+    lines(asked.decisionReason, asked.blockedPath && `Outside the project: ${asked.blockedPath}`) || (command && text(input.description)),
+    command ? otherArguments(input, ["command", "description"])
+      : changes && otherArguments(input, ["file_path", "notebook_path", "old_string", "new_string", "content", "new_source", ...(input.replace_all === true ? [] : ["replace_all"])]),
+  );
   return {
-    request: {
-      ...header, type: "approval", kind, title, cwd, options,
-      ...(detail && detail !== "{}" ? { detail } : {}), ...(reason ? { reason } : {}), ...(changes?.length ? { changes } : {}),
-    },
+    request: completeApproval({
+      ...header, type: "approval", kind, title, cwd, options, detail, ...(reason ? { reason } : {}), ...(changes ? { changes } : {}),
+    }),
     answer(response) {
       if (response.type !== "approval") throw unfit();
       const { optionId, message } = response;
@@ -116,9 +118,11 @@ export function question(input: Record<string, unknown>, header: Header): Pendin
 
 /** `modes` are the permission modes the approved plan may run in, the likeliest first. */
 export function plan(words: string, input: Record<string, unknown>, header: Header, modes: { id: PermissionMode; label: string }[]): Pending<PermissionResult> {
+  const granted = Array.isArray(input.allowedPrompts) && input.allowedPrompts.length > 0
+    ? `\n\nWith this plan, Claude may also do this without asking:\n\n${JSON.stringify(input.allowedPrompts, null, 2).replace(/^/gm, "    ")}` : "";
   return {
     request: {
-      ...header, type: "plan", text: words,
+      ...header, type: "plan", text: words + granted,
       options: [...modes.map(({ id, label }) => ({ id, label, role: "allow" as const })), { id: "deny", label: "Keep planning", role: "deny" as const }],
     },
     answer(response) {

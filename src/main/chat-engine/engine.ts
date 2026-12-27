@@ -6,6 +6,7 @@ import {
   type ChatSettings, type ChatSnapshot,
 } from "@shared/chat-engine";
 import type { ChatVisual } from "@shared/chat-visuals";
+import { visibleRequest } from "./approval";
 import { DeliveryUncertainError, type ChatDriver, type ChatDriverSession, type ChatMcpHost } from "./driver";
 import { AgentChildren } from "./engine-children";
 import { DeltaCoalescer } from "./engine-deltas";
@@ -390,7 +391,7 @@ export class OpenChat {
       case "request":
         this.deltas.flush();
         this.answering.delete(event.request.id);
-        this.commit(event);
+        this.commit({ type: "request", request: visibleRequest(event.request) });
         return this.advance();
       case "request-closed":
         this.answering.delete(event.id);

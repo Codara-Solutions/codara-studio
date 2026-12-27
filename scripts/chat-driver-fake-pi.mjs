@@ -61,6 +61,7 @@ const TURNS = {
     write({ type: "message_end", message: { role: "assistant", stopReason: "stop", usage: { totalTokens: 12, input: 10, output: 2 } } });
   },
   bash: () => tool("bash", { command: "rm x" }),
+  approvals: async () => { for (const [name, input] of JSON.parse(process.env.FAKE_APPROVALS)) await tool(name, input); },
   read: () => tool("read", { path: "f" }),
   edit: () => tool("edit", { path: "f", edits: [{ oldText: "a", newText: "b" }] }),
   async dialogs() {

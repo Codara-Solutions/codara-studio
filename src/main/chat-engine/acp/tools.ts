@@ -52,6 +52,20 @@ function changes(tool: AcpTool): ChatFileChange[] {
   return path ? [{ path, kind: "delete" }] : [];
 }
 
+/** Where agents name an edit's file, what goes and what comes. */
+const EDIT_FIELDS = [["file_path", "path", "Path"], ["old_string", "Target"], ["new_string", "Replacement"], ["content", "Content"]];
+export const EDIT_ARGUMENTS = EDIT_FIELDS.flat();
+
+/** The edit that the arguments describe, for an agent that sends its diff only once the edit is made. */
+export function editFromInput(input: Json): { changes: ChatFileChange[]; shown: string[]; whole?: boolean } | null {
+  const find = (names: string[]) => names.find((name) => text(input[name]) !== undefined);
+  const [path, before, after, content] = EDIT_FIELDS.map(find);
+  if (!path) return null;
+  const file = input[path] as string;
+  if (before && after) return { changes: [fileChange(file, input[before] as string, input[after] as string)], shown: [path, before, after] };
+  return content ? { changes: [{ ...fileChange(file, null, input[content] as string), kind: "update" }], shown: [path, content], whole: true } : null;
+}
+
 function output(tool: AcpTool): string {
   const raw = tool.output;
   if (typeof raw === "string") return raw;
