@@ -355,6 +355,9 @@ test("a Codex chat starts Claude, hears that it asks, and is woken with the answ
     // Children outlive the chat that asked for them.
     const before = await lab.children("codex");
     await chat.root.getByRole("button", { name: "Open in Terminal" }).click();
+    // Its answer could no longer reach this chat, so the user decides.
+    await expect(lab.page.getByTestId("chat-switch")).toContainText("still working: Slow review 2");
+    await lab.page.locator('[data-testid="chat-switch"] [data-choice="force"]').click();
     await expect(chat.root).toHaveCount(0, { timeout: 30_000 });
     const alive = await rpcRaw({ home: join(lab.root, "studio") }, "session.list_all", {}, { timeoutMs: 30_000 });
     expect(JSON.stringify(alive.result)).toContain("Slow review 2");
