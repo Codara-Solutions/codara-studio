@@ -333,6 +333,10 @@ function normalize(
         ? src.claudeSkipAccountPrompt
         : DEFAULT_PREFERENCES.claudeSkipAccountPrompt,
     keepAwakeMode: normalizeKeepAwakeMode(src.keepAwakeMode),
+    keepAwakeScreenOn:
+      typeof src.keepAwakeScreenOn === "boolean"
+        ? src.keepAwakeScreenOn
+        : DEFAULT_PREFERENCES.keepAwakeScreenOn,
     keepAwakeLidClosed:
       typeof src.keepAwakeLidClosed === "boolean"
         ? src.keepAwakeLidClosed

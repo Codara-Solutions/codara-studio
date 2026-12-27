@@ -9,19 +9,21 @@ import {
 } from "@shared/keep-awake";
 
 // Decides, on every refresh, whether Codara holds the computer out of idle
-// sleep, and keeps exactly one OS hold in step with that decision. It has no
+// sleep, and keeps the OS holds in step with that decision. It has no
 // Electron import: index.ts hands it powerSaveBlocker, the lid hold and the
 // activity readers, so scripts/test-keep-awake.cjs drives it with fakes.
 //
 // Invariants:
-//   - at most one blocker id is ever held; a release always clears it, even
-//     when the OS throws;
+//   - at most one blocker id of each kind is ever held; a release always
+//     clears it, even when the OS throws;
+//   - the awake request stays registered while the screen request takes
+//     precedence. Only the OS knows whether it can honor the request.
 //   - after dispose() nothing is ever acquired again, whatever calls refresh;
 //   - the lid hold is only taken while the blocker decision is "hold" and the
 //     user opted in, and never on a low battery: the lock blocks the
 //     hibernate a critical battery triggers too.
 
-/** Electron's powerSaveBlocker, narrowed to the one blocker type Codara takes. */
+/** Electron's powerSaveBlocker, narrowed to one blocker type. */
 export interface SleepBlocker {
   start(): number;
   stop(id: number): void;
@@ -41,10 +43,14 @@ export interface LidHold {
 type IntervalHandle = { unref?: () => void } | number;
 
 export interface KeepAwakeControllerDeps {
+  /** Holds the computer out of idle sleep. */
   blocker: SleepBlocker;
+  /** Holds the screen on as well. */
+  screen: SleepBlocker;
   /** null where a closed lid cannot be held awake without admin rights. */
   lid: LidHold | null;
   readMode(): KeepAwakeMode;
+  readScreenEnabled(): boolean;
   readLidEnabled(): boolean;
   readActivity(): KeepAwakeActivity;
   /** The battery, where there is one; null on mains-only machines. */
@@ -67,10 +73,71 @@ export interface KeepAwakeControllerDeps {
 export const KEEP_AWAKE_POLL_MS = 30_000;
 
 const BLOCKER_REFUSED = "The system refused the request to stay awake.";
+const SCREEN_REFUSED = "The system refused the request to keep the screen on.";
+
+/** At most one blocker of one kind, with why the last attempt failed. */
+class BlockerHold {
+  private id: number | null = null;
+  private refusal: string | null = null;
+
+  constructor(
+    private readonly blocker: SleepBlocker,
+    private readonly what: string,
+    private readonly refused: string,
+    private readonly log: (message: string) => void,
+  ) {}
+
+  get held(): boolean {
+    return this.id !== null;
+  }
+
+  get error(): string | null {
+    return this.refusal;
+  }
+
+  acquire(reason: string): void {
+    if (this.id !== null) {
+      if (this.started(this.id)) return;
+      this.log(`the system dropped ${this.what} blocker ${this.id}; taking a new one (${reason})`);
+      this.id = null;
+    }
+    try {
+      this.id = this.blocker.start();
+      this.refusal = null;
+      this.log(`holding ${this.what} (${reason})`);
+    } catch (err) {
+      this.id = null;
+      if (this.refusal === null) this.log(`could not hold ${this.what} (${reason}): ${String(err)}`);
+      this.refusal = this.refused;
+    }
+  }
+
+  release(reason: string): void {
+    this.refusal = null;
+    if (this.id === null) return;
+    const id = this.id;
+    this.id = null;
+    try {
+      this.blocker.stop(id);
+    } catch (err) {
+      this.log(`releasing ${this.what} blocker ${id} failed: ${String(err)}`);
+    }
+    this.log(`released ${this.what} (${reason})`);
+  }
+
+  private started(id: number): boolean {
+    try {
+      return this.blocker.isStarted(id);
+    } catch {
+      // Unknown is treated as held: taking a second blocker would leak one.
+      return true;
+    }
+  }
+}
 
 export class KeepAwakeController {
-  private blockerId: number | null = null;
-  private blockerError: string | null = null;
+  private readonly awake: BlockerHold;
+  private readonly screen: BlockerHold;
   private poll: IntervalHandle | null = null;
   private disposed = false;
   private last: KeepAwakeStatus | null = null;
@@ -79,11 +146,15 @@ export class KeepAwakeController {
   private lidLowBattery = false;
   private batteryLevel: number | null = null;
 
-  constructor(private readonly deps: KeepAwakeControllerDeps) {}
+  constructor(private readonly deps: KeepAwakeControllerDeps) {
+    const log = (message: string) => this.log(message);
+    this.awake = new BlockerHold(deps.blocker, "the computer awake", BLOCKER_REFUSED, log);
+    this.screen = new BlockerHold(deps.screen, "the screen on", SCREEN_REFUSED, log);
+  }
 
-  /** Codara holds a blocker right now. */
+  /** Codara holds the computer awake right now. */
   get holding(): boolean {
-    return this.blockerId !== null;
+    return this.awake.held;
   }
 
   get isDisposed(): boolean {
@@ -101,9 +172,13 @@ export class KeepAwakeController {
     // read it nor poll for it.
     const activity = mode === "agents" ? this.readActivity() : NO_KEEP_AWAKE_ACTIVITY;
     const hold = shouldHoldAwake(mode, activity);
-    if (hold) this.acquire(reason);
-    else this.release(reason);
-    const lidWanted = this.syncLid(hold && this.blockerId !== null);
+    // The awake hold is taken first and let go last, so the screen hold is
+    // never the only one.
+    if (hold) this.awake.acquire(reason);
+    if (hold && this.awake.held && this.deps.readScreenEnabled()) this.screen.acquire(reason);
+    else this.screen.release(reason);
+    if (!hold) this.awake.release(reason);
+    const lidWanted = this.syncLid(hold && this.awake.held);
     this.syncPoll(mode, lidWanted);
     return this.publish(mode, activity);
   }
@@ -118,14 +193,20 @@ export class KeepAwakeController {
     if (this.disposed) return;
     this.disposed = true;
     this.stopPoll();
-    this.release("dispose");
+    this.screen.release("dispose");
+    this.awake.release("dispose");
     try {
       this.deps.lid?.dispose();
     } catch (err) {
       this.log(`lid hold dispose failed: ${String(err)}`);
     }
     if (this.last) {
-      this.last = { ...this.last, holding: false, lid: { ...this.last.lid, active: false } };
+      this.last = {
+        ...this.last,
+        holding: false,
+        screen: { ...this.last.screen, active: false },
+        lid: { ...this.last.lid, active: false },
+      };
     }
   }
 
@@ -139,45 +220,6 @@ export class KeepAwakeController {
       if (message !== this.lastActivityError) this.log(`activity read failed: ${message}`);
       this.lastActivityError = message;
       return NO_KEEP_AWAKE_ACTIVITY;
-    }
-  }
-
-  private acquire(reason: string): void {
-    if (this.blockerId !== null) {
-      if (this.blockerStarted(this.blockerId)) return;
-      this.log(`the system dropped blocker ${this.blockerId}; taking a new one (${reason})`);
-      this.blockerId = null;
-    }
-    try {
-      this.blockerId = this.deps.blocker.start();
-      this.blockerError = null;
-      this.log(`holding the computer awake (${reason})`);
-    } catch (err) {
-      this.blockerId = null;
-      if (this.blockerError === null) this.log(`could not hold the computer awake (${reason}): ${String(err)}`);
-      this.blockerError = BLOCKER_REFUSED;
-    }
-  }
-
-  private release(reason: string): void {
-    this.blockerError = null;
-    if (this.blockerId === null) return;
-    const id = this.blockerId;
-    this.blockerId = null;
-    try {
-      this.deps.blocker.stop(id);
-    } catch (err) {
-      this.log(`releasing blocker ${id} failed: ${String(err)}`);
-    }
-    this.log(`released the computer (${reason})`);
-  }
-
-  private blockerStarted(id: number): boolean {
-    try {
-      return this.deps.blocker.isStarted(id);
-    } catch {
-      // Unknown is treated as held: taking a second blocker would leak one.
-      return true;
     }
   }
 
@@ -246,8 +288,13 @@ export class KeepAwakeController {
     const lid = this.deps.lid;
     return {
       mode,
-      holding: this.blockerId !== null,
+      holding: this.awake.held,
       activity: { ...activity },
+      screen: {
+        enabled: this.deps.readScreenEnabled(),
+        active: this.screen.held,
+        error: this.screen.error,
+      },
       lid: {
         supported: lid !== null,
         enabled: this.deps.readLidEnabled(),
@@ -256,7 +303,7 @@ export class KeepAwakeController {
         pausedForBattery: this.lidLowBattery,
         batteryLevel: this.batteryLevel,
       },
-      error: this.blockerError,
+      error: this.awake.error,
     };
   }
 

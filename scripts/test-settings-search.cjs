@@ -418,6 +418,8 @@ async function main() {
     assert.equal(top("remote access"), "Allow remote access");
     assert.equal(top("keep awake"), "Keep awake");
     assert.equal(top("caffeinate"), "Keep awake");
+    assert.equal(top("screen on"), "Keep the screen on");
+    assert.equal(top("screen lock"), "Keep the screen on");
     assert.equal(top("lid closed"), "Keep awake with the lid closed");
     assert.ok(rankOf("sleep", "Keep awake") >= 0 && rankOf("sleep", "Keep awake") <= 1);
     assert.equal(top("browser tab sleep"), "Free memory from idle browser tabs");
