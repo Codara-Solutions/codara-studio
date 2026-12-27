@@ -1,7 +1,7 @@
 import { constants, promises as fs } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { PaneChatTarget } from "@shared/pane-chat";
-import type { PaneChatDiscoveryTarget, PaneChatEntry } from "@shared/pane-chat-discovery";
+import type { PaneChatDiscovery, PaneChatDiscoveryTarget, PaneChatEntry } from "@shared/pane-chat-discovery";
 import { ompAgentDir } from "./omp-session-paths";
 import { processCwds } from "./pi-session-tracker";
 import { hibernationSessionInfo, sessionResourceHomes } from "./pty-manager";
@@ -267,22 +267,32 @@ async function scan({ paneId, runtime }: PaneChatTarget) {
 
 export async function discoverPaneChat(
   target: PaneChatDiscoveryTarget, verify: (target: PaneChatDiscoveryTarget) => Promise<boolean>,
-): Promise<PaneChatEntry[]> {
+): Promise<PaneChatDiscovery> {
+  const unknown = { entries: [], ownReport: true };
   try {
-    if (!await verify(target)) return [];
+    if (!await verify(target)) return unknown;
     const found = await scan(target);
-    if (!found || !await verify(target)) return [];
-    return [...found.entries.values()].sort((a, b) => a.name.localeCompare(b.name));
+    if (!found || !await verify(target)) return unknown;
+    return {
+      entries: [...found.entries.values()].sort((a, b) => a.name.localeCompare(b.name)),
+      ownReport: replaceable(target.runtime, "/report") && taken("/report", found),
+    };
   } catch {
-    return [];
+    return unknown;
   }
+}
+
+function replaceable(runtime: Runtime, command: string): boolean {
+  return command.startsWith("/") && (runtime !== "codex" || command.startsWith("/prompts:"));
+}
+
+function taken(command: string, found: Awaited<ReturnType<typeof scan>>): boolean {
+  return !found || found.incomplete || found.commands.has(command.toLowerCase());
 }
 
 /** A custom command can replace a built-in even when absent from the menu.
  * Check again at send time. An incomplete scan means prefill only. */
 export async function paneChatCommandCollision(target: PaneChatTarget, text: string): Promise<boolean> {
   const command = text.trim().split(/\s+/, 1)[0];
-  if (!command.startsWith("/") || (target.runtime === "codex" && !command.startsWith("/prompts:"))) return false;
-  const found = await scan(target).catch(() => null);
-  return !found || found.incomplete || found.commands.has(command.toLowerCase());
+  return replaceable(target.runtime, command) && taken(command, await scan(target).catch(() => null));
 }

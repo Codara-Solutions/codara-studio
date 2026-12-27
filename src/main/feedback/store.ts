@@ -13,6 +13,7 @@ const INSTALL_ID = /^[0-9A-Za-z_-]{8,64}$/;
 
 export interface FeedbackFileData {
   installId?: string;
+  issueReports?: { day: string; keys: string[] };
   /** safeStorage ciphertext, base64. Never the token itself. */
   adminToken?: string;
 }

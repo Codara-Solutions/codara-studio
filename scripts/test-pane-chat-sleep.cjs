@@ -57,7 +57,8 @@ async function main() {
       window.spark = {
         paneChat: {
           read: async request => { window.requests.push(request); return window.reply; },
-          act: async () => null, info: async () => null, tasks: async () => [], discover: async () => [],
+          act: async action => { window.lastAction = action; return null; },
+          info: async () => null, tasks: async () => [], discover: async () => { await window.discovery; return { entries: window.entries ?? [], ownReport: !!window.ownReport }; },
         },
       };
     });
@@ -70,6 +71,63 @@ async function main() {
     const composer = page.locator("[data-pane-chat-composer]");
     const focused = () => page.evaluate(() => document.activeElement.id || document.activeElement.tagName);
     const hello = [said("user", "hello")];
+
+    await call("mount", { paneId: "feedback" }, live("report", 1, hello));
+    await page.getByText("hello").waitFor();
+    const sentAction = async () => (await page.waitForFunction(() => window.lastAction)).jsonValue();
+    const delayDiscovery = entries => page.evaluate(items => {
+      window.lastAction = null;
+      window.ownReport = items.length > 0;
+      window.entries = items;
+      window.discovery = new Promise(resolve => { window.finishDiscovery = resolve; });
+    }, entries);
+    for (const command of ["/report", "/report Search is slow"]) {
+      await page.evaluate(() => { window.lastAction = null; });
+      await composer.fill(command);
+      if (command === "/report") await page.getByText("Ask the agent to report Studio issues to Codara").waitFor();
+      await composer.press("Enter");
+      const request = await sentAction();
+      assert.equal(request.kind, "send");
+      assert.match(request.text, /^Use codara_feedback_send/);
+      assert.ok(request.text.endsWith(command.slice(7)));
+      assert.equal(await page.evaluate(() => window.focusAtHandoff), null);
+    }
+    // A project's own command keeps its name, even when Enter beats discovery.
+    await composer.fill("");
+    await delayDiscovery([{ name: "report", description: "Quarterly numbers", kind: "command", insertText: "/report", scope: "project" }]);
+    await composer.fill("/report Q3 sales");
+    await composer.press("Enter");
+    assert.equal(await page.evaluate(() => window.lastAction), null);
+    await page.evaluate(() => window.finishDiscovery());
+    const own = await sentAction();
+    assert.deepEqual([own.kind, own.text], ["command", "/report Q3 sales"]);
+    await call("show", { open: true, visible: true }, live("report", 1, hello));
+    await composer.fill("/report");
+    await page.getByText("Quarterly numbers").waitFor();
+    assert.equal(await page.getByText("Ask the agent to report Studio issues to Codara").count(), 0);
+    await composer.press("Enter");
+    assert.equal(await composer.inputValue(), "/report ");
+    await composer.fill("");
+    // Discovery can know the name is taken without being able to list it.
+    await page.evaluate(() => { window.lastAction = null; window.entries = []; });
+    await composer.fill("/report Q3 sales");
+    await composer.press("Enter");
+    assert.equal((await sentAction()).kind, "command");
+    await call("show", { open: true, visible: true }, live("report", 1, hello));
+    // Enter before discovery ends must not leave the command menu armed.
+    await composer.fill("");
+    await delayDiscovery([]);
+    await composer.fill("/report");
+    await composer.press("Enter");
+    await page.evaluate(() => window.finishDiscovery());
+    await page.waitForFunction(() => window.lastAction && !document.querySelector("[data-pane-chat-composer]").value);
+    assert.equal(await page.evaluate(() => window.lastAction.kind), "send");
+    assert.equal(await page.getByRole("listbox").count(), 0);
+    await page.evaluate(() => { window.lastAction = null; });
+    await composer.fill("/report " + "x".repeat(31_900));
+    await composer.press("Enter");
+    await page.getByText(/Shorten the report by \d+ characters/).waitFor();
+    assert.equal(await page.evaluate(() => window.lastAction), null);
 
     await call("mount", { paneId: "handoff", asleep: true }, { ...gone, revision: 1, messages: hello });
     await page.getByText("hello").waitFor();

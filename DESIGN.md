@@ -9,6 +9,21 @@ A list that can grow shows a summary by subject first: one line per thing it
 is about, where that stands now, and how many updates are behind it. The
 details open on a press, in place (the Catch-up panel's Finished is the model).
 
+## Reporting consent
+
+Use the standard Settings switch on the Welcome step. Automatic reporting
+starts off. Explain what agents send where the choice is made, and let
+people continue setup without answering. Settings > Privacy uses the same
+preference. Keep review of requested reports separate.
+
+## Workspace menu and delegated tabs
+
+The compact text menu follows the terminal pane menu. Keep rename, icon,
+pin and status together. Separate workspace actions and deletion with rules.
+Omit trailing dots. Bulk cleanup stays in the command palette. Mark a tab
+containing a delegated session with a small Subagent label beside its title.
+The label follows the pane and leaves ordinary shells alone.
+
 ## Capability Center
 
 Matrix, selected 23 December 2026. Borrow the compact tabs from the session

@@ -1,10 +1,6 @@
 import React from "react";
 import { IS_MAC } from "../../shortcuts/platform";
-import {
-  SETTINGS_NAV_GROUPS,
-  tabMeta,
-  type SettingsTab,
-} from "./settings-index";
+import { SETTINGS_PAGE_GROUPS, type SettingsTab } from "../../lib/settings-sections";
 
 // One 16px stroke icon per page, drawn at currentColor so it follows the
 // row's ink. A single geometry family, never Unicode glyphs.
@@ -142,6 +138,13 @@ function NavIcon({ tab }: { tab: SettingsTab }) {
           <path d="M3 12h4l2.5-6 4 13 2.5-7H21" />
         </svg>
       );
+    case "privacy":
+      return (
+        <svg {...common}>
+          <rect x="5" y="10" width="14" height="11" rx="2" />
+          <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" />
+        </svg>
+      );
     case "about":
       return (
         <svg {...common}>
@@ -151,7 +154,7 @@ function NavIcon({ tab }: { tab: SettingsTab }) {
         </svg>
       );
     default:
-      return null;
+      return tab satisfies never;
   }
 }
 
@@ -256,12 +259,12 @@ export default function SettingsNav({
         )}
       </div>
       <div className="st-nav__groups">
-        {SETTINGS_NAV_GROUPS.map((group) => (
+        {SETTINGS_PAGE_GROUPS.map((group) => (
           <div key={group.label} className="st-nav__group" role="group" aria-label={group.label}>
             <div className="st-nav__group-label" aria-hidden>
               {group.label}
             </div>
-            {group.tabs.map((tab) => {
+            {group.pages.map(({ id: tab, title }) => {
               const active = !searching && tab === activeTab;
               return (
                 <button
@@ -274,7 +277,7 @@ export default function SettingsNav({
                   <span className="st-nav__icon" aria-hidden>
                     <NavIcon tab={tab} />
                   </span>
-                  {tabMeta(tab).label}
+                  {title}
                 </button>
               );
             })}

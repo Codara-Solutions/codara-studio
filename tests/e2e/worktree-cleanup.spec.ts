@@ -137,7 +137,10 @@ test("the cleanup screen removes only what it may, and what was confirmed", asyn
       .toContain("moved-in-42");
 
     await repoRow.getByTitle("Workspace actions").click();
-    await page.getByRole("menuitem", { name: /^Clean up worktrees/ }).click();
+    await expect(page.getByRole("menuitem", { name: "Rename", exact: true })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: /^Clean up worktrees/ })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("spark:open-worktree-cleanup", { detail: { workspaceId: "ws-repo" } })));
     const dialog = page.getByRole("dialog", { name: "Clean up worktrees" });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("searchbox", { name: "Search worktrees" })).toBeFocused();

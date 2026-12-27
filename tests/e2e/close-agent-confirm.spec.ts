@@ -3,6 +3,7 @@ import { _electron as electron } from "playwright";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 // Ctrl+W on a terminal tab whose agent is working asks first; Escape keeps the
 // tab and the agent's process, Close stops both; a tab whose agent sits idle
@@ -50,7 +51,7 @@ async function readPid(file: string): Promise<number> {
 async function shot(page: Page, name: string): Promise<void> {
   const dir = process.env.CLOSE_CONFIRM_SHOTS;
   const path = dir ? join(dir, `${name}.png`) : test.info().outputPath(`${name}.png`);
-  await page.screenshot({ path });
+  await takeScreenshot(page, { path });
   await test.info().attach(name, { path, contentType: "image/png" });
 }
 

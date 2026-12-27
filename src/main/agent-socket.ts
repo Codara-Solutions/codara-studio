@@ -2020,6 +2020,7 @@ async function createTerminal(
         ...(callerPaneId ? { callerPaneId } : {}),
         ...(tabGroup ? { group: tabGroup } : {}),
         ...(crossWorkspace ? { openedBy: crossWorkspace.callerName } : {}),
+        ...(launch ? { delegated: true } : {}),
         ...(agentOwner ? { agentOwner } : {}),
       },
       {

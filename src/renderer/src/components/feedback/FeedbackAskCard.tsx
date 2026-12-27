@@ -46,7 +46,7 @@ export default function FeedbackAskCard({
     : `${FEEDBACK_KIND_LABELS[request.kind]}, exactly as it would be sent:`;
   const note = deleting
     ? "Deleting it on the feedback service cannot be undone."
-    : "With the app version, your operating system and the anonymous install id. Settings, About can stop this question.";
+    : "Includes Studio version and operating system. Check the message for personal details before sending.";
 
   if (expired) {
     return (

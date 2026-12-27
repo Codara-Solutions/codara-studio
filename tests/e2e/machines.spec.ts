@@ -3,6 +3,7 @@ import { _electron as electron } from "playwright";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 // The Machines page and the Where picker (Machines phase 2) against a real
 // sshd and tmux in a throwaway container limited to 1 CPU and 512 MiB
@@ -69,7 +70,7 @@ test("add a machine, confirm its key, see its limits, and start an agent on it f
     const keyType = (await prompt.locator("[data-host-key-type]").getAttribute("data-host-key-type")) ?? "";
     const expected = await hostFingerprint(fixture.host, keyType);
     await expect(prompt).toContainText(expected);
-    await page.screenshot({ path: join(fixture.root, "..", "codara-machines-hostkey.png") });
+    await takeScreenshot(page, { path: join(fixture.root, "..", "codara-machines-hostkey.png") });
     await prompt.getByRole("button", { name: "Trust and connect" }).click();
 
     await expect(card).toContainText("Connected", { timeout: 20_000 });
@@ -78,7 +79,7 @@ test("add a machine, confirm its key, see its limits, and start an agent on it f
     await expect(card).toContainText("container limit");
     await expect(card).toContainText("Claude Code");
     await expect(card).toContainText("Codex not installed");
-    await page.screenshot({ path: join(fixture.root, "..", "codara-machines-page.png") });
+    await takeScreenshot(page, { path: join(fixture.root, "..", "codara-machines-page.png") });
 
     // An agent session no pane on this computer shows (closed while offline) is listed with Stop.
     await fixture.host.exec(`${TMUX} new-session -d -s codara-pane-ghost 'sleep 600'`);
@@ -138,7 +139,7 @@ test("add a machine, confirm its key, see its limits, and start an agent on it f
 
     await openMachines(page);
     await expect(card.getByRole("list", { name: `Agents on ${MACHINE}` })).toContainText("Claude Code", { timeout: 25_000 });
-    await page.screenshot({ path: join(fixture.root, "..", "codara-machines-agent.png") });
+    await takeScreenshot(page, { path: join(fixture.root, "..", "codara-machines-agent.png") });
   } finally {
     await app?.close().catch(() => undefined);
     await cleanup(fixture);
@@ -160,7 +161,7 @@ test("a changed host key is refused until the new key is trusted", async () => {
     await expect(card).toContainText("Key changed", { timeout: 20_000 });
     await expect(card).toContainText("Before: SHA256:AAAAAAAA");
     await expect(page.getByRole("dialog", { name: `Is this ${MACHINE}?` })).toHaveCount(0);
-    await page.screenshot({ path: join(fixture.root, "..", "codara-machines-key-changed.png") });
+    await takeScreenshot(page, { path: join(fixture.root, "..", "codara-machines-key-changed.png") });
     await card.getByRole("button", { name: "Trust the new key" }).click();
     await expect(card).toContainText("Connected", { timeout: 20_000 });
   } finally {
@@ -219,7 +220,7 @@ test("a machine only a certificate authority vouches for is asked about, with a 
     const prompt = page.getByRole("dialog", { name: `Is this ${MACHINE}?` });
     await expect(prompt).toBeVisible({ timeout: 20_000 });
     await expect(prompt.getByRole("note")).toContainText("certificate authority");
-    await page.screenshot({ path: join(fixture.root, "..", "codara-machines-hostkey-ca.png") });
+    await takeScreenshot(page, { path: join(fixture.root, "..", "codara-machines-hostkey-ca.png") });
     await prompt.getByRole("button", { name: "Trust and connect" }).click();
     await expect(card).toContainText("Connected", { timeout: 20_000 });
   } finally {
@@ -311,8 +312,8 @@ test("a key RevokedHostKeys revokes, or a config ssh would refuse, does not conn
     await broken.getByRole("button", { name: "Connect" }).click();
     await expect(broken).toContainText("uses %Z", { timeout: 20_000 });
     await expect(page.getByRole("dialog", { name: /^Is this / })).toHaveCount(0);
-    await broken.screenshot({ path: join(fixture.root, "..", "codara-machines-ssh-refused-config.png") });
-    await revoked.screenshot({ path: join(fixture.root, "..", "codara-machines-ssh-revoked-key.png") });
+    await takeScreenshot(broken, { path: join(fixture.root, "..", "codara-machines-ssh-refused-config.png") });
+    await takeScreenshot(revoked, { path: join(fixture.root, "..", "codara-machines-ssh-revoked-key.png") });
   } finally {
     await app?.close().catch(() => undefined);
     await cleanup(fixture);

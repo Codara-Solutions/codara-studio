@@ -16,6 +16,7 @@ const path = require("node:path");
 const os = require("node:os");
 const fs = require("node:fs");
 const esbuild = require("esbuild");
+const { expect } = require("@playwright/test");
 
 const ROOT = path.resolve(__dirname, "..");
 const SHARED_DIR = path.join(ROOT, "src", "shared");
@@ -2646,7 +2647,7 @@ async function main() {
     const r3Transcript = transcript("s-r3", cronDeleteLines(realNow() + 1_000, "cron-r3"));
     fs.utimesSync(r3Transcript, new Date(realNow() + 2_000), new Date(realNow() + 2_000));
     after.noteTerminalHookEvent("r3", "SessionStart", { session_id: "s-r3", source: "resume", transcript_path: r3Transcript }, iso(T + MIN));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await expect.poll(() => saved.has("r3"), { message: "replay the offline cron deletion" }).toBe(false);
     check("a cron deleted while Studio was closed is not held", held("r3") === null && judged("r3") !== "scheduled-work", held("r3"));
     check("and its saved copy is gone", !saved.has("r3"));
 

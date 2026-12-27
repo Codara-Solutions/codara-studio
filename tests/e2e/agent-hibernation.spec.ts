@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 // CI (ci-linux.yml) runs the tests tagged @ci: the quick ones that cover the
 // idle clock, unsent text and the memory a sleep gives back.
@@ -153,7 +154,7 @@ async function railShots(page: Page, name: string): Promise<void> {
       const box = await panel.boundingBox();
       if (!box) throw new Error("no left panel");
       // The workspaces list only; the sections under it are empty here.
-      await page.screenshot({ path: join(SHOTS, `${name}-${label}-${mode}.png`), clip: { ...box, height: Math.min(box.height, 200) } });
+      await takeScreenshot(page, { path: join(SHOTS, `${name}-${label}-${mode}.png`), clip: { ...box, height: Math.min(box.height, 200) } });
     }
   }
 }
@@ -263,9 +264,9 @@ test("Chat keeps the transcript and draft while the agent sleeps and resumes in 
       for (const theme of ["codara-daylight", "dracula"] as const) {
         await page.evaluate(id => window.spark.preferences.set("theme", id), theme);
         await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
-        await chat.locator("footer").screenshot({ path: join(shots, `chat-sleep-${theme}.png`) });
+        await takeScreenshot(chat.locator("footer"), { path: join(shots, `chat-sleep-${theme}.png`) });
       }
-      await agent.screenshot({ path: join(shots, "chat-sleep.png") });
+      await takeScreenshot(agent, { path: join(shots, "chat-sleep.png") });
     }
 
     await agent.evaluate(node => { (node as HTMLElement).style.maxWidth = "330px"; });
@@ -560,12 +561,12 @@ async function tabStripShots(app: ElectronApplication, page: Page): Promise<void
       await page.waitForTimeout(300);
       const box = await page.locator(".spark-tabbar").first().boundingBox();
       if (!box) throw new Error("no tab strip");
-      await page.screenshot({ path: join(TAB_SHOTS, `tab-strip-${label}-${mode}.png`), clip: box });
+      await takeScreenshot(page, { path: join(TAB_SHOTS, `tab-strip-${label}-${mode}.png`), clip: box });
       if (label !== "default") continue;
       await page.keyboard.press(JUMP_CHORD);
       await expect(palette).toBeVisible();
       await page.waitForTimeout(300);
-      await palette.screenshot({ path: join(TAB_SHOTS, `jump-palette-${mode}.png`) });
+      await takeScreenshot(palette, { path: join(TAB_SHOTS, `jump-palette-${mode}.png`) });
       await page.keyboard.press("Escape");
       await expect(palette).toHaveCount(0);
     }
@@ -1203,7 +1204,7 @@ async function shootBothThemes(page: Page, folder: string, name: string): Promis
       [mode, themeId] as const,
     );
     await page.waitForTimeout(250);
-    await page.screenshot({ path: join(folder, `${name}-${mode}.png`) });
+    await takeScreenshot(page, { path: join(folder, `${name}-${mode}.png`) });
   }
 }
 

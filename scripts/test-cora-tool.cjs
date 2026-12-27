@@ -115,6 +115,17 @@ function run(args, env, command = "tool") {
     assert.equal(bare.code, 2);
     assert.match(bare.stderr, /usage: cora inspect/);
 
+    // Legacy names are unlisted but scripts still call them.
+    for (const [args, method, sent] of [
+      [["preview_key", "--key", "Mod+K"], "preview.key", { key: "Mod+K" }],
+      [["preview_mouse", "--x", "20", "--y", "30"], "preview.mouse", { x: 20, y: 30 }],
+    ]) {
+      const legacy = await run(args, env);
+      assert.equal(legacy.code, 0, legacy.stderr);
+      assert.equal(calls.at(-1).method, method);
+      for (const [key, value] of Object.entries(sent)) assert.equal(calls.at(-1).params[key], value);
+    }
+
     const unknown = await run(["preview_teleport"], env);
     assert.equal(unknown.code, 2);
     assert.match(unknown.stderr, /unknown tool: codara_preview_teleport/);

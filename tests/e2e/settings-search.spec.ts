@@ -3,6 +3,8 @@ import { _electron as electron } from "playwright";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SETTINGS_PAGES } from "../../src/renderer/src/lib/settings-sections";
+import { takeScreenshot } from "./screenshot";
 
 // Settings search as the owner uses it: the keyboard reaches the field from
 // anywhere in the dialog, a misspelled query still finds the row, the arrow
@@ -59,7 +61,7 @@ test("Settings search finds, opens and flips settings from the keyboard", async 
     await expect(settings.locator(".st-topbar__title")).toHaveText("Appearance");
     const fringe = settings.locator('[data-setting-anchor="Fringe"]');
     await expect(fringe).toBeInViewport();
-    await expect(fringe).toHaveClass(/is-flash/);
+    await expect(fringe).toHaveAttribute("data-setting-flash", "");
     await expect(fringe.getByRole("slider")).toBeFocused();
 
     // "/" outside a text field focuses the search too; the arrow keys move
@@ -82,7 +84,7 @@ test("Settings search finds, opens and flips settings from the keyboard", async 
     await search.press("Enter");
     const pickedRow = settings.locator(`[data-setting-anchor="${picked}"]`);
     await expect(pickedRow).toBeInViewport();
-    await expect(pickedRow).toHaveClass(/is-flash/);
+    await expect(pickedRow).toHaveAttribute("data-setting-flash", "");
 
     // A click on a result opens it as well, here a keyboard shortcut.
     await page.keyboard.press(findChord);
@@ -154,6 +156,64 @@ test("Settings search finds, opens and flips settings from the keyboard", async 
     await expect(capabilities.getByRole("tab", { name: /^Skills/ })).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("Escape");
     await expect(capabilities).toHaveCount(0);
+  } finally {
+    await app?.close().catch(() => undefined);
+    await rm(root, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
+test("every registered Settings page opens from the nav and from a deep link", async ({}, testInfo) => {
+  test.setTimeout(120_000);
+  const root = await mkdtemp(join(tmpdir(), "codara-settings-pages-"));
+  let app: ElectronApplication | null = null;
+  try {
+    app = await launch(await prepareFixture(root));
+    const page = await app.firstWindow();
+    const first = await takeScreenshot(page, { path: testInfo.outputPath("first-frame.png") });
+    expect(first.length).toBeGreaterThan(0);
+
+    const settings = await openSettings(page);
+    const title = settings.locator(".st-topbar__title");
+    const nav = settings.getByRole("navigation", { name: "Settings sections" });
+    await expect(nav.locator(".st-nav__item")).toHaveText(SETTINGS_PAGES.map((entry) => entry.title));
+    for (const entry of SETTINGS_PAGES) {
+      await nav.getByRole("button", { name: entry.title, exact: true }).click();
+      await expect(title).toHaveText(entry.title);
+      await expect(title).toHaveAttribute("data-settings-tab", entry.id);
+      await expect(settings.locator(".st-topbar__desc")).toHaveText(entry.description);
+      await expect(settings.locator(".st-content").locator(":scope > *").first()).not.toBeEmpty();
+    }
+
+    const deepLink = (detail: { section: string; anchor?: string }) =>
+      page.evaluate((value) => window.dispatchEvent(new CustomEvent("spark:open-settings", { detail: value })), detail);
+    for (const entry of SETTINGS_PAGES) {
+      await settings.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(settings).toHaveCount(0);
+      await deepLink({ section: entry.id });
+      await expect(title).toHaveAttribute("data-settings-tab", entry.id);
+    }
+    await deepLink({ section: "terminal" });
+    const lines = settings.getByRole("textbox", { name: "Scrollback lines", exact: true });
+    await lines.focus();
+    await lines.fill("8247");
+    await lines.blur();
+    await expect(settings.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+    await nav.getByRole("button", { name: "About", exact: true }).click();
+    await expect(title).toHaveAttribute("data-settings-tab", "about");
+    await deepLink({ section: "terminal" });
+    await expect(title).toHaveAttribute("data-settings-tab", "terminal");
+    await deepLink({ section: "privacy", anchor: "Automatically report Studio issues" });
+    const feedback = settings.locator('[data-setting-anchor="Automatically report Studio issues"]');
+    await expect(feedback.getByRole("switch")).toBeEnabled();
+    await expect(feedback).toHaveAttribute("data-setting-flash", "");
+    await expect(feedback).toBeInViewport();
+    await deepLink({ section: "terminal" });
+    await lines.focus();
+    await expect(lines).toHaveValue("8247");
+    await settings.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(settings).toHaveCount(0);
+    await deepLink({ section: "no-such-page", anchor: "Theme" });
+    await expect(title).toHaveAttribute("data-settings-tab", "terminal");
   } finally {
     await app?.close().catch(() => undefined);
     await rm(root, { recursive: true, force: true }).catch(() => undefined);

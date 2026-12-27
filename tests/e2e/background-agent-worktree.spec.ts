@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, realpath, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { takeScreenshot } from "./screenshot";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
@@ -33,7 +34,7 @@ async function shot(page: Page, name: string, top: string, bottom: string): Prom
   await page.waitForTimeout(300);
   const x = Math.max(0, Math.min(a.x, b.x) - 8);
   const y = Math.max(0, a.y - 8);
-  await page.screenshot({
+  await takeScreenshot(page, {
     path: join(dir, name),
     clip: { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x + 8, height: b.y + b.height - y + 8 },
   });
