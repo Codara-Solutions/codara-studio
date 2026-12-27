@@ -150,7 +150,6 @@ import {
   listWorkerSessions as listLocalWorkerSessions,
 } from "../worker-sessions";
 import { antigravityConversationHeld } from "../antigravity-presence";
-import { currentLiveAntigravityConversations } from "../session-search/antigravity-summaries";
 import {
   lookupIndexedSession,
   scopeKeysFor,
@@ -3992,10 +3991,7 @@ async function createRemoteTerminal(
             ? (await import("../pi-session-tracker")).findPiSessionFile(sessionCwd, sessionId)
             : (await import("../omp-session-tracker")).findOmpSessionFile(sessionCwd, sessionId),
         lookupIndexedSession,
-        antigravityAvailable: async (id) => {
-          const held = await antigravityConversationHeld(id);
-          return held === null ? !currentLiveAntigravityConversations().includes(id) : held === false;
-        },
+        antigravityConversationHeld,
         canonicalizePath: (p) => realpath(resolve(p)).catch(() => null),
       })
     : undefined;

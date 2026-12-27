@@ -110,7 +110,9 @@ encrypted stream, and `production.ts` binds it to the app's live services.
   and `session-search-remote.ts` checks that a session to resume belongs to
   the workspace (and, for Claude, to the active account). The window then
   refuses a session that a running or sleeping pane has open, before it makes
-  a tab, and the phone shows the reason.
+  a tab, and the phone shows the reason. Resuming Antigravity also requires
+  a successful conversation lock check on the desktop (Linux or macOS).
+  Windows supports starting a new Antigravity conversation.
 - A Studio terminal has `closeable: false`: `terminal.close` only detaches the
   phone, because shipped phones use it to hide a terminal and replay it after
   a reconnect. One with `desktopCloseable: true` also takes

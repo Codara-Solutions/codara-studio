@@ -384,6 +384,8 @@ async function main() {
         ["antigravity", "agy-unbound", noFolder, true],
         ["antigravity", "agy-open", here, false],
         ["antigravity", "agy-open-unbound", noFolder, false],
+        ["antigravity", "agy-unknown", here, false],
+        ["antigravity", "agy-missing", here, false],
         ["antigravity", "agy-other-ws", elsewhere, false],
         ["antigravity", "continue", here, false],
         ["shell", "claude-local-1", null, false],
@@ -399,7 +401,7 @@ async function main() {
           listWorkerSessions: async (runtime) => diskByRuntime[runtime] ?? [],
           findSessionFile: async (agent, _cwd, id) => (id === `${agent}-disk-1` ? "/home/u/session.jsonl" : null),
           lookupIndexedSession: async (agent, id) => indexedByKey.get(`${agent}:${id}`) ?? null,
-          antigravityAvailable: async (id) => !id.startsWith("agy-open"),
+          antigravityConversationHeld: async (id) => id === "agy-unknown" ? null : id === "agy-missing" ? "missing" : id.startsWith("agy-open"),
           platform: "linux",
         });
 

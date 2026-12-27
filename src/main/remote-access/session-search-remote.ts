@@ -263,7 +263,7 @@ export interface VerifyRemoteResumeSessionInput {
     opts?: { claudeStateDir?: string | null },
   ) => Promise<ReadonlyArray<{ sessionId: string }>>;
   findSessionFile: (agent: "pi" | "omp", cwd: string, sessionId: string) => Promise<string | null>;
-  antigravityAvailable: (id: string) => Promise<boolean>;
+  antigravityConversationHeld: (id: string) => Promise<boolean | "missing" | null>;
   lookupIndexedSession: (agent: SessionSearchAgent, sessionId: string) => Promise<{ cwd: string | null } | null>;
   canonicalizePath?: (p: string) => Promise<string | null>;
   platform?: string;
@@ -306,7 +306,10 @@ export async function verifyRemoteResumeSession(input: VerifyRemoteResumeSession
   }
 
   const indexed = await input.lookupIndexedSession(profile, sessionId);
-  if (!indexed || (profile === "antigravity" && !(await input.antigravityAvailable(sessionId)))) return null;
+  if (!indexed) return null;
+  // An idle external process can still own the conversation. A missing
+  // database or unavailable lock check cannot establish exclusive access.
+  if (profile === "antigravity" && (await input.antigravityConversationHeld(sessionId)) !== false) return null;
   // Deliberate: agy records no folder for some conversations and opens them
   // from anywhere, and "all" search offers them, so any local workspace may
   // resume one. Every other session without a folder is refused.
