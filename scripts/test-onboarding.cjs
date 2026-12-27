@@ -231,7 +231,7 @@ async function main() {
             await new Promise((resolve) => {
               release = resolve;
             });
-          if (fail) throw new Error("Network unavailable");
+          if (fail) throw new Error(typeof fail === "string" ? fail : "Network unavailable");
           installed.add(lands);
           return "Done";
         },
@@ -328,6 +328,12 @@ async function main() {
     failed.fail(false);
     assert.equal((await failed.service.installTool("git")).state, "succeeded", "Retry after a failure");
 
+    const hung = fixture();
+    hung.fail("The command took too long. Check the installer, then recheck your tools.");
+    const timedOut = await hung.service.installTool("git");
+    assert.match(timedOut.message, /took too long/);
+    assert.equal(timedOut.output, "Downloading package", "Details show where a stopped installer was");
+
     const concurrent = fixture();
     concurrent.block();
     const first = concurrent.service.installTool("git");
@@ -366,6 +372,30 @@ async function main() {
     assert.equal(stuck.installs(), 0, "Never install over an agent that is there");
     // The Mac's git stand-in fails the same way, and an install replaces it.
     assert.equal(snapshot.tools.find((tool) => tool.id === "git").installCommand, "brew install git");
+
+    // Running a Mac stand-in without developer tools opens a system dialog.
+    for (const selected of [false, true]) {
+      const ran = [];
+      const standIns = createSetupService({
+        platform: "darwin",
+        refresh: async () => {},
+        resolve: async (name) => ["git", "python3"].includes(name) ? `/usr/bin/${name}` : null,
+        realpath: async (file) => file,
+        exists: async () => false,
+        run: async (command) => {
+          ran.push(command.executable);
+          if (command.executable === "/usr/bin/xcode-select") {
+            assert.deepEqual(command.args, ["-p"]);
+            if (!selected) throw new Error("xcode-select: error: unable to get active developer directory");
+            return "/Library/Developer/CommandLineTools";
+          }
+          return command.executable === "/usr/bin/git" ? "git version 2.50.1" : "Python 3.9.6";
+        },
+      });
+      const { tools } = await standIns.check(false);
+      assert.deepEqual(tools.filter((tool) => tool.installed).map((tool) => tool.id), selected ? ["git", "python"] : []);
+      assert.equal(ran.some((file) => file !== "/usr/bin/xcode-select"), selected, "A stand-in must not run without developer tools");
+    }
 
     // Codex under an nvm version whose node is not on PATH starts with that node.
     const nvm = "/home/u/.nvm/versions/node/v24.0.0";
@@ -414,6 +444,7 @@ async function main() {
       ["Security Halt: The downloaded payload checksum does not match the manifest.", /security check/],
       ["The command took too long. Check the installer, then recheck your tools.", /took too long/],
       ["Downloading checksums...\ncurl: (22) The requested URL returned error: 503\nfailed", /internet connection/],
+      ["Unsupported architecture: i386\ncurl: (23) Failed writing body", /does not support this computer/],
       ["Segmentation fault", /stopped before it finished/],
     ]) assert.match(explainInstallFailure("Codex", raw), expected, raw);
 

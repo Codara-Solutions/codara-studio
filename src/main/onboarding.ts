@@ -181,7 +181,8 @@ export function explainInstallFailure(label: string, raw: string): string {
   if (/no space left|ENOSPC|not enough space|disk (?:is )?full/i.test(raw))
     return "This computer is out of disk space. Free some up, then try again.";
   // Before the security check: a failed download can name the checksum file it was fetching.
-  if (/could ?n.t resolve|could not (?:resolve|connect)|connection (?:refused|reset|timed out)|network|ENOTFOUND|ETIMEDOUT|remote name|curl: \(\d+\)|failed to (?:download|fetch)/i.test(raw))
+  // Not curl's 23: that is a failed write, as when the script it feeds exits early.
+  if (/could ?n.t resolve|could not (?:resolve|connect)|connection (?:refused|reset|timed out)|network|ENOTFOUND|ETIMEDOUT|remote name|curl: \((?!23\))\d+\)|failed to (?:download|fetch)/i.test(raw))
     return "Studio could not download the installer. Check your internet connection, then try again.";
   if (/checksum|sha-?(?:256|512)|signature/i.test(raw) && /mismatch|not match|fail|invalid|refus/i.test(raw))
     return "The download did not pass the installer's security check, so nothing was installed. Try again in a moment.";
@@ -264,6 +265,10 @@ export function createSetupService(deps: SetupDependencies) {
     const path = id in VENDOR_INSTALLERS ? executable : null;
     try {
       const realPath = await deps.realpath(executable).catch(() => executable);
+      // Without developer tools, running one of these opens the system's install
+      // dialog. Closing it focuses the window, which would check and open it again.
+      if (deps.platform === "darwin" && (realPath === "/usr/bin/git" || realPath === "/usr/bin/python3"))
+        await deps.run({ executable: "/usr/bin/xcode-select", args: ["-p"], display: "xcode-select -p" }, timeout);
       const node = path ? await siblingNode(executable, realPath, deps) : undefined;
       const output = await deps.run(versionCheckCommand(executable, deps.platform, node), timeout);
       if (id === "python" && !/^Python 3\./m.test(output)) return { version: null, path };
@@ -348,8 +353,10 @@ export function createSetupService(deps: SetupDependencies) {
         return finish("failed", `The installer finished, but Studio cannot start ${label} yet. ${landed.path ? "Follow" : "Try again, or follow"} the official guide.`);
       return finish("succeeded", `${label} is installed.`);
     } catch (error) {
-      status.output = (error as Error).message.slice(-12_000);
-      return finish("failed", explainInstallFailure(label, status.output));
+      const message = (error as Error).message.slice(-12_000);
+      // A timeout's message has no installer output, so keep what was streamed.
+      if (!status.output || !/took too long/i.test(message)) status.output = message;
+      return finish("failed", explainInstallFailure(label, message));
     }
   }
 
