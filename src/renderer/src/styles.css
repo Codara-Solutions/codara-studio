@@ -6346,6 +6346,37 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   gap: 3px;
   min-width: 0;
 }
+/* Drawn with theme tokens: a native radio follows the window's color scheme,
+   not the light or dark theme. */
+.st-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px var(--st-row-x);
+}
+.st-option + .st-option {
+  border-top: 1px solid var(--st-line, var(--rule));
+}
+.st-option input {
+  appearance: none;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 2px 0 0;
+  border: 1.5px solid var(--muted);
+  border-radius: 50%;
+}
+.st-option input:checked {
+  border-color: var(--accent);
+  background: radial-gradient(circle, var(--accent) 0 3px, transparent 3.5px);
+}
+.st-option input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.st-option.is-disabled {
+  opacity: 0.6;
+}
 .st-row__title {
   color: var(--ink);
   font-size: 13px;

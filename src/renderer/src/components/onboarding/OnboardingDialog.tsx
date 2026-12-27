@@ -19,7 +19,8 @@ import {
 } from "@shared/onboarding";
 import "./onboarding.css";
 import { usePreferences } from "../../preferences/usePreferences";
-import { ToggleRow } from "../settings/SettingsPrimitives";
+import { AGENT_REPORT_CONTENTS, AGENT_REPORT_OPTIONS, DEFAULT_AGENT_REPORT_MODE, type AgentReportMode } from "@shared/agent-reports";
+import { RadioRows } from "../settings/SettingsPrimitives";
 import { CodaraMark } from "../BrandMarks";
 import { OnboardingCoach } from "./OnboardingCoach";
 import ChromeConnectCard from "../chrome/ChromeConnectCard";
@@ -80,11 +81,11 @@ export default function OnboardingDialog({
   const currentFeature = STUDIO_TOUR[feature];
   const busy = saving || savingFeedback || accountBusy || pickingWorkspace;
 
-  async function setAutomaticReports(enabled: boolean) {
+  async function setAgentReports(mode: AgentReportMode) {
     setSavingFeedback(true);
     setError(null);
     try {
-      await window.spark.preferences.set("autoReportStudioIssues", enabled);
+      await window.spark.preferences.set("agentProblemReports", mode);
     } catch {
       setError("Could not save your choice. Try again in Settings > Privacy.");
     } finally {
@@ -404,12 +405,14 @@ export default function OnboardingDialog({
                   of Studio you will use every day.
                 </p>
                 <div className="onboarding-feedback">
-                  <ToggleRow
-                    title="Automatically report Studio issues"
-                    desc="Let your agents tell Codara about bugs and confusing steps. They send the issue type, a filtered description, Studio version and OS. No transcripts, files or installation ID. Change this anytime in Settings > Privacy."
-                    checked={preferences.autoReportStudioIssues === true}
-                    disabled={!hydrated || busy}
-                    onChange={(enabled) => void setAutomaticReports(enabled)}
+                  <h2>When an agent finds a problem in Studio, should it tell Codara?</h2>
+                  <p>{AGENT_REPORT_CONTENTS} You can change this in Settings &gt; Privacy.</p>
+                  <RadioRows
+                    ariaLabel="When an agent finds a problem in Studio, should it tell Codara?"
+                    options={AGENT_REPORT_OPTIONS}
+                    value={preferences.agentProblemReports ?? DEFAULT_AGENT_REPORT_MODE}
+                    disabled={!hydrated}
+                    onChange={(mode) => void setAgentReports(mode)}
                   />
                 </div>
                 <div className="onboarding-welcome-grid">

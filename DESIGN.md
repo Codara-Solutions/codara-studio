@@ -11,10 +11,13 @@ details open on a press, in place (the Catch-up panel's Finished is the model).
 
 ## Reporting consent
 
-Use the standard Settings switch on the Welcome step. Automatic reporting
-starts off. Explain what agents send where the choice is made, and let
-people continue setup without answering. Settings > Privacy uses the same
-preference. Keep review of requested reports separate.
+One question, "When an agent finds a problem in Studio", with three choices:
+Never send, Ask me every time, Send automatically. Ask is the default, and
+continuing setup without answering keeps it. Draw it as radio rows
+(`RadioRows`), so what each choice does is readable before choosing. No
+choice refers to another, and one line says what a report holds. Welcome and
+Settings > Privacy share the words and the preference. Feedback an agent
+writes is always reviewed, so it has a note and no control.
 
 ## Workspace menu and delegated tabs
 
@@ -1619,7 +1622,8 @@ app's own segmented control, inputs and buttons; no new tokens.
 - When an agent calls `codara_feedback_send`, the question is the tab
   approval's floating card (`chrome-pairing`) on the solid surface: who asks and from which
   workspace, the exact text as plain text on an opaque panel that scrolls
-  past 180 px, a countdown, Don't send and Send. An expired card says nothing
+  past 180 px, a countdown, Don't send and Send. A problem report uses the
+  same card and says where to stop the questions. An expired card says nothing
   was sent and stays 8 seconds.
 - An admin's delete uses the same card: the item's kind, sender, date,
   status and text, then Keep and Delete (`is-danger`). The admin token is
