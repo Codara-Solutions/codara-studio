@@ -214,7 +214,7 @@ async function savedConversations(built) {
     user(17, 16, [words("[Request interrupted by user for tool use]")]),
     user(18, 17, "<task-notification>\n<tool-use-id>t3</tool-use-id>\n<status>completed</status>\n<summary>done</summary>\n<result>The report</result>\n</task-notification>", { origin: { kind: "task-notification" } }),
     answer(19, 18, "m6", words("It reported.")),
-    row(20, null, { type: "system", subtype: "compact_boundary", logicalParentUuid: uuid(19) }),
+    row(20, null, { type: "system", subtype: "compact_boundary", logicalParentUuid: uuid(19), compactMetadata: { trigger: "manual", preTokens: 900, postTokens: 80 } }),
     user(21, 20, "This session is being continued", { isCompactSummary: true, isVisibleInTranscriptOnly: true }),
     user(22, 21, "<command-name>/deploy</command-name>\n<command-message>deploy</command-message>\n<command-args>now</command-args>"),
     user(23, 22, "Expanded skill text", { isMeta: true }),
@@ -241,6 +241,7 @@ async function savedConversations(built) {
     ["compact", "done"], ["user", "/deploy now"], ["assistant", "Deployed."],
   ]);
   assert.deepEqual(items.filter((item) => item.type === "tool").map(({ status, output }) => [status, output]), [["done", "a.txt"], ["done", "hello"], ["done", "The report"], ["stopped", undefined]]);
+  assert.deepEqual([items[9].tokensBefore, items[9].tokensAfter], [900, 80]);
   assert.deepEqual([items[3].id, items[3].steered, items[3].turnId], [uuid(70), true, `turn:${uuid(1)}`]);
   assert.deepEqual([items[5].files, items[5].images[0].url, items[5].clientId], [["/tmp/x.txt", "/tmp/a b.txt"], "data:image/png;base64,AAAA", uuid(12)]);
   assert.equal(turnEnds.get(`turn:${uuid(1)}`), uuid(8));

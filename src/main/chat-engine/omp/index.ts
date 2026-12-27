@@ -3,7 +3,7 @@ import type { ChatDriver, ChatDriverContext, ChatDriverSession } from "../driver
 import { agentCommand, agentOutput, versionAtLeast, type AgentCommand } from "../acp/agent-process";
 import { AcpSession } from "../acp/session";
 import { toolView, type AcpTool, type ToolView } from "../acp/tools";
-import { filled, record, records, text, type Json } from "../acp/values";
+import { filled, number, record, records, text, type Json } from "../acp/values";
 
 const MINIMUM_VERSION = "19.0.0";
 // Written in place of what OMP tells its model when background work ends.
@@ -90,7 +90,7 @@ class OmpSession extends AcpSession {
   protected agentNotification(method: string, params: Json): void {
     if (!this.working) return;
     if (method === "_omp/compaction/start") this.compactItem("running");
-    else if (method === "_omp/compaction/end") this.compactItem(params.aborted === true || filled(params.errorMessage) ? "error" : "done");
+    else if (method === "_omp/compaction/end") this.compactItem(params.aborted === true || filled(params.errorMessage) ? "error" : "done", number(params.tokensBefore));
   }
 
   /** A second prompt would cancel the turn, so a message joins it through OMP's own method. */

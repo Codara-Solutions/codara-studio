@@ -210,7 +210,15 @@ export interface ChatUsage {
   limits?: { label: string; usedPercent: number; resetsAt?: number }[];
 }
 
-export interface ChatQueued { id: string; text: string; imageCount: number; at: number; images?: ChatImage[] }
+export interface ChatQueued {
+  id: string;
+  text: string;
+  imageCount: number;
+  at: number;
+  images?: ChatImage[];
+  files?: string[];
+  skill?: ChatInput["skill"];
+}
 
 export interface ChatTurn { startedAt: number; endedAt?: number; status: "running" | "done" | "error" | "stopped" }
 
@@ -295,7 +303,7 @@ export interface ChatEngineApi {
   send(id: ChatEngineId, input: ChatInput, options?: { clientId?: string; steer?: boolean }): Promise<ChatResult<{ delivery: "accepted" | "queued" | "uncertain" }>>;
   /** Removes a queued message and returns it to the composer. */
   unqueue(id: ChatEngineId, queuedId: string): Promise<ChatResult<ChatInput>>;
-  /** Replaces a queued message where it stands. Its pictures stay when `images` is absent. */
+  /** Replaces a queued message where it stands, files and skill included. Its pictures stay when `images` is absent. */
   editQueued(id: ChatEngineId, queuedId: string, input: ChatInput): Promise<ChatResult>;
   /** Every queued id, in the new order. */
   reorderQueue(id: ChatEngineId, queuedIds: string[]): Promise<ChatResult>;

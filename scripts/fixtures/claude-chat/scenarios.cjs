@@ -165,6 +165,7 @@ module.exports = [
     name: "background",
     reply(prompt, { results, opening }) {
       if (opening.includes("SUBWORK")) return results ? blocks(text("Sub report.")) : blocks(text("Looking."), tool("Bash", { command: "echo sub", description: "Look" }));
+      if (prompt.includes("server")) return results ? blocks(text("Serving.")) : blocks(tool("Bash", { command: "sleep 30", description: "Serve", run_in_background: true }));
       if (prompt.includes("command")) return results ? blocks(text("Started.")) : blocks(tool("Bash", { command: "sleep 1; echo woke", description: "Wait", run_in_background: true }));
       if (prompt.includes("agent")) return results ? blocks(text("Sent.")) : blocks(tool("Task", { description: "Look around", prompt: "SUBWORK", subagent_type: "general-purpose" }));
       return blocks(text("It is done."));
@@ -185,6 +186,16 @@ module.exports = [
       const agent = one(chat, "tool", (item) => item.kind === "subagent");
       assert.deepEqual([agent.detail, agent.output, agent.background], ["general-purpose", "Sub report.", true]);
       assert.deepEqual(chat.view.items.filter((item) => item.parentId === agent.id).map((item) => item.type === "tool" ? [item.title, item.status] : item.text), ["Looking.", ["echo sub", "done"], "Sub report."]);
+      assert.deepEqual(agent.agent.runtime, "claude");
+      assert.ok(agent.agent.model, "Claude says which model the subagent runs");
+      assert.deepEqual(chat.session.background(), []);
+      await assert.rejects(chat.session.stopBackground([command.id]), /no longer running/);
+      await chat.say("a server");
+      assert.deepEqual(chat.session.background().map(({ title }) => title), ["Serve"]);
+      const server = by(chat, "tool").at(-1);
+      assert.deepEqual([server.status, server.background], ["running", true]);
+      await chat.session.stopBackground([server.id]);
+      await chat.until("the server to stop", (view) => !view.turnId && view.items.find(({ id }) => id === server.id).status === "stopped");
       assert.deepEqual(chat.session.background(), []);
       assert.ok(chat.events.length > 0);
     },

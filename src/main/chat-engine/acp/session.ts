@@ -216,6 +216,11 @@ export abstract class AcpSession implements ChatDriverSession {
   protected readSetup(setup: Json): void {
     this.readModes(setup.modes);
     this.readOptions(setup.configOptions);
+    // A saved session may come back in the mode it was left in, which need not be the default.
+    if (!this.context.request.nativeSessionId) {
+      const { current, available } = this.modes;
+      this.modes = { current, available: available.map((mode) => (mode.id === current ? { ...mode, isDefault: true } : mode)) };
+    }
     this.setupAnswered(setup);
     this.refresh(false);
   }
@@ -505,12 +510,15 @@ export abstract class AcpSession implements ChatDriverSession {
     return this.turn !== turn;
   }
 
-  protected compactItem(status: "running" | "done" | "error"): void {
+  protected compactItem(status: "running" | "done" | "error", tokensBefore?: number, tokensAfter?: number): void {
     if (status === "running" && this.turn?.compacting) return;
     const id = this.turn?.compacting ?? `compact:${randomUUID()}`;
     if (this.turn) this.turn.compacting = status === "running" ? id : undefined;
     this.closeBlock();
-    this.emitItem({ id, type: "compact", turnId: this.turnId, at: Date.now(), status });
+    this.emitItem({
+      id, type: "compact", turnId: this.turnId, at: Date.now(), status,
+      ...(tokensBefore === undefined ? {} : { tokensBefore }), ...(tokensAfter === undefined ? {} : { tokensAfter }),
+    });
   }
 
   /** Runs work that has no prompt of its own as a turn, so the chat shows as busy. */
@@ -657,6 +665,8 @@ export abstract class AcpSession implements ChatDriverSession {
       const cleaned = this.userText(entry.text + content.text);
       entry.text = cleaned.text.replace(CONTEXT_NOTE, "");
       entry.steered ||= cleaned.steered;
+      // A note from the agent to itself, such as the end of a background command.
+      if (content.text.trim() && !entry.text.trim() && !entry.files) return;
     } else if (content.type === "resource_link") {
       const file = localPath(text(content.uri) ?? "");
       if (file) entry.files = [...(entry.files ?? []), file];
@@ -820,6 +830,8 @@ export abstract class AcpSession implements ChatDriverSession {
       if (own && this.leftRunning.has(id) && (update.status === "completed" || update.status === "failed")) {
         return this.leftRunningEnded(id, update.status === "completed" ? "done" : "error");
       }
+      // Its row says how it ended; the agent's own report can come a turn later.
+      if (this.settledCalls.delete(id) && (update.status === "completed" || update.status === "failed")) return;
       // The rest of a call whose turn is over: it was already shown as ended.
       if (!state && own && update.sessionUpdate === "tool_call_update" && !this.replaying && !this.turn) return;
       const name = own ? id : `${scope.key}/${id}`;
@@ -844,8 +856,15 @@ export abstract class AcpSession implements ChatDriverSession {
     this.showTool(state, at);
   }
 
+  private view(tool: AcpTool): ToolView | null {
+    const view = this.describe(tool);
+    if (view?.kind !== "subagent") return view;
+    const model = filled(tool.input.model);
+    return { ...view, agent: { runtime: this.context.request.runtime, ...(model ? { model } : {}), ...view.agent } };
+  }
+
   protected showTool(state: ToolState, at = Date.now()): void {
-    const view = this.describe(state.tool);
+    const view = this.view(state.tool);
     if (!view) return;
     const previous = state.item;
     const place = this.place(state.scope);
@@ -862,7 +881,7 @@ export abstract class AcpSession implements ChatDriverSession {
 
   protected finishTool(state: ToolState, status: ToolItem["status"], at = Date.now()): void {
     state.status = status;
-    const view = this.describe(state.tool);
+    const view = this.view(state.tool);
     // Bookkeeping tools stay out of sight unless they failed.
     if (!view && status !== "error") return;
     const shown = view ?? toolView(state.tool);
@@ -888,6 +907,7 @@ export abstract class AcpSession implements ChatDriverSession {
   /** The name work goes by once its call is over. */
   protected callKey({ scope, tool }: ToolState): string { return scope === this.main ? tool.id : `${scope.key}/${tool.id}`; }
 
+  private readonly settledCalls = new Set<string>();
   /** Commands and subagents that outlive their tool call, by that call's key. */
   private readonly leftRunning = new Map<string, ToolItem>();
   protected leftRunningCalls(): { call: string; title: string }[] {
@@ -898,6 +918,7 @@ export abstract class AcpSession implements ChatDriverSession {
     const item = this.leftRunning.get(key);
     if (!item) return;
     this.leftRunning.delete(key);
+    this.settledCalls.add(key);
     const { exitCode, output } = result;
     this.emitItem({ ...item, status, background: undefined, endedAt: at, ...(exitCode === undefined ? {} : { exitCode }), ...(output === undefined ? {} : { output }) });
   }
@@ -909,6 +930,7 @@ export abstract class AcpSession implements ChatDriverSession {
 
   async stopBackground(itemIds?: string[]): Promise<void> {
     const wanted = [...this.leftRunning].filter(([, item]) => !itemIds || itemIds.includes(item.id));
+    if (!wanted.length && itemIds?.length) throw new Error("That is no longer running.");
     const failed = (await Promise.allSettled(wanted.map(([key, item]) => this.endLeftRunning(key, item)))).find((result) => result.status === "rejected");
     if (failed) throw failed.reason;
   }

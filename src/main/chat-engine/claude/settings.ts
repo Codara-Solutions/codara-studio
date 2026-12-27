@@ -32,8 +32,10 @@ const MODES: Record<PermissionMode, ChatPermissionMode> = {
 
 export const isPermissionMode = (id: string): id is PermissionMode => Object.hasOwn(MODES, id);
 
-export function permissionModes(model: ModelInfo | undefined): ChatPermissionMode[] {
-  return Object.values(MODES).filter((mode) => mode.id !== "auto" || model?.supportsAutoMode === true);
+/** `usual` is the mode the user's own settings start with, when it is known. */
+export function permissionModes(model: ModelInfo | undefined, usual?: string): ChatPermissionMode[] {
+  return Object.values(MODES).filter((mode) => mode.id !== "auto" || model?.supportsAutoMode === true)
+    .map((mode) => (mode.id === usual ? { ...mode, isDefault: true } : mode));
 }
 
 function scope(command: SlashCommand & { source?: unknown }): Pick<ChatCommand, "scope"> {

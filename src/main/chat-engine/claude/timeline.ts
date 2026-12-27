@@ -270,7 +270,7 @@ export class Timeline {
     const { result, background, ...outcome } = toolOutcome(call.name, call.input, block.content, structured, isError, this.cwd);
     if (background) {
       call.background = true;
-      this.put({ ...item, background: true });
+      this.put({ ...item, ...outcome, background: true });
       return;
     }
     const failed = isError ? (this.stopping ? "stopped" : failureStatus(block.content)) : null;
@@ -332,8 +332,11 @@ export class Timeline {
     this.put({ ...this.base(id, at), type: "notice", level, text: words, ...extra });
   }
 
-  compact(id: string, status: "running" | "done" | "error", at: number): void {
-    this.put({ ...this.base(id, this.items.get(id)?.at ?? at), type: "compact", status });
+  compact(id: string, status: "running" | "done" | "error", at: number, before?: unknown, after?: unknown): void {
+    this.put({
+      ...this.base(id, this.items.get(id)?.at ?? at), type: "compact", status,
+      ...(typeof before === "number" ? { tokensBefore: before } : {}), ...(typeof after === "number" ? { tokensAfter: after } : {}),
+    });
   }
 
   /** Nothing may keep spinning once its turn, or its process, is over. */
@@ -369,7 +372,7 @@ export class Timeline {
       return;
     }
     if (entry.type === "system") {
-      if (entry.subtype === "compact_boundary") this.compact(entry.uuid, "done", at);
+      if (entry.subtype === "compact_boundary") this.compact(entry.uuid, "done", at, entry.compactMetadata?.preTokens, entry.compactMetadata?.postTokens);
       if (entry.subtype === "local_command") this.commandOutput(entry.uuid, text(entry.content), at);
       return;
     }

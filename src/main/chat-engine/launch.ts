@@ -2,12 +2,12 @@ import { promises as fs } from "node:fs";
 import { delimiter, dirname } from "node:path";
 import type { ChatEngineRuntime, ChatOpenRequest } from "@shared/chat-engine";
 import { isRemotePath } from "@shared/remote";
+import type { Workspace } from "@shared/types";
 import { beginToolLaunch } from "../agent-cli-updates/launch-guard";
 import {
   claudeLaunchArgs, codexLaunchArgs, integrationFilesReady, plainAgentLaunchArgs, writeOmpIntegration, writePiIntegration,
 } from "../agent-launch-integration";
 import { resolveBinary } from "../binary-resolver";
-import { pretrustClaudeFolder } from "../claude-pretrust";
 import { buildClaudeCliProfileEnvironment, withClaudeAccountDialogOff } from "../orchestration/claude-cli-profile-environment";
 import { buildCodexCliSharedEnvironment } from "../orchestration/codex-cli-profile-execution";
 import { buildGrokCliProfileEnvironment } from "../orchestration/grok-cli-profile-execution";
@@ -25,6 +25,7 @@ import { applyPaneIdentity, applyPaneSocketAccess, inheritedPaneEnvironment } fr
 import { claudeSkipAccountPrompt, loadPreferences } from "../preferences-store";
 import { loadState } from "../storage";
 import { AGENT_NAMES, ChatEngineError, type ChatLaunch } from "./engine";
+import { isOwnFolder, requireAntigravityTrust, requireClaudeTrust, requireOwnFolder } from "./launch-trust";
 
 const COMMANDS: Record<ChatEngineRuntime, string> = {
   claude: "claude", codex: "codex", grok: "grok", pi: "pi", omp: "omp", antigravity: "agy",
@@ -48,7 +49,8 @@ export async function prepareChatLaunch(request: ChatOpenRequest, chatId: string
     throw new ChatEngineError("This chat's folder no longer exists.");
   }
   // Main decides from its own workspace records, never from the request.
-  assertManualAgentLaunchAllowed(await workspaceProjectPolicyModeForTerminalCwd(cwd, (await loadState()).workspaces));
+  const { workspaces } = await loadState();
+  assertManualAgentLaunchAllowed(await workspaceProjectPolicyModeForTerminalCwd(cwd, workspaces));
   await integrationFilesReady();
 
   const releases: (() => void)[] = [];
@@ -75,7 +77,7 @@ export async function prepareChatLaunch(request: ChatOpenRequest, chatId: string
     if (request.paneId !== null) applyPaneIdentity(env, request.paneId);
     else for (const key of Object.keys(env)) if (/^SPARK_(?:PANE|HOOK|AGENT)_/.test(key)) delete env[key];
 
-    const account = await accountFor(request, env, `chat:${chatId}`, releases);
+    const account = await accountFor(request, env, workspaces, `chat:${chatId}`, releases);
     const childEnv: Record<string, string> = {};
     for (const [key, value] of Object.entries(account.env)) if (typeof value === "string") childEnv[key] = value;
     if (request.paneId !== null) {
@@ -90,7 +92,8 @@ export async function prepareChatLaunch(request: ChatOpenRequest, chatId: string
 }
 
 async function accountFor(
-  { runtime, cwd, accountProfileId }: ChatOpenRequest, env: Record<string, string>, leaseOwner: string, releases: (() => void)[],
+  { runtime, cwd, accountProfileId }: ChatOpenRequest, env: Record<string, string>, workspaces: readonly Workspace[],
+  leaseOwner: string, releases: (() => void)[],
 ): Promise<Account> {
   switch (runtime) {
     case "codex": {
@@ -102,7 +105,7 @@ async function accountFor(
       });
       return {
         env: buildCodexCliSharedEnvironment(env, profile.stateHome),
-        args: codexLaunchArgs({ userArgs: [], trustCwd: cwd }),
+        args: codexLaunchArgs({ userArgs: [], trustCwd: (await isOwnFolder(cwd, workspaces)) ? cwd : null }),
         accountProfileId: profile.profileId,
       };
     }
@@ -115,7 +118,7 @@ async function accountFor(
       });
       const selected = buildClaudeCliProfileEnvironment(env, profile.env.CLAUDE_CONFIG_DIR ?? null);
       // After the account, which prepares the live slot this record goes into.
-      await pretrustClaudeFolder(cwd, { env: selected });
+      await requireClaudeTrust(cwd, selected);
       return {
         env: profile.managed && (await claudeSkipAccountPrompt()) ? withClaudeAccountDialogOff(selected) : selected,
         args: claudeLaunchArgs({ userArgs: [], studioBinary: true }),
@@ -154,11 +157,13 @@ async function accountFor(
       return { env: { ...env, ...login.set }, args: [...login.args, ...extra], ...(id ? { accountProfileId: id } : {}) };
     }
     case "omp": {
+      await requireOwnFolder("omp", cwd, workspaces);
       const args = plainAgentLaunchArgs("omp", { userArgs: [] });
       if (args.includes("--extension")) await writeOmpIntegration();
       return { env, args };
     }
     case "antigravity":
+      await requireAntigravityTrust(cwd, env);
       return { env, args: plainAgentLaunchArgs("antigravity", { userArgs: [] }) };
   }
 }

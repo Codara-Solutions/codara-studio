@@ -676,7 +676,10 @@ test("a queued message can be edited and moved, and its pictures stay", async ()
   ok(await registry.editQueued(chat.id, a.id, text("a2")));
   assert.equal((await queue())[1].imageCount, 1);
   refused(await registry.editQueued(chat.id, b.id, text(" ")), /Write a message/);
+  ok(await registry.editQueued(chat.id, a.id, { text: "a2", files: ["/f"], skill: { name: "s" } }));
+  assert.deepEqual([(await queue())[1].files, (await queue())[1].skill], [["/f"], { name: "s" }]);
   ok(await registry.editQueued(chat.id, a.id, { text: "a3", images: [] }));
+  assert.equal((await queue())[1].files, undefined);
   assert.deepEqual((await queue()).map((entry) => [entry.id, entry.text, entry.imageCount]), [[b.id, "b", 0], [a.id, "a3", 0]]);
   await tick();
   assert.deepEqual(world.store.saved.get("codex/s1").queue.map((entry) => entry.input.text), ["b", "a3"]);
@@ -750,7 +753,7 @@ test("Studio can look at a chat from its creation without changing it", async ()
   assert.deepEqual(seen, [["starting", null, 0]]);
   const chat = world.registry.peek(id);
   assert.equal(world.registry.peekPane("pane"), chat);
-  assert.deepEqual([chat.pid, chat.account, chat.current === chat.current], [4242, "account", true]);
+  assert.deepEqual([chat.pid, chat.account, chat.current === chat.current], [999_999_999, "account", true]);
   world.fake.last.exit();
   assert.equal(chat.pid, null);
   assert.deepEqual([world.registry.peek("no"), world.registry.peekPane("no")], [null, null]);

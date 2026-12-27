@@ -17,8 +17,9 @@ export const text = (value: unknown): string => (typeof value === "string" ? val
 const oneLine = (value: string, max = 200) => value.replace(/\s+/g, " ").trim().slice(0, max);
 
 /** The end of a long output is what explains it. */
-function clip(output: string): string {
-  return output.length <= MAX_OUTPUT_CHARS ? output : `[Earlier output is not shown]\n${output.slice(-MAX_OUTPUT_CHARS)}`;
+function clip(output: string): Pick<ToolItem, "output" | "outputTruncated"> {
+  if (output.length <= MAX_OUTPUT_CHARS) return { output };
+  return { output: `[Earlier output is not shown]\n${output.slice(-MAX_OUTPUT_CHARS)}`, outputTruncated: true };
 }
 
 /** The words of a message or a tool result, whichever way Claude wrote them. */
@@ -163,7 +164,12 @@ export function describeTool(name: string, input: Input, servers: McpServer[]): 
       mcp: { server: mcp.server, tool: mcp.tool, arguments: input, ...(mcp.resourceUri ? { resourceUri: mcp.resourceUri } : {}) },
     };
   }
-  if (isSubagentTool(name)) return { kind: "subagent", title: oneLine(text(input.description)) || "Subagent", ...detail(input.subagent_type), agent: { runtime: "claude", ...(text(input.model) ? { model: text(input.model) } : {}) } };
+  if (isSubagentTool(name)) {
+    return {
+      kind: "subagent", title: oneLine(text(input.description)) || "Subagent", ...detail(input.subagent_type),
+      agent: { runtime: "claude", ...(text(input.model) ? { model: text(input.model) } : {}) },
+    };
+  }
   switch (name) {
     case "Bash":
     case "PowerShell":
@@ -193,23 +199,31 @@ export function describeTool(name: string, input: Input, servers: McpServer[]): 
   }
 }
 
-export interface ToolOutcome { output?: string; exitCode?: number; changes?: ChatFileChange[]; result?: unknown; background?: boolean }
+export interface ToolOutcome extends Pick<ToolItem, "output" | "outputTruncated" | "exitCode" | "changes" | "agent"> { result?: unknown; background?: boolean }
 
 /** What a finished call adds to its row. `structured` is Claude's own record of the result, when it kept one. */
 export function toolOutcome(name: string, input: Input, content: unknown, structured: unknown, isError: boolean, cwd: string): ToolOutcome {
   const plain = contentText(content).replace(/^<tool_use_error>([\s\S]*)<\/tool_use_error>$/, "$1");
-  const output = plain && plain !== `(${name} completed with no output)` ? { output: clip(plain) } : {};
+  const output = plain && plain !== `(${name} completed with no output)` ? clip(plain) : {};
   if (name.startsWith("mcp__")) return { ...output, result: mcpResult(content, structured, isError) };
   const record = isRecord(structured) ? structured : {};
   if (name === "Bash" || name === "PowerShell") {
     if (typeof record.backgroundTaskId === "string") return { background: true };
     const code = isError ? /^Exit code (\d+)\n?/.exec(plain) : null;
-    if (code) return { exitCode: Number(code[1]), ...(plain.length > code[0].length ? { output: clip(plain.slice(code[0].length)) } : {}) };
+    if (code) return { exitCode: Number(code[1]), ...(plain.length > code[0].length ? clip(plain.slice(code[0].length)) : {}) };
     const streams = [text(record.stdout), text(record.stderr)].filter(Boolean).join("\n");
-    return { ...(streams ? { output: clip(streams) } : output), ...(isError ? {} : { exitCode: 0 }) };
+    return {
+      ...(streams ? clip(streams) : output), ...(isError ? {} : { exitCode: 0 }),
+      // Claude keeps the whole of a very long output in a file, and only its start here.
+      ...(text(record.persistedOutputPath) ? { outputTruncated: true } : {}),
+    };
   }
   // The launch note is for Claude; the report comes with the task's end.
-  if (isSubagentTool(name)) return record.isAsync === true ? { background: true } : { output: clip(contentText(record.content) || plain) };
+  if (isSubagentTool(name)) {
+    const model = text(record.resolvedModel);
+    const agent = model ? { agent: { runtime: "claude" as const, model } } : {};
+    return record.isAsync === true ? { background: true, ...agent } : { ...clip(contentText(record.content) || plain), ...agent };
+  }
   if (name === "AskUserQuestion" && isRecord(record.answers)) {
     return { output: Object.values(record.answers).map((answer) => (Array.isArray(answer) ? answer.join(", ") : text(answer))).join("\n") };
   }

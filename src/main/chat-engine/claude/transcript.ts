@@ -20,6 +20,8 @@ export interface TranscriptEntry {
   isSidechain?: boolean;
   isMeta?: boolean;
   isCompactSummary?: boolean;
+  /** Of a `compact_boundary` row. */
+  compactMetadata?: { preTokens?: number; postTokens?: number };
   isVisibleInTranscriptOnly?: boolean;
   isApiErrorMessage?: boolean;
   error?: string;
@@ -105,7 +107,7 @@ function currentConversation(all: TranscriptEntry[]): TranscriptEntry[] {
 
 function slim(row: Record<string, unknown>): TranscriptEntry {
   const entry = row as unknown as TranscriptEntry;
-  if (isMessage(entry) || entry.attachment?.type === "queued_command" || entry.subtype === "local_command") return entry;
+  if (isMessage(entry) || entry.attachment?.type === "queued_command" || entry.subtype === "local_command" || entry.subtype === "compact_boundary") return entry;
   // Kept only as a link; prompts and environment notes are most of a transcript.
   const { type, subtype, uuid, parentUuid, logicalParentUuid, isSidechain, timestamp } = entry;
   return { type, subtype, uuid, parentUuid, logicalParentUuid, isSidechain, timestamp };

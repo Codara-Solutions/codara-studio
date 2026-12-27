@@ -92,6 +92,6 @@ export function registerChatEngineIpc(handle: IpcHandle): void {
 
   // The store announces every visual it saves, also from agents in terminals.
   void import("./engine-modules").then(({ loadVisualModules }) => loadVisualModules())
-    .then(({ store }) => store?.provideShowVisual(showVisual))
+    .then(({ store }) => store.provideShowVisual(showVisual))
     .catch(() => logMain("chat-engine", "visuals cannot reach Chat"));
 }

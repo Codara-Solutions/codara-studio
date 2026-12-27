@@ -1,5 +1,6 @@
 import type { ChatFileChange, ChatItem } from "@shared/chat-engine";
 import { fileChange, patchChange } from "../acp/diff";
+import { clip } from "../acp/tools";
 import { filled, number, record, records, text, type Json } from "../acp/values";
 
 type ToolItem = Extract<ChatItem, { type: "tool" }>;
@@ -8,7 +9,6 @@ const KINDS: Record<string, ToolItem["kind"]> = {
   bash: "command", read: "read", edit: "edit", write: "edit", grep: "search", find: "search", ls: "read",
   web_search: "web", web_fetch: "web", fetch: "web", subagent: "subagent", task: "subagent", agent: "subagent",
 };
-const MAX_OUTPUT_CHARS = 200_000;
 
 export const messageText = (content: unknown): string =>
   typeof content === "string" ? content : records(content).flatMap((part) => part.type === "text" ? text(part.text) ?? [] : []).join("");
@@ -56,7 +56,7 @@ export function piAgents(name: string, result: Json | null): PiAgent[] {
 }
 
 /** What a Pi tool shows, from its arguments and the result so far. */
-export function piTool(name: string, input: Json, result: Json | null): Pick<ToolItem, "kind" | "title" | "output" | "exitCode" | "changes" | "mcp" | "detail" | "agent"> {
+export function piTool(name: string, input: Json, result: Json | null): Pick<ToolItem, "kind" | "title" | "output" | "outputTruncated" | "exitCode" | "changes" | "mcp" | "detail" | "agent"> {
   const server = /^mcp__(.+?)__(.+)$/.exec(name);
   const kind = server ? "mcp" : KINDS[name] ?? "tool";
   if (kind === "subagent") {
@@ -68,7 +68,7 @@ export function piTool(name: string, input: Json, result: Json | null): Pick<Too
     const output = only?.output ?? said;
     return {
       kind, title: filled(input.agent) ?? filled(input.description) ?? only?.title ?? (many > 1 ? `${many} subagents` : "Subagent"),
-      ...(task ? { detail: task } : {}), ...(output ? { output: output.slice(0, MAX_OUTPUT_CHARS) } : {}),
+      ...(task ? { detail: task } : {}), ...(output ? clip(output) : {}),
       agent: { runtime: "pi", ...(only?.model ? { model: only.model } : {}) },
     };
   }
@@ -79,11 +79,19 @@ export function piTool(name: string, input: Json, result: Json | null): Pick<Too
   return {
     kind,
     title: server ? `${server[1]}: ${server[2]}` : kind === "command" && about ? about : about ? `${name} ${about}` : name,
-    ...(said && !edited.length ? { output: said.length > MAX_OUTPUT_CHARS ? `${said.slice(0, MAX_OUTPUT_CHARS)}\n(The rest of the output is not shown.)` : said } : {}),
+    ...(said && !edited.length ? clip(said) : {}),
+    // Pi says so when it kept only a part of a long output for itself.
+    ...(record(record(result?.details).truncation).truncated === true && said && !edited.length ? { outputTruncated: true } : {}),
     ...(exitCode === undefined ? {} : { exitCode }),
     ...(edited.length ? { changes: edited } : {}),
     ...(server ? { mcp: { server: server[1], tool: server[2], arguments: input } } : {}),
   };
+}
+
+/** What Pi counted before and after, from a result or a saved entry. */
+export function compactTokens(result: Json): { tokensBefore?: number; tokensAfter?: number } {
+  const [tokensBefore, tokensAfter] = [number(result.tokensBefore), number(result.estimatedTokensAfter)];
+  return { ...(tokensBefore === undefined ? {} : { tokensBefore }), ...(tokensAfter === undefined ? {} : { tokensAfter }) };
 }
 
 /** The entries from the first to the leaf: a session file also holds abandoned branches. */

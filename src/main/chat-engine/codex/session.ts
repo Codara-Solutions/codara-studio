@@ -217,13 +217,17 @@ export class CodexSession implements ChatDriverSession {
       model: opened.model, serviceTier: opened.serviceTier, effort: opened.reasoningEffort, collaborationMode: opened.collaborationMode ?? null,
     };
     this.initial = { approvalPolicy: opened.approvalPolicy, approvalsReviewer: opened.approvalsReviewer, sandboxPolicy: opened.sandbox };
-    const custom = chatSettings({ ...this.settings, collaborationMode: null }, this.models).permissionMode === CUSTOM_MODE.id;
+    const opening = chatSettings({ ...this.settings, collaborationMode: null }, this.models).permissionMode;
+    const custom = opening === CUSTOM_MODE.id;
+    // A resumed thread keeps what was last chosen in it, which need not be the default.
+    const usual = this.context.request.nativeSessionId ? undefined : opening;
     this.capabilities = {
-      images: true, files: true, steer: true, fork: true, compact: true, modelChange: true, effortChange: true, mcpApps: true, stopBackground: true,
+      images: true, files: true, steer: true, fork: true, compact: true, modelChange: true, effortChange: true, mcpApps: true,
       // Codex can only cut back a thread stored in its paginated format.
       rewind: opened.thread.historyMode === "paginated",
       fastMode: chatModels(this.models, opened.model).some(model => model.fastMode),
-      permissionModes: custom ? [CUSTOM_MODE, ...PERMISSION_MODES] : PERMISSION_MODES,
+      permissionModes: (custom ? [CUSTOM_MODE, ...PERMISSION_MODES] : PERMISSION_MODES).map(mode => (mode.id === usual ? { ...mode, isDefault: true } : mode)),
+      stopBackground: true,
     };
   }
 
@@ -534,7 +538,9 @@ export class CodexSession implements ChatDriverSession {
     if (!item || !text) return;
     if (item.type === "tool") {
       if ((item.output?.length ?? 0) > MAX_OUTPUT_CHARS) return;
-      this.items.set(id, { ...item, output: (item.output ?? "") + text });
+      const output = (item.output ?? "") + text;
+      if (output.length > MAX_OUTPUT_CHARS) return this.put({ ...item, output, outputTruncated: true });
+      this.items.set(id, { ...item, output });
     } else if ("text" in item) {
       this.items.set(id, { ...item, text: item.text + text });
     } else return;
@@ -595,14 +601,29 @@ export class CodexSession implements ChatDriverSession {
     }
     if (mapped.type === "tool") {
       const prior = this.items.get(item.id) as ToolItem | undefined;
-      if (mapped.output === undefined && prior?.output) mapped.output = prior.output;
+      if (mapped.output === undefined && prior?.output) {
+        mapped.output = prior.output;
+        if (prior.outputTruncated) mapped.outputTruncated = true;
+      }
       const denial = this.denials.get(item.id);
       if (denial && mapped.status === "declined") mapped.detail = denial;
+      // Codex reports a command it was told to end as failed, at times before it confirms that.
+      if (this.endedCommands.has(item.id) && mapped.status === "error") mapped.status = "stopped";
       // A command that outlived its turn stays marked until it ends.
       if (mapped.status === "running" && prior?.background) mapped.background = true;
     }
+    if (mapped.type === "compact") {
+      if (live) this.compactedFrom = this.tokens;
+      // Codex counts what is left just before it says it is done.
+      const [before, after] = [this.compactedFrom?.last.totalTokens, this.tokens?.last.totalTokens];
+      if (before) mapped.tokensBefore = before;
+      if (!live && after && this.tokens !== this.compactedFrom) mapped.tokensAfter = after;
+      if (!live) this.compactedFrom = null;
+    }
     this.put(mapped);
   }
+  private compactedFrom: TokenUsage | null = null;
+  private readonly endedCommands = new Set<string>();
 
   private userRecorded(item: Extract<CodexItem, { type: "userMessage" }>, context: ItemContext): void {
     if (context.parentId) return this.agentPrompted(context.parentId, toChatInput(item.content).text);
@@ -733,28 +754,42 @@ export class CodexSession implements ChatDriverSession {
   }
 
   /** Ending a subagent's turn, or its process for a command, is what Codex then reports itself. */
-  async stopBackground(itemIds?: string[]): Promise<void> {
-    const ids = this.background().map(({ id }) => id).filter(id => !itemIds || itemIds.includes(id));
-    if (itemIds && ids.length === 0) throw new Error("This has already ended.");
-    await Promise.all(ids.map(async id => {
-      if (id.startsWith("agent:")) {
-        const threadId = id.slice("agent:".length);
-        const running = [...this.turns].filter(([, thread]) => thread === threadId);
-        for (const [turnId] of running) await this.rpc.request("turn/interrupt", { threadId, turnId });
-        // Between two turns there is nothing to interrupt, and nothing of it runs.
-        if (running.length === 0) this.agentStatus(threadId, "stopped");
-        return;
-      }
-      const terminal = this.processIds.get(id);
-      if (terminal) await this.rpc.request("thread/backgroundTerminals/terminate", terminal);
-    }));
-  }
-
   background(): { id: string; title: string }[] {
     return this.order.flatMap(id => {
       const item = this.items.get(id);
       return item?.type === "tool" && item.background && item.status === "running" ? [{ id, title: item.title }] : [];
     });
+  }
+
+  async stopBackground(itemIds?: string[]): Promise<void> {
+    const wanted = (id: string) => !itemIds || itemIds.includes(id);
+    const commands = this.background().filter(({ id }) => wanted(id)).flatMap(({ id }) => {
+      const terminal = this.processIds.get(id);
+      return terminal ? [{ id, terminal }] : [];
+    });
+    const agents = [...this.turns].filter(([, threadId]) => threadId !== this.threadId && wanted(agentItemId(threadId)));
+    // Between two turns there is nothing to interrupt, and nothing of it runs.
+    const resting = this.background().flatMap(({ id }) => {
+      const threadId = id.startsWith("agent:") && wanted(id) ? id.slice("agent:".length) : null;
+      return threadId && ![...this.turns.values()].includes(threadId) ? [threadId] : [];
+    });
+    for (const threadId of resting) this.agentStatus(threadId, "stopped");
+    if (!commands.length && !agents.length && !resting.length && itemIds?.length) throw new Error("That is no longer running.");
+    await Promise.all([
+      ...commands.map(async ({ id, terminal }) => {
+        this.endedCommands.add(id);
+        await this.call("thread/backgroundTerminals/terminate", terminal);
+        this.processIds.delete(id);
+        const item = this.items.get(id);
+        if (item?.type !== "tool" || item.status !== "running") return;
+        const { background: _background, ...rest } = item;
+        this.put(settled(rest, "stopped"));
+      }),
+      ...agents.map(([turnId, threadId]) => {
+        this.interrupting.add(turnId);
+        return this.call("turn/interrupt", { threadId, turnId });
+      }),
+    ]);
   }
 
   private retried(turnId: string, error: TurnError): void {

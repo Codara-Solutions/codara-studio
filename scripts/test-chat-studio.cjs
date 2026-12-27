@@ -271,7 +271,7 @@ test("a chat at work is one entry of the quit prompt, named by its tab", async (
 test("an inbox notice goes through the engine to an idle chat, never to a busy one or a terminal", async () => {
   const world = await chatIn();
   const inbox = new mod.SessionInbox(() => Date.now());
-  T.processes = [{ pid: 4242, parentPid: 1, command: "/bin/agent", startedAt: new Date(Date.now()).toISOString() }];
+  T.processes = [{ pid: 999_999_999, parentPid: 1, command: "/bin/agent", startedAt: new Date(Date.now()).toISOString() }];
   const read = async () => (await mod.inboxPanes([world.pane]))[0];
   const pane = await read();
   const address = inbox.key(pane);
@@ -334,7 +334,7 @@ test("without a chat nothing here answers, and terminals keep their own source",
   panes.providePaneChats(null);
   assert.equal(panes.chatInPane("pane"), null);
   assert.deepEqual(panes.openChats(), []);
-  assert.equal(panes.chatPaneOfProcesses([4242]), null);
+  assert.equal(panes.chatPaneOfProcesses([999_999_999]), null);
   notifier.syncTerminalNotifyPanes({ workspaceId: "plain", workspaceName: "Work", panes: [{ paneId: "plain", tabId: "tab", tabTitle: "Tab", excluded: false, runtimeHint: "claude" }] });
   T.terminals.set("plain", 1);
   notifier.noteTerminalHookEvent("plain", "UserPromptSubmit", null, { session_id: "s", prompt: "Go" });

@@ -136,8 +136,9 @@ function commandPresentation(item: CodexItemOf<"commandExecution">): Pick<ToolIt
 }
 
 /** The end of a long output is what explains it. */
-export function clipOutput(output: string): string {
-  return output.length <= MAX_OUTPUT_CHARS ? output : `[Earlier output is not shown]\n${output.slice(-MAX_OUTPUT_CHARS)}`;
+function clipOutput(output: string): Pick<ToolItem, "output" | "outputTruncated"> {
+  if (output.length <= MAX_OUTPUT_CHARS) return { output };
+  return { output: `[Earlier output is not shown]\n${output.slice(-MAX_OUTPUT_CHARS)}`, outputTruncated: true };
 }
 
 function diffPath(path: string, cwd: string): string {
@@ -222,7 +223,7 @@ export function toChatItem(item: CodexItem, context: ItemContext, live: boolean)
       if (item.source === "unifiedExecInteraction") return null;
       return tool({
         ...commandPresentation(item), status: chatStatus(item.status),
-        ...(item.aggregatedOutput ? { output: clipOutput(item.aggregatedOutput) } : {}),
+        ...(item.aggregatedOutput ? clipOutput(item.aggregatedOutput) : {}),
         ...(typeof item.exitCode === "number" ? { exitCode: item.exitCode } : {}),
       });
     case "fileChange": {
@@ -234,7 +235,7 @@ export function toChatItem(item: CodexItem, context: ItemContext, live: boolean)
       const output = [item.error?.message, contentText(item.result?.content)].filter(Boolean).join("\n");
       return tool({
         kind: "mcp", title: item.tool, detail: item.server, status: chatStatus(item.status),
-        ...(output ? { output: clipOutput(output) } : {}),
+        ...(output ? clipOutput(output) : {}),
         mcp: {
           server: item.server, tool: item.tool, arguments: item.arguments,
           ...(item.result ? { result: item.result } : {}),
@@ -244,7 +245,7 @@ export function toChatItem(item: CodexItem, context: ItemContext, live: boolean)
     }
     case "dynamicToolCall": {
       const output = contentText(item.contentItems);
-      return tool({ kind: "tool", title: [item.namespace, item.tool].filter(Boolean).join("."), status: chatStatus(item.status), ...(output ? { output: clipOutput(output) } : {}) });
+      return tool({ kind: "tool", title: [item.namespace, item.tool].filter(Boolean).join("."), status: chatStatus(item.status), ...(output ? clipOutput(output) : {}) });
     }
     case "webSearch":
       return tool({ kind: "web", ...webTitle(item), status: live ? "running" : "done" });

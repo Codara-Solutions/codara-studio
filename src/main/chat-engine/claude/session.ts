@@ -99,8 +99,9 @@ export class ClaudeSession implements ChatDriverSession {
   private readonly sent = new Map<string, Sent>();
   private readonly asked = new Map<string, Asked>();
   private readonly tasks = new Map<string, string>();
-  /** The task each call started, which is how Claude names it when it asks or is asked to stop. */
+  /** The tool call that started a task, by the task's id, which is how Claude names it when it asks or is asked to stop. */
   private readonly taskCalls = new Map<string, string>();
+  private usualMode: string | undefined;
   private wakeups: { id: string; title: string }[] = [];
   private turnWaiters: (() => void)[] = [];
   private compactError: string | null = null;
@@ -224,7 +225,10 @@ export class ClaudeSession implements ChatDriverSession {
     this.models = initial.models;
     this.slashCommands = initial.commands;
     this.addCapabilities(initial.capabilities);
-    if (typeof initial.current_permission_mode === "string") this.settings.permissionMode = initial.current_permission_mode;
+    if (typeof initial.current_permission_mode === "string") {
+      this.settings.permissionMode = initial.current_permission_mode;
+      if (!permissionMode && !resume) this.usualMode = initial.current_permission_mode;
+    }
     if (fastMode) await this.query.applyFlagSettings({ fastMode: true });
     await this.readSettings();
     if (running.gone) throw this.startError(null);
@@ -251,9 +255,8 @@ export class ClaudeSession implements ChatDriverSession {
       images: true, files: true, steer: true, fork: true, rewind: true, compact: true, modelChange: true,
       fastMode: this.models.some((model) => model.supportsFastMode),
       effortChange: this.models.some((model) => model.supportsEffort),
-      permissionModes: permissionModes(this.model),
-      mcpApps: supportsMcpApps(this.supports),
-      stopBackground: true,
+      permissionModes: permissionModes(this.model, this.usualMode),
+      mcpApps: supportsMcpApps(this.supports), stopBackground: true,
     };
   }
 
@@ -648,9 +651,9 @@ export class ClaudeSession implements ChatDriverSession {
         return;
       }
       case "compact_boundary": {
-        this.timeline.compact(this.compactId ?? text(frame.uuid), "done", Date.now());
+        const { pre_tokens: before, post_tokens: after } = isRecord(frame.compact_metadata) ? frame.compact_metadata : {};
+        this.timeline.compact(this.compactId ?? text(frame.uuid), "done", Date.now(), before, after);
         this.compactId = null;
-        const after = isRecord(frame.compact_metadata) ? frame.compact_metadata.post_tokens : undefined;
         if (typeof after === "number") this.timeline.contextTokens = after;
         return;
       }
@@ -667,9 +670,10 @@ export class ClaudeSession implements ChatDriverSession {
         return;
       }
       case "task_started":
-        if (text(frame.tool_use_id)) this.taskCalls.set(text(frame.task_id), text(frame.tool_use_id));
+        if (text(frame.task_id) && text(frame.tool_use_id)) this.taskCalls.set(text(frame.task_id), text(frame.tool_use_id));
         return;
       case "task_notification":
+        this.taskCalls.delete(text(frame.task_id));
         return this.timeline.taskEnded(text(frame.tool_use_id), text(frame.status), text(frame.summary), Date.now());
       case "local_command_output":
         return this.timeline.commandOutput(text(frame.uuid), `<local-command-stdout>${text(frame.content)}</local-command-stdout>`, Date.now());
@@ -853,14 +857,15 @@ export class ClaudeSession implements ChatDriverSession {
   // ---- Ending ------------------------------------------------------------
 
   /** Claude reports the end of each task itself, and with it the state of its row. */
-  async stopBackground(itemIds?: string[]): Promise<void> {
-    const wanted = [...this.tasks.keys()].filter((task) => !itemIds || itemIds.includes(this.taskCalls.get(task) ?? ""));
-    if (itemIds && !wanted.length) throw new Error("This has already ended.");
-    await Promise.all(wanted.map((task) => this.query.stopTask(task)));
-  }
-
   background(): { id: string; title: string }[] {
     return [...[...this.tasks].map(([id, title]) => ({ id, title })), ...this.wakeups];
+  }
+
+  /** Scheduled wake-ups are not work that runs, and Claude offers no way to cancel one from outside. */
+  async stopBackground(itemIds?: string[]): Promise<void> {
+    const wanted = [...this.tasks.keys()].filter((task) => !itemIds || itemIds.includes(this.taskCalls.get(task) ?? ""));
+    if (!wanted.length && itemIds?.length) throw new Error("That is no longer running.");
+    await Promise.all(wanted.map((task) => this.query.stopTask(task)));
   }
 
   private async endProcess(): Promise<void> {
@@ -872,6 +877,7 @@ export class ClaudeSession implements ChatDriverSession {
     });
     this.release(new DeliveryUncertainError("Claude Code closed before it confirmed the message."));
     this.tasks.clear();
+    this.taskCalls.clear();
     this.wakeups = [];
   }
 

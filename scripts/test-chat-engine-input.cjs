@@ -200,7 +200,7 @@ async function ipc() {
 }
 
 async function launch() {
-  const calls = globalThis.__launch = { leases: [], released: [], order: [], missing: false, policy: "trusted" };
+  const calls = globalThis.__launch = { leases: [], released: [], order: [], missing: false, policy: "trusted", trusted: true, own: true };
   const lease = (name) => `globalThis.__launch.leases.push([${JSON.stringify(name)}, id, owner]); return () => globalThis.__launch.released.push(${JSON.stringify(name)});`;
   const runtime = (Name, env) => `
     export const resolveFrozenNative${Name}Profile = async (id) => ({ profileId: id ?? "default", managed: true, stateHome: "/homes/codex", env: ${env} });
@@ -218,7 +218,10 @@ async function launch() {
       export const writePiIntegration = async () => { globalThis.__launch.order.push("pi files"); };
       export const writeOmpIntegration = async () => { globalThis.__launch.order.push("omp files"); };`,
     "./agent-launch-integration": "export const agentArgsDir = () => '/args';",
-    "../claude-pretrust": "export const pretrustClaudeFolder = async (_cwd, { env }) => { globalThis.__launch.order.push(env.CLAUDE_CONFIG_DIR); };",
+    "../claude-pretrust": `
+      export const pretrustClaudeFolder = async (_cwd, { env }) => { globalThis.__launch.order.push("record " + env.CLAUDE_CONFIG_DIR); };
+      export const isClaudeFolderTrusted = async (_cwd, env) => { globalThis.__launch.order.push("read " + env.CLAUDE_CONFIG_DIR); return globalThis.__launch.trusted; };
+      export const claudeTrustKeyForCwd = async (cwd) => (globalThis.__launch.own ? cwd : null);`,
     "../orchestration/native-claude-profile-runtime": runtime("Claude", '{ CLAUDE_CONFIG_DIR: "/homes/claude" }'),
     "../orchestration/native-codex-profile-runtime": runtime("Codex", "{}"),
     "../orchestration/native-grok-profile-runtime": runtime("Grok", '{ GROK_HOME: "/homes/grok" }'),
@@ -235,6 +238,8 @@ async function launch() {
     "./pane-helper": "export const paneHelperBinDir = () => '/helper'; export const withPaneHelperOnPath = () => {};",
     "./agent-socket-capabilities": "export const mintPaneSocketCapability = () => ({ environment: { SPARK_PANE_SOCKET: 's', SPARK_PANE_TOKEN: 'mine' }, revoke: () => globalThis.__launch.released.push('pane access') });",
   });
+  process.env.HOME = process.env.USERPROFILE = path.join(OUT, "user");
+  fs.mkdirSync(process.env.HOME);
   Object.assign(process.env, {
     CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "outer", TERM_PROGRAM: "WezTerm", SPARK_AGENT_TOKEN: "root", SPARK_PANE_ID: "outer",
     SPARK_PANE_TOKEN: "outer", OPENAI_API_KEY: "FAKE_KEY", ANTHROPIC_API_KEY: "FAKE_KEY", XAI_API_KEY: "FAKE_KEY",
@@ -260,9 +265,16 @@ async function launch() {
   assert.equal(claude.env.CLAUDE_CONFIG_DIR, "/homes/claude");
   assert.equal(claude.env.ANTHROPIC_API_KEY, undefined);
   assert.equal(claude.env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG, "1");
-  assert.deepEqual(calls.order.splice(0), ["/homes/claude"], "the folder is trusted in the account's own home");
+  assert.deepEqual(calls.order.splice(0), ["record /homes/claude", "read /homes/claude"], "the folder is trusted in the account's own home");
   assert.deepEqual(JSON.parse(claude.launchArgs[2]), { userArgs: [], studioBinary: true });
   assert.equal((await prepare({ runtime: "grok" })).env.GROK_HOME, "/homes/grok");
+  const settings = path.join(process.env.HOME, ".gemini", "antigravity-cli", "settings.json");
+  fs.mkdirSync(path.dirname(settings), { recursive: true });
+  for (const content of [null, "{", "{}", JSON.stringify({ trustedWorkspaces: [path.dirname(ROOT)] })]) {
+    if (content !== null) fs.writeFileSync(settings, content);
+    await assert.rejects(prepare({ runtime: "antigravity" }), /Antigravity does not know yet.*Open in Terminal/);
+  }
+  fs.writeFileSync(settings, JSON.stringify({ trustedWorkspaces: [ROOT] }));
   assert.equal((await prepare({ runtime: "antigravity" })).binary, "/tools/agy");
   assert.deepEqual((await prepare({ runtime: "omp" })).launchArgs, ["--extension", "studio.ts"]);
   calls.released.length = 0;
@@ -275,6 +287,15 @@ async function launch() {
     pi.release();
     assert.deepEqual(calls.released.splice(0), ["pane access", "pi login"]);
   }
+  calls.released.length = 0;
+  calls.trusted = false;
+  await assert.rejects(prepare({ runtime: "claude" }), /Claude Code does not know yet.*Open in Terminal/);
+  assert.deepEqual(calls.released.splice(0), ["Claude", "Claude told"], "a refusal keeps no account");
+  await assert.rejects(prepare({ runtime: "claude", cwd: process.env.HOME }), /home folder.*Open in Terminal/);
+  calls.own = false;
+  await assert.rejects(prepare({ runtime: "omp" }), /only in your workspaces.*Open in Terminal/);
+  assert.equal(JSON.parse((await prepare()).launchArgs[2]).trustCwd, null, "Codex is not told to trust a folder that is not the user's own");
+  calls.own = true;
   const alone = await prepare({ paneId: null });
   assert.ok(!Object.keys(alone.env).some((key) => /^SPARK_PANE|^SPARK_AGENT_TOKEN/.test(key)), "another Studio's pane is not claimed");
 

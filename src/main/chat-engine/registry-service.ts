@@ -37,11 +37,11 @@ export function createChatRegistry(): { registry: ChatRegistry; store: ChatFileS
       }
     },
     log: (message) => logMain("chat-engine", message),
-    listVisuals: async (owner) => (await (await visuals).store?.listVisuals(owner)) ?? [],
-    captureMcpApp: async (input) => (await (await visuals).apps?.captureMcpApp(input)) ?? null,
-    appContext: async (chatId) => (await (await visuals).apps?.appContextFor(chatId)) ?? undefined,
+    listVisuals: async (owner) => (await visuals).store.listVisuals(owner),
+    captureMcpApp: async (input) => (await visuals).apps.captureMcpApp(input),
+    appContext: async (chatId) => (await visuals).apps.appContextFor(chatId),
   });
-  void visuals.then(({ apps }) => apps?.setMcpHostResolver((chatId) => registry.mcpHost(chatId)))
+  void visuals.then(({ apps }) => apps.setMcpHostResolver((chatId) => registry.mcpHost(chatId)))
     .catch(() => logMain("chat-engine", "MCP Apps are not available"));
   return { registry, store };
 }

@@ -27,7 +27,7 @@ interface GrokAgent {
 }
 
 const PERMISSION_MODES = [
-  { id: "default", label: "Ask", description: "Grok asks before it runs commands or edits files." },
+  { id: "default", label: "Ask", description: "Grok asks before it runs commands or edits files.", isDefault: true },
   { id: "plan", label: "Plan", description: "Grok reads and plans, and changes nothing until you accept the plan." },
   { id: ALWAYS_APPROVE, label: "Always approve", description: "Grok runs commands and edits files without asking.", dangerous: true },
 ];
@@ -45,6 +45,7 @@ class GrokSession extends AcpSession {
   private readonly tasks = new Map<string, string>();
   /** Grok announces a subagent apart from the call that started it. */
   private readonly agents = new Map<string, GrokAgent>();
+  private readonly stopping = new Set<string>();
   private plans = 0;
 
   protected command(): Promise<AgentCommand> {
@@ -118,8 +119,6 @@ class GrokSession extends AcpSession {
     const added = INTERJECTION.exec(value);
     return { text: (added?.[1] ?? value).replace(REMINDER, ""), steered: !!added };
   }
-
-  protected agentNote(value: string): boolean { return !value.replace(REMINDER, "").trim(); }
 
   protected describe(tool: AcpTool): ToolView | null {
     if (tool.name === SPAWN || tool.input.variant === "Task") return this.describeAgent(tool);
@@ -197,12 +196,19 @@ class GrokSession extends AcpSession {
     const agent = [...this.agents.values()].find((entry) => entry.call && this.callKey(entry.call) === key);
     const task = [...this.tasks].find(([, call]) => call === key)?.[0];
     if (!agent && !task) throw new Error("Grok has not named this work yet. Try again in a moment.");
-    const answer = agent
-      ? await this.client.request("_x.ai/subagent/cancel", { sessionId: this.sessionId, subagentId: agent.id })
-      : await this.client.request("_x.ai/task/kill", { sessionId: this.sessionId, taskId: task });
-    const result = record(answer.result ?? answer);
-    // Gone already: whatever was still to be said about it was lost.
-    if (result.outcome === "not_found" || record(result.outcome).kind === "not_found") this.leftRunningEnded(key, "stopped");
+    this.stopping.add(key);
+    try {
+      const answer = agent
+        ? await this.client.request("_x.ai/subagent/cancel", { sessionId: this.sessionId, subagentId: agent.id })
+        : await this.client.request("_x.ai/task/kill", { sessionId: this.sessionId, taskId: task });
+      const { outcome } = record(answer.result ?? answer);
+      const said = text(outcome) ?? text(record(outcome).kind);
+      // A cancelled subagent still reports its end; a killed command need not.
+      if (said === "killed" || said === "not_found") this.leftRunningEnded(key, "stopped");
+      else if (!agent && this.leftRunningCalls().some((entry) => entry.call === key)) throw new Error("Grok could not stop this command.");
+    } finally {
+      this.stopping.delete(key);
+    }
   }
 
   // ---- Extensions --------------------------------------------------------
@@ -276,7 +282,9 @@ class GrokSession extends AcpSession {
           const call = this.tasks.get(text(task.task_id) ?? "");
           if (!call || task.status === "running") continue;
           const exitCode = number(task.exit_code);
-          this.leftRunningEnded(call, task.status === "completed" ? (exitCode ? "error" : "done") : task.status === "failed" ? "error" : "stopped", { exitCode });
+          // Grok reports a command it was told to end as failed.
+          const stopped = this.stopping.delete(call);
+          this.leftRunningEnded(call, stopped ? "stopped" : task.status === "completed" ? (exitCode ? "error" : "done") : task.status === "failed" ? "error" : "stopped", stopped ? {} : { exitCode });
         }
         return;
       case "turn_completed":
@@ -285,7 +293,7 @@ class GrokSession extends AcpSession {
         if (this.working) this.compactItem("running");
         return;
       case "auto_compact_completed":
-        if (this.working) this.compactItem("done");
+        if (this.working) this.compactItem("done", number(update.tokens_before), number(update.tokens_after));
         return;
       case "auto_compact_failed":
       case "auto_compact_cancelled":
