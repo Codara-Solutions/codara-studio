@@ -80,6 +80,7 @@ export default function PaneChatComposer({
   }, [composer, showMarkers]);
   const target = useMemo(() => visible && identity ? { paneId, sessionId, runtime, identity } : null,
     [visible, paneId, sessionId, runtime, identity]);
+  const activeTarget = useRef(target);
   const text = draft.trim();
   const delivery = paneChatDelivery(runtime, text);
   const browsing = ready || working && !!target && !sending && !pickerBusy;
@@ -114,6 +115,8 @@ export default function PaneChatComposer({
     ? Math.min(100, 100 * info.contextTokens / info.contextWindow) : null;
 
   useLayoutEffect(() => {
+    activeTarget.current = target;
+    setPickerBusy(false);
     setMenu(null);
     // A resumed CLI can confirm its identity after the panel opens. Keep
     // the read-only view, but never carry values or a model selection over.
@@ -239,6 +242,7 @@ export default function PaneChatComposer({
     setPickerBusy(true);
     setFast("Changing fast mode…");
     const result = await window.spark.paneChat.toggleFast(target).catch(() => null);
+    if (activeTarget.current !== target) return;
     setPickerBusy(false);
     setFast(!result ? "Couldn’t change fast mode. Check Terminal." : result.refusal ??
       "Fast mode is " + (result.fast ? "on" : "off") + ". Codex keeps this for new sessions too.");

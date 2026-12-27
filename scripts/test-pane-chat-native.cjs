@@ -257,7 +257,7 @@ function claudePicker({ rows = claudeRows, current = 3, cached = false, notice =
       this.menu = {
         rows: ["▔".repeat(COLS - notice.length) + notice, "  Select model", "  Your pick is the default for new sessions. For other models, use --model.", "",
           ...rows.map(([label, about], i) => "  " + (i === at ? "❯ " : "  ") + (i + 1) + ". " + (label + (i === current ? " ✔" : "")).padEnd(25) + " " + about),
-          "", "  ◐ Medium effort (default) ←/→ to adjust", "", footer],
+          "", ...(rows[at][0] === "Haiku" ? [] : ["  ◐ Medium effort (default) ←/→ to adjust"]), "", footer],
         cursor: 4 + at,
         key: data => {
           if (data === ESC && !stuck) this.menu = null;
@@ -294,6 +294,7 @@ async function checkModels() {
   const plan = [...claudeRows, ["Opus Plan Mode", "Use Opus in plan mode, Sonnet otherwise"]];
   for (const [name, options, current, choice, label] of [
     ["the plain list", {}, "opus", "haiku", "Haiku 5.5"],
+    ["from a model without effort", { current: 4 }, "haiku", "opus", "Opus 5.6"],
     ["a cached conversation", { cached: true }, "opus", "haiku", "Haiku 5.5"],
     ["a pinned older version", { rows: pinned, current: 5 }, "opus-5.5", "opus", "Opus 5.6"],
     ["switching to a pinned version", { rows: pinned, cached: true }, "opus", "opus-5.5", "Opus 5.5"],
@@ -326,6 +327,7 @@ async function checkModels() {
   ({ target, act, read } = await start("claude"));
   cli.open = claudePicker({ footer: "  j/k to move · esc to cancel", stuck: true });
   assert.match((await handlePaneChatModels(target)).refusal, /menu may still be open/);
+  assert.equal(cli.keys.filter(key => key === ESC).length, 1, "an unchanged menu gets one Esc");
   let snapshot = await read();
   assert.deepEqual([snapshot.menu, snapshot.refusal], [true, "A menu is open in Terminal."]);
   assert.ok(await act({ kind: "send", text: "hello" }));

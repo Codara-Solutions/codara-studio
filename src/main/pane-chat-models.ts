@@ -242,7 +242,9 @@ function picker(target: PaneChatModelTarget, runtime: ScreenRuntime, screen: Cod
             const prior = before.choices[index + i - f.selected];
             return !prior || item.id === prior.id;
           })
-        : JSON.stringify(f.choices) === JSON.stringify(before.choices))) as Menu;
+        // Claude's effort row describes only the highlighted model.
+        : f.choices.length === before.choices.length && f.choices.every((item, i) =>
+            item.id === before.choices[i].id && item.label === before.choices[i].label))) as Menu;
   }
   return { read, press, open, close, highlight, cancel };
 }
@@ -271,12 +273,18 @@ export async function leaveNativeMenu(
     if (awaited && open()) awaited = false;
     return !awaited && atNativePrompt(paneId, runtime, screen) || null;
   };
+  let dismissed: string | undefined;
   for (let level = 0; level < 4; level++) {
     // The menu may not be drawn yet when the wait for it gave up.
     if (!await waitForScreen(screen, 3_000, () => atPrompt() || open() || null)) return false;
     if (atPrompt()) return true;
+    const view = paneFrame(paneId, runtime, screen);
+    if (!view) return false;
+    const frame = JSON.stringify(view.rows.map(row => rowText(row)));
+    if (frame === dismissed) return false;
     await guard(() => {
       if (!open()) throw new Error("Menu closed");
+      dismissed = frame;
       pty.write(paneId, "\x1b");
     });
     // A second Esc at an empty prompt opens the CLI's rewind menu, so give

@@ -240,6 +240,16 @@ async function main() {
     assert.equal(await composer.inputValue(), "");
     assert.equal(await page.evaluate(() => window.lastAction), null);
     assert.ok(await composer.isVisible());
+    await page.evaluate(() => {
+      window.spark.paneChat.toggleFast = () => new Promise(resolve => { window.finishFast = resolve; });
+    });
+    await composer.fill("/fast");
+    await composer.press("Enter");
+    await page.getByText("Changing fast mode…").waitFor();
+    await call("mount", { paneId: "fast", runtime: "codex" }, live("replacement", 1, hello));
+    await page.evaluate(() => window.finishFast({ fast: false, refusal: null }));
+    await page.waitForFunction(() => !document.body.innerText.includes("Changing fast mode"));
+    assert.equal(await page.getByText("Fast mode is off.").count(), 0);
     await page.evaluate(() => { window.spark.paneChat.act = window.originalAct; });
 
     const long = Array.from({ length: 20 }, (_, i) => said(i % 2 ? "assistant" : "user", "Message " + i + "\n\nmore\n\nmore"));
