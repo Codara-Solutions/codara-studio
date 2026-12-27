@@ -99,6 +99,8 @@ export abstract class AcpSession implements ChatDriverSession {
 
   constructor(protected readonly context: ChatDriverContext) {}
 
+  get pid(): number | undefined { return this.client?.process.pid; }
+
   /** The agent's name as its users know it. */
   protected abstract readonly name: string;
   /** What to do when the agent has no usable sign-in. */

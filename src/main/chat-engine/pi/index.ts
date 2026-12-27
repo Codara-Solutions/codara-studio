@@ -45,6 +45,7 @@ class PiUnansweredError extends Error {}
 class PiSession implements ChatDriverSession {
   capabilities: ChatCapabilities = NO_CHAT_CAPABILITIES;
   private process: AgentProcess | null = null;
+  get pid(): number | undefined { return this.process?.pid; }
   private gate: Gate | null = null;
   private readonly pending = new Map<string, Pending>();
   private nextId = 1;

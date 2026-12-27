@@ -99,6 +99,8 @@ export class CodexSession implements ChatDriverSession {
   private followUp: string | null = null;
   private closing: Promise<{ nativeSessionId: string | null; settings: ChatSettings }> | null = null;
 
+  get pid(): number | undefined { return this.rpc.pid; }
+
   private constructor(private readonly context: ChatDriverContext) {
     this.rpc = new CodexRpc({
       binary: context.binary, args: ["app-server", ...context.launchArgs], cwd: context.request.cwd, env: context.env,

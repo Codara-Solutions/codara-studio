@@ -4,7 +4,7 @@ import type { TerminalAgentMidTurn } from "../terminal-agent-notify";
 import type { IpcHandle } from "../ipc";
 import { loadPreferences } from "../preferences-store";
 import { logMain } from "../file-log";
-import { ChatInputError, parseId, parseInput, parseOpenRequest, parseResponse, parseSendOptions, parseSettings } from "./ipc-input";
+import { ChatInputError, parseId, parseIds, parseInput, parseOpenRequest, parseResponse, parseSendOptions, parseSettings } from "./ipc-input";
 import type { ChatRegistry } from "./registry";
 import type { ChatFileStore } from "./store";
 
@@ -74,6 +74,11 @@ export function registerChatEngineIpc(handle: IpcHandle): void {
   call("earlier", async (registry, [id, itemId]) => registry.earlier(parseId(id), parseId(itemId, "message")));
   call("send", async (registry, [id, input, options]) => registry.send(parseId(id), parseInput(input), parseSendOptions(options)));
   call("unqueue", async (registry, [id, queuedId]) => registry.unqueue(parseId(id), parseId(queuedId, "message")));
+  call("editQueued", async (registry, [id, queuedId, input]) =>
+    registry.editQueued(parseId(id), parseId(queuedId, "message"), parseInput(input, true)));
+  call("reorderQueue", async (registry, [id, queuedIds]) => registry.reorderQueue(parseId(id), parseIds(queuedIds)));
+  call("stopBackground", async (registry, [id, itemIds]) =>
+    registry.stopBackground(parseId(id), itemIds === undefined || itemIds === null ? undefined : parseIds(itemIds)));
   call("stop", async (registry, [id]) => registry.stop(parseId(id)));
   call("respond", async (registry, [id, requestId, response]) =>
     registry.respond(parseId(id), parseId(requestId, "question"), parseResponse(response)));

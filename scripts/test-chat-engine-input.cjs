@@ -63,6 +63,10 @@ async function input() {
   }
   assert.equal(parse.parseInput({ text: "", images: Array(4).fill(image({ bytes: big })) }).images.length, 4);
 
+  assert.deepEqual(parse.parseInput({ text: "" }, true), { text: "" });
+  assert.deepEqual(parse.parseIds(["a", "b"]), ["a", "b"]);
+  for (const bad of ["a", [""], [1], Array(201).fill("a")]) assert.throws(() => parse.parseIds(bad), parse.ChatInputError);
+
   assert.deepEqual(parse.parseResponse({ type: "question", answers: { q: ["a"] }, declined: true, x: 1 }), { type: "question", answers: { q: ["a"] }, declined: true });
   assert.deepEqual(parse.parseResponse({ type: "elicitation", action: "accept", content: { a: 1 } }), { type: "elicitation", action: "accept", content: { a: 1 } });
   const loop = {};
@@ -130,7 +134,7 @@ async function store() {
 
 async function ipc() {
   globalThis.__chat = { sent: [], logs: [], enabled: false, trusted: true };
-  const fake = createFakeDriver({ auto: ["open", "close", "configure", "send"] });
+  const fake = createFakeDriver({ auto: ["open", "close", "configure", "send", "stopBackground"] });
   globalThis.__chat.driver = fake.driver;
   const entry = await bundle("ipc", `
     export * from ${JSON.stringify(source("chat-engine", "ipc.ts"))};
@@ -172,6 +176,10 @@ async function ipc() {
   assert.equal(globalThis.__chat.show("p", { id: "v", title: "", at: 1, kind: "html" }), true);
   assert.equal(globalThis.__chat.resolver(chat.id), null);
   assert.match((await api.send(chat.id, { text: "" })).error, /Write a message/);
+  assert.match((await api.editQueued(chat.id, "q", { text: "x" })).error, /already sent/);
+  assert.match((await api.reorderQueue(chat.id, ["q"])).error, /queue changed/);
+  assert.match((await api.reorderQueue(chat.id, "q")).error, /Invalid list/);
+  assert.equal((await api.stopBackground(chat.id, ["i"])).ok, true);
   assert.match((await api.respond(chat.id, "r", { type: "x" })).error, /Invalid answer/);
   assert.match((await api.close(chat.id)).error, /still working/);
   globalThis.__chat.trusted = false;
@@ -276,11 +284,15 @@ async function launch() {
   pass("an agent gets its own binary, account, pane identity and Studio flags, and gives them back once");
 }
 
+let finished = false;
+// A promise nobody settles would otherwise end the run quietly, as if it had passed.
+process.on("exit", () => { if (!finished) process.exitCode ||= 1; });
 (async () => {
   await input();
   await store();
   await ipc();
   await launch();
+  finished = true;
 })().catch((error) => {
   console.error(error);
   process.exit(1);

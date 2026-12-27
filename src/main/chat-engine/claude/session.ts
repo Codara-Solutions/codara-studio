@@ -242,6 +242,8 @@ export class ClaudeSession implements ChatDriverSession {
 
   // ---- What the chat can do ----------------------------------------------
 
+  get pid(): number | undefined { return this.process.child.pid; }
+
   get capabilities(): ChatCapabilities {
     return {
       images: true, files: true, steer: true, fork: true, rewind: true, compact: true, modelChange: true,
