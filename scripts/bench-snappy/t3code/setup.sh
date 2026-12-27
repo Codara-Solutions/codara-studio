@@ -30,8 +30,6 @@ cp "$HERE/fake-pi.mjs" "$T/home/bin/fake-pi.mjs"
 cat > "$T/home/bin/pi" <<PI
 #!/bin/sh
 export FAKE_PI_TRANSCRIPT="$T/repo/apps/server/src/orchestration-v2/testkit/fixtures/simple/pi_transcript.ndjson"
-export FAKE_PI_STREAM="$T/home/bin/stream.json"
-export FAKE_PI_RATE_FILE="$T/home/bin/rate.txt"
 exec node "\$(dirname "\$0")/fake-pi.mjs" "\$@"
 PI
 chmod +x "$T/home/bin/pi"

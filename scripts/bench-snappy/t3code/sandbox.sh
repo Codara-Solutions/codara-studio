@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs a command inside a bubblewrap sandbox that sees only $T3CODE_BENCH_DIR:
-# the real home, /tmp, /run/user (D-Bus, keyring, Wayland) and every sign-in
+# Runs a command inside a bubblewrap sandbox that can write only to
+# $T3CODE_BENCH_DIR: the system is read-only, the real home, /tmp, /run/user (D-Bus, keyring, Wayland) and every sign-in
 # are hidden, the environment is cleared, and HOME is the bench folder's own.
 # The network stays on (install and build need it). t3code is untrusted code.
 set -euo pipefail

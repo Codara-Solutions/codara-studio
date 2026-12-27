@@ -2,12 +2,13 @@
 // here knows which app it is driving: an adapter hands it a Playwright page, a
 // CDP session and the root pid of the app's process tree.
 
-import { existsSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
-import { cpus, freemem, loadavg, totalmem } from "node:os";
+import { existsSync, readFileSync, readdirSync, readlinkSync, rmSync } from "node:fs";
+import { cpus, loadavg, totalmem } from "node:os";
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
+const { readLinuxPssKb } = require("../bench/lib.cjs");
 const CLK_TCK = 100;
 const PAGE_KB = 4;
 
@@ -33,26 +34,14 @@ export const round = (value, digits = 1) => {
   return Math.round(value * f) / f;
 };
 
-function memAvailableMb() {
-  try {
-    const match = /MemAvailable:\s+(\d+) kB/.exec(readFileSync("/proc/meminfo", "utf8"));
-    return match ? Math.round(Number(match[1]) / 1024) : Math.round(freemem() / 1048576);
-  } catch {
-    return Math.round(freemem() / 1048576);
-  }
-}
-
 // Load is recorded per run so a comparison can drop runs taken while other
 // agents were hammering the machine.
 export function systemSnapshot() {
-  const [load1, load5, load15] = loadavg();
   return {
     at: new Date().toISOString(),
-    load1: round(load1, 2),
-    load5: round(load5, 2),
-    load15: round(load15, 2),
+    load1: round(loadavg()[0], 2),
     cpus: cpus().length,
-    memAvailableMb: memAvailableMb(),
+    memAvailableMb: Math.round(Number(/MemAvailable:\s+(\d+)/.exec(readFileSync("/proc/meminfo", "utf8"))[1]) / 1024),
     memTotalMb: Math.round(totalmem() / 1048576),
   };
 }
@@ -60,25 +49,13 @@ export function systemSnapshot() {
 function readStat(pid) {
   try {
     const raw = readFileSync(`/proc/${pid}/stat`, "utf8");
-    const close = raw.lastIndexOf(")");
-    const comm = raw.slice(raw.indexOf("(") + 1, close);
-    const fields = raw.slice(close + 2).split(" ");
+    const fields = raw.slice(raw.lastIndexOf(")") + 2).split(" ");
     return {
       pid,
-      comm,
       ppid: Number(fields[1]),
       ticks: Number(fields[11]) + Number(fields[12]),
       rssKb: Number(fields[21]) * PAGE_KB,
     };
-  } catch {
-    return null;
-  }
-}
-
-function readPssKb(pid) {
-  try {
-    const match = /^Pss:\s+(\d+) kB/m.exec(readFileSync(`/proc/${pid}/smaps_rollup`, "utf8"));
-    return match ? Number(match[1]) : null;
   } catch {
     return null;
   }
@@ -96,7 +73,7 @@ function readCmd(pid) {
 }
 
 // Every descendant of rootPid, found by walking parent links in /proc.
-export function processTree(rootPid) {
+function processTree(rootPid) {
   const all = [];
   for (const entry of readdirSync("/proc")) {
     if (!/^\d+$/.test(entry)) continue;
@@ -122,13 +99,9 @@ export function processTree(rootPid) {
 
 // Chromium child processes carry --type=<kind>; everything else is named by
 // its executable so a backend server or a shell shows up as itself.
-export function classify(pid) {
+function classify(pid) {
   const cmd = readCmd(pid);
   const type = cmd.find((arg) => arg.startsWith("--type="))?.slice(7);
-  if (type === "renderer") {
-    const extra = cmd.find((arg) => arg.startsWith("--extension-process")) ? "extension" : null;
-    return extra ?? "renderer";
-  }
   if (type) return type === "utility" ? `utility:${(cmd.find((a) => a.startsWith("--utility-sub-type=")) ?? "").split(".").pop() || "?"}` : type;
   let exe = "";
   try {
@@ -140,24 +113,18 @@ export function classify(pid) {
   return base || exe || "?";
 }
 
+// Proportional memory of the whole tree, so shared pages count once.
 export function memorySnapshot(rootPid) {
-  const procs = processTree(rootPid).map((stat) => ({
-    pid: stat.pid,
-    kind: classify(stat.pid),
-    rssMb: round(stat.rssKb / 1024),
-    pssMb: round((readPssKb(stat.pid) ?? stat.rssKb) / 1024),
-  }));
+  const tree = processTree(rootPid);
   const byKind = {};
-  for (const proc of procs) {
-    const key = proc.kind.startsWith("renderer") ? "renderer" : proc.kind;
-    byKind[key] = round((byKind[key] ?? 0) + proc.pssMb);
+  let total = 0;
+  for (const { pid, rssKb } of tree) {
+    const mb = (readLinuxPssKb(pid)?.pssKb ?? rssKb) / 1024;
+    const kind = classify(pid);
+    total += mb;
+    byKind[kind] = round((byKind[kind] ?? 0) + mb);
   }
-  return {
-    totalPssMb: round(procs.reduce((sum, proc) => sum + proc.pssMb, 0)),
-    processCount: procs.length,
-    byKind,
-    procs,
-  };
+  return { totalPssMb: round(total), processCount: tree.length, byKind };
 }
 
 // CPU used by the whole tree over a window, as a percentage of one core, plus
@@ -177,28 +144,19 @@ export async function cpuOver(rootPid, ms) {
     const pct = (delta / CLK_TCK / elapsed) * 100;
     total += pct;
     const kind = classify(stat.pid);
-    const key = kind.startsWith("renderer") ? "renderer" : kind;
-    byKind[key] = round((byKind[key] ?? 0) + pct);
+    byKind[kind] = round((byKind[kind] ?? 0) + pct);
   }
   return { cpuPct: round(total), seconds: round(elapsed), byKind };
 }
 
-export function treeTicks(rootPid) {
-  return processTree(rootPid).reduce((sum, stat) => sum + stat.ticks, 0);
-}
-
 // In-page recorders: long tasks, frame intervals and keystroke-to-frame times.
 // Installed once per page; start/stop bracket one measured interaction.
-export async function installProbes(page) {
+async function installProbes(page) {
   await page.evaluate(() => {
-    if (window.__bench) return;
     const state = { longTasks: [], frames: [], keys: [], recording: false, rafId: 0, last: 0 };
-    try {
-      new PerformanceObserver((list) => {
-        if (!state.recording) return;
-        for (const entry of list.getEntries()) state.longTasks.push({ start: entry.startTime, duration: entry.duration });
-      }).observe({ type: "longtask", buffered: false });
-    } catch {}
+    new PerformanceObserver((list) => {
+      if (state.recording) state.longTasks.push(...list.getEntries().map((entry) => entry.duration));
+    }).observe({ type: "longtask" });
     const tick = (now) => {
       if (!state.recording) return;
       if (state.last) state.frames.push(now - state.last);
@@ -212,17 +170,14 @@ export async function installProbes(page) {
     // rendering work.
     const channel = new MessageChannel();
     const pending = [];
-    channel.port1.onmessage = () => {
-      const done = pending.shift();
-      if (done) done(performance.now());
-    };
+    channel.port1.onmessage = () => state.keys.push(performance.now() - pending.shift());
     window.addEventListener(
       "keydown",
       (event) => {
         if (!state.recording) return;
         const t0 = event.timeStamp;
         requestAnimationFrame(() => {
-          pending.push((t2) => state.keys.push(t2 - t0));
+          pending.push(t0);
           channel.port2.postMessage(0);
         });
       },
@@ -246,56 +201,57 @@ export async function installProbes(page) {
   });
 }
 
-export async function startRecording(page) {
+// Frame, long-task and key stats of the page while `action` runs. A frame
+// counts as dropped when its interval exceeds 1.5 vsyncs; rAF intervals on an
+// idle page are not frames anyone waited for, so callers only record while
+// something is being animated, streamed or scrolled.
+async function record(page, action) {
   await page.evaluate(() => window.__bench.start());
-}
-
-// Frame stats count a frame as dropped when its interval exceeds 1.5 vsyncs;
-// rAF intervals on an idle page are not frames anyone waited for, so callers
-// only record while something is being animated, streamed or scrolled.
-export async function stopRecording(page) {
-  const raw = await page.evaluate(() => window.__bench.stop());
-  const longTaskMs = raw.longTasks.reduce((sum, task) => sum + task.duration, 0);
-  const dropped = raw.frames.filter((interval) => interval > 25).length;
+  const result = await action();
+  const { frames, keys, longTasks } = await page.evaluate(() => window.__bench.stop());
   return {
-    longTasks: raw.longTasks.length,
-    longTaskMs: round(longTaskMs),
-    worstLongTaskMs: round(Math.max(0, ...raw.longTasks.map((task) => task.duration))),
-    frames: raw.frames.length,
-    frameMs: summarize(raw.frames),
-    droppedFramePct: raw.frames.length ? round((dropped / raw.frames.length) * 100) : null,
-    keyMs: summarize(raw.keys),
-    rawKeys: raw.keys.map((v) => round(v)),
+    result,
+    keys,
+    frames: {
+      frames: frames.length,
+      frameMs: summarize(frames),
+      droppedFramePct: frames.length ? round((frames.filter((interval) => interval > 25).length / frames.length) * 100) : null,
+      longTasks: longTasks.length,
+      longTaskMs: round(longTasks.reduce((sum, ms) => sum + ms, 0)),
+      worstLongTaskMs: round(Math.max(0, ...longTasks)),
+    },
   };
 }
 
-// Waits in the page until predicate() is true, then for the frame that shows
-// it, and returns the time from `since` (performance.now() in the page).
-export async function untilPainted(page, predicate, arg, timeoutMs = 15_000) {
+// Waits in the page until predicate(arg) is true, then for the frame that
+// shows it. With `act`, runs act(actArg) in the page first, in the task that
+// starts the clock, so the driver's own round trips are never measured.
+// Returns the page's performance.now(), or with `act` the time since then.
+export async function untilPainted(page, predicate, arg, { timeoutMs = 15_000, act, actArg } = {}) {
   return page.evaluate(
-    async ({ source, arg, timeoutMs }) => {
-      const check = new Function("arg", `return (${source})(arg);`);
+    async ({ check, act, arg, actArg, timeoutMs }) => {
+      const compile = (source) => new Function("arg", `return (${source})(arg);`);
+      const holds = compile(check);
       const started = performance.now();
-      await new Promise((resolve, reject) => {
-        const poll = () => {
-          if (check(arg)) return resolve();
-          if (performance.now() - started > timeoutMs) return reject(new Error("timed out waiting for paint"));
-          requestAnimationFrame(poll);
-        };
-        poll();
-      });
+      if (act) compile(act)(actArg);
+      while (!holds(arg)) {
+        if (performance.now() - started > timeoutMs) throw new Error("timed out waiting for paint");
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
       await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
-      return performance.now();
+      return performance.now() - (act ? started : 0);
     },
-    { source: predicate.toString(), arg, timeoutMs },
+    { check: predicate.toString(), act: act?.toString(), arg, actArg, timeoutMs },
   );
 }
 
 // Black-box keystroke-to-pixels latency through the DevTools screencast: the
 // time from sending a key to the first composited frame whose pixels inside
-// `region` changed. It needs no knowledge of how the app draws (DOM, canvas,
+// `target` changed. It needs no knowledge of how the app draws (DOM, canvas,
 // WebGL, wasm), which is what makes terminals comparable across apps.
-export async function pixelLatency(page, cdp, { region, keys, gapMs = 220, settleMs = 600 }) {
+async function keyToPixels({ page, cdp }, target, gapMs) {
+  const settleMs = 600;
+  const region = await target.boundingBox();
   const { PNG } = require("pngjs");
   const frames = [];
   const onFrame = (frame) => {
@@ -306,15 +262,13 @@ export async function pixelLatency(page, cdp, { region, keys, gapMs = 220, settl
   const viewport = await page.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }));
   await cdp.send("Page.startScreencast", { format: "png", everyNthFrame: 1, maxWidth: viewport.w, maxHeight: viewport.h });
   await sleep(settleMs);
-  const idleStart = Date.now();
   const idleFramesBefore = frames.length;
   await sleep(1000);
   const idleFrames = frames.length - idleFramesBefore;
   const sends = [];
-  for (const key of keys) {
-    const sentAt = Date.now();
+  for (const key of "abcdefghijklmnopqrst") {
+    sends.push(Date.now());
     await page.keyboard.press(key);
-    sends.push(sentAt);
     await sleep(gapMs);
   }
   await sleep(settleMs);
@@ -353,73 +307,22 @@ export async function pixelLatency(page, cdp, { region, keys, gapMs = 220, settl
     else missed += 1;
   }
   return {
-    pixelMs: summarize(latencies),
+    keyToPixelsMs: summarize(latencies),
     raw: latencies.map((v) => round(v)),
-    missed,
+    pixelMissed: missed,
     idleFramesPerSec: idleFrames,
-    framesSeen: frames.length,
-    idleWindowStartedAt: idleStart,
   };
 }
 
-// A CPU profile of the renderer for one interaction, reduced to self time per
-// function, for the report's flame graphs and hot lists.
-export async function profile(cdp, action, { samplingUs = 200 } = {}) {
+// A CPU profile of the renderer for one interaction, for Chrome DevTools.
+async function profile(cdp, action) {
   await cdp.send("Profiler.enable");
-  await cdp.send("Profiler.setSamplingInterval", { interval: samplingUs });
+  await cdp.send("Profiler.setSamplingInterval", { interval: 200 });
   await cdp.send("Profiler.start");
-  try {
-    await action();
-  } finally {
-    var { profile: cpuProfile } = await cdp.send("Profiler.stop");
-    await cdp.send("Profiler.disable").catch(() => {});
-  }
+  await action();
+  const { profile: cpuProfile } = await cdp.send("Profiler.stop");
+  await cdp.send("Profiler.disable");
   return cpuProfile;
-}
-
-// Rewrites frames from a bundle built with --sourcemap to their original
-// function, file and line, so hot lists name source code instead of minified
-// chunks. Frames without a .map next to their file are left as they are.
-export function symbolicate(cpuProfile) {
-  const { TraceMap, originalPositionFor } = require("@jridgewell/trace-mapping");
-  const maps = new Map();
-  const mapFor = (url) => {
-    if (!url.startsWith("file://")) return null;
-    if (!maps.has(url)) {
-      const path = `${fileURLToPath(url)}.map`;
-      maps.set(url, existsSync(path) ? new TraceMap(readFileSync(path, "utf8")) : null);
-    }
-    return maps.get(url);
-  };
-  for (const node of cpuProfile.nodes) {
-    const frame = node.callFrame;
-    const map = frame.url ? mapFor(frame.url) : null;
-    if (!map || frame.lineNumber < 0) continue;
-    const original = originalPositionFor(map, { line: frame.lineNumber + 1, column: Math.max(0, frame.columnNumber) });
-    if (!original.source) continue;
-    frame.functionName = original.name ?? frame.functionName;
-    frame.url = original.source.replace(/^(\.\.\/)+/, "");
-    frame.lineNumber = (original.line ?? 1) - 1;
-    frame.columnNumber = original.column ?? 0;
-  }
-  return cpuProfile;
-}
-
-export function hotFunctions(cpuProfile, limit = 25) {
-  const nodes = new Map(cpuProfile.nodes.map((node) => [node.id, node]));
-  const self = new Map();
-  const deltas = cpuProfile.timeDeltas ?? [];
-  cpuProfile.samples.forEach((id, index) => {
-    const node = nodes.get(id);
-    const key = `${node.callFrame.functionName || "(anonymous)"} ${shortUrl(node.callFrame.url)}:${node.callFrame.lineNumber + 1}`;
-    self.set(key, (self.get(key) ?? 0) + (deltas[index] ?? 0) / 1000);
-  });
-  const total = [...self.values()].reduce((sum, v) => sum + v, 0);
-  return [...self.entries()]
-    .filter(([key]) => !key.startsWith("(idle)") && !key.startsWith("(program)"))
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, limit)
-    .map(([fn, ms]) => ({ fn, ms: round(ms), pct: round((ms / total) * 100) }));
 }
 
 const BUCKETS = [
@@ -434,7 +337,7 @@ const BUCKETS = [
 // Main-thread time of the renderer during `action`, split into script, GC,
 // style, layout, paint and other, from a Chrome trace. Self time is used so a
 // forced layout inside a script call counts as layout, not script.
-export async function traceBreakdown(cdp, action) {
+async function traceBreakdown(cdp, action) {
   const events = [];
   const onData = ({ value }) => events.push(...value);
   cdp.on("Tracing.dataCollected", onData);
@@ -481,7 +384,6 @@ export async function traceBreakdown(cdp, action) {
   }
   while (stack.length) settle(stack.pop());
   const buckets = { script: 0, gc: 0, style: 0, layout: 0, paint: 0, html: 0, other: 0 };
-  const topNames = [];
   for (const [name, us] of finals) {
     if (name === "RunTask" || name === "ThreadControllerImpl::RunTask") {
       buckets.other += us;
@@ -489,7 +391,6 @@ export async function traceBreakdown(cdp, action) {
     }
     const bucket = BUCKETS.find(([, re]) => re.test(name))?.[0] ?? "other";
     buckets[bucket] += us;
-    topNames.push({ name, ms: us / 1000 });
   }
   const busyMs = Object.values(buckets).reduce((sum, v) => sum + v, 0) / 1000;
   return {
@@ -497,41 +398,22 @@ export async function traceBreakdown(cdp, action) {
     busyMs: round(busyMs),
     busyPct: round((busyMs / elapsedMs) * 100),
     buckets: Object.fromEntries(Object.entries(buckets).map(([k, v]) => [k, round(v / 1000)])),
-    top: topNames.sort((a, b) => b.ms - a.ms).slice(0, 12).map((t) => ({ name: t.name, ms: round(t.ms) })),
   };
 }
 
-function shortUrl(url) {
-  if (!url) return "";
-  return url.replace(/^.*\/(assets|out|dist|src)\//, "$1/").replace(/\?.*$/, "");
-}
-
 // Clicks `selector` from inside the page and returns the time until
-// predicate(arg) holds and the frame that shows it has run.
-export async function clickAndPaint(page, selector, predicate, arg) {
-  return page.evaluate(
-    async ({ selector, source, arg }) => {
-      const check = new Function("arg", `return (${source})(arg);`);
-      const target = document.querySelector(selector);
+// predicate(arg) holds and the frame that shows it has run. "host >>> inner"
+// looks inside the host's open shadow root.
+export const clickAndPaint = (page, selector, predicate, arg) =>
+  untilPainted(page, predicate, arg, {
+    actArg: selector,
+    act: (selector) => {
+      const target = selector.split(" >>> ").reduce((root, part) => (root?.shadowRoot ?? root)?.querySelector(part), document);
       if (!target) throw new Error(`missing ${selector}`);
-      const started = performance.now();
-      target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-      target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      for (const type of ["mousedown", "mouseup"]) target.dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true }));
       target.click();
-      await new Promise((resolve, reject) => {
-        const poll = () => {
-          if (check(arg)) return resolve();
-          if (performance.now() - started > 15_000) return reject(new Error(`timed out after ${selector}`));
-          requestAnimationFrame(poll);
-        };
-        poll();
-      });
-      await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
-      return performance.now() - started;
     },
-    { selector, source: predicate.toString(), arg },
-  );
-}
+  });
 
 export const visibleText = (text) => {
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -544,25 +426,17 @@ export const visibleText = (text) => {
   return false;
 };
 
-export function pickFrames(frames) {
-  return {
-    frames: frames.frames,
-    frameMs: frames.frameMs,
-    droppedFramePct: frames.droppedFramePct,
-    longTasks: frames.longTasks,
-    longTaskMs: frames.longTaskMs,
-    worstLongTaskMs: frames.worstLongTaskMs,
-  };
-}
-
 // Shared by both apps' stream flows: CPU in 10 s windows (to show whether the
 // cost grows with the reply), a CPU profile at 12-17 s and a trace breakdown
 // at 25-30 s, frame and long-task stats for the whole stream, and the delay
 // from the last delta leaving its sender to the closing words on screen.
-export async function measureStream(session, { chunks, head, tail, deltasPerSecond, send }) {
-  const { page, cdp, pid } = session;
+export async function measureStream(session, options) {
+  const { result, frames } = await record(session.page, () => followStream(session, options));
+  return { ...result, ...frames };
+}
+
+async function followStream({ page, cdp, pid }, { chunks, head, tail, deltasPerSecond, send }) {
   const durationMs = Math.ceil((chunks.length / deltasPerSecond) * 1000);
-  await startRecording(page);
   const windows = (async () => {
     const out = [];
     for (let at = 0; at + 10_000 <= durationMs; at += 10_000) out.push(await cpuOver(pid, 10_000));
@@ -577,24 +451,20 @@ export async function measureStream(session, { chunks, head, tail, deltasPerSeco
   await sleep(8_000);
   const trace = await traceBreakdown(cdp, () => sleep(5_000));
   const sentAt = await streaming;
-  const paintedAt = await untilPainted(page, (needle) => document.body.innerText.includes(needle), tail, 30_000).catch(() => null);
-  const lagMs = paintedAt === null ? null : round(paintedAt + (await page.evaluate(() => performance.timeOrigin)) - sentAt);
-  const frames = await stopRecording(page);
+  const paintedAt = await untilPainted(page, (needle) => document.body.innerText.includes(needle), tail, { timeoutMs: 30_000 });
+  const finalPaintLagMs = round(paintedAt + (await page.evaluate(() => performance.timeOrigin)) - sentAt);
   return {
     chars: chunks.join("").length,
     deltas: chunks.length,
-    startedRendering,
-    finalPaintLagMs: lagMs,
+    finalPaintLagMs,
     cpuWindows: await windows,
-    ...pickFrames(frames),
     trace,
-    hot: hotFunctions(symbolicate(cpuProfile), 30),
     profile: cpuProfile,
   };
 }
 
 // A small static page on a free loopback port for the browser-pane flows.
-export async function localPage() {
+async function localPage() {
   const { createServer } = await import("node:http");
   const body = `<!doctype html><title>bench</title><h1>Local page</h1>${"<p>Some text for the page to lay out.</p>".repeat(200)}`;
   const server = createServer((_req, res) => {
@@ -612,4 +482,127 @@ export async function waitForFile(path, timeoutMs) {
     await sleep(10);
   }
   return null;
+}
+
+export async function wheel(page, steps, deltaY) {
+  for (let step = 0; step < steps; step += 1) {
+    await page.mouse.wheel(0, deltaY);
+    await sleep(16);
+  }
+}
+
+// Frame stats while `action` runs with the pointer at (x, y).
+export async function measureScroll(page, x, y, action) {
+  await page.mouse.move(x, y);
+  return (await record(page, action)).frames;
+}
+
+export async function measureSwitches(page, repeats, targetAt) {
+  const times = [];
+  const { frames } = await record(page, async () => {
+    for (let index = 0; index < repeats; index += 1) {
+      times.push(await clickAndPaint(page, ...targetAt(index)));
+      await sleep(250);
+    }
+  });
+  return { switchMs: summarize(times), raw: times.map((v) => round(v)), longTasks: frames.longTasks, longTaskMs: frames.longTaskMs };
+}
+
+// The end of both adapters' launch: wait until `usable` is on screen and
+// attach the probes. Times count from spawnedAt, an epoch time.
+export async function finishLaunch(app, spawnedAt, usable) {
+  const page = await app.firstWindow();
+  const firstWindowMs = Date.now() - spawnedAt;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForLoadState("domcontentloaded");
+  const usableAt = await untilPainted(page, usable, null, { timeoutMs: 45_000 });
+  const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+  // A blinking caret would count as the frame that answers a key.
+  await page.addStyleTag({ content: "* { caret-color: transparent !important; }" });
+  await installProbes(page);
+  const cdp = await page.context().newCDPSession(page);
+  return { app, page, cdp, pid: app.process().pid, startup: { firstWindowMs, usableMs: round(timeOrigin + usableAt - spawnedAt) } };
+}
+
+export async function measureComposer(session, composer) {
+  const { page } = session;
+  const clear = async () => {
+    await page.keyboard.press("Control+A");
+    await page.keyboard.press("Backspace");
+    await sleep(300);
+  };
+  await composer.click();
+  const text = "Refactor the workspace switcher so the explorer paints from cache first, ".repeat(2);
+  const { keys, frames } = await record(page, () => page.keyboard.type(text, { delay: 35 }));
+  await clear();
+  const pixels = await keyToPixels(session, composer, 150);
+  await clear();
+  return { keyToFrameMs: summarize(keys), rawKeys: keys.map((v) => round(v)), longTasks: frames.longTasks, longTaskMs: frames.longTaskMs, ...pixels };
+}
+
+export async function measureTerminalTyping(session, screen) {
+  await screen.click({ force: true });
+  await sleep(800);
+  const pixels = await keyToPixels(session, screen, 220);
+  await session.page.keyboard.press("Control+U");
+  return pixels;
+}
+
+// A command that prints 200,000 lines: how long until the shell has finished
+// (the app has drained the pty by then, not necessarily drawn it), what it
+// costs, and how scrolling the scrollback feels.
+export async function measureBusyTerminal({ page, pid }, screen, home) {
+  await screen.click({ force: true });
+  const marker = join(home, "bench-busy-done");
+  rmSync(marker, { force: true });
+  await page.keyboard.type("seq 1 200000; touch ~/bench-busy-done");
+  const started = Date.now();
+  const { result, frames: output } = await record(page, async () => {
+    await page.keyboard.press("Enter");
+    return Promise.all([waitForFile(marker, 60_000), cpuOver(pid, 6_000)]);
+  });
+  const [doneAt, cpuFirst6s] = result;
+  if (doneAt === null) throw new Error("the command never finished");
+  const box = await screen.boundingBox();
+  const scroll = await measureScroll(page, box.x + box.width / 2, box.y + box.height / 2, () => wheel(page, 60, -500));
+  await page.keyboard.press("Control+L");
+  return { printMs: doneAt - started, cpuFirst6s, output, scroll };
+}
+
+// Loads a small local page three times. `start` runs in the page and begins
+// one load; the time ends when a visible webview has finished loading it.
+export async function measureBrowser({ page, pid }, start, before = async () => {}) {
+  const server = await localPage();
+  try {
+    const times = [];
+    for (let index = 0; index < 3; index += 1) {
+      const url = `${server.url}?n=${index}`;
+      await before(url);
+      const loaded = (url) =>
+        [...document.querySelectorAll("webview")].some((el) => {
+          try {
+            return el.getURL() === url && !el.isLoading() && el.getBoundingClientRect().width > 0;
+          } catch {
+            return false;
+          }
+        });
+      times.push(await untilPainted(page, loaded, url, { timeoutMs: 20_000, act: start, actArg: url }));
+      await sleep(500);
+    }
+    return { openMs: summarize(times), raw: times.map((v) => round(v)), memoryWithTabs: memorySnapshot(pid) };
+  } finally {
+    server.close();
+  }
+}
+
+// What `count` working agents cost in the background, whether the composer
+// still feels instant next to them, and the cost with one of them on screen.
+export async function measureAgents(session, count, { typing, showOne }) {
+  const cpu = await cpuOver(session.pid, 10_000);
+  const memory = memorySnapshot(session.pid);
+  const composerWhileAgents = await typing();
+  await showOne();
+  await sleep(2_000);
+  const cpuOneVisible = await cpuOver(session.pid, 10_000);
+  return { agents: count, cpu, cpuOneVisible, memory, composerWhileAgents };
 }

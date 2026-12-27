@@ -10,7 +10,6 @@ if (process.argv.includes("--version")) {
   process.exit(0);
 }
 
-const here = new URL(".", import.meta.url).pathname;
 const transcript = readFileSync(process.env.FAKE_PI_TRANSCRIPT, "utf8")
   .split("\n")
   .filter(Boolean)
@@ -19,16 +18,10 @@ const byLabel = new Map();
 for (const entry of transcript) {
   if (entry.type === "emit_inbound" && !byLabel.has(entry.label)) byLabel.set(entry.label, entry.frame);
 }
-const loadStream = () => JSON.parse(readFileSync(process.env.FAKE_PI_STREAM ?? `${here}stream.json`, "utf8"));
-// The harness changes the rate between seeding (fast) and measuring (150/s)
-// without restarting t3code, so it is read per turn from a file.
-const readRate = () => {
-  try {
-    return Number(readFileSync(process.env.FAKE_PI_RATE_FILE, "utf8").trim()) || 150;
-  } catch {
-    return Number(process.env.FAKE_PI_DELTAS_PER_SEC ?? 150);
-  }
-};
+// The adapter writes the reply and the rate next to this file before each turn,
+// so seeding can be fast and measuring 150/s without restarting t3code, and
+// reads back when the last delta left.
+const file = (name) => new URL(name, import.meta.url);
 const write = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
@@ -55,8 +48,8 @@ function startTurn(promptText) {
   const assistant = { role: "assistant", content: [], api: "openai-completions", provider: "openrouter", model: "deepseek/deepseek-v4-flash", usage, stopReason: "pending", timestamp: Date.now() };
   write({ type: "message_start", message: assistant });
   write({ type: "message_update", usage, assistantMessageEvent: { type: "text_start", contentIndex: 0 } });
-  const chunks = loadStream().chunks;
-  const rate = readRate();
+  const { chunks } = JSON.parse(readFileSync(file("stream.json"), "utf8"));
+  const rate = Number(readFileSync(file("rate.txt"), "utf8"));
   const startedAt = Date.now();
   let index = 0;
   let text = "";
@@ -77,11 +70,7 @@ function startTurn(promptText) {
       index += 1;
     }
     if (index >= chunks.length) {
-      if (process.env.FAKE_PI_RATE_FILE) {
-        try {
-          writeFileSync(process.env.FAKE_PI_RATE_FILE.replace(/rate\.txt$/, "last-delta.txt"), String(Date.now()));
-        } catch {}
-      }
+      writeFileSync(file("last-delta.txt"), String(Date.now()));
       return finish("stop");
     }
     current.timer = setTimeout(tick, Math.max(1, Math.round(1000 / rate)));

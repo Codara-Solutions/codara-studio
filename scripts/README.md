@@ -863,25 +863,32 @@ None of these are in the registry.
 ## Snappiness benchmark
 
 `bench-snappy/` measures how fast the built app feels: start, workspace and
-tab switches, typing in the composer and a terminal (key to pixels on
-screen), opening and scrolling a long chat, a 40-second streamed reply, the
-Explorer and a 2 MB file, the browser pane, a busy terminal, idle CPU and
-memory of every process, and five agents running. It is not in the registry.
-Everything runs on a private Xvfb display with a throwaway home.
+tab switches, typing in Chat and a terminal (key to pixels on screen), opening
+and scrolling a long chat, a 40-second reply, the Explorer and a 2 MB file,
+the browser pane, a busy terminal, idle CPU and memory of every process, and
+five agents running. It is Linux only and not in the registry; its pure parts
+are checked by `test-bench-snappy`. For before/after numbers on start-up,
+memory, chat scroll and terminal bursts, use `bench/run.cjs` below.
 
 ```sh
 npm run build
 node scripts/bench-snappy/run.mjs --rounds 5 --out /tmp/bench
-node scripts/bench-snappy/summarize.mjs /tmp/bench    # medians, p95, noise
-node scripts/bench-snappy/flames.mjs /tmp/bench       # flame graphs of the profiles
+node scripts/bench-snappy/summarize.mjs /tmp/bench    # Markdown table: medians, p95, noise
 ```
 
-Build with `npx electron-vite build --sourcemap` to get source names in the
-profiles. `--flows workspaceSwitch,chatStream` picks flows; `--apps
-studio,t3code` adds [t3code](https://github.com/pingdotgg/t3code) as a
-reference, run back to back with Studio and in alternating order. t3code runs
-only inside a bubblewrap sandbox (`bench-snappy/t3code/`, needs `bwrap`) that sees one
-folder and none of your sign-ins, with a fake `pi` streaming the same reply:
+A round takes about three minutes. Everything runs on a private Xvfb display
+with a throwaway home, an allowlisted environment and a fake `claude`, so no
+sign-in, real CLI or window on your desktop is involved. Run one benchmark at
+a time. `--flows workspaceSwitch,chatStream` picks flows, and
+`CODARA_BENCH_ROOT=<dir>` measures the build in another checkout. A stale
+build is refused, runs of different builds are never pooled, and a failed flow
+makes both commands exit with 1. Streaming CPU profiles land in
+`<out>/profiles` for Chrome DevTools.
+
+`--apps studio,t3code` adds [t3code](https://github.com/pingdotgg/t3code) as
+an optional reference, run back to back with Studio in alternating order. It
+runs only inside a bubblewrap sandbox (`bench-snappy/t3code/`, needs `bwrap`)
+that hides your home folder and sign-ins and can write to one folder only, with a fake `pi`:
 
 ```sh
 export T3CODE_BENCH_DIR=/path/to/empty/folder
@@ -889,9 +896,6 @@ scripts/bench-snappy/t3code/setup.sh                  # clone, Node, install, bu
 node scripts/bench-snappy/run.mjs --apps t3code --build-profile
 node scripts/bench-snappy/run.mjs --apps studio,t3code --rounds 5 --out /tmp/ab
 ```
-
-To measure another branch with this harness, build it in its own checkout
-and point `STUDIO_BENCH_DIR` at that checkout.
 
 The latest results and what they mean are in `docs/benchmarks/snappy-*.md`.
 
