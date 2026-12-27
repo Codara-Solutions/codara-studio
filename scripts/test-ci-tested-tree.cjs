@@ -32,6 +32,14 @@ test("the same tree that passed in its pull request is reused", async () => {
   assert.equal((await testedPullRequest(api(), SHA)).reused, true);
 });
 
+test("a pull request GitHub links late is still found", async () => {
+  const client = api();
+  let asked = 0;
+  const late = async (route) => (route.endsWith("/pulls") && ++asked < 3 ? [] : client(route));
+  assert.equal((await testedPullRequest(late, SHA, async () => {})).reused, true);
+  assert.equal(asked, 3);
+});
+
 test("every doubt runs the suites", async () => {
   const cases = {
     "direct push": async () => [],
@@ -49,7 +57,7 @@ test("every doubt runs the suites", async () => {
     "another app's check": api({ checks: [{ ...passed, app: { slug: "other" } }] }),
   };
   for (const [name, client] of Object.entries(cases)) {
-    assert.equal((await testedPullRequest(client, SHA)).reused, false, name);
+    assert.equal((await testedPullRequest(client, SHA, async () => {})).reused, false, name);
   }
   await assert.rejects(testedPullRequest(api(), "main"), /full commit SHA/);
 });

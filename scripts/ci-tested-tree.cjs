@@ -17,10 +17,17 @@
 const fs = require("node:fs");
 const { githubClient } = require("./release-github.cjs");
 
-async function testedPullRequest(api, sha) {
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function testedPullRequest(api, sha, wait = sleep) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error("A full commit SHA is required");
-  const pulls = (await api(`commits/${sha}/pulls`)) ?? [];
-  const pull = pulls.find((p) => p.merged_at && p.merge_commit_sha === sha && p.base.ref === "main");
+  let pull;
+  // The push event can arrive before GitHub links the commit to its pull request.
+  for (let attempt = 0; attempt < 3 && !pull; attempt++) {
+    if (attempt > 0) await wait(10_000);
+    const pulls = (await api(`commits/${sha}/pulls`)) ?? [];
+    pull = pulls.find((p) => p.merged_at && p.merge_commit_sha === sha && p.base.ref === "main");
+  }
   if (!pull) return { reused: false, reason: "no pull request merged as this commit" };
   const name = `#${pull.number}`;
   const [merged, head] = await Promise.all([api(`git/commits/${sha}`), api(`git/commits/${pull.head.sha}`)]);
