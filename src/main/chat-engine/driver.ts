@@ -12,6 +12,8 @@ export interface ChatDriverContext {
   env: NodeJS.ProcessEnv;
   /** Flags Studio adds for its MCP server and hooks. */
   launchArgs: string[];
+  /** Aborted when the chat closes before open() settles: end the process, then reject. */
+  signal?: AbortSignal;
   /** Ordered. The engine numbers and forwards; a driver never sets seq. */
   emit(event: ChatEvent): void;
   /** Called once when the process is gone, expected or not. */
