@@ -77,7 +77,9 @@ function win(id, label, usedPercent, resetsAt, scope) {
 // Antigravity reports only how much is left. A stale bucket can linger
 // after its reset and should neither hide live limits nor look exhausted.
 for (const state of ["signed-out", "missing", "unknown", "signed-in"]) {
-  assert.deepEqual(glance.antigravityLimits({ state, quotas: [] }, NOW), []);
+  const empty = glance.antigravityLimits({ state, quotas: [] }, NOW);
+  assert.deepEqual(empty, []);
+  assert.equal(glance.antigravityHairline(empty), null);
 }
 const agy = glance.antigravityLimits({ state: "signed-in", quotas: [
   { group: "Gemini", window: "weekly", remaining: 0, resetAt: NOW },
@@ -89,9 +91,17 @@ assert.equal(agy[0].title, "Gemini 5-hour");
 assert.equal(agy[0].resetsAtMs, NOW + HOUR);
 assert.equal(agy[0].risk, false);
 assert.equal(glance.outlookEnd(agy[0]), null);
-assert.equal(glance.hairlineSentence("Antigravity", glance.hairlineLimit(agy), NOW),
+assert.equal(glance.hairlineSentence("Antigravity", glance.antigravityHairline(agy), NOW),
   "Antigravity: Gemini 5-hour at >99%, resets 18:00.");
 assert.equal(glance.hairlineSentence("Antigravity", agy[1], NOW), "Antigravity: Other week at <1%.");
+const mixed = { state: "signed-in", quotas: [
+  { group: "Claude and GPT models", window: "weekly", remaining: 0 },
+  { group: "Gemini Models", window: "five-hour", remaining: 0.8, resetAt: NOW + HOUR },
+  { group: "GEMINI Models", window: "weekly", remaining: 0.6, resetAt: NOW + DAY },
+] };
+assert.equal(glance.antigravityHairline(glance.antigravityLimits(mixed, NOW)).usedPercent, 40);
+assert.equal(glance.antigravityHairline(glance.antigravityLimits(mixed, NOW + DAY)).title, "Claude and GPT models week");
+console.log("ok - Antigravity prefers the fullest live Gemini quota and falls back when it resets");
 
 // ── forecast to display ───────────────────────────────────────────────────
 const reset = NOW + 3 * HOUR + 30 * MINUTE;

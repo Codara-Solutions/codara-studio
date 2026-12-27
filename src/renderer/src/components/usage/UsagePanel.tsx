@@ -1,4 +1,4 @@
-// The status bar's usage panel: one surface, no flyout. Per provider, each
+// The status bar's usage panel: one provider, no flyout. Each
 // limit as "now → at reset" (or when it runs out first) on a dot-and-circle
 // track, the active account with a Switch menu, a nudge to another account
 // only when a limit runs out and that account has room, and ChatGPT's banked
@@ -95,7 +95,7 @@ function trackTone(limit: GlanceLimit): string {
 }
 
 function LimitRow({ limit, nowMs, forecastOn }: { limit: GlanceLimit; nowMs: number; forecastOn: boolean }) {
-  const end = outlookEnd(limit);
+  const end = forecastOn ? outlookEnd(limit) : null;
   const tone = trackTone(limit);
   const reset = limit.resetsAtMs !== null ? formatClock(limit.resetsAtMs, nowMs) : null;
   const outlook = limit.outlook;
@@ -449,7 +449,7 @@ export default function UsagePanel({
   anchor,
   openFrom,
   usage,
-  antigravity,
+  antigravity: googleAccount,
   usageLoading,
   accounts,
   cli,
@@ -469,11 +469,11 @@ export default function UsagePanel({
   const [resetBusy, setResetBusy] = useState(false);
   const [resetMessage, setResetMessage] = useState<{ text: string; danger: boolean } | null>(null);
 
-  // Providers with limits first, in the Accounts order; the rest as lines.
-  const roster = useMemo(
-    () => buildUsageRoster({ usage, accounts, cli, usageLoading }),
-    [usage, accounts, cli, usageLoading],
-  );
+  const antigravity = openFrom === "antigravity" ? googleAccount : null;
+  const roster = useMemo(() => {
+    if (openFrom === "antigravity") return [];
+    return buildUsageRoster({ usage, accounts, cli, usageLoading }).filter((entry) => entry.provider === openFrom);
+  }, [openFrom, usage, accounts, cli, usageLoading]);
 
   // Countdowns stay true while the panel is open.
   useEffect(() => {
@@ -485,11 +485,6 @@ export default function UsagePanel({
   useEffect(() => {
     panelRef.current?.focus({ preventScroll: true });
   }, []);
-
-  // On short screens the provider that opened the panel can be below the fold.
-  useEffect(() => {
-    panelRef.current?.querySelector(`[data-provider="${openFrom}"]`)?.scrollIntoView({ block: "start" });
-  }, [openFrom]);
 
   const closeMenu = useCallback((provider: PiSubscriptionProvider | null) => {
     setMenu(null);

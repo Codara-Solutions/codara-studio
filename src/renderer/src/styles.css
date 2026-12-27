@@ -9727,7 +9727,7 @@ button.st-list__row:hover,
   color: var(--danger);
   font-size: 14px;
   font-weight: 600;
-  white-space: nowrap;
+  white-space: normal;
 }
 .usage-limit__end.is-danger small {
   color: var(--danger);

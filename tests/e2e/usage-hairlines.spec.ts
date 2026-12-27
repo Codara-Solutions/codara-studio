@@ -37,7 +37,7 @@ async function statusBar(page: Page) {
   return { lines, clip: { x: Math.max(0, box!.x - 380), y: Math.max(0, box!.y - 10), width: 460 + Math.min(80, box!.width), height: 38 } };
 }
 
-test("Antigravity shows the fullest quota and opens all model groups in the shared panel", async () => {
+test("Antigravity prioritizes Gemini and opens only its own model groups", async () => {
   const fixture = await launchUsageHairlinesApp("fine", {
     antigravity: {
       state: "signed-in",
@@ -45,7 +45,7 @@ test("Antigravity shows the fullest quota and opens all model groups in the shar
       quotas: [
         { group: "Gemini Models", window: "weekly", remaining: 0.76, resetAt: Date.now() + 6 * 86400000 },
         { group: "Gemini Models", window: "five-hour", remaining: 0.003, resetAt: Date.now() + 3600000 },
-        { group: "Claude and GPT models", window: "weekly", remaining: 1 },
+        { group: "Claude and GPT models", window: "weekly", remaining: 0 },
       ],
     },
   });
@@ -66,15 +66,41 @@ test("Antigravity shows the fullest quota and opens all model groups in the shar
     await expect(section.getByRole("meter")).toHaveCount(3);
     await expect(section.getByRole("meter", { name: "Gemini Models week limit used" })).toHaveAttribute("aria-valuenow", "24");
     await expect(section.getByRole("meter", { name: "Gemini Models 5-hour limit used" })).toHaveAttribute("aria-valuetext", ">99% used");
+    await expect(section.getByRole("meter", { name: "Claude and GPT models week limit used" })).toHaveAttribute("aria-valuetext", "100% used, used up");
     await expect(section.locator(".usage-limit__lab small")).toHaveCount(2);
     await expect(section.locator(".usage-limit__ring, button")).toHaveCount(0);
-    await expect(panel.locator(".usage-prov")).toHaveCount(3);
+    await expect(panel.locator("[data-provider]")).toHaveCount(1);
     await expect(panel.getByText("No accounts yet.", { exact: false })).toHaveCount(0);
     await expect(section).toBeInViewport({ ratio: 0.99 });
     await shoot(page, "popover-antigravity", panel);
+    const claudeLine = lines.first();
+    await claudeLine.click();
+    await expect(panel).toBeFocused();
+    await expect(panel.locator("[data-provider]")).toHaveAttribute("data-provider", "anthropic");
+    await expect(line).toHaveAttribute("aria-expanded", "false");
+    await line.click();
     await page.keyboard.press("Escape");
     await expect(line).toBeFocused();
     expect((await fixture.requests()).filter((r) => r.channel === "antigravity")).toHaveLength(1);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("an expired meter offers reconnect in isolation and signed-out Antigravity stays hidden", async () => {
+  const fixture = await launchUsageHairlinesApp("fine", { expiredGrok: true, antigravity: { state: "signed-out" } });
+  const { page } = fixture;
+  try {
+    const grok = page.locator('[data-usage-hairline][data-provider="xai"]');
+    await expect(grok).toHaveText("reconnect");
+    await expect(page.locator('[data-usage-hairline][data-provider="antigravity"]')).toHaveCount(0);
+    await grok.press("Enter");
+    const panel = page.getByRole("dialog", { name: "Usage", exact: true });
+    await expect(panel.locator("[data-provider]")).toHaveAttribute("data-provider", "xai");
+    await expect(panel).toContainText("Grok: sign-in expired");
+    await expect(panel.getByRole("button", { name: "Connect" })).toBeVisible();
+    await grok.click();
+    await expect(panel).toBeHidden();
   } finally {
     await fixture.close();
   }
@@ -109,12 +135,9 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
     const panel = page.getByRole("dialog", { name: "Usage", exact: true });
     await expect(panel).toBeVisible();
     await expect(panel).toHaveClass(/spark-menu/);
-    // One panel: no second flyout.
+    // Missing providers and the other connected meters stay outside.
     await expect(page.locator(".usage-flyout")).toHaveCount(0);
-    expect(await panel.locator(".usage-prov").evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.provider))).toEqual([
-      "anthropic",
-      "openai-codex",
-    ]);
+    await expect(panel.locator("[data-provider]")).toHaveAttribute("data-provider", "anthropic");
     const claude = panel.locator('.usage-prov[data-provider="anthropic"]');
     await expect(claude.locator(".usage-prov__acct")).toHaveText("Main");
     const fiveHour = claude.locator('.usage-limit[data-limit="five_hour"]');
@@ -130,6 +153,10 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
     await expect(fable.locator(".usage-limit__ring")).toHaveCount(0);
     await expect(claude.locator(".usage-nudge")).toHaveCount(0);
 
+    await shoot(page, "popover-claude", panel);
+    const chatgptLine = page.locator('[data-usage-hairline][data-provider="openai-codex"]');
+    await chatgptLine.click();
+    await expect(panel.locator("[data-provider]")).toHaveAttribute("data-provider", "openai-codex");
     const chatgpt = panel.locator('.usage-prov[data-provider="openai-codex"]');
     await expect(chatgpt.locator(".usage-prov__acct")).toHaveText("Pro");
     await expect(chatgpt.locator(".usage-prov__right")).toHaveText("pro@example.com");
@@ -146,9 +173,6 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
       /^Nothing to reset yet: the week is at 0%\. The one expiring (today|tomorrow) may lapse unused\.$/,
     );
 
-    const grok = panel.locator('.usage-line[data-provider="xai"]');
-    await expect(grok).toContainText("Grok: limits appear once Studio is connected");
-    await expect(grok.getByRole("button", { name: "Connect" })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Usage details" })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Accounts" })).toBeVisible();
     await page.waitForTimeout(300);
@@ -156,12 +180,15 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
 
     // The Switch menu lists every account; Escape peels it, then the panel,
     // and focus returns to the line that opened it.
+    await claudeLine.click();
     await claude.getByRole("button", { name: "Switch Claude account" }).click();
     const menu = claude.getByRole("menu", { name: "Claude accounts" });
     await expect(menu.getByRole("menuitemradio")).toHaveCount(3);
     await expect(menu.getByRole("menuitemradio", { name: /Main\b.*Active/ })).toHaveAttribute("aria-checked", "true");
     await expect(menu).toContainText("Claude Code keeps these private");
     await expect(menu).toContainText("main2@example.com · 2% used");
+    await page.keyboard.press("ArrowDown");
+    await expect(menu.getByRole("menuitemradio").nth(1)).toBeFocused();
     await shoot(page, "popover-switch-menu", panel);
     await page.keyboard.press("Escape");
     await expect(menu).toBeHidden();
@@ -203,7 +230,10 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
     await expect(busyFive.locator(".usage-limit__end")).toHaveText(/^out (?:tomorrow )?\d\d:\d\d2h 50m early$/);
     await expect(claude.locator('.usage-limit[data-limit="limit_fable"] .usage-limit__end')).toHaveText("30%at reset");
     await expect(claude.locator(".usage-nudge")).toHaveText(/^Main 2 has 98% left\. Use it for new sessions\.Switch$/);
-    await expect(chatgpt.locator('.usage-limit[data-limit="secondary"] .usage-limit__end')).toHaveText(/^out (?:tomorrow|\w{3}) \d\d:\d\d3d 21h early$/);
+    await chatgptLine.click();
+    const codexEnd = chatgpt.locator('.usage-limit[data-limit="secondary"] .usage-limit__end');
+    await expect(codexEnd).toHaveText(/^out (?:tomorrow|\w{3}) \d\d:\d\d3d 21h early$/);
+    expect(await codexEnd.evaluate((cell) => cell.scrollWidth <= cell.clientWidth)).toBe(true);
 
     // A reset is spent only after the question, which names the reset.
     await resets.getByRole("button", { name: "Use a reset" }).click();
@@ -213,6 +243,16 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
       /^ChatGPT's weekly limit goes from 91% back to 0%\. The reset expiring (today|tomorrow) \d\d:\d\d goes first\. This can't be undone\.$/,
     );
     expect((await fixture.requests()).some((request) => request.channel === "codex-reset")).toBe(false);
+    // A provider change also dismisses the confirmation. It cannot consume
+    // Escape in another panel, or be spent on a later visit without asking.
+    await claudeLine.click();
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    await expect(claudeLine).toBeFocused();
+    await chatgptLine.click();
+    await expect(confirm).toBeHidden();
+    await resets.getByRole("button", { name: "Use a reset" }).click();
+    await expect(confirm).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(confirm).toBeHidden();
     await expect(panel).toBeVisible();
@@ -227,6 +267,7 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
     ]);
 
     // The nudge's Switch is the same request as Accounts' own.
+    await claudeLine.click();
     await claude.locator(".usage-nudge").getByRole("button", { name: "Switch" }).click();
     await expect
       .poll(async () => (await fixture.requests()).filter((request) => request.channel === "make-default"))

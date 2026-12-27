@@ -65,6 +65,7 @@ test("on by default: the panel says when a limit runs out, and the Usage tab cha
     await expect(fiveHour.locator(".usage-limit__end")).toHaveText(/^out \d\d:\d\d.+ early$/);
     // Personal is not in use and has room: it is offered for new sessions.
     await expect(panel.locator(".usage-nudge")).toContainText(/Personal has \d+% left\./);
+    await page.locator('[data-usage-hairline][data-provider="openai-codex"]').click();
     const codexWeek = panel.locator('.usage-prov[data-provider="openai-codex"] .usage-limit[data-limit="secondary"]');
     await expect(codexWeek).toHaveAttribute("data-outlook", "end");
     await expect(codexWeek.locator(".usage-limit__end")).toHaveText(/^\d+%at reset$/);

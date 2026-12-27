@@ -203,7 +203,7 @@ const ACCOUNT_ROWS = [
 
 export async function launchUsageHairlinesApp(
   state: HairlineState,
-  options: { forecastOff?: boolean; antigravity?: AntigravityAccount } = {},
+  options: { forecastOff?: boolean; antigravity?: AntigravityAccount; expiredGrok?: boolean } = {},
 ): Promise<UsageHairlinesApp> {
   const root = await mkdtemp(join(tmpdir(), "codara-usage-hairlines-e2e-"));
   const workspace = join(root, "workspace");
@@ -260,8 +260,8 @@ export async function launchUsageHairlinesApp(
         profiles: fixture.rows.map((row) => ({
           ...row,
           connected: row.coraHalf !== "none",
-          expired: false,
-          canRefresh: true,
+          expired: fixture.expiredGrok && row.provider === "xai",
+          canRefresh: !(fixture.expiredGrok && row.provider === "xai"),
           expiresAt: null,
           isDefault: store.defaults[row.provider] === row.id,
           terminal: { connected: true, expired: false, canRefresh: true },
@@ -271,6 +271,7 @@ export async function launchUsageHairlinesApp(
         ...current().overview,
         profiles: current().overview.profiles.map((profile) => ({
           ...profile,
+          status: fixture.expiredGrok && profile.provider === "xai" ? "expired" : profile.status,
           isDefault: store.defaults[profile.provider] === profile.profileId,
         })),
       });
@@ -340,7 +341,10 @@ export async function launchUsageHairlinesApp(
     },
     {
       state,
-      rows: ACCOUNT_ROWS,
+      rows: ACCOUNT_ROWS.map((row) => options.expiredGrok && row.provider === "xai"
+        ? { ...row, coraHalf: "linked" }
+        : row),
+      expiredGrok: options.expiredGrok === true,
       antigravity: options.antigravity,
       forecastOff: options.forecastOff === true,
       data: { fine: data("fine", now), busy: data("busy", now) },

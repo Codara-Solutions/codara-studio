@@ -103,13 +103,18 @@ export function glanceLimits(
   });
 }
 
+interface AntigravityLimit extends GlanceLimit {
+  group: string;
+}
+
 /** Antigravity reports remaining fractions per model group, with no forecast. */
-export function antigravityLimits(account: AntigravityAccount | null, nowMs: number): GlanceLimit[] {
+export function antigravityLimits(account: AntigravityAccount | null, nowMs: number): AntigravityLimit[] {
   if (account?.state !== "signed-in") return [];
-  return account.quotas.flatMap((quota, index): GlanceLimit[] => {
+  return account.quotas.flatMap((quota, index): AntigravityLimit[] => {
     if (quota.resetAt !== undefined && quota.resetAt <= nowMs) return [];
     const usedPercent = 100 - quota.remaining * 100;
     return [{
+      group: quota.group,
       windowId: `${quota.group}-${quota.window}-${index}`,
       title: `${quota.group} ${quota.window === "weekly" ? "week" : "5-hour"}`,
       usedPercent,
@@ -118,6 +123,12 @@ export function antigravityLimits(account: AntigravityAccount | null, nowMs: num
       risk: quota.remaining === 0,
     }];
   });
+}
+
+/** Other model groups can run out while Gemini still has room. */
+export function antigravityHairline(limits: readonly AntigravityLimit[]): GlanceLimit | null {
+  const gemini = limits.filter((limit) => /\bgemini\b/i.test(limit.group));
+  return hairlineLimit(gemini.length ? gemini : limits);
 }
 
 /** Where a limit is drawn to: the forecast end, the full track when it runs
