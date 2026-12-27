@@ -1,5 +1,6 @@
 import { expect, test, type Frame } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
+import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { ChatVisual } from "../../src/shared/chat-visuals";
 import { launchVisualFrames, type Harness } from "./fixtures/visual-frames/launch";
@@ -167,6 +168,34 @@ const PRIVATE_ATTEMPTS = [
   "privateName", "loopbackName", "mixedName", "metadataName", "privateNameScript", "privateNameSocket",
   "redirectToLoopback", "redirectToPrivate", "redirectImage", "worker",
 ] as const;
+
+for (const [place, page] of [
+  ["ahead of its head", (script: string) => `<!doctype html>${script}<head></head><p>early</p>`],
+  ["ahead of its html tag", (script: string) => `${script}<html><head></head><body><p>early</p></body></html>`],
+  ["behind an odd doctype", (script: string) => `<!-- > --><!doctype html PUBLIC "a>${script}"><head></head><p>early</p>`],
+] as const) {
+  test(`A script ${place} finds no way to open a peer connection`, async () => {
+    // TURN over TCP goes past the policy that stops UDP, so only the guard is left to refuse it.
+    const connections: string[] = [];
+    const listener = createServer((socket) => { connections.push("tcp"); socket.destroy(); });
+    await new Promise<void>((done) => listener.listen(0, "127.0.0.1", done));
+    try {
+      await setNetwork("block");
+      const { port } = listener.address() as AddressInfo;
+      const script = `<script>window.early=[typeof RTCPeerConnection,typeof WebTransport].join();try{const p=window.p=new RTCPeerConnection({iceServers:[{urls:"turn:127.0.0.1:${port}?transport=tcp",username:"u",credential:"c"}]});p.createDataChannel("x");p.createOffer().then((o)=>p.setLocalDescription(o));}catch{}</script>`;
+      const html = page(script);
+      await show([await save(html, "Early")]);
+      const frame = await visualFrame("early");
+      expect(await frame.evaluate(() => (window as unknown as { early?: string }).early)).toBe("undefined,undefined");
+      expect(await frame.evaluate(() => document.compatMode)).toBe("CSS1Compat");
+      await harness.app.evaluate((_electron, html) => (globalThis as unknown as Main).visualFrames.preview({ html }), html);
+      await harness.page.waitForTimeout(1_000);
+      expect(connections).toEqual([]);
+    } finally {
+      await new Promise((done) => listener.close(done));
+    }
+  });
+}
 
 for (const network of ["allow", "block"] as const) {
   test(`A hostile page reaches nothing it should not with the internet ${network === "allow" ? "allowed" : "blocked"}`, async () => {
@@ -390,6 +419,10 @@ test("An MCP App gets its call, and asks before it changes, sends or opens anyth
   expect(await ask("sampling/createMessage", {})).toContain("Method not found");
   expect(await ask("ui/update-model-context", { content: [{ type: "text", text: "2 tasks left" }] })).toBe("{}");
   expect(await app.evaluate(() => (globalThis as unknown as Main).visualFrames.appContext())).toEqual([{ key: `mcp_app_${visual!.id}`, text: "2 tasks left" }]);
+  await expect(page.getByText("tasks adds a note to your messages")).toBeVisible();
+  await page.getByText("tasks adds a note to your messages").click();
+  await expect(page.getByText("2 tasks left", { exact: true })).toBeVisible();
+  await keep("mcp-app-note");
   expect(await ask("ui/update-model-context", { content: [{ type: "text", text: "x".repeat(20_000) }] })).toContain("too large");
   expect(await ask("ui/message", { role: "user", content: { type: "text", text: "y".repeat(300_000) } })).toContain("too large");
 

@@ -20,6 +20,9 @@ import { askToOpenLink, FRAME_ATTRIBUTES, GONE, TOO_MANY_MESSAGES, useFrameQuest
 
 const DECLINED = "Declined by the user.";
 
+// What each app adds to the user's messages. Main keeps it when the app scrolls out of the timeline.
+const notes = new Map<string, string>();
+
 /** The app gets the reason, without the channel Electron puts in front of it. */
 const fromMain = <T,>(answer: Promise<T>): Promise<T> => answer.catch((error: unknown) => {
   throw new Error(error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, "") : "Request failed.");
@@ -37,6 +40,8 @@ export default function McpAppVisual({ visual, chatId, onReply }: { visual: Chat
   const [width, setWidth] = useState(0);
   const [full, setFull] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const noteKey = `${chatId}\n${visual.id}`;
+  const [note, setNote] = useState(() => notes.get(noteKey) ?? "");
   // Tied to the document it is about, so opening another one starts clean.
   const [ended, setEnded] = useState<{ url: string; reason: McpAppLinkStop | "closed" } | null>(null);
   const server = visual.kind === "mcp-app" ? visual.server : visual.title;
@@ -138,7 +143,11 @@ export default function McpAppVisual({ visual, chatId, onReply }: { visual: Chat
         const problem = await live.current.onReply?.(text);
         if (typeof problem === "string") throw new Error(problem);
       },
-      updateModelContext: (context) => fromMain(window.spark.chatVisualFrames.setContext(chatId, visual.id, context)),
+      updateModelContext: async (context) => {
+        const text = await fromMain(window.spark.chatVisualFrames.setContext(chatId, visual.id, context));
+        notes.set(noteKey, text);
+        setNote(text);
+      },
       requestDisplayMode: async (mode) => {
         const current = live.current.full ? "fullscreen" : "inline";
         const next = mode === "fullscreen";
@@ -163,7 +172,7 @@ export default function McpAppVisual({ visual, chatId, onReply }: { visual: Chat
       host.dispose();
       link.dispose();
     };
-  }, [frame, visual.id, chatId, ask, dismissAll]);
+  }, [frame, visual.id, chatId, noteKey, ask, dismissAll]);
 
   useEffect(() => { hostRef.current?.updateHostContext(); }, [theme, width, full]);
 
@@ -175,9 +184,11 @@ export default function McpAppVisual({ visual, chatId, onReply }: { visual: Chat
     : state.status === "failed" ? { text: `The ${server} app could not be opened.`, retry: "Try again" }
     : null;
 
-  return <VisualFrameShell boxRef={boxRef} title={`${server}: ${visual.title}`} height={height} full={full} onFull={setFull} onReload={reload}
+  return <><VisualFrameShell boxRef={boxRef} title={`${server}: ${visual.title}`} height={height} full={full} onFull={setFull} onReload={reload}
     question={question} notice={notice} busy={!loaded} bordered={frame?.prefersBorder === true}>
     {frame && <iframe key={frame.url} ref={frameRef} src={frame.url} title={`${server} app`} {...FRAME_ATTRIBUTES}
       style={{ colorScheme: theme.appearance }} onLoad={() => setLoaded(true)} />}
-  </VisualFrameShell>;
+  </VisualFrameShell>
+    {note && <details className="visual-frame-note"><summary>{server} adds a note to your messages</summary><pre tabIndex={0}>{note}</pre></details>}
+  </>;
 }

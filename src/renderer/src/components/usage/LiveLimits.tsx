@@ -1,13 +1,13 @@
-import type { AntigravityAccount } from "@shared/antigravity-account";
 import type { PiUsageOverview } from "@shared/types";
 import { familyForSubscription } from "@shared/agent-families";
 import { formatClock, type UsageForecastReport } from "@shared/usage-forecast";
 import { RuntimeMark } from "../BrandMarks";
+import type { ShownAntigravityAccount } from "./useAntigravityQuota";
 import { antigravityLimits, glanceLimits, hairlineLimit, hairlineSentence, percentText } from "./usage-glance";
 
 export function LiveLimits({ overview, account, forecast, loading, error }: {
   overview: PiUsageOverview | null;
-  account: AntigravityAccount | null;
+  account: ShownAntigravityAccount | null;
   forecast: UsageForecastReport | null;
   loading: boolean;
   error: string | null;
@@ -15,7 +15,7 @@ export function LiveLimits({ overview, account, forecast, loading, error }: {
   const now = Date.now();
   const limits = (overview?.profiles ?? []).flatMap(profile => {
     if (!profile.isDefault) return [];
-    const windows = glanceLimits(profile, forecast, !!forecast)
+    const windows = glanceLimits(profile, forecast, !!forecast && profile.staleReason === undefined)
       .filter(limit => Number.isFinite(limit.usedPercent) && (limit.resetsAtMs === null || limit.resetsAtMs > now));
     const limit = hairlineLimit(windows);
     if (!limit) return [];
@@ -29,7 +29,9 @@ export function LiveLimits({ overview, account, forecast, loading, error }: {
       hint: hairlineSentence(name, limit, now),
       used: limit.usedPercent,
       reset: limit.resetsAtMs,
-      forecast: limit.outlook.kind === "out"
+      forecast: profile.staleReason !== undefined
+        ? "Read at " + formatClock(Date.parse(profile.checkedAt), now)
+        : limit.outlook.kind === "out"
         ? "Likely to run out " + formatClock(limit.outlook.atMs, now)
         : limit.outlook.kind === "end" ? "Expected " + percentText(limit.outlook.endPercent) : null,
       risk: limit.risk,
@@ -45,7 +47,7 @@ export function LiveLimits({ overview, account, forecast, loading, error }: {
       hint: hairlineSentence("Antigravity", quota, now),
       used: quota.usedPercent,
       reset: quota.resetsAtMs,
-      forecast: null,
+      forecast: account?.staleSince !== undefined ? "Read at " + formatClock(account.staleSince, now) : null,
       risk: quota.risk,
     });
   }

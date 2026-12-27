@@ -117,8 +117,8 @@ export async function readMcpAppResource(chatId: string, visualId: string, uri: 
 
 const contexts = new Map<string, Map<string, string>>();
 
-/** Replaces what an app tells the agent with the user's next message. Empty text takes it back. */
-export async function updateMcpAppContext(chatId: string, visualId: string, update: { content?: unknown; structuredContent?: unknown }): Promise<void> {
+/** Replaces what an app tells the agent with the user's next message, and returns it. Empty text takes it back. */
+export async function updateMcpAppContext(chatId: string, visualId: string, update: { content?: unknown; structuredContent?: unknown }): Promise<string> {
   if ((await readVisual(visualId))?.kind !== "mcp-app") throw new Error("This app is no longer saved.");
   const texts: string[] = [];
   for (const block of Array.isArray(update.content) ? update.content : []) {
@@ -135,10 +135,15 @@ export async function updateMcpAppContext(chatId: string, visualId: string, upda
   if (chat.size > MAX_CONTEXTS_PER_CHAT) chat.delete(chat.keys().next().value!);
   if (chat.size > 0) contexts.set(chatId, chat);
   else contexts.delete(chatId);
+  return text.trim();
 }
 
 /** The apps' notes for the agent, sent with the user's next message. */
 export function appContextFor(chatId: string): { key: string; text: string }[] {
   // The id alone is unique; a server's or tool's name is free text that could break the tag it ends up in.
-  return [...(contexts.get(chatId) ?? [])].map(([id, text]) => ({ key: `mcp_app_${id.replace(/[^\w.-]/g, "_")}`, text }));
+  // Its text must not be able to close, or open, the tag that marks it as an app's words.
+  return [...(contexts.get(chatId) ?? [])].map(([id, text]) => ({
+    key: `mcp_app_${id.replace(/[^\w.-]/g, "_")}`,
+    text: text.replace(/<(?=\s*\/?\s*(?:external_|app-context))/gi, "&lt;"),
+  }));
 }

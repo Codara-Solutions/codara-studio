@@ -88,7 +88,7 @@ class PiSession implements ChatDriverSession {
       });
       signal?.addEventListener("abort", abort, { once: true });
       const mode = request.settings?.permissionMode;
-      this.settings = { permissionMode: PERMISSION_MODES.some((entry) => entry.id === mode) ? mode : "full" };
+      this.settings = { permissionMode: mode === undefined ? "full" : PERMISSION_MODES.some((entry) => entry.id === mode) ? mode : "ask" };
       await this.readState();
       if (request.nativeSessionId && this.sessionId !== request.nativeSessionId) throw new Error("Pi opened another conversation than the one asked for.");
       if (request.nativeSessionId) this.replay(activeBranch(await this.request({ type: "get_entries" })));

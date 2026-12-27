@@ -1,15 +1,42 @@
 import { useSyncExternalStore } from "react";
-import type { AntigravityAccount } from "@shared/antigravity-account";
+import type { AntigravityAccount, AntigravityQuota } from "@shared/antigravity-account";
 import { RESET_REREAD_GRACE_MS } from "../usage-reset-timer";
 
 const POLL_MS = 5 * 60_000;
-let account: AntigravityAccount | null = null;
+const RETRY_MS = 60_000;
+
+/** An account as shown. `staleSince` is set when the last limits read failed
+ * and the quotas are still those of the good read at that time. */
+export type ShownAntigravityAccount = AntigravityAccount & { staleSince?: number };
+
+let account: ShownAntigravityAccount | null = null;
+let lastGood: { email: string; quotas: AntigravityQuota[]; at: number } | null = null;
 let pending: Promise<AntigravityAccount> | null = null;
 let timer: number | undefined;
 const listeners = new Set<() => void>();
 
+/** Keeps the last good quotas through a failed limits read, only for the same
+ * known login and only until each window resets. */
+function settle(value: AntigravityAccount, now: number): ShownAntigravityAccount {
+  if (value.state === "unknown") return value;
+  if (value.state !== "signed-in" || !value.email) {
+    lastGood = null;
+    return value;
+  }
+  if (value.quotas.length > 0) {
+    lastGood = { email: value.email, quotas: value.quotas, at: now };
+    return value;
+  }
+  if (lastGood?.email !== value.email) lastGood = null;
+  const quotas = lastGood?.quotas.filter(({ resetAt }) => resetAt !== undefined && resetAt > now) ?? [];
+  return lastGood && quotas.length > 0 ? { ...value, quotas, staleSince: lastGood.at } : value;
+}
+
 function nextRead(value: AntigravityAccount, now: number): number {
+  if (value.state === "unknown") return RETRY_MS;
   if (value.state !== "signed-in") return POLL_MS;
+  // The login answered but its limits did not.
+  if (value.quotas.length === 0) return RETRY_MS;
   // Ignore past resets even when the CLI is late to roll a window over.
   let soonest = Infinity;
   for (const { resetAt } of value.quotas) {
@@ -27,7 +54,7 @@ export async function readAntigravityQuota(): Promise<AntigravityAccount> {
   const value = await read;
   if (pending === read) {
     pending = null;
-    account = value;
+    account = settle(value, Date.now());
     if (listeners.size) timer = window.setTimeout(refresh, nextRead(value, Date.now()));
     for (const notify of listeners) notify();
   }

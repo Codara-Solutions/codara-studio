@@ -221,7 +221,12 @@ async function main() {
   let anthropicFetches = 0;
   let anthropicHeaders = null;
   let rateLimitAnthropic = false;
+  let retryAfter = "300";
+  let offline = false;
+  let serverError = false;
   let anthropicFiveHour = { utilization: 12, resets_at: "2026-08-01T00:00:00.000Z" };
+  let anthropicSevenDay = { utilization: 34, resets_at: "2026-08-07T00:00:00.000Z" };
+  let codexFailure = null;
   const realDateNow = Date.now;
   let syntheticNow = realDateNow();
   Date.now = () => syntheticNow;
@@ -230,10 +235,12 @@ async function main() {
     if (String(url).includes("api.anthropic.com")) {
       anthropicFetches += 1;
       anthropicHeaders = options.headers;
+      if (offline) throw new TypeError("fetch failed");
+      if (serverError) return new Response("", { status: 503 });
       if (rateLimitAnthropic) {
         return new Response('{"error":{"type":"rate_limit_error"}}', {
           status: 429,
-          headers: { "retry-after": "300" },
+          headers: { "retry-after": retryAfter },
         });
       }
       return {
@@ -242,11 +249,12 @@ async function main() {
         async text() {
           return JSON.stringify({
             five_hour: anthropicFiveHour,
-            seven_day: { utilization: 34, resets_at: "2026-08-07T00:00:00.000Z" },
+            seven_day: anthropicSevenDay,
           });
         },
       };
     }
+    if (codexFailure) return new Response("", { status: codexFailure, headers: { "retry-after": "600" } });
     const authorization = options.headers.authorization;
     const used = authorization === "Bearer access-secret-default" ? 20 : 70;
     return {
@@ -392,8 +400,48 @@ async function main() {
     usage.inspectCachedPiSubscriptionUsageProfiles().length === 0,
   );
 
-  // A full window that resets inside the five-minute Claude TTL.
+  // A check that got no answer is retried within seconds; a throttled one
+  // waits exactly as long as Claude asked.
   rateLimitAnthropic = false;
+  offline = true;
+  await usage.inspectPiSubscriptionUsage(true);
+  offline = false;
+  const fetchesOffline = anthropicFetches;
+  await usage.inspectPiSubscriptionUsage(false);
+  check("an unanswered check is kept for a moment", anthropicFetches === fetchesOffline, `anthropicFetches=${anthropicFetches}`);
+  syntheticNow += 11_000;
+  const recovered = await usage.inspectPiSubscriptionUsage(false);
+  check(
+    "an unanswered check does not hide the limits for the whole Claude TTL",
+    anthropicFetches === fetchesOffline + 1 &&
+      recovered.profiles.find((entry) => entry.profileId === profiles[3].id).status === "ok",
+    `anthropicFetches=${anthropicFetches}`,
+  );
+  serverError = true;
+  await usage.inspectPiSubscriptionUsage(true);
+  serverError = false;
+  const fetchesUnavailable = anthropicFetches;
+  syntheticNow += 59_000;
+  await usage.inspectPiSubscriptionUsage(false);
+  check("a Claude server error is kept for a minute", anthropicFetches === fetchesUnavailable);
+  syntheticNow += 2_000;
+  await usage.inspectPiSubscriptionUsage(false);
+  check("a Claude server error is not kept for the whole Claude TTL", anthropicFetches === fetchesUnavailable + 1);
+  usage.invalidatePiSubscriptionUsageCache();
+  rateLimitAnthropic = true;
+  retryAfter = "60";
+  await usage.inspectPiSubscriptionUsage(true);
+  rateLimitAnthropic = false;
+  const fetchesThrottled = anthropicFetches;
+  syntheticNow += 59_000;
+  await usage.inspectPiSubscriptionUsage(false);
+  check("a throttled check waits as long as Claude asked", anthropicFetches === fetchesThrottled);
+  syntheticNow += 2_000;
+  await usage.inspectPiSubscriptionUsage(false);
+  check("a throttled check is read again once the wait is over", anthropicFetches === fetchesThrottled + 1);
+  usage.invalidatePiSubscriptionUsageCache();
+
+  // A full window that resets inside the five-minute Claude TTL.
   const claudeUsage = (overview) =>
     overview.profiles.find((entry) => entry.profileId === profiles[3].id);
   anthropicFiveHour = { utilization: 100, resets_at: new Date(syntheticNow + 60_000).toISOString() };
@@ -433,6 +481,97 @@ async function main() {
     anthropicFetches === fetchesAtLateRollover,
     `anthropicFetches=${anthropicFetches}`,
   );
+
+  // Throttled after a good read: the reading stays, marked as old, without the
+  // windows that have reset since, and once none is left the failure shows.
+  usage.invalidatePiSubscriptionUsageCache();
+  const weekReset = syntheticNow + 300_000;
+  const iso = (ms) => new Date(ms).toISOString();
+  anthropicFiveHour = { utilization: 100, resets_at: iso(syntheticNow + 120_000) };
+  anthropicSevenDay = { utilization: 34, resets_at: iso(weekReset) };
+  await usage.inspectPiSubscriptionUsage(true);
+  rateLimitAnthropic = true;
+  retryAfter = "7200";
+  syntheticNow += 60_000;
+  const throttledEarly = claudeUsage(await usage.inspectPiSubscriptionUsage(true));
+  const throttledFetches = anthropicFetches;
+  const throttledAgain = claudeUsage(await usage.inspectPiSubscriptionUsage(false));
+  check(
+    "a throttled check marks the kept reading as old, also inside the TTL",
+    [throttledEarly, throttledAgain].every((entry) =>
+      entry.status === "ok" && entry.windows.length === 2 && entry.limitReached && entry.staleReason?.includes("throttled")) &&
+      anthropicFetches === throttledFetches,
+    JSON.stringify({ throttledEarly, throttledAgain }),
+  );
+  syntheticNow += 61_000;
+  const throttledReset = claudeUsage(await usage.inspectPiSubscriptionUsage(false));
+  check(
+    "a throttled reading drops the window that reset, and the limit it had reached",
+    throttledReset.status === "ok" && throttledReset.windows.map((window) => window.id).join() === "seven_day" &&
+      !throttledReset.limitReached && !throttledReset.generalLimitReached && Boolean(throttledReset.staleReason),
+    JSON.stringify(throttledReset),
+  );
+  syntheticNow = weekReset + 1_000;
+  const throttledOut = claudeUsage(await usage.inspectPiSubscriptionUsage(false));
+  check(
+    "a throttled reading ends when its last window resets",
+    throttledOut.status === "error" && throttledOut.windows.length === 0 && anthropicFetches === throttledFetches,
+    JSON.stringify(throttledOut),
+  );
+  rateLimitAnthropic = false;
+
+  // A quick retry reads the failed account and leaves the healthy ones to the
+  // ordinary five-minute poll.
+  usage.invalidatePiSubscriptionUsageCache();
+  serverError = true;
+  await usage.inspectPiSubscriptionUsage(true);
+  syntheticNow += 61_000;
+  let before = { all: fetches, claude: anthropicFetches };
+  await usage.inspectPiSubscriptionUsage(false, true);
+  check(
+    "a retry reads only the account that failed",
+    anthropicFetches === before.claude + 1 && fetches === before.all + 1,
+    JSON.stringify({ before, fetches, anthropicFetches }),
+  );
+  serverError = false;
+  syntheticNow += 240_000;
+  before = { all: fetches, claude: anthropicFetches };
+  await usage.inspectPiSubscriptionUsage(false, true);
+  check("a retry reads a healthy account again after five minutes", fetches - anthropicFetches === before.all - before.claude + 2);
+
+  // ChatGPT's Retry-After is honoured, and its refusal waits for the poll.
+  for (const [status, wait] of [[429, 600_000], [403, 300_000]]) {
+    usage.invalidatePiSubscriptionUsageCache();
+    codexFailure = status;
+    const codexFetches = () => fetches - anthropicFetches;
+    const failedCodex = (await usage.inspectPiSubscriptionUsage(true)).profiles[0];
+    const atFailure = codexFetches();
+    syntheticNow += wait - 1_000;
+    await usage.inspectPiSubscriptionUsage(false, true);
+    const waited = codexFetches() === atFailure;
+    codexFailure = null;
+    syntheticNow += 2_000;
+    const answered = (await usage.inspectPiSubscriptionUsage(false, true)).profiles[0];
+    check(
+      `a ChatGPT ${status} is not retried early and recovers after its wait`,
+      failedCodex.status === "error" && waited && answered.status === "ok",
+      JSON.stringify({ failedCodex, waited, answered }),
+    );
+  }
+
+  usage.invalidatePiSubscriptionUsageCache();
+  const normalFetch = globalThis.fetch;
+  globalThis.fetch = async (...args) => {
+    const response = await normalFetch(...args);
+    if (response.status === 429) usage.invalidatePiSubscriptionUsageCache();
+    return response;
+  };
+  codexFailure = 429;
+  await usage.inspectPiSubscriptionUsage(true);
+  codexFailure = null;
+  globalThis.fetch = normalFetch;
+  const reconnected = await usage.inspectPiSubscriptionUsage(true);
+  check("a late 429 from a replaced login cannot throttle its replacement", reconnected.profiles[0].status === "ok");
 
   // Codex credits and rate-limit resets ride the same wham/usage read; the
   // reset list is fetched only when there is a reset to spend, for its expiry.

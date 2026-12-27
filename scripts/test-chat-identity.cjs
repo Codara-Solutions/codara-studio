@@ -10,6 +10,7 @@
 
 const assert = require("node:assert/strict");
 const clock = require("./fake-clock.cjs").installFakeClock();
+const { AGENT_PID } = require("./chat-engine-fake-driver.cjs");
 const { createWorld, loadStudio } = require("./chat-studio-harness.cjs");
 
 const tick = (ms = 1) => clock.advance(ms);
@@ -19,12 +20,12 @@ async function main() {
   const { mod, T } = await loadStudio();
   const { panes, notifier } = mod;
   const START = Math.floor(Date.now() / 1000) * 1000;
-  // 999_999_999 is the scripted agent. 5000 is its MCP server, 6000 a tool's shell
+  // AGENT_PID is the scripted agent. 5000 is its MCP server, 6000 a tool's shell
   // with a nested agent (6001) and that one's MCP server (6002). 7000 is a
   // process outside, 300 the old terminal's shell with a leftover (301).
   const row = (pid, parentPid, command, startedAt = START) => ({ pid, parentPid, command, startedAt: at(startedAt) });
   T.processes = [
-    row(999_999_999, 1, "/bin/agent"), row(5000, 999_999_999, "node server.js"),
+    row(AGENT_PID, 1, "/bin/agent"), row(5000, AGENT_PID, "node server.js"),
     row(7000, 1, "node elsewhere.js"), row(300, 1, "-zsh"), row(301, 300, "node leftover.js"),
   ];
   const chainOf = (pid) => {
@@ -79,14 +80,14 @@ async function main() {
     assert.equal(pane.runtime, runtime);
     assert.equal(pane.conversationId, `${runtime}-session`);
     assert.equal(pane.workspaceId, "ws");
-    assert.equal(pane.process, `999999999@${START}`);
+    assert.equal(pane.process, `${AGENT_PID}@${START}`);
     assert.equal(await inboxOf(7000), undefined, "the inbox refuses an outside process");
     assert.equal(await inboxOf(301), undefined);
 
     // A nested agent started by one of its tools is not the chat's session.
     await tick(2_000);
     const later = Math.floor(Date.now() / 1000) * 1000 + 1_000;
-    T.processes.push(row(6000, 999_999_999, "/bin/sh -c codex exec", later), row(6001, 6000, "codex exec", later), row(6002, 6001, "node server.js", later));
+    T.processes.push(row(6000, AGENT_PID, "/bin/sh -c codex exec", later), row(6001, 6000, "codex exec", later), row(6002, 6001, "node server.js", later));
     assert.deepEqual(await parent(6002), { paneId: "pane", runtime: null, sessionId: null }, "a nested agent has no session of its own here");
     T.processes = T.processes.filter(({ pid }) => pid < 6000 || pid > 6002);
 

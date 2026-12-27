@@ -231,6 +231,7 @@ async function savedConversations(built) {
   ].map((entry) => JSON.stringify(entry)).join("\n"));
 
   assert.equal(await built.transcriptPath({ CLAUDE_CONFIG_DIR: path.join(TMP, "config") }, CWD, SESSION), file);
+  assert.equal(await built.transcriptPath({ CLAUDE_CONFIG_DIR: path.join(TMP, "config") }, CWD, `x/../${SESSION}`), null, "an id cannot name another folder");
   assert.equal(await built.transcriptPath({ CLAUDE_CONFIG_DIR: path.join(TMP, "config") }, "/somewhere/else", SESSION), file, "the session is found after its folder moved");
   const { entries, title } = await built.readTranscript(file);
   assert.equal(title, "Chosen");

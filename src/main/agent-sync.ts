@@ -30,7 +30,7 @@ import type {
   AgentMcpTarget,
   AgentMcpTransport,
 } from "@shared/types";
-import { withConfigFileLock, writeConfigFileAtomic } from "./config-file-io";
+import { parseJsonConfig, withConfigFileLock, writeConfigFileAtomic } from "./config-file-io";
 import {
   parseTomlText,
   removeTomlMcpServer,
@@ -1900,18 +1900,22 @@ async function writeClaudeMcpServers(
   return withConfigFileLock(path, async () => {
     let parsed: Record<string, unknown> = {};
     try {
-      const value: unknown = JSON.parse(await fs.readFile(path, "utf8"));
-      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object.");
-      parsed = value as Record<string, unknown>;
+      parsed = parseJsonConfig(await fs.readFile(path, "utf8"));
     } catch (err: unknown) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
         result.mcp.errors.push(`Could not read ${path}: ${(err as Error).message}`);
         return [];
       }
     }
-    const existing = options?.project !== undefined
-      ? ensureProjectJsonMcpMap(parsed, findClaudeProjectKey(parsed, options.project) ?? resolve(options.project))
-      : ensureTopLevelJsonMcpMap(parsed);
+    let existing: Record<string, unknown>;
+    try {
+      existing = options?.project !== undefined
+        ? ensureProjectJsonMcpMap(parsed, findClaudeProjectKey(parsed, options.project) ?? resolve(options.project), path)
+        : ensureTopLevelJsonMcpMap(parsed, path);
+    } catch (err: unknown) {
+      result.mcp.errors.push((err as Error).message);
+      return [];
+    }
     const added: string[] = [];
     for (const server of sourceServers) {
       if (existing[server.name]) {
@@ -2117,17 +2121,15 @@ async function upsertClaudeMcpServer(
   await withConfigFileLock(path, async () => {
     let parsed: Record<string, unknown> = {};
     try {
-      const value = JSON.parse(await fs.readFile(path, "utf8")) as unknown;
-      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object.");
-      parsed = value as Record<string, unknown>;
+      parsed = parseJsonConfig(await fs.readFile(path, "utf8"));
     } catch (err: unknown) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
         throw new Error(`Could not read ${path}: ${(err as Error).message}`);
       }
     }
     const container = options?.project
-      ? ensureProjectJsonMcpMap(parsed, options.project)
-      : ensureTopLevelJsonMcpMap(parsed);
+      ? ensureProjectJsonMcpMap(parsed, options.project, path)
+      : ensureTopLevelJsonMcpMap(parsed, path);
     const replaceName = options?.replaceName ?? null;
     if (replaceName && replaceName !== server.name) delete container[replaceName];
     if (options?.requireNew && Object.hasOwn(container, server.name)) throw new Error(`'${server.name}' already exists.`);
@@ -2162,15 +2164,11 @@ async function updateOmpMcpServers(
 ): Promise<boolean> {
   return withConfigFileLock(path, async () => {
     const text = await readTextIfExists(path);
-    let config: Record<string, unknown> = {};
-    if (text.trim()) {
-      try {
-        const value: unknown = JSON.parse(text);
-        if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object.");
-        config = value as Record<string, unknown>;
-      } catch (error) {
-        throw new Error(`Could not read ${path}: ${error instanceof Error ? error.message : String(error)}`);
-      }
+    let config: Record<string, unknown>;
+    try {
+      config = parseJsonConfig(text);
+    } catch (error) {
+      throw new Error(`Could not read ${path}: ${error instanceof Error ? error.message : String(error)}`);
     }
     const servers = ompMcpServers(config);
     if (config.mcpServers !== undefined && !servers) throw new Error(`Could not read ${path}: mcpServers is not an object.`);
@@ -2230,26 +2228,26 @@ function deleteOmpMcpServer(path: string, name: string): Promise<boolean> {
   });
 }
 
-function ensureTopLevelJsonMcpMap(parsed: Record<string, unknown>): Record<string, unknown> {
+function ensureTopLevelJsonMcpMap(parsed: Record<string, unknown>, path: string): Record<string, unknown> {
   const existing = jsonMcpContainer(parsed);
   if (existing) return existing;
+  if (parsed.mcpServers !== undefined) throw new Error(`Could not read ${path}: mcpServers is not an object.`);
   const created: Record<string, unknown> = {};
   parsed.mcpServers = created;
   return created;
 }
 
-function ensureProjectJsonMcpMap(parsed: Record<string, unknown>, project: string): Record<string, unknown> {
-  const projects =
-    parsed.projects && typeof parsed.projects === "object" && !Array.isArray(parsed.projects)
-      ? parsed.projects as Record<string, unknown>
-      : {};
-  parsed.projects = projects;
-  const entry =
-    projects[project] && typeof projects[project] === "object" && !Array.isArray(projects[project])
-      ? projects[project] as Record<string, unknown>
-      : {};
-  projects[project] = entry;
-  return ensureTopLevelJsonMcpMap(entry);
+function ensureProjectJsonMcpMap(parsed: Record<string, unknown>, project: string, path: string): Record<string, unknown> {
+  function child(parent: Record<string, unknown>, key: string): Record<string, unknown> {
+    if (!Object.hasOwn(parent, key)) parent[key] = {};
+    const value = parent[key];
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new Error(`Could not read ${path}: ${key} is not an object.`);
+    }
+    return value as Record<string, unknown>;
+  }
+  const entry = child(child(parsed, "projects"), project);
+  return ensureTopLevelJsonMcpMap(entry, path);
 }
 
 async function upsertCodexMcpServer(path: string, server: McpServerConfig, replaceName: string | null): Promise<void> {
@@ -2299,9 +2297,7 @@ async function deleteClaudeMcpServer(path: string, name: string, project?: strin
     }
     let parsed: Record<string, unknown>;
     try {
-      const value: unknown = JSON.parse(raw);
-      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object.");
-      parsed = value as Record<string, unknown>;
+      parsed = parseJsonConfig(raw);
     } catch (err) {
       throw new Error(`Could not read ${path}: ${(err as Error).message}`);
     }

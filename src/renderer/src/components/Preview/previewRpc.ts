@@ -414,19 +414,26 @@ async function navigate(params: Record<string, unknown>): Promise<unknown> {
     // The tab this call's lookups picked (and may have woken on a blank
     // page), even if the user switched tabs since and the pick would now
     // differ. Main sets lookupTabId, never the agent.
+    const fresh = params.fresh === true;
     const lookupTabId = readString(params, "lookupTabId");
-    const looked = lookupTabId ? pickPreviewTab(lookupTabId, null, workspaceId, callerPaneId) : null;
-    const reusable = looked ?? findReusablePreviewTab(runId, workspaceId, callerPaneId);
+    const looked = !fresh && lookupTabId ? pickPreviewTab(lookupTabId, null, workspaceId, callerPaneId) : null;
+    const reusable = fresh ? null : (looked ?? findReusablePreviewTab(runId, workspaceId, callerPaneId));
     if (reusable) assertDriverAllowed(reusable.id, driver);
     if (looked) ({ tab, opened } = { tab: looked, opened: false });
     else ({ tab, opened } = await ensurePreviewTab(url, runId, workspaceId, callerPaneId, group, {
       sessionId: readString(params, "callerSessionId"),
       process: readString(params, "callerProcess"),
-    }));
+    }, fresh ? { fresh: true } : undefined));
   } else {
     throw new Error("navigate requires 'url'");
   }
   if (opened) rememberNavigateOpened(params, tab.id);
+  // A phone needs the new tab's id even when the page outlasts the RPC.
+  // Subsequent reads validate the actual URL again, including redirects.
+  if (opened && params.fresh === true && params.returnWhileLoading === true && !tab.handle.isReady()) {
+    const current = tab.handle.getURL();
+    return { tabId: tab.id, url: current && current !== "about:blank" ? current : url, opened, loading: true };
+  }
   noteDriving(tab.id, driver, "Navigating");
   const instead = opened ? "opened a new tab" : "used the tab your last navigate opened";
   const notes: string[] = replaced ? [`${sawTab(params, replaced) ? `Tab ${replaced} is closed` : `No tab has the id ${replaced}`}, so this ${instead}.`] : [];

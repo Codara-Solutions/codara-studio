@@ -10,6 +10,9 @@ const ALL = {
   modelChange: true, effortChange: true, permissionModes: [{ id: "ask", label: "Ask" }], mcpApps: false, stopBackground: true,
 };
 
+/** Beyond any real process, because the engine looks below it and may end what it finds. */
+const AGENT_PID = 999_999_999;
+
 function deferred() {
   const out = {};
   out.promise = new Promise((resolve, reject) => Object.assign(out, { resolve, reject }));
@@ -67,8 +70,7 @@ function createFakeDriver({ runtime = "codex", capabilities = {}, auto = ["open"
           configure: call("configure"),
           compact: call("compact"),
           stopBackground: call("stopBackground"),
-          // Beyond any real process, because the engine looks below it and may end what it finds.
-          pid: 999_999_999,
+          pid: AGENT_PID,
           rewind: call("rewind"),
           fork: call("fork"),
           earlier: call("earlier"),
@@ -85,4 +87,4 @@ function createFakeDriver({ runtime = "codex", capabilities = {}, auto = ["open"
   return fake;
 }
 
-module.exports = { createFakeDriver, deferred };
+module.exports = { AGENT_PID, createFakeDriver, deferred };

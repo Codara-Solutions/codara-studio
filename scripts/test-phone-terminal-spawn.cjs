@@ -189,6 +189,24 @@ async function main() {
         created[0].origin?.deviceName === "Etienne's iPhone",
       { responses, created },
     );
+
+    seam.setCreateAgentTerminalFn((input) => {
+      created.push(input);
+      return { refused: "already open" };
+    });
+    const resume = { runtime: "codex", sessionId: "s-1" };
+    onRequest({ reqId: "req-2", op: "create", params: { command: "codex resume s-1", resume } });
+    onRequest({ reqId: "req-3", op: "create", params: { command: "codex resume s-1", resume: { runtime: "codex" } } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const answer = (reqId) => responses.find((response) => response.reqId === reqId);
+    check(
+      "terminal.create forwards the session to resume, returns a refusal as an answer, and fails on a malformed one",
+      created.length === 2 &&
+        created[1].resume?.runtime === "codex" && created[1].resume.sessionId === "s-1" &&
+        answer("req-2")?.ok === true && answer("req-2").result.refused === "already open" &&
+        answer("req-3")?.ok === false,
+      { responses, created },
+    );
     delete global.window;
   }
 

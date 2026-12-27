@@ -38,6 +38,19 @@ export function withConfigFileLock<T>(path: string, fn: () => Promise<T>): Promi
 }
 
 /**
+ * Parse an agent's JSON config. A blank file means "nothing configured yet":
+ * Antigravity creates its mcp_config.json with no content. Any other text that
+ * is not a JSON object throws, so a caller never rewrites a file it could not
+ * read.
+ */
+export function parseJsonConfig(text: string): Record<string, unknown> {
+  if (!text.trim()) return {};
+  const value: unknown = JSON.parse(text);
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object.");
+  return value as Record<string, unknown>;
+}
+
+/**
  * Atomically replace an agent config file. Dotfile managers often symlink these
  * files, so the rename lands on the link's target, and the target keeps its
  * existing permissions. A file that does not exist yet is created owner-only,

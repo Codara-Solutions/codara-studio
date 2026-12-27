@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import { dirname } from "node:path";
 import type { SparkBuiltinActionResult } from "@shared/types";
-import { withConfigFileLock, writeConfigFileAtomic } from "./config-file-io";
+import { parseJsonConfig, withConfigFileLock, writeConfigFileAtomic } from "./config-file-io";
 import type { OutsideWriteCapability } from "./outside-write-guard";
 import { codaraStudioServerSpec, globalInstallBlockedReason, SPARK_BUILTIN_SERVER_NAME as SERVER_NAME } from "./mcp-installer";
 
@@ -16,16 +16,16 @@ export async function setAntigravityBuiltin(
     return { ok: false, error: "Use a permanent Studio installation to register Antigravity's server." };
   }
   return withConfigFileLock(path, async () => {
-    let parsed;
+    let parsed: { mcpServers?: Record<string, { _sparkManaged?: boolean }> };
     try {
-      parsed = JSON.parse(await fs.readFile(path, "utf8"));
+      parsed = parseJsonConfig(await fs.readFile(path, "utf8"));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") return { ok: false, error: "Cannot read Antigravity's MCP settings." };
       if (!install) return { ok: true };
       parsed = {};
     }
     const object = (value: unknown) => value && typeof value === "object" && !Array.isArray(value);
-    if (!object(parsed) || (parsed.mcpServers !== undefined && !object(parsed.mcpServers))) {
+    if (parsed.mcpServers !== undefined && !object(parsed.mcpServers)) {
       return { ok: false, error: "Antigravity's MCP settings are not a server map." };
     }
     const servers = parsed.mcpServers ??= {};

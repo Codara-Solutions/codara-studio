@@ -13,6 +13,6 @@ export const chatVisualFramesApi = {
     ipcRenderer.invoke("chatVisualFrames:callTool", chatId, id, name, args, approved),
   readResource: (chatId: string, id: string, uri: string): Promise<{ contents: unknown[] }> =>
     ipcRenderer.invoke("chatVisualFrames:readResource", chatId, id, uri),
-  setContext: (chatId: string, id: string, update: { content?: readonly unknown[]; structuredContent?: Record<string, unknown> }): Promise<void> =>
+  setContext: (chatId: string, id: string, update: { content?: readonly unknown[]; structuredContent?: Record<string, unknown> }): Promise<string> =>
     ipcRenderer.invoke("chatVisualFrames:setContext", chatId, id, update),
 };

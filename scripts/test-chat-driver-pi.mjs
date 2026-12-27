@@ -38,6 +38,10 @@ try {
   assert.equal((await chat.session.close()).nativeSessionId, null, "Pi saves nothing before its first answer");
   assert.ok(!existsSync(start.at(-1)), "the extension is removed");
 
+  chat = await Chat.open(piDriver, { ...options, settings: { permissionMode: "no-longer-known" } });
+  assert.equal(chat.snapshot.settings.permissionMode, "ask", "a mode it does not know never becomes full access");
+  await chat.session.close();
+
   chat = await Chat.open(piDriver, { ...options, settings: { model: "prov/x/m2", effort: "high", permissionMode: "ask" } });
   assert.deepEqual(chat.snapshot.settings, { permissionMode: "ask", model: "prov/x/m2", effort: "high" });
   assert.deepEqual(chat.snapshot.models.map((model) => model.efforts.length), [0, 2]);

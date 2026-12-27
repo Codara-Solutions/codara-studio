@@ -140,6 +140,27 @@ async function rare(lab) {
   assert.equal(chat.snapshot.items.find(item => item.clientId === id).delivery, "failed");
   await chat.session.close();
 
+  // A stopped command reads as stopped, whichever of Codex's two messages comes first.
+  for (const order of ["ended(); answer({});", "answer({}); setTimeout(ended, 20);"]) {
+    chat = await lab.open({}, stub(lab, `
+      const command = { type: "commandExecution", id: "c", command: "serve", cwd: "/", processId: "9", status: "inProgress", commandActions: [], aggregatedOutput: null, exitCode: null };
+      const ended = () => { event("item/completed", { item: { ...command, status: "failed", exitCode: -1 } }); event("model/rerouted", { fromModel: "m", toModel: "n", reason: "highRiskCyberActivity" }); };
+      if (method === "turn/start") {
+        answer({ turn });
+        event("item/started", { item: command });
+        return event("turn/completed", { turn: { ...turn, status: "completed" } });
+      }
+      if (method === "thread/backgroundTerminals/list") return answer({ data: [{ processId: "9" }], nextCursor: null });
+      if (method === "thread/backgroundTerminals/terminate") { ${order} return; }
+    `));
+    await chat.turn("serve");
+    const notices = chat.snapshot.items.length;
+    await chat.session.stopBackground(["c"]);
+    await chat.until(({ items }) => items.length > notices, "the command to end");
+    assert.equal(chat.snapshot.items.find(item => item.id === "c").status, "stopped", order);
+    await chat.session.close();
+  }
+
   // Closed before it was open; a startup that fails says why.
   const abort = new AbortController();
   const opening = lab.open({}, { ...stub(lab, `if (method === "initialize") { require("node:fs").writeFileSync(${JSON.stringify(path.join(lab.dir, "up"))}, ""); return; }`), signal: abort.signal });

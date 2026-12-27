@@ -45,6 +45,8 @@ const configDir = (env: NodeJS.ProcessEnv) =>
 
 /** Where Claude keeps the session, or null before its first message. */
 export async function transcriptPath(env: NodeJS.ProcessEnv, cwd: string, sessionId: string): Promise<string | null> {
+  // The id becomes a file name, so it must not lead to another folder.
+  if (!/^[\w-]+$/.test(sessionId)) return null;
   const projects = join(configDir(env), "projects");
   const name = `${sessionId}.jsonl`;
   const real = await fsp.realpath(cwd).catch(() => cwd);

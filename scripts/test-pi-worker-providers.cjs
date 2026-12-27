@@ -250,10 +250,10 @@ async function main() {
     );
 
     // Surfaces that genuinely spawn the binaries must KEEP reading `installed`.
-    const ipc = fs.readFileSync(path.join(ROOT, "src", "main", "ipc.ts"), "utf8");
+    const builtinStatus = fs.readFileSync(path.join(ROOT, "src", "main", "builtin-mcp-status.ts"), "utf8");
     assert.match(
-      ipc,
-      /runtimes\.some\(\(r\) => r\.kind === kind && r\.installed\)/,
+      builtinStatus,
+      /new Set\(await installedAgentTools\(\)\)[\s\S]*claudeRuntimeAvailable: installed\.has\("claude"\),\s*codexRuntimeAvailable: installed\.has\("codex"\),\s*grokRuntimeAvailable: installed\.has\("grok"\)/,
       "the MCP builtin installer writes into the CLIs' own config and must stay CLI-gated",
     );
 

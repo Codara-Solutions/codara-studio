@@ -27,6 +27,7 @@ import {
   groupItems,
   isCapabilityTab,
   ok,
+  runtimeColumns,
   validateEditor,
   type CapabilityTab,
   type CliRuntime,
@@ -41,6 +42,7 @@ import McpServerForm from "./capabilities/McpServerForm";
 import SkillsSection from "./capabilities/SkillsSection";
 import SkillForm, { blankSkillEditor, validateSkillEditor, type SkillEditorState } from "./capabilities/SkillForm";
 import { useSkillOrigins } from "./capabilities/useSkillOrigins";
+import { useInstalledAgentTools } from "./agent-cli-updates/useInstalledAgentTools";
 
 interface Props {
   workspaceCwd: string | null;
@@ -58,6 +60,9 @@ type LeaveAction = { kind: "close" } | { kind: "back" } | { kind: "tab"; tab: Ca
 // reads are not cached, so reopening still observes external config changes.
 let assetsInFlight: { key: string; promise: Promise<AgentAssetInventory> } | null = null;
 let builtinsInFlight: Promise<SparkBuiltinMcpStatus[]> | null = null;
+// The agents found last time. A reopened dialog starts from them, and a lookup
+// that fails later cannot bring back the columns of agents that are missing.
+let lastInstalled: readonly CliRuntime[] | null = null;
 let targetsInFlight: { key: string; promise: Promise<AgentMcpTarget[]> } | null = null;
 
 function requestAssets(cwd: string | null): Promise<AgentAssetInventory> {
@@ -122,6 +127,10 @@ export default function AgentCapabilitiesDialog({
   const [builtins, setBuiltins] = useState<SparkBuiltinMcpStatus[] | null>(null);
   const [builtinsError, setBuiltinsError] = useState<string | null>(null);
   const [targets, setTargets] = useState<AgentMcpTarget[]>([]);
+  const installed = useInstalledAgentTools(true);
+  if (installed?.length) lastInstalled = installed;
+  const columnsKey = runtimeColumns(lastInstalled ?? installed)?.join() ?? null;
+  const columns = useMemo(() => (columnsKey === null ? null : columnsKey.split(",") as CliRuntime[]), [columnsKey]);
   // One key per in-flight file action: `${sessionKey}` while a row is being
   // removed, `${sessionKey}:${runtime}` while it is copied to a runtime, and
   // `${builtinId}:${runtime}` for the built-in install controls. A set, so two
@@ -180,9 +189,11 @@ export default function AgentCapabilitiesDialog({
     refreshAssets();
   }, [refreshAssets]);
 
+  // Read again when an agent appears: the switch in its new column would
+  // otherwise keep the "unavailable" from before it was installed.
   useEffect(() => {
     refreshBuiltins();
-  }, [refreshBuiltins]);
+  }, [refreshBuiltins, columnsKey]);
 
   useEffect(() => {
     void requestTargets(workspaceCwd)
@@ -844,6 +855,7 @@ export default function AgentCapabilitiesDialog({
                   loading={assets === null && assetsError === null}
                   loadError={assets === null ? assetsError : null}
                   onRetry={refreshAssets}
+                  columns={columns}
                   groups={visibleMcp}
                   totalGroups={mcpGroups.length}
                   filteredTotal={filteredMcp.length}
@@ -881,6 +893,7 @@ export default function AgentCapabilitiesDialog({
                   loading={assets === null && assetsError === null}
                   loadError={assets === null ? assetsError : null}
                   onRetry={refreshAssets}
+                  columns={columns}
                   groups={visibleSkills}
                   totalGroups={skillGroups.length}
                   filteredTotal={filteredSkills.length}

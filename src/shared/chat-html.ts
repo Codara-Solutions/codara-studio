@@ -471,7 +471,7 @@ function bootstrapMarkup(markup: string, theme: VisualTheme): string {
   ].join("");
 }
 
-// Blank inert content without shifting offsets so it cannot receive the bootstrap.
+// Blank inert content, so a tag named in it does not count as one of the page's own.
 const blankNonMarkup = (html: string) => {
   const scan = html.replace(
     /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)\b[\s\S]*?(?:<\/\1\s*>|$)|<plaintext\b[\s\S]*$/gi,
@@ -498,24 +498,14 @@ const blankNonMarkup = (html: string) => {
   return parts.join("");
 };
 
+/**
+ * Always the very start of the document, before anything the page wrote: a script that ran ahead
+ * of the guard could keep what the guard removes. The parser merges the page's own `<html>` tag
+ * into this one and ignores its doctype and `<head>` tag, so what follows is read as before.
+ */
 export function injectVisualBootstrap(html: string, theme: VisualTheme): string {
-  const scan = blankNonMarkup(html);
-  const markup = bootstrapMarkup(scan, theme);
-  const headOpen = /<head(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
-  if (headOpen) {
-    const at = headOpen.index + headOpen[0].length;
-    return html.slice(0, at) + markup + html.slice(at);
-  }
-  const htmlOpen = /<html(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
-  if (htmlOpen) {
-    const at = htmlOpen.index + htmlOpen[0].length;
-    return `${html.slice(0, at)}<head>${markup}</head>${html.slice(at)}`;
-  }
-  const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
-  if (doctype) {
-    const at = doctype[0].length;
-    return `${html.slice(0, at)}<head>${markup}</head>${html.slice(at)}`;
-  }
-  return `<!doctype html><head>${markup}</head>${html}`;
+  // A byte order mark that is no longer first would count as body text.
+  const page = html.replace(/^\uFEFF/, "");
+  return `<!doctype html><head>${bootstrapMarkup(blankNonMarkup(page), theme)}${page}`;
 }
 

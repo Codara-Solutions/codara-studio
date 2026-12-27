@@ -73,6 +73,20 @@ const result = await viteBuild({
 });
 
 const outputs = Array.isArray(result) ? result : [result];
+const styles = outputs.flatMap((output) => output.output)
+  .filter((item) => item.type === "asset" && item.fileName.endsWith(".css"))
+  .map((item) => String(item.source)).join("\n");
+const faces = styles.match(/@font-face\s*\{[^}]+\}/g) ?? [];
+for (const [family, weights] of [["Inter", [400, 500, 600, 700]], ["JetBrains Mono", [400, 500, 700, 800]]]) {
+  for (const weight of weights) {
+    const variants = faces.filter((face) => face.includes(family) && face.includes("font-weight:" + weight));
+    assert(variants.length > 0, `${family} ${weight} missing`);
+    for (const face of variants) {
+      assert.match(face, /format\(["']?woff2["']?\)/);
+      assert.doesNotMatch(face, /format\(["']?woff["']?\)/);
+    }
+  }
+}
 const chunks = outputs.flatMap((output) => output.output).filter((item) => item.type === "chunk");
 assert(chunks.length > 0, "renderer analysis build must emit JavaScript chunks");
 

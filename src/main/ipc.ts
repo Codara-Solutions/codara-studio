@@ -87,7 +87,6 @@ import { codaraHome } from "./codara-home";
 import type { MoneyRate } from "@shared/money";
 import { logMain } from "./file-log";
 import { isTrustedOnSender, requireTrustedSender } from "./main-window-trust";
-import { detectAgentRuntimes } from "./agent-runtimes";
 import { getPreferenceCached, loadPreferences, onPreferenceChange, setPreference } from "./preferences-store";
 import { openInSystemBrowser, openLinkFromApp } from "./open-link";
 import * as pty from "./pty-manager";
@@ -1164,10 +1163,10 @@ export function registerIpc(): void {
     const { installPiRuntimeForWindow } = await getPiSubscriptionAuth();
     return installPiRuntimeForWindow(event.sender);
   });
-  handle("pi-subscriptions:usage", async (_event, input?: { force?: unknown }) => {
+  handle("pi-subscriptions:usage", async (_event, input?: { force?: unknown; retryFailed?: unknown }) => {
     await unifiedAccountsReady();
     const { inspectPiSubscriptionUsage } = await import("./orchestration/pi-subscription-usage");
-    const overview = await inspectPiSubscriptionUsage(input?.force === true);
+    const overview = await inspectPiSubscriptionUsage(input?.force === true, input?.retryFailed === true);
     if (getPreferenceCached("usageForecast") === true) {
       void import("./usage-forecast")
         .then(({ recordUsageReadings }) => recordUsageReadings(overview))
@@ -1448,24 +1447,7 @@ export function registerIpc(): void {
     return result.filePaths[0];
   });
   handle("omp:models", async () => (await import("./orchestration/omp-models")).listOmpModels());
-  handle("agents:builtins", async () => {
-    const [{ getSparkBuiltinStatus }, runtimes, { resolveBinary }] = await Promise.all([
-      mcpInstaller,
-      detectAgentRuntimes(false),
-      import("./binary-resolver"),
-    ]);
-    const [pi, omp, agy] = await Promise.all([resolveBinary("pi"), resolveBinary("omp"), resolveBinary("agy")]);
-    const isAvailable = (kind: "claude" | "codex" | "grok") =>
-      runtimes.some((r) => r.kind === kind && r.installed);
-    return getSparkBuiltinStatus({
-      claudeRuntimeAvailable: isAvailable("claude"),
-      codexRuntimeAvailable: isAvailable("codex"),
-      grokRuntimeAvailable: isAvailable("grok"),
-      piRuntimeAvailable: Boolean(pi),
-      ompRuntimeAvailable: Boolean(omp),
-      antigravityRuntimeAvailable: Boolean(agy),
-    });
-  });
+  handle("agents:builtins", async () => (await import("./builtin-mcp-status")).readBuiltinMcpStatus());
   handle(
     "agents:installBuiltin",
     async (_e, input: { id: SparkBuiltinMcpId; runtime: SparkBuiltinRuntime }) =>

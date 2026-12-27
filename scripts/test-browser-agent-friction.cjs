@@ -238,6 +238,18 @@ async function main() {
   await assert.rejects(call("snapshot", { ...caller, tabId: "tab-new-1" }), /^Error: Browser tab tab-new-1 is closed\./);
   console.log("close reports closed only for tabs the caller saw");
 
+  r.setOpenPreviewTabFn((url, runId, workspaceId) => {
+    const handle = fakeTab(url, "Loading").handle;
+    handle.isReady = () => false;
+    r.registerPreviewTab({ id: "phone-tab", workspaceId, url, runId, handle });
+    return "phone-tab";
+  });
+  const slow = await call("navigate", { workspaceId: "ws", url: "https://example.test/", fresh: true, returnWhileLoading: true });
+  assert.equal(slow.tabId, "phone-tab");
+  assert.equal(slow.loading, true);
+  assert.equal(slow.url, "https://example.test/");
+  r.unregisterPreviewTab(slow.tabId);
+
   // A window that is still starting has no tab opener yet: the call waits for it.
   r.setOpenPreviewTabFn(null);
   setTimeout(() => r.setOpenPreviewTabFn((url, runId, workspaceId) => {

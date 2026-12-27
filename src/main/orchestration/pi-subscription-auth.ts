@@ -283,8 +283,8 @@ function send(owner: PiSubscriptionAuthOwner, event: PiSubscriptionAuthEvent): v
 // flow. The title-bar usage pills poll on a slow interval and hide anything
 // that is not status "ok", so without this push a reconnected subscription
 // stayed invisible until the next poll or an app restart.
-function broadcastSubscriptionsChanged(provider: PiSubscriptionProvider): void {
-  const event: PiSubscriptionAuthEvent = { type: "changed", provider };
+function broadcastSubscriptionsChanged(provider: PiSubscriptionProvider, signedIn = false): void {
+  const event: PiSubscriptionAuthEvent = { type: "changed", provider, ...(signedIn ? { signedIn } : {}) };
   for (const window of BrowserWindow.getAllWindows()) {
     if (!window.isDestroyed()) window.webContents.send("pi-subscriptions:event", event);
   }
@@ -675,7 +675,7 @@ async function persistCredential(
   invalidatePiSubscriptionUsageCache();
   const { invalidatePiModelCatalogCache } = await import("./pi-model-catalog");
   invalidatePiModelCatalogCache();
-  broadcastSubscriptionsChanged(flow.provider);
+  broadcastSubscriptionsChanged(flow.provider, true);
   return target.profile.id;
 }
 
