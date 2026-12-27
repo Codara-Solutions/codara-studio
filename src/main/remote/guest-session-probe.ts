@@ -194,6 +194,8 @@ def mask(text, limit):
     return text
 
 def clean(text):
+    if text.isprintable() and "  " not in text:
+        return text.strip()
     text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]", " ", text)
     return re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]+", " ", text)).strip()
 
@@ -325,7 +327,12 @@ def read(kind, sid, paths, tail, each, every=False):
         return None
     return one_line(mask(name or "", 4000)) or first or fallback
 
+# Python 3.6 guests can still use the Unicode path for every message.
+is_ascii = getattr(str, "isascii", lambda text: False)
+
 def fold(text):
+    if is_ascii(text):
+        return text.lower()
     return "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c)).lower()
 
 def excerpt(text, term):

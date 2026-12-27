@@ -484,6 +484,8 @@ grp.getgrgid = lambda gid: types.SimpleNamespace(gr_name="${group}", gr_mem=${JS
     assert.ok(!(await search("word"))[0].title.includes("Zq7"), "a title is masked before it is cut");
     pi(uuid(311), project, said("user", "<user_query>\nTagged wombat\n</user_query>"));
     assert.equal((await search("wombat"))[0].title, "Tagged wombat");
+    pi(uuid(312), project, said("user", "  Mixed   CASE\tand\u0007café  "));
+    assert.equal((await search("mixed case AND cafe"))[0].title, "Mixed CASE and café");
     console.log("ok: credentials are masked before a title or snippet is cut");
 
     // Keep the resume target before a large, unrelated transcript can use
@@ -492,7 +494,9 @@ grp.getgrgid = lambda gid: types.SimpleNamespace(gr_name="${group}", gr_mem=${JS
     assert.equal(older?.agent, "codex", "the old Codex session is searchable before crowding");
     const filler = said("assistant", "y".repeat(1024 * 1024));
     pi(uuid(320), project, said("user", "Huge transcript"), ...Array(70).fill(filler), said("user", "Final platypus"));
-    const huge = await value(guest.list("ws-1", "platypus", 0));
+    const started = performance.now();
+    const huge = await value(guest.list("ws-1", "PLATYPUS", 0));
+    console.log("70 MiB guest search took", Math.round(performance.now() - started), "ms");
     assert.deepEqual([huge.rows.map((row) => row.title), huge.partial], [["Huge transcript"], true], "the end of a huge transcript is searched");
 
     for (let i = 0; i < 1501; i++) rollout(uuid(10_000 + i), 0, { cwd: other });
