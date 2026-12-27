@@ -521,6 +521,41 @@ async function main() {
     assert.deepEqual(Object.keys(readJson(file).projects), [at("repo-wt")]);
   });
 
+  await check("a launch that cannot ask reads trust as Claude Code does, and takes any doubt as a no", async () => {
+    const home = liveHome("reads");
+    const file = path.join(home.configDir, ".claude.json");
+    const env = { CLAUDE_CONFIG_DIR: home.configDir };
+    const trusts = async (cwd, records, extra = {}) => {
+      writeJson(file, { projects: Object.fromEntries(records.map((one) => [one, { hasTrustDialogAccepted: true }])) });
+      return trust.isClaudeFolderTrusted(cwd, { ...env, ...extra });
+    };
+    // A folder that ships a .git file naming the trusted repository's worktree.
+    fs.mkdirSync(at("liar"));
+    fs.copyFileSync(at("repo-wt", ".git"), at("liar", ".git"));
+    fs.mkdirSync(at("liar2", "sub"), { recursive: true });
+    fs.writeFileSync(at("liar2", ".git"), `gitdir: ${at("repo", ".git")}\n`);
+    for (const [cwd, records, expected] of [
+      [at("repo"), [], false], [at("repo"), [at("repo")], true], [at("repo", "sub"), [at("repo")], true],
+      [at("link", "repo"), [at("repo")], true], [at("repo"), [at("link", "repo")], false],
+      [at("repo-wt"), [at("repo")], true], [at("repo-wt"), [at("repo-wt")], true], [at("repo"), [at("repo-wt")], false],
+      [at("repo", "vendor", "evil"), [at("repo")], false], [at("repo", "libs", "lib"), [at("repo")], false],
+      [at("repo"), [at()], false], [at("plain", "deep"), [at("plain")], true], [at("plain"), [at("plain", "deep")], false],
+      [at("liar"), [at("repo")], false], [at("liar2", "sub"), [at("repo")], false], [at("gone"), [at()], false],
+    ]) {
+      assert.equal(await trusts(cwd, records), expected, `${cwd} with ${records}`);
+    }
+    assert.equal(await trusts(at("repo"), [at("repo")], { CLAUDE_CODE_IGNORE_PERSISTED_TRUST: "1" }), false);
+    for (const text of ["{", "[]", "{}", JSON.stringify({ projects: [] }), JSON.stringify({ projects: { [at("repo")]: { hasTrustDialogAccepted: "true" } } })]) {
+      fs.writeFileSync(file, text);
+      assert.equal(await trust.isClaudeFolderTrusted(at("repo"), env), false, text);
+    }
+    // The System login keeps its record beside the home folder's .claude.
+    writeJson(path.join(process.env.HOME, ".claude.json"), { projects: { [at("repo")]: { hasTrustDialogAccepted: true } } });
+    assert.equal(await trust.isClaudeFolderTrusted(at("repo"), { HOME: process.env.HOME, USERPROFILE: process.env.HOME }), true);
+    fs.rmSync(path.join(process.env.HOME, ".claude.json"));
+    assert.equal(await trust.isClaudeFolderTrusted(at("repo"), { HOME: process.env.HOME, USERPROFILE: process.env.HOME }), false);
+  });
+
   await check("a pane's startup command is a Claude launch only when its program is claude", async () => {
     for (const command of [
       "claude --dangerously-skip-permissions",
