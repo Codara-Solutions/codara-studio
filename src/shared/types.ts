@@ -1415,8 +1415,12 @@ export interface AppPreferences {
   // Keep the computer out of idle sleep (src/main/keep-awake/): "agents"
   // (default) only while a terminal agent, Cora run, automation or worker is
   // working, "always" while Codara is open, "off" never. The display may
-  // still sleep in every mode. src/shared/keep-awake.ts owns the policy.
+  // still sleep in every mode unless keepAwakeScreenOn is on.
+  // src/shared/keep-awake.ts owns the policy.
   keepAwakeMode?: "off" | "agents" | "always";
+  // Opt-in: while Codara holds the computer awake, the screen stays on too.
+  // It adds to the mode and never holds anything by itself.
+  keepAwakeScreenOn?: boolean;
   // Opt-in, Linux laptops only: while Codara holds the computer awake, a
   // closed lid does not suspend it either (a systemd-inhibit lock, no power
   // settings change). Ignored where it cannot work; the UI hides it there.
@@ -1728,6 +1732,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   claudeFollowsActiveAccount: true,
   claudeSkipAccountPrompt: true,
   keepAwakeMode: "agents",
+  keepAwakeScreenOn: false,
   keepAwakeLidClosed: false,
   keepAgentsInYourChrome: true,
   usageForecast: true,

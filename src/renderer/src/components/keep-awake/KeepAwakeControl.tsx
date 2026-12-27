@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  KEEP_AWAKE_DISPLAY_NOTE,
   KEEP_AWAKE_MODE_OPTIONS,
+  keepAwakeDisplayNote,
   keepAwakeIndicatorLabel,
   keepAwakeLidHint,
+  keepAwakeScreenHint,
   keepAwakeSummary,
   type KeepAwakeMode,
   type KeepAwakeStatus,
@@ -14,8 +15,8 @@ import "./keep-awake.css";
 
 // The keep-awake control beside the status bar's system meters. The cup says
 // at a glance whether Codara is holding the computer awake right now (lit,
-// with steam) or not; a click opens the three modes and, on a Linux laptop,
-// the lid option.
+// with steam) or not; a click opens the three modes, the screen option
+// and, on a Linux laptop, the lid option.
 
 type AppRegionStyle = React.CSSProperties & {
   WebkitAppRegion?: "drag" | "no-drag";
@@ -55,16 +56,54 @@ export function KeepAwakeGlyph({ state, size = 13 }: { state: IndicatorState; si
 
 const POPOVER_WIDTH = 284;
 
+/** An extra on top of the mode. `children` is the hint under the label. */
+function PopoverSwitch({
+  name,
+  label,
+  on,
+  onChange,
+  children,
+}: {
+  name: "screen" | "lid";
+  label: string;
+  on: boolean;
+  onChange: (on: boolean) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      className="spark-menu-item keep-awake-switch"
+      data-keep-awake-switch={name}
+      onClick={() => onChange(!on)}
+    >
+      {/* The Settings switch track (.st-switch in styles.css), so an off
+          switch reads the same everywhere: grey with a white knob. */}
+      <span className={`st-switch keep-awake-switch__track${on ? " is-on" : ""}`} aria-hidden>
+        <span className="st-switch__knob" />
+      </span>
+      <span className="keep-awake-option__text">
+        <span className="keep-awake-option__label">{label}</span>
+        {children}
+      </span>
+    </button>
+  );
+}
+
 function KeepAwakePopover({
   anchor,
   status,
   onMode,
+  onScreen,
   onLid,
   onClose,
 }: {
   anchor: DOMRect;
   status: KeepAwakeStatus;
   onMode: (mode: KeepAwakeMode) => void;
+  onScreen: (on: boolean) => void;
   onLid: (on: boolean) => void;
   onClose: (restoreFocus: boolean) => void;
 }) {
@@ -170,33 +209,21 @@ function KeepAwakePopover({
           );
         })}
       </div>
+      <PopoverSwitch name="screen" label="Keep the screen on" on={status.screen.enabled} onChange={onScreen}>
+        <span className="keep-awake-option__hint">{keepAwakeScreenHint(status.screen)}</span>
+      </PopoverSwitch>
       {lid.supported ? (
-        <button
-          type="button"
-          role="switch"
-          aria-checked={lid.enabled}
-          className="spark-menu-item keep-awake-lid"
-          data-keep-awake-lid
-          onClick={() => onLid(!lid.enabled)}
-        >
-          {/* The Settings switch track (.st-switch in styles.css), so an off
-              switch reads the same everywhere: grey with a white knob. */}
-          <span className={`st-switch keep-awake-lid__track${lid.enabled ? " is-on" : ""}`} aria-hidden>
-            <span className="st-switch__knob" />
+        <PopoverSwitch name="lid" label="Also with the lid closed" on={lid.enabled} onChange={onLid}>
+          <span
+            className="keep-awake-option__hint"
+            data-keep-awake-lid-paused={lid.enabled && lid.pausedForBattery ? "battery" : undefined}
+          >
+            {keepAwakeLidHint(lid)}
           </span>
-          <span className="keep-awake-option__text">
-            <span className="keep-awake-option__label">Also with the lid closed</span>
-            <span
-              className="keep-awake-option__hint"
-              data-keep-awake-lid-paused={lid.enabled && lid.pausedForBattery ? "battery" : undefined}
-            >
-              {keepAwakeLidHint(lid)}
-            </span>
-          </span>
-        </button>
+        </PopoverSwitch>
       ) : null}
       <div className="keep-awake-popover__foot">
-        <span className="keep-awake-popover__note">{KEEP_AWAKE_DISPLAY_NOTE}</span>
+        <span className="keep-awake-popover__note">{keepAwakeDisplayNote(status.screen)}</span>
         <button
           type="button"
           className="keep-awake-popover__link"
@@ -213,7 +240,7 @@ function KeepAwakePopover({
 }
 
 export default function KeepAwakeControl() {
-  const { status, setMode, setLidClosed, refresh } = useKeepAwake();
+  const { status, setMode, setScreenOn, setLidClosed, refresh } = useKeepAwake();
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -278,6 +305,7 @@ export default function KeepAwakeControl() {
           anchor={anchor}
           status={status}
           onMode={setMode}
+          onScreen={setScreenOn}
           onLid={setLidClosed}
           onClose={close}
         />

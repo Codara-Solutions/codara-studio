@@ -7,7 +7,7 @@ import type { AppPreferences } from "./types";
 //
 // Every mode asks the OS to stay out of idle sleep only. The display may
 // still turn off and the screen may still lock: agents need the machine, not
-// the screen.
+// the screen. keepAwakeScreenOn adds the screen for as long as the mode holds.
 
 export type KeepAwakeMode = NonNullable<AppPreferences["keepAwakeMode"]>;
 
@@ -39,6 +39,15 @@ export const NO_KEEP_AWAKE_ACTIVITY: KeepAwakeActivity = Object.freeze({
   automations: 0,
   workers: 0,
 });
+
+export interface KeepAwakeScreenStatus {
+  /** The user's choice (keepAwakeScreenOn). */
+  enabled: boolean;
+  /** The screen is held on right now. */
+  active: boolean;
+  /** Set when the OS refused to hold the screen; the computer may still be held. */
+  error: string | null;
+}
 
 export interface KeepAwakeLidStatus {
   /**
@@ -97,6 +106,7 @@ export interface KeepAwakeStatus {
   /** Codara holds the computer out of sleep right now. */
   holding: boolean;
   activity: KeepAwakeActivity;
+  screen: KeepAwakeScreenStatus;
   lid: KeepAwakeLidStatus;
   /** Set when the OS refused the hold. */
   error: string | null;
@@ -174,6 +184,21 @@ export function keepAwakeIndicatorLabel(status: KeepAwakeStatus | null): string 
 }
 
 export const KEEP_AWAKE_DISPLAY_NOTE = "The screen can still turn off and lock.";
+
+export const KEEP_AWAKE_SCREEN_ON_NOTE =
+  "While Codara keeps this computer awake, the screen stays on and does not lock by itself. You can still lock it or close the lid.";
+
+/** What happens to the screen under this status. A refused hold promises nothing. */
+export function keepAwakeDisplayNote(screen: KeepAwakeScreenStatus | null | undefined): string {
+  return screen?.enabled && !screen.error ? KEEP_AWAKE_SCREEN_ON_NOTE : KEEP_AWAKE_DISPLAY_NOTE;
+}
+
+export const KEEP_AWAKE_SCREEN_HINT = "Only while Codara keeps this computer awake. Uses more power.";
+
+/** The screen row's hint for this status: the failure first, when there is one. */
+export function keepAwakeScreenHint(screen: KeepAwakeScreenStatus): string {
+  return screen.enabled && screen.error ? screen.error : KEEP_AWAKE_SCREEN_HINT;
+}
 
 export const KEEP_AWAKE_LID_HINT = `Closing the lid does not suspend this laptop while Codara keeps it awake. On battery it keeps draining, until ${LID_BATTERY_RELEASE_AT}% is left.`;
 

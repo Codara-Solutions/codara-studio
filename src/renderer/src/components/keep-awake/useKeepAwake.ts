@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { KeepAwakeMode, KeepAwakeStatus } from "@shared/keep-awake";
 import { recordFeatureUse } from "../feature-tips/feature-usage";
 
-// The live keep-awake status from main, plus the two writes the UI makes.
+// The live keep-awake status from main, plus the writes the UI makes.
 // The writes go through preferences like every other setting; main reacts to
 // the change and pushes the new status back, which replaces the optimistic
 // one set here.
@@ -10,6 +10,7 @@ import { recordFeatureUse } from "../feature-tips/feature-usage";
 export interface UseKeepAwakeResult {
   status: KeepAwakeStatus | null;
   setMode: (mode: KeepAwakeMode) => void;
+  setScreenOn: (on: boolean) => void;
   setLidClosed: (on: boolean) => void;
   refresh: () => void;
 }
@@ -50,10 +51,15 @@ export function useKeepAwake(): UseKeepAwakeResult {
     void window.spark.preferences.set("keepAwakeMode", mode).catch(() => undefined);
   }, []);
 
+  const setScreenOn = useCallback((on: boolean) => {
+    setStatus((current) => (current ? { ...current, screen: { ...current.screen, enabled: on } } : current));
+    void window.spark.preferences.set("keepAwakeScreenOn", on).catch(() => undefined);
+  }, []);
+
   const setLidClosed = useCallback((on: boolean) => {
     setStatus((current) => (current ? { ...current, lid: { ...current.lid, enabled: on } } : current));
     void window.spark.preferences.set("keepAwakeLidClosed", on).catch(() => undefined);
   }, []);
 
-  return { status, setMode, setLidClosed, refresh };
+  return { status, setMode, setScreenOn, setLidClosed, refresh };
 }

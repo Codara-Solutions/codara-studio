@@ -431,14 +431,25 @@ and the popover say what is working right now. The cup and the popover work
 from the keyboard: Tab to the cup, Enter to open, the arrow keys to choose a
 mode, Escape to close.
 
-Only idle sleep is held off. The screen can still turn off and lock, and you
-can still put the computer to sleep yourself. Codara asks the system through
+Only idle sleep is held off. Unless **Keep the screen on** is on, the screen
+can still turn off and lock, and you can always put the computer to sleep
+yourself. Codara asks the system through
 Electron's `powerSaveBlocker` (`prevent-app-suspension`): an idle sleep
 assertion on macOS, a power request on Windows (`powercfg /requests` lists
 it), a sleep inhibitor on Linux. The hold belongs to the Codara process, so it ends when Codara
 quits or crashes; Codara also drops it as it quits. After the computer wakes
 from a sleep it could not prevent (a closed lid, a critical battery), Codara
 takes the hold again.
+
+**Keep the screen on** (off by default), in the popover and in Settings,
+adds the screen to that hold. While Codara holds the computer awake, the
+screen stays on and does not lock by itself; you can still lock it or close
+the lid, and a lock rule set by your organization may still apply. It never
+holds anything alone: with While agents work the screen can turn off again
+once the last agent finishes, and with Off it does nothing. Codara asks for it
+with a second `powerSaveBlocker` (`prevent-display-sleep`) on top of the first, so
+if the system refuses it the computer still stays awake and the popover and
+Settings say the screen is not held. A lit screen uses more power.
 
 **Keep awake with the lid closed** (off by default) appears only on a Linux
 laptop running systemd, the one place a closed lid can be held without admin

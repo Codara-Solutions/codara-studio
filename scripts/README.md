@@ -571,8 +571,8 @@ flags `u` and `v`, astral characters, accented group names, `\c`, `\x` and
 named, where a click on it goes, each resource's rows and top processes,
 formatting and the minute of chart history),
 `test-keep-awake` (keeping the computer awake
-while agents work, `src/main/keep-awake/`: the modes, one OS hold kept in step,
-the Linux lid helper and its backoff, that the helper dies with a killed
+while agents work, `src/main/keep-awake/`: the modes, the OS holds kept in step,
+the screen hold on top of the awake hold, the Linux lid helper and its backoff, that the helper dies with a killed
 parent, where the lid option is offered, what counts as work, the
 preferences and the quit release).
 

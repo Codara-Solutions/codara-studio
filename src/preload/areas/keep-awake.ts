@@ -1,7 +1,8 @@
-// window.spark.keepAwake: the renderer side of src/main/keep-awake/. The mode
-// and the lid option are ordinary preferences (keepAwakeMode,
-// keepAwakeLidClosed) written through window.spark.preferences; this area
-// only reads what main is doing about them.
+// window.spark.keepAwake: the renderer side of src/main/keep-awake/. The mode,
+// the screen option and the lid option are ordinary preferences
+// (keepAwakeMode, keepAwakeScreenOn, keepAwakeLidClosed) written through
+// window.spark.preferences; this area only reads what main is doing about
+// them.
 
 import { ipcRenderer } from "electron";
 

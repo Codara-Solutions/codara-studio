@@ -1,10 +1,11 @@
 import {
   DEFAULT_KEEP_AWAKE_MODE,
-  KEEP_AWAKE_DISPLAY_NOTE,
   KEEP_AWAKE_LID_HINT,
   KEEP_AWAKE_LID_SUSPEND_NOTE,
   KEEP_AWAKE_MODE_OPTIONS,
+  keepAwakeDisplayNote,
   keepAwakeLidBatteryNote,
+  keepAwakeScreenHint,
   keepAwakeSummary,
   type KeepAwakeMode,
 } from "@shared/keep-awake";
@@ -22,13 +23,13 @@ import { useKeepAwake } from "./useKeepAwake";
 // lid row exists only where main says a closed lid can be held awake.
 
 export default function KeepAwakeSettings() {
-  const { status, setMode, setLidClosed } = useKeepAwake();
+  const { status, setMode, setScreenOn, setLidClosed } = useKeepAwake();
   const mode: KeepAwakeMode = status?.mode ?? DEFAULT_KEEP_AWAKE_MODE;
   const selected = KEEP_AWAKE_MODE_OPTIONS.find((option) => option.value === mode);
   return (
     <SettingsSection
       title="Sleep"
-      description={`Long agent runs stop when the computer goes to sleep. Codara can keep it awake while they work. ${KEEP_AWAKE_DISPLAY_NOTE}`}
+      description={`Long agent runs stop when the computer goes to sleep. Codara can keep it awake while they work. ${keepAwakeDisplayNote(status?.screen)}`}
     >
       <SettingRow
         title="Keep awake"
@@ -50,6 +51,14 @@ export default function KeepAwakeSettings() {
           </div>
         ) : null}
       </SettingRow>
+      {status ? (
+        <ToggleRow
+          title="Keep the screen on"
+          desc={keepAwakeScreenHint(status.screen)}
+          checked={status.screen.enabled}
+          onChange={setScreenOn}
+        />
+      ) : null}
       {status?.lid.supported ? (
         <ToggleRow
           title="Keep awake with the lid closed"
