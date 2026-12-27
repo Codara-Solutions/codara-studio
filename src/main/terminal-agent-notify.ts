@@ -1435,10 +1435,10 @@ export function codexRewindScreen(paneId: string): CodexTerminalScreen | null {
   return dimensions && w.codexScreen.matchesSize(dimensions.cols, dimensions.rows) ? w.codexScreen : null;
 }
 
-/** Chat has verified that Codex emptied the prompt it restored. */
-export function noteCodexRewindTransferred(paneId: string): void {
+/** Chat has verified on screen that the prompt it filled or restored is empty again. */
+export function noteComposerEmptied(paneId: string): void {
   const w = watchers.get(paneId);
-  if (w?.runtime === "codex") w.lastComposerClearAt = w.lastComposerEditAt;
+  if (w) w.lastComposerClearAt = w.lastComposerEditAt;
 }
 
 const AGENT_PROMPTS_KEPT = 8;

@@ -196,6 +196,52 @@ async function main() {
     await page.evaluate(reply => { window.reply = reply; }, live("pi-session", 2, [...hello, said("assistant", "recovered")]));
     await page.getByText("recovered").waitFor();
 
+    // A menu left open in the CLI is closed from Chat, with the draft kept.
+    const menuOpen = { ...live("menu", 1, hello), refusal: "A menu is open in Terminal.", menu: true };
+    await call("mount", { paneId: "menu" }, menuOpen);
+    await page.getByText("A menu is open in Terminal.").waitFor();
+    await composer.fill("my draft");
+    assert.ok(await send.isDisabled());
+    await page.evaluate(() => { window.lastAction = null; });
+    if (process.env.PANE_CHAT_SHOTS) await page.screenshot({ path: path.join(process.env.PANE_CHAT_SHOTS, "menu.png") });
+    await page.evaluate(reply => {
+      window.spark.paneChat.act = async action => { window.lastAction = action; window.reply = reply; return null; };
+    }, live("menu", 1, hello));
+    await page.getByRole("button", { name: "Close menu" }).click();
+    await page.waitForFunction(() => document.querySelector('button[aria-label="Send message"]:enabled'));
+    assert.equal(await page.evaluate(() => window.lastAction.kind), "close-menu");
+    assert.equal(await composer.inputValue(), "my draft");
+    assert.equal(await page.getByRole("button", { name: "Close menu" }).count(), 0);
+
+    // Images that did not attach stay in the draft.
+    await page.evaluate(() => {
+      window.spark.paneChat.act = async action => { window.lastAction = action; return "The images didn’t attach, so nothing was sent."; };
+    });
+    await page.locator('input[type="file"]').first().setInputFiles({ name: "a.png", mimeType: "image/png", buffer: Buffer.from("fake") });
+    await page.getByRole("button", { name: /Remove/ }).waitFor();
+    await send.click();
+    await page.getByText("The images didn’t attach").waitFor();
+    assert.equal(await page.evaluate(() => window.lastAction.images.length), 1);
+    assert.equal(await composer.inputValue(), "my draft [Image #1]");
+    assert.equal(await page.getByRole("button", { name: /Remove/ }).count(), 1);
+
+    // Codex's fast mode has nothing to finish in Terminal, so Chat stays open.
+    await call("mount", { paneId: "fast", runtime: "codex" }, live("fast", 1, hello));
+    await page.evaluate(() => {
+      window.lastAction = null;
+      window.fast = false;
+      window.spark.paneChat.toggleFast = async () => ({ fast: window.fast = !window.fast, refusal: null });
+    });
+    await composer.fill("/fast");
+    await page.getByText("Turn fast mode on or off").waitFor();
+    await composer.press("Enter");
+    await page.getByText("Fast mode is on.").waitFor();
+    if (process.env.PANE_CHAT_SHOTS) await page.screenshot({ path: path.join(process.env.PANE_CHAT_SHOTS, "fast.png") });
+    assert.equal(await composer.inputValue(), "");
+    assert.equal(await page.evaluate(() => window.lastAction), null);
+    assert.ok(await composer.isVisible());
+    await page.evaluate(() => { window.spark.paneChat.act = window.originalAct; });
+
     const long = Array.from({ length: 20 }, (_, i) => said(i % 2 ? "assistant" : "user", "Message " + i + "\n\nmore\n\nmore"));
     await call("mount", { paneId: "reader" }, live("old", 1, long));
     await page.getByText("Message 19").waitFor();

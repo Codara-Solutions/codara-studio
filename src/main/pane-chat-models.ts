@@ -1,7 +1,8 @@
-import type { PaneChatModel, PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
+import type { PaneChatFast, PaneChatModel, PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
 import { bracketedPaste } from "@shared/terminal-text";
-import { codexComposerBox, readComposer } from "./agent-composer-screen";
-import { CodexTerminalScreen } from "./codex-terminal-screen";
+import { codexComposerBox, readComposer, rowText } from "./agent-composer-screen";
+import type { CodexTerminalScreen } from "./codex-terminal-screen";
+import { composerContent, nativeMenuOpen, openPaneScreen, paneFrame, waitForScreen, type ScreenRuntime } from "./pane-chat-screen";
 import * as pty from "./pty-manager";
 import { codexRewindScreen } from "./terminal-agent-notify";
 
@@ -17,14 +18,19 @@ type Menu = {
   above?: boolean;
   below?: boolean;
 };
-type Idle = { kind: "idle"; lines: string[]; model?: string; effort?: string };
-type Frame = Menu | Idle;
+type Idle = { kind: "idle"; lines: string[]; model?: string; effort?: string; fast?: boolean };
+/** Claude Code asks again when the conversation is cached for another model. */
+type Confirm = { kind: "confirm"; subject: string };
+type Frame = Menu | Idle | Confirm;
 type Guard = (commit: () => void) => Promise<void>;
 
 // Limit the Chat controls to the standard steps. A change still needs
 // the CLI to highlight the requested level before it can be committed.
 const reasoning = ["low", "medium", "high", "xhigh"];
 const claudeEfforts = [...reasoning, "max"];
+// A loaded machine can take seconds to draw a picker. Giving up early is
+// what used to leave one open behind Chat.
+const FRAME_MS = 6_000;
 const refused = { models: [], refusal: "Check the model and reasoning in Terminal." };
 const stale = { models: [], refusal: "Reopen the model picker. The session or available choices changed." };
 
@@ -81,10 +87,14 @@ function codexMenu(lines: string[]): Menu | null {
   return result;
 }
 
+const claudeFamily = /^(default|opus|sonnet|fable|haiku)(?: \(recommended\))?$/i;
+
 function claudeMenu(lines: string[], cursorY: number): Menu | null {
   if (lines.at(-1) !== "↑/↓ to navigate · s to use this session only · enter to save · esc to cancel") return null;
   const header = lines.lastIndexOf("Select model");
-  if (header < 1 || !/^▔+$/.test(lines[header - 1])) return null;
+  // Claude Code draws its notices (a key hint, an MCP server to sign in to)
+  // over the right end of this rule for several seconds.
+  if (header < 1 || !/^[▔─]{8}/.test(lines[header - 1])) return null;
   const choices: PaneChatModel[] = [];
   let selected = -1;
   let current: string | undefined;
@@ -92,20 +102,28 @@ function claudeMenu(lines: string[], cursorY: number): Menu | null {
   for (let i = header + 1; i < lines.length; i++) {
     const level = /\b(low|medium|high|xhigh|max) effort(?: \(default\))? ←\/→ to adjust$/i.exec(lines[i]);
     if (level) effort = level[1].toLowerCase();
-    const row = /^(❯ )?\d+\. (Default \(recommended\)|Opus|Sonnet|Fable|Haiku)( ✔)? {2,}(.+)$/i.exec(lines[i]);
-    if (!row) {
-      if (/^(?:❯ )?\d+\. /.test(lines[i])) return null;
-      continue;
-    }
-    const id = row[2].split(" ")[0].toLowerCase();
-    const name = /\b((?:Opus|Sonnet|Fable|Haiku) \d+(?:\.\d+)?)\b/i.exec(row[4])?.[1];
-    if (!name || id !== "default" && !name.toLowerCase().startsWith(id + " ")) return null;
+    const row = /^(❯ )?\d+\. (.+?)( ✔)?(?: {2,}(.+))?$/.exec(lines[i]);
+    if (!row) continue;
+    // Beside the families the list holds whatever else is set: a pinned older
+    // version, Opus Plan Mode, a custom or an organization's model.
+    const family = claudeFamily.exec(row[2])?.[1].toLowerCase();
+    const name = family && /\b((?:Opus|Sonnet|Fable|Haiku) \d+(?:\.\d+)?)\b/i.exec(row[4] ?? "")?.[1];
+    const id = family ?? row[2].toLowerCase().replace(/\s+/g, "-");
     if (row[1] && cursorY === i) selected = choices.length;
     if (row[3]) current = id;
-    choices.push({ id, label: id === "default" ? "Default (" + name + ")" : name, efforts: claudeEfforts });
+    choices.push({ id, label: !name ? row[2] : id === "default" ? "Default (" + name + ")" : name, efforts: claudeEfforts });
   }
   const result = menu("models", choices, selected, current);
-  return result && current && effort ? { ...result, effort } : null;
+  if (!result) return null;
+  // A model without reasoning levels draws no effort row.
+  if (!effort) for (const choice of choices) choice.efforts = [];
+  return { ...result, effort };
+}
+
+function claudeConfirm(lines: string[], cursorY: number): Confirm | null {
+  if (lines.at(-1) !== "enter to confirm · esc to cancel" || !lines.includes("Switch model?")) return null;
+  const subject = /^❯ 1\. Yes, switch to (.+)$/.exec(lines[cursorY])?.[1];
+  return subject ? { kind: "confirm", subject } : null;
 }
 
 function piMenu(lines: string[], cursorY: number): Menu | null {
@@ -145,54 +163,49 @@ function parse(view: View, runtime: Runtime): Frame | null {
     if (cursorX !== 2 || cursorY !== box.first || rows[cursorY][0].dim ||
         readComposer(rows, runtime, cols) !== "empty" || lines.includes("Resuming session…")) return null;
     const footer = lines.slice(cursorY + 2);
-    const status = footer.map(line => /^(.+?) (low|medium|high|xhigh|max|ultra)(?: fast)? ·/.exec(line)).find(Boolean);
+    const status = footer.map(line => /^(.+?) (default|none|minimal|low|medium|high|xhigh|max|ultra)( fast)? ·/i.exec(line)).find(Boolean);
     // Codex animates the empty box between the read and the foreground
     // process check. Compare the transcript and footer across that check.
-    return { kind: "idle", lines: [...lines.slice(0, cursorY - 1), ...footer], model: status?.[1], effort: status?.[2] };
+    return { kind: "idle", lines: [...lines.slice(0, cursorY - 1), ...footer], model: status?.[1],
+      effort: status?.[2] === "default" ? undefined : status?.[2], fast: status ? !!status[3] : undefined };
   }
   if (runtime !== "claude") return null;
   if (cursorX === 2 && cursorY >= rows.length - 5 && rule(cursorY - 1) && rule(cursorY + 1) &&
       lines[cursorY].startsWith("❯") && readComposer(rows, runtime, cols) === "empty") {
     return { kind: "idle", lines };
   }
-  return claudeMenu(lines, cursorY);
+  return claudeMenu(lines, cursorY) ?? claudeConfirm(lines, cursorY);
 }
 
-function waitForFrame(
-  screen: CodexTerminalScreen, read: () => Frame | null, expected: (frame: Frame) => boolean,
+async function waitForFrame(
+  screen: CodexTerminalScreen, read: () => Frame | null, expected: (frame: Frame) => boolean, timeout = FRAME_MS,
 ): Promise<Frame> {
-  return new Promise((resolve, reject) => {
-    const finish = (frame?: Frame) => {
-      unsubscribe();
-      clearTimeout(timer);
-      if (frame) resolve(frame);
-      else reject(new Error("Model picker not recognized"));
-    };
-    const check = (closed = false) => {
-      if (closed) return finish();
-      const frame = read();
-      if (frame && expected(frame)) finish(frame);
-    };
-    const timer = setTimeout(() => finish(), 1800);
-    const unsubscribe = screen.onFrame(check);
-    check();
+  const frame = await waitForScreen(screen, timeout, () => {
+    const next = read();
+    return next && expected(next) ? next : null;
   });
+  if (!frame) throw new Error("Model picker not recognized");
+  return frame;
 }
 
-function picker(target: PaneChatModelTarget, screen: CodexTerminalScreen, guard: Guard) {
-  const { runtime, paneId } = target;
+// The transcript above an empty prompt can still repaint (a tip, a logo)
+// between the read and the process check. Only what a key acts on counts.
+function same(a: Frame | null, b: Frame): boolean {
+  return a?.kind === "idle" ? b.kind === "idle" : JSON.stringify(a) === JSON.stringify(b);
+}
+
+function picker(target: PaneChatModelTarget, runtime: ScreenRuntime, screen: CodexTerminalScreen, guard: Guard) {
+  const { paneId } = target;
   function read(): Frame | null {
     if (runtime === "codex" && codexRewindScreen(paneId) !== screen) return null;
-    const size = pty.sessionDimensions(paneId);
-    if (!size || !screen.matchesSize(size.cols, size.rows)) return null;
-    const view = screen.alternateFrame();
+    const view = paneFrame(paneId, runtime, screen);
     const frame = view && parse(view, runtime);
     if (runtime === "codex" && frame?.kind === "idle" && screen.state() !== "idle") return null;
     return frame;
   }
   async function press(before: Frame, key: string, expected: (frame: Frame) => boolean) {
     await guard(() => {
-      if (JSON.stringify(read()) !== JSON.stringify(before)) throw new Error("Model picker changed");
+      if (!same(read(), before)) throw new Error("Model picker changed");
       // A local menu selection is not a turn. Routing this through
       // noteTerminalUserInput would start one for the slash command.
       pty.write(paneId, key);
@@ -207,11 +220,7 @@ function picker(target: PaneChatModelTarget, screen: CodexTerminalScreen, guard:
     return await press(before, "\x1b", f => f.kind === "idle") as Idle;
   }
   async function cancel(): Promise<void> {
-    let active = read();
-    if (runtime === "codex" && active?.kind === "efforts") {
-      active = await press(active, "\x1b", f => f.kind === "models");
-    }
-    if (active && active.kind !== "idle") await close(active);
+    await leaveNativeMenu(target, screen, guard);
   }
   async function highlight(before: Menu, id: string): Promise<Menu> {
     const index = before.choices.findIndex(choice => choice.id === id);
@@ -230,6 +239,45 @@ function picker(target: PaneChatModelTarget, screen: CodexTerminalScreen, guard:
         : JSON.stringify(f.choices) === JSON.stringify(before.choices))) as Menu;
   }
   return { read, press, open, close, highlight, cancel };
+}
+
+/**
+ * Press Esc until the CLI is back at its prompt, one level at a time. Works on
+ * any menu that says Esc leaves it, including ones no parser here knows.
+ */
+export async function leaveNativeMenu(
+  target: Pick<PaneChatModelTarget, "paneId" | "runtime">, screen: CodexTerminalScreen, guard: Guard,
+): Promise<boolean> {
+  const { paneId, runtime } = target;
+  if (runtime !== "claude" && runtime !== "codex" && runtime !== "pi") return false;
+  const atPrompt = () => atNativePrompt(paneId, runtime, screen) || null;
+  const open = () => {
+    if (nativeMenuOpen(paneId, runtime, screen)) return true;
+    // Pi draws its footer above the status rows.
+    const view = runtime === "pi" && paneFrame(paneId, runtime, screen);
+    const frame = view && parse(view, runtime);
+    return !!frame && frame.kind !== "idle";
+  };
+  for (let level = 0; level < 4; level++) {
+    // The menu may not be drawn yet when the wait for it gave up.
+    if (!await waitForScreen(screen, 3_000, () => atPrompt() || open() || null)) return false;
+    if (atPrompt()) return true;
+    await guard(() => {
+      if (!open()) throw new Error("Menu closed");
+      pty.write(paneId, "\x1b");
+    });
+    // A second Esc at an empty prompt opens the CLI's rewind menu, so give
+    // this one time to land before deciding that another level is open.
+    if (await waitForScreen(screen, 1_000, atPrompt)) return true;
+  }
+  return false;
+}
+
+/** Whether the CLI is back at its own empty prompt. */
+export function atNativePrompt(paneId: string, runtime: Runtime, screen: CodexTerminalScreen): boolean {
+  if (runtime !== "claude" && runtime !== "codex" && runtime !== "pi") return false;
+  const view = paneFrame(paneId, runtime, screen);
+  return !!view && parse(view, runtime)?.kind === "idle";
 }
 
 type Picker = ReturnType<typeof picker>;
@@ -299,22 +347,32 @@ async function apply(ui: Picker, menu: Menu, change: PaneChatModelChange): Promi
     await ui.press(active, "s", f => f.kind === "idle" && f.lines.includes(expected) &&
       f.model === choice.label && f.effort === selected);
   } else {
-    if (effort && effort !== active.effort) {
-      const distance = claudeEfforts.indexOf(effort) - claudeEfforts.indexOf(active.effort!);
+    if (effort && active.effort && effort !== active.effort) {
+      const distance = claudeEfforts.indexOf(effort) - claudeEfforts.indexOf(active.effort);
       const keys = (distance > 0 ? "\x1b[C" : "\x1b[D").repeat(Math.abs(distance));
       active = await ui.press(active, keys, f => f.kind === "models" && f.effort === effort &&
         f.choices[f.selected]?.id === model) as Menu;
     }
+    selectedEffort = active.effort;
     const name = choice.label.replace(/^Default \((.+)\)$/, "$1");
-    await ui.press(active, "s", f => {
+    // Rows outside the families can be confirmed under a shorter name.
+    const named = claudeFamily.test(model);
+    const applied = (f: Frame) => {
       if (f.kind !== "idle") return false;
       const index = f.lines.lastIndexOf("❯ /model");
       if (index < 0) return false;
       const reply = f.lines.slice(index + 1).join(" ").replace(/\s+/g, " ");
+      if (!named) return /^⎿ Set model to .+? for this session only/.test(reply);
       const prefix = "⎿ Set model to " + name + (model === "default" ? " (default)" : "") + " for this session only";
-      return reply.startsWith(prefix) && (!effort || effort === menu.effort ||
+      return reply.startsWith(prefix) && (!effort || effort === menu.effort || !/^ with \w+ effort/i.test(reply.slice(prefix.length)) ||
         reply.toLowerCase().startsWith(prefix.toLowerCase() + " with " + effort + " effort"));
-    });
+    };
+    const answer = await ui.press(active, "s", f => f.kind === "confirm" || applied(f));
+    // The user already chose this in Chat, and the panel states the cost.
+    if (answer.kind === "confirm") {
+      if (named && !answer.subject.includes(name)) throw new Error("Confirmation names another model");
+      await ui.press(answer, "\r", applied);
+    }
   }
   return { models: [], model: choice.label, effort: selectedEffort, refusal: null };
 }
@@ -336,21 +394,18 @@ export async function selectPaneChatModel(
   }
   const size = pty.sessionDimensions(paneId);
   if (!size || size.cols < 80 || size.rows < 20) return refused;
-  const screen = runtime === "codex" ? codexRewindScreen(paneId) : new CodexTerminalScreen(size.cols, size.rows);
-  if (!screen) return refused;
-  const ui = picker(target, screen, guard);
-  let untap: (() => void) | undefined;
+  if (runtime !== "codex" && runtime !== "claude" && runtime !== "pi") return refused;
+  const pane = openPaneScreen(paneId, runtime);
+  if (!pane) return refused;
+  const { screen } = pane;
+  const ui = picker(target, runtime, screen, guard);
   let opened = false;
   try {
-    if (runtime !== "codex") {
-      for (const chunk of pty.readTailChunks(paneId, 4 * 1024 * 1024) ?? []) screen.write(chunk);
-      untap = pty.tap(paneId, chunk => screen.write(chunk));
-    }
     await screen.settled();
     const start = ui.read();
     if (start?.kind !== "idle") return refused;
-    let menu = await ui.open(start, "models");
-    opened = true;
+    const revision = pty.inputRevision(paneId);
+    let menu = await ui.open(start, "models").finally(() => { opened = pty.inputRevision(paneId) !== revision; });
     let result: PaneChatModels;
     if (change) {
       const current = menu.current;
@@ -375,12 +430,58 @@ export async function selectPaneChatModel(
     return result;
   } catch {
     // Unknown screens and intervening terminal input belong to the user.
-    // A recognized picker we still own can be closed one level at a time.
+    // Everything else that opened here is closed again, one level at a time.
     if (opened) await ui.cancel();
     if (ui.read()?.kind !== "idle") throw new Error("Unconfirmed model picker state");
     return refused;
   } finally {
-    untap?.();
-    if (runtime !== "codex") screen.dispose();
+    pane.dispose();
   }
+}
+
+/**
+ * Codex's /fast flips the service tier without a picker. It is only offered
+ * for some models and accounts, and Codex sends an unknown slash command to
+ * the model as a message, so Enter waits for Codex to suggest it.
+ */
+export async function togglePaneChatFast(target: PaneChatModelTarget, guard: Guard): Promise<PaneChatFast> {
+  const { paneId } = target;
+  const pane = target.runtime === "codex" ? openPaneScreen(paneId, "codex") : null;
+  if (!pane) return { refusal: "Studio couldn’t read the Codex screen. Try again in a moment." };
+  const { screen } = pane;
+  const ui = picker(target, "codex", screen, guard);
+  await screen.settled();
+  const start = ui.read();
+  if (start?.kind !== "idle") return { refusal: "Codex isn’t at an empty prompt. Try again in a moment." };
+  const lines = () => (paneFrame(paneId, "codex", screen)?.rows ?? []).map(row => rowText(row).trimEnd());
+  const typed = () => composerContent(paneId, "codex", screen) === "/fast";
+  const offered = () => typed() && lines().some(line => /^›? *\/fast {2,}\S/.test(line));
+  await guard(() => {
+    if (ui.read()?.kind !== "idle") throw new Error("Codex prompt changed");
+    pty.write(paneId, bracketedPaste("/fast"));
+  });
+  if (!await waitForScreen(screen, 3_000, () => offered() || null)) {
+    await guard(() => {
+      if (!typed()) throw new Error("Codex prompt changed");
+      pty.write(paneId, "\x15");
+    });
+    if (!await waitForScreen(screen, 3_000, () => ui.read()?.kind === "idle" || null)) throw new Error("Command left in the prompt");
+    return { refusal: "Fast mode isn’t available for this Codex model or account." };
+  }
+  // The reply line and the footer appear in either order across versions.
+  const replies = () => lines().filter(line => /^• Service tier set to \S+$/.test(line));
+  const before = replies().length;
+  await guard(() => {
+    if (!offered()) throw new Error("Codex prompt changed");
+    pty.write(paneId, "\r");
+  });
+  const result = await waitForScreen(screen, FRAME_MS, () => {
+    const now = ui.read();
+    if (now?.kind !== "idle") return null;
+    if (start.fast !== undefined && now.fast !== undefined && now.fast !== start.fast) return { fast: now.fast };
+    const reply = replies();
+    return reply.length > before ? { fast: !/ default$/.test(reply.at(-1)!) } : null;
+  });
+  if (!result) throw new Error("Unconfirmed fast mode");
+  return { ...result, refusal: null };
 }
