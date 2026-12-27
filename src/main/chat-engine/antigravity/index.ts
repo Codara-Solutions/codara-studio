@@ -3,7 +3,7 @@
 import type { ChatCapabilities, ChatInput } from "@shared/chat-engine";
 import type { ChatDriver, ChatDriverContext, ChatDriverSession } from "../driver";
 import {
-  aliveProcesses, captureOwnedProcessTree, descendantProcessesWithCommands, type OwnedProcessIdentity,
+  aliveProcesses, descendantProcessesWithCommands, type OwnedProcessIdentity,
 } from "../../owned-process-tree";
 import { agentCommand, agentOutput, versionAtLeast, type AgentCommand } from "../acp/agent-process";
 import { AcpSession } from "../acp/session";
@@ -30,7 +30,7 @@ class AntigravitySession extends AcpSession {
       images: record(agent.promptCapabilities).image === true, files: true, steer: true,
       fork: record(agent.sessionCapabilities).fork !== undefined, rewind: false, compact: true, fastMode: false,
       modelChange: !!this.option("model"), effortChange: !!this.option("thought_level"),
-      permissionModes: this.modes.available, mcpApps: false,
+      permissionModes: this.modes.available, mcpApps: false, stopBackground: true,
     };
   }
 
@@ -97,9 +97,27 @@ class AntigravitySession extends AcpSession {
     const below = root ? await descendantProcessesWithCommands(root) : null;
     if (!root || !below) return;
     const pids = new Set(below.filter((entry) => entry.command.includes(command)).map((entry) => entry.pid));
-    // aliveProcesses compares with the narrow listing, whose dates may be in another language.
-    const found = captureOwnedProcessTree(root)?.members.filter((entry) => pids.has(entry.pid)) ?? [];
+    const found = below.filter((entry) => pids.has(entry.pid));
     if (found.length) this.daemons.set(call, found);
+  }
+
+  /** Antigravity has no request for this, so the daemon's own processes are ended. */
+  async stopBackground(itemIds?: string[]): Promise<void> {
+    await Promise.all(this.callsToStop(itemIds).map(async (call) => {
+      const title = this.leftRunningCalls().find((entry) => entry.call === call)?.title;
+      if (title !== undefined && !this.daemons.has(call)) await this.findDaemon(call, title);
+      const processes = this.daemons.get(call);
+      if (!processes) throw new Error("Antigravity's process for this command was not found. Close the chat to end it.");
+      for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+        for (const { pid } of aliveProcesses(processes)) {
+          try { process.kill(pid, signal); } catch { /* it has just ended */ }
+        }
+        for (let tries = 0; tries < 20 && aliveProcesses(processes).length > 0; tries++) await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      if (aliveProcesses(processes).length > 0) throw new Error("This command did not stop.");
+      this.daemons.delete(call);
+      this.leftRunningEnded(call, "stopped");
+    }));
   }
 
   background(): { id: string; title: string }[] {

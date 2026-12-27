@@ -123,7 +123,7 @@ try {
   assert.equal(await turn.ended(), "stopped", "a stop that comes before Pi's run begins still ends it");
 
   await chat.session.compact();
-  assert.equal(last(chat, "compact").status, "done");
+  assert.deepEqual([last(chat, "compact").status, last(chat, "compact").tokensBefore, last(chat, "compact").tokensAfter], ["done", 900, 80]);
   assert.equal(chat.ends().at(-1), "done");
   assert.equal((await chat.session.close()).nativeSessionId, "p-1");
 
@@ -132,6 +132,7 @@ try {
   assert.deepEqual(chat.items.map((item) => [item.id, item.type, item.text ?? item.title ?? null]), [
     ["u0", "user", "first"], ["u0.0", "reasoning", "hm"], ["u0.1", "assistant", "one"], ["tool:t0", "tool", "ls"], ["compact:e4", "compact", null], ["u1", "user", "second"],
   ]);
+  assert.equal(chat.items[4].tokensBefore, 700);
   assert.deepEqual([chat.items[3].status, chat.items[3].output], ["done", "a.txt"]);
   await chat.run("hello there");
   assert.deepEqual(await chat.session.fork(), { nativeSessionId: "p-clone" });

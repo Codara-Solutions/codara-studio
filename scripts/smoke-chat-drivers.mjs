@@ -126,6 +126,15 @@ async function smoke(name, agent) {
       await turn.ended();
       assert.deepEqual(chat.session.background().map((entry) => entry.title), ["sleep 317"]);
       step("a command left running is named");
+      if (capabilities.stopBackground) {
+        const left = chat.of("tool").at(-1);
+        await chat.session.stopBackground([left.id]);
+        assert.deepEqual(chat.session.background(), []);
+        assert.equal(chat.of("tool").find((item) => item.id === left.id).status, "stopped");
+        assert.throws(() => execFileSync("/usr/bin/pgrep", ["-f", "sleep 317"]), "the command itself is gone");
+        await until(() => chat.snapshot.turnId === null, "what it says about that");
+        step("and can be stopped");
+      }
     }
     const id = chat.snapshot.nativeSessionId;
     const users = chat.of("user").length;

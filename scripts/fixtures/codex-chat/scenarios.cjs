@@ -164,6 +164,9 @@ const turns = {
     model.queue.push(shell("echo server; sleep 25", ", yield_time_ms: 300"));
     await chat.turn("Serve");
     assert.deepEqual(session.background().map(entry => entry.title), ["echo server; sleep 25"]);
+    await assert.rejects(session.stopBackground(["other"]), /no longer running/);
+    await session.stopBackground([session.background()[0].id]);
+    assert.deepEqual([session.background(), chat.snapshot.items.findLast(item => item.type === "tool").status], [[], "stopped"]);
 
     // Fast mode and effort reach the model and stay.
     await session.configure({ fastMode: true, effort: "high" });
@@ -194,7 +197,9 @@ const turns = {
     model.queue.push(message("summary"));
     await session.compact();
     await chat.ended(count + 1);
-    assert.equal(find(chat.snapshot.items, "compact").status, "done");
+    const compacted = find(chat.snapshot.items, "compact");
+    assert.equal(compacted.status, "done");
+    assert.ok(compacted.tokensBefore > 0 && compacted.tokensAfter > 0 && compacted.tokensAfter === chat.snapshot.usage.contextTokens);
 
     // Copy up to a message, then go back to it.
     const fast = chat.snapshot.items.find(item => item.type === "user" && item.text === "Fast");
@@ -271,6 +276,22 @@ const plans = {
     const agent = await chat.until(({ items }) => items.find(item => item.kind === "subagent" && item.status === "done"));
     assert.deepEqual([agent.title, agent.output], ["helper", "child result"]);
     assert.equal(chat.snapshot.items.find(item => item.parentId === agent.id && item.kind === "command").output, "childcmd\n");
+    assert.equal(agent.agent.runtime, "codex");
+
+    // One that outlives the turn can be stopped by itself.
+    model.route = body => {
+      const input = JSON.stringify(body.input);
+      if (!input.includes("/root/slow") || input.includes("call_slow")) return null;
+      return shell("sleep 26");
+    };
+    model.queue.push({ items: [{ ...call("spawn_agent", { task_name: "slow", message: "take your time", fork_turns: "none" }, "collaboration"), call_id: "call_slow" }] });
+    await chat.turn("Delegate slowly");
+    const slow = await chat.until(({ items }) => items.find(item => item.kind === "subagent" && item.title === "slow" && items.some(step => step.parentId === item.id && step.kind === "command")));
+    assert.equal(slow.status, "running");
+    await session.stopBackground([slow.id]);
+    await chat.until(({ items }) => items.every(item => item.type !== "tool" || item.status !== "running"), "the subagent to stop");
+    assert.equal(chat.snapshot.items.find(item => item.id === slow.id).status, "stopped");
+    model.route = null;
     for (let turn = 0; turn < 32; turn++) await chat.turn(`Filler ${turn}`);
     await session.close();
 
@@ -281,7 +302,7 @@ const plans = {
     assert.equal(page.earlier, false);
     const items = [...page.items, ...back.snapshot.items];
     assert.equal(new Set(items.map(item => item.id)).size, items.length);
-    assert.deepEqual(items.filter(item => item.type === "user").map(item => item.text), ["Plan a wall", "Implement the plan.", "Delegate", ...Array.from({ length: 32 }, (_, turn) => `Filler ${turn}`)]);
+    assert.deepEqual(items.filter(item => item.type === "user").map(item => item.text), ["Plan a wall", "Implement the plan.", "Delegate", "Delegate slowly", ...Array.from({ length: 32 }, (_, turn) => `Filler ${turn}`)]);
     assert.equal(find(items, "plan").state, "accepted");
     const restored = items.find(item => item.kind === "subagent");
     assert.equal(items.find(item => item.parentId === restored.id && item.kind === "command").output, "childcmd\n");
