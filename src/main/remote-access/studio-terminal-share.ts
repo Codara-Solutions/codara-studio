@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 
+import { isRemotePath } from "@shared/remote";
 import * as pty from "../pty-manager";
 import { noteTerminalUserInput } from "../terminal-agent-notify";
 import { requestTerminalOp } from "../terminal-bridge";
 import type {
+  RemoteDesktopCloseResult,
   RemoteTerminalLeaseAttachResult,
   RemoteTerminalLeaseDescriptor,
   RemoteTerminalLeaseStore,
@@ -21,17 +23,6 @@ interface StudioTerminalInventoryItem {
   title?: string;
   cwd?: string;
   profile: RemoteTerminalCreateRequest["profile"];
-  agentPane?: boolean;
-}
-
-/**
- * Whether a paired phone may list, read and type into this inventory pane.
- * The inventory also feeds agents' terminal.list, which includes panes the
- * user runs an agent in; the phone never got those and must not now. Main's
- * cached copy can answer the phone's list, so the filter lives here.
- */
-export function isPhoneShareablePane(item: { agentPane?: unknown }): boolean {
-  return item.agentPane === undefined || item.agentPane === false;
 }
 
 interface ReplayEntry {
@@ -63,6 +54,9 @@ export interface StudioTerminalShareOptions {
   // store surfaces it here and the service turns it into a terminals.changed
   // push. Attached subscribers still get their sequenced onExit regardless.
   onTerminalsChanged?: () => void;
+  // Closes one desktop pane, refusing while its agent works unless forced.
+  // Without it no shared terminal is desktopCloseable.
+  closeDesktopPane?: (input: { workspaceId: string; paneId: string; force: boolean }) => Promise<RemoteDesktopCloseResult>;
   // Where a failed inventory read is reported. The phone's list then falls
   // back to the last inventory this store synchronised rather than failing.
   log?: (line: string) => void;
@@ -93,6 +87,8 @@ export function studioPaneWatchedFromPhone(paneId: string): boolean {
  * Read/write mirrors for terminals the user opened in Studio itself. The PTY
  * stays desktop-owned: detach and close only remove a phone subscriber, and a
  * phone resize is deliberately ignored so it cannot reflow the desktop TUI.
+ * Only closeDesktop ends the pane: shipped phones send close to hide a Studio
+ * terminal, and replay it after a reconnect.
  */
 export class StudioTerminalShareStore implements RemoteTerminalLeaseStore {
   private readonly records = new Map<string, SharedStudioTerminal>();
@@ -263,6 +259,20 @@ export class StudioTerminalShareStore implements RemoteTerminalLeaseStore {
     this.detach(ownerKey, terminalId, subscriberId, attachmentId);
   }
 
+  async closeDesktop(
+    terminalId: string,
+    subscriberId: string,
+    attachmentId: string,
+    force: boolean,
+  ): Promise<RemoteDesktopCloseResult> {
+    const record = this.requireAttached(terminalId, subscriberId, attachmentId);
+    if (!this.options.closeDesktopPane) throw new Error("That Studio terminal cannot be closed from a phone.");
+    const { workspaceId } = record.descriptor;
+    const result = await this.options.closeDesktopPane({ workspaceId, paneId: record.paneId, force });
+    if (result.closed) this.recordExit(record);
+    return result;
+  }
+
   revokeOwner(_ownerKey: string): void {
     // The desktop user owns these PTYs, never the paired phone identity.
   }
@@ -277,9 +287,11 @@ export class StudioTerminalShareStore implements RemoteTerminalLeaseStore {
       pty.resourceSnapshot().sessions.map((session) => [session.id, session]),
     );
     for (const item of inventory) {
-      if (!item || typeof item.paneId !== "string" || !isPhoneShareablePane(item) || !pty.exists(item.paneId)) {
+      if (!item || typeof item.paneId !== "string" || !pty.exists(item.paneId)) {
         continue;
       }
+      // A paired phone reaches this computer, not the SSH hosts it reaches.
+      if (resources.get(item.paneId)?.remote || (item.cwd && isRemotePath(item.cwd))) continue;
       const terminalId = this.terminalIdForPane(item.paneId);
       visibleIds.add(terminalId);
       const profile = isRemoteTerminalProfile(item.profile) ? item.profile : "shell";
@@ -313,6 +325,7 @@ export class StudioTerminalShareStore implements RemoteTerminalLeaseStore {
         nextInputSequence: 1,
         origin: "studio",
         closeable: false,
+        ...(this.options.closeDesktopPane ? { desktopCloseable: true } : {}),
       };
       const record = {} as SharedStudioTerminal;
       record.paneId = item.paneId;

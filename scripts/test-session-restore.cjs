@@ -98,6 +98,18 @@ async function main() {
     },
   );
   const phoneTab = deferredPhone.layout.tabs[0];
+  const resumedSession = { runtime: "claude", sessionId: "s-1", cwd: "/w", capturedAt: "now", active: false, nativeClaudeProfileId: "acct" };
+  const resumedRoot = appendAgentTerminalToWorkspaceLayout(
+    { workspaceId: "ws-phone", tabs: [], activeId: null },
+    { cwd: "/w", autorun: "claude --resume s-1", agentSession: resumedSession },
+  ).layout.tabs[0].root;
+  check(
+    "a phone's resumed pane names its session and counts as running from the start",
+    resumedRoot.agentSession === resumedSession &&
+      resumedRoot.worker?.agentRunning === true &&
+      resumedRoot.worker.nativeClaudeProfileId === "acct" &&
+      phoneTab.root.worker == null,
+  );
   check(
     "cold background placement contains only the requested phone terminal",
     deferredPhone.layout.tabs.length === 1 && phoneTab?.kind === "terminal",

@@ -93,6 +93,7 @@ import { browserFullScreen } from "./components/Preview/fullScreen";
 import { setBrowserWorkspaceNames } from "./components/Preview/tabs-memory/browserTabs";
 import {
   setCloseAgentTerminalFn,
+  setCloseStudioTerminalPaneFn,
   setCreateAgentTerminalFn,
   setListDeliverablePanesFn,
   setListShareableStudioTerminalsFn,
@@ -138,7 +139,7 @@ import { selectTerminalWorkspaceLayers } from "./tabs/terminalWorkspaceLayers";
 import { useAgentHibernation } from "./lib/useAgentHibernation";
 import { sleepingPaneIds } from "./lib/agentHibernation";
 import { railTabCount, type RailTabCount } from "./tabs/railTabCount";
-import { closeOthersTargets } from "./tabs/closeConfirm";
+import { closeOthersTargets, planPhoneClose } from "./tabs/closeConfirm";
 import { CloseAgentConfirmHost, confirmUserClose, setCloseConfirmWorkingPanes } from "./tabs/CloseAgentConfirm";
 import type { TerminalLeafHibernation } from "./tabs/types";
 import { fillSleepMark } from "@shared/agent-hibernation";
@@ -229,6 +230,8 @@ import {
   antigravityWakeRefusal,
   findOpenSessionPane,
   hasWorkspaceFolder,
+  phoneResumeRefusal,
+  type ResumedSession,
   sessionForkLaunch,
   sessionResumeLaunch,
   workspaceForSessionFolder,
@@ -4282,16 +4285,17 @@ export default function App() {
   });
   const jumpSourcesRef = useRef(jumpSources);
   jumpSourcesRef.current = jumpSources;
-  // Every pane's tabs for the Antigravity restore guard: the loaded layouts,
-  // then the saved ones of workspaces not loaded yet.
-  publishAntigravityLayouts(() => {
+  // Every pane's tabs for the Antigravity restore guard and a phone's resume:
+  // the loaded layouts, then the saved ones of workspaces not loaded yet.
+  const everyLayout = () => {
     const loaded = jumpSourcesRef.current().layouts;
     const loadedIds = new Set(loaded.map((layout) => layout.workspaceId));
     const saved = workspacesRef.current
-      .filter((workspace) => !loadedIds.has(workspace.id))
-      .map((workspace) => ({ tabs: savedLayoutTabs(workspace.id) }));
+      .filter((workspace) => !loadedIds.has(workspace.id) || tabsRef.current.hasDeferredLayout(workspace.id))
+      .map((workspace) => ({ workspaceId: workspace.id, tabs: savedLayoutTabs(workspace.id) }));
     return [...loaded, ...saved];
-  });
+  };
+  publishAntigravityLayouts(everyLayout);
   railWorkspaceHeldRef.current = (workspaceId, folders = []) => {
     if (!booted || workspaceId === activeId) return true;
     const layout =
@@ -5536,6 +5540,19 @@ export default function App() {
     pendingFileOpensRef.current.delete(workspaceId);
     for (const request of queued) openEditorRequest(request);
   }, [activeId, openEditorRequest, tabs.tabsWorkspaceId]);
+  // A file the user opened from outside Studio. False with no workspace to
+  // hold its tab.
+  const openInActiveWorkspace = useCallback((path: string, view?: "preview"): boolean => {
+    const workspaceId = activeIdRef.current;
+    if (!workspaceId) return false;
+    const request: EditorOpenRequest = { workspaceId, path, view };
+    if (tabsRef.current.tabsWorkspaceId === workspaceId) {
+      openEditorRequest(request);
+    } else {
+      pendingFileOpensRef.current.set(workspaceId, [...(pendingFileOpensRef.current.get(workspaceId) ?? []), request]);
+    }
+    return true;
+  }, [openEditorRequest]);
   // A path from the file manager (src/main/desktop-command-socket.ts). Main
   // checked it and let the editor read the file. Optional for the same reason
   // as onDesktopNewTerminal.
@@ -5547,18 +5564,27 @@ export default function App() {
           await openFolderAsWorkspace(request.path);
           return "opened";
         }
-        const workspaceId = activeIdRef.current;
-        if (!workspaceId) return "no-workspace";
-        if (tabsRef.current.tabsWorkspaceId === workspaceId) {
-          openEditorRequest({ workspaceId, path: request.path });
-        } else {
-          const queued = pendingFileOpensRef.current.get(workspaceId) ?? [];
-          pendingFileOpensRef.current.set(workspaceId, [...queued, { workspaceId, path: request.path }].slice(-10));
-        }
-        return "opened";
+        return openInActiveWorkspace(request.path) ? "opened" : "no-workspace";
       }),
-    [openEditorRequest, openFolderAsWorkspace],
+    [openFolderAsWorkspace, openInActiveWorkspace],
   );
+
+  // Files opened from Finder or Explorer (src/main/open-with.ts), each in a
+  // tab of its own. Main keeps them until a workspace's tabs are on screen, so
+  // the tab list swapped in at boot cannot drop one.
+  const canTakeOpenPaths = activeId !== null && tabs.tabsWorkspaceId === activeId;
+  useEffect(() => {
+    if (!canTakeOpenPaths) return;
+    const take = () => {
+      void window.spark.app.takeOpenPaths().then(({ files, refused }) => {
+        for (const file of files) openInActiveWorkspace(file, "preview");
+        for (const { name, message } of refused) emitLocalToast(`Could not open ${name}`, message, "warning");
+      });
+    };
+    const off = window.spark.app.onOpenPaths(take);
+    take();
+    return off;
+  }, [canTakeOpenPaths, openInActiveWorkspace]);
 
   useEffect(() => {
     setEditorOpenBridge({
@@ -5686,7 +5712,7 @@ export default function App() {
   const agentTerminalPlacementsRef = useRef(
     new Map<
       string,
-      { workspaceId: string | null; tabId: string; paneId: string; callerPaneId?: string }
+      { workspaceId: string | null; tabId: string; paneId: string; callerPaneId?: string; resume?: ResumedSession }
     >(),
   );
   // Fingerprint of the last shareable-terminal inventory reported to main, so
@@ -5722,9 +5748,11 @@ export default function App() {
               ...(tab.group ? { group: tab.group.name, groupId: tab.group.id } : {}),
               ...(leaf.agentOwner ? { agentOwner: leaf.agentOwner } : {}),
               ...(leaf.worker ? { agentPane: true as const } : {}),
-              // Preserve all five agent runtimes (including pi and antigravity)
-              // so paired phones render the matching engine identity.
-              profile: leaf.agentSession?.runtime ?? "shell",
+              // An active agent session wins over a stale worker chip.
+              profile:
+                leaf.agentSession?.active === true
+                  ? leaf.agentSession.runtime
+                  : leaf.worker?.runtime ?? leaf.agentSession?.runtime ?? "shell",
             });
           });
         }
@@ -5772,6 +5800,10 @@ export default function App() {
           ? workspacesRef.current.find((w) => w.id === targetWorkspaceId)?.cwd
           : undefined);
       const cwd = input.cwd || targetWorkspaceCwd || activeWorkspace?.cwd || home;
+      const { resume } = input;
+      // Checked in the turn that mints the pane, so no other launch fits between.
+      const refused = resume && phoneResumeRefusal(everyLayout(), resume, agentTerminalPlacementsRef.current.values());
+      if (refused) return { refused };
       const callerTabId = caller?.tabId;
       const placeAfter =
         caller && callerTabId && caller.workspaceId === (targetWorkspaceId ?? tabs.tabsWorkspaceId)
@@ -5795,6 +5827,17 @@ export default function App() {
         openedBy: input.openedBy,
         delegated: input.delegated,
         agentOwner: input.agentOwner,
+        ...(resume
+          ? {
+              agentSession: {
+                ...resume,
+                nativeClaudeProfileId: input.nativeClaudeProfileId,
+                cwd,
+                capturedAt: new Date().toISOString(),
+                active: false,
+              },
+            }
+          : {}),
       };
       // A background run's terminal must not land in the ACTIVE workspace's
       // strip (same invariant as the spawn_terminals queue path). The hidden
@@ -5807,6 +5850,7 @@ export default function App() {
           tabId: minted.tabId,
           paneId: minted.paneId,
           ...(callerPaneId ? { callerPaneId } : {}),
+          ...(resume ? { resume } : {}),
         });
         return { ...minted, cwd };
       }
@@ -5818,6 +5862,7 @@ export default function App() {
         tabId,
         paneId,
         ...(callerPaneId ? { callerPaneId } : {}),
+        ...(resume ? { resume } : {}),
       });
       return { tabId, paneId, cwd, ...(group ? { group } : {}) };
     });
@@ -5843,11 +5888,20 @@ export default function App() {
       // prune effect below retired its entry. Do not close the old tab id:
       // after a move/split it may now contain unrelated desktop panes.
     });
+    setCloseStudioTerminalPaneFn(({ workspaceId, paneId, force }) => {
+      const layout = workspaceLayouts().find((entry) => entry.workspaceId === workspaceId);
+      const plan = layout && planPhoneClose(layout.tabs, paneId, force, terminalWorkingRef.current[workspaceId]);
+      if (!plan) return { closed: false };
+      if ("reason" in plan) return { closed: false, reason: plan.reason };
+      tabs.closeTerminalPaneInWorkspace(workspaceId, plan.tabId, paneId);
+      return { closed: true };
+    });
     return () => {
       setListShareableStudioTerminalsFn(null);
       setListDeliverablePanesFn(null);
       setCreateAgentTerminalFn(null);
       setCloseAgentTerminalFn(null);
+      setCloseStudioTerminalPaneFn(null);
     };
   }, [tabs, activeWorkspace?.cwd, activeWorkspace?.id, home, validWorkspaceIds]);
 

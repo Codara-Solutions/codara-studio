@@ -60,6 +60,24 @@ test("a working agent asks, naming the agent and the tab", ({ mod }) => {
   });
 });
 
+test("a phone closes only a pane it was offered, and must force past a busy agent", ({ mod }) => {
+  const tabs = [
+    terminal("mine", split(leaf("shell"), leaf("busy", { worker: agent("working") }))),
+    terminal("asks", leaf("blocked", { worker: agent("blocked") })),
+    terminal("idle", leaf("idle", { worker: agent("idle") })),
+    terminal("cora", leaf("cora", { worker: agent("idle", { source: "spark" }) })),
+    terminal("phone", leaf("phone", { origin: { kind: "phone", deviceName: "Phone" } })),
+  ];
+  const plan = (paneId, force = false, working) => mod.planPhoneClose(tabs, paneId, force, working);
+  assert.deepEqual(plan("shell"), { tabId: "mine" });
+  assert.deepEqual(plan("idle"), { tabId: "idle" });
+  assert.deepEqual(plan("busy"), { reason: "working" });
+  assert.deepEqual(plan("blocked"), { reason: "waiting" });
+  assert.deepEqual(plan("shell", false, { shell: true }), { reason: "working" }, "main's working flag counts too");
+  assert.deepEqual(plan("busy", true), { tabId: "mine" });
+  for (const paneId of ["cora", "phone", "missing"]) assert.equal(plan(paneId, true), null, `${paneId} is refused even when forced`);
+});
+
 test("background work, a quiet turn and a question for the user ask too", ({ mod }) => {
   for (const state of ["background", "stalled"]) {
     assert.equal(mod.closingAgentState(leaf("p", { worker: agent(state) })), "working", state);

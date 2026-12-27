@@ -17,6 +17,11 @@ name: CI
 #
 # A draft pull request runs nothing here: every job is skipped until it is
 # marked ready (ready_for_review), which starts the full run.
+#
+# A push to main whose pull request already passed "test" on the same files
+# does not repeat the macOS jobs: GitHub gives the organisation five macOS
+# runners, one run takes four, and the next pull request waited up to 10
+# minutes for them. Any other push, and every release, runs everything.
 
 on:
   # Release runs the same checks against its own commit before signing.
@@ -37,9 +42,32 @@ permissions:
   contents: read
 
 jobs:
+  tested-tree:
+    name: same tree already tested
+    # Runs in a release too, with no answer: a skipped job in a called
+    # workflow could make the jobs that need it skip as well.
+    if: ${{ github.event_name != 'pull_request' && !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      reused: ${{ steps.lookup.outputs.reused }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'push'
+        with:
+          persist-credentials: false
+      - id: lookup
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-tested-tree.cjs "$GITHUB_SHA"
+
   test-pool:
     name: test (pool ${{ matrix.shard }}/${{ strategy.job-total }})
-    if: ${{ !github.event.pull_request.draft }}
+    needs: tested-tree
+    # !cancelled(): the lookup is skipped on pull requests, and a skipped or
+    # failed one must not skip the suites.
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.tested-tree.outputs.reused != 'true' }}
     runs-on: macos-latest
     timeout-minutes: 30
     strategy:
@@ -70,15 +98,18 @@ jobs:
           CODARA_TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           # One suite at a time: nothing timing-sensitive shares the 3 cores.
           CODARA_TEST_JOBS: "1"
-          # About 430 s of suite time per shard one at a time (run
-          # 44202611290: 1302 s for the whole pool). 900 s is about twice
-          # that, so a slow suite is named well before the job's 30 min.
+          # About 500 s of suite time per shard one at a time (median of
+          # seven runs of 27 Dec: 1491 s for the whole pool). 900 s is well
+          # above that, so a slow suite is named well before the job's 30 min.
           CODARA_TEST_BUDGET_SECONDS: "900"
         run: npm run test:all
 
   test-serial:
     name: test (serial, typecheck)
-    if: ${{ !github.event.pull_request.draft }}
+    needs: tested-tree
+    # !cancelled(): the lookup is skipped on pull requests, and a skipped or
+    # failed one must not skip the suites.
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.tested-tree.outputs.reused != 'true' }}
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -112,7 +143,7 @@ jobs:
     # mergeable as soon as the pull request is ready, before the gate's new
     # check run exists (about 20 minutes, while the parts run).
     name: ${{ github.event.pull_request.draft && 'test (skipped, draft)' || 'test' }}
-    needs: [test-pool, test-serial]
+    needs: [tested-tree, test-pool, test-serial]
     # Otherwise this job must run and fail whenever any part did not succeed:
     # failures, timeouts and cancellations included.
     if: ${{ always() && !github.event.pull_request.draft }}
@@ -121,9 +152,15 @@ jobs:
     steps:
       - name: Every part passed
         env:
+          REUSED: ${{ needs.tested-tree.outputs.reused }}
           POOL: ${{ needs.test-pool.result }}
           SERIAL: ${{ needs.test-serial.result }}
         run: |
           echo "test (pool 1/3, 2/3, 3/3): $POOL"
           echo "test (serial, typecheck): $SERIAL"
-          [ "$POOL" = success ] && [ "$SERIAL" = success ]
+          if [ "$REUSED" = true ]; then
+            echo "The pull request passed on the same tree; nothing to repeat."
+            [ "$POOL" = skipped ] && [ "$SERIAL" = skipped ]
+          else
+            [ "$POOL" = success ] && [ "$SERIAL" = success ]
+          fi

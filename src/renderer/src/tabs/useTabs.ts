@@ -1305,6 +1305,15 @@ export interface AgentTerminalTabOptions {
   // Tab group the caller named: the tab joins the layout's group of that name
   // (after its last member) or starts one there.
   group?: string;
+  // The past session autorun resumes: the pane names it from the start, so
+  // nothing resumes it a second time before its agent is detected.
+  agentSession?: TerminalAgentSession;
+}
+
+function resumedAgentFields(session: TerminalAgentSession, paneId: string): Pick<TerminalLeaf, "agentSession" | "worker"> {
+  const worker = createManualAgentLaunchWorker(session.runtime, paneId);
+  if (session.nativeClaudeProfileId) worker.nativeClaudeProfileId = session.nativeClaudeProfileId;
+  return { agentSession: session, worker };
 }
 
 // Pure helpers shared by the hook and the session-layout regression harness.
@@ -1341,6 +1350,7 @@ export function appendAgentTerminalToWorkspaceLayout(
       ...(options?.nativeGrokProfileId
         ? { nativeGrokProfileId: options.nativeGrokProfileId }
         : {}),
+      ...(options?.agentSession ? resumedAgentFields(options.agentSession, paneId) : {}),
     },
     activePaneId: paneId,
     ...(options?.origin?.kind === "phone" || (options?.requestedFromPane && !options.color)
@@ -1438,6 +1448,9 @@ export interface UseTabsApi {
   // Drop frozen layouts for workspaces that no longer exist (see the callback
   // for why the switch effect alone can't catch every deletion).
   pruneWorkspaceLayouts: (validWorkspaceIds: ReadonlySet<string>) => void;
+  // Whether a loaded layout holds only bridge-created panes, its saved tabs
+  // still waiting in storage for the first visit.
+  hasDeferredLayout: (workspaceId: string) => boolean;
   setActiveTab: (id: TabId) => void;
   closeTab: (id: TabId) => void;
   closeOthers: (id: TabId) => void;
@@ -1840,6 +1853,8 @@ export function useTabs(
   // scrollback — in this array for the rest of the session. The workbench calls
   // this when the workspace set changes. No-ops when nothing is stale so it
   // can't drive a render loop.
+  const hasDeferredLayout = useCallback((id: string) => deferredColdWorkspaceIdsRef.current.has(id), []);
+
   const pruneWorkspaceLayouts = useCallback((validWorkspaceIds: ReadonlySet<string>) => {
     for (const workspaceId of liveWorkspaceTabsRef.current.keys()) {
       if (!validWorkspaceIds.has(workspaceId)) {
@@ -2525,6 +2540,7 @@ export function useTabs(
         ...(options?.nativeGrokProfileId
           ? { nativeGrokProfileId: options.nativeGrokProfileId }
           : {}),
+        ...(options?.agentSession ? resumedAgentFields(options.agentSession, paneId) : {}),
       };
       const title = options?.title?.trim() || "terminals";
       const color =
@@ -4829,6 +4845,7 @@ export function useTabs(
       tabsWorkspaceId: tabsWorkspaceIdRef.current,
       inactiveWorkspaceLayouts,
       pruneWorkspaceLayouts,
+      hasDeferredLayout,
       setActiveTab,
       closeTab,
       closeOthers,

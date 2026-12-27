@@ -92,9 +92,10 @@ async function loadStore() {
 function fakePtyManager() {
   const sessions = new Map();
   const api = {
-    open(id, tail = []) {
+    open(id, tail = [], opts = {}) {
       sessions.set(id, {
         createdAt: Date.now(),
+        remote: opts.remote === true,
         tail,
         taps: new Set(),
         exits: new Set(),
@@ -117,6 +118,7 @@ function fakePtyManager() {
       sessions: [...sessions].map(([id, session]) => ({
         id,
         createdAt: session.createdAt,
+        remote: session.remote,
       })),
     }),
     readTailChunks: (id, _maxBytes) => {
@@ -364,27 +366,27 @@ async function main() {
   );
 
   await test(
-    "a pane the user runs an agent in is never on the phone, from either inventory source",
+    "a pane the user runs an agent in is on the phone; a pane on an SSH host never is",
     async () => {
       const pty = fakePtyManager();
       globalThis.__studioSharePty = pty;
-      // The same items main's cached copy holds: terminal.list sees the agent
-      // pane, the phone must not.
       globalThis.__studioShareBridge = {
         requestTerminalOp: async () => [
           inventoryItem("pane-shell"),
-          inventoryItem("pane-agy", { profile: "antigravity", agentPane: true }),
           inventoryItem("pane-claude", { profile: "claude", agentPane: true }),
+          inventoryItem("pane-ssh-pty", { profile: "claude", agentPane: true }),
+          inventoryItem("pane-ssh-cwd", { cwd: "ssh://prod/srv/app" }),
         ],
       };
       pty.open("pane-shell", ["$ "]);
-      pty.open("pane-agy", ["agent conversation"]);
       pty.open("pane-claude", ["agent conversation"]);
+      pty.open("pane-ssh-pty", ["remote secret"], { remote: true });
+      pty.open("pane-ssh-cwd", ["remote secret"]);
       const store = new StudioTerminalShareStore();
       const listed = await store.list("phone-a");
-      assert.deepEqual(listed.map((item) => item.desktopPaneId), ["pane-shell"]);
+      assert.deepEqual(listed.map((item) => [item.desktopPaneId, item.profile]).sort(), [["pane-claude", "claude"], ["pane-shell", "shell"]]);
 
-      for (const paneId of ["pane-agy", "pane-claude"]) {
+      for (const paneId of ["pane-ssh-pty", "pane-ssh-cwd"]) {
         assert.throws(
           () => store.attach("phone-a", `studio-${paneId}`, 0, "phone-a-sub", subscriber().callbacks),
           (error) => error.code === "UNKNOWN_TERMINAL",
@@ -397,11 +399,11 @@ async function main() {
         );
         assert.deepEqual(pty.session(paneId).writes, []);
       }
-      assert.equal(studioPaneWatchedFromPhone("pane-agy"), false);
 
-      const attached = store.attach("phone-a", "studio-pane-shell", 0, "phone-a-sub", subscriber().callbacks);
-      store.write("phone-a", "studio-pane-shell", "phone-a-sub", attached.attachmentId, 1, "ls\r");
-      assert.deepEqual(pty.session("pane-shell").writes, ["ls\r"]);
+      const attached = store.attach("phone-a", "studio-pane-claude", 0, "phone-a-sub", subscriber().callbacks);
+      assert.equal(attached.replay.map((entry) => entry.data).join(""), "agent conversation");
+      store.write("phone-a", "studio-pane-claude", "phone-a-sub", attached.attachmentId, 1, "hi\r");
+      assert.deepEqual(pty.session("pane-claude").writes, ["hi\r"]);
       store.shutdown();
     },
   );
@@ -439,6 +441,70 @@ async function main() {
       assert.equal(updatedByPane.get("pane-pi"), "antigravity");
       assert.equal(updatedByPane.get("pane-agy"), "shell");
       store.shutdown();
+    },
+  );
+
+  await test(
+    "closeDesktop ends the pane only for a live attachment; the shipped close still only detaches",
+    async () => {
+      const pty = fakePtyManager();
+      globalThis.__studioSharePty = pty;
+      globalThis.__studioShareBridge = {
+        requestTerminalOp: async () => (pty.exists("pane-close") ? [inventoryItem("pane-close", { workspaceId: "ws-close" })] : []),
+      };
+      pty.open("pane-close", ["ready"]);
+      const calls = [];
+      let answer = async () => ({ closed: false, reason: "working" });
+      const store = new StudioTerminalShareStore({
+        closeDesktopPane: (input) => {
+          calls.push(input);
+          return answer();
+        },
+      });
+      const id = "studio-pane-close";
+      const [listed] = await store.list("phone-a");
+      assert.equal(listed.closeable, false, "a shipped phone keeps hiding, not closing");
+      assert.equal(listed.desktopCloseable, true);
+
+      const sinkA = subscriber();
+      const sinkB = subscriber();
+      const first = store.attach("phone-a", id, 0, "sub-a", sinkA.callbacks);
+      store.attach("phone-b", id, 0, "sub-b", sinkB.callbacks);
+      store.close("phone-a", id, "sub-a", first.attachmentId, "req-1");
+      store.close("phone-a", id, "sub-a", first.attachmentId, "req-1");
+      assert.equal(calls.length, 0, "close, and its replay after a reconnect, reach no pane");
+      assert.equal(pty.exists("pane-close"), true);
+
+      for (const [subscriberId, attachmentId] of [["sub-a", first.attachmentId], ["sub-b", "wrong"], ["sub-x", "wrong"]]) {
+        await assert.rejects(store.closeDesktop(id, subscriberId, attachmentId, true), /attachment is no longer current/i);
+      }
+      await assert.rejects(store.closeDesktop("studio-nope", "sub-a", "wrong", true), (error) => error.code === "UNKNOWN_TERMINAL");
+      assert.equal(calls.length, 0);
+
+      const { attachmentId } = store.attach("phone-a", id, 0, "sub-a", sinkA.callbacks);
+      assert.deepEqual(await store.closeDesktop(id, "sub-a", attachmentId, false), { closed: false, reason: "working" });
+      answer = async () => {
+        throw new Error("desktop bridge unavailable");
+      };
+      await assert.rejects(store.closeDesktop(id, "sub-a", attachmentId, true), /desktop bridge unavailable/);
+      assert.equal((await store.list("phone-a")).length, 1, "a refused or failed close leaves the pane listed");
+      assert.equal(studioPaneWatchedFromPhone("pane-close"), true);
+
+      answer = async () => ({ closed: true });
+      assert.deepEqual(await store.closeDesktop(id, "sub-a", attachmentId, true), { closed: true });
+      assert.deepEqual(calls.at(-1), { workspaceId: "ws-close", paneId: "pane-close", force: true });
+      for (const sink of [sinkA, sinkB]) assert.equal(sink.events.filter((event) => event.type === "exit").length, 1);
+      pty.emitExit("pane-close");
+      assert.deepEqual(await store.list("phone-a"), []);
+      store.shutdown();
+
+      pty.open("pane-close");
+      const readOnly = new StudioTerminalShareStore();
+      const [plain] = await readOnly.list("phone-a");
+      assert.equal("desktopCloseable" in plain, false);
+      const attached = readOnly.attach("phone-a", id, 0, "sub-a", subscriber().callbacks);
+      await assert.rejects(readOnly.closeDesktop(id, "sub-a", attached.attachmentId, true), /cannot be closed from a phone/);
+      readOnly.shutdown();
     },
   );
 

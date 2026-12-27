@@ -8,6 +8,7 @@ import { homedir, tmpdir } from "node:os";
 import { isSecretFileOnDisk } from "./secret-file-check";
 import { readSqlitePreview } from "./sqlite-preview";
 import { kernelPath } from "./open-file";
+import { takeOpenPaths } from "./open-with";
 import { listShells, defaultShell } from "./shells";
 import { createFile, createFolder, deleteFile, deleteToStash, importEntries, listDir, listFiles, moveEntries, purgeDeleteStash, readFileBytes, readFileEx, readTextFile, readTextFileTail, renameFile, statFile, undoDeleteFromStash, writeTextFile } from "./fs-tree";
 import {
@@ -86,7 +87,6 @@ import { codaraHome } from "./codara-home";
 import type { MoneyRate } from "@shared/money";
 import { logMain } from "./file-log";
 import { isTrustedOnSender, requireTrustedSender } from "./main-window-trust";
-import { detectAgentRuntimes } from "./agent-runtimes";
 import { getPreferenceCached, loadPreferences, onPreferenceChange, setPreference } from "./preferences-store";
 import { openInSystemBrowser, openLinkFromApp } from "./open-link";
 import * as pty from "./pty-manager";
@@ -1442,24 +1442,7 @@ export function registerIpc(): void {
     return result.filePaths[0];
   });
   handle("omp:models", async () => (await import("./orchestration/omp-models")).listOmpModels());
-  handle("agents:builtins", async () => {
-    const [{ getSparkBuiltinStatus }, runtimes, { resolveBinary }] = await Promise.all([
-      mcpInstaller,
-      detectAgentRuntimes(false),
-      import("./binary-resolver"),
-    ]);
-    const [pi, omp, agy] = await Promise.all([resolveBinary("pi"), resolveBinary("omp"), resolveBinary("agy")]);
-    const isAvailable = (kind: "claude" | "codex" | "grok") =>
-      runtimes.some((r) => r.kind === kind && r.installed);
-    return getSparkBuiltinStatus({
-      claudeRuntimeAvailable: isAvailable("claude"),
-      codexRuntimeAvailable: isAvailable("codex"),
-      grokRuntimeAvailable: isAvailable("grok"),
-      piRuntimeAvailable: Boolean(pi),
-      ompRuntimeAvailable: Boolean(omp),
-      antigravityRuntimeAvailable: Boolean(agy),
-    });
-  });
+  handle("agents:builtins", async () => (await import("./builtin-mcp-status")).readBuiltinMcpStatus());
   handle(
     "agents:installBuiltin",
     async (_e, input: { id: SparkBuiltinMcpId; runtime: SparkBuiltinRuntime }) =>
@@ -4075,6 +4058,9 @@ export function registerIpc(): void {
     const { globalConfigCleanupNotice } = await import("./global-config-cleanup");
     return globalConfigCleanupNotice();
   });
+  // Files handed over by Finder or Explorer. Each goes to one renderer load,
+  // checked and let through the read sandbox as it is taken.
+  handle("app:takeOpenPaths", () => takeOpenPaths({ home: homedir, codaraHome, grantResolvedFile }));
 
   // Resolve the absolute file:// URL of the webview-side inspector preload
   // bundle so the renderer can attach it via `<webview preload="...">`.
