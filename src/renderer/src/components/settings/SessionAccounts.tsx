@@ -167,6 +167,7 @@ export function AntigravityAccountGroup({ view, first = false }: { view: Antigra
   useEffect(() => {
     if (!setup && !wasOpen.current) return;
     wasOpen.current = setup > 0;
+    if (document.activeElement?.id === "account-tab-antigravity") return;
     const target = setup && ready ? panel.current : section.current;
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: "nearest" });

@@ -2525,6 +2525,15 @@ export function AccountsSettings({ guided = false, onBusyChange, children, ancho
     return () => window.clearTimeout(timer);
   }, [waitingForGoogle]);
   const accountsReady = storesReady && (!waitingForGoogle || googleTimedOut);
+  const firstPicker = useRef<HTMLDivElement>(null);
+  const googleForm = antigravity.piSetup ? "pi" : antigravity.setup ? "antigravity" : null;
+  const previousForm = useRef(googleForm);
+  useEffect(() => {
+    if (!googleForm && previousForm.current) {
+      firstPicker.current?.querySelector<HTMLButtonElement>(`[data-runtime="${previousForm.current}"]`)?.focus();
+    }
+    previousForm.current = googleForm;
+  }, [googleForm]);
 
   if (guided) return (
     <div style={{ display: "grid", gap: 14 }}>
@@ -2576,7 +2585,7 @@ export function AccountsSettings({ guided = false, onBusyChange, children, ancho
   // offer and any failed account reads on the full management page.
   const first = accountsReady && emptyStores && !googleTimedOut && !antigravity.piConnected && !antigravity.piReadFailed &&
     antigravity.account?.state !== "signed-in" && antigravity.account?.state !== "unknown";
-  const choosing = first && !login && !antigravity.setup && !antigravity.piSetup && !antigravity.busy;
+  const choosing = first && (!login || login.status === "completed") && !googleForm && !antigravity.busy;
   const needsRuntime = choosing && !overview.runtimeInstalled;
   const installer = overview && (
     <PiRuntimeInstallRow
@@ -2694,7 +2703,7 @@ export function AccountsSettings({ guided = false, onBusyChange, children, ancho
     <>
       <SettingsSection anchor="Accounts" plain>
         {choosing && (
-          <div data-setting-anchor="Add account">
+          <div ref={firstPicker} data-setting-anchor="Add account">
             <AccountAddPicker providers={providerViews} actions={accountActions} inline />
           </div>
         )}

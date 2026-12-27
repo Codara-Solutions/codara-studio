@@ -183,7 +183,14 @@ async function main() {
     for (const finish of ["cancel", "sign in"]) {
       await open("signed-in", {});
       await google.getByRole("button", { name: "Add Google account" }).click();
+      await tab(/Antigravity/).press("ArrowLeft");
+      await tab(/Grok/).press("ArrowRight");
+      await expect(tab(/Antigravity/)).toBeFocused();
       await google.getByRole("button", { name: /Google AI Ultra/ }).click();
+      await expect(pi.getByPlaceholder("Work or Personal")).toBeFocused();
+      await tab(/^Pi,/).press("ArrowLeft");
+      await tab(/Antigravity/).press("ArrowRight");
+      await expect(tab(/^Pi,/)).toBeFocused();
       if (finish === "cancel") await pi.getByRole("button", { name: "Cancel" }).click();
       else {
         await pi.getByPlaceholder("Work or Personal").fill("Work");

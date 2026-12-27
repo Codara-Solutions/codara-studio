@@ -30,7 +30,7 @@ test("a first account has one chooser, with search and sign-in still reachable",
       ipcMain.handle("pi-subscriptions:status", () => empty);
       ipcMain.handle("native-cli-accounts:inspect", () => ({ runtimes: [] }));
       const failing = { agy: true, pi: true };
-      Object.assign(globalThis, { failing });
+      Object.assign(globalThis, { failing, empty });
       ipcMain.handle("antigravity:account", () => ({ state: failing.agy ? "unknown" : "signed-out" }));
       ipcMain.handle("pi-providers:google", (_event, { kind }) => ({
         available: !failing.pi, profiles: [],
@@ -103,6 +103,7 @@ test("a first account has one chooser, with search and sign-in still reachable",
     await list.getByRole("option", { name: /Antigravity/ }).click();
     await expect(dialog.getByRole("button", { name: "Open Google sign-in" })).toBeVisible();
     await dialog.getByRole("group", { name: "Manage Google login" }).getByText("Close").click();
+    await expect(list.getByRole("option", { name: /Antigravity/ })).toBeFocused();
     if (process.platform !== "win32") {
       await list.getByRole("option", { name: /Google AI Ultra/ }).click();
       const name = dialog.getByPlaceholder("Work or Personal");
@@ -113,6 +114,7 @@ test("a first account has one chooser, with search and sign-in still reachable",
       await expect(dialog.getByText("Google sign-in failed.")).toBeVisible();
       await expect(dialog.getByRole("button", { name: "Add an account" })).toHaveCount(0);
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(list.getByRole("option", { name: /Google AI Ultra/ })).toBeFocused();
     }
     await codex.click();
     await input.fill("Work");
@@ -135,6 +137,12 @@ test("a first account has one chooser, with search and sign-in still reachable",
     await picker.getByRole("button", { name: "Back" }).click();
     await expect(picker.getByRole("option", { name: /Codex.*ChatGPT/ })).toBeVisible();
     await takeScreenshot(page, { path: testInfo.outputPath("returning.png") });
+    await page.keyboard.press("Escape");
+    await app.evaluate(({ BrowserWindow }) => {
+      (globalThis as unknown as { empty: { profiles: object[] } }).empty.profiles = [];
+      BrowserWindow.getAllWindows().forEach(win => win.webContents.send("pi-subscriptions:event", { type: "changed" }));
+    });
+    await expect(list).toBeVisible();
   } finally {
     await app.close().catch(() => undefined);
     await rm(root, { recursive: true, force: true });

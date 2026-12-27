@@ -83,8 +83,8 @@ export function PiGoogle({ request, onConnected, onReadFailed, onCount, onClose,
     if (request) open();
   }, [request]);
   useEffect(() => {
-    if (visible && adding && state?.available) input.current?.focus();
-  }, [adding, state?.available, visible]);
+    if (adding && state?.available) input.current?.focus();
+  }, [adding, state?.available]);
 
   // Keep the profile read mounted so an existing Pi login is never hidden.
   if (!visible) return null;
