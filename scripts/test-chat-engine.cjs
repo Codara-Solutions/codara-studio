@@ -661,6 +661,104 @@ test("the queue is bounded", async () => {
   refused(await world.registry.send(world.chat.id, text("one more")), /Too much/);
 });
 
+test("a queued message can be edited and moved, and its pictures stay", async () => {
+  const world = await working({ request: { nativeSessionId: "s1" } });
+  const { registry, chat, process } = world;
+  const picture = { name: "p.png", mime: "image/png", bytes: new Uint8Array([1, 2]) };
+  ok(await registry.send(chat.id, { text: "a", images: [picture] }));
+  ok(await registry.send(chat.id, text("b")));
+  const queue = async () => (await world.snap(chat.id)).queue;
+  const [a, b] = await queue();
+  assert.equal(a.images[0].url, "data:image/png;base64,AQI=");
+  ok(await registry.reorderQueue(chat.id, [b.id, a.id]));
+  assert.deepEqual((await queue()).map((entry) => entry.text), ["b", "a"]);
+  for (const wrong of [[a.id], [a.id, a.id], [a.id, b.id, "x"], []]) refused(await registry.reorderQueue(chat.id, wrong), /queue changed/);
+  ok(await registry.editQueued(chat.id, a.id, text("a2")));
+  assert.equal((await queue())[1].imageCount, 1);
+  refused(await registry.editQueued(chat.id, b.id, text(" ")), /Write a message/);
+  ok(await registry.editQueued(chat.id, a.id, { text: "a2", files: ["/f"], skill: { name: "s" } }));
+  assert.deepEqual([(await queue())[1].files, (await queue())[1].skill], [["/f"], { name: "s" }]);
+  ok(await registry.editQueued(chat.id, a.id, { text: "a3", images: [] }));
+  assert.equal((await queue())[1].files, undefined);
+  assert.deepEqual((await queue()).map((entry) => [entry.id, entry.text, entry.imageCount]), [[b.id, "b", 0], [a.id, "a3", 0]]);
+  await tick();
+  assert.deepEqual(world.store.saved.get("codex/s1").queue.map((entry) => entry.input.text), ["b", "a3"]);
+  process.end("t1");
+  await tick();
+  assert.equal(process.named("send").at(-1).args[0].text, "b");
+  refused(await registry.editQueued(chat.id, b.id, text("late")), /already sent/);
+  refused(await registry.reorderQueue(chat.id, [b.id, a.id]), /queue changed/);
+  assert.deepEqual(world.replay(chat), await world.snap(chat.id));
+});
+
+test("the snapshot says when the queue waits for the user", async () => {
+  const world = await working();
+  const { registry, chat, process } = world;
+  const held = async () => (await world.snap(chat.id)).queueHeld === true;
+  ok(await registry.stop(chat.id));
+  process.end("t1", "stopped");
+  assert.equal(await held(), false, "nothing is waiting");
+  process.turn("t2");
+  ok(await registry.send(chat.id, text("a")));
+  process.end("t2", "error");
+  assert.equal(await held(), true);
+  ok(await registry.send(chat.id, text("go")));
+  process.turn("t3");
+  world.fake.auto.delete("send");
+  process.end("t3");
+  assert.equal(await held(), false);
+  await tick();
+  process.pending("send").reject(new Error("no"));
+  await tick();
+  assert.equal(await held(), true, "a refused message waits too");
+  const [{ id }] = (await world.snap(chat.id)).queue;
+  ok(await registry.unqueue(chat.id, id));
+  assert.equal(await held(), false);
+  assert.deepEqual(world.replay(chat), await world.snap(chat.id));
+});
+
+test("turns keep their times and how they ended, the newest ones only", async () => {
+  const world = await working();
+  const { chat, process } = world;
+  const started = Date.now();
+  await tick(5_000);
+  process.end("t1", "error");
+  assert.deepEqual((await world.snap(chat.id)).turns.t1, { startedAt: started, endedAt: started + 5_000, status: "error" });
+  for (let i = 0; i < 250; i++) {
+    process.turn(`n${i}`);
+    process.end(`n${i}`);
+  }
+  process.turn("last");
+  const { turns } = await world.snap(chat.id);
+  assert.equal(Object.keys(turns).length, 200);
+  assert.deepEqual([turns.t1, turns.last.status, turns.n249.status], [undefined, "running", "done"]);
+  process.exit();
+  assert.equal((await world.snap(chat.id)).turns.last.status, "error");
+});
+
+test("background work is stopped by item, where the agent can", async () => {
+  const world = setup({ auto: ["open", "close", "stopBackground"] });
+  const chat = await world.open();
+  ok(await world.registry.stopBackground(chat.id, ["x"]));
+  ok(await world.registry.stopBackground(chat.id));
+  assert.deepEqual(world.fake.last.named("stopBackground").map((call) => call.args), [[["x"]], [undefined]]);
+  const plain = setup({ capabilities: { stopBackground: false } });
+  refused(await plain.registry.stopBackground((await plain.open()).id), /cannot stop/);
+});
+
+test("Studio can look at a chat from its creation without changing it", async () => {
+  const seen = [];
+  const world = setup({ history: long(400), deps: { opened: (chat) => seen.push([chat.phase, chat.pid, world.fake.processes.length]) } });
+  const { id } = await world.open();
+  assert.deepEqual(seen, [["starting", null, 0]]);
+  const chat = world.registry.peek(id);
+  assert.equal(world.registry.peekPane("pane"), chat);
+  assert.deepEqual([chat.pid, chat.account, chat.current === chat.current], [999_999_999, "account", true]);
+  world.fake.last.exit();
+  assert.equal(chat.pid, null);
+  assert.deepEqual([world.registry.peek("no"), world.registry.peekPane("no")], [null, null]);
+});
+
 // ---- Steering --------------------------------------------------------------
 
 test("steer joins the running turn, and queues where it cannot", async () => {
@@ -923,6 +1021,7 @@ test("huge tool output is clipped", async () => {
     await tick(50);
   }
   assert.ok((await world.snap(world.chat.id)).items.at(-1).output.length <= 400_000);
+  assert.equal((await world.snap(world.chat.id)).items.at(-1).outputTruncated, true);
   world.process.emit({ type: "item", item: { ...tool, status: "done", output: "a".repeat(400_000) + "END" } });
   const { output } = (await world.snap(world.chat.id)).items.at(-1);
   assert.ok(output.length < 263_000 && output.endsWith("END"));
@@ -991,6 +1090,13 @@ test("a finished MCP App tool shows its app; a failure there leaves the turn alo
   await tick();
   assert.deepEqual(captured.map((entry) => entry.item.id), ["m1", "m2"]);
   assert.equal(captured[0].host, host);
+  // The store announces what it saves, and the capture returns the same visual.
+  const both = card("both");
+  answer = async () => { assert.equal(registry.showVisual("pane", structuredClone(both)), true); return both; };
+  const before = world.events.length;
+  process.emit({ type: "item", item: tool("m6", "done") });
+  await tick();
+  assert.equal(world.events.slice(before).filter(({ event }) => event.item?.type === "visual").length, 1);
   answer = () => { throw new Error("broken"); };
   process.emit({ type: "item", item: tool("m4", "done") });
   answer = async () => { throw new Error("broken"); };
@@ -998,7 +1104,7 @@ test("a finished MCP App tool shows its app; a failure there leaves the turn alo
   await tick();
   const snapshot = await world.snap(chat.id);
   assert.equal(snapshot.state, "working");
-  assert.equal(snapshot.items.filter((item) => item.type === "visual").length, 1);
+  assert.equal(snapshot.items.filter((item) => item.type === "visual").length, 2);
 });
 
 test("nothing the user wrote reaches the log", async () => {
@@ -1036,7 +1142,8 @@ async function main() {
       console.log(`FAIL ${name}\n${error.stack}`);
     }
   }
-  clock.uninstall?.();
   process.exit(failed ? 1 : 0);
 }
+// A promise nobody settles would otherwise end the run quietly, as if it had passed.
+process.exitCode = 1;
 void main();

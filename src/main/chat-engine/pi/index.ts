@@ -12,7 +12,7 @@ import { agentCommand, agentOutput, AgentProcess, versionAtLeast } from "../acp/
 import { answered } from "../acp/forms";
 import { filled, number, record, records, text, type Json } from "../acp/values";
 import { ALLOW, APPROVAL_TITLE, writeGate, type Gate } from "./gate";
-import { activeBranch, messageText, piTool } from "./items";
+import { activeBranch, compactTokens, messageText, piTool } from "./items";
 
 type ToolItem = Extract<ChatItem, { type: "tool" }>;
 type TextItem = Extract<ChatItem, { type: "assistant" | "reasoning" }>;
@@ -34,7 +34,7 @@ const EDIT_TOOLS = new Set(["edit", "write"]);
 const CONTEXT_NOTE = /\n*<app-context key="[^"]*">\n[\s\S]*?\n<\/app-context>/g;
 
 const PERMISSION_MODES: ChatPermissionMode[] = [
-  { id: "full", label: "Full access", description: "Pi runs commands and edits files without asking, as it does in a terminal.", dangerous: true },
+  { id: "full", label: "Full access", description: "Pi runs commands and edits files without asking, as it does in a terminal.", dangerous: true, isDefault: true },
   { id: "edits", label: "Accept edits", description: "Pi edits files freely and asks before anything else that changes something." },
   { id: "ask", label: "Ask", description: "Pi asks before it runs commands or edits files." },
 ];
@@ -45,6 +45,7 @@ class PiUnansweredError extends Error {}
 class PiSession implements ChatDriverSession {
   capabilities: ChatCapabilities = NO_CHAT_CAPABILITIES;
   private process: AgentProcess | null = null;
+  get pid(): number | undefined { return this.process?.pid; }
   private gate: Gate | null = null;
   private readonly pending = new Map<string, Pending>();
   private nextId = 1;
@@ -181,7 +182,7 @@ class PiSession implements ChatDriverSession {
     for (const entry of entries) {
       const at = Date.parse(text(entry.timestamp) ?? "") || Date.now();
       if (entry.type === "compaction") {
-        this.emitItem({ id: `compact:${text(entry.id)}`, type: "compact", turnId: this.historyTurn, at, status: "done" });
+        this.emitItem({ id: `compact:${text(entry.id)}`, type: "compact", turnId: this.historyTurn, at, status: "done", ...compactTokens(entry) });
         continue;
       }
       const message = record(entry.message);
@@ -363,8 +364,7 @@ class PiSession implements ChatDriverSession {
     this.beginTurn(id);
     try {
       this.compactItem("running");
-      await this.request({ type: "compact" }, COMPACT_TIMEOUT_MS);
-      this.compactItem("done");
+      this.compactItem("done", record(await this.request({ type: "compact" }, COMPACT_TIMEOUT_MS)));
       if (this.turn?.id === id) this.endTurn("done");
     } catch (error) {
       if (this.turn?.id === id) this.endTurn("error");
@@ -372,13 +372,13 @@ class PiSession implements ChatDriverSession {
     }
   }
 
-  private compactItem(status: "running" | "done" | "error"): void {
+  private compactItem(status: "running" | "done" | "error", result: Json = {}): void {
     const { turn } = this;
     if (!turn || (status === "running") === !!turn.compacting) return;
     const id = turn.compacting ?? `compact:${randomUUID()}`;
     turn.compacting = status === "running" ? id : undefined;
     this.closeWriting();
-    this.emitItem({ id, type: "compact", turnId: turn.id, at: Date.now(), status });
+    this.emitItem({ id, type: "compact", turnId: turn.id, at: Date.now(), status, ...compactTokens(result) });
   }
 
   // ---- What Pi says ------------------------------------------------------
@@ -415,7 +415,7 @@ class PiSession implements ChatDriverSession {
       case "compaction_start":
         return this.compactItem("running");
       case "compaction_end":
-        return this.compactItem(message.aborted === true || filled(message.errorMessage) ? "error" : "done");
+        return this.compactItem(message.aborted === true || filled(message.errorMessage) ? "error" : "done", record(message.result));
       case "session_info_changed": {
         const title = filled(message.name);
         if (title) this.context.emit({ type: "patch", patch: { title } });
@@ -686,9 +686,6 @@ class PiSession implements ChatDriverSession {
     return { nativeSessionId: this.sessionFile && existsSync(this.sessionFile) ? this.sessionId : null, settings: this.settings };
   }
 }
-
-// engine-modules.ts looks for both Pi agents in this folder.
-export { ompDriver } from "../omp";
 
 export const piDriver: ChatDriver = {
   runtime: "pi",

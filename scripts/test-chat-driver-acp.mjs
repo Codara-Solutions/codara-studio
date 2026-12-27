@@ -140,6 +140,9 @@ async function common(style) {
   await until(() => last(chat, "assistant").text === "woke up" && chat.snapshot.turnId, "the agent to wake");
   assert.equal(await until(() => chat.ends()[turns], "its turn to end", 8_000), "done");
 
+  await chat.run("helper");
+  assert.deepEqual([last(chat, "tool").kind, last(chat, "tool").agent, last(chat, "tool").outputTruncated], ["subagent", { runtime: style, model: "small" }, true]);
+  assert.deepEqual(chat.snapshot.capabilities.permissionModes.filter((mode) => mode.isDefault).map((mode) => mode.id), ["default"]);
   await chat.session.compact();
   await until(() => chat.snapshot.turnId === null, "the compaction");
   assert.equal(last(chat, "compact").status, "done");
@@ -160,6 +163,7 @@ async function common(style) {
   assert.deepEqual(chat.items.map((item) => [item.id, item.type, item.text ?? item.title, item.status]), [
     ["u0", "user", "first", undefined], ["u0.0", "assistant", "one", undefined], ["u1", "user", "second", undefined],
     ["u2", "user", "third", undefined], ["tool:old", "tool", "ls", "stopped"],
+    ...(style === "grok" ? [["u3.0", "assistant", "woken", undefined]] : []),
   ]);
   assert.deepEqual(chat.items[0].files, ["/w/f.txt"]);
   assert.equal(chat.snapshot.turnId, null);
@@ -247,6 +251,20 @@ async function grok() {
   await until(() => chat.session.background().length === 0, "the end of the background command");
   assert.deepEqual([last(chat, "tool").status, last(chat, "tool").exitCode], ["done", 0]);
 
+  await chat.run("serve");
+  await assert.rejects(chat.session.stopBackground(["other"]), /no longer running/);
+  await chat.session.stopBackground([last(chat, "tool").id]);
+  assert.deepEqual([last(chat, "tool").status, chat.session.background()], ["stopped", []]);
+  // Its own report of that end arrives during the next turn.
+  const rows = chat.of("tool").length;
+  const slow = await chat.send("slow");
+  await pause(60);
+  await chat.session.stop();
+  await slow.ended();
+  assert.deepEqual([chat.of("tool").length, last(chat, "tool").status], [rows, "stopped"]);
+  await chat.session.compact();
+  assert.deepEqual([last(chat, "compact").tokensBefore, last(chat, "compact").tokensAfter], [900, 80]);
+
   // Grok's own numbering skips prompts, so the words decide.
   for (const text of ["hello", "list", "edit"]) await chat.run(text);
   const list = chat.of("user").findLast((item) => item.text === "list");
@@ -279,6 +297,11 @@ async function antigravity() {
   await chat.session.fork(chat.of("user").at(-2).id);
   assert.deepEqual(heard().findLast((message) => message.method === "session/fork").params._meta, { jetbrains: { air: { fork: { messageId: "r2" } } } });
   await questions(chat);
+  await chat.run("daemon");
+  const { daemon } = heard().find((message) => message.daemon);
+  assert.deepEqual([last(chat, "tool").status, last(chat, "tool").background], ["running", true]);
+  await chat.session.stopBackground();
+  assert.deepEqual([last(chat, "tool").status, chat.session.background(), alive(daemon)], ["stopped", [], false]);
   await chat.session.close();
   console.log("antigravity extensions: ok");
 }

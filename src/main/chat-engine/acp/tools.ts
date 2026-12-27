@@ -17,7 +17,7 @@ export interface AcpTool {
   locations: Json[];
 }
 
-export type ToolView = Pick<ToolItem, "kind" | "title" | "detail" | "output" | "exitCode" | "changes" | "mcp" | "background">;
+export type ToolView = Pick<ToolItem, "kind" | "title" | "detail" | "output" | "outputTruncated" | "exitCode" | "changes" | "mcp" | "background">;
 
 const KINDS: Record<string, ToolKind> = {
   execute: "command", read: "read", edit: "edit", delete: "edit", move: "edit", search: "search", fetch: "web",
@@ -25,8 +25,9 @@ const KINDS: Record<string, ToolKind> = {
 const SUBAGENT = /^(task|agent|spawn_subagent|invoke_subagent|start_subagent)$/i;
 const MAX_OUTPUT_CHARS = 200_000;
 
-function clip(value: string): string {
-  return value.length > MAX_OUTPUT_CHARS ? `${value.slice(0, MAX_OUTPUT_CHARS)}\n(The rest of the output is not shown.)` : value;
+export function clip(value: string): Pick<ToolItem, "output" | "outputTruncated"> {
+  if (value.length <= MAX_OUTPUT_CHARS) return { output: value };
+  return { output: `${value.slice(0, MAX_OUTPUT_CHARS)}\n(The rest of the output is not shown.)`, outputTruncated: true };
 }
 
 /** Text blocks of a tool's content, without diffs and terminals. */
@@ -77,7 +78,7 @@ export function toolView(tool: AcpTool): ToolView {
     kind,
     title: server ? `${server.server}: ${server.tool}` : command ?? (filled(tool.title) || filled(tool.name) || "Tool"),
     ...(detail ? { detail } : {}),
-    ...(shown ? { output: clip(shown) } : {}),
+    ...(shown ? clip(shown) : {}),
     ...(exitCode === undefined ? {} : { exitCode }),
     ...(edited.length ? { changes: edited } : {}),
     ...(server ? { mcp: server } : {}),

@@ -103,6 +103,7 @@ function listProcesses(): readonly ListedProcess[] | null {
   if (process.platform === "win32") return null;
   const result = spawnSync("ps", ["-axo", "pid=,ppid=,lstart="], {
     encoding: "utf8",
+    env: psTimeEnvironment(),
     timeout: PS_TIMEOUT_MS,
     maxBuffer: MAX_PS_OUTPUT_BYTES,
     windowsHide: true,

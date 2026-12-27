@@ -61,7 +61,7 @@ export async function agentCommand(binary: string, args: string[], npmScript?: s
 /** The output of a short informational run, or null when it could not run. */
 export function agentOutput(command: AgentCommand, env: NodeJS.ProcessEnv): Promise<string | null> {
   return new Promise((resolve) => {
-    const child = execFile(command.file, command.args, { env, timeout: 10_000, maxBuffer: 1024 * 1024, windowsHide: true },
+    const child = execFile(command.file, command.args, { env, timeout: 30_000, maxBuffer: 1024 * 1024, windowsHide: true },
       (error, stdout, stderr) => resolve(error ? null : `${stdout}\n${stderr}`));
     child.stdin?.end();
   });

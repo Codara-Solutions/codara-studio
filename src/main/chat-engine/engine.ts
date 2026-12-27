@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import {
   applyChatEvent, NO_CHAT_CAPABILITIES,
-  type ChatEngineRuntime, type ChatEngineState, type ChatEvent, type ChatEventEnvelope, type ChatHandoff, type ChatInput,
-  type ChatItem, type ChatOpenRequest, type ChatRequest, type ChatResponse, type ChatResult, type ChatSettings, type ChatSnapshot,
+  type ChatEngineRuntime, type ChatEngineState, type ChatEvent, type ChatEventEnvelope, type ChatHandoff, type ChatImage,
+  type ChatInput, type ChatItem, type ChatOpenRequest, type ChatQueued, type ChatRequest, type ChatResponse, type ChatResult,
+  type ChatSettings, type ChatSnapshot,
 } from "@shared/chat-engine";
 import type { ChatVisual } from "@shared/chat-visuals";
 import { DeliveryUncertainError, type ChatDriver, type ChatDriverSession, type ChatMcpHost } from "./driver";
+import { AgentChildren } from "./engine-children";
 import { DeltaCoalescer } from "./engine-deltas";
 import { placeVisuals, visualItemId, visualPosition } from "./engine-visuals";
 import { emptyStoredChat, type ChatStore, type StoredChat, type StoredMessage, type VisualPosition } from "./store";
@@ -32,6 +34,8 @@ export interface ChatEngineDeps {
     chatId: string; paneId: string | null; item: Extract<ChatItem, { type: "tool" }>; host: ChatMcpHost;
   }): Promise<ChatVisual | null>;
   appContext?(chatId: string): Promise<ChatInput["appContext"]>;
+  /** A chat exists, and its agent has not started yet. */
+  opened?(chat: OpenChat): void;
 }
 
 export const AGENT_NAMES: Record<ChatEngineRuntime, string> = {
@@ -47,6 +51,8 @@ export const ENGINE_LIMITS = {
   queuedBytes: 128 * 1024 * 1024,
   /** A larger picture is sent to the agent but not repeated in every snapshot. */
   shownImage: 3 * 1024 * 1024,
+  /** Every change of the queue repeats its pictures, so together they stay small. */
+  shownQueue: 8 * 1024 * 1024,
   receipts: 500,
   /** An accepted message that starts no turn leaves the chat idle again after this. */
   turnStartMs: 30_000,
@@ -111,6 +117,10 @@ export class OpenChat {
   private markGone!: () => void;
   private readonly processGone = new Promise<void>((done) => { this.markGone = done; });
 
+  private readonly children = new AgentChildren(
+    () => this.session?.pid,
+    () => this.view.items.some((item) => item.type === "tool" && item.status === "running"),
+  );
   private readonly deltas = new DeltaCoalescer((itemId, text) => this.commit({ type: "delta", itemId, text }));
   private queue: StoredMessage[] = [];
   private uncertain: StoredMessage[] = [];
@@ -164,6 +174,10 @@ export class OpenChat {
   get runtime(): ChatEngineRuntime { return this.request.runtime; }
   get nativeSessionId(): string | null { return this.view.nativeSessionId; }
   get mcp(): ChatMcpHost | null { return this.phase === "live" ? this.session?.mcp ?? null : null; }
+  /** What every window shows, read in passing: unlike snapshot() it changes nothing. */
+  get current(): ChatSnapshot { return this.view; }
+  get account(): string | undefined { return this.accountId; }
+  get pid(): number | null { return this.gone ? null : this.session?.pid ?? null; }
   /** A turn, or anything else a quit would cut off. */
   get working(): "working" | "waiting" | null {
     const state = this.view.state;
@@ -264,7 +278,7 @@ export class OpenChat {
     this.trim();
     this.phase = "live";
     this.commit({ type: "patch", patch: {
-      capabilities: session.capabilities, queue: this.queued(), earlier: this.hasEarlier(), state: this.liveState(),
+      capabilities: session.capabilities, queue: this.queued(), queueHeld: this.queueHeld, earlier: this.hasEarlier(), state: this.liveState(),
     } });
     this.persist();
   }
@@ -369,6 +383,7 @@ export class OpenChat {
       case "delta":
         return this.receiveDelta(this.engineId(event.itemId), event.text);
       case "item":
+        if (event.item.type === "tool" && event.item.status === "running" && this.phase === "live") this.children.watch();
         return this.receiveItem(this.adopt(event.item));
       case "remove-items":
         return this.removeItems(event.ids.map((id) => this.engineId(id)));
@@ -409,7 +424,10 @@ export class OpenChat {
     }
     const item = this.shown(itemId);
     // The whole output comes with the finished item; until then its start is enough.
-    if (item?.type === "tool" && (item.output?.length ?? 0) >= ENGINE_LIMITS.toolOutput) return;
+    if (item?.type === "tool" && (item.output?.length ?? 0) >= ENGINE_LIMITS.toolOutput) {
+      if (!item.outputTruncated) this.commit({ type: "item", item: { ...item, outputTruncated: true } });
+      return;
+    }
     this.deltas.append(itemId, text);
   }
 
@@ -454,7 +472,7 @@ export class OpenChat {
   private turnEnded(event: Extract<ChatEvent, { type: "turn-ended" }>): void {
     this.deltas.flush();
     const current = this.view.turnId === event.turnId || (!this.view.turnId && this.awaitingTurn !== null);
-    this.commit(event);
+    this.commit({ ...event, at: event.at ?? Date.now() });
     if (!current) return;
     this.turnSeen();
     this.compacting = null;
@@ -517,6 +535,8 @@ export class OpenChat {
     return this.busy || this.drainTimer ? "working" : "idle";
   }
 
+  private get queueHeld(): boolean { return this.held && this.queue.length > 0; }
+
   /** After anything that may have freed the agent: send the next queued message, tell the UI. */
   private advance(): void {
     if (this.phase !== "live") return;
@@ -530,7 +550,10 @@ export class OpenChat {
       }, 0);
     }
     const state = this.liveState();
-    if (state !== this.view.state) this.commit({ type: "patch", patch: { state } });
+    const queueHeld = this.queueHeld;
+    if (state !== this.view.state || queueHeld !== (this.view.queueHeld ?? false)) {
+      this.commit({ type: "patch", patch: { state, queueHeld } });
+    }
   }
 
   private turnSeen(): void {
@@ -612,12 +635,9 @@ export class OpenChat {
   }
 
   private async enqueue(message: StoredMessage, first: boolean): Promise<SendResult> {
-    const bytes = [...this.queue, message].reduce(
-      (sum, entry) => sum + (entry.input.images ?? []).reduce((size, image) => size + image.bytes.byteLength, 0), 0);
-    if (this.queue.length >= ENGINE_LIMITS.queued || bytes > ENGINE_LIMITS.queuedBytes) {
-      return refuse("Too much is waiting to be sent. Wait for the agent, or take a queued message back.");
-    }
-    this.setQueue(first ? [message, ...this.queue] : [...this.queue, message]);
+    const queue = first ? [message, ...this.queue] : [...this.queue, message];
+    if (tooMuch(queue)) return refuse(QUEUE_FULL);
+    this.setQueue(queue);
     this.persist();
     this.advance();
     return ok({ delivery: "queued" });
@@ -692,6 +712,7 @@ export class OpenChat {
         id: `notice:${randomUUID()}`, type: "notice", turnId: null, at: Date.now(), level: "warning",
         text: `A queued message was not sent: ${messageOf(error, `${this.agent} did not take it.`)}`,
       } });
+      this.advance();
     });
   }
 
@@ -701,11 +722,48 @@ export class OpenChat {
     this.receipts.delete(message.clientId);
     this.setQueue(this.queue.filter((entry) => entry !== message));
     this.persist();
+    this.advance();
     return ok(message.input);
   }
 
-  private queued() {
-    return this.queue.map(({ id, at, input }) => ({ id, at, text: input.text, imageCount: input.images?.length ?? 0 }));
+  editQueued(queuedId: string, input: ChatInput): ChatResult {
+    const message = this.queue.find((entry) => entry.id === queuedId);
+    if (!message) return refuse("That message was already sent.");
+    const { images } = message.input;
+    const edited = { ...message, input: { ...input, ...(input.images || !images ? {} : { images }) } };
+    const { text, images: pictures, files, skill } = edited.input;
+    if (!text.trim() && !pictures?.length && !files?.length && !skill) return refuse("Write a message first.");
+    const refusal = this.unsupportedInput(edited.input);
+    if (refusal) return refuse(refusal);
+    const queue = this.queue.map((entry) => (entry === message ? edited : entry));
+    if (tooMuch(queue)) return refuse(QUEUE_FULL);
+    this.setQueue(queue);
+    this.persist();
+    return ok(undefined);
+  }
+
+  reorderQueue(queuedIds: string[]): ChatResult {
+    const byId = new Map(this.queue.map((entry) => [entry.id, entry]));
+    const queue = [...new Set(queuedIds)].flatMap((id) => byId.get(id) ?? []);
+    // One may have been sent since the user picked it up.
+    if (queue.length !== this.queue.length || queuedIds.length !== queue.length) return refuse("The queue changed. Try again.");
+    this.setQueue(queue);
+    this.persist();
+    return ok(undefined);
+  }
+
+  private queued(): ChatQueued[] {
+    let left = ENGINE_LIMITS.shownQueue;
+    return this.queue.map(({ id, clientId, at, input }) => ({
+      id, at, text: input.text, imageCount: input.images?.length ?? 0,
+      ...(input.files?.length ? { files: input.files } : {}),
+      ...(input.skill ? { skill: input.skill } : {}),
+      ...(input.images?.length ? { images: input.images.map((image, index) => {
+        const shown = image.bytes.byteLength <= Math.min(left, ENGINE_LIMITS.shownImage);
+        if (shown) left -= image.bytes.byteLength;
+        return shownImage(image, `${clientId}:${index}`, shown);
+      }) } : {}),
+    }));
   }
 
   private setQueue(queue: StoredMessage[]): void {
@@ -718,11 +776,8 @@ export class OpenChat {
       id: `user:${clientId}`, type: "user", turnId: null, at, text: input.text, clientId, delivery,
       ...(steered ? { steered: true } : {}),
       ...(input.files?.length ? { files: input.files } : {}),
-      ...(input.images?.length ? { images: input.images.map(({ name, mime, bytes }, index) => ({
-        id: `${clientId}:${index}`, name, mime,
-        ...(bytes.byteLength <= ENGINE_LIMITS.shownImage
-          ? { url: `data:${mime};base64,${Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64")}` } : {}),
-      })) } : {}),
+      ...(input.images?.length ? { images: input.images.map((image, index) =>
+        shownImage(image, `${clientId}:${index}`, image.bytes.byteLength <= ENGINE_LIMITS.shownImage)) } : {}),
     };
   }
 
@@ -794,6 +849,20 @@ export class OpenChat {
     } catch (error) {
       if (error instanceof ProcessGoneError) return ok(undefined);
       return refuse(messageOf(error, `${this.agent} could not be stopped.`));
+    }
+  }
+
+  async stopBackground(itemIds?: string[]): Promise<ChatResult> {
+    const refusal = this.notReady();
+    if (refusal) return refuse(refusal);
+    if (!this.view.capabilities.stopBackground || !this.session?.stopBackground) {
+      return refuse(`${this.agent} cannot stop background work in Chat.`);
+    }
+    try {
+      await this.whileAlive(this.session.stopBackground(itemIds?.map((id) => this.agentId(id))));
+      return ok(undefined);
+    } catch (error) {
+      return refuse(messageOf(error, "It could not be stopped."));
     }
   }
 
@@ -921,6 +990,8 @@ export class OpenChat {
     const position = this.positions[visual.id] ??=
       visualPosition(this.view.items, this.view.turnId, visual.at, (itemId) => this.agentId(itemId));
     delete position.removed;
+    // An MCP App is announced by the store that saved it and returned by its capture.
+    if (known?.type === "visual" && JSON.stringify(known.visual) === JSON.stringify(visual)) return true;
     this.receiveItem({ id, type: "visual", turnId: known?.turnId ?? position.turnId, at: known?.at ?? visual.at, visual });
     this.persist();
     return true;
@@ -946,6 +1017,7 @@ export class OpenChat {
     if (this.gone) return;
     this.gone = true;
     this.markGone();
+    this.children.finish(!info.expected);
     if (this.phase === "starting") this.failure ??= info.message ?? null;
     if (this.phase === "live") {
       if (info.expected && !this.busy && !this.view.requests.length) void this.finish();
@@ -965,7 +1037,7 @@ export class OpenChat {
     this.phase = "failed";
     this.held = true;
     this.settle("error");
-    this.commit({ type: "patch", patch: { state: "failed", error: message } });
+    this.commit({ type: "patch", patch: { state: "failed", error: message, queueHeld: this.queueHeld } });
     this.persist();
     if (this.gone) this.letGo();
     else void this.endProcess(0).catch(() => this.deps.log(`${this.runtime}: the agent did not confirm that it ended`));
@@ -987,7 +1059,7 @@ export class OpenChat {
     this.older = this.older.map((item) => item.type === "tool" && item.status === "running" ? { ...item, status: "stopped" } : item);
     for (const { id } of this.view.requests) this.commit({ type: "request-closed", id });
     this.answering.clear();
-    if (this.view.turnId) this.commit({ type: "turn-ended", turnId: this.view.turnId, status });
+    if (this.view.turnId) this.commit({ type: "turn-ended", turnId: this.view.turnId, status, at: Date.now() });
   }
 
   close(options: { force?: boolean; stopMs?: number } = {}): Promise<ChatResult<ChatHandoff>> {
@@ -1095,7 +1167,8 @@ export class OpenChat {
       this.markGone();
     }
     this.phase = "closed";
-    await Promise.allSettled([...this.deliveries]);
+    this.children.finish(false);
+    await Promise.allSettled([...this.deliveries, this.children.ended]);
     this.history = null;
     this.settle("stopped");
     if (this.finalSession) this.commit({ type: "patch", patch: { nativeSessionId: this.finalSession } });
@@ -1136,12 +1209,24 @@ export class OpenChat {
   }
 }
 
+const QUEUE_FULL = "Too much is waiting to be sent. Wait for the agent, or take a queued message back.";
+
+function tooMuch(queue: StoredMessage[]): boolean {
+  const bytes = queue.reduce((sum, { input }) => sum + (input.images ?? []).reduce((size, image) => size + image.bytes.byteLength, 0), 0);
+  return queue.length > ENGINE_LIMITS.queued || bytes > ENGINE_LIMITS.queuedBytes;
+}
+
+function shownImage({ name, mime, bytes }: NonNullable<ChatInput["images"]>[number], id: string, shown: boolean): ChatImage {
+  if (!shown) return { id, name, mime };
+  return { id, name, mime, url: `data:${mime};base64,${Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64")}` };
+}
+
 function clipOutput(item: ChatItem): ChatItem {
   const limit = ENGINE_LIMITS.toolOutput;
   if (item.type !== "tool" || !item.output || item.output.length <= limit) return item;
   const head = item.output.slice(0, limit / 4);
   const tail = item.output.slice(-limit * 3 / 4);
-  return { ...item, output: `${head}\n[${item.output.length - head.length - tail.length} characters left out]\n${tail}` };
+  return { ...item, outputTruncated: true, output: `${head}\n[${item.output.length - head.length - tail.length} characters left out]\n${tail}` };
 }
 
 function invalidResponse(request: ChatRequest, response: ChatResponse): string | null {

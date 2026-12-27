@@ -50,6 +50,7 @@ export class ChatRegistry implements Omit<ChatEngineApi, "onEvent"> {
     this.chats.set(chat.id, chat);
     if (paneId !== null) this.panes.set(paneId, chat);
     if (key) this.owners.set(key, chat);
+    this.deps.opened?.(chat);
     return chat.start(current?.close({ force: true }).then((closed) => {
       if (closed.ok) return current.leftover();
       // The session is still the old chat's.
@@ -71,6 +72,9 @@ export class ChatRegistry implements Omit<ChatEngineApi, "onEvent"> {
     for (const [key, owner] of this.owners) if (owner === chat) this.owners.delete(key);
   }
 
+  peek(id: string): OpenChat | null { return this.chats.get(id) ?? null; }
+  peekPane(paneId: string): OpenChat | null { return this.panes.get(paneId) ?? null; }
+
   async snapshot(id: string): Promise<ChatSnapshot | null> {
     return this.chats.get(id)?.snapshot() ?? null;
   }
@@ -87,6 +91,9 @@ export class ChatRegistry implements Omit<ChatEngineApi, "onEvent"> {
   earlier: ChatEngineApi["earlier"] = (id, beforeItemId) => this.on(id, (chat) => chat.earlier(beforeItemId));
   send: ChatEngineApi["send"] = (id, input, options) => this.on(id, (chat) => chat.send(input, options));
   unqueue: ChatEngineApi["unqueue"] = (id, queuedId) => this.on(id, (chat) => chat.unqueue(queuedId));
+  editQueued: ChatEngineApi["editQueued"] = (id, queuedId, input) => this.on(id, (chat) => chat.editQueued(queuedId, input));
+  reorderQueue: ChatEngineApi["reorderQueue"] = (id, queuedIds) => this.on(id, (chat) => chat.reorderQueue(queuedIds));
+  stopBackground: ChatEngineApi["stopBackground"] = (id, itemIds) => this.on(id, (chat) => chat.stopBackground(itemIds));
   stop: ChatEngineApi["stop"] = (id) => this.on(id, (chat) => chat.stop());
   respond: ChatEngineApi["respond"] = (id, requestId, response) => this.on(id, (chat) => chat.respond(requestId, response));
   configure: ChatEngineApi["configure"] = (id, settings) => this.on(id, (chat) => chat.configure(settings));

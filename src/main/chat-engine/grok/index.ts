@@ -17,7 +17,7 @@ const REMINDER = /\s*<system-reminder>[\s\S]*?<\/system-reminder>/g;
 const INTERJECTION = /^The user sent a message while you were working:\n<user_query>\n([\s\S]*?)\n<\/user_query>[\s\S]*$/;
 
 const PERMISSION_MODES = [
-  { id: "default", label: "Ask", description: "Grok asks before it runs commands or edits files." },
+  { id: "default", label: "Ask", description: "Grok asks before it runs commands or edits files.", isDefault: true },
   { id: "plan", label: "Plan", description: "Grok reads and plans, and changes nothing until you accept the plan." },
   { id: ALWAYS_APPROVE, label: "Always approve", description: "Grok runs commands and edits files without asking.", dangerous: true },
 ];
@@ -33,6 +33,7 @@ class GrokSession extends AcpSession {
   private modelDetails = new Map<string, Json>();
   /** Grok names a background command by a task id once it has started. */
   private readonly tasks = new Map<string, string>();
+  private readonly stopping = new Set<string>();
   private plans = 0;
 
   protected command(): Promise<AgentCommand> {
@@ -46,7 +47,7 @@ class GrokSession extends AcpSession {
     return {
       images: prompt.image === true, files: true, steer: true, fork: true, rewind: true, compact: true, fastMode: false,
       modelChange: !!this.option("model"), effortChange: [...this.modelDetails.values()].some((model) => model.supportsReasoningEffort === true),
-      permissionModes: PERMISSION_MODES, mcpApps: false,
+      permissionModes: PERMISSION_MODES, mcpApps: false, stopBackground: true,
     };
   }
 
@@ -187,6 +188,11 @@ class GrokSession extends AcpSession {
           const call = this.tasks.get(text(task.task_id) ?? "");
           if (!call || task.status === "running") continue;
           const exitCode = number(task.exit_code);
+          // Grok reports a command it was told to end as failed.
+          if (this.stopping.delete(call)) {
+            this.leftRunningEnded(call, "stopped");
+            continue;
+          }
           this.leftRunningEnded(call, task.status === "completed" ? (exitCode ? "error" : "done") : task.status === "failed" ? "error" : "stopped", exitCode);
         }
         return;
@@ -196,7 +202,7 @@ class GrokSession extends AcpSession {
         if (this.working) this.compactItem("running");
         return;
       case "auto_compact_completed":
-        if (this.working) this.compactItem("done");
+        if (this.working) this.compactItem("done", number(update.tokens_before), number(update.tokens_after));
         return;
       case "auto_compact_failed":
       case "auto_compact_cancelled":
@@ -215,6 +221,22 @@ class GrokSession extends AcpSession {
       content: [{ type: "text", text: message }, ...blocks.filter((block) => block.type === "image")],
     });
     this.sentUser({ input, clientId }, this.turnId ?? "", true);
+  }
+
+  async stopBackground(itemIds?: string[]): Promise<void> {
+    const calls = this.callsToStop(itemIds);
+    await Promise.all([...this.tasks].filter(([, call]) => calls.includes(call)).map(async ([taskId, call]) => {
+      this.stopping.add(call);
+      try {
+        const answer = await this.client.request("_x.ai/task/kill", { sessionId: this.sessionId, taskId });
+        const { outcome } = record(answer.result ?? answer);
+        if (outcome === "killed" || outcome === "not_found") this.leftRunningEnded(call, "stopped");
+        else if (!this.leftRunningCalls().some((entry) => entry.call === call)) return;
+        else throw new Error("Grok could not stop this command.");
+      } finally {
+        this.stopping.delete(call);
+      }
+    }));
   }
 
   async compact(): Promise<void> {

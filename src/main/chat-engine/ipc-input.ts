@@ -11,6 +11,7 @@ export const INPUT_LIMITS = {
   path: 4_096,
   text: 1_000_000,
   files: 100,
+  ids: 200,
   images: 20,
   imageBytes: 12 * 1024 * 1024,
   allImageBytes: 48 * 1024 * 1024,
@@ -35,6 +36,11 @@ function string(value: unknown, what: string, max = INPUT_LIMITS.id): string {
 
 export function parseId(value: unknown, what = "chat"): string {
   return string(value, what) || fail(`Invalid ${what}.`);
+}
+
+export function parseIds(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > INPUT_LIMITS.ids) return fail("Invalid list.");
+  return value.map((entry) => parseId(entry, "message"));
 }
 
 function absolutePath(value: unknown, what: string): string {
@@ -96,8 +102,8 @@ function parseImages(value: unknown): NonNullable<ChatInput["images"]> {
   });
 }
 
-/** `appContext` is dropped: only main may speak for an MCP App. */
-export function parseInput(value: unknown): ChatInput {
+/** `appContext` is dropped: only main may speak for an MCP App. `keepsPictures`: words may be absent. */
+export function parseInput(value: unknown, keepsPictures = false): ChatInput {
   const { text, images, files, skill } = record(value, "message");
   if (typeof text === "string" && text.length > INPUT_LIMITS.text) fail("The message is too long. Put it in a file and attach that.");
   if (files !== undefined && (!Array.isArray(files) || files.length > INPUT_LIMITS.files)) {
@@ -112,7 +118,7 @@ export function parseInput(value: unknown): ChatInput {
     const { name, path } = record(skill, "skill");
     input.skill = { name: parseId(name, "skill"), ...(path !== undefined ? { path: string(path, "skill", INPUT_LIMITS.path) } : {}) };
   }
-  if (!input.text.trim() && !input.images?.length && !input.files?.length && !input.skill) fail("Write a message first.");
+  if (!keepsPictures && !input.text.trim() && !input.images?.length && !input.files?.length && !input.skill) fail("Write a message first.");
   return input;
 }
 

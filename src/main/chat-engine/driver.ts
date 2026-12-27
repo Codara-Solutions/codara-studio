@@ -34,6 +34,8 @@ export interface ChatMcpHost {
 /** One agent process bound to one session. */
 export interface ChatDriverSession {
   readonly capabilities: ChatCapabilities;
+  /** The agent's process, which owns every MCP server and command it starts. */
+  readonly pid?: number;
   /** Present only when capabilities.mcpApps is true. Never starts a process. */
   readonly mcp?: ChatMcpHost;
   /**
@@ -56,6 +58,8 @@ export interface ChatDriverSession {
   close(): Promise<Pick<ChatHandoff, "nativeSessionId" | "settings">>;
   /** Work the agent left running, such as a dev server; named before a close. */
   background?(): { id: string; title: string }[];
+  /** Present only when capabilities.stopBackground is true. Without ids: all of it. */
+  stopBackground?(itemIds?: string[]): Promise<void>;
 }
 
 export interface ChatDriver {

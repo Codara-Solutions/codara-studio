@@ -26,6 +26,8 @@ export interface ChatCapabilities {
   effortChange: boolean;
   permissionModes: ChatPermissionMode[];
   mcpApps: boolean;
+  /** End work left running, such as a dev server, without ending the chat. */
+  stopBackground?: boolean;
 }
 
 export const NO_CHAT_CAPABILITIES: ChatCapabilities = {
@@ -39,6 +41,8 @@ export interface ChatPermissionMode {
   description?: string;
   /** The agent stops asking before it acts. The UI marks it plainly. */
   dangerous?: boolean;
+  /** What this agent uses when nothing was chosen. */
+  isDefault?: boolean;
 }
 
 export interface ChatModel {
@@ -136,11 +140,15 @@ export type ChatItem = ItemBase & (
       /** For `mcp`: which server and tool, so an MCP App can be matched. */
       mcp?: { server: string; tool: string; arguments?: unknown; result?: unknown; resourceUri?: string };
       background?: boolean;
+      /** For `subagent`: who does the work, when the agent says so. */
+      agent?: { runtime?: ChatEngineRuntime; model?: string };
+      /** `output` is not all the tool printed. */
+      outputTruncated?: boolean;
     }
   | { type: "todo"; steps: { text: string; status: "pending" | "running" | "done" }[] }
   | { type: "plan"; text: string; streaming: boolean; state: "proposed" | "accepted" | "rejected" }
   | { type: "visual"; visual: ChatVisual }
-  | { type: "compact"; status: "running" | "done" | "error" }
+  | { type: "compact"; status: "running" | "done" | "error"; tokensBefore?: number; tokensAfter?: number }
   | { type: "notice"; level: "info" | "warning" | "error"; text: string; limit?: ChatLimit; canRetry?: boolean }
 );
 
@@ -202,7 +210,17 @@ export interface ChatUsage {
   limits?: { label: string; usedPercent: number; resetsAt?: number }[];
 }
 
-export interface ChatQueued { id: string; text: string; imageCount: number; at: number }
+export interface ChatQueued {
+  id: string;
+  text: string;
+  imageCount: number;
+  at: number;
+  images?: ChatImage[];
+  files?: string[];
+  skill?: ChatInput["skill"];
+}
+
+export interface ChatTurn { startedAt: number; endedAt?: number; status: "running" | "done" | "error" | "stopped" }
 
 export interface ChatSnapshot {
   id: ChatEngineId;
@@ -225,6 +243,10 @@ export interface ChatSnapshot {
   items: ChatItem[];
   requests: ChatRequest[];
   queue: ChatQueued[];
+  /** The queue waits for the user: after a stop, a failed turn or a restart. */
+  queueHeld?: boolean;
+  /** The newest turns this chat saw, by id. History the agent replays has none. */
+  turns?: Record<string, ChatTurn>;
   /** True when older items exist before items[0]. */
   earlier: boolean;
   /** Increases by one per event. A gap means: fetch the snapshot again. */
@@ -239,9 +261,10 @@ export type ChatEvent =
   | { type: "request"; request: ChatRequest }
   | { type: "request-closed"; id: string }
   | { type: "turn-started"; turnId: string; at: number }
-  | { type: "turn-ended"; turnId: string; status: "done" | "error" | "stopped" }
+  /** The engine fills in `at` when the driver leaves it out. */
+  | { type: "turn-ended"; turnId: string; status: "done" | "error" | "stopped"; at?: number }
   | { type: "patch"; patch: Partial<Pick<ChatSnapshot,
-      "state" | "error" | "nativeSessionId" | "title" | "capabilities" | "settings" | "models" | "commands" | "usage" | "queue" | "earlier">> };
+      "state" | "error" | "nativeSessionId" | "title" | "capabilities" | "settings" | "models" | "commands" | "usage" | "queue" | "queueHeld" | "earlier">> };
 
 export interface ChatEventEnvelope { id: ChatEngineId; seq: number; event: ChatEvent }
 
@@ -280,7 +303,13 @@ export interface ChatEngineApi {
   send(id: ChatEngineId, input: ChatInput, options?: { clientId?: string; steer?: boolean }): Promise<ChatResult<{ delivery: "accepted" | "queued" | "uncertain" }>>;
   /** Removes a queued message and returns it to the composer. */
   unqueue(id: ChatEngineId, queuedId: string): Promise<ChatResult<ChatInput>>;
+  /** Replaces a queued message where it stands, files and skill included. Its pictures stay when `images` is absent. */
+  editQueued(id: ChatEngineId, queuedId: string, input: ChatInput): Promise<ChatResult>;
+  /** Every queued id, in the new order. */
+  reorderQueue(id: ChatEngineId, queuedIds: string[]): Promise<ChatResult>;
   stop(id: ChatEngineId): Promise<ChatResult>;
+  /** Ends work left running: these items, or all of it. */
+  stopBackground(id: ChatEngineId, itemIds?: string[]): Promise<ChatResult>;
   respond(id: ChatEngineId, requestId: string, response: ChatResponse): Promise<ChatResult>;
   configure(id: ChatEngineId, settings: ChatSettings): Promise<ChatResult>;
   compact(id: ChatEngineId): Promise<ChatResult>;
@@ -304,6 +333,15 @@ function indexOfItem(items: ChatItem[], id: string): number {
 function replaceItem(items: ChatItem[], index: number, item: ChatItem): ChatItem[] {
   const next = items.slice();
   next[index] = item;
+  return next;
+}
+
+const KEPT_TURNS = 200;
+
+function withTurn(turns: Record<string, ChatTurn> = {}, id: string, turn: ChatTurn): Record<string, ChatTurn> {
+  const next = { ...turns, [id]: turn };
+  const ids = Object.keys(next);
+  for (const old of ids.slice(0, -KEPT_TURNS)) delete next[old];
   return next;
 }
 
@@ -338,8 +376,14 @@ export function applyChatEvent(snapshot: ChatSnapshot, envelope: ChatEventEnvelo
       next.requests = snapshot.requests.filter(request => request.id !== event.id);
       return next;
     case "turn-started":
+      next.turns = withTurn(snapshot.turns, event.turnId, { startedAt: event.at, status: "running" });
       return { ...next, turnId: event.turnId, turnStartedAt: event.at };
     case "turn-ended":
+      if (snapshot.turns?.[event.turnId]) {
+        next.turns = withTurn(snapshot.turns, event.turnId, {
+          ...snapshot.turns[event.turnId], status: event.status, ...(event.at === undefined ? {} : { endedAt: event.at }),
+        });
+      }
       return event.turnId === snapshot.turnId ? { ...next, turnId: null, turnStartedAt: undefined } : next;
     case "patch":
       return { ...next, ...event.patch };

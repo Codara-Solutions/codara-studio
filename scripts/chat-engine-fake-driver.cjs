@@ -7,7 +7,7 @@
 
 const ALL = {
   images: true, files: true, steer: true, fork: true, rewind: true, compact: true, fastMode: true,
-  modelChange: true, effortChange: true, permissionModes: [{ id: "ask", label: "Ask" }], mcpApps: false,
+  modelChange: true, effortChange: true, permissionModes: [{ id: "ask", label: "Ask" }], mcpApps: false, stopBackground: true,
 };
 
 function deferred() {
@@ -66,6 +66,9 @@ function createFakeDriver({ runtime = "codex", capabilities = {}, auto = ["open"
           respond: call("respond"),
           configure: call("configure"),
           compact: call("compact"),
+          stopBackground: call("stopBackground"),
+          // Beyond any real process, because the engine looks below it and may end what it finds.
+          pid: 999_999_999,
           rewind: call("rewind"),
           fork: call("fork"),
           earlier: call("earlier"),

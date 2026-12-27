@@ -29,7 +29,7 @@ function mapping({ items, limits, requests, settings }) {
   const command = { type: "commandExecution", id: "c", command: `/bin/zsh -lc 'echo '\\''hi'\\'''`, cwd: "/w", processId: null, source: "agent", status: "completed", commandActions: [], aggregatedOutput: "x".repeat(300_000), exitCode: 0 };
   const shown = items.toChatItem(command, at, false);
   assert.equal(shown.title, "echo 'hi'");
-  assert.ok(shown.output.length < 263_000 && shown.output.startsWith("[Earlier output"));
+  assert.ok(shown.output.length < 263_000 && shown.output.startsWith("[Earlier output") && shown.outputTruncated);
   assert.equal(items.toChatItem({ ...command, source: "unifiedExecInteraction" }, at, false), null);
   const mcp = { type: "mcpToolCall", id: "m", server: "s", tool: "t", status: "failed", arguments: {}, result: null, error: { message: "no" }, appContext: { resourceUri: "https://evil.example" } };
   assert.equal(items.toChatItem(mcp, at, false).mcp.resourceUri, undefined);
