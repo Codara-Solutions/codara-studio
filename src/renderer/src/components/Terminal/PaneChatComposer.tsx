@@ -49,8 +49,7 @@ export default function PaneChatComposer({
   const ready = canSend && !pickerBusy;
   const [menu, setMenu] = useState<ChatMenu | null>(null);
   const [panel, setPanel] = useState<"model" | "usage" | null>(null);
-  const [discovery, setDiscovery] = useState<PaneChatDiscovery | null>(null);
-  const entries = discovery?.entries ?? null;
+  const [found, setDiscovery] = useState<(PaneChatDiscovery & { lookup: PaneChatTarget }) | null>(null);
   const [info, setInfo] = useState<PaneChatInfo | null>(null);
   const [loadingInfo, setLoadingInfo] = useState(false);
   const details = panel === "usage";
@@ -91,8 +90,10 @@ export default function PaneChatComposer({
   const installed = useInstalledAgentTools(delegating || agentPrefix);
   const requireChoice = !!mention || delegating || menu === "skills" || menu === "typing" && text.startsWith("$");
   const reporting = isReportCommand(text);
-  const ownReport = !!discovery?.ownReport;
   const discovering = (!!menu && !mention && !delegating || reporting) && browsing;
+  // A fast Enter can beat effect cleanup. Never route /report using a previous scan.
+  const lookup = useMemo(() => discovering && target ? { ...target } : null, [target, discovering]);
+  const { entries = null, ownReport = false } = found?.lookup === lookup ? found : {};
   const files = listing && listing.root === root ? listing.result : null;
   const query = mention?.query;
   const paths = useMemo(() => root && files && files !== "error" && query !== undefined
@@ -145,13 +146,13 @@ export default function PaneChatComposer({
   }, [root]);
 
   useEffect(() => {
-    if (!target || !discovering) return;
+    if (!lookup) return;
     let current = true;
-    void window.spark.paneChat.discover(target).then(result => {
-      if (current) setDiscovery(result);
-    }).catch(() => { if (current) setDiscovery({ entries: [], ownReport: true }); });
-    return () => { current = false; setDiscovery(null); };
-  }, [target, discovering]);
+    void window.spark.paneChat.discover(lookup).then(result => {
+      if (current) setDiscovery({ ...result, lookup });
+    }).catch(() => { if (current) setDiscovery({ entries: [], ownReport: true, lookup }); });
+    return () => { current = false; };
+  }, [lookup]);
 
   useEffect(() => {
     if (!panel && !menu) return;

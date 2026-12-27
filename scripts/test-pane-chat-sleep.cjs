@@ -74,13 +74,19 @@ async function main() {
 
     await call("mount", { paneId: "feedback" }, live("report", 1, hello));
     await page.getByText("hello").waitFor();
+    const sentAction = async () => (await page.waitForFunction(() => window.lastAction)).jsonValue();
+    const delayDiscovery = entries => page.evaluate(items => {
+      window.lastAction = null;
+      window.ownReport = items.length > 0;
+      window.entries = items;
+      window.discovery = new Promise(resolve => { window.finishDiscovery = resolve; });
+    }, entries);
     for (const command of ["/report", "/report Search is slow"]) {
       await page.evaluate(() => { window.lastAction = null; });
       await composer.fill(command);
       if (command === "/report") await page.getByText("Ask the agent to report Studio issues to Codara").waitFor();
       await composer.press("Enter");
-      await page.waitForFunction(() => window.lastAction);
-      const request = await page.evaluate(() => window.lastAction);
+      const request = await sentAction();
       assert.equal(request.kind, "send");
       assert.match(request.text, /^Use codara_feedback_send/);
       assert.ok(request.text.endsWith(command.slice(7)));
@@ -88,18 +94,12 @@ async function main() {
     }
     // A project's own command keeps its name, even when Enter beats discovery.
     await composer.fill("");
-    await page.evaluate(() => {
-      window.lastAction = null;
-      window.ownReport = true;
-      window.entries = [{ name: "report", description: "Quarterly numbers", kind: "command", insertText: "/report", scope: "project" }];
-      window.discovery = new Promise(resolve => { window.finishDiscovery = resolve; });
-    });
+    await delayDiscovery([{ name: "report", description: "Quarterly numbers", kind: "command", insertText: "/report", scope: "project" }]);
     await composer.fill("/report Q3 sales");
     await composer.press("Enter");
     assert.equal(await page.evaluate(() => window.lastAction), null);
     await page.evaluate(() => window.finishDiscovery());
-    await page.waitForFunction(() => window.lastAction);
-    const own = await page.evaluate(() => window.lastAction);
+    const own = await sentAction();
     assert.deepEqual([own.kind, own.text], ["command", "/report Q3 sales"]);
     await call("show", { open: true, visible: true }, live("report", 1, hello));
     await composer.fill("/report");
@@ -112,16 +112,11 @@ async function main() {
     await page.evaluate(() => { window.lastAction = null; window.entries = []; });
     await composer.fill("/report Q3 sales");
     await composer.press("Enter");
-    await page.waitForFunction(() => window.lastAction);
-    assert.equal(await page.evaluate(() => window.lastAction.kind), "command");
+    assert.equal((await sentAction()).kind, "command");
     await call("show", { open: true, visible: true }, live("report", 1, hello));
     // Enter before discovery ends must not leave the command menu armed.
     await composer.fill("");
-    await page.evaluate(() => {
-      window.lastAction = null;
-      window.ownReport = false;
-      window.discovery = new Promise(resolve => { window.finishDiscovery = resolve; });
-    });
+    await delayDiscovery([]);
     await composer.fill("/report");
     await composer.press("Enter");
     await page.evaluate(() => window.finishDiscovery());

@@ -4,8 +4,6 @@
 // lib/settings-sections.ts is the only list of Settings pages. Navigation,
 // search, deep links and rendering all read it, and it stays in the lazily
 // loaded Settings chunk.
-//
-//   node scripts/test-settings-registry.cjs
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
