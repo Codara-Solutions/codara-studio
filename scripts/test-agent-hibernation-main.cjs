@@ -16,6 +16,7 @@ const path = require("node:path");
 const os = require("node:os");
 const fs = require("node:fs");
 const esbuild = require("esbuild");
+const { expect } = require("@playwright/test");
 
 const ROOT = path.resolve(__dirname, "..");
 const SHARED_DIR = path.join(ROOT, "src", "shared");
@@ -97,6 +98,8 @@ const harnessPlugin = (stubNotifier) => ({
               init +
               "export function terminalAgentHibernationEvidence(){ return globalThis.__AH.evidence ?? null; }\n" +
               "export function terminalAgentTaskHints(){ return globalThis.__AH.hints ?? []; }\n" +
+              "export function finishedAgentPanes(){ return globalThis.__AH.finished ?? []; }\n" +
+              "export function terminalAgentSessionLive(){ return { runtime: globalThis.__AH.finishedRuntime ?? null }; }\n" +
               "export function prepareTerminalAgentComposer(){ return Promise.resolve(); }\n" +
               "export function terminalAgentActivitySnapshot(){ return globalThis.__AH.activity ?? []; }\n" +
               "export function terminalPanePlacement(id){ return globalThis.__AH.placed?.has(id) ? { workspaceId: 'ws', tabId: 't' } : null; }\n",
@@ -294,6 +297,67 @@ async function main() {
   r = await run(t => { t.deps.sessionWork = ah.sessionWork; });
   check("finished agents, historical shell records and another pane's approval permit sleep", r.result.ok, r.result);
   H.approval = H.children = H.hints = H.placed = H.starts = undefined;
+
+  // ── Close finished agent tabs ──
+  H.finished = ["pane-1"];
+  H.finishedRuntime = "codex";
+  H.starts = { "pane-1": { runtime: "codex", sessionId: "parent" } };
+  H.placed = new Set(["pane-1"]);
+  const codexTree = (t) => { t.state.processes[1].command = "/usr/local/bin/codex"; };
+  const closable = async (mutate = codexTree) => {
+    const t = makeDeps();
+    mutate(t);
+    return (await ah.closableFinishedPanes(t.deps)).join();
+  };
+  for (const [label, change] of [
+    ["a live Codex child", () => { H.hints = [{ kind: "agent" }]; }],
+    ["a Codex background shell", () => { H.hints = [{ kind: "shell", terminal: "7" }]; }],
+    ["a working delegated session", () => { H.children = [{ status: "working" }]; }],
+    ["a delegated session that needs the user", () => { H.children = [{ status: "needs_you" }]; }],
+    ["a workspace approval", () => { H.approval = "pane-1"; }],
+    ["a relay approval", () => { H.relay = "pane-1"; }],
+    ["an unknown runtime", () => { H.finishedRuntime = null; }],
+  ]) {
+    change();
+    check(`bulk close keeps a finished pane with ${label}`, (await closable()) === "");
+    H.approval = H.relay = H.children = H.hints = undefined;
+    H.finishedRuntime = "codex";
+  }
+  H.children = [{ status: "available" }];
+  check("bulk close takes a finished pane whose children are done", (await closable()) === "pane-1");
+  // What the agent left running outside its tracked tasks: only the census sees it.
+  const leftRunning = { pid: 110, parentPid: 101, startMs: NOW - 70 * MIN, command: "node /w/node_modules/.bin/vite" };
+  for (const [runtime, command] of [["claude", "claude"], ["codex", "codex"], ["grok", "grok"], ["pi", "pi"], ["omp", "omp"]]) {
+    H.finishedRuntime = runtime;
+    H.starts = undefined;
+    const tree = (t) => { t.state.processes[1].command = `/usr/local/bin/${command}`; };
+    check(`bulk close takes a lone finished ${runtime}`, (await closable(tree)) === "pane-1");
+    check(`bulk close keeps a finished ${runtime} that left a dev server running`,
+      (await closable((t) => { tree(t); t.state.processes.push(leftRunning); })) === "");
+  }
+  H.finishedRuntime = "antigravity";
+  check("bulk close keeps Antigravity, whose subagents no census sees",
+    (await closable((t) => { t.state.processes[1].command = "/usr/local/bin/agy"; })) === "");
+  H.finishedRuntime = "codex";
+  for (const [label, change] of [
+    ["a detached process holds its terminal", (t) => { t.state.terminalPids = [100, 101, 102, 777]; }],
+    ["the process list is unavailable", (t) => { t.state.processes = null; }],
+    ["the process listing throws", (t) => { t.deps.listProcesses = async () => { throw new Error("ps failed"); }; }],
+    ["the terminal holders are unreadable", (t) => { t.state.terminalPids = null; }],
+    ["the pane is remote", (t) => { t.state.session.remote = true; }],
+    ["a message waits unread in its inbox", (t) => { t.deps.inbox = { unread: () => true, refresh: async () => {} }; }],
+    ["a message arrives during the census", (t) => {
+      let unread = false;
+      t.deps.inbox = { unread: () => unread, refresh: async () => {} };
+      t.state.duringList = () => { unread = true; };
+    }],
+    ["a new turn starts during the census", (t) => { t.state.duringList = () => { H.finished = []; }; }],
+    ["the pane respawns during the census", (t) => { t.state.duringList = (state) => { state.session.generationId = "gen-2"; }; }],
+  ]) {
+    check(`bulk close keeps a finished pane when ${label}`, (await closable((t) => { if (t.state.processes) codexTree(t); change(t); })) === "");
+    H.finished = ["pane-1"];
+  }
+  H.finished = H.finishedRuntime = H.children = H.placed = H.starts = undefined;
   r = await run((t) => {
     t.state.evidence.lastUserInputAt = NOW - 80 * MIN;
     t.state.evidence.lastComposerEditAt = NOW - 80 * MIN;
@@ -1896,6 +1960,7 @@ async function main() {
       ["c3", "claude"],
       ["x1", "codex"],
       ["g1", "grok"],
+      ["p1", "pi"],
     ];
     notify.syncTerminalNotifyPanes({
       workspaceId: "ws-box",
@@ -1903,6 +1968,20 @@ async function main() {
       panes: panes.map(([paneId, runtimeHint]) => ({ paneId, tabId: "tb", tabTitle: "T", excluded: false, runtimeHint })),
     });
     for (const [paneId] of panes) H.dims[paneId] = { cols: COLS, rows: ROWS };
+
+    keys("p1", "x", "\x7f");
+    const piBox = async (input, meter = "1.1%/128k (auto)") => {
+      out("p1", "\x1b[2J\x1b[10;1H" + [RULE, input, RULE, "~/project", meter].join("\r\n"));
+      await notify.prepareTerminalAgentComposer("p1", "chat");
+      return later(() => notify.terminalAgentHibernationEvidence("p1", "chat").composerOnScreen);
+    };
+    check("Pi Chat protects typed text", await piBox("pending" + CARET) === "text");
+    check("Pi Chat protects a multiline prompt", await piBox("line one\r\n" + CARET) === null);
+    check("Pi Chat requires the live footer", await piBox(CARET, "history") === null);
+    check("Pi Chat requires the caret", await piBox("") === null);
+    check("Pi Chat recognizes the empty prompt", await piBox(CARET) === "empty");
+    check("Pi Chat recognizes a TPS footer", await piBox(CARET, "137.5 TPS | 7.2k / 300k auto 2%") === "empty");
+    check("Pi Chat cannot relax hibernation", (await seen("p1")).ev.composerOnScreen === null);
 
     // A decision through main with the notifier's own evidence, the pane
     // quiet for 40 minutes.
@@ -2568,7 +2647,7 @@ async function main() {
     const r3Transcript = transcript("s-r3", cronDeleteLines(realNow() + 1_000, "cron-r3"));
     fs.utimesSync(r3Transcript, new Date(realNow() + 2_000), new Date(realNow() + 2_000));
     after.noteTerminalHookEvent("r3", "SessionStart", { session_id: "s-r3", source: "resume", transcript_path: r3Transcript }, iso(T + MIN));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await expect.poll(() => saved.has("r3"), { message: "replay the offline cron deletion" }).toBe(false);
     check("a cron deleted while Studio was closed is not held", held("r3") === null && judged("r3") !== "scheduled-work", held("r3"));
     check("and its saved copy is gone", !saved.has("r3"));
 

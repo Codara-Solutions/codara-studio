@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MCP_SERVER } from "./in-pane-mcp";
+import { takeScreenshot } from "./screenshot";
 
 const { startFeedbackService } = require("./fixtures/feedback-service.cjs");
 
@@ -74,7 +75,7 @@ async function shots(page: Page, name: string): Promise<void> {
       await page.waitForTimeout(150);
       const file = `${name}-${size.name}-${theme === "codara-classic" ? "dark" : "light"}.png`;
       const path = dir ? join(dir, file) : test.info().outputPath(file);
-      await page.screenshot({ path });
+      await takeScreenshot(page, { path });
       await test.info().attach(file, { path, contentType: "image/png" });
     }
   }

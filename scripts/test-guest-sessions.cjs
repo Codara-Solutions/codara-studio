@@ -486,12 +486,15 @@ grp.getgrgid = lambda gid: types.SimpleNamespace(gr_name="${group}", gr_mem=${JS
     assert.equal((await search("wombat"))[0].title, "Tagged wombat");
     console.log("ok: credentials are masked before a title or snippet is cut");
 
+    // Keep the resume target before a large, unrelated transcript can use
+    // the search time budget and leave older matches out of a partial page.
+    const [older] = await search("codex work");
+    assert.equal(older?.agent, "codex", "the old Codex session is searchable before crowding");
     const filler = said("assistant", "y".repeat(1024 * 1024));
     pi(uuid(320), project, said("user", "Huge transcript"), ...Array(70).fill(filler), said("user", "Final platypus"));
     const huge = await value(guest.list("ws-1", "platypus", 0));
     assert.deepEqual([huge.rows.map((row) => row.title), huge.partial], [["Huge transcript"], true], "the end of a huge transcript is searched");
 
-    const [older] = await search("codex work");
     for (let i = 0; i < 1501; i++) rollout(uuid(10_000 + i), 0, { cwd: other });
     const crowded = await value(guest.list("ws-1", "", 0));
     assert.ok(crowded.partial && crowded.rows.length === 20 && crowded.rows.every((row) => row.agent === "pi"), "other folders' Codex files hide no other agent");

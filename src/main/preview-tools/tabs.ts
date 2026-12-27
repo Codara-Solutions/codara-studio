@@ -4,7 +4,7 @@
 // reached through the terminal bridge's "tabs" and "tabAct" ops.
 
 import { groupLink, parseTabLink, tabLink, type TabLinkRef } from "@shared/tab-links";
-import type { TabActionKind } from "@shared/tab-actions";
+import type { TabActionApprovalTab, TabActionKind } from "@shared/tab-actions";
 import { hasCrossWorkspaceGrant } from "../cross-workspace-ipc";
 import { askTabActionApproval, hasTabActionGrant } from "../tab-action-ipc";
 import { decideTabAction, type TabActionCaller, type TabActionTarget } from "../tab-actions";
@@ -67,13 +67,12 @@ async function workspaceName(workspaceId: string, host: PreviewToolHost): Promis
 
 // One tab and what changing it would touch, as a card shows it: its panes
 // and whether closing it stops an agent or drops unsaved edits.
-function actingFingerprints(target: TabActionTarget, tabIds: string[], deps: { agentRunningIn(paneId: string): boolean }): string[] {
+function actingFingerprints(target: TabActionTarget, tabIds: string[], rows: TabActionApprovalTab[]): string[] {
   return target.tabs
     .filter((tab) => tabIds.includes(tab.tabId))
-    .map((tab) => {
+    .map((tab, index) => {
       const panes = [...(tab.paneIds ?? [])].sort();
-      const agent = panes.some((paneId) => deps.agentRunningIn(paneId));
-      return JSON.stringify([tab.tabId, panes, agent, Boolean(tab.dirty)]);
+      return JSON.stringify([tab.tabId, panes, rows[index].warning, Boolean(tab.dirty)]);
     });
 }
 
@@ -146,8 +145,9 @@ async function tabAction(params: Record<string, unknown>, _method: string, host:
     let target = first.target;
     for (let round = 0; ; round += 1) {
       if (decision.kind === "refuse") return { ok: false, reason: decision.code, ...base, note: decision.reason };
-      const pending = actingFingerprints(target, decision.tabIds, deps).filter((print) => !allowed.has(print));
-      if (pending.length === 0 || !decision.approval) break;
+      if (!decision.approval) break;
+      const pending = actingFingerprints(target, decision.tabIds, decision.approval).filter((print) => !allowed.has(print));
+      if (pending.length === 0) break;
       const timeoutMs = deadline - Date.now() - TAB_ACTION_WORK_RESERVE_MS;
       if (round >= TAB_ACTION_MAX_CARDS || timeoutMs < TAB_ACTION_MIN_CARD_MS) {
         return { ok: false, reason: "no_answer", ...base, note: "The tabs kept changing while the user was deciding. Ask them in your reply." };
@@ -175,7 +175,9 @@ async function tabAction(params: Record<string, unknown>, _method: string, host:
           note: answer === "deny" ? "The user said no. Do not ask again for these tabs unless they tell you to." : "The user did not answer in time. Ask them in your reply.",
         };
       }
-      for (const print of actingFingerprints(target, decision.tabIds, deps)) allowed.add(print);
+      // Only the warnings shown before the wait were approved. An agent
+      // may have started while the user was reading the card.
+      for (const print of pending) allowed.add(print);
       approved = "card";
       const now = await resolve(ref);
       if (!now.target) return { ok: false, reason: "closed", ...base, note: "Those tabs closed while the user was deciding." };

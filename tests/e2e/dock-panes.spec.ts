@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { dispatchDrag, settle } from "./drag";
+import { takeScreenshot } from "./screenshot";
 
 // Docking a non-terminal tab into a terminal tab's split grid. The invariant
 // that matters most: the docked content is NEVER re-parented — it stays
@@ -666,7 +667,7 @@ test("Explorer pins on double-click and opens two Markdown files side by side", 
     expect(boxes).toHaveLength(2);
     expect(boxes[0].right).toBeLessThanOrEqual(boxes[1].left);
     expect(boxes.every((box) => box.width > 200 && !box.overflow)).toBe(true);
-    await page.screenshot({ path: test.info().outputPath("markdown-split.png") });
+    await takeScreenshot(page, { path: test.info().outputPath("markdown-split.png") });
     await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+v" : "Control+Shift+v");
     await expect(page.getByRole("heading", { name: "Dock Band Fixture" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Second document" })).toBeHidden();

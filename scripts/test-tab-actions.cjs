@@ -43,12 +43,14 @@ async function main() {
   const group = (tabs) => target(tabs, { kind: "group", group: { id: "g", name: "login-flow" } });
 
   let decision = await decideTabAction("close", group([mine, myBrowser]), caller, "ws", deps);
-  assert.deepEqual(decision, { kind: "act", tabIds: ["t-mine", "p-1"], approval: null, skipped: [] }, "own tabs close at once");
+  assert.equal(decision.approval[0].warning, "terminal", "a group terminal needs confirmation even without agent state");
+  assert.equal((await decideTabAction("close", target([mine]), caller, "ws", deps)).approval, null, "one owned tab still closes directly");
+  assert.equal((await decideTabAction("close", group([myBrowser]), caller, "ws", deps)).approval, null, "owned browser groups still close directly");
 
   decision = await decideTabAction("close", group([mine, users, editor]), caller, "ws", deps);
   assert.deepEqual(decision.tabIds, ["t-mine", "t-user", "e-1"]);
   assert.deepEqual(decision.approval, [
-    { title: "dev server", kind: "terminal" },
+    { title: "dev server", kind: "terminal", warning: "terminal" },
     { title: "claude", kind: "terminal", warning: "agent" },
     { title: "notes.md", kind: "editor", warning: "unsaved" },
   ], "one tab not opened by the agent puts the whole group on the card, with warnings");

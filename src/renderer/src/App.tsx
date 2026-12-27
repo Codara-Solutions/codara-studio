@@ -166,6 +166,7 @@ import {
   type WorkspaceTabs,
 } from "./tabs/agentTerminalPlacement";
 import { setTabGroupBridge } from "./tabs/tabGroupBridge";
+import { finishedGroupPanes } from "./tabs/tabGroups";
 import { flashTabStripItems, OPEN_TAB_LINK_EVENT, setTabLinkBridge } from "./tabs/tabLinkBridge";
 import { setEditorOpenBridge, type EditorOpenRequest } from "./tabs/editorOpenBridge";
 import { resolveTabLink, type SplitDirection, type TabLinkMember, type WorkspaceTabsSnapshot } from "./tabs/tabLinks";
@@ -249,9 +250,7 @@ import { requestQuickCommands } from "./quick-commands/events";
 import { isWorkspaceRun, sameRunsList, useGlobalRuns } from "./lib/useGlobalRuns";
 import { onSettingsChanged, publishSettings } from "./lib/useOpenAiFastMode";
 import { isRunningStatus } from "./lib/run-status";
-import { isSettingsTab } from "./lib/settings-sections";
 import { leavesRunListUnchanged } from "@shared/live-events";
-import type { SettingsTab } from "./components/SettingsDialog";
 import { isAppTearingDown, markAppTearingDown } from "./lib/app-lifecycle";
 import { requestEditorReveal } from "./components/editor-cm/reveal";
 import { workspaceRailSequence, worktreeSourceWorkspace } from "./components/jump/rail-order";
@@ -623,8 +622,7 @@ export default function App() {
   const [terminalShellResolved, setTerminalShellResolved] = useState(false);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab | undefined>(undefined);
-  const [settingsInitialAnchor, setSettingsInitialAnchor] = useState<string | undefined>(undefined);
+  const [settingsLink, setSettingsLink] = useState<{ section: string; anchor?: string }>();
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [onboardingProgress, setOnboardingProgress] = useState<OnboardingProgress>({ version: 1, step: "welcome", dismissed: false });
   const [remoteConnectOpen, setRemoteConnectOpen] = useState(false);
@@ -2335,9 +2333,12 @@ export default function App() {
   useEffect(() => {
     const handler = (event: Event) => {
       const detail = (event as CustomEvent<{ section?: unknown; anchor?: unknown } | undefined>).detail;
-      const section = detail?.section;
-      setSettingsInitialTab(isSettingsTab(section) ? section : undefined);
-      setSettingsInitialAnchor(isSettingsTab(section) && typeof detail?.anchor === "string" ? detail.anchor : undefined);
+      // The dialog checks the section against its page list, which stays out
+      // of the startup bundle.
+      setSettingsLink(typeof detail?.section === "string" ? {
+        section: detail.section,
+        anchor: typeof detail.anchor === "string" ? detail.anchor : undefined,
+      } : undefined);
       void loadSettingsDialog();
       setSettingsOpen(true);
     };
@@ -3425,8 +3426,7 @@ export default function App() {
   }, []);
 
   const handleOpenSettings = useCallback(() => {
-    setSettingsInitialTab(undefined);
-    setSettingsInitialAnchor(undefined);
+    setSettingsLink(undefined);
     void loadSettingsDialog();
     setSettingsOpen(true);
   }, []);
@@ -7288,11 +7288,7 @@ export default function App() {
         {settingsOpen && (
           <Suspense fallback={null}>
             <SettingsDialog
-              // A section request while the dialog is open (a chat's "Open
-              // accounts") must land on that tab, so the tab keys the mount.
-              key={`${settingsInitialTab ?? "general"}:${settingsInitialAnchor ?? ""}`}
-              initialTab={settingsInitialTab}
-              initialAnchor={settingsInitialAnchor}
+              link={settingsLink}
               settings={settings}
               shells={shells}
               defaultShell={defaultShell}
@@ -7987,6 +7983,8 @@ const Workspace = React.memo(function Workspace({
   );
   const topStripTabsRef = useRef(topStripTabs);
   topStripTabsRef.current = topStripTabs;
+  const activeStripTabRef = useRef(effectiveActiveId);
+  activeStripTabRef.current = effectiveActiveId;
   // The user's close gestures read the layout at the moment they happen and
   // stay stable for the memoized strip and stacks.
   const layoutTabsRef = useRef(tabs.tabs);
@@ -8004,6 +8002,18 @@ const Workspace = React.memo(function Workspace({
       recolor: recolorTabGroup,
       toggleCollapsed: toggleTabGroupCollapsed,
       ungroup: ungroupTabGroup,
+      closeFinished: (groupId) => {
+        void finishedGroupPanes(
+          groupId,
+          () => ({ tabs: topStripTabsRef.current, activeId: activeStripTabRef.current }),
+          () => window.spark.agentBoard.finishedPanes(),
+        ).then((finished) => {
+          if (!finished.length) {
+            emitLocalToast("No finished agents to close", "Only confirmed finishes in unselected, single-pane tabs with nothing else running can close.");
+          }
+          for (const { tabId, paneId } of finished) closeTerminalPane(tabId, paneId);
+        }).catch(() => emitLocalToast("Could not check finished agents", "Try again in a moment.", "warning"));
+      },
       close: (groupId) => {
         const members = topStripTabsRef.current.filter((tab) => tab.group?.id === groupId);
         confirmUserClose(layoutTabsRef.current, members.map((tab) => ({ tabId: tab.id })), () => {
@@ -8023,6 +8033,7 @@ const Workspace = React.memo(function Workspace({
       recolorTabGroup,
       toggleTabGroupCollapsed,
       ungroupTabGroup,
+      closeTerminalPane,
       onCloseChat,
       closeTab,
     ],

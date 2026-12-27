@@ -125,6 +125,10 @@ npm run build && npx playwright test tests/e2e/tab-reorder.spec.ts
 SPARK_E2E_BACKGROUND=0 npx playwright test ...    # show the app window
 ```
 
+Take pictures of the app with `takeScreenshot` from `tests/e2e/screenshot.ts`.
+Chromium refuses a capture until the window has painted its first frame; the
+helper waits that out and passes every other error on (`test-e2e-screenshot`).
+
 By default (`SPARK_E2E_BACKGROUND=1`) the test app stays off your desktop:
 on Linux the Playwright runner and `npm test` start a private Xvfb display
 and every test window opens there (`scripts/virtual-display.cjs`; install it
@@ -673,6 +677,9 @@ an installed electron package's `.asar` is not a drive mounted inside),
 ignored data copied to the archive and counted first: a copy that fails keeps
 the worktree, the maker's tab quiet 5 or 31 minutes, unmerged work and an
 unreachable remote never touched, archive pruning, and codara_worktree_remove),
+`test-worktree-auto-sweep` (agents' merged worktrees leaving with the window
+unfocused: never one the user made, one outside Codara's folder, or one
+unmerged, dirty, busy, held or on screen, and the setting, backoff and clock),
 `test-worktree-cleanup-agent` (codara_worktree_cleanup: the recommendation
 rules, the scan's facts across repositories, nothing removed without the
 user's approval, unticked, unsaved and busy worktrees kept, and remote
@@ -716,7 +723,8 @@ can go, the command a new agent starts with, and main's per-workspace store
 in Codara's own folder, which a failed read never lets a save wipe),
 `test-dock-layout`, `test-split-drop`, `test-tab-reorder`, `test-tab-groups`
 (group membership, naming, colors, collapse, drops into and out of a group,
-saved groups), `test-workspace-reorder`, `test-workbench-routing`, `test-editor-tabs`,
+saved groups), `test-session-tab-group` (the group a session gets when its
+start names none), `test-workspace-reorder`, `test-workbench-routing`, `test-editor-tabs`,
 `test-workspace-colors`, `test-explorer-clipboard`, `test-file-tree-marquee`,
 `test-list-keyboard` (what each key does on an Explorer or Source Control row,
 and which row takes over from one that left), `test-explorer-keyboard-ui` (the
@@ -796,6 +804,7 @@ only; `tests/e2e/browser-view-menu.spec.ts` runs it in the built app),
 `test-renderer-boot-ready`, `test-onboarding`, `test-usage-analytics`,
 `test-usage-roster` (who is behind each provider in the title bar's usage
 panel: provider order, every account with its email, what a switch does),
+`test-antigravity-quota` (shared refresh, resets and sign-out),
 `test-usage-glance` (what the hairlines and the panel say: the forecast as
 "at reset" or a run-out time, "not enough history yet", which limit a
 hairline draws, when another account is suggested, which banked ChatGPT
@@ -805,6 +814,8 @@ forecast is on by default and only the user's own choice turns it off),
 Cancel; every search result is rendered; the face is opaque; a menu closes on
 a scroll only when its anchor moved), `test-settings-search` (every rendered
 Settings row has a search entry; ranking, typos, synonyms and highlights),
+`test-settings-registry` (`lib/settings-sections.ts` is the one list of pages: nav,
+search, deep links and rendering follow it, and startup never loads it),
 `test-settings-draft` (an unsaved Terminal or API edit survives a save made on
 another Settings page, and everything not edited follows it),
 `test-account-card-keys` (an account

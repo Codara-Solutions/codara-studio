@@ -86,6 +86,24 @@ let V;
 let R;
 let S;
 
+test("the relay prompt keeps the oldest live request under the pointer and uses only its live text", () => {
+  const pending = new Map(["first", "next", "expired"].map((id) =>
+    [id, { id, text: "full message", expiresAt: id === "expired" ? NOW : NOW + HOUR }]));
+  const relay = (id, fields) => row({ kind: "session.relay", sourceKey: `relay:${id}`, body: "preview", ...fields });
+  const entries = [relay("old"), relay("expired"), relay("next", { suppressed: "grouped" }), relay("first")];
+  const queue = (rows, later = [], mutes = [], gone = false) =>
+    V.relayPromptQueue(pending, rows, mutes, NOW, () => gone, new Set(later));
+  assert.deepEqual(queue(entries), [pending.get("first"), pending.get("next")]);
+  assert.deepEqual(queue(entries, ["first"]), [pending.get("next")]);
+  assert.deepEqual(queue(entries, [], [{ key: "workspace:w1", until: NOW + 1 }]), []);
+  assert.deepEqual(queue(entries, [], [], true), []);
+  for (const fields of [{ read: true }, { settled: true }, { suppressed: "dnd" }, { suppressed: "muted" }]) {
+    assert.deepEqual(queue([relay("first", fields)]), []);
+  }
+  pending.delete("first");
+  assert.deepEqual(queue(entries), [pending.get("next")], "a stale row alone cannot bring a decision back");
+});
+
 test("only blocked automations offer an answer, archived runs are read-only", () => {
   assert.equal(V.questionRunId(question()), null);
   assert.equal(V.questionRunId(row({ kind: "automation.blocked", target: { type: "automation", jobId: "j", runId: "r" } })), "r");

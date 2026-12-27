@@ -3,6 +3,7 @@ import { _electron as electron } from "playwright";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 // The shared tooltip on the chrome's icon buttons: the control's name and its
 // command's keys from the shortcuts registry (the user's rebinding included),
@@ -42,7 +43,7 @@ async function shot(page: Page, button: Locator, name: string): Promise<void> {
   const bottom = Math.min(tip.height, Math.max(anchor.y + anchor.height, tip.bottom) + 60);
   const dir = process.env.TOOLTIP_SHOTS;
   const path = dir ? join(dir, `${name}.png`) : test.info().outputPath(`${name}.png`);
-  await page.screenshot({ path, clip: { x: left, y: top, width: right - left, height: bottom - top } });
+  await takeScreenshot(page, { path, clip: { x: left, y: top, width: right - left, height: bottom - top } });
   await test.info().attach(name, { path, contentType: "image/png" });
 }
 

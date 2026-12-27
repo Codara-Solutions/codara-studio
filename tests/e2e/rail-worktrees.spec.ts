@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 // Worktrees in the rail (DESIGN.md, "Worktrees in the rail"), against real
 // git worktrees of one repository and a scripted `gh` that answers for one
@@ -254,7 +255,7 @@ async function shots(page: Page, name: string): Promise<void> {
     await page.evaluate((value) => window.spark.preferences.set("theme", value), theme);
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
     const path = dir ? join(dir, `${name}-${theme}.png`) : test.info().outputPath(`${name}-${theme}.png`);
-    await page.locator('[data-rail-list="top"]').screenshot({ path });
+    await takeScreenshot(page.locator('[data-rail-list="top"]'), { path });
     await test.info().attach(`${name}-${theme}`, { path, contentType: "image/png" });
   }
   await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
@@ -308,7 +309,7 @@ test("worktrees hang under their project with their PR and their agent", async (
       }).toPass({ timeout: 10_000 });
       await input.pressSequentially(`"${process.execPath}" "${fixture.claude}"`, { delay: 2 });
       await input.press("Enter");
-      await expect(pane).toContainText(/claude/i, { timeout: 20_000 });
+      await expect(pane.getByRole("status", { name: /^claude ready$/i })).toBeVisible({ timeout: 20_000 });
       await input.pressSequentially("go", { delay: 2 });
       await input.press("Enter");
 
@@ -328,18 +329,18 @@ test("worktrees hang under their project with their PR and their agent", async (
     await test.step("each row counts its own tabs and how many run; a row without one stays quiet", async () => {
       const newTerminal = process.platform === "darwin" ? "Meta+t" : "Control+t";
       const tabs = (workspaceId: string) => row(page, workspaceId).getByTestId("workspace-tab-count");
-      // A new workspace opens on a draft chat; the agent's terminal is the second tab.
-      await expect(tabs("wt-agent")).toHaveText("1/2");
+      // The e2e fixture seeds just one terminal in each visited workspace.
+      await expect(tabs("wt-agent")).toHaveText("1/1");
       await page.keyboard.press(newTerminal);
-      await expect(tabs("wt-agent")).toHaveText("1/3", { timeout: 10_000 });
-      await expect(tabs("wt-agent")).toHaveAttribute("aria-label", "1 of 3 tabs running");
+      await expect(tabs("wt-agent")).toHaveText("1/2", { timeout: 10_000 });
+      await expect(tabs("wt-agent")).toHaveAttribute("aria-label", "1 of 2 tabs running");
       await expect(tabs("wt-agent")).toHaveAttribute("data-running", "true");
       await row(page, "ws-other").click();
       await expect(row(page, "ws-other")).toHaveAttribute("data-active", "true");
-      await expect(tabs("ws-other")).toHaveText("2");
-      await expect(tabs("ws-other")).toHaveAttribute("aria-label", "2 tabs open");
+      await expect(tabs("ws-other")).toHaveText("1");
+      await expect(tabs("ws-other")).toHaveAttribute("aria-label", "1 tab open");
       // Hidden now, the worktree's agent keeps its tab running.
-      await expect(tabs("wt-agent")).toHaveText("1/3");
+      await expect(tabs("wt-agent")).toHaveText("1/2");
       for (const id of ["wt-pr", "wt-idle", "ws-app"]) await expect(tabs(id)).toHaveCount(0);
       await shots(page, "rail-worktrees");
     });
@@ -353,11 +354,11 @@ test("worktrees hang under their project with their PR and their agent", async (
       await input.focus();
       await input.pressSequentially("sleep 20", { delay: 2 });
       await input.press("Enter");
-      await expect(tabs).toHaveText("1/2", { timeout: 10_000 });
+      await expect(tabs).toHaveText("1/1", { timeout: 10_000 });
       await row(page, "wt-agent").click();
       await expect(row(page, "wt-agent")).toHaveAttribute("data-active", "true");
-      await expect(tabs).toHaveText("1/2");
-      await expect(tabs).toHaveText("2", { timeout: 30_000 });
+      await expect(tabs).toHaveText("1/1");
+      await expect(tabs).toHaveText("1", { timeout: 30_000 });
       await row(page, "ws-other").click();
     });
 
@@ -394,7 +395,7 @@ test("worktrees hang under their project with their PR and their agent", async (
       await expect(confirm).toContainText("Clean up 2 merged worktrees?");
       await expect(confirm.locator("li")).toHaveText(["widgets · feat/old", "widgets · feat/older"]);
       if (process.env.RAIL_WORKTREES_SHOTS) {
-        await page.screenshot({ path: join(process.env.RAIL_WORKTREES_SHOTS, "rail-worktrees-clean-up-confirm-dracula.png") });
+        await takeScreenshot(page, { path: join(process.env.RAIL_WORKTREES_SHOTS, "rail-worktrees-clean-up-confirm-dracula.png") });
       }
       await confirm.getByRole("button", { name: "Cancel" }).click();
       await expect(confirm).toHaveCount(0);

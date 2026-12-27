@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { launchUsageHairlinesApp } from "./usage-hairlines.fixture";
+import { takeScreenshot } from "./screenshot";
 
 // The status bar's usage hairlines and the panel they open, against a stubbed
 // main in the two states of the mock-up Etienne picked from (DESIGN.md,
@@ -21,12 +22,12 @@ async function shoot(page: Page, name: string, target: Locator | { x: number; y:
   if ("screenshot" in target) {
     const box = await target.boundingBox();
     if (!box) throw new Error(`${name}: nothing to shoot`);
-    await page.screenshot({
+    await takeScreenshot(page, {
       path,
       clip: { x: Math.max(0, box.x - 12), y: Math.max(0, box.y - 6), width: box.width + 24, height: box.height + 12 },
     });
   } else {
-    await page.screenshot({ path, clip: target });
+    await takeScreenshot(page, { path, clip: target });
   }
 }
 
@@ -36,6 +37,49 @@ async function statusBar(page: Page) {
   const box = await page.locator(".usage-hairlines").boundingBox();
   return { lines, clip: { x: Math.max(0, box!.x - 380), y: Math.max(0, box!.y - 10), width: 460 + Math.min(80, box!.width), height: 38 } };
 }
+
+test("Antigravity shows the fullest quota and opens all model groups in the shared panel", async () => {
+  const fixture = await launchUsageHairlinesApp("fine", {
+    antigravity: {
+      state: "signed-in",
+      email: "google@example.com",
+      quotas: [
+        { group: "Gemini Models", window: "weekly", remaining: 0.76, resetAt: Date.now() + 6 * 86400000 },
+        { group: "Gemini Models", window: "five-hour", remaining: 0.003, resetAt: Date.now() + 3600000 },
+        { group: "Claude and GPT models", window: "weekly", remaining: 1 },
+      ],
+    },
+  });
+  const { page } = fixture;
+  try {
+    const lines = page.locator("[data-usage-hairline]");
+    await expect(lines).toHaveCount(3);
+    const line = lines.last();
+    await expect(line).toHaveAttribute("title", /^Antigravity: Gemini Models 5-hour at >99%, resets (tomorrow )?\d\d:\d\d\.$/);
+    await expect(line).not.toHaveAttribute("data-risk", "true");
+    await expect(line.locator(".usage-hairline__ahead")).toHaveCount(0);
+    await shoot(page, "statusbar-antigravity", page.locator(".usage-hairlines"));
+    await page.setViewportSize({ width: 1100, height: 620 });
+    await line.click();
+    const panel = page.getByRole("dialog", { name: "Usage", exact: true });
+    const section = panel.getByRole("region", { name: "Antigravity usage" });
+    await expect(section.locator(".usage-prov__email")).toHaveText("google@example.com");
+    await expect(section.getByRole("meter")).toHaveCount(3);
+    await expect(section.getByRole("meter", { name: "Gemini Models week limit used" })).toHaveAttribute("aria-valuenow", "24");
+    await expect(section.getByRole("meter", { name: "Gemini Models 5-hour limit used" })).toHaveAttribute("aria-valuetext", ">99% used");
+    await expect(section.locator(".usage-limit__lab small")).toHaveCount(2);
+    await expect(section.locator(".usage-limit__ring, button")).toHaveCount(0);
+    await expect(panel.locator(".usage-prov")).toHaveCount(3);
+    await expect(panel.getByText("No accounts yet.", { exact: false })).toHaveCount(0);
+    await expect(section).toBeInViewport({ ratio: 0.99 });
+    await shoot(page, "popover-antigravity", panel);
+    await page.keyboard.press("Escape");
+    await expect(line).toBeFocused();
+    expect((await fixture.requests()).filter((r) => r.channel === "antigravity")).toHaveLength(1);
+  } finally {
+    await fixture.close();
+  }
+});
 
 test("fine and busy: hairlines, now to at reset, switching and a confirmed reset", async () => {
   test.setTimeout(150_000);

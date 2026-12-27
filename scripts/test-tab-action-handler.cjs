@@ -18,7 +18,7 @@ const STUBS = {
   "../cross-workspace-ipc": "export const hasCrossWorkspaceGrant = async () => false;",
   "../tab-action-ipc":
     "export const askTabActionApproval = (input, options) => globalThis.__tabHarness.ask(input, options);\n" +
-    "export const hasTabActionGrant = async () => false;",
+    "export const hasTabActionGrant = async () => globalThis.__tabHarness.granted;",
   "../terminal-bridge": "export const requestTerminalOp = (op, params, opts) => globalThis.__tabHarness.op(op, params, opts);",
   "../storage": "export const loadState = async () => ({ workspaces: [{ id: 'ws', name: 'Links' }] });",
   "./workspace-status":
@@ -92,6 +92,25 @@ async function main() {
     ...extra,
   });
   const close = (extra = {}) => ({ action: "close", link: "codara://group/ws/g", callerPaneId: "me", ...extra });
+
+  const children = group([terminal("finished", ["p1"]), terminal("working", ["p2"])]);
+  const parent = host({ ownsTerminalPane: async () => true, agentRunningIn: (id) => id === "p2" });
+  const mixed = harness([children], ["deny"]);
+  globalThis.__tabHarness.granted = true;
+  await run(close(), "tab.action", parent);
+  assert.deepEqual(mixed.acts, [], "owning both children and a saved grant cannot silently stop the working sibling");
+  assert.equal(mixed.asks[0].input.tabs[1].warning, "agent");
+  const unreported = harness([children], ["deny"]);
+  globalThis.__tabHarness.granted = true;
+  await run(close(), "tab.action", host({ ownsTerminalPane: async () => true }));
+  assert.deepEqual(unreported.acts, [], "a grant cannot bypass a missing agent state");
+  assert.equal(unreported.asks[0].input.tabs[0].warning, "terminal");
+
+  let started = false;
+  const changed = harness([children], [() => { started = true; return "once"; }, "deny"]);
+  await run(close(), "tab.action", { ...parent, agentRunningIn: (id) => id === "p2" && started });
+  assert.equal(changed.asks[1].input.tabs[1].warning, "agent", "a new warning needs fresh approval");
+  assert.deepEqual(changed.acts, []);
 
   let state = harness([group([terminal("t1", ["p1"])])], ["once"]);
   let result = await run(close(), "tab.action", host());

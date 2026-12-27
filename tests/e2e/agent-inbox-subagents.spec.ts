@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 // The Agents tab shows the agents the user talks to. A coordinator in Notes
 // started three background subagents, each in a worktree of Repo: they are
@@ -100,7 +101,7 @@ async function shoot(page: Page, name: string): Promise<void> {
     await page.waitForTimeout(250);
     const box = await page.locator(".agent-inbox").boundingBox();
     if (!box) continue;
-    await page.screenshot({
+    await takeScreenshot(page, {
       path: join(SHOTS, `${name}-${mode}.png`),
       clip: { x: Math.max(0, box.x - 8), y: Math.max(0, box.y - 44), width: box.width + 16, height: Math.min(box.height, 460) + 52 },
     });

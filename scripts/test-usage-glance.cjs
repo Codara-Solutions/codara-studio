@@ -74,6 +74,25 @@ function win(id, label, usedPercent, resetsAt, scope) {
   return { id, label, usedPercent, remainingPercent: 100 - usedPercent, resetsAt, ...(scope ? { scope } : {}) };
 }
 
+// Antigravity reports only how much is left. A stale bucket can linger
+// after its reset and should neither hide live limits nor look exhausted.
+for (const state of ["signed-out", "missing", "unknown", "signed-in"]) {
+  assert.deepEqual(glance.antigravityLimits({ state, quotas: [] }, NOW), []);
+}
+const agy = glance.antigravityLimits({ state: "signed-in", quotas: [
+  { group: "Gemini", window: "weekly", remaining: 0, resetAt: NOW },
+  { group: "Gemini", window: "five-hour", remaining: 0.003, resetAt: NOW + HOUR },
+  { group: "Other", window: "weekly", remaining: 0.997 },
+] }, NOW);
+assert.equal(agy.length, 2);
+assert.equal(agy[0].title, "Gemini 5-hour");
+assert.equal(agy[0].resetsAtMs, NOW + HOUR);
+assert.equal(agy[0].risk, false);
+assert.equal(glance.outlookEnd(agy[0]), null);
+assert.equal(glance.hairlineSentence("Antigravity", glance.hairlineLimit(agy), NOW),
+  "Antigravity: Gemini 5-hour at >99%, resets 18:00.");
+assert.equal(glance.hairlineSentence("Antigravity", agy[1], NOW), "Antigravity: Other week at <1%.");
+
 // ── forecast to display ───────────────────────────────────────────────────
 const reset = NOW + 3 * HOUR + 30 * MINUTE;
 assert.deepEqual(glance.limitOutlook(view("p", "w", 0, reset, { end: 34.6 }), 0, true), { kind: "end", endPercent: 35 });

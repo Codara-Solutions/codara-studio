@@ -5,6 +5,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { dispatchDrag, waitForStableLayout } from "./drag";
+import { takeScreenshot } from "./screenshot";
 
 // A worktree stays attached to its project in the rail (DESIGN.md, "Worktrees
 // in the rail"), in the case reported on 2026-12-03: the project is a folder
@@ -226,7 +227,7 @@ async function shots(page: Page, name: string): Promise<void> {
     await page.evaluate((value) => window.spark.preferences.set("theme", value), theme);
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
     const width = await page.locator('[data-rail-list="top"]').evaluate((node) => Math.round(node.getBoundingClientRect().width));
-    await page.locator('[data-rail-list="top"]').screenshot({ path: join(dir, `${name}-${width}-${theme}.png`) });
+    await takeScreenshot(page.locator('[data-rail-list="top"]'), { path: join(dir, `${name}-${width}-${theme}.png`) });
   }
   await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
 }
@@ -313,7 +314,7 @@ test("a worktree stays under its project: folded with it, and nothing lands betw
           await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
           await hold();
           await expect(ghost).toHaveCount(1);
-          await page.locator('[data-rail-list="top"]').screenshot({
+          await takeScreenshot(page.locator('[data-rail-list="top"]'), {
             path: join(process.env.RAIL_FAMILY_SHOTS, `family-drop-240-${theme}.png`),
           });
           // Abandon the drag: the rail clears it when the window loses focus.
