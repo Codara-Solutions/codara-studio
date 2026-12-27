@@ -99,8 +99,6 @@ assert.deepEqual(launches.antigravityRestoreCommand(true), { command: "agy --con
 const secondAgy = launches.antigravityRestoreCommand(false);
 assert.equal(secondAgy.command, "agy", "a second Antigravity pane reopened the same conversation");
 assert.match(secondAgy.notice, /Another Antigravity tab/);
-assert.match(launches.antigravityInstallCommand("linux"), /^curl -fsSL https:\/\/antigravity\.google\/cli\/install\.sh \| bash$/);
-assert.match(launches.antigravityInstallCommand("win32"), /^irm https:\/\/antigravity\.google\/cli\/install\.ps1 \| iex$/);
 
 for (const runtime of ["claude", "codex"]) {
   const worker = state.createManualAgentLaunchWorker(runtime, `pane-${runtime}`);

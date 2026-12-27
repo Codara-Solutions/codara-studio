@@ -52,6 +52,7 @@ case "$1 $2" in
       other) echo 'Signed in as other@example.com (Google OAuth).'; exit 0 ;;
     esac
     echo 'Signed in as google@example.com (Google OAuth).' ;;
+  '--version ') echo 1.5.0 ;;
   'logout ') echo signed-out > "$HOME/google-state" ;;
   'login ')
     if [ "$(cat "$HOME/google-state")" = "fail-login" ]; then echo "FAKE_private_url" >&2; exit 1; fi
@@ -192,9 +193,16 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" "$@" > "$HOME/launch"
     await expect(meter).toHaveCount(0);
     await app.evaluate(() => { delete process.env.CODARA_E2E_BIN_AGY; });
     await refresh.click();
-    await google.getByRole("button", { name: "Set up Antigravity" }).click();
-    await expect(setup.getByText(/antigravity.google\/cli\/install.sh/)).toBeVisible();
-    await setup.getByRole("button", { name: "Close" }).click();
+    // The setup service still finds the fake on PATH; the row needs it gone there too.
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("onboarding:check");
+      ipcMain.handle("onboarding:check", () => ({ install: null, tools: [{ id: "antigravity", installed: false, version: null,
+        installCommand: "curl -fsSL https://antigravity.google/cli/install.sh | bash", source: "Test source", help: "" }] }));
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await google.getByRole("button", { name: "Install Antigravity" }).click();
+    await expect(google.getByText(/antigravity.google\/cli\/install.sh/)).toBeVisible();
+    await google.getByRole("button", { name: "Cancel" }).click();
     await app.evaluate((_, path) => { process.env.CODARA_E2E_BIN_AGY = path; }, join(bin, "agy"));
     await writeFile(state, "unknown");
     await refresh.click();

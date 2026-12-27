@@ -33,11 +33,12 @@ test("first-run setup guides installation, sign-in, a workspace, and the live st
       page.getByRole("dialog", { name: /Your next idea/ }),
     ).toBeVisible({ timeout: 30_000 });
     await app.evaluate(({ ipcMain, dialog }, folder) => {
-      const tools = ["git", "python", "node", "claude", "codex"].map((id) => ({
+      const tools = ["claude", "codex", "grok", "antigravity", "pi", "omp", "git", "python", "node"].map((id) => ({
         id,
         installed: false,
         version: null,
         installCommand: `test-installer ${id}`,
+        source: "Test source",
         help: "Test installer",
       }));
       const overview: {
@@ -53,7 +54,7 @@ test("first-run setup guides installation, sign-in, a workspace, and the live st
         connections: [],
         profiles: [],
       };
-      let install: { tool: string; state: string; output: string } | null =
+      let install: { tool: string; state: string; message: string; output: string } | null =
         null;
       const replace = (channel: string, handler: (...args: any[]) => any) => {
         ipcMain.removeHandler(channel);
@@ -65,6 +66,7 @@ test("first-run setup guides installation, sign-in, a workspace, and the live st
         install = {
           tool: "git",
           state: "failed",
+          message: "Studio could not download the installer.",
           output: "Network unavailable. Try again.",
         };
         return install;
@@ -148,17 +150,16 @@ test("first-run setup guides installation, sign-in, a workspace, and the live st
     expect(JSON.parse(await readFile(join(userDataDir, "spark-preferences.json"), "utf8")).autoReportStudioIssues).toBe(true);
     await page.getByRole("button", { name: "Let's get started" }).click();
     await page.getByRole("button", { name: "Recheck tools" }).click();
-    await expect(
-      page.getByRole("button", { name: "Set up Git", exact: true }),
-    ).toBeEnabled();
-    await page.getByRole("button", { name: "Set up Git", exact: true }).click();
+    await page.getByRole("button", { name: "Install Git", exact: true }).click();
     await expect(
       page.getByRole("region", { name: "Review installation" }),
     ).toContainText("test-installer git");
     await page.getByRole("button", { name: "Install now" }).click();
-    await expect(
-      page.getByText("Network unavailable. Try again.", { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveText("Studio could not download the installer.");
+    await expect(page.getByText("Network unavailable. Try again.")).toHaveCount(0);
+    await page.getByRole("button", { name: "Details" }).click();
+    await expect(page.getByLabel("Installer output")).toHaveText("Network unavailable. Try again.");
+    await expect(page.getByRole("button", { name: "Retry" })).toBeEnabled();
     await takeScreenshot(page, { path: join(screenshotDir, "tools.png") });
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(

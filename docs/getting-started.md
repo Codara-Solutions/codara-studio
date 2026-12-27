@@ -34,7 +34,7 @@ credentials, is stored there. Workspaces you already have are never touched.
 |---|---|
 | 1. Welcome | A one-screen introduction. |
 | 2. Your tools | Codara checks the command-line tools it works with and offers to install missing ones. |
-| 3. Connect an account | Sign in with Claude or ChatGPT. You can skip this and do it later. |
+| 3. Connect an account | Sign in with Claude or ChatGPT, or with Grok or Google once that agent is installed. You can skip this and do it later. |
 | 4. Your workspace | Pick the project folder you want to work in. |
 | 5. Explore Studio | A guided tour of the main surfaces. |
 | 6. Your first idea | A readiness check and a suggestion for a small first task. |
@@ -47,32 +47,38 @@ The guide checks these by running each one's version command:
 |---|---|
 | Git | Checkpoints, source control and copy-branch workspaces. |
 | Python 3 | Runs the hook that lets Codara follow Claude Code activity. |
-| Node.js | Runs JavaScript project tools and installs Codex through npm. |
+| Node.js | Runs JavaScript projects and their tools. |
 | Claude Code | Anthropic's terminal agent, if you use Claude. |
 | Codex | OpenAI's terminal agent, if you use ChatGPT. |
+| Grok | xAI's terminal agent, if you use Grok. |
+| Antigravity | Google's terminal agent, if you use Google. |
+| Pi, Oh My Pi | Optional open source agents, folded under **Optional: more agents**. |
 
 A tool only counts as installed when it actually runs: a Python 2 binary, or
 the Windows Store placeholder for Python, does not pass.
 
-When a tool is missing, the guide shows the exact install command and waits
-for you to start it:
+**Install** shows the exact command and where it comes from. Nothing runs
+until you choose **Install now**. The same row appears in Settings > Accounts
+and in New session:
 
-| Platform | Installer |
+| Tool | Installer |
 |---|---|
-| macOS | Homebrew for Git, Python, Node.js and Claude Code |
-| Windows | WinGet for Git, Python, Node.js and Claude Code |
-| Any platform with npm | `npm install -g @openai/codex` for Codex |
-| No package manager | A link to the official setup page, and a **recheck** button |
+| Agents, any platform | The vendor's own installer (`curl ... \| bash`, or PowerShell on Windows). It needs neither Homebrew nor npm. |
+| Git, Python, Node.js on macOS | Homebrew |
+| Git, Python, Node.js on Windows | WinGet |
+| Anything else | A link to the official setup page, and a **recheck** button |
 
-Only one installer runs at a time, and its output stays visible if you close
-and reopen the guide. Terminals that were already open may need to be
-reopened to see the new `PATH`.
+Only one installer runs at a time, and you can leave the guide while it does.
+Its output is under **Details**. A failure says what went wrong and offers
+**Retry** and the official guide. Studio finds the new tool without a restart,
+also when its folder (such as `~/.local/bin`) is not on your `PATH`.
+Terminals that were already open may need to be reopened to see it.
 
 ### Connect an account
 
 Sign in with Claude or ChatGPT in your browser. The guide uses the same
 sign-in as Settings, Agents, so everything in [accounts.md](./accounts.md)
-applies. Grok accounts can be added later from Settings.
+applies.
 
 Studio discovers tools you have installed. Its updater skips missing tools
 and waits for active sessions to finish. Pi uses your installed CLI. Studio
@@ -132,8 +138,9 @@ Keyboard shortcuts are in
   guide shows a restart notice and can still be closed.
 - `npm test -- onboarding` covers tool detection, installer routing,
   concurrency, failed installs and saved progress without installing
-  anything. `tests/e2e/onboarding.spec.ts` covers the first-run UI with
-  simulated installers and sign-in.
+  anything. `tests/e2e/onboarding.spec.ts` covers the first-run UI and
+  `tests/e2e/agent-install.spec.ts` every install state, both with simulated
+  installers and sign-in.
 - Before a release that changes the guide, also try a real install and
   browser sign-in on clean macOS and Windows machines, including one without
   Homebrew or WinGet.

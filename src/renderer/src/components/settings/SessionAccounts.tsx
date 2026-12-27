@@ -4,8 +4,9 @@ import type { PiSubscriptionProfileConnection, PiUsageWindow } from "@shared/typ
 import { PI_PROVIDERS_ONLY, piSessionAccountAvailable } from "@shared/pi-session-account";
 import { agentBrandColor } from "../../lib/agent-brand";
 import { usePreferences } from "../../preferences/usePreferences";
-import { antigravityInstallCommand } from "../../workers/launch-commands";
 import { AccountCardFrame } from "../AccountCard";
+import { AgentInstall } from "../agent-install/AgentInstall";
+import { AGENT_TOOLS_CHANGED } from "../agent-install/setupToolsStore";
 import { ActionButton, CardOverflowMenu } from "../AccountCardPrimitives";
 import { RuntimeMark } from "../BrandMarks";
 import { UsageMeterGrid, UsagePlaceholder } from "../SubscriptionUsage";
@@ -134,25 +135,14 @@ function Command({ command }: { command: string }) {
 }
 
 function GoogleSetup({ account }: { account: AntigravityAccount }) {
-  const windows = /Win/i.test(navigator.platform);
+  if (account.state === "missing") return <div className="agent-install-list"><AgentInstall id="antigravity" /></div>;
   if (account.state === "unknown") return (
     <>
       Check your Google sign-in in a local terminal, then refresh.
       <Command command="agy login --status" />
     </>
   );
-  return (
-    <>
-      {account.state === "missing" && (
-        <>
-          Install the Antigravity CLI in {windows ? "PowerShell" : "a local terminal"}, then reopen the terminal.
-          <Command command={antigravityInstallCommand(windows ? "win32" : navigator.platform)} />
-        </>
-      )}
-      {account.state === "missing" ? "Then sign in with Google and refresh." : "Antigravity opens Google in your browser."}
-      {account.state === "missing" && <Command command="agy login" />}
-    </>
-  );
+  return <>Antigravity opens Google in your browser.</>;
 }
 
 export function AntigravityAccountGroup({ view, first = false }: { view: AntigravityAccountView; first?: boolean }) {
@@ -164,6 +154,16 @@ export function AntigravityAccountGroup({ view, first = false }: { view: Antigra
   const signedIn = account?.state === "signed-in";
   const brand = agentBrandColor("antigravity");
   const ready = Boolean(account);
+  const missing = account?.state === "missing";
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  // The install's next step is the sign-in this group already offers.
+  useEffect(() => {
+    if (!missing) return;
+    const reread = () => refreshRef.current();
+    window.addEventListener(AGENT_TOOLS_CHANGED, reread);
+    return () => window.removeEventListener(AGENT_TOOLS_CHANGED, reread);
+  }, [missing]);
   useEffect(() => {
     if (!setup && !wasOpen.current) return;
     wasOpen.current = setup > 0;
@@ -202,7 +202,7 @@ export function AntigravityAccountGroup({ view, first = false }: { view: Antigra
               />
             }
           />
-        ) : (
+        ) : missing ? <div className="agent-install-list"><AgentInstall id="antigravity" /></div> : (
           <div className="st-acct-empty">
             <span aria-hidden className="st-acct-empty__mark" style={{ color: brand }}>
               <RuntimeMark runtime="antigravity" size={18} />
@@ -211,14 +211,12 @@ export function AntigravityAccountGroup({ view, first = false }: { view: Antigra
               <span className="st-acct-empty__title">Antigravity</span>
               <span className="st-acct-empty__body">
                 {!account ? "Checking your Google login…"
-                  : account.state === "missing" ? "Install the Antigravity CLI to sign in."
                   : account.state === "unknown" ? "Studio couldn’t check your Google login."
                   : "Sign in with Google on this computer."}
               </span>
             </span>
             {account && !setup && !busy && <ActionButton disabled={checking} onClick={account.state === "signed-out" ? () => void change("login") : manage}>
-              {account.state === "missing" ? "Set up Antigravity"
-                : account.state === "unknown" ? "Check login" : "Sign in with Google"}
+              {account.state === "unknown" ? "Check login" : "Sign in with Google"}
             </ActionButton>}
           </div>
         )}
@@ -230,7 +228,7 @@ export function AntigravityAccountGroup({ view, first = false }: { view: Antigra
         {busy === "logout" ? "Signing out of Antigravity…" : "Finish signing in to Antigravity in your browser."}
       </InlineMessage>}
       {error && <InlineMessage tone="danger" role="alert">{error}</InlineMessage>}
-      {setup > 0 && account && !busy && (
+      {setup > 0 && account && !busy && (first || !missing || intent === "add") && (
         <div className="st-acct-confirm st-agy-setup" ref={panel} tabIndex={-1} role="group" aria-label="Manage Google login">
           {intent === "add" ? <>
             <strong>Where do you want to use Google?</strong>
@@ -268,9 +266,9 @@ export function AntigravityAccountGroup({ view, first = false }: { view: Antigra
           </> : <>
             <GoogleSetup account={account} key={account.state} />
             <div className="st-acct-confirm__buttons">
-              <ActionButton onClick={close}>Close</ActionButton>
+              <ActionButton onClick={close}>{missing && first ? "Back" : "Close"}</ActionButton>
               {account.state === "signed-out" && <ActionButton primary disabled={checking} onClick={() => void change("login")}>Open Google sign-in</ActionButton>}
-              <ActionButton onClick={refresh} disabled={checking}>{checking ? "Checking…" : "Refresh"}</ActionButton>
+              {!missing && <ActionButton onClick={refresh} disabled={checking}>{checking ? "Checking…" : "Refresh"}</ActionButton>}
             </div>
           </>}
         </div>
