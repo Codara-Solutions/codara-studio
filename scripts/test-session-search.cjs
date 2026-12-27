@@ -824,6 +824,27 @@ async function pickerTests(m, work) {
     assert.equal(m.findOpenSessionPane(layout(leaf({ hibernation: { at: 1 } })), "codex", id), null);
   });
 
+  await check("a phone's resume is refused while a pane runs, sleeps with or is launching the session", () => {
+    const id = uuid();
+    const resume = { runtime: "claude", sessionId: id };
+    const leaf = (extra, runtime = "claude") => ({
+      kind: "leaf", paneId: "p1", agentSession: { runtime, sessionId: id, cwd: "/w", capturedAt: "now", active: false }, ...extra,
+    });
+    const layout = (root) => [{ workspaceId: "w1", tabs: [{ id: "t1", kind: "terminal", root }] }];
+    const refusal = (root, launching = []) => m.phoneResumeRefusal(root ? layout(root) : [], resume, launching);
+    assert.match(refusal(leaf({ worker: { state: "running", agentRunning: true } })), /already open/, "running");
+    assert.match(refusal(leaf({ hibernation: { at: 1 } })), /already open/, "sleeping");
+    assert.match(refusal(leaf({ restoreAsleep: { runtime: "claude", sleptAt: 1 } })), /already open/, "asleep in a layout not loaded yet");
+    assert.match(refusal(leaf({ origin: { kind: "phone", deviceName: "A" }, worker: { state: "running" } })), /already open/, "a phone's own pane");
+    assert.equal(refusal(leaf({})), null, "a finished session");
+    assert.match(refusal(null, [{ paneId: "p9", resume }]), /already open/, "a second resume before the first pane renders");
+    assert.equal(refusal(leaf({}), [{ paneId: "p1", resume }]), null, "a rendered pane answers for itself, so quitting the agent frees it");
+    assert.equal(refusal(null, [{ paneId: "p9", resume: { runtime: "codex", sessionId: id } }, { paneId: "p8" }]), null);
+    const agy = { runtime: "antigravity", sessionId: id };
+    assert.match(m.phoneResumeRefusal(layout(leaf({}, "antigravity")), agy, []), /Another tab has this Antigravity/, "a pane that only names it");
+    assert.equal(m.phoneResumeRefusal([], agy, []), null);
+  });
+
   await check("Run deletion refuses live and held jobs, and rejects unsafe ids", () => {
     const run = (extra = {}) => ({ id: "run-a", status: "complete", workerAttempts: [], ...extra });
     const jobs = (history, currentRunId) => [{ id: "loom-1", history: history.map((runId) => ({ runId })), state: { status: "idle", currentRunId } }];

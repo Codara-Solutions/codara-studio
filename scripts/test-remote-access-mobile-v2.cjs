@@ -548,6 +548,16 @@ async function main() {
           /closeDesktopPane: async \(input\) => \{\s*await requireLocalWorkspace\(input\.workspaceId\);[\s\S]{0,160}"closePane"/.test(productionSource) &&
           /planPhoneClose\([\s\S]{0,300}tabs\.closeTerminalPaneInWorkspace\(workspaceId, plan\.tabId, paneId\)/.test(appSource),
       );
+      const createSource = appSource.slice(appSource.indexOf("setCreateAgentTerminalFn((input)"), appSource.indexOf("setCloseAgentTerminalFn((tabId)"));
+      const refusedAt = createSource.indexOf("if (refused) return { refused };");
+      check(
+        "a phone's resume names its session to the window, which refuses an open one before minting a pane",
+        productionSource.includes("resume: { runtime: request.profile, sessionId: resumeSessionId }") &&
+          /if \(result\?\.refused\) throw [^\n]*REMOTE_SESSION_ALREADY_OPEN/.test(productionSource) &&
+          createSource.includes("phoneResumeRefusal(everyLayout(), resume, agentTerminalPlacementsRef.current.values())") &&
+          refusedAt > 0 && refusedAt < createSource.indexOf("tabs.newAgentTerminalTab") &&
+          !createSource.includes("await "),
+      );
     }
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });

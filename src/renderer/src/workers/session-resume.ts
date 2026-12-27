@@ -3,7 +3,7 @@
 // can check it without a renderer.
 
 import { isSafeSessionId } from "@shared/session-search";
-import { collectLeaves } from "../tabs/paneTree";
+import { collectLeaves, findLeaf } from "../tabs/paneTree";
 import type { Tab, TerminalAgentSession } from "../tabs/types";
 import {
   ANTIGRAVITY_CONTINUE_SESSION_ID,
@@ -11,6 +11,8 @@ import {
   buildAgentResumeCommand,
   type AgentSessionResumeRequest,
 } from "./launch-commands";
+
+export type ResumedSession = Pick<TerminalAgentSession, "runtime" | "sessionId">;
 
 function folderKey(value: string, platform: string): string {
   const path = value.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -102,7 +104,8 @@ export function findOpenSessionPane(
         const session = leaf.agentSession;
         if (session?.sessionId !== sessionId || session.runtime !== runtime) continue;
         const running = !!leaf.worker && leaf.worker.agentRunning !== false && leaf.worker.state !== "done";
-        if (session.active === true || leaf.hibernation || running) {
+        // A saved layout not loaded yet marks its sleeping panes with restoreAsleep.
+        if (session.active === true || leaf.hibernation || leaf.restoreAsleep || running) {
           return { workspaceId: layout.workspaceId, tabId: tab.id, paneId: leaf.paneId };
         }
       }
@@ -176,4 +179,27 @@ export function antigravityWakeRefusal(
   }
   if (held === null) return "Codara could not check whether Antigravity has this conversation open elsewhere. Try again.";
   return null;
+}
+
+/**
+ * Why a paired phone must not resume this session, in words the phone shows;
+ * null when it may. `launching`: panes bridge creates minted, which count
+ * until they are rendered and `layouts` can answer for them. Main has already
+ * asked agy whether another process holds an Antigravity conversation.
+ */
+export function phoneResumeRefusal(
+  layouts: readonly { workspaceId: string; tabs: readonly Tab[] }[],
+  resume: ResumedSession,
+  launching: Iterable<{ paneId: string; resume?: ResumedSession }>,
+): string | null {
+  const open = "This session is already open in Codara on the computer. Continue it there, or close it and try again.";
+  if (findOpenSessionPane(layouts, resume.runtime, resume.sessionId)) return open;
+  for (const pane of launching) {
+    if (pane.resume?.runtime !== resume.runtime || pane.resume.sessionId !== resume.sessionId) continue;
+    const rendered = layouts.some((layout) =>
+      layout.tabs.some((tab) => tab.kind === "terminal" && findLeaf(tab.root, pane.paneId) !== null));
+    if (!rendered) return open;
+  }
+  if (resume.runtime !== "antigravity") return null;
+  return antigravityWakeRefusal(resume.sessionId, antigravityConversationsNamed(layouts, null), false);
 }

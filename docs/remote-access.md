@@ -108,7 +108,9 @@ encrypted stream, and `production.ts` binds it to the app's live services.
   `grok`, `pi`, `omp`, `antigravity`); no command line crosses the wire.
   `terminal-launch.ts` maps each profile to the desktop's own launch command,
   and `session-search-remote.ts` checks that a session to resume belongs to
-  the workspace (and, for Claude, to the active account).
+  the workspace (and, for Claude, to the active account). The window then
+  refuses a session that a running or sleeping pane has open, before it makes
+  a tab, and the phone shows the reason.
 - A Studio terminal has `closeable: false`: `terminal.close` only detaches the
   phone, because shipped phones use it to hide a terminal and replay it after
   a reconnect. One with `desktopCloseable: true` also takes

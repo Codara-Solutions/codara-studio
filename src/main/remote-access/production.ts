@@ -4016,6 +4016,7 @@ async function createRemoteTerminal(
     tabId: string;
     paneId: string;
     cwd: string;
+    refused?: string;
   };
   // Before a pane exists: the launch's own refusal would only reach the pane.
   const updating = toolUpdating(command);
@@ -4025,11 +4026,13 @@ async function createRemoteTerminal(
       tabId: string;
       paneId: string;
       cwd: string;
+      refused?: string;
     }>(
       "create",
       {
         cwd: cwd.path,
         ...(command ? { command } : {}),
+        ...(resumeSessionId ? { resume: { runtime: request.profile, sessionId: resumeSessionId } } : {}),
         ...(nativeClaudeExecution
           ? { nativeClaudeProfileId: nativeClaudeExecution.profileId }
           : {}),
@@ -4053,6 +4056,8 @@ async function createRemoteTerminal(
       { code: "REMOTE_TERMINAL_CREATE_OUTCOME_UNKNOWN" },
     );
   }
+  // No pane was made, so unlike an unknown outcome the phone may retry.
+  if (result?.refused) throw Object.assign(new Error(result.refused), { code: "REMOTE_SESSION_ALREADY_OPEN" });
   if (!result?.tabId || !result.paneId) {
     throw Object.assign(
       new Error("Codara did not confirm the created terminal tab."),

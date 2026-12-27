@@ -230,6 +230,8 @@ import {
   antigravityWakeRefusal,
   findOpenSessionPane,
   hasWorkspaceFolder,
+  phoneResumeRefusal,
+  type ResumedSession,
   sessionForkLaunch,
   sessionResumeLaunch,
   workspaceForSessionFolder,
@@ -4283,16 +4285,17 @@ export default function App() {
   });
   const jumpSourcesRef = useRef(jumpSources);
   jumpSourcesRef.current = jumpSources;
-  // Every pane's tabs for the Antigravity restore guard: the loaded layouts,
-  // then the saved ones of workspaces not loaded yet.
-  publishAntigravityLayouts(() => {
+  // Every pane's tabs for the Antigravity restore guard and a phone's resume:
+  // the loaded layouts, then the saved ones of workspaces not loaded yet.
+  const everyLayout = () => {
     const loaded = jumpSourcesRef.current().layouts;
     const loadedIds = new Set(loaded.map((layout) => layout.workspaceId));
     const saved = workspacesRef.current
-      .filter((workspace) => !loadedIds.has(workspace.id))
-      .map((workspace) => ({ tabs: savedLayoutTabs(workspace.id) }));
+      .filter((workspace) => !loadedIds.has(workspace.id) || tabsRef.current.hasDeferredLayout(workspace.id))
+      .map((workspace) => ({ workspaceId: workspace.id, tabs: savedLayoutTabs(workspace.id) }));
     return [...loaded, ...saved];
-  });
+  };
+  publishAntigravityLayouts(everyLayout);
   railWorkspaceHeldRef.current = (workspaceId, folders = []) => {
     if (!booted || workspaceId === activeId) return true;
     const layout =
@@ -5687,7 +5690,7 @@ export default function App() {
   const agentTerminalPlacementsRef = useRef(
     new Map<
       string,
-      { workspaceId: string | null; tabId: string; paneId: string; callerPaneId?: string }
+      { workspaceId: string | null; tabId: string; paneId: string; callerPaneId?: string; resume?: ResumedSession }
     >(),
   );
   // Fingerprint of the last shareable-terminal inventory reported to main, so
@@ -5775,6 +5778,10 @@ export default function App() {
           ? workspacesRef.current.find((w) => w.id === targetWorkspaceId)?.cwd
           : undefined);
       const cwd = input.cwd || targetWorkspaceCwd || activeWorkspace?.cwd || home;
+      const { resume } = input;
+      // Checked in the turn that mints the pane, so no other launch fits between.
+      const refused = resume && phoneResumeRefusal(everyLayout(), resume, agentTerminalPlacementsRef.current.values());
+      if (refused) return { refused };
       const callerTabId = caller?.tabId;
       const placeAfter =
         caller && callerTabId && caller.workspaceId === (targetWorkspaceId ?? tabs.tabsWorkspaceId)
@@ -5798,6 +5805,17 @@ export default function App() {
         openedBy: input.openedBy,
         delegated: input.delegated,
         agentOwner: input.agentOwner,
+        ...(resume
+          ? {
+              agentSession: {
+                ...resume,
+                nativeClaudeProfileId: input.nativeClaudeProfileId,
+                cwd,
+                capturedAt: new Date().toISOString(),
+                active: false,
+              },
+            }
+          : {}),
       };
       // A background run's terminal must not land in the ACTIVE workspace's
       // strip (same invariant as the spawn_terminals queue path). The hidden
@@ -5810,6 +5828,7 @@ export default function App() {
           tabId: minted.tabId,
           paneId: minted.paneId,
           ...(callerPaneId ? { callerPaneId } : {}),
+          ...(resume ? { resume } : {}),
         });
         return { ...minted, cwd };
       }
@@ -5821,6 +5840,7 @@ export default function App() {
         tabId,
         paneId,
         ...(callerPaneId ? { callerPaneId } : {}),
+        ...(resume ? { resume } : {}),
       });
       return { tabId, paneId, cwd, ...(group ? { group } : {}) };
     });

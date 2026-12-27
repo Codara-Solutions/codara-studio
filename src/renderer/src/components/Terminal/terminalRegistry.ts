@@ -8,6 +8,7 @@
 
 import type { TerminalAgentOwner } from "@shared/agent-terminal-owner";
 import type { TerminalLeafOrigin } from "../../tabs/types";
+import type { ResumedSession } from "../../workers/session-resume";
 
 export interface CreateAgentTerminalInput {
   // Working directory for the new terminal. Undefined → the adapter defaults it
@@ -44,6 +45,8 @@ export interface CreateAgentTerminalInput {
   delegated?: boolean;
   // Main-resolved agent that asked for the tab, saved with the pane.
   agentOwner?: TerminalAgentOwner;
+  // The past session `command` resumes, refused while a pane has it open.
+  resume?: ResumedSession;
 }
 
 export interface CreateAgentTerminalResult {
@@ -53,6 +56,11 @@ export interface CreateAgentTerminalResult {
   cwd: string;
   // The group the tab joined, under its existing name when it already existed.
   group?: string;
+}
+
+/** No tab was made: the session to resume is open in a pane. */
+export interface CreateAgentTerminalRefusal {
+  refused: string;
 }
 
 export interface ShareableStudioTerminal {
@@ -103,7 +111,7 @@ export function listDeliverablePanes(): Array<{ paneId: string; workspaceId: str
 
 type CreateAgentTerminalFn = (
   input: CreateAgentTerminalInput,
-) => Promise<CreateAgentTerminalResult> | CreateAgentTerminalResult;
+) => Promise<CreateAgentTerminalResult> | CreateAgentTerminalResult | CreateAgentTerminalRefusal;
 
 let createAgentTerminalFn: CreateAgentTerminalFn | null = null;
 
@@ -128,7 +136,7 @@ export function setCreateAgentTerminalFn(fn: CreateAgentTerminalFn | null): void
 export async function createAgentTerminal(
   input: CreateAgentTerminalInput,
   registrationWaitMs: number = CREATE_FN_REGISTRATION_WAIT_MS,
-): Promise<CreateAgentTerminalResult> {
+): Promise<CreateAgentTerminalResult | CreateAgentTerminalRefusal> {
   let fn = createAgentTerminalFn;
   if (!fn) {
     fn = await new Promise<CreateAgentTerminalFn | null>((resolve) => {

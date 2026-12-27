@@ -99,6 +99,28 @@ async function main() {
     pushInventory([pane("pane-a")]);
     assert.equal(pings.length, 4, "a closed pane leaves the phone's list");
     console.log("PASS the phone's inventory ping covers agent panes");
+
+    // A refusal changes no pane, so no inventory follows it; a change that
+    // answered meanwhile still waits for one.
+    const cached = () => bridge.cachedStudioTerminalInventory() !== null;
+    const ask = (op) => ({ done: bridge.requestTerminalOp(op, {}, { timeoutMs: 1_000 }), reqId: sent.at(-1).reqId });
+    assert.equal(cached(), true);
+    for (const [op, answer] of [["closePane", { closed: false, reason: "working" }], ["create", { refused: "open" }]]) {
+      const refused = ask(op);
+      assert.equal(cached(), false, "unanswered");
+      respond(refused.reqId, answer);
+      await refused.done;
+      assert.equal(cached(), true, `${op} refused`);
+    }
+    const refusedClose = ask("closePane");
+    const made = ask("create");
+    respond(made.reqId, { tabId: "tab-4", paneId: "pane-4" });
+    respond(refusedClose.reqId, { closed: false, reason: "working" });
+    await Promise.all([made.done, refusedClose.done]);
+    assert.equal(cached(), false, "the new pane is not in the copy yet");
+    pushInventory([pane("pane-a"), pane("pane-4")]);
+    assert.equal(cached(), true);
+    console.log("PASS a refused close or resume keeps main's copy of the panes");
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }

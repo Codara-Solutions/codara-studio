@@ -260,7 +260,7 @@ export async function requestTerminalOp<T = unknown>(
     }, opTimeoutMs);
     pending.set(reqId, {
       resolve: (value) => {
-        mutation?.answered();
+        mutation?.answered(value);
         resolve(value as T);
       },
       reject: (error) => {
@@ -304,7 +304,8 @@ let phoneFingerprint: string | null = null;
 // late answer arrives (lateMutations, by request id) or LATE_WINDOW_MS ends.
 const unansweredMutations = new Set<symbol>();
 const lateMutations = new Map<string, { token: symbol; expiry: NodeJS.Timeout }>();
-let awaitingInventoryAfterMutation = false;
+// Mutations that may have changed the panes since the last inventory.
+let mutationsSinceInventory = 0;
 
 function isInventoryEntry(value: unknown): value is StudioTerminalInventoryEntry {
   if (!value || typeof value !== "object") return false;
@@ -316,7 +317,7 @@ function isInventoryEntry(value: unknown): value is StudioTerminalInventoryEntry
 function acceptInventory(payload: unknown): boolean {
   if (!Array.isArray(payload) || payload.length > MAX_INVENTORY_ENTRIES || !payload.every(isInventoryEntry)) return false;
   inventory = payload;
-  if (unansweredMutations.size === 0) awaitingInventoryAfterMutation = false;
+  if (unansweredMutations.size === 0) mutationsSinceInventory = 0;
   const fingerprint = JSON.stringify(
     payload.map((entry) => [entry.paneId, entry.tabId, entry.workspaceId, entry.title ?? null, entry.profile ?? null]),
   );
@@ -333,16 +334,22 @@ function forgetInventory(): void {
   unansweredMutations.clear();
   for (const { expiry } of lateMutations.values()) clearTimeout(expiry);
   lateMutations.clear();
-  awaitingInventoryAfterMutation = false;
+  mutationsSinceInventory = 0;
 }
 
-function beginMutation(): { answered: () => void; timedOut: (reqId: string) => void } {
+// The renderer changed nothing, so no new inventory follows.
+function isRefusal(result: unknown): boolean {
+  const answer = result as { closed?: unknown; refused?: unknown } | null | undefined;
+  return answer?.closed === false || typeof answer?.refused === "string";
+}
+
+function beginMutation(): { answered: (result?: unknown) => void; timedOut: (reqId: string) => void } {
   const token = Symbol("terminal mutation");
   unansweredMutations.add(token);
-  awaitingInventoryAfterMutation = true;
+  mutationsSinceInventory += 1;
   return {
-    answered: () => {
-      unansweredMutations.delete(token);
+    answered: (result) => {
+      if (unansweredMutations.delete(token) && isRefusal(result)) mutationsSinceInventory -= 1;
     },
     timedOut: (reqId) => {
       if (!unansweredMutations.has(token)) return;
@@ -358,7 +365,7 @@ function beginMutation(): { answered: () => void; timedOut: (reqId: string) => v
 
 /** The renderer's panes as it last sent them, or null when a round trip is needed. */
 export function cachedStudioTerminalInventory(): StudioTerminalInventoryEntry[] | null {
-  if (!isRendererReady() || !inventory || unansweredMutations.size > 0 || awaitingInventoryAfterMutation) return null;
+  if (!isRendererReady() || !inventory || unansweredMutations.size > 0 || mutationsSinceInventory > 0) return null;
   return inventory.map((entry) => ({ ...entry }));
 }
 
