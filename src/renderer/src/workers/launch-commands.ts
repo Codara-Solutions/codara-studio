@@ -3,7 +3,10 @@
 // Kept in a tiny module so the pane-toolbar dropdown (TerminalStack) and the
 // keybind handlers (App.tsx) share one source of truth.
 
+import { withAgentPermission, type AgentPermission } from "@shared/agent-permission";
 import { validSessionModel } from "@shared/agent-sessions";
+
+export { terminalKeepsPermission, withAgentPermission, type AgentPermission } from "@shared/agent-permission";
 
 export const CLAUDE_LAUNCH_COMMAND = "claude --dangerously-skip-permissions";
 export const CODEX_LAUNCH_COMMAND = "codex --yolo";
@@ -189,64 +192,6 @@ function plainResumeCommand(session: { runtime: AgentSessionRuntime; sessionId: 
   if (session.runtime === "pi") return buildPiResumeCommand(session.sessionId);
   if (session.runtime === "antigravity") return buildAntigravityResumeCommand(session.sessionId);
   return buildCodexResumeCommand(session.sessionId);
-}
-
-/**
- * What a session that comes from Chat may do without asking. It stays with the
- * pane (TerminalLeaf.agentPermission), so every start of its terminal keeps
- * it: a wake, a relaunch and a restart after a crash, not only the first.
- */
-export interface AgentPermission {
-  runtime: AgentSessionRuntime;
-  /** The mode's id in Chat; absent when the agent named none. */
-  mode?: string;
-  /** The mode asks before it acts, so skipping permissions would widen it. */
-  asksFirst?: boolean;
-}
-
-const CLAUDE_MODES: ReadonlySet<string> = new Set(["default", "acceptEdits", "plan", "auto", "dontAsk"]);
-const ANTIGRAVITY_MODES: ReadonlySet<string> = new Set(["accept-edits", "auto", "plan"]);
-
-/**
- * The flags that keep a permission in the terminal, in place of the
- * skip-permissions flag of Studio's own launches. Null means this agent's CLI
- * has none, and the user must accept that before the session moves. A mode this
- * build does not know gets the tightest flags, never the usual ones.
- */
-function permissionFlags({ runtime, mode, asksFirst }: AgentPermission): string | null {
-  if (runtime === "claude") {
-    if (mode && CLAUDE_MODES.has(mode)) return `--permission-mode ${mode}`;
-    return asksFirst ? `--permission-mode ${mode ? "plan" : "default"}` : "--dangerously-skip-permissions";
-  }
-  if (runtime === "codex") {
-    // The user's own config.toml decides.
-    if (mode === "custom") return "";
-    if (mode === "auto" || mode === "auto-review" || (!mode && asksFirst)) return "--ask-for-approval on-request --sandbox workspace-write";
-    return mode === "read-only" || mode === "plan" || asksFirst ? "--ask-for-approval on-request --sandbox read-only" : "--yolo";
-  }
-  if (runtime === "grok") {
-    if (mode === "default" || mode === "plan") return `--permission-mode ${mode}`;
-    return asksFirst ? `--permission-mode ${mode ? "plan" : "default"}` : "--yolo";
-  }
-  if (!asksFirst) return "";
-  if (runtime !== "antigravity") return null;
-  if (!mode || mode === "default") return "";
-  return ANTIGRAVITY_MODES.has(mode) ? `--mode ${mode}` : null;
-}
-
-/** False when the terminal would let the agent do more, unasked, than the chat did. */
-export function terminalKeepsPermission(permission: AgentPermission): boolean {
-  return permissionFlags(permission) !== null;
-}
-
-/** A launch or resume command that keeps what the session was allowed in Chat. */
-export function withAgentPermission(command: string, runtime: AgentSessionRuntime, permission: AgentPermission | null | undefined): string {
-  if (permission?.runtime !== runtime) return command;
-  const flags = permissionFlags(permission);
-  if (!flags && runtime !== "codex") return command;
-  if (runtime === "antigravity") return `${command} ${flags}`;
-  const usual = runtime === "claude" ? "--dangerously-skip-permissions" : "--yolo";
-  return command.replace(usual, flags ?? "").replace(/ {2,}/g, " ").trim();
 }
 
 /**

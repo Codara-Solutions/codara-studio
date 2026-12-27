@@ -5803,6 +5803,7 @@ export default function App() {
               ...(leaf.cwd ? { cwd: leaf.cwd } : {}),
               ...(tab.group ? { group: tab.group.name, groupId: tab.group.id } : {}),
               ...(leaf.agentOwner ? { agentOwner: leaf.agentOwner } : {}),
+              ...(leaf.agentPermission ? { agentPermission: leaf.agentPermission } : {}),
               ...(leaf.worker ? { agentPane: true as const } : {}),
               // An active agent session wins over a stale worker chip.
               profile:
@@ -5883,6 +5884,7 @@ export default function App() {
         openedBy: input.openedBy,
         delegated: input.delegated,
         agentOwner: input.agentOwner,
+        agentPermission: input.agentPermission,
         ...(resume
           ? {
               agentSession: {

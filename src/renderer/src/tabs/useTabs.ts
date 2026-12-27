@@ -55,6 +55,7 @@ import type {
 } from "./types";
 import { isRunOwnedTab } from "./types";
 import { createManualAgentLaunchWorker } from "./terminalAgentState";
+import type { AgentPermission } from "@shared/agent-permission";
 import { engineChatLaunch, leafInChat, savedAgentPermission, savedEngineChat, showsEngineChat } from "./engineChatLeaf";
 import { closeEngineChat } from "../lib/engineChatPanes";
 import { openEditor, type OpenEditorOptions } from "./openEditor";
@@ -1326,6 +1327,7 @@ export interface AgentTerminalTabOptions {
   openedBy?: string;
   delegated?: boolean;
   agentOwner?: TerminalAgentOwner;
+  agentPermission?: AgentPermission;
   nativeClaudeProfileId?: string;
   nativeGrokProfileId?: string;
   // Opened at the request of a program in one of the user's own panes
@@ -1374,6 +1376,7 @@ export function appendAgentTerminalToWorkspaceLayout(
       ...(options?.openedBy ? { openedBy: options.openedBy } : {}),
       ...(options?.delegated ? { delegated: true } : {}),
       ...(options?.agentOwner ? { agentOwner: options.agentOwner } : {}),
+      ...(options?.agentPermission ? { agentPermission: options.agentPermission } : {}),
       ...(options?.nativeClaudeProfileId
         ? { nativeClaudeProfileId: options.nativeClaudeProfileId }
         : {}),
@@ -2570,6 +2573,7 @@ export function useTabs(
         ...(options?.openedBy ? { openedBy: options.openedBy } : {}),
         ...(options?.delegated ? { delegated: true } : {}),
         ...(options?.agentOwner ? { agentOwner: options.agentOwner } : {}),
+        ...(options?.agentPermission ? { agentPermission: options.agentPermission } : {}),
         ...(options?.nativeClaudeProfileId
           ? { nativeClaudeProfileId: options.nativeClaudeProfileId }
           : {}),

@@ -6,6 +6,7 @@
 // here at mount and terminalRpc calls it. Mirrors Preview/registry.ts'
 // setOpenPreviewTabFn. Lives for the renderer process lifetime.
 
+import type { AgentPermission } from "@shared/agent-permission";
 import type { TerminalAgentOwner } from "@shared/agent-terminal-owner";
 import type { TerminalLeafOrigin } from "../../tabs/types";
 import type { ResumedSession } from "../../workers/session-resume";
@@ -45,6 +46,9 @@ export interface CreateAgentTerminalInput {
   delegated?: boolean;
   // Main-resolved agent that asked for the tab, saved with the pane.
   agentOwner?: TerminalAgentOwner;
+  // What the agent in the new pane may do without asking, from main: the limit
+  // of the chat it comes from. Stays with the pane (TerminalLeaf.agentPermission).
+  agentPermission?: AgentPermission;
   // The past session `command` resumes, refused while a pane has it open.
   resume?: ResumedSession;
 }
@@ -75,6 +79,8 @@ export interface ShareableStudioTerminal {
   groupId?: string;
   // For main's ownership checks after a relaunch: who opened the pane.
   agentOwner?: TerminalAgentOwner;
+  // For main: what an agent started from the pane may do at most.
+  agentPermission?: AgentPermission;
   // The pane carries a worker chip (the user runs an agent in it).
   agentPane?: true;
 }

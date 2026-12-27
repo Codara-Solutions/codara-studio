@@ -210,6 +210,15 @@ export function extraLaunchArgs(runtime: LaunchArgRuntime, settings = readLaunch
   return argv;
 }
 
+const SKIPS_PERMISSIONS = /^--?(?:dangerously-(?:skip-permissions|bypass-approvals-and-sandbox)|yolo|always-approve|approve-for-me|full-auto)(?:=|$)|\bbypassPermissions$|\bdanger-full-access\b/;
+const ANTIGRAVITY_OTHER_MODE = /^--?mode=(?!(?:default|accept-edits|auto|plan)$)/;
+
+/** Whether the user's own flags let this agent act without asking, whichever mode Studio starts it in. */
+export function launchArgsSkipPermissions(runtime: LaunchArgRuntime, settings = readLaunchArgsSettings()): boolean {
+  return extraLaunchArgs(runtime, settings).some((arg) =>
+    SKIPS_PERMISSIONS.test(arg) || (runtime === "antigravity" && ANTIGRAVITY_OTHER_MODE.test(arg)));
+}
+
 let writes: Promise<unknown> = Promise.resolve();
 
 /** Saves after checking every runtime's text; the first problem is refused with its message. */

@@ -362,6 +362,43 @@ export interface CrossWorkspaceApprover {
 // steered agent cannot keep putting the card in front of the user.
 export const CROSS_WORKSPACE_DENY_COOLDOWN_MS = 5 * 60_000;
 
+export interface UnaskedAgentInput {
+  caller: Pick<WorkspaceRef, "id" | "name">;
+  agent: string | null;
+  /** The agent to start, which will not ask before it acts. */
+  child: { id: string; name: string };
+  requester: string;
+  /** The user's own click: a Deny from a moment ago does not answer it. */
+  fromUser?: boolean;
+}
+
+/**
+ * Asks each time a chat that asks before it acts wants to start an agent that
+ * will not. No grant and no "any workspace" switch covers it: those say where
+ * agents may work, not that one may stop asking. Resolves to why not, or null.
+ */
+export function createUnaskedAgentApprover(deps: {
+  ask: CrossWorkspaceAsk;
+  now?: () => number;
+}): (input: UnaskedAgentInput) => Promise<string | null> {
+  const now = deps.now ?? Date.now;
+  const deniedAt = new Map<string, number>();
+  return async ({ caller, agent, child, requester, fromUser }) => {
+    const key = JSON.stringify([requester, child.id]);
+    const declined = `The user declined: ${child.name} would not ask before it acts, and this chat does.`;
+    const denied = deniedAt.get(key);
+    if (!fromUser && denied !== undefined && now() - denied < CROSS_WORKSPACE_DENY_COOLDOWN_MS) {
+      return `${declined} Do not retry; use another agent or ask the user.`;
+    }
+    const answer = await deps.ask({ caller: { ...caller, cwd: "" }, target: { ...child, cwd: "" }, agent, requester, action: "unasked-agent" }).catch(() => null);
+    if (answer === "once") return null;
+    if (answer !== "deny") return `The user did not answer whether ${child.name} may start without asking before it acts. Ask them, then retry.`;
+    if (deniedAt.size > 256) deniedAt.clear();
+    deniedAt.set(key, now());
+    return declined;
+  };
+}
+
 /**
  * Asks the user the first time a caller workspace opens a terminal in a
  * target workspace and remembers "always". Calls from one requester that

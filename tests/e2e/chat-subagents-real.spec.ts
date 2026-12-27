@@ -34,9 +34,15 @@ interface Lab {
   claude: { requests: unknown[] };
   codex: { requests: { input: unknown }[] };
   chat(pane: string): { root: Locator; say(text: string): Promise<void>; allow(until: () => Promise<unknown>): Promise<void> };
-  children(pane: string): Promise<{ id: string; status: string; runtime: string }[]>;
+  children(pane: string): Promise<{ id: string; title: string; status: string; runtime: string; detail?: string; place?: { tabId: string; paneId: string } }[]>;
   shot(name: string): Promise<void>;
   restart(): Promise<void>;
+  /** The command lines the agents were started with, oldest first. */
+  started(name: string): string[];
+  /** Chooses the chat's permission mode. */
+  mode(pane: string, permissionMode: string): Promise<void>;
+  /** Shows a session's tab and gives its terminal the keyboard. */
+  open(tabId: string): Promise<Locator>;
 }
 
 /** `claude` and `codex` answer as the two models. */
@@ -53,12 +59,10 @@ async function withLab(models: { claude(asked: Prompt): unknown; codex(input: st
   };
   const claude = throwawayClaude(join(root, "agent"), anthropic.url);
   const { cwd } = claude;
-  // Studio starts sessions without permission prompts. Claude has its user accept that once.
-  writeFileSync(join(claude.configDir, "settings.json"), JSON.stringify({ skipDangerousModePermissionPrompt: true }));
   execFileSync("git", ["init", "-q", cwd]);
   const pids = join(root, "pids");
   const script = (name: string, body: string) => {
-    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+    writeFileSync(join(bin, name), `#!/bin/sh\n${name === "bash" ? "" : `echo "$(echo "$*" | tr '\\n' ' ')" >> "${root}/started-${name}"\n`}${body}\n`);
     chmodSync(join(bin, name), 0o755);
   };
   script("claude", `case "$CLAUDE_CONFIG_DIR" in "${root}"/*) ;; *) echo "not a throwaway home" >&2; exit 97;; esac
@@ -79,10 +83,16 @@ request_max_retries = 0
   script("codex", `case "\${CODEX_HOME:-$HOME}" in "${root}"/*) ;; *) echo "not a throwaway home" >&2; exit 97;; esac
 echo "$$" >> "${pids}"
 exec "${installed("codex")}" "$@"`);
+  // Pi may not be installed: all that counts here is whether it was started.
+  script("pi", `echo "$$" >> "${pids}"\nexec sleep 600`);
   script("bash", 'exec /bin/bash --noprofile --norc "$@"');
   writeFileSync(join(home, "spark-preferences.json"), JSON.stringify({ restoreAgentSessions: true, agentHibernationMinutes: 0, structuredChat: true }));
   writeFileSync(join(home, "spark-state.json"), JSON.stringify({
-    workspaces: [{ id: "ws-a", name: "workspace", cwd, color: "#34D3C3", workers: [] }], activeWorkspaceId: "ws-a",
+    workspaces: [
+      { id: "ws-a", name: "workspace", cwd, color: "#34D3C3", workers: [] },
+      // Too broad to trust: an agent has to ask the user about the home folder.
+      { id: "ws-home", name: "home", cwd: home, color: "#D3345C", workers: [] },
+    ], activeWorkspaceId: "ws-a",
   }));
   const tab = (id: string, runtime: string) => ({ id: `tab-${id}`, kind: "terminal", title: `${runtime} chat`, activePaneId: id,
     root: { kind: "leaf", paneId: id, cwd, engineChat: { runtime, nativeSessionId: null, cwd } } });
@@ -127,6 +137,20 @@ exec "${installed("codex")}" "$@"`);
     const chat = await (window.spark as unknown as { chatEngine: { forPane(id: string): Promise<{ runtime: "claude"; nativeSessionId: string | null } | null> } }).chatEngine.forPane(paneId);
     return chat ? window.spark.chatStudio.children({ paneId, runtime: chat.runtime, sessionId: chat.nativeSessionId }) : [];
   }, pane);
+  lab.started = (name) => (existsSync(join(root, `started-${name}`)) ? readFileSync(join(root, `started-${name}`), "utf8").split("\n").filter(Boolean) : []);
+  lab.mode = async (pane, permissionMode) => {
+    await expect(lab.page.locator(`[data-terminal-pane-id="${pane}"] .ce-root`)).toHaveAttribute("data-chat-state", "idle", { timeout: 60_000 });
+    expect(await lab.page.evaluate(async ([paneId, mode]) => {
+      const { chatEngine } = window.spark as unknown as { chatEngine: { forPane(id: string): Promise<{ id: string }>; configure(id: string, settings: object): Promise<{ ok: boolean; error?: string }> } };
+      return chatEngine.configure((await chatEngine.forPane(paneId)).id, { permissionMode: mode });
+    }, [pane, permissionMode])).toMatchObject({ ok: true });
+  };
+  lab.open = async (tabId) => {
+    await lab.page.locator(`[data-tab-id="${tabId}"]`).click();
+    const terminal = lab.page.locator(".xterm:visible .xterm-helper-textarea").last();
+    await terminal.focus();
+    return terminal;
+  };
   lab.shot = async (name) => { if (PROOF) await lab.page.screenshot({ path: join(PROOF, `${name}.png`) }); };
   try {
     await launch();
@@ -335,5 +359,212 @@ test("a Codex chat starts Claude, hears that it asks, and is woken with the answ
     const alive = await rpcRaw({ home: join(lab.root, "studio") }, "session.list_all", {}, { timeoutMs: 30_000 });
     expect(JSON.stringify(alive.result)).toContain("Slow review 2");
     expect(before).toHaveLength(3);
+  });
+});
+
+const SKIPS = /dangerously|--yolo/;
+const LIMITED = { codex: "--ask-for-approval on-request --sandbox workspace-write", claude: "--permission-mode default" };
+/** The tab a session runs in. */
+const placeOf = async (lab: Lab, pane: string, title: string) => (await lab.children(pane)).find((entry) => entry.title === title)!.place!;
+
+test("what an ask-first Claude chat starts asks too, also after a sleep, and never on the chat's own answer", async () => {
+  test.setTimeout(420_000);
+  const said: Record<string, string> = {};
+  let outside = "";
+  let paneId = "";
+  let child = "";
+  await withLab({
+    claude({ prompt, results }) {
+      const step = (name: string, ...tools: [string, Record<string, unknown>][]) => {
+        if (!results) return use(...tools);
+        said[name] = results.join("\n");
+        return say(`Did ${name}`);
+      };
+      const codex = (brief: string, extra = {}): [string, Record<string, unknown>] => studio("start", { runtime: "codex", brief, userRequestedHarness: true, ...extra });
+      if (prompt.includes("begin")) return step("begin", codex("Write the file"));
+      if (prompt.includes("type into")) return step("typing", ["mcp__codara-studio__codara_terminal_write", { paneId, text: "y" }]);
+      if (prompt.includes("use pi")) return step("pi", studio("start", { runtime: "pi", brief: "Pi job", userRequestedHarness: true }));
+      if (prompt.includes("other chat")) return step("chat", studio("message", { id: "codex", text: "Hi" }), studio("interrupt", { id: "codex" }));
+      if (prompt.includes("a terminal")) return step("terminal", ["mcp__codara-studio__codara_terminal_create", { command: "claude --permission-mode default", title: "Helper" }]);
+      if (prompt.includes("Pass it on")) return step("passing", codex("Passed job"));
+      if (prompt.includes("at home")) return step("home", codex("Home job", { workspace: "ws-home" }));
+      if (prompt.includes("freely")) return step("full", codex("Free job"));
+      if (prompt.includes("tell it")) return step("message", studio("message", { id: child, text: "More" }));
+      return say("Hello");
+    },
+    codex(input) {
+      if (!input.includes("Write the file")) return message("Finished");
+      if (input.includes("function_call_output")) return message("File written");
+      return { items: [call("exec_command", { cmd: `touch ${outside}`, sandbox_permissions: "require_escalated", justification: "May I?" })] };
+    },
+  }, async (lab) => {
+    outside = join(lab.root, "outside");
+    const chat = lab.chat("claude");
+    const did = (name: string) => chat.allow(async () => expect(chat.root).toContainText(`Did ${name}`, { timeout: 500 }));
+    const card = lab.page.locator("[data-cross-workspace-approval]");
+    const toChat = () => lab.page.locator('[data-tab-id="tab-claude"]').click();
+    await expect(chat.root).toHaveAttribute("data-chat-state", "idle", { timeout: 60_000 });
+    await chat.say("begin");
+    await did("begin");
+    const row = chat.root.locator(".ce-agent", { hasText: "Write the file" });
+    await expect(row).toContainText("Needs you", { timeout: 60_000 });
+    await lab.shot("ask-first-codex-needs-you");
+    const launch = () => lab.started("codex").filter((line) => line.includes("Write the file") || line.includes(" resume ") || line.startsWith("resume "));
+    expect(launch()[0]).toContain(LIMITED.codex);
+    expect(launch()[0]).not.toMatch(SKIPS);
+    expect(launch()[0]).toContain("trust_level");
+    expect(existsSync(outside)).toBe(false);
+
+    // The prompt is the user's to answer.
+    const place = await placeOf(lab, "claude", "Write the file");
+    paneId = place.paneId;
+    await chat.say("type into");
+    await did("typing");
+    expect(said.typing).toContain("the user answers its prompts in its tab");
+    expect(existsSync(outside)).toBe(false);
+    await lab.open(place.tabId);
+    await lab.page.keyboard.press("y");
+    await expect.poll(() => existsSync(outside), { timeout: 30_000 }).toBe(true);
+    await expect.poll(async () => (await lab.children("claude"))[0]?.status, { timeout: 60_000 }).toBe("finished");
+
+    // Asleep and back.
+    const pane = lab.page.locator(`[data-terminal-pane-id="${paneId}"]`);
+    await expect(async () => {
+      await pane.hover();
+      await pane.getByRole("button", { name: "Sleep now" }).click({ timeout: 2_000 });
+      await expect(pane.getByRole("button", { name: /^Resume/ })).toBeVisible({ timeout: 5_000 });
+    }).toPass({ timeout: 60_000 });
+    await pane.getByRole("button", { name: /^Resume/ }).click();
+    await expect.poll(() => launch().length, { timeout: 60_000 }).toBeGreaterThan(1);
+    expect(launch().at(-1)).toContain("resume");
+    expect(launch().at(-1)).toContain(LIMITED.codex);
+    expect(launch().at(-1)).not.toMatch(SKIPS);
+
+    // Pi cannot ask in a terminal, so the user decides, each time.
+    await toChat();
+    await chat.say("use pi");
+    await chat.allow(async () => expect(card).toContainText("Pi will not ask", { timeout: 500 }));
+    await lab.shot("ask-first-pi-card");
+    await card.getByRole("button", { name: "Deny" }).click();
+    await did("pi");
+    expect(said.pi).toContain("The user declined");
+    expect(lab.started("pi")).toEqual([]);
+    expect(await lab.children("claude")).toHaveLength(1);
+    await expect(chat.root).toHaveAttribute("data-chat-state", "idle", { timeout: 30_000 });
+    const form = chat.root.getByRole("region", { name: "Delegate a task" });
+    const start = form.getByRole("button", { name: "Start Pi" });
+    // Just after a turn Studio may not know the conversation yet, and says to reopen the form.
+    await expect(async () => {
+      if (await form.count()) await form.getByRole("button", { name: "Cancel" }).click({ timeout: 1_000 });
+      await chat.root.getByRole("button", { name: "Delegate", exact: true }).click({ timeout: 1_000 });
+      await form.locator("select").first().selectOption("pi", { timeout: 1_000 });
+      await form.getByLabel("Task for the agent").fill("Pi job");
+      await expect(start).toBeEnabled({ timeout: 2_000 });
+    }).toPass({ timeout: 45_000 });
+    await start.click();
+    await expect(card).toContainText("Pi will not ask", { timeout: 30_000 });
+    expect(lab.started("pi")).toEqual([]);
+    await card.getByRole("button", { name: "Allow once" }).click();
+    await expect.poll(() => lab.started("pi").length, { timeout: 60_000 }).toBe(1);
+
+    // Another chat is not this one's to steer, over the real socket.
+    await lab.page.locator('[data-tab-id="tab-codex"]').click();
+    await expect(lab.chat("codex").root).toHaveAttribute("data-chat-state", "idle", { timeout: 60_000 });
+    await toChat();
+    await chat.say("other chat");
+    await did("chat");
+    expect(said.chat).toContain("codara_session_relay");
+    expect(said.chat).toContain("as- session id");
+
+    // An agent in a terminal the chat opened is under its limit too.
+    await chat.say("a terminal");
+    await did("terminal");
+    await lab.open(/"tabId":\s*"([^"]+)"/.exec(said.terminal)![1]);
+    await expect(async () => {
+      // Typed again until Claude is up to read it; from then on Enter answers its prompt.
+      if (!JSON.stringify(lab.claude.requests).includes("Pass it on")) await lab.page.keyboard.type("Pass it on");
+      await lab.page.keyboard.press("Enter");
+      const line = lab.started("codex").find((entry) => entry.includes("Passed job"));
+      expect(line).toContain(LIMITED.codex);
+      expect(line).not.toMatch(SKIPS);
+    }).toPass({ timeout: 90_000, intervals: [2_000] });
+    await toChat();
+
+    // A folder that is not the user's own project stays the user's to trust.
+    await chat.say("at home");
+    await chat.allow(async () => expect(card).toBeVisible({ timeout: 500 }));
+    await card.getByRole("button", { name: "Allow once" }).click();
+    await did("home");
+    await expect.poll(() => lab.started("codex").filter((line) => line.includes("Home job")).length, { timeout: 60_000 }).toBe(1);
+    expect(lab.started("codex").find((line) => line.includes("Home job"))).not.toContain("trust_level");
+
+    // Full access starts as before, and such a child is out of reach once the chat asks again.
+    await lab.mode("claude", "bypassPermissions");
+    await chat.say("freely");
+    await did("full");
+    child = /as-[0-9a-f-]{36}/.exec(said.full)?.[0] ?? "";
+    await expect.poll(() => lab.started("codex").find((line) => line.includes("Free job")) ?? "", { timeout: 60_000 }).toContain("--yolo");
+    await expect.poll(async () => (await lab.children("claude")).find((entry) => entry.id === child)?.status, { timeout: 60_000 }).toBe("finished");
+    await lab.mode("claude", "default");
+    await chat.say("tell it");
+    await did("message");
+    expect(said.message).toContain("more without asking than your chat may");
+  });
+});
+
+test("what an ask-first Codex chat starts asks too, and so does what that one starts", async () => {
+  test.setTimeout(300_000);
+  let outside = "";
+  await withLab({
+    claude({ prompt, results, opening }) {
+      if (prompt.includes("Pass it on")) return results ? say("Passed on") : use(studio("start", { runtime: "codex", brief: "Grandchild job", userRequestedHarness: true }));
+      if (opening.includes("Write the file")) return results ? say("File written") : use(["Bash", { command: `touch ${outside}`, description: "Write it" }]);
+      return say("Hello");
+    },
+    codex(input, body) {
+      const items = body.input as { type: string; role?: string; content?: { text?: string }[] }[];
+      const asked = items.filter((item) => item.role === "user").map((item) => item.content?.map((part) => part.text ?? "").join("") ?? "").at(-1) ?? "";
+      const start = (brief: string) => (items.at(-1)?.type === "function_call_output" ? message(`Started ${brief}`)
+        : { items: [call("codara_session_start", { runtime: "claude", brief, userRequestedHarness: true }, "mcp__codara_studio")] });
+      if (asked.includes("ask claude")) return start("Write the file");
+      if (asked.includes("freely")) return start("Free job");
+      return message(input.includes("Grandchild job") ? "Grandchild done" : "Hello");
+    },
+  }, async (lab) => {
+    outside = join(lab.root, "outside");
+    await lab.page.locator('[data-tab-id="tab-codex"]').click();
+    const chat = lab.chat("codex");
+    await expect(chat.root).toHaveAttribute("data-chat-state", "idle", { timeout: 60_000 });
+    await chat.say("ask claude");
+    const row = chat.root.locator(".ce-agent", { hasText: "Write the file" });
+    // On a fresh home: no warning about skipped permissions comes before the task.
+    await chat.allow(async () => expect(row).toContainText("Needs you", { timeout: 500 }));
+    await lab.shot("ask-first-claude-needs-you");
+    const line = lab.started("claude").find((entry) => entry.includes("Write the file"))!;
+    expect(line).toContain(LIMITED.claude);
+    expect(line).not.toMatch(SKIPS);
+    expect(existsSync(outside)).toBe(false);
+    const { tabId } = await placeOf(lab, "codex", "Write the file");
+    await lab.open(tabId);
+    await lab.shot("ask-first-claude-prompt");
+    await lab.page.keyboard.press("Enter");
+    await expect.poll(() => existsSync(outside), { timeout: 30_000 }).toBe(true);
+    await expect.poll(async () => (await lab.children("codex"))[0]?.status, { timeout: 60_000 }).toBe("finished");
+
+    // The limit goes on down.
+    await lab.open(tabId);
+    await lab.page.keyboard.type("Pass it on");
+    await lab.page.keyboard.press("Enter");
+    await expect(async () => {
+      const grandchild = lab.started("codex").find((entry) => entry.includes("Grandchild job"));
+      if (!grandchild) await lab.page.keyboard.press("Enter");
+      expect(grandchild).toContain(LIMITED.codex);
+      expect(grandchild).not.toMatch(SKIPS);
+    }).toPass({ timeout: 90_000, intervals: [2_000] });
+
+    await lab.page.locator('[data-tab-id="tab-codex"]').click();
+    await lab.mode("codex", "full-access");
+    await chat.say("freely");
+    await chat.allow(async () => expect(lab.started("claude").find((entry) => entry.includes("Free job")) ?? "").toContain("--dangerously-skip-permissions"));
   });
 });

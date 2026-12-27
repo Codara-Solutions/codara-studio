@@ -94,6 +94,8 @@ its name or logo. When a detail is open, use T3 Code's value.
   tab, Stop ends its turn. The answer is what the row opens to.
 - A subagent that waits for the user shows an amber "Needs you" and its
   question, also while its group is closed. The line below says it again.
+- When a chat that asks first wants to start an agent that will not, the
+  cross-workspace card asks, with Deny and Allow once only.
 - Delegate, beside "Open in Terminal" and as /delegate, offers only installed
   agents.
 - Approvals, plans and queued messages sit at the end of the timeline.
