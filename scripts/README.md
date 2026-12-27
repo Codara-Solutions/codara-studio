@@ -868,6 +868,46 @@ None of these are in the registry.
 | `profile-pane-chat.cjs` | Run `CODARA_PROFILE_PANE_CHAT=1 node scripts/test-pane-chat.cjs` with headless Playwright Chromium installed. It opens a synthetic 1,000-turn conversation, measures input and tail readiness on each switch, checks transferred message counts and browses older pages. |
 | `profile-session-index.cjs` | Nothing extra. It builds the agent session index from this computer's real transcripts into a temp folder (reading them only) and prints the time, peak memory, index size and search times. `--pace interactive` measures a pass you start; `--claude DIR` and the like point it at other folders. |
 
+## Snappiness benchmark
+
+`bench-snappy/` measures how fast the built app feels: start, workspace and
+tab switches, typing in Chat and a terminal (key to pixels on screen), opening
+and scrolling a long chat, a 40-second reply, the Explorer and a 2 MB file,
+the browser pane, a busy terminal, idle CPU and memory of every process, and
+five agents running. It is Linux only and not in the registry; its pure parts
+are checked by `test-bench-snappy`. For before/after numbers on start-up,
+memory, chat scroll and terminal bursts, use `bench/run.cjs` below.
+
+```sh
+npm run build
+node scripts/bench-snappy/run.mjs --rounds 5 --out /tmp/bench
+node scripts/bench-snappy/summarize.mjs /tmp/bench    # Markdown table: medians, p95, noise
+```
+
+A round takes about three minutes. Everything runs on a private Xvfb display
+with a throwaway home, an allowlisted environment and a fake `claude`, so no
+sign-in, real CLI or window on your desktop is involved. Run one benchmark at
+a time. `--flows workspaceSwitch,chatStream` picks flows, and
+`CODARA_BENCH_ROOT=<dir>` measures the build in another checkout. A stale
+build is refused, runs of different builds are never pooled, and a failed flow
+makes both commands exit with 1. Streaming CPU profiles land in
+`<out>/profiles` for Chrome DevTools.
+
+`--apps studio,t3code` adds [t3code](https://github.com/pingdotgg/t3code) as
+an optional reference, run back to back with Studio in alternating order. It
+runs only inside a bubblewrap sandbox (`bench-snappy/t3code/`, needs `bwrap`)
+that hides your home folder and sign-ins and can write only inside
+`T3CODE_BENCH_DIR`, with a fake `pi`:
+
+```sh
+export T3CODE_BENCH_DIR=/path/to/empty/folder
+scripts/bench-snappy/t3code/setup.sh                  # clone, Node, install, build
+node scripts/bench-snappy/run.mjs --apps t3code --build-profile
+node scripts/bench-snappy/run.mjs --apps studio,t3code --rounds 5 --out /tmp/ab
+```
+
+The latest results and what they mean are in `docs/benchmarks/snappy-*.md`.
+
 ## Tooling
 
 | Script | When it runs | What it does |
