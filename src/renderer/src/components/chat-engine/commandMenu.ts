@@ -8,6 +8,18 @@ export type MenuItem =
   | { id: string; type: "studio"; label: string; detail: string; action: StudioAction }
   | { id: string; type: "agent"; label: string; detail: string; command: ChatCommand };
 
+/** Names only what this agent has. */
+export function composerPlaceholder(snapshot: ChatSnapshot | null): string {
+  const skills = snapshot?.commands?.some(command => command.kind === "skill");
+  return ["Ask anything. @ files", skills && "$ skills", snapshot && "/ commands"].filter(Boolean).join(", ");
+}
+
+const SCOPE = { project: "Project", user: "Personal", system: "System" };
+
+export function scopeLabel(command: ChatCommand, inSkillMenu: boolean): string | null {
+  return command.scope ? SCOPE[command.scope] + (inSkillMenu ? " Skill" : "") : null;
+}
+
 export interface Trigger { kind: "file" | "command" | "skill"; query: string; start: number; end: number }
 
 export function findTrigger(text: string, caret: number): Trigger | null {
@@ -59,13 +71,13 @@ export function menuItems(trigger: Trigger, context: {
   const taken = new Set(items.map(item => item.label));
   for (const command of snapshot?.commands ?? []) {
     if (trigger.kind === "skill" && command.kind !== "skill") continue;
-    const label = (command.kind === "skill" ? "$" : "/") + command.name;
+    const label = command.kind !== "skill" ? "/" + command.name : (trigger.kind === "skill" ? "$" : "/skill:") + command.name;
     if (taken.has(label)) continue;
     taken.add(label);
     items.push({ id: command.kind + ":" + command.name, type: "agent", label, detail: command.description || command.hint || "", command });
   }
   return items
-    .map((item, index) => ({ item, index, score: trigger.query ? rank(item.label.slice(1), trigger.query) : 0 }))
+    .map((item, index) => ({ item, index, score: trigger.query ? rank(item.type === "agent" ? item.command.name : item.label.slice(1), trigger.query) : 0 }))
     .filter(entry => entry.score >= 0)
     .sort((a, b) => a.score - b.score || a.index - b.index)
     .slice(0, 60).map(entry => entry.item);

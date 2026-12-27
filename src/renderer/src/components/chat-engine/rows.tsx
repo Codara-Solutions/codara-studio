@@ -9,12 +9,18 @@ import RecordedPatch from "../Terminal/RecordedPatch";
 import "../Terminal/recorded-diff.css";
 import type { PendingSend } from "./chatClient";
 import { useChatRows } from "./chatContext";
-import { Icon, Spinner, type IconName } from "./icons";
+import { AgentMark, Icon, Spinner, type IconName } from "./icons";
+import { MoreMenu } from "./MoreMenu";
 import { Lightbox, useBytesUrl } from "./pictures";
 import {
-  deriveBlocks, duration, plainOutput, recordedFiles, reuseBlocks, summarizeWork,
+  deriveBlocks, duration, outputSpans, plainOutput, recordedFiles, reuseBlocks, summarizeWork,
   type Block, type ToolItem, type UserItem, type WorkItem,
 } from "./turns";
+
+// Rows, bubbles, plan cards and command output follow T3 Code
+// (github.com/pingdotgg/t3code, MIT, (c) T3 Tools Inc.: WorkLog,
+// TimelineWorkGroupRows, TimelineWorkEntryRow, TimelineUserMessageRow,
+// V2LifecycleRow, ProposedPlanCard and CommandOutputPanel).
 
 const RecordedDiff = lazy(() => import("../Terminal/RecordedDiff"));
 const ChatVisualView = lazy(() => import("../chat-visuals/ChatVisualView"));
@@ -73,20 +79,26 @@ function LocalImage({ name, mime, bytes }: { name: string; mime: string; bytes: 
 function Bubble({ text, pictures, files, faded }: { text: string; pictures?: React.ReactNode; files?: string[]; faded?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const long = shouldCollapseUserMessage(text);
-  return <div className={faded ? "ce-bubble is-faded" : "ce-bubble"}>
+  return <div className={faded ? "ce-sent is-faded" : "ce-sent"}>
     {pictures}
-    {!!files?.length && <div className="ce-bubble-files">
-      {files.map(file => <span key={file} className="ce-file" title={file}><Icon name="file" size={13} />{file.split(/[\\/]/).pop()}</span>)}
+    {files?.map(file => {
+      const parts = file.split(/[\\/]/);
+      const name = parts.pop() || file;
+      return <span key={file} className="ce-sent-file" title={file}>
+        <i><Icon name="file" /></i><span><strong>{name}</strong><small>{parts.slice(-2).join("/")}</small></span>
+      </span>;
+    })}
+    {text && <div className="ce-bubble">
+      <div className={long && !expanded ? "cora-user-md is-collapsed" : "cora-user-md"}><Markdown text={text} /></div>
+      {long && <button type="button" className="cora-user-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {expanded ? "Show less" : "Show full message"}
+      </button>}
     </div>}
-    {text && <div className={long && !expanded ? "cora-user-md is-collapsed" : "cora-user-md"}><Markdown text={text} /></div>}
-    {long && <button type="button" className="ce-link" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      {expanded ? "Show less" : "Show full message"}
-    </button>}
   </div>;
 }
 
 export const UserMessage = React.memo(function UserMessage({ item }: { item: UserItem }) {
-  const { canRewind, canFork, settled, label, actions } = useChatRows();
+  const { canRewind, settled, label, actions } = useChatRows();
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [resent, setResent] = useState(false);
@@ -94,7 +106,7 @@ export const UserMessage = React.memo(function UserMessage({ item }: { item: Use
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   return <div className="ce-user" role="article" aria-label="You">
     <Bubble text={item.text} files={item.files} faded={item.delivery === "sending"}
-      pictures={!!item.images?.length && <div className="ce-sent-images">{item.images.map(image => <SentImage key={image.id} image={image} />)}</div>} />
+      pictures={!!item.images?.length && <div className="ce-sent-images" data-count={Math.min(item.images.length, 2)}>{item.images.map(image => <SentImage key={image.id} image={image} />)}</div>} />
     {item.delivery === "uncertain" && (resent
       ? <div className="ce-delivery">Not confirmed. You sent it again.</div>
       : <Uncertain label={label} again={() => {
@@ -118,14 +130,14 @@ export const UserMessage = React.memo(function UserMessage({ item }: { item: Use
         });
       }}>{busy ? "Rewinding…" : "Edit from here"}</button>
       <button type="button" className="ce-btn" disabled={busy} onClick={() => setConfirm(false)}>Cancel</button>
-    </div> : <div className="ce-actions">
-      {item.steered && <span>Sent into the running turn</span>}
+    </div> : <div className="ce-meta">
+      {item.steered && <span className="ce-steer" title={`Sent while ${label} was working`}><Icon name="steer" size={12} />Steer</span>}
+      <div className="ce-actions">
       <Time at={item.at} />
       {item.text && <CopyMessageControl text={item.text} />}
       {canRewind && <button type="button" className="ce-ghost" disabled={!settled} aria-label="Edit from here" title={settled ? "Edit from here" : "Available when the turn ends"}
-        onClick={() => setConfirm(true)}><Icon name="undo" size={14} /></button>}
-      {canFork && <button type="button" className="ce-ghost" disabled={!settled} aria-label="Fork from here" title={settled ? "Continue from here in a new session" : "Available when the turn ends"}
-        onClick={() => actions.fork(item.id)}><Icon name="fork" size={14} /></button>}
+        onClick={() => setConfirm(true)}><Icon name="edit" size={14} /></button>}
+      </div>
     </div>}
   </div>;
 });
@@ -143,7 +155,7 @@ export function PendingMessage({ item, label, again, dismiss }: { item: PendingS
   const { text, images, files } = item.input;
   return <div className="ce-user" role="article" aria-label="You">
     <Bubble text={text} files={files} faded={item.status !== "uncertain"}
-      pictures={!!images?.length && <div className="ce-sent-images">{images.map((image, i) => <LocalImage key={i} {...image} />)}</div>} />
+      pictures={!!images?.length && <div className="ce-sent-images" data-count={Math.min(images.length, 2)}>{images.map((image, i) => <LocalImage key={i} {...image} />)}</div>} />
     {item.status === "uncertain" ? <Uncertain label={label} again={again} dismiss={dismiss} />
       : item.status === "held" && <div className="ce-delivery"><Spinner size={12} /><span>Sends when {label} is ready</span></div>}
   </div>;
@@ -157,12 +169,18 @@ function Output({ text, live }: { text: string; live: boolean }) {
   const ref = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
   const [all, setAll] = useState(false);
-  const plain = useMemo(() => plainOutput(text).replace(/\n+$/, ""), [text]);
-  const lines = plain.split("\n");
+  const [height, setHeight] = useState<number | null>(null);
+  const [tall, setTall] = useState(false);
+  const lines = useMemo(() => text.replace(/\n+$/, "").split("\n"), [text]);
   const cut = !all && lines.length > OUTPUT_LINES;
+  const spans = useMemo(() => outputSpans((cut ? lines.slice(-OUTPUT_LINES) : lines).join("\n")), [lines, cut]);
   useLayoutEffect(() => {
-    if (live && follow.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
-  }, [plain, live]);
+    const node = ref.current;
+    if (!node) return;
+    if (live && follow.current) node.scrollTop = node.scrollHeight;
+    if (node.scrollHeight > node.clientHeight + 1) setTall(true);
+  }, [spans, live]);
+  const resize = (next: number) => setHeight(Math.round(Math.max(64, Math.min(next, 640, window.innerHeight * .6))));
   return <>
     {cut && <button type="button" className="ce-link ce-output-more" onClick={() => setAll(true)}>
       Show {lines.length - OUTPUT_LINES} earlier lines
@@ -170,7 +188,27 @@ function Output({ text, live }: { text: string; live: boolean }) {
     <pre ref={ref} className="ce-output" tabIndex={0} aria-label="Output" onScroll={event => {
       const node = event.currentTarget;
       follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 8;
-    }}>{cut ? lines.slice(-OUTPUT_LINES).join("\n") : plain}</pre>
+    }} style={height === null ? undefined : { height, maxHeight: "none" }}>{spans.map((span, index) =>
+      span.color || span.bold || span.dim ? <span key={index} data-ansi={span.color} data-bold={span.bold} data-dim={span.dim}>{span.text}</span> : span.text)}</pre>
+    {tall && <div className="ce-resize" role="separator" aria-orientation="horizontal" aria-label="Resize output" tabIndex={0}
+      aria-valuemin={64} aria-valuemax={640} aria-valuenow={height ?? 320} title="Drag to resize. Double-click to reset."
+      onDoubleClick={() => setHeight(null)}
+      onPointerDown={event => {
+        event.preventDefault();
+        const handle = event.currentTarget;
+        const from = event.clientY - (ref.current?.clientHeight ?? 0);
+        handle.setPointerCapture(event.pointerId);
+        handle.onpointermove = move => resize(move.clientY - from);
+        handle.onpointerup = handle.onpointercancel = () => { handle.onpointermove = null; };
+      }}
+      onKeyDown={event => {
+        const now = ref.current?.clientHeight ?? 320;
+        const next = { ArrowUp: now - 16, ArrowDown: now + 16, Home: 64, End: 640 }[event.key];
+        if (next === undefined && event.key !== "Enter") return;
+        event.preventDefault();
+        if (next === undefined) setHeight(null);
+        else resize(next);
+      }} />}
   </>;
 }
 
@@ -237,16 +275,18 @@ const ToolRow = React.memo(function ToolRow({ item }: { item: ToolItem }) {
       <span className={(running ? "ce-shine " : "") + (mono ? "is-mono" : "")}>{item.title}</span>{" "}
       {item.detail && <span className={item.kind === "web" || item.kind === "tool" ? "ce-row-detail" : "ce-row-detail is-mono"}>{item.detail}</span>}
     </span>
+    {expandable && <Disclosure open={open} />}
     {files.length > 0 && <ChangeCounts files={files} />}
     {item.background && running && <span className="ce-tag">Background</span>}
     <StatusTag item={item} />
     {running ? <Elapsed since={item.at} /> : took >= 1000 && <span className="ce-num">{duration(took)}</span>}
+    {!running && <span className="ce-row-time"><Time at={item.at} /></span>}
   </>;
-  if (!expandable) return <div className="ce-row" data-status={item.status}>{line}<span className="ce-row-end" /></div>;
+  if (!expandable) return <div className="ce-row" data-status={item.status}>{line}</div>;
   const command = item.kind === "command" ? item.detail || item.title : null;
   return <div className="ce-step">
     <button type="button" className="ce-row" data-status={item.status} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
-      {line}<span className="ce-row-end"><Disclosure open={open} /></span>
+      {line}
     </button>
     <div id={id} hidden={!open}>{open && (files.length ? <FileDiffs files={files} /> : <div className="ce-panel">
       <CopyMessageControl text={[command && "$ " + command, item.output && plainOutput(item.output)].filter(Boolean).join("\n") || pretty(item.mcp?.result ?? item.mcp?.arguments)} />
@@ -263,16 +303,18 @@ const ToolRow = React.memo(function ToolRow({ item }: { item: ToolItem }) {
 const ThoughtRow = React.memo(function ThoughtRow({ item }: { item: Extract<ChatItem, { type: "reasoning" }> }) {
   const [open, setOpen] = useState(false);
   const id = useId();
-  const preview = item.text.replace(/[*_`#>]+/g, "").trim().split("\n").find(line => line.trim()) ?? "";
+  const thoughts = item.text.replace(/[*_`#>]+/g, "").trim().split("\n").filter(line => line.trim());
+  const preview = (item.streaming ? thoughts[thoughts.length - 1] : thoughts[0]) ?? "";
   const label = item.streaming ? "Thinking" : "Thought";
   return <div className="ce-step">
     <button type="button" className="ce-row" aria-expanded={open} aria-controls={id} disabled={!item.text.trim()} onClick={() => setOpen(!open)}>
       <span className="ce-row-icon"><Icon name="thought" /></span>
-      <span className="ce-row-text">
+      <span className={item.streaming && !open ? "ce-row-text is-live" : "ce-row-text"}>
         <span className={item.streaming ? "ce-shine" : undefined}>{label}</span>{" "}
         {!open && preview && <span className="ce-row-detail">{preview}</span>}
       </span>
-      <span className="ce-row-end">{item.text.trim() && <Disclosure open={open} />}</span>
+      {item.text.trim() && <Disclosure open={open} />}
+      {!item.streaming && <span className="ce-row-time"><Time at={item.at} /></span>}
     </button>
     <div id={id} hidden={!open}>{open && <div className="ce-thought"><Markdown text={item.text} streaming={item.streaming} /></div>}</div>
   </div>;
@@ -280,6 +322,29 @@ const ThoughtRow = React.memo(function ThoughtRow({ item }: { item: Extract<Chat
 
 function WorkRow({ item }: { item: WorkItem }) {
   return item.type === "reasoning" ? <ThoughtRow item={item} /> : <ToolRow item={item} />;
+}
+
+/** An open group scrolls by itself and follows new rows while its end is in view. */
+function GroupRows({ items }: { items: WorkItem[] }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(false);
+  const [edges, setEdges] = useState({ start: false, end: false });
+  const measure = () => {
+    const node = ref.current;
+    if (!node) return;
+    const end = node.scrollHeight - node.scrollTop - node.clientHeight > 2;
+    const start = node.scrollTop > 2;
+    atEnd.current = !end;
+    setEdges(now => now.start === start && now.end === end ? now : { start, end });
+  };
+  useLayoutEffect(() => {
+    if (ref.current && atEnd.current) ref.current.scrollTop = ref.current.scrollHeight;
+    measure();
+  }, [items.length]);
+  return <div ref={ref} className="ce-group" role="region" aria-label="Tool calls" tabIndex={0} data-more-above={edges.start || undefined} data-more-below={edges.end || undefined}
+    onScroll={measure}>
+    {items.map(item => <WorkRow key={item.id} item={item} />)}
+  </div>;
 }
 
 function WorkGroup({ items, live }: { items: WorkItem[]; live: boolean }) {
@@ -299,10 +364,11 @@ function WorkGroup({ items, live }: { items: WorkItem[]; live: boolean }) {
       <button type="button" className="ce-row" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
         <span className="ce-row-icon"><Icon name={icon} /></span>
         <span className="ce-row-text"><span>{summarizeWork(grouped)}</span></span>
+        <Disclosure open={open} />
         {failed > 0 && <span className="ce-tag is-danger">{failed} failed</span>}
-        <span className="ce-row-end"><Disclosure open={open} /></span>
+        <span className="ce-row-time"><Time at={grouped[0].at} /></span>
       </button>
-      <div id={id} hidden={!open} className="ce-group">{open && grouped.map(item => <WorkRow key={item.id} item={item} />)}</div>
+      <div id={id} hidden={!open}>{open && <GroupRows items={grouped} />}</div>
     </div>}
     {running.map(item => <WorkRow key={item.id} item={item} />)}
   </div>;
@@ -310,9 +376,12 @@ function WorkGroup({ items, live }: { items: WorkItem[]; live: boolean }) {
 
 // ── Subagents ────────────────────────────────────────────────────────────
 
+type AgentsBlock = Extract<Block, { type: "agents" }>;
+
 const AGENT_STATE = { running: "Working", done: "Finished", error: "Failed", declined: "Declined", stopped: "Stopped" } as const;
 
 const Agent = React.memo(function Agent({ item, nested }: { item: ToolItem; nested: ChatItem[] }) {
+  const { runtime } = useChatRows();
   const [open, setOpen] = useState(false);
   const id = useId();
   const running = item.status === "running";
@@ -324,11 +393,14 @@ const Agent = React.memo(function Agent({ item, nested }: { item: ToolItem; nest
   return <div className="ce-agent" data-status={item.status}>
     <button type="button" className="ce-agent-head" aria-expanded={expandable ? open : undefined} aria-controls={expandable ? id : undefined}
       disabled={!expandable} onClick={() => setOpen(!open)}>
-      <span className="ce-agent-mark"><Icon name="subagent" size={17} /></span>
+      <span className="ce-row-icon"><AgentMark runtime={runtime} /></span>
       <span className="ce-agent-name"><strong>{item.title}</strong>{(now || item.detail) && <small>{now || item.detail}</small>}</span>
-      <span className={"ce-agent-state is-" + item.status}>{running && <Spinner size={12} />}{AGENT_STATE[item.status]}</span>
-      {running ? <Elapsed since={item.at} /> : item.endedAt && <span className="ce-num">{duration(item.endedAt - item.at)}</span>}
       {expandable && <Disclosure open={open} />}
+      {running ? <Elapsed since={item.at} /> : item.endedAt && <span className="ce-num">{duration(item.endedAt - item.at)}</span>}
+      <span className={"ce-agent-state is-" + item.status} title={AGENT_STATE[item.status]}>
+        {running ? <Spinner /> : <Icon name={item.status === "done" ? "check" : item.status === "error" ? "close" : "stopped"} size={14} />}
+        <span className="spark-sr-only">{AGENT_STATE[item.status]}</span>
+      </span>
     </button>
     <div id={id} hidden={!open}>{open && <div className="ce-agent-body">
       {item.detail && item.detail.length > 60 && <p className="ce-quiet">{item.detail}</p>}
@@ -337,6 +409,43 @@ const Agent = React.memo(function Agent({ item, nested }: { item: ToolItem; nest
     </div>}</div>
   </div>;
 }, (a, b) => a.item === b.item && a.nested.length === b.nested.length && a.nested.every((child, index) => child === b.nested[index]));
+
+function Agents({ agents }: { agents: AgentsBlock["agents"] }) {
+  const { runtime } = useChatRows();
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const rows = agents.map(agent => <Agent key={agent.item.id} item={agent.item} nested={agent.children} />);
+  if (agents.length === 1) return <div className="ce-agents">{rows}</div>;
+  const count = (status: ToolItem["status"]) => agents.filter(agent => agent.item.status === status).length;
+  const working = count("running");
+  const failed = count("error");
+  const finished = count("done");
+  const start = Math.min(...agents.map(agent => agent.item.at));
+  const end = Math.max(...agents.map(agent => agent.item.endedAt ?? 0));
+  const state = [working && working + " working", failed && failed + " failed", !working && finished && finished + " finished"].filter(Boolean).join(", ") || "Stopped";
+  return <div className="ce-agents">
+    <button type="button" className="ce-agents-head" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+      <span className="ce-stack" aria-hidden="true">
+        {agents.slice(0, agents.length > 4 ? 3 : 4).map(agent => <i key={agent.item.id}><AgentMark runtime={runtime} size={14} /></i>)}
+        {agents.length > 4 && <i className="ce-num">+{agents.length - 3}</i>}
+      </span>
+      <span className="ce-agents-name"><strong>{agents.length} subagents</strong><small className="ce-num" data-tone={working ? "working" : failed ? "failed" : undefined}>{state}</small></span>
+      {working ? <Elapsed since={start} /> : end > start && <span className="ce-num">{duration(end - start)}</span>}
+      <Icon name="down" size={14} className={open ? "ce-flip is-open" : "ce-flip"} />
+    </button>
+    <div id={id} hidden={!open} className="ce-agents-list">{open && rows}</div>
+  </div>;
+}
+
+/** The last line of a chat where only subagents still run. */
+export function WaitingLine({ agents, stopping, stop }: { agents: ToolItem[]; stopping: boolean; stop?(): void }) {
+  return <div className="ce-row ce-waiting" role="status">
+    <span className="ce-row-icon"><Icon name="waiting" /></span>
+    <span className="ce-waiting-label">{agents.length === 1 ? "Waiting on a subagent" : `Waiting on ${agents.length} subagents`}</span>
+    <span className="ce-waiting-names">{agents.map(agent => agent.title).join(", ")}</span>
+    {stop && <button type="button" className="ce-inline" disabled={stopping} onClick={stop}>{stopping ? "Stopping…" : "Stop"}</button>}
+  </div>;
+}
 
 // ── Tasks, plans, notices ────────────────────────────────────────────────
 
@@ -370,6 +479,15 @@ export function planTitle(text: string): string | null {
   return /^\s*#{1,3}\s+(.+?)\s*#*\s*(?:\n|$)/.exec(text)?.[1].replace(/[*_`]/g, "") ?? null;
 }
 
+function download(name: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 function PlanCard({ item }: { item: Extract<ChatItem, { type: "plan" }> }) {
   const long = !item.streaming && (item.text.length > 900 || item.text.split("\n").length > PLAN_LINES);
   const [open, setOpen] = useState(false);
@@ -381,10 +499,13 @@ function PlanCard({ item }: { item: Extract<ChatItem, { type: "plan" }> }) {
       {!item.streaming && item.state !== "proposed" && <span className={item.state === "accepted" ? "ce-tag is-ok" : "ce-tag"}>
         {item.state === "accepted" ? "Accepted" : "Not accepted"}
       </span>}
-      <CopyMessageControl text={item.text} />
+      {!item.streaming && <MoreMenu label="Plan actions" actions={[
+        { id: "copy", label: "Copy to clipboard", run: () => void window.spark.clipboard.writeText(item.text) },
+        { id: "download", label: "Download as Markdown", run: () => download((title ?? "plan").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 60) + ".md", item.text) },
+      ]} />}
     </header>
     <div className={long && !open ? "ce-plan-body is-cut" : "ce-plan-body"}><Markdown text={body} streaming={item.streaming} /></div>
-    {long && <button type="button" className="ce-btn" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Collapse plan" : "Show the whole plan"}</button>}
+    {long && <button type="button" className="ce-btn" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Collapse plan" : "Expand plan"}</button>}
   </section>;
 }
 
@@ -394,22 +515,22 @@ function Notice({ item }: { item: Extract<ChatItem, { type: "notice" }> }) {
     return <div className="ce-row is-note"><span className="ce-row-icon"><Icon name="info" /></span><span className="ce-row-text is-wrapped">{item.text}</span></div>;
   }
   return <div className="ce-notice" data-level={item.limit ? "warning" : item.level} role={item.level === "error" ? "alert" : "status"}>
-    <Icon name={item.level === "info" ? "info" : "alert"} />
+    <span className="ce-row-icon"><Icon name={item.level === "info" ? "info" : "alert"} /></span>
     <div>
       {item.limit && <strong>{item.limit.label} reached</strong>}
-      <p>{item.text}</p>
+      <p className={item.limit ? undefined : "is-title"}>{item.text}</p>
       {item.limit?.resetsAt && <p className="ce-num">{resetText(item.limit.resetsAt)}</p>}
     </div>
     {item.canRetry && <button type="button" className="ce-btn" disabled={!settled} onClick={() => actions.retry(item)}>
-      <Icon name="retry" size={14} />Try again
+      <Icon name="retry" size={14} />Retry
     </button>}
   </div>;
 }
 
 function Compaction({ status }: { status: "running" | "done" | "error" }) {
-  return <div className="ce-divider" role="status">
+  return <div className="ce-row" role="status" data-status={status}>
+    <span className="ce-row-icon"><Icon name="compact" /></span>
     <span className={status === "running" ? "ce-shine" : undefined}>
-      <Icon name="compact" size={14} />
       {status === "running" ? "Compacting context…" : status === "done" ? "Context compacted" : "Context could not be compacted"}
     </span>
   </div>;
@@ -421,15 +542,7 @@ export const BlockView = React.memo(function BlockView({ block }: { block: Block
   const { chatId, actions } = useChatRows();
   countRender("block");
   if (block.type === "work") return <WorkGroup items={block.items} live={block.live} />;
-  if (block.type === "agents") {
-    const working = block.agents.filter(agent => agent.item.status === "running").length;
-    return <div className="ce-agents" role="group" aria-label={block.agents.length === 1 ? "Subagent" : block.agents.length + " subagents"}>
-      {block.agents.length > 1 && <div className="ce-agents-head">
-        <span>{block.agents.length} subagents</span>{working > 0 && <span className="ce-num">{working} working</span>}
-      </div>}
-      {block.agents.map(agent => <Agent key={agent.item.id} item={agent.item} nested={agent.children} />)}
-    </div>;
-  }
+  if (block.type === "agents") return <Agents agents={block.agents} />;
   const { item } = block;
   switch (item.type) {
     case "user": return <UserMessage item={item} />;

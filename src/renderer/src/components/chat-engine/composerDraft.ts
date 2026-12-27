@@ -82,6 +82,25 @@ export function isEmptyDraft(draft: ComposerDraft): boolean {
   return !draft.text.trim() && !draft.pictures.length && !draft.files.length && !draft.skill;
 }
 
+export interface HistoryPosition { id: string; recalled: string }
+
+/**
+ * Up and Down walk this chat's own messages, newest first. Only an empty
+ * composer, or one still showing a recalled message, takes part.
+ */
+export function stepHistory(entries: readonly { id: string; text: string }[], position: HistoryPosition | null, text: string, back: boolean):
+  { text: string; position: HistoryPosition | null } | null {
+  const current = position && position.recalled === text ? entries.findIndex(entry => entry.id === position.id) : -1;
+  if (current < 0 && (text || !back)) return null;
+  let next = current < 0 ? entries.length : current;
+  do next += back ? -1 : 1;
+  // Sending the same thing twice should take one key press to pass.
+  while (entries[next] && entries[next].text === text);
+  const entry = entries[next];
+  if (entry) return { text: entry.text, position: { id: entry.id, recalled: entry.text } };
+  return back ? null : { text: "", position: null };
+}
+
 /** Puts a returned message before whatever the user has typed since. */
 export function mergeDraft(returned: ComposerDraft, current: ComposerDraft): ComposerDraft {
   const skill = returned.skill ?? current.skill;

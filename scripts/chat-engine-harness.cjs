@@ -8,7 +8,6 @@ const esbuild = require("esbuild");
 
 const root = path.resolve(__dirname, "..");
 const chatDir = path.join(root, "src/renderer/src/components/chat-engine");
-const visualView = path.join(root, "src/renderer/src/components/chat-visuals/ChatVisualView.tsx");
 
 const PAGE = `
   import React from "react";
@@ -91,6 +90,7 @@ const PAGE = `
       getPathForFile: file => file.name === "notes.pdf" ? "/work/notes.pdf" : "",
       readText: async () => ({ text: "" }), exists: async () => ({ exists: false }),
     },
+    chatVisuals: { image: async () => ({ ok: false, error: "No picture here." }) },
     clipboard: { writeText: async text => { engine.copied = text; } },
     openExternal: async url => { engine.calls.push(["openExternal", url]); },
     preferences: { load: async () => ({}), onChanged: () => () => {} },
@@ -117,15 +117,18 @@ async function bundle() {
     alias: { "@shared": path.join(root, "src/shared") }, external: ["mermaid"],
     loader: { ".svg": "dataurl", ".png": "dataurl", ".woff2": "dataurl", ".woff": "dataurl" }, logLevel: "error",
     plugins: [{
-      name: "visual-stand-in",
+      // Vite expands import.meta.glob; esbuild does not know it.
+      name: "vite-glob",
       setup(build) {
-        build.onResolve({ filter: /chat-visuals\/ChatVisualView$/ }, args =>
-          // The stand-in serves only until the drawn cards are in the tree.
-          fs.existsSync(visualView) && !process.env.CODARA_CHAT_PLAIN_VISUALS ? { path: visualView } : { path: args.path, namespace: "visual" });
-        build.onLoad({ filter: /.*/, namespace: "visual" }, () => ({
-          loader: "tsx", resolveDir: root,
-          contents: `export default ({ visual, onReply }) => <button style={{ padding: 40, width: "100%", background: "var(--panel)", borderRadius: 12 }} onClick={() => onReply("Picked from " + visual.title)}>{visual.title}</button>;`,
-        }));
+        build.onLoad({ filter: /ChatVisualView\.tsx$/ }, args => {
+          const frames = path.join(path.dirname(args.path), "frames");
+          const names = fs.existsSync(frames) ? fs.readdirSync(frames).filter(name => /^(HtmlVisual|McpAppVisual)\.tsx$/.test(name)) : [];
+          const map = `({${names.map(name => `"./frames/${name}": () => import("./frames/${name}")`).join(", ")}})`;
+          const source = fs.readFileSync(args.path, "utf8");
+          const contents = source.replace(/import\.meta\.glob<\w+>\([^)]*\)/, map);
+          if (contents === source) throw new Error("ChatVisualView no longer loads its frames with import.meta.glob");
+          return { loader: "tsx", contents };
+        });
       },
     }],
   });

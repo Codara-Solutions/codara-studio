@@ -1,8 +1,13 @@
 import { useMemo, useRef, useState, type RefObject } from "react";
 import type { ChatCapabilities, ChatModel, ChatSettings, ChatUsage } from "@shared/chat-engine";
 import AnchoredMenu, { type MenuCloseReason } from "../chat/composer/AnchoredMenu";
-import { Icon } from "./icons";
+import type { BrandRuntime } from "../BrandMarks";
+import { AgentMark, Icon } from "./icons";
 import { resetText } from "./rows";
+
+// The model menu (models left, effort right, speed below) follows T3 Code
+// (github.com/pingdotgg/t3code, MIT, (c) T3 Tools Inc.: ModelPickerContent,
+// ModelListRow and ComposerModelEffort).
 
 export function currentModel(models: ChatModel[], settings: ChatSettings): ChatModel | undefined {
   return models.find(model => model.id === settings.model) ?? (settings.model ? undefined : models.find(model => model.isDefault) ?? models[0]);
@@ -27,7 +32,8 @@ export function modelSettings(model: ChatModel, settings: ChatSettings): ChatSet
   return next;
 }
 
-export function ModelPicker({ models, settings, capabilities, open, setOpen, configure, returnFocus }: {
+export function ModelPicker({ runtime, models, settings, capabilities, open, setOpen, configure, returnFocus }: {
+  runtime: BrandRuntime;
   models: ChatModel[];
   settings: ChatSettings;
   capabilities: ChatCapabilities;
@@ -43,7 +49,7 @@ export function ModelPicker({ models, settings, capabilities, open, setOpen, con
   const shown = useMemo(() => filterModels(models, query), [models, query]);
   const name = model?.label ?? settings.model ?? "Default model";
   if (!models.length || !(capabilities.modelChange || capabilities.effortChange || capabilities.fastMode)) {
-    return settings.model ? <span className="ce-picker is-static">{name}</span> : null;
+    return settings.model ? <span className="ce-picker is-static"><AgentMark runtime={runtime} /><span>{name}</span></span> : null;
   }
   const close = (reason?: MenuCloseReason) => {
     setOpen(false);
@@ -54,42 +60,46 @@ export function ModelPicker({ models, settings, capabilities, open, setOpen, con
   return <>
     <button ref={anchor} type="button" className="ce-picker" aria-haspopup="dialog" aria-expanded={open}
       aria-label={`Model: ${name}${effort ? ", " + effort.label : ""}${settings.fastMode ? ", fast" : ""}`} onClick={() => open ? close() : setOpen(true)}>
-      {settings.fastMode && <Icon name="bolt" size={13} />}<span>{name}</span>{effort && <span className="ce-picker-effort">{effort.label}</span>}<Icon name="down" size={12} />
+      <AgentMark runtime={runtime} /><span>{name}</span>{effort && <span className="ce-picker-effort">{effort.label}</span>}{settings.fastMode && <Icon name="bolt" size={13} />}
     </button>
     <AnchoredMenu anchorRef={anchor} open={open} onClose={close} className="spark-menu ce-menu ce-model-menu" role="dialog" ariaLabel="Model and effort" placement="above" align="end">
-      {capabilities.modelChange && <>
-        <label className="ce-menu-search"><Icon name="search" size={14} />
-          <input data-menu-autofocus value={query} placeholder="Search models" aria-label="Search models" onChange={event => setQuery(event.target.value)}
-            onKeyDown={event => {
-              if (event.key !== "Enter" || !shown.length) return;
-              event.preventDefault();
-              configure(modelSettings(shown[0], settings));
-              close();
-            }} />
-        </label>
-        <div className="ce-menu-list" role="listbox" aria-label="Models">
-          {shown.map(item => <button key={item.id} type="button" role="option" aria-selected={item.id === model?.id} tabIndex={-1} onClick={() => {
-            configure(modelSettings(item, settings));
-            // A model with levels leaves the menu open to choose one.
-            if (item.efforts.length < 2) close();
-          }}>
-            <span><strong>{item.label}</strong>{item.description && <small>{item.description}</small>}</span>
-            {item.id === model?.id && <Icon name="check" size={14} />}
-          </button>)}
-          {!shown.length && <p className="ce-quiet">No model matches “{query}”.</p>}
-        </div>
-      </>}
-      {capabilities.effortChange && !!model?.efforts.length && <div className="ce-menu-section">
-        <h4 id="ce-effort">Effort</h4>
-        <div className="ce-segments" role="radiogroup" aria-labelledby="ce-effort">
-          {model.efforts.map(item => <button key={item.id} type="button" role="radio" aria-checked={item.id === effort?.id}
-            data-menu-autofocus={!capabilities.modelChange && item.id === effort?.id || undefined}
-            onClick={() => configure({ effort: item.id })}>{item.label}</button>)}
-        </div>
-      </div>}
-      {capabilities.fastMode && model?.fastMode && <div className="ce-menu-section is-row">
-        <span id="ce-fast"><strong>Fast mode</strong><small>Quicker replies that use your limits faster</small></span>
-        <button type="button" role="switch" className="ce-switch" aria-checked={!!settings.fastMode} aria-labelledby="ce-fast" onClick={() => configure({ fastMode: !settings.fastMode })}><i /></button>
+      <div className="ce-model-columns">
+        {capabilities.modelChange && <div className="ce-model-list">
+          <label className="ce-menu-search"><Icon name="search" size={14} />
+            <input data-menu-autofocus value={query} placeholder="Search models..." aria-label="Search models" onChange={event => setQuery(event.target.value)}
+              onKeyDown={event => {
+                if (event.key !== "Enter" || !shown.length) return;
+                event.preventDefault();
+                configure(modelSettings(shown[0], settings));
+                close();
+              }} />
+          </label>
+          <div className="ce-menu-list" role="listbox" aria-label="Models">
+            {shown.map(item => <button key={item.id} type="button" role="option" aria-selected={item.id === model?.id} tabIndex={-1} title={item.description} onClick={() => {
+              configure(modelSettings(item, settings));
+              // A model with levels leaves the menu open to choose one.
+              if (item.efforts.length < 2) close();
+            }}>
+              <AgentMark runtime={runtime} /><span className="ce-model-name">{item.label}</span>{item.id === model?.id && <Icon name="check" size={14} />}
+            </button>)}
+            {!shown.length && <p className="ce-quiet">No models found</p>}
+          </div>
+        </div>}
+        {capabilities.effortChange && <div className="ce-effort">
+          <h4><span id="ce-effort">Effort</span><span>{name}</span></h4>
+          {model?.efforts.length ? <div role="radiogroup" aria-labelledby="ce-effort">
+            {model.efforts.map(item => <button key={item.id} type="button" role="radio" aria-checked={item.id === effort?.id}
+              data-menu-autofocus={!capabilities.modelChange && item.id === effort?.id || undefined}
+              onClick={() => configure({ effort: item.id })}>
+              <span>{item.label}</span>{item.id === effort?.id ? <Icon name="check" size={14} /> : item.id === model.defaultEffort && <small>Default</small>}
+            </button>)}
+          </div> : <p className="ce-quiet">No effort levels</p>}
+        </div>}
+      </div>
+      {capabilities.fastMode && model?.fastMode && <div className="ce-speed" role="radiogroup" aria-label="Speed">
+        {[false, true].map(fast => <button key={String(fast)} type="button" role="radio" aria-checked={!!settings.fastMode === fast}
+          title={fast ? "Quicker replies that use your limits faster" : undefined} onClick={() => configure({ fastMode: fast })}>
+          {fast && <Icon name="bolt" size={13} />}{fast ? "Fast" : "Standard"}</button>)}
       </div>}
     </AnchoredMenu>
   </>;

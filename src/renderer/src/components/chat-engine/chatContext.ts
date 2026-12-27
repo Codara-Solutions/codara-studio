@@ -5,7 +5,8 @@ import type { UserItem } from "./turns";
 export interface ChatActions {
   /** Text a card, a diff or a visual hands to the composer. */
   draft(text: string): void;
-  reply(text: string): void;
+  /** Resolves with the reason when the answer did not go out. */
+  reply(text: string): Promise<string | null>;
   resend(item: UserItem): void;
   /** Moves an undelivered message back to the composer. */
   takeBack(item: UserItem): void;
