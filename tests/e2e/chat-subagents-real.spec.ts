@@ -318,6 +318,9 @@ test("a Codex chat starts Claude, hears that it asks, and is woken with the answ
 
     await chat.say("two more");
     await chat.allow(async () => expect(chat.root).toContainText("Both are working", { timeout: 500 }));
+    // Its own questions are answered, so neither the rail nor Catch-up may go on asking.
+    await expect(lab.page.locator(".catch-up__moves")).toHaveCount(0, { timeout: 1_000 });
+    await expect(lab.page.getByText(/agents? needs? you/)).toHaveCount(0, { timeout: 1_000 });
     await expect.poll(async () => (await lab.children("codex")).filter((entry) => entry.status === "working").length, { timeout: 30_000 }).toBe(2);
     await expect(chat.root).toContainText("Waiting on 2 subagents");
     await chat.root.locator(".ce-agents").last().getByRole("button").first().click();

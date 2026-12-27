@@ -90,6 +90,31 @@ test("a turn shows as working, then done, with one alert that leads to its pane"
   assert.notEqual(world.state(), "working");
 });
 
+test("an answered question is over, also when the turn ends at once or Studio speaks next", async () => {
+  const world = await chatIn();
+  await world.say("Ask Claude");
+  world.agent.turn("t1");
+  const asked = () => notifier.terminalAgentActivitySnapshot().find(({ paneId }) => paneId === world.pane);
+  for (const id of ["r1", "r2"]) {
+    world.agent.emit({ type: "request", request: { ...approval(id, "Allow the server to run it?").request, kind: "tool" } });
+    await tick(500);
+    assert.deepEqual([asked().state, asked().question], ["blocked", "Allow the server to run it?"], "a question is not made a permission for one");
+    void world.chat.respond(id, { type: "approval", optionId: "yes" });
+    await tick();
+    world.agent.emit({ type: "request-closed", id });
+    await tick();
+    assert.deepEqual([asked().state, asked().question ?? null], ["working", null]);
+  }
+  world.agent.end("t1");
+  await tick();
+  assert.deepEqual([asked().state, asked().question ?? null], ["idle", null]);
+  void panes.sendToChat(world.chat, "Read your inbox", "studio");
+  await tick();
+  world.agent.turn("t2");
+  await tick();
+  assert.deepEqual([asked().state, asked().question ?? null], ["working", null], "the notice does not raise it again");
+});
+
 test("an approval asks once, and its answer goes on", async () => {
   const world = await chatIn();
   await world.say("Publish");

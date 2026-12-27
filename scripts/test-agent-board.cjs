@@ -495,6 +495,32 @@ async function testRendererHelpers(board) {
     JSON.stringify(boardIcons) === JSON.stringify([null, "branch", "server", "server", "rocket"]),
     boardIcons,
   );
+  // Closed, the view reads main at most every two seconds, but a question on
+  // show goes as soon as it is answered.
+  {
+    const saved = { window: global.window, document: global.document };
+    global.window = { setTimeout, clearTimeout, setInterval, clearInterval };
+    global.document = { visibilityState: "visible", addEventListener() {}, removeEventListener() {} };
+    let state = "working";
+    let changed = () => {};
+    const shown = [];
+    const stop = helpers.followActivity({
+      activity: async () => [{ paneId: "p", state }],
+      onChanged: (fn) => { changed = fn; return () => {}; },
+    }, false, ([pane]) => shown.push(pane.state));
+    const becomes = async (next, ms) => { state = next; changed(); await sleep(ms); };
+    await sleep(20);
+    await becomes("idle", 100);
+    check("a closed Agents view does not read on every change", shown.join() === "working", shown);
+    await becomes("blocked", 2_100);
+    check("it still shows a question within its two seconds", shown.at(-1) === "blocked", shown);
+    await becomes("working", 100);
+    check("an answered question leaves the rail and Catch-up at once", shown.at(-1) === "working", shown);
+    await becomes("idle", 100);
+    check("and then the reads are spaced again", shown.at(-1) === "working", shown);
+    stop();
+    Object.assign(global, saved);
+  }
   const leaf = (paneId, worker, extra = {}) => ({ kind: "leaf", paneId, worker, ...extra });
   const manual = (runtime, runtimeState = "working") => ({
     runtime,
