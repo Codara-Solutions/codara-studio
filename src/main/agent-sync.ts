@@ -30,7 +30,7 @@ import type {
   AgentMcpTarget,
   AgentMcpTransport,
 } from "@shared/types";
-import { withConfigFileLock, writeConfigFileAtomic } from "./config-file-io";
+import { parseJsonConfig, withConfigFileLock, writeConfigFileAtomic } from "./config-file-io";
 import {
   parseTomlText,
   removeTomlMcpServer,
@@ -1900,9 +1900,7 @@ async function writeClaudeMcpServers(
   return withConfigFileLock(path, async () => {
     let parsed: Record<string, unknown> = {};
     try {
-      const value: unknown = JSON.parse(await fs.readFile(path, "utf8"));
-      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object.");
-      parsed = value as Record<string, unknown>;
+      parsed = parseJsonConfig(await fs.readFile(path, "utf8"));
     } catch (err: unknown) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
         result.mcp.errors.push(`Could not read ${path}: ${(err as Error).message}`);
@@ -2117,9 +2115,7 @@ async function upsertClaudeMcpServer(
   await withConfigFileLock(path, async () => {
     let parsed: Record<string, unknown> = {};
     try {
-      const value = JSON.parse(await fs.readFile(path, "utf8")) as unknown;
-      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object.");
-      parsed = value as Record<string, unknown>;
+      parsed = parseJsonConfig(await fs.readFile(path, "utf8"));
     } catch (err: unknown) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
         throw new Error(`Could not read ${path}: ${(err as Error).message}`);
@@ -2162,15 +2158,11 @@ async function updateOmpMcpServers(
 ): Promise<boolean> {
   return withConfigFileLock(path, async () => {
     const text = await readTextIfExists(path);
-    let config: Record<string, unknown> = {};
-    if (text.trim()) {
-      try {
-        const value: unknown = JSON.parse(text);
-        if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object.");
-        config = value as Record<string, unknown>;
-      } catch (error) {
-        throw new Error(`Could not read ${path}: ${error instanceof Error ? error.message : String(error)}`);
-      }
+    let config: Record<string, unknown>;
+    try {
+      config = parseJsonConfig(text);
+    } catch (error) {
+      throw new Error(`Could not read ${path}: ${error instanceof Error ? error.message : String(error)}`);
     }
     const servers = ompMcpServers(config);
     if (config.mcpServers !== undefined && !servers) throw new Error(`Could not read ${path}: mcpServers is not an object.`);
@@ -2299,9 +2291,7 @@ async function deleteClaudeMcpServer(path: string, name: string, project?: strin
     }
     let parsed: Record<string, unknown>;
     try {
-      const value: unknown = JSON.parse(raw);
-      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object.");
-      parsed = value as Record<string, unknown>;
+      parsed = parseJsonConfig(raw);
     } catch (err) {
       throw new Error(`Could not read ${path}: ${(err as Error).message}`);
     }

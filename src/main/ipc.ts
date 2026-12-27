@@ -1443,12 +1443,17 @@ export function registerIpc(): void {
   });
   handle("omp:models", async () => (await import("./orchestration/omp-models")).listOmpModels());
   handle("agents:builtins", async () => {
-    const [{ getSparkBuiltinStatus }, runtimes, { resolveBinary }] = await Promise.all([
+    const [{ getSparkBuiltinStatus }, runtimes, { forgetResolvedBinary, resolveBinary }] = await Promise.all([
       mcpInstaller,
       detectAgentRuntimes(false),
       import("./binary-resolver"),
     ]);
-    const [pi, omp, agy] = await Promise.all([resolveBinary("pi"), resolveBinary("omp"), resolveBinary("agy")]);
+    const [pi, omp, agy] = await Promise.all(["pi", "omp", "agy"].map(async (name) => {
+      const binary = await resolveBinary(name);
+      // The CLI may be installed while Studio runs, so a miss is probed again.
+      if (!binary) forgetResolvedBinary(name);
+      return binary;
+    }));
     const isAvailable = (kind: "claude" | "codex" | "grok") =>
       runtimes.some((r) => r.kind === kind && r.installed);
     return getSparkBuiltinStatus({
