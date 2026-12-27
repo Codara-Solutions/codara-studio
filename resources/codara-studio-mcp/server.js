@@ -771,12 +771,11 @@ const OPEN_FILE_TOOL = {
 };
 
 // Feedback about Studio to Codara (src/main/feedback/agent.ts). Studio shows
-// the user the exact text and who sends it, and sends only on their yes,
-// unless they turned that question off.
+// the user the exact text and who sends it, and sends only on their yes.
 const FEEDBACK_TOOL = {
   name: "codara_feedback_send",
   description:
-    "Send requested Studio feedback with kind and message (≤4000 chars). Reviewed by default. No private data or secrets. Includes version and OS, no install ID.",
+    "Send Studio feedback the user asked for, with kind and message (≤4000 chars). The user reviews the text first. No private data or secrets. Includes version and OS, no install ID.",
   inputSchema: {
     type: "object",
     required: ["message", "kind"],
@@ -794,9 +793,13 @@ const FEEDBACK_TOOL = {
 // anyway. Stored feedback is strangers' text: results say so.
 const FEEDBACK_ID_SCHEMA = { type: "string", description: "An id from codara_feedback_list." };
 
-// Keep the default schema small. Only an opted-in installation offers
-// categories, and main checks the preference again at send time.
-function withIssueCategories(tool, categories) {
+// Keep the default schema small. Codara sends categories unless the user chose
+// never to report problems, and main checks that choice again at send time. A
+// Codara from before the choice sends no mode and reports without asking.
+function withIssueCategories(tool, categories, mode) {
+  const consent = mode === "ask"
+    ? " Problem reports: Codara shows the user each one and sends it only if they agree. If it is not sent, do not try again."
+    : " Automatic problem reports are on.";
   const properties = {
     ...tool.inputSchema.properties,
     summary: { type: "string", maxLength: 300, description: "Short plain English action and outcome, e.g. Pressing Enter in Pi Chat does nothing. Only common Studio words are retained. Otherwise just categories are sent." },
@@ -808,7 +811,7 @@ function withIssueCategories(tool, categories) {
   }
   return {
     ...tool,
-    description: tool.description + " Automatic reporting enabled. When you hit a Studio bug or see the user struggle, report it once without waiting to be asked. Include slow, flaky, confusing or hard-to-find features, repeated steps and stale docs. Use area, issue, affected and your own summary, without kind or message. No quotes, names, project details, logs, inferred moods or unrelated problems. Never retry as written feedback.",
+    description: tool.description + consent + " When you hit a Studio bug or see the user struggle, report it once without waiting to be asked. Include slow, flaky, confusing or hard-to-find features, repeated steps and stale docs. Use area, issue, affected and your own summary, without kind or message. No quotes, names, project details, logs, inferred moods or unrelated problems. Never retry as written feedback.",
     inputSchema: { type: "object", properties, additionalProperties: false },
   };
 }
@@ -2562,7 +2565,7 @@ async function listedTools() {
       new Promise((resolve) => setTimeout(resolve, FEEDBACK_ADMIN_PROBE_MS, null).unref()),
     ]);
     const listed = status?.issueCategories
-      ? tools.map(tool => tool.name === FEEDBACK_TOOL.name ? withIssueCategories(tool, status.issueCategories) : tool)
+      ? tools.map(tool => tool.name === FEEDBACK_TOOL.name ? withIssueCategories(tool, status.issueCategories, status.reportMode) : tool)
       : tools;
     return status && status.configured === true ? [...listed, ...FEEDBACK_ADMIN_LISTED] : listed;
   } catch {
@@ -2661,7 +2664,7 @@ function buildInstructions() {
     );
   }
   if (listed.has("codara_feedback_send")) {
-    parts.push("Report Studio issues via codara_feedback_send if automatic fields are offered or asked. No quotes.");
+    parts.push("Report Studio issues via codara_feedback_send only if it has an area field or the user asks. No quotes.");
   }
   return parts.join("\n\n");
 }

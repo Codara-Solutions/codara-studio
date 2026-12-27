@@ -60,7 +60,7 @@ import type { AgentDeliveryRequest, AgentDeliveryResult } from "@shared/agent-de
 import type { PaneChatInfo, PaneChatInfoTarget } from "@shared/pane-chat-info";
 import type { PaneChatAction, PaneChatChild, PaneChatDelegate, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
 import type { PaneChatDiscovery, PaneChatDiscoveryTarget } from "@shared/pane-chat-discovery";
-import type { PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
+import type { PaneChatFast, PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
 import type { PaneChatTask, PaneChatTaskStop } from "@shared/pane-chat-tasks";
 import { agentBoardApi } from "./areas/agent-board";
 import type { NotebookRunRequest, NotebookRunResult, NotebookSessionRequest } from "@shared/notebook-execution";
@@ -332,7 +332,7 @@ const api = {
   onboarding: {
     load: (): Promise<import("@shared/onboarding").OnboardingProgress> => ipcRenderer.invoke("onboarding:load"),
     save: (value: import("@shared/onboarding").OnboardingProgress): Promise<import("@shared/onboarding").OnboardingProgress> => ipcRenderer.invoke("onboarding:save", value),
-    check: (): Promise<import("@shared/onboarding").SetupSnapshot> => ipcRenderer.invoke("onboarding:check"),
+    check: (rebuildPath: boolean): Promise<import("@shared/onboarding").SetupSnapshot> => ipcRenderer.invoke("onboarding:check", rebuildPath),
     install: (tool: import("@shared/onboarding").SetupToolId): Promise<import("@shared/onboarding").SetupInstallStatus> => ipcRenderer.invoke("onboarding:install", tool),
     installStatus: (): Promise<import("@shared/onboarding").SetupInstallStatus | null> => ipcRenderer.invoke("onboarding:install-status"),
   },
@@ -1179,6 +1179,7 @@ const api = {
     act: (action: PaneChatAction): Promise<string | null> => ipcRenderer.invoke("paneChat:act", action),
     discover: (target: PaneChatDiscoveryTarget): Promise<PaneChatDiscovery> => ipcRenderer.invoke("paneChat:discover", target),
     models: (target: PaneChatModelTarget): Promise<PaneChatModels> => ipcRenderer.invoke("paneChat:models", target),
+    toggleFast: (target: PaneChatModelTarget): Promise<PaneChatFast> => ipcRenderer.invoke("paneChat:toggleFast", target),
     applyModel: (change: PaneChatModelChange): Promise<string | null> => ipcRenderer.invoke("paneChat:applyModel", change),
     tasks: (target: PaneChatInfoTarget): Promise<PaneChatTask[]> => ipcRenderer.invoke("paneChat:tasks", target),
     stopTask: (target: PaneChatTaskStop): Promise<string | null> => ipcRenderer.invoke("paneChat:stopTask", target),

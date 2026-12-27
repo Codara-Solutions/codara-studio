@@ -26,7 +26,6 @@ import type { PiCatalogModel } from "../../shared/types";
 import { configuredOpenRouterCoraModels } from "../openrouter-config";
 import { listAgentAssets } from "../agent-sync";
 import { readRemoteMcpEditor, remoteCapabilityId, remoteCapabilityPage, REMOTE_BUILTIN_MCP_NAMES, updateRemoteAgentAsset } from "../remote-capabilities";
-import { detectAgentRuntimes } from "../agent-runtimes";
 import { makeId } from "@shared/ids";
 import type {
   GitHubMarkReadyInput,
@@ -765,17 +764,8 @@ async function getCapabilitiesForRemote(input: {
 
   let builtins: RemoteCapabilityBuiltin[] = [];
   try {
-    const [{ getSparkBuiltinStatus }, runtimes] = await Promise.all([
-      import("../mcp-installer"),
-      detectAgentRuntimes(false),
-    ]);
-    const isAvailable = (kind: "claude" | "codex" | "grok") =>
-      runtimes.some((runtime) => runtime.kind === kind && runtime.installed);
-    const status = await getSparkBuiltinStatus({
-      claudeRuntimeAvailable: isAvailable("claude"),
-      codexRuntimeAvailable: isAvailable("codex"),
-      grokRuntimeAvailable: isAvailable("grok"),
-    });
+    const { readBuiltinMcpStatus } = await import("../builtin-mcp-status");
+    const status = await readBuiltinMcpStatus();
     builtins = status.map((entry) => ({
       id: entry.id,
       name: truncateUtf8(entry.name, 120),
@@ -837,16 +827,11 @@ async function updateCapabilityAssetForRemote(input: RemoteAssetUpdate) {
     const settings = await loadSettings();
     let message: string;
     if (input.action === "builtin") {
-      const [{ getSparkBuiltinStatus }, { setSparkBuiltinInstalled }] = await Promise.all([
-        import("../mcp-installer"),
+      const [{ readBuiltinMcpStatus }, { setSparkBuiltinInstalled }] = await Promise.all([
+        import("../builtin-mcp-status"),
         import("../builtin-mcp-actions"),
       ]);
-      const runtimes = await detectAgentRuntimes(false);
-      const available = (kind: string) => runtimes.some((runtime) => runtime.kind === kind && runtime.installed);
-      const status = await getSparkBuiltinStatus({
-        claudeRuntimeAvailable: available("claude"), codexRuntimeAvailable: available("codex"),
-        grokRuntimeAvailable: available("grok"),
-      });
+      const status = await readBuiltinMcpStatus();
       const state = status.find((item) => item.id === input.builtinId)?.[input.runtime].state;
       if (state === "user-managed") throw new Error("This server entry is user-managed. Codara will not replace or remove it.");
       if (state === "unavailable" || !state) throw new Error(`Install ${input.runtime} in Studio before managing its built-in server.`);

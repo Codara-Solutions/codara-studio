@@ -1,6 +1,7 @@
 // codara_feedback_send (socket feedback.send) and a Codara admin's
 // codara_feedback_list, _update and _delete (feedback.list, .update, .delete;
-// feedback.admin_status tells the MCP server whether to list them). Handlers
+// feedback.admin_status tells the MCP server whether to list them, and whether
+// to offer agents problem reports). Handlers
 // load with the first call; the rules are in ../feedback/agent.ts and
 // admin-agent.ts. All refused for an imported pull-request run: what such an
 // agent reads must not speak for the user or manage feedback.

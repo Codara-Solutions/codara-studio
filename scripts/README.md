@@ -385,7 +385,8 @@ each conversation with the CLI's own terminal command and reads it back.
 | `test-chat-visual-mcp-app` | MCP Apps in Chat (`src/shared/mcp-app.ts`, `chat-visuals/mcp-app.ts`): the host's side of the protocol with its limits, which domains and tools an app gets, which calls ask first, keeping an app, and what it tells the agent. `tests/e2e/chat-visual-frames.spec.ts` attacks both kinds of frame in Electron; `CODARA_VISUAL_SHOTS=<folder>` keeps its pictures. `chat-visual-studio.spec.ts` shows a page from an agent's pane in the built app. |
 | `test-chat-engine-ui` | The structured Chat's rules without React (`components/chat-engine/`): events before the open reply, one update for a burst of deltas, a reload after a gap, messages held while the agent starts, refused and uncertain sends, settings that go back, turns, folds and summaries, nested subagents, diffs, drafts, mentions, the command menu and MCP forms. |
 | `test-chat-engine-browser` | The real structured Chat pane in headless Chromium against a scripted engine (`chat-engine-harness.cjs`): sending, queueing, steering and stopping, pictures, pickers, commands, approvals, questions, plans and forms by keyboard, following a stream, earlier history, message history, subagents, command output, the drawn cards with a choice that fails, reopening, and a measurement that a delta in a 500 item chat renders one turn and one block. `CODARA_CHAT_SHOTS=/some/dir node scripts/chat-engine-shots.cjs [filter]` (not in the registry) draws every state in light and dark, narrow and wide. |
-| `test-pane-chat-sleep` | The real Chat pane across a sleep and a wake, in headless Chromium: a command that continues in Terminal leaves no focused field, a late wake does not take the keyboard from another field, a pane without a transcript points to Terminal, and a reader keeps their place when the last turn arrives. |
+| `test-pane-chat-native` | Chat driving Claude Code's and Codex's own prompt and menus, against a fake CLI that draws recorded screens: images are in the prompt, in order, before Enter or nothing is sent; every model picker is completed or closed; a menu left open releases Send again; `/fast` in Codex. Its clock runs 20 times faster. |
+| `test-pane-chat-sleep` | The real Chat pane across a sleep and a wake, in headless Chromium: a command that continues in Terminal leaves no focused field, a late wake does not take the keyboard from another field, a pane without a transcript points to Terminal, a reader keeps their place when the last turn arrives, an open CLI menu is closed from Chat, and images that did not attach stay in the draft. |
 | `test-app-exit`, `test-app-exit-electron` | Quits nobody confirms (`app-exit.ts`): the dev launcher watch that quits once electron-vite is gone, SIGTERM, SIGINT and SIGHUP quitting without the live-work prompt (installed after Chromium's own handlers), and a new launch replacing an instance whose window cannot load while still only focusing a healthy one. Also the reason lines in main.log for every exit Studio makes itself and for a quit it did not start (Electron's own exit when the display server or session bus is lost), a window closed while not quitting, and a lock request Chromium held for seconds. The Electron suite drives all of it in the built app, including a private session bus that goes away and a lock holder that does not answer (Chromium kills it after 20 s). |
 | `test-gpu-drawing`, `test-gpu-drawing-main`, `test-preferences-load` | Drawing with the graphics card (`src/shared/gpu-drawing.ts`, and `src/main/gpu-drawing.ts` with a fake Electron app and a real state file): on only where Codara never turns it off, off by default on native Wayland, the Settings switch and the `CODARA_WAYLAND_HARDWARE_ACCELERATION` override in both directions, the marker a GPU crash or an unclean exit leaves (CPU drawing at the next start, the switch turned off, one notice, cleared by turning it on by hand), and the startup wiring in `index.ts` with the Vulkan blocks and ANGLE pin kept; early preference loads sharing one read, so turning the switch off at startup is never undone by a late read. |
 | `test-dev-log-filter` | The `npm run dev` launcher (`dev.cjs`) hides only Chromium's harmless "Frame latency is negative" stderr lines: the match, other ERROR lines kept, lines split across chunks. |
@@ -574,8 +575,9 @@ feedback service, `tests/e2e/fixtures/feedback-service.cjs`: the exact fields
 sent, each error as a plain sentence, the install id; the dialog itself is
 `tests/e2e/feedback.spec.ts`), `test-feedback-agent` (`codara_feedback_send`:
 nothing reaches the service without a yes on a question showing the exact
-text, unless the person turned the question off; no, no answer, a closed
-window and a withdrawn call send nothing), `test-feedback-admin` (the admin tools: nothing
+text, except a problem report under Send automatically; no, no answer, a
+closed window and a withdrawn call send nothing; when problem reports ask,
+repeat and stop), `test-feedback-admin` (the admin tools: nothing
 without a token, the token never in a result, a delete only after Delete on a
 question showing the stored item), `test-storage-state-transaction` (a failed write of `spark-state.json` does
 not leave half-saved workspaces in memory), `test-storage-openrouter-key`
@@ -904,6 +906,46 @@ None of these are in the registry.
 | `remote-access-e2e.mjs` with `remote-test-client.mjs` (`npm run test:remote-access-e2e`) | Nothing extra. It starts the real remote-access service over a temp home and drives it the way the phone does. |
 | `profile-pane-chat.cjs` | Run `CODARA_PROFILE_PANE_CHAT=1 node scripts/test-pane-chat.cjs` with headless Playwright Chromium installed. It opens a synthetic 1,000-turn conversation, measures input and tail readiness on each switch, checks transferred message counts and browses older pages. |
 | `profile-session-index.cjs` | Nothing extra. It builds the agent session index from this computer's real transcripts into a temp folder (reading them only) and prints the time, peak memory, index size and search times. `--pace interactive` measures a pass you start; `--claude DIR` and the like point it at other folders. |
+
+## Snappiness benchmark
+
+`bench-snappy/` measures how fast the built app feels: start, workspace and
+tab switches, typing in Chat and a terminal (key to pixels on screen), opening
+and scrolling a long chat, a 40-second reply, the Explorer and a 2 MB file,
+the browser pane, a busy terminal, idle CPU and memory of every process, and
+five agents running. It is Linux only and not in the registry; its pure parts
+are checked by `test-bench-snappy`. For before/after numbers on start-up,
+memory, chat scroll and terminal bursts, use `bench/run.cjs` below.
+
+```sh
+npm run build
+node scripts/bench-snappy/run.mjs --rounds 5 --out /tmp/bench
+node scripts/bench-snappy/summarize.mjs /tmp/bench    # Markdown table: medians, p95, noise
+```
+
+A round takes about three minutes. Everything runs on a private Xvfb display
+with a throwaway home, an allowlisted environment and a fake `claude`, so no
+sign-in, real CLI or window on your desktop is involved. Run one benchmark at
+a time. `--flows workspaceSwitch,chatStream` picks flows, and
+`CODARA_BENCH_ROOT=<dir>` measures the build in another checkout. A stale
+build is refused, runs of different builds are never pooled, and a failed flow
+makes both commands exit with 1. Streaming CPU profiles land in
+`<out>/profiles` for Chrome DevTools.
+
+`--apps studio,t3code` adds [t3code](https://github.com/pingdotgg/t3code) as
+an optional reference, run back to back with Studio in alternating order. It
+runs only inside a bubblewrap sandbox (`bench-snappy/t3code/`, needs `bwrap`)
+that hides your home folder and sign-ins and can write only inside
+`T3CODE_BENCH_DIR`, with a fake `pi`:
+
+```sh
+export T3CODE_BENCH_DIR=/path/to/empty/folder
+scripts/bench-snappy/t3code/setup.sh                  # clone, Node, install, build
+node scripts/bench-snappy/run.mjs --apps t3code --build-profile
+node scripts/bench-snappy/run.mjs --apps studio,t3code --rounds 5 --out /tmp/ab
+```
+
+The latest results and what they mean are in `docs/benchmarks/snappy-*.md`.
 
 ## Tooling
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AGENT_CLI_TOOL_IDS, type AgentCliToolId } from "@shared/agent-cli-updates";
 import type { MachineAgentTools } from "@shared/machines";
+import { AGENT_TOOLS_CHANGED } from "../agent-install/setupToolsStore";
 
 /** This computer's tools, read again after an external install. Without `local` nothing is read or filtered. */
 export function useInstalledAgentTools(local: boolean): readonly AgentCliToolId[] | null {
@@ -18,9 +19,11 @@ export function useInstalledAgentTools(local: boolean): readonly AgentCliToolId[
     };
     refresh();
     window.addEventListener("focus", refresh);
+    window.addEventListener(AGENT_TOOLS_CHANGED, refresh);
     return () => {
       request++;
       window.removeEventListener("focus", refresh);
+      window.removeEventListener(AGENT_TOOLS_CHANGED, refresh);
     };
   }, [local]);
   return local ? tools : AGENT_CLI_TOOL_IDS;

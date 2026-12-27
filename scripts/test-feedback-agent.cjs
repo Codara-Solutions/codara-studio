@@ -3,9 +3,10 @@
 // feedback service (tests/e2e/fixtures/feedback-service.cjs).
 //
 // Invariant: an agent's report reaches the service only after the person
-// pressed Send on a question showing that exact text, unless the person
-// turned the question off. A "no", no answer, a closed window or an agent
-// that stopped waiting sends nothing, and a late click acts for nobody.
+// pressed Send on a question showing that exact text. The one exception is a
+// structured problem report while the person chose Send automatically. A "no",
+// no answer, a closed window or an agent that stopped waiting sends nothing,
+// and a late click acts for nobody.
 //
 //   node scripts/test-feedback-agent.cjs
 
@@ -40,6 +41,174 @@ async function load(entry) {
   return mod.exports;
 }
 
+const REPORT = { area: "sessions", issue: "flaky", affected: "both", summary: "Chat freezes after resume" };
+const REPORT_TEXT = "[Studio issue] sessions · flaky · affects both\nchat freezes after resume";
+
+// "Ask me every time", through the real question queue.
+async function problemReportsAsk({ reportStudioIssue, FeedbackAsks }) {
+  const setup = () => {
+    const world = { mode: "ask", saved: {}, sent: [], shown: [], onShow: () => {}, windowOpen: true, timeoutMs: 2_000, sendResult: { ok: true, id: "fake-id" } };
+    const asks = new FeedbackAsks({
+      show: (request) => {
+        if (!world.windowOpen) return false;
+        world.shown.push(request.message);
+        setImmediate(() => world.onShow((value) => asks.answer(request.id, value)));
+        return true;
+      },
+      close: () => {},
+    });
+    world.report = (params = REPORT, signal) => reportStudioIssue(params, {
+      store: { read: async () => world.saved, update: async (patch) => { world.saved = { ...world.saved, ...patch }; } },
+      mode: async () => world.mode,
+      ask: (message, onShown) => asks.ask(
+        { action: "send", agent: "Claude Code", workspaceName: null, kind: "other", message, problemReport: true },
+        { timeoutMs: world.timeoutMs, signal, onShown },
+      ),
+      send: async (message) => { world.sent.push(message); return world.sendResult; },
+      signal,
+    });
+    return world;
+  };
+  const yes = (answer) => answer("yes");
+  const no = (answer) => answer("no");
+
+  // Yes: exactly the text shown is sent, once a day.
+  let w = setup();
+  w.onShow = yes;
+  assert.deepEqual(await w.report(), { sent: true, id: "fake-id", summaryIncluded: true });
+  assert.deepEqual([w.shown, w.sent], [[REPORT_TEXT], [REPORT_TEXT]]);
+  assert.equal((await w.report()).reason, "duplicate");
+  assert.equal(w.shown.length, 1);
+
+  // No: nothing sent, and not asked again that day, reworded, or after
+  // switching to Send automatically. The next day it may ask again.
+  w = setup();
+  w.onShow = no;
+  assert.equal((await w.report()).reason, "declined");
+  assert.equal((await w.report()).reason, "already_asked");
+  assert.equal((await w.report({ ...REPORT, summary: "Session closes after switching tabs" })).reason, "already_asked");
+  w.mode = "auto";
+  assert.equal((await w.report()).reason, "already_asked");
+  assert.deepEqual([w.shown.length, w.sent.length], [1, 0]);
+  assert.ok(!JSON.stringify(w.saved).includes("freezes"));
+  w.mode = "ask";
+  w.saved.issueReports.day = "2001-01-01";
+  w.onShow = yes;
+  assert.equal((await w.report()).sent, true);
+
+  // No answer: nothing sent, and the problem is not raised again that day.
+  w = setup();
+  w.timeoutMs = 15;
+  assert.equal((await w.report()).reason, "no_answer");
+  assert.equal((await w.report()).reason, "already_asked");
+  assert.deepEqual([w.shown.length, w.sent.length], [1, 0]);
+
+  // No window: nobody was asked, so it counts against nothing.
+  w = setup();
+  w.windowOpen = false;
+  assert.equal((await w.report()).reason, "no_answer");
+  assert.equal(w.saved.issueReports, undefined);
+  w.windowOpen = true;
+  w.onShow = yes;
+  assert.equal((await w.report()).sent, true);
+
+  // The agent stops waiting: nothing sent.
+  w = setup();
+  const stop = new AbortController();
+  w.onShow = () => stop.abort();
+  assert.equal((await w.report(REPORT, stop.signal)).sent, false);
+  assert.equal(w.sent.length, 0);
+
+  // The choice changes while the question is open. Never wins over a yes;
+  // Send automatically does not turn a no or silence into a yes.
+  for (const [mode, answer, reason] of [["never", "yes", "disabled"], ["auto", "no", "declined"], ["auto", null, "no_answer"]]) {
+    w = setup();
+    w.timeoutMs = answer ? 2_000 : 15;
+    w.onShow = (reply) => { w.mode = mode; if (answer) reply(answer); };
+    assert.equal((await w.report()).reason, reason);
+    assert.equal(w.sent.length, 0, `${mode} after ${answer}`);
+  }
+  w = setup();
+  w.onShow = (reply) => { w.mode = "auto"; reply("yes"); };
+  assert.equal((await w.report()).sent, true);
+
+  // One question at a time, three a day; a failed send may be retried.
+  w = setup();
+  w.onShow = yes;
+  const together = await Promise.all(["chat", "git"].map((area) => w.report({ ...REPORT, area })));
+  assert.deepEqual(together.map((reply) => reply.reason ?? "sent").sort(), ["busy", "sent"]);
+  w.sendResult = { ok: false, error: "offline" };
+  assert.equal((await w.report({ ...REPORT, area: "docs" })).reason, "offline");
+  w.sendResult = { ok: true, id: "fake-id" };
+  assert.equal((await w.report({ ...REPORT, area: "docs" })).sent, true);
+  assert.equal((await w.report({ ...REPORT, area: "usage" })).reason, "ask_limit");
+  assert.equal(w.shown.length, 3);
+
+  // Never: no question and nothing sent.
+  w = setup();
+  w.mode = "never";
+  assert.equal((await w.report()).reason, "disabled");
+  assert.deepEqual([w.shown.length, w.sent.length], [0, 0]);
+}
+
+// agent-tool.ts and admin-tool.ts as the app wires them, with the windows,
+// the preferences and the network replaced.
+async function modesReachTheTool() {
+  const world = (globalThis.__feedbackTest = { mode: "ask", asked: [], sent: [], answer: "yes", saved: {} });
+  const fakes = {
+    "../preferences-store": "export const loadPreferences = async () => ({ agentProblemReports: globalThis.__feedbackTest.mode });",
+    "../storage": "export const loadState = async () => ({ workspaces: [] });",
+    "../preview-tools/workspace-status": "export const callerWorkspace = async () => ({ refusal: {} });",
+    "./asks": "export const feedbackAsks = () => ({ ask: async (request, options) => { const w = globalThis.__feedbackTest; w.asked.push(request); options.onShown?.(); return w.answer; } });",
+    "./admin-token": "export const feedbackAdminToken = async () => null;",
+    "./service": `const w = globalThis.__feedbackTest;
+      export const feedbackStore = () => ({ read: async () => w.saved, update: async (patch) => { w.saved = { ...w.saved, ...patch }; } });
+      export const sendStudioFeedback = async (draft, source) => { w.sent.push([source, draft.message]); return { ok: true, id: "fake-id" }; };`,
+  };
+  const output = await esbuild.build({
+    stdin: {
+      contents: 'export { runAgentFeedbackSend } from "./agent-tool"; export { feedbackAdminConfigured } from "./admin-tool";',
+      resolveDir: path.join(ROOT, "src/main/feedback"),
+      loader: "ts",
+    },
+    bundle: true, write: false, platform: "node", format: "cjs", logLevel: "silent",
+    plugins: [{
+      name: "fakes",
+      setup(build) {
+        build.onResolve({ filter: /^@shared\// }, (args) => ({ path: path.join(ROOT, "src/shared", `${args.path.slice(8)}.ts`) }));
+        build.onResolve({ filter: /^\./ }, (args) => (Object.hasOwn(fakes, args.path) ? { path: args.path, namespace: "fake" } : undefined));
+        build.onLoad({ filter: /.*/, namespace: "fake" }, (args) => ({ contents: fakes[args.path] }));
+      },
+    }],
+  });
+  const mod = { exports: {} };
+  new Function("module", "exports", "require", output.outputFiles[0].text)(mod, mod.exports, require);
+  const { runAgentFeedbackSend, feedbackAdminConfigured } = mod.exports;
+  const written = { kind: "bug", message: "The rail flickers." };
+  for (const mode of ["never", "ask", "auto"]) {
+    for (const answer of ["yes", "no", null]) {
+      Object.assign(world, { mode, answer, asked: [], sent: [], saved: {} });
+      assert.equal((await runAgentFeedbackSend(written, {})).sent, answer === "yes");
+      assert.deepEqual(world.asked.map((ask) => [ask.message, ask.problemReport]), [[written.message, undefined]], `${mode}: written feedback always asks`);
+      assert.deepEqual(world.sent, answer === "yes" ? [["agent", written.message]] : []);
+
+      Object.assign(world, { asked: [], sent: [] });
+      const goes = mode === "auto" || (mode === "ask" && answer === "yes");
+      assert.equal((await runAgentFeedbackSend(REPORT, {})).sent, goes, `${mode}, ${answer}`);
+      assert.deepEqual(world.asked.map((ask) => [ask.message, ask.problemReport]), mode === "ask" ? [[REPORT_TEXT, true]] : []);
+      assert.deepEqual(world.sent, goes ? [["agent", REPORT_TEXT]] : []);
+    }
+    // Written text cannot ride on the automatic path.
+    Object.assign(world, { asked: [], sent: [] });
+    assert.equal((await runAgentFeedbackSend({ ...REPORT, ...written }, {})).sent, false);
+    assert.deepEqual([world.asked, world.sent], [[], []]);
+    const status = await feedbackAdminConfigured();
+    assert.equal(status.reportMode, mode === "never" ? undefined : mode);
+    assert.equal(Boolean(status.issueCategories), mode !== "never");
+  }
+  delete globalThis.__feedbackTest;
+}
+
 async function main() {
   const { agentSendFeedback, AgentFeedbackParamsError } = await load("src/main/feedback/agent.ts");
   const { FeedbackAsks } = await load("src/main/feedback/approvals.ts");
@@ -49,11 +218,12 @@ async function main() {
   const sent = [];
   const automatic = {
     store: { read: async () => saved, update: async patch => { saved = { ...saved, ...patch }; } },
-    enabled: async () => true,
+    mode: async () => "auto",
+    ask: async () => assert.fail("Send automatically must not ask"),
     send: async message => { sent.push(message); return { ok: true, id: "fake-id" }; },
   };
   const sample = { area: "sessions", issue: "flaky", affected: "both" };
-  assert.equal((await reportStudioIssue(sample, { ...automatic, enabled: async () => false })).reason, "disabled");
+  assert.equal((await reportStudioIssue(sample, { ...automatic, mode: async () => "never" })).reason, "disabled");
   for (const bad of [{ message: "private" }, { area: "workspace name" }, { issue: "free text" }, { affected: "name" }]) {
     assert.equal((await reportStudioIssue({ ...sample, ...bad }, automatic)).sent, false);
   }
@@ -86,6 +256,9 @@ async function main() {
   saved.issueReports.day = "2001-01-01";
   assert.equal((await reportStudioIssue(sample, automatic)).sent, true);
 
+  await problemReportsAsk({ reportStudioIssue, FeedbackAsks });
+  await modesReachTheTool();
+
   const service = await startFeedbackService();
   const env = { CODARA_FEEDBACK_URL: service.url };
   const shown = [];
@@ -95,10 +268,8 @@ async function main() {
     show: (request) => (windowOpen ? (shown.push(request), true) : false),
     close: (payload) => closed.push(payload),
   });
-  let askFirst = true;
   const deps = (signal) => ({
     caller: async () => ({ agent: "Claude Code", workspaceName: "web" }),
-    askFirst: async () => askFirst,
     ask: (request, abort) => asks.ask(request, { timeoutMs: 2_000, signal: abort }),
     send: (draft) =>
       sendFeedback(
@@ -168,14 +339,7 @@ async function main() {
     windowOpen = true;
     assert.equal(service.state.requests.length, before);
 
-    // The setting off: sent without a question.
-    askFirst = false;
     const shownBefore = shown.length;
-    const direct = await agentSendFeedback({ kind: "idea", message: "Straight through" }, deps());
-    assert.equal(direct.sent, true);
-    assert.equal(shown.length, shownBefore);
-    askFirst = true;
-
     // Bad input is refused before any question.
     for (const params of [{ kind: "rant", message: "x" }, { kind: "bug" }, { kind: "bug", message: "  " }, { kind: "bug", message: "x".repeat(4001) }, { kind: "bug", message: "nul \u0000" }]) {
       await assert.rejects(agentSendFeedback(params, deps()), AgentFeedbackParamsError);
@@ -183,7 +347,7 @@ async function main() {
     assert.equal(shown.length, shownBefore);
 
     // A failure comes back as a sentence, not a throw.
-    askFirst = false;
+    answerNext("yes");
     service.state.next.push("rate_limited");
     const limited = await agentSendFeedback({ kind: "bug", message: "Again" }, deps());
     assert.deepEqual(limited, { sent: false, reason: "rate_limited", note: "Too many reports were sent from here. Try again in 25 minutes." });

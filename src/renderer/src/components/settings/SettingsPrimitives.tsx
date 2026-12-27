@@ -541,6 +541,48 @@ export function Segmented<T extends string | number>({
   );
 }
 
+/**
+ * Mutually exclusive choices that each need a line of explanation, one row
+ * per choice. Native radios, so arrow keys move the choice.
+ */
+export function RadioRows<T extends string>({
+  options,
+  value,
+  onChange,
+  ariaLabel,
+  disabled,
+}: {
+  options: ReadonlyArray<{ value: T; label: string; hint: string }>;
+  value: T;
+  onChange: (next: T) => void;
+  ariaLabel: string;
+  disabled?: boolean;
+}) {
+  const id = useId();
+  return (
+    <div role="radiogroup" aria-label={ariaLabel} className="st-options">
+      {options.map((option) => (
+        <label key={option.value} className={`st-option${disabled ? " is-disabled" : ""}`}>
+          <input
+            type="radio"
+            name={id}
+            value={option.value}
+            checked={option.value === value}
+            disabled={disabled}
+            aria-labelledby={`${id}-${option.value}`}
+            aria-describedby={`${id}-${option.value}-hint`}
+            onChange={() => onChange(option.value)}
+          />
+          <span className="st-row__text">
+            <span id={`${id}-${option.value}`} className="st-row__title">{option.label}</span>
+            <span id={`${id}-${option.value}-hint`} className="st-row__desc">{option.hint}</span>
+          </span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
 /** A slider with its value printed beside it, sized to sit in a row's control slot. */
 export function RangeControl({
   ariaLabel,

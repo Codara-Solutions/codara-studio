@@ -4,7 +4,7 @@ import type { InboxPane, SessionInbox } from "./session-inbox";
 import { KNOWN_PUBLIC_RUNTIMES, runtimeFromProcessCommand } from "@shared/agent-patterns";
 import type { PaneChatInfo, PaneChatInfoTarget } from "@shared/pane-chat-info";
 import type { PaneChatAction, PaneChatChild, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
-import type { PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
+import type { PaneChatFast, PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
 import { IMAGE_LIMIT_MESSAGE } from "@shared/pane-chat-images";
 import { prepareChatImages } from "./pane-chat-images";
 import { paneToolActivity } from "./pane-chat-activity";
@@ -25,17 +25,22 @@ import { processAgents } from "./pane-process-agents";
 import { newestResumedRollout, paneChatMessages, paneChatPage, paneChatUnchanged, paneTranscript } from "./pane-chat-messages";
 import * as pty from "./pty-manager";
 import {
-  codexAgentClosed, codexRewindScreen, noteCodexRewindTransferred, noteTerminalUserInput, prepareTerminalAgentComposer,
+  codexAgentClosed, codexRewindScreen, COMPOSER_ECHO_MS, noteComposerEmptied, noteTerminalUserInput, prepareTerminalAgentComposer,
   terminalAgentHibernationEvidence, terminalAgentSessionLive, terminalAgentTaskHints, terminalPanePlacement,
 } from "./terminal-agent-notify";
 import { discoverPaneChat, paneChatCommandCollision } from "./pane-chat-discovery";
 import { transcriptInfo } from "./pane-chat-info";
-import { selectPaneChatModel } from "./pane-chat-models";
+import { atNativePrompt, leaveNativeMenu, menuShown, selectPaneChatModel, togglePaneChatFast, UnopenedMenuError, UnsentCommandError } from "./pane-chat-models";
+import { composerContent, nativeMenuOpen, openPaneScreen, waitForScreen, type PaneScreen, type ScreenRuntime } from "./pane-chat-screen";
 import { foregroundProcessGroup, parseProcStatForegroundGroup } from "./terminal-foreground";
 
 const CHANGED = "Studio couldn’t verify the active agent. Use Terminal to send.";
 const PICKER = "Finish or cancel the rewind in Terminal.";
-const MODEL_PICKER = "Finish or cancel the model picker in Terminal.";
+const MENU = "A menu is open in Terminal.";
+const UNOPENED = "The CLI hasn’t opened its menu yet. Press Esc in Terminal, then return to Chat.";
+const LEFTOVER = "Terminal still holds images from an unsent message. Clear its prompt, then send again.";
+const NOT_ATTACHED = "The images didn’t attach, so nothing was sent. Your message and images are still here.";
+const UNCONFIRMED = "Studio couldn’t confirm that the message was sent. Check Terminal before sending it again.";
 const HANDOFF = "Finish or cancel the rewind in Terminal. Send or clear any restored draft there before returning to Chat.";
 const STOPPED = "Grok may have restored your interrupted message. Check the Terminal prompt before sending.";
 const DRAFT = "There may be a draft in Terminal.";
@@ -46,18 +51,50 @@ const unavailable: PaneChatSnapshot = {
 
 // Unlike Codex these pickers have no reliable end signal. Selecting a
 // message with Enter can restore a draft without a single typed character.
-const handoffs = new Map<string, { identity: string; input: number; notice: string; unsubscribe: () => void }>();
+// A menu or a leftover prompt does end on screen, so those keep one.
+const handoffs = new Map<string, {
+  identity: string; input: number; notice: string; pane?: PaneScreen | null; unsubscribe: () => void;
+  /** Studio wrote a command whose text or menu the CLI has not drawn yet, so an empty prompt proves nothing. */
+  undrawn?: "text" | "menu" | false;
+}>();
 
 function forgetHandoff(paneId: string): void {
   handoffs.get(paneId)?.unsubscribe();
+  handoffs.get(paneId)?.pane?.dispose();
   handoffs.delete(paneId);
 }
 
-function holdDraft(paneId: string, identity: string, notice: string): void {
+function holdDraft(paneId: string, identity: string, notice: string, runtime?: ScreenRuntime): void {
   forgetHandoff(paneId);
   handoffs.set(paneId, {
-    identity, input: pty.inputRevision(paneId), notice, unsubscribe: pty.onExit(paneId, () => forgetHandoff(paneId)),
+    identity, input: pty.inputRevision(paneId), notice, pane: runtime && openPaneScreen(paneId, runtime),
+    unsubscribe: pty.onExit(paneId, () => forgetHandoff(paneId)),
   });
+}
+
+/** Chat unblocks itself once the CLI shows its prompt again, however the menu was left. */
+async function releaseFinishedHandoff(paneId: string, runtime: PaneChatTarget["runtime"]): Promise<void> {
+  const handoff = handoffs.get(paneId);
+  if (!handoff || handoff.notice !== MENU && handoff.notice !== LEFTOVER && handoff.undrawn === undefined) return;
+  // The notifier replaces the screen it keeps for Codex.
+  const pane = runtime === "codex" ? openPaneScreen(paneId, runtime) : handoff.pane;
+  if (!pane) return;
+  await pane.screen.settled();
+  if (handoffs.get(paneId) !== handoff) return;
+  if (handoff.undrawn && (pty.inputRevision(paneId) !== handoff.input ||
+      (handoff.undrawn === "menu" ? menuShown(paneId, runtime as ScreenRuntime, pane.screen)
+        : runtime === "codex" && composerContent(paneId, runtime, pane.screen)))) handoff.undrawn = false;
+  if (atNativePrompt(paneId, runtime, pane.screen)) {
+    // A key just typed in Terminal may not be drawn yet.
+    const lastInput = terminalAgentHibernationEvidence(paneId)?.lastUserInputAt ?? 0;
+    if (handoff.undrawn || Date.now() - lastInput < COMPOSER_ECHO_MS) return;
+    forgetHandoff(paneId);
+    noteComposerEmptied(paneId);
+  } else if (handoff.notice === MENU && !handoff.undrawn && (runtime === "claude" || runtime === "codex") &&
+      composerContent(paneId, runtime, pane.screen) !== null) {
+    // The menu is gone but the prompt has text. The usual draft check applies.
+    forgetHandoff(paneId);
+  }
 }
 
 function valid(target: PaneChatTarget): boolean {
@@ -174,14 +211,17 @@ async function inspect(
     : handoff?.identity === identity ? handoff.notice
     : null;
   const input = handoff && pty.inputRevision(paneId);
-  const interacted = (refusal === HANDOFF || refusal === MODEL_PICKER) && input !== handoff?.input;
+  const interacted = refusal === HANDOFF && input !== handoff?.input;
   let rewindInput = (refusal === STOPPED || interacted) && state === "idle" ? input : undefined;
   if (rewindInput !== undefined && runtime === "codex" && refusal === HANDOFF) {
     const screen = codexRewindScreen(paneId);
     if (!screen || rewindFrame(screen, "") !== "empty") rewindInput = undefined;
   }
   const turnStartedAt = live.turnActive && live.lastTurnStartedAt > 0 ? live.lastTurnStartedAt : undefined;
-  const snapshot = { identity, refusal, rewindInput, activity: live.question ?? paneToolActivity(live.tool), turnStartedAt, state, messages: [] };
+  const snapshot = {
+    identity, refusal, rewindInput, menu: refusal === MENU || undefined,
+    activity: live.question ?? paneToolActivity(live.tool), turnStartedAt, state, messages: [],
+  };
   commit?.(snapshot, evidence, rollout, pid, conversation);
   return snapshot;
 }
@@ -384,6 +424,7 @@ export async function readPaneChat(target: PaneChatTarget): Promise<PaneChatSnap
   // A stale draft blocks the Send button itself, before the action can
   // request a screen read. Recheck the visible prompt during polling.
   if (runtime === "pi") await prepareTerminalAgentComposer(paneId, "chat");
+  await releaseFinishedHandoff(paneId, runtime);
   const snapshot = await inspect(target).catch(() => unavailable);
   const revision = messages.length || transcript?.lastPromptHasImage ? revisions.get(messages) ?? ++sequence : 0;
   if (revision) revisions.set(messages, revision);
@@ -454,13 +495,18 @@ export async function wakeInboxRecipient(inbox: SessionInbox, pane: InboxPane, a
   return reason;
 }
 
-export async function handlePaneChatModels(
-  target: PaneChatModelTarget, change?: PaneChatModelChange,
-): Promise<PaneChatModels> {
-  const unavailable = { models: [], refusal: "Check the model and reasoning in Terminal." };
+/**
+ * Drive a native menu for Chat. Every key gets a fresh check of the process,
+ * session and prompt, and any other input to the pane ends it.
+ */
+async function drivePicker<T extends { refusal: string | null }>(
+  target: PaneChatModelTarget, commands: string[], unavailable: T,
+  run: (guard: (commit: () => void) => Promise<void>) => Promise<T>, done?: (result: T, input: number) => void,
+): Promise<T> {
   if (!valid(target) || !target.identity || pending.has(target.paneId) ||
       !["codex", "claude", "pi"].includes(target.runtime)) return unavailable;
-  const { paneId, sessionId, runtime } = target;
+  const { paneId, sessionId } = target;
+  const runtime = target.runtime as ScreenRuntime;
   pending.add(paneId);
   let input = pty.inputRevision(paneId);
   let wrote = false;
@@ -470,10 +516,9 @@ export async function handlePaneChatModels(
     const lastInput = terminalAgentHibernationEvidence(paneId)?.lastUserInputAt ?? 0;
     const remaining = lastInput + 500 - Date.now();
     if (remaining > 0 && remaining <= 500) await new Promise(resolve => setTimeout(resolve, remaining));
-    if (await paneChatCommandCollision(target, "/model") ||
-        runtime === "pi" && await paneChatCommandCollision(target, "/thinking")) return unavailable;
+    for (const command of commands) if (await paneChatCommandCollision(target, command)) return unavailable;
     await prepareTerminalAgentComposer(paneId);
-    const result = await selectPaneChatModel(target, change, async (commit) => {
+    const result = await run(async (commit) => {
       let verified = false;
       await inspect(target, (snapshot, evidence, rollout) => {
         if (snapshot.identity !== target.identity || snapshot.refusal || snapshot.state !== "idle" ||
@@ -490,19 +535,76 @@ export async function handlePaneChatModels(
         input = pty.inputRevision(paneId);
         verified = true;
       }, !!sessionId);
-      if (!verified) throw new Error("Unverified model selection");
+      if (!verified) throw new Error("Unverified menu selection");
     });
-    const lastKey = terminalAgentHibernationEvidence(paneId)?.lastUserInputAt;
-    if (change && !result.refusal && result.model && lastKey !== undefined && pty.inputRevision(paneId) === input) {
-      if (choices.size >= 64) choices.delete(choices.keys().next().value!);
-      choices.set(target.identity, { lastKey, info: { model: result.model, effort: result.effort } });
-    }
+    if (!result.refusal) done?.(result, input);
     return result;
-  } catch {
-    if (wrote && pty.hibernationSessionInfo(paneId)) holdDraft(paneId, target.identity, MODEL_PICKER);
+  } catch (error) {
+    if (wrote && pty.hibernationSessionInfo(paneId)) {
+      if (error instanceof UnsentCommandError) {
+        holdDraft(paneId, target.identity, DRAFT, runtime);
+        handoffs.get(paneId)!.undrawn = "text";
+        return { ...unavailable, refusal: "Codex didn’t respond in time. Clear “" + commands[0] + "” from its prompt in Terminal." };
+      }
+      holdDraft(paneId, target.identity, MENU, runtime);
+      if (error instanceof UnopenedMenuError) {
+        handoffs.get(paneId)!.undrawn = "menu";
+        return { ...unavailable, refusal: UNOPENED };
+      }
+      return { ...unavailable, refusal: "The CLI’s own menu may still be open. Cancel, then choose Close menu." };
+    }
     return unavailable;
   } finally {
     pending.delete(paneId);
+  }
+}
+
+export async function handlePaneChatModels(
+  target: PaneChatModelTarget, change?: PaneChatModelChange,
+): Promise<PaneChatModels> {
+  const unavailable: PaneChatModels = { models: [], refusal: "Check the model and reasoning in Terminal." };
+  const { paneId } = target;
+  return drivePicker(target, target.runtime === "pi" ? ["/model", "/thinking"] : ["/model"], unavailable,
+    guard => selectPaneChatModel(target, change, guard), (result, input) => {
+      const lastKey = terminalAgentHibernationEvidence(paneId)?.lastUserInputAt;
+      if (!change || !result.model || lastKey === undefined || pty.inputRevision(paneId) !== input) return;
+      if (choices.size >= 64) choices.delete(choices.keys().next().value!);
+      choices.set(target.identity, { lastKey, info: { model: result.model, effort: result.effort } });
+    });
+}
+
+export async function togglePaneChatFastMode(target: PaneChatModelTarget): Promise<PaneChatFast> {
+  const unavailable: PaneChatFast = { refusal: "Couldn’t change fast mode. Codex must be idle at an empty prompt." };
+  return target?.runtime === "codex" ? drivePicker(target, ["/fast"], unavailable, guard => togglePaneChatFast(target, guard))
+    : unavailable;
+}
+
+/** Leave the menu that blocks Chat, whoever opened it. Esc never chooses anything. */
+async function closeMenu(action: PaneChatAction): Promise<string | null> {
+  const { paneId, runtime, identity } = action;
+  if (runtime !== "claude" && runtime !== "codex" && runtime !== "pi") return MENU;
+  const pane = openPaneScreen(paneId, runtime);
+  if (!pane) return MENU;
+  let input = pty.inputRevision(paneId);
+  const awaited = handoffs.get(paneId)?.undrawn === "menu";
+  try {
+    await pane.screen.settled();
+    const closed = await leaveNativeMenu(action, pane.screen, async commit => {
+      let verified = false;
+      await inspect(action, check => {
+        if (check.identity !== identity || check.refusal && check.refusal !== MENU || check.state !== "idle" ||
+            pty.inputRevision(paneId) !== input) return;
+        commit();
+        input = pty.inputRevision(paneId);
+        verified = true;
+      });
+      if (!verified) throw new Error("Unverified menu");
+    }, awaited).catch(() => false);
+    if (!closed) return awaited && !menuShown(paneId, runtime, pane.screen) ? UNOPENED : "Studio couldn’t close the menu. Close it in Terminal.";
+    forgetHandoff(paneId);
+    return null;
+  } finally {
+    pane.dispose();
   }
 }
 
@@ -609,16 +711,119 @@ async function rewind(action: RewindAction): Promise<string | null> {
       screen !== codexRewindScreen(paneId) || input !== pty.inputRevision(paneId)) {
     return "Codex rewound the conversation. Review the draft in Terminal.";
   }
-  noteCodexRewindTransferred(paneId);
+  noteComposerEmptied(paneId);
   return null;
 }
 
+// Decoding a large screenshot takes a CLI a moment, more on a busy machine.
+const ATTACH_MS = 20_000;
+const imageChips = (content: string | null) => [...(content ?? "").matchAll(/\[Image#(\d+)\]/g)].map(match => Number(match[1]));
+
+/**
+ * Claude Code turns a pasted path into an attachment only after it has read
+ * and decoded the file, and Enter does not wait for that: a message sent in
+ * the same write leaves without its images, and their chips land in the
+ * emptied prompt afterwards. So each image is pasted alone and its chip must
+ * be in the prompt before the next key. One at a time also keeps their order,
+ * which otherwise follows decoding speed.
+ */
+async function sendImages(
+  action: PaneChatAction, runtime: "claude" | "codex", screen: PaneScreen["screen"],
+  pictures: NonNullable<Awaited<ReturnType<typeof prepareChatImages>>>, text: string, input: number, blocked: () => string | null,
+): Promise<{ sent: boolean; refusal: string | null }> {
+  const { paneId, identity, sessionId } = action;
+  const content = () => composerContent(paneId, runtime, screen);
+  const labels: number[] = [];
+  const chips = () => labels.map(n => "[Image#" + n + "]").join("");
+  let wrote = false;
+  let refusal: string | null = null;
+
+  async function step(data: string, noted: string, ready: () => boolean): Promise<boolean> {
+    let done = false;
+    let parsing = true;
+    const attempt = () => inspect(action, check => {
+      // Output that arrived during the process check hides the prompt until it is parsed.
+      parsing = !screen.frame();
+      if (parsing) return;
+      if (!wrote && check.identity === identity) refusal = check.refusal;
+      // The chips pasted so far are the draft this check may find.
+      if (check.identity !== identity || check.refusal && !(wrote && check.refusal === DRAFT) || check.state !== "idle" ||
+          input !== pty.inputRevision(paneId) || !ready()) return;
+      pty.write(paneId, data);
+      noteTerminalUserInput(paneId, noted);
+      input = pty.inputRevision(paneId);
+      wrote = done = true;
+    }, !!sessionId).catch(() => undefined);
+    for (let tries = 0; tries < 5 && parsing && input === pty.inputRevision(paneId); tries++) {
+      parsing = false;
+      await screen.settled();
+      await attempt();
+    }
+    return done;
+  }
+
+  async function empty(): Promise<boolean> {
+    // An image that was still loading can appear just after the prompt was cleared.
+    for (let tries = 0; tries < 4; tries++) {
+      await screen.settled();
+      if (content() !== "" && !await step("\x15", "\x15", () => !!content())) return false;
+      if (await waitForScreen(screen, 1_500, () => content() === "" || null)) {
+        await new Promise(resolve => setTimeout(resolve, 400));
+        if (content() === "") return true;
+      }
+    }
+    return false;
+  }
+
+  async function giveUp(): Promise<{ sent: boolean; refusal: string | null }> {
+    if (!wrote) return { sent: false, refusal: refusal ?? CHANGED };
+    if (await empty()) {
+      noteComposerEmptied(paneId);
+      return { sent: false, refusal: NOT_ATTACHED };
+    }
+    if (pty.hibernationSessionInfo(paneId)) holdDraft(paneId, identity, LEFTOVER, runtime);
+    return { sent: false, refusal: NOT_ATTACHED + " " + LEFTOVER };
+  }
+
+  for (const path of pictures.pastes) {
+    const pasted = await step(path, bracketedPaste("Image"), () => {
+      if (labels.length) return content() === chips();
+      refusal = blocked();
+      if (refusal) holdDraft(paneId, identity, refusal, runtime);
+      else if (runtime === "codex" && !sessionId && !screen.readyForImages()) {
+        refusal = "Wait for the Codex model to appear, then retry. Your pictures are still in Chat.";
+      } else if (content() !== "") refusal = content() ? DRAFT : "Studio couldn’t read the prompt in Terminal. Try again, or attach the images there.";
+      return !refusal;
+    });
+    if (!pasted) return giveUp();
+    const found = await waitForScreen(screen, ATTACH_MS, () => {
+      const now = content();
+      const all = imageChips(now);
+      if (all.length === labels.length + 1 && now === chips() + "[Image#" + all.at(-1) + "]") return all;
+      // The CLI kept the path as text: it refused the file.
+      return now?.includes("codara-chat-") ? [] : null;
+    });
+    if (!found?.length) return giveUp();
+    labels.push(found.at(-1)!);
+  }
+  const body = pictures.body(labels);
+  const data = (body ? bracketedPaste(body) : "") + "\r";
+  if (!await step(data, bracketedPaste(text || "Image") + "\r", () => content() === chips())) return giveUp();
+  pictures.sent();
+  const gone = await waitForScreen(screen, 8_000, () => {
+    const now = content();
+    return now !== null && !labels.some(n => now.includes("[Image#" + n + "]")) || null;
+  });
+  return { sent: true, refusal: gone ? null : UNCONFIRMED };
+}
+
 export async function actOnPaneChat(action: PaneChatAction): Promise<string | null> {
-  if (!valid(action) || !action.identity || !["send", "command", "stop", "rewind", "finish-rewind"].includes(action.kind)) return CHANGED;
+  if (!valid(action) || !action.identity || !["send", "command", "stop", "rewind", "finish-rewind", "close-menu"].includes(action.kind)) return CHANGED;
   const { paneId } = action;
   if (pending.has(paneId)) return "A message is already on its way.";
   pending.add(paneId);
   let pictures: Awaited<ReturnType<typeof prepareChatImages>> = null;
+  let pane: PaneScreen | null = null;
   try {
     if (action.remote || pty.hibernationSessionInfo(paneId)?.remote) {
       if (!action.remote || action.sessionId !== null || action.kind !== "send") return CHANGED;
@@ -634,6 +839,7 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
       forgetHandoff(paneId);
       return null;
     }
+    if (action.kind === "close-menu") return await closeMenu(action);
     const stop = action.kind === "stop";
     const text = !stop && typeof action.text === "string" ? plainTerminalText(action.text).trim() : "";
     const images = action.kind === "send" && action.images;
@@ -646,7 +852,7 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
     const input = pty.inputRevision(paneId);
     if (images) {
       try {
-        pictures = await prepareChatImages(action.runtime, images, text, action.kind === "send" ? action.imageOffsets : undefined);
+        pictures = await prepareChatImages(images, text, action.kind === "send" ? action.imageOffsets : undefined);
       } catch {
         return "Couldn’t prepare the images. Check available disk space and try again.";
       }
@@ -656,15 +862,48 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
       await paneChatCommandCollision(action, text);
     await prepareTerminalAgentComposer(paneId, "chat");
     let result: string | null = CHANGED;
+    const runtime = action.runtime;
+    // Pasted text and its Enter would act on an open menu, and an image chip
+    // left in the prompt would go out with this message.
+    pane = !stop && (runtime === "claude" || runtime === "codex") ? openPaneScreen(paneId, runtime) : null;
+    await pane?.screen.settled();
+    const blocked = () => {
+      if (!pane || runtime !== "claude" && runtime !== "codex") return null;
+      if (nativeMenuOpen(paneId, runtime, pane.screen)) return MENU;
+      const content = composerContent(paneId, runtime, pane.screen);
+      return imageChips(content).length || content?.includes("codara-chat-") ? LEFTOVER : null;
+    };
+    if (pictures && (runtime === "claude" || runtime === "codex")) {
+      if (!pane) return "Studio couldn’t read the prompt in Terminal. Your message and images are still here.";
+      const outcome = await sendImages(action, runtime, pane.screen, pictures, text, input, blocked);
+      if (outcome.sent) pictures = null;
+      return outcome.refusal;
+    }
     // A literal slash opens typeahead in CLIs that do not suggest on paste.
-    const grokStop = stop && action.runtime === "grok";
+    const grokStop = stop && runtime === "grok";
     const data = grokStop ? "\x03" : stop ? "\x1b" : text === "/" ? "/" : (pictures?.data ?? bracketedPaste(text)) + (prefill ? "" : "\r");
-    await inspect(action, (check, evidence) => {
-      if (check.identity !== action.identity || check.refusal) return;
+    let parsing = true;
+    const attempt = () => inspect(action, (check, evidence) => {
+      if (check.identity !== action.identity) return;
+      if (check.refusal) {
+        result = check.refusal;
+        return;
+      }
       if (stop ? check.state !== "working" : check.state !== "idle") return;
       if ((pictures || action.kind === "command") && input !== pty.inputRevision(paneId)) return;
-      if (pictures && action.runtime === "codex" && !action.sessionId && !codexRewindScreen(paneId)?.readyForImages()) {
-        result = "Wait for the Codex model to appear, then retry. Your pictures are still in Chat.";
+      // Output that arrived during the process check hides the prompt until it is parsed.
+      parsing = !!pane && !pane.screen.frame();
+      if (parsing) return;
+      const notice = blocked();
+      if (notice) {
+        holdDraft(paneId, action.identity, notice, runtime as ScreenRuntime);
+        result = notice;
+        return;
+      }
+      // Text can be there without a key the notifier saw, such as a command
+      // Studio pasted and could not take back.
+      if (pane && (runtime === "claude" || runtime === "codex") && composerContent(paneId, runtime, pane.screen)) {
+        result = DRAFT;
         return;
       }
       if (grokStop && (evidence.state !== "working" || !evidence.turnActive ||
@@ -680,10 +919,16 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
       if (grokStop) holdDraft(paneId, action.identity, STOPPED);
       result = null;
     }, !!images && (action.runtime === "grok" || !!action.sessionId));
+    for (let tries = 0; tries < 5 && parsing; tries++) {
+      parsing = false;
+      await pane?.screen.settled();
+      await attempt();
+    }
     return result;
   } catch {
     return action.kind === "rewind" ? STALE : CHANGED;
   } finally {
+    pane?.dispose();
     if (pictures) await pictures.discard();
     pending.delete(paneId);
   }
