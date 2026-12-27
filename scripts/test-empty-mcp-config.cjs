@@ -135,6 +135,18 @@ async function main() {
   assert.deepEqual(await installer.uninstallSparkBuiltin("codara-studio", "claude", { otherApps: true }), { ok: true });
   assert.equal(read(claude), "");
   console.log("ok 4 a blank ~/.claude.json has no Studio entry to remove");
+
+  write(claude, NOT_A_MAP);
+  assert.equal((await installer.installSparkBuiltin("codara-studio", "claude", { otherApps: true })).ok, false);
+  assert.equal(read(claude), NOT_A_MAP);
+  const local = sync.listMcpWriteTargets({ cwd: HOME }).find((target) => target.runtime === "claude" && target.scope === "workspace");
+  for (const projects of [null, ["x"], { [HOME]: "x" }, { [HOME]: { mcpServers: ["x"] } }]) {
+    const text = JSON.stringify({ projects });
+    write(claude, text);
+    assert.equal((await save(local)).ok, false);
+    assert.equal(read(claude), text);
+  }
+  console.log("ok 5 the built-in switch and private server editor preserve invalid maps");
 }
 
 main().catch((error) => {

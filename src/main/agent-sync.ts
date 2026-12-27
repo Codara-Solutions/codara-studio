@@ -2238,16 +2238,15 @@ function ensureTopLevelJsonMcpMap(parsed: Record<string, unknown>, path: string)
 }
 
 function ensureProjectJsonMcpMap(parsed: Record<string, unknown>, project: string, path: string): Record<string, unknown> {
-  const projects =
-    parsed.projects && typeof parsed.projects === "object" && !Array.isArray(parsed.projects)
-      ? parsed.projects as Record<string, unknown>
-      : {};
-  parsed.projects = projects;
-  const entry =
-    projects[project] && typeof projects[project] === "object" && !Array.isArray(projects[project])
-      ? projects[project] as Record<string, unknown>
-      : {};
-  projects[project] = entry;
+  function child(parent: Record<string, unknown>, key: string): Record<string, unknown> {
+    if (!Object.hasOwn(parent, key)) parent[key] = {};
+    const value = parent[key];
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new Error(`Could not read ${path}: ${key} is not an object.`);
+    }
+    return value as Record<string, unknown>;
+  }
+  const entry = child(child(parsed, "projects"), project);
   return ensureTopLevelJsonMcpMap(entry, path);
 }
 

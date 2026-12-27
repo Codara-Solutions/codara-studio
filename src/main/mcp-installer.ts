@@ -471,10 +471,11 @@ async function installForClaudeLocked(
     parsed = {};
   }
 
-  const servers =
-    parsed.mcpServers && typeof parsed.mcpServers === "object" && !Array.isArray(parsed.mcpServers)
-      ? (parsed.mcpServers as Record<string, unknown>)
-      : {};
+  const existingMap = parsed.mcpServers;
+  if (existingMap !== undefined && (!existingMap || typeof existingMap !== "object" || Array.isArray(existingMap))) {
+    return unchanged("parse-error", "~/.claude.json mcpServers is not a JSON object.");
+  }
+  const servers = (existingMap ?? {}) as Record<string, unknown>;
 
   if (options?.repairOnly && !isSparkManaged(servers[SERVER_NAME])) return unchanged("not-managed");
 
