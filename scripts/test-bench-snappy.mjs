@@ -16,9 +16,14 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 import esbuild from "esbuild";
 import { AGENT_WORKING, fakeAgentSource, streamChunks } from "./bench-snappy/fixtures.mjs";
-import { clickAndPaint, cpuOver, finishLaunch, measureScroll, measureStream, summarize } from "./bench-snappy/lib.mjs";
+import { clickAndPaint, cpuOver, finishLaunch, measureScroll, measureStream, pixelTimings, summarize } from "./bench-snappy/lib.mjs";
 import { disposeFixture, launchEnv, prepare, terminalOnScreen } from "./bench-snappy/studio.mjs";
 import { markdownTable, summarizeRuns } from "./bench-snappy/summarize.mjs";
+
+// A single changed frame after two sends must not count for both keys.
+const timings = pixelTimings([{ ts: 0, text: "aaa" }, { ts: 240, text: "bbb" }], [100, 200], (frame) => Buffer.from(frame.text), 0);
+assert.deepEqual(timings.raw, [40]);
+assert.equal(timings.pixelMissed, 1);
 
 const require = createRequire(import.meta.url);
 const { createChatFeed } = require("./bench-snappy/chat-feed.cjs");

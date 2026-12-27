@@ -297,13 +297,17 @@ async function keyToPixels({ page, cdp }, target, gapMs) {
     decoded.set(frame, buf);
     return buf;
   };
+  return pixelTimings(frames, sends, crop, idleFrames);
+}
+
+export function pixelTimings(frames, sends, crop, idleFrames) {
   const latencies = [];
   let missed = 0;
   for (let index = 0; index < sends.length; index += 1) {
     const sentAt = sends[index];
     const nextSend = sends[index + 1] ?? Infinity;
     const baseline = [...frames].reverse().find((frame) => frame.ts <= sentAt);
-    const candidates = frames.filter((frame) => frame.ts > sentAt && frame.ts < nextSend + 400);
+    const candidates = frames.filter((frame) => frame.ts > sentAt && frame.ts < nextSend);
     if (!baseline || candidates.length === 0) {
       missed += 1;
       continue;

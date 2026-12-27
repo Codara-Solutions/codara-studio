@@ -36,7 +36,9 @@ const METRICS = [
   ["Switch", "Tab switch between chat and terminal (ms)", (f) => get(f, "tabSwitch.raw")],
   ["Typing", "Composer: key to frame, in page (ms)", (f) => get(f, "composerTyping.rawKeys")],
   ["Typing", "Composer: key to pixels on screen (ms)", (f) => get(f, "composerTyping.raw")],
+  ["Typing", "Composer keys without a changed frame", (f) => get(f, "composerTyping.pixelMissed")],
   ["Typing", "Terminal: key to echo on screen (ms)", (f) => get(f, "terminalTyping.raw")],
+  ["Typing", "Terminal keys without a changed frame", (f) => get(f, "terminalTyping.pixelMissed")],
   ["Chat", "Open 120-message chat (ms)", (f) => get(f, "chatOpenScroll.openMs")],
   ["Chat", "DOM nodes with that chat open", (f) => get(f, "chatOpenScroll.domNodes")],
   ["Chat", "Scroll it: dropped frames (%)", (f) => get(f, "chatOpenScroll.scroll.droppedFramePct")],
@@ -67,6 +69,7 @@ const METRICS = [
   ["Agents", "5 agents, one on screen: renderer+GPU CPU (%)", (f) => sumKinds(get(f, "agents.cpuOneVisible"), "renderer", "gpu-process")],
   ["Agents", "5 agents: memory (MB PSS)", (f) => get(f, "agents.memory.totalPssMb")],
   ["Agents", "Composer key to pixels with 5 agents (ms)", (f) => get(f, "agents.composerWhileAgents.raw")],
+  ["Agents", "Composer keys without a changed frame with 5 agents", (f) => get(f, "agents.composerWhileAgents.pixelMissed")],
 ];
 
 // Pools the accepted runs into one row per metric. Runs of one app from
