@@ -1,0 +1,185 @@
+// CODARA_CHAT_SHOTS=/some/dir node scripts/chat-engine-shots.cjs [name filter]
+// Pictures of every state of the structured Chat, in light and dark, narrow
+// and wide, drawn by headless Chromium.
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { chromium } = require("@playwright/test");
+const { bundle, openPage } = require("./chat-engine-harness.cjs");
+
+const DIFF = "@@ -12,6 +12,8 @@ export function createRouter() {\n const routes = new Map();\n-  const cache = {};\n+  const cache = new Map();\n+  const pending = new Set();\n   return {\n     match(path) {\n       return routes.get(path);";
+
+// Runs in the page.
+function data() {
+  const at = Date.now() - 95_000;
+  let n = 0;
+  const item = (type, rest) => ({ id: type + ++n, type, turnId: "t1", at: at + n * 1500, ...rest });
+  const tool = (kind, title, detail, rest = {}) => {
+    const base = item("tool", { kind, title, detail, status: "done", ...rest });
+    return { ...base, endedAt: rest.status === "running" ? undefined : base.at + (rest.took ?? 900) };
+  };
+  const user = (text, rest) => item("user", { text, delivery: "accepted", ...rest });
+  const say = (text, streaming = false) => item("assistant", { text, streaming });
+  const think = (text, streaming = false) => item("reasoning", { text, streaming });
+  return { at, item, tool, user, say, think };
+}
+
+const ANSWER = "The router kept a plain object as its cache, so two requests for the same path raced and one lost its session.\n\nI changed three things:\n\n1. `createRouter` now keeps a `Map`, with a set of pending paths.\n2. A second request **waits** for the first instead of starting its own.\n3. The session is written once, after both resolve.\n\n```ts\nconst route = await pending.get(path) ?? load(path);\nreturn session.attach(route);\n```\n\nAll 42 tests pass. The [router docs](https://example.com) still describe the old cache.";
+
+const states = {
+  empty: () => { window.engine.set({}); },
+  starting: () => { window.engine.replies.open = () => new Promise(() => {}); },
+  "starting-message": () => { window.engine.replies.open = () => new Promise(() => {}); window.after = "Find out why sessions are lost on reload"; },
+  "failed-start": () => { window.engine.replies.open = async () => ({ ok: false, error: "Claude Code is not installed. Install it, then try again." }); },
+  conversation: ({ make, DIFF, ANSWER }) => {
+    const { user, say, think, tool } = make;
+    window.engine.set({ items: [
+      user("Sessions are sometimes lost when two tabs reload together. Can you find the cause and fix it?"),
+      think("The session is attached in the router."), tool("read", "Read", "src/server/router.ts"), tool("read", "Read", "src/server/session.ts"), tool("search", "Search", "createRouter"),
+      say("The cache is shared across requests."),
+      tool("edit", "Edit", "src/server/router.ts", { changes: [{ path: "src/server/router.ts", kind: "update", diff: DIFF }] }),
+      tool("command", "Run", "npm test", { output: "1 failing", exitCode: 1, status: "error" }), tool("command", "Run", "npm test", { output: "42 passing", exitCode: 0, took: 8200 }),
+      say(ANSWER),
+    ] });
+  },
+  unfolded: ({ make, DIFF, ANSWER }) => { states.conversation({ make, DIFF, ANSWER }); window.click = [/Worked for/, /Changed 1 file, ran 2/, /Run npm test Exit 1/, /Edit src\/server\/router/]; },
+  streaming: ({ make }) => {
+    const { user, say, think, tool } = make;
+    window.engine.set({ state: "working", turnId: "t1", items: [
+      user("Add rate limiting to the public API", { files: ["/work/atlas/src/app.ts"] }),
+      think("Look at the middleware first."), tool("read", "Read", "src/app.ts"), tool("search", "Search", "middleware in src"),
+      say("The API has one entry point, so a single middleware covers it. I will keep a token bucket for each key and"),
+      tool("command", "Run", "npm run build && npm test -- --reporter dot", { status: "running", output: "building..." }),
+      make.item("todo", { steps: [{ text: "Find the entry point", status: "done" }, { text: "Add the token bucket", status: "running" }, { text: "Cover it with tests", status: "pending" }] }),
+    ] });
+  },
+  queue: ({ make }) => { states.streaming({ make }); window.engine.chat.queue = [{ id: "q1", text: "Also log the rejected requests", imageCount: 0, at: 0 }, { id: "q2", text: "Then update the changelog with a short note about the new limits", imageCount: 2, at: 0 }]; },
+  "queue-held": ({ make }) => {
+    window.engine.set({ items: [make.user("Migrate the database"), make.tool("command", "Run", "npm run migrate", { status: "stopped" })], queue: [{ id: "q1", text: "Then seed the test accounts", imageCount: 0, at: 0 }] });
+  },
+  approval: ({ make }) => {
+    window.engine.set({ state: "waiting", turnId: "t1", items: [make.user("Clean up the old build output"), make.tool("command", "Run", "rm -rf dist coverage", { status: "running" })],
+      requests: [{ id: "r1", type: "approval", kind: "command", title: "Run this command?", detail: "rm -rf dist coverage && npm run build", reason: "The old output shadows the new chunks.", cwd: "/work/atlas",
+        options: [{ id: "y", label: "Allow", role: "allow" }, { id: "a", label: "Always allow rm in this project", role: "allow-always" }, { id: "n", label: "Decline", role: "deny" }], at: 0 }] });
+  },
+  "approval-edit": ({ make, DIFF }) => {
+    window.engine.set({ state: "waiting", turnId: "t1", items: [make.user("Fix the cache")],
+      requests: [{ id: "r1", type: "approval", kind: "edit", title: "Change src/server/router.ts?", changes: [{ path: "src/server/router.ts", kind: "update", diff: DIFF }],
+        options: [{ id: "y", label: "Allow", role: "allow" }, { id: "n", label: "Decline", role: "deny" }], at: 0 }, { id: "r2", type: "approval", kind: "command", title: "x", options: [], at: 0 }] });
+  },
+  question: ({ make }) => {
+    window.engine.set({ state: "waiting", turnId: "t1", items: [make.user("Add a database"), make.say("Two decisions first.")],
+      requests: [{ id: "r1", type: "question", at: 0, questions: [
+        { id: "db", header: "Database", text: "Which database should the service use?", multiple: false, allowOther: true, options: [{ id: "pg", label: "PostgreSQL", description: "Already used by the billing service" }, { id: "sqlite", label: "SQLite", description: "No server to run, one writer at a time" }, { id: "none", label: "Keep the JSON files" }] },
+        { id: "env", header: "Environments", text: "Where?", multiple: true, allowOther: false, options: [{ id: "a", label: "Staging" }] }] }] });
+  },
+  "plan-review": ({ make }) => {
+    window.engine.set({ state: "waiting", turnId: "t1", items: [make.user("Plan the move to workspaces")],
+      requests: [{ id: "r1", type: "plan", at: 0, text: "# Move to npm workspaces\n\n1. Split `server` and `web` into packages.\n2. Share one lockfile and one TypeScript base config.\n3. Point CI at the new paths.\n\nNothing ships until both packages build alone.", options: [{ id: "auto", label: "Start, accept edits", role: "allow" }, { id: "ask", label: "Start, ask first", role: "allow" }, { id: "no", label: "Keep planning", role: "deny" }] }] });
+  },
+  elicitation: ({ make }) => {
+    window.engine.set({ state: "waiting", turnId: "t1", items: [make.user("Open a ticket for this")],
+      requests: [{ id: "r1", type: "elicitation", at: 0, server: "tracker", message: "Tell the tracker where this ticket belongs.", schema: { type: "object", required: ["title", "priority"], properties: {
+        title: { type: "string", title: "Title", minLength: 3 }, priority: { type: "string", title: "Priority", enum: ["low", "high"], enumNames: ["Low", "High"] }, points: { type: "integer", title: "Estimate", description: "In half days", minimum: 1 }, notify: { type: "boolean", title: "Notify the team", default: true } } } }] });
+  },
+  "elicitation-url": ({ make }) => {
+    window.engine.set({ state: "waiting", turnId: "t1", items: [make.user("Connect the tracker")], requests: [{ id: "r1", type: "elicitation", at: 0, server: "tracker", message: "Sign in to continue.", url: "https://tracker.example.com/oauth/start?client=abc" }] });
+  },
+  subagents: ({ make }) => {
+    const a = make.tool("subagent", "Map the auth flow", "Read every caller of session.attach", { status: "running" });
+    const b = make.tool("subagent", "Check the tests", "Find tests that cover reloads", { output: "Three tests cover reloads. None opens two tabs.", took: 12000 });
+    const c = make.tool("subagent", "Measure the cost", undefined, { status: "error", output: "The benchmark did not start." });
+    window.engine.set({ state: "working", turnId: "t1", items: [make.user("Research this in parallel"), a, b, c,
+      { ...make.tool("read", "Read", "src/server/session.ts"), parentId: a.id }, { ...make.tool("search", "Search", "session.attach", { status: "running" }), parentId: a.id }, { ...make.say("Looking at reload tests."), parentId: b.id }] });
+    window.click = [/Check the tests/];
+  },
+  cards: ({ make }) => {
+    window.engine.set({ items: [make.user("Plan it, then show me the numbers"),
+      make.item("plan", { text: "# Move to workspaces\n\n" + Array.from({ length: 24 }, (_, i) => (i + 1) + ". Step " + (i + 1) + " of the move, with its check.").join("\n"), state: "accepted" }),
+      make.item("compact", { status: "done" }),
+      make.item("todo", { steps: [{ text: "Split the packages", status: "done" }, { text: "Point CI at the new paths", status: "pending" }] }),
+      make.item("visual", { visual: { id: "v1", title: "Build time by package", at: 0, kind: "card", card: { type: "chart", chart: "bar", unit: "s", x: ["server", "web", "cli"], series: [{ name: "Before", values: [42, 61, 12] }, { name: "After", values: [21, 38, 11] }] } } }),
+      make.say("Both packages now build alone.")] });
+  },
+  notices: ({ make }) => {
+    window.engine.set({ items: [make.user("Continue"), make.item("notice", { level: "info", text: "Switched to Medium 5 because Large 5 is busy." }),
+      make.item("notice", { level: "error", text: "The model provider closed the connection.", canRetry: true }), { ...make.user("Continue"), turnId: "t2" },
+      { ...make.item("notice", { level: "warning", text: "You have used all of your 5 hour limit.", limit: { label: "5 hour limit", resetsAt: Date.now() + 5000e3 }, canRetry: true }), turnId: "t2" }] });
+  },
+  uncertain: ({ make }) => { window.engine.set({ items: [make.user("Deploy the preview", { delivery: "uncertain", clientId: "c1" })], state: "failed", error: "Claude exited while it was taking your message." }); },
+  closed: ({ make, DIFF, ANSWER }) => { states.conversation({ make, DIFF, ANSWER }); window.engine.chat.state = "closed"; },
+  attachments: () => { window.engine.set({}); window.pictures = true; },
+  "working-typed": ({ make }) => { states.streaming({ make }); window.after = "Use the shared limiter from the billing service"; window.hold = true; },
+  "diff-dialog": ({ make, DIFF, ANSWER }) => { states.conversation({ make, DIFF, ANSWER }); window.click = [/Open diff/]; },
+  models: () => { window.engine.set({}); window.click = [/^Model:/]; },
+  permissions: () => { window.engine.set({ settings: { model: "large", effort: "high", permissionMode: "bypass" } }); window.click = [/^Permissions:/]; },
+  usage: () => { window.engine.tight = 93; window.engine.set({}); window.click = [/^Context/]; },
+  commands: () => { window.engine.set({}); window.after = "/"; window.hold = true; },
+  files: () => { window.engine.set({}); window.after = "Look at @rou"; window.hold = true; },
+};
+
+async function main() {
+  const out = process.env.CODARA_CHAT_SHOTS;
+  if (!out) throw new Error("Set CODARA_CHAT_SHOTS to a folder for the pictures");
+  fs.mkdirSync(out, { recursive: true });
+  const only = process.argv[2] && new RegExp(process.argv[2]);
+  const built = await bundle();
+  const browser = await chromium.launch();
+  const shared = `const DIFF = ${JSON.stringify(DIFF)}, ANSWER = ${JSON.stringify(ANSWER)}; const states = {${Object.entries(states).map(([name, run]) => JSON.stringify(name) + ": " + run).join(",\n")}};`;
+  const problems = [];
+  async function shoot(name, view) {
+    const { page, errors, close } = await openPage(browser, built, view);
+    const file = `${name}-${view.mode}-${view.width}`;
+    try {
+      await page.evaluate(`(() => { ${shared} const make = (${data})(); states[${JSON.stringify(name)}]({ make, DIFF, ANSWER }); window.show(window.engine.chat && window.engine.chat.state === "closed" ? { chatId: "chat-1" } : window.engine.chat ? (window.engine.live = true, {}) : {}); })()`);
+      const plan = await page.evaluate(() => ({ after: window.after, hold: window.hold, pictures: window.pictures, click: (window.click ?? []).map(item => item.source) }));
+      await page.waitForSelector("textarea");
+      await page.waitForTimeout(150);
+      if (plan.after) {
+        await page.locator("textarea").fill(plan.after);
+        await page.locator("textarea").press("End");
+        if (!plan.hold) await page.locator("textarea").press("Enter");
+      }
+      if (plan.pictures) {
+        const red = await page.evaluate(() => { const c = document.createElement("canvas"); c.width = 300; c.height = 200; const x = c.getContext("2d"); const g = x.createLinearGradient(0, 0, 300, 200); g.addColorStop(0, "#4b7bec"); g.addColorStop(1, "#f7b731"); x.fillStyle = g; x.fillRect(0, 0, 300, 200); return c.toDataURL().split(",")[1]; });
+        const buffer = Buffer.from(red, "base64");
+        await page.locator("input[type=file]").setInputFiles([{ name: "before.png", mimeType: "image/png", buffer }, { name: "after.png", mimeType: "image/png", buffer }, { name: "notes.pdf", mimeType: "application/pdf", buffer }]);
+        await page.locator("textarea").fill("Compare these two screens.\nThe second one loses the header on small windows.");
+      }
+      for (const source of plan.click) await page.getByRole("button", { name: new RegExp(source) }).first().click();
+      await page.waitForTimeout(350);
+      const wide = await page.evaluate(() => {
+        const pane = document.querySelector(".ce-root");
+        return [...pane.querySelectorAll(".ce-content, .ce-dock, .ce-composer, .ce-strip, .ce-request")].filter(node => node.scrollWidth > node.clientWidth + 2).map(node => node.className);
+      });
+      if (wide.length) problems.push(file + ": overflows sideways in " + wide.join(", "));
+      if (errors.length) problems.push(file + ": " + errors.join(" | "));
+      await page.screenshot({ path: path.join(out, file + ".png") });
+    } catch (error) {
+      problems.push(file + ": " + error.message.split("\n")[0]);
+    } finally {
+      await close();
+    }
+  }
+  try {
+    for (const name of Object.keys(states)) {
+      if (only && !only.test(name)) continue;
+      await Promise.all([
+        shoot(name, { mode: "dark", theme: "codara-graphite", width: 960, height: 720 }), shoot(name, { mode: "light", theme: "codara-daylight", width: 960, height: 720 }),
+        shoot(name, { mode: "dark", theme: "codara-graphite", width: 320, height: 640 }), shoot(name, { mode: "light", theme: "codara-daylight", width: 320, height: 640 }),
+      ]);
+    }
+  } finally {
+    await browser.close();
+  }
+  if (problems.length) {
+    console.error(problems.join("\n"));
+    process.exitCode = 1;
+  } else console.log("Pictures in " + out);
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
