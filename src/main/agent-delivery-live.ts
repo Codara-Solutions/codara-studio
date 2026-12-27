@@ -8,8 +8,10 @@ import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative } from "node:path";
 
-import { installAgentDelivery, resolvePaneWorkspace, type PaneWorkspaceEntry } from "./agent-delivery";
+import { AgentDeliveryError, installAgentDelivery, resolvePaneWorkspace, type PaneWorkspaceEntry } from "./agent-delivery";
 import { assertAllowedReadPathResolved } from "./fs-sandbox";
+import { chatInPane, sendToChat } from "./chat-engine/studio-panes";
+import { getTrustedMainWindow } from "./main-window-trust";
 import * as pty from "./pty-manager";
 import { noteTerminalUserInput, terminalAgentStateSnapshot } from "./terminal-agent-notify";
 import { requestTerminalOp } from "./terminal-bridge";
@@ -29,8 +31,21 @@ export function registerAgentDelivery(): void {
         () => requestTerminalOp<PaneWorkspaceEntry[]>("panes", {}, { timeoutMs: 5_000 }),
       );
     },
-    paneRunning: (paneId) => pty.hasSession(paneId),
+    paneRunning: (paneId) => chatInPane(paneId) !== null || pty.hasSession(paneId),
     async pasteIntoPane(paneId, text, submit) {
+      const chat = chatInPane(paneId);
+      if (chat) {
+        if (submit) {
+          const refusal = await sendToChat(chat, text, "user");
+          if (refusal) throw new AgentDeliveryError(refusal);
+          return;
+        }
+        // What the user has not sent belongs in the composer, which the window holds.
+        const contents = getTrustedMainWindow()?.webContents;
+        if (!contents || contents.isDestroyed()) throw new AgentDeliveryError("Codara has no open window.");
+        contents.send("chatEngine:draft", { paneId, text });
+        return;
+      }
       pty.inject(paneId, text, { submit });
       // An unsubmitted paste is only text in the prompt; a submitted one starts a turn.
       noteTerminalUserInput(paneId, submit ? undefined : "");

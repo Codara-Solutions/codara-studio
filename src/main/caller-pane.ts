@@ -26,6 +26,9 @@ export interface CallerPaneDeps {
   sessionForProcessChain(chain: readonly number[]): string | null;
   // False where Codara cannot list processes at all (Windows).
   canListProcesses?(): boolean;
+  // Which agent the pane holds when it is not a terminal's (Chat). Another one
+  // can take the pane while a process of the last still runs.
+  owner?(paneId: string): string | null;
   now?(): number;
 }
 
@@ -41,7 +44,7 @@ export interface CallerIdentity {
 }
 
 export class CallerPaneResolver {
-  private readonly verified = new Map<number, { at: number; identity: CallerIdentity }>();
+  private readonly verified = new Map<number, { at: number; owner: string | null; identity: CallerIdentity }>();
 
   constructor(private readonly deps: CallerPaneDeps) {}
 
@@ -65,7 +68,8 @@ export class CallerPaneResolver {
     }
     const now = this.deps.now?.() ?? Date.now();
     const cached = this.verified.get(pid);
-    if (cached && now - cached.at < VERIFIED_PANE_TTL_MS && this.deps.hasSession(cached.identity.paneId!)) return cached.identity;
+    if (cached && now - cached.at < VERIFIED_PANE_TTL_MS && this.deps.hasSession(cached.identity.paneId!) &&
+        cached.owner === this.owner(cached.identity.paneId!)) return cached.identity;
     this.verified.delete(pid);
     const chain = await this.deps.processChain(pid).catch(() => null);
     if (!chain || chain.length === 0 || chain[0].pid !== pid) return { paneId: null, process: null, agentStartedMs: null };
@@ -79,7 +83,11 @@ export class CallerPaneResolver {
     };
     if (!paneId) return identity;
     if (this.verified.size >= VERIFIED_PANE_LIMIT) this.verified.clear();
-    this.verified.set(pid, { at: now, identity });
+    this.verified.set(pid, { at: now, owner: this.owner(paneId), identity });
     return identity;
+  }
+
+  private owner(paneId: string): string | null {
+    return this.deps.owner?.(paneId) ?? null;
   }
 }

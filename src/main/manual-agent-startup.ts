@@ -5,6 +5,9 @@ import type { ShellInfo } from "@shared/types";
 const MAX_STARTUP_COMMAND_LENGTH = 8_192;
 const MAX_STARTUP_ARG_COUNT = 48;
 const SAFE_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,255}$/;
+const SAFE_CLAUDE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,255}(?:\[1m\])?$/;
+const CLAUDE_PERMISSION_MODE = /^(?:default|acceptEdits|plan|auto|dontAsk|bypassPermissions)$/;
+const CODEX_ASK_FIRST = { "--ask-for-approval": "on-request", "--sandbox": "workspace-write" };
 const SAFE_EFFORT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 // Initial prompts are one line of text, quoted again for the pane's shell.
 const MAX_PROMPT_LENGTH = 1_024;
@@ -108,10 +111,21 @@ export function parsePiStartup(command?: string): string[] | null {
   if (tokens.length === 1) return [];
   if (delegatedStartup(tokens)?.runtime === "pi") return tokens.slice(1);
   const [, flag, value] = tokens;
-  if (tokens.length !== 3) return null;
-  if (flag === "--" && validPrompt(value)) return tokens.slice(1);
-  if ((flag === "--session" || flag === "--fork") && /^[a-z0-9][a-z0-9_-]{0,127}$/i.test(value)) return tokens.slice(1);
-  return null;
+  if (tokens.length === 3 && flag === "--" && validPrompt(value)) return tokens.slice(1);
+  let i = 1;
+  if (flag === "--session" || flag === "--fork") {
+    if (!/^[a-z0-9][a-z0-9_-]{0,127}$/i.test(value ?? "")) return null;
+    i = 3;
+  }
+  if (tokens[i] === "--model") {
+    if (!validSessionModel("pi", tokens[i + 1] ?? "")) return null;
+    i += 2;
+  }
+  if (tokens[i] === "--thinking") {
+    if (!SAFE_EFFORT.test(tokens[i + 1] ?? "")) return null;
+    i += 2;
+  }
+  return i === tokens.length ? tokens.slice(1) : null;
 }
 
 /** Only Studio's generated Oh My Pi commands are re-quoted for the pane shell. */
@@ -176,14 +190,21 @@ function validPrompt(value: string | undefined): boolean {
 }
 
 function validClaudeArgs(args: string[]): boolean {
-  let sawUnsafePermissions = false;
+  // A terminal opened from Chat keeps the mode the chat had instead of
+  // skipping permissions: either flag names one, never both.
+  let sawPermissions = false;
   let sawSessionMode = false;
   const seen = new Set<string>();
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index];
     if (flag === "--dangerously-skip-permissions") {
-      if (sawUnsafePermissions) return false;
-      sawUnsafePermissions = true;
+      if (sawPermissions) return false;
+      sawPermissions = true;
+      continue;
+    }
+    if (flag === "--permission-mode") {
+      if (sawPermissions || !CLAUDE_PERMISSION_MODE.test(args[++index] ?? "")) return false;
+      sawPermissions = true;
       continue;
     }
     if (
@@ -200,7 +221,7 @@ function validClaudeArgs(args: string[]): boolean {
     if (flag === "--model") {
       if (seen.has(flag)) return false;
       const value = args[++index];
-      if (!value || !SAFE_VALUE.test(value)) return false;
+      if (!value || !SAFE_CLAUDE_MODEL.test(value)) return false;
       seen.add(flag);
       continue;
     }
@@ -213,7 +234,7 @@ function validClaudeArgs(args: string[]): boolean {
     }
     return false;
   }
-  return sawUnsafePermissions;
+  return sawPermissions;
 }
 
 function validCodexArgs(args: string[]): boolean {
@@ -230,6 +251,12 @@ function validCodexArgs(args: string[]): boolean {
     if (flag === "--yolo") {
       if (sawYolo) return false;
       sawYolo = true;
+      continue;
+    }
+    // The other permission form Studio writes, for a chat that asked first.
+    if (flag === "--ask-for-approval" || flag === "--sandbox") {
+      if (seen.has(flag) || args[++index] !== CODEX_ASK_FIRST[flag]) return false;
+      seen.add(flag);
       continue;
     }
     if (flag === "-m" || flag === "--model") {
@@ -253,7 +280,8 @@ function validCodexArgs(args: string[]): boolean {
     }
     return false;
   }
-  return sawYolo;
+  const asksFirst = seen.has("--ask-for-approval") && seen.has("--sandbox");
+  return sawYolo ? !seen.has("--ask-for-approval") && !seen.has("--sandbox") : asksFirst;
 }
 
 function validGrokArgs(args: string[]): boolean {
@@ -289,7 +317,7 @@ function validGrokArgs(args: string[]): boolean {
     }
     return false;
   }
-  return sawYolo;
+  return sawYolo || seen.has("session");
 }
 
 function tokenizeKnownStartup(source: string): string[] | null {

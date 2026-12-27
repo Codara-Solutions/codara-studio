@@ -98,6 +98,7 @@ import {
   onTerminalAgentReport,
   onTerminalPaneRemoved,
   terminalAgentsMidTurn,
+  terminalPanePlacement,
 } from "./terminal-agent-notify";
 import { flushAgentTurns, persistAgentTurns } from "./agent-turn-ledger";
 import { collectLiveWork, hasLiveWork, quitPromptText, type LiveWork } from "./quit-guard";
@@ -2179,7 +2180,9 @@ let quitWithLiveWorkConfirmed = false;
 function currentLiveWork(): LiveWork {
   return collectLiveWork(
     runStoreMod?.liveWorkForQuit(),
-    [...terminalAgentsMidTurn(), ...chatsMidTurn()],
+    // A chat in a pane the notifier watches is already in its list, with its tab's name.
+    [...terminalAgentsMidTurn(),
+      ...chatsMidTurn().filter(({ paneId }) => !terminalPanePlacement(paneId))],
     busyTools().map((tool) => AGENT_CLI_LABELS[tool as keyof typeof AGENT_CLI_LABELS] ?? tool),
   );
 }
@@ -2395,6 +2398,8 @@ app.on("before-quit", (event) => {
       tray?.destroy();
       tray = null;
       await flushAllStores();
+      // After the stores: a slow quit must not lose them to the hard exit.
+      await pty.waitForPtyExits();
       // Studio's part of the quit ends here, on disk before the window closes;
       // what follows is the window close and Chromium's own shutdown, which a
       // loaded macOS can hold for a minute (#170). The e2e exit test waits on

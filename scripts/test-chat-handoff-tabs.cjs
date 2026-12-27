@@ -1,0 +1,160 @@
+// A pane whose session is open in Chat (TerminalLeaf.engineChat), in the tab
+// layout: what is saved and restored, a quit in the middle of a switch, which
+// launches become engine chats, and that nothing does with structuredChat off.
+//
+//   node scripts/test-chat-handoff-tabs.cjs
+
+const path = require("node:path");
+const os = require("node:os");
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+const esbuild = require("esbuild");
+
+const ROOT = path.resolve(__dirname, "..");
+const REMOTE = "ssh://host/w";
+const SESSION = "11111111-2222-3333-4444-555555555555";
+
+async function load() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chat-handoff-tabs-"));
+  const outfile = path.join(dir, "tabs.cjs");
+  await esbuild.build({
+    stdin: {
+      contents: `
+        export * from "./tabs/useTabs"; export * from "./tabs/engineChatLeaf"; export * from "./lib/structuredChat";
+        export * from "./tabs/terminalAgentState"; export * from "./workers/session-resume"; export * from "./workers/launch-commands";
+        export { resolveAgentChordTarget } from "./tabs/agentChordTarget"; export { launchView } from "./components/session-search/launch-view";`,
+      resolveDir: path.join(ROOT, "src/renderer/src"), loader: "ts",
+    },
+    bundle: true, platform: "node", format: "cjs", outfile, logLevel: "silent",
+    alias: { "@shared": path.join(ROOT, "src/shared") },
+    plugins: [{
+      name: "react-stub",
+      setup(build) {
+        build.onResolve({ filter: /^react$/ }, () => ({ path: "react", namespace: "stub" }));
+        build.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
+          contents: "const noop = () => {}; module.exports = { useCallback: (f) => f, useEffect: noop, useLayoutEffect: noop, useMemo: (f) => f(), useRef: (v) => ({ current: v }), useState: (v) => [typeof v === 'function' ? v() : v, noop] };",
+        }));
+      },
+    }],
+  });
+  const store = new Map();
+  globalThis.window = { localStorage: { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) } };
+  const mod = require(outfile);
+  fs.rmSync(dir, { recursive: true, force: true });
+  return { ...mod, store };
+}
+
+const leaf = (extra) => ({ kind: "leaf", paneId: "p1", cwd: "/w", ...extra });
+const chat = (extra) => ({ runtime: "claude", nativeSessionId: SESSION, cwd: "/w", ...extra });
+const pointer = (extra) => ({ runtime: "claude", sessionId: SESSION, cwd: "/w", capturedAt: "2026-07-06T00:00:00.000Z", active: true, ...extra });
+const tab = (root) => ({ id: "t1", kind: "terminal", title: "t", root, activePaneId: "p1" });
+
+async function main() {
+  const mod = await load();
+  let failures = 0;
+  const test = (name, run) => {
+    try { run(); console.log(`PASS ${name}`); }
+    catch (error) { failures += 1; console.log(`FAIL ${name}\n${error.stack}`); }
+  };
+  const relaunch = (node, keep) => {
+    const saved = JSON.parse(JSON.stringify(mod.stripTransientPaneState(node, keep)));
+    mod.cleanupTransientTerminalState(saved);
+    return saved;
+  };
+  const worker = mod.createManualAgentLaunchWorker("claude", "p1");
+
+  test("a chat comes back as its chat, with or without the resume preference", () => {
+    const node = leaf({ worker, engineChat: chat({ settings: { model: "opus", permissionMode: "plan" }, asksFirst: true, accountProfileId: "personal" }), chatDraft: { runtime: "claude", current: "secret" } });
+    for (const keep of [true, false]) {
+      const back = relaunch(node, keep);
+      assert.deepEqual(back.engineChat, node.engineChat);
+      for (const key of ["worker", "agentSession", "autorun", "bootResume", "hibernation", "chatDraft"]) assert.ok(!(key in back), key);
+    }
+    assert.ok(node.worker && node.chatDraft, "the live leaf is untouched");
+  });
+
+  test("a quit mid-switch comes back as the chat, never as both", () => {
+    const toTerminal = leaf({
+      worker, engineChat: chat({ handoff: "to-terminal" }), agentSession: pointer(), scrollback: "x", autorun: "claude",
+      hibernation: { runtime: "claude", sleptAt: 1, resumeRequested: true },
+    });
+    const toChat = leaf({ worker, engineChat: chat({ handoff: "to-chat" }), agentSession: pointer(), scrollback: "x" });
+    for (const node of [toTerminal, toChat]) {
+      for (const keep of [true, false]) {
+        const back = relaunch(node, keep);
+        assert.deepEqual(back.engineChat, chat());
+        assert.ok(!back.agentSession && !back.bootResume && !back.hibernation && !back.scrollback && !back.autorun);
+      }
+    }
+  });
+
+  test("a blob naming both sides hydrates as the chat alone", () => {
+    const node = leaf({ engineChat: chat(), agentSession: pointer(), bootResume: true });
+    mod.cleanupTransientTerminalState(node);
+    assert.ok(node.engineChat && !node.agentSession && !node.bootResume);
+  });
+
+  test("a tampered chat is dropped and the pane restores as a terminal", () => {
+    for (const bad of [
+      "x", {}, chat({ runtime: "bash" }), chat({ nativeSessionId: "a; rm -rf /" }), chat({ nativeSessionId: 5 }),
+      chat({ cwd: "" }), chat({ cwd: REMOTE }), chat({ accountProfileId: "../x" }),
+    ]) {
+      const node = leaf({ engineChat: bad, agentSession: pointer() });
+      mod.cleanupTransientTerminalState(node);
+      assert.ok(!node.engineChat, JSON.stringify(bad));
+      assert.equal(node.agentSession.sessionId, SESSION);
+    }
+    assert.deepEqual(mod.savedEngineChat(chat({ settings: { model: 5, effort: "high", extra: 1 }, junk: 1 })), chat({ settings: { effort: "high" } }));
+  });
+
+  test("terminal leaves persist exactly as before", () => {
+    const node = leaf({ agentSession: pointer(), scrollback: "x" });
+    assert.equal(mod.stripTransientPaneState(node, true), node);
+  });
+
+  const launch = (extra) => mod.engineChatLaunch(leaf({ agentView: "chat", worker, autorun: "claude --dangerously-skip-permissions", ...extra }));
+  test("with structuredChat off every launch is untouched", () => {
+    mod.setStructuredChat(false);
+    const node = leaf({ agentView: "chat", worker, autorun: "claude --dangerously-skip-permissions" });
+    assert.equal(mod.engineChatLaunch(node), node);
+    assert.equal(mod.mayOpenInChat(leaf({ worker })), false);
+  });
+  test("with it on, plain launches and resumes in Chat view become engine chats", () => {
+    mod.setStructuredChat(true);
+    const fresh = launch();
+    assert.deepEqual(fresh.engineChat, { runtime: "claude", nativeSessionId: null, cwd: "/w" });
+    assert.ok(!fresh.autorun && !fresh.agentSession && fresh.worker.runtimeState === "launching");
+    const session = pointer({ cwd: "/w/sub", nativeClaudeProfileId: "personal" });
+    const resumed = launch({ autorun: mod.buildAgentResumeCommand(session), agentSession: session });
+    assert.deepEqual(resumed.engineChat, { runtime: "claude", nativeSessionId: SESSION, cwd: "/w/sub", accountProfileId: "personal" });
+    for (const [runtime, command] of mod.SESSION_LAUNCHERS) {
+      assert.equal(launch({ autorun: command, worker: mod.createManualAgentLaunchWorker(runtime, "p1") }).engineChat?.runtime, runtime);
+    }
+  });
+  test("everything driven through its terminal stays there", () => {
+    for (const extra of [
+      { agentView: undefined }, { cwd: REMOTE }, { machineAttachment: {} }, { guestSession: "g" }, { origin: { kind: "phone" } },
+      { openedBy: {} }, { agentOwner: {} }, { delegated: true }, { worker: { ...worker, source: "spark" } }, { worker: null },
+      { autorun: "claude --dangerously-skip-permissions --model x" }, { autorun: `claude --resume ${SESSION} --fork-session`, agentSession: pointer() },
+    ]) assert.ok(!launch(extra).engineChat, JSON.stringify(extra));
+    mod.setStructuredChat(false);
+  });
+
+  test("the tab, the shortcuts and the session list see a chat pane", () => {
+    const live = tab(leaf({ worker: mod.chatWorker("claude", "p1", "working"), engineChat: chat() }));
+    const asleep = tab(leaf({ engineChat: chat() }));
+    assert.deepEqual(mod.terminalTabAgents(live), { runtimes: ["claude"], asleep: false });
+    assert.deepEqual(mod.terminalTabAgents(asleep), { runtimes: ["claude"], asleep: true });
+    assert.deepEqual(mod.terminalAgentCensus([live, asleep].slice(0, 1)), { total: 1, working: 1 });
+    assert.equal(mod.resolveAgentChordTarget([live], "t1").kind, "none");
+    assert.equal(mod.findOpenSessionPane([{ workspaceId: "ws", tabs: [asleep] }], "claude", SESSION).paneId, "p1");
+    const agy = tab(leaf({ engineChat: chat({ runtime: "antigravity" }) }));
+    assert.deepEqual(mod.antigravityConversationsNamed([{ tabs: [agy] }], null), [SESSION]);
+    assert.deepEqual(mod.antigravityConversationsNamed([{ tabs: [agy] }], "p1"), []);
+  });
+
+  if (failures) process.exit(1);
+  console.log("chat handoff tabs: all passed");
+}
+
+main().catch((error) => { console.error(error); process.exit(1); });

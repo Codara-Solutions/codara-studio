@@ -9,6 +9,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { catchUpOpenQuestions, type CatchUpPane } from "@shared/catch-up";
 import { catchUpExplainRefusal, catchUpExplainUndelivered } from "@shared/catch-up-notes";
+import { studioTypedLine } from "@shared/studio-message";
 import { codaraHome } from "./codara-home";
 import { CATCH_UP_FILE, CatchUpStore, parseCatchUpNoteRefs, parseCatchUpSeen, type CatchUpExplainResult, type CatchUpStoreDeps } from "./catch-up";
 import { logMain } from "./file-log";
@@ -16,6 +17,7 @@ import type { IpcHandle } from "./ipc";
 import { AGENT_SESSION_QUIET_INPUT_MS } from "./agent-sessions";
 import { subscribeSessionBinds } from "./agent-session-registry";
 import { antigravityPaneConversation } from "./antigravity-cli";
+import { chatInPane, sendToChat } from "./chat-engine/studio-panes";
 import { leaveInPaneMailbox } from "./pane-mailbox-live";
 import { createAgentPaneDelivery, createAgentPaneTyper } from "./ci-agent-nudge";
 import { activeWindow } from "./notify/deliver";
@@ -64,6 +66,11 @@ const deliver = createAgentPaneDelivery({
  * otherwise one paste and Enter, never a key that interrupts.
  */
 async function explainInPane(paneId: string, line: string): Promise<string | null> {
+  const chat = chatInPane(paneId);
+  if (chat) {
+    if (chat.current.state === "waiting") return "It is waiting on a question in its tab.";
+    return sendToChat(chat, studioTypedLine(line), "studio");
+  }
   if (pty.hibernationSessionInfo(paneId)?.remote) return "Ask the agent in Terminal on its machine.";
   const refusalNow = (): string | null =>
     catchUpExplainRefusal(terminalAgentHibernationEvidence(paneId), pty.hasSession(paneId), Date.now(), AGENT_SESSION_QUIET_INPUT_MS);

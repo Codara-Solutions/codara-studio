@@ -196,9 +196,10 @@ export function terminalTabAgents(tab: TerminalTab): { runtimes: LiveAgentRuntim
   const runtimes: LiveAgentRuntime[] = [];
   let awake = false;
   for (const leaf of collectLeaves(tab.root)) {
-    const runtime = leaf.hibernation?.runtime ?? liveTerminalRuntime(leaf.worker);
+    const runtime = leaf.engineChat?.runtime ?? leaf.hibernation?.runtime ?? liveTerminalRuntime(leaf.worker);
     if (!runtime) continue;
-    if (!leaf.hibernation) awake = true;
+    // A chat without a live process (restored, or closed while idle) sleeps.
+    if (!leaf.hibernation && (!leaf.engineChat || leaf.worker)) awake = true;
     if (!runtimes.includes(runtime)) runtimes.push(runtime);
   }
   return { runtimes, asleep: runtimes.length > 0 && !awake };

@@ -12,6 +12,7 @@ import { createPaneConversations } from "./agent-pane-conversation";
 import { latestSessionStart, subscribeSessionBinds } from "./agent-session-registry";
 import { createSessionTitleCache } from "./agent-session-titles";
 import { readTranscriptTitles } from "./agent-sleep-summary";
+import { chatInPane } from "./chat-engine/studio-panes";
 import { activeWindow } from "./notify/deliver";
 import * as pty from "./pty-manager";
 import { terminalAgentActivitySnapshot } from "./terminal-agent-notify";
@@ -41,11 +42,13 @@ export function agentBoardActivity(): TerminalAgentActivity[] {
   noteActivity(snapshot);
   return snapshot.map((entry) => {
     const conversation = conversations.of(entry);
+    const chat = chatInPane(entry.paneId);
+    const title = chat?.current.title?.trim();
     return {
       ...entry,
-      accountProfileId: accountProfileId(entry),
-      programTitle: sessionTitles.titleFor(entry),
-      conversationId: conversation?.sessionId ?? null,
+      accountProfileId: chat ? chat.account ?? null : accountProfileId(entry),
+      programTitle: sessionTitles.titleFor(entry) ?? (title ? { text: title, renamed: false } : null),
+      conversationId: chat ? chat.nativeSessionId : conversation?.sessionId ?? null,
       conversationSince: conversation?.since ?? null,
     };
   });

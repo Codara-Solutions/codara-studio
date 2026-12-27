@@ -90,6 +90,12 @@ import { cleanIndexText } from "./session-search/transcript-parsers";
 // until that work has drained and Claude's last follow-up turn has ended.
 // The work counts only while something shows it alive, and dies with the
 // agent's process or session.
+//
+// Chat (src/main/chat-engine). A pane whose agent runs in Chat has no
+// terminal, and the agent says over its protocol what the signals above only
+// suggest. While engineAgents holds the pane, that is the one source for its
+// turns, prompts and state. The CLI still runs its hooks with this pane's id:
+// they only confirm which session and folder it is in.
 
 const RING_MAX = 8_192;
 // Banner-sniff window: while a pane has no detected runtime (every plain
@@ -434,6 +440,13 @@ export interface TerminalNotifyPaneEntry {
   // Restore already knows which CLI owns this pane from its durable session
   // pointer, which avoids depending on a banner printed before attach.
   runtimeHint?: PublicAgentRuntime | null;
+  /** The pane shows this conversation in Chat, open or not: no terminal runs in it. */
+  engineChat?: { runtime: PublicAgentRuntime; sessionId: string | null } | null;
+}
+
+/** The runtime a layout names. A conversation in Chat has one only while its agent runs. */
+function layoutRuntime(entry: TerminalNotifyPaneEntry): PublicAgentRuntime | null {
+  return entry.engineChat ? null : knownRuntimeHint(entry.runtimeHint);
 }
 
 function knownRuntimeHint(value: unknown): PublicAgentRuntime | null {
@@ -488,11 +501,13 @@ export function syncTerminalNotifyPanes(input: {
         existing.composerGap =
           !entry.excluded && !(existing.runtime === "codex" && seedCodexScreenFromTail(existing));
       }
+      const included = existing.excluded && !entry.excluded;
       existing.excluded = Boolean(entry.excluded);
-      existing.runtimeHint = knownRuntimeHint(entry.runtimeHint);
+      existing.runtimeHint = layoutRuntime(entry);
+      if (included) adoptEngineAgent(existing);
       // Layout updates can carry the old restore pointer after a confirmed
       // exit. A later launch in this shell supplies its own evidence.
-      if (!existing.runtime && existing.runtimeHint && !existing.startupCommandSpent) {
+      if (!existing.runtime && existing.runtimeHint && !existing.startupCommandSpent && !engineAgents.has(existing.paneId)) {
         existing.runtime = existing.runtimeHint;
         existing.runtimeFromScreen = false;
       }
@@ -514,8 +529,8 @@ export function syncTerminalNotifyPanes(input: {
       decoder: new TextDecoder("utf-8", { fatal: false }),
       ring: "",
       carry: "",
-      runtime: knownRuntimeHint(entry.runtimeHint),
-      runtimeHint: knownRuntimeHint(entry.runtimeHint),
+      runtime: layoutRuntime(entry),
+      runtimeHint: layoutRuntime(entry),
       state: "idle",
       turn: null,
       pendingDone: null,
@@ -590,6 +605,7 @@ export function syncTerminalNotifyPanes(input: {
     };
     watchers.set(entry.paneId, watcher);
     attach(watcher);
+    adoptEngineAgent(watcher);
   }
   // Panes that disappeared from this workspace's layout were closed (a pane
   // that merely moved tabs is still in the list with its new tabId).
@@ -620,6 +636,7 @@ function attach(w: PaneWatcher): void {
   // between pty:spawn and a waitForSpawn continuation.
   tanLog(`pane=${w.paneId} tap attached (excluded=${w.excluded})`);
   w.untap = pty.tap(w.paneId, (chunk) => {
+    if (engineAgents.has(w.paneId)) return;
     try {
       onChunk(w, chunk);
     } catch (err) {
@@ -631,11 +648,13 @@ function attach(w: PaneWatcher): void {
     // did not stop on its own and nothing finished: no alert, no chip state.
     // The watcher re-attaches below so the resumed agent is tracked again.
     const hibernated = info.hibernated === true;
+    // The terminal this conversation left. Chat already speaks for the pane.
+    const left = engineAgents.has(w.paneId) && !w.disposing;
     // Only a real non-zero exit STATUS is a crash worth alerting on. A missing
     // code (pty killed on teardown, host suspend, signal death) tells the user
     // nothing; the renderer's own pty:exit handler paints the red chip.
     const exitCode = typeof info.exitCode === "number" ? info.exitCode : null;
-    if (!hibernated && !w.excluded && !w.disposing && w.runtime && exitCode !== null && exitCode !== 0) {
+    if (!hibernated && !left && !w.excluded && !w.disposing && w.runtime && exitCode !== null && exitCode !== 0) {
       deliver(w, "failed", { body: `The terminal exited with code ${exitCode}.` });
     }
     if (w.disposing) {
@@ -645,7 +664,7 @@ function attach(w: PaneWatcher): void {
     if (hibernated) {
       w.hibernatedAt = Date.now();
       tanLog(`pane=${w.paneId} hibernated`);
-    } else {
+    } else if (!left) {
       emitPaneState(w, info.exitCode === 0 ? "done" : "error");
     }
 
@@ -662,6 +681,10 @@ function attach(w: PaneWatcher): void {
     w.decoder = new TextDecoder("utf-8", { fatal: false });
     w.ring = "";
     w.carry = "";
+    if (left) {
+      attach(w);
+      return;
+    }
     w.runtime = w.runtimeHint;
     w.runtimeFromScreen = false;
     resetAgentSession(w);
@@ -678,7 +701,7 @@ function attach(w: PaneWatcher): void {
   // The tap is installed first. Node cannot interleave another pty onData
   // callback while the synchronous snapshot below is replayed, so bytes are
   // observed exactly once with no read/subscribe race.
-  const recent = pty.readTailChunks(w.paneId, BOOTSTRAP_TAIL_BYTES) ?? [];
+  const recent = engineAgents.has(w.paneId) ? [] : pty.readTailChunks(w.paneId, BOOTSTRAP_TAIL_BYTES) ?? [];
   if (recent.length > 0) {
     w.replayingTail = true;
     try {
@@ -795,6 +818,11 @@ function ensureSweep(): void {
       // exit or a transient attach failure.
       if (!w.attached) attach(w);
       if (w.excluded || w.disposing) continue;
+      if (engineAgents.has(w.paneId)) {
+        if (w.clockBusy) stampWork(w, now, false);
+        sweepBackground(w, now);
+        continue;
+      }
       if (checkAgentProcess(w, now)) {
         markAgentExited(w, now, "process tree");
         continue;
@@ -1238,7 +1266,9 @@ function cancelPendingDone(w: PaneWatcher, reason: string, onlyBelow?: DoneOrigi
 // login screens are answered by someone who is looking at the pane.
 function needsYou(w: PaneWatcher, now: number, body: string | null, why: string, auth = false): void {
   noteQuestion(w, body);
-  if (!turnActive(w) && w.state !== "working") {
+  // In Chat nothing asks at launch, so a question outside a turn comes from
+  // work the agent left running.
+  if (!turnActive(w) && w.state !== "working" && !engineAgents.has(w.paneId)) {
     if (w.state !== "blocked") tanLog(`pane=${w.paneId} prompt outside a turn (${why}), no alert`);
     w.state = "blocked";
     emitPaneState(w, "blocked");
@@ -1500,7 +1530,7 @@ export function noteTerminalUserInput(paneId: string, data?: string, agentText?:
   // reports. None of them is the user acting on the agent.
   if (data !== undefined && TERMINAL_REPLY_RE.test(data)) return;
   const w = watchers.get(paneId);
-  if (!w || w.excluded) return;
+  if (!w || w.excluded || engineAgents.has(paneId)) return;
   // Judged before this key counts as input: it may be the one that answers
   // a dialog, and a Ctrl+C there dismisses the dialog, not the draft.
   const clears = ctrlCEmptiesComposer(w, data);
@@ -1655,6 +1685,13 @@ export function noteTerminalHookEvent(
   if (!w || w.excluded) return;
   const now = Date.now();
   const hookAt = writtenAt ? Date.parse(writtenAt) : NaN;
+  const engine = engineAgents.get(paneId);
+  if (engine) {
+    if (engine.runtime !== "claude" || !engine.sessionId || stringField(payload, "session_id") !== engine.sessionId) return "nested";
+    const cwd = stringField(payload, "cwd");
+    if (cwd && path.isAbsolute(cwd)) w.hookCwd = cwd;
+    return;
+  }
   if (hookName === "CodexNotify") {
     handleCodexNotify(w, now, payload);
     return;
@@ -2057,6 +2094,211 @@ function handleClaudeStop(
   }
 }
 
+// ── Chat ──────────────────────────────────────────────────────────────────
+
+interface EngineAgent {
+  runtime: PublicAgentRuntime;
+  sessionId: string | null;
+  cwd: string;
+  /** What a watcher that arrives late starts from. */
+  state: "starting" | "idle" | "working" | "waiting" | "failed";
+  question: string | null;
+}
+
+// Kept apart from the watchers: a chat can open before its pane's first
+// layout sync reaches main.
+const engineAgents = new Map<string, EngineAgent>();
+
+/** What the agent of a Chat pane reports (src/main/chat-engine/studio-events.ts). */
+export type EngineAgentEvent =
+  | { type: "session"; sessionId: string }
+  /** A message the agent was given. `author` is the user unless another agent or Studio wrote it. */
+  | { type: "prompt"; text: string; author?: "agent" | "studio"; steered?: boolean }
+  /** A turn began. Without a prompt before it, the agent woke by itself. */
+  | { type: "turn" }
+  | { type: "turn-end"; status: "done" | "error" | "stopped"; message: string | null; error?: string | null }
+  | { type: "state"; state: "idle" | "working" }
+  | { type: "waiting"; question: string }
+  | { type: "failed"; message: string }
+  | { type: "step"; tool: string | null; step?: string | null }
+  /** Work that outlives the turn and wakes the agent, in the shape of a hook's list. */
+  | { type: "background"; tasks: { id: string; type: string; description: string; command?: string }[] };
+
+/** The process that would take a message sent to this pane. */
+function agentRuns(w: PaneWatcher): boolean {
+  return engineAgents.has(w.paneId) || pty.hasSession(w.paneId);
+}
+
+export function engineAgentOpened(paneId: string, agent: Pick<EngineAgent, "runtime" | "sessionId" | "cwd">): void {
+  engineAgents.set(paneId, { ...agent, state: "starting", question: null });
+  const w = watchers.get(paneId);
+  if (w) adoptEngineAgent(w);
+}
+
+/** The agent's process ended without the pane closing: like a terminal agent put to sleep. */
+export function engineAgentClosed(paneId: string): void {
+  if (!engineAgents.has(paneId)) return;
+  const w = watchers.get(paneId);
+  if (w) {
+    closeTurnSilently(w, Date.now(), "chat closed");
+    resetAgentSession(w);
+    w.leadSessionId = null;
+    w.runtime = w.runtimeHint;
+    w.lastEmittedState = null;
+    w.hibernatedAt = Date.now();
+  }
+  engineAgents.delete(paneId);
+  if (w && !w.excluded) signalAgentBoardChanged();
+}
+
+function adoptEngineAgent(w: PaneWatcher): void {
+  const engine = engineAgents.get(w.paneId);
+  if (!engine) return;
+  resetAgentSession(w);
+  w.runtime = engine.runtime;
+  w.runtimeFromScreen = false;
+  w.leadSessionId = engine.sessionId;
+  w.agentPrompts = [];
+  w.startupCommandSpent = true;
+  w.lastEmittedState = null;
+  const now = Date.now();
+  if (engine.state === "starting") return emitPaneState(w, "launching");
+  if (engine.state === "failed") {
+    w.state = "failed";
+    return emitPaneState(w, "error");
+  }
+  if (engine.state === "idle") return emitPaneState(w, "idle");
+  startTurn(w, now, "prompt", engine.sessionId, false);
+  enterWorking(w, now);
+  if (engine.state === "waiting") needsYou(w, now, engine.question, "chat");
+}
+
+export function noteEngineAgent(paneId: string, event: EngineAgentEvent): void {
+  const engine = engineAgents.get(paneId);
+  if (!engine) return;
+  if (event.type === "session") engine.sessionId = event.sessionId;
+  else if (event.type === "state") engine.state = event.state;
+  else if (event.type === "waiting") {
+    engine.state = "waiting";
+    engine.question = event.question;
+  } else if (event.type === "failed") engine.state = "failed";
+  const w = watchers.get(paneId);
+  if (!w || w.excluded || w.disposing) return;
+  const now = Date.now();
+  switch (event.type) {
+    case "session":
+      if (w.leadSessionId && w.leadSessionId !== event.sessionId) clearBackground(w);
+      w.leadSessionId = event.sessionId;
+      if (turnActive(w) && w.turn) w.turn.sessionId = event.sessionId;
+      return;
+    case "prompt": {
+      const { author } = event;
+      w.hookFollowUp = false;
+      w.unpromptedTurn = false;
+      w.lastUserInputAt = now;
+      w.lastSubmitAt = now;
+      if (author !== "studio") w.lastOutsideInputAt = now;
+      emitAgentReport(w, {
+        kind: "prompt", sessionId: engine.sessionId, message: null, prompt: event.text, typed: !author,
+        ...(author ? { fromAgent: true } : {}),
+        ...(w.lastInterruptKeyAt ? { interruptAt: w.lastInterruptKeyAt } : {}),
+      });
+      noteActivity(w, { prompt: oneLine(event.text, SUMMARY_MAX_CHARS) || null, question: null, tool: null, step: null });
+      if (event.steered && leadTurnRunning(w)) {
+        for (const listener of turnStartListeners) listener(paneId, now, author ? "prompt" : "input", author === "studio");
+        return;
+      }
+      // Studio's notice must not cancel an answer still waiting to be announced.
+      if (author === "studio" && w.pendingDone) fireDone(w, w.pendingDone);
+      startTurn(w, now, author ? "prompt" : "input", engine.sessionId, true, author === "studio");
+      enterWorking(w, now);
+      return;
+    }
+    case "turn":
+      if (!leadTurnRunning(w)) {
+        w.hookFollowUp = true;
+        w.unpromptedTurn = true;
+      }
+      if (w.state !== "blocked") enterWorking(w, now);
+      return;
+    case "turn-end":
+      return engineTurnEnded(w, now, engine, event);
+    case "state":
+      if (event.state === "working") {
+        if (w.state === "blocked") promptResolved(w, now);
+        else enterWorking(w, now);
+        return;
+      }
+      // A failed turn stays marked until the agent works again.
+      if (w.state === "failed") return;
+      // Nothing came of the message: the agent refused it, or answered it without a turn.
+      if (turnActive(w) && !w.pendingDone && !w.heldDone) closeTurnSilently(w, now, "chat idle");
+      w.hookFollowUp = false;
+      w.state = "idle";
+      noteActivity(w, { tool: null });
+      emitPaneState(w, "idle");
+      return;
+    case "waiting":
+      if (w.state === "blocked") noteActivity(w, { question: event.question });
+      else needsYou(w, now, event.question, "chat");
+      return;
+    case "failed": {
+      const cut = turnActive(w) || w.state === "working" || w.state === "blocked";
+      closeTurnSilently(w, now, "chat failed");
+      clearBackground(w);
+      w.state = "failed";
+      noteActivity(w, { message: event.message });
+      emitPaneState(w, "error");
+      // One that stopped while idle, or never started, lost no work.
+      if (cut) deliver(w, "failed", { body: event.message });
+      return;
+    }
+    case "step":
+      w.lastToolDetail = event.tool;
+      noteActivity(w, event.step ? { tool: event.tool, step: event.step } : { tool: event.tool });
+      return;
+    case "background":
+      w.background.applyHookList(event.tasks, now);
+      syncBackground(w, now);
+  }
+}
+
+function engineTurnEnded(
+  w: PaneWatcher, now: number, engine: EngineAgent, event: Extract<EngineAgentEvent, { type: "turn-end" }>,
+): void {
+  const followUp = w.hookFollowUp;
+  const unprompted = w.unpromptedTurn;
+  w.hookFollowUp = false;
+  w.unpromptedTurn = false;
+  noteActivity(w, { tool: null });
+  if (event.status === "stopped") {
+    w.lastInterruptKeyAt = now;
+    closeTurnSilently(w, now, "stopped in chat");
+    return;
+  }
+  w.finalMessage = event.message;
+  emitAgentReport(w, {
+    kind: "report", sessionId: engine.sessionId, message: event.status === "done" ? event.message : null,
+    ...(unprompted && w.lastInterruptKeyAt ? { interruptAt: w.lastInterruptKeyAt } : {}),
+  });
+  if (event.status === "error") {
+    const body = event.error ? `The turn ended with an error: ${oneLine(event.error, 100)}` : "The turn ended with an error.";
+    const announce = turnActive(w);
+    closeTurnSilently(w, now, "chat turn failed");
+    w.state = "failed";
+    noteActivity(w, { message: body });
+    emitPaneState(w, "error");
+    if (announce) deliver(w, "failed", { body });
+    return;
+  }
+  const body = summarizeAgentMessage(event.message);
+  // The chip follows the engine's own state, which stays "working" when a
+  // queued message goes next. Its prompt then cancels this announcement.
+  if (turnActive(w)) requestDone(w, { origin: "hook", body, delayMs: HOOK_DONE_CONFIRM_MS });
+  // A turn with no words, such as compacting the conversation, reports nothing.
+  else if (followUp && body) requestDone(w, { origin: "hook", body, followUp: true, delayMs: HOOK_DONE_CONFIRM_MS });
+}
+
 // ── Codex structured completion ───────────────────────────────────────────
 
 function rememberCodexTurn(w: PaneWatcher, turnId: string | null): boolean {
@@ -2251,7 +2493,7 @@ export function terminalAgentHibernationEvidence(paneId: string, purpose?: "chat
     screenDialog: screenDialogOpen(w),
     lastOutputAt: w.lastOutputAt,
     // Hooks speak for Claude only; a program status report for any agent.
-    structured: (w.signals.hooks && w.runtime === "claude") || w.signals.programStatus,
+    structured: (w.signals.hooks && w.runtime === "claude") || w.signals.programStatus || engineAgents.has(paneId),
     settledAt: Math.max(
       w.activity.stateSince,
       w.lastTurnStartedAt,
@@ -2313,7 +2555,7 @@ export interface TerminalAgentMidTurn {
 export function terminalAgentsMidTurn(): TerminalAgentMidTurn[] {
   const out: TerminalAgentMidTurn[] = [];
   for (const w of watchers.values()) {
-    if (w.excluded || w.disposing || !w.runtime || !pty.hasSession(w.paneId)) continue;
+    if (w.excluded || w.disposing || !w.runtime || !agentRuns(w)) continue;
     const state =
       w.state === "working"
         ? "working"
@@ -2343,7 +2585,7 @@ export function terminalAgentTurnsSignaled(paneId: string): boolean {
   const w = watchers.get(paneId);
   if (!w || w.excluded || !w.runtime) return false;
   const s = w.signals;
-  return s.hooks || s.programStatus || s.codexNotify || s.codexRollout;
+  return engineAgents.has(paneId) || s.hooks || s.programStatus || s.codexNotify || s.codexRollout;
 }
 
 function delegatedPane(w: PaneWatcher): boolean {
@@ -3254,6 +3496,7 @@ function emitPaneState(w: PaneWatcher, chipState: RuntimeState, shellReturned = 
     state: chipState,
     runtimeFromScreen: w.runtimeFromScreen,
     ...(shellReturned ? { shellReturned } : {}),
+    ...(engineAgents.has(w.paneId) ? { engineChat: true } : {}),
   });
 }
 
@@ -3289,6 +3532,7 @@ export function terminalAgentStateSnapshot(workspaceId?: string, paneId?: string
       runtime: w.runtime,
       state: w.lastEmittedState,
       runtimeFromScreen: w.runtimeFromScreen,
+      ...(engineAgents.has(w.paneId) ? { engineChat: true } : {}),
     });
   }
   return out;
@@ -3442,7 +3686,7 @@ function deliver(
     : w.runtime === "codex" ? pty.nativeCodexProfileId(w.paneId)
     : w.runtime === "grok" ? pty.nativeGrokProfileId(w.paneId) : null;
   const session = latestSessionStart(w.paneId);
-  const conversationId = w.turn?.sessionId || (session?.runtime === w.runtime && session.active !== false &&
+  const conversationId = w.turn?.sessionId || engineAgents.get(w.paneId)?.sessionId || (session?.runtime === w.runtime && session.active !== false &&
     Date.parse(session.timestamp) >= w.activity.sessionSince - 5_000 ? session.sessionId : null);
   publish({
     kind:
@@ -3572,6 +3816,8 @@ function noteClockState(w: PaneWatcher, state: RuntimeState, now: number): void 
 function workCwds(w: PaneWatcher): string[] {
   const cwds = new Set<string>();
   if (w.hookCwd) cwds.add(w.hookCwd);
+  const engine = engineAgents.get(w.paneId);
+  if (engine) cwds.add(engine.cwd);
   const record = latestSessionStart(w.paneId);
   if (record?.cwd && record.runtime === w.runtime && record.sessionId && record.sessionId === w.scheduledSession) cwds.add(record.cwd);
   const foreground = foregroundCwd(w.paneId);
@@ -3609,6 +3855,8 @@ function foregroundCwd(paneId: string): string | null {
 export function paneWorkCwd(paneId: string): string | null {
   const w = watchers.get(paneId);
   if (w && !w.excluded && w.hookCwd) return w.hookCwd;
+  const engine = engineAgents.get(paneId);
+  if (engine) return engine.cwd;
   return foregroundCwd(paneId);
 }
 
@@ -3700,10 +3948,11 @@ export function terminalAgentAnswerEvidence(paneId: string): RelayAnswerEvidence
   if (!w || w.excluded || w.disposing) return null;
   return {
     runtime: w.runtime,
-    running: w.attached && !w.agentProcGone && pty.hasSession(paneId),
+    running: w.attached && !w.agentProcGone && agentRuns(w),
     hooks: w.signals.hooks,
-    programStatus: w.signals.programStatus,
-    programState: w.lastProgramState,
+    // In Chat the agent reports its own state, as a program status does.
+    programStatus: w.signals.programStatus || engineAgents.has(paneId),
+    programState: engineAgents.has(paneId) ? w.state : w.lastProgramState,
     state: w.state,
     chipState: w.lastEmittedState,
     turnActive: turnActive(w),

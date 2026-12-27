@@ -10,6 +10,8 @@ import { cleanRelayText, hasInvisibleRelayChars, relayAnswerForgery, RELAY_TEXT_
 export type InboxPane = Pick<TerminalAgentActivity, "workspaceId" | "paneId" | "runtime" | "sessionSince" | "conversationId" | "conversationSince"> & {
   process: string;
   lastInput: number;
+  /** The agent itself names its conversation (Chat), so input cannot have switched it unseen. */
+  named?: true;
 };
 
 interface Note {
@@ -85,7 +87,7 @@ export class SessionInbox {
       const switched = pane.conversationSince != null && pane.conversationSince !== last.conversationSince;
       // Pi cannot attribute a resumed file older than its process. Even a
       // previously confirmed ID can be stale after a keyboard selection.
-      const uncertain = (!last.conversationId || pane.runtime === "pi") && pane.lastInput !== last.lastInput;
+      const uncertain = !pane.named && (!last.conversationId || pane.runtime === "pi") && pane.lastInput !== last.lastInput;
       if (changed || switched || uncertain) this.forget(pane.paneId);
       else if (pane.lastInput !== last.lastInput) old.wakes = 0;
     } else this.forget(pane.paneId);

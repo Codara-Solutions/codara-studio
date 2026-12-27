@@ -129,6 +129,8 @@ async function removeHome(timeoutMs) {
 }
 
 let failures = 0;
+const CRASH_SIGNALS = new Set(["SIGABRT", "SIGBUS", "SIGFPE", "SIGILL", "SIGSEGV", "SIGTRAP"]);
+
 function check(name, cond, detail) {
   console.log(`${cond ? "  PASS" : "  FAIL"} ${name}${cond || detail === undefined ? "" : ` — ${detail}`}`);
   if (!cond) failures += 1;
@@ -350,7 +352,8 @@ async function main() {
     },
     stdio: "ignore",
   });
-  const appClosed = new Promise((resolve) => app.once("close", resolve));
+  let forced = false;
+  const appClosed = new Promise((resolve) => app.once("close", (code, signal) => resolve({ code, signal })));
   let launchError = null;
   app.on("error", (error) => { launchError = error; });
 
@@ -2421,11 +2424,13 @@ async function main() {
     // CLI wrapper leaves the app writing into the directory being removed.
     const forceStop = setTimeout(() => {
       console.log("  note: the app did not quit within 5 s of SIGTERM; killed");
+      forced = true;
       app.kill("SIGKILL");
     }, 5_000);
     try {
       app.kill("SIGTERM");
-      await appClosed;
+      const ended = await appClosed;
+      check("the app quits without crashing", forced || !CRASH_SIGNALS.has(ended.signal), JSON.stringify(ended));
     } finally {
       clearTimeout(forceStop);
     }

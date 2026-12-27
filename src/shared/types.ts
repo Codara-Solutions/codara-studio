@@ -1840,6 +1840,8 @@ export interface TerminalAgentStatePayload {
   // The agent returned to a live shell. A PTY teardown or a temporary
   // alternate-screen switch must not deactivate a saved session.
   shellReturned?: boolean;
+  /** The agent runs in Chat, not in the pane's terminal. */
+  engineChat?: boolean;
 }
 
 // A pty session's exit, as delivered to the renderer (`pty:exit:<id>`) and to

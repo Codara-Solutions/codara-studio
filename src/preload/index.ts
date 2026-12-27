@@ -88,6 +88,8 @@ import { cosTasksApi } from "./areas/cos-tasks";
 import { skillOriginsApi } from "./areas/skill-origins";
 import { terminalScrollbackApi } from "./areas/terminal-scrollback";
 import { agentHibernationApi } from "./areas/agent-hibernation";
+import { chatHandoffApi } from "./areas/chat-handoff";
+import { chatStudioApi } from "./areas/chat-studio";
 import { antigravityApi } from "./areas/antigravity";
 import { worktreeCleanupApi } from "./areas/worktree-cleanup";
 import { crossWorkspaceApi } from "./areas/cross-workspace";
@@ -1754,6 +1756,8 @@ const api = {
   gitFix: gitFixApi,
   diagnostics: diagnosticsApi,
   agentHibernation: agentHibernationApi,
+  chatHandoff: chatHandoffApi,
+  chatStudio: chatStudioApi,
   antigravity: antigravityApi,
   worktreeSetup: worktreeSetupApi,
   workerFeed: workerFeedApi,
