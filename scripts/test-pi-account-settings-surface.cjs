@@ -389,7 +389,7 @@ assert.match(cards, /const providerDisabled = \(view: AccountProviderView\) => v
 assert.match(cards, /setSelectedProvider\(view\.descriptor\.provider\);\s*actions\.onBeginAdd\(view\.descriptor\.provider\);/);
 assert.ok(
   cards.includes(
-    "`Sign in in your browser. Codara keeps this account in its own folder and never touches ${selectedView.descriptor.systemHome}.`",
+    "`Continue in your browser. Studio keeps this sign-in separate from ${selectedView.descriptor.systemHome}.`",
   ),
 );
 // The System login offer line and the way back to it (accounts spec 5.2, 13).
@@ -403,7 +403,10 @@ assert.match(cards, /Use your \{descriptor\.cliLabel\} login/);
 assert.match(cards, /MCP servers that need a sign-in must be connected once in each Codara account\./);
 assert.match(cards, />\s*Sign in\s*<\/button>/);
 assert.match(cards, /actions\.onAdd\(selectedView\.descriptor\.provider\);/);
-assert.match(cards, /\{label\} · Studio and \{cliLabel\}/);
+assert.match(cards, /name=\{cliLabel\}/);
+assert.match(cards, /runtime === "claude" \? "Claude" : runtime === "codex" \? "ChatGPT" : label/);
+assert.match(settings, /<AccountAddPicker providers=\{providerViews\} actions=\{accountActions\} inline \/>/);
+assert.match(settings, /providerViews\.every\(\(view\) => !view\.cards\.length && !view\.systemOffer && !view\.cliError\)/);
 assert.equal(
   (cards.match(/\n\s*Add account\n/g) ?? []).length,
   1,

@@ -190,7 +190,7 @@ assert.match(settings, /<SettingsSection anchor="Accounts" plain>/);
 assert.doesNotMatch(settings, /closes that tool's running sessions first/);
 assert.match(settings, /<AccountCards providers=\{providerViews\}/);
 assert.ok(
-  settings.indexOf("<AccountsSettings />") >= 0,
+  settings.includes("<AccountsSettings>"),
   "the Agents tab must render the merged Accounts section",
 );
 
@@ -342,7 +342,7 @@ for (const source of [card, settingsView, settings, app]) {
 }
 assert.match(settingsView, /export function AccountAddPicker\(/);
 assert.match(settingsView, /<AccountCard\s+key=\{card\.key\}\s+card=\{card\}\s+descriptor=\{descriptor\}/);
-assert.match(settingsView, /`Sign in in your browser\. Codara keeps this account in its own folder and never touches \$\{selectedView\.descriptor\.systemHome\}\.`/);
+assert.match(settingsView, /`Continue in your browser\. Studio keeps this sign-in separate from \$\{selectedView\.descriptor\.systemHome\}\.`/);
 
 // An account change never closes a terminal, Codara's or anyone else's: a
 // switch replaces credentials, and a deleted account's home waits for its

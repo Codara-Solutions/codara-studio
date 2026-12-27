@@ -22,6 +22,7 @@ export function useAntigravityAccount(enabled: boolean) {
   const [epoch, setEpoch] = useState(0);
   const [setup, setSetup] = useState(0);
   const [piSetup, setPiSetup] = useState(0);
+  const [piConnected, setPiConnected] = useState(false);
   const [intent, setIntent] = useState<"change" | "remove" | "add">("change");
   const [busy, setBusy] = useState<"login" | "logout" | "switch">();
   const [error, setError] = useState("");
@@ -64,6 +65,7 @@ export function useAntigravityAccount(enabled: boolean) {
 
   return {
     account, checking: checking || !!busy, setup, busy, error, intent, change, piSetup,
+    piConnected, setPiConnected, closePi: () => setPiSetup(0),
     openPi: () => { close(); setPiSetup((v) => v + 1); },
     add: () => open("add"),
     remove: () => open("remove"),
@@ -151,7 +153,7 @@ function GoogleSetup({ account }: { account: AntigravityAccount }) {
   );
 }
 
-export function AntigravityAccountGroup({ view }: { view: AntigravityAccountView }) {
+export function AntigravityAccountGroup({ view, first = false }: { view: AntigravityAccountView; first?: boolean }) {
   const { account, checking, setup, manage, refresh, close, intent, busy, error, change } = view;
   const supportsPi = !/Win/i.test(navigator.platform);
   const panel = useRef<HTMLDivElement>(null);
@@ -169,8 +171,10 @@ export function AntigravityAccountGroup({ view }: { view: AntigravityAccountView
   }, [setup, ready]);
 
   return (
-    <section className="st-provider st-agy" data-setting-anchor="Antigravity account" aria-labelledby="accounts-google-title" ref={section} tabIndex={-1}>
-      <div className="st-provider__head">
+    <section className="st-provider st-agy"
+      aria-label={first ? "Google" : undefined}
+      aria-labelledby={first ? undefined : "accounts-google-title"} ref={section} tabIndex={-1}>
+      {!first && <div className="st-provider__head" data-setting-anchor="Antigravity account">
         <span id="accounts-google-title" className="st-provider__title">
           <span aria-hidden className="st-provider__mark" style={{ color: brand }}>
             <RuntimeMark runtime="antigravity" size={16} />
@@ -181,8 +185,8 @@ export function AntigravityAccountGroup({ view }: { view: AntigravityAccountView
           {!setup && !busy && <ActionButton quiet onClick={refresh} disabled={checking}>{checking ? "Checking…" : "Refresh"}</ActionButton>}
           {!setup && !busy && supportsPi && <ActionButton onClick={view.add} disabled={checking}>Add Google account</ActionButton>}
         </span>
-      </div>
-      <div className="st-list st-acct-list" aria-busy={checking} aria-live="polite">
+      </div>}
+      {!first && <div className="st-list st-acct-list" aria-busy={checking} aria-live="polite">
         {signedIn ? (
           <AccountCardFrame
             card={{ label: "Antigravity", email: account.email, active: true, busy: false }}
@@ -221,7 +225,9 @@ export function AntigravityAccountGroup({ view }: { view: AntigravityAccountView
             </ActionButton>}
           </div>
         )}
-      </div>
+      </div>}
+      {first && setup > 0 && <strong className="st-section__title">Antigravity</strong>}
+      {first && setup > 0 && !account && <div role="status">Checking your Google login…</div>}
       {busy && <InlineMessage tone="info" role="status" action={busy !== "logout" &&
         <ActionButton onClick={() => void window.spark.antigravity.changeLogin({ kind: "cancel" }).catch(() => undefined)}>Cancel</ActionButton>}>
         {busy === "logout" ? "Signing out of Antigravity…" : "Finish signing in to Antigravity in your browser."}
@@ -272,7 +278,7 @@ export function AntigravityAccountGroup({ view }: { view: AntigravityAccountView
           </>}
         </div>
       )}
-      {supportsPi && <PiGoogle request={view.piSetup} />}
+      {supportsPi && <PiGoogle request={view.piSetup} onConnected={view.setPiConnected} onBack={first ? view.closePi : undefined} />}
     </section>
   );
 }

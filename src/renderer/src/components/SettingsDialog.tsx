@@ -587,6 +587,8 @@ function isTextEntry(target: EventTarget | null): boolean {
 }
 
 function revealSettingRow(row: HTMLElement, focus: boolean): void {
+  const fold = row.closest("details");
+  if (fold) fold.open = true;
   row.scrollIntoView({ block: "center" });
   row.classList.remove("is-flash");
   // The flash restarts only if a style flush separates the remove and the add.
@@ -594,6 +596,10 @@ function revealSettingRow(row: HTMLElement, focus: boolean): void {
   row.classList.add("is-flash");
   row.addEventListener("animationend", () => row.classList.remove("is-flash"), { once: true });
   if (!focus) return;
+  if (row.matches("button:enabled")) {
+    row.focus({ preventScroll: true });
+    return;
+  }
   row
     .querySelector<HTMLElement>(
       "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])",
@@ -1955,9 +1961,10 @@ interface PiInstallView {
  * profile) that the main process pairs and keeps in step, for Anthropic,
  * OpenAI and xAI alike; the card shows one account and one Use action.
  */
-export function AccountsSettings({ guided = false, onBusyChange }: {
+export function AccountsSettings({ guided = false, onBusyChange, children }: {
   guided?: boolean;
   onBusyChange?: (busy: boolean) => void;
+  children?: React.ReactNode;
 } = {}) {
   const [overview, setOverview] = useState<PiSubscriptionOverview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -2163,7 +2170,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
   const addAccount = (provider: PiSubscriptionProvider, label: string) => {
     beginProfileLogin(
       provider,
-      "Opening your browser to sign in to another account…",
+      "Opening your browser to sign in…",
       () => window.spark.piSubscriptions.addAccount({
         provider,
         ...(label.trim() ? { label: label.trim() } : {}),
@@ -2543,73 +2550,54 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
     </div>
   );
 
-  return (
+  // An existing local login can be used without opening a browser. Keep its
+  // offer and any failed account reads on the full management page.
+  const first = accountsReady && !!overview && !antigravity.piConnected &&
+    antigravity.account?.state !== "signed-in" &&
+    providerViews.every((view) => !view.cards.length && !view.systemOffer && !view.cliError);
+  const choosing = first && !login && !antigravity.setup && !antigravity.piSetup && !antigravity.busy;
+  const needsRuntime = choosing && !overview.runtimeInstalled;
+  const installer = overview && (
+    <PiRuntimeInstallRow
+      expectedVersion={overview.runtimeExpectedVersion}
+      runtimeError={overview.runtimeError}
+      bundledVersion={overview.runtimeSource === "bundled" ? overview.runtimeVersion ?? undefined : undefined}
+      install={install}
+      onInstall={installRuntime}
+    />
+  );
+  const switching = (
+    <Disclosure
+      open={howSwitchingOpen}
+      anchor="How switching works"
+      onToggle={() => setHowSwitchingOpen((open) => !open)}
+    >
+      How switching works
+    </Disclosure>
+  );
+  const explanation = howSwitchingOpen ? (
+    <div className="st-acct-how">
+      <p>
+        New Chat and Terminal sessions use the Active account for that agent.
+      </p>
+      <p>
+        Pi can follow Studio’s active Claude Code, Codex and Grok accounts. Gemini in Pi uses a separate Google AI Ultra connection. Changing or removing Antigravity’s login signs it out across this computer.
+      </p>
+      <p>
+        An account you add here is used by Codara, and by <code className="spark-mono">claude</code> in other terminals while "Use the Active Claude account in other terminals" is on. A row marked as your own login is the login on this computer: Codara uses it as it is and never changes it.
+      </p>
+      <dl>
+        {providerViews.map((view) => (
+          <React.Fragment key={view.descriptor.provider}>
+            <dt>{view.descriptor.label}</dt>
+            <dd>{view.detail}</dd>
+          </React.Fragment>
+        ))}
+      </dl>
+    </div>
+  ) : null;
+  const settings = (
     <>
-      <SettingsSection anchor="Accounts" plain>
-        <div className="st-acct-toolbar">
-          <Disclosure
-            open={howSwitchingOpen}
-            anchor="How switching works"
-            onToggle={() => setHowSwitchingOpen((open) => !open)}
-          >
-            How switching works
-          </Disclosure>
-          <span data-setting-anchor="Add account">
-            <AccountAddPicker providers={providerViews} actions={accountActions} />
-          </span>
-        </div>
-        {howSwitchingOpen ? (
-          <div className="st-acct-how">
-            <p>
-              New Chat and Terminal sessions use the Active account for that agent.
-            </p>
-            <p>
-              Pi can follow Studio’s active Claude Code, Codex and Grok accounts. Gemini in Pi uses a separate Google AI Ultra connection. Changing or removing Antigravity’s login signs it out across this computer.
-            </p>
-            <p>
-              An account you add here is used by Codara, and by <code className="spark-mono">claude</code> in other terminals while "Use the Active Claude account in other terminals" is on. A row marked as your own login is the login on this computer: Codara uses it as it is and never changes it.
-            </p>
-            <dl>
-              {providerViews.map((view) => (
-                <React.Fragment key={view.descriptor.provider}>
-                  <dt>{view.descriptor.label}</dt>
-                  <dd>{view.detail}</dd>
-                </React.Fragment>
-              ))}
-            </dl>
-          </div>
-        ) : null}
-        {!accountsReady ? (
-          <div className="st-loading">Loading accounts…</div>
-        ) : (
-          <AccountCards providers={providerViews} actions={accountActions} />
-        )}
-        {!overview && loading ? <RuntimeDiagnosticSkeleton /> : null}
-
-        <PiSessionAccount profiles={overview?.profiles} />
-        <TerminalAccountLeftoverNote />
-
-        {login ? (
-          <PiLoginPanel
-            login={login}
-            promptValue={promptValue}
-            onPromptValue={setPromptValue}
-            onSubmitPrompt={submitPrompt}
-            onCancel={() => {
-              if (login.status === "running") {
-                void window.spark.piSubscriptions.cancel(login.requestId === "starting" ? undefined : login.requestId);
-              } else {
-                setLogin(null);
-              }
-            }}
-          />
-        ) : null}
-
-        {error ? <InlineMessage tone="danger" role="alert">{error}</InlineMessage> : null}
-
-        {cliError ? <InlineMessage tone="danger" role="alert">{cliError}</InlineMessage> : null}
-      </SettingsSection>
-
       <PiProvidersSection />
 
       <ClaudeAccountSwitchSetting />
@@ -2642,7 +2630,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
             }
           />
         ) : null}
-        {overview?.runtimeSource === "user" ? (
+        {needsRuntime ? null : overview?.runtimeSource === "user" ? (
           <ValueRow
             title="Pi runtime"
             desc={
@@ -2663,13 +2651,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
             title="Pi runtime"
             desc="Pi sessions use the CLI installed on this computer."
           >
-            <PiRuntimeInstallRow
-              expectedVersion={overview.runtimeExpectedVersion}
-              runtimeError={overview.runtimeError}
-              bundledVersion={overview.runtimeSource === "bundled" ? overview.runtimeVersion ?? undefined : undefined}
-              install={install}
-              onInstall={installRuntime}
-            />
+            {installer}
           </SettingRow>
         ) : null}
         <SettingRow
@@ -2684,6 +2666,66 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
           }
         />
       </SettingsSection>
+      {children}
+    </>
+  );
+  return (
+    <>
+      <SettingsSection anchor="Accounts" plain>
+        {choosing && (
+          <div data-setting-anchor="Add account">
+            <AccountAddPicker providers={providerViews} actions={accountActions} inline />
+          </div>
+        )}
+        {needsRuntime && <div data-setting-anchor="Pi runtime">{installer}</div>}
+        {accountsReady && !first && (
+          <div className="st-acct-toolbar">
+            {switching}
+            <span data-setting-anchor="Add account">
+              <AccountAddPicker providers={providerViews} actions={accountActions} />
+            </span>
+          </div>
+        )}
+        {!first && explanation}
+        {!accountsReady ? (
+          <div className="st-loading">Loading accounts…</div>
+        ) : (
+          <AccountCards providers={providerViews} actions={accountActions} first={first} />
+        )}
+        {!overview && loading ? <RuntimeDiagnosticSkeleton /> : null}
+
+        {login ? (
+          <PiLoginPanel
+            login={login}
+            promptValue={promptValue}
+            onPromptValue={setPromptValue}
+            onSubmitPrompt={submitPrompt}
+            onCancel={() => {
+              if (login.status === "running") {
+                void window.spark.piSubscriptions.cancel(login.requestId === "starting" ? undefined : login.requestId);
+              } else {
+                setLogin(null);
+              }
+            }}
+          />
+        ) : null}
+
+        {error ? <InlineMessage tone="danger" role="alert">{error}</InlineMessage> : null}
+
+        {cliError ? <InlineMessage tone="danger" role="alert">{cliError}</InlineMessage> : null}
+      </SettingsSection>
+
+      <details className="st-account-settings" open={accountsReady && !first}>
+        <summary hidden={!first}>Other providers and settings</summary>
+        <div className="st-page">
+          {first && <div>{switching}{explanation}</div>}
+          <SettingsSection plain>
+            {accountsReady && <PiSessionAccount profiles={overview?.profiles} />}
+            <TerminalAccountLeftoverNote />
+          </SettingsSection>
+          {settings}
+        </div>
+      </details>
     </>
   );
 }
@@ -2890,9 +2932,7 @@ function AgentsSettings({ onClose }: { onClose: () => void }) {
     window.dispatchEvent(new CustomEvent("spark:open-capabilities", { detail: { tab: "mcp" } }));
   };
   return (
-    <>
-      <AccountsSettings />
-
+    <AccountsSettings>
       <AgentToolsSection />
 
       <LaunchArgsSection />
@@ -2924,7 +2964,7 @@ function AgentsSettings({ onClose }: { onClose: () => void }) {
           }
         />
       </SettingsSection>
-    </>
+    </AccountsSettings>
   );
 }
 
