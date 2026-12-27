@@ -58,6 +58,7 @@ test("one switch allows terminals in any workspace and keeps the saved pairs", a
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await expect(dialog).toBeVisible();
     await dialog.locator("nav").getByRole("button", { name: "Accounts", exact: true }).click();
+    await dialog.getByText("Other providers and settings", { exact: true }).click();
 
     const row = dialog.locator('[data-setting-anchor="Let agents open terminals in any workspace"]');
     const toggle = row.getByRole("switch", { name: "Let agents open terminals in any workspace" });

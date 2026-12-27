@@ -235,7 +235,7 @@ check("the Capability Center is reachable from New session, the command list and
   assert.match(commands, /\| "capabilities\.open"/);
   assert.match(commands, /id: "capabilities\.open",/);
   assert.match(app, /"capabilities\.open": \(\) => window\.dispatchEvent\(new CustomEvent\("spark:open-capabilities"\)\)/);
-  assert.match(settings, /<AgentsSettings onClose=\{onClose\} \/>/);
+  assert.match(settings, /<AgentsSettings\b[^>]*\bonClose=\{onClose\}/);
   assert.match(settings, /Open Capability Center/);
   assert.match(settings, /onClose\(\);\s*\n\s*window\.dispatchEvent\(new CustomEvent\("spark:open-capabilities", \{ detail: \{ tab: "mcp" \} \}\)\);/);
 });

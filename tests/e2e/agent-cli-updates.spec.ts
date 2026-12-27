@@ -74,6 +74,7 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       const dialog = page.getByRole("dialog", { name: "Settings" });
       await expect(dialog).toBeVisible();
       await dialog.locator("nav").getByRole("button", { name: "Accounts", exact: true }).click();
+      await dialog.getByText("Other providers and settings", { exact: true }).click();
       const section = dialog.locator('section[data-setting-anchor="Agent tools"]');
       await section.scrollIntoViewIfNeeded();
       const row = (label: string) => section.locator(`[data-setting-anchor="${label}"]`);

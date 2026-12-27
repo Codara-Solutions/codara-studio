@@ -106,11 +106,12 @@ check("every search result points at something the page renders", () => {
   for (const [, tab, title] of entries) {
     const asTitle = new RegExp(`(?:title|text|label|anchor|data-setting-anchor)="${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"|>${title}<`);
     const isTabTitle = new RegExp(`id: "${tab}", title: "${title}"`).test(registry);
-    // Provider groups anchor on their vendor label.
+    // Account tabs link to the vendor or the native Google account setting.
     const isProvider =
       tab === "agents" &&
-      /data-setting-anchor=\{descriptor\.label\}/.test(cards) &&
-      new RegExp(`vendorLabel: "${title}"`).test(families);
+      /data-setting-anchor=\{anchor\}/.test(cards) &&
+        (cards.includes(`anchor: "${title}"`) ||
+          (cards.includes("anchor: descriptor.label") && families.includes(`vendorLabel: "${title}"`)));
     // Capability Center pages are named by its tab labels.
     const isCapabilityPage = tab === "capabilities" && new RegExp(`: "${title}",`).test(index);
     // Startup flag rows are drawn from RUNTIME_ROWS.

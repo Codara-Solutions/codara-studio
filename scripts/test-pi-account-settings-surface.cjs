@@ -339,7 +339,7 @@ assert.match(card, /\{card\.active \? <ActiveBadge label="Active" \/> : null\}/)
 // Connect Studio gives Cora a grant of its own.
 assert.match(card, /case "active":\s*case "needs-reconnect":\s*return undefined;/);
 assert.match(card, /if \(status\.danger && card\.coraProfileId && state !== "system" && state !== "terminal-only"\) \{/);
-assert.match(card, /title=\{action\.title\}/);
+assert.match(card, /title=\{action\.title \?\? action\.label\}/);
 // Every row keeps the menu's slot, so the buttons end on one edge.
 assert.match(card, /<span aria-hidden className="st-acct__menu-slot" \/>/);
 // Every row action is the same secondary button; the Active badge is the
@@ -384,12 +384,12 @@ assert.doesNotMatch(app, /spark:open-native-cli-account|spark:open-native-cli-lo
 // agent, name it, sign in. Pi's flow does the rest (a browser page for
 // Anthropic and OpenAI, a device code for xAI).
 assert.match(cards, /export function AccountAddPicker\(/);
-assert.match(settings, /<AccountAddPicker providers=\{providerViews\} actions=\{accountActions\} \/>/);
+assert.match(cards, /<AccountAddPicker providers=\{providers\} current=\{current\}/);
 assert.match(cards, /const providerDisabled = \(view: AccountProviderView\) => view\.disabled \|\| view\.busy;/);
 assert.match(cards, /setSelectedProvider\(view\.descriptor\.provider\);\s*actions\.onBeginAdd\(view\.descriptor\.provider\);/);
 assert.ok(
   cards.includes(
-    "`Sign in in your browser. Codara keeps this account in its own folder and never touches ${selectedView.descriptor.systemHome}.`",
+    "`Continue in your browser. Studio keeps this sign-in separate from ${selectedView.descriptor.systemHome}.`",
   ),
 );
 // The System login offer line and the way back to it (accounts spec 5.2, 13).
@@ -398,16 +398,19 @@ assert.match(cards, />\s*Use in Codara\s*</);
 assert.match(cards, />\s*Dismiss\s*</);
 assert.match(cards, /actions\.onAddSystemAccount\(descriptor\.provider\)/);
 assert.match(cards, /actions\.onDismissSystemOffer\(descriptor\.provider\)/);
-assert.match(cards, /actions\.onUseSystemLogin\(descriptor\.provider\)/);
-assert.match(cards, /Use your \{descriptor\.cliLabel\} login/);
+assert.match(cards, /actions\.onUseSystemLogin\(current\.descriptor\.provider\)/);
+assert.match(cards, /Use your \{current\.descriptor\.cliLabel\} login/);
 assert.match(cards, /MCP servers that need a sign-in must be connected once in each Codara account\./);
 assert.match(cards, />\s*Sign in\s*<\/button>/);
 assert.match(cards, /actions\.onAdd\(selectedView\.descriptor\.provider\);/);
-assert.match(cards, /\{label\} · Studio and \{cliLabel\}/);
+assert.match(cards, /name=\{cliLabel\}/);
+assert.match(cards, /runtime === "claude" \? "Claude" : runtime === "codex" \? "ChatGPT" : label/);
+assert.match(settings, /<AccountAddPicker providers=\{providerViews\} actions=\{accountActions\} inline \/>/);
+assert.match(settings, /providerViews\.every\(\(view\) => !view\.cards\.length && !view\.systemOffer && !view\.cliError\)/);
 assert.equal(
   (cards.match(/\n\s*Add account\n/g) ?? []).length,
   1,
-  "the Accounts UI must render one global Add account trigger",
+  "the Accounts UI must render one contextual Add account trigger",
 );
 // The provider group renders the one card for every provider.
 assert.match(cards, /\{view\.cards\.map\(\(card, position\) => \(\s*<AccountCard\s+key=\{card\.key\}\s+card=\{card\}\s+descriptor=\{descriptor\}/);

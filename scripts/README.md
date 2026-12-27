@@ -822,7 +822,9 @@ search, deep links and rendering follow it, and startup never loads it),
 another Settings page, and everything not edited follows it),
 `test-account-card-keys` (an account
 card keeps its key while it gains or loses a half), `test-account-card-rejected`
-(a grant the provider refused shows Reconnect, not "Signed in"), `test-quick-commands`
+(a grant the provider refused shows Reconnect, not "Signed in"),
+`test-first-account-ui` (with no account, Accounts shows one sign-in list and
+folds the rest; a failed Google read keeps the full page), `test-quick-commands`
 (saved shell commands and agent prompts: the stored list, repository scope,
 `{branch}` and `{cwd}`, the terminal right-click choice and where a command
 goes), `test-feature-tips` (the feature tips catalog, when a tip may appear

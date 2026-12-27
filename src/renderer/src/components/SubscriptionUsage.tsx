@@ -161,6 +161,7 @@ export function UsageMeterGrid({
             </span>
             <span className="st-meter__pct">{percent}%</span>
             <span className="st-meter__reset" title={reset}>
+              {!group && (usageWindow.resetsIn || level !== "normal") && `${usageWindow.label} limit · `}
               {level !== "normal" ? (
                 <span className="st-meter__alert">
                   {usageWindow.usedPercent >= 100 ? "Limit reached" : "Almost used up"}

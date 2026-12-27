@@ -7848,13 +7848,60 @@ button.st-list__row:hover,
 .st-providers {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 12px;
+  min-width: 0;
   margin-top: 8px;
+  container-type: inline-size;
+}
+.st-provider-tabs {
+  display: flex;
+  gap: 7px;
+  margin-bottom: 4px;
+}
+.st-provider-tabs button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 1;
+  height: 43px;
+  background: var(--st-card);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: var(--st-desc);
+  cursor: pointer;
+}
+.st-provider-tabs button:hover {
+  background: var(--st-hover);
+}
+.st-provider-tabs button[aria-selected="true"] {
+  background: color-mix(in oklab, var(--accent) 10%, var(--st-card));
+  border-color: color-mix(in oklab, var(--accent) 62%, var(--st-line));
+  color: var(--ink);
+}
+.st-provider-tabs button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.st-provider-tabs span { display: flex; }
+.st-provider-tabs small {
+  position: absolute;
+  top: 2px;
+  right: 5px;
+  font-size: 11px;
+}
+.st-provider-tabs i {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
 }
 .st-provider {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 12px;
   min-width: 0;
 }
 .st-provider__head {
@@ -7864,30 +7911,14 @@ button.st-list__row:hover,
   gap: 10px;
 }
 .st-provider__title {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
   color: var(--ink);
-  font-size: 13px;
+  font-size: 16px;
   font-weight: 600;
 }
-.st-provider__mark {
-  display: inline-flex;
-}
-/* The count is a status, so it is plain text; only the action beside it
-   looks like something to press. */
 .st-provider__count {
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  padding: 0 4px 0 8px;
-  color: var(--st-faint);
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
+  color: var(--st-desc);
+  font-size: 12px;
 }
-/* "Use your Codex login" is an outline capsule: an icon and ink words in a
-   hairline ring, so it reads as a button beside the plain-text count, and a
-   soft fill under the pointer. */
 .st-provider__head .spark-btn.st-btn-quiet {
   gap: 6px;
   height: 24px;
@@ -7905,43 +7936,48 @@ button.st-list__row:hover,
   background: color-mix(in oklab, var(--ink) 6%, transparent);
   color: var(--ink);
 }
-/* Each account is a card on one shared edge: the cards span the column, so
-   every row's last control still ends on the same line as Add account. The
-   Active card is marked twice and no more: a tinted hairline, and the Active
-   pill where the other cards offer Switch. */
-.st-acct-list.st-list {
-  gap: 8px;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-}
 .st-acct {
-  position: relative;
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  padding: 14px 14px 14px 16px;
-  border: 1px solid var(--st-line);
-  border-radius: 12px;
-  /* The card fill, itself mixed into the pane's own fill rather than over
-     transparency: the card is solid even inside the glass Settings face. */
-  background: var(--st-card, color-mix(in oklab, var(--ink) 3.2%, var(--st-surface, var(--panel))));
+  gap: 10px;
+  padding: 14px 12px 14px 16px;
+  background: var(--st-card, var(--st-surface));
+}
+.st-acct + .st-acct {
+  border-top: 1px solid var(--st-line);
 }
 .st-acct.is-active {
-  border-color: color-mix(in oklch, var(--accent) 48%, transparent);
-  background: color-mix(in oklab, var(--accent) 4%, var(--st-card, color-mix(in oklab, var(--ink) 3.2%, var(--st-surface, var(--panel)))));
+  padding-block: 18px;
+  background: var(--st-card, var(--st-surface));
 }
 .st-acct-list > .st-acct-empty {
-  padding: 14px 14px 14px 16px;
-  border: 1px dashed var(--st-line-strong);
-  border-radius: 12px;
+  padding: 14px 16px;
 }
-/* An account card keeps its own corners: the list's first and last child
-   rounding is for rows on one fill. */
-.st-acct-list > .st-acct,
-.st-acct-list > .st-acct-empty {
-  border-radius: 12px;
+.st-acct__usage {
+  margin-left: -42px;
+}
+.st-acct__usage .st-usage {
+  border-top: 0;
+}
+.st-acct__usage .st-meter.is-normal .st-meter__fill {
+  background: var(--accent);
+  border-radius: 99px;
+}
+.st-provider:not(.st-agy) .st-meters {
+  grid-template-columns: 5.5em minmax(24px, 1fr) 3em;
+}
+.st-provider:not(.st-agy) .st-meter__reset {
+  order: 1;
+  grid-column: 1 / -1;
+  white-space: normal;
+}
+.st-meter__reset:empty {
+  display: none;
+}
+@container (max-width: 540px) {
+  .st-providers :is(.st-acct__head, .st-acct__name-line, .st-acct-empty, .st-acct-system-line, .st-acct-toolbar) {
+    flex-wrap: wrap;
+  }
 }
 .st-acct__avatar,
 .st-acct-empty__mark {
@@ -8074,6 +8110,20 @@ button.st-list__row:hover,
 /* Sign-in states read as one quiet line under the email: a dot and a word
    or two each, so a healthy account is not three green sentences. Only a
    problem keeps a sentence and a stronger voice. */
+.st-acct .st-acct-active {
+  padding: 0 4px;
+  border: none;
+  background: none;
+  font-weight: 500;
+}
+.st-acct .st-acct-active svg { display: none; }
+.st-acct .st-acct-active::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
 .st-acct__status {
   display: flex;
   flex-wrap: wrap;
@@ -8217,6 +8267,37 @@ button.st-list__row:hover,
   font-family: var(--font-sans);
   font-variant-numeric: normal;
 }
+.st-acct-picker.is-inline {
+  width: 100%;
+  padding: 0;
+  gap: 14px;
+}
+.st-acct-picker.is-inline .st-acct-picker__title {
+  font-size: 17px;
+}
+.st-acct-picker.is-inline .st-acct-picker__sub {
+  font-size: 13px;
+}
+.st-first-google:has(.st-agy:only-child:empty) {
+  display: none;
+}
+.st-account-settings > summary {
+  width: fit-content;
+  font-size: 12.5px;
+  color: var(--st-desc);
+  cursor: pointer;
+  border-radius: 4px;
+}
+.st-account-settings > summary:hover {
+  color: var(--ink);
+}
+.st-account-settings > summary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.st-account-settings[open] > summary {
+  margin-bottom: 16px;
+}
 .st-acct-picker__head {
   display: flex;
   align-items: flex-start;
@@ -8243,26 +8324,42 @@ button.st-list__row:hover,
 .st-acct-picker__list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  background: var(--st-card);
+  border-radius: 12px;
+  overflow: hidden;
 }
 .spark-menu-item.st-acct-picker__option {
   gap: 10px;
-  padding: 8px;
+  border-radius: 0;
+  min-height: 44px;
+  padding: 8px 12px;
+}
+.st-acct-picker.is-inline .st-acct-picker__option {
+  min-height: 48px;
+  padding: 10px 16px;
+}
+.st-acct-picker__option + .st-acct-picker__option {
+  border-top: 1px solid var(--st-line);
+}
+.st-acct-picker__option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: var(--st-selected);
 }
 .st-acct-picker__mark {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
+  width: 24px;
+  height: 24px;
 }
 .st-acct-picker__option-text {
   display: flex;
   flex: 1 1 auto;
-  flex-direction: column;
-  gap: 2px;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
   min-width: 0;
 }
 .st-acct-picker__option-name {
@@ -8272,7 +8369,7 @@ button.st-list__row:hover,
 }
 .st-acct-picker__option-sub {
   color: var(--st-desc);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .st-acct-picker__form {
   display: flex;
