@@ -442,14 +442,17 @@ from a sleep it could not prevent (a closed lid, a critical battery), Codara
 takes the hold again.
 
 **Keep the screen on** (off by default), in the popover and in Settings,
-adds the screen to that hold. While Codara holds the computer awake, the
-screen stays on and does not lock by itself; you can still lock it or close
-the lid, and a lock rule set by your organization may still apply. It never
-holds anything alone: with While agents work the screen can turn off again
-once the last agent finishes, and with Off it does nothing. Codara asks for it
-with a second `powerSaveBlocker` (`prevent-display-sleep`) on top of the first, so
-if the system refuses it the computer still stays awake and the popover and
-Settings say the screen is not held. A lit screen uses more power.
+asks the system to keep the display on while Keep awake is active. This uses
+more power and may prevent automatic locking. Lock the computer before
+stepping away, even if you close the lid. With **While agents work**, the
+display request ends when the last agent finishes. **Off** releases both
+requests.
+
+[Electron](https://www.electronjs.org/docs/latest/api/power-save-blocker)
+gives `prevent-display-sleep` priority while it is active. The original
+`prevent-app-suspension` request stays registered. Studio shows an error if
+Electron rejects the display request. Power and lock policies still depend
+on the operating system.
 
 **Keep awake with the lid closed** (off by default) appears only on a Linux
 laptop running systemd, the one place a closed lid can be held without admin

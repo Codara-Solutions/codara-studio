@@ -186,7 +186,7 @@ export function keepAwakeIndicatorLabel(status: KeepAwakeStatus | null): string 
 export const KEEP_AWAKE_DISPLAY_NOTE = "The screen can still turn off and lock.";
 
 export const KEEP_AWAKE_SCREEN_ON_NOTE =
-  "While Codara keeps this computer awake, the screen stays on and does not lock by itself. You can still lock it or close the lid.";
+  "Keeping the screen on may prevent automatic locking. Lock the computer before stepping away, even if you close the lid.";
 
 /** What happens to the screen under this status. A refused hold promises nothing. */
 export function keepAwakeDisplayNote(screen: KeepAwakeScreenStatus | null | undefined): string {
@@ -198,10 +198,10 @@ export function keepAwakeDisplayNote(screen: KeepAwakeScreenStatus | null | unde
  * the note it replaces, or the popover moves under the pointer on a click.
  */
 export function keepAwakeScreenNow(screen: KeepAwakeScreenStatus): string {
-  return screen.active ? "The screen stays on and unlocked." : KEEP_AWAKE_DISPLAY_NOTE;
+  return screen.active ? "Lock manually before stepping away." : KEEP_AWAKE_DISPLAY_NOTE;
 }
 
-export const KEEP_AWAKE_SCREEN_HINT = "Only while Codara keeps this computer awake. Uses more power.";
+export const KEEP_AWAKE_SCREEN_HINT = "May prevent automatic locking. Uses more power.";
 
 /** The screen row's hint for this status: the failure first, when there is one. */
 export function keepAwakeScreenHint(screen: KeepAwakeScreenStatus): string {

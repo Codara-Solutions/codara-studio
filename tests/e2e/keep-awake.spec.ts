@@ -228,7 +228,7 @@ test("the screen stays on only when asked, and only while the computer is held a
     const note = popover.locator(".keep-awake-popover__note");
     const offNote = "The screen can still turn off and lock.";
     const onNote =
-      "While Codara keeps this computer awake, the screen stays on and does not lock by itself. You can still lock it or close the lid.";
+      "Keeping the screen on may prevent automatic locking. Lock the computer before stepping away, even if you close the lid.";
     await expect(screenSwitch).toHaveAttribute("aria-checked", "false");
     await expect(note).toHaveText(offNote);
     const height = (await popover.boundingBox())?.height;
@@ -236,7 +236,7 @@ test("the screen stays on only when asked, and only while the computer is held a
     await screenSwitch.focus();
     await page.keyboard.press("Space");
     await expect(screenSwitch).toHaveAttribute("aria-checked", "true");
-    await expect(note).toHaveText("The screen stays on and unlocked.");
+    await expect(note).toHaveText("Lock manually before stepping away.");
     expect((await popover.boundingBox())?.height, "a click does not move the popover").toBe(height);
     await expect.poll(async () => (await probe(app!)).screen.active).toBe(true);
     await expect.poll(async () => (await savedPreferences(fixture.codaraHome)).keepAwakeScreenOn).toBe(true);

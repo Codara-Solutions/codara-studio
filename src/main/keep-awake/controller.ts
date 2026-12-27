@@ -16,9 +16,8 @@ import {
 // Invariants:
 //   - at most one blocker id of each kind is ever held; a release always
 //     clears it, even when the OS throws;
-//   - the screen hold is taken on top of the awake hold, never instead of it:
-//     switching it on or off, or the OS refusing it, leaves the computer held
-//     throughout;
+//   - the awake request stays registered while the screen request takes
+//     precedence. Only the OS knows whether it can honor the request.
 //   - after dispose() nothing is ever acquired again, whatever calls refresh;
 //   - the lid hold is only taken while the blocker decision is "hold" and the
 //     user opted in, and never on a low battery: the lock blocks the
