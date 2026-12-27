@@ -9,6 +9,7 @@
 
 import {
   closeAgentTerminal,
+  closeStudioTerminalPane,
   createAgentTerminal,
   forgetExternalTerminalSize,
   listDeliverablePanes,
@@ -22,8 +23,10 @@ import { tabLinkBridge } from "../../tabs/tabLinkBridge";
 import { editorOpenBridge } from "../../tabs/editorOpenBridge";
 import { previewTabOpener } from "../Preview/registry";
 import { sanitizeTerminalAgentOwner } from "@shared/agent-terminal-owner";
+import { isSafeSessionId } from "@shared/session-search";
 import { parseTabLink } from "@shared/tab-links";
 import type { TerminalLeafOrigin } from "../../tabs/types";
+import type { ResumedSession } from "../../workers/session-resume";
 
 interface BridgeRequest {
   reqId: string;
@@ -109,6 +112,8 @@ async function dispatch(req: BridgeRequest): Promise<unknown> {
       return create(req.params);
     case "destroy":
       return destroy(req.params);
+    case "closePane":
+      return closePane(req.params);
     case "resize":
       return resize(req.params);
     case "overlay":
@@ -149,6 +154,7 @@ async function create(params: Record<string, unknown>): Promise<unknown> {
   const groupName = readString(params, "group");
   const openedBy = readString(params, "openedBy");
   const agentOwner = sanitizeTerminalAgentOwner(params.agentOwner);
+  const resume = readResume(params.resume);
   return createAgentTerminal({
     cwd: cwd ?? undefined,
     command: command ?? undefined,
@@ -163,6 +169,7 @@ async function create(params: Record<string, unknown>): Promise<unknown> {
     ...(openedBy ? { openedBy: openedBy.slice(0, 200) } : {}),
     ...(params.delegated === true ? { delegated: true } : {}),
     ...(agentOwner ? { agentOwner } : {}),
+    ...(resume ? { resume } : {}),
   });
 }
 
@@ -257,6 +264,13 @@ async function destroy(params: Record<string, unknown>): Promise<unknown> {
   return { ok: true };
 }
 
+async function closePane(params: Record<string, unknown>): Promise<unknown> {
+  const paneId = String(params.paneId);
+  const result = closeStudioTerminalPane({ workspaceId: String(params.workspaceId), paneId, force: params.force === true });
+  if (result.closed) forgetExternalTerminalSize(paneId);
+  return result;
+}
+
 async function resize(params: Record<string, unknown>): Promise<unknown> {
   const paneId = readString(params, "paneId");
   const cols = readDimension(params.cols);
@@ -273,6 +287,21 @@ function readString(params: Record<string, unknown>, key: string): string | null
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+const RESUMABLE_RUNTIMES: ReadonlySet<unknown> = new Set<ResumedSession["runtime"]>([
+  "claude", "codex", "grok", "pi", "omp", "antigravity",
+]);
+
+// Throws on a malformed value: launching without it would skip the check that
+// no pane has the session open.
+function readResume(value: unknown): ResumedSession | null {
+  if (value === undefined) return null;
+  const { runtime, sessionId } = (value ?? {}) as Record<string, unknown>;
+  if (!RESUMABLE_RUNTIMES.has(runtime) || typeof sessionId !== "string" || !isSafeSessionId(sessionId)) {
+    throw new Error("create got an invalid session to resume");
+  }
+  return { runtime: runtime as ResumedSession["runtime"], sessionId };
 }
 
 function readPhoneOrigin(value: unknown): TerminalLeafOrigin | null {
