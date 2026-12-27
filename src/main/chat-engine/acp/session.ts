@@ -40,6 +40,8 @@ interface Turn {
   quiet?: NodeJS.Timeout;
 }
 
+/** What a stopped turn may still say: its reply, and until when unnamed text counts as part of it. */
+interface Stopped { turnId: string; reply?: string; block: Block | null; until: number }
 interface ToolState { itemId: string; tool: AcpTool; item: ToolItem | null; status: ToolItem["status"]; declined: boolean }
 interface Ask { respond(response: ChatResponse): void; cancel(): void }
 interface Block { id: string; type: "assistant" | "reasoning"; messageId?: string; text: string; at: number }
@@ -83,6 +85,11 @@ export abstract class AcpSession implements ChatDriverSession {
   private models: ChatModel[] = [];
   private usage: ChatUsage = {};
   private turn: Turn | null = null;
+  private stopped: Stopped | null = null;
+  /** The agent's name for the reply it writes, when it has one. */
+  private reply: string | undefined;
+  /** What the user wrote with a decision, for when the turn could not take it. */
+  private followUp: string | null = null;
   private handover: { accept(): void } | null = null;
   private block: Block | null = null;
   private blocks = 0;
@@ -106,6 +113,9 @@ export abstract class AcpSession implements ChatDriverSession {
   /** What to do when the agent has no usable sign-in. */
   protected abstract readonly signIn: string;
   protected abstract command(): Promise<AgentCommand>;
+  abstract steer(input: ChatInput, clientId: string): Promise<void>;
+  /** The turn goes on after a refusal, so what the user wrote with it can join. */
+  protected readonly goesOnWhenRefused: boolean = true;
   /** Read after setup, and again when the session's options change. */
   protected abstract features(): ChatCapabilities;
 
@@ -404,7 +414,10 @@ export abstract class AcpSession implements ChatDriverSession {
   private beginTurn(turn: Turn): Turn {
     this.closeBlock();
     this.turn = turn;
+    this.stopped = null;
+    this.reply = undefined;
     this.tools.clear();
+    this.earlyEnds.clear();
     this.context.emit({ type: "turn-started", turnId: turn.id, at: Date.now() });
     return turn;
   }
@@ -442,17 +455,21 @@ export abstract class AcpSession implements ChatDriverSession {
     if (!turn) return;
     clearTimeout(turn.quiet);
     const status = turn.stopping ? "stopped" : outcome;
+    if (status === "stopped") this.stopped = { turnId: turn.id, reply: this.reply, block: this.block, until: Date.now() + WAKE_QUIET_MS };
     this.closeBlock();
     this.cancelAsks();
     for (const [id, state] of this.tools) {
       if (state.status !== "running") continue;
-      if (state.item?.background && status === "done") this.leftRunning.set(id, state.item);
+      if (state.item?.background && status === "done") this.leaveRunning(id, state.item);
       else this.finishTool(state, status === "done" ? "done" : "stopped");
     }
     if (turn.compacting) this.compactItem(status === "done" ? "done" : "error");
     this.turn = null;
     this.context.emit({ type: "turn-ended", turnId: turn.id, status });
     for (const done of this.turnWaiters.splice(0)) done();
+    const note = this.followUp;
+    this.followUp = null;
+    if (note) this.sendNote(note, turn.stopping);
   }
 
   /** For work the agent began by itself, such as after a background command ended. */
@@ -542,9 +559,9 @@ export abstract class AcpSession implements ChatDriverSession {
         if (this.replaying) this.replayUser(update, at);
         return;
       case "agent_message_chunk":
-        return this.say("assistant", update, at);
+        return this.say("assistant", update, at, filled(meta.promptId));
       case "agent_thought_chunk":
-        return this.say("reasoning", update, at);
+        return this.say("reasoning", update, at, filled(meta.promptId));
       case "tool_call":
       case "tool_call_update":
         return this.toolUpdate(update, at);
@@ -660,14 +677,30 @@ export abstract class AcpSession implements ChatDriverSession {
     return this.users.findIndex((user, index) => index > own && !user.steered);
   }
 
-  private say(type: Block["type"], update: Json, at: number): void {
+  /** Agents name the prompt or the message a piece of text belongs to, or neither. */
+  private isLate({ reply, until }: Stopped, named: string | undefined): boolean {
+    return named && reply ? named === reply : !this.handover && Date.now() < until;
+  }
+
+  /** The rest of a stopped reply goes where the reply is, and begins nothing. */
+  private sayLate(stopped: Stopped, type: Block["type"], said: string, at: number): void {
+    if (stopped.block?.type !== type) stopped.block = { id: this.nextBlockId(), type, text: "", at };
+    const { block } = stopped;
+    block.text += said;
+    this.emitItem({ id: block.id, type, turnId: stopped.turnId, at: block.at, text: block.text, streaming: false });
+  }
+
+  private say(type: Block["type"], update: Json, at: number, promptId?: string): void {
     const content = record(update.content);
     const said = text(content.text) ?? (content.type === "resource_link" && filled(content.uri) ? `[${filled(content.name) ?? content.uri}](${content.uri})` : "");
     if (!said) return;
+    const messageId = filled(update.messageId);
+    const problem = type === "assistant" ? this.saidError(said) : null;
+    if (this.stopped && this.isLate(this.stopped, promptId ?? messageId)) return problem ? undefined : this.sayLate(this.stopped, type, said, at);
     this.handover?.accept();
     this.wake();
+    this.reply = promptId ?? messageId;
     this.replayedUser = null;
-    const problem = type === "assistant" ? this.saidError(said) : null;
     if (problem) {
       this.closeBlock();
       // Known to be the end only when the prompt is answered: the agent may retry.
@@ -676,7 +709,6 @@ export abstract class AcpSession implements ChatDriverSession {
       return;
     }
     if (this.turn) this.turn.error = undefined;
-    const messageId = filled(update.messageId);
     if (messageId && this.users.length) this.users[this.users.length - 1].replyId = messageId;
     if (this.block && (this.block.type !== type || (messageId && this.block.messageId && this.block.messageId !== messageId))) this.closeBlock();
     if (this.block) {
@@ -737,7 +769,7 @@ export abstract class AcpSession implements ChatDriverSession {
     if (Array.isArray(update.content)) tool.content = records(update.content);
     if (Array.isArray(update.locations)) tool.locations = records(update.locations);
     const status = update.status === "completed" ? "done" as const
-      : update.status === "failed" ? (state.declined ? "declined" as const : "error" as const) : null;
+      : update.status === "failed" ? (state.declined ? "declined" as const : this.turn?.stopping || state.status === "stopped" ? "stopped" as const : "error" as const) : null;
     if (status) return this.finishTool(state, status, at);
     this.showTool(state, at);
   }
@@ -781,7 +813,7 @@ export abstract class AcpSession implements ChatDriverSession {
       ...shown, ...(background ? { status: "running" } : { status, background: undefined, endedAt: at }),
     };
     this.emitItem(state.item);
-    if (background) this.leftRunning.set(state.tool.id, state.item);
+    if (background) this.leaveRunning(state.tool.id, state.item);
     state.tool.content = [];
     state.tool.output = undefined;
   }
@@ -789,6 +821,16 @@ export abstract class AcpSession implements ChatDriverSession {
   private readonly settledCalls = new Set<string>();
   /** Commands that outlive their tool call, by that call's id. */
   private readonly leftRunning = new Map<string, ToolItem>();
+  /** Ends that were told before the call itself had returned. */
+  private readonly earlyEnds = new Map<string, { status: "done" | "error" | "stopped"; exitCode?: number }>();
+
+  private leaveRunning(call: string, item: ToolItem): void {
+    this.leftRunning.set(call, item);
+    const early = this.earlyEnds.get(call);
+    this.earlyEnds.delete(call);
+    if (early) this.leftRunningEnded(call, early.status, early.exitCode);
+  }
+
   /** The calls behind these rows, or behind all of them, that still run. */
   protected callsToStop(itemIds?: string[]): string[] {
     const calls = [...this.leftRunning].filter(([, item]) => !itemIds || itemIds.includes(item.id)).map(([call]) => call);
@@ -802,7 +844,12 @@ export abstract class AcpSession implements ChatDriverSession {
 
   protected leftRunningEnded(toolCallId: string, status: "done" | "error" | "stopped", exitCode?: number): void {
     const item = this.leftRunning.get(toolCallId);
-    if (!item) return;
+    if (!item) {
+      if (this.tools.get(toolCallId)?.status === "running") this.earlyEnds.set(toolCallId, { status, exitCode });
+      return;
+    }
+    // The agent may go on because of this, so what it says next is new.
+    if (this.stopped) this.stopped.until = 0;
     this.leftRunning.delete(toolCallId);
     this.settledCalls.add(toolCallId);
     this.emitItem({ ...item, status, background: undefined, endedAt: Date.now(), ...(exitCode === undefined ? {} : { exitCode }) });
@@ -845,6 +892,31 @@ export abstract class AcpSession implements ChatDriverSession {
     const ask = this.asks.get(requestId);
     if (!ask) throw new Error("This was already answered.");
     ask.respond(response);
+    const note = response.type === "approval" ? response.message?.trim() : "";
+    // ACP takes no words with a decision, so they follow as a message. The decision itself is made.
+    if (note) void this.passOn(note);
+  }
+
+  private async passOn(note: string): Promise<void> {
+    const later = () => { this.followUp = this.followUp ? `${this.followUp}\n\n${note}` : note; };
+    if (!this.turn) return this.sendNote(note);
+    if (!this.goesOnWhenRefused) return later();
+    try {
+      await this.steer({ text: note }, randomUUID());
+    } catch (error) {
+      if (error instanceof AcpUnansweredError || error instanceof DeliveryUncertainError) this.noteLost(note);
+      else if (this.turn) later();
+      else this.sendNote(note);
+    }
+  }
+
+  private sendNote(note: string, stopped = false): void {
+    if (stopped || !this.client.process.running) return this.noteLost(note);
+    void this.send({ text: note }, randomUUID()).catch(() => this.noteLost(note));
+  }
+
+  private noteLost(note: string): void {
+    this.notice("warning", `${this.name} did not get your note: ${note}`);
   }
 
   private cancelAsks(): void {

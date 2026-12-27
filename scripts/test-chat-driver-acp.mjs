@@ -134,6 +134,40 @@ async function common(style) {
   assert.deepEqual(heard().find((message) => message.cancelled).cancelled, { outcome: { outcome: "cancelled" } });
   await chat.session.stop();
 
+  // A command that Stop ended reads as stopped, told before the turn's end or after it. One that had failed stays failed.
+  turn = await chat.send("failstop");
+  await until(() => last(chat, "tool").title === "after", "the commands");
+  await chat.session.stop();
+  assert.equal(await turn.ended(), "stopped");
+  await until(() => chat.snapshot.title === "all told", "the last report");
+  assert.deepEqual(chat.of("tool").slice(-3).map(({ title, status }) => [title, status]), [["broken", "error"], ["before", "stopped"], ["after", "stopped"]]);
+
+  // The rest of a stopped reply joins it and begins no turn; a reply of its own does.
+  for (const words of ["tail", "tailnamed"]) {
+    turn = await chat.send(words);
+    await until(() => last(chat, "assistant").text === "working", "the reply");
+    await chat.session.stop();
+    const { turnId } = last(chat, "user");
+    await until(() => chat.of("assistant").some((item) => item.turnId === turnId && item.text === "working tail" && !item.streaming), "the rest of it");
+    const begun = () => chat.events.filter((event) => event.type === "turn-started").length;
+    if (words === "tail") assert.deepEqual([chat.snapshot.turnId, begun()], [null, chat.ends().length]);
+    else {
+      await until(() => last(chat, "assistant").text === "news", "the next reply");
+      assert.equal(last(chat, "assistant").turnId, chat.snapshot.turnId);
+      await chat.session.stop();
+    }
+  }
+
+  // What the user writes with a refusal reaches the agent, once.
+  const told = () => heard().filter((message) => message.method && JSON.stringify(message.params).includes("steer clear"));
+  turn = await chat.send("declined");
+  request = await chat.request("approval");
+  await chat.session.respond(request.id, { type: "approval", optionId: "no", message: "steer clear of it" });
+  await turn.ended();
+  await until(() => last(chat, "user").text === "steer clear of it" && told().length && !chat.snapshot.turnId, "the note");
+  assert.deepEqual(told().map(({ method }) => method), [style === "omp" ? "_session/steering" : "session/prompt"]);
+  assert.equal(last(chat, "user").steered, style === "grok" ? undefined : true);
+
   // The agent goes on by itself after its turn, as when a background job ends.
   await chat.run("wake");
   const turns = chat.ends().length;
@@ -257,11 +291,18 @@ async function grok() {
   assert.deepEqual([last(chat, "tool").status, chat.session.background()], ["stopped", []]);
   // Its own report of that end arrives during the next turn.
   const rows = chat.of("tool").length;
-  const slow = await chat.send("slow");
-  await pause(60);
+  await chat.run("report");
+  assert.deepEqual([last(chat, "assistant").text, chat.of("tool").length, last(chat, "tool").status], ["reported", rows, "stopped"]);
+
+  await chat.run("quick");
+  assert.deepEqual([last(chat, "tool").title, last(chat, "tool").status, last(chat, "tool").exitCode, chat.session.background()], ["quick", "done", 0, []]);
+
+  turn = await chat.send("stopserve");
+  await until(() => chat.session.background().length, "the background command");
+  const before = chat.ends().length;
   await chat.session.stop();
-  await slow.ended();
-  assert.deepEqual([chat.of("tool").length, last(chat, "tool").status], [rows, "stopped"]);
+  await until(() => chat.ends().length === before + 2, "the turn its end begins");
+  assert.deepEqual([chat.ends().slice(before), last(chat, "assistant").text], [["stopped", "done"], "built"]);
   await chat.session.compact();
   assert.deepEqual([last(chat, "compact").tokensBefore, last(chat, "compact").tokensAfter], [900, 80]);
 
