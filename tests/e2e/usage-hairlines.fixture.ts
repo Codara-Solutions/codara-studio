@@ -350,7 +350,16 @@ export async function launchUsageHairlinesApp(
       data: { fine: data("fine", now), busy: data("busy", now) },
     },
   );
-  // The renderer read before the stubs existed; a reload reads them fresh.
+  // The first renderer can request quotas while the stubs are being installed.
+  // Count reads from the reloaded document only, keeping all action records.
+  const win = await app.browserWindow(page);
+  await win.evaluate((window) => {
+    window.webContents.once("did-navigate", () => {
+      const store = (globalThis as FixtureGlobal).usageHairlinesFixture;
+      store.requests = store.requests.filter((request) => request.channel !== "antigravity");
+    });
+  });
+  await win.dispose();
   await page.reload();
   await page.waitForLoadState("domcontentloaded");
   return {
