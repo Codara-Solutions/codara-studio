@@ -154,6 +154,7 @@ import {
   openPathsFromArgv,
   openPathsFromLockData,
   queueOpenPaths,
+  relaunchWithPendingPaths,
   takeLateOpenPaths,
 } from "./open-with";
 
@@ -365,7 +366,7 @@ void lockHandoff?.then(async (owned) => {
     latePaths = await takeLateOpenPaths(lateOpenPathsWaitMs);
   }
   app.releaseSingleInstanceLock();
-  app.relaunch({ args: [...process.argv.slice(1), ...latePaths] });
+  app.relaunch({ args: relaunchWithPendingPaths(process.argv.slice(1), latePaths) });
   exitWithReason("the running instance handed the single-instance lock over: relaunching as a fresh launch");
 });
 if (process.env.SPARK_ALLOW_MULTI !== "1") {
@@ -701,7 +702,7 @@ function onBootFailure(reason: string): void {
   // Reloads aren't fixing it. Automate the user's manual remedy.
   if (app.isPackaged && !process.argv.includes(RELAUNCHED_FLAG)) {
     logMain("boot", "escalating to full app relaunch");
-    app.relaunch({ args: [...process.argv.slice(1), RELAUNCHED_FLAG] });
+    app.relaunch({ args: relaunchWithPendingPaths([...process.argv.slice(1), RELAUNCHED_FLAG]) });
     // Skip quit-path cleanup semantics on purpose: nothing useful is running.
     exitWithReason("the renderer kept failing to boot: relaunching the app");
     return;

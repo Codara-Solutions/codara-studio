@@ -26,6 +26,13 @@ const pending: string[] = [];
 // again and again, and each try carries its files to whoever holds it now.
 const seenLaunches = new Set<string>();
 
+// More files can arrive while a takeover waits for the old process to exit.
+// Collect them synchronously with the relaunch, preserving any Electron flags.
+export function relaunchWithPendingPaths(argv: readonly string[], collected: readonly string[] = []): string[] {
+  const paths = new Set([...collected, ...pending.splice(0)]);
+  return [...argv, ...[...paths].filter((file) => path.isAbsolute(file) && !argv.includes(file))];
+}
+
 export function queueOpenPaths(paths: readonly string[], launchId: string | null = null): void {
   if (paths.length === 0) return;
   if (launchId) {

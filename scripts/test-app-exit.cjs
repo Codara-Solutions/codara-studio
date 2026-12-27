@@ -342,7 +342,8 @@ async function main() {
   // Finder's files reach a macOS launch as events, after its lock request.
   const lost = handoff.slice(handoff.indexOf("if (!owned) {"), handoff.indexOf("} else {"));
   check("a launch that lost the lock sends on files that came as events before it exits", lost.indexOf("await takeLateOpenPaths(lateOpenPathsWaitMs)") !== -1 && lost.indexOf("await takeLateOpenPaths(") < lost.indexOf("await forwardOpenPaths(latePaths,") && lost.indexOf("await forwardOpenPaths(latePaths,") < lost.indexOf("exitWithReason("));
-  check("and one that starts over passes them to its fresh launch", /latePaths = await takeLateOpenPaths\(lateOpenPathsWaitMs\);\s*\}\s*app\.releaseSingleInstanceLock\(\);\s*app\.relaunch\(\{ args: \[\.\.\.process\.argv\.slice\(1\), \.\.\.latePaths\] \}\);/.test(handoff));
+  check("and one that starts over passes them to its fresh launch", /latePaths = await takeLateOpenPaths\(lateOpenPathsWaitMs\);\s*\}\s*app\.releaseSingleInstanceLock\(\);\s*app\.relaunch\(\{ args: relaunchWithPendingPaths\(process\.argv\.slice\(1\), latePaths\) \}\);/.test(handoff));
+  check("boot recovery carries pending files", index.includes("app.relaunch({ args: relaunchWithPendingPaths([...process.argv.slice(1), RELAUNCHED_FLAG]) })"));
   check("a launch before ready (a macOS relaunch wait) never opens the window", /function showMainWindow\(\): void \{[^}]*if \(!app\.isReady\(\)\) return;/.test(index));
   check("the lock carries the hand-off nonce", /const lockData = \{ codaraHandoff: handoffNonce,/.test(index) && (index.match(/app\.requestSingleInstanceLock\((?:lockData|\{ \.\.\.data \})\)/g) ?? []).length === (index.match(/app\.requestSingleInstanceLock\(/g) ?? []).length);
   check("SPARK_ALLOW_MULTI still skips the lock and the hand-off", /process\.env\.SPARK_ALLOW_MULTI === "1" \|\|\s*app\.requestSingleInstanceLock/.test(index) && /if \(process\.env\.SPARK_ALLOW_MULTI !== "1"\) \{\s*app\.on\("second-instance"/.test(index));

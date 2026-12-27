@@ -233,6 +233,14 @@ async function main() {
     assert.equal(await mod.forwardOpenPaths([], { requestLock: () => assert.fail("must not ask"), readAnswer: () => null }), false);
   });
 
+  await test("relaunch keeps files received during takeover or failed boot, without repeating arguments", () => {
+    mod.queueOpenPaths([notes, report, "--some-flag"]);
+    assert.deepEqual(mod.relaunchWithPendingPaths(["--existing"], [report]), ["--existing", report, notes]);
+    assert.deepEqual(mod.relaunchWithPendingPaths([]), []);
+    mod.queueOpenPaths([report, notes]);
+    assert.deepEqual(mod.relaunchWithPendingPaths([report, "--relaunch"]), [report, "--relaunch", notes]);
+  });
+
   await test("files outlive a holder that quits while they are forwarded", async () => {
     let asked = 0;
     let forwardedNonce, waitedFor;
