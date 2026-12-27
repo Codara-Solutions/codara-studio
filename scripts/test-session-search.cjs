@@ -891,6 +891,7 @@ async function antigravityTests(m, work) {
     });
     assert.ok(asked.length > 0 && asked.every((sql) => !/raw_summary|\*/.test(sql)), "raw_summary is never selected");
     assert.deepEqual(search("", { scopeKeys: ["/work/agy"] }).map((hit) => hit.sessionId), [ids.heron]);
+    assert.equal(index.session(`antigravity:${ids.heron}`).cwd, "/work/agy");
     assert.equal(index.preview(`antigravity:${ids.heron}`, 6, 1500).messages[0].text, "We moved the heron cache behind one lock");
     assert.deepEqual([bytes(dbPath), bytes(`${dbPath}-wal`)], before, "agy's database and its WAL are unchanged");
     assert.equal((await index.sync([root], agents, noPause)).filesRead, 0, "an unchanged row is not read again");
@@ -902,6 +903,17 @@ async function antigravityTests(m, work) {
     await index.sync([root], agents, noPause);
     assert.equal(search("heron")[0].title, "Heron cache, part two");
     assert.deepEqual(search("kestrel"), []);
+  });
+
+  await check("Antigravity: a folder search admits conversations agy recorded no folder for only when asked", async () => {
+    const loose = uuid();
+    row(loose, "Loose notes", "", "2026-01-01T08:00:00Z", "");
+    await index.sync([root], agents, noPause);
+    const inFolder = (extra) => search("", { scopeKeys: ["/work/agy"], ...extra }).map((hit) => hit.sessionId).sort();
+    assert.deepEqual(inFolder(), [ids.heron]);
+    assert.deepEqual(inFolder({ includeUnboundAntigravity: true }), [ids.heron, loose].sort());
+    cli.prepare("DELETE FROM conversation_summaries WHERE conversation_id = ?").run(loose);
+    await index.sync([root], agents, noPause);
   });
   cli.close();
 

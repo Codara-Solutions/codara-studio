@@ -829,10 +829,135 @@ async function main() {
       );
     }
 
+    // 8b. preview.open and preview.close controller + RPC checks
+    {
+      const openOps = [];
+      const closeOps = [];
+      const { ctrl } = makeController({
+        deps: {
+          requestPreviewOp: async (op, params) => {
+            if (op === "navigate") {
+              openOps.push(params);
+              return { tabId: "tab-new", url: params.url, title: "https://alice:secret@localhost:3000/home", loading: false };
+            }
+            if (op === "list") {
+              return {
+                tabs: [
+                  { id: "tab-1", workspaceId: "ws-1", title: "App", url: "https://localhost:3000/app" },
+                  { id: "tab-other", workspaceId: "ws-2", title: "Other", url: "https://localhost:3001/" },
+                  { id: "tab-file", workspaceId: "ws-1", title: "Local", url: "file:///etc/passwd" },
+                  { id: "tab-asleep", workspaceId: "ws-1", title: "Asleep", url: "https://localhost:3002/", asleep: true },
+                  { id: "tab-nourl", workspaceId: "ws-1", title: "Blank", url: "" },
+                ],
+              };
+            }
+            if (op === "close") {
+              closeOps.push(params);
+              return { ok: true, tabId: params.tabId, closed: true };
+            }
+            return { dataUrl: "data:image/png;base64,AAAA" };
+          },
+        },
+      });
+
+      const redirectClosed = [];
+      const controllerWith = (requestPreviewOp) => makeController({ deps: { requestPreviewOp } }).ctrl;
+      const redirectCtrl = controllerWith(async (op, params) => {
+        if (op === "navigate") return { tabId: "tab-redir", url: "file:///etc/shadow", title: "shadow" };
+        if (op === "close") { redirectClosed.push(params); return { ok: true, closed: true }; }
+        return { tabs: [] };
+      });
+      const capCtrl = controllerWith(async (op) =>
+        op === "list"
+          ? { tabs: Array.from({ length: policy.MAX_REMOTE_PREVIEW_TABS }, (_, i) => ({ id: `t-${i}`, workspaceId: "ws-1", url: "https://localhost:3000/" })) }
+          : { tabId: "should-not-open" });
+      const leakedCtrl = controllerWith(async () => { throw new Error("Failed opening /Users/me/secret.html via codara_preview_navigate"); });
+
+      const opened = await ctrl.openPreviewTab({ workspaceId: "ws-1", url: "https://alice:secret@localhost:3000/home" });
+      const local = "https://localhost:3000/";
+      for (const [name, opener, workspaceId, url, message] of [
+        ["a script URL", ctrl, "ws-1", "javascript:alert(1)", controllerMod.ERR_PREVIEW_SCHEME_DISALLOWED],
+        ["a file URL", ctrl, "ws-1", "file:///etc/passwd", controllerMod.ERR_PREVIEW_SCHEME_DISALLOWED],
+        ["an unknown workspace", ctrl, "bad-ws", local, "Unknown workspace: bad-ws"],
+        ["a redirect to a file", redirectCtrl, "ws-1", local, controllerMod.ERR_PREVIEW_SCHEME_DISALLOWED],
+        ["a tab past the limit", capCtrl, "ws-1", local, controllerMod.ERR_PREVIEW_TAB_LIMIT],
+        ["a failure naming a local path", leakedCtrl, "ws-1", local, controllerMod.ERR_PREVIEW_UNAVAILABLE],
+      ]) {
+        const err = await expectReject(opener.openPreviewTab({ workspaceId, url }));
+        check(`openPreviewTab refuses ${name} with a message safe for the phone`, err?.message === message, err?.message);
+      }
+      check(
+        "openPreviewTab strips credentials, opens one fresh tab, and closes a redirected orphan",
+        opened.tabId === "tab-new" && opened.workspaceId === "ws-1" &&
+          opened.url === "https://localhost:3000/home" && opened.title === "https://localhost:3000/home" &&
+          openOps.length === 1 && openOps[0].fresh === true && openOps[0].url === "https://localhost:3000/home" &&
+          redirectClosed.length === 1 && redirectClosed[0].tabId === "tab-redir",
+        { opened, openOps, redirectClosed },
+      );
+
+      const closed = await ctrl.closePreviewTab({ workspaceId: "ws-1", tabId: "tab-1" });
+      for (const [tabId, message] of [
+        ["tab-other", controllerMod.ERR_PREVIEW_TAB_UNAVAILABLE],
+        ["tab-missing", controllerMod.ERR_PREVIEW_TAB_UNAVAILABLE],
+        ["tab-asleep", controllerMod.ERR_PREVIEW_TAB_UNAVAILABLE],
+        ["tab-file", controllerMod.ERR_PREVIEW_SCHEME_DISALLOWED],
+        ["tab-nourl", controllerMod.ERR_PREVIEW_SCHEME_DISALLOWED],
+      ]) {
+        const err = await expectReject(ctrl.closePreviewTab({ workspaceId: "ws-1", tabId }));
+        check(`closePreviewTab refuses ${tabId}`, err?.message === message, err?.message);
+      }
+      check(
+        "closePreviewTab closes only the owned, awake tab it was asked for",
+        closed.closed === true && closeOps.length === 1 && closeOps[0].workspaceId === "ws-1" && closeOps[0].tabId === "tab-1",
+        closeOps,
+      );
+
+      const rpcOpenCalls = [];
+      const rpcCloseCalls = [];
+      let allowPreview = true;
+      const openCloseStream = makeFakeStream(rpc, 31);
+      void new rpc.RpcSession(openCloseStream, {
+        device: { publicKey: "pk", name: "Studio", role: "computer", version: "0.0.0" },
+        listWorkspaces: async () => [],
+        allowPreviewAction: () => allowPreview,
+        openPreviewTab: async (input) => {
+          rpcOpenCalls.push(input);
+          return { tabId: "tab-rpc-1", workspaceId: input.workspaceId, title: "Local", url: input.url, loading: false, canGoBack: false, canGoForward: false };
+        },
+        closePreviewTab: async (input) => { rpcCloseCalls.push(input); return { closed: true }; },
+        createTerminal: async () => { throw new Error("not used"); },
+      });
+      await callOn(openCloseStream, "hello", {
+        protocol: rpc.RPC_PROTOCOL_VERSION,
+        device: { publicKey: "phone", name: "Phone", role: "phone", version: "1" },
+      });
+      const page = { workspaceId: "ws-1", url: "https://user:pw@localhost:3000/page" };
+      const tab = { workspaceId: "ws-1", tabId: "tab-rpc-1" };
+      const rpcOpenOk = await callOn(openCloseStream, "preview.open", page);
+      const rpcCloseOk = await callOn(openCloseStream, "preview.close", tab);
+      const refusals = [];
+      for (const [method, params] of [
+        ["preview.open", { ...page, extra: true }],
+        ["preview.open", { ...page, url: "file:///etc/passwd" }],
+        ["preview.close", { ...tab, force: true }],
+      ]) refusals.push((await callOn(openCloseStream, method, params))?.error?.code);
+      allowPreview = false;
+      refusals.push((await callOn(openCloseStream, "preview.open", page))?.error?.code);
+      refusals.push((await callOn(openCloseStream, "preview.close", tab))?.error?.code);
+      check(
+        "preview.open and preview.close RPCs enforce exact keys, scheme sanitization, and preview rate limiter",
+        rpcOpenOk?.result?.tabId === "tab-rpc-1" && rpcOpenOk.result.url === "https://localhost:3000/page" &&
+          rpcOpenCalls.length === 1 && rpcOpenCalls[0].url === "https://localhost:3000/page" &&
+          rpcCloseOk?.result?.closed === true && rpcCloseCalls.length === 1 &&
+          refusals.join() === "invalid-params,invalid-params,invalid-params,rate-limited,rate-limited",
+        refusals,
+      );
+    }
+
     // 9. Desktop pi and antigravity profile preservation guards
     check(
-      "isRemoteTerminalProfile accepts all 5 agent runtimes plus shell",
-      ["shell", "claude", "codex", "grok", "pi", "antigravity"].every((p) => rpc.isRemoteTerminalProfile(p)) &&
+      "isRemoteTerminalProfile accepts all 6 agent runtimes plus shell",
+      ["shell", "claude", "codex", "grok", "pi", "omp", "antigravity"].every((p) => rpc.isRemoteTerminalProfile(p)) &&
         !rpc.isRemoteTerminalProfile("bash") &&
         !rpc.isRemoteTerminalProfile(null),
     );
@@ -846,8 +971,10 @@ async function main() {
       "utf8",
     );
     check(
-      "App.tsx preserves pi/antigravity profiles and StudioTerminalShareStore normalizes via isRemoteTerminalProfile",
-      shareSection.includes('profile: leaf.agentSession?.runtime ?? "shell"') &&
+      "App.tsx shares manual desktop workers, preserves every agent profile, and StudioTerminalShareStore normalizes via isRemoteTerminalProfile",
+      shareSection.includes("if (!isListedStudioTerminal(leaf)) return;") &&
+        shareSection.includes("leaf.agentSession?.active === true") &&
+        shareSection.includes('leaf.worker?.runtime ?? leaf.agentSession?.runtime ?? "shell"') &&
         !/leaf\.agentSession\?\.runtime === "pi"[\s\S]*\?\s*"shell"/.test(shareSection) &&
         shareStoreSource.includes('isRemoteTerminalProfile(item.profile) ? item.profile : "shell"'),
     );

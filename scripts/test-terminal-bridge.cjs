@@ -82,9 +82,7 @@ async function main() {
     assert.equal(late.length, 1);
     console.log("PASS a terminal op answered after its timeout reaches onLate");
 
-    // Phones hear only changes to what they show, and an agent pane is not
-    // on the phone: a pane gaining its agent leaves the phone's list (a ping),
-    // a retitled agent pane changes nothing there.
+    // Phones hear only changes to what they show.
     const pings = [];
     bridge.onStudioTerminalInventoryChanged(() => pings.push("ping"));
     const pushInventory = (inventory) =>
@@ -92,13 +90,15 @@ async function main() {
     const pane = (paneId, extra = {}) => ({ paneId, tabId: `tab-${paneId}`, workspaceId: "ws-1", title: "Shell", profile: "shell", ...extra });
     pushInventory([pane("pane-a"), pane("pane-b")]);
     assert.equal(pings.length, 1, "first inventory");
-    pushInventory([pane("pane-a"), pane("pane-b", { agentPane: true })]);
-    assert.equal(pings.length, 2, "a pane gaining its agent leaves the phone's list");
-    pushInventory([pane("pane-a"), pane("pane-b", { agentPane: true, title: "agy" })]);
-    assert.equal(pings.length, 2, "a retitled agent pane is not news to the phone");
-    pushInventory([pane("pane-a"), pane("pane-b")]);
-    assert.equal(pings.length, 3, "back at its shell prompt, it is on the phone again");
-    console.log("PASS the phone's inventory ping leaves agent panes out");
+    pushInventory([pane("pane-a"), pane("pane-b", { agentPane: true, group: "api" })]);
+    assert.equal(pings.length, 1, "a worker chip or a group is nothing the phone shows");
+    pushInventory([pane("pane-a"), pane("pane-b", { agentPane: true, profile: "antigravity" })]);
+    assert.equal(pings.length, 2, "a pane gaining its agent changes on the phone");
+    pushInventory([pane("pane-a"), pane("pane-b", { agentPane: true, profile: "antigravity", title: "agy" })]);
+    assert.equal(pings.length, 3, "and so does its new title");
+    pushInventory([pane("pane-a")]);
+    assert.equal(pings.length, 4, "a closed pane leaves the phone's list");
+    console.log("PASS the phone's inventory ping covers agent panes");
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }

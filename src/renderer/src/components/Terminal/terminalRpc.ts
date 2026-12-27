@@ -9,6 +9,7 @@
 
 import {
   closeAgentTerminal,
+  closeStudioTerminalPane,
   createAgentTerminal,
   forgetExternalTerminalSize,
   listDeliverablePanes,
@@ -109,6 +110,8 @@ async function dispatch(req: BridgeRequest): Promise<unknown> {
       return create(req.params);
     case "destroy":
       return destroy(req.params);
+    case "closePane":
+      return closePane(req.params);
     case "resize":
       return resize(req.params);
     case "overlay":
@@ -255,6 +258,13 @@ async function destroy(params: Record<string, unknown>): Promise<unknown> {
   if (paneId) forgetExternalTerminalSize(paneId);
   closeAgentTerminal(tabId);
   return { ok: true };
+}
+
+async function closePane(params: Record<string, unknown>): Promise<unknown> {
+  const paneId = String(params.paneId);
+  const result = closeStudioTerminalPane({ workspaceId: String(params.workspaceId), paneId, force: params.force === true });
+  if (result.closed) forgetExternalTerminalSize(paneId);
+  return result;
 }
 
 async function resize(params: Record<string, unknown>): Promise<unknown> {

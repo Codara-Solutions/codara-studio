@@ -67,8 +67,7 @@ export interface ShareableStudioTerminal {
   groupId?: string;
   // For main's ownership checks after a relaunch: who opened the pane.
   agentOwner?: TerminalAgentOwner;
-  // The pane carries a worker chip (the user runs an agent in it). Agents
-  // calling terminal.list see it; a paired phone's list leaves it out.
+  // The pane carries a worker chip (the user runs an agent in it).
   agentPane?: true;
 }
 
@@ -175,6 +174,20 @@ export function closeAgentTerminal(tabId: string): void {
   }
   closeAgentTerminalFn(tabId);
 }
+
+type CloseStudioTerminalPaneFn = (input: { workspaceId: string; paneId: string; force: boolean }) => {
+  closed: boolean;
+  /** The state of the agent the close would stop. */
+  reason?: "working" | "waiting";
+};
+let closeStudioTerminalPaneFn: CloseStudioTerminalPaneFn | null = null;
+
+export function setCloseStudioTerminalPaneFn(fn: CloseStudioTerminalPaneFn | null): void {
+  closeStudioTerminalPaneFn = fn;
+}
+
+export const closeStudioTerminalPane: CloseStudioTerminalPaneFn = (input) =>
+  closeStudioTerminalPaneFn?.(input) ?? { closed: false };
 
 type ExternalTerminalSize = { cols: number; rows: number };
 type ExternalTerminalSizeHandler = (size: ExternalTerminalSize) => void;

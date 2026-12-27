@@ -93,6 +93,7 @@ import { browserFullScreen } from "./components/Preview/fullScreen";
 import { setBrowserWorkspaceNames } from "./components/Preview/tabs-memory/browserTabs";
 import {
   setCloseAgentTerminalFn,
+  setCloseStudioTerminalPaneFn,
   setCreateAgentTerminalFn,
   setListDeliverablePanesFn,
   setListShareableStudioTerminalsFn,
@@ -138,7 +139,7 @@ import { selectTerminalWorkspaceLayers } from "./tabs/terminalWorkspaceLayers";
 import { useAgentHibernation } from "./lib/useAgentHibernation";
 import { sleepingPaneIds } from "./lib/agentHibernation";
 import { railTabCount, type RailTabCount } from "./tabs/railTabCount";
-import { closeOthersTargets } from "./tabs/closeConfirm";
+import { closeOthersTargets, planPhoneClose } from "./tabs/closeConfirm";
 import { CloseAgentConfirmHost, confirmUserClose, setCloseConfirmWorkingPanes } from "./tabs/CloseAgentConfirm";
 import type { TerminalLeafHibernation } from "./tabs/types";
 import { fillSleepMark } from "@shared/agent-hibernation";
@@ -5722,9 +5723,11 @@ export default function App() {
               ...(tab.group ? { group: tab.group.name, groupId: tab.group.id } : {}),
               ...(leaf.agentOwner ? { agentOwner: leaf.agentOwner } : {}),
               ...(leaf.worker ? { agentPane: true as const } : {}),
-              // Preserve all five agent runtimes (including pi and antigravity)
-              // so paired phones render the matching engine identity.
-              profile: leaf.agentSession?.runtime ?? "shell",
+              // An active agent session wins over a stale worker chip.
+              profile:
+                leaf.agentSession?.active === true
+                  ? leaf.agentSession.runtime
+                  : leaf.worker?.runtime ?? leaf.agentSession?.runtime ?? "shell",
             });
           });
         }
@@ -5843,11 +5846,20 @@ export default function App() {
       // prune effect below retired its entry. Do not close the old tab id:
       // after a move/split it may now contain unrelated desktop panes.
     });
+    setCloseStudioTerminalPaneFn(({ workspaceId, paneId, force }) => {
+      const layout = workspaceLayouts().find((entry) => entry.workspaceId === workspaceId);
+      const plan = layout && planPhoneClose(layout.tabs, paneId, force, terminalWorkingRef.current[workspaceId]);
+      if (!plan) return { closed: false };
+      if ("reason" in plan) return { closed: false, reason: plan.reason };
+      tabs.closeTerminalPaneInWorkspace(workspaceId, plan.tabId, paneId);
+      return { closed: true };
+    });
     return () => {
       setListShareableStudioTerminalsFn(null);
       setListDeliverablePanesFn(null);
       setCreateAgentTerminalFn(null);
       setCloseAgentTerminalFn(null);
+      setCloseStudioTerminalPaneFn(null);
     };
   }, [tabs, activeWorkspace?.cwd, activeWorkspace?.id, home, validWorkspaceIds]);
 

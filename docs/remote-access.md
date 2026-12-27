@@ -27,7 +27,8 @@ the listener and the relay connection.
 
 A paired phone can:
 
-- list and add workspaces, and browse, read, create, rename, move and delete
+- list and add workspaces, with each worktree under its project, its pull
+  request and what its agents are doing, and browse, read, create, rename, move and delete
   files in them. A phone cannot add the home folder itself, a disk root,
   Codara's own folder, or a folder where apps keep settings and sign-ins
   (the dot folders in your home folder, such as `~/.ssh`, and `~/Library` or
@@ -38,10 +39,20 @@ A paired phone can:
   board;
 - run, pause, resume and toggle automations, and use their worker terminals;
 - open, attach to and type into terminals (up to eight per device): a shell,
-  or Claude Code, Codex, Grok or Pi (Pi once the phone app offers it). Studio
+  or Claude Code, Codex, Grok, Pi, Oh My Pi or Antigravity (as the phone app
+  offers them), new or resuming a past session of that workspace. Studio
   picks the command, and it is the one the desktop's pane menu runs, so
   Claude Code starts with `--dangerously-skip-permissions` and Codex and Grok
   with `--yolo`, as they do on the desktop;
+- see and type into the terminals open in Studio, including the ones you run
+  an agent in, and close them. Terminals of SSH workspaces and Cora's workers
+  are left out. Closing one whose agent is working or waiting for you needs a
+  second, explicit confirmation;
+- list, view, open and close browser preview tabs (`http` and `https` only)
+  of local workspaces;
+- search past agent sessions of the local workspaces. Sessions from SSH
+  hosts and from folders outside every workspace are left out; Antigravity
+  conversations that recorded no folder are included;
 - read and change Capability Center items, Cora memory and profiles;
 - receive notifications.
 
@@ -94,8 +105,20 @@ encrypted stream, and `production.ts` binds it to the app's live services.
   `cora.send` budget per device (`device-rate-limit.ts`, owned by the
   service so reconnecting does not refill it).
 - Terminals are launched from a profile name (`shell`, `claude`, `codex`,
-  `grok`, `pi`); no command line crosses the wire. `terminal-launch.ts` maps
-  each profile to the desktop's own launch command.
+  `grok`, `pi`, `omp`, `antigravity`); no command line crosses the wire.
+  `terminal-launch.ts` maps each profile to the desktop's own launch command,
+  and `session-search-remote.ts` checks that a session to resume belongs to
+  the workspace (and, for Claude, to the active account).
+- A Studio terminal has `closeable: false`: `terminal.close` only detaches the
+  phone, because shipped phones use it to hide a terminal and replay it after
+  a reconnect. One with `desktopCloseable: true` also takes
+  `terminal.closeDesktop` (`terminalId`, `attachmentId`, optional `force`),
+  which closes the pane on the computer. It answers `{ closed: true }`, or
+  `{ closed: false, reason: "working" | "waiting" }` when that would stop a
+  busy agent; send `force: true` once the user confirms.
+- `preview.open` and `preview.close` share the preview budget per device;
+  `sessions.search` has its own. A search hit marked `kept` can be found but
+  not resumed: the agent deleted its transcript.
 - Mutations carry idempotency keys recorded in a ledger
   (`mutation-ledger.ts`), so a retry over a flaky link never applies twice.
 - Notifications reach the phone through `phone-notify.ts`, which bridges the
