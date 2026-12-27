@@ -429,7 +429,7 @@ function ProviderLine({ entry, onConnect }: { entry: RosterProvider; onConnect: 
   );
 }
 
-export interface UsagePanelProps {
+export interface UsagePanelProps extends ReturnType<typeof useResetRequests> {
   /** The hairline (or hairline group) it opened from; the panel hangs under it. */
   anchor: DOMRect;
   openFrom: MeterProvider;
@@ -456,11 +456,30 @@ interface SwitchState {
 
 type ResetState = ResetMessage | "busy";
 
+// The meter outlives the popup. Closing dismisses results, but a pending
+// credit stays locked until its reply reaches the same account.
+export function useResetRequests(open: boolean) {
+  const [resets, setResets] = useState(() => new Map<string, ResetState>());
+  useEffect(() => {
+    if (!open) setResets(current => current.size
+      ? new Map([...current].filter(([, value]) => value === "busy"))
+      : current);
+  }, [open]);
+  function setReset(id: string, value: ResetState | null) {
+    setResets(current => {
+      const next = new Map(current);
+      if (value) next.set(id, value);
+      else next.delete(id);
+      return next;
+    });
+  }
+  return { resets, setReset };
+}
+
 // Changing meters dismisses menus and unconfirmed questions. Requests that
 // have already been sent still belong to the original provider and account.
 export default function UsagePanel(props: UsagePanelProps) {
   const [switches, setSwitches] = useState<Partial<Record<PiSubscriptionProvider, SwitchState>>>({});
-  const [resets, setResets] = useState(new Map<string, ResetState>());
   const { openFrom } = props;
   return (
     <ProviderPanel
@@ -468,13 +487,6 @@ export default function UsagePanel(props: UsagePanelProps) {
       {...props}
       switching={openFrom === "antigravity" ? undefined : switches[openFrom]}
       setSwitching={(value) => setSwitches((current) => ({ ...current, [openFrom]: value }))}
-      resets={resets}
-      setReset={(id, value) => setResets((current) => {
-        const next = new Map(current);
-        if (value) next.set(id, value);
-        else next.delete(id);
-        return next;
-      })}
     />
   );
 }
@@ -500,8 +512,6 @@ function ProviderPanel({
 }: UsagePanelProps & {
   switching?: SwitchState;
   setSwitching: (value: SwitchState | undefined) => void;
-  resets: ReadonlyMap<string, ResetState>;
-  setReset: (id: string, value: ResetState | null) => void;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());

@@ -202,6 +202,10 @@ async function main() {
         await page.evaluate(() => { window.state.deferReset = true; });
         await panel.getByRole("button", { name: "Use a reset" }).click();
         await panel.getByRole("button", { name: "Use reset" }).click();
+        await meter.click();
+        await expect(panel).toBeHidden();
+        await meter.click();
+        await expect(panel.getByRole("button", { name: "Using…" })).toBeDisabled();
         const claude = page.locator('[data-usage-hairline][data-provider="anthropic"]');
         await claude.click();
         await meter.click();
@@ -222,6 +226,9 @@ async function main() {
         await panel.getByRole("button", { name: "Switch ChatGPT account" }).click();
         await panel.getByRole("menuitemradio", { name: /Account 1/ }).click();
         await expect(panel.getByRole("status")).toHaveText(result);
+        await page.keyboard.press("Escape");
+        await meter.click();
+        await expect(panel.getByRole("status")).toHaveCount(0);
       });
     }
 

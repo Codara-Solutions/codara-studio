@@ -14,7 +14,7 @@ import type {
   PiUsageProfile,
 } from "@shared/types";
 import { msUntilUsageReset } from "./usage-reset-timer";
-import UsagePanel, { ProviderGlyph, providerName, type MeterProvider } from "./usage/UsagePanel";
+import UsagePanel, { ProviderGlyph, providerName, useResetRequests, type MeterProvider } from "./usage/UsagePanel";
 import {
   antigravityHairline,
   antigravityLimits,
@@ -177,6 +177,7 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
   const [overview, setOverview] = useState<PiUsageOverview | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [openFrom, setOpenFrom] = useState<MeterProvider | null>(null);
+  const resetRequests = useResetRequests(openFrom !== null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const roster = useRosterAccounts();
@@ -286,6 +287,7 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
       {connected.length === 0 && onOpenUsage ? <UsageTabButton onOpen={onOpenUsage} /> : null}
       {openFrom && anchor ? (
         <UsagePanel
+          {...resetRequests}
           anchor={anchor}
           openFrom={openFrom}
           usage={overview}
