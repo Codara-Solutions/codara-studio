@@ -39,6 +39,8 @@ const PERMISSION_MODES = [
 class GrokSession extends AcpSession {
   protected readonly name = "Grok";
   protected readonly signIn = "Grok is not signed in. Run `grok login` in a terminal, then try again.";
+  // Grok ends the turn, and a message added to it then could be left unread.
+  protected readonly goesOnWhenRefused = false;
   private alwaysApprove = this.context.request.settings?.permissionMode === ALWAYS_APPROVE;
   private modelDetails = new Map<string, Json>();
   /** Grok names a background command by a task id once it has started. */

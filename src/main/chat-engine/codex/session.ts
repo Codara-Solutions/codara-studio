@@ -73,9 +73,13 @@ export class CodexSession implements ChatDriverSession {
   private limits: RateLimitSnapshot | null = null;
   private summary: string | undefined;
 
+  /** Rows that can still change, and those of the newest turn. The engine keeps the rest. */
   private readonly items = new Map<string, ChatItem>();
+  /** Every row the chat was given, in `order`. */
+  private readonly rows = new Map<string, Pick<ChatItem, "type" | "turnId" | "at">>();
   private order: string[] = [];
-  private readonly inputs = new Map<string, UserInput[]>();
+  /** The user's messages as Codex has them. Null: it holds pictures, so a rewind asks Codex for it. */
+  private readonly inputs = new Map<string, UserInput[] | null>();
   private readonly pages = new Map<string, string>();
 
   private backlog: (() => void)[] | null = [];
@@ -85,7 +89,8 @@ export class CodexSession implements ChatDriverSession {
   private readonly endedTurns = new Set<string>();
   private rootTurn: string | null = null;
   private starting: Promise<unknown> | null = null;
-  private readonly interrupting = new Set<string>();
+  /** Turns the user stopped or is stopping, and when. Zero: Codex ended the turn as interrupted by itself. */
+  private readonly interrupted = new Map<string, number>();
   private readonly turnWaiters = new Map<string, () => void>();
   /** Sent, but not yet seen in the conversation. */
   private readonly unrecorded = new Map<string, { input: ChatInput; turnId: string; steered: boolean }>();
@@ -194,6 +199,7 @@ export class CodexSession implements ChatDriverSession {
     } });
     for (const item of await this.history(turns)) this.put(item);
     this.reopenPlan(turns.at(-1));
+    this.forget();
     const waiting = this.backlog ?? [];
     this.backlog = null;
     for (const event of waiting) event();
@@ -250,7 +256,7 @@ export class CodexSession implements ChatDriverSession {
     const turns = [...page.data].reverse();
     for (const turn of turns) {
       this.endedTurns.add(turn.id);
-      for (const item of turn.items) if (item.type === "userMessage") this.inputs.set(item.clientId ?? item.id, item.content);
+      for (const item of turn.items) if (item.type === "userMessage") this.keepInput(item);
     }
     this.pages.clear();
     const first = historyItems(turns, { cwd: this.context.request.cwd })[0];
@@ -283,7 +289,10 @@ export class CodexSession implements ChatDriverSession {
     if (!cursor) return { items: [], earlier: false };
     try {
       const items = await this.history(this.takePage(await this.listTurns(this.threadId, cursor, HISTORY_TURNS)));
-      for (const item of items) this.items.set(item.id, item);
+      for (const item of items) {
+        this.rows.set(item.id, { type: item.type, turnId: item.turnId, at: item.at });
+        if (item.id.startsWith("agent:")) this.items.set(item.id, item);
+      }
       this.order = [...items.map(item => item.id), ...this.order];
       return { items, earlier: this.pages.size > 0 };
     } catch (error) {
@@ -374,7 +383,7 @@ export class CodexSession implements ChatDriverSession {
     const targets = [...this.turns];
     if (targets.length === 0) return;
     const ended = root ? new Promise<void>(resolve => this.turnWaiters.set(root, resolve)) : Promise.resolve();
-    for (const [turnId] of targets) this.interrupting.add(turnId);
+    for (const [turnId] of targets) this.interrupted.set(turnId, Date.now());
     const results = await Promise.allSettled(targets.map(([turnId, threadId]) => this.rpc.request("turn/interrupt", { threadId, turnId }, STOP_TIMEOUT_MS)));
     let timer: NodeJS.Timeout | undefined;
     const confirmed = await Promise.race([ended.then(() => true), new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), STOP_TIMEOUT_MS); })]);
@@ -392,17 +401,20 @@ export class CodexSession implements ChatDriverSession {
 
   async rewind(itemId: string): Promise<ChatInput> {
     if (this.rootTurn || this.starting) throw new Error("Stop Codex before you go back.");
-    const item = this.items.get(itemId);
-    const input = this.inputs.get(itemId);
-    if (item?.type !== "user" || !item.turnId || !input) throw new Error("Codex can only go back to one of your messages.");
-    const first = this.order.find(id => { const entry = this.items.get(id); return entry?.type === "user" && entry.turnId === item.turnId; });
+    const item = this.rows.get(itemId);
+    const kept = this.inputs.get(itemId);
+    if (item?.type !== "user" || !item.turnId || kept === undefined) throw new Error("Codex can only go back to one of your messages.");
+    const first = this.order.find(id => { const entry = this.rows.get(id); return entry?.type === "user" && entry.turnId === item.turnId; });
     if (first !== itemId) throw new Error("This message joined a turn that was already running. Go back to the message that started it.");
+    const input = kept ?? await this.savedInput(item.turnId, itemId);
+    if (this.rootTurn || this.starting) throw new Error("Stop Codex before you go back.");
     await this.call("thread/revert", { threadId: this.threadId, beforeTurnId: item.turnId });
     const from = this.order.indexOf(itemId);
     const ids = this.order.slice(from);
     this.order = this.order.slice(0, from);
     for (const id of ids) {
       this.items.delete(id);
+      this.rows.delete(id);
       this.inputs.delete(id);
     }
     this.closeRequests(() => true);
@@ -410,9 +422,25 @@ export class CodexSession implements ChatDriverSession {
     return toChatInput(input);
   }
 
+  private keepInput(item: Extract<CodexItem, { type: "userMessage" }>): void {
+    this.inputs.set(item.clientId ?? item.id, item.content.some(part => part.type === "image") ? null : item.content);
+  }
+
+  private async savedInput(turnId: string, itemId: string): Promise<UserInput[]> {
+    let cursor: string | null = null;
+    do {
+      const page: TurnsPage = await this.listTurns(this.threadId, cursor, HISTORY_TURNS).catch(error => { throw friendly(error); });
+      for (const item of page.data.find(turn => turn.id === turnId)?.items ?? []) {
+        if (item.type === "userMessage" && (item.clientId ?? item.id) === itemId) return item.content;
+      }
+      cursor = page.nextCursor;
+    } while (cursor);
+    throw new Error("Codex no longer has this message.");
+  }
+
   async fork(itemId?: string): Promise<{ nativeSessionId: string }> {
     if (!this.saved) throw new Error("There is no conversation to copy yet.");
-    const turnId = itemId ? this.items.get(itemId)?.turnId : undefined;
+    const turnId = itemId ? this.rows.get(itemId)?.turnId : undefined;
     if (itemId && !turnId) throw new Error("Codex cannot copy the conversation from here.");
     if (this.rootTurn && (!turnId || turnId === this.rootTurn)) throw new Error("Wait for Codex to finish, then copy the conversation.");
     const { thread } = await this.call<ThreadOpened>("thread/fork", {
@@ -524,15 +552,27 @@ export class CodexSession implements ChatDriverSession {
   // ---------------------------------------------------------------- items
 
   private put(item: ChatItem): void {
-    const prior = this.items.get(item.id);
+    const prior = this.rows.get(item.id);
     if (!prior) this.order.push(item.id);
     const next = prior ? { ...item, at: prior.at } : item;
     this.items.set(item.id, next);
+    this.rows.set(item.id, { type: next.type, turnId: next.turnId, at: next.at });
     this.context.emit({ type: "item", item: next });
   }
 
+  /** Lets go of finished rows. Not before the next turn: a turn's last words can come after its end. */
+  private forget(): void {
+    const asked = new Set([...this.requests.values()].map(({ request }) => request.itemId));
+    for (const [id, item] of this.items) {
+      const open = (item.turnId && this.turns.has(item.turnId)) || (item.type === "tool" && item.status === "running");
+      // A subagent's row places the work in its thread, and a stopped command still reports its end.
+      if (!open && !id.startsWith("agent:") && !this.ended.has(id) && !asked.has(id)) this.items.delete(id);
+    }
+  }
+
   private remove(id: string): void {
-    if (!this.items.delete(id)) return;
+    this.items.delete(id);
+    if (!this.rows.delete(id)) return;
     this.order = this.order.filter(entry => entry !== id);
     this.context.emit({ type: "remove-items", ids: [id] });
   }
@@ -563,6 +603,7 @@ export class CodexSession implements ChatDriverSession {
     const { threadId, turnId, itemId } = params as { threadId: string; turnId: string; itemId: string };
     this.recovered(turnId);
     if (!this.items.has(itemId)) {
+      if (this.rows.has(itemId)) return;
       // Codex opens every stream with an empty item; a row appears with its first words.
       if (!delta.trim()) return;
       const { cwd: _cwd, ...shared } = this.itemContext(threadId, turnId);
@@ -609,7 +650,7 @@ export class CodexSession implements ChatDriverSession {
         mapped.output = prior.output;
         if (prior.outputTruncated) mapped.outputTruncated = true;
       }
-      if (!live && this.ended.delete(item.id) && mapped.status === "error") mapped.status = "stopped";
+      if (!live && (this.ended.delete(item.id) || this.stoppedWith(turnId, item.completedAtMs)) && mapped.status === "error") mapped.status = "stopped";
       const denial = this.denials.get(item.id);
       if (denial && mapped.status === "declined") mapped.detail = denial;
       // A command that outlived its turn stays marked until it ends.
@@ -627,6 +668,12 @@ export class CodexSession implements ChatDriverSession {
   }
   private compactedFrom: TokenUsage | null = null;
 
+  /** Codex calls what a stop ended failed. What had failed before it stays failed. */
+  private stoppedWith(turnId: string, completedAt: number | null | undefined): boolean {
+    const at = this.interrupted.get(turnId);
+    return at !== undefined && !(completedAt && completedAt < at);
+  }
+
   private userRecorded(item: Extract<CodexItem, { type: "userMessage" }>, context: ItemContext): void {
     if (context.parentId) return this.agentPrompted(context.parentId, toChatInput(item.content).text);
     if (!this.saved) {
@@ -638,7 +685,7 @@ export class CodexSession implements ChatDriverSession {
     const id = item.clientId ?? item.id;
     // Codex reports the message twice, started and completed.
     if (this.inputs.has(id)) return;
-    this.inputs.set(id, item.content);
+    this.keepInput(item);
     this.put(userItem(item, context, sent?.steered ?? false));
   }
 
@@ -672,6 +719,7 @@ export class CodexSession implements ChatDriverSession {
     this.turns.set(turnId, threadId);
     if (threadId !== this.threadId) return this.agentStatus(threadId, "running");
     this.rootTurn = turnId;
+    this.forget();
     this.context.emit({ type: "turn-started", turnId, at: Date.now() });
   }
 
@@ -680,7 +728,8 @@ export class CodexSession implements ChatDriverSession {
     this.beginTurn(threadId, turnId);
     this.endedTurns.add(turnId);
     this.turns.delete(turnId);
-    this.interrupting.delete(turnId);
+    if (status !== "stopped") this.interrupted.delete(turnId);
+    else if (!this.interrupted.has(turnId)) this.interrupted.set(turnId, 0);
     this.recovered(turnId);
     this.closeRequests(entry => entry.rpcId !== undefined && entry.request.turnId === turnId);
     this.settleTurn(threadId, turnId, status);
@@ -792,7 +841,7 @@ export class CodexSession implements ChatDriverSession {
         this.put(settled(rest, "stopped"));
       }),
       ...agents.map(([turnId, threadId]) => {
-        this.interrupting.add(turnId);
+        this.interrupted.set(turnId, Date.now());
         return this.call("turn/interrupt", { threadId, turnId });
       }),
     ]);
@@ -818,7 +867,7 @@ export class CodexSession implements ChatDriverSession {
     };
     // A first request can hit the limit before Codex has reported any.
     if (report() || !limited) return;
-    void this.readLimits().then(() => { if (this.items.has(errorItemId(turnId)) && reachedLimit(this.limits, Date.now())) report(); });
+    void this.readLimits().then(() => { if (this.rows.has(errorItemId(turnId)) && reachedLimit(this.limits, Date.now())) report(); });
   }
 
   // ---------------------------------------------------------------- plans
@@ -828,8 +877,7 @@ export class CodexSession implements ChatDriverSession {
     if (plan?.type !== "plan" || this.settings.collaborationMode?.mode !== "plan") return;
     const id = `plan:${plan.id}`;
     const decide = (state: "accepted" | "rejected") => {
-      const item = this.items.get(plan.id);
-      if (item?.type === "plan") this.put({ ...item, state });
+      if (this.rows.has(plan.id)) this.put({ ...plan, state });
     };
     this.ask({
       request: {
@@ -1020,7 +1068,7 @@ export class CodexSession implements ChatDriverSession {
         return this.beginTurn(threadId!, (params.turn as CodexTurn).id);
       case "turn/completed": {
         const turn = params.turn as CodexTurn;
-        const status = turn.status === "failed" ? "error" : turn.status === "interrupted" || this.interrupting.has(turn.id) ? "stopped" : "done";
+        const status = turn.status === "failed" ? "error" : turn.status === "interrupted" || this.interrupted.has(turn.id) ? "stopped" : "done";
         return this.endTurn(threadId!, turn.id, status, turn.error);
       }
       case "item/started":

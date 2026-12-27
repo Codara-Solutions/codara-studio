@@ -174,7 +174,7 @@ console.log("other\\tUnreadable\\x1b[2K");
     const plans = [...session.matchAll(/await computeResumePlan\(([^)]*)\)/g)].map((match) => match[1]);
     assert.deepEqual(
       plans.filter((args) => args.includes('"take"')),
-      ['restore, sessionId, "take"'],
+      ['restore, sessionId, agentPermissionRef.current, "take"'],
       "only the restore after a restart may take the claim",
     );
     assert.equal(plans.length, 3, "a new resume path must decide whether it takes the claim");

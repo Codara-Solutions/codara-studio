@@ -156,6 +156,34 @@ try {
   assert.ok(order.lastIndexOf("clear_queue") < order.lastIndexOf("abort"));
   await assert.rejects(chat.session.steer({ text: "late" }, "l"), /already finished/);
 
+  turn = await chat.send("failstop");
+  await until(() => last(chat, "tool")?.title === "sleep", "the command");
+  await chat.session.stop();
+  assert.equal(await turn.ended(), "stopped");
+  assert.deepEqual(chat.of("tool").slice(-2).map(({ title, status }) => [title, status]), [["broken", "error"], ["sleep", "stopped"]], "a command that had failed before the stop stays failed");
+
+  // A message for a turn that is just ending reaches Pi once: handed back, sent on, or read after all.
+  const sentWith = (word) => heard().filter((message) => message.message === word).map((message) => message.type);
+  turn = await chat.send("finish");
+  await until(() => last(chat, "assistant").text === "nearly" && last(chat, "assistant").turnId === chat.snapshot.turnId, "the end to come near");
+  await assert.rejects(chat.session.steer({ text: "handed back" }, "back"), (error) => !(error instanceof drivers.DeliveryUncertainError) && /already finished/.test(error.message));
+  assert.equal(await turn.ended(), "done");
+  assert.deepEqual([chat.snapshot.turnId, last(chat, "user").text, heard().at(-1).type], [null, "finish", "clear_queue"]);
+  assert.equal(await chat.run("handed back"), "done");
+  assert.deepEqual(sentWith("handed back"), ["steer", "prompt"]);
+
+  turn = await chat.send("gap");
+  await until(() => last(chat, "assistant").text === "nearly" && last(chat, "assistant").turnId === chat.snapshot.turnId, "the end to come near");
+  await chat.session.steer({ text: "sent on", images: [{ name: "i", mime: "image/png", bytes: Buffer.from("img") }] }, "on");
+  assert.equal(await turn.ended(), "done");
+  assert.deepEqual([last(chat, "assistant").text, last(chat, "assistant").turnId, chat.of("user").filter((item) => item.text === "sent on").length], ["Hello\u2028you", last(chat, "user").turnId, 1]);
+  assert.deepEqual([sentWith("sent on"), heard().findLast((message) => message.type === "prompt").images.length], [["steer", "prompt"], 1]);
+
+  turn = await chat.send("taken");
+  await until(() => last(chat, "assistant").text === "nearly" && last(chat, "assistant").turnId === chat.snapshot.turnId, "the end to come near");
+  await chat.session.steer({ text: "read once" }, "once");
+  assert.deepEqual([sentWith("read once"), last(chat, "user").text, last(chat, "assistant").text], [["steer"], "read once", "read it"]);
+
   turn = await chat.send("late");
   await chat.session.stop();
   assert.equal(await turn.ended(), "stopped", "a stop that comes before Pi's run begins still ends it");
@@ -168,9 +196,10 @@ try {
   // Resume, branch, go back.
   chat = await Chat.open(piDriver, { ...options, nativeSessionId: "p-1" });
   assert.deepEqual(chat.items.map((item) => [item.id, item.type, item.text ?? item.title ?? null]), [
-    ["u0", "user", "first"], ["u0.0", "reasoning", "hm"], ["u0.1", "assistant", "one"], ["tool:t0", "tool", "ls"], ["compact:e4", "compact", null], ["u1", "user", "second"],
+    ["u0", "user", "first"], ["u0.0", "reasoning", "hm"], ["u0.1", "assistant", "one"], ["tool:t0", "tool", "ls"], ["tool:cut", "tool", "sleep"], ["compact:e4", "compact", null], ["u1", "user", "second"],
   ]);
-  assert.equal(chat.items[4].tokensBefore, 700);
+  assert.equal(chat.items[5].tokensBefore, 700);
+  assert.deepEqual([chat.items[4].status, chat.items[4].endedAt], ["stopped", undefined], "nothing says when a cut-off command ended");
   assert.deepEqual([chat.items[3].status, chat.items[3].output], ["done", "a.txt"]);
   await chat.run("hello there");
   assert.deepEqual(await chat.session.fork(), { nativeSessionId: "p-clone" });

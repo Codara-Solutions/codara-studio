@@ -20,7 +20,7 @@ const models = [{ provider: "prov", id: "m1", name: "One", input: ["text", "imag
 const user = (id, parentId, text) => ({ type: "message", id, parentId, timestamp: "2026-01-02T03:04:05.000Z", message: { role: "user", content: [{ type: "text", text }] } });
 const entries = [
   user("e1", null, "first"),
-  { type: "message", id: "e2", parentId: "e1", message: { role: "assistant", content: [{ type: "thinking", thinking: "hm" }, { type: "text", text: "one" }, { type: "toolCall", id: "t0", name: "bash", arguments: { command: "ls" } }] } },
+  { type: "message", id: "e2", parentId: "e1", message: { role: "assistant", content: [{ type: "thinking", thinking: "hm" }, { type: "text", text: "one" }, { type: "toolCall", id: "t0", name: "bash", arguments: { command: "ls" } }, { type: "toolCall", id: "cut", name: "bash", arguments: { command: "sleep" } }] } },
   { type: "message", id: "e3", parentId: "e2", message: { role: "toolResult", toolCallId: "t0", toolName: "bash", content: [{ type: "text", text: "a.txt" }], isError: false } },
   user("left", "e3", "abandoned"),
   { type: "compaction", id: "e4", parentId: "e3", tokensBefore: 700 },
@@ -30,6 +30,8 @@ let leafId = "e5";
 const leaves = new Map();
 let abort = null;
 let queue = [];
+/** What happens around a steer that comes just as the run ends: before its answer, and after it. */
+let closing = null;
 const waiting = new Map();
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let asked = 0;
@@ -84,6 +86,19 @@ const TURNS = {
   async expire() { void ui({ method: "input", title: "Quick?", timeout: 50 }); await pause(150); },
   async hang() { event({ type: "text_delta", contentIndex: 0, delta: "wait" }); await new Promise((resolve) => { abort = resolve; }); return true; },
   late: () => TURNS.hang(),
+  // Pi has ended the run when the steer comes; "gap": and says so only after it has answered.
+  async finish() { await new Promise((resolve) => { say("nearly"); closing = { before: resolve }; }); },
+  async gap() { await new Promise((resolve) => { say("nearly"); closing = { after: resolve }; }); },
+  // Something else in Pi begins a run in that moment, which reads the message.
+  async taken() { await new Promise((resolve) => { say("nearly"); closing = { before: resolve, after: () => { write({ type: "agent_start" }); queue = []; say("read it"); write({ type: "agent_settled" }); } }; }); },
+  async failstop() {
+    write({ type: "tool_execution_start", toolCallId: "f1", toolName: "bash", args: { command: "broken" } });
+    write({ type: "tool_execution_end", toolCallId: "f1", isError: true, result: { content: [{ type: "text", text: "no" }] } });
+    write({ type: "tool_execution_start", toolCallId: "f2", toolName: "bash", args: { command: "sleep" } });
+    await new Promise((resolve) => { abort = resolve; });
+    write({ type: "tool_execution_end", toolCallId: "f2", isError: true, result: { content: [{ type: "text", text: "aborted" }] } });
+    return true;
+  },
   async fail() { say("", { stopReason: "error", errorMessage: "400 bad model" }); },
   async retry() { say("", { stopReason: "error", errorMessage: "503" }); write({ type: "auto_retry_start" }); say("better"); },
   async crash() { event({ type: "text_delta", contentIndex: 0, delta: "x" }); await pause(20); process.exit(4); },
@@ -124,7 +139,12 @@ const COMMANDS = {
     setTimeout(() => run(word), word === "late" ? 150 : 0);
     return { disposition: "started" };
   },
-  steer: ({ message }) => { queue.push(message); return { disposition: "queued" }; },
+  steer: async ({ message }) => {
+    queue.push(message);
+    closing?.before?.();
+    await new Promise(setImmediate);
+    return { disposition: "queued" };
+  },
   clear_queue: () => { const steering = queue; queue = []; return { steering, followUp: [] }; },
   abort: () => { abort?.(); },
   compact: async () => { await pause(20); return { summary: "s", tokensBefore: 900, estimatedTokensAfter: 80 }; },
@@ -156,6 +176,11 @@ async function receive(command) {
   try {
     const data = await COMMANDS[command.type](command);
     write({ id: command.id, type: "response", command: command.type, success: true, data });
+    if (command.type === "steer" && closing) {
+      const { after } = closing;
+      closing = null;
+      after?.();
+    }
   } catch (error) {
     write({ id: command.id, type: "response", command: command.type, success: false, error: error.message });
   }

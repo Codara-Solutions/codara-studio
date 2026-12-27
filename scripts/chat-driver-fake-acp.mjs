@@ -28,6 +28,8 @@ const option = (id, category, currentValue, values) => ({ id, category, type: "s
 let options = [option("model", "model", "m1", ["m1", "m2"]), option("effort-id", "thought_level", "low", ["low", "high"])];
 let cancel = null;
 const subagents = subagentScripts({ style, session: SESSION, write, update, say, ask, pause, note });
+/** Ends a turn that waits for a message to join it. */
+let joined = null;
 
 const TURNS = {
   async hello() {
@@ -58,6 +60,12 @@ const TURNS = {
       await ask("session/request_permission", { toolCall: { toolCallId: `ap${index}` }, options: [{ optionId: "yes", name: "Yes", kind: "allow_once" }, { optionId: "no", name: "No", kind: "reject_once" }] });
     }
   },
+  async declined() {
+    await ask("session/request_permission", { toolCall: { toolCallId: "t4", title: "x" }, options: [{ optionId: "no", name: "No", kind: "reject_once" }] });
+    // Grok ends the turn on a refusal; the others go on.
+    if (style === "grok") return { stopReason: "cancelled" };
+    await new Promise((resolve) => { joined = resolve; });
+  },
   async ask() {
     say(JSON.stringify(await ask("elicitation/create", { mode: "form", message: "Pick", requestedSchema: { type: "object", properties: {
       one: { type: "string", title: "One?", oneOf: [{ const: "a", title: "A" }, { const: "b", title: "B" }] }, one__other: { type: "string", title: "Other" },
@@ -72,6 +80,21 @@ const TURNS = {
     await new Promise((resolve) => { cancel = resolve; });
     return { stopReason: "cancelled" };
   },
+  // As Oh My Pi does: what still runs is reported as failed before the prompt ends.
+  async failstop() {
+    update({ sessionUpdate: "tool_call", toolCallId: "s1", title: "broken", kind: "execute", status: "failed", rawInput: { command: "broken" } });
+    update({ sessionUpdate: "tool_call", toolCallId: "s2", title: "before", kind: "execute", status: "in_progress", rawInput: { command: "before" } });
+    update({ sessionUpdate: "tool_call", toolCallId: "s3", title: "after", kind: "execute", status: "in_progress", rawInput: { command: "after" } });
+    await new Promise((resolve) => { cancel = resolve; });
+    update({ sessionUpdate: "tool_call_update", toolCallId: "s2", status: "failed", rawOutput: { output: "aborted" } });
+    setImmediate(() => {
+      update({ sessionUpdate: "tool_call_update", toolCallId: "s3", status: "failed", rawOutput: { output: "aborted" } });
+      update({ sessionUpdate: "session_info_update", title: "all told" });
+    });
+    return { stopReason: "cancelled" };
+  },
+  async tail() { return tail(); },
+  async tailnamed() { return tail("r7", "r8"); },
   async hangask() {
     const [answer] = await Promise.all([
       ask("session/request_permission", { toolCall: { toolCallId: "t3", title: "x" }, options: [{ optionId: "yes", name: "Yes", kind: "allow_once" }] }),
@@ -127,6 +150,14 @@ const TURNS = {
   async "/compact"() { update({ sessionUpdate: "usage_update", used: 5, size: 1000 }); },
 };
 
+/** Goes on for a moment after the stop. With names, a reply of its own follows. */
+async function tail(messageId, next) {
+  say("working", messageId);
+  await new Promise((resolve) => { cancel = resolve; });
+  setImmediate(() => { say(" tail", messageId); if (next) say("news", next); });
+  return { stopReason: "cancelled" };
+}
+
 const replay = () => {
   const user = (text, extra = {}) => update({ sessionUpdate: "user_message_chunk", content: { type: "text", text }, ...extra });
   user("first");
@@ -163,7 +194,10 @@ const METHODS = {
   },
   "session/fork": () => ({ sessionId: "s-2" }),
   "session/close": () => ({}),
-  "_session/steering": () => ({ outcome: cancel ? "injected" : "promptRequired" }),
+  "_session/steering": () => {
+    joined?.();
+    return { outcome: cancel || joined ? "injected" : "promptRequired" };
+  },
   "_x.ai/subagent/cancel": ({ subagentId }) => subagents.cancelAgent(subagentId),
   "_x.ai/task/kill": () => ({ result: { outcome: "not_found" } }),
   "_x.ai/interject": () => ({ result: { status: "queued" } }),
@@ -173,7 +207,6 @@ const METHODS = {
   },
   "_x.ai/task/kill": ({ taskId }) => {
     // As Grok does: the news comes before the answer, and calls it a failure.
-    if (taskId === "k2") setTimeout(() => update({ sessionUpdate: "tool_call_update", toolCallId: "b2", status: "failed", rawOutput: { exit_code: -1 } }), 30);
     if (taskId === "k2") write({ jsonrpc: "2.0", method: "_x.ai/session_notification", params: { sessionId: SESSION, update: { sessionUpdate: "background_tasks", tasks: [{ task_id: "k2", status: "failed" }] } } });
     return { result: { taskId, outcome: taskId === "k2" ? "killed" : "not_found" } };
   },
@@ -186,6 +219,7 @@ const METHODS = {
     if (word === "steer") {
       // Antigravity: the running prompt ends, and this one owns the rest.
       cancel?.();
+      joined?.();
       await pause(20);
       say("steered");
       return { stopReason: "end_turn" };
@@ -195,6 +229,7 @@ const METHODS = {
   },
 };
 
+const event = (method, value) => write({ jsonrpc: "2.0", method, params: { sessionId: SESSION, update: value } });
 const GROK = {
   async ask() { say(JSON.stringify(await ask("_x.ai/ask_user_question", { toolCallId: "q", questions: [{ question: "Which?", multiSelect: true, options: [{ label: "A", description: "first" }, { label: "B" }] }] }))); },
   async plan() { say(JSON.stringify(await ask("_x.ai/exit_plan_mode", { toolCallId: "p", planContent: "# The plan" }))); },
@@ -202,8 +237,31 @@ const GROK = {
     write({ jsonrpc: "2.0", method: "_x.ai/task_backgrounded", params: { sessionId: SESSION, update: { sessionUpdate: "task_backgrounded", tool_call_id: "b2", task_id: "k2" } } });
     update({ sessionUpdate: "tool_call", toolCallId: "b2", title: "serve", kind: "execute", status: "completed", rawInput: { command: "serve" }, rawOutput: { type: "BackgroundTaskStarted", task_id: "k2" } });
   },
+  /** The call behind `serve` reports its end a turn late. */
+  async report() {
+    update({ sessionUpdate: "tool_call_update", toolCallId: "b2", status: "failed", rawOutput: { exit_code: -1 } });
+    say("reported");
+  },
+  /** Over before Grok has said that it runs in the background. */
+  async quick() {
+    update({ sessionUpdate: "tool_call", toolCallId: "b3", title: "quick", kind: "execute", rawInput: { command: "quick" } });
+    event("_x.ai/task_backgrounded", { sessionUpdate: "task_backgrounded", tool_call_id: "b3", task_id: "k3" });
+    event("_x.ai/session_notification", { sessionUpdate: "background_tasks", tasks: [{ task_id: "k3", status: "completed", exit_code: 0 }] });
+    update({ sessionUpdate: "tool_call_update", toolCallId: "b3", status: "completed", rawOutput: { type: "BackgroundTaskStarted", task_id: "k3" } });
+  },
+  /** Stopped while a command goes on, whose end wakes Grok. */
+  async stopserve() {
+    update({ sessionUpdate: "tool_call", toolCallId: "b4", title: "build", kind: "execute", status: "completed", rawInput: { command: "build" }, rawOutput: { type: "BackgroundTaskStarted", task_id: "k4" } });
+    event("_x.ai/task_backgrounded", { sessionUpdate: "task_backgrounded", tool_call_id: "b4", task_id: "k4" });
+    await new Promise((resolve) => { cancel = resolve; });
+    setImmediate(() => {
+      event("_x.ai/session_notification", { sessionUpdate: "background_tasks", tasks: [{ task_id: "k4", status: "completed", exit_code: 0 }] });
+      say("built");
+      event("_x.ai/session_notification", { sessionUpdate: "turn_completed" });
+    });
+    return { stopReason: "cancelled" };
+  },
   async background() {
-    const event = (method, value) => write({ jsonrpc: "2.0", method, params: { sessionId: SESSION, update: value } });
     update({ sessionUpdate: "tool_call", toolCallId: "b1", title: "serve", kind: "execute", rawInput: { command: "serve" } });
     event("_x.ai/task_backgrounded", { sessionUpdate: "task_backgrounded", tool_call_id: "b1", task_id: "k1" });
     update({ sessionUpdate: "tool_call_update", toolCallId: "b1", status: "completed", rawOutput: { type: "BackgroundTaskStarted", task_id: "k1" }, content: [{ type: "content", content: { type: "text", text: "Background task started" } }] });
@@ -232,6 +290,7 @@ async function receive(message) {
     return;
   }
   if (message.method === "session/cancel") return cancel?.();
+  if (message.method === "session/prompt" && !message.params.prompt[0].text?.startsWith("steer")) cancel = joined = null;
   try {
     const result = await METHODS[message.method]?.(message.params);
     if (result === undefined) throw { code: -32601, message: "Method not found" };

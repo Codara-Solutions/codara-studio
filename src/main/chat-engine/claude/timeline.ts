@@ -1,4 +1,4 @@
-import type { ChatEvent, ChatImage, ChatInput, ChatItem, ChatStatus } from "@shared/chat-engine";
+import type { ChatDelivery, ChatEvent, ChatImage, ChatInput, ChatItem, ChatStatus } from "@shared/chat-engine";
 import {
   contentText, describeTool, failureStatus, isRecord, isSubagentTool, isTodoTool, text, toolOutcome, type McpServer, type ToolItem,
 } from "./tools";
@@ -81,6 +81,8 @@ export class Timeline {
   private readonly given = new Set<string>();
   private readonly calls = new Map<string, Call>();
   private readonly drafts = new Map<string, Draft>();
+  /** Ends of background work that came before the result saying it was in the background. */
+  private readonly early = new Map<string, { status: string; report: string; at: number }>();
   private tasks: (TodoStep & { id: string })[] = [];
   /** The user pressed stop, so what Claude calls rejected was not declined. */
   stopping = false;
@@ -117,6 +119,7 @@ export class Timeline {
   clear(): void {
     this.remove([...this.given]);
     this.calls.clear();
+    this.early.clear();
     this.drafts.clear();
     this.tasks = [];
     this.contextTokens = undefined;
@@ -128,7 +131,7 @@ export class Timeline {
 
   // ---- User --------------------------------------------------------------
 
-  user(id: string, content: unknown, at: number, extra: { clientId?: string; steered?: boolean } = {}): boolean {
+  user(id: string, content: unknown, at: number, extra: { clientId?: string; steered?: boolean; delivery?: ChatDelivery } = {}): boolean {
     const written = writtenByUser(content);
     if (!written) return false;
     const images: ChatImage[] = written.images.map(({ name, mime, data }, index) => ({
@@ -271,6 +274,9 @@ export class Timeline {
     if (background) {
       call.background = true;
       this.put({ ...item, ...outcome, background: true });
+      const early = this.early.get(id);
+      this.early.delete(id);
+      if (early) this.taskEnded(id, early.status, early.report, early.at);
       return;
     }
     const failed = isError ? (this.stopping ? "stopped" : failureStatus(block.content)) : null;
@@ -298,7 +304,11 @@ export class Timeline {
   taskEnded(callId: string, status: string, report: string, at: number): void {
     const item = this.items.get(callId);
     const call = this.calls.get(callId);
-    if (item?.type !== "tool" || !call?.background || item.status !== "running") return;
+    if (item?.type !== "tool" || !call || item.status !== "running") return;
+    if (!call.background) {
+      this.early.set(callId, { status, report, at });
+      return;
+    }
     const ended: ChatStatus = status === "completed" ? "done" : status === "stopped" || status === "killed" ? "stopped" : "error";
     const exit = isSubagentTool(call.name) ? null : /\(exit code (\d+)\)/.exec(report);
     call.background = false;
@@ -344,7 +354,8 @@ export class Timeline {
     for (const item of [...this.items.values()]) {
       if ("streaming" in item && item.streaming) this.put({ ...item, streaming: false });
       else if (item.type === "tool" && item.status === "running" && (background || !this.inBackground(item))) {
-        this.put({ ...item, status, endedAt: Date.now() });
+        // Nothing saved says when a cut-off step ended.
+        this.put({ ...item, status, ...(this.live ? { endedAt: Date.now() } : {}) });
       } else if (item.type === "compact" && item.status === "running") this.put({ ...item, status: status === "done" ? "done" : "error" });
     }
     this.drafts.clear();
@@ -352,6 +363,7 @@ export class Timeline {
     // Finished rows are the engine's now; only work that can still change is kept.
     for (const [id, item] of this.items) if (item.type !== "tool" || item.status !== "running") this.items.delete(id);
     for (const id of this.calls.keys()) if (!this.items.has(id)) this.calls.delete(id);
+    for (const id of this.early.keys()) if (!this.items.has(id)) this.early.delete(id);
   }
 
   private inBackground(item: ToolItem): boolean {

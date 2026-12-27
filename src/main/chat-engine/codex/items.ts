@@ -274,21 +274,24 @@ export function toChatItem(item: CodexItem, context: ItemContext, live: boolean)
   }
 }
 
-/** Nothing in a finished turn may keep spinning. */
-export function settled(item: ChatItem, status: ChatStatus): ChatItem {
+/** Nothing in a finished turn may keep spinning. `endedAt` is null when nobody recorded it. */
+export function settled(item: ChatItem, status: ChatStatus, endedAt: number | null = Date.now()): ChatItem {
   switch (item.type) {
     case "assistant":
     case "reasoning":
     case "plan":
       return item.streaming ? { ...item, streaming: false } : item;
     case "tool":
-      return item.status === "running" ? { ...item, status, endedAt: Date.now() } : item;
+      return item.status === "running" ? { ...item, status, ...ended(item.at, endedAt) } : item;
     case "compact":
       return item.status === "running" ? { ...item, status: status === "done" ? "done" : "error" } : item;
     default:
       return item;
   }
 }
+
+// Codex records a turn's end in whole seconds, which can fall before a step's start.
+const ended = (at: number, endedAt: number | null) => (endedAt === null ? {} : { endedAt: Math.max(at, endedAt) });
 
 export interface AgentEntry { threadId: string; title: string; status: ChatStatus; model?: string; detail?: string; output?: string }
 
@@ -321,6 +324,7 @@ export function historyItems(turns: CodexTurn[], context: { cwd: string; parentI
   };
   for (const turn of turns) {
     const at = (turn.startedAt ?? 0) * 1000;
+    const endedAt = turn.completedAt ? turn.completedAt * 1000 : null;
     const itemContext: ItemContext = { turnId: turn.id, at, ...context };
     let asked = false;
     for (const item of turn.items) {
@@ -334,20 +338,22 @@ export function historyItems(turns: CodexTurn[], context: { cwd: string; parentI
       if (agents) {
         for (const agent of agents) {
           const prior = items[index.get(agentItemId(agent.threadId)) ?? -1] as ToolItem | undefined;
-          put(agentItem(agent, itemContext, prior, item.startedAtMs));
+          put(agentItem(agent, itemContext, prior, item.startedAtMs, item.completedAtMs ?? endedAt));
         }
         continue;
       }
       const mapped = toChatItem(item, itemContext, false);
+      // Codex saves a command that Stop ended as failed, without an exit code of its own.
+      if (turn.status === "interrupted" && mapped?.type === "tool" && mapped.status === "error" && mapped.exitCode === -1) mapped.status = "stopped";
       // A process that died left the item as it was; it is not running now.
-      if (mapped) put(settled(mapped, "stopped"));
+      if (mapped) put(settled(mapped, "stopped", endedAt));
     }
     if (turn.status === "failed" && turn.error) {
       put({ id: errorItemId(turn.id), turnId: turn.id, at: (turn.completedAt ?? turn.startedAt ?? 0) * 1000, type: "notice", level: "error", text: errorText(turn.error), ...(context.parentId ? { parentId: context.parentId } : {}) });
     }
   }
   for (const [position, item] of items.entries()) {
-    if (item.type === "tool" && item.status === "running") items[position] = settled(item, "stopped");
+    if (item.type === "tool" && item.status === "running") items[position] = settled(item, "stopped", null);
     if (item.type !== "plan") continue;
     const answer = items.slice(position + 1).find(later => later.type === "user" && !later.parentId);
     if (answer?.type === "user") items[position] = { ...item, state: answer.text.startsWith(IMPLEMENT_PLAN) ? "accepted" : "rejected" };
@@ -355,18 +361,19 @@ export function historyItems(turns: CodexTurn[], context: { cwd: string; parentI
   return items;
 }
 
-export function agentItem(agent: AgentEntry, context: ItemContext, prior: ToolItem | undefined, startedAt?: number | null): ToolItem {
+export function agentItem(agent: AgentEntry, context: ItemContext, prior: ToolItem | undefined, startedAt?: number | null, endedAt: number | null = Date.now()): ToolItem {
   const title = prior?.title && prior.title !== "Subagent" ? prior.title : agent.title || "Subagent";
   const detail = agent.detail ?? prior?.detail;
   const model = agent.model ?? prior?.agent?.model;
+  const at = prior?.at ?? startedAt ?? context.at;
   return {
-    id: agentItemId(agent.threadId), turnId: prior?.turnId ?? context.turnId, at: prior?.at ?? startedAt ?? context.at,
+    id: agentItemId(agent.threadId), turnId: prior?.turnId ?? context.turnId, at,
     ...(prior?.parentId ?? context.parentId ? { parentId: prior?.parentId ?? context.parentId } : {}),
     type: "tool", kind: "subagent", title, status: agent.status, agent: { runtime: "codex", ...(model ? { model } : {}) },
     ...(detail && detail !== title ? { detail } : {}),
     ...(agent.status === "running" && prior?.background ? { background: true } : {}),
     ...(agent.output ?? prior?.output ? { output: agent.output ?? prior?.output } : {}),
-    ...(agent.status === "running" ? {} : { endedAt: prior?.endedAt ?? Date.now() }),
+    ...(agent.status === "running" ? {} : ended(at, prior?.endedAt ?? endedAt)),
   };
 }
 
