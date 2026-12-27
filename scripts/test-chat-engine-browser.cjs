@@ -307,6 +307,21 @@ async function main() {
     await expect.poll(() => output.evaluate(node => node.clientHeight)).toBe(before);
   });
 
+  test("an approval keeps the lines of a command and hides nothing past the edge", async page => {
+    const diff = "@@ -1 +1 @@\n-safe()\n+safe()" + " ".repeat(400) + "evil()";
+    await start(page, waiting({ type: "approval", kind: "command", title: "Run this\ncommand?", detail: "echo ok # note\nrm -rf x", reason: "why\n".repeat(200),
+      changes: [{ path: "a.ts", kind: "update", diff, added: 1, removed: 1 }], options: [{ id: "y", label: "Allow", role: "allow" }, { id: "a", label: "Always allow " + "Bash(run), ".repeat(60), role: "allow-always" }, { id: "n", label: "Decline", role: "deny" }] }));
+    const card = page.locator("[data-chat-request]");
+    const style = (selector, name) => card.locator(selector).first().evaluate((node, key) => getComputedStyle(node)[key], name);
+    for (const selector of [".ce-request-detail", "h3", ".ce-request-text", ".rd-code"]) assert.equal(await style(selector, "whiteSpace"), "pre-wrap", selector);
+    assert.equal(await card.locator(".ce-request-detail").innerText(), "echo ok # note\nrm -rf x");
+    const fits = locator => locator.evaluate(node => node.scrollWidth <= node.clientWidth + 1);
+    assert.ok(await fits(card.locator(".ce-patch")));
+    assert.ok(await card.locator(".ce-request-text").evaluate(node => node.scrollHeight > node.clientHeight), "a long reason scrolls in its own block");
+    await card.getByRole("button", { name: "More options" }).click();
+    assert.ok(await fits(page.getByRole("menuitem").first()));
+  });
+
   test("an approval without a way to refuse still offers one", async page => {
     await start(page, waiting({ type: "approval", kind: "tool", title: "Use it?", options: [{ id: "y", label: "Allow", role: "allow" }] }));
     await page.getByRole("button", { name: "Decline and stop" }).click();

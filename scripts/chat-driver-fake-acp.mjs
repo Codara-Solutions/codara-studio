@@ -48,6 +48,14 @@ const TURNS = {
     update({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: allowed ? "completed" : "failed", rawOutput: { output: allowed ? "line\n" : "denied", exit_code: allowed ? 0 : 1 } });
     say(JSON.stringify(answer));
   },
+  // One permission request per case: what the tool call says, and what the request repeats.
+  async approvals() {
+    const cases = JSON.parse(process.env.FAKE_APPROVALS);
+    for (const [index, call] of cases.entries()) {
+      update({ sessionUpdate: "tool_call", toolCallId: `ap${index}`, status: "pending", ...call });
+      await ask("session/request_permission", { toolCall: { toolCallId: `ap${index}` }, options: [{ optionId: "yes", name: "Yes", kind: "allow_once" }, { optionId: "no", name: "No", kind: "reject_once" }] });
+    }
+  },
   async ask() {
     say(JSON.stringify(await ask("elicitation/create", { mode: "form", message: "Pick", requestedSchema: { type: "object", properties: {
       one: { type: "string", title: "One?", oneOf: [{ const: "a", title: "A" }, { const: "b", title: "B" }] }, one__other: { type: "string", title: "Other" },

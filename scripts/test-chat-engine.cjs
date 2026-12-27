@@ -379,7 +379,8 @@ test("an unexpected exit mid-turn fails clearly, keeps the message, and frees th
   process.emit({ type: "item", item: { ...said("a1", ""), turnId: "t1", streaming: true } });
   process.emit({ type: "delta", itemId: "a1", text: "half" });
   process.emit({ type: "item", item: { id: "x", turnId: "t1", at: 1, type: "tool", kind: "command", title: "ls", status: "running" } });
-  process.emit({ type: "request", request: { id: "r", turnId: "t1", at: 1, type: "plan", text: "", options: [] } });
+  process.emit({ type: "request", request: { id: "r", turnId: "t1", at: 1, type: "plan", text: "a\u202Eb", options: [] } });
+  assert.equal((await world.snap(chat.id)).requests[0].text, "a[U+202E]b", "what nobody could see is written out");
   process.exit({ expected: false });
   const snapshot = await world.snap(chat.id);
   assert.equal(snapshot.state, "failed");

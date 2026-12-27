@@ -250,7 +250,7 @@ function lastWords(items: readonly ChatItem[], turnId: string): string | null {
 
 function questionOf(request: ChatRequest): string {
   switch (request.type) {
-    case "approval": return `Permission for ${request.title}`;
+    case "approval": return request.kind === "command" && request.detail ? `Permission to run ${request.detail}` : `Permission for ${request.title}`;
     case "question": return request.questions[0]?.text ?? "Has a question for you.";
     case "plan": return "A plan is ready for your review.";
     case "elicitation": return request.message || `${request.server} asks for your input.`;

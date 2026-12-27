@@ -8,7 +8,7 @@ export type ToolItem = Extract<ChatItem, { type: "tool" }>;
 type Input = Record<string, unknown>;
 
 const MAX_OUTPUT_CHARS = 256 * 1024;
-const MAX_DIFFED_FILE = 1024 * 1024;
+const MAX_DIFFED_FILE = 16 * 1024 * 1024;
 const CONTEXT_LINES = 3;
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -113,22 +113,47 @@ function hunk(before: string[], after: string[]): string[] {
   ].join("\n")];
 }
 
-/** What an edit that has not run yet would do to the file on disk. */
+const sourceLines = (source: unknown): string[] => toLines(Array.isArray(source) ? source.map(text).join("") : text(source));
+
+function notebookChange(input: Input, cwd: string): ChatFileChange[] | undefined {
+  const path = text(input.notebook_path);
+  if (!path) return undefined;
+  const after = input.edit_mode === "delete" ? [] : sourceLines(input.new_source);
+  let before: string[] = [];
+  if (input.edit_mode !== "insert") {
+    try {
+      const { cells } = JSON.parse(readFileSync(path, "utf8")) as { cells: Record<string, unknown>[] };
+      const id = text(input.cell_id);
+      // Older notebooks name no cells; Claude counts those.
+      const cell = cells.find((entry) => entry.id === id) ?? cells[Number(/^cell-(\d+)$/.exec(id)?.[1])];
+      if (!cell) return undefined;
+      before = sourceLines(cell.source);
+    } catch {
+      return undefined;
+    }
+  }
+  return [change(path, cwd, "update", hunk(before, after))];
+}
+
+/** What an edit that has not run yet would do to the file on disk. Undefined: only its arguments can tell. */
 export function proposedChanges(name: string, input: Input, cwd: string): ChatFileChange[] | undefined {
+  if (name === "NotebookEdit") return notebookChange(input, cwd);
   const path = text(input.file_path);
   if (!path || (name !== "Edit" && name !== "Write")) return undefined;
   let before: string | null = null;
+  let isNew = false;
   try {
     if (statSync(path).size <= MAX_DIFFED_FILE) before = readFileSync(path, "utf8");
-    else return [{ path, kind: "update" }];
-  } catch {
-    // A new file.
+  } catch (error) {
+    isNew = (error as NodeJS.ErrnoException).code === "ENOENT";
   }
-  if (name === "Write") return [change(path, cwd, before === null ? "add" : "update", hunk(toLines(before ?? ""), toLines(text(input.content))))];
+  // What a write would replace is not known then.
+  if (name === "Write" && before === null && !isNew) return [{ path, kind: "update" }];
+  if (name === "Write") return [change(path, cwd, isNew ? "add" : "update", hunk(toLines(before ?? ""), toLines(text(input.content))))];
   const from = text(input.old_string);
   const to = () => text(input.new_string);
   const whole = before !== null && from && before.includes(from) ? before : null;
-  if (whole === null) return [change(path, cwd, before === null ? "add" : "update", hunk(toLines(from), toLines(to())))];
+  if (whole === null) return [change(path, cwd, isNew ? "add" : "update", hunk(toLines(from), toLines(to())))];
   // Functions as replacements, so `$&` in the new text stays as written.
   const after = input.replace_all === true ? whole.replaceAll(from, to) : whole.replace(from, to);
   return [change(path, cwd, "update", hunk(toLines(whole), toLines(after)))];
