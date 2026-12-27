@@ -151,6 +151,7 @@ import {
   forwardOpenPaths,
   installOpenWithIntegration,
   LATE_OPEN_PATHS_WAIT_MS,
+  leaveLaunchFolder,
   openPathsFromArgv,
   openPathsFromLockData,
   queueOpenPaths,
@@ -311,6 +312,13 @@ const handoffNonce = randomUUID();
 // that loses the lock hands them over in the lock data, resolved here because
 // only this process knows its own cwd.
 const launchOpenPaths = openPathsFromArgv(process.argv, process.cwd(), app.isPackaged);
+// Before anything can start a child process.
+process.argv = leaveLaunchFolder(process.argv, process.cwd(), {
+  packaged: app.isPackaged,
+  platform: process.platform,
+  execPath: process.execPath,
+  chdir: (dir) => process.chdir(dir),
+});
 const lockData = { codaraHandoff: handoffNonce, openPaths: launchOpenPaths };
 const lockHolderBefore = process.env.SPARK_ALLOW_MULTI === "1" ? null : readSingletonLockPid(app.getPath("userData"));
 const lockRequestedAt = Date.now();

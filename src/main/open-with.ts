@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { OPEN_WITH_FLAG, OPEN_WITH_TYPES, type TakenOpenPaths } from "@shared/open-with";
 import { acquireLockAfterHandoff, type HandoffAnswer } from "./app-exit";
 import { logMain } from "./file-log";
+import { windowsRegExe } from "./path-reconstruction";
 import { resolveOpenTarget, type PathDeps } from "./quick-open-path";
 
 const execFileAsync = promisify(execFile);
@@ -117,6 +118,10 @@ export async function takeOpenPaths(deps: TakeOpenPathsDeps): Promise<TakenOpenP
   return taken;
 }
 
+function isPlainArg(arg: string): boolean {
+  return arg.length > 0 && !arg.startsWith("-") && !/^[a-z][a-z0-9+.-]+:\/\//i.test(arg);
+}
+
 // Chromium's switches and links are dropped; what is left is checked when the
 // renderer takes it. An unpackaged Electron gets its app folder (or main
 // script) as the first plain argument.
@@ -124,8 +129,25 @@ export function openPathsFromArgv(argv: readonly string[], cwd: string, packaged
   const flag = argv.indexOf(OPEN_WITH_FLAG);
   const plain = argv
     .slice(flag > 0 ? flag + 1 : 1)
-    .filter((arg) => arg.length > 0 && !arg.startsWith("-") && !/^[a-z][a-z0-9+.-]+:\/\//i.test(arg));
+    .filter(isPlainArg);
   return (packaged || flag > 0 ? plain : plain.slice(1)).map((arg) => path.resolve(cwd, arg));
+}
+
+/**
+ * Explorer starts its verb in the opened file's own folder, and Windows looks
+ * for a bare program name (git, taskkill) in the current folder before PATH, so
+ * a program downloaded beside a document would run as Studio's. Moves to the
+ * install folder, where the Start menu shortcut starts Studio. Returns the argv
+ * a relaunch can reuse there: relative files made absolute.
+ */
+export function leaveLaunchFolder(
+  argv: readonly string[],
+  cwd: string,
+  deps: { packaged: boolean; platform: NodeJS.Platform; execPath: string; chdir: (dir: string) => void },
+): string[] {
+  if (!deps.packaged || deps.platform !== "win32") return [...argv];
+  deps.chdir(path.win32.dirname(deps.execPath));
+  return argv.map((arg, i) => (i > 0 && isPlainArg(arg) ? path.win32.resolve(cwd, arg) : arg));
 }
 
 /** The files a second launch sent along with its request for the lock. */
@@ -639,7 +661,7 @@ async function installExplorerVerbs(): Promise<void> {
   // page, where an accented install folder would never compare equal.
   const stamp = explorerStamp(command);
   const current = await execFileAsync(
-    "reg.exe",
+    windowsRegExe(),
     ["query", `HKCU\\Software\\Classes\\${WIN_PROG_ID}`, "/v", WIN_STAMP],
     { windowsHide: true },
   ).then((r) => r.stdout, () => "");
@@ -649,7 +671,7 @@ async function installExplorerVerbs(): Promise<void> {
   // encoding that keeps non-ASCII install paths intact.
   await fsp.writeFile(file, Buffer.from(`﻿${explorerRegFile(command)}`, "utf16le"));
   try {
-    await execFileAsync("reg.exe", ["import", file], { windowsHide: true });
+    await execFileAsync(windowsRegExe(), ["import", file], { windowsHide: true });
   } finally {
     await fsp.rm(file, { force: true });
   }

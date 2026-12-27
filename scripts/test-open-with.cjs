@@ -8,6 +8,8 @@
 //     Windows uninstaller and the preview classifier all name the same set.
 //   * Launch arguments yield only files, never Chromium switches or the dev
 //     app directory, and a launch that retries the lock hands them over once.
+//   * A Windows launch leaves the opened file's folder before it can run a
+//     program planted there.
 //   * A handed-over file becomes readable through the fs sandbox, its
 //     siblings do not; what no tab can show is refused with a reason.
 //   * The Explorer entries never replace a type's default app, and the Finder
@@ -76,6 +78,7 @@ async function main() {
   const mod = await bundle(
     `export * from "./src/main/open-with";
      export { grantResolvedFile, isAllowedReadPath } from "./src/main/fs-sandbox";
+     export { windowsRegExe } from "./src/main/path-reconstruction";
      export { OPEN_WITH_TYPES, OPEN_WITH_FLAG } from "./src/shared/open-with";`,
     "open-with",
   );
@@ -155,6 +158,42 @@ async function main() {
     assert.deepEqual(mod.openPathsFromArgv([FAKE_EXEC, "--inspect=0", ".", ...files], dir, false), expected);
     assert.deepEqual(mod.openPathsFromArgv([FAKE_EXEC, mod.OPEN_WITH_FLAG, ...files], dir, true), expected);
     assert.deepEqual(mod.openPathsFromArgv([FAKE_EXEC, ...switches, ...files], dir, true), expected);
+  });
+
+  await test("a packaged Windows launch leaves the opened file's folder, and nothing else does", () => {
+    const exe = "C:\\Apps\\Codara Studio\\Codara Studio.exe";
+    const downloads = "C:\\Users\\me\\Downloads";
+    const argv = [exe, mod.OPEN_WITH_FLAG, "report.pdf", "D:\\a.md", "codara://tab/1"];
+    const moves = [];
+    const deps = { packaged: true, platform: "win32", execPath: exe, chdir: (to) => moves.push(to) };
+    assert.deepEqual(mod.leaveLaunchFolder(argv, downloads, deps), [
+      exe, mod.OPEN_WITH_FLAG, `${downloads}\\report.pdf`, "D:\\a.md", "codara://tab/1",
+    ]);
+    assert.deepEqual(moves, ["C:\\Apps\\Codara Studio"]);
+    for (const other of [{ packaged: false }, { platform: "darwin" }, { platform: "linux" }]) {
+      assert.deepEqual(mod.leaveLaunchFolder([exe, "."], downloads, { ...deps, ...other }), [exe, "."]);
+    }
+    assert.equal(moves.length, 1);
+
+    // The files resolve against the old folder, and no child starts before the move.
+    const index = fs.readFileSync(path.join(ROOT, "src/main/index.ts"), "utf8");
+    const at = (text) => {
+      const found = index.indexOf(text);
+      assert.notEqual(found, -1, text);
+      return found;
+    };
+    const move = at("process.argv = leaveLaunchFolder(process.argv, process.cwd(), {");
+    assert.ok(at("const launchOpenPaths = openPathsFromArgv(") < move);
+    assert.ok(move < at("app.requestSingleInstanceLock("));
+  });
+
+  await test("reg.exe runs by its full path", () => {
+    assert.equal(mod.windowsRegExe({ SystemRoot: "D:\\Win" }), "D:\\Win\\System32\\reg.exe");
+    assert.equal(mod.windowsRegExe({}), "C:\\Windows\\System32\\reg.exe");
+    for (const file of ["open-with.ts", "path-reconstruction.ts"]) {
+      const source = fs.readFileSync(path.join(ROOT, "src/main", file), "utf8");
+      assert.doesNotMatch(source, /(?:spawn|execFileAsync)\(\s*"reg/, `${file} runs a bare reg.exe`);
+    }
   });
 
   await test("a bare launch opens nothing", () => {
