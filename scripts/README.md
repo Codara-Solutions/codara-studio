@@ -171,8 +171,11 @@ each run `npm run build`, `npx playwright install chromium`, then
 `3/3` (a third of the pool each, balanced by `SLOW_POOL_SUITES`) and one suite at a time;
 `test (serial, typecheck)` runs the four typechecks and the build, then the
 serial suites. Each has a time budget (`CODARA_TEST_BUDGET_SECONDS`), and the
-required `test` check passes only when all four do. Release calls this same
-workflow before building the signed packages.
+required `test` check passes only when all four do. A push to `main` skips
+the four when `ci-tested-tree.cjs` finds that its pull request passed `test`
+on the same git tree; a direct push, a stale branch or a failed lookup runs
+them. Release calls this same workflow before building the signed packages
+and always runs them.
 
 `.github/workflows/ci-linux.yml` runs the same split under Xvfb without
 repeating the typechecks. Two more Linux runners run Playwright in parallel.
@@ -350,7 +353,8 @@ its first send (`run-store.ts`).
 | `test-terminal-scrollback-writes` | How often and how much that store writes, in virtual time: 10 s after a pane goes quiet and at most 60 s after its first unsaved byte, at once when the pane hides, its process exits or the app quits; saves append what was printed since the last one and restore the same text as a whole rewrite. `node scripts/measure-terminal-scrollback-writes.cjs [ref]` (not in the registry) compares the bytes written over 2 minutes with the store at an older commit. |
 | `test-quit-guard` | What a quit or an update restart would cut off (`quit-guard.ts`, `terminalAgentsMidTurn`): terminal agents mid-turn or waiting inside a turn, the quit prompt's wording, and the update restart that waits, restarts on its own after the settle window, on Restart now, or not at all after Don't restart yet. |
 | `test-agent-hibernation-policy`, `test-agent-hibernation-census`, `test-agent-hibernation-prompt-helpers`, `test-agent-hibernation-main`, `test-agent-sleep-summary`, `test-pty-hibernate` | Idle agents sleeping (agent hibernation): the setting, which panes are candidates (every pane but the one with the keyboard) and what a touch does to the idle clock, the notifier evidence and idle clock that must hold, the process census that keeps a pane with a dev server or a late child awake (POSIX and Windows listings, the Windows console-list answer, a prompt theme's own workers holding the terminal, proved on a real Linux terminal by `test-agent-hibernation-prompt-helpers`, Codara's own MCP server at any age, the one minute boot window, the Windows PowerShell tool shell, and real Windows trees in `scripts/fixtures/agent-hibernation`), a pane a phone has open, main's re-check and generation-fenced stop, the card's line read from the transcript (the session's name, its title, the agent's rail note, the last prompt), the output kept for the sleeping view, the sleeping record a reloaded window reads and that ends once the woken pane exits, a hibernated exit that raises no alert, and a sleeping pane across persist, hydration and the quit snapshot. `test-agent-delivery` covers the send refused for a sleeping pane, `test-studio-terminal-share` the phone check. |
-| `test-pane-chat-sleep` | The real Chat pane across a sleep and a wake, in headless Chromium: a command that continues in Terminal leaves no focused field, a late wake does not take the keyboard from another field, a pane without a transcript points to Terminal, and a reader keeps their place when the last turn arrives. |
+| `test-pane-chat-native` | Chat driving Claude Code's and Codex's own prompt and menus, against a fake CLI that draws recorded screens: images are in the prompt, in order, before Enter or nothing is sent; every model picker is completed or closed; a menu left open releases Send again; `/fast` in Codex. Its clock runs 20 times faster. |
+| `test-pane-chat-sleep` | The real Chat pane across a sleep and a wake, in headless Chromium: a command that continues in Terminal leaves no focused field, a late wake does not take the keyboard from another field, a pane without a transcript points to Terminal, a reader keeps their place when the last turn arrives, an open CLI menu is closed from Chat, and images that did not attach stay in the draft. |
 | `test-app-exit`, `test-app-exit-electron` | Quits nobody confirms (`app-exit.ts`): the dev launcher watch that quits once electron-vite is gone, SIGTERM, SIGINT and SIGHUP quitting without the live-work prompt (installed after Chromium's own handlers), and a new launch replacing an instance whose window cannot load while still only focusing a healthy one. Also the reason lines in main.log for every exit Studio makes itself and for a quit it did not start (Electron's own exit when the display server or session bus is lost), a window closed while not quitting, and a lock request Chromium held for seconds. The Electron suite drives all of it in the built app, including a private session bus that goes away and a lock holder that does not answer (Chromium kills it after 20 s). |
 | `test-gpu-drawing`, `test-gpu-drawing-main`, `test-preferences-load` | Drawing with the graphics card (`src/shared/gpu-drawing.ts`, and `src/main/gpu-drawing.ts` with a fake Electron app and a real state file): on only where Codara never turns it off, off by default on native Wayland, the Settings switch and the `CODARA_WAYLAND_HARDWARE_ACCELERATION` override in both directions, the marker a GPU crash or an unclean exit leaves (CPU drawing at the next start, the switch turned off, one notice, cleared by turning it on by hand), and the startup wiring in `index.ts` with the Vulkan blocks and ANGLE pin kept; early preference loads sharing one read, so turning the switch off at startup is never undone by a late read. |
 | `test-dev-log-filter` | The `npm run dev` launcher (`dev.cjs`) hides only Chromium's harmless "Frame latency is negative" stderr lines: the match, other ERROR lines kept, lines split across chunks. |
@@ -537,8 +541,9 @@ feedback service, `tests/e2e/fixtures/feedback-service.cjs`: the exact fields
 sent, each error as a plain sentence, the install id; the dialog itself is
 `tests/e2e/feedback.spec.ts`), `test-feedback-agent` (`codara_feedback_send`:
 nothing reaches the service without a yes on a question showing the exact
-text, unless the person turned the question off; no, no answer, a closed
-window and a withdrawn call send nothing), `test-feedback-admin` (the admin tools: nothing
+text, except a problem report under Send automatically; no, no answer, a
+closed window and a withdrawn call send nothing; when problem reports ask,
+repeat and stop), `test-feedback-admin` (the admin tools: nothing
 without a token, the token never in a result, a delete only after Delete on a
 question showing the stored item), `test-storage-state-transaction` (a failed write of `spark-state.json` does
 not leave half-saved workspaces in memory), `test-storage-openrouter-key`
@@ -810,9 +815,10 @@ panel: provider order, every account with its email, what a switch does),
 `test-usage-glance` (what the hairlines and the panel say: the forecast as
 "at reset" or a run-out time, "not enough history yet", which limit a
 hairline draws, when another account is suggested, which banked ChatGPT
-reset is spent and when spending is off), `test-usage-panel-ui` (heavy,
-Chromium: the open panel outlives its meter through an own-login switch, a
-failed reset and a failed poll), `test-usage-forecast-default` (the
+reset is spent and when spending is off, which providers get a meter and
+what it says without a number), `test-usage-panel-ui` (heavy, Chromium: the
+meter keeps its place through a slow or failed first read, an own-login
+switch, a failed reset and a failed poll), `test-usage-forecast-default` (the
 forecast is on by default and only the user's own choice turns it off),
 `test-settings-dialog` (Settings closes only through Escape, X, Done or
 Cancel; every search result is rendered; the face is opaque; a menu closes on
@@ -862,6 +868,46 @@ None of these are in the registry.
 | `profile-pane-chat.cjs` | Run `CODARA_PROFILE_PANE_CHAT=1 node scripts/test-pane-chat.cjs` with headless Playwright Chromium installed. It opens a synthetic 1,000-turn conversation, measures input and tail readiness on each switch, checks transferred message counts and browses older pages. |
 | `profile-session-index.cjs` | Nothing extra. It builds the agent session index from this computer's real transcripts into a temp folder (reading them only) and prints the time, peak memory, index size and search times. `--pace interactive` measures a pass you start; `--claude DIR` and the like point it at other folders. |
 
+## Snappiness benchmark
+
+`bench-snappy/` measures how fast the built app feels: start, workspace and
+tab switches, typing in Chat and a terminal (key to pixels on screen), opening
+and scrolling a long chat, a 40-second reply, the Explorer and a 2 MB file,
+the browser pane, a busy terminal, idle CPU and memory of every process, and
+five agents running. It is Linux only and not in the registry; its pure parts
+are checked by `test-bench-snappy`. For before/after numbers on start-up,
+memory, chat scroll and terminal bursts, use `bench/run.cjs` below.
+
+```sh
+npm run build
+node scripts/bench-snappy/run.mjs --rounds 5 --out /tmp/bench
+node scripts/bench-snappy/summarize.mjs /tmp/bench    # Markdown table: medians, p95, noise
+```
+
+A round takes about three minutes. Everything runs on a private Xvfb display
+with a throwaway home, an allowlisted environment and a fake `claude`, so no
+sign-in, real CLI or window on your desktop is involved. Run one benchmark at
+a time. `--flows workspaceSwitch,chatStream` picks flows, and
+`CODARA_BENCH_ROOT=<dir>` measures the build in another checkout. A stale
+build is refused, runs of different builds are never pooled, and a failed flow
+makes both commands exit with 1. Streaming CPU profiles land in
+`<out>/profiles` for Chrome DevTools.
+
+`--apps studio,t3code` adds [t3code](https://github.com/pingdotgg/t3code) as
+an optional reference, run back to back with Studio in alternating order. It
+runs only inside a bubblewrap sandbox (`bench-snappy/t3code/`, needs `bwrap`)
+that hides your home folder and sign-ins and can write only inside
+`T3CODE_BENCH_DIR`, with a fake `pi`:
+
+```sh
+export T3CODE_BENCH_DIR=/path/to/empty/folder
+scripts/bench-snappy/t3code/setup.sh                  # clone, Node, install, build
+node scripts/bench-snappy/run.mjs --apps t3code --build-profile
+node scripts/bench-snappy/run.mjs --apps studio,t3code --rounds 5 --out /tmp/ab
+```
+
+The latest results and what they mean are in `docs/benchmarks/snappy-*.md`.
+
 ## Tooling
 
 | Script | When it runs | What it does |
@@ -881,6 +927,7 @@ None of these are in the registry.
 | `dev-commit-message-preview.cjs` | By hand | Runs the real commit message pipeline against a repository. |
 | `release.cjs`, `publish-release.cjs` | `npm run release:mac\|win\|all` | The manual release, built from a clean worktree. Needs the untracked `.env.releases`. |
 | `check-packaged-app.cjs` | `.github/workflows/release.yml`, after both platforms are packaged; by hand with `node scripts/check-packaged-app.cjs dist` after `npm run package:linux` | Reads each `app.asar` under the folder and fails when a package that `out/main` or `out/preload` requires, or one of its own dependencies, is not inside it, which would ship an app that dies with "Cannot find module". Checked by `test-check-packaged-app`. |
+| `ci-tested-tree.cjs` | `.github/workflows/ci.yml`, on a push to `main` | Says whether the merged pull request passed `test` on the same git tree, so the macOS suites are not repeated. |
 | `ci-version.cjs`, `release-github.cjs`, `release-bundle.cjs`, `publish-release-bundle.cjs`, `release-storage.cjs`, `notify-release.cjs` | `.github/workflows/release.yml` | The steps of the nightly release: pick the version, save the build bundle, tag, publish, announce. |
 | `check-pr-hygiene.cjs` | `.github/workflows/pr-hygiene.yml`, on every pull request | Warns above 800 changed lines, fails above 2,000 without the `large-pr` label, and fails when the branch carries already merged pull requests. Run it locally with `node scripts/check-pr-hygiene.cjs --base origin/main`. Checked by `test-pr-hygiene`. |
 | `setup-release-app.cjs` | Once, by an organization owner | Creates the GitHub App that tags releases. |

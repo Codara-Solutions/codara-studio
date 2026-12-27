@@ -6,7 +6,8 @@ import { takeScreenshot } from "./screenshot";
 
 // The status bar's usage hairlines and the panel they open, against a stubbed
 // main in the two states of the mock-up Etienne picked from (DESIGN.md,
-// "Usage in the title bar"). Fine: grey lines, every limit "now -> at
+// "Usage in the title bar"). Grok is signed in only through its own login, so
+// its meter says "connect". Fine: grey lines, every limit "now -> at
 // reset", a window with too little history says so, two banked ChatGPT
 // resets that cannot be used yet. Busy: Claude's 5-hour limit runs out
 // before it resets, so its line is red, the panel says when, and another
@@ -33,9 +34,9 @@ async function shoot(page: Page, name: string, target: Locator | { x: number; y:
 
 async function statusBar(page: Page) {
   const lines = page.locator("[data-usage-hairline]");
-  await expect(lines).toHaveCount(2, { timeout: 30_000 });
+  await expect(lines).toHaveCount(3, { timeout: 30_000 });
   const box = await page.locator(".usage-hairlines").boundingBox();
-  return { lines, clip: { x: Math.max(0, box!.x - 380), y: Math.max(0, box!.y - 10), width: 460 + Math.min(80, box!.width), height: 38 } };
+  return { lines, clip: { x: Math.max(0, box!.x - 380), y: Math.max(0, box!.y - 10), width: 400 + box!.width, height: 38 } };
 }
 
 test("Antigravity prioritizes Gemini and opens only its own model groups", async () => {
@@ -53,7 +54,7 @@ test("Antigravity prioritizes Gemini and opens only its own model groups", async
   const { page } = fixture;
   try {
     const lines = page.locator("[data-usage-hairline]");
-    await expect(lines).toHaveCount(3);
+    await expect(lines).toHaveCount(4);
     const line = lines.last();
     await expect(line).toHaveAttribute("title", /^Antigravity: Gemini Models 5-hour at >99%, resets (tomorrow )?\d\d:\d\d\.$/);
     await expect(line).not.toHaveAttribute("data-risk", "true");
@@ -88,12 +89,44 @@ test("Antigravity prioritizes Gemini and opens only its own model groups", async
   }
 });
 
+test("the meters stay readable in a light theme and fit a narrow window", async () => {
+  const fixture = await launchUsageHairlinesApp("busy", {
+    theme: "light",
+    antigravity: {
+      state: "signed-in",
+      email: "google@example.com",
+      quotas: [{ group: "Gemini Models", window: "weekly", remaining: 0.76, resetAt: Date.now() + 6 * 86400000 }],
+    },
+  });
+  const { page } = fixture;
+  try {
+    await expect(page.locator("[data-usage-hairline]")).toHaveCount(4, { timeout: 30_000 });
+    for (const width of [1512, 1200, 900, 700]) {
+      await page.setViewportSize({ width, height: 700 });
+      await page.waitForTimeout(300);
+      const bar = (await page.locator(".studio-status").boundingBox())!;
+      await shoot(page, `statusbar-light-${width}`, bar);
+      const fit = await page.locator(".studio-status").evaluate((status) => {
+        const box = status.querySelector(".usage-hairlines")!.getBoundingClientRect();
+        const next = status.querySelector(".usage-hairlines")!.nextElementSibling?.getBoundingClientRect();
+        return { overflow: status.scrollWidth - status.clientWidth, covered: next ? box.right - next.left : 0 };
+      });
+      expect(fit.overflow, `${width}px`).toBeLessThanOrEqual(0);
+      expect(fit.covered, `${width}px`).toBeLessThanOrEqual(0.5);
+      await expect(page.locator(".usage-hairline__value").first()).toHaveText("82%");
+      await expect(page.locator(".usage-hairline__value").first()).toBeInViewport({ ratio: 1 });
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("an expired meter offers reconnect in isolation and signed-out Antigravity stays hidden", async () => {
   const fixture = await launchUsageHairlinesApp("fine", { expiredGrok: true, antigravity: { state: "signed-out" } });
   const { page } = fixture;
   try {
     const grok = page.locator('[data-usage-hairline][data-provider="xai"]');
-    await expect(grok).toHaveText("reconnect");
+    await expect(grok).toHaveText("Grokreconnect");
     await expect(page.locator('[data-usage-hairline][data-provider="antigravity"]')).toHaveCount(0);
     await grok.press("Enter");
     const panel = page.getByRole("dialog", { name: "Usage", exact: true });
@@ -117,6 +150,7 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
     expect(await lines.evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.provider))).toEqual([
       "anthropic",
       "openai-codex",
+      "xai",
     ]);
     const claudeLine = page.locator('[data-usage-hairline][data-provider="anthropic"]');
     await expect(claudeLine).not.toHaveAttribute("data-risk", "true");
@@ -126,6 +160,15 @@ test("fine and busy: hairlines, now to at reset, switching and a confirmed reset
       /^Claude · Main: 5-hour at 0%, ends around 35% when it resets at (?:tomorrow )?\d\d:\d\d\.$/,
     );
     await expect(claudeLine.locator(".usage-hairline__ahead")).toHaveAttribute("style", /width: 35%/);
+    // The name and the number are there without pointing at anything, and a
+    // real 0% looks different from no reading at all.
+    await expect(claudeLine.locator(".usage-hairline__text")).toHaveText("Claude0%");
+    const grokLine = page.locator('[data-usage-hairline][data-provider="xai"]');
+    await expect(grokLine.locator(".usage-hairline__text")).toHaveText("Grokconnect");
+    const trackImage = (line: Locator) =>
+      line.locator(".usage-hairline__track").evaluate((track) => getComputedStyle(track).backgroundImage);
+    expect(await trackImage(claudeLine)).toBe("none");
+    expect(await trackImage(grokLine)).toContain("repeating-linear-gradient");
     // No text chips and no Usage opener beside the lines: the panel has "Usage details".
     await expect(page.locator("[data-usage-pill]")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Usage analytics" })).toHaveCount(0);

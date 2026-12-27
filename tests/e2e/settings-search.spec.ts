@@ -202,9 +202,9 @@ test("every registered Settings page opens from the nav and from a deep link", a
     await expect(title).toHaveAttribute("data-settings-tab", "about");
     await deepLink({ section: "terminal" });
     await expect(title).toHaveAttribute("data-settings-tab", "terminal");
-    await deepLink({ section: "privacy", anchor: "Automatically report Studio issues" });
-    const feedback = settings.locator('[data-setting-anchor="Automatically report Studio issues"]');
-    await expect(feedback.getByRole("switch")).toBeEnabled();
+    await deepLink({ section: "privacy", anchor: "When an agent finds a problem in Studio" });
+    const feedback = settings.locator('[data-setting-anchor="When an agent finds a problem in Studio"]');
+    await expect(feedback.getByRole("radio", { name: "Ask me every time" })).toBeEnabled();
     await expect(feedback).toHaveAttribute("data-setting-flash", "");
     await expect(feedback).toBeInViewport();
     await deepLink({ section: "terminal" });

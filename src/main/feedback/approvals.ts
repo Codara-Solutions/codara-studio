@@ -31,7 +31,11 @@ export class FeedbackAsks {
   // nobody answered in time, or the agent stopped waiting. The question
   // closes then, so a late Send acts for nobody. Only a click answers it:
   // nothing an agent says counts as the person's yes.
-  ask(input: FeedbackAskInput, options: { timeoutMs: number; signal?: AbortSignal }): Promise<FeedbackAnswer | null> {
+  // onShown tells a caller that a null came from a person who saw it.
+  ask(
+    input: FeedbackAskInput,
+    options: { timeoutMs: number; signal?: AbortSignal; onShown?: () => void },
+  ): Promise<FeedbackAnswer | null> {
     if (options.signal?.aborted) return Promise.resolve(null);
     const id = this.deps.newId?.() ?? `feedback-${++this.nextId}`;
     const request = { ...input, id, expiresAt: Date.now() + options.timeoutMs } as FeedbackAsk;
@@ -47,7 +51,8 @@ export class FeedbackAsks {
       const withdraw = () => finish(null, "withdrawn");
       options.signal?.addEventListener("abort", withdraw, { once: true });
       this.pending.set(id, { request, answer: (value) => finish(value) });
-      if (!this.deps.show(request)) finish(null);
+      if (this.deps.show(request)) options.onShown?.();
+      else finish(null);
     });
   }
 

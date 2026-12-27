@@ -14,6 +14,10 @@
 // (then Alt+1..9) loads with agents.openPinned unbound too, once: a file
 // saved since then is read as it is.
 //
+// One choice replaced the two agent feedback switches: only a stored
+// autoReportStudioIssues true becomes Send automatically, and a saved file
+// holds nothing an older Studio reads as permission to send unasked.
+//
 //   node scripts/test-preferences-load.cjs
 //
 // Exits non-zero on any failed assertion.
@@ -120,6 +124,32 @@ const sharedAlias = {
     check("the old default-on stream does not opt anyone into local webhooks", (await upgraded.loadPreferences()).githubLiveEvents === false);
     await upgraded.setPreference("githubLiveEvents", true);
     check("an explicit opt-in survives a restart", (await restart().loadPreferences()).githubLiveEvents === true);
+
+    for (const [stored, mode] of [
+      [{}, "ask"],
+      [{ autoReportStudioIssues: true, askBeforeAgentFeedback: true }, "auto"],
+      [{ autoReportStudioIssues: true, askBeforeAgentFeedback: false }, "auto"],
+      [{ autoReportStudioIssues: false, askBeforeAgentFeedback: false }, "ask"],
+      [{ askBeforeAgentFeedback: false }, "ask"],
+      [{ autoReportStudioIssues: "true" }, "ask"],
+      [{ agentProblemReports: "never", autoReportStudioIssues: true }, "never"],
+      [{ agentProblemReports: "ask", autoReportStudioIssues: true }, "ask"],
+      [{ agentProblemReports: "auto" }, "auto"],
+      ...["always", "", true, null, 1, {}].map((invalid) => [{ agentProblemReports: invalid, autoReportStudioIssues: true }, "ask"]),
+    ]) {
+      fs.writeFileSync(file, JSON.stringify(stored));
+      const store = restart();
+      check(`${JSON.stringify(stored)} loads as ${mode}`, (await store.loadPreferences()).agentProblemReports === mode);
+      await store.setPreference("vimMode", true);
+      const written = JSON.parse(fs.readFileSync(file, "utf8"));
+      check("and is saved without the old switches", written.agentProblemReports === mode && !("autoReportStudioIssues" in written) && !("askBeforeAgentFeedback" in written));
+      check("and survives a restart", (await restart().loadPreferences()).agentProblemReports === mode);
+    }
+    const reports = restart();
+    await reports.setPreference("agentProblemReports", "never");
+    check("setting an old switch changes nothing", (await reports.setPreference("autoReportStudioIssues", true)).agentProblemReports === "never");
+    check("setting an invalid choice asks", (await reports.setPreference("agentProblemReports", "yes")).agentProblemReports === "ask");
+
     const keysAfterLoad = async (stored) => {
       if (stored === undefined) fs.rmSync(file, { force: true });
       else fs.writeFileSync(file, JSON.stringify(stored));
