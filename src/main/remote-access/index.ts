@@ -173,6 +173,7 @@ export interface RemoteAccessDeps {
   getCoraGraph?: RemoteRpcServices["getCoraGraph"];
   deleteCoraRun?(input: { workspaceId: string; runId: string }): Promise<void>;
   sendCoraMessage?: RemoteRpcServices["sendCoraMessage"];
+  engineChats?: RemoteRpcServices["engineChats"];
   resumeCoraRun?(input: {
     workspaceId: string;
     runId: string;
@@ -383,6 +384,14 @@ export class RemoteAccessService {
     for (const sessions of this.sessions.values()) {
       for (const session of sessions) {
         if (session.isProven()) session.pushTerminalsChanged();
+      }
+    }
+  }
+
+  notifyEngineChatsChanged(chatIds: readonly string[]): void {
+    for (const sessions of this.sessions.values()) {
+      for (const session of sessions) {
+        if (session.isProven()) session.pushEngineChatsChanged(chatIds);
       }
     }
   }
@@ -1031,6 +1040,7 @@ export class RemoteAccessService {
         : undefined,
       sendCoraMessage: this.deps.sendCoraMessage,
       allowCoraSend: () => this.coraSendLimiter.take(keyB64),
+      engineChats: this.deps.engineChats,
       resumeCoraRun: this.deps.resumeCoraRun
         ? (input) =>
             this.executeRecoverableMutation(

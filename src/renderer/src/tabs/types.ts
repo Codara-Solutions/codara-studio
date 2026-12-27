@@ -7,6 +7,7 @@
 // owns the active id. Mounting is the contract that keeps editor cursors,
 // terminal PTYs, and dev-server iframes alive across tab switches.
 
+import type { ChatEngineRuntime, ChatSettings } from "@shared/chat-engine";
 import type { AgentHibernationRuntime, AgentSleepSummary } from "@shared/agent-hibernation";
 import type { TerminalAgentOwner } from "@shared/agent-terminal-owner";
 import type { EditorViewState } from "./editorView";
@@ -83,6 +84,26 @@ export interface TerminalLeafHibernation {
   resumeRequested?: boolean;
   // The last resume failed; the card shows why and offers it again.
   wakeError?: string | null;
+  // The session comes from Chat: its terminal starts with what Chat was set to.
+  fromChat?: Pick<TerminalLeafEngineChat, "settings" | "asksFirst">;
+}
+
+// A session open in Chat through the chat engine (src/main/chat-engine), not
+// through this pane's terminal. See TerminalLeaf.engineChat.
+export interface TerminalLeafEngineChat {
+  runtime: ChatEngineRuntime;
+  // Null until the agent has a conversation to come back to.
+  nativeSessionId: string | null;
+  cwd: string;
+  accountProfileId?: string;
+  settings?: ChatSettings;
+  // The chosen permission mode asks before it acts, so the terminal must not
+  // start with the skip-permissions flag Studio's own launches carry.
+  asksFirst?: boolean;
+  // Runtime-only: the session is on its way out of or into the terminal,
+  // which is what the pane shows meanwhile. A quit in between comes back as
+  // the chat.
+  handoff?: "to-chat" | "to-terminal";
 }
 
 // What a pane asleep at quit keeps on disk so it comes back asleep, with its
@@ -177,6 +198,10 @@ export interface TerminalLeaf {
   kind: "leaf";
   /** Two views of this pane's own live agent. A bare shell always shows the terminal. */
   agentView?: "terminal" | "chat";
+  // Durable. While set (and not in a handoff) the pane shows Chat and has no
+  // pty: agentSession and autorun stay empty, so nothing can start a second
+  // owner of the session. `worker` mirrors the chat's state for tabs and rail.
+  engineChat?: TerminalLeafEngineChat | null;
   /** In-memory draft. Stays out of the command, PTY and persisted layout. */
   chatDraft?: { runtime: TerminalAgentSession["runtime"]; current: string; identity?: string | null };
   // Cell identity. For terminal cells this is also the PTY session id; dock

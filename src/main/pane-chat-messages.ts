@@ -8,6 +8,7 @@ import type { PublicAgentRuntime } from "@shared/agent-patterns";
 import type { PaneChatSnapshot } from "@shared/pane-chat";
 import { isSafeSessionId } from "@shared/session-search";
 import { latestSessionStart } from "./agent-session-registry";
+import { chatInPane } from "./chat-engine/studio-panes";
 import { extractSessionUuid, locateCodexRollout, readRolloutHeader } from "./orchestration/codex-sessions";
 import {
   boundHistory, projectChatHistory, projectHistory, transcriptEntry, withChatTurns, type FileRuntime, type PaneTranscript,
@@ -388,7 +389,7 @@ export async function livePath(paneId: string, runtime: FileRuntime, id: string,
   let candidate: string | null = null;
   if (runtime === "grok" || (runtime === "pi" || runtime === "omp") && record?.runtime !== runtime) {
     const { sessionCwd } = await import("./pty-manager");
-    const cwd = sessionCwd(paneId) ?? savedCwd;
+    const cwd = sessionCwd(paneId) ?? savedCwd ?? chatInPane(paneId)?.current.cwd;
     if (!cwd) return null;
     if (runtime === "grok") {
       const { resolveGrokSessionGroupDir } = await import("./orchestration/grok-sessions");

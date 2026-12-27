@@ -30,6 +30,7 @@ import type { IpcHandle } from "../ipc";
 import { agentBoardActivity } from "../agent-board";
 import { classifyPaneProcessTree, listCensusProcesses, listPaneTerminalPids } from "../agent-hibernation-census";
 import { antigravityActivityVerdict, antigravityOpenConversations, antigravitySleepVerdict } from "../antigravity-presence";
+import { chatInPane, chatIsFree, sendToChat } from "../chat-engine/studio-panes";
 import { codaraHome } from "../codara-home";
 import { getTrustedMainWindow } from "../main-window-trust";
 import { publish, rearm } from "../notify";
@@ -64,13 +65,14 @@ async function refreshWorkspaces(): Promise<void> {
 function resolveTarget(id: string): RelayTarget | string {
   const activity = agentBoardActivity().filter((entry) => entry.paneId === id);
   if (activity.length === 0) {
-    return pty.exists(id)
+    return pty.exists(id) || chatInPane(id)
       ? "no agent runs in that pane"
       : "no live session has that id; it may have ended (codara_session_list_all lists the live ones)";
   }
   const [live] = buildLiveSessions(activity, workspaces);
   if (!live) return "its workspace was removed";
-  if (!RELAY_ASK_RUNTIMES.includes(live.runtime)) {
+  // In Chat every agent says when it waits for a message.
+  if (!RELAY_ASK_RUNTIMES.includes(live.runtime) && !chatInPane(id)) {
     return "only Claude Code, Codex and Antigravity sessions take relayed messages";
   }
   return {
@@ -101,26 +103,36 @@ const antigravityEvidence = new AntigravityRelayEvidence({
 
 async function prepareTarget(id: string): Promise<void> {
   const target = resolveTarget(id);
-  if (typeof target !== "string") await antigravityEvidence.prepare(target);
+  if (typeof target !== "string" && !chatInPane(id)) await antigravityEvidence.prepare(target);
 }
 
 function busy(target: RelayTarget): string | null {
   const live = terminalAgentSessionLive(target.id);
   const evidence = terminalAgentHibernationEvidence(target.id);
+  const chat = chatInPane(target.id);
   return relayTargetRefusal(target.runtime, {
     live,
     runtime: evidence?.runtime ?? null,
-    running: pty.hasSession(target.id),
+    running: chat !== null || pty.hasSession(target.id),
     lastUserInputAt: evidence?.lastUserInputAt ?? 0,
     lastSubmitAt: evidence?.lastSubmitAt ?? 0,
     now: Date.now(),
-    ...(target.runtime === "antigravity" && live ? { antigravity: antigravityEvidence.current(target) } : {}),
+    // Only a terminal hides what Antigravity does; in Chat its state is known.
+    ...(target.runtime !== "antigravity" || !live ? {}
+      : chat ? { antigravity: { ok: true, conversationId: chat.nativeSessionId ?? "" } }
+      : { antigravity: antigravityEvidence.current(target) }),
   });
 }
 
 // The submit path session.message uses: one bracketed paste and Enter, with
 // a draft the user left in Claude Code stashed first.
 function deliver(target: RelayTarget, prompt: string, answer: boolean): void {
+  const chat = chatInPane(target.id);
+  if (chat) {
+    if (!chatIsFree(chat)) throw new Error("it is not ready for a message");
+    void sendToChat(chat, prompt, answer ? "user" : "agent");
+    return;
+  }
   // inject() drops text for a pane that is gone without saying so.
   if (!pty.hasSession(target.id)) throw new Error("its terminal has closed");
   pty.inject(target.id, prompt, { submit: true, stashDraft: target.runtime === "claude" });

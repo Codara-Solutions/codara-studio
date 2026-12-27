@@ -63,6 +63,7 @@ import {
   buildAgentResumeCommand,
   buildGrokLaunch,
   isAgentSessionLaunchCommand,
+  withChatSettings,
 } from "../../workers/launch-commands";
 import { antigravityConversationsNamedElsewhere } from "../../workers/antigravity-panes";
 import { antigravityWakeRefusal } from "../../workers/session-resume";
@@ -3450,7 +3451,10 @@ export function useTerminalSession({
           if (session && plan) session = adoptPlanSession(session, plan);
           // A failed check leaves the pane asleep: its card offers Resume again.
           if (plan?.keepPointer) throw new Error(plan.fallbackNotice ?? "the session could not be checked");
-          const command = plan?.resumeCommand ?? null;
+          const fromChat = hibernationRef.current?.fromChat;
+          const command = session && plan?.resumeCommand && fromChat
+            ? withChatSettings(plan.resumeCommand, session.runtime, fromChat.settings, fromChat.asksFirst)
+            : plan?.resumeCommand ?? null;
           logRestore(`pane=${sessionId} waking from sleep (${session?.runtime ?? "no session"}) cmd=${command ?? "none"}`);
           if (session && command && !plan?.resumeIsFreshFallback) {
             term.write(`\x1b[2m[waking up: resuming the ${session.runtime} session]\x1b[0m\r\n`);

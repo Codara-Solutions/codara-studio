@@ -30,6 +30,7 @@ import { watch as fsWatch } from "node:fs";
 import { join } from "node:path";
 
 import { latestSessionStart, recordSessionStart } from "./agent-session-registry";
+import { chatInPane } from "./chat-engine/studio-panes";
 import { claudeHookSessionCwd } from "./orchestration/claude-paths";
 import { nativeClaudeProfileId, sessionCwd } from "./pty-manager";
 import { noteTerminalHookEvent } from "./terminal-agent-notify";
@@ -844,7 +845,7 @@ async function dispatchEnvelope(state: WatcherState, envelope: HookFileEnvelope)
       recordSessionStart({
         paneId: envelope.paneId,
         runtime: "claude",
-        nativeClaudeProfileId: nativeClaudeProfileId(envelope.paneId),
+        nativeClaudeProfileId: chatInPane(envelope.paneId)?.account ?? nativeClaudeProfileId(envelope.paneId),
         sessionId: boundSessionId,
         transcriptPath,
         // The payload's cwd is where the agent is NOW (its Bash tool may have
@@ -855,7 +856,7 @@ async function dispatchEnvelope(state: WatcherState, envelope: HookFileEnvelope)
           liveCwd: stringField(payloadObj, ["cwd"]),
           transcriptPath,
           previous: latestSessionStart(envelope.paneId),
-          spawnCwd: sessionCwd(envelope.paneId),
+          spawnCwd: chatInPane(envelope.paneId)?.current.cwd ?? sessionCwd(envelope.paneId),
         }),
         source:
           envelope.hookName === "SessionStart"

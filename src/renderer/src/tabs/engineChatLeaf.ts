@@ -1,0 +1,143 @@
+import type { ChatOpenRequest, ChatEngineState, ChatSettings } from "@shared/chat-engine";
+import { AGENT_SESSION_RUNTIMES } from "@shared/agent-sessions";
+import { isRemotePath } from "@shared/remote";
+import { isSafeSessionId } from "@shared/session-search";
+import type { RuntimeState } from "@shared/types";
+import { structuredChatOn } from "../lib/structuredChat";
+import {
+  ANTIGRAVITY_CONTINUE_SESSION_ID, agentLaunchCommand, buildAgentResumeCommand,
+} from "../workers/launch-commands";
+import { createManualAgentLaunchWorker } from "./terminalAgentState";
+import type { TerminalAgentSession, TerminalLeaf, TerminalLeafEngineChat, TerminalLeafWorker } from "./types";
+
+// A pane's session in Chat (TerminalLeaf.engineChat), pure part: what a leaf
+// holds on each side of a switch, and what the saved layout may bring back.
+
+/** The pane shows Chat. In a handoff it still, or already, shows the terminal. */
+export function showsEngineChat(leaf: Pick<TerminalLeaf, "engineChat">): boolean {
+  return Boolean(leaf.engineChat && !leaf.engineChat.handoff);
+}
+
+const ACCOUNT_ID = /^(?:personal|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/;
+
+const text = (value: unknown, max: number): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= max && value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value);
+
+function validSettings(value: unknown): ChatSettings | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { model, effort, fastMode, permissionMode } = value as Record<string, unknown>;
+  const settings: ChatSettings = {
+    ...(text(model, 200) ? { model } : {}),
+    ...(text(effort, 64) ? { effort } : {}),
+    ...(typeof fastMode === "boolean" ? { fastMode } : {}),
+    ...(text(permissionMode, 64) ? { permissionMode } : {}),
+  };
+  return Object.keys(settings).length > 0 ? settings : undefined;
+}
+
+/** The part that is saved. localStorage is user-editable, so anything else is dropped. */
+export function savedEngineChat(value: unknown): TerminalLeafEngineChat | null {
+  if (!value || typeof value !== "object") return null;
+  const chat = value as Partial<TerminalLeafEngineChat>;
+  if (!AGENT_SESSION_RUNTIMES.includes(chat.runtime!) || !text(chat.cwd, 8192) || isRemotePath(chat.cwd)) return null;
+  if (chat.nativeSessionId != null && !(text(chat.nativeSessionId, 256) && isSafeSessionId(chat.nativeSessionId))) return null;
+  if (chat.accountProfileId !== undefined && !ACCOUNT_ID.test(String(chat.accountProfileId))) return null;
+  const settings = validSettings(chat.settings);
+  return {
+    runtime: chat.runtime!,
+    nativeSessionId: chat.nativeSessionId ?? null,
+    cwd: chat.cwd,
+    ...(chat.accountProfileId ? { accountProfileId: chat.accountProfileId } : {}),
+    ...(settings ? { settings } : {}),
+    ...(chat.asksFirst === true ? { asksFirst: true } : {}),
+  };
+}
+
+export function sessionAccount(session: Pick<TerminalAgentSession,
+  "nativeClaudeProfileId" | "nativeCodexProfileId" | "nativeGrokProfileId"> | null | undefined, runtime: string): string | undefined {
+  if (runtime === "claude") return session?.nativeClaudeProfileId;
+  if (runtime === "codex") return session?.nativeCodexProfileId;
+  return runtime === "grok" ? session?.nativeGrokProfileId : undefined;
+}
+
+export function sessionPointer(chat: TerminalLeafEngineChat, capturedAt: string): TerminalAgentSession | null {
+  if (!chat.nativeSessionId) return null;
+  const account = chat.accountProfileId;
+  return {
+    runtime: chat.runtime,
+    sessionId: chat.nativeSessionId,
+    cwd: chat.cwd,
+    capturedAt,
+    active: true,
+    ...(account && chat.runtime === "claude" ? { nativeClaudeProfileId: account } : {}),
+    ...(account && chat.runtime === "codex" ? { nativeCodexProfileId: account } : {}),
+    ...(account && chat.runtime === "grok" ? { nativeGrokProfileId: account } : {}),
+  };
+}
+
+export function chatOpenRequest(chat: TerminalLeafEngineChat, paneId: string, workspaceId: string | null | undefined): ChatOpenRequest {
+  return {
+    runtime: chat.runtime,
+    cwd: chat.cwd,
+    paneId,
+    ...(workspaceId ? { workspaceId } : {}),
+    ...(chat.nativeSessionId ? { nativeSessionId: chat.nativeSessionId } : {}),
+    ...(chat.settings ? { settings: chat.settings } : {}),
+    ...(chat.accountProfileId ? { accountProfileId: chat.accountProfileId } : {}),
+  };
+}
+
+/** The leaf once Chat owns the session: nothing left that could start its CLI. */
+export function leafInChat(leaf: TerminalLeaf, chat: TerminalLeafEngineChat, worker: TerminalLeafWorker | null = null): TerminalLeaf {
+  const {
+    autorun: _autorun, agentSession: _agentSession, hibernation: _hibernation, bootResume: _bootResume,
+    restoreAsleep: _restoreAsleep, scrollback: _scrollback, agentView: _agentView, delegated: _delegated,
+    nativeClaudeProfileId: _claude, nativeGrokProfileId: _grok, detectedUrl: _url, ...rest
+  } = leaf;
+  const { handoff: _handoff, ...engineChat } = chat;
+  return { ...rest, cwd: leaf.cwd ?? chat.cwd, worker, engineChat };
+}
+
+/**
+ * Whether this pane's agent may move to Chat. Panes that belong to someone
+ * else (another machine, a phone, Cora, the agent that started them) are
+ * driven through their terminal, so they stay there.
+ */
+export function mayOpenInChat(leaf: TerminalLeaf): boolean {
+  return structuredChatOn() && !leaf.engineChat && !leaf.content && !isRemotePath(leaf.cwd) &&
+    !leaf.machineAttachment && !leaf.guestSession && !leaf.origin && !leaf.openedBy && !leaf.agentOwner &&
+    !leaf.delegated && leaf.worker?.source !== "spark";
+}
+
+/**
+ * A launch in Chat view opens an engine chat instead of a terminal with the
+ * agent typed into it. Only plain launches and resumes convert: a fork or a
+ * command with its own flags means something only the CLI can do.
+ */
+export function engineChatLaunch(leaf: TerminalLeaf): TerminalLeaf {
+  if (leaf.agentView !== "chat" || !mayOpenInChat(leaf)) return leaf;
+  const worker = leaf.worker;
+  const runtime = worker?.source === "manual" ? worker.runtime : undefined;
+  const cwd = leaf.agentSession?.cwd ?? leaf.cwd;
+  if (!worker || !runtime || !cwd || isRemotePath(cwd)) return leaf;
+  const session = leaf.agentSession?.sessionId ? leaf.agentSession : null;
+  if (session && (session.runtime !== runtime || session.sessionId === ANTIGRAVITY_CONTINUE_SESSION_ID)) return leaf;
+  if (leaf.autorun?.trim() !== (session ? buildAgentResumeCommand(session) : agentLaunchCommand(runtime))) return leaf;
+  const account = sessionAccount(session, runtime) ?? sessionAccount(worker, runtime);
+  return leafInChat(leaf, {
+    runtime,
+    nativeSessionId: session?.sessionId ?? null,
+    cwd,
+    ...(account ? { accountProfileId: account } : {}),
+  }, chatWorker(runtime, leaf.paneId, "starting"));
+}
+
+const CHIP: Record<ChatEngineState, RuntimeState | null> = {
+  starting: "launching", idle: "idle", working: "working", waiting: "blocked", closing: "idle", closed: null, failed: "error",
+};
+
+/** The chip an engine chat shows, in the words every agent surface already reads. */
+export function chatWorker(runtime: TerminalLeafEngineChat["runtime"], paneId: string, state: ChatEngineState): TerminalLeafWorker | null {
+  const runtimeState = CHIP[state];
+  return runtimeState ? { ...createManualAgentLaunchWorker(runtime, paneId), runtimeState } : null;
+}

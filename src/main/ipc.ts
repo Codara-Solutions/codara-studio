@@ -551,8 +551,10 @@ import {
   trackTerminalScrollbackPanes,
 } from "./terminal-scrollback";
 import { agentPaneAsleep, onAgentHibernationMessage, registerAgentHibernationIpc } from "./agent-hibernation";
+import { registerChatHandoffIpc } from "./chat-engine/handoff";
 import { registerAntigravityIpc } from "./antigravity-cli";
 import { chatOwnsSession, forgetChatSession, registerChatEngineIpc } from "./chat-engine/ipc";
+import { openChats } from "./chat-engine/studio-panes";
 import { isAntigravityConversationId } from "./antigravity-presence";
 import { currentAntigravityConversations } from "./session-search/antigravity-summaries";
 import { registerWorktreeCleanupIpc } from "./worktree-cleanup";
@@ -783,9 +785,8 @@ function systemPaneRoots(): PaneRoot[] {
     keeper = null;
   }
   const agents = new Map(terminalAgentActivitySnapshot().map((entry) => [entry.paneId, entry]));
-  return pty
-    .resourceSnapshot()
-    .sessions.filter((session) => !session.remote && session.pid > 0)
+  const chats = openChats().flatMap(({ paneId, pid }) => (paneId !== null && pid !== null ? [{ id: paneId, pid }] : []));
+  return [...pty.resourceSnapshot().sessions.filter((session) => !session.remote && session.pid > 0), ...chats]
     .map((session) => {
       const placement = terminalPanePlacement(session.id);
       const server = keeper?.serverOfPane(session.id) ?? null;
@@ -4519,6 +4520,7 @@ export function registerIpc(): void {
   registerReviewIpc(handle);
   registerTerminalScrollbackIpc(handle);
   registerAgentHibernationIpc(handle);
+  registerChatHandoffIpc(handle);
   registerAntigravityIpc(handle);
   registerChatEngineIpc(handle);
   registerWorktreeCleanupIpc(handle);

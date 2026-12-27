@@ -17,6 +17,7 @@ import { PreviewToolParamsError, type PreviewToolHost } from "./preview-tools/ty
 import { getTrustedMainWindow } from "./main-window-trust";
 import { listProcessesWithCommands, processChain, processChainIn, processStartMs } from "./owned-process-tree";
 import { latestSessionStart } from "./agent-session-registry";
+import { agentPaneOfProcesses, chatInPane, chatPanesUnder, chatSession, sendToChat } from "./chat-engine/studio-panes";
 import { CallerPaneResolver, ROOT_CALLER_PROCESS } from "./caller-pane";
 import { processCwds } from "./pi-session-tracker";
 import { cachedStudioTerminalInventory, requestTerminalOp } from "./terminal-bridge";
@@ -1300,6 +1301,8 @@ interface StudioTerminalListing {
 // captured in its pane after its agent started.
 function paneAgentSession(paneId: string | null, agentStartedMs: number | null): string | null {
   if (!paneId) return null;
+  const chat = chatInPane(paneId);
+  if (chat) return callerAgentSession(chatSession(chat), { runtime: chat.runtime, startedMs: agentStartedMs });
   const live = terminalAgentStateSnapshot().find((state) => state.paneId === paneId)?.runtime ?? null;
   return callerAgentSession(latestSessionStart(paneId), { runtime: live, startedMs: agentStartedMs });
 }
@@ -1563,12 +1566,21 @@ async function handleShareOffer(
   });
 }
 
+// An agent in Chat runs in its pane without a terminal (chat-engine/studio-panes.ts).
+function paneRuns(paneId: string): boolean {
+  return pty.hasSession(paneId) || chatInPane(paneId) !== null;
+}
+
+function paneOfProcesses(chain: readonly number[]): string | null {
+  return agentPaneOfProcesses(chain, pty.sessionForProcessChain);
+}
+
 // The pane the calling agent runs in: its new terminal opens beside it, and
 // what it opened from there is its own (caller-pane.ts). The MCP server sends
 // the pane id when the CLI passed its environment through and always its own
 // pid; with a pid, only the pane the pid runs in counts.
 const callerPanes = new CallerPaneResolver({
-  hasSession: (paneId) => pty.hasSession(paneId),
+  hasSession: paneRuns,
   // A reused listing can predate a freshly started MCP server; read a new one
   // before giving up.
   processChain: async (pid) => {
@@ -1581,7 +1593,8 @@ const callerPanes = new CallerPaneResolver({
     }
     return null;
   },
-  sessionForProcessChain: (chain) => pty.sessionForProcessChain(chain),
+  sessionForProcessChain: paneOfProcesses,
+  owner: (paneId) => chatInPane(paneId)?.id ?? null,
   canListProcesses: () => process.platform !== "win32",
 });
 
@@ -1600,10 +1613,10 @@ async function callerProcessCwds(params: Record<string, unknown>, requireComplet
     (await processChain(callerPid).catch(() => null));
   if (!chain) return null;
   const pids = callerProcessesToInspect(chain, {
-    isPaneShell: (pid) => pty.sessionForProcessChain([pid]) !== null,
+    isPaneShell: (pid) => paneOfProcesses([pid]) !== null,
     appPid: process.pid,
   });
-  if (requireComplete && !pty.sessionForProcessChain(pids)) return null;
+  if (requireComplete && !paneOfProcesses(pids)) return null;
   const cwds = await processCwds(pids).catch(() => null);
   if (requireComplete && pids.some((pid) => !cwds?.get(pid))) return null;
   return cwds ? [...cwds.values()] : null;
@@ -2163,12 +2176,13 @@ async function agentSessionCaller(
     return { workspaceId: run?.workspaceId ?? null, process: null, paneId: null, run: run ?? null };
   }
   const agent = await resolveAgentCaller(params);
-  const start = agent.paneId && agent.sessionId ? latestSessionStart(agent.paneId) : null;
+  const chat = agent.paneId ? chatInPane(agent.paneId) : null;
+  const start = agent.paneId && agent.sessionId ? (chat ? chatSession(chat) : latestSessionStart(agent.paneId)) : null;
   return {
     workspaceId: agent.paneId ? await paneWorkspaceId(agent.paneId) : null,
     process: agent.process ?? null,
     paneId: agent.paneId,
-    parent: agent.paneId && start && !start.restoreOnBoot && start.active !== false && start.sessionId === agent.sessionId
+    parent: agent.paneId && start && !("restoreOnBoot" in start && start.restoreOnBoot) && start.active !== false && start.sessionId === agent.sessionId
       ? { paneId: agent.paneId, runtime: start.runtime, sessionId: start.sessionId } : undefined,
     run: null,
   };
@@ -2184,7 +2198,7 @@ async function trustedLocalPane(params: Record<string, unknown>, res: ServerResp
     const socket = res.socket;
     if (!socket) return null;
     const caller = await windowsWorkspaceCaller(params.callerPid, socket.remotePort, socket.localPort, acceptedAt.get(socket),
-      (pid) => pty.sessionForProcessChain([pid]));
+      (pid) => paneOfProcesses([pid]));
     if (!caller) return null;
     paneId = caller.paneId;
     verifiedProcesses = caller.processes;
@@ -2730,7 +2744,7 @@ async function handleSessionAction(
   const found = await sessionForTarget(sessions, caller, sessionId, false);
   if ("error" in found) return errorResponse(id, ERR_INVALID_PARAMS, found.error);
   if (!("record" in found)) {
-    return pty.exists(found.paneId)
+    return pty.exists(found.paneId) || chatInPane(found.paneId)
       ? errorResponse(id, ERR_FORBIDDEN, "only the agent that started a session can message it; codara_session_relay asks the user to send it one")
       : errorResponse(id, ERR_INVALID_PARAMS, `no session ${sessionId.slice(0, 80)} was started from your workspace`);
   }
@@ -2759,6 +2773,7 @@ async function handleSessionAction(
     return errorResponse(id, ERR_FORBIDDEN, denied);
   }
   const evidence = terminalAgentHibernationEvidence(paneId);
+  const chat = chatInPane(paneId);
   const { status } = sessions.state(record);
   if (method === "session.message" && status === "working") return errorResponse(id, ERR_INVALID_PARAMS, sessionBusy(record));
   if (method !== "session.message") {
@@ -2766,7 +2781,7 @@ async function handleSessionAction(
     if (refusal) return errorResponse(id, ERR_INVALID_PARAMS, refusal);
     if (record.closedAt !== null || !record.nativeSessionId || target?.runtime !== record.runtime ||
         target.conversationId !== record.nativeSessionId || target.workspaceId !== record.workspaceId ||
-        revision !== pty.inputRevision(paneId) || !pty.hasSession(paneId) || clientGone(res)) {
+        revision !== pty.inputRevision(paneId) || !paneRuns(paneId) || clientGone(res)) {
       return errorResponse(id, ERR_INVALID_PARAMS, "Session or input changed. Check its tab.");
     }
     if (method === "session.close") {
@@ -2775,16 +2790,21 @@ async function handleSessionAction(
       }
       return closeOwnedTerminal(paneId, runId, owner, id);
     }
-    const key = record.runtime === "grok" ? "\x03" : "\x1b";
-    pty.write(paneId, key);
-    noteTerminalUserInput(paneId, key);
+    if (chat) {
+      const stopped = await chat.stop();
+      if (!stopped.ok) return errorResponse(id, ERR_INVALID_PARAMS, stopped.error);
+    } else {
+      const key = record.runtime === "grok" ? "\x03" : "\x1b";
+      pty.write(paneId, key);
+      noteTerminalUserInput(paneId, key);
+    }
     return successResponse(id, { id: record.id, interruptRequested: true, next: "Use codara_session_wait to confirm the turn ended." });
   }
   const refusal = agentSessionMessageRefusal({
     status,
     runtime: evidence?.runtime ?? null,
     expectedRuntime: record.runtime,
-    running: pty.hasSession(paneId),
+    running: paneRuns(paneId),
     lastUserInputAt: evidence?.lastUserInputAt ?? 0,
     lastSubmitAt: evidence?.lastSubmitAt ?? 0,
     now: Date.now(),
@@ -2798,6 +2818,12 @@ async function handleSessionAction(
   const release = sessions.reserve();
   if (!release) return errorResponse(id, ERR_INVALID_PARAMS, sessionCapMessage());
   release();
+  if (chat) {
+    // Before it goes out: the turn it starts answers this message.
+    sessions.notePrompt(record.id, text);
+    const undelivered = await sendToChat(chat, text, "agent");
+    return undelivered ? errorResponse(id, ERR_INVALID_PARAMS, undelivered) : successResponse(id, sessions.view(record));
+  }
   try {
     pty.inject(paneId, text, { submit: true, stashDraft: record.runtime === "claude" });
   } catch (err) {
@@ -3092,7 +3118,7 @@ async function handleHtmlVisual(
   const { previewHtmlVisual, renderHtmlVisual } = await import("./chat-visuals/html");
   const win = getTrustedMainWindow();
   const paneId = win && !win.webContents.isDestroyed() ? await resolveCallerPaneId(params) : null;
-  const caller = { paneId, folder: paneId ? pty.sessionCwd(paneId) : null };
+  const caller = { paneId, folder: paneId ? chatInPane(paneId)?.current.cwd ?? pty.sessionCwd(paneId) : null };
   const result = await (method === "html.preview" ? previewHtmlVisual : renderHtmlVisual)(params, caller);
   return typeof result.error === "string"
     ? errorResponse(id, ERR_INVALID_PARAMS, result.error)
@@ -3469,8 +3495,8 @@ function worktreeDeps(): AgentWorktreeDeps {
     listRuns: async () => (await getRunStore()).listRuns(),
     paneWorkspaceId,
     sessionKey: liveAgentKey,
-    sessionCwd: (paneId) => pty.sessionCwd(paneId),
-    sessionsUnderCwd: (dir) => pty.sessionsUnderCwd(dir),
+    sessionCwd: (paneId) => chatInPane(paneId)?.current.cwd ?? pty.sessionCwd(paneId),
+    sessionsUnderCwd: (dir) => [...pty.sessionsUnderCwd(dir), ...chatPanesUnder(dir)],
     appPaths: () => [process.cwd(), app.getAppPath(), codaraHome()],
     runningServers: (workspaceId) => serversService().keeper().runningCount(workspaceId),
     listRendererTerminals: async () => {
@@ -3485,7 +3511,7 @@ function worktreeDeps(): AgentWorktreeDeps {
     processesUnderCwd: (dir) =>
       scanProcessesUnderCwd(dir, { appPid: process.pid, sessionPids: pty.sessionPids() }),
     paneIdleMs: (paneId) => paneIdleMs(paneId),
-    sessionPid: (paneId) => pty.sessionPid(paneId),
+    sessionPid: (paneId) => chatInPane(paneId)?.pid ?? pty.sessionPid(paneId),
     archiveRoot: () => worktreeArchiveRoot(codaraHome()),
     github: {
       listPullRequestsForHead: (cwd, branch) =>

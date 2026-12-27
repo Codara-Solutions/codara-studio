@@ -147,6 +147,9 @@ async function ipc() {
     "../codara-home": `export const codaraHome = () => ${JSON.stringify(path.join(OUT, "home"))};`,
     "../main-window-trust": `export const getTrustedMainWindow = () => (globalThis.__chat.trusted
       ? { webContents: { isDestroyed: () => false, send: (channel, value) => { globalThis.__chat.sent.push(channel); globalThis.__chat.listener?.({}, structuredClone(value)); } } } : null);`,
+    // What Studio does with these events is test-chat-studio.cjs.
+    "./studio-events": "export class StudioChats { opened() {} event() {} }",
+    "./studio-transcripts": "export const findChatTranscript = async () => null;",
     "./launch": "export const prepareChatLaunch = async () => ({ binary: 'x', env: {}, launchArgs: [], release() {} });",
     "./engine-modules": `export const loadChatDriver = async () => globalThis.__chat.driver;
       export const loadVisualModules = async () => ({ apps: { setMcpHostResolver: (r) => { globalThis.__chat.resolver = r; }, appContextFor: () => [], captureMcpApp: async () => null },
