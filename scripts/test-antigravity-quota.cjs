@@ -10,7 +10,7 @@ async function main() {
     entryPoints: [path.resolve(__dirname, "../src/renderer/src/components/usage/useAntigravityQuota.ts")],
     platform: "node", format: "cjs", bundle: true, write: false, external: ["react"],
   });
-  const now = Date.parse("2026-10-29T16:00:00Z");
+  let now = Date.parse("2026-10-29T16:00:00Z");
   const answers = [];
   const timers = new Map();
   const stops = [];
@@ -46,6 +46,29 @@ async function main() {
   answers.shift()({ state: "signed-in", quotas: [{ resetAt: now - 1 }] });
   await settle();
   assert.deepEqual([...timers.values()], [300000], "a late rollover cannot start a retry loop");
+
+  // A signed-in account whose limits could not be read.
+  const answer = async (value) => {
+    page.refresh();
+    answers.shift()(value);
+    await settle();
+  };
+  const quotas = [{ resetAt: now + 600000 }, { resetAt: now + 3600000 }, {}];
+  const readAt = now;
+  await answer({ state: "signed-in", email: "a@example.com", quotas });
+  now += 1000;
+  await answer({ state: "signed-in", email: "a@example.com", quotas: [] });
+  assert.deepEqual([...timers.values()], [60000], "failed limits are read again in a minute");
+  assert.deepEqual(latest.quotas, quotas.slice(0, 2), "the last good limits stay");
+  assert.equal(latest.staleSince, readAt);
+  now += 600000;
+  await answer({ state: "signed-in", email: "a@example.com", quotas: [] });
+  assert.deepEqual(latest.quotas, [quotas[1]], "until their window resets");
+  await answer({ state: "signed-in", email: "b@example.com", quotas: [] });
+  assert.deepEqual(latest.quotas, [], "never under another login");
+  await answer({ state: "signed-in", email: "a@example.com", quotas: [] });
+  assert.deepEqual(latest.quotas, []);
+  assert.equal(latest.staleSince, undefined);
 
   page.refresh();
   const old = answers.shift();

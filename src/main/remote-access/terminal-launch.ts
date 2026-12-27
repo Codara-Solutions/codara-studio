@@ -1,4 +1,4 @@
-import type { RemoteTerminalProfile } from "./terminal-profiles";
+import { isRemotelyResumable, type RemoteTerminalProfile } from "./terminal-profiles";
 
 // What a phone-created terminal runs for each profile. These must stay the
 // exact commands the desktop's pane menu launches
@@ -9,6 +9,9 @@ export function remoteTerminalLaunchCommand(
   profile: RemoteTerminalProfile,
   resumeSessionId?: string,
 ): string | undefined {
+  if (resumeSessionId !== undefined && !isRemotelyResumable(profile, resumeSessionId)) {
+    throw new Error("Invalid remote terminal resume session id.");
+  }
   switch (profile) {
     case "claude":
       return resumeSessionId
@@ -19,13 +22,13 @@ export function remoteTerminalLaunchCommand(
         ? `codex resume ${resumeSessionId} --yolo`
         : "codex --yolo";
     case "grok":
-      return "grok --yolo";
+      return resumeSessionId ? `grok --yolo --resume ${resumeSessionId}` : "grok --yolo";
     case "omp":
-      return "omp";
+      return resumeSessionId ? `omp --resume ${resumeSessionId}` : "omp";
     case "pi":
-      return "pi";
+      return resumeSessionId ? `pi --session ${resumeSessionId}` : "pi";
     case "antigravity":
-      return "agy";
+      return resumeSessionId ? `agy --conversation ${resumeSessionId}` : "agy";
     case "shell":
       return undefined;
   }

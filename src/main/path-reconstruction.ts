@@ -33,7 +33,7 @@
 
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
-import { delimiter } from "node:path";
+import { delimiter, win32 } from "node:path";
 import { withoutNpmRunScriptPath } from "./env-sanitize";
 
 const SHELL_TIMEOUT_MS = 3000;
@@ -267,6 +267,11 @@ async function computeWindowsPath(inherited: string, fallback: string): Promise<
   return mergePaths(systemPath ?? "", userPath ?? "", systemPath && userPath ? inherited : fallback);
 }
 
+/** By full path: Windows looks for a bare name in the current folder first. */
+export function windowsRegExe(env: NodeJS.ProcessEnv = process.env): string {
+  return win32.join(env.SystemRoot?.trim() || "C:\\Windows", "System32", "reg.exe");
+}
+
 function readRegistryPath(
   hive: "HKCU" | "HKLM",
   subkey: string,
@@ -293,7 +298,7 @@ function readRegistryPath(
       : `HKLM\\${subkey}`;
     let child;
     try {
-      child = spawn("reg.exe", ["query", fullKey, "/v", name], {
+      child = spawn(windowsRegExe(), ["query", fullKey, "/v", name], {
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
       });

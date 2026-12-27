@@ -1,4 +1,5 @@
 import { subscribe, subscribeSignal } from "./subscribe";
+import type { TakenOpenPaths } from "@shared/open-with";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 import type { SqlitePreview } from "@shared/preview-kind";
 import type { ProjectAction, ProjectCatalog, ProjectDocuments, ProjectResult, TeamProject } from "@shared/project-catalog";
@@ -59,7 +60,7 @@ import type { AgentDeliveryRequest, AgentDeliveryResult } from "@shared/agent-de
 import type { PaneChatInfo, PaneChatInfoTarget } from "@shared/pane-chat-info";
 import type { PaneChatAction, PaneChatChild, PaneChatDelegate, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
 import type { PaneChatDiscovery, PaneChatDiscoveryTarget } from "@shared/pane-chat-discovery";
-import type { PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
+import type { PaneChatFast, PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
 import type { PaneChatTask, PaneChatTaskStop } from "@shared/pane-chat-tasks";
 import { agentBoardApi } from "./areas/agent-board";
 import type { NotebookRunRequest, NotebookRunResult, NotebookSessionRequest } from "@shared/notebook-execution";
@@ -433,8 +434,9 @@ const api = {
     onEvent: subscribe<PiSubscriptionAuthEvent>("pi-subscriptions:event"),
     installRuntime: (): Promise<PiSubscriptionOverview> =>
       ipcRenderer.invoke("pi-runtime:install"),
-    usage: (force = false): Promise<PiUsageOverview> =>
-      ipcRenderer.invoke("pi-subscriptions:usage", { force }),
+    // retryFailed re-reads only the accounts whose last check failed.
+    usage: (force = false, retryFailed = false): Promise<PiUsageOverview> =>
+      ipcRenderer.invoke("pi-subscriptions:usage", { force, ...(retryFailed ? { retryFailed } : {}) }),
     // Spends one of the account's Codex rate-limit resets, the one named by
     // creditId when given; the caller has already asked the user to confirm.
     redeemCodexReset: (profileId: string, creditId: string): Promise<PiCodexResetResult> =>
@@ -1172,6 +1174,7 @@ const api = {
     act: (action: PaneChatAction): Promise<string | null> => ipcRenderer.invoke("paneChat:act", action),
     discover: (target: PaneChatDiscoveryTarget): Promise<PaneChatDiscovery> => ipcRenderer.invoke("paneChat:discover", target),
     models: (target: PaneChatModelTarget): Promise<PaneChatModels> => ipcRenderer.invoke("paneChat:models", target),
+    toggleFast: (target: PaneChatModelTarget): Promise<PaneChatFast> => ipcRenderer.invoke("paneChat:toggleFast", target),
     applyModel: (change: PaneChatModelChange): Promise<string | null> => ipcRenderer.invoke("paneChat:applyModel", change),
     tasks: (target: PaneChatInfoTarget): Promise<PaneChatTask[]> => ipcRenderer.invoke("paneChat:tasks", target),
     stopTask: (target: PaneChatTaskStop): Promise<string | null> => ipcRenderer.invoke("paneChat:stopTask", target),
@@ -1443,6 +1446,10 @@ const api = {
       ipcRenderer.invoke("app:global-config-cleanup-notice"),
     inspectorPreloadUrl: (): Promise<string> =>
       ipcRenderer.invoke("app:inspectorPreloadUrl"),
+    // Files the user opened in Studio from Finder or Explorer. Main queues
+    // them until a renderer takes them; `onOpenPaths` only says more arrived.
+    takeOpenPaths: (): Promise<TakenOpenPaths> => ipcRenderer.invoke("app:takeOpenPaths"),
+    onOpenPaths: subscribeSignal("app:open-paths"),
     // Fired by main just before the OS suspends (system sleep). The renderer
     // should synchronously flush any state it wouldn't want to lose if the
     // process is torn down during sleep (terminal tab tree + scrollback).

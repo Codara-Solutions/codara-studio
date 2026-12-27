@@ -15,3 +15,9 @@ export interface PaneChatModels {
   effort?: string;
   refusal: string | null;
 }
+
+export interface PaneChatFast {
+  /** What the CLI reports after the switch. */
+  fast?: boolean;
+  refusal: string | null;
+}
