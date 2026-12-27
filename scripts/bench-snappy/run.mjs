@@ -96,6 +96,10 @@ async function runApp(name, adapter, version, round) {
       record.flows[flow] = result;
       console.error(`[${name} r${round}] ${flow}: ${JSON.stringify(result).slice(0, 300)}`);
     }
+  } catch (error) {
+    if (session) throw error;
+    record.flows.launch = { error: String(error?.message ?? error).split("\n")[0] };
+    failures += 1;
   } finally {
     if (session) await adapter.close(session).catch(() => {});
     adapter.disposeFixture(fixture);

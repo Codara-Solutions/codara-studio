@@ -1,17 +1,17 @@
 // t3code adapter for the snappiness benchmark, so Studio can be compared with
 // it flow by flow. t3code is untrusted code here: it runs only inside the
-// bubblewrap sandbox in t3code/, which sees $T3CODE_BENCH_DIR and nothing of
-// the user's home or sign-ins. Its agent is a fake `pi` that streams the same
-// text at the same rate as Studio's replay. Prepare the folder once with
-// t3code/setup.sh, then build the profile with `run.mjs --apps t3code
+// bubblewrap sandbox in t3code/, which sees parts of $T3CODE_BENCH_DIR and
+// nothing of the user's home or sign-ins. Its agent is a fake `pi` that streams
+// the same text at the same rate as Studio's replay. Prepare the folder once
+// with t3code/setup.sh, then build the profile with `run.mjs --apps t3code
 // --build-profile`.
 
 import { spawn, execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chatMarkdown, projectId, split, streamChunks, writeProject } from "./fixtures.mjs";
+import { chatMarkdown, projectId, split, streamChunks } from "./fixtures.mjs";
 import {
   clickAndPaint, finishLaunch, measureAgents, measureBrowser, measureBusyTerminal, measureComposer, measureScroll, measureStream,
   measureSwitches, measureTerminalTyping, round, sleep, visibleText, waitForFile, wheel,
@@ -23,6 +23,9 @@ const HERE = join(dirname(fileURLToPath(import.meta.url)), "t3code");
 const T = process.env.T3CODE_BENCH_DIR;
 const HOME = T && join(T, "home");
 const TEMPLATE = T && join(T, "profile-template");
+// The only folder of $T the host writes to: t3code sees it read-only.
+const CONTROL = T && join(T, "control");
+const IDS = T && join(CONTROL, "ids.json");
 const STATE = [".t3", ".config/t3code-v2", ".cache/t3code"];
 const MODEL = "openrouter/deepseek/deepseek-v4-flash";
 const WORKSPACES = 40;
@@ -34,33 +37,43 @@ function requireDir() {
 
 export function version() {
   requireDir();
-  const commit = execFileSync("git", ["-C", join(T, "repo"), "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-  return { commit, profile: JSON.parse(readFileSync(join(TEMPLATE, "ids.json"), "utf8")).builtFrom ?? null };
+  return { commit: repoCommit(), profile: JSON.parse(readFileSync(IDS, "utf8")).builtFrom ?? null };
 }
 
-function t3cli(...args) {
-  return execFileSync(join(HERE, "sandbox.sh"), ["node", join(T, "repo/apps/server/dist/bin.mjs"), ...args], {
-    encoding: "utf8",
-    timeout: 120_000,
-    env: { ...process.env, T3CODE_BENCH_DIR: T },
-  });
+// Everything below home, repo and profile-template may be a planted link or git
+// config, so the host reads and writes there only through this.
+function sandbox(...command) {
+  return execFileSync(join(HERE, "sandbox.sh"), command, { encoding: "utf8", timeout: 120_000, env: { ...process.env, T3CODE_BENCH_DIR: T } });
 }
 
-const writeStream = (chunks) => writeFileSync(join(HOME, "bin", "stream.json"), JSON.stringify({ chunks }));
+const repoCommit = () => sandbox("git", "rev-parse", "HEAD").trim();
+const t3cli = (...args) => sandbox("node", join(T, "repo/apps/server/dist/bin.mjs"), ...args);
+
+const STOP = T && join(CONTROL, "stop");
+
+export function writeStream(chunks) {
+  rmSync(STOP, { force: true });
+  writeFileSync(join(CONTROL, "stream.json"), JSON.stringify({ chunks }));
+}
 // The fake pi reads its rate per turn, so seeding can run fast and the
 // measured turns at 150 deltas a second without restarting t3code.
-const setRate = (rate) => writeFileSync(join(HOME, "bin", "rate.txt"), String(rate));
+const setRate = (rate) => writeFileSync(join(CONTROL, "rate.txt"), String(rate));
 
-function resetState() {
-  for (const dir of STATE) rmSync(join(HOME, dir), { recursive: true, force: true });
+// Replaces the saved state in one folder with the other's.
+function copyState(from, to) {
+  const script = `from=$1 to=$2; shift 2
+for dir; do
+  rm -rf "$to/$dir"
+  if [ -e "$from/$dir" ]; then mkdir -p "$(dirname "$to/$dir")" && cp -a "$from/$dir" "$to/$dir"; fi
+done`;
+  sandbox("bash", "-ec", script, "copy-state", from, to, ...STATE);
 }
 
 // Every run starts from the same saved state: 40 projects with their threads.
 export function prepare() {
   requireDir();
-  if (!existsSync(join(TEMPLATE, "ids.json"))) throw new Error("no t3code profile: run run.mjs --apps t3code --build-profile first");
-  resetState();
-  for (const dir of STATE) if (existsSync(join(TEMPLATE, dir))) cpSync(join(TEMPLATE, dir), join(HOME, dir), { recursive: true });
+  if (!existsSync(IDS)) throw new Error("no t3code profile: run run.mjs --apps t3code --build-profile first");
+  copyState(TEMPLATE, HOME);
   return null;
 }
 
@@ -96,13 +109,17 @@ export async function close(session) {
 // 60-turn thread. ws-00 also gets Studio's 3,000-file folder and 2 MB file.
 export async function buildProfile() {
   requireDir();
-  resetState();
-  mkdirSync(join(HOME, ".t3", "userdata"), { recursive: true });
-  writeFileSync(
-    join(HOME, ".t3", "userdata", "settings.json"),
-    JSON.stringify({ providerInstances: { pi: { driver: "pi", enabled: true, config: { enabled: true, binaryPath: join(HOME, "bin", "pi") } } } }, null, 2),
-  );
-  for (let index = 0; index < WORKSPACES; index += 1) writeProject(work(index), projectId(index), index === 0);
+  sandbox("rm", "-rf", ...STATE.map((dir) => join(HOME, dir)));
+  const settings = { providerInstances: { pi: { driver: "pi", enabled: true, config: { enabled: true, binaryPath: join(CONTROL, "pi") } } } };
+  copyFileSync(join(HERE, "..", "fixtures.mjs"), join(CONTROL, "fixtures.mjs"));
+  const seed = `
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    const [, fixtures, home, settings, count] = process.argv;
+    const { projectId, writeProject } = await import(fixtures);
+    mkdirSync(home + "/.t3/userdata", { recursive: true });
+    writeFileSync(home + "/.t3/userdata/settings.json", settings);
+    for (let index = 0; index < Number(count); index += 1) writeProject(home + "/work/" + projectId(index), projectId(index), index === 0);`;
+  sandbox("node", "--input-type=module", "-e", seed, join(CONTROL, "fixtures.mjs"), HOME, JSON.stringify(settings, null, 2), String(WORKSPACES));
 
   const session = await launch();
   await sleep(4000);
@@ -111,7 +128,7 @@ export async function buildProfile() {
   setRate(1_000_000);
   for (let index = 0; index < WORKSPACES; index += 1) t3cli("project", "add", work(index), "--title", `project-${projectId(index)}`);
   const start = (project, message, title) => JSON.parse(t3cli("thread", "start", project, message, "--title", title, "--provider", "pi", "--model", MODEL, "--wait", "--json"));
-  const ids = { builtFrom: execFileSync("git", ["-C", join(T, "repo"), "rev-parse", "HEAD"], { encoding: "utf8" }).trim() };
+  const ids = { builtFrom: repoCommit() };
   writeStream(split("Short reply only-ws-00 marker. " + chatMarkdown(3, 300)));
   ids.switchA = start(work(0), "Switch A", "Switch A");
   writeStream(split("Short reply only-ws-07 marker. " + chatMarkdown(5, 300)));
@@ -132,9 +149,9 @@ export async function buildProfile() {
   }
   await sleep(2000);
   await close(session);
-  rmSync(TEMPLATE, { recursive: true, force: true });
-  for (const dir of STATE) if (existsSync(join(HOME, dir))) cpSync(join(HOME, dir), join(TEMPLATE, dir), { recursive: true });
-  writeFileSync(join(TEMPLATE, "ids.json"), JSON.stringify(ids, null, 2));
+  rmSync(IDS, { force: true });
+  copyState(HOME, TEMPLATE);
+  writeFileSync(IDS, JSON.stringify(ids, null, 2));
   setRate(150);
   return ids;
 }
@@ -299,10 +316,11 @@ export const flows = {
     const chunks = [head, ...base.chunks, "\n\n", tail];
     writeStream(chunks);
     setRate(deltasPerSecond);
-    const lastDelta = join(HOME, "bin", "last-delta.txt");
+    const lastDelta = join(HOME, "last-delta.txt");
     rmSync(lastDelta, { force: true });
     await page.locator('[data-testid="composer-editor"]:visible').first().click();
     await page.keyboard.type("Question 2: stream a long answer");
+    let stopped = false;
     return measureStream(session, {
       chunks,
       head,
@@ -310,8 +328,12 @@ export const flows = {
       deltasPerSecond,
       send: async () => {
         await page.getByRole("button", { name: "Submit message" }).first().click();
-        await waitForFile(lastDelta, Math.ceil((chunks.length / deltasPerSecond) * 1000) + 60_000);
-        return Number(readFileSync(lastDelta, "utf8").trim());
+        await waitForFile(lastDelta, Math.ceil((chunks.length / deltasPerSecond) * 1000) + 60_000, () => stopped);
+        return Number(readFileSync(lastDelta, { encoding: "utf8", flag: constants.O_RDONLY | constants.O_NOFOLLOW }).trim());
+      },
+      stop: async () => {
+        stopped = true;
+        writeFileSync(STOP, "");
       },
     });
   },

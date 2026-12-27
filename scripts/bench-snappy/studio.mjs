@@ -154,6 +154,16 @@ function chatHistory(turns, answerChars, tag) {
   ]).flat();
 }
 
+// Hidden terminals stay mounted at full size, moved off screen with
+// visibility: hidden, and a chat tab keeps one of its own, so only this pane's
+// computed visibility and position tell that it is on screen.
+export const terminalOnScreen = (paneId) => {
+  const screen = document.querySelector(`.codara-terminal-session[data-pane-id="${CSS.escape(paneId)}"] .xterm-screen`);
+  if (!screen || getComputedStyle(screen).visibility !== "visible") return false;
+  const box = screen.getBoundingClientRect();
+  return box.width > 0 && box.height > 0 && box.right > 0 && box.bottom > 0 && box.left < window.innerWidth && box.top < window.innerHeight;
+};
+
 export const flows = {
   // Rail clicks between two workspaces, timed until the destination's own
   // Explorer row is painted.
@@ -173,9 +183,10 @@ export const flows = {
   // Chat tab <-> terminal tab in the same workspace.
   async tabSwitch({ page }) {
     await openChat(page);
-    await openTerminal(page);
+    const screen = await openTerminal(page);
+    const paneId = await screen.evaluate((el) => el.closest(".codara-terminal-session").dataset.paneId);
     const shown = (selector) => [...document.querySelectorAll(selector)].some((el) => el.getBoundingClientRect().width > 0);
-    return measureSwitches(page, 10, (index) => (index % 2 ? [tab("terminal"), shown, ".xterm-screen"] : [tab("chat"), shown, COMPOSER]));
+    return measureSwitches(page, 10, (index) => (index % 2 ? [tab("terminal"), terminalOnScreen, paneId] : [tab("chat"), shown, COMPOSER]));
   },
 
   // A 120-message chat (about 100 KB of markdown with code and tables): bring
@@ -275,21 +286,11 @@ export const flows = {
       tail,
       deltasPerSecond,
       send: () =>
-        app.evaluate(async (_electron, { messages, charsPerSecond }) => {
-          const feed = globalThis.__benchFeed;
-          const startedAt = Date.now();
-          feed.append({ role: "user", text: "Question 2: stream a long answer", at: startedAt });
-          feed.setState("working");
-          let chars = 0;
-          for (const text of messages) {
-            chars += text.length;
-            await new Promise((resolve) => setTimeout(resolve, startedAt + (chars / charsPerSecond) * 1000 - Date.now()));
-            feed.append({ role: "assistant", text, at: Date.now() });
-          }
-          const sentAt = Date.now();
-          feed.setState("idle");
-          return sentAt;
-        }, { messages, charsPerSecond: deltasPerSecond * 4 }),
+        app.evaluate((_electron, { messages, charsPerSecond }) => globalThis.__benchFeed.stream("Question 2: stream a long answer", messages, charsPerSecond), {
+          messages,
+          charsPerSecond: deltasPerSecond * 4,
+        }),
+      stop: () => app.evaluate(() => globalThis.__benchFeed.stopStream()),
     });
   },
 };

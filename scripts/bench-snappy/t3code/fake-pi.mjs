@@ -2,7 +2,7 @@
 // A stand-in for `pi --mode rpc` used to benchmark t3code. Response and event
 // shapes come from t3code's own recorded Pi transcript (simple scenario); the
 // assistant text is the benchmark's long reply, streamed at a fixed rate.
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 if (process.argv.includes("--version")) {
@@ -19,8 +19,9 @@ for (const entry of transcript) {
   if (entry.type === "emit_inbound" && !byLabel.has(entry.label)) byLabel.set(entry.label, entry.frame);
 }
 // The adapter writes the reply and the rate next to this file before each turn,
-// so seeding can be fast and measuring 150/s without restarting t3code, and
-// reads back when the last delta left.
+// so seeding can be fast and measuring 150/s without restarting t3code, and a
+// stop file to end a turn early. This folder is read-only here, so the time the
+// last delta left goes to HOME.
 const file = (name) => new URL(name, import.meta.url);
 const write = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -69,8 +70,8 @@ function startTurn(promptText) {
       write({ type: "message_update", usage, assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: chunks[index] } });
       index += 1;
     }
-    if (index >= chunks.length) {
-      writeFileSync(file("last-delta.txt"), String(Date.now()));
+    if (index >= chunks.length || existsSync(file("stop"))) {
+      writeFileSync(process.env.FAKE_PI_LAST_DELTA, String(Date.now()));
       return finish("stop");
     }
     current.timer = setTimeout(tick, Math.max(1, Math.round(1000 / rate)));

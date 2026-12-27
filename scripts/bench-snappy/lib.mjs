@@ -128,8 +128,8 @@ export function memorySnapshot(rootPid) {
 }
 
 // CPU used by the whole tree over a window, as a percentage of one core, plus
-// the share of each process kind. Processes that appear or exit during the
-// window count only for the part they were alive.
+// the share of each process kind. A process that starts during the window
+// counts in full; one that exits before its end is not counted.
 export async function cpuOver(rootPid, ms) {
   const before = new Map(processTree(rootPid).map((stat) => [stat.pid, stat]));
   const startedAt = performance.now();
@@ -139,7 +139,7 @@ export async function cpuOver(rootPid, ms) {
   const byKind = {};
   let total = 0;
   for (const stat of after) {
-    const delta = stat.ticks - (before.get(stat.pid)?.ticks ?? stat.ticks);
+    const delta = stat.ticks - (before.get(stat.pid)?.ticks ?? 0);
     if (delta <= 0) continue;
     const pct = (delta / CLK_TCK / elapsed) * 100;
     total += pct;
@@ -207,7 +207,14 @@ async function installProbes(page) {
 // something is being animated, streamed or scrolled.
 async function record(page, action) {
   await page.evaluate(() => window.__bench.start());
-  const result = await action();
+  let result;
+  try {
+    result = await action();
+  } catch (error) {
+    // Left running, this recorder's frame loop would double the next flow's.
+    await page.evaluate(() => window.__bench.stop()).catch(() => {});
+    throw error;
+  }
   const { frames, keys, longTasks } = await page.evaluate(() => window.__bench.stop());
   return {
     result,
@@ -430,19 +437,36 @@ export const visibleText = (text) => {
 // cost grows with the reply), a CPU profile at 12-17 s and a trace breakdown
 // at 25-30 s, frame and long-task stats for the whole stream, and the delay
 // from the last delta leaving its sender to the closing words on screen.
+// `send` streams the reply and resolves to when the last delta left; `stop`
+// makes a pending `send` settle early.
 export async function measureStream(session, options) {
   const { result, frames } = await record(session.page, () => followStream(session, options));
   return { ...result, ...frames };
 }
 
-async function followStream({ page, cdp, pid }, { chunks, head, tail, deltasPerSecond, send }) {
+async function followStream({ page, cdp, pid }, { chunks, head, tail, deltasPerSecond, send, stop }) {
   const durationMs = Math.ceil((chunks.length / deltasPerSecond) * 1000);
+  let ended = false;
   const windows = (async () => {
     const out = [];
-    for (let at = 0; at + 10_000 <= durationMs; at += 10_000) out.push(await cpuOver(pid, 10_000));
+    for (let at = 0; !ended && at + 10_000 <= durationMs; at += 10_000) out.push(await cpuOver(pid, 10_000));
     return out;
   })();
   const streaming = send();
+  // Both run beside the steps below, so a rejection must never be unhandled,
+  // and neither may outlive a failed flow into the next one's measurements.
+  const background = Promise.allSettled([streaming, windows]);
+  try {
+    return await observeStream({ page, cdp }, { chunks, head, tail, streaming, windows });
+  } catch (error) {
+    ended = true;
+    await stop().catch(() => {});
+    await background;
+    throw error;
+  }
+}
+
+async function observeStream({ page, cdp }, { chunks, head, tail, streaming, windows }) {
   await sleep(3_000);
   const startedRendering = await page.evaluate((needle) => document.body.innerText.includes(needle), head.trim());
   if (!startedRendering) throw new Error("the streamed reply is not on screen");
@@ -475,9 +499,9 @@ async function localPage() {
   return { url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() };
 }
 
-export async function waitForFile(path, timeoutMs) {
+export async function waitForFile(path, timeoutMs, cancelled = () => false) {
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
+  while (Date.now() < deadline && !cancelled()) {
     if (existsSync(path)) return Date.now();
     await sleep(10);
   }
@@ -511,6 +535,16 @@ export async function measureSwitches(page, repeats, targetAt) {
 // The end of both adapters' launch: wait until `usable` is on screen and
 // attach the probes. Times count from spawnedAt, an epoch time.
 export async function finishLaunch(app, spawnedAt, usable) {
+  try {
+    return await attach(app, spawnedAt, usable);
+  } catch (error) {
+    // The caller has no session to close yet.
+    await app.close().catch(() => {});
+    throw error;
+  }
+}
+
+async function attach(app, spawnedAt, usable) {
   const page = await app.firstWindow();
   const firstWindowMs = Date.now() - spawnedAt;
   await page.setViewportSize({ width: 1440, height: 900 });

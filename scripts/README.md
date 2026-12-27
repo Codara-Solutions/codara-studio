@@ -888,7 +888,8 @@ makes both commands exit with 1. Streaming CPU profiles land in
 `--apps studio,t3code` adds [t3code](https://github.com/pingdotgg/t3code) as
 an optional reference, run back to back with Studio in alternating order. It
 runs only inside a bubblewrap sandbox (`bench-snappy/t3code/`, needs `bwrap`)
-that hides your home folder and sign-ins and can write to one folder only, with a fake `pi`:
+that hides your home folder and sign-ins and can write only inside
+`T3CODE_BENCH_DIR`, with a fake `pi`:
 
 ```sh
 export T3CODE_BENCH_DIR=/path/to/empty/folder

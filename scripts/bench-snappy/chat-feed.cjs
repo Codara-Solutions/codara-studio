@@ -12,6 +12,7 @@ function createChatFeed() {
   let revision = 1;
   let state = "idle";
   let turnStartedAt;
+  let stopped = false;
   const sent = new Map();
 
   function read(target) {
@@ -32,20 +33,45 @@ function createChatFeed() {
     return { ...reply, reuse: { start: start - prior.start, count }, messages: page.slice(count) };
   }
 
+  function append(message) {
+    messages = [...messages, message];
+    revision += 1;
+  }
+
+  function setState(next) {
+    state = next;
+    turnStartedAt = next === "working" ? Date.now() : undefined;
+  }
+
   return {
     read,
+    append,
+    setState,
     replace(next) {
       messages = next;
       revision += 1;
       sent.clear();
     },
-    append(message) {
-      messages = [...messages, message];
-      revision += 1;
+    // One turn: each reply lands once its last character has been generated.
+    // Resolves to when the last one was added.
+    async stream(question, replies, charsPerSecond) {
+      stopped = false;
+      const startedAt = Date.now();
+      append({ role: "user", text: question, at: startedAt });
+      setState("working");
+      let chars = 0;
+      for (const text of replies) {
+        chars += text.length;
+        await new Promise((resolve) => setTimeout(resolve, startedAt + (chars / charsPerSecond) * 1000 - Date.now()));
+        if (stopped) break;
+        append({ role: "assistant", text, at: Date.now() });
+      }
+      const sentAt = Date.now();
+      setState("idle");
+      return sentAt;
     },
-    setState(next) {
-      state = next;
-      turnStartedAt = next === "working" ? Date.now() : undefined;
+    stopStream() {
+      stopped = true;
     },
   };
 }
