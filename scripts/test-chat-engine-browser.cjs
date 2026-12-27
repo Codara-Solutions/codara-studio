@@ -95,6 +95,14 @@ async function main() {
     await expect.poll(async () => (await calls(page, "send")).length).toBe(1);
     assert.equal(await page.evaluate(() => window.engine.calls.find(call => call[0] === "send")[2].images[0].bytes.length), PNG.length);
     await expectSoon(page.getByRole("button", { name: "Send again" })).toHaveCount(0);
+    assert.deepEqual((await calls(page, "dismiss")).map(call => call[2]), ["u"], "sent again, it must not return with the next reopen");
+  });
+
+  test("an uncertain message can be dismissed", async page => {
+    await start(page, { items: [{ ...user("u", "Deploy"), delivery: "uncertain", clientId: "x" }] });
+    await page.getByRole("button", { name: "Dismiss" }).click();
+    await expectSoon(page.getByRole("article", { name: "You" })).toHaveCount(0);
+    assert.deepEqual([(await calls(page, "dismiss")).length, (await calls(page, "send")).length], [1, 0]);
   });
 
   test("while working Enter steers, Control+Enter queues, Escape stops", async page => {
@@ -410,6 +418,27 @@ async function main() {
     const after = (await mark.boundingBox()).y;
     // The button above the first message leaves when nothing older remains.
     assert.ok(Math.abs(after - before) <= 2, `moved from ${before} to ${after}`);
+  });
+
+  test("a long chat lets old turns go only while its end is on screen", async page => {
+    await start(page, { items: long(400) });
+    const old = page.getByText("Question 2", { exact: true });
+    const earlier = page.getByRole("button", { name: "Load earlier turns" });
+    // 200 turns, 40 in the page at a time.
+    for (let shown = 40; shown < 200; shown += 40) {
+      await expectSoon(page.locator(".ce-turn")).toHaveCount(shown);
+      await earlier.click();
+    }
+    await expectSoon(old).toBeAttached();
+    await page.locator(".ce-scroll").evaluate(node => { node.scrollTop = 0; });
+    await expectSoon(page.getByRole("button", { name: /Scroll to end/ })).toBeVisible();
+    await emit(page, { type: "item", item: user("more", "One more") });
+    await expectSoon(page.getByText("One more")).toBeAttached();
+    await expectSoon(old).toBeAttached();
+    await page.getByRole("button", { name: /Scroll to end/ }).click();
+    await expectSoon(old).toHaveCount(0);
+    await expectSoon(page.getByText("One more")).toBeInViewport();
+    await expectSoon(earlier).toBeAttached();
   });
 
   test("a closed chat reopens its session when a message is sent", async page => {

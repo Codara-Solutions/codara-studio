@@ -166,6 +166,8 @@ async function common(style) {
     ...(style === "grok" ? [["u3.0", "assistant", "woken", undefined]] : []),
   ]);
   assert.deepEqual(chat.items[0].files, ["/w/f.txt"]);
+  assert.deepEqual(chat.of("user").map((item) => item.timeUnknown), [true, true, undefined]);
+  assert.equal(chat.of("user")[2].at, 1_000);
   assert.equal(chat.snapshot.turnId, null);
   assert.equal((await chat.session.close()).nativeSessionId, "s-1");
   await assert.rejects(Chat.open(driver, { ...options, nativeSessionId: "gone" }), /no longer has this conversation/);

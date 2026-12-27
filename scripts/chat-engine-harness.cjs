@@ -72,6 +72,10 @@ const PAGE = `
         engine.emit({ type: "item", item: { id: "user:" + clientId, type: "user", turnId: null, at: Date.now(), text: input.text, images, files: input.files, delivery: "accepted", clientId } });
         return { ok: true, value: { delivery: "accepted" } };
       }),
+      dismiss: call("dismiss", async (id, item) => {
+        engine.emit({ type: "remove-items", ids: [item] });
+        return { ok: true, value: undefined };
+      }),
       unqueue: call("unqueue", async (id, queued) => {
         const item = engine.chat.queue.find(entry => entry.id === queued);
         engine.emit({ type: "patch", patch: { queue: engine.chat.queue.filter(entry => entry !== item) } });

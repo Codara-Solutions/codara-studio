@@ -46,7 +46,7 @@ function memoryStore() {
 function setup(options = {}) {
   const fake = createFakeDriver(options);
   const store = options.store ?? memoryStore();
-  const world = { fake, store, events: [], logs: [], released: 0, prepared: 0, gate: null, visuals: [] };
+  const world = { options, fake, store, events: [], logs: [], released: 0, prepared: 0, gate: null, visuals: [] };
   world.registry = new mod.ChatRegistry({
     store,
     loadDriver: async () => (options.noDriver ? null : fake.driver),
@@ -424,6 +424,57 @@ test("a chat that crashed before it had a session hands its queue to the next on
   assert.deepEqual(again.queue.map((entry) => entry.text), ["queued"]);
 });
 
+test("an ended chat without a session keeps its messages for the pane until one opens", async () => {
+  const world = setup({ auto: ["open", "close"] });
+  const chat = await world.open();
+  const sending = world.registry.send(chat.id, text("precious"), { clientId: "c1" });
+  await tick();
+  ok(await world.registry.send(chat.id, text("next")));
+  world.fake.last.exit();
+  ok(await sending);
+  // The Restart button closes the failed chat before it opens another.
+  ok(await world.registry.close(chat.id, { force: true }));
+  world.options.prepareFails = "Codex is not installed.";
+  refused(await world.registry.open(world.request()), /not installed/);
+  world.options.prepareFails = null;
+  const again = await world.open();
+  assert.deepEqual(again.items.map((item) => [item.text, item.delivery]), [["precious", "uncertain"]]);
+  assert.deepEqual([again.queue.map((entry) => entry.text), again.queueHeld], [["next"], true]);
+  ok(await world.registry.unqueue(again.id, again.queue[0].id));
+  ok(await world.registry.dismiss(again.id, "user:c1"));
+  ok(await world.registry.close(again.id));
+  const last = await world.open();
+  assert.deepEqual([last.items, last.queue], [[], []], "handed over once");
+});
+
+test("a start that fails before it read the saved queue leaves it alone", async () => {
+  const world = await working({ request: { nativeSessionId: "s1" } });
+  ok(await world.registry.send(world.chat.id, text("queued")));
+  ok(await world.registry.close(world.chat.id, { force: true }));
+  const saved = () => world.store.saved.get("codex/s1").queue.map((entry) => entry.input.text);
+  world.options.prepareFails = "Codex is not installed.";
+  refused(await world.registry.open(world.request({ nativeSessionId: "s1" })), /not installed/);
+  assert.deepEqual(saved(), ["queued"]);
+  world.options.prepareFails = null;
+  world.gate = deferred();
+  const opening = world.registry.open(world.request({ nativeSessionId: "s1" }));
+  await tick();
+  const closing = world.registry.close((await world.registry.forPane("pane")).id);
+  world.gate.resolve();
+  refused(await opening, /closed before/);
+  ok(await closing);
+  assert.deepEqual(saved(), ["queued"]);
+  world.gate = null;
+  const { load } = world.store;
+  world.store.load = async () => { throw new Error("EIO"); };
+  const blind = await world.open({ nativeSessionId: "s1" });
+  assert.deepEqual(blind.queue, []);
+  ok(await world.registry.close(blind.id));
+  assert.deepEqual(saved(), ["queued"], "what could not be read is not replaced");
+  world.store.load = load;
+  assert.deepEqual((await world.open({ nativeSessionId: "s1" })).queue.map((entry) => entry.text), ["queued"]);
+});
+
 // ---- Sending ---------------------------------------------------------------
 
 test("a sent message shows at once, then as accepted, and the chat works until the turn ends", async () => {
@@ -545,6 +596,47 @@ test("a repeat from the agent settles a message that was uncertain", async () =>
   assert.deepEqual(world.store.saved.get("codex/s1").uncertain, []);
 });
 
+test("a message the driver reports as not delivered says so, also after the agent took it", async () => {
+  for (const before of [false, true]) {
+    const world = await working({ request: { nativeSessionId: "s1" } });
+    const { registry, chat, process } = world;
+    const steering = registry.send(chat.id, text("also"), { steer: true, clientId: "c2" });
+    await tick();
+    const dropped = () => process.emit({ type: "item", item: user("c2", "also", 2, { clientId: "c2", delivery: "failed", turnId: "t1" }) });
+    if (before) dropped();
+    process.pending("steer")[before ? "reject" : "resolve"](new mod.DeliveryUncertainError());
+    ok(await steering);
+    if (!before) dropped();
+    assert.equal((await world.snap(chat.id)).items.find((item) => item.clientId === "c2").delivery, "failed");
+    await tick();
+    assert.deepEqual(world.store.saved.get("codex/s1")?.uncertain ?? [], []);
+  }
+});
+
+test("an uncertain message comes back at its place, and not at all once dismissed", async () => {
+  const world = setup();
+  const lost = { id: "q", clientId: "c1", at: 500_000, input: text("continue") };
+  world.store.saved.set("codex/s1", { queue: [], uncertain: [lost], visuals: {} });
+  world.fake.history = [user("u1", "continue", 1_000), said("a1", "one", 1_000), user("u2", "later", 900_000), said("a2", "two", 900_001)];
+  let chat = await world.open({ nativeSessionId: "s1" });
+  assert.deepEqual(chat.items.map((item) => item.id), ["u1", "a1", "user:c1", "u2", "a2"]);
+  refused(await world.registry.dismiss(chat.id, "u1"), /not waiting/);
+  ok(await world.registry.dismiss(chat.id, "user:c1"));
+  assert.deepEqual(world.replay(chat).items.map((item) => item.id), ["u1", "a1", "u2", "a2"]);
+  ok(await world.registry.close(chat.id));
+  chat = await world.open({ nativeSessionId: "s1" });
+  assert.deepEqual(chat.items.map((item) => item.id), ["u1", "a1", "u2", "a2"]);
+});
+
+test("old text without a time is no proof that a message arrived", async () => {
+  const world = setup();
+  const lost = { id: "q", clientId: "c1", at: Date.now() - 3_000, input: text("continue") };
+  world.store.saved.set("codex/s1", { queue: [], uncertain: [lost], visuals: {} });
+  world.fake.history = [user("u1", "continue", Date.now(), { timeUnknown: true }), said("a1", "one", Date.now())];
+  const chat = await world.open({ nativeSessionId: "s1" });
+  assert.deepEqual(chat.items.map((item) => [item.id, item.delivery]), [["u1", "accepted"], ["a1", undefined], ["user:c1", "uncertain"]]);
+});
+
 test("input the agent cannot take is refused before it is shown", async () => {
   const world = setup({ capabilities: { images: false, files: false } });
   const chat = await world.open();
@@ -603,6 +695,37 @@ test("stop and a failed turn hold the queue until a later turn succeeds", async 
     await tick();
     assert.deepEqual(process.named("send").map((call) => call.args[0].text), ["first", "fix", "second"]);
   }
+});
+
+test("a turn the agent begins by itself does not release what a stop held", async () => {
+  const world = await working();
+  const { registry, chat, process } = world;
+  const sent = () => process.named("send").map((call) => call.args[0].text);
+  ok(await registry.send(chat.id, text("second")));
+  ok(await registry.stop(chat.id));
+  process.end("t1", "stopped");
+  process.turn("woken");
+  process.end("woken");
+  await tick();
+  assert.deepEqual(sent(), ["first"]);
+  assert.equal((await world.snap(chat.id)).queueHeld, true);
+  ok(await registry.send(chat.id, text("go on")));
+  process.turn("t2");
+  process.end("t2");
+  await tick();
+  assert.deepEqual(sent(), ["first", "go on", "second"]);
+});
+
+test("a message written into a turn the agent began after a stop goes out when it ends", async () => {
+  const world = await working();
+  const { registry, chat, process } = world;
+  ok(await registry.stop(chat.id));
+  process.end("t1", "stopped");
+  process.turn("woken");
+  ok(await registry.send(chat.id, text("next")));
+  process.end("woken");
+  await tick();
+  assert.deepEqual(process.named("send").map((call) => call.args[0].text), ["first", "next"]);
 });
 
 test("a queued message is recorded before it is sent, so a dead app never repeats it", async () => {
@@ -916,6 +1039,17 @@ test("settings are checked, applied in order, and before the message that follow
   assert.equal((await world.snap(chat.id)).settings.model, "big");
 });
 
+test("a setting shows what the agent runs with, not what was asked", async () => {
+  const world = setup({ auto: ["open", "close"] });
+  const chat = await world.open({ settings: { model: "a", effort: "low" } });
+  const change = world.registry.configure(chat.id, { effort: "max" });
+  await tick();
+  world.fake.last.emit({ type: "patch", patch: { settings: { model: "a", effort: "medium" } } });
+  world.fake.last.pending("configure").resolve();
+  ok(await change);
+  assert.equal((await world.snap(chat.id)).settings.effort, "medium");
+});
+
 test("rewind, fork and compact need an idle agent that supports them", async () => {
   const world = await working();
   const { registry, chat, process } = world;
@@ -975,9 +1109,9 @@ test("a long history is served in pages and stays consistent", async () => {
   assert.equal(chat.items.length, 300);
   assert.equal(chat.items[0].id, "i350");
   assert.equal(chat.earlier, true);
-  const sent = world.events.length;
   world.fake.last.emit({ type: "item", item: said("i10", "changed", 11) });
-  assert.equal(world.events.length, sent, "the renderer has no such item to change");
+  assert.deepEqual(world.replay(chat).items, chat.items, "a view that has no such item leaves it out");
+  assert.equal(world.replay({ ...chat, items: long(650) }).items[10].text, "changed", "one that still shows it follows");
   let page = ok(await world.registry.earlier(chat.id, "i350"));
   assert.deepEqual([page.items.length, page.items[0].id, page.earlier], [100, "i250", true]);
   assert.equal(ok(await world.registry.earlier(chat.id, "i350")).items[0].id, "i250", "asked twice, the same page");
@@ -986,6 +1120,104 @@ test("a long history is served in pages and stays consistent", async () => {
   assert.equal((await world.snap(chat.id)).items.length, 300, "a new snapshot is bounded again");
   refused(await world.registry.earlier(chat.id, "nope"), /no longer/);
   await tick();
+});
+
+/** The renderer's own client on this engine. `frame` applies what has arrived. */
+async function viewer(world, chatId = null) {
+  const errors = [];
+  const frames = [];
+  const listeners = new Set();
+  const { publish } = world.registry.deps;
+  world.registry.deps.publish = (envelope) => { publish(envelope); for (const listener of listeners) listener(envelope); };
+  const api = new Proxy(world.registry, { get: (target, name) => name === "onEvent"
+    ? (listener) => { listeners.add(listener); return () => listeners.delete(listener); }
+    : typeof target[name] === "function" ? target[name].bind(target) : target[name] });
+  const client = new mod.ChatClient(api, { key: `view${Math.random()}`, onReturned() {}, onError: (error) => errors.push(error), schedule: (run) => frames.push(run) });
+  const opening = client.open(chatId, world.request());
+  await tick();
+  await opening;
+  const frame = async () => { for (const run of frames.splice(0)) run(); await tick(); };
+  return { client, errors, frame, ids: () => client.getView().snapshot.items.map((item) => item.id), view: () => client.getView().snapshot };
+}
+
+const asked = (count) => long(count).map((item, index) => index % 10 ? item : user(item.id, item.text, item.at));
+
+test("another reader of a long chat takes nothing from the view that is open", async () => {
+  const world = setup({ auto: ["open", "close", "configure", "rewind"], history: asked(350) });
+  const one = await viewer(world);
+  assert.equal(one.ids()[0], "i50");
+  for (let i = 350; i < 400; i++) world.fake.last.emit({ type: "item", item: said(`i${i}`, "new", i) });
+  await one.frame();
+  await world.registry.forPane("pane");
+  world.fake.last.emit({ type: "item", item: said("i60", "changed", 61) });
+  await one.client.loadEarlier();
+  await one.frame();
+  assert.deepEqual([one.errors, one.ids()[0], one.view().earlier], [[], "i0", false]);
+  assert.deepEqual([one.ids().length, one.view().items[60].text], [400, "changed"]);
+  ok(await world.registry.rewind(one.view().id, "i20"));
+  await one.frame();
+  assert.equal(one.ids().at(-1), "i19");
+  const two = await viewer(world, one.view().id);
+  assert.deepEqual([two.ids().length, two.view().earlier], [20, false], "a remounted view is not blank");
+});
+
+test("a rewind past everything on screen shows what is left", async () => {
+  const world = setup({ auto: ["open", "close", "configure", "rewind"], history: asked(700) });
+  const { client, ids, view, frame, errors } = await viewer(world);
+  assert.equal(ids()[0], "i400");
+  ok(await world.registry.rewind(view().id, "i400"));
+  await frame();
+  assert.deepEqual([ids().length, ids().at(-1), view().earlier, errors], [300, "i399", true, []]);
+  client.stop();
+});
+
+test("a rewind to the oldest loaded message first reads what came before it", async () => {
+  const world = setup({ auto: ["open", "close", "configure", "rewind"], history: [user("n0", "hi", 100), said("n1", "yes", 101)] });
+  const chat = await world.open();
+  world.fake.last.emit({ type: "patch", patch: { earlier: true } });
+  const rewinding = world.registry.rewind(chat.id, "n0");
+  await tick();
+  world.fake.last.pending("earlier").resolve({ items: long(2), earlier: false });
+  ok(await rewinding);
+  assert.deepEqual((await world.snap(chat.id)).items.map((item) => item.id), ["i0", "i1"]);
+});
+
+test("an open chat stays small however long it runs, and can be read back to its start", async () => {
+  const world = setup({ auto: ["open", "close", "configure"] });
+  const { client, ids, view, frame, errors } = await viewer(world);
+  const all = asked(3_000);
+  let most = 0;
+  for (const [index, item] of all.entries()) {
+    world.fake.last.emit({ type: "item", item });
+    if (index % 25) continue;
+    await frame();
+    most = Math.max(most, view().items.length, world.registry.peekPane("pane").current.items.length);
+  }
+  await frame();
+  assert.ok(most <= 425, `held ${most} items`);
+  assert.equal(view().items[0].type, "user", "whole turns go");
+  client.follow(false);
+  while (view().earlier) await client.loadEarlier();
+  world.fake.last.emit({ type: "item", item: said("end", "end") });
+  await frame();
+  assert.deepEqual([ids().length, ids()[0], errors], [3_001, "i0", []], "nothing goes while it is being read");
+  assert.deepEqual(ids().slice(0, 3_000), all.map((item) => item.id));
+  client.follow(true);
+  assert.ok(ids().length <= 400);
+});
+
+test("output still arriving for work that left the window is kept", async () => {
+  const world = await working();
+  const tool = { id: "x", turnId: "t1", at: 1, type: "tool", kind: "command", title: "serve", status: "running", output: "a" };
+  world.process.emit({ type: "item", item: tool });
+  for (const item of long(450)) world.process.emit({ type: "item", item });
+  world.process.emit({ type: "delta", itemId: "x", text: "b" });
+  await tick(50);
+  assert.equal(ok(await world.registry.earlier(world.chat.id, "i0")).items.at(-1).output, "ab");
+  world.process.emit({ type: "item", item: { ...tool, status: "done", output: "y".repeat(200_000) + "END" } });
+  const { output } = ok(await world.registry.earlier(world.chat.id, "i0")).items.at(-1);
+  assert.ok(output.length < 66_000 && output.endsWith("END"));
+  assert.match(output, /\[134467 characters left out\]/);
 });
 
 test("history the agent still holds is fetched once and joined on", async () => {
@@ -1124,6 +1356,7 @@ async function main() {
     stdin: { contents: `
       export * from ${file("main", "chat-engine", "registry.ts")};
       export * from ${file("main", "chat-engine", "driver.ts")};
+      export * from ${file("renderer", "src", "components", "chat-engine", "chatClient.ts")};
       export { emptyStoredChat } from ${file("main", "chat-engine", "store.ts")};
       export { applyChatEvent } from ${file("shared", "chat-engine.ts")};`, resolveDir: ROOT },
     bundle: true, platform: "node", format: "cjs", target: "node20", outfile, logLevel: "silent",

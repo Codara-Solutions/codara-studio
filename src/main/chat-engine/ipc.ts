@@ -73,6 +73,7 @@ export function registerChatEngineIpc(handle: IpcHandle): void {
   handle("chatEngine:forPane", async (_event, paneId: unknown) => open?.forPane(parseId(paneId, "pane")) ?? null);
   call("earlier", async (registry, [id, itemId]) => registry.earlier(parseId(id), parseId(itemId, "message")));
   call("send", async (registry, [id, input, options]) => registry.send(parseId(id), parseInput(input), parseSendOptions(options)));
+  call("dismiss", async (registry, [id, itemId]) => registry.dismiss(parseId(id), parseId(itemId, "message")));
   call("unqueue", async (registry, [id, queuedId]) => registry.unqueue(parseId(id), parseId(queuedId, "message")));
   call("editQueued", async (registry, [id, queuedId, input]) =>
     registry.editQueued(parseId(id), parseId(queuedId, "message"), parseInput(input, true)));

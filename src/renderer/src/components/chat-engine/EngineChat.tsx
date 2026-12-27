@@ -192,6 +192,7 @@ export default function EngineChat(props: EngineChatProps) {
     items: snapshot?.items ?? [], active: working && !!snapshot?.turnId, turns: snapshot?.turns,
   }), [derive, snapshot?.items, snapshot?.turnId, snapshot?.turns, working]);
   const { away, unseen, jump } = useStickToBottom(scroller, content, visible, snapshot?.items);
+  useEffect(() => client.follow(!away), [client, away]);
 
   useEffect(() => {
     if (!visible || !active) return;
@@ -204,6 +205,7 @@ export default function EngineChat(props: EngineChatProps) {
     if (answer) void client.answer(input).then(answer);
     else client.send(input, steer);
     jump();
+    client.follow(true);
     const now = client.getView();
     if (!now.opening && (now.openError || now.snapshot?.state === "failed" || now.snapshot?.state === "closed")) void open(null, true);
   }, [client, jump, open]);
@@ -247,8 +249,14 @@ export default function EngineChat(props: EngineChatProps) {
     reply: text => new Promise(resolve => send({ text }, false, resolve)),
     resend: item => {
       const known = client.inputOf(item.clientId);
-      (known ? Promise.resolve(known) : sentInput(item)).then(input => send(input), reason => setError((reason as Error).message));
+      (known ? Promise.resolve(known) : sentInput(item)).then(async input => {
+        // Sent again it is settled, and must not come back with the next reopen.
+        const chat = client.getView().snapshot?.id;
+        if (item.delivery === "uncertain" && chat) await chatEngineApi().dismiss(chat, item.id).catch(() => null);
+        send(input);
+      }, reason => setError((reason as Error).message));
     },
+    dismiss: item => { void client.run((api, id) => api.dismiss(id, item.id)); },
     takeBack: item => {
       const known = client.inputOf(item.clientId);
       (known ? Promise.resolve(known) : sentInput(item)).then(input => intoComposer(inputDraft(input)), reason => {

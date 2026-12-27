@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  applyChatEvent, NO_CHAT_CAPABILITIES,
+  applyChatEvent, indexOfItem, NO_CHAT_CAPABILITIES,
   type ChatEngineRuntime, type ChatEngineState, type ChatEvent, type ChatEventEnvelope, type ChatHandoff, type ChatImage,
   type ChatInput, type ChatItem, type ChatOpenRequest, type ChatQueued, type ChatRequest, type ChatResponse, type ChatResult,
   type ChatSettings, type ChatSnapshot,
@@ -46,7 +46,11 @@ export const ENGINE_LIMITS = {
   /** Items a snapshot carries, and items one `earlier` page adds. */
   window: 300,
   page: 100,
+  /** How far the window may outgrow itself before its oldest items leave it. */
+  slack: 100,
   toolOutput: 256 * 1024,
+  /** What a finished tool keeps of its output once it left the window. */
+  olderOutput: 64 * 1024,
   queued: 50,
   queuedBytes: 128 * 1024 * 1024,
   /** A larger picture is sent to the agent but not repeated in every snapshot. */
@@ -99,7 +103,7 @@ export class OpenChat {
   opened: Promise<ChatResult<ChatSnapshot>> = Promise.resolve(refuse("This chat did not start."));
 
   private view: ChatSnapshot;
-  /** Items before view.items[0] that the renderer was not given. */
+  /** Items before view.items[0]. A renderer may still show some, so their changes are published too. */
   private older: ChatItem[] = [];
   /** The agent has items before `older`. */
   private agentEarlier = false;
@@ -119,15 +123,21 @@ export class OpenChat {
 
   private readonly children = new AgentChildren(
     () => this.session?.pid,
-    () => this.view.items.some((item) => item.type === "tool" && item.status === "running"),
+    () => this.all().some((item) => item.type === "tool" && item.status === "running"),
   );
-  private readonly deltas = new DeltaCoalescer((itemId, text) => this.commit({ type: "delta", itemId, text }));
+  private readonly deltas = new DeltaCoalescer((itemId, text) => this.append(itemId, text));
   private queue: StoredMessage[] = [];
   private uncertain: StoredMessage[] = [];
   private positions: Record<string, VisualPosition> = {};
+  /** Until what was saved is read, saving would erase it. */
+  private loaded = false;
   private unplaced: ChatVisual[] = [];
   /** Queued messages wait for the user after a stop, a failure or a restart. */
   private held = false;
+  /** The agent has a message of the user's whose turn has not begun. */
+  private asked = false;
+  /** The running turn began with such a message, not by itself. */
+  private askedTurn = false;
 
   private sending = 0;
   private readonly deliveries = new Set<Promise<unknown>>();
@@ -138,6 +148,8 @@ export class OpenChat {
   private compacting: string | null = null;
   private drainTimer: ReturnType<typeof setTimeout> | null = null;
   private configured: Promise<unknown> = Promise.resolve();
+  /** Counts the settings the driver published. */
+  private settingsSeen = 0;
   private stopping: Promise<ChatResult> | null = null;
   private closing: Promise<ChatResult<ChatHandoff>> | null = null;
   private fetchingEarlier: Promise<ChatResult<{ items: ChatItem[]; earlier: boolean }>> | null = null;
@@ -188,7 +200,7 @@ export class OpenChat {
   // ---- Opening -----------------------------------------------------------
 
   /** `after`: the chat this one replaces, once its process is gone. */
-  start(after?: Promise<StoredChat | string>): Promise<ChatResult<ChatSnapshot>> {
+  start(after?: Promise<StoredChat | string | undefined>): Promise<ChatResult<ChatSnapshot>> {
     return this.opened = this.run(after).then(() => ok(this.snapshot()), async (error) => {
       // close() is waiting for this start to end, and ends the process itself.
       if (this.phase !== "starting") return refuse("This chat was closed before it finished opening.");
@@ -208,7 +220,7 @@ export class OpenChat {
     });
   }
 
-  private async run(after?: Promise<StoredChat | string>): Promise<void> {
+  private async run(after?: Promise<StoredChat | string | undefined>): Promise<void> {
     const inherited = await after;
     if (typeof inherited === "string") throw new ChatEngineError(inherited);
     this.stillWanted();
@@ -221,15 +233,14 @@ export class OpenChat {
     const refusal = await this.driver.unsupported(this.launch.binary, this.launch.env);
     if (refusal) throw new ChatEngineError(refusal);
     const saved = this.request.nativeSessionId
-      ? await this.deps.store.load(this.runtime, this.request.nativeSessionId).catch(() => {
-        this.deps.log(`${this.runtime}: saved chat details could not be read`);
-        return emptyStoredChat();
-      })
-      : inherited ?? emptyStoredChat();
+      ? await this.deps.store.load(this.runtime, this.request.nativeSessionId).catch(() => null)
+      : emptyStoredChat();
     this.stillWanted();
-    this.queue = saved.queue;
-    this.uncertain = saved.uncertain;
-    this.positions = saved.visuals;
+    this.loaded = saved !== null;
+    if (!saved) this.deps.log(`${this.runtime}: saved chat details could not be read, so none are saved either`);
+    this.queue = joined(inherited?.queue, saved?.queue);
+    this.uncertain = joined(inherited?.uncertain, saved?.uncertain);
+    this.positions = { ...inherited?.visuals, ...saved?.visuals };
     this.held = this.queue.length > 0;
 
     const opening = this.driver.open({
@@ -289,9 +300,11 @@ export class OpenChat {
     const users = history.filter((item): item is UserItem => item.type === "user");
     this.uncertain = this.uncertain.filter((message) => {
       const arrived = users.some((item) => item.clientId === message.clientId ||
-        (item.text.trim() === message.input.text.trim() && item.at >= message.at - 60_000));
-      if (!arrived) items.push(this.userItem(message, "uncertain"));
-      return !arrived;
+        (!item.timeUnknown && item.text.trim() === message.input.text.trim() && item.at >= message.at - 60_000));
+      if (arrived) return false;
+      const next = items.findIndex((item) => item.type === "user" && !item.timeUnknown && item.at > message.at);
+      items.splice(next < 0 ? items.length : next, 0, this.userItem(message, "uncertain"));
+      return true;
     });
     return items;
   }
@@ -304,67 +317,84 @@ export class OpenChat {
     return this.view;
   }
 
-  // The renderer replaces what it holds with a snapshot, so only here may
-  // items leave the window; later events about them would not find them.
+  // Views trim by themselves, so what leaves the window here is not announced.
   private trim(): void {
     const extra = this.view.items.length - ENGINE_LIMITS.window;
     if (this.history || extra <= 0) return;
-    this.older = [...this.older, ...this.view.items.slice(0, extra)];
+    this.older = [...this.older, ...this.view.items.slice(0, extra).map(clipOlder)];
     this.view = { ...this.view, items: this.view.items.slice(extra), earlier: true };
   }
+
+  /** After items went away: a snapshot must not be short, or empty, while there are older ones. */
+  private refill(): void {
+    const room = ENGINE_LIMITS.window - this.view.items.length;
+    const items = room > 0 && this.older.length ? [...this.older.splice(-room), ...this.view.items] : this.view.items;
+    this.view = { ...this.view, items, earlier: this.hasEarlier() };
+  }
+
+  private all(): ChatItem[] { return [...this.older, ...this.view.items]; }
 
   private hasEarlier(): boolean {
     return this.older.length > 0 || this.agentEarlier;
   }
 
   async earlier(beforeItemId: string): Promise<ChatResult<{ items: ChatItem[]; earlier: boolean }>> {
-    const index = this.view.items.findIndex((item) => item.id === beforeItemId);
+    const all = this.all();
+    const index = all.findIndex((item) => item.id === beforeItemId);
     if (index < 0) return refuse("That message is no longer in this chat.");
     if (index > 0) {
       const from = Math.max(0, index - ENGINE_LIMITS.page);
-      return ok({ items: this.view.items.slice(from, index), earlier: from > 0 || this.hasEarlier() });
-    }
-    if (this.older.length > 0) {
-      const items = this.older.splice(-ENGINE_LIMITS.page);
-      this.prepend(items);
-      return ok({ items, earlier: this.hasEarlier() });
+      return ok({ items: all.slice(from, index), earlier: from > 0 || this.agentEarlier });
     }
     if (!this.agentEarlier || !this.session?.earlier || this.phase !== "live") return ok({ items: [], earlier: false });
     return this.fetchingEarlier ??= this.fetchEarlier(this.session).finally(() => { this.fetchingEarlier = null; });
   }
 
   private async fetchEarlier(session: ChatDriverSession): Promise<ChatResult<{ items: ChatItem[]; earlier: boolean }>> {
-    const first = this.view.items.find((item) => item.type !== "visual");
+    // The agent does not know the items Studio added.
+    const oldest = () => this.all().find((item) => item.type !== "visual" && !(item.type === "user" && item.delivery === "uncertain"));
+    const first = oldest();
     if (!first) return ok({ items: [], earlier: false });
     try {
       const page = await this.whileAlive(session.earlier!(this.agentId(first.id)));
       // A rewind or a new snapshot moved the start while the agent looked.
-      if (this.view.items.find((item) => item.type !== "visual")?.id !== first.id || this.older.length) {
-        return refuse("The conversation changed. Try again.");
-      }
-      const known = new Set(this.view.items.map((item) => item.id));
+      if (oldest()?.id !== first.id) return refuse("The conversation changed. Try again.");
+      const known = new Set(this.all().map((item) => item.id));
       this.agentEarlier = page.earlier;
       const placed = placeVisuals(
-        page.items.filter((item) => !known.has(item.id)).map(clipOutput), this.unplaced, this.positions, page.earlier,
+        page.items.filter((item) => !known.has(item.id)).map((item) => clipOutput(item)), this.unplaced, this.positions, page.earlier,
       );
       this.unplaced = placed.left;
-      this.prepend(placed.items);
+      this.older = [...placed.items.map(clipOlder), ...this.older];
+      this.refill();
       return ok({ items: placed.items, earlier: this.hasEarlier() });
     } catch (error) {
       return refuse(messageOf(error, "Earlier messages could not be loaded."));
     }
   }
 
-  // From the end: nearly every event names one of the newest items.
-  private shown(id: string): ChatItem | undefined {
-    for (let index = this.view.items.length - 1; index >= 0; index--) {
-      if (this.view.items[index].id === id) return this.view.items[index];
-    }
-    return undefined;
+  private find(id: string): ChatItem | undefined {
+    return this.view.items[indexOfItem(this.view.items, id)] ?? this.older[indexOfItem(this.older, id)];
   }
 
-  private prepend(items: ChatItem[]): void {
-    this.view = { ...this.view, items: [...items, ...this.view.items], earlier: this.hasEarlier() };
+  /** Adds an item, or replaces it wherever it is. */
+  private put(item: ChatItem): void {
+    const shown = indexOfItem(this.view.items, item.id) >= 0;
+    const hidden = shown ? -1 : indexOfItem(this.older, item.id);
+    if (hidden >= 0) this.older[hidden] = clipOlder(item);
+    this.commit({ type: "item", item, ...(shown || hidden >= 0 ? { known: true } : {}) });
+    if (this.view.items.length > ENGINE_LIMITS.window + ENGINE_LIMITS.slack) this.trim();
+  }
+
+  private append(itemId: string, text: string): void {
+    const event = { type: "delta", itemId, text } as const;
+    const hidden = indexOfItem(this.view.items, itemId) < 0 ? indexOfItem(this.older, itemId) : -1;
+    if (hidden >= 0) this.older[hidden] = this.grown(this.older[hidden], event);
+    this.commit(event);
+  }
+
+  private grown(item: ChatItem, event: Extract<ChatEvent, { type: "delta" }>): ChatItem {
+    return applyChatEvent({ ...this.view, items: [item] }, { id: this.id, seq: 0, event }).items[0];
   }
 
   // ---- Events ------------------------------------------------------------
@@ -398,6 +428,8 @@ export class OpenChat {
         return this.advance();
       case "turn-started":
         this.deltas.flush();
+        this.askedTurn = this.asked;
+        this.asked = false;
         this.turnSeen();
         this.commit(event);
         return this.advance();
@@ -413,19 +445,17 @@ export class OpenChat {
 
   private receiveDelta(itemId: string, text: string): void {
     if (typeof text !== "string") return;
-    const history = this.history;
-    if (history || !this.shown(itemId)) {
-      const list = history?.items ?? this.older;
-      const index = history ? history.index.get(itemId) ?? -1 : list.findIndex((item) => item.id === itemId);
-      if (index < 0) return;
-      const probe = applyChatEvent({ ...this.view, items: [list[index]] }, { id: this.id, seq: 0, event: { type: "delta", itemId, text } });
-      list[index] = clipOutput(probe.items[0]);
+    if (this.history) {
+      const { items, index } = this.history;
+      const at = index.get(itemId);
+      if (at !== undefined) items[at] = clipOutput(this.grown(items[at], { type: "delta", itemId, text }));
       return;
     }
-    const item = this.shown(itemId);
+    const item = this.find(itemId);
+    if (!item) return;
     // The whole output comes with the finished item; until then its start is enough.
-    if (item?.type === "tool" && (item.output?.length ?? 0) >= ENGINE_LIMITS.toolOutput) {
-      if (!item.outputTruncated) this.commit({ type: "item", item: { ...item, outputTruncated: true } });
+    if (item.type === "tool" && (item.output?.length ?? 0) >= ENGINE_LIMITS.toolOutput) {
+      if (!item.outputTruncated) this.put({ ...item, outputTruncated: true });
       return;
     }
     this.deltas.append(itemId, text);
@@ -442,12 +472,8 @@ export class OpenChat {
       return;
     }
     this.deltas.drop(item.id);
-    const hidden = this.older.findIndex((entry) => entry.id === item.id);
-    if (hidden >= 0) this.older[hidden] = item;
-    else {
-      this.deltas.flush();
-      this.commit({ type: "item", item });
-    }
+    this.deltas.flush();
+    this.put(item);
     if (item.type === "compact") {
       if (item.status === "running") this.compacting = item.id;
       else if (this.compacting === item.id) this.compacting = null;
@@ -464,16 +490,22 @@ export class OpenChat {
       return;
     }
     this.deltas.flush();
+    const removed = this.all().filter((item) => gone.has(item.id)).map((item) => item.id);
+    if (!removed.length) return;
     this.older = this.older.filter((item) => !gone.has(item.id));
-    const visible = this.view.items.filter((item) => gone.has(item.id)).map((item) => item.id);
-    if (visible.length) this.commit({ type: "remove-items", ids: visible });
+    this.commit({ type: "remove-items", ids: removed });
+    this.refill();
   }
 
   private turnEnded(event: Extract<ChatEvent, { type: "turn-ended" }>): void {
     this.deltas.flush();
     const current = this.view.turnId === event.turnId || (!this.view.turnId && this.awaitingTurn !== null);
+    // An agent may report only the end of a turn.
+    const unseen = !this.view.turnId;
+    const asked = unseen ? this.asked : this.askedTurn;
     this.commit({ ...event, at: event.at ?? Date.now() });
     if (!current) return;
+    if (unseen) this.asked = false;
     this.turnSeen();
     this.compacting = null;
     // Nothing can answer these any more.
@@ -481,7 +513,9 @@ export class OpenChat {
       this.commit({ type: "request-closed", id: request.id });
       this.answering.delete(request.id);
     }
-    this.held = event.status !== "done" || this.stopping !== null;
+    if (event.status !== "done" || this.stopping) this.held = true;
+    // One the agent began by itself says nothing about what the user stopped.
+    else if (asked) this.held = false;
     this.advance();
   }
 
@@ -494,10 +528,12 @@ export class OpenChat {
     if (nativeSessionId && nativeSessionId !== this.view.nativeSessionId && !this.learnSession(nativeSessionId)) return;
     if (Object.keys(rest).length) {
       this.deltas.flush();
+      if (rest.settings) this.settingsSeen++;
       this.commit({ type: "patch", patch: rest });
     }
     if (state === "failed") this.fail(error || `${this.agent} reported a problem and stopped.`);
     else if (state === "idle" && !this.view.turnId) {
+      this.asked = false;
       this.turnSeen();
       this.advance();
     }
@@ -511,12 +547,12 @@ export class OpenChat {
     const previous = this.view.nativeSessionId;
     this.commit({ type: "patch", patch: { nativeSessionId: sessionId } });
     // The agent moved to a new session; the old one must not offer the same queue.
-    if (previous) this.save(previous, { ...emptyStoredChat(), visuals: this.positions });
+    if (previous && this.loaded) this.save(previous, { ...emptyStoredChat(), visuals: this.positions });
     if (this.phase !== "live") return true;
     this.persist();
     void this.savedVisuals().then((visuals) => {
       if (this.phase !== "live") return;
-      const shown = new Set([...this.older, ...this.view.items].map((item) => item.id));
+      const shown = new Set(this.all().map((item) => item.id));
       for (const visual of visuals) {
         if (!shown.has(visualItemId(visual.id)) && !this.positions[visual.id]?.removed) this.showVisual(visual);
       }
@@ -566,6 +602,7 @@ export class OpenChat {
   private expectTurn(): void {
     if (this.view.turnId || this.awaitingTurn || this.phase !== "live") return;
     this.awaitingTurn = setTimeout(() => {
+      this.asked = false;
       this.turnSeen();
       this.advance();
     }, ENGINE_LIMITS.turnStartMs);
@@ -637,6 +674,8 @@ export class OpenChat {
   private async enqueue(message: StoredMessage, first: boolean): Promise<SendResult> {
     const queue = first ? [message, ...this.queue] : [...this.queue, message];
     if (tooMuch(queue)) return refuse(QUEUE_FULL);
+    // Written after the stop, into a turn that will not release the hold.
+    if (!this.queue.length && this.view.turnId && !this.askedTurn && !this.stopping) this.held = false;
     this.setQueue(queue);
     this.persist();
     this.advance();
@@ -678,10 +717,14 @@ export class OpenChat {
     if (this.phase !== "live" || this.gone || !session) throw new ChatEngineError(this.notReady() ?? `${this.agent} stopped.`);
     const turnsBefore = this.turnsSeen;
     let delivery: "accepted" | "uncertain" = "accepted";
+    if (how === "send") this.asked = true;
     try {
       await this.whileAlive(how === "steer" ? session.steer!(input, message.clientId) : session.send(input, message.clientId));
     } catch (error) {
-      if (!(error instanceof DeliveryUncertainError) && !(error instanceof ProcessGoneError)) throw error;
+      if (!(error instanceof DeliveryUncertainError) && !(error instanceof ProcessGoneError)) {
+        if (how === "send") this.asked = false;
+        throw error;
+      }
       delivery = "uncertain";
       if (!this.uncertain.includes(message)) this.uncertain.push(message);
       this.held = true;
@@ -714,6 +757,20 @@ export class OpenChat {
       } });
       this.advance();
     });
+  }
+
+  dismiss(itemId: string): ChatResult {
+    const item = this.find(itemId);
+    if (item?.type !== "user" || item.delivery !== "uncertain") return refuse("That message is not waiting for an answer.");
+    this.unmatched.delete(itemId);
+    this.forgetUncertain(item.clientId);
+    this.removeItems([itemId]);
+    return ok(undefined);
+  }
+
+  private forgetUncertain(clientId: string | undefined): void {
+    this.uncertain = this.uncertain.filter((message) => message.clientId !== clientId);
+    this.persist();
   }
 
   unqueue(queuedId: string): ChatResult<ChatInput> {
@@ -782,10 +839,11 @@ export class OpenChat {
   }
 
   private setDelivery(itemId: string, delivery: "accepted" | "uncertain"): void {
-    const item = this.shown(itemId);
-    // The agent repeating the message already proved that it arrived.
-    if (item?.type !== "user" || item.delivery === delivery || item.delivery === "accepted") return;
-    this.commit({ type: "item", item: { ...item, delivery } });
+    const item = this.find(itemId);
+    // The agent repeating the message already proved that it arrived, or its driver that it did not.
+    if (item?.type !== "user") return;
+    if (item.delivery === "sending") this.put({ ...item, delivery });
+    else if (item.delivery !== "uncertain" && delivery === "uncertain") this.forgetUncertain(item.clientId);
   }
 
   private engineId(id: string): string { return this.engineIds.get(id) ?? id; }
@@ -800,7 +858,7 @@ export class OpenChat {
       id = item.clientId
         ? waiting.find((entry) => entry === `user:${item.clientId}`)
         : waiting.find((entry) => {
-          const own = this.shown(entry);
+          const own = this.find(entry);
           return own?.type === "user" && own.text.trim() === item.text.trim();
         });
       if (!id) return item;
@@ -810,15 +868,13 @@ export class OpenChat {
         this.agentIds.set(id, item.id);
       }
     }
-    const own = this.shown(id);
+    const own = this.find(id);
     if (own?.type !== "user") return { ...item, id };
-    const arrived = item.delivery === "accepted" || own.delivery === "accepted";
-    if (arrived && this.uncertain.some((entry) => entry.clientId === own.clientId) && own.delivery === "uncertain") {
-      this.uncertain = this.uncertain.filter((entry) => entry.clientId !== own.clientId);
-      this.persist();
-    }
+    // The driver alone learns that a message the agent took was dropped unread.
+    const delivery = item.delivery === "failed" || item.delivery === "accepted" ? item.delivery : own.delivery;
+    if (own.delivery === "uncertain" && delivery !== "uncertain") this.forgetUncertain(own.clientId);
     return {
-      ...own, turnId: item.turnId ?? own.turnId, delivery: arrived ? "accepted" : own.delivery,
+      ...own, turnId: item.turnId ?? own.turnId, delivery,
       ...(own.images || item.images ? { images: own.images ?? item.images } : {}),
       ...(own.files || item.files ? { files: own.files ?? item.files } : {}),
     };
@@ -900,9 +956,11 @@ export class OpenChat {
   async configure(settings: ChatSettings): Promise<ChatResult> {
     const refusal = this.notReady() ?? this.unsupportedSettings(settings);
     if (refusal) return refuse(refusal);
+    let seen = 0;
     // In the order asked, and before any message sent after it.
     const change = this.configured.then(async () => {
       if (this.phase !== "live") throw new ChatEngineError(this.notReady()!);
+      seen = this.settingsSeen;
       await this.whileAlive(this.session!.configure(settings));
     });
     this.configured = change.catch(() => undefined);
@@ -911,6 +969,8 @@ export class OpenChat {
     } catch (error) {
       return refuse(messageOf(error, "The setting could not be changed."));
     }
+    // The driver said what the agent runs with, which may not be what was asked.
+    if (this.settingsSeen !== seen) return ok(undefined);
     const current = this.view.settings;
     if ((Object.keys(settings) as (keyof ChatSettings)[]).some((key) => current[key] !== settings[key])) {
       this.commit({ type: "patch", patch: { settings: { ...current, ...settings } } });
@@ -956,7 +1016,9 @@ export class OpenChat {
 
   rewind(itemId: string): Promise<ChatResult<ChatInput>> {
     return this.alone(this.view.capabilities.rewind && !!this.session?.rewind, "go back to an earlier message", async (session) => {
-      const all = [...this.older, ...this.view.items];
+      // Once nothing is left, no item says where the agent's older history ends.
+      if (this.agentEarlier && session.earlier && this.all()[0]?.id === itemId) await this.earlier(itemId);
+      const all = this.all();
       const index = all.findIndex((item) => item.id === itemId);
       if (all[index]?.type !== "user") throw new ChatEngineError("That message is no longer in this chat.");
       const input = await session.rewind!(this.agentId(itemId));
@@ -986,9 +1048,9 @@ export class OpenChat {
     if (this.phase !== "live") return false;
     this.deltas.flush();
     const id = visualItemId(visual.id);
-    const known = [...this.older, ...this.view.items].find((item) => item.id === id);
+    const known = this.find(id);
     const position = this.positions[visual.id] ??=
-      visualPosition(this.view.items, this.view.turnId, visual.at, (itemId) => this.agentId(itemId));
+      visualPosition(this.all(), this.view.turnId, visual.at, (itemId) => this.agentId(itemId));
     delete position.removed;
     // An MCP App is announced by the store that saved it and returned by its capture.
     if (known?.type === "visual" && JSON.stringify(known.visual) === JSON.stringify(visual)) return true;
@@ -1050,13 +1112,11 @@ export class OpenChat {
     this.drainTimer = null;
     this.compacting = null;
     this.turnSeen();
-    for (const item of this.view.items) {
-      if ("streaming" in item && item.streaming) this.commit({ type: "item", item: { ...item, streaming: false } });
-      else if (item.type === "tool" && item.status === "running") {
-        this.commit({ type: "item", item: { ...item, status: "stopped", endedAt: Date.now() } });
-      } else if (item.type === "compact" && item.status === "running") this.commit({ type: "item", item: { ...item, status: "error" } });
+    for (const item of this.all()) {
+      if ("streaming" in item && item.streaming) this.put({ ...item, streaming: false });
+      else if (item.type === "tool" && item.status === "running") this.put({ ...item, status: "stopped", endedAt: Date.now() });
+      else if (item.type === "compact" && item.status === "running") this.put({ ...item, status: "error" });
     }
-    this.older = this.older.map((item) => item.type === "tool" && item.status === "running" ? { ...item, status: "stopped" } : item);
     for (const { id } of this.view.requests) this.commit({ type: "request-closed", id });
     this.answering.clear();
     if (this.view.turnId) this.commit({ type: "turn-ended", turnId: this.view.turnId, status, at: Date.now() });
@@ -1190,15 +1250,15 @@ export class OpenChat {
 
   // ---- Saving ------------------------------------------------------------
 
-  /** What a chat that never learned its session hands to the one replacing it. */
+  /** What a chat without a session to resume hands to the pane's next one. */
   leftover(): StoredChat {
-    return this.view.nativeSessionId ? emptyStoredChat() : { queue: this.queue, uncertain: this.uncertain, visuals: this.positions };
+    return this.handoff().nativeSessionId ? emptyStoredChat() : { queue: this.queue, uncertain: this.uncertain, visuals: this.positions };
   }
 
   private persist(): Promise<void> {
     const sessionId = this.view.nativeSessionId;
     // Without a session there is nothing to come back to yet; it is saved when one is known.
-    if (!sessionId || this.history) return Promise.resolve();
+    if (!sessionId || this.history || !this.loaded) return Promise.resolve();
     return this.save(sessionId, { queue: this.queue, uncertain: this.uncertain, visuals: this.positions });
   }
 
@@ -1207,6 +1267,11 @@ export class OpenChat {
       this.deps.log(`${this.runtime}: chat details could not be saved`);
     });
   }
+}
+
+function joined(first: StoredMessage[] = [], second: StoredMessage[] = []): StoredMessage[] {
+  const known = new Set(first.map((message) => message.clientId));
+  return [...first, ...second.filter((message) => !known.has(message.clientId))];
 }
 
 const QUEUE_FULL = "Too much is waiting to be sent. Wait for the agent, or take a queued message back.";
@@ -1221,12 +1286,18 @@ function shownImage({ name, mime, bytes }: NonNullable<ChatInput["images"]>[numb
   return { id, name, mime, url: `data:${mime};base64,${Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64")}` };
 }
 
-function clipOutput(item: ChatItem): ChatItem {
-  const limit = ENGINE_LIMITS.toolOutput;
+function clipOlder(item: ChatItem): ChatItem {
+  return item.type === "tool" && item.status === "running" ? item : clipOutput(item, ENGINE_LIMITS.olderOutput);
+}
+
+function clipOutput(item: ChatItem, limit = ENGINE_LIMITS.toolOutput): ChatItem {
   if (item.type !== "tool" || !item.output || item.output.length <= limit) return item;
   const head = item.output.slice(0, limit / 4);
   const tail = item.output.slice(-limit * 3 / 4);
-  return { ...item, outputTruncated: true, output: `${head}\n[${item.output.length - head.length - tail.length} characters left out]\n${tail}` };
+  // Clipped before, how much is missing is no longer known.
+  const missing = item.outputTruncated ? "part of the output" : `${item.output.length - head.length - tail.length} characters`;
+  // Copied, because a slice keeps the whole string it came from in memory.
+  return { ...item, outputTruncated: true, output: Buffer.from(`${head}\n[${missing} left out]\n${tail}`).toString() };
 }
 
 function invalidResponse(request: ChatRequest, response: ChatResponse): string | null {

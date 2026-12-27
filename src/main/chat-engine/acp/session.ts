@@ -539,7 +539,7 @@ export abstract class AcpSession implements ChatDriverSession {
     const at = number(meta.agentTimestampMs) ?? Date.now();
     switch (update.sessionUpdate) {
       case "user_message_chunk":
-        if (this.replaying) this.replayUser(update, at);
+        if (this.replaying) this.replayUser(update, at, number(meta.agentTimestampMs) === undefined);
         return;
       case "agent_message_chunk":
         return this.say("assistant", update, at);
@@ -609,7 +609,7 @@ export abstract class AcpSession implements ChatDriverSession {
     this.context.emit({ type: "patch", patch: { commands } });
   }
 
-  private replayUser(update: Json, at: number): void {
+  private replayUser(update: Json, at: number, timeUnknown: boolean): void {
     const content = record(update.content);
     const key = String(record(update._meta).promptIndex ?? update.messageId ?? "");
     let current = this.replayedUser;
@@ -640,7 +640,7 @@ export abstract class AcpSession implements ChatDriverSession {
     } else return;
     this.emitItem({
       id: entry.itemId, type: "user", turnId: this.historyTurn, at, text: entry.text, delivery: "accepted",
-      ...(entry.steered ? { steered: true } : {}), ...(entry.files ? { files: entry.files } : {}),
+      ...(entry.steered ? { steered: true } : {}), ...(entry.files ? { files: entry.files } : {}), ...(timeUnknown ? { timeUnknown } : {}),
     });
   }
 

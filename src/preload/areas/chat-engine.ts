@@ -14,6 +14,7 @@ export const chatEngineApi: ChatEngineApi = {
   forPane: call("forPane"),
   earlier: call("earlier"),
   send: call("send"),
+  dismiss: call("dismiss"),
   unqueue: call("unqueue"),
   editQueued: call("editQueued"),
   reorderQueue: call("reorderQueue"),
