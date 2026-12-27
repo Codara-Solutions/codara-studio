@@ -37,6 +37,20 @@ function mapping({ items, limits, requests, settings }) {
   assert.equal(items.toChatItem({ ...mcp, mcpAppUi: { resourceUri: "ui://a" } }, at, false).mcp.resourceUri, "ui://a");
   for (const type of ["hookPrompt", "somethingNew"]) assert.equal(items.toChatItem({ type, id: "n" }, at, false), null);
 
+  // History: a duration comes from what Codex recorded, or there is none.
+  const start = 1_700_000_000;
+  const old = { id: "t", startedAt: start, completedAt: start + 60, status: "completed" };
+  const spawned = { type: "collabAgentToolCall", id: "i", tool: "spawnAgent", prompt: "look", receiverThreadIds: ["k"], agentsStates: { k: { status: "completed", message: "ok" } }, startedAtMs: start * 1000 };
+  const ends = (turn, item) => items.historyItems([{ ...old, ...turn, items: [item] }], { cwd: "/w" }).map(({ status, endedAt }) => [status, endedAt])[0];
+  assert.deepEqual(ends({}, spawned), ["done", (start + 60) * 1000]);
+  assert.deepEqual(ends({}, { ...spawned, completedAtMs: start * 1000 + 5 }), ["done", start * 1000 + 5]);
+  assert.deepEqual(ends({ completedAt: null }, spawned), ["done", undefined]);
+  const cut = { ...command, status: "inProgress", exitCode: null };
+  assert.deepEqual(ends({}, cut), ["stopped", (start + 60) * 1000]);
+  assert.deepEqual(ends({ completedAt: null }, cut), ["stopped", undefined]);
+  assert.equal(ends({ status: "interrupted" }, { ...command, status: "failed", exitCode: -1 })[0], "stopped");
+  assert.equal(ends({ status: "interrupted" }, { ...command, status: "failed", exitCode: 2 })[0], "error");
+
   // Limits: a sparse update keeps what was known; other allowances are not ours.
   const known = { limitId: "codex", primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 50 }, secondary: { usedPercent: 100, windowDurationMins: 10_080, resetsAt: 90 } };
   assert.deepEqual(limits.mergeLimits(known, { primary: null, secondary: null }), known);
@@ -160,6 +174,66 @@ async function rare(lab) {
     assert.equal(chat.snapshot.items.find(item => item.id === "c").status, "stopped", order);
     await chat.session.close();
   }
+
+  // Stop during a turn: its command reads as stopped in either order, with a process of its own or not.
+  // One that Codex says had failed before the stop stays failed.
+  for (const processId of ["9", null]) for (const itemFirst of [true, false]) {
+    chat = await lab.open({}, stub(lab, `
+      const command = { type: "commandExecution", id: "c", command: "serve", cwd: "/", processId: ${JSON.stringify(processId)}, status: "inProgress", commandActions: [], aggregatedOutput: null, exitCode: null };
+      const failed = more => event("item/completed", { item: { ...command, status: "failed", exitCode: -1, ...more } });
+      if (method === "turn/start") {
+        answer({ turn });
+        event("item/started", { item: { ...command, id: "before", processId: null } });
+        return event("item/started", { item: command });
+      }
+      if (method === "turn/interrupt") {
+        answer({});
+        const steps = [() => { failed({}); failed({ id: "before", exitCode: 1, completedAtMs: 1 }); }, () => event("turn/completed", { turn: { ...turn, status: "interrupted" } })];
+        for (const step of ${itemFirst} ? steps : steps.reverse()) step();
+        return event("model/rerouted", { fromModel: "m", toModel: "n", reason: "highRiskCyberActivity" });
+      }
+      if (method === "thread/backgroundTerminals/terminate") return answer({});
+    `));
+    await chat.start("serve");
+    await chat.until(({ items }) => items.some(item => item.id === "c"), "the command");
+    await chat.session.stop();
+    await chat.until(({ items }) => items.some(item => item.type === "notice"), "the last of the turn");
+    const status = id => chat.snapshot.items.find(item => item.id === id).status;
+    assert.deepEqual([status("c"), status("before")], ["stopped", "error"], `process ${processId}, ${itemFirst ? "item" : "turn"} first`);
+    await chat.session.close();
+  }
+
+  // A long chat does not pile up in the driver, and can still go back to a message with a picture.
+  const bytes = Buffer.alloc(3_000, 7);
+  chat = await lab.open({}, stub(lab, `
+    const fs = require("node:fs"), store = ${JSON.stringify(path.join(lab.dir, "turns.json"))};
+    const turns = fs.existsSync(store) ? JSON.parse(fs.readFileSync(store, "utf8")) : [];
+    opened.thread.historyMode = "paginated";
+    if (method === "turn/start") {
+      const turnId = "t" + turns.length, items = [
+        { type: "userMessage", id: "u" + turnId, clientId: params.clientUserMessageId, content: params.input },
+        { type: "commandExecution", id: "c" + turnId, command: "ls", cwd: "/", processId: null, status: "completed", commandActions: [], aggregatedOutput: "out", exitCode: 0 },
+        { type: "agentMessage", id: "a" + turnId, text: "said" },
+      ];
+      turns.push({ id: turnId, items, status: "completed", error: null });
+      fs.writeFileSync(store, JSON.stringify(turns));
+      answer({ turn: { ...turn, id: turnId } });
+      for (const item of items) send({ method: "item/completed", params: { threadId: "root", turnId, item } });
+      return send({ method: "turn/completed", params: { threadId: "root", turn: { ...turn, id: turnId, status: "completed" } } });
+    }
+    if (method === "thread/turns/list") return answer({ data: [...turns].reverse(), nextCursor: null });
+    if (method === "thread/revert") return answer({});
+  `));
+  const picture = { text: "look", files: [], images: [{ name: "Image 1", mime: "image/png", bytes }] };
+  const seen = await chat.start(picture);
+  await chat.ended(1);
+  for (let count = 0; count < 12; count++) await chat.turn(`more ${count}`);
+  const { items, inputs } = chat.session;
+  assert.ok(items.size <= 3, `${items.size} rows are still held`);
+  assert.ok(!JSON.stringify([...inputs]).includes(bytes.toString("base64").slice(0, 100)), "the picture is still held");
+  const { text, images } = await chat.session.rewind(seen);
+  assert.deepEqual([text, images.length, Buffer.from(images[0].bytes).equals(bytes), chat.snapshot.items.length], ["look", 1, true, 0]);
+  await chat.session.close();
 
   // Closed before it was open; a startup that fails says why.
   const abort = new AbortController();
