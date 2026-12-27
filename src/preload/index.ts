@@ -433,8 +433,9 @@ const api = {
     onEvent: subscribe<PiSubscriptionAuthEvent>("pi-subscriptions:event"),
     installRuntime: (): Promise<PiSubscriptionOverview> =>
       ipcRenderer.invoke("pi-runtime:install"),
-    usage: (force = false): Promise<PiUsageOverview> =>
-      ipcRenderer.invoke("pi-subscriptions:usage", { force }),
+    // retryFailed re-reads only the accounts whose last check failed.
+    usage: (force = false, retryFailed = false): Promise<PiUsageOverview> =>
+      ipcRenderer.invoke("pi-subscriptions:usage", { force, ...(retryFailed ? { retryFailed } : {}) }),
     // Spends one of the account's Codex rate-limit resets, the one named by
     // creditId when given; the caller has already asked the user to confirm.
     redeemCodexReset: (profileId: string, creditId: string): Promise<PiCodexResetResult> =>

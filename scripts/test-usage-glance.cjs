@@ -416,5 +416,9 @@ console.log("ok - the confirm keeps the account and reset it opened for, and any
   assert.deepEqual([0, 1, 2, 3, 9].map(meters.usageRetryDelay), [null, 12_000, 30_000, 60_000, 60_000]);
   assert.equal(meters.usageReadFailed(overview([failed])), true);
   assert.equal(meters.usageReadFailed(overview([{ ...failed, isDefault: false }])), false);
+  // A throttled reading that main kept is shown as old and tried again.
+  const throttled = overview([profile({ staleReason: "Throttled." })]);
+  assert.equal(meters.usageReadFailed(throttled), true);
+  assert.equal(meter(meters.settleUsage(null, throttled, NOW), accounts([row()]))[0].stale, true);
 }
 console.log("ok - a signed-in provider keeps its meter through slow, failed and unreadable limits");

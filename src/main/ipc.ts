@@ -1158,10 +1158,10 @@ export function registerIpc(): void {
     const { installPiRuntimeForWindow } = await getPiSubscriptionAuth();
     return installPiRuntimeForWindow(event.sender);
   });
-  handle("pi-subscriptions:usage", async (_event, input?: { force?: unknown }) => {
+  handle("pi-subscriptions:usage", async (_event, input?: { force?: unknown; retryFailed?: unknown }) => {
     await unifiedAccountsReady();
     const { inspectPiSubscriptionUsage } = await import("./orchestration/pi-subscription-usage");
-    const overview = await inspectPiSubscriptionUsage(input?.force === true);
+    const overview = await inspectPiSubscriptionUsage(input?.force === true, input?.retryFailed === true);
     if (getPreferenceCached("usageForecast") === true) {
       void import("./usage-forecast")
         .then(({ recordUsageReadings }) => recordUsageReadings(overview))

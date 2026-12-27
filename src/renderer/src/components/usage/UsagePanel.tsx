@@ -33,7 +33,6 @@ import {
   switchSuggestion,
   type GlanceLimit,
 } from "./usage-glance";
-import type { ShownUsageProfile } from "./usage-meters";
 import {
   buildUsageRoster,
   formatPlan,
@@ -725,7 +724,7 @@ function ProviderPanel({
         <p className="usage-pop__empty">{usageLoading ? "Checking limits…" : "No accounts yet. Add one in Accounts."}</p>
       ) : null}
       {roster.filter((entry) => entry.windows.length > 0).map((entry) => {
-        const staleReason = (entry.usage as ShownUsageProfile | null)?.staleReason;
+        const staleReason = entry.usage?.staleReason;
         const forecasted = forecastOn && staleReason === undefined;
         const limits = glanceLimits(entry.usage, forecast, forecasted);
         const suggestion = switchSuggestion(entry, limits);

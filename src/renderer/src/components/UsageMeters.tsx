@@ -11,6 +11,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import type {
   NativeCliAccountsInspection,
   PiSubscriptionOverview,
+  PiUsageOverview,
 } from "@shared/types";
 import { formatClock } from "@shared/usage-forecast";
 import { msUntilUsageReset } from "./usage-reset-timer";
@@ -30,7 +31,6 @@ import {
   usageRetryDelay,
   wordState,
   type MeterState,
-  type ShownUsageOverview,
 } from "./usage/usage-meters";
 import { buildUsageRoster } from "./usage/usage-roster";
 import { useAntigravityQuota } from "./usage/useAntigravityQuota";
@@ -185,7 +185,7 @@ function useRosterAccounts() {
 }
 
 export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void } = {}) {
-  const [overview, setOverview] = useState<ShownUsageOverview | null>(null);
+  const [overview, setOverview] = useState<PiUsageOverview | null>(null);
   const [loaded, setLoaded] = useState(false);
   // An object, so every failed read starts a new wait even at the last step.
   const [failed, setFailed] = useState({ count: 0 });
@@ -199,18 +199,28 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
   const forecast = useUsageForecast(forecastOn);
   const { account, refresh: refreshAntigravity } = useAntigravityQuota();
 
-  const load = useCallback((force: boolean) => {
+  // Raised by every sign-in: a read started before it may still answer for
+  // the account the profile held then.
+  const generation = useRef(0);
+  const load = useCallback((force: boolean, retryFailed = false) => {
+    const started = generation.current;
+    const current = () => started === generation.current;
     window.spark.piSubscriptions
-      .usage(force)
+      .usage(force, retryFailed)
       .then((next) => {
-        setOverview((current) => settleUsage(current, next, Date.now()));
+        if (!current()) return;
+        setOverview((last) => settleUsage(last, next, Date.now()));
         const missed = usageReadFailed(next);
-        setFailed((current) => (missed || current.count ? { count: missed ? current.count + 1 : 0 } : current));
+        setFailed((last) => (missed || last.count ? { count: missed ? last.count + 1 : 0 } : last));
       })
       // The meters keep what they had and say so; Settings owns the
       // diagnosable version of this failure.
-      .catch(() => setFailed((current) => ({ count: current.count + 1 })))
-      .finally(() => setLoaded(true));
+      .catch(() => {
+        if (current()) setFailed((last) => ({ count: last.count + 1 }));
+      })
+      .finally(() => {
+        if (current()) setLoaded(true);
+      });
   }, []);
 
   useEffect(() => {
@@ -221,11 +231,12 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
 
   // A read can fail for a moment, most often as the app starts or the computer
   // wakes before its network. Waiting for the next poll left the meter
-  // without a number for five minutes.
+  // without a number for five minutes. Only the failed accounts are read again:
+  // one lasting failure must not poll the healthy ones every minute.
   useEffect(() => {
     const delay = usageRetryDelay(failed.count);
     if (delay === null) return;
-    const timer = setTimeout(() => load(false), delay);
+    const timer = setTimeout(() => load(false, true), delay);
     return () => clearTimeout(timer);
   }, [failed, load]);
 
@@ -245,7 +256,10 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
   // reads live.
   useEffect(() => {
     return window.spark.piSubscriptions.onEvent((event) => {
-      if (event.type === "completed") setOverview((current) => forgetReadings(current, event.provider));
+      if (event.type === "completed" || (event.type === "changed" && event.signedIn)) {
+        generation.current += 1;
+        setOverview((current) => forgetReadings(current, event.provider));
+      }
       if (event.type === "changed" || event.type === "completed" || event.type === "usage") {
         load(false);
       }

@@ -7,21 +7,11 @@ import { formatClock, type UsageForecastReport } from "@shared/usage-forecast";
 import { glanceLimits, hairlineLimit, hairlineSentence, type GlanceLimit } from "./usage-glance";
 import type { RosterProvider } from "./usage-roster";
 
-/** A reading as shown. `staleReason` is set when the last check failed and
- * the windows are still those of the good read at `checkedAt`. */
-export interface ShownUsageProfile extends PiUsageProfile {
-  staleReason?: string;
-}
-
-export interface ShownUsageOverview extends PiUsageOverview {
-  profiles?: ShownUsageProfile[];
-}
-
 function keepReading(
-  previous: ShownUsageProfile | undefined,
+  previous: PiUsageProfile | undefined,
   failed: PiUsageProfile,
   nowMs: number,
-): ShownUsageProfile {
+): PiUsageProfile {
   if (previous?.status !== "ok") return failed;
   // A window that has reset since is the one number certainly wrong now.
   const windows = previous.windows.filter((window) => Date.parse(window.resetsAt ?? "") > nowMs);
@@ -43,10 +33,10 @@ function keepReading(
  * as a whole names no accounts and keeps the ones already known.
  */
 export function settleUsage(
-  previous: ShownUsageOverview | null,
+  previous: PiUsageOverview | null,
   next: PiUsageOverview,
   nowMs: number,
-): ShownUsageOverview {
+): PiUsageOverview {
   const before = previous?.profiles ?? [];
   const failure = next.providers.find((entry) => entry.status === "error");
   if (!next.profiles?.length && failure && before.length > 0) {
@@ -72,9 +62,9 @@ export function settleUsage(
 /** Forgets a provider's readings once a sign-in completes: the same profile
  * may now hold another account, whose failed read must not keep these. */
 export function forgetReadings(
-  overview: ShownUsageOverview | null,
+  overview: PiUsageOverview | null,
   provider: PiUsageProfile["provider"],
-): ShownUsageOverview | null {
+): PiUsageOverview | null {
   return overview && { ...overview, profiles: overview.profiles?.filter((profile) => profile.provider !== provider) };
 }
 
@@ -89,7 +79,7 @@ export function usageRetryDelay(failures: number): number | null {
 /** Whether the read left an account new sessions use without a live answer. */
 export function usageReadFailed(overview: PiUsageOverview): boolean {
   return overview.profiles?.length
-    ? overview.profiles.some((profile) => profile.isDefault && profile.status === "error")
+    ? overview.profiles.some((profile) => profile.isDefault && (profile.status === "error" || profile.staleReason !== undefined))
     : overview.providers.some((entry) => entry.status === "error");
 }
 
@@ -129,7 +119,7 @@ export function providerMeter(
 ): MeterState | null {
   const { accounts, nowMs, loading } = inputs;
   const { active } = entry;
-  const usage = entry.usage as ShownUsageProfile | null;
+  const { usage } = entry;
   const who = active?.profileId ? `${name} · ${active.label}` : name;
   const staleReason = usage?.staleReason;
   const stale = staleReason !== undefined;

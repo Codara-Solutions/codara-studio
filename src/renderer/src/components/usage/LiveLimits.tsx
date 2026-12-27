@@ -15,7 +15,7 @@ export function LiveLimits({ overview, account, forecast, loading, error }: {
   const now = Date.now();
   const limits = (overview?.profiles ?? []).flatMap(profile => {
     if (!profile.isDefault) return [];
-    const windows = glanceLimits(profile, forecast, !!forecast)
+    const windows = glanceLimits(profile, forecast, !!forecast && profile.staleReason === undefined)
       .filter(limit => Number.isFinite(limit.usedPercent) && (limit.resetsAtMs === null || limit.resetsAtMs > now));
     const limit = hairlineLimit(windows);
     if (!limit) return [];
@@ -29,7 +29,9 @@ export function LiveLimits({ overview, account, forecast, loading, error }: {
       hint: hairlineSentence(name, limit, now),
       used: limit.usedPercent,
       reset: limit.resetsAtMs,
-      forecast: limit.outlook.kind === "out"
+      forecast: profile.staleReason !== undefined
+        ? "Read at " + formatClock(Date.parse(profile.checkedAt), now)
+        : limit.outlook.kind === "out"
         ? "Likely to run out " + formatClock(limit.outlook.atMs, now)
         : limit.outlook.kind === "end" ? "Expected " + percentText(limit.outlook.endPercent) : null,
       risk: limit.risk,

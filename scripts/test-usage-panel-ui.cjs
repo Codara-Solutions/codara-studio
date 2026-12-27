@@ -72,7 +72,7 @@ const HARNESS = `
       };
     }),
   });
-  window.emitUsage = (type = "usage") => listeners.forEach((listener) => listener({ type }));
+  window.emitUsage = (type = "usage", over = {}) => listeners.forEach((listener) => listener({ type, ...over }));
   window.readAntigravity = readAntigravityQuota;
   window.spark = {
     preferences: { load: async () => ({ ...DEFAULT_PREFERENCES, usageForecast: false }), onChanged: off },
@@ -85,11 +85,13 @@ const HARNESS = `
     nativeCliAccounts: { inspect: async () => ({ runtimes: [] }), onChanged: off },
     piSubscriptions: {
       status: async () => status(),
-      usage: async () => {
+      usage: async (force, retryFailed) => {
         state.reads = (state.reads ?? 0) + 1;
+        state.lastRead = { force, retryFailed };
         if (state.rejectUsage) throw new Error("No answer.");
+        const answer = state.answerEarly ? usage() : null;
         if (state.holdUsage) await new Promise((resolve) => { state.releaseUsage = resolve; });
-        return usage();
+        return answer ?? usage();
       },
       onEvent: (listener) => (listeners.add(listener), () => listeners.delete(listener)),
       makeDefault: async ({ provider, profileId }) => {
@@ -185,9 +187,34 @@ async function main() {
       await page.clock.runFor(13_000);
       await expect(meter("anthropic").locator(".usage-hairline__text")).toHaveText("Claude91%");
       await expect(meter("openai-codex")).toHaveAttribute("data-state", "limit");
+      assert.deepEqual(await page.evaluate(() => window.state.lastRead), { force: false, retryFailed: true }, "a retry is for the failed accounts only");
       const reads = await page.evaluate(() => window.state.reads);
       await page.clock.runFor(120_000);
       assert.equal(await page.evaluate(() => window.state.reads), reads, "a good read ends the quick retries");
+      await page.close();
+    }
+
+    // A sign-in stored from anywhere forgets the old account's reading, and a
+    // read already in flight for it cannot bring the reading back.
+    {
+      const { page, meter } = await open({});
+      await expect(meter("anthropic")).toHaveAttribute("data-state", "limit");
+      await page.evaluate(() => {
+        Object.assign(window.state, { holdUsage: true, answerEarly: true });
+        window.emitUsage();
+      });
+      await expect.poll(() => page.evaluate(() => typeof window.state.releaseUsage)).toBe("function");
+      await page.evaluate(() => {
+        Object.assign(window.state, { holdUsage: false, failed: { anthropic: true } });
+        window.emitUsage("changed", { provider: "anthropic", signedIn: true });
+      });
+      await expect(meter("anthropic")).toHaveAttribute("data-state", "retrying");
+      await page.evaluate(async () => {
+        window.state.releaseUsage();
+        await Promise.resolve();
+      });
+      await page.clock.runFor(100);
+      await expect(meter("anthropic")).toHaveAttribute("data-state", "retrying");
       await page.close();
     }
 

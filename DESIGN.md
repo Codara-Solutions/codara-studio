@@ -529,7 +529,9 @@ account and the credit.
   until its window resets; the tooltip and the panel say when it was read and
   why the check failed. Banked resets are never offered from an old reading.
   A failed read is tried again after 12s, 30s, then every minute
-  (Antigravity: every minute).
+  (Antigravity: every minute), for the accounts that failed only. A throttled
+  check waits as long as the provider asked, and a refused one (403) waits for
+  the ordinary poll.
 - Nothing shows for a provider nobody is signed in to, an own login the user
   dismissed in Accounts, or an API key, which has no plan limits.
 - A hairline draws the limit that runs out first, else the one forecast to
