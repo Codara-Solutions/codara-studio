@@ -21,6 +21,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { chatsMidTurn, closeAllChats } from "./chat-engine/ipc";
 import { broadcastGitRemoteUpdated, registerIpc, setTrayHook } from "./ipc";
 import { isTrustedOnSender, registerTrustedMainWindow } from "./main-window-trust";
 import { onMainWebContentsDestroyed } from "./main-window-teardown";
@@ -53,6 +54,7 @@ import { registerPreviewBridge } from "./preview-bridge";
 import { routeGuestPopups } from "./guest-popups";
 import { isFreshPartition } from "../shared/browser-partition";
 import { openLinkFromApp } from "./open-link";
+import { registerVisualScheme, visualNavigation } from "./chat-visuals/html-frame";
 import { onHeldTerminalOp, registerTerminalBridge } from "./terminal-bridge";
 import {
   registerDesktopCommandBridge,
@@ -1178,9 +1180,14 @@ function createWindow(): void {
   };
   mainWindow.webContents.on("will-navigate", (details, url) => guardNavigation(details, url));
   mainWindow.webContents.on("will-redirect", (details, url) => guardNavigation(details, url));
-  mainWindow.webContents.on("will-frame-navigate", (details) =>
-    guardNavigation(details, details.url),
-  );
+  mainWindow.webContents.on("will-frame-navigate", (details) => {
+    // A visual loads its own document. Anywhere else it tries to go is refused
+    // here, not opened as a link: it did not ask the user.
+    const visual = visualNavigation(details.url, details.frame, details.isMainFrame);
+    if (visual === "allow") return;
+    if (visual === "refuse") details.preventDefault();
+    else guardNavigation(details, details.url);
+  });
 
   // Deny-by-default hardening for embedded <webview> guests (preview/browser
   // panes). The guest must never inherit Node or the privileged main-window
@@ -1365,6 +1372,8 @@ function createWindow(): void {
 
 // Before any account refresh writes the shell pointer.
 setClaudeSkipAccountPromptReader(claudeSkipAccountPrompt);
+
+registerVisualScheme();
 
 app.whenReady().then(async () => {
   // Lost the single-instance lock: another Codara Studio owns it. Unless that
@@ -2170,7 +2179,7 @@ let quitWithLiveWorkConfirmed = false;
 function currentLiveWork(): LiveWork {
   return collectLiveWork(
     runStoreMod?.liveWorkForQuit(),
-    terminalAgentsMidTurn(),
+    [...terminalAgentsMidTurn(), ...chatsMidTurn()],
     busyTools().map((tool) => AGENT_CLI_LABELS[tool as keyof typeof AGENT_CLI_LABELS] ?? tool),
   );
 }
@@ -2341,6 +2350,8 @@ app.on("before-quit", (event) => {
       // Start saving before the agent drain and PTY teardown. Only wait
       // after both have had their chance to save within the quit budget.
       const scrollback = flushTerminalScrollback().catch(() => undefined);
+      // Beside the drains below, which together leave no room for a third wait.
+      const chats = closeAllChats(2_500).catch(() => undefined);
       // Drain orchestration-owned workers and all provider sessions before the
       // broad PTY sweep. This drain is single-flight and bounded (≤2s), leaving
       // room for graceful PTY teardown inside the 5s hard-exit fallback.
@@ -2356,6 +2367,7 @@ app.on("before-quit", (event) => {
       // session transcripts before any force-kill — fits comfortably inside
       // the 5s hard-exit fallback above. See disposeAllGraceful.
       await pty.disposeAllGraceful();
+      await chats;
       await import("./session-search/service")
         .then((m) => m.stopSessionSearch())
         .catch(() => undefined);

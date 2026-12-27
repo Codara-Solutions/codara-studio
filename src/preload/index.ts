@@ -65,6 +65,8 @@ import type { PaneChatTask, PaneChatTaskStop } from "@shared/pane-chat-tasks";
 import { agentBoardApi } from "./areas/agent-board";
 import type { NotebookRunRequest, NotebookRunResult, NotebookSessionRequest } from "@shared/notebook-execution";
 import { catchUpApi } from "./areas/catch-up";
+import { chatVisualsApi } from "./areas/chat-visuals";
+import { chatVisualFramesApi } from "./areas/chat-visual-frames";
 import { sessionRelayApi } from "./areas/session-relay";
 import { captureApi } from "./areas/capture";
 import { chromeLinkApi } from "./areas/chrome-link";
@@ -96,6 +98,7 @@ import { worktreeSetupApi } from "./areas/worktree-setup";
 import { workerFeedApi } from "./areas/worker-feed";
 import { portsApi } from "./areas/ports";
 import { shareApi } from "./areas/share";
+import { chatEngineApi } from "./areas/chat-engine";
 import type { SshKeyImportResult, SshKeyInfo } from "@shared/ssh-keys";
 import type { MachineAgentTools, MachineAttachment, MachineFolder, MachinesSnapshot } from "@shared/machines";
 import type { UsageSummary, UsageSummaryInput } from "@shared/usage-analytics";
@@ -1392,6 +1395,8 @@ const api = {
     stop: (request: NotebookSessionRequest): Promise<void> => ipcRenderer.invoke("notebook:stop", request),
   },
   catchUp: catchUpApi,
+  chatVisuals: chatVisualsApi,
+  chatVisualFrames: chatVisualFramesApi,
   sessionRelay: sessionRelayApi,
   windowControls: {
     minimize: (): Promise<void> => ipcRenderer.invoke("window:minimize"),
@@ -1768,6 +1773,7 @@ const api = {
   review: reviewApi,
   terminalScrollback: terminalScrollbackApi,
   worktreeCleanup: worktreeCleanupApi,
+  chatEngine: chatEngineApi,
   crossWorkspace: crossWorkspaceApi,
   tabActions: tabActionsApi,
   featureTips: featureTipsApi,

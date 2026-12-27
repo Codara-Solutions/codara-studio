@@ -1222,8 +1222,37 @@ Only in `studio` outside a Cora chat (a Cora run announces its own outcome).
 
 | Tool | What it does |
 |---|---|
-| `codara_present` | Show a comparison inside the calling Terminal or Chat pane. Provide `title`, `columns`, optional `unit` and `rows` with a `label` and numeric `values` in column order. Optional `quantities` turn unit rates into an editable calculator. Edits stay local. Chat keeps up to twelve comparisons in the open pane, placed by transcript time. Terminal shows the newest beside output where it fits, with a toolbar toggle. Close removes that card. Cards are not saved to disk. No markup or script runs. |
+| `codara_present` | Show a card in the calling pane's Chat or beside its Terminal. `title` is required and `type` picks the card. **numbers** (default): a comparison with `columns`, optional `unit` and `rows` of `label` and `values`; `quantities` turn unit rates into an editable calculator. **bar**, **line**, **area**, **pie**: the same `rows` and `columns` as x labels and series, with `null` for a gap (pie takes one column and 2 to 8 rows; bar up to 40 rows, line and area up to 200; up to 8 series). **table**: `columns` and `rows` of `cells`, up to 12 by 200. **diagram**: `mermaid` source. **gallery**: 1 to 12 `images` with `path` and `caption`. **compare**: two `images`, before then after. **choices**: a `prompt` and 2 to 8 `options` with `label` and `description`; the pick arrives as the user's next message, `<title>: <label>`, so end the turn after it. While the agent works, or when the composer holds a draft, the pick waits in the composer. Images must be PNG, JPEG, GIF, WebP or AVIF files of up to 4 MB inside the caller's local workspace; a link that leaves it, a hidden credential path and SSH workspaces are refused. The card shows the file as it is when opened. An invalid call answers with the field to fix. Cards are saved in `chat-visuals/` under Codara's home, owner-only, and come back with the agent's session after a pane close or restart: 100 per session, 1,000 and 256 MB in all. Past that the oldest cards of closed sessions go first and leave their title. Removing a card, or deleting the session, deletes it. No markup or script runs. |
+| `codara_html_preview` | Renders a page out of sight at the chat's width and returns pictures in light and dark, its height, its text and its console messages. Nothing is shown to the user. Takes `html`, or `path` to an HTML file in the agent's folder or the temporary folder. |
+| `codara_html_render` | Shows the page in the calling pane's Chat, live and as tall as its content, and keeps it with the session. Same `html` or `path`, plus `title`. See [HTML visuals and MCP Apps](#html-visuals-and-mcp-apps). |
 | `codara_notify_user` | Sends a Codara notification from the agent's own pane: `done` when it finished a long task, `needs_input` when it is blocked on you. Clicking it opens the pane, and nothing shows while you are already looking at that pane. When Codara already reads the agent's own turn signals in that pane (Claude Code hooks or status reports, the Codex notify program or its session file), the call returns `published: false` with `reason: "announced_by_codara"`, because an alert sent mid-turn would arrive before the real end and displace the exact one. Otherwise it shares the pane's notification key with Codara's own end-of-turn alert, so the two arrive as one. At most one per kind every 5 seconds. An agent outside a Codara terminal, or with Codara closed, gets `published: false` back rather than an error. |
+
+### HTML visuals and MCP Apps
+
+A page an agent shows, and the page an MCP server attaches to a tool result
+(an [MCP App](https://modelcontextprotocol.io/extensions/apps/overview)), run in
+the Chat in a sandboxed frame with an origin of its own. It has no access to
+Studio, files, cookies or logins, and cannot navigate, open windows, download,
+nest frames or ask for permissions.
+
+- **Pages.** At most 512,000 characters of `html`, and 4 MB with images. An image
+  named by its absolute path is read into the page when it is in the agent's
+  folder or the temporary folder and its bytes are an image. Viewport heights
+  such as `100vh` are refused, because the frame is as tall as the page. Colors
+  come as CSS variables (`--background`, `--foreground`, `--chart-1`, ...).
+- **Internet.** Allowed over `https` and `wss` to public addresses only. The
+  address is checked for every request and redirect, so local, private and
+  cloud metadata addresses are refused. Behind a proxy or VPN that answers DNS
+  with private addresses, visuals load nothing. Settings, Browser, **Let visuals
+  load from the internet** turns it off, also for visuals already open. A page
+  can still make Chromium look up a host name, so this setting is not a guarantee
+  that nothing leaves the machine.
+- **MCP Apps.** An app reaches only the domains its server declares, and calls
+  only that server's tools, while the agent is connected to it. A call that the
+  server does not mark as read-only, a message to the agent and a link each ask
+  the user first. What an app tells the agent goes with the user's next message
+  and is not saved. Downloads, nested frames and device permissions are not
+  supported.
 
 ## Organizing workspaces
 

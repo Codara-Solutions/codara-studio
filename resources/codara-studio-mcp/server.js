@@ -263,26 +263,74 @@ const NOTIFY_TOOL = {
   },
 };
 
+// One flat shape for every card. src/shared/chat-cards.ts checks what each type
+// needs and answers with the field to fix.
 const PRESENT_TOOL = {
   name: "codara_present",
-  description: "Compare numeric rows in this pane without opening a tab. One value per column. For a live calculator, supply starting quantities per column and unit rates in rows. No code.",
+  description:
+    "Show a card in this chat instead of a long text answer. numbers (default) compares rows, or is a live calculator with starting quantities per column and unit rates in rows. bar, line, area, pie: rows are x labels, columns are series, null is a gap. table: cells. diagram: mermaid. gallery: images. compare: two images, before then after. choices: prompt and options; the pick comes back as the user's reply.",
   inputSchema: {
-    type: "object", required: ["title", "columns", "rows"], additionalProperties: false,
+    type: "object", required: ["title"], additionalProperties: false,
     properties: {
+      type: { type: "string", enum: ["numbers", "bar", "line", "area", "pie", "table", "diagram", "gallery", "compare", "choices"] },
       title: { type: "string", maxLength: 100 },
       unit: { type: "string", maxLength: 16 },
-      columns: { type: "array", minItems: 1, maxItems: 6, items: { type: "string", maxLength: 40 } },
+      columns: { type: "array", maxItems: 12, items: { type: "string", maxLength: 40 } },
       quantities: { type: "array", maxItems: 6, items: { type: "integer", minimum: 0, maximum: 1000000 } },
-      rows: { type: "array", minItems: 1, maxItems: 24, items: {
-        type: "object", required: ["label", "values"], additionalProperties: false,
+      rows: { type: "array", maxItems: 200, items: {
+        type: "object", additionalProperties: false,
         properties: {
           label: { type: "string", maxLength: 64 },
-          values: { type: "array", maxItems: 6, items: { type: "number" } },
+          values: { type: "array", items: { type: ["number", "null"] } },
+          cells: { type: "array", items: { type: "string" } },
         },
+      } },
+      mermaid: { type: "string" },
+      images: { type: "array", maxItems: 12, items: {
+        type: "object", required: ["path"], additionalProperties: false,
+        properties: { path: { type: "string", description: "In this workspace." }, caption: { type: "string" } },
+      } },
+      prompt: { type: "string", maxLength: 500 },
+      options: { type: "array", maxItems: 8, items: {
+        type: "object", required: ["label"], additionalProperties: false,
+        properties: { label: { type: "string", maxLength: 100 }, description: { type: "string" } },
       } },
     },
   },
 };
+
+// Page rules adapted from T3 Code (apps/server/src/mcp/toolkits/html/tools.ts
+// and packages/shared/src/htmlRender.ts). Copyright (c) T3 Tools Inc. MIT License.
+const HTML_SOURCE_FIELDS = {
+  path: { type: "string", description: "Absolute path to a full HTML document in your workspace or the temp folder." },
+  html: { type: "string", maxLength: 512000 },
+};
+const HTML_TOOLS = [
+  {
+    name: "codara_html_preview",
+    description: "Check a page before codara_html_render. Pass html or path. Returns light and dark screenshots, contentHeight and console output. Self-contained: inline <style> and <script>. Local images by absolute path are inlined; other local files need data: URIs, relative paths do not load. Public https URLs load unless the user blocked them. No iframes. Let content set height: vh, vb and vmax are rejected.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        ...HTML_SOURCE_FIELDS,
+        width: { type: "integer", description: "240 to 1600, default 728. About 390 for phones." },
+        appearance: { type: "string", enum: ["light", "dark"], description: "Only this one." },
+      },
+    },
+  },
+  {
+    name: "codara_html_render",
+    description: "Show a finished page (chart, diagram, mockup) in this conversation, above your reply. Do not announce or restate it. The frame is 728px wide on desktop and fits the page's height, on the chat background: give html, body and the outer element no background, card, banner title or side padding. Fluid widths, wide tables in overflow-x:auto, charts at fixed pixel heights. A box with its own background gets 16px padding and var(--radius). Use theme variables, not fixed colors: --background, --foreground, --muted, --card, --popover, --secondary, --border, --primary, --accent, --destructive, --warning, --success, --info (most with -foreground; accent, destructive and warning with -surface), --chart-1 to --chart-6, --radius, --font-sans, --font-mono. For numbers alone prefer codara_present.",
+    inputSchema: {
+      type: "object", required: ["title"], additionalProperties: false,
+      properties: {
+        ...HTML_SOURCE_FIELDS,
+        title: { type: "string", maxLength: 200 },
+        height: { type: "integer", description: "contentHeight from the preview." },
+      },
+    },
+  },
+];
 
 const WORKSPACE_EDITS = ["create", "update", "createGroup", "updateGroup"];
 const WORKSPACE_FIELDS = {
@@ -2299,6 +2347,7 @@ if (IS_AUTOMATION_MODE) {
     ...STUDIO_TOOLS,
     NOTIFY_TOOL,
     PRESENT_TOOL,
+    ...HTML_TOOLS,
     WORKSPACE_STATUS_TOOL,
     ...TASK_TOOLS,
     ...WORKTREE_TOOLS,
@@ -2315,6 +2364,8 @@ if (IS_AUTOMATION_MODE) {
     ...STUDIO_TOOL_TO_RPC,
     codara_notify_user: "agent.notify",
     codara_present: "agent.present",
+    codara_html_preview: "html.preview",
+    codara_html_render: "html.render",
     codara_workspace_status: "workspace.status",
     ...TASK_TOOL_TO_RPC,
     ...WORKTREE_TOOL_TO_RPC,
@@ -2355,6 +2406,7 @@ if (IS_UNTRUSTED_PULL_REQUEST) {
 const READ_ONLY_TOOL_NAMES = new Set([
   ...TOOL_REGISTRY.annotations.readOnly,
   "codara_feedback_list",
+  "codara_html_preview",
   "codara_project_context",
   "codara_terminal_read",
   "codara_terminal_list",
@@ -2424,6 +2476,9 @@ const OPEN_WORLD_TOOL_NAMES = new Set([
   "codara_terminal_run",
   "codara_terminal_create",
   "codara_terminal_write",
+  // The page may load from public addresses.
+  "codara_html_preview",
+  "codara_html_render",
   // Talk to Codara's feedback service.
   "codara_feedback_send",
   "codara_feedback_list",
@@ -2544,6 +2599,9 @@ function buildInstructions() {
     parts.push(
       "Your line in the rail shows by itself whether you are working, need the user or are done. At each milestone add a one-line note to it with codara_workspace_status: what you are on, what is left or why you are blocked. For any worktree, set worktree to its path: the note shows on its row. Use in_review for PRs, blocked for user input.",
     );
+  }
+  if (listed.has("codara_html_render")) {
+    parts.push("To show a chart, diagram or mockup in the conversation: codara_html_preview, then codara_html_render.");
   }
   if (listed.has("codara_session_start")) {
     parts.push(
@@ -2697,6 +2755,8 @@ const CALLER_LOCATED_RPCS = new Set([
   "terminal.servers",
   "agent.notify",
   "agent.present",
+  "html.preview",
+  "html.render",
   "workspace.status",
   "workspace.action",
   "project.context",
@@ -3496,6 +3556,15 @@ function codeToolResult(value) {
 
 function toToolResult(value, rpc = "") {
   if (rpc === "browser.use" && value && typeof value === "object") return codeToolResult(value);
+  if (rpc === "html.preview" && value && Array.isArray(value.images)) {
+    const { images, ...rest } = value;
+    return {
+      content: [
+        ...images.map((url) => ({ type: "image", mimeType: "image/png", data: String(url).replace(/^data:image\/png;base64,/, "") })),
+        { type: "text", text: JSON.stringify(rest) },
+      ],
+    };
+  }
   // MCP tool result format: { content: [{type:'text', text}] } + optional isError.
   // A screenshot result includes a data URL we surface as an image content block.
   if (value && typeof value === "object" && typeof value.dataUrl === "string" && value.dataUrl.startsWith("data:image/")) {
@@ -3533,7 +3602,7 @@ function toolManifest() {
   return {
     ...Object.fromEntries(Object.entries(TOOL_REGISTRY.families).map(([family, list]) => [family, names(list.map((name) => ({ name })))])),
     terminal: names(TERMINAL_TOOLS),
-    notify: names([NOTIFY_TOOL, PRESENT_TOOL]),
+    notify: names([NOTIFY_TOOL, PRESENT_TOOL, ...HTML_TOOLS]),
     status: names([WORKSPACE_STATUS_TOOL]),
     workspace: names([WORKSPACE_TOOL]),
     tasks: names(TASK_TOOLS),

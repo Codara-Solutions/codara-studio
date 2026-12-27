@@ -1218,6 +1218,8 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
             viewSwitch={engineChat ? {
               chat: true,
               engine: true,
+              // The composer has its own "Open in Terminal".
+              hidden: engineView?.mounted === true,
               busy: switching,
               agents: null,
               worker: workerChip,
@@ -1403,7 +1405,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                 }
               />
             ) : null}
-            <AnswerScope paneId={leaf.paneId} session={leaf.agentSession?.sessionId}>
+            <AnswerScope paneId={leaf.paneId} session={leaf.agentSession?.sessionId} runtime={leaf.agentSession?.runtime}>
             {!engineChat && <TerminalPane
               // A session coming back from Chat starts over in a clean view.
               key={engineView?.terminalMount ?? 0}
@@ -2598,7 +2600,7 @@ const SLEEP_NOW_NOTICE_MS = 6_000;
 
 interface PaneToolbarProps {
   // `engine`: the switch closes this side and reopens the session on the other.
-  viewSwitch: { chat: boolean; engine?: boolean; busy?: boolean; agents: import("@shared/pane-chat").PaneChatTarget | null; worker: TerminalLeafWorker | null; toggle: () => void } | null;
+  viewSwitch: { chat: boolean; engine?: boolean; hidden?: boolean; busy?: boolean; agents: import("@shared/pane-chat").PaneChatTarget | null; worker: TerminalLeafWorker | null; toggle: () => void } | null;
   dragPayload: TerminalPaneDragPayload;
   onSmartAdd: (autorun?: string, agentSession?: TerminalAgentSession | null, cwd?: string) => void;
   /** The pane's folder, so the Where picker knows which machine it is on. */
@@ -2741,7 +2743,7 @@ function PaneToolbar({
     };
   }, [menuOpen, moreOpen]);
 
-  const switchButton = viewSwitch && (
+  const switchButton = viewSwitch && !viewSwitch.hidden && (
     <span role="group" aria-label="Agent view" className="pane-view-switch" style={{ display: "flex", alignItems: "center" }}>
       <ToolbarButton
         title={viewSwitch.engine

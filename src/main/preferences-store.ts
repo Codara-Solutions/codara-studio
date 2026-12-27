@@ -316,6 +316,8 @@ function normalize(
         ? src.keepRunningInBackground
         : DEFAULT_PREFERENCES.keepRunningInBackground,
     piSessionProfileId: normalizePiSessionProfileId(src.piSessionProfileId),
+    // Opt-in while experimental.
+    structuredChat: src.structuredChat === true,
     agentCliAutoUpdate:
       typeof src.agentCliAutoUpdate === "boolean"
         ? src.agentCliAutoUpdate
@@ -340,6 +342,7 @@ function normalize(
       typeof src.keepAgentsInYourChrome === "boolean"
         ? src.keepAgentsInYourChrome
         : DEFAULT_PREFERENCES.keepAgentsInYourChrome,
+    chatVisualsNetwork: src.chatVisualsNetwork === "block" ? "block" : "allow",
     // A value counts only if the user chose it: see usageForecastChosen.
     usageForecast:
       src.usageForecastChosen === true && typeof src.usageForecast === "boolean"

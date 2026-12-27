@@ -412,8 +412,9 @@ function sourcePins() {
     assert.ok(!/\beval\b|Invoke-Expression|\biex\b/.test(text), `${name} never evaluates the args file`);
   }
   const pty = fs.readFileSync(path.join(ROOT, "src", "main", "pty-manager.ts"), "utf8");
-  assert.ok(pty.includes("env.SPARK_AGENT_ARGS_DIR = agentArgsDir();"), "pty-manager exports the args folder to every local pane");
-  assert.ok(!/if \(argsDir\)/.test(pty), "the args folder must not wait on the boot pass");
+  const pane = fs.readFileSync(path.join(ROOT, "src", "main", "pane-environment.ts"), "utf8");
+  assert.ok(pty.includes("applyPaneIdentity(env, opts.id, opts.env);") && pane.includes("env.SPARK_AGENT_ARGS_DIR = agentArgsDir();"), "pty-manager exports the args folder to every local pane");
+  assert.ok(!/if \(argsDir\)/.test(pane), "the args folder must not wait on the boot pass");
   pass("source pins: the args folder is data and reaches every local pane");
 }
 

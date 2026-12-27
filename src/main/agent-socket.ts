@@ -14,7 +14,6 @@ import { worktreeArchiveRoot } from "./worktree-cleanup/archive";
 import { writeFileAtomic } from "./fs-atomic";
 import { requestPreviewOp } from "./preview-bridge";
 import { PreviewToolParamsError, type PreviewToolHost } from "./preview-tools/types";
-import { parseInlineAnswer } from "@shared/inline-answer";
 import { getTrustedMainWindow } from "./main-window-trust";
 import { listProcessesWithCommands, processChain, processChainIn, processStartMs } from "./owned-process-tree";
 import { latestSessionStart } from "./agent-session-registry";
@@ -311,6 +310,9 @@ const MAX_LARGE_REQUEST_BYTES = 1024 * 1024;
 const LARGE_REQUEST_METHODS: ReadonlySet<string> = new Set([
   "orchestrator.whiteboard_update",
   "orchestrator.board_update",
+  // A page of up to 512,000 characters.
+  "html.preview",
+  "html.render",
 ]);
 const MAX_DRAINED_REQUEST_BYTES = 8 * 1024 * 1024;
 const TERMINAL_READ_MAX_BYTES = 32 * 1024;
@@ -702,6 +704,8 @@ const UNTRUSTED_PULL_REQUEST_BLOCKED_METHODS = new Set<string>([
   "terminal.list",
   "agent.notify",
   "agent.present",
+  "html.preview",
+  "html.render",
   "project.context",
   "workspace.action",
   "share.offer",
@@ -848,16 +852,16 @@ async function dispatch(
       case "pane.open":
         return await handlePaneOpen(params, id);
       case "agent.present": {
-        const answer = parseInlineAnswer(params);
-        if (!answer) return errorResponse(id, ERR_INVALID_PARAMS, "Use 1 to 6 distinct columns, 1 to 24 named rows, one number per column and matching optional quantities.");
-        const paneId = await resolveCallerPaneId(params);
-        const win = getTrustedMainWindow();
-        if (!paneId || !win || win.webContents.isDestroyed()) {
-          return successResponse(id, { sent: false, note: "No local Studio pane. Give a text answer instead." });
-        }
-        win.webContents.send("paneChat:answer", { paneId, answer });
-        return successResponse(id, { sent: true });
+        const { presentCard } = await import("./chat-visuals/present");
+        const result = await presentCard(params, async () => {
+          const win = getTrustedMainWindow();
+          return win && !win.webContents.isDestroyed() ? resolveCallerPaneId(params) : null;
+        });
+        return "error" in result ? errorResponse(id, ERR_INVALID_PARAMS, result.error) : successResponse(id, result);
       }
+      case "html.preview":
+      case "html.render":
+        return await handleHtmlVisual(method, params, id);
       case "agent.notify":
         return await handleAgentNotify(params, id);
       case "share.offer":
@@ -3080,6 +3084,21 @@ export function closeAllPaneOverlays(): void {
 // pane.open (the `codara-pane` helper): a terminal over the calling pane or
 // in a new tab beside it. A pane credential always names its own pane; a root
 // caller names one explicitly. See pane-open.ts.
+async function handleHtmlVisual(
+  method: "html.preview" | "html.render",
+  params: Record<string, unknown>,
+  id: JsonRpcId,
+): Promise<JsonRpcResponse> {
+  const { previewHtmlVisual, renderHtmlVisual } = await import("./chat-visuals/html");
+  const win = getTrustedMainWindow();
+  const paneId = win && !win.webContents.isDestroyed() ? await resolveCallerPaneId(params) : null;
+  const caller = { paneId, folder: paneId ? pty.sessionCwd(paneId) : null };
+  const result = await (method === "html.preview" ? previewHtmlVisual : renderHtmlVisual)(params, caller);
+  return typeof result.error === "string"
+    ? errorResponse(id, ERR_INVALID_PARAMS, result.error)
+    : successResponse(id, result);
+}
+
 async function handlePaneOpen(
   params: Record<string, unknown>,
   id: JsonRpcId,

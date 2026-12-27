@@ -1,0 +1,351 @@
+import {
+  useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  forwardRef, type KeyboardEvent, type ReactNode,
+} from "react";
+import type { ChatEngineRuntime, ChatSettings, ChatSnapshot } from "@shared/chat-engine";
+import { PANE_CHAT_PICKER_EVENT } from "../../tabs/agentChordTarget";
+import LazyFileNodeIcon from "../file-icons/LazyFileNodeIcon";
+import { pasteDraftImages } from "../Terminal/chatImageDraft";
+import { completeMention } from "../Terminal/paneChatMentions";
+import { composerPlaceholder, findTrigger, menuItems, scopeLabel, type MenuItem, type StudioAction, type Trigger } from "./commandMenu";
+import {
+  addPictures, EMPTY_DRAFT, isEmptyDraft, readDraft, stepHistory, subscribeDraft, writeDraft, type ComposerDraft, type HistoryPosition,
+} from "./composerDraft";
+import { Icon, Spinner } from "./icons";
+import { DraftPictureView } from "./pictures";
+import { currentModel, ModelPicker, PermissionPicker, UsageMeter } from "./pickers";
+
+// The composer's layout, its command menu and the choice between queue and
+// steer follow T3 Code (github.com/pingdotgg/t3code, MIT, (c) T3 Tools Inc.:
+// ChatComposer, ComposerControlsBar, ComposerPrimaryActions,
+// ComposerCommandMenu, composerCommandKey and composerPromptHistory).
+
+const MAX_HEIGHT = 208;
+const MOD = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl";
+
+export interface ComposerHandle {
+  focus(): void;
+  attach(files: File[]): void;
+}
+
+export const Composer = forwardRef<ComposerHandle, {
+  draftKey: string;
+  cwd: string;
+  label: string;
+  runtime: ChatEngineRuntime;
+  /** The user's own earlier messages, oldest first. */
+  history(): { id: string; text: string }[];
+  /** Set while text typed here answers a waiting approval with "no". */
+  decline?(text: string): void;
+  snapshot: ChatSnapshot | null;
+  settings: ChatSettings;
+  working: boolean;
+  stopping: boolean;
+  compacting: boolean;
+  visible: boolean;
+  paneControls?: ReactNode;
+  submit(draft: ComposerDraft, steer: boolean): void;
+  stop(): void;
+  configure(settings: ChatSettings): void;
+  compact(): void;
+  openInTerminal(): void;
+  report(message: string | null): void;
+}>(function Composer(props, ref) {
+  const { draftKey, cwd, label, snapshot, settings, working, stopping, visible, configure, report } = props;
+  const draft = useSyncExternalStore(listener => subscribeDraft(draftKey, listener), () => readDraft(draftKey));
+  const capabilities = snapshot?.capabilities;
+  const model = currentModel(snapshot?.models ?? [], settings);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const composing = useRef(false);
+  const [caret, setCaret] = useState<number | null>(null);
+  const [placed, setPlaced] = useState<{ position: number } | null>(null);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [highlighted, setHighlighted] = useState(0);
+  const [open, setOpen] = useState<"model" | "permissions" | null>(null);
+  const [files, setFiles] = useState<{ cwd: string; list: { path: string }[]; error?: string } | null>(null);
+  const [alternate, setAlternate] = useState(false);
+  const position = useRef<HistoryPosition | null>(null);
+  const menuId = useId();
+  const empty = isEmptyDraft(draft);
+  const canSteer = !!capabilities?.steer;
+
+  const update = (patch: Partial<ComposerDraft>) => writeDraft(draftKey, { ...readDraft(draftKey), ...patch });
+
+  // Shows what a click would do while the key is down.
+  const choosing = working && !empty && canSteer;
+  useEffect(() => {
+    if (!choosing) return;
+    const track = (event: KeyboardEventInit) => setAlternate(!!(event.metaKey || event.ctrlKey));
+    const release = () => setAlternate(false);
+    window.addEventListener("keydown", track);
+    window.addEventListener("keyup", track);
+    window.addEventListener("blur", release);
+    return () => {
+      release();
+      window.removeEventListener("keydown", track);
+      window.removeEventListener("keyup", track);
+      window.removeEventListener("blur", release);
+    };
+  }, [choosing]);
+
+  const attach = (added: File[]) => {
+    const takesImages = !capabilities || capabilities.images && model?.images !== false;
+    const pictures: File[] = [];
+    const paths: string[] = [];
+    let error: string | null = null;
+    for (const file of added) {
+      if (file.type.startsWith("image/") && takesImages) {
+        pictures.push(file);
+        continue;
+      }
+      // A picture from the clipboard has no path to fall back on.
+      const path = window.spark.fs.getPathForFile(file);
+      if (path) paths.push(path);
+      else error = file.type.startsWith("image/") ? `${model?.label ?? label} does not take images.` : `“${file.name}” has no path on this computer.`;
+    }
+    const current = readDraft(draftKey);
+    const result = addPictures(current, pictures);
+    writeDraft(draftKey, { ...result.draft, files: [...new Set([...current.files, ...paths])] });
+    report(result.error ?? error);
+  };
+  const attachRef = useRef(attach);
+  attachRef.current = attach;
+
+  useImperativeHandle(ref, () => ({
+    focus: () => textarea.current?.focus({ preventScroll: true }),
+    attach: added => attachRef.current(added),
+  }), []);
+
+  useLayoutEffect(() => {
+    const node = textarea.current;
+    if (!node || !visible) return;
+    const fit = () => {
+      node.style.height = "0";
+      node.style.height = Math.min(node.scrollHeight, MAX_HEIGHT) + "px";
+      node.style.overflowY = node.scrollHeight > MAX_HEIGHT ? "auto" : "hidden";
+    };
+    fit();
+    let width = node.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (node.clientWidth === width) return;
+      width = node.clientWidth;
+      fit();
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [draft.text, visible]);
+
+  useEffect(() => {
+    const node = textarea.current;
+    if (!node) return;
+    const paste = (event: ClipboardEvent) => { pasteDraftImages(event, added => attachRef.current(added)); };
+    const pick = (event: Event) => {
+      // The app has one chord for the model and one for effort. One menu holds both.
+      if ((event as CustomEvent).detail === "model" || (event as CustomEvent).detail === "effort") setOpen("model");
+    };
+    node.addEventListener("paste", paste);
+    node.addEventListener(PANE_CHAT_PICKER_EVENT, pick);
+    return () => {
+      node.removeEventListener("paste", paste);
+      node.removeEventListener(PANE_CHAT_PICKER_EVENT, pick);
+    };
+  }, []);
+
+  const trigger = useMemo<Trigger | null>(() => caret === null ? null : findTrigger(draft.text, caret), [draft.text, caret]);
+  const triggerKey = trigger && trigger.kind + ":" + trigger.start;
+  const wantsFiles = trigger?.kind === "file";
+  useEffect(() => {
+    if (!wantsFiles) return;
+    let current = true;
+    void window.spark.fs.listFiles(cwd).then(
+      result => { if (current) setFiles({ cwd, list: result.files }); },
+      () => { if (current) setFiles({ cwd, list: [], error: "Studio could not list this folder." }); },
+    );
+    return () => { current = false; };
+  }, [wantsFiles, cwd]);
+  const known = files?.cwd === cwd ? files : null;
+  const items = useMemo(() => trigger ? menuItems(trigger, { snapshot, cwd, files: known?.list ?? null }) : [],
+    [trigger, snapshot?.commands, snapshot?.capabilities, snapshot?.models, cwd, known]);
+  const menuOpen = !!trigger && triggerKey !== dismissed && (items.length > 0 || trigger.kind === "file" || !draft.text.slice(0, trigger.start).trim());
+  const active = Math.min(highlighted, Math.max(0, items.length - 1));
+  useEffect(() => setHighlighted(0), [trigger?.query, triggerKey]);
+  useEffect(() => {
+    menuRef.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
+  }, [active, menuOpen]);
+
+  const place = (text: string, position: number) => {
+    update({ text });
+    setCaret(position);
+    setPlaced({ position });
+  };
+  // Before the next key: a caret set a frame later would jump under fast typing.
+  useLayoutEffect(() => {
+    if (!placed) return;
+    textarea.current?.focus({ preventScroll: true });
+    textarea.current?.setSelectionRange(placed.position, placed.position);
+  }, [placed]);
+
+  const act = (action: StudioAction) => {
+    if (action === "model" || action === "permissions") setOpen(action);
+    else if (action === "fast") configure({ fastMode: !settings.fastMode });
+    else if (action === "compact") props.compact();
+    else props.openInTerminal();
+  };
+
+  const accept = (item: MenuItem) => {
+    if (!trigger) return;
+    const without = draft.text.slice(0, trigger.start) + draft.text.slice(trigger.end).replace(/^ /, "");
+    if (item.type === "file") {
+      const next = completeMention(draft.text, trigger, item.path);
+      place(next.draft, next.caret);
+    } else if (item.type === "studio") {
+      place(without, trigger.start);
+      act(item.action);
+    } else if (item.command.kind === "skill") {
+      update({ skill: { name: item.command.name, ...(item.command.path ? { path: item.command.path } : {}) } });
+      place(without, trigger.start);
+    } else {
+      const text = "/" + item.command.name + " ";
+      place(draft.text.slice(0, trigger.start) + text + draft.text.slice(trigger.end), trigger.start + text.length);
+    }
+  };
+
+  // While a turn runs a message joins it. With the key held it waits for the end.
+  const send = (queue: boolean) => {
+    if (empty) return;
+    const taken = readDraft(draftKey);
+    const typed = /^\/([\w-]+)$/.exec(taken.text.trim());
+    const local = typed && !taken.pictures.length && !taken.files.length && !taken.skill &&
+      menuItems({ kind: "command", query: typed[1], start: 0, end: 0 }, { snapshot, cwd, files: null })
+        .find(item => item.type === "studio" && item.label === "/" + typed[1]);
+    writeDraft(draftKey, EMPTY_DRAFT);
+    setCaret(null);
+    report(null);
+    position.current = null;
+    if (local && local.type === "studio") act(local.action);
+    else if (props.decline && taken.text.trim() && !taken.pictures.length && !taken.files.length && !taken.skill) props.decline(taken.text.trim());
+    else props.submit(taken, !queue && working && canSteer);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent.isComposing || composing.current) return;
+    if (menuOpen) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setDismissed(triggerKey);
+        return;
+      }
+      if (items.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        event.preventDefault();
+        setHighlighted((active + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length);
+        return;
+      }
+      if (items.length && (event.key === "Tab" || event.key === "Enter") && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault();
+        accept(items[active]);
+        return;
+      }
+    }
+    if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      send(event.metaKey || event.ctrlKey);
+    } else if (event.key === "Escape" && working && !stopping) {
+      event.preventDefault();
+      props.stop();
+    } else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
+      const node = event.currentTarget;
+      const back = event.key === "ArrowUp";
+      if (node.selectionStart !== node.selectionEnd || node.selectionStart !== (back ? 0 : draft.text.length) && draft.text !== position.current?.recalled) return;
+      // In a recalled message of several lines the arrows first move through it.
+      if (draft.text && (back ? draft.text.slice(0, node.selectionStart) : draft.text.slice(node.selectionStart)).includes("\n")) return;
+      const step = stepHistory(props.history(), position.current, draft.text, back);
+      if (!step) return;
+      event.preventDefault();
+      position.current = step.position;
+      update({ text: step.text });
+      setPlaced({ position: step.text.length });
+    } else if (event.key === "Backspace" && draft.skill && !event.currentTarget.selectionStart && !event.currentTarget.selectionEnd) {
+      event.preventDefault();
+      update({ skill: undefined });
+    }
+  };
+
+  const queues = working && (!canSteer || alternate);
+  const sendLabel = props.decline ? "Decline with this message" : !working ? "Send message" : queues ? "Queue message" : "Steer message";
+  const sendTitle = props.decline || !working ? sendLabel : canSteer ? `Click to steer, ${MOD}-click to queue` : "Queue message";
+  const emptyMenu = trigger?.kind === "file" ? !known ? "Searching workspace files..." : known.error ?? "No matching files or folders."
+    : trigger?.kind === "skill" ? "No skills found. Try / to browse commands." : "No matching command.";
+
+  return <div className="ce-dock-inner">
+    <div className="ce-composer">
+      {menuOpen && <div ref={menuRef} id={menuId} className="ce-command-menu" role="listbox"
+        aria-label={trigger.kind === "file" ? "Files and folders" : trigger.kind === "skill" ? "Skills" : "Commands"}>
+        {items.map((item, index) => <button key={item.id} id={menuId + index} type="button" role="option" tabIndex={-1} aria-selected={index === active}
+          // The text keeps the focus, so typing goes on filtering.
+          onMouseDown={event => event.preventDefault()} onMouseMove={() => setHighlighted(index)} onClick={() => accept(item)}>
+          {item.type === "file" ? <LazyFileNodeIcon name={item.label} isDir={false} size={16} />
+            : <Icon name={item.type === "agent" && item.command.kind === "skill" ? "skill" : "command"} />}
+          <strong>{item.label}</strong><span title={item.detail}>{item.detail}</span>
+          {item.type === "agent" && item.command.scope && <small>{scopeLabel(item.command, trigger.kind === "skill")}</small>}
+        </button>)}
+        {!items.length && <p className="ce-quiet">{emptyMenu}</p>}
+      </div>}
+      {(draft.pictures.length > 0 || draft.files.length > 0 || draft.skill) && <div className="ce-attachments">
+        {draft.pictures.map(picture => <DraftPictureView key={picture.id} picture={picture}
+          remove={() => update({ pictures: readDraft(draftKey).pictures.filter(item => item.id !== picture.id) })} />)}
+        {draft.skill && <span className="ce-file is-removable"><Icon name="skill" size={13} />{draft.skill.name}
+          <button type="button" aria-label={"Remove skill " + draft.skill.name} onClick={() => update({ skill: undefined })}><Icon name="close" size={11} /></button>
+        </span>}
+        {draft.files.map(file => {
+          const name = file.split(/[\\/]/).pop();
+          return <span key={file} className="ce-attached" title={file}><Icon name="file" /><span>{name}</span>
+            <button type="button" className="ce-ghost" aria-label={"Remove " + name} onClick={() => update({ files: readDraft(draftKey).files.filter(item => item !== file) })}><Icon name="close" size={14} /></button>
+          </span>;
+        })}
+      </div>}
+      <textarea ref={textarea} rows={1} value={draft.text} data-pane-chat-composer="" aria-label={"Message " + label} spellCheck
+        placeholder={props.decline ? "Send feedback to decline this request" : composerPlaceholder(snapshot)}
+        aria-autocomplete="list" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} role="combobox"
+        aria-activedescendant={menuOpen && items.length ? menuId + active : undefined}
+        onChange={event => {
+          update({ text: event.target.value });
+          setCaret(event.target.selectionStart);
+          setDismissed(null);
+        }}
+        onSelect={event => setCaret(event.currentTarget.selectionStart === event.currentTarget.selectionEnd ? event.currentTarget.selectionStart : null)}
+        onBlur={() => setCaret(null)}
+        onCompositionStart={() => { composing.current = true; }}
+        // Safari's engine sends the closing Enter after compositionend.
+        onCompositionEnd={() => { setTimeout(() => { composing.current = false; }); }}
+        onKeyDown={onKeyDown} />
+      <div className="ce-composer-bar">
+        <input ref={picker} type="file" multiple hidden onChange={event => {
+          attach([...event.target.files ?? []]);
+          event.target.value = "";
+        }} />
+        <button type="button" className="ce-ghost ce-attach" aria-label="Attach files or images" title="Attach files or images" onClick={() => picker.current?.click()}><Icon name="attach" /></button>
+        <span className="ce-hint">{props.decline && !empty ? "Declines the request" : ""}</span>
+        {capabilities && <ModelPicker runtime={props.runtime} models={snapshot.models} settings={settings} capabilities={capabilities} configure={configure}
+          open={open === "model"} setOpen={next => setOpen(next ? "model" : null)} returnFocus={textarea} />}
+        {working && empty ? <button type="button" className="ce-round is-stop" aria-label={stopping ? "Stopping" : "Stop"} title={stopping ? "Stopping" : "Stop (Esc)"} disabled={stopping} onClick={props.stop}>
+          {stopping ? <Spinner /> : <i />}
+        </button> : <button type="button" className="ce-round is-send" aria-label={sendLabel} title={sendTitle}
+          disabled={empty} onClick={event => {
+            send(event.metaKey || event.ctrlKey);
+            textarea.current?.focus({ preventScroll: true });
+          }}><Icon name={props.decline || !working ? "send" : queues ? "queue" : "steer"} /></button>}
+      </div>
+    </div>
+    <div className="ce-strip">
+      {capabilities && <PermissionPicker settings={settings} capabilities={capabilities} configure={configure}
+        open={open === "permissions"} setOpen={next => setOpen(next ? "permissions" : null)} returnFocus={textarea} />}
+      <span className="ce-grow" />
+      {snapshot && <UsageMeter usage={snapshot.usage} compact={props.compact} canCompact={!!capabilities?.compact && !working && !props.compacting} />}
+      <button type="button" className="ce-strip-btn" aria-label="Open in Terminal" title="Open in Terminal" onClick={props.openInTerminal}><Icon name="command" size={14} /><span>Open in Terminal</span></button>
+      {props.paneControls}
+    </div>
+  </div>;
+});

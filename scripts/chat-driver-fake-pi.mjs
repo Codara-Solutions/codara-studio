@@ -1,0 +1,150 @@
+// A scripted `pi --mode rpc` for test-chat-driver-pi.mjs.
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+const { FAKE_LOG, FAKE_MODE: mode, HOME } = process.env;
+const args = process.argv.slice(2);
+if (args.includes("--version")) { console.log(process.env.FAKE_VERSION ?? "99.0.0"); process.exit(0); }
+const write = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
+const note = (value) => appendFileSync(FAKE_LOG, `${JSON.stringify(value)}\n`);
+const gate = args[args.lastIndexOf("--extension") + 1];
+note({ start: args, pid: process.pid, gate: existsSync(gate) });
+
+const resumed = args.includes("--session") ? args[args.indexOf("--session") + 1] : null;
+if (resumed && resumed !== "p-1") { console.error(`No session found matching '${resumed}'`); process.exit(1); }
+let sessionId = "p-1";
+let level = "low";
+let model = "m1";
+const file = () => path.join(HOME, `${sessionId}.jsonl`);
+const models = [{ provider: "prov", id: "m1", name: "One", input: ["text", "image"] }, { provider: "prov", id: "x/m2", name: "Two", input: ["text"] }];
+const user = (id, parentId, text) => ({ type: "message", id, parentId, timestamp: "2026-01-02T03:04:05.000Z", message: { role: "user", content: [{ type: "text", text }] } });
+const entries = [
+  user("e1", null, "first"),
+  { type: "message", id: "e2", parentId: "e1", message: { role: "assistant", content: [{ type: "thinking", thinking: "hm" }, { type: "text", text: "one" }, { type: "toolCall", id: "t0", name: "bash", arguments: { command: "ls" } }] } },
+  { type: "message", id: "e3", parentId: "e2", message: { role: "toolResult", toolCallId: "t0", toolName: "bash", content: [{ type: "text", text: "a.txt" }], isError: false } },
+  user("left", "e3", "abandoned"),
+  { type: "compaction", id: "e4", parentId: "e3" },
+  user("e5", "e4", "second\n\n<app-context key=\"k\">\nn\n</app-context>"),
+];
+let leafId = "e5";
+const leaves = new Map();
+let abort = null;
+let queue = [];
+const waiting = new Map();
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let asked = 0;
+const ui = (request) => new Promise((resolve) => {
+  const id = `ui-${asked++}`;
+  waiting.set(id, resolve);
+  write({ type: "extension_ui_request", id, ...request });
+});
+const event = (assistantMessageEvent) => write({ type: "message_update", assistantMessageEvent });
+const say = (text, more = {}) => {
+  event({ type: "text_delta", contentIndex: 0, delta: text });
+  write({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text }], stopReason: "stop", usage: { totalTokens: 12, input: 10, output: 2 }, ...more } });
+};
+const tool = async (name, input) => {
+  write({ type: "tool_execution_start", toolCallId: "t1", toolName: name, args: input });
+  const answer = await ui({ method: "select", title: `codara-studio-approval:${JSON.stringify({ toolCallId: "t1", tool: name, input })}`, options: ["allow", "deny"] });
+  const allowed = answer.value === "allow";
+  write({ type: "tool_execution_update", toolCallId: "t1", partialResult: { content: [{ type: "text", text: "li" }] } });
+  const patch = name === "edit" ? { details: { patch: "--- f\n+++ f\n@@ -1,1 +1,1 @@\n-a\n+b\n" } } : {};
+  write({ type: "tool_execution_end", toolCallId: "t1", isError: !allowed, result: { content: [{ type: "text", text: "line" }], structuredContent: { exit_code: 0 }, ...patch } });
+  say(JSON.stringify(answer));
+};
+
+const TURNS = {
+  async hello() {
+    event({ type: "thinking_delta", contentIndex: 0, delta: "hmm" });
+    event({ type: "text_delta", contentIndex: 1, delta: "Hel" });
+    event({ type: "text_delta", contentIndex: 1, delta: "lo\u2028you" });
+    write({ type: "message_end", message: { role: "assistant", stopReason: "stop", usage: { totalTokens: 12, input: 10, output: 2 } } });
+  },
+  bash: () => tool("bash", { command: "rm x" }),
+  read: () => tool("read", { path: "f" }),
+  edit: () => tool("edit", { path: "f", edits: [{ oldText: "a", newText: "b" }] }),
+  async dialogs() {
+    const answers = [await ui({ method: "select", title: "Which?", options: ["A", "B"] }), await ui({ method: "confirm", title: "Sure", message: "Go on?" }), await ui({ method: "input", title: "Name?" }), await ui({ method: "editor", title: "Text?" })];
+    write({ type: "extension_ui_request", id: "n", method: "notify", message: "heads up", notifyType: "warning" });
+    write({ type: "extension_ui_request", id: "s", method: "setStatus", statusKey: "k", statusText: "v" });
+    say(JSON.stringify(answers));
+  },
+  async expire() { void ui({ method: "input", title: "Quick?", timeout: 50 }); await pause(150); },
+  async hang() { event({ type: "text_delta", contentIndex: 0, delta: "wait" }); await new Promise((resolve) => { abort = resolve; }); return true; },
+  late: () => TURNS.hang(),
+  async fail() { say("", { stopReason: "error", errorMessage: "400 bad model" }); },
+  async retry() { say("", { stopReason: "error", errorMessage: "503" }); write({ type: "auto_retry_start" }); say("better"); },
+  async crash() { event({ type: "text_delta", contentIndex: 0, delta: "x" }); await pause(20); process.exit(4); },
+  async weird() {
+    process.stdout.write("warning: something\n[]\n{\"type\":\n");
+    for (const value of [{ type: "from_the_future" }, { type: "message_update" }, { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: 3 } }, { type: "message_end" },
+      { type: "tool_execution_start" }, { type: "tool_execution_end", toolCallId: "never" }, { type: "tool_execution_update", toolCallId: 4 }, { type: "extension_ui_request" },
+      { type: "response", id: "other", success: true }, { type: "response" }, { type: "session_info_changed", name: "Title" }]) write(value);
+    say("still here");
+  },
+};
+
+const run = async (word) => {
+  write({ type: "agent_start" });
+  const aborted = await (TURNS[word] ?? TURNS.hello)();
+  if (!existsSync(file())) writeFileSync(file(), "");
+  abort = null;
+  write({ type: "agent_settled", aborted: aborted === true });
+};
+
+const COMMANDS = {
+  get_state: () => ({ sessionId, sessionFile: file(), model: models.find((entry) => entry.id === model), thinkingLevel: level }),
+  get_available_models: () => ({ models: mode === "nologin" ? [] : models }),
+  get_available_thinking_levels: () => ({ levels: ["low", "high"] }),
+  get_commands: () => ({ commands: [{ name: "mcp", description: "Servers", source: "extension", sourceInfo: { scope: "temporary" } }, { name: "skill:x", source: "skill", sourceInfo: { path: "/s/x", scope: "user" } }] }),
+  get_entries: () => ({ entries, leafId }),
+  get_session_stats: () => ({ contextUsage: { tokens: 20, contextWindow: 1000 } }),
+  set_model: ({ modelId }) => { if (!models.some((entry) => entry.id === modelId)) throw new Error("Model not found"); model = modelId; },
+  set_thinking_level: (command) => { level = command.level; },
+  prompt: ({ message }) => {
+    const [word] = message.split(" ");
+    if (word === "refuse") throw new Error("no key for this provider");
+    if (word === "/mcp") return { disposition: "handled" };
+    const id = `n${entries.length}`;
+    entries.push(user(id, leafId, message));
+    leafId = id;
+    // Pi answers first and starts its run later; "late" makes that gap wide.
+    setTimeout(() => run(word), word === "late" ? 150 : 0);
+    return { disposition: "started" };
+  },
+  steer: ({ message }) => { queue.push(message); return { disposition: "queued" }; },
+  clear_queue: () => { const steering = queue; queue = []; return { steering, followUp: [] }; },
+  abort: () => { abort?.(); },
+  compact: async () => { await pause(20); return { summary: "s" }; },
+  fork: ({ entryId }) => {
+    if (!entries.some((entry) => entry.id === entryId)) throw new Error("Invalid entry");
+    leaves.set(sessionId, leafId);
+    sessionId = `p-fork-${entryId}`;
+    leafId = entries.find((entry) => entry.id === entryId).parentId;
+    return { text: "", cancelled: false };
+  },
+  clone: () => { leaves.set(sessionId, leafId); sessionId = "p-clone"; return { cancelled: false }; },
+  switch_session: ({ sessionPath }) => { sessionId = path.basename(sessionPath, ".jsonl"); leafId = leaves.get(sessionId); return { cancelled: false }; },
+};
+
+let buffer = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  const lines = buffer.split("\n");
+  buffer = lines.pop();
+  for (const line of lines) void receive(JSON.parse(line));
+});
+process.stdin.on("end", () => process.exit(0));
+
+async function receive(command) {
+  note(command);
+  if (command.type === "extension_ui_response") return waiting.get(command.id)?.(command);
+  if (mode === "silent") return;
+  try {
+    const data = await COMMANDS[command.type](command);
+    write({ id: command.id, type: "response", command: command.type, success: true, data });
+  } catch (error) {
+    write({ id: command.id, type: "response", command: command.type, success: false, error: error.message });
+  }
+}

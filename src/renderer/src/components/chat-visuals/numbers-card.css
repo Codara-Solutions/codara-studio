@@ -1,0 +1,44 @@
+.inline-answer-content { padding: 6px 6px 0; min-width: 0; }
+.inline-answer-content button, .inline-answer-content input {
+  font: 500 12px/18px var(--font-sans);
+  background: transparent;
+  color: var(--ink-dim);
+  border: none;
+  padding: 5px 8px;
+  border-radius: 7px;
+}
+.inline-answer-content button { display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.inline-answer-content button:hover { background: var(--hover); color: var(--ink); }
+.inline-answer-content :is(button[aria-pressed=true], input) { background: var(--panel-3); color: var(--ink); }
+.inline-answer-controls, .inline-answer-controls label { display: flex; align-items: center; gap: 5px; }
+.inline-answer-controls { flex-wrap: wrap; gap: 4px; color: var(--ink-dim); }
+.inline-answer-controls :is(label, button) { max-width: 100%; overflow-wrap: anywhere; }
+.inline-answer-content input { width: 96px; min-width: 0; font-variant-numeric: tabular-nums; }
+.inline-answer-chart {
+  display: grid;
+  grid-template-columns: minmax(auto, 40%) minmax(36px, 1fr) minmax(auto, 30%);
+  align-items: center;
+  gap: 10px 16px;
+  overflow-wrap: anywhere;
+  margin: 14px 0 6px;
+}
+.inline-answer-chart > div { display: contents; }
+.inline-answer-chart b { text-align: right; font: 500 12px/1.5 var(--font-mono); }
+.inline-answer-track { position: relative; }
+.inline-answer-track, .inline-answer-track i { border-radius: 6px; height: 6px; }
+.inline-answer-track i { position: absolute; background: color-mix(in oklab, var(--ok) 65%, var(--ink-dim)); }
+.inline-answer-content details { overflow: auto; }
+.inline-answer-content summary { color: var(--ink-dim); font-size: 12px; margin-top: 10px; cursor: pointer; }
+.inline-answer-content table { font-size: 12px; width: 100%; text-align: right; font-variant-numeric: tabular-nums; }
+.inline-answer-content th:first-child { text-align: left; }
+.inline-answer-content th { font-weight: 500; color: var(--ink-dim); }
+@container (width < 410px) {
+  .inline-answer-chart { font-size: 12px; gap: 8px 10px; }
+}
+@container (width < 250px) {
+  .inline-answer-chart { grid-template-columns: 1fr 1fr; gap: 6px; }
+  .inline-answer-track { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .inline-answer-track i { transition: width 150ms ease-out, left 150ms ease-out; }
+}

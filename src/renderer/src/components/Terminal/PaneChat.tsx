@@ -266,7 +266,6 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
   const label = runtime === "claude" ? "Claude Code" : SESSION_SEARCH_AGENT_LABEL[runtime];
   const display = useMemo(() => prefix && snapshot ? joinPages(prefix, snapshot) : snapshot, [prefix, snapshot]);
   const messages = display?.messages ?? [];
-  const answers = useAnswerRows(messages, !!display?.earlier);
   const working = !asleep && snapshot?.state === "working";
   const identity = asleep || readFailed || snapshot?.state === "done" ? null : snapshot?.identity;
   const changed = (draft || images.length > 0) && draftOwner && identity && draftOwner !== identity;
@@ -497,13 +496,15 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
     setRefreshKey(key => key + 1);
   }
 
-  async function submit(action: ComposerAction) {
-    if (!identity || (action.kind === "stop" ? !canStop : !ready)) return;
+  async function submit(action: ComposerAction): Promise<string | null> {
+    if (!identity || (action.kind === "stop" ? !canStop : !ready)) return "Wait for the agent to finish, then try again.";
     const message = action.kind === "send" ? action.report ?? draft : draft;
     const text = action.kind === "command" ? action.text : plainTerminalText(message).trim();
     // The report instructions count toward main's limit but are not in the draft.
     if (action.kind === "send" && action.report && text.length > 32_000) {
-      return setError(`Shorten the report by ${(text.length - 32_000).toLocaleString("en-US")} characters.`);
+      const long = `Shorten the report by ${(text.length - 32_000).toLocaleString("en-US")} characters.`;
+      setError(long);
+      return long;
     }
     const before = action.kind === "send" && runtime === "antigravity" ? screen(paneId) : "";
     request.current++;
@@ -523,14 +524,17 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
       refusal = "Delivery could not be confirmed. Check Terminal.";
     }
     finishOperation(refusal);
-    if (refusal) return;
+    if (refusal) return refusal;
     onUserInput();
-    if (action.kind === "stop") return;
+    if (action.kind === "stop") return null;
     if (action.kind === "send" || !action.keepDraft) {
       setDraft("");
       if (!images.length || pictures) setDraftOwner(null);
     }
-    if (action.kind === "command") return onTerminal();
+    if (action.kind === "command") {
+      onTerminal();
+      return null;
+    }
     const turn = { identity, prompt: text, before, pictures, sentAt };
     if (pictures) {
       setImages([]);
@@ -546,6 +550,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
     }
     setPinned(true);
     setSubmissions((previous) => [...previous.slice(-19).map(t => t.pictures ? { ...t, pictures: undefined } : t), turn]);
+    return null;
   }
 
   async function undo() {
@@ -580,6 +585,22 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
   const recent = submissions.filter((turn) => turn.identity === snapshot?.identity);
   const pending = recent.at(-1);
   const recorded = pending && messages.some(message => matches(pending, message));
+  const addToDraft = !identity || sending || changed || IS_WINDOWS ? undefined : (text: string) => {
+    setDraft(current => current ? current + "\n\n" + text : text);
+    setDraftOwner(identity);
+    setConfirmUndo(null);
+    requestAnimationFrame(() => {
+      composer.current?.focus();
+      const end = composer.current?.value.length ?? 0;
+      composer.current?.setSelectionRange(end, end);
+    });
+  };
+  // A choice never overtakes a draft or a running turn. It waits in the
+  // composer, where the user sees it and sends it.
+  const answers = useAnswerRows(messages, !!display?.earlier, addToDraft && (text => {
+    if (ready && !draft && !images.length) return submit({ kind: "send", report: text });
+    addToDraft(text);
+  }));
   const showLiveWork = working && (!pending || !!recorded) && messages.some(m => m.role === "user");
   const photos = new Map<number, Submission>();
   for (const turn of sentPictures) {
@@ -632,16 +653,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
             sessionId={sessionId} savedCwd={savedCwd} revision={snapshot?.revision} before={display.earlier} label={label} setPinned={setPinned} />}
           <PaneChatTimeline paneId={paneId} key={"timeline:" + snapshot?.identity} messages={messages} turns={display?.turns} live={showLiveWork}
             offset={offset} visible={visible}
-            onDraft={IS_WINDOWS || !identity || sending || changed ? undefined : text => {
-              setDraft(current => current ? current + "\n\n" + text : text);
-              setDraftOwner(identity);
-              setConfirmUndo(null);
-              requestAnimationFrame(() => {
-                composer.current?.focus();
-                const end = composer.current?.value.length ?? 0;
-                composer.current?.setSelectionRange(end, end);
-              });
-            }}
+            onDraft={addToDraft}
             start={snapshot?.turnStartedAt} activity={snapshot?.activity} renderMessage={(message, index) => (
             <React.Fragment key={offset + index + ":" + message.at}>
               <ChatMessage message={message} label={label} photo={photos.get(index)}
@@ -711,7 +723,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, sessionCwd, initialDraft, o
           }}
           onChange={change}
           onEscape={confirming ? () => setConfirmUndo(null) : undefined}
-          onSubmit={submit} />}
+          onSubmit={action => void submit(action)} />}
         {asleep ? open && sleepCard : IS_WINDOWS && <div className="pane-chat-transcript-controls">{paneControls}</div>}
       </footer>
     </section>

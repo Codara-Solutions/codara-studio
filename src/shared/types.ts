@@ -1393,6 +1393,9 @@ export interface AppPreferences {
   keepRunningInBackground?: boolean;
   // Update supported installed agent CLIs while their sessions are idle.
   agentCliAutoUpdate?: boolean;
+  // Chat sessions talk to agents through their own interfaces (chat-engine)
+  // instead of typing into a terminal.
+  structuredChat?: boolean;
   /** Empty adds active compatible subscriptions, "personal" uses Pi alone, a profile id pins one account. */
   piSessionProfileId?: string;
   // Opt-in (default off): draw with the graphics card on native Wayland,
@@ -1426,6 +1429,10 @@ export interface AppPreferences {
   // use the user's own Chrome through the Codara extension
   // (src/main/separate-browser-tools.ts). Applies to new sessions.
   keepAgentsInYourChrome?: boolean;
+  // Whether visuals an agent shows in Chat (HTML pages and MCP Apps) may load
+  // from public internet addresses. "allow" by default. This computer and its
+  // networks stay out of reach either way (src/main/chat-visuals/html-network.ts).
+  chatVisualsNetwork?: "allow" | "block";
   // Forecast when each subscription window runs out
   // (src/main/usage-forecast.ts). On by default; while off nothing is
   // recorded and the usage panel shows only what is used now. Only a choice
@@ -1722,6 +1729,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   glassChroma: 100,
   keepRunningInBackground: true,
   agentCliAutoUpdate: true,
+  structuredChat: false,
   piSessionProfileId: "",
   waylandHardwareAcceleration: false,
   browserCpuHintDismissed: false,
@@ -1730,6 +1738,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   keepAwakeMode: "agents",
   keepAwakeLidClosed: false,
   keepAgentsInYourChrome: true,
+  chatVisualsNetwork: "allow",
   usageForecast: true,
   autoOpenPreview: false,
   linkOpenTarget: "system",

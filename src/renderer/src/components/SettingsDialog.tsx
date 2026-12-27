@@ -1391,6 +1391,16 @@ function BrowserSettings() {
       ) : null}
 
       {hydrated ? (
+        <SettingsSection title="Visuals in Chat">
+          <ToggleRow
+            title="Let visuals load from the internet"
+            desc="Pages and MCP Apps that agents show in Chat may load scripts, images and data from public addresses. They never reach this computer, your network or your logins. Applies to open visuals right away."
+            {...bindToggle("chatVisualsNetwork", preferences, setPreference)}
+          />
+        </SettingsSection>
+      ) : null}
+
+      {hydrated ? (
         <SettingsSection title="Idle tabs">
           <SettingRow
             title="Free memory from idle browser tabs"
@@ -3304,6 +3314,16 @@ function SessionsSettings({
             title="Keep terminal output across restarts"
             desc="Restores local panes after a restart. Closing a pane deletes its copy, and turning this off deletes them all. SSH panes are separate: choose Save terminal history on SSH host in the workspace menu. What it saves stays on that host when you close a pane or turn it off."
             {...bindToggle("restoreTerminalOutput", preferences, setPreference)}
+          />
+        ) : null}
+      </SettingsSection>
+
+      <SettingsSection title="Chat">
+        {hydrated ? (
+          <ToggleRow
+            title="Talk to agents directly in Chat"
+            desc="Experimental. New Chat sessions use each agent's own interface instead of typing into its terminal and reading the screen. A session is open in Chat or in Terminal, never both. Terminal sessions stay as they are."
+            {...bindToggle("structuredChat", preferences, setPreference)}
           />
         ) : null}
       </SettingsSection>

@@ -63,6 +63,40 @@ use the empty cells beside output when available. Keep the comparison within
 reach in the pane controls when the terminal is full. Never reflow a CLI or
 write display markup to the shell.
 
+## Cards in Chat (2026-12-27)
+
+Agents show charts, tables, diagrams, images and choices as cards. One quiet
+frame for all of them: title left, small icon actions right, a hairline and
+the panel color. Chart colors are the eight `--series-*` steps in
+`chat-visuals.css`, in fixed order, with a set for each theme mode; the order
+keeps neighbors apart for color-blind readers. Text stays in the ink tokens.
+Every chart has a table view. Bars whose names do not fit under them become
+rows. A choice is a list of full-width buttons that locks after one answer.
+
+## Structured Chat (2026-12-27)
+
+The Chat pane behind `structuredChat` copies the chat of T3 Code
+(github.com/pingdotgg/t3code, MIT) in Studio's color and font tokens, without
+its name or logo. When a detail is open, use T3 Code's value.
+
+- One lane, 736px at most, for the timeline and the composer. Text is 14px.
+  Tool rows have a 24px icon column and no box; only what they open has one.
+- A finished turn folds under "Worked for", with the failure count beside it.
+  Failed rows get a red icon and a text tag, never a red background.
+- Subagents are one row: stacked agent logos, the count, how many work, the
+  elapsed time. A line below names them while only they run. It offers Stop
+  only while a turn runs, because Stop does nothing after that.
+- Approvals, plans and queued messages sit at the end of the timeline.
+  Questions, forms, tasks and errors are drawers behind the composer, 22px in
+  from its sides. Two buttons at most; other choices go in the "..." menu.
+- While a turn runs, Enter steers and Command+Enter (Control+Enter elsewhere)
+  queues. The send icon shows which. Stop takes its place when the composer
+  is empty.
+- Text written for a waiting approval declines it with that text, and the
+  composer says so. A draft that was there first stays a message.
+- Ours, not T3 Code's: send uses the workspace accent, permission and usage
+  stay visible below the composer, and rewind asks first.
+
 ## Agent Chat
 
 Follow the Reader layout in Tern and Studio's Markdown reader for every

@@ -1,0 +1,185 @@
+import { useMemo, useRef, useState, type RefObject } from "react";
+import type { ChatCapabilities, ChatModel, ChatSettings, ChatUsage } from "@shared/chat-engine";
+import AnchoredMenu, { type MenuCloseReason } from "../chat/composer/AnchoredMenu";
+import type { BrandRuntime } from "../BrandMarks";
+import { AgentMark, Icon } from "./icons";
+import { resetText } from "./rows";
+
+// The model menu (models left, effort right, speed below) follows T3 Code
+// (github.com/pingdotgg/t3code, MIT, (c) T3 Tools Inc.: ModelPickerContent,
+// ModelListRow and ComposerModelEffort).
+
+export function currentModel(models: ChatModel[], settings: ChatSettings): ChatModel | undefined {
+  return models.find(model => model.id === settings.model) ?? (settings.model ? undefined : models.find(model => model.isDefault) ?? models[0]);
+}
+
+export function filterModels(models: ChatModel[], query: string): ChatModel[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return models;
+  return models.filter(model => {
+    const text = `${model.label} ${model.id} ${model.description ?? ""}`.toLowerCase();
+    return words.every(word => text.includes(word));
+  });
+}
+
+/** Keeps only the effort and speed the next model can use. */
+export function modelSettings(model: ChatModel, settings: ChatSettings): ChatSettings {
+  const next: ChatSettings = { model: model.id };
+  if (model.efforts.length && !model.efforts.some(effort => effort.id === settings.effort)) {
+    next.effort = model.defaultEffort ?? model.efforts[0].id;
+  }
+  if (settings.fastMode && !model.fastMode) next.fastMode = false;
+  return next;
+}
+
+export function ModelPicker({ runtime, models, settings, capabilities, open, setOpen, configure, returnFocus }: {
+  runtime: BrandRuntime;
+  models: ChatModel[];
+  settings: ChatSettings;
+  capabilities: ChatCapabilities;
+  open: boolean;
+  setOpen(open: boolean): void;
+  configure(settings: ChatSettings): void;
+  returnFocus: RefObject<HTMLElement>;
+}) {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [query, setQuery] = useState("");
+  const model = currentModel(models, settings);
+  const effort = model?.efforts.find(item => item.id === (settings.effort ?? model.defaultEffort));
+  const shown = useMemo(() => filterModels(models, query), [models, query]);
+  const name = model?.label ?? settings.model ?? "Default model";
+  if (!models.length || !(capabilities.modelChange || capabilities.effortChange || capabilities.fastMode)) {
+    return settings.model ? <span className="ce-picker is-static"><AgentMark runtime={runtime} /><span>{name}</span></span> : null;
+  }
+  const close = (reason?: MenuCloseReason) => {
+    setOpen(false);
+    setQuery("");
+    // A click elsewhere already says where the focus goes.
+    if (!reason || reason === "escape") returnFocus.current?.focus({ preventScroll: true });
+  };
+  return <>
+    <button ref={anchor} type="button" className="ce-picker" aria-haspopup="dialog" aria-expanded={open}
+      aria-label={`Model: ${name}${effort ? ", " + effort.label : ""}${settings.fastMode ? ", fast" : ""}`} onClick={() => open ? close() : setOpen(true)}>
+      <AgentMark runtime={runtime} /><span>{name}</span>{effort && <span className="ce-picker-effort">{effort.label}</span>}{settings.fastMode && <Icon name="bolt" size={13} />}
+    </button>
+    <AnchoredMenu anchorRef={anchor} open={open} onClose={close} className="spark-menu ce-menu ce-model-menu" role="dialog" ariaLabel="Model and effort" placement="above" align="end">
+      <div className="ce-model-columns">
+        {capabilities.modelChange && <div className="ce-model-list">
+          <label className="ce-menu-search"><Icon name="search" size={14} />
+            <input data-menu-autofocus value={query} placeholder="Search models..." aria-label="Search models" onChange={event => setQuery(event.target.value)}
+              onKeyDown={event => {
+                if (event.key !== "Enter" || !shown.length) return;
+                event.preventDefault();
+                configure(modelSettings(shown[0], settings));
+                close();
+              }} />
+          </label>
+          <div className="ce-menu-list" role="listbox" aria-label="Models">
+            {shown.map(item => <button key={item.id} type="button" role="option" aria-selected={item.id === model?.id} tabIndex={-1} title={item.description} onClick={() => {
+              configure(modelSettings(item, settings));
+              // A model with levels leaves the menu open to choose one.
+              if (item.efforts.length < 2) close();
+            }}>
+              <AgentMark runtime={runtime} /><span className="ce-model-name">{item.label}</span>{item.id === model?.id && <Icon name="check" size={14} />}
+            </button>)}
+            {!shown.length && <p className="ce-quiet">No models found</p>}
+          </div>
+        </div>}
+        {capabilities.effortChange && <div className="ce-effort">
+          <h4><span id="ce-effort">Effort</span><span>{name}</span></h4>
+          {model?.efforts.length ? <div role="radiogroup" aria-labelledby="ce-effort">
+            {model.efforts.map(item => <button key={item.id} type="button" role="radio" aria-checked={item.id === effort?.id}
+              data-menu-autofocus={!capabilities.modelChange && item.id === effort?.id || undefined}
+              onClick={() => configure({ effort: item.id })}>
+              <span>{item.label}</span>{item.id === effort?.id ? <Icon name="check" size={14} /> : item.id === model.defaultEffort && <small>Default</small>}
+            </button>)}
+          </div> : <p className="ce-quiet">No effort levels</p>}
+        </div>}
+      </div>
+      {capabilities.fastMode && model?.fastMode && <div className="ce-speed" role="radiogroup" aria-label="Speed">
+        {[false, true].map(fast => <button key={String(fast)} type="button" role="radio" aria-checked={!!settings.fastMode === fast}
+          title={fast ? "Quicker replies that use your limits faster" : undefined} onClick={() => configure({ fastMode: fast })}>
+          {fast && <Icon name="bolt" size={13} />}{fast ? "Fast" : "Standard"}</button>)}
+      </div>}
+    </AnchoredMenu>
+  </>;
+}
+
+export function PermissionPicker({ settings, capabilities, open, setOpen, configure, returnFocus }: {
+  settings: ChatSettings;
+  capabilities: ChatCapabilities;
+  open: boolean;
+  setOpen(open: boolean): void;
+  configure(settings: ChatSettings): void;
+  returnFocus: RefObject<HTMLElement>;
+}) {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const modes = capabilities.permissionModes;
+  const mode = modes.find(item => item.id === settings.permissionMode);
+  if (!modes.length) return null;
+  const close = (reason?: MenuCloseReason) => {
+    setOpen(false);
+    if (!reason || reason === "escape") returnFocus.current?.focus({ preventScroll: true });
+  };
+  const label = mode?.label ?? settings.permissionMode ?? "Permissions";
+  return <>
+    <button ref={anchor} type="button" className={mode?.dangerous ? "ce-strip-btn is-dangerous" : "ce-strip-btn"} aria-haspopup="listbox" aria-expanded={open}
+      aria-label={`Permissions: ${label}${mode?.dangerous ? " (dangerous)" : ""}`} title={mode?.description} onClick={() => open ? close() : setOpen(true)}>
+      <Icon name={mode?.dangerous ? "shield" : "hand"} size={14} /><span>{label}</span><Icon name="down" size={12} />
+    </button>
+    <AnchoredMenu anchorRef={anchor} open={open} onClose={close} className="spark-menu ce-menu" role="listbox" ariaLabel="Permissions" placement="above" align="start">
+      <div className="ce-menu-list">
+        {modes.map(item => <button key={item.id} type="button" role="option" aria-selected={item.id === mode?.id} tabIndex={-1}
+          className={item.dangerous ? "is-dangerous" : undefined} onClick={() => {
+            configure({ permissionMode: item.id });
+            close();
+          }}>
+          <Icon name={item.dangerous ? "shield" : "hand"} size={15} />
+          <span><strong>{item.label}{item.dangerous && <em>Dangerous</em>}</strong>{item.description && <small>{item.description}</small>}</span>
+          {item.id === mode?.id && <Icon name="check" size={14} />}
+        </button>)}
+      </div>
+    </AnchoredMenu>
+  </>;
+}
+
+const compactNumber = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
+export function UsageMeter({ usage, compact, canCompact }: { usage: ChatUsage; compact(): void; canCompact: boolean }) {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const { contextTokens, contextWindow, limits = [] } = usage;
+  const ratio = contextTokens !== undefined && contextWindow ? Math.min(1, contextTokens / contextWindow) : null;
+  if (ratio === null && !limits.length) return null;
+  const percent = ratio === null ? null : Math.round(ratio * 100);
+  // A limit about to end the work matters more than the context.
+  const tight = limits.filter(limit => limit.usedPercent >= 90).sort((a, b) => b.usedPercent - a.usedPercent)[0];
+  const warn = !!tight || (ratio ?? 0) >= .9;
+  return <>
+    <button ref={anchor} type="button" className={warn ? "ce-strip-btn is-dangerous" : "ce-strip-btn"} aria-haspopup="dialog" aria-expanded={open}
+      aria-label={(percent === null ? "Usage limits" : `Context ${percent}% full`) + (tight ? `, ${tight.label} ${Math.round(tight.usedPercent)}% used` : "")} onClick={() => setOpen(!open)}>
+      {tight ? <Icon name="alert" size={14} /> : ratio !== null && <svg className="ce-ring" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="8" cy="8" r="6" /><circle cx="8" cy="8" r="6" pathLength="100" strokeDasharray={`${Math.max(percent!, 1)} 100`} transform="rotate(-90 8 8)" />
+      </svg>}
+      <span className="ce-num">{tight ? `${tight.label} ${Math.round(tight.usedPercent)}%` : percent === null ? "Usage" : percent + "%"}</span>
+    </button>
+    <AnchoredMenu anchorRef={anchor} open={open} onClose={reason => {
+      setOpen(false);
+      if (reason === "escape") anchor.current?.focus();
+    }} className="spark-menu ce-menu ce-usage" role="dialog" ariaLabel="Usage" placement="above" align="end">
+      {ratio !== null && <div>
+        <p><strong>Context</strong><span className="ce-num">{compactNumber.format(contextTokens!)} of {compactNumber.format(contextWindow!)}</span></p>
+        <div className="ce-bar"><i style={{ width: percent + "%" }} data-tight={ratio >= .9 || undefined} /></div>
+      </div>}
+      {limits.map(limit => <div key={limit.label}>
+        <p><strong>{limit.label}</strong><span className="ce-num">{Math.round(limit.usedPercent)}% used</span></p>
+        <div className="ce-bar"><i style={{ width: Math.min(100, limit.usedPercent) + "%" }} data-tight={limit.usedPercent >= 90 || undefined} /></div>
+        {limit.resetsAt && <small>{resetText(limit.resetsAt)}</small>}
+      </div>)}
+      {canCompact && <button type="button" className="ce-btn" data-menu-autofocus onClick={() => {
+        setOpen(false);
+        compact();
+      }}><Icon name="compact" size={14} />Compact context now</button>}
+    </AnchoredMenu>
+  </>;
+}

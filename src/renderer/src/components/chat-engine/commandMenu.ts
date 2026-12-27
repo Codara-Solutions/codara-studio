@@ -1,0 +1,84 @@
+import type { ChatCommand, ChatSnapshot } from "@shared/chat-engine";
+import { fileMention, fileSuggestions } from "../Terminal/paneChatMentions";
+
+export type StudioAction = "model" | "permissions" | "fast" | "compact" | "terminal";
+
+export type MenuItem =
+  | { id: string; type: "file"; label: string; detail: string; path: string }
+  | { id: string; type: "studio"; label: string; detail: string; action: StudioAction }
+  | { id: string; type: "agent"; label: string; detail: string; command: ChatCommand };
+
+/** Names only what this agent has. */
+export function composerPlaceholder(snapshot: ChatSnapshot | null): string {
+  const skills = snapshot?.commands?.some(command => command.kind === "skill");
+  return ["Ask anything. @ files", skills && "$ skills", snapshot && "/ commands"].filter(Boolean).join(", ");
+}
+
+const SCOPE = { project: "Project", user: "Personal", system: "System" };
+
+export function scopeLabel(command: ChatCommand, inSkillMenu: boolean): string | null {
+  return command.scope ? SCOPE[command.scope] + (inSkillMenu ? " Skill" : "") : null;
+}
+
+export interface Trigger { kind: "file" | "command" | "skill"; query: string; start: number; end: number }
+
+export function findTrigger(text: string, caret: number): Trigger | null {
+  // A command is only a command at the start: "and/or" and paths are prose.
+  const command = /^\s*([/$])([\p{L}\p{N}_.:-]*)$/u.exec(text.slice(0, caret));
+  if (command) {
+    return { kind: command[1] === "/" ? "command" : "skill", query: command[2], start: caret - command[2].length - 1, end: caret };
+  }
+  const skill = /\s\$([\p{L}\p{N}_.:-]*)$/u.exec(text.slice(0, caret));
+  // "$5" and "$HOME" stay prose until they match a skill; the menu hides when empty.
+  if (skill) return { kind: "skill", query: skill[1], start: caret - skill[1].length - 1, end: caret };
+  const mention = fileMention(text, caret);
+  return mention && { kind: "file", query: mention.query, start: mention.start, end: mention.end };
+}
+
+function rank(name: string, query: string): number {
+  const value = name.toLowerCase();
+  const needle = query.toLowerCase();
+  if (value === needle) return 0;
+  if (value.startsWith(needle)) return 1;
+  const words = value.split(/[-_:. ]/);
+  if (words.some(word => word.startsWith(needle))) return 2;
+  return value.includes(needle) ? 3 : -1;
+}
+
+export function menuItems(trigger: Trigger, context: {
+  snapshot: ChatSnapshot | null;
+  cwd: string;
+  files: readonly { path: string }[] | null;
+}): MenuItem[] {
+  if (trigger.kind === "file") {
+    return fileSuggestions(context.cwd, context.files ?? [], trigger.query).map(file => ({
+      id: "file:" + file.path, type: "file", label: file.text, detail: file.description === "./" ? "" : file.description, path: file.path!,
+    }));
+  }
+  const { snapshot } = context;
+  const items: MenuItem[] = [];
+  if (trigger.kind === "command" && snapshot) {
+    const { capabilities, models } = snapshot;
+    const add = (when: boolean, action: StudioAction, name: string, detail: string) => {
+      if (when) items.push({ id: "studio:" + action, type: "studio", label: "/" + name, detail, action });
+    };
+    add(models.length > 0 && (capabilities.modelChange || capabilities.effortChange), "model", "model", "Choose the model and its effort");
+    add(capabilities.permissionModes.length > 1, "permissions", "permissions", "Choose what the agent may do without asking");
+    add(capabilities.fastMode, "fast", "fast", "Turn fast mode on or off");
+    add(capabilities.compact, "compact", "compact", "Summarize earlier messages to free context");
+    add(true, "terminal", "terminal", "Continue this session in Terminal");
+  }
+  const taken = new Set(items.map(item => item.label));
+  for (const command of snapshot?.commands ?? []) {
+    if (trigger.kind === "skill" && command.kind !== "skill") continue;
+    const label = command.kind !== "skill" ? "/" + command.name : (trigger.kind === "skill" ? "$" : "/skill:") + command.name;
+    if (taken.has(label)) continue;
+    taken.add(label);
+    items.push({ id: command.kind + ":" + command.name, type: "agent", label, detail: command.description || command.hint || "", command });
+  }
+  return items
+    .map((item, index) => ({ item, index, score: trigger.query ? rank(item.type === "agent" ? item.command.name : item.label.slice(1), trigger.query) : 0 }))
+    .filter(entry => entry.score >= 0)
+    .sort((a, b) => a.score - b.score || a.index - b.index)
+    .slice(0, 60).map(entry => entry.item);
+}
