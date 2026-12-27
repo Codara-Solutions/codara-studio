@@ -38,6 +38,11 @@ export interface TimelineInput {
   turns?: ChatSnapshot["turns"];
 }
 
+/** A user's message begins a turn, unless it joined the one that ran. */
+export function beginsTurn(item: ChatItem): boolean {
+  return item.type === "user" && !item.steered && !item.parentId;
+}
+
 function sameItems(a: readonly unknown[], b: readonly unknown[]): boolean {
   return a.length === b.length && a.every((item, index) => item === b[index]);
 }
@@ -189,7 +194,8 @@ function deriveTurn(key: string, source: ChatItem[], active: boolean, turns: Tim
   const user = source[0]?.type === "user" ? source[0] : null;
   const body = user ? source.slice(1) : source;
   const blocks = reuseBlocks(previous?.blocks, deriveBlocks(body, active));
-  const record = active ? null : recordOf(body, turns);
+  const known = recordOf(body, turns);
+  const record = active ? null : known;
   const outcome = active ? null : outcomeOf(body, record);
   const changes: ChatFileChange[] = [];
   let failures = 0;
@@ -204,7 +210,8 @@ function deriveTurn(key: string, source: ChatItem[], active: boolean, turns: Tim
   return {
     key, user, active, outcome, blocks,
     kept: outcome === "done" ? foldedView(blocks) : null,
-    startedAt: source[0]?.at ?? 0, endedAt, failures,
+    // Without its message, the first item is only the oldest one still held.
+    startedAt: user?.at ?? known?.startedAt ?? source[0]?.at ?? 0, endedAt, failures,
     changes: active ? [] : recordedFiles(changes),
     source,
   };
@@ -223,7 +230,7 @@ export function createTimeline(): (input: TimelineInput) => Turn[] {
     const home = new Map<string, ChatItem[]>();
     for (const item of items) {
       let group = groups[groups.length - 1];
-      if (!group || (item.type === "user" && !item.steered && !item.parentId)) {
+      if (!group || beginsTurn(item)) {
         group = [];
         groups.push(group);
       }

@@ -8,6 +8,8 @@ export interface ChatActions {
   /** Resolves with the reason when the answer did not go out. */
   reply(text: string): Promise<string | null>;
   resend(item: UserItem): void;
+  /** Takes a message off the timeline that the agent may not have received. */
+  dismiss(item: UserItem): void;
   /** Moves an undelivered message back to the composer. */
   takeBack(item: UserItem): void;
   retry(item: ChatItem): void;

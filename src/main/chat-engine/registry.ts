@@ -2,9 +2,13 @@ import type { ChatEngineApi, ChatEngineRuntime, ChatOpenRequest, ChatResult, Cha
 import type { ChatVisual } from "@shared/chat-visuals";
 import type { ChatMcpHost } from "./driver";
 import { OpenChat, type ChatEngineDeps } from "./engine";
+import type { StoredChat } from "./store";
 
 const GONE = { ok: false, error: "This chat is no longer open." } as const;
 const ALREADY_OPEN = { ok: false, error: "This session is already open in another chat." } as const;
+
+/** Panes whose unsent messages are kept. A pane that closed for good never comes back for its own. */
+const KEPT_LEFTOVERS = 20;
 
 const ownerKey = (runtime: ChatEngineRuntime, sessionId: string) => `${runtime}\0${sessionId}`;
 
@@ -17,6 +21,8 @@ export class ChatRegistry implements Omit<ChatEngineApi, "onEvent"> {
   private readonly chats = new Map<string, OpenChat>();
   private readonly panes = new Map<string, OpenChat>();
   private readonly owners = new Map<string, OpenChat>();
+  /** Messages of chats that ended before their agent named a session, so no file holds them. */
+  private readonly leftovers = new Map<string, StoredChat>();
   private quitting = false;
 
   constructor(private readonly deps: ChatEngineDeps) {}
@@ -36,11 +42,15 @@ export class ChatRegistry implements Omit<ChatEngineApi, "onEvent"> {
     const owner = key ? this.owners.get(key) : undefined;
     if (owner && owner !== current) return ALREADY_OPEN;
 
+    const leftKey = paneId === null ? null : ownerKey(runtime, paneId);
+    const left = () => leftKey === null ? undefined : this.leftovers.get(leftKey);
+
     const chat = new OpenChat(request, this.deps, {
       claim: (claimant, sessionId) => this.claim(claimant, sessionId),
       released: (released) => this.release(released),
       closed: (closed) => {
         this.chats.delete(closed.id);
+        this.keepLeftover(leftKey, closed.leftover());
         if (closed.paneId === null || this.panes.get(closed.paneId) !== closed) return;
         this.panes.delete(closed.paneId);
         // It never got to replace a chat that would not close.
@@ -51,12 +61,22 @@ export class ChatRegistry implements Omit<ChatEngineApi, "onEvent"> {
     if (paneId !== null) this.panes.set(paneId, chat);
     if (key) this.owners.set(key, chat);
     this.deps.opened?.(chat);
-    return chat.start(current?.close({ force: true }).then((closed) => {
-      if (closed.ok) return current.leftover();
+    const opened = await chat.start(!current ? Promise.resolve(left()) : current.close({ force: true }).then((closed) => {
+      if (closed.ok) return left();
       // The session is still the old chat's.
       if (key && this.owners.get(key) === chat && owner) this.owners.set(key, owner);
       return closed.error;
     }));
+    if (opened.ok && leftKey !== null) this.leftovers.delete(leftKey);
+    return opened;
+  }
+
+  private keepLeftover(key: string | null, left: StoredChat): void {
+    // A start that failed before it took them over has none, and must not erase them.
+    if (key === null || (!left.queue.length && !left.uncertain.length)) return;
+    this.leftovers.delete(key);
+    this.leftovers.set(key, left);
+    if (this.leftovers.size > KEPT_LEFTOVERS) this.leftovers.delete(this.leftovers.keys().next().value!);
   }
 
   private claim(chat: OpenChat, sessionId: string): boolean {
@@ -90,6 +110,7 @@ export class ChatRegistry implements Omit<ChatEngineApi, "onEvent"> {
 
   earlier: ChatEngineApi["earlier"] = (id, beforeItemId) => this.on(id, (chat) => chat.earlier(beforeItemId));
   send: ChatEngineApi["send"] = (id, input, options) => this.on(id, (chat) => chat.send(input, options));
+  dismiss: ChatEngineApi["dismiss"] = (id, itemId) => this.on(id, (chat) => chat.dismiss(itemId));
   unqueue: ChatEngineApi["unqueue"] = (id, queuedId) => this.on(id, (chat) => chat.unqueue(queuedId));
   editQueued: ChatEngineApi["editQueued"] = (id, queuedId, input) => this.on(id, (chat) => chat.editQueued(queuedId, input));
   reorderQueue: ChatEngineApi["reorderQueue"] = (id, queuedIds) => this.on(id, (chat) => chat.reorderQueue(queuedIds));

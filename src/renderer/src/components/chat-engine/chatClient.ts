@@ -2,6 +2,7 @@ import {
   applyChatEvent, type ChatEngineApi, type ChatEngineId, type ChatEvent, type ChatEventEnvelope,
   type ChatInput, type ChatItem, type ChatOpenRequest, type ChatSettings, type ChatSnapshot,
 } from "@shared/chat-engine";
+import { beginsTurn } from "./turns";
 
 export function chatEngineApi(): ChatEngineApi {
   return (window.spark as unknown as { chatEngine: ChatEngineApi }).chatEngine;
@@ -51,6 +52,23 @@ const TAKES_MESSAGES = new Set(["idle", "working", "waiting"]);
 // Sent pictures stay in memory for an explicit resend, for the newest few only.
 const KEPT_INPUTS = 12;
 
+// As many items as a snapshot brings, some slack, and the most one endless turn may hold.
+const WINDOW = 300;
+const SLACK = 100;
+const MOST = 1_000;
+
+/** Lets go of the oldest whole turns. "Load earlier turns" reads them again from the engine. */
+export function trimItems(items: ChatItem[]): ChatItem[] {
+  if (items.length <= WINDOW + SLACK) return items;
+  const end = items.length - WINDOW;
+  // Running work keeps its row, and with it its Stop button.
+  const running = items.findIndex(item => item.type === "tool" && item.status === "running");
+  let cut = running < 0 ? end : Math.min(end, running);
+  while (cut > 0 && !beginsTurn(items[cut])) cut--;
+  if (items.length - cut > MOST) cut = end;
+  return cut ? items.slice(cut) : items;
+}
+
 /** Adjacent deltas of one item become one, so a burst costs one copy of the list. */
 export function mergeDeltas(envelopes: ChatEventEnvelope[]): ChatEventEnvelope[] {
   const merged: ChatEventEnvelope[] = [];
@@ -90,6 +108,11 @@ export class ChatClient {
   private syncing = false;
   private attempt = 0;
   private configuring = 0;
+  /** What was asked since the pickers last agreed with the engine. */
+  private asked: ChatSettings = {};
+  /** The engine has named its settings since. */
+  private answered = false;
+  private following = true;
   private inputs = new Map<string, ChatInput>();
   private answers = new Map<string, (error: string | null) => void>();
   private unsubscribe: (() => void) | null = null;
@@ -157,6 +180,7 @@ export class ChatClient {
   private adopt(snapshot: ChatSnapshot, patch: Partial<ChatView> = {}) {
     const late = this.queue.filter(item => item.id === snapshot.id && item.seq > snapshot.seq);
     this.queue = late;
+    this.answered = true;
     this.set({ ...patch, snapshot, settings: this.configuring ? this.view.settings : snapshot.settings });
     this.settle();
     if (late.length) this.flush();
@@ -196,14 +220,33 @@ export class ChatClient {
     }
     if (!ready.length) return;
     let settings = this.view.settings;
+    let removed = false;
     for (const envelope of mergeDeltas(ready)) {
       snapshot = applyChatEvent(snapshot, envelope);
       const event: ChatEvent = envelope.event;
-      if (event.type === "patch" && event.patch.settings && !this.configuring) settings = event.patch.settings;
+      if (event.type === "remove-items") removed = true;
+      if (event.type !== "patch" || !event.patch.settings) continue;
+      this.answered = true;
+      if (!this.configuring) settings = event.patch.settings;
     }
-    this.set({ snapshot, settings });
+    this.set({ snapshot: this.trimmed(snapshot), settings });
+    // A rewind can take everything this view held and leave older turns.
+    if (removed && !snapshot.items.length && snapshot.earlier) void this.resync();
     this.settle();
     this.release();
+  }
+
+  /** Whether the reader is at the end. Away from it, nothing they may be reading goes. */
+  follow(following: boolean) {
+    this.following = following;
+    const { snapshot } = this.view;
+    const next = snapshot && this.trimmed(snapshot);
+    if (next !== snapshot) this.set({ snapshot: next });
+  }
+
+  private trimmed(snapshot: ChatSnapshot): ChatSnapshot {
+    const items = this.following ? trimItems(snapshot.items) : snapshot.items;
+    return items === snapshot.items ? snapshot : { ...snapshot, items, earlier: true };
   }
 
   private async resync() {
@@ -334,7 +377,11 @@ export class ChatClient {
   async configure(settings: ChatSettings): Promise<void> {
     const id = this.view.snapshot?.id;
     if (!id) return;
-    this.configuring++;
+    if (!this.configuring++) {
+      this.asked = {};
+      this.answered = false;
+    }
+    this.asked = { ...this.asked, ...settings };
     this.set({ settings: { ...this.view.settings, ...settings } });
     let error: string | null = null;
     try {
@@ -343,15 +390,16 @@ export class ChatClient {
     } catch (reason) {
       error = message(reason);
     }
+    // The engine's answer can still wait for a frame, and a model may bring another effort with it.
+    this.flush();
     this.configuring--;
-    if (error) {
-      this.options.onError?.(error);
-      if (!this.configuring) this.set({ settings: this.view.snapshot?.settings ?? {} });
-    } else if (!this.configuring) {
-      // The engine's patch can arrive after its reply. Until then the change stands.
-      const known = this.view.snapshot;
-      if (known) this.set({ snapshot: { ...known, settings: { ...known.settings, ...settings } } });
-    }
+    if (error) this.options.onError?.(error);
+    if (this.configuring) return;
+    const known = this.view.snapshot;
+    if (!known) return;
+    const stands = !error && !this.answered;
+    const next = stands ? { ...known.settings, ...this.asked } : known.settings;
+    this.set({ settings: next, ...(stands ? { snapshot: { ...known, settings: next } } : {}) });
   }
 
   async loadEarlier(): Promise<void> {
@@ -364,6 +412,8 @@ export class ChatClient {
       if (!current || current.id !== snapshot.id || current.items[0]?.id !== first.id) return;
       if (!result.ok) return void this.options.onError?.(result.error);
       const known = new Set(current.items.map(item => item.id));
+      // Asked for, so it stays until the reader is back at the end.
+      this.following = false;
       this.set({
         snapshot: {
           ...current, earlier: result.value.earlier,

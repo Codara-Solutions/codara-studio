@@ -124,7 +124,9 @@ interface ItemBase {
 }
 
 export type ChatItem = ItemBase & (
-  | { type: "user"; text: string; images?: ChatImage[]; files?: string[]; delivery: ChatDelivery; clientId?: string; steered?: boolean }
+  | { type: "user"; text: string; images?: ChatImage[]; files?: string[]; delivery: ChatDelivery; clientId?: string; steered?: boolean;
+      /** The agent keeps no time for it: `at` is when the history was read. */
+      timeUnknown?: boolean }
   | { type: "assistant"; text: string; streaming: boolean }
   | { type: "reasoning"; text: string; streaming: boolean }
   | {
@@ -254,7 +256,8 @@ export interface ChatSnapshot {
 }
 
 export type ChatEvent =
-  | { type: "item"; item: ChatItem }
+  /** `known`: not new, so a view that no longer holds the item leaves it out. Only the engine sets it. */
+  | { type: "item"; item: ChatItem; known?: boolean }
   /** Append to `text` (assistant, reasoning, plan) or `output` (tool). */
   | { type: "delta"; itemId: string; text: string }
   | { type: "remove-items"; ids: string[] }
@@ -301,6 +304,8 @@ export interface ChatEngineApi {
   earlier(id: ChatEngineId, beforeItemId: string): Promise<ChatResult<{ items: ChatItem[]; earlier: boolean }>>;
   /** While working: steers when `steer` is set and supported, else queues. */
   send(id: ChatEngineId, input: ChatInput, options?: { clientId?: string; steer?: boolean }): Promise<ChatResult<{ delivery: "accepted" | "queued" | "uncertain" }>>;
+  /** Takes an `uncertain` message off the timeline for good. It is not sent again. */
+  dismiss(id: ChatEngineId, itemId: string): Promise<ChatResult>;
   /** Removes a queued message and returns it to the composer. */
   unqueue(id: ChatEngineId, queuedId: string): Promise<ChatResult<ChatInput>>;
   /** Replaces a queued message where it stands, files and skill included. Its pictures stay when `images` is absent. */
@@ -324,7 +329,7 @@ export interface ChatEngineApi {
 const DELTA_FIELD = { assistant: "text", reasoning: "text", plan: "text", tool: "output" } as const;
 
 // From the end: nearly every event names one of the newest items.
-function indexOfItem(items: ChatItem[], id: string): number {
+export function indexOfItem(items: ChatItem[], id: string): number {
   let index = items.length - 1;
   while (index >= 0 && items[index].id !== id) index--;
   return index;
@@ -352,6 +357,7 @@ export function applyChatEvent(snapshot: ChatSnapshot, envelope: ChatEventEnvelo
   switch (event.type) {
     case "item": {
       const index = indexOfItem(snapshot.items, event.item.id);
+      if (index < 0 && event.known) return next;
       next.items = index < 0 ? [...snapshot.items, event.item] : replaceItem(snapshot.items, index, event.item);
       return next;
     }
