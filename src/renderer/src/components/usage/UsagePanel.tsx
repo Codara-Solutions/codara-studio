@@ -1,4 +1,4 @@
-// The status bar's usage panel: one surface, no flyout. Per provider, each
+// The status bar's usage panel: one provider, no flyout. Each
 // limit as "now → at reset" (or when it runs out first) on a dot-and-circle
 // track, the active account with a Switch menu, a nudge to another account
 // only when a limit runs out and that account has room, and ChatGPT's banked
@@ -95,7 +95,7 @@ function trackTone(limit: GlanceLimit): string {
 }
 
 function LimitRow({ limit, nowMs, forecastOn }: { limit: GlanceLimit; nowMs: number; forecastOn: boolean }) {
-  const end = outlookEnd(limit);
+  const end = forecastOn ? outlookEnd(limit) : null;
   const tone = trackTone(limit);
   const reset = limit.resetsAtMs !== null ? formatClock(limit.resetsAtMs, nowMs) : null;
   const outlook = limit.outlook;
@@ -309,6 +309,19 @@ const RESET_OUTCOME_TEXT: Record<string, string> = {
   already_redeemed: "That reset was already used.",
 };
 
+interface ResetMessage {
+  text: string;
+  danger: boolean;
+}
+
+function ResetStatus({ message }: { message: ResetMessage }) {
+  return (
+    <span className={`usage-resets__msg${message.danger ? " is-danger" : ""}`} role="status">
+      {message.text}
+    </span>
+  );
+}
+
 function ResetBlock({
   entry,
   nowMs,
@@ -324,11 +337,11 @@ function ResetBlock({
   confirming: ResetTarget | null;
   onConfirm: (open: boolean) => void;
   busy: boolean;
-  message: { text: string; danger: boolean } | null;
+  message: ResetMessage | null;
   onReset: (target: ResetTarget) => void;
 }) {
   const plan = planCodexReset(entry.usage, nowMs);
-  if (!plan) return null;
+  if (!plan) return message ? <ResetStatus message={message} /> : null;
   const words = resetConfirmWords(plan, entry.usage, providerName(entry.provider), nowMs);
   return (
     <div className="usage-resets" role="group" aria-label="Banked resets">
@@ -376,19 +389,15 @@ function ResetBlock({
             type="button"
             className="spark-btn"
             data-reset-open
-            disabled={!plan.canUse}
+            disabled={busy || !plan.canUse}
             onClick={() => onConfirm(true)}
           >
-            Use a reset
+            {busy ? "Using…" : "Use a reset"}
           </button>
           {plan.why ? <span className="usage-resets__note">{plan.why}</span> : null}
         </div>
       )}
-      {message ? (
-        <span className={`usage-resets__msg${message.danger ? " is-danger" : ""}`} role="status">
-          {message.text}
-        </span>
-      ) : null}
+      {message ? <ResetStatus message={message} /> : null}
     </div>
   );
 }
@@ -420,7 +429,7 @@ function ProviderLine({ entry, onConnect }: { entry: RosterProvider; onConnect: 
   );
 }
 
-export interface UsagePanelProps {
+export interface UsagePanelProps extends ReturnType<typeof useResetRequests> {
   /** The hairline (or hairline group) it opened from; the panel hangs under it. */
   anchor: DOMRect;
   openFrom: MeterProvider;
@@ -440,16 +449,57 @@ export interface UsagePanelProps {
 }
 
 interface SwitchState {
-  provider: PiSubscriptionProvider;
+  from: string | undefined;
   key: string;
   error?: string;
 }
 
-export default function UsagePanel({
+type ResetState = ResetMessage | "busy";
+
+// The meter outlives the popup. Closing dismisses results, but a pending
+// credit stays locked until its reply reaches the same account.
+export function useResetRequests(open: boolean) {
+  const [resets, setResets] = useState(() => new Map<string, ResetState>());
+  useEffect(() => {
+    if (!open) setResets(current => current.size
+      ? new Map([...current].filter(([, value]) => value === "busy"))
+      : current);
+  }, [open]);
+  function setReset(id: string, value: ResetState | null) {
+    setResets(current => {
+      const next = new Map(current);
+      if (value) next.set(id, value);
+      else next.delete(id);
+      return next;
+    });
+  }
+  return { resets, setReset };
+}
+
+// Changing meters dismisses menus and unconfirmed questions. Requests that
+// have already been sent still belong to the original provider and account.
+export default function UsagePanel(props: UsagePanelProps) {
+  const [switches, setSwitches] = useState<Partial<Record<PiSubscriptionProvider, SwitchState>>>({});
+  const { openFrom } = props;
+  return (
+    <ProviderPanel
+      key={openFrom}
+      {...props}
+      switching={openFrom === "antigravity" ? undefined : switches[openFrom]}
+      setSwitching={(value) => setSwitches((current) => ({ ...current, [openFrom]: value }))}
+    />
+  );
+}
+
+function ProviderPanel({
+  switching,
+  setSwitching,
+  resets,
+  setReset,
   anchor,
   openFrom,
   usage,
-  antigravity,
+  antigravity: googleAccount,
   usageLoading,
   accounts,
   cli,
@@ -459,21 +509,21 @@ export default function UsagePanel({
   onClose,
   ownerRef,
   onOpenUsage,
-}: UsagePanelProps) {
+}: UsagePanelProps & {
+  switching?: SwitchState;
+  setSwitching: (value: SwitchState | undefined) => void;
+}) {
   const panelRef = useRef<HTMLDivElement>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [menu, setMenu] = useState<PiSubscriptionProvider | null>(null);
-  const [switching, setSwitching] = useState<SwitchState | null>(null);
   // The confirm holds the exact reset it was opened for: account and credit.
   const [confirming, setConfirming] = useState<ResetTarget | null>(null);
-  const [resetBusy, setResetBusy] = useState(false);
-  const [resetMessage, setResetMessage] = useState<{ text: string; danger: boolean } | null>(null);
 
-  // Providers with limits first, in the Accounts order; the rest as lines.
-  const roster = useMemo(
-    () => buildUsageRoster({ usage, accounts, cli, usageLoading }),
-    [usage, accounts, cli, usageLoading],
-  );
+  const antigravity = openFrom === "antigravity" ? googleAccount : null;
+  const roster = useMemo(() => {
+    if (openFrom === "antigravity") return [];
+    return buildUsageRoster({ usage, accounts, cli, usageLoading }).filter((entry) => entry.provider === openFrom);
+  }, [openFrom, usage, accounts, cli, usageLoading]);
 
   // Countdowns stay true while the panel is open.
   useEffect(() => {
@@ -486,10 +536,19 @@ export default function UsagePanel({
     panelRef.current?.focus({ preventScroll: true });
   }, []);
 
-  // On short screens the provider that opened the panel can be below the fold.
+  // A meter disappears whenever its account has no reading (a switch to the
+  // own login, a failed read), and the panel must stay to say why. It closes
+  // by itself only when the provider has nothing left to explain.
+  const gone = openFrom === "antigravity" ? !antigravity : !usageLoading && roster.length === 0;
   useEffect(() => {
-    panelRef.current?.querySelector(`[data-provider="${openFrom}"]`)?.scrollIntoView({ block: "start" });
-  }, [openFrom]);
+    if (gone) onClose(panelRef.current?.contains(document.activeElement) ?? false);
+  }, [gone, onClose]);
+
+  // A new reading can remove the control that had focus; keep the keyboard
+  // in the panel instead of dropping it to the document.
+  useEffect(() => {
+    if (document.activeElement === document.body) panelRef.current?.focus({ preventScroll: true });
+  }, [roster]);
 
   const closeMenu = useCallback((provider: PiSubscriptionProvider | null) => {
     setMenu(null);
@@ -552,7 +611,7 @@ export default function UsagePanel({
 
   const switchTo = (entry: RosterProvider, account: RosterAccount) => {
     // One switch at a time; a failed one can be retried.
-    if (switching !== null && switching.error === undefined) return;
+    if (switching && switching.error === undefined) return;
     const provider = entry.provider;
     const request =
       account.action === "use-system"
@@ -561,15 +620,16 @@ export default function UsagePanel({
           ? window.spark.piSubscriptions.makeDefault({ provider, profileId: account.profileId })
           : null;
     if (!request) return;
-    setSwitching({ provider, key: account.key });
+    const change = { from: entry.active?.key, key: account.key };
+    setSwitching(change);
     request
       .then((overview) => {
         onAccounts(overview);
-        setSwitching(null);
+        setSwitching(undefined);
         closeMenu(provider);
       })
       .catch((error) => {
-        setSwitching({ provider, key: account.key, error: ipcErrorMessage(error) });
+        setSwitching({ ...change, error: ipcErrorMessage(error) });
       });
   };
 
@@ -577,6 +637,10 @@ export default function UsagePanel({
   // spend now. While the confirm is open this must keep naming the captured
   // reset; a switch, a refresh or an expiry that changes it closes the confirm.
   const codexEntry = roster.find((entry) => entry.provider === "openai-codex") ?? null;
+  const profileId = codexEntry?.active?.profileId;
+  const reset = profileId ? resets.get(profileId) : undefined;
+  const resetBusy = reset === "busy";
+  const resetMessage = reset && reset !== "busy" ? reset : null;
   const liveTarget = resetTarget(codexEntry?.active?.profileId, codexEntry?.usage, nowMs);
   useEffect(() => {
     if (confirming && !resetBusy && !sameResetTarget(confirming, liveTarget)) setConfirming(null);
@@ -590,19 +654,18 @@ export default function UsagePanel({
       setConfirming(null);
       return;
     }
-    setResetBusy(true);
-    setResetMessage(null);
+    setReset(target.profileId, "busy");
     window.spark.piSubscriptions
       .redeemCodexReset(target.profileId, target.creditId)
       .then((result) => {
-        setResetMessage({
+        setReset(target.profileId, {
           text: RESET_OUTCOME_TEXT[result.outcome] ?? "The reset was sent.",
           danger: result.outcome !== "reset",
         });
       })
-      .catch((error) => setResetMessage({ text: ipcErrorMessage(error), danger: true }))
+      .catch((error) => setReset(target.profileId, { text: ipcErrorMessage(error), danger: true }))
       .finally(() => {
-        setResetBusy(false);
+        if (!sameResetTarget(confirmingRef.current, target)) return;
         setConfirming(null);
         window.requestAnimationFrame(() => {
           (panelRef.current?.querySelector<HTMLElement>("[data-reset-open]") ?? panelRef.current)?.focus();
@@ -653,9 +716,7 @@ export default function UsagePanel({
         // A Switch menu only when there is somewhere to switch to.
         const several = entry.accounts.some((account) => !account.active && account.action !== null);
         const plan = formatPlan(entry.usage?.plan);
-        const switchError = switching?.provider === entry.provider ? switching.error : undefined;
-        const busyKey =
-          switching?.provider === entry.provider && switching.error === undefined ? switching.key : null;
+        const busyKey = switching && switching.error === undefined ? switching.key : null;
         return (
           <ProviderSection
             key={entry.provider}
@@ -694,18 +755,13 @@ export default function UsagePanel({
                 </button>
               </div>
             ) : null}
-            {switchError ? (
-              <span className="usage-prov__error" role="alert">
-                {switchError}
-              </span>
-            ) : null}
             {entry.provider === "openai-codex" && entry.active?.profileId ? (
               <ResetBlock
                 entry={entry}
                 nowMs={nowMs}
-                confirming={confirming}
+                confirming={confirming?.profileId === profileId ? confirming : null}
                 onConfirm={(open) => {
-                  setResetMessage(null);
+                  if (profileId) setReset(profileId, null);
                   setConfirming(open ? resetTarget(entry.active?.profileId, entry.usage, nowMs) : null);
                   if (!open) {
                     window.requestAnimationFrame(() => {
@@ -729,15 +785,24 @@ export default function UsagePanel({
           nowMs={nowMs}
           forecastOn={false}
         />
-      ) : null}
-      {roster.filter((entry) => entry.windows.length === 0).map((entry) => (
-        <ProviderLine key={entry.provider} entry={entry} onConnect={openAccounts} />
-      ))}
-      {antigravity && antigravity.limits.length === 0 ? (
-        <div className="usage-line" data-provider="antigravity">
+      ) : antigravity ? (
+        <div className="usage-line" data-provider="antigravity" role="status">
           <span className="usage-line__mark" aria-hidden><AntigravityMark size={12} /></span>
           <span className="usage-line__text">Antigravity: limits unavailable</span>
         </div>
+      ) : null}
+      {roster.filter((entry) => entry.windows.length === 0).map((entry) => (
+        <React.Fragment key={entry.provider}>
+          <ProviderLine entry={entry} onConnect={openAccounts} />
+          {entry.provider === "openai-codex" && resetMessage ? (
+            <div className="usage-line__result">
+              <ResetStatus message={resetMessage} />
+            </div>
+          ) : null}
+        </React.Fragment>
+      ))}
+      {switching?.error && switching.from === roster[0]?.active?.key ? (
+        <span className="usage-prov__error" role="alert">{switching.error}</span>
       ) : null}
       <div className="usage-pop__foot">
         {onOpenUsage ? (

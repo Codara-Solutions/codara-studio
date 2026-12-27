@@ -2,8 +2,8 @@
 // provider: the solid part is what the active account has used of the limit
 // that matters most, the faint part is where the forecast says it ends at
 // the reset. Grey while fine; red only when the forecast says a limit runs
-// out before it resets. Clicking one opens the usage panel (UsagePanel),
-// where every limit reads "now -> at reset". DESIGN.md, "Usage in the title
+// out before it resets. Clicking one opens that provider's panel (UsagePanel),
+// where each limit reads "now -> at reset". DESIGN.md, "Usage in the title
 // bar", has the rules.
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -14,8 +14,16 @@ import type {
   PiUsageProfile,
 } from "@shared/types";
 import { msUntilUsageReset } from "./usage-reset-timer";
-import UsagePanel, { ProviderGlyph, providerName, type MeterProvider } from "./usage/UsagePanel";
-import { antigravityLimits, glanceLimits, hairlineLimit, hairlineSentence, outlookEnd, type GlanceLimit } from "./usage/usage-glance";
+import UsagePanel, { ProviderGlyph, providerName, useResetRequests, type MeterProvider } from "./usage/UsagePanel";
+import {
+  antigravityHairline,
+  antigravityLimits,
+  glanceLimits,
+  hairlineLimit,
+  hairlineSentence,
+  outlookEnd,
+  type GlanceLimit,
+} from "./usage/usage-glance";
 import { useAntigravityQuota } from "./usage/useAntigravityQuota";
 import { useUsageForecast } from "./usage/useUsageForecast";
 import { usePreferences } from "../preferences/usePreferences";
@@ -169,6 +177,7 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
   const [overview, setOverview] = useState<PiUsageOverview | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [openFrom, setOpenFrom] = useState<MeterProvider | null>(null);
+  const resetRequests = useResetRequests(openFrom !== null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const roster = useRosterAccounts();
@@ -219,9 +228,12 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
     setOpenFrom((current) => {
       if (restoreFocus && current) {
         window.requestAnimationFrame(() => {
-          rootRef.current
-            ?.querySelector<HTMLElement>(`[data-usage-hairline][data-provider="${current}"]`)
-            ?.focus();
+          const root = rootRef.current;
+          // The meter may have gone while its panel stayed open.
+          (
+            root?.querySelector<HTMLElement>(`[data-usage-hairline][data-provider="${current}"]`) ??
+            root?.querySelector<HTMLElement>("button")
+          )?.focus();
         });
       }
       return null;
@@ -245,12 +257,12 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
       (left, right) =>
         (left.provider === "anthropic" ? 0 : 1) - (right.provider === "anthropic" ? 0 : 1),
     );
-  const antigravity = account?.state === "signed-in"
-    ? { email: account.email, limits: antigravityLimits(account, Date.now()) }
+  const antigravity = account?.state === "signed-in" || account?.state === "unknown"
+    ? { email: account.state === "signed-in" ? account.email : undefined, limits: antigravityLimits(account, Date.now()) }
     : null;
-  const limit = hairlineLimit(antigravity?.limits ?? []);
+  const limit = antigravityHairline(antigravity?.limits ?? []);
   if (limit) connected.push({ provider: "antigravity", limit });
-  if (connected.length === 0 && !onOpenUsage) return null;
+  if (connected.length === 0 && !onOpenUsage && !openFrom) return null;
 
   return (
     <div
@@ -275,6 +287,7 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
       {connected.length === 0 && onOpenUsage ? <UsageTabButton onOpen={onOpenUsage} /> : null}
       {openFrom && anchor ? (
         <UsagePanel
+          {...resetRequests}
           anchor={anchor}
           openFrom={openFrom}
           usage={overview}
