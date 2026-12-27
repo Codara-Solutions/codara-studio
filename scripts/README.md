@@ -319,6 +319,7 @@ its first send (`run-store.ts`).
 | Suites | Covers |
 |---|---|
 | `test-chat-driver-acp.mjs` | `chat-engine/acp/` and the Grok, Antigravity and Oh My Pi drivers on it, against the scripted agent in `chat-driver-fake-acp.mjs`: approvals, questions, plans, stop, steer, crash, resume, branch, rewind, unknown and malformed updates, and a close that waits for the whole process tree. |
+| `test-chat-subagents-acp.mjs` | What a Chat shows of the subagents of Grok, Antigravity and Oh My Pi, from traffic recorded from the real agents (`chat-driver-fake-subagents.mjs`): parallel, nested and background ones, their questions, failure, stop, and a resume. |
 | `test-chat-driver-pi.mjs` | The same for `chat-engine/pi/` against `chat-driver-fake-pi.mjs`, with its permission extension and the dialogs of the user's own extensions. |
 
 `node scripts/smoke-chat-drivers.mjs` drives the real `grok` and `agy` through

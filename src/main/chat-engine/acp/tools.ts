@@ -17,7 +17,7 @@ export interface AcpTool {
   locations: Json[];
 }
 
-export type ToolView = Pick<ToolItem, "kind" | "title" | "detail" | "output" | "exitCode" | "changes" | "mcp" | "background">;
+export type ToolView = Pick<ToolItem, "kind" | "title" | "detail" | "output" | "exitCode" | "changes" | "mcp" | "background" | "agent">;
 
 const KINDS: Record<string, ToolKind> = {
   execute: "command", read: "read", edit: "edit", delete: "edit", move: "edit", search: "search", fetch: "web",

@@ -5,7 +5,7 @@ import type { ChatDriver, ChatDriverContext, ChatDriverSession } from "../driver
 import { agentCommand, agentOutput, type AgentCommand } from "../acp/agent-process";
 import type { AcpRequestId } from "../acp/client";
 import { answered } from "../acp/forms";
-import { AcpSession } from "../acp/session";
+import { AcpSession, type Scope, type ToolState } from "../acp/session";
 import { contentText, toolView, type AcpTool, type ToolView } from "../acp/tools";
 import { filled, number, record, records, text, type Json } from "../acp/values";
 
@@ -14,7 +14,17 @@ const COMPACT_TIMEOUT_MS = 10 * 60_000;
 // Shown as a list, a question or a plan instead.
 const HIDDEN_TOOLS = new Set(["todo_write", "ask_user_question", "enter_plan_mode", "exit_plan_mode"]);
 const REMINDER = /\s*<system-reminder>[\s\S]*?<\/system-reminder>/g;
+const SPAWN = "spawn_subagent";
+const SPAWNED = /^subagent_id: (\S+)$/m;
 const INTERJECTION = /^The user sent a message while you were working:\n<user_query>\n([\s\S]*?)\n<\/user_query>[\s\S]*$/;
+
+interface GrokAgent {
+  id: string;
+  description?: string;
+  model?: string;
+  call?: ToolState;
+  end?: { status: "done" | "error" | "stopped"; output?: string; at?: number };
+}
 
 const PERMISSION_MODES = [
   { id: "default", label: "Ask", description: "Grok asks before it runs commands or edits files." },
@@ -33,6 +43,8 @@ class GrokSession extends AcpSession {
   private modelDetails = new Map<string, Json>();
   /** Grok names a background command by a task id once it has started. */
   private readonly tasks = new Map<string, string>();
+  /** Grok announces a subagent apart from the call that started it. */
+  private readonly agents = new Map<string, GrokAgent>();
   private plans = 0;
 
   protected command(): Promise<AgentCommand> {
@@ -46,7 +58,7 @@ class GrokSession extends AcpSession {
     return {
       images: prompt.image === true, files: true, steer: true, fork: true, rewind: true, compact: true, fastMode: false,
       modelChange: !!this.option("model"), effortChange: [...this.modelDetails.values()].some((model) => model.supportsReasoningEffort === true),
-      permissionModes: PERMISSION_MODES, mcpApps: false,
+      permissionModes: PERMISSION_MODES, mcpApps: false, stopBackground: true,
     };
   }
 
@@ -107,7 +119,10 @@ class GrokSession extends AcpSession {
     return { text: (added?.[1] ?? value).replace(REMINDER, ""), steered: !!added };
   }
 
+  protected agentNote(value: string): boolean { return !value.replace(REMINDER, "").trim(); }
+
   protected describe(tool: AcpTool): ToolView | null {
+    if (tool.name === SPAWN || tool.input.variant === "Task") return this.describeAgent(tool);
     if (HIDDEN_TOOLS.has(tool.name)) return null;
     const raw = record(tool.output);
     // A resumed session stores the output as bytes.
@@ -120,6 +135,74 @@ class GrokSession extends AcpSession {
       view.background = true;
     }
     return view;
+  }
+
+  // ---- Subagents ---------------------------------------------------------
+
+  private describeAgent(tool: AcpTool): ToolView {
+    const raw = record(tool.output);
+    // A resumed session tells of the subagent before the call, so only the result links the two.
+    const id = filled(raw.subagent_id) ?? SPAWNED.exec(text(raw.text) ?? "")?.[1];
+    const agent = [...this.agents.values()].find((entry) => entry.call?.tool === tool) ?? (id ? this.agents.get(id) : undefined);
+    const failed = raw.error !== undefined ? filled(raw.message) : undefined;
+    const output = agent?.end?.output ?? text(raw.output) ?? failed;
+    const type = filled(tool.input.subagent_type);
+    return {
+      kind: "subagent", title: filled(tool.input.description) ?? "Subagent",
+      ...(type ? { detail: type } : {}), ...(output ? { output } : {}),
+      agent: { runtime: "grok", ...(agent?.model ? { model: agent.model } : {}) },
+      ...(raw.type === "Text" && id && !agent?.end ? { background: true } : {}),
+    };
+  }
+
+  protected toolUpdate(update: Json, at: number, scope: Scope = this.main): void {
+    super.toolUpdate(update, at, scope);
+    const call = scope.tools.get(text(update.toolCallId) ?? "");
+    const id = filled(record(call?.tool.output ?? update.rawOutput).subagent_id) ?? SPAWNED.exec(text(record(update.rawOutput).text) ?? "")?.[1];
+    const agent = id ? this.agents.get(id) : undefined;
+    if (agent && call) agent.call = call;
+  }
+
+  private agentSpawned(update: Json, scope: Scope): void {
+    const id = filled(update.subagent_id);
+    const session = filled(update.child_session_id);
+    if (!id) return;
+    const agent: GrokAgent = { id, description: filled(update.description), model: filled(update.model) };
+    this.agents.set(id, agent);
+    const from = this.childScope(text(update.parent_session_id)) ?? scope;
+    const taken = new Set([...this.agents.values()].map((entry) => entry.call));
+    const free = [...from.tools.values()].filter((call) => call.tool.name === SPAWN && call.status === "running" && !taken.has(call));
+    const call = free.find((entry) => filled(entry.tool.input.description) === agent.description) ?? (free.length === 1 ? free[0] : undefined);
+    if (!call) return;
+    agent.call = call;
+    if (session) this.openChild(session, call);
+    this.showTool(call);
+  }
+
+  private agentFinished(update: Json, at: number | undefined): void {
+    const agent = this.agents.get(text(update.subagent_id) ?? "");
+    if (!agent) return;
+    const status = update.status === "completed" ? "done" : update.status === "cancelled" ? "stopped" : "error";
+    const output = filled(update.output) ?? filled(update.error);
+    agent.end = { status, ...(output ? { output } : {}), at };
+    this.closeChild(text(update.child_session_id) ?? "", status);
+    if (agent.call) this.leftRunningEnded(this.callKey(agent.call), status, { output }, at);
+  }
+
+  protected callScope(call: Json): Scope {
+    return this.childScope(text(record(call._meta)["x.ai/requestingSessionId"])) ?? this.main;
+  }
+
+  protected async endLeftRunning(key: string): Promise<void> {
+    const agent = [...this.agents.values()].find((entry) => entry.call && this.callKey(entry.call) === key);
+    const task = [...this.tasks].find(([, call]) => call === key)?.[0];
+    if (!agent && !task) throw new Error("Grok has not named this work yet. Try again in a moment.");
+    const answer = agent
+      ? await this.client.request("_x.ai/subagent/cancel", { sessionId: this.sessionId, subagentId: agent.id })
+      : await this.client.request("_x.ai/task/kill", { sessionId: this.sessionId, taskId: task });
+    const result = record(answer.result ?? answer);
+    // Gone already: whatever was still to be said about it was lost.
+    if (result.outcome === "not_found" || record(result.outcome).kind === "not_found") this.leftRunningEnded(key, "stopped");
   }
 
   // ---- Extensions --------------------------------------------------------
@@ -172,8 +255,14 @@ class GrokSession extends AcpSession {
     }, { outcome: "cancelled" });
   }
 
-  protected agentNotification(method: string, params: Json): void {
+  protected agentNotification(method: string, params: Json, scope: Scope): void {
     const update = record(params.update);
+    // A resumed session repeats these under the other name.
+    if (method === "_x.ai/session_notification" || (this.replaying && method === "_x.ai/session/update")) {
+      if (update.sessionUpdate === "subagent_spawned") return this.agentSpawned(update, scope);
+      if (update.sessionUpdate === "subagent_finished") return this.agentFinished(update, number(record(params._meta).agentTimestampMs));
+    }
+    if (scope !== this.main) return;
     if (method === "_x.ai/task_backgrounded") {
       const task = filled(update.task_id);
       const call = filled(update.tool_call_id);
@@ -187,7 +276,7 @@ class GrokSession extends AcpSession {
           const call = this.tasks.get(text(task.task_id) ?? "");
           if (!call || task.status === "running") continue;
           const exitCode = number(task.exit_code);
-          this.leftRunningEnded(call, task.status === "completed" ? (exitCode ? "error" : "done") : task.status === "failed" ? "error" : "stopped", exitCode);
+          this.leftRunningEnded(call, task.status === "completed" ? (exitCode ? "error" : "done") : task.status === "failed" ? "error" : "stopped", { exitCode });
         }
         return;
       case "turn_completed":

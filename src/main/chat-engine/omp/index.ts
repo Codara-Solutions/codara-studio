@@ -3,9 +3,11 @@ import type { ChatDriver, ChatDriverContext, ChatDriverSession } from "../driver
 import { agentCommand, agentOutput, versionAtLeast, type AgentCommand } from "../acp/agent-process";
 import { AcpSession } from "../acp/session";
 import { toolView, type AcpTool, type ToolView } from "../acp/tools";
-import { filled, record, type Json } from "../acp/values";
+import { filled, record, records, text, type Json } from "../acp/values";
 
 const MINIMUM_VERSION = "19.0.0";
+// Written in place of what OMP tells its model when background work ends.
+const JOB_ENDED = /^Background job (\S+) (finished|failed|was cancelled)\b[^\n]*$/;
 const HIDDEN_TOOLS = new Set(["todo", "ask"]);
 
 class OmpSession extends AcpSession {
@@ -36,8 +38,53 @@ class OmpSession extends AcpSession {
 
   protected describe(tool: AcpTool): ToolView | null {
     if (HIDDEN_TOOLS.has(tool.name)) return null;
+    if (tool.name === "task") return this.batches.has(tool.id) || tool.output === undefined ? null : { ...toolView(tool), title: "Subagents", agent: { runtime: "omp" } };
     // The content repeats the command above its output; the raw result does not.
     return toolView(tool.kind === "execute" ? { ...tool, content: [] } : tool);
+  }
+
+  /** One call starts several subagents, and its result keeps growing with their progress after the call is over. */
+  protected toolUpdate(update: Json, at: number): void {
+    const id = text(update.toolCallId) ?? "";
+    const details = record(record(update.rawOutput).details);
+    const progress = records(details.progress);
+    if (progress.length === 0) return super.toolUpdate(update, at);
+    const known = this.batches.has(id);
+    this.batches.add(id);
+    const results = new Map(records(details.results).map((result) => [text(result.id), result]));
+    for (const entry of progress) this.showAgent(id, entry, results.get(text(entry.id)));
+    // A late report must not open the call a second time.
+    if (!known || this.main.tools.has(id)) super.toolUpdate(update, at);
+  }
+  private readonly batches = new Set<string>();
+
+  private showAgent(call: string, entry: Json, result: Json | undefined): void {
+    const name = filled(entry.id);
+    if (!name) return;
+    const id = `${call}/${name}`;
+    const status = entry.status === "completed" ? "done" as const : entry.status === "failed" ? "error" as const : entry.status === "aborted" ? "stopped" as const : "running" as const;
+    const before = this.agentRowStatus(id);
+    // The call's own result still says "pending" when a quick subagent has ended.
+    if (status === "running" && before && before !== "running") return;
+    // Newest line first, and only the last few: the whole answer comes with a result, if one is given.
+    const recent = Array.isArray(entry.recentOutput) ? entry.recentOutput.filter((line) => typeof line === "string").reverse().join("\n") : "";
+    const output = filled(result?.output) ?? filled(result?.error) ?? filled(record(entry.retryFailure).errorMessage) ?? filled(recent);
+    const model = filled(entry.resolvedModelIdentity) ?? filled(entry.resolvedModel);
+    const detail = filled(entry.assignment) ?? filled(entry.task);
+    this.agentRow(id, status, {
+      kind: "subagent", title: filled(entry.description) ?? name, ...(detail ? { detail } : {}), ...(output ? { output } : {}),
+      agent: { runtime: "omp", ...(model ? { model } : {}) },
+    });
+  }
+
+  /** On resume the end of a subagent is only told by the note OMP left for its model. */
+  protected agentNote(value: string): boolean {
+    const ended = value.trim().split("\n").map((line) => JOB_ENDED.exec(line));
+    if (!ended.every((line) => line !== null)) return false;
+    for (const [, job, outcome] of ended) {
+      this.agentRowEnded(`/${job}`, outcome === "finished" ? "done" : outcome === "failed" ? "error" : "stopped");
+    }
+    return true;
   }
 
   protected agentNotification(method: string, params: Json): void {

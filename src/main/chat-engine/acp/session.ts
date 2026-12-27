@@ -40,8 +40,20 @@ interface Turn {
   quiet?: NodeJS.Timeout;
 }
 
-interface ToolState { itemId: string; tool: AcpTool; item: ToolItem | null; status: ToolItem["status"]; declined: boolean }
-interface Ask { respond(response: ChatResponse): void; cancel(): void }
+export interface ToolState { scope: Scope; itemId: string; tool: AcpTool; item: ToolItem | null; status: ToolItem["status"]; declined: boolean }
+interface Ask { scope: Scope; respond(response: ChatResponse): void; cancel(): void }
+
+/** Where updates land: the chat itself, or below the row of one subagent. */
+export interface Scope {
+  /** The agent's name for the subagent; empty for the chat. */
+  key: string;
+  /** The row of the call that started it. */
+  parentId?: string;
+  turnId?: string | null;
+  block: Block | null;
+  blocks: number;
+  tools: Map<string, ToolState>;
+}
 interface Block { id: string; type: "assistant" | "reasoning"; messageId?: string; text: string; at: number }
 interface Option { id: string; category: string; current: string; values: { id: string; label: string; description?: string }[] }
 
@@ -84,13 +96,12 @@ export abstract class AcpSession implements ChatDriverSession {
   private usage: ChatUsage = {};
   private turn: Turn | null = null;
   private handover: { accept(): void } | null = null;
-  private block: Block | null = null;
-  private blocks = 0;
+  protected readonly main: Scope = { key: "", block: null, blocks: 0, tools: new Map() };
+  private readonly children = new Map<string, Scope>();
   private userSerial = 0;
-  private replaying = false;
+  protected replaying = false;
   private historyTurn: string | null = null;
   private replayedUser: { entry: UserEntry; key: string } | null = null;
-  private readonly tools = new Map<string, ToolState>();
   private readonly asks = new Map<string, Ask>();
   private turnWaiters: (() => void)[] = [];
   private todoTurn: string | null = null;
@@ -116,8 +127,10 @@ export abstract class AcpSession implements ChatDriverSession {
   protected describe(tool: AcpTool): ToolView | null { return toolView(tool); }
   /** The message as the user wrote it. The agent stores it with notes of its own. */
   protected userText(value: string): { text: string; steered: boolean } { return { text: value, steered: false }; }
+  /** Whether a stored message is one the agent wrote to itself, such as the end of background work. */
+  protected agentNote(_value: string): boolean { return false; }
   protected setupAnswered(_result: Json): void { /* nothing more to read */ }
-  protected agentNotification(_method: string, _params: Json): void { /* not known here, and safe to skip */ }
+  protected agentNotification(_method: string, _params: Json, _scope: Scope): void { /* not known here, and safe to skip */ }
   protected agentRequest(_id: AcpRequestId, _method: string, _params: Json): boolean { return false; }
   /** An error the agent reports as if the model had said it. */
   protected saidError(_said: string): string | null { return null; }
@@ -194,8 +207,9 @@ export abstract class AcpSession implements ChatDriverSession {
     this.replaying = false;
     this.replayedUser = null;
     // Whatever ran when the last process ended is not running now.
-    for (const state of this.tools.values()) if (state.status === "running") this.finishTool(state, "stopped");
-    this.tools.clear();
+    for (const state of this.main.tools.values()) if (state.status === "running") this.finishTool(state, "stopped");
+    for (const key of [...this.leftRunning.keys()]) this.leftRunningEnded(key, "stopped");
+    this.main.tools.clear();
     this.historyTurn = null;
   }
 
@@ -387,7 +401,7 @@ export abstract class AcpSession implements ChatDriverSession {
       ...(input.files?.length ? { files: input.files } : {}), ...(input.images?.length ? { images: input.images } : {}),
     };
     this.users.push(entry);
-    this.blocks = 0;
+    this.main.blocks = 0;
     const withImages = this.users.filter((user) => user.images);
     for (const old of withImages.slice(0, -KEPT_IMAGE_MESSAGES)) delete old.images;
     this.emitItem({
@@ -399,7 +413,7 @@ export abstract class AcpSession implements ChatDriverSession {
   private beginTurn(turn: Turn): Turn {
     this.closeBlock();
     this.turn = turn;
-    this.tools.clear();
+    this.main.tools.clear();
     this.context.emit({ type: "turn-started", turnId: turn.id, at: Date.now() });
     return turn;
   }
@@ -438,12 +452,13 @@ export abstract class AcpSession implements ChatDriverSession {
     clearTimeout(turn.quiet);
     const status = turn.stopping ? "stopped" : outcome;
     this.closeBlock();
-    this.cancelAsks();
-    for (const [id, state] of this.tools) {
+    this.cancelAsks((ask) => !this.outlivesTurn(ask.scope));
+    for (const [id, state] of this.main.tools) {
       if (state.status !== "running") continue;
       if (state.item?.background && status === "done") this.leftRunning.set(id, state.item);
       else this.finishTool(state, status === "done" ? "done" : "stopped");
     }
+    for (const scope of [...this.children.values()]) if (!this.outlivesTurn(scope)) this.closeChild(scope.key, status === "done" ? "done" : "stopped");
     if (turn.compacting) this.compactItem(status === "done" ? "done" : "error");
     this.turn = null;
     this.context.emit({ type: "turn-ended", turnId: turn.id, status });
@@ -461,7 +476,7 @@ export abstract class AcpSession implements ChatDriverSession {
     clearTimeout(turn.quiet);
     turn.quiet = setTimeout(() => {
       if (this.turn !== turn || turn.prompts > 0) return;
-      if (this.asks.size || [...this.tools.values()].some((state) => state.status === "running" && !state.item?.background)) this.wake();
+      if (this.asks.size || [...this.main.tools.values()].some((state) => state.status === "running" && !state.item?.background)) this.wake();
       else this.endTurn("done");
     }, WAKE_QUIET_MS);
   }
@@ -476,7 +491,7 @@ export abstract class AcpSession implements ChatDriverSession {
     if (!turn) return true;
     turn.stopping = true;
     this.client.notify("session/cancel", { sessionId: this.sessionId });
-    this.cancelAsks();
+    this.cancelAsks((ask) => !this.outlivesTurn(ask.scope));
     if (turn.prompts === 0) {
       this.endTurn("stopped");
       return true;
@@ -514,6 +529,8 @@ export abstract class AcpSession implements ChatDriverSession {
 
   protected get turnId(): string | null { return this.turn?.id ?? this.historyTurn; }
   protected get working(): boolean { return this.turn !== null; }
+  /** The turn answers a prompt, so the agent will say when it ends. */
+  protected get prompted(): boolean { return (this.turn?.prompts ?? 0) > 0; }
   protected emitItem(item: ChatItem): void { this.context.emit({ type: "item", item }); }
 
   protected notice(level: "info" | "warning" | "error", message: string, canRetry = false): void {
@@ -521,10 +538,21 @@ export abstract class AcpSession implements ChatDriverSession {
   }
 
   private notification(method: string, params: Json): void {
-    // A subagent may report under a session of its own.
-    if (this.sessionId && params.sessionId !== undefined && params.sessionId !== this.sessionId) return;
-    if (method === "session/update") this.update(record(params.update), record(params._meta));
-    else this.agentNotification(method, params);
+    // A subagent may report under a session of its own. One nobody announced stays out.
+    const own = !this.sessionId || params.sessionId === undefined || params.sessionId === this.sessionId;
+    const scope = own ? this.main : this.children.get(text(params.sessionId) ?? "");
+    if (!scope) return;
+    if (method !== "session/update") this.agentNotification(method, params, scope);
+    else if (scope === this.main) this.update(record(params.update), record(params._meta));
+    else this.childUpdate(record(params.update), record(params._meta), scope);
+  }
+
+  /** Only what a subagent does: its plan, its usage and its prompt are not the chat's. */
+  private childUpdate(update: Json, meta: Json, scope: Scope): void {
+    const at = number(meta.agentTimestampMs) ?? Date.now();
+    if (update.sessionUpdate === "agent_message_chunk") this.say("assistant", update, at, scope);
+    else if (update.sessionUpdate === "agent_thought_chunk") this.say("reasoning", update, at, scope);
+    else if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") this.toolUpdate(update, at, scope);
   }
 
   private update(update: Json, meta: Json): void {
@@ -603,6 +631,11 @@ export abstract class AcpSession implements ChatDriverSession {
 
   private replayUser(update: Json, at: number): void {
     const content = record(update.content);
+    if (typeof content.text === "string" && content.text.trim() && this.agentNote(content.text)) {
+      this.closeBlock();
+      this.replayedUser = null;
+      return;
+    }
     const key = String(record(update._meta).promptIndex ?? update.messageId ?? "");
     let current = this.replayedUser;
     // Without ids, a second text is a second message: a prompt has one text and what is attached to it.
@@ -616,7 +649,7 @@ export abstract class AcpSession implements ChatDriverSession {
       current = { entry: { itemId: this.nextUserId(), text: "", steered: false }, key };
       this.replayedUser = current;
       this.users.push(current.entry);
-      this.blocks = 0;
+      this.main.blocks = 0;
       this.historyTurn = `history:${current.entry.itemId}`;
     }
     const { entry } = current;
@@ -636,7 +669,7 @@ export abstract class AcpSession implements ChatDriverSession {
 
   /** Counted, so a reopened session gives its items the same ids. Never reused after a rewind. */
   private nextUserId(): string { return `u${this.userSerial++}`; }
-  private nextBlockId(): string { return `${this.users.at(-1)?.itemId ?? "u"}.${this.blocks++}`; }
+  private nextBlockId(): string { return `${this.users.at(-1)?.itemId ?? "u"}.${this.main.blocks++}`; }
 
   /** The message whose turn holds this item, as an index into `users`. */
   protected userOf(itemId: string): number {
@@ -650,10 +683,11 @@ export abstract class AcpSession implements ChatDriverSession {
     return this.users.findIndex((user, index) => index > own && !user.steered);
   }
 
-  private say(type: Block["type"], update: Json, at: number): void {
+  private say(type: Block["type"], update: Json, at: number, scope = this.main): void {
     const content = record(update.content);
     const said = text(content.text) ?? (content.type === "resource_link" && filled(content.uri) ? `[${filled(content.name) ?? content.uri}](${content.uri})` : "");
     if (!said) return;
+    if (scope !== this.main) return this.write(type, said, filled(update.messageId), at, scope);
     this.handover?.accept();
     this.wake();
     this.replayedUser = null;
@@ -668,21 +702,97 @@ export abstract class AcpSession implements ChatDriverSession {
     if (this.turn) this.turn.error = undefined;
     const messageId = filled(update.messageId);
     if (messageId && this.users.length) this.users[this.users.length - 1].replyId = messageId;
-    if (this.block && (this.block.type !== type || (messageId && this.block.messageId && this.block.messageId !== messageId))) this.closeBlock();
-    if (this.block) {
-      this.block.text += said;
-      this.context.emit({ type: "delta", itemId: this.block.id, text: said });
-      return;
-    }
-    this.block = { id: this.nextBlockId(), type, messageId, text: said, at };
-    this.emitItem({ id: this.block.id, type, turnId: this.turnId, at, text: said, streaming: true });
+    this.write(type, said, messageId, at, this.main);
   }
 
-  private closeBlock(): void {
-    const block = this.block;
+  private write(type: Block["type"], said: string, messageId: string | undefined, at: number, scope: Scope): void {
+    const { block } = scope;
+    if (block && (block.type !== type || (messageId && block.messageId && block.messageId !== messageId))) this.closeBlock(scope);
+    if (scope.block) {
+      scope.block.text += said;
+      this.context.emit({ type: "delta", itemId: scope.block.id, text: said });
+      return;
+    }
+    const id = scope === this.main ? this.nextBlockId() : `say:${scope.key}.${scope.blocks++}`;
+    scope.block = { id, type, messageId, text: said, at };
+    this.emitItem({ id, type, ...this.place(scope), at, text: said, streaming: true });
+  }
+
+  private place(scope: Scope): { turnId: string | null; parentId?: string } {
+    return scope.parentId ? { turnId: scope.turnId ?? null, parentId: scope.parentId } : { turnId: this.turnId };
+  }
+
+  private closeBlock(scope = this.main): void {
+    const { block } = scope;
     if (!block) return;
-    this.block = null;
-    this.emitItem({ id: block.id, type: block.type, turnId: this.turnId, at: block.at, text: block.text, streaming: false });
+    scope.block = null;
+    this.emitItem({ id: block.id, type: block.type, ...this.place(scope), at: block.at, text: block.text, streaming: false });
+  }
+
+  // ---- Subagents ---------------------------------------------------------
+
+  /** From here on, what the agent reports under this name goes below that call's row. */
+  protected openChild(key: string, call: ToolState): void {
+    if (!this.children.has(key)) this.children.set(key, { key, parentId: call.itemId, turnId: call.item?.turnId ?? this.turnId, block: null, blocks: 0, tools: new Map() });
+  }
+
+  protected childScope(key: string | undefined): Scope | undefined { return key ? this.children.get(key) : undefined; }
+
+  protected closeChild(key: string, status: "done" | "error" | "stopped"): void {
+    const scope = this.children.get(key);
+    if (!scope) return;
+    this.closeBlock(scope);
+    this.cancelAsks((ask) => ask.scope === scope);
+    for (const state of scope.tools.values()) if (state.status === "running") this.finishTool(state, status === "done" ? "done" : "stopped");
+    this.children.delete(key);
+    for (const inner of [...this.children.values()]) if (this.ownerOf(inner) === scope) this.closeChild(inner.key, status);
+  }
+
+  private ownerOf(scope: Scope): Scope | undefined {
+    return [this.main, ...this.children.values()].find((outer) => [...outer.tools.values()].some((state) => state.itemId === scope.parentId));
+  }
+
+  /** Whether this subagent goes on when the turn that started it is over. */
+  private outlivesTurn(scope: Scope): boolean {
+    return [...this.leftRunning.values()].some((item) => item.id === scope.parentId || item.id === this.rootOf(scope));
+  }
+
+  private rootOf(scope: Scope): string | undefined {
+    let at: Scope | undefined = scope;
+    for (let depth = 0; at?.parentId && depth < 16; depth++) {
+      const outer = this.ownerOf(at);
+      if (!outer || outer === this.main) break;
+      at = outer;
+    }
+    return at?.parentId;
+  }
+
+  /** Whose call this is, for requests that only name the main session. */
+  protected callScope(_call: Json): Scope { return this.main; }
+
+  /** A subagent reported as part of its call instead of as a call of its own. */
+  protected agentRow(id: string, status: ToolItem["status"], view: ToolView): void {
+    const key = `agent:${id}`;
+    const previous = this.rows.get(id);
+    const item: ToolItem = {
+      ...view, id: key, type: "tool", turnId: previous?.turnId ?? this.turnId, at: previous?.at ?? Date.now(), status,
+      ...(status === "running" ? { background: true } : { background: undefined, endedAt: previous?.endedAt ?? Date.now() }),
+    };
+    if (previous && sameJson(item, previous)) return;
+    if (!previous) this.closeBlock();
+    this.rows.set(id, item);
+    if (status === "running") this.leftRunning.set(key, item);
+    else this.leftRunning.delete(key);
+    this.emitItem(item);
+  }
+  private readonly rows = new Map<string, ToolItem>();
+
+  protected agentRowStatus(id: string): ToolItem["status"] | undefined { return this.rows.get(id)?.status; }
+
+  /** For an end that is told apart from the call: the running row whose id ends this way. */
+  protected agentRowEnded(suffix: string, status: "done" | "error" | "stopped"): void {
+    const row = [...this.rows].find(([id, item]) => item.status === "running" && id.endsWith(suffix));
+    if (row) this.agentRow(row[0], status, row[1]);
   }
 
   protected todo(steps: Extract<ChatItem, { type: "todo" }>["steps"], at = Date.now()): void {
@@ -694,28 +804,32 @@ export abstract class AcpSession implements ChatDriverSession {
 
   // ---- Tools -------------------------------------------------------------
 
-  private toolUpdate(update: Json, at: number): void {
+  protected toolUpdate(update: Json, at: number, scope = this.callScope(update)): void {
     const id = filled(update.toolCallId);
     if (!id) return;
-    // Before the lookup: a turn that begins here starts with no tools.
-    this.handover?.accept();
-    if (update.sessionUpdate === "tool_call" || this.tools.get(id)?.status === "running") this.wake();
-    let state = this.tools.get(id);
+    const own = scope === this.main;
+    if (own) {
+      // Before the lookup: a turn that begins here starts with no tools.
+      this.handover?.accept();
+      if (update.sessionUpdate === "tool_call" || scope.tools.get(id)?.status === "running") this.wake();
+    }
+    let state = scope.tools.get(id);
     // Some model servers number their calls from zero again on every request.
     const again = !!state && update.sessionUpdate === "tool_call" && state.status !== "running";
     if (!state || again) {
-      if (this.leftRunning.has(id) && (update.status === "completed" || update.status === "failed")) {
+      if (own && this.leftRunning.has(id) && (update.status === "completed" || update.status === "failed")) {
         return this.leftRunningEnded(id, update.status === "completed" ? "done" : "error");
       }
       // The rest of a call whose turn is over: it was already shown as ended.
-      if (!state && update.sessionUpdate === "tool_call_update" && !this.replaying && !this.turn) return;
+      if (!state && own && update.sessionUpdate === "tool_call_update" && !this.replaying && !this.turn) return;
+      const name = own ? id : `${scope.key}/${id}`;
       state = {
-        itemId: again ? `tool:${id}:${randomUUID()}` : `tool:${id}`, status: "running", declined: false, item: null,
+        scope, itemId: again ? `tool:${name}:${randomUUID()}` : `tool:${name}`, status: "running", declined: false, item: null,
         tool: { id, name: "", title: "", kind: "", input: {}, output: undefined, content: [], locations: [] },
       };
-      this.tools.set(id, state);
+      scope.tools.set(id, state);
     }
-    this.replayedUser = null;
+    if (own) this.replayedUser = null;
     const { tool } = state;
     tool.name = filled(update.name) ?? filled(record(record(update._meta)["x.ai/tool"]).name) ?? tool.name;
     tool.title = filled(update.title) ?? tool.title;
@@ -730,13 +844,14 @@ export abstract class AcpSession implements ChatDriverSession {
     this.showTool(state, at);
   }
 
-  private showTool(state: ToolState, at: number): void {
+  protected showTool(state: ToolState, at = Date.now()): void {
     const view = this.describe(state.tool);
     if (!view) return;
     const previous = state.item;
-    const item: ToolItem = { id: state.itemId, type: "tool", turnId: previous?.turnId ?? this.turnId, at: previous?.at ?? at, status: state.status, ...view };
+    const place = this.place(state.scope);
+    const item: ToolItem = { id: state.itemId, type: "tool", ...place, turnId: previous?.turnId ?? place.turnId, at: previous?.at ?? at, status: state.status, ...view };
     if (previous && sameJson(item, previous)) return;
-    if (!previous) this.closeBlock();
+    if (!previous) this.closeBlock(state.scope);
     state.item = item;
     const { output = "", ...rest } = item;
     const { output: before = "", ...priorRest } = previous ?? {};
@@ -745,7 +860,7 @@ export abstract class AcpSession implements ChatDriverSession {
     } else this.emitItem(item);
   }
 
-  private finishTool(state: ToolState, status: ToolItem["status"], at = Date.now()): void {
+  protected finishTool(state: ToolState, status: ToolItem["status"], at = Date.now()): void {
     state.status = status;
     const view = this.describe(state.tool);
     // Bookkeeping tools stay out of sight unless they failed.
@@ -754,30 +869,48 @@ export abstract class AcpSession implements ChatDriverSession {
     // What comes back then is a note to the model about the refusal.
     if (status === "declined") delete shown.output;
     // The call returned, but what it started goes on.
-    const background = !!shown.background && status === "done" && !this.replaying;
-    if (!background) this.leftRunning.delete(state.tool.id);
-    if (!state.item) this.closeBlock();
+    // A replay tells of a subagent's end later, but never of a command's.
+    const background = !!shown.background && status === "done" && (!this.replaying || shown.kind === "subagent");
+    const key = this.callKey(state);
+    if (!background) this.leftRunning.delete(key);
+    if (!state.item) this.closeBlock(state.scope);
+    const place = this.place(state.scope);
     state.item = {
-      id: state.itemId, type: "tool", turnId: state.item?.turnId ?? this.turnId, at: state.item?.at ?? at,
+      id: state.itemId, type: "tool", ...place, turnId: state.item?.turnId ?? place.turnId, at: state.item?.at ?? at,
       ...shown, ...(background ? { status: "running" } : { status, background: undefined, endedAt: at }),
     };
     this.emitItem(state.item);
-    if (background) this.leftRunning.set(state.tool.id, state.item);
+    if (background) this.leftRunning.set(key, state.item);
     state.tool.content = [];
     state.tool.output = undefined;
   }
 
-  /** Commands that outlive their tool call, by that call's id. */
+  /** The name work goes by once its call is over. */
+  protected callKey({ scope, tool }: ToolState): string { return scope === this.main ? tool.id : `${scope.key}/${tool.id}`; }
+
+  /** Commands and subagents that outlive their tool call, by that call's key. */
   private readonly leftRunning = new Map<string, ToolItem>();
   protected leftRunningCalls(): { call: string; title: string }[] {
     return [...this.leftRunning].map(([call, { title }]) => ({ call, title }));
   }
 
-  protected leftRunningEnded(toolCallId: string, status: "done" | "error" | "stopped", exitCode?: number): void {
-    const item = this.leftRunning.get(toolCallId);
+  protected leftRunningEnded(key: string, status: "done" | "error" | "stopped", result: { exitCode?: number; output?: string } = {}, at = Date.now()): void {
+    const item = this.leftRunning.get(key);
     if (!item) return;
-    this.leftRunning.delete(toolCallId);
-    this.emitItem({ ...item, status, background: undefined, endedAt: Date.now(), ...(exitCode === undefined ? {} : { exitCode }) });
+    this.leftRunning.delete(key);
+    const { exitCode, output } = result;
+    this.emitItem({ ...item, status, background: undefined, endedAt: at, ...(exitCode === undefined ? {} : { exitCode }), ...(output === undefined ? {} : { output }) });
+  }
+
+  /** Asks the agent to end one piece of work it left running. Its own report then ends the row. */
+  protected endLeftRunning(_key: string, _item: ToolItem): Promise<void> {
+    return Promise.reject(new Error(`${this.name} cannot stop this by itself.`));
+  }
+
+  async stopBackground(itemIds?: string[]): Promise<void> {
+    const wanted = [...this.leftRunning].filter(([, item]) => !itemIds || itemIds.includes(item.id));
+    const failed = (await Promise.allSettled(wanted.map(([key, item]) => this.endLeftRunning(key, item)))).find((result) => result.status === "rejected");
+    if (failed) throw failed.reason;
   }
 
   background(): { id: string; title: string }[] {
@@ -787,16 +920,18 @@ export abstract class AcpSession implements ChatDriverSession {
   // ---- Questions to the user ---------------------------------------------
 
   private agentAsks(id: AcpRequestId, method: string, params: Json): void {
-    this.handover?.accept();
+    if (method !== "session/request_permission" || !this.outlivesTurn(this.callScope(record(params.toolCall)))) this.handover?.accept();
     if (method === "session/request_permission") return this.permission(id, params);
     if (method === "elicitation/create") return this.elicitation(id, params);
     if (!this.agentRequest(id, method, params)) this.client.refuseUnknown(id);
   }
 
   /** `answer` turns the user's response into the agent's own reply. */
-  protected ask(id: AcpRequestId, request: NewRequest, answer: (response: ChatResponse) => unknown, cancelled: unknown): void {
-    this.wake();
-    this.closeBlock();
+  protected ask(id: AcpRequestId, request: NewRequest, answer: (response: ChatResponse) => unknown, cancelled: unknown, scope = this.main): void {
+    // The question of a subagent the chat does not wait for belongs to no turn.
+    const apart = this.outlivesTurn(scope);
+    if (!apart) this.wake();
+    this.closeBlock(scope);
     const requestId = `request:${randomUUID()}`;
     const reply = (result: unknown) => {
       this.client.reply(id, result);
@@ -804,13 +939,14 @@ export abstract class AcpSession implements ChatDriverSession {
       this.context.emit({ type: "request-closed", id: requestId });
     };
     this.asks.set(requestId, {
+      scope,
       respond: (response) => {
         if (response.type !== request.type) throw new Error("This answer does not fit the question.");
         reply(answer(response));
       },
       cancel: () => reply(cancelled),
     });
-    this.context.emit({ type: "request", request: { ...request, id: requestId, turnId: this.turnId, at: Date.now() } as ChatRequest });
+    this.context.emit({ type: "request", request: { ...request, id: requestId, turnId: apart ? null : this.turnId, at: Date.now() } as ChatRequest });
   }
 
   async respond(requestId: string, response: ChatResponse): Promise<void> {
@@ -819,11 +955,12 @@ export abstract class AcpSession implements ChatDriverSession {
     ask.respond(response);
   }
 
-  private cancelAsks(): void {
-    for (const ask of [...this.asks.values()]) {
+  private cancelAsks(which: (ask: Ask) => boolean): void {
+    for (const [id, ask] of [...this.asks]) {
+      if (!which(ask)) continue;
       try { ask.cancel(); } catch { /* the process is gone, and the question with it */ }
+      this.asks.delete(id);
     }
-    this.asks.clear();
   }
 
   private permission(id: AcpRequestId, params: Json): void {
@@ -835,9 +972,10 @@ export abstract class AcpSession implements ChatDriverSession {
       const role = kind === "allow_always" ? "allow-always" as const : kind.startsWith("allow") ? "allow" as const : "deny" as const;
       return optionId ? [{ id: optionId, label: filled(option.name) ?? optionId, role }] : [];
     });
-    if (options.length === 0 || this.turn?.stopping) return this.client.reply(id, cancelled);
-    this.toolUpdate({ ...call, sessionUpdate: "tool_call_update", status: undefined }, Date.now());
-    const state = this.tools.get(text(call.toolCallId) ?? "");
+    const scope = this.callScope(call);
+    if (options.length === 0 || (this.turn?.stopping && !this.outlivesTurn(scope))) return this.client.reply(id, cancelled);
+    this.toolUpdate({ ...call, sessionUpdate: "tool_call_update", status: undefined }, Date.now(), scope);
+    const state = scope.tools.get(text(call.toolCallId) ?? "");
     const view = state ? this.describe(state.tool) ?? toolView(state.tool) : null;
     const reason = filled(record(params._meta).reason);
     this.ask(id, {
@@ -850,7 +988,7 @@ export abstract class AcpSession implements ChatDriverSession {
       if (!picked) throw new Error("That is not one of the choices.");
       if (picked.role === "deny" && state) state.declined = true;
       return { outcome: { outcome: "selected", optionId: picked.id } };
-    }, cancelled);
+    }, cancelled, scope);
   }
 
   private elicitation(id: AcpRequestId, params: Json): void {
@@ -858,7 +996,7 @@ export abstract class AcpSession implements ChatDriverSession {
     const message = text(params.message) ?? "";
     if (params.mode !== undefined && params.mode !== "form") return this.client.reply(id, { action: "decline" });
     if (this.turn?.stopping) return this.client.reply(id, cancelled);
-    const state = this.tools.get(text(params.toolCallId) ?? "");
+    const state = this.main.tools.get(text(params.toolCallId) ?? "");
     const itemId = state?.item ? { itemId: state.itemId } : {};
     const form = questionForm(message, params.requestedSchema);
     if (form) {

@@ -6,13 +6,14 @@ import {
   aliveProcesses, captureOwnedProcessTree, descendantProcessesWithCommands, type OwnedProcessIdentity,
 } from "../../owned-process-tree";
 import { agentCommand, agentOutput, versionAtLeast, type AgentCommand } from "../acp/agent-process";
-import { AcpSession } from "../acp/session";
-import { toolView, type AcpTool, type ToolView } from "../acp/tools";
-import { filled, record, records, type Json } from "../acp/values";
+import { AcpSession, type Scope } from "../acp/session";
+import { contentText, toolView, type AcpTool, type ToolView } from "../acp/tools";
+import { filled, record, records, text, type Json } from "../acp/values";
 
 // Earlier releases queued a message sent during a turn instead of steering it.
 const MINIMUM_VERSION = "1.5.0";
 const COMMAND_RESULT = /^Command [^\n]*\n\n(?:Command output:\n)?/;
+const SPAWN = "invoke_subagent";
 const SAID_ERROR = /^\s*\u26a0\s*agent executor error: (?:generating and executing: )?([\s\S]*)$/;
 
 class AntigravitySession extends AcpSession {
@@ -40,6 +41,16 @@ class AntigravitySession extends AcpSession {
   }
 
   protected describe(tool: AcpTool): ToolView | null {
+    if (tool.name === SPAWN) {
+      const prompt = filled(tool.input.Prompt);
+      const model = filled(tool.input.Model);
+      const output = contentText(tool.content);
+      return {
+        kind: "subagent", title: filled(tool.input.Role) ?? "Subagent", ...(prompt ? { detail: prompt } : {}), ...(output ? { output } : {}),
+        // "inherit" and no model at all both mean the chat's own, which Antigravity does not repeat here.
+        agent: { runtime: "antigravity", ...(model && model !== "inherit" ? { model } : {}) },
+      };
+    }
     if (tool.name === "ask_question") return null;
     if (tool.name === "update_steps") {
       const steps = records(tool.input.steps).flatMap((step) => {
@@ -61,6 +72,36 @@ class AntigravitySession extends AcpSession {
       if (tool.input.IsDaemon === true && tool.output === undefined) view.background = true;
     }
     return view;
+  }
+
+  /**
+   * A subagent's calls carry its conversation before their own id, and nothing
+   * says which call started that conversation. With one candidate there is no
+   * doubt; with several, its steps stay in the chat instead of below a guess.
+   */
+  protected callScope(call: Json): Scope {
+    const key = /^([^:]+):./.exec(text(call.toolCallId) ?? "")?.[1];
+    if (!key || this.unplaced.has(key)) return this.main;
+    const known = this.childScope(key);
+    if (known) return known;
+    const starts = [this.main, ...this.placed.values()].flatMap((scope) => [...scope.tools.values()])
+      .filter((state) => state.tool.name === SPAWN && state.status === "running" && ![...this.placed.values()].some((scope) => scope.parentId === state.itemId));
+    if (starts.length !== 1) {
+      this.unplaced.add(key);
+      return this.main;
+    }
+    this.openChild(key, starts[0]);
+    const scope = this.childScope(key)!;
+    this.placed.set(key, scope);
+    return scope;
+  }
+  private readonly placed = new Map<string, Scope>();
+  private readonly unplaced = new Set<string>();
+
+  /** The call returns once the subagent has begun. The turn stays open until it is done, so its row does too. */
+  protected toolUpdate(update: Json, at: number, scope: Scope = this.callScope(update)): void {
+    const starts = (filled(update.name) ?? scope.tools.get(text(update.toolCallId) ?? "")?.tool.name) === SPAWN;
+    super.toolUpdate(starts && update.status === "completed" && this.prompted ? { ...update, status: "in_progress" } : update, at, scope);
   }
 
   /** A second prompt joins the running turn: the first one ends, and this one owns the rest. */
@@ -88,6 +129,8 @@ class AntigravitySession extends AcpSession {
 
   protected endTurn(outcome: "done" | "error" | "stopped"): void {
     super.endTurn(outcome);
+    this.placed.clear();
+    this.unplaced.clear();
     for (const { call, title } of this.leftRunningCalls()) if (!this.daemons.has(call)) void this.findDaemon(call, title);
   }
 

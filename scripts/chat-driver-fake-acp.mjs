@@ -2,6 +2,7 @@
 // words of a prompt say what it does; FAKE_STYLE says whose dialect it speaks.
 import { spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
+import { subagentScripts } from "./chat-driver-fake-subagents.mjs";
 
 const { FAKE_LOG, FAKE_STYLE: style, FAKE_MODE: mode } = process.env;
 const args = process.argv.slice(2);
@@ -26,6 +27,7 @@ const ask = (method, params) => new Promise((resolve) => {
 const option = (id, category, currentValue, values) => ({ id, category, type: "select", currentValue, options: values.map((value) => ({ value, name: value.toUpperCase() })) });
 let options = [option("model", "model", "m1", ["m1", "m2"]), option("effort-id", "thought_level", "low", ["low", "high"])];
 let cancel = null;
+const subagents = subagentScripts({ style, session: SESSION, write, update, say, ask, pause, note });
 
 const TURNS = {
   async hello() {
@@ -129,7 +131,8 @@ const METHODS = {
   },
   "session/load": ({ sessionId }) => {
     if (sessionId !== SESSION) throw { code: -32002, message: `Session not found: ${sessionId}` };
-    replay();
+    if (mode === "subagents") subagents.replay();
+    else replay();
     const { sessionId: _own, ...setup } = METHODS["session/new"]();
     return setup;
   },
@@ -142,6 +145,8 @@ const METHODS = {
   "session/fork": () => ({ sessionId: "s-2" }),
   "session/close": () => ({}),
   "_session/steering": () => ({ outcome: cancel ? "injected" : "promptRequired" }),
+  "_x.ai/subagent/cancel": ({ subagentId }) => subagents.cancelAgent(subagentId),
+  "_x.ai/task/kill": () => ({ result: { outcome: "not_found" } }),
   "_x.ai/interject": () => ({ result: { status: "queued" } }),
   "_x.ai/compact_conversation": () => ({}),
   "_x.ai/session/fork": () => ({ newSessionId: "s-2" }),
@@ -158,7 +163,7 @@ const METHODS = {
       return { stopReason: "end_turn" };
     }
     const custom = style === "grok" && GROK[word];
-    return (await (custom || TURNS[word] || TURNS.hello)()) ?? { stopReason: "end_turn" };
+    return (await (custom || subagents.turns[word] || TURNS[word] || TURNS.hello)()) ?? { stopReason: "end_turn" };
   },
 };
 
