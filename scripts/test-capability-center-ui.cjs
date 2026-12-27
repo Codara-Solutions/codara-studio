@@ -74,13 +74,12 @@ check("unsaved drafts are confirmed before Escape, X or the nav drop them", () =
 
 check("the MCP and skill tables align their columns", () => {
   // Header and rows share one grid template or the columns stop aligning.
-  assert.match(mcpSection, /export const MCP_GRID = /);
-  assert.match(skillsSection, /export const SKILL_GRID = /);
-  assert.match(mcpSection, /gridTemplateColumns: MCP_GRID/);
-  assert.match(skillsSection, /gridTemplateColumns: SKILL_GRID/);
-  assert.match(mcpSection, /template=\{MCP_GRID\}/);
-  assert.match(skillsSection, /template=\{SKILL_GRID\}/);
-  assert.match(skillsSection, /CLI_RUNTIMES\.map\(\(runtime\) => \(\s*<CliCell/);
+  assert.match(mcpSection, /gridTemplateColumns: runtimeGrid\(columns\)/);
+  for (const section of [mcpSection, skillsSection]) {
+    assert.match(section, /template=\{runtimeGrid\(columns\)\}/);
+    assert.match(section, /style=\{runtimeRowStyle\(columns\)\}/);
+  }
+  assert.match(skillsSection, /columns\.map\(\(runtime\) => \(\s*<CliCell/);
   assert.match(model, /export const CLI_LABEL: Record<CliRuntime, string> = \{\s*\n\s*claude: "Claude CLI",/);
 });
 
@@ -126,8 +125,8 @@ check("the built-in and the server list use all runtime columns", () => {
     assert.equal(cliState(group({ ...item, scope: "workspace" }), cli).kind, "blocked");
   }
   assert.equal(cliState(group({ ...item, mcpTransport: "sse" }), "antigravity").kind, "blocked");
-  assert.match(mcpSection, /CLI_RUNTIMES\.map\(\(runtime\) => \(\s*<BuiltinCliCell/);
-  assert.match(mcpSection, /CLI_RUNTIMES\.map\(\(runtime\) => \(\s*<CliCell/);
+  assert.match(mcpSection, /columns\.map\(\(runtime\) => \(\s*<BuiltinCliCell/);
+  assert.match(mcpSection, /columns\.map\(\(runtime\) => \(\s*<CliCell/);
   assert.match(mcpSection, /disabled=\{busy \|\| unavailable\}/);
   assert.match(dialog, /\.installAsset\(source\.id, target\)/);
 });
@@ -175,8 +174,8 @@ check("lists show loading and failure instead of an empty inventory", () => {
   assert.match(controls, /export function ErrorRow\(/);
   assert.match(controls, /Retry/);
   // "No servers found" is only true once the read has landed.
-  assert.match(mcpSection, /\) : loading \? \(\s*\n\s*<LoadingRows/);
-  assert.match(skillsSection, /\) : loading \? \(\s*\n\s*<LoadingRows/);
+  assert.match(mcpSection, /\) : loading \|\| columnsPending \? \(\s*\n\s*<LoadingRows/);
+  assert.match(skillsSection, /\) : loading \|\| knownColumns === null \? \(\s*\n\s*<LoadingRows/);
 });
 
 check("adding a server explains where it is stored and can be tested first", () => {
