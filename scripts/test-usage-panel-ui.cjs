@@ -2,11 +2,12 @@
 // test-runner: heavy (launches Chromium through Playwright)
 "use strict";
 
-// The status bar's usage panel (UsageMeters.tsx, usage/UsagePanel.tsx) when
-// its meter disappears under it: switching to the own login, a reset whose
-// answer and re-read both fail, and a failed poll keep the panel open with
-// the reason and the keyboard inside it. It closes by itself only when the
-// provider is gone.
+// The status bar's usage meters and panel (UsageMeters.tsx,
+// usage/UsagePanel.tsx) when there is no live number: a first read that is
+// slow or fails, switching to the own login, a reset whose answer and re-read
+// both fail, and a failed poll keep the meter in its place and the panel open
+// with the reason and the keyboard inside it. A meter goes, and closes its
+// panel, only when the provider is gone.
 //
 //   node scripts/test-usage-panel-ui.cjs
 
@@ -51,10 +52,10 @@ const HARNESS = `
     { id: "codex-pro", provider: "openai-codex", label: "Account 1", isDefault: true },
     { id: "codex-alt", provider: "openai-codex", label: "Account 2", isDefault: false },
   ].map((row) => ({ ...row, connected: true, expired: false, canRefresh: true, expiresAt: null, coraHalf: "linked", cliProfileId: row.id }));
-  const state = (window.state = { rows, failed: {}, antigravity: "signed-in" });
+  const state = (window.state = { rows, failed: {}, offers: {}, antigravity: "signed-in", ...window.initialState });
   const listeners = new Set();
   const off = () => () => {};
-  const status = () => ({ runtimeInstalled: true, connections: [], systemOffers: {}, profiles: state.rows.map((row) => ({ ...row })) });
+  const status = () => ({ runtimeInstalled: true, connections: [], systemOffers: state.offers, profiles: state.rows.map((row) => ({ ...row })) });
   const usage = () => ({
     checkedAt: iso(0),
     providers: [],
@@ -84,7 +85,11 @@ const HARNESS = `
     nativeCliAccounts: { inspect: async () => ({ runtimes: [] }), onChanged: off },
     piSubscriptions: {
       status: async () => status(),
-      usage: async () => usage(),
+      usage: async () => {
+        state.reads = (state.reads ?? 0) + 1;
+        if (state.holdUsage) await new Promise((resolve) => { state.releaseUsage = resolve; });
+        return usage();
+      },
       onEvent: (listener) => (listeners.add(listener), () => listeners.delete(listener)),
       makeDefault: async ({ provider, profileId }) => {
         if (state.deferSwitch) {
@@ -154,25 +159,74 @@ async function main() {
       await page.close();
     };
 
+    const open = async (initialState) => {
+      const page = await browser.newPage();
+      page.on("pageerror", (error) => errors.push(error.message));
+      await page.clock.install();
+      await page.addInitScript((value) => { window.initialState = value; }, initialState);
+      await page.goto("file://" + path.join(directory, "index.html"));
+      return { page, meter: (provider) => page.locator(`[data-usage-hairline][data-provider="${provider}"]`) };
+    };
+
+    // Every signed-in provider has its place before the first read answers,
+    // and a first read that fails is tried again in seconds, not at the next
+    // five-minute poll.
+    {
+      const { page, meter } = await open({ holdUsage: true, failed: { anthropic: true, "openai-codex": true } });
+      await expect(meter("anthropic")).toHaveAttribute("data-state", "loading");
+      await expect(meter("openai-codex")).toHaveAttribute("data-state", "loading");
+      await page.evaluate(() => { window.state.holdUsage = false; window.state.releaseUsage(); });
+      await expect(meter("anthropic")).toHaveAttribute("data-state", "retrying");
+      await meter("anthropic").click();
+      await expect(page.getByRole("dialog").getByRole("button", { name: "Try again" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await page.evaluate(() => { window.state.failed = {}; });
+      await page.clock.runFor(13_000);
+      await expect(meter("anthropic").locator(".usage-hairline__text")).toHaveText("Claude91%");
+      await expect(meter("openai-codex")).toHaveAttribute("data-state", "limit");
+      const reads = await page.evaluate(() => window.state.reads);
+      await page.clock.runFor(120_000);
+      assert.equal(await page.evaluate(() => window.state.reads), reads, "a good read ends the quick retries");
+      await page.close();
+    }
+
+    // Only the CLI's own login: a place that leads to Connect. An API key and
+    // a provider nobody is signed in to show nothing.
+    {
+      const { page, meter } = await open({ rows: [], offers: { anthropic: { email: "own@example.com" }, "openai-codex": { apiKey: true } } });
+      await expect(meter("antigravity")).toHaveAttribute("data-state", "limit");
+      await expect(meter("anthropic")).toHaveAttribute("data-state", "connect");
+      await expect(page.locator("[data-usage-hairline]")).toHaveCount(2);
+      await meter("anthropic").focus();
+      await page.keyboard.press("Enter");
+      await page.evaluate(() => addEventListener("spark:open-settings", (event) => { window.opened = event.detail.section; }));
+      await page.getByRole("dialog").getByRole("button", { name: "Connect" }).click();
+      assert.equal(await page.evaluate(() => window.opened), "agents");
+      await page.close();
+    }
+
     // Switching to the own login: the panel says why there are no limits.
     await scenario("anthropic", async ({ page, meter, panel }) => {
       await panel.getByRole("button", { name: "Switch Claude account" }).click();
       await panel.getByRole("menuitemradio", { name: /Claude Code/ }).click();
-      await expect(meter).toHaveCount(0);
+      await expect(meter).toHaveAttribute("data-state", "connect");
+      await expect(meter.locator(".usage-hairline__value")).toHaveText("connect");
       await expect(panel).toContainText(/Claude Code keeps these private/i);
+      await expect(panel.getByRole("button", { name: "Connect" })).toBeVisible();
       await panelHasFocus(page);
-      // With its meter gone, Escape hands focus to one that is left.
       await page.keyboard.press("Escape");
       await expect(panel).toHaveCount(0);
-      await expect(page.locator("[data-usage-hairline]").first()).toBeFocused();
+      await expect(meter).toBeFocused();
     });
 
     // A reset with no answer, then a failed re-read: the warning stays.
     await scenario("openai-codex", async ({ page, meter, panel }) => {
       await panel.getByRole("button", { name: "Use a reset" }).click();
       await panel.getByRole("button", { name: "Use reset" }).click();
-      await expect(meter).toHaveCount(0);
+      await expect(meter).toHaveAttribute("data-state", "stale");
       await expect(panel.getByRole("status")).toHaveText(RESET_ERROR);
+      // An old list never offers a reset to spend.
+      await expect(panel.getByRole("button", { name: "Use a reset" })).toHaveCount(0);
       await expect(panel).toContainText("could not be reached");
       await panelHasFocus(page);
     });
@@ -184,13 +238,16 @@ async function main() {
         window.state.failed["openai-codex"] = true;
         window.emitUsage();
       });
-      await expect(meter).toHaveCount(0);
+      // The last good number stays, marked as old, with the reason.
+      await expect(meter).toHaveAttribute("data-state", "stale");
+      await expect(meter.locator(".usage-hairline__value")).toHaveText("91%");
+      await expect(meter).toHaveAttribute("title", /Read at .*could not be reached/);
       await expect(panel).toContainText("could not be reached");
+      await expect(panel.getByRole("meter")).toHaveCount(1);
       await panelHasFocus(page);
-      await page.evaluate(() => {
-        window.state.failed = {};
-        window.emitUsage();
-      });
+      await page.evaluate(() => { window.state.failed = {}; });
+      await panel.getByRole("button", { name: "Try again" }).click();
+      await expect(meter).toHaveAttribute("data-state", "limit");
       await expect(meter).toHaveAttribute("aria-expanded", "true");
       await expect(panel.getByRole("meter")).toHaveCount(1);
     });
@@ -261,7 +318,7 @@ async function main() {
           window.state.noQuotas = true;
           return window.readAntigravity();
         }, state);
-        await expect(meter).toHaveCount(0);
+        await expect(meter).toHaveAttribute("data-state", "retrying");
         await expect(panel.getByRole("status")).toHaveText("Antigravity: limits unavailable");
         await expect(panel.getByRole("meter")).toHaveCount(0);
         await panelHasFocus(page);

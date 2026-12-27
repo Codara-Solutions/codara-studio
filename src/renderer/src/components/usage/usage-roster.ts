@@ -393,8 +393,11 @@ function buildProvider(provider: PiSubscriptionProvider, inputs: RosterInputs): 
     status = "No account active";
     detail = "Choose an account below, or add one in Accounts.";
   } else if (active.system && active.profileId === null) {
-    status = `${descriptor.cliLabel} keeps these private`;
-    detail = `Codara never reads your own ${descriptor.cliLabel} login, so its limits are not shown. Add the account in Accounts to see them here.`;
+    const signedOut = login.signedIn === false;
+    status = signedOut ? "Signed out on this computer" : `${descriptor.cliLabel} keeps these private`;
+    detail = signedOut
+      ? `Your own ${descriptor.cliLabel} login is signed out. Choose an account in Accounts.`
+      : `Codara never reads your own ${descriptor.cliLabel} login, so its limits are not shown. Add the account in Accounts to see them here.`;
   } else if (active.system && active.note === CORA_NOT_SIGNED_IN) {
     status = active.note;
     detail = `Open Accounts and connect Studio to read limits for this login.`;

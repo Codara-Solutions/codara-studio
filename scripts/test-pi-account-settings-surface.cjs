@@ -101,7 +101,7 @@ assert.doesNotMatch(settings, /overview\.connections/);
 assert.doesNotMatch(settings, /<SubscriptionUsage\b/);
 // The title bar reads the one active flag; there is no providers[] fallback.
 assert.doesNotMatch(usageMeters, /overview\?\.providers/);
-assert.match(usageMeters, /overview\?\.profiles\?\.filter\(\(profile\) => profile\.isDefault\)/);
+assert.match(usageMeters, /buildUsageRoster\(/);
 assert.doesNotMatch(usageUi, /function ProviderCard\(/);
 assert.doesNotMatch(usageUi, /export default function SubscriptionUsage/);
 

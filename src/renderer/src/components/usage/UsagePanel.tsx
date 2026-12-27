@@ -33,6 +33,7 @@ import {
   switchSuggestion,
   type GlanceLimit,
 } from "./usage-glance";
+import type { ShownUsageProfile } from "./usage-meters";
 import {
   buildUsageRoster,
   formatPlan,
@@ -403,13 +404,14 @@ function ResetBlock({
 }
 
 /** A provider with nothing to draw, as one line: what it says, and Connect
- * when signing in is what would make limits appear. */
-function ProviderLine({ entry, onConnect }: { entry: RosterProvider; onConnect: () => void }) {
+ * when signing in is what would make limits appear, or Try again after a
+ * failed check. */
+function ProviderLine({ entry, onConnect, onRetry }: { entry: RosterProvider; onConnect: () => void; onRetry: () => void }) {
   const status = entry.status ?? "No limits reported";
   const reading = entry.usage?.status;
   const connect =
     !entry.active ||
-    (entry.active.system && entry.active.profileId !== null && entry.active.chips.length === 0 && entry.usage?.status !== "ok") ||
+    (entry.active.system && entry.active.chips.length === 0 && entry.usage?.status !== "ok") ||
     reading === "not_connected" ||
     reading === "expired";
   return (
@@ -423,6 +425,10 @@ function ProviderLine({ entry, onConnect }: { entry: RosterProvider; onConnect: 
       {connect ? (
         <button type="button" className="usage-line__act" onClick={onConnect}>
           Connect
+        </button>
+      ) : reading === "error" ? (
+        <button type="button" className="usage-line__act" onClick={onRetry}>
+          Try again
         </button>
       ) : null}
     </div>
@@ -440,6 +446,8 @@ export interface UsagePanelProps extends ReturnType<typeof useResetRequests> {
   cli: NativeCliAccountsInspection | null;
   forecast: UsageForecastReport | null;
   forecastOn: boolean;
+  /** Checks the limits again now. */
+  onRetry: () => void;
   onAccounts: (overview: PiSubscriptionOverview) => void;
   /** Closes the panel; restoreFocus returns focus to the hairline. */
   onClose: (restoreFocus: boolean) => void;
@@ -505,6 +513,7 @@ function ProviderPanel({
   cli,
   forecast,
   forecastOn,
+  onRetry,
   onAccounts,
   onClose,
   ownerRef,
@@ -711,7 +720,9 @@ function ProviderPanel({
         <p className="usage-pop__empty">{usageLoading ? "Checking limits…" : "No accounts yet. Add one in Accounts."}</p>
       ) : null}
       {roster.filter((entry) => entry.windows.length > 0).map((entry) => {
-        const limits = glanceLimits(entry.usage, forecast, forecastOn);
+        const staleReason = (entry.usage as ShownUsageProfile | null)?.staleReason;
+        const forecasted = forecastOn && staleReason === undefined;
+        const limits = glanceLimits(entry.usage, forecast, forecasted);
         const suggestion = switchSuggestion(entry, limits);
         // A Switch menu only when there is somewhere to switch to.
         const several = entry.accounts.some((account) => !account.active && account.action !== null);
@@ -725,7 +736,7 @@ function ProviderPanel({
             email={entry.active?.email}
             limits={limits}
             nowMs={nowMs}
-            forecastOn={forecastOn}
+            forecastOn={forecasted}
             switchMenu={several ? (
               <SwitchMenu
                 entry={entry}
@@ -736,6 +747,14 @@ function ProviderPanel({
               />
             ) : null}
           >
+            {staleReason !== undefined && entry.usage ? (
+              <div className="usage-stale">
+                <span>Read at {formatClock(Date.parse(entry.usage.checkedAt), nowMs)}. {staleReason}</span>
+                <button type="button" className="usage-line__act" onClick={onRetry}>
+                  Try again
+                </button>
+              </div>
+            ) : null}
             {suggestion ? (
               <div className="usage-nudge" role="status">
                 <span className="usage-nudge__text">
@@ -793,7 +812,7 @@ function ProviderPanel({
       ) : null}
       {roster.filter((entry) => entry.windows.length === 0).map((entry) => (
         <React.Fragment key={entry.provider}>
-          <ProviderLine entry={entry} onConnect={openAccounts} />
+          <ProviderLine entry={entry} onConnect={openAccounts} onRetry={onRetry} />
           {entry.provider === "openai-codex" && resetMessage ? (
             <div className="usage-line__result">
               <ResetStatus message={resetMessage} />

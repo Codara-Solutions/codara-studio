@@ -492,6 +492,13 @@ last, and the forecast that answers that was a Labs switch nobody had on. For
 ChatGPT he wanted the banked resets usable from there: how many, and when
 each expires.
 
+**Changed (2026-12):** the bar says the name and the percent. "We need to find
+a better way to show it": a glyph with an unlabelled grey line did not say
+which provider it was or how much was used, and 2% looked the same as no
+reading. A provider whose read failed also vanished until the next poll five
+minutes later, leaving Antigravity alone in the bar. The line now runs under
+"Claude 62%", and every signed-in provider keeps its place.
+
 **References:** the mock-up (round 2, `usage-variants/index.html`, with
 `round1.html` for what was rejected), built on Studio's own dark tokens.
 Orca's usage roster (github.com/stablyai/orca) still shapes the account model
@@ -508,6 +515,22 @@ account and the credit.
 - The forecast is never shown alone: the faint part and the circle always
   come with the "at reset" number or the run-out time and how early, and the
   hairline's tooltip and accessible name say it in one plain sentence.
+- Each meter reads without pointing at it: glyph, name, percent used, and the
+  line under both. In a window of 1240px or less the name goes and the glyph,
+  percent and line stay. The percent is ink; the rest is ink-dim.
+- Every provider someone is signed in to has a meter, from the moment the
+  account list is known. Without a number a word takes its place: "…" before
+  the first read, "retrying" after a failed one, "reconnect" for an expired
+  sign-in (the only one in warn), "connect" for a login Studio cannot read
+  (the CLI's own), "n/a" for a provider that publishes no limits (Grok). Its
+  panel says why and holds the one action: Try again, Connect.
+- A solid empty track is a real 0%. A dashed line means there is no reading.
+- A failed check keeps the last good number, dimmed and without its forecast,
+  until its window resets; the tooltip and the panel say when it was read and
+  why the check failed. Banked resets are never offered from an old reading.
+  A failed read is tried again after 12s, 30s, then every minute.
+- Nothing shows for a provider nobody is signed in to, an own login the user
+  dismissed in Accounts, or an API key, which has no plan limits.
 - A hairline draws the limit that runs out first, else the one forecast to
   end highest; plan-wide windows before a model's cap.
 - Running out is said only when it is more likely than not (the forecast's
@@ -522,7 +545,7 @@ account and the credit.
 - Clicking a hairline opens only that provider's panel. Antigravity's line
   shows the fullest live Gemini quota when available, otherwise the fullest
   reported quota. Its panel keeps all live model groups. An open panel stays
-  when its meter disappears (own login, failed read) and says why; it closes
+  when the number goes (own login, failed read) and says why; it closes
   by itself only when the provider is gone.
 - Each panel shows the glyph, name, the active account (or the
   plan when there is no one else to switch to) and, on the right, "Switch"

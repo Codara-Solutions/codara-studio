@@ -3,12 +3,14 @@ import type { AntigravityAccount } from "@shared/antigravity-account";
 import { RESET_REREAD_GRACE_MS } from "../usage-reset-timer";
 
 const POLL_MS = 5 * 60_000;
+const RETRY_MS = 60_000;
 let account: AntigravityAccount | null = null;
 let pending: Promise<AntigravityAccount> | null = null;
 let timer: number | undefined;
 const listeners = new Set<() => void>();
 
 function nextRead(value: AntigravityAccount, now: number): number {
+  if (value.state === "unknown") return RETRY_MS;
   if (value.state !== "signed-in") return POLL_MS;
   // Ignore past resets even when the CLI is late to roll a window over.
   let soonest = Infinity;

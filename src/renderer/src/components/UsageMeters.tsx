@@ -1,29 +1,36 @@
-// Subscription usage, always visible in the status bar, as one hairline per
-// provider: the solid part is what the active account has used of the limit
-// that matters most, the faint part is where the forecast says it ends at
-// the reset. Grey while fine; red only when the forecast says a limit runs
-// out before it resets. Clicking one opens that provider's panel (UsagePanel),
-// where each limit reads "now -> at reset". DESIGN.md, "Usage in the title
-// bar", has the rules.
+// Subscription usage, always visible in the status bar, as one meter per
+// provider someone is signed in to: its name, how much the active account has
+// used of the limit that matters most, and a line under both whose faint part
+// is where the forecast says it ends at the reset. Grey while fine; red only
+// when the forecast says a limit runs out before it resets. A dashed line has
+// no reading, and a word says why (usage-meters.ts). Clicking one opens that
+// provider's panel (UsagePanel), where each limit reads "now -> at reset".
+// DESIGN.md, "Usage in the title bar", has the rules.
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type {
   NativeCliAccountsInspection,
   PiSubscriptionOverview,
-  PiUsageOverview,
-  PiUsageProfile,
 } from "@shared/types";
 import { msUntilUsageReset } from "./usage-reset-timer";
 import UsagePanel, { ProviderGlyph, providerName, useResetRequests, type MeterProvider } from "./usage/UsagePanel";
 import {
   antigravityHairline,
   antigravityLimits,
-  glanceLimits,
-  hairlineLimit,
   hairlineSentence,
   outlookEnd,
-  type GlanceLimit,
+  percentText,
 } from "./usage/usage-glance";
+import {
+  providerMeter,
+  settleUsage,
+  usageReadFailed,
+  usageRetryDelay,
+  wordState,
+  type MeterState,
+  type ShownUsageOverview,
+} from "./usage/usage-meters";
+import { buildUsageRoster } from "./usage/usage-roster";
 import { useAntigravityQuota } from "./usage/useAntigravityQuota";
 import { useUsageForecast } from "./usage/useUsageForecast";
 import { usePreferences } from "../preferences/usePreferences";
@@ -31,8 +38,7 @@ import { useTip } from "./tooltip/Tooltip";
 
 interface HairlineEntry {
   provider: MeterProvider;
-  label?: string;
-  limit: GlanceLimit | null;
+  state: MeterState;
 }
 
 interface AppRegionStyle extends React.CSSProperties {
@@ -90,13 +96,9 @@ function Hairline({
   onToggle: (rect: DOMRect | null) => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
-  const { provider, label, limit } = entry;
-  const who = label ? `${providerName(provider)} · ${label}` : providerName(provider);
-  // An expired session keeps its place: silently dropping it made a dead
-  // subscription look like it was never connected, and the user only learned
-  // about it when workers started failing. It says "reconnect" instead of a
-  // line; the panel carries the full message.
-  const sentence = limit ? hairlineSentence(who, limit, Date.now()) : `${who}: the sign-in expired. Reconnect it in Accounts.`;
+  const { provider, state } = entry;
+  const limit = state.kind === "limit" ? state.limit : null;
+  const stale = state.kind === "limit" && state.stale;
   const end = limit ? outlookEnd(limit) : null;
   return (
     <button
@@ -105,77 +107,86 @@ function Hairline({
       data-window-control
       data-usage-hairline
       data-provider={provider}
+      data-state={stale ? "stale" : state.kind}
       data-risk={limit?.risk ? "true" : undefined}
       className={`usage-hairline${open ? " is-open" : ""}${limit?.risk ? " is-risk" : ""}`}
       aria-haspopup="dialog"
       aria-expanded={open}
-      aria-label={sentence}
-      title={sentence}
+      aria-label={state.sentence}
+      title={state.sentence}
       onClick={() => onToggle(open ? null : (ref.current?.getBoundingClientRect() ?? null))}
       style={{ WebkitAppRegion: "no-drag" } as AppRegionStyle}
     >
       <span className="usage-hairline__mark" aria-hidden>
-        <ProviderGlyph provider={provider} size={11} />
+        <ProviderGlyph provider={provider} size={13} />
       </span>
-      {limit ? (
-        <span className="usage-hairline__track" aria-hidden>
-          {end !== null ? <i className="usage-hairline__ahead" style={{ width: `${end}%` }} /> : null}
-          <i
-            className="usage-hairline__used"
-            style={{ width: `${Math.max(limit.usedPercent, limit.usedPercent > 0 ? 6 : 0)}%` }}
-          />
+      <span className="usage-hairline__body" aria-hidden>
+        <span className="usage-hairline__text">
+          <span className="usage-hairline__name">{providerName(provider)}</span>
+          <span className="usage-hairline__value">
+            {state.kind === "limit" ? percentText(state.limit.usedPercent) : state.word}
+          </span>
         </span>
-      ) : (
-        <span className="usage-hairline__reconnect">reconnect</span>
-      )}
+        <span className="usage-hairline__track">
+          {end !== null ? <i className="usage-hairline__ahead" style={{ width: `${end}%` }} /> : null}
+          {limit ? (
+            <i
+              className="usage-hairline__used"
+              style={{ width: `${Math.max(limit.usedPercent, limit.usedPercent > 0 ? 4 : 0)}%` }}
+            />
+          ) : null}
+        </span>
+      </span>
     </button>
   );
 }
 
 /**
- * The account list and the command-line logins, read the first time the
- * pills are pointed at or the panel opens (they carry the emails), then kept
- * current from their change feeds. Never read for a status bar nobody uses.
+ * The account list and the command-line logins: who is signed in, so a
+ * provider takes its place before its limits have been read and keeps it when
+ * they cannot be. Both are token-blind reads.
  */
 function useRosterAccounts() {
   const [accounts, setAccounts] = useState<PiSubscriptionOverview | null>(null);
   const [cli, setCli] = useState<NativeCliAccountsInspection | null>(null);
-  const [wanted, setWanted] = useState(false);
-
-  const readAccounts = useCallback(() => {
-    window.spark.piSubscriptions
-      .status()
-      .then(setAccounts)
-      .catch(() => undefined);
-  }, []);
-  const readCli = useCallback(() => {
-    window.spark.nativeCliAccounts
-      .inspect()
-      .then(setCli)
-      .catch(() => undefined);
-  }, []);
 
   useEffect(() => {
-    if (!wanted) return;
+    const readAccounts = () => {
+      window.spark.piSubscriptions
+        .status()
+        .then(setAccounts)
+        .catch(() => undefined);
+    };
+    const readCli = () => {
+      window.spark.nativeCliAccounts
+        .inspect()
+        .then(setCli)
+        .catch(() => undefined);
+    };
     readAccounts();
     readCli();
     const offAccounts = window.spark.piSubscriptions.onEvent((event) => {
       if (event.type === "changed" || event.type === "completed") readAccounts();
     });
-    const offCli = window.spark.nativeCliAccounts.onChanged(() => readCli());
+    const offCli = window.spark.nativeCliAccounts.onChanged(() => {
+      readCli();
+      // A login made in a terminal changes the offers, not the account rows.
+      readAccounts();
+    });
     return () => {
       offAccounts();
       offCli();
     };
-  }, [wanted, readAccounts, readCli]);
+  }, []);
 
-  const want = useCallback(() => setWanted(true), []);
-  return { accounts, cli, want, setAccounts };
+  return { accounts, cli, setAccounts };
 }
 
 export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void } = {}) {
-  const [overview, setOverview] = useState<PiUsageOverview | null>(null);
+  const [overview, setOverview] = useState<ShownUsageOverview | null>(null);
   const [loaded, setLoaded] = useState(false);
+  // An object, so every failed read starts a new wait even at the last step.
+  const [failed, setFailed] = useState({ count: 0 });
   const [openFrom, setOpenFrom] = useState<MeterProvider | null>(null);
   const resetRequests = useResetRequests(openFrom !== null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
@@ -189,10 +200,14 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
   const load = useCallback((force: boolean) => {
     window.spark.piSubscriptions
       .usage(force)
-      .then(setOverview)
-      // Silent: the status bar must never grow an error strip. Settings owns the
+      .then((next) => {
+        setOverview((current) => settleUsage(current, next, Date.now()));
+        const missed = usageReadFailed(next);
+        setFailed((current) => (missed || current.count ? { count: missed ? current.count + 1 : 0 } : current));
+      })
+      // The meters keep what they had and say so; Settings owns the
       // diagnosable version of this failure.
-      .catch(() => undefined)
+      .catch(() => setFailed((current) => ({ count: current.count + 1 })))
       .finally(() => setLoaded(true));
   }, []);
 
@@ -201,6 +216,16 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
     const timer = setInterval(() => load(false), POLL_INTERVAL_MS);
     return () => clearInterval(timer);
   }, [load]);
+
+  // A read can fail for a moment, most often as the app starts or the computer
+  // wakes before its network. Waiting for the next poll left the meter
+  // without a number for five minutes.
+  useEffect(() => {
+    const delay = usageRetryDelay(failed.count);
+    if (delay === null) return;
+    const timer = setTimeout(() => load(false), delay);
+    return () => clearTimeout(timer);
+  }, [failed, load]);
 
   // A window that resets between two polls would keep its old, often full,
   // line for up to a whole poll. The main process treats a read whose window
@@ -240,36 +265,50 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
     });
   }, []);
 
-  // Only connected subscriptions earn a line; an unconnected provider has
-  // nothing to report. An EXPIRED one was connected and its workers will
-  // fail, so it keeps its place and says "reconnect". One line per provider,
-  // for the account new sessions use (isDefault); the panel lists the rest.
-  const defaults: PiUsageProfile[] = overview?.profiles?.filter((profile) => profile.isDefault) ?? [];
-  const connected: HairlineEntry[] = defaults
-    .map((entry) => ({
-      provider: entry.provider,
-      label: entry.label,
-      limit: hairlineLimit(glanceLimits(entry, forecast.report, forecastOn)),
-      expired: entry.status === "expired",
-    }))
-    .filter((entry) => entry.limit || entry.expired)
-    .sort(
-      (left, right) =>
-        (left.provider === "anthropic" ? 0 : 1) - (right.provider === "anthropic" ? 0 : 1),
-    );
+  // One meter per provider someone is signed in to, for the account new
+  // sessions use (the panel lists the rest). It keeps its place when there is
+  // no number to show and says why instead: dropping it made a failed read
+  // look like an account that was never connected.
+  const nowMs = Date.now();
+  const connected: HairlineEntry[] = buildUsageRoster({
+    usage: overview,
+    accounts: roster.accounts,
+    cli: roster.cli,
+    usageLoading: !loaded,
+  }).flatMap((entry) => {
+    const state = providerMeter(entry, providerName(entry.provider), {
+      accounts: roster.accounts,
+      report: forecast.report,
+      forecastOn,
+      nowMs,
+      loading: !loaded,
+    });
+    return state ? [{ provider: entry.provider, state }] : [];
+  });
   const antigravity = account?.state === "signed-in" || account?.state === "unknown"
-    ? { email: account.state === "signed-in" ? account.email : undefined, limits: antigravityLimits(account, Date.now()) }
+    ? { email: account.state === "signed-in" ? account.email : undefined, limits: antigravityLimits(account, nowMs) }
     : null;
-  const limit = antigravityHairline(antigravity?.limits ?? []);
-  if (limit) connected.push({ provider: "antigravity", limit });
+  // "unknown" alone does not say anyone is signed in, so it only keeps the
+  // place of a login seen before.
+  const antigravitySeen = useRef(false);
+  useEffect(() => {
+    if (account && account.state !== "unknown") antigravitySeen.current = account.state === "signed-in";
+  }, [account]);
+  if (antigravity && (account?.state === "signed-in" || antigravitySeen.current)) {
+    const limit = antigravityHairline(antigravity.limits);
+    connected.push({
+      provider: "antigravity",
+      state: limit
+        ? { kind: "limit", limit, stale: false, sentence: hairlineSentence("Antigravity", limit, nowMs) }
+        : wordState("retrying", "Antigravity: limits unavailable."),
+    });
+  }
   if (connected.length === 0 && !onOpenUsage && !openFrom) return null;
 
   return (
     <div
       ref={rootRef}
       className="usage-hairlines"
-      onPointerEnter={roster.want}
-      onFocus={roster.want}
       style={{ WebkitAppRegion: "no-drag" } as AppRegionStyle}
     >
       {connected.map((entry) => (
@@ -278,7 +317,6 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
           entry={entry}
           open={openFrom === entry.provider}
           onToggle={(rect) => {
-            roster.want();
             setAnchor(rect);
             setOpenFrom(rect ? entry.provider : null);
           }}
@@ -297,6 +335,7 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
           cli={roster.cli}
           forecast={forecast.report}
           forecastOn={forecastOn}
+          onRetry={() => load(true)}
           onAccounts={roster.setAccounts}
           onClose={closePanel}
           ownerRef={rootRef}

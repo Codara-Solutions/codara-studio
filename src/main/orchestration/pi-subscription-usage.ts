@@ -82,6 +82,9 @@ const DEFAULT_CACHE_TTL_MS = 60_000;
  * live read whenever an agent finishes a turn, which is the only time the
  * quota actually changes. */
 const ANTHROPIC_CACHE_TTL_MS = 5 * 60_000;
+/** A check that got no answer (no network as the computer wakes) says nothing
+ * about the quota, so it is not kept as long as a reading. */
+const UNANSWERED_CACHE_TTL_MS = 10_000;
 const DEFAULT_ANTHROPIC_BACKOFF_MS = 5 * 60_000;
 const MAX_RETRY_AFTER_MS = 24 * 60 * 60_000;
 const CLAUDE_CODE_USER_AGENT = "claude-code/2.1.0";
@@ -1021,9 +1024,13 @@ async function profileUsage(
         : detail === "fetch failed" || typeof cause === "string"
           ? `${providerLabel} usage could not be reached (network). The account is still connected; retry when online.`
           : `${providerLabel} usage could not be checked. Retry, then reconnect this account if it persists.`;
-    return profileProblem(profile, checkedAt, "error", message);
+    const problem = profileProblem(profile, checkedAt, "error", message);
+    unansweredChecks.add(problem);
+    return problem;
   }
 }
+
+const unansweredChecks = new WeakSet<PiUsageProfile>();
 
 const profileCache = new Map<string, { at: number; usage: PiUsageProfile }>();
 const profileInflight = new Map<string, Promise<PiUsageProfile>>();
@@ -1054,8 +1061,12 @@ function cacheEntryFresh(
   entry: { at: number; usage: PiUsageProfile },
 ): boolean {
   const now = Date.now();
+  const ttl = unansweredChecks.has(entry.usage) ? UNANSWERED_CACHE_TTL_MS : profileCacheTtlMs(provider);
+  // A throttled answer has served its purpose once the wait it named is over.
+  const retryAt = entry.usage.status === "error" ? anthropicBackoffUntil.get(entry.usage.profileId) : undefined;
+  if (retryAt !== undefined && retryAt <= now) return false;
   return (
-    now - entry.at < profileCacheTtlMs(provider) && !windowResetSince(entry.usage, entry.at, now)
+    now - entry.at < ttl && !windowResetSince(entry.usage, entry.at, now)
   );
 }
 

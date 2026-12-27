@@ -221,6 +221,8 @@ async function main() {
   let anthropicFetches = 0;
   let anthropicHeaders = null;
   let rateLimitAnthropic = false;
+  let retryAfter = "300";
+  let offline = false;
   let anthropicFiveHour = { utilization: 12, resets_at: "2026-08-01T00:00:00.000Z" };
   const realDateNow = Date.now;
   let syntheticNow = realDateNow();
@@ -230,10 +232,11 @@ async function main() {
     if (String(url).includes("api.anthropic.com")) {
       anthropicFetches += 1;
       anthropicHeaders = options.headers;
+      if (offline) throw new TypeError("fetch failed");
       if (rateLimitAnthropic) {
         return new Response('{"error":{"type":"rate_limit_error"}}', {
           status: 429,
-          headers: { "retry-after": "300" },
+          headers: { "retry-after": retryAfter },
         });
       }
       return {
@@ -392,8 +395,38 @@ async function main() {
     usage.inspectCachedPiSubscriptionUsageProfiles().length === 0,
   );
 
-  // A full window that resets inside the five-minute Claude TTL.
+  // A check that got no answer is retried within seconds; a throttled one
+  // waits exactly as long as Claude asked.
   rateLimitAnthropic = false;
+  offline = true;
+  await usage.inspectPiSubscriptionUsage(true);
+  offline = false;
+  const fetchesOffline = anthropicFetches;
+  await usage.inspectPiSubscriptionUsage(false);
+  check("an unanswered check is kept for a moment", anthropicFetches === fetchesOffline, `anthropicFetches=${anthropicFetches}`);
+  syntheticNow += 11_000;
+  const recovered = await usage.inspectPiSubscriptionUsage(false);
+  check(
+    "an unanswered check does not hide the limits for the whole Claude TTL",
+    anthropicFetches === fetchesOffline + 1 &&
+      recovered.profiles.find((entry) => entry.profileId === profiles[3].id).status === "ok",
+    `anthropicFetches=${anthropicFetches}`,
+  );
+  usage.invalidatePiSubscriptionUsageCache();
+  rateLimitAnthropic = true;
+  retryAfter = "60";
+  await usage.inspectPiSubscriptionUsage(true);
+  rateLimitAnthropic = false;
+  const fetchesThrottled = anthropicFetches;
+  syntheticNow += 59_000;
+  await usage.inspectPiSubscriptionUsage(false);
+  check("a throttled check waits as long as Claude asked", anthropicFetches === fetchesThrottled);
+  syntheticNow += 2_000;
+  await usage.inspectPiSubscriptionUsage(false);
+  check("a throttled check is read again once the wait is over", anthropicFetches === fetchesThrottled + 1);
+  usage.invalidatePiSubscriptionUsageCache();
+
+  // A full window that resets inside the five-minute Claude TTL.
   const claudeUsage = (overview) =>
     overview.profiles.find((entry) => entry.profileId === profiles[3].id);
   anthropicFiveHour = { utilization: 100, resets_at: new Date(syntheticNow + 60_000).toISOString() };
