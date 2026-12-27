@@ -231,11 +231,13 @@ test("the screen stays on only when asked, and only while the computer is held a
       "While Codara keeps this computer awake, the screen stays on and does not lock by itself. You can still lock it or close the lid.";
     await expect(screenSwitch).toHaveAttribute("aria-checked", "false");
     await expect(note).toHaveText(offNote);
+    const height = (await popover.boundingBox())?.height;
 
     await screenSwitch.focus();
     await page.keyboard.press("Space");
     await expect(screenSwitch).toHaveAttribute("aria-checked", "true");
-    await expect(note).toHaveText(onNote);
+    await expect(note).toHaveText("The screen stays on and unlocked.");
+    expect((await popover.boundingBox())?.height, "a click does not move the popover").toBe(height);
     await expect.poll(async () => (await probe(app!)).screen.active).toBe(true);
     await expect.poll(async () => (await savedPreferences(fixture.codaraHome)).keepAwakeScreenOn).toBe(true);
     expect((await probe(app)).blocker, "the awake hold is untouched").toMatchObject({ active: true, starts: 1, stops: 0 });
@@ -243,6 +245,7 @@ test("the screen stays on only when asked, and only while the computer is held a
     // Work ends: the screen is let go with the computer. Off holds neither.
     await simulate(app, {});
     await expect.poll(async () => (await probe(app!)).screen.active).toBe(false);
+    await expect(note).toHaveText(offNote);
     await expect(screenSwitch).toHaveAttribute("aria-checked", "true");
     await popover.getByRole("radio", { name: /^Off/ }).click();
     await simulate(app, { terminalAgents: 1 });
@@ -250,7 +253,7 @@ test("the screen stays on only when asked, and only while the computer is held a
     await popover.getByRole("radio", { name: /^Always/ }).click();
     await expect.poll(async () => (await probe(app!)).screen.active).toBe(true);
 
-    // Settings has the same switch and note.
+    // Settings has the same switch, with the note in full.
     await popover.getByRole("button", { name: "Settings", exact: true }).click();
     const sleep = await settingsSleep(page);
     const screenRow = page.getByRole("switch", { name: "Keep the screen on" });

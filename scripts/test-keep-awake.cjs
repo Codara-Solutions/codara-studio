@@ -319,6 +319,8 @@ async function main() {
     assert.doesNotMatch(on, /can still turn off/);
     assert.equal(shared.keepAwakeDisplayNote(screen({ active: false })), on, "the condition covers a wait for work");
     assert.equal(shared.keepAwakeDisplayNote(screen({ active: false, error: "Refused." })), off, "a refused hold claims nothing");
+    assert.equal(shared.keepAwakeScreenNow(screen()), "The screen stays on and unlocked.");
+    assert.equal(shared.keepAwakeScreenNow(screen({ active: false })), off, "nothing is held while nothing works");
     assert.equal(shared.keepAwakeScreenHint(screen({ active: false, error: "Refused." })), "Refused.");
     assert.equal(shared.keepAwakeScreenHint(screen()), shared.KEEP_AWAKE_SCREEN_HINT);
   });

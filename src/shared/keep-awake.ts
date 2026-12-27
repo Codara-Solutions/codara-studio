@@ -193,6 +193,14 @@ export function keepAwakeDisplayNote(screen: KeepAwakeScreenStatus | null | unde
   return screen?.enabled && !screen.error ? KEEP_AWAKE_SCREEN_ON_NOTE : KEEP_AWAKE_DISPLAY_NOTE;
 }
 
+/**
+ * The popover's one-line version, about right now. It must fit one line like
+ * the note it replaces, or the popover moves under the pointer on a click.
+ */
+export function keepAwakeScreenNow(screen: KeepAwakeScreenStatus): string {
+  return screen.active ? "The screen stays on and unlocked." : KEEP_AWAKE_DISPLAY_NOTE;
+}
+
 export const KEEP_AWAKE_SCREEN_HINT = "Only while Codara keeps this computer awake. Uses more power.";
 
 /** The screen row's hint for this status: the failure first, when there is one. */

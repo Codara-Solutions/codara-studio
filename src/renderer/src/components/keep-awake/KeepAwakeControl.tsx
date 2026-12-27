@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   KEEP_AWAKE_MODE_OPTIONS,
-  keepAwakeDisplayNote,
   keepAwakeIndicatorLabel,
   keepAwakeLidHint,
   keepAwakeScreenHint,
+  keepAwakeScreenNow,
   keepAwakeSummary,
   type KeepAwakeMode,
   type KeepAwakeStatus,
@@ -223,7 +223,7 @@ function KeepAwakePopover({
         </PopoverSwitch>
       ) : null}
       <div className="keep-awake-popover__foot">
-        <span className="keep-awake-popover__note">{keepAwakeDisplayNote(status.screen)}</span>
+        <span className="keep-awake-popover__note">{keepAwakeScreenNow(status.screen)}</span>
         <button
           type="button"
           className="keep-awake-popover__link"
