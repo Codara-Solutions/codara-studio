@@ -10,6 +10,7 @@ import {
   SETTINGS_MENU_Z,
 } from "./AccountCardPrimitives";
 import AccountCard, {
+  accountCardNeedsUser,
   type AccountCardActions,
   type AccountCardView,
 } from "./AccountCard";
@@ -254,6 +255,7 @@ export function AccountAddPicker({
         >
           <input
             autoFocus
+            data-menu-autofocus=""
             aria-label={`Name for the new ${selectedFamily?.displayName} account`}
             className="spark-input"
             maxLength={80}
@@ -438,7 +440,8 @@ export default function AccountCards({
   const supportsPi = !/Win/i.test(navigator.platform);
   const tabs: { runtime: BrandRuntime; name: string; anchor: string; count: number; issue: boolean }[] =
     providers.map(({ descriptor, cards, cliError }) => ({
-      runtime: descriptor.runtime, name: descriptor.cliLabel, anchor: descriptor.label, count: cards.length, issue: cliError,
+      runtime: descriptor.runtime, name: descriptor.cliLabel, anchor: descriptor.label, count: cards.length,
+      issue: cliError || cards.some((card) => accountCardNeedsUser(card, descriptor)),
     }));
   tabs.push({
     runtime: "antigravity", name: "Antigravity", anchor: "Antigravity account",
@@ -450,6 +453,8 @@ export default function AccountCards({
   const [chosen, setChosen] = useState<BrandRuntime>();
   const linked = tabs.find((tab) => tab.anchor === anchor)?.runtime;
   const selected = linked ?? chosen ?? tabs.find((tab) => tab.count)?.runtime
+    // Connected without a profile yet: a Pi sign-in is still running.
+    ?? (agy.piConnected ? "pi" : undefined)
     ?? providers.find((view) => view.systemOffer)?.descriptor.runtime
     ?? tabs.find((tab) => tab.issue)?.runtime ?? tabs[0].runtime;
   // Pin the initial tab while a refresh, a switch or a delayed Google read
@@ -493,7 +498,7 @@ export default function AccountCards({
         {!first && current && <AccountProviderGroup key={current.descriptor.provider} view={current} actions={actions} />}
         {(first || selected === "antigravity") && <AntigravityAccountGroup view={google} first={first} />}
         {supportsPi && <PiGoogle request={agy.piSetup} onConnected={agy.setPiConnected} onCount={agy.setPiCount}
-          visible={first || selected === "pi"} onReadFailed={agy.setPiReadFailed} onBack={first ? agy.closePi : undefined} />}
+          visible={first || selected === "pi"} onReadFailed={agy.setPiReadFailed} first={first} onClose={agy.closePi} />}
       </div>
       {!first && <div className="st-acct-toolbar">
         {switching}

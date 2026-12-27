@@ -4,13 +4,15 @@ import { ActionButton, ActiveBadge } from "../AccountCardPrimitives";
 import { usePreferences } from "../../preferences/usePreferences";
 import { InlineMessage, SettingRow, SettingsSection } from "./SettingsPrimitives";
 
-export function PiGoogle({ request, onConnected, onReadFailed, onCount, onBack, visible }: {
+export function PiGoogle({ request, onConnected, onReadFailed, onCount, onClose, first, visible }: {
   visible: boolean;
   onCount: (count: number) => void;
   request: number;
   onConnected: (connected: boolean) => void;
   onReadFailed: (failed: boolean) => void;
-  onBack?: () => void;
+  onClose: () => void;
+  /** Shown inside the first-account list, which needs a way back. */
+  first: boolean;
 }) {
   const { preferences, setPreference, hydrated } = usePreferences();
   const [removeId, setRemoveId] = useState<string>();
@@ -38,6 +40,7 @@ export function PiGoogle({ request, onConnected, onReadFailed, onCount, onBack, 
       if (action.kind === "login") {
         setLabel("");
         setAdding(false);
+        onClose();
         setNotice(preferences.piSessionProfileId ? "Saved the Google profile." : "Connected. Reopen Pi to see Gemini in /model.");
       }
       if (action.kind === "remove") setNotice("Removed the Pi profile from this computer.");
@@ -66,7 +69,7 @@ export function PiGoogle({ request, onConnected, onReadFailed, onCount, onBack, 
   const close = () => {
     setAdding(false);
     setLabel("");
-    onBack?.();
+    onClose();
   };
   const open = () => {
     setNotice("");
@@ -85,7 +88,7 @@ export function PiGoogle({ request, onConnected, onReadFailed, onCount, onBack, 
 
   // Keep the profile read mounted so an existing Pi login is never hidden.
   if (!visible) return null;
-  if (onBack && !request && !adding && !signingIn) return null;
+  if (first && !request && !adding && !signingIn) return null;
   return (
     <div ref={section} tabIndex={-1} className="st-pi-google" data-setting-anchor="Add account">
       <SettingsSection
@@ -149,7 +152,7 @@ export function PiGoogle({ request, onConnected, onReadFailed, onCount, onBack, 
           <ActionButton quiet disabled={disabled} onClick={() => void run({ kind: "use", id: null })}>Use Pi’s own login</ActionButton>
         </div>}
       </SettingsSection>
-      {onBack && !signingIn && (!state?.available || !adding) && <ActionButton onClick={close}>Back</ActionButton>}
+      {first && !signingIn && (!state?.available || !adding) && <ActionButton onClick={close}>Back</ActionButton>}
     </div>
   );
 }

@@ -29,15 +29,15 @@ async function main() {
         window.pi = {};
         const overview = { runtimeInstalled: true, runtimeSource: "user", profiles: [], connections: [] };
         const spark = {
-          preferences: stub({ load: async () => ({}) }),
-          piSubscriptions: stub({ status: async () => overview }),
+          preferences: stub({ load: async () => ({ keybindings: {} }) }),
+          piSubscriptions: stub({ status: async () => window.overview ?? overview }),
           nativeCliAccounts: stub({ inspect: async () => window.inspect ?? { runtimes: [] } }),
           antigravity: stub({ account: async () => ({ state: await window.agy, quotas: [] }) }),
           servers: stub({ launchArgs: stub({}) }),
           piProviders: stub({ google: async ({ kind }) => {
             const error = await window.pi[kind];
             if (error === "throw") throw Error("ipc");
-            return { available: window.pi.available ?? true, profiles: window.pi.profiles ?? [], error };
+            return { available: window.pi.available ?? true, profiles: window.pi.profiles ?? [], signingIn: window.pi.signingIn, error };
           } }),
         };
         window.spark = new Proxy(spark, { get: (target, key) => target[key] ??= stub({}) });
@@ -104,8 +104,9 @@ async function main() {
     await pauseRead("agy");
     await expect(loading).toBeVisible();
     await tab(/Codex/).click();
-    await add.click();
+    await add.press("Enter");
     const account = page.getByPlaceholder("Account name (optional)");
+    await expect(account).toBeFocused();
     await account.fill("Work");
     await page.evaluate(() => window.answer("signed-out"));
     await expect(tab(/Codex/)).toHaveAttribute("aria-selected", "true");
@@ -171,6 +172,57 @@ async function main() {
     await page.getByRole("button", { name: "Sign in with Google", exact: true }).click();
     await expect(page.getByRole("alert")).toContainText("Google sign-in failed.");
     await expect(add).toHaveCount(0);
+
+    // A sign-in left running when Settings closed keeps its Cancel in view.
+    await open("signed-out", { signingIn: true });
+    await expect(tab(/^Pi,/)).toHaveAttribute("aria-selected", "true");
+    await expect(pi.getByRole("button", { name: "Cancel" })).toBeVisible();
+
+    // A Pi form closed on the full page, by Cancel or by signing in, does not
+    // replace the agent list once the last account is gone.
+    for (const finish of ["cancel", "sign in"]) {
+      await open("signed-in", {});
+      await google.getByRole("button", { name: "Add Google account" }).click();
+      await google.getByRole("button", { name: /Google AI Ultra/ }).click();
+      if (finish === "cancel") await pi.getByRole("button", { name: "Cancel" }).click();
+      else {
+        await pi.getByPlaceholder("Work or Personal").fill("Work");
+        await page.evaluate(() => { window.pi.profiles = [{ id: "p", label: "Work" }]; });
+        await pi.getByRole("button", { name: "Sign in with Google" }).click();
+        await expect(pi.getByText("Work", { exact: true })).toBeVisible();
+        await page.evaluate(() => { window.pi.profiles = []; });
+        await pi.getByRole("button", { name: "Remove", exact: true }).click();
+        await pi.getByRole("button", { name: "Remove profile" }).click();
+      }
+      await page.evaluate(() => { window.agy = "signed-out"; });
+      await tab(/Antigravity/).click();
+      await google.getByRole("button", { name: "Refresh", exact: true }).click();
+      await expect(list).toBeVisible();
+    }
+
+    // A search waits for a slow Google read instead of expiring before it.
+    await pauseRead("agy");
+    await page.getByRole("navigation").getByRole("button", { name: "General", exact: true }).click();
+    const search = page.getByRole("combobox", { name: "Search settings" });
+    await search.fill("OpenAI accounts");
+    await search.press("Enter");
+    await expect(loading).toBeVisible();
+    await expect(tab(/Codex/)).toBeFocused();
+
+    // A healthy first tab must not hide an account that needs the user.
+    await page.evaluate(() => {
+      const profile = (id, provider, state) => ({ id, provider, label: id, cliProfileId: "cli-" + id,
+        connected: true, isDefault: true, terminal: { connected: true }, ...state });
+      window.overview = { runtimeInstalled: true, runtimeSource: "user", connections: [], profiles: [
+        profile("fine", "anthropic", { canRefresh: true }),
+        profile("lapsed", "openai-codex", { expired: true, canRefresh: false }),
+      ] };
+    });
+    await open("signed-out", {});
+    await expect(tab(/Claude/)).toHaveAttribute("aria-selected", "true");
+    await expect(tab(/Claude/)).toHaveAccessibleName("Claude Code, 1 account");
+    await expect(tab(/Codex/)).toHaveAccessibleName("Codex, 1 account, check account status");
+    await page.evaluate(() => { window.overview = undefined; });
 
     // Accounts still loading: the other settings stay reachable.
     await page.evaluate(() => { window.inspect = new Promise(() => {}); });

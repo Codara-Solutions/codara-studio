@@ -45,7 +45,7 @@ const card = (cora) => ({
 });
 
 async function main() {
-  const { accountCardState, accountCardReady } = await loadCard();
+  const { accountCardState, accountCardReady, accountCardNeedsUser } = await loadCard();
 
   assert.equal(accountCardState(card({})), "signed-in");
   assert.equal(accountCardReady(card({})), true);
@@ -57,6 +57,23 @@ async function main() {
   const system = { ...refused, builtIn: true };
   assert.equal(accountCardState(system), "system", "a System row keeps its own state");
   assert.equal(accountCardReady(system), true, "its terminal login still works");
+
+  // The provider tab carries the same problem the hidden row would show.
+  const needsUser = (view) => accountCardNeedsUser(view, { cliLabel: "Codex" });
+  const cliOnly = { ...card({}), coraProfileId: undefined, cora: undefined };
+  for (const [name, view, expected] of [
+    ["healthy", card({}), false],
+    ["renewing", card({ expired: true }), false],
+    ["expired", card({ expired: true, canRefresh: false }), true],
+    ["refused", refused, true],
+    ["failed", card({ error: "Couldn't refresh." }), true],
+    ["healthy System", { ...card({}), builtIn: true }, false],
+    ["System without Studio", { ...card({ connected: false, held: false }), builtIn: true }, false],
+    ["System with expired Studio sign-in", system, true],
+    ["signed-out System", { ...card({}), builtIn: true, terminal: { connected: false } }, true],
+    ["terminal only", cliOnly, false],
+    ["signed-out terminal only", { ...cliOnly, terminal: { connected: false } }, true],
+  ]) assert.equal(needsUser(view), expected, name);
 
   console.log("account-card-rejected: ok");
 }

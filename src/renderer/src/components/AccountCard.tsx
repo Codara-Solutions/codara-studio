@@ -220,6 +220,17 @@ function systemCoraState(card: AccountCardView): ConnectionState {
   return { ok: false, text: "Studio isn't connected." };
 }
 
+/** The row shows a problem only the user can fix, so its tab must say so too. */
+export function accountCardNeedsUser(
+  card: AccountCardView,
+  descriptor: AccountProviderDescriptor,
+): boolean {
+  const state = accountCardState(card);
+  if (connectionState(card, state, descriptor).danger) return true;
+  if (state === "system") return !terminalUsable(card) || Boolean(systemCoraState(card).danger);
+  return state === "terminal-only" && !card.terminal?.connected;
+}
+
 function primaryAction(
   card: AccountCardView,
   state: AccountCardState,

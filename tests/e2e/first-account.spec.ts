@@ -3,6 +3,7 @@ import { _electron as electron } from "playwright";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 test("a first account has one chooser, with search and sign-in still reachable", async ({}, testInfo) => {
   test.setTimeout(60_000);
@@ -74,7 +75,7 @@ test("a first account has one chooser, with search and sign-in still reachable",
     const advanced = dialog.getByText("Other providers and settings", { exact: true });
     const pi = dialog.getByRole("button", { name: "Pi session account" });
     await expect(pi).toBeHidden();
-    await dialog.screenshot({ path: testInfo.outputPath("first.png") });
+    await takeScreenshot(dialog, { path: testInfo.outputPath("first.png") });
     await advanced.click();
     await expect(pi).toBeVisible();
     await advanced.click();
@@ -91,7 +92,7 @@ test("a first account has one chooser, with search and sign-in still reachable",
     const input = dialog.getByRole("textbox", { name: "Name for the new Codex account" });
     await expect(input).toBeFocused();
     await expect(list).toBeHidden();
-    await dialog.screenshot({ path: testInfo.outputPath("sign-in.png") });
+    await takeScreenshot(dialog, { path: testInfo.outputPath("sign-in.png") });
     await input.press("Escape");
     await expect(codex).toBeFocused();
     await page.keyboard.press("ArrowDown");
@@ -130,10 +131,10 @@ test("a first account has one chooser, with search and sign-in still reachable",
     await expect(selected).toBeFocused();
     await dialog.getByRole("button", { name: "Add an account" }).click();
     const picker = page.getByRole("dialog", { name: "Add an account" });
-    await expect(picker.getByRole("textbox", { name: /Codex/ })).toBeVisible();
+    await expect(picker.getByRole("textbox", { name: /Codex/ })).toBeFocused();
     await picker.getByRole("button", { name: "Back" }).click();
     await expect(picker.getByRole("option", { name: /Codex.*ChatGPT/ })).toBeVisible();
-    await page.screenshot({ path: testInfo.outputPath("returning.png") });
+    await takeScreenshot(page, { path: testInfo.outputPath("returning.png") });
   } finally {
     await app.close().catch(() => undefined);
     await rm(root, { recursive: true, force: true });

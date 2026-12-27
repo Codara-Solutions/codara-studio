@@ -331,7 +331,8 @@ export default function SettingsDialog({
     };
     const find = () => {
       tries += 1;
-      const giveUp = tries >= 60;
+      // Accounts can wait on a slow CLI for longer than the usual retries.
+      const giveUp = tries >= 60 && !contentRef.current?.querySelector("[data-accounts-loading]");
       const target =
         lookup(pendingTarget.anchor) ??
         (giveUp ? pendingTarget.fallbacks.map(lookup).find(Boolean) : undefined);
@@ -2699,7 +2700,7 @@ export function AccountsSettings({ guided = false, onBusyChange, children, ancho
         )}
         {needsRuntime && <div data-setting-anchor="Pi runtime">{installer}</div>}
         {!accountsReady ? (
-          <div className="st-loading">Loading accounts…</div>
+          <div className="st-loading" data-accounts-loading="">Loading accounts…</div>
         ) : null}
         {/* PiGoogle owns the profile read, so it must mount during discovery. */}
         <AccountCards providers={providerViews} actions={accountActions} first={first || !accountsReady}
