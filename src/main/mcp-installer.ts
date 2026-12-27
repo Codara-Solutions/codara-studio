@@ -43,7 +43,7 @@ import type {
 
 import { resolveBinary } from "./binary-resolver";
 import { resolveBundledResourcePath } from "./bundled-resources";
-import { withConfigFileLock, writeConfigFileAtomic } from "./config-file-io";
+import { parseJsonConfig, withConfigFileLock, writeConfigFileAtomic } from "./config-file-io";
 import { writeFileAtomic } from "./fs-atomic";
 import { resolveCodexHomePaths } from "./orchestration/codex-home";
 import { claudeConfigDir, claudeUserConfigFile } from "./orchestration/claude-paths";
@@ -471,10 +471,11 @@ async function installForClaudeLocked(
     parsed = {};
   }
 
-  const servers =
-    parsed.mcpServers && typeof parsed.mcpServers === "object" && !Array.isArray(parsed.mcpServers)
-      ? (parsed.mcpServers as Record<string, unknown>)
-      : {};
+  const existingMap = parsed.mcpServers;
+  if (existingMap !== undefined && (!existingMap || typeof existingMap !== "object" || Array.isArray(existingMap))) {
+    return unchanged("parse-error", "~/.claude.json mcpServers is not a JSON object.");
+  }
+  const servers = (existingMap ?? {}) as Record<string, unknown>;
 
   if (options?.repairOnly && !isSparkManaged(servers[SERVER_NAME])) return unchanged("not-managed");
 
@@ -1114,7 +1115,8 @@ function antigravityStatus(available: boolean): SparkBuiltinRuntimeStatus {
   const configPath = antigravityConfigPath();
   if (!available) return { state: "unavailable", configPath };
   try {
-    const server = JSON.parse(readFileSync(configPath, "utf8")).mcpServers?.[SERVER_NAME];
+    const config: { mcpServers?: Record<string, { disabled?: boolean }> } = parseJsonConfig(readFileSync(configPath, "utf8"));
+    const server = config.mcpServers?.[SERVER_NAME];
     if (server && !isSparkManaged(server)) return { state: "user-managed", configPath };
     return { state: server && !server.disabled ? "installed" : "available", configPath };
   } catch (error) {
@@ -1239,6 +1241,7 @@ async function uninstallManagedClaudeServerLocked(serverName: string): Promise<S
   } catch (err) {
     return { ok: false, error: `Could not read ~/.claude.json: ${(err as Error).message}` };
   }
+  if (!raw.trim()) return { ok: true };
   let parsed: Record<string, unknown>;
   try {
     const value = JSON.parse(raw) as unknown;

@@ -27,6 +27,8 @@ export interface RemoteTerminalLeaseDescriptor {
   /** Studio terminals are borrowed: closing the phone view never kills them. */
   origin?: "phone" | "studio";
   closeable?: boolean;
+  /** Studio terminals only: `terminal.closeDesktop` can close the pane itself. */
+  desktopCloseable?: boolean;
 }
 
 export interface RemoteTerminalReplayChunk {
@@ -49,6 +51,9 @@ export interface RemoteTerminalLeaseSubscriber {
   }): void;
   onExit(event: { terminalId: string; sequence: number }): void;
 }
+
+/** The reason names the state of the agent a close would stop; force stops it. */
+export type RemoteDesktopCloseResult = { closed: true } | { closed: false; reason: "working" | "waiting" };
 
 export interface RemoteTerminalLeaseStore {
   createInteractive(
@@ -96,6 +101,13 @@ export interface RemoteTerminalLeaseStore {
     attachmentId: string,
     requestId: string,
   ): void;
+  /** Close the desktop pane behind a Studio terminal, for an attached subscriber only. */
+  closeDesktop?(
+    terminalId: string,
+    subscriberId: string,
+    attachmentId: string,
+    force: boolean,
+  ): Promise<RemoteDesktopCloseResult>;
   revokeOwner(ownerKey: string): void;
   shutdown(): void;
 }

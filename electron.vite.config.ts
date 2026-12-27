@@ -9,6 +9,22 @@ import packageJson from "./package.json";
 import { applyStudioCsp } from "./src/main/studio-csp";
 import { asciiRegexpPlugin, escapeScriptRegexpsToAscii } from "./scripts/build/ascii-regexp";
 
+// Electron always uses WOFF2. Fontsource also references a second copy for
+// legacy browsers, which Vite would otherwise include in every installer.
+function studioFonts(): Plugin {
+  return {
+    name: "studio-fonts",
+    enforce: "pre",
+    transform(css, id) {
+      if (!/\/@fontsource\/(?:inter|jetbrains-mono)\/\d+\.css$/.test(id)) return;
+      return css.replace(
+        /url\((\.\/files\/[\w-]+)\.woff2\) format\('woff2'\), url\(\1\.woff\) format\('woff'\)/g,
+        "url($1.woff2) format('woff2')",
+      );
+    },
+  };
+}
+
 function developmentVersion(): string {
   try {
     const description = execFileSync(
@@ -165,7 +181,7 @@ export default defineConfig(({ command }) => ({
         command === "serve" ? developmentVersion() : packageJson.version,
       ),
     },
-    plugins: [react(), studioCspPlugin(), asciiRegexpPlugin("module")],
+    plugins: [react(), studioFonts(), studioCspPlugin(), asciiRegexpPlugin("module")],
     resolve: {
       alias: {
         "@shared": resolve(__dirname, "src/shared"),

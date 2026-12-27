@@ -11,12 +11,12 @@ import type {
 } from "@shared/types";
 import {
   CLI_LABEL,
-  CLI_RUNTIMES,
   cliName,
   RUNTIME_COLUMNS,
   RUNTIME_LABEL,
   cliState,
   groupItems,
+  missingHolders,
   summarizeSync,
   syncCount,
   type CliRuntime,
@@ -85,13 +85,16 @@ export type ImportState =
 // column but the first is a fixed width so the two grids resolve identically:
 // an `auto` actions column would size to each row's own buttons and the
 // "table" would stop lining up the moment one row armed its remove confirm.
-const CLI_COLUMNS = CLI_RUNTIMES.map((runtime) => RUNTIME_LABEL[runtime]);
-export const MCP_GRID = `minmax(0, 1fr) repeat(${CLI_COLUMNS.length}, 76px) 32px`;
+export function runtimeGrid(columns: readonly CliRuntime[]): string {
+  return ["minmax(0, 1fr)", ...columns.map(() => "76px"), "32px"].join(" ");
+}
 
 export interface McpSectionProps {
   loading: boolean;
   loadError: string | null;
   onRetry: () => void;
+  // The agents that get a column, or null until the installed ones are known.
+  columns: readonly CliRuntime[] | null;
   groups: NameGroup[];
   totalGroups: number;
   filteredTotal: number;
@@ -144,7 +147,15 @@ export default function McpSection(props: McpSectionProps) {
   const visibleBuiltins = (builtins ?? []).filter(
     (builtin) => !query || `${builtin.name} ${builtin.summary} codara studio tools`.toLowerCase().includes(query),
   );
-  const builtinPending = builtins === null && builtinsError === null && !query;
+  const columns = props.columns ?? [];
+  const columnsPending = props.columns === null;
+  const builtinPending = (columnsPending || builtins === null) && builtinsError === null && !query;
+  const legend = [
+    columns.includes("pi") ? "Pi loads these servers in sessions started from Studio." : "",
+    columns.includes("antigravity")
+      ? "Changes to Antigravity apply to all its sessions, including those outside Studio."
+      : "",
+  ].filter(Boolean).join(" ");
   return (
     <section style={sectionStyle}>
       <SectionHead
@@ -196,15 +207,16 @@ export default function McpSection(props: McpSectionProps) {
 
       <div className="agent-capability-list" style={listStyle}>
         <TableHeader
-          template={MCP_GRID}
+          template={runtimeGrid(columns)}
           variant="runtimes"
-          labels={["Server", ...CLI_COLUMNS, ""]}
+          labels={["Server", ...columns.map((runtime) => RUNTIME_LABEL[runtime]), ""]}
         />
-        {builtinPending ? <BuiltinRowPlaceholder /> : null}
+        {builtinPending ? <BuiltinRowPlaceholder columns={columns} /> : null}
         {builtinsError ? <ErrorRow text={`Could not read the built-in server: ${builtinsError}`} onRetry={props.onRetryBuiltins} /> : null}
-        {visibleBuiltins.map((builtin) => (
+        {columnsPending ? null : visibleBuiltins.map((builtin) => (
           <BuiltinRow
             key={builtin.id}
+            columns={columns}
             builtin={builtin}
             busy={props.busy}
             onInstall={props.onInstallBuiltin}
@@ -213,13 +225,14 @@ export default function McpSection(props: McpSectionProps) {
         ))}
         {loadError ? (
           <ErrorRow text={`Could not read your MCP configs: ${loadError}`} onRetry={props.onRetry} />
-        ) : loading ? (
+        ) : loading || columnsPending ? (
           <LoadingRows label="Reading your CLI configs" />
         ) : (
           <>
             {groups.map((group) => (
               <McpRow
                 key={group.sessionKey}
+                columns={columns}
                 group={group}
                 userTargets={userTargets}
                 busy={props.busy}
@@ -262,10 +275,7 @@ export default function McpSection(props: McpSectionProps) {
           </>
         )}
       </div>
-      <p style={legendStyle}>
-        Pi loads these servers in sessions started from Studio. Changes to Antigravity apply to all its sessions,
-        including those outside Studio.
-      </p>
+      {legend ? <p style={legendStyle}>{legend}</p> : null}
     </section>
   );
 }
@@ -410,6 +420,7 @@ export function shortPath(path: string): string {
 }
 
 function McpRow({
+  columns,
   group,
   userTargets,
   busy,
@@ -420,6 +431,7 @@ function McpRow({
   onTest,
   onDismissProbe,
 }: {
+  columns: readonly CliRuntime[];
   group: NameGroup;
   userTargets: ReadonlyMap<RuntimeColumn, AgentMcpTarget>;
   busy: ReadonlySet<string>;
@@ -435,7 +447,7 @@ function McpRow({
   const copies = groupItems(group);
   const definable = Boolean(summary);
   return (
-    <div className="agent-capability-row agent-capability-row--runtimes" style={mcpRowStyle}>
+    <div className="agent-capability-row agent-capability-row--runtimes" style={runtimeRowStyle(columns)}>
       <div style={{ minWidth: 0 }}>
         <div style={rowNameStyle} title={group.name}>
           {group.name}
@@ -459,10 +471,10 @@ function McpRow({
             {scopeLabel(group.any)} · {shortPath(group.any.path)}
             {copies.length > 1 ? ` · ${copies.length} copies` : ""}
           </span>
-          <EntryFlags group={group} />
+          <EntryFlags group={group} columns={columns} />
         </div>
       </div>
-      {CLI_RUNTIMES.map((runtime) => (
+      {columns.map((runtime) => (
         <CliCell
           key={runtime}
           group={group}
@@ -699,9 +711,11 @@ export function CliCell({
 }
 
 // The standing warnings about an entry: one only one runtime understands, one
-// Codara is not allowed to delete, copies that disagree with each other, and
-// one "Keep agents in your Chrome" turns off for the sessions Codara starts.
-export function EntryFlags({ group }: { group: NameGroup }) {
+// Codara is not allowed to delete, copies that disagree with each other,
+// one "Keep agents in your Chrome" turns off for the sessions Codara starts,
+// and one that only an agent missing from this computer holds.
+export function EntryFlags({ group, columns }: { group: NameGroup; columns: readonly CliRuntime[] }) {
+  const missing = missingHolders(group, columns).map((runtime) => RUNTIME_LABEL[runtime]).join(" and ");
   const isProtected = groupItems(group).some((item) => !item.canDelete);
   const offInCodara = groupItems(group).find((item) => item.offInCodara)?.offInCodara;
   return (
@@ -709,6 +723,15 @@ export function EntryFlags({ group }: { group: NameGroup }) {
       {offInCodara ? (
         <span className="spark-badge" style={badgeStyle} title={offInCodara}>
           Off in Codara
+        </span>
+      ) : null}
+      {missing ? (
+        <span
+          className="spark-badge is-warn"
+          style={badgeStyle}
+          title={`Only ${missing} has ${group.name}, and ${missing} was not found on this computer. You can still copy it to another agent or remove it.`}
+        >
+          {missing} not installed
         </span>
       ) : null}
       {!group.any.syncable ? (
@@ -855,18 +878,20 @@ function ScopedRemoveButton({
 }
 
 function BuiltinRow({
+  columns,
   builtin,
   busy,
   onInstall,
   onUninstall,
 }: {
+  columns: readonly CliRuntime[];
   builtin: SparkBuiltinMcpStatus;
   busy: ReadonlySet<string>;
   onInstall: (id: SparkBuiltinMcpId, runtime: SparkBuiltinRuntime) => void;
   onUninstall: (id: SparkBuiltinMcpId, runtime: SparkBuiltinRuntime) => void;
 }) {
   return (
-    <div className="agent-capability-row agent-capability-row--runtimes" style={mcpRowStyle}>
+    <div className="agent-capability-row agent-capability-row--runtimes" style={runtimeRowStyle(columns)}>
       <div style={{ minWidth: 0 }}>
         <div style={rowNameStyle} title="Codara Studio tools">
           Codara Studio tools
@@ -886,7 +911,7 @@ function BuiltinRow({
           </span>
         </div>
       </div>
-      {CLI_RUNTIMES.map((runtime) => (
+      {columns.map((runtime) => (
         <BuiltinCliCell
           key={runtime}
           runtime={runtime}
@@ -904,9 +929,9 @@ function BuiltinRow({
 
 // Holds the built-in row's place while its status is read, so the discovered
 // rows below do not jump down under the pointer when it arrives.
-function BuiltinRowPlaceholder() {
+function BuiltinRowPlaceholder({ columns }: { columns: readonly CliRuntime[] }) {
   return (
-    <div className="agent-capability-row agent-capability-row--runtimes" style={mcpRowStyle} aria-busy="true">
+    <div className="agent-capability-row agent-capability-row--runtimes" style={runtimeRowStyle(columns)} aria-busy="true">
       <div style={{ minWidth: 0 }}>
         <div style={rowNameStyle}>Codara Studio tools</div>
         <div style={rowMetaStyle}>
@@ -918,8 +943,8 @@ function BuiltinRowPlaceholder() {
           </span>
         </div>
       </div>
-      {CLI_COLUMNS.map((label) => (
-        <Cell key={label} label={label}>
+      {columns.map((runtime) => (
+        <Cell key={runtime} label={RUNTIME_LABEL[runtime]}>
           <span style={cellDashStyle} aria-hidden>
             ...
           </span>
@@ -992,11 +1017,9 @@ const legendStyle: React.CSSProperties = {
   lineHeight: 1.5,
 };
 
-const mcpRowStyle: React.CSSProperties = {
-  ...rowStyle,
-  gridTemplateColumns: MCP_GRID,
-  gap: 10,
-};
+export function runtimeRowStyle(columns: readonly CliRuntime[]): React.CSSProperties {
+  return { ...rowStyle, gridTemplateColumns: runtimeGrid(columns), gap: 10 };
+}
 
 const removeChoiceStyle: React.CSSProperties = {
   display: "grid",
