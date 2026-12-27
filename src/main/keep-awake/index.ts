@@ -10,6 +10,7 @@ import { E2E_BACKGROUND } from "../e2e-background";
 import { logMain } from "../file-log";
 import type { IpcHandle } from "../ipc";
 import { getPreferenceCached, loadPreferences, onPreferenceChange } from "../preferences-store";
+import { chatInPane } from "../chat-engine/studio-panes";
 import * as pty from "../pty-manager";
 import { subscribeAgentBoardChanged } from "../agent-board-signal";
 import { terminalAgentStateSnapshot } from "../terminal-agent-notify";
@@ -65,7 +66,9 @@ function readActivity(): KeepAwakeActivity {
   let terminalAgents = 0;
   if (working.length > 0) {
     const lastOutput = new Map(pty.resourceSnapshot().sessions.map((session) => [session.id, session.lastOutputAt]));
-    terminalAgents = countWorkingTerminalAgents(working, (paneId) => lastOutput.get(paneId) ?? null, Date.now());
+    const now = Date.now();
+    // Chat hears from the agent itself, so its silence hides no missed turn end.
+    terminalAgents = countWorkingTerminalAgents(working, (paneId) => chatInPane(paneId) ? now : lastOutput.get(paneId) ?? null, now);
   }
   const real = combineKeepAwakeActivity({
     terminalAgents,

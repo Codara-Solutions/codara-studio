@@ -7,6 +7,7 @@ import { anyAgentHibernation, policyIdleMs } from "@shared/agent-hibernation";
 import type { AgentSessionRuntime } from "@shared/agent-sessions";
 import type { ChatEngineApi } from "@shared/chat-engine";
 import type { ChatHandoffApi } from "@shared/chat-handoff";
+import { useChatDrafts } from "./useChatDrafts";
 import {
   decideResume, mergeSessionStart, relocateResumePointer, type ResumeProbe,
 } from "../components/Terminal/resume-policy";
@@ -99,6 +100,7 @@ export function useEngineChatPanes(input: Layouts & {
   }
   const engine = panes.current;
   provideEngineChatPanes(engine);
+  useChatDrafts();
 
   useEffect(() => {
     let stopped = false;
