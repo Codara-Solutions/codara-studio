@@ -17,8 +17,8 @@ export function harnessEfforts(harness: AutomationHarness): AgentEffortLevel[] {
 
 // Pi also accepts fuzzy and case-insensitive matches. A legacy bare ID may
 // only resolve to a single provider, with the original spelling intact.
-export function resolvePiModel(models: PiAutomationModel[], model: string): PiAutomationModel | undefined {
-  const requested = (m: PiAutomationModel) => model.includes("/") ? model : m.provider + "/" + model;
+export function resolvePiModel<T extends Pick<PiAutomationModel, "id" | "provider">>(models: T[], model: string): T | undefined {
+  const requested = (m: T) => model.includes("/") ? model : m.provider + "/" + model;
   const matches = models.filter((m) => m.id.toLowerCase() === requested(m).toLowerCase());
   return matches.length === 1 && matches[0].id === requested(matches[0]) ? matches[0] : undefined;
 }

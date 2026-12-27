@@ -18,6 +18,8 @@ import {
   type StudioTourFeature,
 } from "@shared/onboarding";
 import "./onboarding.css";
+import { usePreferences } from "../../preferences/usePreferences";
+import { ToggleRow } from "../settings/SettingsPrimitives";
 import { CodaraMark } from "../BrandMarks";
 import { OnboardingCoach } from "./OnboardingCoach";
 import ChromeConnectCard from "../chrome/ChromeConnectCard";
@@ -54,6 +56,8 @@ export default function OnboardingDialog({
   onCreateWorkspace,
   onExplore,
 }: Props) {
+  const { preferences, hydrated } = usePreferences();
+  const [savingFeedback, setSavingFeedback] = useState(false);
   const [step, setStep] = useState<OnboardingStep>(progress.step);
   const [snapshot, setSnapshot] = useState<SetupSnapshot | null>(null);
   const [checking, setChecking] = useState(false);
@@ -74,7 +78,19 @@ export default function OnboardingDialog({
   const installRef = useRef<HTMLDivElement>(null);
   const index = ONBOARDING_STEPS.indexOf(step);
   const currentFeature = STUDIO_TOUR[feature];
-  const busy = saving || accountBusy || pickingWorkspace;
+  const busy = saving || savingFeedback || accountBusy || pickingWorkspace;
+
+  async function setAutomaticReports(enabled: boolean) {
+    setSavingFeedback(true);
+    setError(null);
+    try {
+      await window.spark.preferences.set("autoReportStudioIssues", enabled);
+    } catch {
+      setError("Could not save your choice. Try again in Settings > Privacy.");
+    } finally {
+      setSavingFeedback(false);
+    }
+  }
 
   const check = useCallback(async () => {
     if (!window.spark.onboarding) {
@@ -387,6 +403,15 @@ export default function OnboardingDialog({
                   help you set things up, connect an account, and try the parts
                   of Studio you will use every day.
                 </p>
+                <div className="onboarding-feedback">
+                  <ToggleRow
+                    title="Automatically report Studio issues"
+                    desc="Let your agents tell Codara about bugs and confusing steps. They send the issue type, a filtered description, Studio version and OS. No transcripts, files or installation ID. Change this anytime in Settings > Privacy."
+                    checked={preferences.autoReportStudioIssues === true}
+                    disabled={!hydrated || busy}
+                    onChange={(enabled) => void setAutomaticReports(enabled)}
+                  />
+                </div>
                 <div className="onboarding-welcome-grid">
                   {[
                     [

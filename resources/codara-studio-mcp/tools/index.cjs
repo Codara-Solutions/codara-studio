@@ -103,14 +103,7 @@ function buildRegistry(dir = __dirname) {
       if (entry.rpc !== undefined && (typeof entry.rpc !== "string" || !/^[a-z_]+\.[a-z_.]+$/.test(entry.rpc))) {
         fail(mod.file, `${name} has a bad rpc ${JSON.stringify(entry.rpc)}`);
       }
-      if (entry.hidden) {
-        hiddenToRpc[name] = entry.rpc;
-        continue;
-      }
-      if (typeof entry.description !== "string" || !entry.inputSchema) fail(mod.file, `${name} needs a description and an inputSchema`);
-      for (const [hint, set] of Object.entries(annotations)) {
-        if (entry.annotations && entry.annotations[hint] === true) set.add(name);
-      }
+      // Older batch actions stay usable after their standalone tool becomes an alias.
       if (entry.step) {
         if (!name.startsWith(STEP_PREFIX) || !entry.rpc) fail(mod.file, `${name} cannot be a run step`);
         if (typeof entry.step.order !== "number") fail(mod.file, `${name} step needs a numeric order`);
@@ -121,6 +114,14 @@ function buildRegistry(dir = __dirname) {
           properties: entry.step.properties || {},
         });
         chars += name.length - STEP_PREFIX.length + 3 + JSON.stringify(entry.step.properties || {}).length;
+      }
+      if (entry.hidden) {
+        hiddenToRpc[name] = entry.rpc;
+        continue;
+      }
+      if (typeof entry.description !== "string" || !entry.inputSchema) fail(mod.file, `${name} needs a description and an inputSchema`);
+      for (const [hint, set] of Object.entries(annotations)) {
+        if (entry.annotations && entry.annotations[hint] === true) set.add(name);
       }
       if (name === RUN_TOOL) runEntry = entry;
       if (entry.rpc) toRpc[name] = entry.rpc;

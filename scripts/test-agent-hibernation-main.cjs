@@ -16,6 +16,7 @@ const path = require("node:path");
 const os = require("node:os");
 const fs = require("node:fs");
 const esbuild = require("esbuild");
+const { expect } = require("@playwright/test");
 
 const ROOT = path.resolve(__dirname, "..");
 const SHARED_DIR = path.join(ROOT, "src", "shared");
@@ -1959,6 +1960,7 @@ async function main() {
       ["c3", "claude"],
       ["x1", "codex"],
       ["g1", "grok"],
+      ["p1", "pi"],
     ];
     notify.syncTerminalNotifyPanes({
       workspaceId: "ws-box",
@@ -1966,6 +1968,20 @@ async function main() {
       panes: panes.map(([paneId, runtimeHint]) => ({ paneId, tabId: "tb", tabTitle: "T", excluded: false, runtimeHint })),
     });
     for (const [paneId] of panes) H.dims[paneId] = { cols: COLS, rows: ROWS };
+
+    keys("p1", "x", "\x7f");
+    const piBox = async (input, meter = "1.1%/128k (auto)") => {
+      out("p1", "\x1b[2J\x1b[10;1H" + [RULE, input, RULE, "~/project", meter].join("\r\n"));
+      await notify.prepareTerminalAgentComposer("p1", "chat");
+      return later(() => notify.terminalAgentHibernationEvidence("p1", "chat").composerOnScreen);
+    };
+    check("Pi Chat protects typed text", await piBox("pending" + CARET) === "text");
+    check("Pi Chat protects a multiline prompt", await piBox("line one\r\n" + CARET) === null);
+    check("Pi Chat requires the live footer", await piBox(CARET, "history") === null);
+    check("Pi Chat requires the caret", await piBox("") === null);
+    check("Pi Chat recognizes the empty prompt", await piBox(CARET) === "empty");
+    check("Pi Chat recognizes a TPS footer", await piBox(CARET, "137.5 TPS | 7.2k / 300k auto 2%") === "empty");
+    check("Pi Chat cannot relax hibernation", (await seen("p1")).ev.composerOnScreen === null);
 
     // A decision through main with the notifier's own evidence, the pane
     // quiet for 40 minutes.
@@ -2631,7 +2647,7 @@ async function main() {
     const r3Transcript = transcript("s-r3", cronDeleteLines(realNow() + 1_000, "cron-r3"));
     fs.utimesSync(r3Transcript, new Date(realNow() + 2_000), new Date(realNow() + 2_000));
     after.noteTerminalHookEvent("r3", "SessionStart", { session_id: "s-r3", source: "resume", transcript_path: r3Transcript }, iso(T + MIN));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await expect.poll(() => saved.has("r3"), { message: "replay the offline cron deletion" }).toBe(false);
     check("a cron deleted while Studio was closed is not held", held("r3") === null && judged("r3") !== "scheduled-work", held("r3"));
     check("and its saved copy is gone", !saved.has("r3"));
 

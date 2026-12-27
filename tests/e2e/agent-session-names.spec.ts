@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 // Session names in the rail's Agents list (DESIGN.md, "Session names in the
 // Agents list (2026-12)") against a throwaway Codara home. Main's per-pane
@@ -210,7 +211,7 @@ test("an awake session goes by its own name, and says what it asks or does", asy
       const box = await page.locator(".agent-inbox").boundingBox();
       if (box) {
         await page.waitForTimeout(250);
-        await page.screenshot({
+        await takeScreenshot(page, {
           path: join(SHOTS, "agents-session-names.png"),
           clip: { x: Math.max(0, box.x - 8), y: Math.max(0, box.y - 44), width: box.width + 16, height: Math.min(box.height, 420) + 52 },
         });

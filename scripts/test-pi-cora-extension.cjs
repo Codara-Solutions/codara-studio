@@ -170,11 +170,11 @@ for (const browserTool of [
   "codara_preview_close",
   "codara_preview_snapshot",
   "codara_preview_screenshot",
-  "codara_preview_mouse",
+  "codara_preview_click",
   "codara_preview_scroll",
   "codara_preview_hover",
   "codara_preview_drag",
-  "codara_preview_key",
+  "codara_preview_press_key",
   "codara_preview_upload",
   "codara_preview_console",
   "codara_preview_network",
@@ -624,10 +624,11 @@ const noInput = {};
 // must actually cover the terminal tools the roster offers.
 {
   const rosterNames = new Set(workerBridge.listTools().map((tool) => tool.name));
+  const { hiddenToRpc } = require("../resources/codara-studio-mcp/tools/index.cjs").toolRegistry();
   const fenced = policy.fencedToolNames({ CODARA_PI_WORKER_ACCESS: "readonly" });
   for (const name of fenced) {
     if (!name.startsWith("codara_")) continue;
-    assert.equal(rosterNames.has(name), true, `fenced bridge tool ${name} must exist in the worker roster`);
+    assert.ok(rosterNames.has(name) || Object.hasOwn(hiddenToRpc, name), `fenced bridge tool ${name} must exist as a tool or legacy alias`);
   }
   for (const name of rosterNames) {
     if (name.startsWith("codara_terminal_")) {

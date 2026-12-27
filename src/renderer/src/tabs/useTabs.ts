@@ -753,6 +753,7 @@ export function cleanupTransientTerminalState(node: PaneNode, rootCwd?: string):
       else delete node.agentOwner;
     }
     const session = validatedTerminalAgentSession(node.agentSession);
+    if (node.delegated !== true || !session) delete node.delegated;
     if (session) {
       node.agentSession = session;
       if (restoreAsleep && restoreAsleep.runtime === session.runtime && session.sessionId) {
@@ -902,6 +903,7 @@ export function stripTransientPaneState(node: PaneNode, keepAgentState = false):
       !("chatDraft" in node) &&
       !("origin" in node) &&
       !("openedBy" in node) &&
+      !("delegated" in node && !session) &&
       !("nativeClaudeProfileId" in node) &&
       !("bootResume" in node) &&
       !("hibernation" in node) &&
@@ -923,6 +925,7 @@ export function stripTransientPaneState(node: PaneNode, keepAgentState = false):
       ...rest
     } = node;
     delete rest.restoreAsleep;
+    if (!session) delete rest.delegated;
     if (!keepAgentState) {
       delete rest.scrollback;
       delete rest.agentSession;
@@ -1291,6 +1294,7 @@ export interface AgentTerminalTabOptions {
   origin?: TerminalLeafOrigin;
   // The caller's workspace when an agent opened this tab from another one.
   openedBy?: string;
+  delegated?: boolean;
   agentOwner?: TerminalAgentOwner;
   nativeClaudeProfileId?: string;
   nativeGrokProfileId?: string;
@@ -1329,6 +1333,7 @@ export function appendAgentTerminalToWorkspaceLayout(
     root: {
       ...leaf(paneId, options?.cwd, options?.autorun, options?.origin),
       ...(options?.openedBy ? { openedBy: options.openedBy } : {}),
+      ...(options?.delegated ? { delegated: true } : {}),
       ...(options?.agentOwner ? { agentOwner: options.agentOwner } : {}),
       ...(options?.nativeClaudeProfileId
         ? { nativeClaudeProfileId: options.nativeClaudeProfileId }
@@ -2512,6 +2517,7 @@ export function useTabs(
       const root = {
         ...leaf(paneId, options?.cwd, options?.autorun, options?.origin),
         ...(options?.openedBy ? { openedBy: options.openedBy } : {}),
+        ...(options?.delegated ? { delegated: true } : {}),
         ...(options?.agentOwner ? { agentOwner: options.agentOwner } : {}),
         ...(options?.nativeClaudeProfileId
           ? { nativeClaudeProfileId: options.nativeClaudeProfileId }

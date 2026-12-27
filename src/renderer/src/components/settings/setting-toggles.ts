@@ -45,6 +45,7 @@ export const PREFERENCE_TOGGLES = {
   agentWorktreesEnabled: defaultOn("agentWorktreesEnabled"),
   agentsMayRemoveUserWorktrees: defaultOff("agentsMayRemoveUserWorktrees"),
   askBeforeAgentFeedback: defaultOn("askBeforeAgentFeedback"),
+  autoReportStudioIssues: defaultOff("autoReportStudioIssues"),
   worktreeAutoRemoveMerged: defaultOn("worktreeAutoRemoveMerged"),
   closeTabsOnMiddleClick: defaultOff("closeTabsOnMiddleClick"),
   claudeSkipAccountPrompt: defaultOn("claudeSkipAccountPrompt"),

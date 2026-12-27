@@ -9,7 +9,8 @@ import { callerWorkspace } from "../preview-tools/workspace-status";
 import type { PreviewToolHost } from "../preview-tools/types";
 import { agentSendFeedback, FEEDBACK_ASK_TIMEOUT_MS } from "./agent";
 import { feedbackAsks } from "./asks";
-import { sendStudioFeedback } from "./service";
+import { feedbackStore, sendStudioFeedback } from "./service";
+import { reportStudioIssue } from "./issues";
 
 /** Who is asking, as a question card names them: never from tool JSON. */
 export async function feedbackCaller(
@@ -26,6 +27,14 @@ export async function feedbackCaller(
 }
 
 export function runAgentFeedbackSend(params: Record<string, unknown>, host: PreviewToolHost): Promise<Record<string, unknown>> {
+  if (params.area !== undefined || params.issue !== undefined || params.affected !== undefined || params.summary !== undefined) {
+    return reportStudioIssue(params, {
+      store: feedbackStore(),
+      enabled: async () => (await loadPreferences()).autoReportStudioIssues === true,
+      send: (message) => sendStudioFeedback({ kind: "other", message, contact: null }, "agent"),
+      signal: host.signal,
+    });
+  }
   return agentSendFeedback(params, {
     caller: () => feedbackCaller(params, host, "codara_feedback_send"),
     askFirst: async () => (await loadPreferences()).askBeforeAgentFeedback !== false,

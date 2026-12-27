@@ -2,6 +2,7 @@ import { expect, test, _electron as electron } from "@playwright/test";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 test("first-run setup guides installation, sign-in, a workspace, and the live studio", async () => {
   test.setTimeout(120_000);
@@ -135,7 +136,16 @@ test("first-run setup guides installation, sign-in, a workspace, and the live st
       "onboarding-preview",
     );
     await mkdir(screenshotDir, { recursive: true });
-    await page.screenshot({ path: join(screenshotDir, "welcome.png") });
+    const reporting = page.getByRole("switch", { name: "Automatically report Studio issues" });
+    await expect(reporting).toBeEnabled();
+    await expect(reporting).not.toBeChecked();
+    await takeScreenshot(page, { path: join(screenshotDir, "welcome.png") });
+    await page.getByRole("button", { name: "Let's get started" }).click();
+    expect(await page.evaluate(async () => (await window.spark.preferences.load()).autoReportStudioIssues)).toBe(false);
+    await page.getByRole("button", { name: "01 Welcome" }).click();
+    await reporting.click();
+    await expect(reporting).toBeChecked();
+    expect(JSON.parse(await readFile(join(userDataDir, "spark-preferences.json"), "utf8")).autoReportStudioIssues).toBe(true);
     await page.getByRole("button", { name: "Let's get started" }).click();
     await page.getByRole("button", { name: "Recheck tools" }).click();
     await expect(
@@ -149,7 +159,7 @@ test("first-run setup guides installation, sign-in, a workspace, and the live st
     await expect(
       page.getByText("Network unavailable. Try again.", { exact: true }),
     ).toBeVisible();
-    await page.screenshot({ path: join(screenshotDir, "tools.png") });
+    await takeScreenshot(page, { path: join(screenshotDir, "tools.png") });
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(
       page.getByRole("button", { name: "Sign in with ChatGPT" }),
@@ -158,7 +168,7 @@ test("first-run setup guides installation, sign-in, a workspace, and the live st
     await expect(
       page.getByText(/in your other terminals also uses the Active Claude account\. You can turn this off in Settings, Accounts\./),
     ).toBeVisible();
-    await page.screenshot({ path: join(screenshotDir, "accounts.png") });
+    await takeScreenshot(page, { path: join(screenshotDir, "accounts.png") });
     await page.getByRole("button", { name: "Sign in with ChatGPT" }).click();
     await expect(
       page.getByRole("button", { name: "Connect later" }),
@@ -187,7 +197,7 @@ test("first-run setup guides installation, sign-in, a workspace, and the live st
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(page.getByRole("button", { name: "Open Chat in Studio" })).toBeVisible();
     await expect(page.getByText(/Claude Code, Codex, Grok, Pi or Antigravity/)).toBeVisible();
-    await page.screenshot({ path: join(screenshotDir, "tour.png") });
+    await takeScreenshot(page, { path: join(screenshotDir, "tour.png") });
     await page.getByRole("button", { name: "Terminal", exact: true }).click();
     await page.getByRole("button", { name: "Open Terminal in Studio" }).click();
     await expect(
@@ -196,7 +206,7 @@ test("first-run setup guides installation, sign-in, a workspace, and the live st
     await expect(
       page.locator(".spark-terminal-pane:visible").first(),
     ).toBeVisible();
-    await page.screenshot({ path: join(screenshotDir, "live-tour.png") });
+    await takeScreenshot(page, { path: join(screenshotDir, "live-tour.png") });
     await page.getByRole("button", { name: "Back to guide" }).click();
     await page.getByRole("button", { name: "Finish later" }).click();
     await expect(page.locator(".onboarding-dialog")).toHaveCount(0);
@@ -218,13 +228,14 @@ test("first-run setup guides installation, sign-in, a workspace, and the live st
       page.getByRole("dialog", { name: "This is your studio." }),
     ).toBeVisible();
     await page.setViewportSize({ width: 800, height: 650 });
-    await page.screenshot({ path: join(screenshotDir, "tour-compact.png") });
+    await takeScreenshot(page, { path: join(screenshotDir, "tour-compact.png") });
     await page.getByRole("button", { name: /Your first idea/ }).click();
     await page.getByRole("button", { name: "Enter my studio" }).click();
     await expect(page.locator(".onboarding-dialog")).toHaveCount(0);
 
     await page.evaluate(() => window.dispatchEvent(new CustomEvent("spark:open-onboarding")));
     await page.getByRole("button", { name: "01 Welcome" }).click();
+    await expect(reporting).toBeChecked();
     await app.evaluate(({ ipcMain }) => ipcMain.removeHandler("onboarding:save"));
     await page.getByRole("button", { name: "Finish later" }).click();
     await expect(page.locator(".onboarding-dialog")).toHaveCount(0);

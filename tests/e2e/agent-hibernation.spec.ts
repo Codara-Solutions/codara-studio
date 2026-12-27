@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 // CI (ci-linux.yml) runs the tests tagged @ci: the quick ones that cover the
 // idle clock, unsent text and the memory a sleep gives back.
@@ -83,10 +84,16 @@ const pane = (page: Page, paneId = PANE_ID) => page.locator(`[data-terminal-pane
 const sleepingChip = (page: Page) => pane(page).locator('[data-testid="pane-sleeping-chip"]');
 const sleepingCard = (page: Page) => pane(page).getByTestId("pane-sleeping-card");
 
-async function expectAsleep(page: Page, logs: string[], first: Launch): Promise<void> {
-  await expect(sleepingChip(page), logs.join("\n")).toHaveAttribute("aria-label", "CLAUDE sleeping", {
-    timeout: SLEEP_TIMEOUT,
-  });
+async function expectAsleep(page: Page, logs: string[], first: Launch, view: "terminal" | "chat" = "terminal"): Promise<void> {
+  if (view === "chat") {
+    await expect(pane(page).locator(".pane-chat").getByTestId("pane-sleeping-card"), logs.join("\n"))
+      .toBeAttached({ timeout: SLEEP_TIMEOUT });
+    await expect(sleepingChip(page)).toHaveCount(0);
+  } else {
+    await expect(sleepingChip(page), logs.join("\n")).toHaveAttribute("aria-label", "CLAUDE sleeping", {
+      timeout: SLEEP_TIMEOUT,
+    });
+  }
   // Stopped for real.
   await expect.poll(() => isAlive(first.pid), { timeout: 15_000 }).toBe(false);
 }
@@ -147,7 +154,7 @@ async function railShots(page: Page, name: string): Promise<void> {
       const box = await panel.boundingBox();
       if (!box) throw new Error("no left panel");
       // The workspaces list only; the sections under it are empty here.
-      await page.screenshot({ path: join(SHOTS, `${name}-${label}-${mode}.png`), clip: { ...box, height: Math.min(box.height, 200) } });
+      await takeScreenshot(page, { path: join(SHOTS, `${name}-${label}-${mode}.png`), clip: { ...box, height: Math.min(box.height, 200) } });
     }
   }
 }
@@ -237,19 +244,47 @@ test("Chat keeps the transcript and draft while the agent sleeps and resumes in 
     if (!WINDOWS) await composer.fill("Continue with the tests");
 
     await page.locator('[data-workspace-id="ws-b"]').evaluate(row => (row as HTMLElement).click());
-    await expectAsleep(page, logs, first);
+    await expectAsleep(page, logs, first, "chat");
     await page.locator('[data-workspace-id="ws-a"]').evaluate(row => (row as HTMLElement).click());
     await expect(sleepingCard(page)).toBeVisible();
+    await expect(sleepingChip(page)).toHaveCount(0);
+    await expect(chat.locator("footer")).not.toContainText("Fix the zebra parser");
+    const sleepingComposer = chat.locator(".pane-chat-editor.pane-chat-sleep");
+    await expect(sleepingComposer.getByRole("status", { name: "Claude Code is asleep" })).toBeVisible();
     await expect(prompt).toBeVisible();
-    await expect(chat.getByTestId("pane-resume")).toBeVisible();
+    const resume = chat.getByTestId("pane-resume");
+    await expect(resume).toBeVisible();
     await expect(agent.locator(".codara-terminal-session")).toBeHidden();
     await expect(agent.getByTestId("pane-sleeping-scrim")).toHaveCount(0);
     await expect(composer).toHaveCount(0);
     await expectNoLaunchFor(fixture, 1, TICK_MS);
     const shots = process.env.CODARA_E2E_SLEEP_NOW_SHOTS;
-    if (shots) await agent.screenshot({ path: join(shots, "chat-sleep.png") });
+    if (shots) {
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1540, 800));
+      for (const theme of ["codara-daylight", "dracula"] as const) {
+        await page.evaluate(id => window.spark.preferences.set("theme", id), theme);
+        await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
+        await takeScreenshot(chat.locator("footer"), { path: join(shots, `chat-sleep-${theme}.png`) });
+      }
+      await takeScreenshot(agent, { path: join(shots, "chat-sleep.png") });
+    }
 
-    await chat.getByTestId("pane-resume").click();
+    await agent.evaluate(node => { (node as HTMLElement).style.maxWidth = "330px"; });
+    await expect(agent).toHaveCSS("width", "330px");
+    await expect(prompt).toBeInViewport({ ratio: 1 });
+    for (const name of ["Terminal", "More pane actions"]) {
+      const control = chat.getByRole("button", { name, exact: true });
+      await expect(control).toBeInViewport({ ratio: 1 });
+      await control.click({ trial: true });
+    }
+    await expect(resume).toBeInViewport({ ratio: 1 });
+    const moreBox = await sleepingComposer.getByRole("button", { name: "More pane actions" }).boundingBox();
+    const resumeBox = await resume.boundingBox();
+    expect(resumeBox!.x).toBeGreaterThanOrEqual(moreBox!.x + moreBox!.width);
+    expect(Math.abs((resumeBox!.y + resumeBox!.height / 2) - (moreBox!.y + moreBox!.height / 2))).toBeLessThan(2);
+    if (shots) await agent.screenshot({ path: join(shots, "chat-sleep-narrow.png") });
+    await resume.click();
+    await agent.evaluate(node => { (node as HTMLElement).style.removeProperty("max-width"); });
     const launches = await waitForLaunches(fixture, 2);
     expect(launches[1].args).toEqual(expect.arrayContaining(["--resume", SESSION_ID]));
     await expect(sleepingCard(page)).toHaveCount(0);
@@ -282,7 +317,7 @@ test("Sleep now in Chat stays in Chat across a relaunch without a live worker", 
     await expect(pane(page).locator(".pane-chat-prompt")).toContainText("hello", { timeout: 15_000 });
     await pane(page).getByRole("button", { name: "More pane actions" }).click();
     await pane(page).getByRole("button", { name: "Sleep now" }).click();
-    await expectAsleep(page, logs, first);
+    await expectAsleep(page, logs, first, "chat");
     await expect(pane(page).locator(".pane-chat").getByTestId("pane-resume")).toBeFocused();
     await app.close();
     ({ app, page, logs } = await launch(fixture, { seed: false }));
@@ -526,12 +561,12 @@ async function tabStripShots(app: ElectronApplication, page: Page): Promise<void
       await page.waitForTimeout(300);
       const box = await page.locator(".spark-tabbar").first().boundingBox();
       if (!box) throw new Error("no tab strip");
-      await page.screenshot({ path: join(TAB_SHOTS, `tab-strip-${label}-${mode}.png`), clip: box });
+      await takeScreenshot(page, { path: join(TAB_SHOTS, `tab-strip-${label}-${mode}.png`), clip: box });
       if (label !== "default") continue;
       await page.keyboard.press(JUMP_CHORD);
       await expect(palette).toBeVisible();
       await page.waitForTimeout(300);
-      await palette.screenshot({ path: join(TAB_SHOTS, `jump-palette-${mode}.png`) });
+      await takeScreenshot(palette, { path: join(TAB_SHOTS, `jump-palette-${mode}.png`) });
       await page.keyboard.press("Escape");
       await expect(palette).toHaveCount(0);
     }
@@ -1169,7 +1204,7 @@ async function shootBothThemes(page: Page, folder: string, name: string): Promis
       [mode, themeId] as const,
     );
     await page.waitForTimeout(250);
-    await page.screenshot({ path: join(folder, `${name}-${mode}.png`) });
+    await takeScreenshot(page, { path: join(folder, `${name}-${mode}.png`) });
   }
 }
 

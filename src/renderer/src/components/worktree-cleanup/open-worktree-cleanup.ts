@@ -1,5 +1,4 @@
-// Opens the worktree cleanup screen from anywhere (the command, a rail row's
-// menu) without prop drilling. <WorktreeCleanupHost/> listens for it.
+// The cleanup command opens WorktreeCleanupHost for the active workspace.
 
 export const OPEN_WORKTREE_CLEANUP_EVENT = "spark:open-worktree-cleanup";
 

@@ -206,7 +206,7 @@ function readAliases(method: string, params: Record<string, unknown>): void {
     delete params.expression;
   }
   if (method === "preview.click" && params.selector === undefined && params.x !== undefined && params.y !== undefined) {
-    throw new PreviewToolParamsError("click needs a selector (an @reference or CSS). To click at x, y use codara_preview_mouse.");
+    throw new PreviewToolParamsError("click needs a selector (an @reference or CSS). To click at x, y use codara_preview_click with trusted: true.");
   }
 }
 

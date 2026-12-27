@@ -130,10 +130,9 @@ import {
   entryLocation,
   matchRanges,
   rankSettings,
-  tabMeta,
   type SettingsSearchEntry,
-  type SettingsTab,
 } from "./settings/settings-index";
+import { isSettingsTab, settingsPage, type SettingsTab } from "../lib/settings-sections";
 import { bindToggle } from "./settings/setting-toggles";
 import ChromeLinkSection from "./chrome/ChromeLinkSection";
 import KeepAwakeSettings from "./keep-awake/KeepAwakeSettings";
@@ -143,8 +142,6 @@ import WorktreeSetupSettingsControl from "./worktree-setup/WorktreeSetupSettings
 import CrossWorkspaceTerminalsSetting from "./cross-workspace/CrossWorkspaceTerminalsSetting";
 import CrossWorkspaceGrantsList, { tabActionGrantSource } from "./cross-workspace/CrossWorkspaceGrantsList";
 import FeedbackAdminTokenRow from "./feedback/FeedbackAdminTokenRow";
-
-export type { SettingsTab } from "./settings/settings-index";
 
 // Settings is a single in-app dialog: a grouped nav with search on the left,
 // one page at a time on the right. Every page is drawn with the primitives
@@ -158,9 +155,7 @@ interface SettingsDialogProps {
   shells: ShellInfo[];
   defaultShell: ShellInfo | null;
   workspaceCwd?: string | null;
-  initialTab?: SettingsTab;
-  /** A row or section to scroll to once the tab has rendered it. */
-  initialAnchor?: string;
+  link?: { section: string; anchor?: string };
   onClose: () => void;
   onSave: (settings: AppSettings) => Promise<void>;
   // Click "Open" on a row in the Runs tab. Caller is expected to switch
@@ -182,14 +177,15 @@ export default function SettingsDialog({
   shells,
   defaultShell,
   workspaceCwd,
-  initialTab,
-  initialAnchor,
+  link,
   onClose,
   onSave,
   onOpenRun,
   onOpenWorkerSession,
 }: SettingsDialogProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTab>(() => initialTab ?? lastTab);
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() =>
+    isSettingsTab(link?.section) ? link.section : lastTab,
+  );
   useEffect(() => {
     lastTab = activeTab;
   }, [activeTab]);
@@ -221,9 +217,16 @@ export default function SettingsDialog({
   const contentRef = useRef<HTMLDivElement>(null);
   // A search result picked on another page: scrolled to once that page has
   // rendered the row carrying this anchor.
-  const [pendingTarget, setPendingTarget] = useState<SearchTarget | null>(
-    initialAnchor ? { anchor: initialAnchor, fallbacks: [], focus: false } : null,
-  );
+  const [pendingTarget, setPendingTarget] = useState<SearchTarget | null>(null);
+
+  // Each link is a new request, even if it repeats the previous destination.
+  // Remounting the dialog here would discard unsaved Terminal edits.
+  useEffect(() => {
+    if (!link || !isSettingsTab(link.section)) return;
+    setQuery("");
+    setActiveTab(link.section);
+    setPendingTarget(link.anchor ? { anchor: link.anchor, fallbacks: [], focus: false } : null);
+  }, [link]);
 
   useEffect(() => {
     setActiveResult(0);
@@ -395,7 +398,45 @@ export default function SettingsDialog({
     }
   };
 
-  const meta = tabMeta(renderedTab);
+  const meta = settingsPage(renderedTab);
+  const pages: Record<SettingsTab, () => React.ReactNode> = {
+    general: () => <GeneralSettings />,
+    privacy: () => <PrivacySettings />,
+    appearance: () => <AppearanceSettings />,
+    notifications: () => <NotificationSettings />,
+    editor: () => <EditorSettings />,
+    terminal: () => (
+      <TerminalSettings
+        shells={shells}
+        selectedShellId={selectedShell?.id ?? null}
+        scrollbackLineLimit={draft.terminalScrollbackLineLimit}
+        osc52Clipboard={draft.terminalOsc52Clipboard !== false}
+        onSelect={(defaultShellId) =>
+          updateDraft((current) => ({ ...current, defaultShellId }))
+        }
+        onScrollbackLineLimitChange={(terminalScrollbackLineLimit) =>
+          updateDraft((current) => ({ ...current, terminalScrollbackLineLimit }))
+        }
+        onOsc52ClipboardChange={(terminalOsc52Clipboard) =>
+          updateDraft((current) => ({ ...current, terminalOsc52Clipboard }))
+        }
+      />
+    ),
+    "quick-commands": () => <QuickCommandsSettings />,
+    git: () => <GitSettings workspaceCwd={workspaceCwd} selection={settings.commitMessageModel}
+      onSelect={(commitMessageModel) => onSave({ ...settingsRef.current, commitMessageModel })} />,
+    browser: () => <BrowserSettings />,
+    agents: () => <AgentsSettings onClose={onClose} />,
+    sessions: () => (
+      <SessionsSettings onOpenWorkerSession={onOpenWorkerSession} />
+    ),
+    machines: () => <MachinesSettings onClose={onClose} />,
+    "remote-access": () => <RemoteAccessSettings />,
+    "shared-pages": () => <SharedPagesSettings />,
+    keybindings: () => <KeybindingsTab />,
+    runs: () => <RunsSettings onOpenRun={onOpenRun} />,
+    about: () => <AboutSettings onClose={onClose} />,
+  };
 
   return (
     <div className="st-overlay">
@@ -448,41 +489,7 @@ export default function SettingsDialog({
           ) : (
             <SettingsRevealContext.Provider value={pendingTarget?.reveal ?? null}>
             <SettingsPage>
-              {renderedTab === "general" && <GeneralSettings />}
-              {renderedTab === "appearance" && <AppearanceSettings />}
-              {renderedTab === "notifications" && <NotificationSettings />}
-              {renderedTab === "editor" && <EditorSettings />}
-              {renderedTab === "terminal" && (
-                <TerminalSettings
-                  shells={shells}
-                  selectedShellId={selectedShell?.id ?? null}
-                  scrollbackLineLimit={draft.terminalScrollbackLineLimit}
-                  osc52Clipboard={draft.terminalOsc52Clipboard !== false}
-                  onSelect={(defaultShellId) =>
-                    updateDraft((current) => ({ ...current, defaultShellId }))
-                  }
-                  onScrollbackLineLimitChange={(terminalScrollbackLineLimit) =>
-                    updateDraft((current) => ({ ...current, terminalScrollbackLineLimit }))
-                  }
-                  onOsc52ClipboardChange={(terminalOsc52Clipboard) =>
-                    updateDraft((current) => ({ ...current, terminalOsc52Clipboard }))
-                  }
-                />
-              )}
-              {renderedTab === "quick-commands" && <QuickCommandsSettings />}
-              {renderedTab === "git" && <GitSettings workspaceCwd={workspaceCwd} selection={settings.commitMessageModel}
-                onSelect={(commitMessageModel) => onSave({ ...settingsRef.current, commitMessageModel })} />}
-              {renderedTab === "browser" && <BrowserSettings />}
-              {renderedTab === "agents" && <AgentsSettings onClose={onClose} />}
-              {renderedTab === "sessions" && (
-                <SessionsSettings onOpenWorkerSession={onOpenWorkerSession} />
-              )}
-              {renderedTab === "machines" && <MachinesSettings onClose={onClose} />}
-              {renderedTab === "remote-access" && <RemoteAccessSettings />}
-              {renderedTab === "shared-pages" && <SharedPagesSettings />}
-              {renderedTab === "keybindings" && <KeybindingsTab />}
-              {renderedTab === "runs" && <RunsSettings onOpenRun={onOpenRun} />}
-              {renderedTab === "about" && <AboutSettings onClose={onClose} />}
+              {pages[renderedTab]()}
             </SettingsPage>
             </SettingsRevealContext.Provider>
           )}
@@ -590,11 +597,12 @@ function revealSettingRow(row: HTMLElement, focus: boolean): void {
   const fold = row.closest("details");
   if (fold) fold.open = true;
   row.scrollIntoView({ block: "center" });
-  row.classList.remove("is-flash");
+  // Loading preferences can replace the row's entire className during the flash.
+  row.removeAttribute("data-setting-flash");
   // The flash restarts only if a style flush separates the remove and the add.
   void row.offsetWidth;
-  row.classList.add("is-flash");
-  row.addEventListener("animationend", () => row.classList.remove("is-flash"), { once: true });
+  row.setAttribute("data-setting-flash", "");
+  row.addEventListener("animationend", () => row.removeAttribute("data-setting-flash"), { once: true });
   if (!focus) return;
   if (row.matches("button:enabled")) {
     row.focus({ preventScroll: true });
@@ -4069,8 +4077,27 @@ function formatRunCreated(value: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function PrivacySettings() {
+  const { preferences, hydrated, setPreference } = usePreferences();
+  return (
+    <SettingsSection title="Agent feedback" description="Agent reports include the Studio version and operating system. Studio leaves out your contact details and installation ID.">
+      <ToggleRow
+        title="Automatically report Studio issues"
+        desc="Let agents report bugs and confusing steps to Codara without asking. Reports include issue categories and a short description limited to common Studio words. No files or transcripts. Start a new agent session after turning this on."
+        disabled={!hydrated}
+        {...bindToggle("autoReportStudioIssues", preferences, setPreference)}
+      />
+      <ToggleRow
+        title="Ask before an agent sends feedback"
+        desc="Review written reports you request, including /report in Chat. This setting does not affect automatic reports."
+        disabled={!hydrated}
+        {...bindToggle("askBeforeAgentFeedback", preferences, setPreference)}
+      />
+    </SettingsSection>
+  );
+}
+
 function AboutSettings({ onClose }: { onClose: () => void }) {
-  const { preferences, setPreference } = usePreferences();
   const [platform, setPlatform] = useState<string>("");
   const [checking, setChecking] = useState(false);
   const [checkResult, setCheckResult] = useState<string | null>(null);
@@ -4169,11 +4196,6 @@ function AboutSettings({ onClose }: { onClose: () => void }) {
               Send feedback…
             </button>
           }
-        />
-        <ToggleRow
-          title="Ask before an agent sends feedback"
-          desc="Shows you the exact text an agent wants to send, and sends it only if you agree. Off sends it without asking."
-          {...bindToggle("askBeforeAgentFeedback", preferences, setPreference)}
         />
         <FeedbackAdminTokenRow />
       </SettingsSection>

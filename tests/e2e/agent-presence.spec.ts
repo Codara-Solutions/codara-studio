@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { FAKE_AGENT, paneMcp, type PaneMcp } from "./in-pane-mcp";
 import { cleanEnv, runnerFlags } from "./agent-env";
+import { takeScreenshot } from "./screenshot";
 
 // The agent's cursor and driving banner on a Codara browser tab, driven by a
 // Claude Code session in a terminal pane through the stdio MCP server, as an
@@ -202,7 +203,7 @@ test("an agent's cursor glides before it clicks, the banner names it, and Stop t
     const shoot = async (path: string) => {
       const area = FILMING ? await paneOnScreen() : null;
       if (area) await grabStill(area, path);
-      else await page.screenshot({ path, clip: (await pane.boundingBox())! });
+      else await takeScreenshot(page, { path, clip: (await pane.boundingBox())! });
     };
     // The banner fades a few seconds after the last call.
     await expect(pane.locator("[data-agent-banner]")).toHaveCount(0, { timeout: 8_000 });
@@ -285,7 +286,7 @@ test("an agent's cursor glides before it clicks, the banner names it, and Stop t
     expect(await pageValue("document.body.dataset.clicks"), "none of the refused calls reached the page").toBe("1");
     expect((await mcp.call("codara_preview_click", { selector: "#go" })).isError).toBe(false);
     expect(await pageValue("document.body.dataset.clicks")).toBe("2");
-    await page.screenshot({ path: testInfo.outputPath("window.png") });
+    await takeScreenshot(page, { path: testInfo.outputPath("window.png") });
   } finally {
     mcp?.close();
     fixture.server.close();

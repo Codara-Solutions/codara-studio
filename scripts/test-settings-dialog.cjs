@@ -17,6 +17,7 @@ const dialog = read(...components, "SettingsDialog.tsx");
 const capabilities = read(...components, "AgentCapabilitiesDialog.tsx");
 const remote = read(...components, "RemoteAccessSettings.tsx");
 const index = read(...components, "settings", "settings-index.ts");
+const registry = read("src", "renderer", "src", "lib", "settings-sections.ts");
 const settingsDir = path.join(root, ...components, "settings");
 const settingsParts = fs
   .readdirSync(settingsDir)
@@ -104,7 +105,7 @@ check("every search result points at something the page renders", () => {
   const families = read("src", "shared", "agent-families.ts");
   for (const [, tab, title] of entries) {
     const asTitle = new RegExp(`(?:title|text|label|anchor|data-setting-anchor)="${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"|>${title}<`);
-    const isTabTitle = new RegExp(`id: "${tab}",[^}]*?title: "${title}"`).test(index);
+    const isTabTitle = new RegExp(`id: "${tab}", title: "${title}"`).test(registry);
     // Provider groups anchor on their vendor label.
     const isProvider =
       tab === "agents" &&
@@ -127,9 +128,11 @@ check("every search result points at something the page renders", () => {
 });
 
 check("nav labels are the page titles", () => {
-  for (const [, label, title] of index.matchAll(/label: "([^"]+)",\s*title: "([^"]+)"/g)) {
-    assert.equal(label, title);
-  }
+  const nav = settingsParts.find((part) => part.name === "SettingsNav.tsx").source;
+  assert.match(nav, /group\.pages\.map\(\(\{ id: tab, title \}\) =>/);
+  assert.match(nav, /<\/span>\s*\{title\}\s*<\/button>/);
+  assert.match(dialog, /const meta = settingsPage\(renderedTab\);/);
+  assert.match(dialog, /\{searching \? "Search" : meta\.title\}/);
 });
 
 check("every search result names where it lives", () => {

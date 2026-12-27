@@ -3,6 +3,7 @@ import { _electron as electron } from "playwright";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 // Opt-in because this is a true provider test: it reads the authenticated
 // GitHub account and a real repository instead of replacing `gh` with a shim.
@@ -76,7 +77,7 @@ test("a real PR opens as a review before any local copy or merge action", async 
     await expect(readyDialog.getByText("Ready to merge", { exact: true })).toBeVisible();
     await expect(readyDialog.getByRole("button", { name: "Draft review in Chat…" })).toBeVisible();
     if (process.env.CODARA_PR_REVIEW_SCREENSHOT) {
-      await page.screenshot({
+      await takeScreenshot(page, {
         path: process.env.CODARA_PR_REVIEW_SCREENSHOT,
         fullPage: true,
       });

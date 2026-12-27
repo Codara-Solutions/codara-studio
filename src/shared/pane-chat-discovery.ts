@@ -10,3 +10,9 @@ export interface PaneChatEntry {
   insertText: string;
   scope: "project" | "user";
 }
+
+export interface PaneChatDiscovery {
+  entries: PaneChatEntry[];
+  /** The user may have their own /report. Also true when the scan cannot rule it out. */
+  ownReport: boolean;
+}

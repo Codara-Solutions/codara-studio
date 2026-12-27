@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { launchUsageHairlinesApp } from "./usage-hairlines.fixture";
+import { takeScreenshot } from "./screenshot";
 
 // The status bar's usage hairlines and the panel they open, against a stubbed
 // main in the two states of the mock-up Etienne picked from (DESIGN.md,
@@ -21,12 +22,12 @@ async function shoot(page: Page, name: string, target: Locator | { x: number; y:
   if ("screenshot" in target) {
     const box = await target.boundingBox();
     if (!box) throw new Error(`${name}: nothing to shoot`);
-    await page.screenshot({
+    await takeScreenshot(page, {
       path,
       clip: { x: Math.max(0, box.x - 12), y: Math.max(0, box.y - 6), width: box.width + 24, height: box.height + 12 },
     });
   } else {
-    await page.screenshot({ path, clip: target });
+    await takeScreenshot(page, { path, clip: target });
   }
 }
 

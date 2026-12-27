@@ -123,6 +123,14 @@
   max-width: 680px;
   margin: 0 0 24px;
 }
+.onboarding-feedback {
+  --st-row-x: 0px;
+  --st-desc: var(--muted);
+  border-block: 1px solid var(--rule);
+}
+.onboarding-feedback .st-row__desc {
+  max-width: 82ch;
+}
 .onboarding-welcome-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

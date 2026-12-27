@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { APP_THEME_IDS } from "../../src/shared/types";
+import { takeScreenshot } from "./screenshot";
 
 // The System activity popover: pressing a status-bar meter shows what uses
 // that resource in one list, heaviest first. A script holding memory runs in a
@@ -221,7 +222,7 @@ async function shoot(page: Page, name: string): Promise<void> {
   const popover = page.getByRole("dialog", { name: "System activity" });
   const box = await popover.boundingBox();
   if (!box) return;
-  await page.screenshot({
+  await takeScreenshot(page, {
     path: join(SHOTS, `${name}.png`),
     clip: { x: Math.max(0, box.x - 16), y: Math.max(0, box.y - 16), width: box.width + 32, height: box.height + 28 },
   });
@@ -481,7 +482,7 @@ test("resource tabs fit across themes and distinguish GPU load from video memory
       const overflow = await panel.locator(".sa-tab, .sa-total, .sa-row__value, .sa-ranking").evaluateAll(nodes =>
         nodes.filter(node => node.scrollWidth > node.clientWidth).map(node => node.textContent));
       expect(overflow, theme).toEqual([]);
-      if (SHOTS) await panel.screenshot({ path: join(SHOTS, `activity-${theme}.png`), animations: "disabled" });
+      if (SHOTS) await takeScreenshot(panel, { path: join(SHOTS, `activity-${theme}.png`), animations: "disabled" });
     }
     await panel.getByRole("tab", { name: "RAM" }).press("ArrowRight");
     await expect(panel.getByRole("tab", { name: "GPU" })).toBeFocused();

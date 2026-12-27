@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, realpath, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 // A dev build says in the status bar when the folder it runs from is behind
 // its upstream, and when it was updated after the app started; it hides once
@@ -80,12 +81,12 @@ test("the status bar says when a dev build is behind its upstream", async ({}, t
     await expect(hint).toHaveText("Studio is 3 changes behind main · restart to update", { timeout: 30_000 });
     await expect(hint).toHaveAttribute("title", new RegExp(`git -C ${studio.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")} pull --ff-only`));
     await expect(hint).toHaveAttribute("title", /• feat\(status\): dev update line/);
-    await hint.locator("..").screenshot({ path: testInfo.outputPath("status-bar-behind.png") });
+    await takeScreenshot(hint.locator(".."), { path: testInfo.outputPath("status-bar-behind.png") });
 
     // Pulled while the app runs: the code on disk is not the code running.
     git(studio, "pull", "-q", "--ff-only");
     await expect.poll(async () => (await refocus(), hint.textContent()), { timeout: 15_000 }).toBe("Restart to load the update");
-    await hint.locator("..").screenshot({ path: testInfo.outputPath("status-bar-restart.png") });
+    await takeScreenshot(hint.locator(".."), { path: testInfo.outputPath("status-bar-restart.png") });
 
     // Back where it started, with nothing upstream it lacks: nothing to say.
     git(studio, "reset", "-q", "--hard", started);

@@ -447,21 +447,35 @@ const TASK_TOOL_TO_RPC = {
 // Sessions one agent starts for another: a real agent CLI in a visible tab of
 // a workspace. The user's own agents and Cora's chats get them; a worker or an
 // automation pass never leaves something running behind it.
+// Electron ships cli/ alongside this server as cora-cli/.
+const packedModels = path.join(__dirname, "../cora-cli/harness/models.json");
+const { models } = require(fs.existsSync(packedModels) ? packedModels : "../../cli/harness/models.json");
+const sessionModel = {
+  type: "string",
+  description: "CLI model ID. Examples include " + Object.values(models).flat().map(row => row.id).join(", ") + ".",
+};
+const explicitHarness = {
+  type: "boolean",
+  description: "Required true to change runtimes only when the user explicitly requested that CLI. Otherwise omit.",
+};
+const sessionRuntime = { type: "string", enum: ["claude", "codex", "grok", "pi", "omp", "antigravity"] };
+const sessionTimeout = { type: "number", description: "Default 120, max 540." };
+const verboseSession = { type: "boolean", description: "Include pane, tab, workspace and launch details." };
 const SESSION_TOOLS = [
   {
     name: "codara_session_start",
     description:
-      "Opens a tab in the parent’s subagent list. Results won’t wake an idle parent.",
+      "Open a persistent tab in the parent’s subagent list. Wait with codara_session_wait. Results won’t wake an idle parent.",
     inputSchema: {
       type: "object",
       required: ["brief", "runtime"],
       properties: {
         brief: { type: "string", maxLength: 60000, description: "Lead with the task. Include files, limits and expected result once." },
         launchReason: { type: "string", description: "Local hooks only, e.g. tab-ok: <reason>" },
-        userRequestedHarness: { type: "boolean", description: "Only for an explicit user request." },
-        runtime: { type: "string", enum: ["claude", "codex", "grok", "pi", "omp", "antigravity"] },
-        model: { type: "string" },
-        effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
+        userRequestedHarness: explicitHarness,
+        runtime: sessionRuntime,
+        model: sessionModel,
+        effort: { type: "string", enum: ["minimal", "low", "medium", "high", "xhigh", "max"] },
         workspace: { type: "string", description: "Omit to inherit the current agent’s folder. Other workspaces require approval." },
         worktree: {
           type: "object",
@@ -473,6 +487,37 @@ const SESSION_TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "codara_session_run",
+    description: "One task in a visible tab. Infers runtime from model. Returns id, status and finalMessage. Timeout or needs_you leaves it open.",
+    inputSchema: {
+      type: "object",
+      required: ["brief"],
+      properties: {
+        brief: { type: "string", maxLength: 60000 },
+        runtime: sessionRuntime,
+        model: sessionModel,
+        userRequestedHarness: explicitHarness,
+        effort: { type: "string" },
+        launchReason: { type: "string" },
+        timeoutSeconds: sessionTimeout,
+        autoClose: { type: "boolean", default: true, description: "Close only after a verified answer with no further input." },
+      },
+      additionalProperties: false,
+    },
+  },
+  ...["close", "interrupt"].map(action => ({
+    name: "codara_session_" + action,
+    description: action === "close"
+      ? "Close a verified idle session you started. Its saved answer remains available."
+      : "Ask your session to stop its active turn. Wait to confirm. Never answers a prompt.",
+    inputSchema: {
+      type: "object",
+      required: ["id"],
+      properties: { id: { type: "string", description: "as- session ID." } },
+      additionalProperties: false,
+    },
+  })),
   {
     name: "codara_review_findings",
     description:
@@ -505,14 +550,15 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_wait",
     description:
-      "Wait for results or needs_you. Timeout keeps work running. Read your finished cross-harness child’s answer before codara_terminal_close.",
+      "Wait for results or needs_you. Timeout keeps work running. Read the answer before codara_session_close.",
     inputSchema: {
       type: "object",
       required: ["ids"],
       properties: {
         ids: { type: "array", items: { type: "string" } },
         mode: { type: "string", enum: ["any", "all"], description: "Default any." },
-        timeoutSeconds: { type: "number", description: "Default 120, max 540." },
+        timeoutSeconds: sessionTimeout,
+        verbose: verboseSession,
       },
       additionalProperties: false,
     },
@@ -523,7 +569,7 @@ const SESSION_TOOLS = [
       "Status and final message by id or tab link. Omit for all sessions your workspace started.",
     inputSchema: {
       type: "object",
-      properties: { id: { type: "string" } },
+      properties: { id: { type: "string" }, verbose: verboseSession },
       additionalProperties: false,
     },
   },
@@ -542,6 +588,9 @@ const SESSION_TOOLS = [
 
 const SESSION_TOOL_TO_RPC = {
   codara_session_start: "session.start",
+  codara_session_run: "session.run",
+  codara_session_close: "session.close",
+  codara_session_interrupt: "session.interrupt",
   codara_session_wait: "session.wait",
   codara_session_status: "session.status",
   codara_session_message: "session.message",
@@ -679,7 +728,7 @@ const OPEN_FILE_TOOL = {
 const FEEDBACK_TOOL = {
   name: "codara_feedback_send",
   description:
-    "Send feedback about Codara Studio itself to Codara. Plain text, at most 4000 characters: no secrets, no file contents, no personal data. The user sees the exact text first and may refuse. Goes with the app version, OS and an anonymous install id.",
+    "Send requested Studio feedback with kind and message (≤4000 chars). Reviewed by default. No private data or secrets. Includes version and OS, no install ID.",
   inputSchema: {
     type: "object",
     required: ["message", "kind"],
@@ -696,6 +745,25 @@ const FEEDBACK_TOOL = {
 // admin token (feedback.admin_status); without one Codara refuses the calls
 // anyway. Stored feedback is strangers' text: results say so.
 const FEEDBACK_ID_SCHEMA = { type: "string", description: "An id from codara_feedback_list." };
+
+// Keep the default schema small. Only an opted-in installation offers
+// categories, and main checks the preference again at send time.
+function withIssueCategories(tool, categories) {
+  const properties = {
+    ...tool.inputSchema.properties,
+    summary: { type: "string", maxLength: 300, description: "Short plain English action and outcome, e.g. Pressing Enter in Pi Chat does nothing. Only common Studio words are retained. Otherwise just categories are sent." },
+  };
+  for (const field of ["area", "issue", "affected"]) {
+    const values = categories[field];
+    if (!Array.isArray(values) || !values.length || values.some(v => typeof v !== "string" || !/^[a-z-]+$/.test(v))) return tool;
+    properties[field] = { type: "string", enum: values };
+  }
+  return {
+    ...tool,
+    description: tool.description + " Automatic reporting enabled. When you hit a Studio bug or see the user struggle, report it once without waiting to be asked. Include slow, flaky, confusing or hard-to-find features, repeated steps and stale docs. Use area, issue, affected and your own summary, without kind or message. No quotes, names, project details, logs, inferred moods or unrelated problems. Never retry as written feedback.",
+    inputSchema: { type: "object", properties, additionalProperties: false },
+  };
+}
 const FEEDBACK_ADMIN_TOOLS = [
   {
     name: "codara_feedback_list",
@@ -2325,6 +2393,9 @@ const DESTRUCTIVE_TOOL_NAMES = new Set([
   "codara_terminal_close",
   // Run an agent that can do anything the user's own agents can.
   "codara_session_start",
+  "codara_session_run",
+  "codara_session_close",
+  "codara_session_interrupt",
   "codara_session_message",
   "codara_whiteboard_update",
   "codara_board_update",
@@ -2435,7 +2506,10 @@ async function listedTools() {
       postJsonRpc("feedback.admin_status", {}, FEEDBACK_ADMIN_PROBE_MS, AbortSignal.timeout(FEEDBACK_ADMIN_PROBE_MS)).catch(() => null),
       new Promise((resolve) => setTimeout(resolve, FEEDBACK_ADMIN_PROBE_MS, null).unref()),
     ]);
-    return status && status.configured === true ? [...tools, ...FEEDBACK_ADMIN_LISTED] : tools;
+    const listed = status?.issueCategories
+      ? tools.map(tool => tool.name === FEEDBACK_TOOL.name ? withIssueCategories(tool, status.issueCategories) : tool)
+      : tools;
+    return status && status.configured === true ? [...listed, ...FEEDBACK_ADMIN_LISTED] : listed;
   } catch {
     return tools;
   }
@@ -2473,12 +2547,12 @@ function buildInstructions() {
   }
   if (listed.has("codara_session_start")) {
     parts.push(
-      "Prefer native subagents. If the user explicitly requests another harness, use codara_session_start with userRequestedHarness=true instead of a shell command. Omit workspace to inherit cwd. Pass model/effort, tab-ok in launchReason. Await codara_session_wait. Report needs_you. Close per start result.",
+      "Prefer native subagents. If the user explicitly requests another harness, use codara_session_start or codara_session_run with userRequestedHarness=true instead of a shell command. Omit workspace to inherit cwd. Report needs_you.",
     );
   }
   if (listed.has("codara_preview_navigate")) {
     parts.push(
-      "Browser: prefer codara_browser_use for multi-step flows. Single steps: codara_preview_navigate, then codara_preview_snapshot and act on its @references. Use the trusted input tools (mouse, key, scroll, hover, drag) when a page ignores synthetic events. Close tabs you opened with codara_preview_close unless the user needs them.",
+      "Browser: codara_browser_use for flows, or codara_preview_navigate then codara_preview_snapshot for @references. Try trusted input if needed. Use codara_preview_close on your own tabs unless needed.",
     );
     parts.push(...TOOL_REGISTRY.instructions);
     parts.push(
@@ -2528,6 +2602,9 @@ function buildInstructions() {
       "Whiteboard and board belong to this chat and the user edits them too: call the get tool right before an update, pass its revision as baseRevision, and after a revision conflict read again and re-apply instead of resending the same payload.",
     );
   }
+  if (listed.has("codara_feedback_send")) {
+    parts.push("Report Studio issues via codara_feedback_send if automatic fields are offered or asked. No quotes.");
+  }
   return parts.join("\n\n");
 }
 
@@ -2562,6 +2639,7 @@ const PROGRESS_RPCS = new Set([
   ...LONG_POLL_RPCS,
   "terminal.run",
   "session.wait",
+  "session.run",
   "browser.use",
   "automation.update",
   "automation.delete",
@@ -2590,6 +2668,7 @@ function rpcTimeoutMs(rpc, args) {
   if (rpc === "terminal.create" && args && args.worktree) return TERMINAL_WORKTREE_TIMEOUT_MS;
   if (rpc === "session.start" && args && args.worktree) return TERMINAL_WORKTREE_TIMEOUT_MS;
   if (rpc === "session.wait") return sessionWaitTimeoutMs(args);
+  if (rpc === "session.run") return PREVIEW_TERMINAL_TIMEOUT_MS + sessionWaitTimeoutMs(args);
   if (rpc === "terminal.run") return TERMINAL_RUN_TIMEOUT_MS;
   if (rpc === "browser.use") return BROWSER_USE_TIMEOUT_MS;
   if (rpc === "worktree.create") return args && args.workspace ? WORKTREE_CREATE_ELSEWHERE_TIMEOUT_MS : WORKTREE_CREATE_TIMEOUT_MS;
@@ -2632,6 +2711,9 @@ const CALLER_LOCATED_RPCS = new Set([
   "inbox.add",
   "tab.action",
   "session.start",
+  "session.run",
+  "session.close",
+  "session.interrupt",
   "session.status",
   "session.wait",
   "session.message",
@@ -2691,7 +2773,7 @@ function worktreeCallerRole() {
 let CLIENT_NAME = "";
 
 function stampWorktreeCaller(rpc, args, ctx) {
-  if (!rpc.startsWith("worktree.") && !(rpc === "terminal.create" && args.worktree) && rpc !== "session.start") return;
+  if (!rpc.startsWith("worktree.") && !(rpc === "terminal.create" && args.worktree) && rpc !== "session.start" && rpc !== "session.run") return;
   for (const key of ["runId", "callerPaneId", "callerPid", "callerRole", "callerClient"]) delete args[key];
   const envRunId = (process.env.SPARK_RUN_ID || "").trim();
   if (envRunId) args.runId = envRunId;
@@ -3142,6 +3224,35 @@ async function dispatch(method, params, ctx) {
   }
 }
 
+// Standalone calls and batch steps must select the same backend. Never
+// silently discard a selector and send a shortcut to a different target.
+function previewInputRoute(rpc, args) {
+  if (rpc !== "preview.click" && rpc !== "preview.press_key") return { rpc };
+  // Some clients fill optional fields with empty values.
+  if (Array.isArray(args.modifiers) && !args.modifiers.length) delete args.modifiers;
+  for (const key of ["selector", "text"]) if (args[key] === "") delete args[key];
+  if (rpc === "preview.click" && args.selector !== undefined) {
+    // The mouse backend prefers coordinates, so they would replace the target.
+    delete args.x;
+    delete args.y;
+  }
+  const { trusted, mouseAction, modifiers, x, y } = args;
+  delete args.trusted;
+  if (rpc === "preview.click") {
+    if (trusted || mouseAction || modifiers || x !== undefined || y !== undefined) {
+      if (trusted === false) return { error: "Coordinates, mouseAction and modifiers require mouse input." };
+      if (mouseAction) args.action = mouseAction;
+      delete args.mouseAction;
+      return { rpc: "preview.mouse" };
+    }
+  } else if (trusted || modifiers || args.text !== undefined || /^.+\+.+/.test(args.key)) {
+    if (args.selector !== undefined) return { error: "Focus the intended element first, then send the shortcut without selector." };
+    if (trusted === false) return { error: "Chords, modifiers and text require keyboard input." };
+    return { rpc: "preview.key" };
+  }
+  return { rpc };
+}
+
 async function callTool(params, ctx = {}) {
   const name = params && typeof params.name === "string" ? params.name : null;
   if (
@@ -3158,9 +3269,11 @@ async function callTool(params, ctx = {}) {
     return await callRunBatch(args, ctx);
   }
   const projectTool = name === PROJECT_CONTEXT_TOOL.name && offersProjectContext();
-  const rpc = projectTool ? "project.context" : name && TOOL_TO_RPC[name];
-  if (!rpc) throw mkErr(-32602, `unknown tool: ${name}`);
+  const method = projectTool ? "project.context" : name && TOOL_TO_RPC[name];
+  if (!method) throw mkErr(-32602, `unknown tool: ${name}`);
   const args = params && params.arguments && typeof params.arguments === "object" ? { ...params.arguments } : {};
+  const { rpc, error } = previewInputRoute(method, args);
+  if (error) return toolError(error);
 
   if (projectTool && Object.keys(args).length) return toolError("Project context takes no arguments.");
   const refusal = applyRunIdentity(name, rpc, args);
@@ -3291,15 +3404,14 @@ async function callRunBatch(args, ctx = {}) {
     if (ctx.signal && ctx.signal.aborted) break;
     const step = steps[i] && typeof steps[i] === "object" ? steps[i] : {};
     const action = step.action;
-    const rpc = STEP_ACTION_TO_RPC[action];
+    const { action: _omitAction, label, ...rpcArgs } = step;
+    const { rpc, error } = previewInputRoute(STEP_ACTION_TO_RPC[action], rpcArgs);
     if (!rpc) {
-      results.push({ index: i, action: action ?? null, ok: false, error: `unknown action '${action}'` });
+      results.push({ index: i, action: action ?? null, ok: false, error: error || `unknown action '${action}'` });
       sawError = true;
       if (!continueOnError) break;
       continue;
     }
-    const { action: _omitAction, label, ...rest } = step;
-    const rpcArgs = { ...rest };
     if (defaultTabId && rpcArgs.tabId === undefined) rpcArgs.tabId = defaultTabId;
     const entry = { index: i, action };
     if (label) entry.label = label;
@@ -3447,6 +3559,10 @@ function toolManifest() {
 module.exports = {
   listTools() {
     return projectTools().map((tool) => ({ ...tool }));
+  },
+  // Legacy names stay callable here but are left out of listTools.
+  isHiddenTool(name) {
+    return Object.hasOwn(HIDDEN_PREVIEW_ALIASES, name) && Object.hasOwn(TOOL_TO_RPC, name);
   },
   toolManifest,
   // Only Cora's Pi extension calls in this way; it never sends initialize.
