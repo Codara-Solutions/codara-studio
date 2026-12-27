@@ -595,11 +595,12 @@ function isTextEntry(target: EventTarget | null): boolean {
 
 function revealSettingRow(row: HTMLElement, focus: boolean): void {
   row.scrollIntoView({ block: "center" });
-  row.classList.remove("is-flash");
+  // Loading preferences can replace the row's entire className during the flash.
+  row.removeAttribute("data-setting-flash");
   // The flash restarts only if a style flush separates the remove and the add.
   void row.offsetWidth;
-  row.classList.add("is-flash");
-  row.addEventListener("animationend", () => row.classList.remove("is-flash"), { once: true });
+  row.setAttribute("data-setting-flash", "");
+  row.addEventListener("animationend", () => row.removeAttribute("data-setting-flash"), { once: true });
   if (!focus) return;
   row
     .querySelector<HTMLElement>(

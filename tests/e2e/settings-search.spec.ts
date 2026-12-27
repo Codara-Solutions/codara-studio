@@ -61,7 +61,7 @@ test("Settings search finds, opens and flips settings from the keyboard", async 
     await expect(settings.locator(".st-topbar__title")).toHaveText("Appearance");
     const fringe = settings.locator('[data-setting-anchor="Fringe"]');
     await expect(fringe).toBeInViewport();
-    await expect(fringe).toHaveClass(/is-flash/);
+    await expect(fringe).toHaveAttribute("data-setting-flash", "");
     await expect(fringe.getByRole("slider")).toBeFocused();
 
     // "/" outside a text field focuses the search too; the arrow keys move
@@ -84,7 +84,7 @@ test("Settings search finds, opens and flips settings from the keyboard", async 
     await search.press("Enter");
     const pickedRow = settings.locator(`[data-setting-anchor="${picked}"]`);
     await expect(pickedRow).toBeInViewport();
-    await expect(pickedRow).toHaveClass(/is-flash/);
+    await expect(pickedRow).toHaveAttribute("data-setting-flash", "");
 
     // A click on a result opens it as well, here a keyboard shortcut.
     await page.keyboard.press(findChord);
@@ -169,8 +169,6 @@ test("every registered Settings page opens from the nav and from a deep link", a
   try {
     app = await launch(await prepareFixture(root));
     const page = await app.firstWindow();
-    // The window has painted nothing yet, which a bare page.screenshot()
-    // answers with "Unable to capture screenshot".
     const first = await takeScreenshot(page, { path: testInfo.outputPath("first-frame.png") });
     expect(first.length).toBeGreaterThan(0);
 
@@ -205,12 +203,13 @@ test("every registered Settings page opens from the nav and from a deep link", a
     await deepLink({ section: "terminal" });
     await expect(title).toHaveAttribute("data-settings-tab", "terminal");
     await deepLink({ section: "privacy", anchor: "Automatically report Studio issues" });
-    await expect(settings.locator('[data-setting-anchor="Automatically report Studio issues"]')).toHaveClass(/is-flash/);
+    const feedback = settings.locator('[data-setting-anchor="Automatically report Studio issues"]');
+    await expect(feedback.getByRole("switch")).toBeEnabled();
+    await expect(feedback).toHaveAttribute("data-setting-flash", "");
+    await expect(feedback).toBeInViewport();
     await deepLink({ section: "terminal" });
     await lines.focus();
     await expect(lines).toHaveValue("8247");
-
-    // An id that is no page opens the page Settings was left on.
     await settings.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(settings).toHaveCount(0);
     await deepLink({ section: "no-such-page", anchor: "Theme" });

@@ -6705,22 +6705,22 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
 /* A search result lands here: the row lights up in the accent and fades
    back over two seconds. Rows inside a card light their own box; a whole
    section keeps a soft halo around it. */
-[data-setting-anchor].is-flash {
+[data-setting-anchor][data-setting-flash] {
   border-radius: 8px;
   animation: st-flash 2.2s var(--ease-out);
 }
-.st-card [data-setting-anchor].is-flash,
-.st-card[data-setting-anchor].is-flash {
+.st-card [data-setting-anchor][data-setting-flash],
+.st-card[data-setting-anchor][data-setting-flash] {
   animation-name: st-flash-inset;
 }
-.st-card > .is-flash {
+.st-card > [data-setting-flash] {
   border-radius: 0;
 }
-.st-card > .is-flash:first-child {
+.st-card > [data-setting-flash]:first-child {
   border-top-left-radius: calc(var(--st-card-radius) - 1px);
   border-top-right-radius: calc(var(--st-card-radius) - 1px);
 }
-.st-card > .is-flash:last-child {
+.st-card > [data-setting-flash]:last-child {
   border-bottom-left-radius: calc(var(--st-card-radius) - 1px);
   border-bottom-right-radius: calc(var(--st-card-radius) - 1px);
 }
@@ -6747,8 +6747,8 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-setting-anchor].is-flash {
-    animation-duration: 2.2s;
+  [data-setting-anchor][data-setting-flash] {
+    animation-duration: 2.2s !important;
     animation-timing-function: steps(1, end);
   }
 }
