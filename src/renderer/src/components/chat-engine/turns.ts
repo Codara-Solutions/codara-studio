@@ -106,6 +106,8 @@ function foldedView(blocks: Block[]): Block[] | null {
     answer--;
   }
   return blocks.filter((block, index) => {
+    // Agents that go on after the turn are not finished work.
+    if (block.type === "agents") return block.agents.some(agent => agent.item.status === "running");
     if (block.type !== "item") return false;
     const { item } = block;
     if (item.type === "assistant") return index === answer;
@@ -283,6 +285,67 @@ export function duration(ms: number): string {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return minutes + "m " + (seconds % 60) + "s";
   return Math.floor(minutes / 60) + "h " + (minutes % 60) + "m";
+}
+
+/**
+ * The subagents a chat waits on: nothing else runs, at most a finished reply
+ * came after them. `active` is false once the turn ended and they go on alone.
+ */
+export function waitingOn(turns: Turn[], active: boolean): ToolItem[] {
+  const running = (turn: Turn) => turn.source.filter((item): item is ToolItem =>
+    item.type === "tool" && item.kind === "subagent" && item.status === "running" && !item.parentId);
+  if (!active) return turns.flatMap(running);
+  const turn = turns[turns.length - 1];
+  if (!turn) return [];
+  for (let index = turn.blocks.length - 1; index >= 0; index--) {
+    const block = turn.blocks[index];
+    if (block.type === "agents") return block.agents.some(agent => agent.item.status === "running") ? running(turn) : [];
+    if (block.type !== "item" || block.item.type !== "assistant" || block.item.streaming) return [];
+  }
+  return [];
+}
+
+/** Whether the last row already shows what the agent is doing. */
+export function showsActivity(turn: Turn): boolean {
+  const last = turn.blocks[turn.blocks.length - 1];
+  if (!last) return false;
+  if (last.type === "agents") return last.agents.some(agent => agent.item.status === "running");
+  if (last.type === "work") return last.items.some(item => item.type === "tool" ? item.status === "running" : item.streaming);
+  const { item } = last;
+  return item.type === "compact" ? item.status === "running" : (item.type === "assistant" || item.type === "plan") && item.streaming;
+}
+
+export interface OutputSpan { text: string; color?: string; bold?: boolean; dim?: boolean }
+
+const ANSI = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
+
+/** Command output with its colours. 256 and true colours read as plain text. */
+export function outputSpans(text: string): OutputSpan[] {
+  // eslint-disable-next-line no-control-regex
+  const marked = plainOutput(text.replace(/\u001b\[([\d;]*)m/g, "\ue000$1\ue001"));
+  const spans: OutputSpan[] = [];
+  let style: Omit<OutputSpan, "text"> = {};
+  marked.split(/\ue000([\d;]*)\ue001/).forEach((part, index) => {
+    if (index % 2 === 0) {
+      if (part) spans.push({ text: part, ...style });
+      return;
+    }
+    const codes = part.split(";").map(Number);
+    for (let at = 0; at < codes.length; at++) {
+      const code = codes[at];
+      if (code === 0) style = {};
+      else if (code === 1) style = { ...style, bold: true };
+      else if (code === 2) style = { ...style, dim: true };
+      else if (code === 22) style = { ...style, bold: undefined, dim: undefined };
+      else if (code === 38 || code === 48) {
+        if (code === 38) style = { ...style, color: undefined };
+        at += codes[at + 1] === 5 ? 2 : 4;
+      } else if (code === 39) style = { ...style, color: undefined };
+      else if (code >= 30 && code <= 37) style = { ...style, color: ANSI[code - 30] };
+      else if (code >= 90 && code <= 97) style = { ...style, color: ANSI[code - 90] };
+    }
+  });
+  return spans;
 }
 
 /** Colour and cursor codes out, and only the last state of a redrawn line. */

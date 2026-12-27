@@ -4,13 +4,17 @@ import Markdown from "../chat/Markdown";
 import ChangeCounts from "../Terminal/ChangeCounts";
 import RecordedPatch from "../Terminal/RecordedPatch";
 import { Icon } from "./icons";
+import { MoreMenu } from "./MoreMenu";
 import { SchemaForm } from "./SchemaForm";
 import { recordedFiles } from "./turns";
 
-// Requests docked at the composer. The question flow (numbered choices, one
-// question at a time, advance on a single choice) follows T3 Code
+// An approval or a plan is a card at the end of the timeline. A question or a
+// form opens above the composer. Both follow T3 Code
 // (github.com/pingdotgg/t3code, MIT, (c) T3 Tools Inc.:
+// TimelinePendingApprovalRow, ComposerPendingApprovalActions,
 // ComposerPendingUserInputPanel and pendingUserInput).
+
+const ADVANCE_MS = 200;
 
 type Of<T extends ChatRequest["type"]> = Extract<ChatRequest, { type: T }>;
 
@@ -33,52 +37,39 @@ function digit(event: KeyboardEvent): number | null {
   return match && event.altKey === typingIn(event.target) ? Number(match[1]) - 1 : null;
 }
 
-function Note({ value, change, label }: { value: string; change(value: string): void; label: string }) {
-  return <input className="ce-note" value={value} aria-label={label} placeholder={label} onChange={event => change(event.target.value)} />;
-}
-
 const APPROVAL_TITLE = {
   command: "Run this command?", edit: "Change these files?",
   tool: "Use this tool?", permission: "Grant this permission?",
 };
 
+type Option = Of<"approval">["options"][number];
+
+/** Two buttons, as T3 Code has them; every other choice the agent offered waits in the menu. */
+function Choices({ options, busy, pick, stop }: { options: Option[]; busy: boolean; pick(option: Option): void; stop(): void }) {
+  const allow = options.find(option => option.role === "allow") ?? options.find(option => option.role === "allow-always");
+  const decline = options.find(option => option.role === "deny") ?? options.find(option => option.role === "stop");
+  const rest = options.filter(option => option !== allow && option !== decline);
+  return <footer>
+    {rest.length > 0 && <MoreMenu label="More options" disabled={busy} actions={rest.map(option => ({ id: option.id, label: option.label, run: () => pick(option) }))} />}
+    {decline ? <button type="button" className="ce-btn" disabled={busy} onClick={() => pick(decline)}>{decline.label}</button>
+      : <button type="button" className="ce-btn" disabled={busy} onClick={stop}>Decline and stop</button>}
+    {allow && <button type="button" className="ce-btn is-primary" disabled={busy} onClick={() => pick(allow)}>{allow.label}</button>}
+  </footer>;
+}
+
 function Approval({ request, busy, answer, stop }: PanelProps<"approval">) {
-  const [note, setNote] = useState("");
   const files = recordedFiles(request.changes ?? []);
-  const { options } = request;
-  const main = options.find(option => option.role === "allow") ?? options.find(option => option.role === "allow-always");
-  const canDecline = options.some(option => option.role === "deny" || option.role === "stop");
-  const pick = (index: number) => {
-    const option = options[index];
-    if (!option || busy) return;
-    const message = note.trim();
-    answer({ type: "approval", optionId: option.id, ...(message && option.role === "deny" ? { message } : {}) });
-  };
-  return <div onKeyDown={event => {
-    const index = digit(event);
-    if (index === null || !options[index]) return;
-    event.preventDefault();
-    pick(index);
-  }}>
+  return <>
     <div className="ce-request-head"><Icon name="shield" className="ce-warn" /><h3>{request.title || APPROVAL_TITLE[request.kind]}</h3></div>
-    {request.reason && <p className="ce-request-text">{request.reason}</p>}
     {request.detail && <pre className="ce-request-detail" tabIndex={0} aria-label="Details">{request.detail}</pre>}
-    {request.cwd && <p className="ce-quiet ce-path" title={request.cwd}>in {request.cwd}</p>}
     {files.map(file => <div key={file.path} className="ce-diff">
       <div className="ce-diff-head"><span className="ce-path" title={file.path}>{file.path}</span><ChangeCounts files={[file]} /></div>
       {file.patch && <div className="ce-patch" tabIndex={0} role="group" aria-label={"Changes in " + file.path}><RecordedPatch file={file} split={false} /></div>}
     </div>)}
-    {options.some(option => option.role === "deny") && <Note value={note} change={setNote} label="Optional: what to do instead" />}
-    <footer>
-      {!canDecline && <button type="button" className="ce-btn" disabled={busy} onClick={stop}>Decline and stop</button>}
-      {options.map((option, index) => ({ option, index }))
-        .reverse().sort((a, b) => Number(a.option === main) - Number(b.option === main))
-        .map(({ option, index }) => <button key={option.id} type="button" disabled={busy} onClick={() => pick(index)}
-          className={option === main ? "ce-btn is-primary" : "ce-btn"}>
-          {option.label}{index < 9 && <kbd aria-hidden="true">{index + 1}</kbd>}
-        </button>)}
-    </footer>
-  </div>;
+    {request.reason && <p className="ce-request-text">{request.reason}</p>}
+    {request.cwd && <p className="ce-quiet ce-path" title={request.cwd}>in {request.cwd}</p>}
+    <Choices options={request.options} busy={busy} stop={stop} pick={option => answer({ type: "approval", optionId: option.id })} />
+  </>;
 }
 
 function Questions({ request, busy, answer }: PanelProps<"question">) {
@@ -86,6 +77,8 @@ function Questions({ request, busy, answer }: PanelProps<"question">) {
   const [answers, setAnswers] = useState<Record<string, { chosen: string[]; other: string }>>({});
   const panel = useRef<HTMLDivElement>(null);
   const moved = useRef(false);
+  const advance = useRef<number>();
+  const [folded, setFolded] = useState(false);
   const heading = useId();
   const { questions } = request;
   const question: ChatQuestion | undefined = questions[index];
@@ -105,6 +98,8 @@ function Questions({ request, busy, answer }: PanelProps<"question">) {
     panel.current?.querySelector<HTMLElement>("input:checked, .ce-options input, .ce-answer")?.focus();
   }, [index]);
 
+  useEffect(() => () => clearTimeout(advance.current), [index]);
+
   const go = (next: number) => {
     moved.current = true;
     setIndex(Math.max(0, Math.min(questions.length - 1, next)));
@@ -114,6 +109,12 @@ function Questions({ request, busy, answer }: PanelProps<"question">) {
     const missing = questions.findIndex(item => !values(item).length);
     if (missing >= 0) return go(missing);
     answer({ type: "question", answers: Object.fromEntries(questions.map(item => [item.id, values(item)])) });
+  };
+  // The mark shows on the choice before the next question takes its place.
+  const pick = (id: string) => {
+    choose(id);
+    clearTimeout(advance.current);
+    if (question && !question.multiple && !last && !busy) advance.current = window.setTimeout(() => go(index + 1), ADVANCE_MS);
   };
   const choose = (id: string) => {
     if (!question || busy) return;
@@ -125,9 +126,7 @@ function Questions({ request, busy, answer }: PanelProps<"question">) {
     const picked = digit(event);
     if (picked !== null && question.options[picked]) {
       event.preventDefault();
-      choose(question.options[picked].id);
-      // Picking by number means the answer is decided. Arrow keys only browse.
-      if (!question.multiple && !last) go(index + 1);
+      pick(question.options[picked].id);
     } else if (event.key === "Enter" && !event.nativeEvent.isComposing && !(event.target instanceof HTMLButtonElement) && !event.shiftKey) {
       event.preventDefault();
       if (!answered) return;
@@ -135,15 +134,24 @@ function Questions({ request, busy, answer }: PanelProps<"question">) {
       else go(index + 1);
     }
   }}>
-    <div className="ce-request-head">
-      <h3 id={heading}>{question.text}</h3>
-      {questions.length > 1 && <span className="ce-num" aria-label={`Question ${index + 1} of ${questions.length}`}>{index + 1}/{questions.length}</span>}
+    <div className="ce-question-bar">
+      <button type="button" aria-expanded={!folded} title={folded ? "Show the question and its options" : "Hide the question and its options"} onClick={() => setFolded(!folded)}>
+        <span>{question.header || "Question"}</span>{folded && <span className="ce-question-short">{question.text}</span>}
+        {questions.length > 1 && <span className="ce-num" aria-label={`Question ${index + 1} of ${questions.length}`}>{index + 1}/{questions.length}</span>}
+        <Icon name="down" size={14} className={folded ? "ce-flip is-open" : "ce-flip"} />
+      </button>
+      <button type="button" className="ce-ghost" disabled={busy} aria-label="Dismiss question without answering" title="Dismiss question without answering"
+        onClick={() => answer({ type: "question", answers: {}, declined: true })}><Icon name="close" size={14} /></button>
     </div>
+    {!folded && <>
+    <h3 id={heading}>{question.text}</h3>
     {question.multiple && <p className="ce-quiet">Choose one or more.</p>}
     <div className="ce-options" role={question.multiple ? "group" : "radiogroup"} aria-labelledby={heading}>
       {question.options.map((option, position) => <label key={option.id} className="ce-option">
         <input type={question.multiple ? "checkbox" : "radio"} name={heading} disabled={busy}
-          checked={entry.chosen.includes(option.id)} onChange={() => choose(option.id)} />
+          checked={entry.chosen.includes(option.id)} onChange={() => choose(option.id)}
+          // Arrow keys browse with a click that has no pointer behind it.
+          onClick={event => { if (event.detail > 0) pick(option.id); }} />
         <span><strong>{option.label}</strong>{option.description && <small>{option.description}</small>}</span>
         {position < 9 && <kbd aria-hidden="true">{position + 1}</kbd>}
       </label>)}
@@ -153,44 +161,32 @@ function Questions({ request, busy, answer }: PanelProps<"question">) {
       placeholder={question.options.length ? "Or type your own answer" : "Type your answer"}
       onChange={event => {
         const other = event.target.value;
+        clearTimeout(advance.current);
         setAnswers(current => ({ ...current, [question.id]: { chosen: question.multiple || !other ? entry.chosen : [], other } }));
       }} />}
     <footer>
-      <button type="button" className="ce-btn" disabled={busy} onClick={() => answer({ type: "question", answers: {}, declined: true })}>Skip</button>
-      <span className="ce-grow" />
-      {index > 0 && <button type="button" className="ce-btn" disabled={busy} onClick={() => go(index - 1)}>Previous</button>}
-      <button type="button" className="ce-btn is-primary" disabled={busy || !answered} onClick={() => last ? submit() : go(index + 1)}>{last ? "Submit" : "Next"}</button>
+      {index > 0 && <button type="button" className="ce-btn is-pill" disabled={busy} onClick={() => go(index - 1)}>Previous</button>}
+      <button type="button" className="ce-btn is-primary is-pill" disabled={busy || !answered} onClick={() => last ? submit() : go(index + 1)}>
+        {busy ? "Submitting…" : !last ? "Next question" : questions.length > 1 ? "Submit answers" : "Submit answer"}
+      </button>
     </footer>
+    </>}
   </div>;
 }
 
 function PlanReview({ request, busy, answer, stop }: PanelProps<"plan">) {
   const [note, setNote] = useState("");
-  const main = request.options.find(option => option.role === "allow");
-  const deny = request.options.find(option => option.role === "deny");
-  const pick = (id: string) => {
-    if (busy) return;
-    const message = note.trim();
-    answer({ type: "plan", optionId: id, ...(message ? { message } : {}) });
-  };
-  return <div onKeyDown={event => {
-    const index = digit(event);
-    if (index !== null && request.options[index]) {
-      event.preventDefault();
-      pick(request.options[index].id);
-    }
-  }}>
+  const deny = request.options.some(option => option.role === "deny");
+  return <>
     <div className="ce-request-head"><Icon name="tasks" /><h3>Review the plan</h3></div>
     <div className="ce-request-plan" tabIndex={0} role="group" aria-label="Plan"><Markdown text={request.text} /></div>
-    <Note value={note} change={setNote} label={deny ? "Optional: what should change?" : "Optional: add a comment"} />
-    <footer>
-      {!deny && <button type="button" className="ce-btn" disabled={busy} onClick={stop}>Decline and stop</button>}
-      {request.options.map((option, index) => ({ option, index }))
-        .reverse().sort((a, b) => Number(a.option === main) - Number(b.option === main))
-        .map(({ option, index }) => <button key={option.id} type="button" disabled={busy} onClick={() => pick(option.id)}
-          className={option === main ? "ce-btn is-primary" : "ce-btn"}>{option.label}{index < 9 && <kbd aria-hidden="true">{index + 1}</kbd>}</button>)}
-    </footer>
-  </div>;
+    <input className="ce-note" value={note} aria-label={deny ? "Optional: what should change?" : "Optional: add a comment"}
+      placeholder={deny ? "Optional: what should change?" : "Optional: add a comment"} onChange={event => setNote(event.target.value)} />
+    <Choices options={request.options} busy={busy} stop={stop} pick={option => {
+      const message = note.trim();
+      answer({ type: "plan", optionId: option.id, ...(message ? { message } : {}) });
+    }} />
+  </>;
 }
 
 export function webUrl(value: string | undefined): URL | null {
@@ -231,6 +227,10 @@ export function requestTitle(request: ChatRequest): string {
   }
 }
 
+export function inTimeline(request: ChatRequest): boolean {
+  return request.type === "approval" || request.type === "plan";
+}
+
 export function RequestPanel({ requests, respond, stop }: {
   requests: ChatRequest[];
   respond(id: string, response: ChatResponse): Promise<boolean>;
@@ -268,7 +268,7 @@ export function RequestPanel({ requests, respond, stop }: {
     case "plan": body = <PlanReview request={request} {...shared} />; break;
     case "elicitation": body = <Elicitation request={request} {...shared} />; break;
   }
-  return <section ref={ref} key={request.id} className="ce-request" tabIndex={-1} aria-label={requestTitle(request)} data-chat-request={request.type}>
+  return <section ref={ref} key={request.id} className={inTimeline(request) ? "ce-request" : "ce-request ce-banner"} tabIndex={-1} aria-label={requestTitle(request)} data-chat-request={request.type}>
     {requests.length > 1 && <p className="ce-quiet ce-num">1 of {requests.length} requests</p>}
     {body}
   </section>;

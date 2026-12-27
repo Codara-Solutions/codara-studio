@@ -90,10 +90,30 @@ const states = {
     const a = make.tool("subagent", "Map the auth flow", "Read every caller of session.attach", { status: "running" });
     const b = make.tool("subagent", "Check the tests", "Find tests that cover reloads", { output: "Three tests cover reloads. None opens two tabs.", took: 12000 });
     const c = make.tool("subagent", "Measure the cost", undefined, { status: "error", output: "The benchmark did not start." });
-    window.engine.set({ state: "working", turnId: "t1", items: [make.user("Research this in parallel"), a, b, c,
+    const d = make.tool("subagent", "Draft the fix", "Keep one map for each request", { status: "running" });
+    const e = make.tool("subagent", "Update the docs", undefined, { status: "running" });
+    window.engine.set({ state: "working", turnId: "t1", items: [make.user("Research this in parallel"), a, b, c, d, e,
       { ...make.tool("read", "Read", "src/server/session.ts"), parentId: a.id }, { ...make.tool("search", "Search", "session.attach", { status: "running" }), parentId: a.id }, { ...make.say("Looking at reload tests."), parentId: b.id }] });
-    window.click = [/Check the tests/];
+    window.click = [/5 subagents/, /Check the tests/];
   },
+  "subagents-waiting": ({ make }) => {
+    const titles = ["Dashboard share button", "Share link API", "Share link tests", "Share link docs"];
+    window.engine.set({ state: "working", turnId: "t1", items: [make.user("Add expiring share links to drafts with 4 subagents"), ...titles.map(title => make.tool("subagent", title, undefined, { status: "running" })), make.say("Okay, four agents are on it.")] });
+  },
+  "subagents-background": ({ make }) => {
+    states["subagents-waiting"]({ make });
+    Object.assign(window.engine.chat, { state: "idle", turnId: null });
+  },
+  "approval-options": ({ make }) => { states.approval({ make }); window.click = [/More options/]; },
+  "approval-feedback": ({ make }) => { states.approval({ make }); window.after = "Keep the coverage folder"; window.hold = true; },
+  output: ({ make }) => {
+    window.engine.set({ state: "working", turnId: "t1", items: [make.user("Run the tests"), make.tool("command", "Run", "npm test", { status: "running", output: Array.from({ length: 40 }, (_, i) => "\u001b[32m✓\u001b[0m case " + i).join("\n") + "\n\u001b[31m✗ keeps the session\u001b[0m\n\u001b[2m  at router.ts:14\u001b[0m" })] });
+    window.click = [/npm test/];
+  },
+  choices: ({ make }) => {
+    window.engine.set({ items: [make.user("Pick a palette with me"), make.item("visual", { visual: { id: "v2", title: "Which palette?", at: 0, kind: "card", card: { type: "choices", prompt: "Which one fits the brand?", options: [{ id: "a", label: "Warm", description: "Sand and clay" }, { id: "b", label: "Cold", description: "Slate and ice" }] } } })] });
+  },
+  skills: () => { window.engine.set({}); window.after = "$"; window.hold = true; },
   cards: ({ make }) => {
     window.engine.set({ items: [make.user("Plan it, then show me the numbers"),
       make.item("plan", { text: "# Move to workspaces\n\n" + Array.from({ length: 24 }, (_, i) => (i + 1) + ". Step " + (i + 1) + " of the move, with its check.").join("\n"), state: "accepted" }),

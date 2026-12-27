@@ -92,6 +92,7 @@ export class ChatClient {
   private attempt = 0;
   private configuring = 0;
   private inputs = new Map<string, ChatInput>();
+  private answers = new Map<string, (error: string | null) => void>();
   private unsubscribe: (() => void) | null = null;
 
   constructor(private api: ChatEngineApi, private options: ChatClientOptions) {}
@@ -264,6 +265,14 @@ export class ChatClient {
     return clientId;
   }
 
+  /** Sends a card's answer. Resolves with the reason when it did not go out: the card, not the composer, takes it back. */
+  answer(input: ChatInput): Promise<string | null> {
+    return new Promise(resolve => {
+      const clientId = this.send(input);
+      this.answers.set(clientId, resolve);
+    });
+  }
+
   private remember(clientId: string, input: ChatInput) {
     this.inputs.set(clientId, input);
     for (const key of this.inputs.keys()) {
@@ -297,6 +306,8 @@ export class ChatClient {
         this.settle();
       } else this.drop(clientId);
       this.options.onDelivered?.(clientId);
+      this.answers.get(clientId)?.(null);
+      this.answers.delete(clientId);
     } catch (reason) {
       this.giveBack(clientId, input, message(reason));
     }
@@ -304,7 +315,10 @@ export class ChatClient {
 
   private giveBack(clientId: string, input: ChatInput, error: string) {
     this.drop(clientId);
-    this.options.onReturned(clientId, input, error);
+    const answer = this.answers.get(clientId);
+    this.answers.delete(clientId);
+    if (answer) answer(error);
+    else this.options.onReturned(clientId, input, error);
   }
 
   /** Takes back messages nobody has sent yet, when the chat cannot open. */

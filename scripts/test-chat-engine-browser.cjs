@@ -67,7 +67,7 @@ async function main() {
       }, [type, [...PNG]]);
       await expectSoon(page.getByRole("button", { name: `Preview ${type}.png` })).toBeVisible();
     }
-    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByRole("button", { name: "Send message" }).click();
     await expect.poll(async () => (await calls(page, "send"))[0]?.[2].images.length).toBe(2);
   });
 
@@ -97,13 +97,17 @@ async function main() {
     await expectSoon(page.getByRole("button", { name: "Send again" })).toHaveCount(0);
   });
 
-  test("while working Enter queues, Control+Enter steers, Escape stops", async page => {
+  test("while working Enter steers, Control+Enter queues, Escape stops", async page => {
     await start(page, { state: "working", turnId: "t", items: [user("u")] });
     await box(page).fill("Later");
-    await box(page).press("Enter");
+    await expectSoon(page.getByRole("button", { name: "Steer message" })).toBeVisible();
+    await page.keyboard.down("Control");
+    await expectSoon(page.getByRole("button", { name: "Queue message" })).toBeVisible();
+    await page.keyboard.press("Enter");
+    await page.keyboard.up("Control");
     await expectSoon(page.getByRole("group", { name: "Queued messages" })).toContainText("Later");
     await box(page).fill("Now");
-    await box(page).press("Control+Enter");
+    await box(page).press("Enter");
     await expect.poll(async () => (await calls(page, "send")).length).toBe(2);
     const sent = await calls(page, "send");
     assert.deepEqual(sent.map(call => !!call[3].steer), [false, true]);
@@ -111,6 +115,8 @@ async function main() {
     await expectSoon(box(page)).toHaveValue("Later");
     await box(page).press("Escape");
     assert.equal((await calls(page, "stop")).length, 1);
+    await expectSoon(page.getByText("Stopping…")).toBeVisible();
+    await box(page).fill("");
     await expectSoon(page.getByRole("button", { name: "Stopping" })).toBeDisabled();
   });
 
@@ -166,7 +172,7 @@ async function main() {
 
   const waiting = request => ({ state: "waiting", turnId: "t", items: [user("u")], requests: [{ id: "r", at: 1, ...request }] });
 
-  test("an approval never takes focus from typing, and answers by key", async page => {
+  test("an approval never takes focus or a half-written message", async page => {
     await start(page);
     await box(page).fill("half a tho");
     await page.evaluate(options => {
@@ -176,10 +182,89 @@ async function main() {
     await expectSoon(page.getByRole("region", { name: "Run it?" })).toBeVisible();
     await page.keyboard.type("ught 1");
     await expectSoon(box(page)).toHaveValue("half a thought 1");
-    await page.getByLabel(/what to do instead/).fill("Use make");
-    await page.getByRole("button", { name: "Decline" }).focus();
-    await page.keyboard.press("2");
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await calls(page, "send")).length).toBe(1);
+    assert.equal((await calls(page, "respond")).length, 0);
+    await page.getByRole("button", { name: "Decline" }).click();
+    assert.deepEqual((await calls(page, "respond"))[0].slice(2), ["r", { type: "approval", optionId: "n" }]);
+  });
+
+  test("text written for a waiting approval declines it, and other choices wait in a menu", async page => {
+    const options = [{ id: "y", label: "Allow", role: "allow" }, { id: "a", label: "Always allow", role: "allow-always" }, { id: "n", label: "Decline", role: "deny" }];
+    await start(page, waiting({ type: "approval", kind: "command", title: "Run it?", detail: "ls", options }));
+    await expectSoon(box(page)).toHaveAttribute("placeholder", "Send feedback to decline this request");
+    await box(page).fill("Use make");
+    await page.evaluate(() => { window.engine.replies.respond = { ok: false, error: "Too late." }; });
+    await box(page).press("Enter");
+    await expectSoon(box(page)).toHaveValue("Use make");
     assert.deepEqual((await calls(page, "respond"))[0].slice(2), ["r", { type: "approval", optionId: "n", message: "Use make" }]);
+    await page.getByRole("button", { name: "More options" }).click();
+    await page.getByRole("menuitem", { name: "Always allow" }).click();
+    assert.equal((await calls(page, "respond"))[1][3].optionId, "a");
+  });
+
+  test("Up and Down recall this chat's own messages", async page => {
+    await start(page, { items: [user("a", "First"), say("r", "ok"), user("b", "Second\nline")] });
+    await box(page).press("ArrowUp");
+    await expectSoon(box(page)).toHaveValue("Second\nline");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await expectSoon(box(page)).toHaveValue("First");
+    await page.keyboard.press("ArrowDown");
+    await expectSoon(box(page)).toHaveValue("Second\nline");
+    await page.keyboard.press("ArrowDown");
+    await expectSoon(box(page)).toHaveValue("");
+    await box(page).fill("Mine");
+    await page.keyboard.press("ArrowUp");
+    await expectSoon(box(page)).toHaveValue("Mine");
+  });
+
+  const agent = (id, title, rest = {}) => ({ id, type: "tool", kind: "subagent", turnId: "t", at: 1, title, status: "running", ...rest });
+
+  test("a chat that waits on subagents names them, and offers Stop only while it can stop", async page => {
+    await start(page, { state: "working", turnId: "t", items: [user("u"), agent("a", "Docs"), agent("b", "Tests"), say("s", "Two agents are on it.")] });
+    await expectSoon(page.getByText("Waiting on 2 subagents")).toBeVisible();
+    await expectSoon(page.getByText("Docs, Tests")).toBeVisible();
+    await page.getByRole("button", { name: /2 subagents 2 working/ }).click();
+    await expectSoon(page.getByRole("button", { name: /Docs/ })).toBeVisible();
+    await page.locator(".ce-waiting").getByRole("button", { name: "Stop" }).click();
+    assert.equal((await calls(page, "stop")).length, 1);
+    await emit(page, { type: "turn-ended", turnId: "t", status: "done" });
+    await emit(page, { type: "patch", patch: { state: "idle" } });
+    await expectSoon(page.locator(".ce-waiting")).toBeVisible();
+    await expectSoon(page.locator(".ce-waiting").getByRole("button")).toHaveCount(0);
+    for (const [id, title] of [["a", "Docs"], ["b", "Tests"]]) await emit(page, { type: "item", item: agent(id, title, { status: "done", endedAt: 5001 }) });
+    await expectSoon(page.locator(".ce-waiting")).toHaveCount(0);
+  });
+
+  test("the drawn cards answer through the chat, and unlock when the answer fails", async page => {
+    const card = { type: "choices", prompt: "Which palette?", options: [{ id: "a", label: "Warm" }, { id: "b", label: "Cold" }] };
+    await start(page, { items: [user("u"), { id: "v", type: "visual", turnId: "t", at: 1, visual: { id: "v1", title: "Which palette?", at: 1, kind: "card", card } }] });
+    await page.evaluate(() => { window.engine.replies.send = { ok: false, error: "The agent did not take it." }; });
+    await page.getByRole("button", { name: /Warm/ }).click();
+    await expectSoon(page.getByText("The agent did not take it.")).toBeVisible();
+    await expectSoon(box(page)).toHaveValue("");
+    await page.evaluate(() => { window.engine.replies.send = undefined; });
+    await page.getByRole("button", { name: /Cold/ }).click();
+    await expect.poll(async () => (await calls(page, "send")).length).toBe(2);
+    assert.match((await calls(page, "send"))[1][2].text, /Cold/);
+    await expectSoon(page.getByRole("button", { name: /Warm/ })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  test("command output keeps its colours and its height can be set", async page => {
+    await start(page, { items: [user("u"), { id: "c", type: "tool", kind: "command", turnId: "t", at: 1, title: "Run", detail: "npm test", status: "error", exitCode: 1, output: "\u001b[31mfailed\u001b[0m\n" + "line\n".repeat(60) }] });
+    // A turn that failed stays open, so the row is in view.
+    await emit(page, { type: "turn-started", turnId: "t", at: 1 });
+    await emit(page, { type: "turn-ended", turnId: "t", status: "error" });
+    await page.getByRole("button", { name: /npm test/ }).click();
+    await expectSoon(page.locator("[data-ansi=red]")).toHaveText("failed");
+    const output = page.getByLabel("Output", { exact: true });
+    const before = await output.evaluate(node => node.clientHeight);
+    const handle = page.getByRole("separator", { name: "Resize output" });
+    await handle.press("ArrowDown");
+    await expect.poll(() => output.evaluate(node => node.clientHeight)).toBe(before + 16);
+    await handle.press("Enter");
+    await expect.poll(() => output.evaluate(node => node.clientHeight)).toBe(before);
   });
 
   test("an approval without a way to refuse still offers one", async page => {
@@ -202,7 +287,7 @@ async function main() {
     await page.keyboard.press("Enter");
     assert.deepEqual((await calls(page, "respond"))[0][3], { type: "question", answers: { a: ["y"], b: ["p", "Z 2"] } });
     await start(page, waiting({ type: "question", questions }));
-    await page.getByRole("button", { name: "Skip" }).click();
+    await page.getByRole("button", { name: "Dismiss question without answering" }).click();
     assert.deepEqual((await calls(page, "respond"))[1][3], { type: "question", answers: {}, declined: true });
   });
 
@@ -234,13 +319,14 @@ async function main() {
   test("rewind and fork follow the capabilities", async page => {
     await start(page, { items: [user("u", "Original"), say("a", "Reply")] });
     await page.getByRole("article", { name: "You" }).hover();
-    await page.getByRole("button", { name: "Fork from here" }).click();
+    await page.locator(".ce-reply").hover();
+    await page.getByRole("button", { name: "Fork from this response" }).click();
     await expect.poll(async () => (await calls(page, "forked")).length).toBe(1);
     await page.getByRole("button", { name: "Edit from here" }).click();
     await page.getByRole("group", { name: "Edit from here" }).getByRole("button", { name: "Edit from here" }).click();
     await expectSoon(box(page)).toHaveValue("Original");
     await page.evaluate(() => window.engine.emit({ type: "patch", patch: { capabilities: { ...window.engine.chat.capabilities, fork: false, rewind: false } } }));
-    await expectSoon(page.getByRole("button", { name: /from here/ })).toHaveCount(0);
+    await expectSoon(page.getByRole("button", { name: /from (here|this response)/ })).toHaveCount(0);
   });
 
   test("a gap in the events reloads the chat", async page => {
@@ -267,9 +353,9 @@ async function main() {
     await expect.poll(() => gap(page)).toBeGreaterThan(300);
     const top = await page.locator(".ce-scroll").evaluate(node => node.scrollTop);
     await emit(page, { type: "delta", itemId: "live", text: "\n\nline".repeat(40) });
-    await page.getByRole("button", { name: "New messages" }).waitFor();
+    await page.getByRole("button", { name: "Scroll to end · New messages" }).waitFor();
     assert.equal(await page.locator(".ce-scroll").evaluate(node => node.scrollTop), top);
-    await page.getByRole("button", { name: "New messages" }).click();
+    await page.getByRole("button", { name: /Scroll to end/ }).click();
     await expect.poll(() => gap(page)).toBeLessThanOrEqual(2);
   });
 
@@ -279,7 +365,7 @@ async function main() {
     await page.locator(".ce-scroll").evaluate(node => { node.scrollTop = 0; });
     const mark = page.getByText("Question 0", { exact: true });
     const before = (await mark.boundingBox()).y;
-    await page.getByRole("button", { name: "Show earlier messages" }).click();
+    await page.getByRole("button", { name: "Load earlier turns" }).click();
     await page.getByText("Old Question 0").waitFor({ state: "attached" });
     const after = (await mark.boundingBox()).y;
     // The button above the first message leaves when nothing older remains.
@@ -346,7 +432,7 @@ async function main() {
 
   test("reduced motion stops the shimmer", async page => {
     await start(page, { state: "working", turnId: "t", items: [user("u")] });
-    const shine = page.locator(".ce-working .ce-shine");
+    const shine = page.locator(".ce-live .ce-shine");
     await shine.waitFor();
     assert.equal(await shine.evaluate(node => getComputedStyle(node).backgroundImage), "none");
   }, { reducedMotion: "reduce" });

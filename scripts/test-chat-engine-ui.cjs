@@ -232,6 +232,50 @@ async function main() {
     assert.equal(lib.plainOutput("\u001b[32mok\u001b[0m\r\n 10%\r 50%\r100%\n\u001b]8;;http://x\u0007link\u001b]8;;\u0007"), "ok\n100%\nlink");
   });
 
+  test("output keeps the 16 colours and drops the rest", () => {
+    assert.deepEqual(lib.outputSpans("a\u001b[1;32mok\u001b[0m\u001b[38;5;31mx\u001b[2Ky\u001b[91mz").map(span => [span.text, span.color, !!span.bold]),
+      [["a", undefined, false], ["ok", "green", true], ["xy", undefined, false], ["z", "red", false]]);
+  });
+
+  test("only subagents left to wait for", () => {
+    const turns = items => lib.createTimeline()({ items, active: true, outcomes: {} });
+    const a = tool("a", "subagent", { status: "running" });
+    const names = items => lib.waitingOn(turns(items), true).map(item => item.id);
+    assert.deepEqual(names([asked("u"), a, said("s", "Wait")]), ["a"]);
+    assert.deepEqual(names([asked("u"), a, said("s", "Wa", { streaming: true })]), []);
+    assert.deepEqual(names([asked("u"), a, tool("r", "read", { status: "running" })]), []);
+    assert.deepEqual(names([asked("u"), tool("b", "subagent")]), []);
+    // A later turn does not hide an agent that goes on alone.
+    assert.deepEqual(lib.waitingOn(turns([asked("u"), a, asked("v"), said("s", "Hi")]), false).map(item => item.id), ["a"]);
+  });
+
+  test("the hint names only what the agent has", () => {
+    const hint = commands => lib.composerPlaceholder(snapshot({ commands }));
+    assert.equal(lib.composerPlaceholder(null), "Ask anything. @ files");
+    assert.equal(hint([]), "Ask anything. @ files, / commands");
+    assert.equal(hint([{ name: "s", kind: "skill" }]), "Ask anything. @ files, $ skills, / commands");
+  });
+
+  test("history steps over repeats and ends empty", () => {
+    const entries = [{ id: "1", text: "a" }, { id: "2", text: "b" }, { id: "3", text: "b" }];
+    const one = lib.stepHistory(entries, null, "", true);
+    assert.deepEqual(one, { text: "b", position: { id: "3", recalled: "b" } });
+    const two = lib.stepHistory(entries, one.position, "b", true);
+    assert.equal(two.text, "a");
+    assert.equal(lib.stepHistory(entries, two.position, "a", true), null);
+    assert.equal(lib.stepHistory(entries, one.position, "b", false).text, "");
+    assert.equal(lib.stepHistory(entries, one.position, "b!", true), null);
+    assert.equal(lib.stepHistory(entries, null, "", false), null);
+  });
+
+  test("a card learns that its answer was refused, and the composer stays empty", async () => {
+    const { client, state } = rig({ send: async () => ({ ok: false, error: "No." }) });
+    client.start();
+    await client.open(null, {});
+    assert.equal(await client.answer({ text: "Warm" }), "No.");
+    assert.deepEqual(state.returned, []);
+  });
+
   test("a draft survives a reload and seeds only once", () => {
     lib.seedDraft("pane", "Start here");
     assert.equal(lib.readDraft("pane").text, "Start here");
@@ -277,7 +321,7 @@ async function main() {
       ["command", "command", "skill", "skill", "file", null, null, null]);
     const context = { snapshot: snapshot({ commands: [{ name: "model", kind: "command" }, { name: "my-review", kind: "command" }, { name: "review", kind: "skill" }] }), cwd: "/w", files: null };
     const names = query => lib.menuItems({ kind: "command", query, start: 0, end: 0 }, context).map(item => item.label);
-    assert.deepEqual(names("rev"), ["$review", "/my-review"]);
+    assert.deepEqual(names("rev"), ["/skill:review", "/my-review"]);
     assert.deepEqual(lib.menuItems({ kind: "skill", query: "", start: 0, end: 0 }, context).map(item => item.label), ["$review"]);
   });
 

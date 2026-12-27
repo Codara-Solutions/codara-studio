@@ -2,14 +2,14 @@ import {
   useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   forwardRef, type KeyboardEvent, type ReactNode,
 } from "react";
-import type { ChatSettings, ChatSnapshot } from "@shared/chat-engine";
+import type { ChatEngineRuntime, ChatSettings, ChatSnapshot } from "@shared/chat-engine";
 import { PANE_CHAT_PICKER_EVENT } from "../../tabs/agentChordTarget";
 import LazyFileNodeIcon from "../file-icons/LazyFileNodeIcon";
 import { pasteDraftImages } from "../Terminal/chatImageDraft";
 import { completeMention } from "../Terminal/paneChatMentions";
-import { findTrigger, menuItems, type MenuItem, type StudioAction, type Trigger } from "./commandMenu";
+import { composerPlaceholder, findTrigger, menuItems, scopeLabel, type MenuItem, type StudioAction, type Trigger } from "./commandMenu";
 import {
-  addPictures, EMPTY_DRAFT, isEmptyDraft, readDraft, subscribeDraft, writeDraft, type ComposerDraft,
+  addPictures, EMPTY_DRAFT, isEmptyDraft, readDraft, stepHistory, subscribeDraft, writeDraft, type ComposerDraft, type HistoryPosition,
 } from "./composerDraft";
 import { Icon, Spinner } from "./icons";
 import { DraftPictureView } from "./pictures";
@@ -17,9 +17,10 @@ import { currentModel, ModelPicker, PermissionPicker, UsageMeter } from "./picke
 
 // The composer's layout, its command menu and the choice between queue and
 // steer follow T3 Code (github.com/pingdotgg/t3code, MIT, (c) T3 Tools Inc.:
-// ChatComposer, ComposerControlsBar, ComposerCommandMenu).
+// ChatComposer, ComposerControlsBar, ComposerPrimaryActions,
+// ComposerCommandMenu, composerCommandKey and composerPromptHistory).
 
-const MAX_HEIGHT = 240;
+const MAX_HEIGHT = 208;
 const MOD = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl";
 
 export interface ComposerHandle {
@@ -31,6 +32,11 @@ export const Composer = forwardRef<ComposerHandle, {
   draftKey: string;
   cwd: string;
   label: string;
+  runtime: ChatEngineRuntime;
+  /** The user's own earlier messages, oldest first. */
+  history(): { id: string; text: string }[];
+  /** Set while text typed here answers a waiting approval with "no". */
+  decline?(text: string): void;
   snapshot: ChatSnapshot | null;
   settings: ChatSettings;
   working: boolean;
@@ -59,11 +65,30 @@ export const Composer = forwardRef<ComposerHandle, {
   const [highlighted, setHighlighted] = useState(0);
   const [open, setOpen] = useState<"model" | "permissions" | null>(null);
   const [files, setFiles] = useState<{ cwd: string; list: { path: string }[]; error?: string } | null>(null);
+  const [alternate, setAlternate] = useState(false);
+  const position = useRef<HistoryPosition | null>(null);
   const menuId = useId();
   const empty = isEmptyDraft(draft);
   const canSteer = !!capabilities?.steer;
 
   const update = (patch: Partial<ComposerDraft>) => writeDraft(draftKey, { ...readDraft(draftKey), ...patch });
+
+  // Shows what a click would do while the key is down.
+  const choosing = working && !empty && canSteer;
+  useEffect(() => {
+    if (!choosing) return;
+    const track = (event: KeyboardEventInit) => setAlternate(!!(event.metaKey || event.ctrlKey));
+    const release = () => setAlternate(false);
+    window.addEventListener("keydown", track);
+    window.addEventListener("keyup", track);
+    window.addEventListener("blur", release);
+    return () => {
+      release();
+      window.removeEventListener("keydown", track);
+      window.removeEventListener("keyup", track);
+      window.removeEventListener("blur", release);
+    };
+  }, [choosing]);
 
   const attach = (added: File[]) => {
     const takesImages = !capabilities || capabilities.images && model?.images !== false;
@@ -143,7 +168,7 @@ export const Composer = forwardRef<ComposerHandle, {
   const known = files?.cwd === cwd ? files : null;
   const items = useMemo(() => trigger ? menuItems(trigger, { snapshot, cwd, files: known?.list ?? null }) : [],
     [trigger, snapshot?.commands, snapshot?.capabilities, snapshot?.models, cwd, known]);
-  const menuOpen = !!trigger && triggerKey !== dismissed && (items.length > 0 || trigger.kind === "file");
+  const menuOpen = !!trigger && triggerKey !== dismissed && (items.length > 0 || trigger.kind === "file" || !draft.text.slice(0, trigger.start).trim());
   const active = Math.min(highlighted, Math.max(0, items.length - 1));
   useEffect(() => setHighlighted(0), [trigger?.query, triggerKey]);
   useEffect(() => {
@@ -187,7 +212,8 @@ export const Composer = forwardRef<ComposerHandle, {
     }
   };
 
-  const send = (steer: boolean) => {
+  // While a turn runs a message joins it. With the key held it waits for the end.
+  const send = (queue: boolean) => {
     if (empty) return;
     const taken = readDraft(draftKey);
     const typed = /^\/([\w-]+)$/.exec(taken.text.trim());
@@ -197,8 +223,10 @@ export const Composer = forwardRef<ComposerHandle, {
     writeDraft(draftKey, EMPTY_DRAFT);
     setCaret(null);
     report(null);
+    position.current = null;
     if (local && local.type === "studio") act(local.action);
-    else props.submit(taken, steer && working && canSteer);
+    else if (props.decline && taken.text.trim() && !taken.pictures.length && !taken.files.length && !taken.skill) props.decline(taken.text.trim());
+    else props.submit(taken, !queue && working && canSteer);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -227,28 +255,43 @@ export const Composer = forwardRef<ComposerHandle, {
     } else if (event.key === "Escape" && working && !stopping) {
       event.preventDefault();
       props.stop();
+    } else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
+      const node = event.currentTarget;
+      const back = event.key === "ArrowUp";
+      if (node.selectionStart !== node.selectionEnd || node.selectionStart !== (back ? 0 : draft.text.length) && draft.text !== position.current?.recalled) return;
+      // In a recalled message of several lines the arrows first move through it.
+      if (draft.text && (back ? draft.text.slice(0, node.selectionStart) : draft.text.slice(node.selectionStart)).includes("\n")) return;
+      const step = stepHistory(props.history(), position.current, draft.text, back);
+      if (!step) return;
+      event.preventDefault();
+      position.current = step.position;
+      update({ text: step.text });
+      setPlaced({ position: step.text.length });
     } else if (event.key === "Backspace" && draft.skill && !event.currentTarget.selectionStart && !event.currentTarget.selectionEnd) {
       event.preventDefault();
       update({ skill: undefined });
     }
   };
 
-  const sendLabel = !working ? "Send" : "Queue message";
-  const hint = working && !empty ? canSteer ? `Enter queues. ${MOD} Enter sends it into the running turn.` : "Sent when this turn ends." : "";
+  const queues = working && (!canSteer || alternate);
+  const sendLabel = props.decline ? "Decline with this message" : !working ? "Send message" : queues ? "Queue message" : "Steer message";
+  const sendTitle = props.decline || !working ? sendLabel : canSteer ? `Click to steer, ${MOD}-click to queue` : "Queue message";
+  const emptyMenu = trigger?.kind === "file" ? !known ? "Searching workspace files..." : known.error ?? "No matching files or folders."
+    : trigger?.kind === "skill" ? "No skills found. Try / to browse commands." : "No matching command.";
 
   return <div className="ce-dock-inner">
     <div className="ce-composer">
       {menuOpen && <div ref={menuRef} id={menuId} className="ce-command-menu" role="listbox"
-        aria-label={trigger.kind === "file" ? "Files" : trigger.kind === "skill" ? "Skills" : "Commands"}>
+        aria-label={trigger.kind === "file" ? "Files and folders" : trigger.kind === "skill" ? "Skills" : "Commands"}>
         {items.map((item, index) => <button key={item.id} id={menuId + index} type="button" role="option" tabIndex={-1} aria-selected={index === active}
           // The text keeps the focus, so typing goes on filtering.
           onMouseDown={event => event.preventDefault()} onMouseMove={() => setHighlighted(index)} onClick={() => accept(item)}>
-          {item.type === "file" ? <LazyFileNodeIcon name={item.label} isDir={false} size={15} />
-            : <Icon name={item.type === "agent" && item.command.kind === "skill" ? "skill" : "command"} size={15} />}
-          <strong>{item.label}</strong><span>{item.detail}</span>
-          {item.type === "agent" && item.command.scope && <small>{item.command.scope}</small>}
+          {item.type === "file" ? <LazyFileNodeIcon name={item.label} isDir={false} size={16} />
+            : <Icon name={item.type === "agent" && item.command.kind === "skill" ? "skill" : "command"} />}
+          <strong>{item.label}</strong><span title={item.detail}>{item.detail}</span>
+          {item.type === "agent" && item.command.scope && <small>{scopeLabel(item.command, trigger.kind === "skill")}</small>}
         </button>)}
-        {!items.length && <p className="ce-quiet">{!known ? "Looking for files…" : known.error ?? "No matching file."}</p>}
+        {!items.length && <p className="ce-quiet">{emptyMenu}</p>}
       </div>}
       {(draft.pictures.length > 0 || draft.files.length > 0 || draft.skill) && <div className="ce-attachments">
         {draft.pictures.map(picture => <DraftPictureView key={picture.id} picture={picture}
@@ -256,12 +299,15 @@ export const Composer = forwardRef<ComposerHandle, {
         {draft.skill && <span className="ce-file is-removable"><Icon name="skill" size={13} />{draft.skill.name}
           <button type="button" aria-label={"Remove skill " + draft.skill.name} onClick={() => update({ skill: undefined })}><Icon name="close" size={11} /></button>
         </span>}
-        {draft.files.map(file => <span key={file} className="ce-file is-removable" title={file}><Icon name="file" size={13} /><span>{file.split(/[\\/]/).pop()}</span>
-          <button type="button" aria-label={"Remove " + file.split(/[\\/]/).pop()} onClick={() => update({ files: readDraft(draftKey).files.filter(item => item !== file) })}><Icon name="close" size={11} /></button>
-        </span>)}
+        {draft.files.map(file => {
+          const name = file.split(/[\\/]/).pop();
+          return <span key={file} className="ce-attached" title={file}><Icon name="file" /><span>{name}</span>
+            <button type="button" className="ce-ghost" aria-label={"Remove " + name} onClick={() => update({ files: readDraft(draftKey).files.filter(item => item !== file) })}><Icon name="close" size={14} /></button>
+          </span>;
+        })}
       </div>}
       <textarea ref={textarea} rows={1} value={draft.text} data-pane-chat-composer="" aria-label={"Message " + label} spellCheck
-        placeholder={working ? "Add a follow-up" : snapshot?.commands?.length ? "Ask anything, @ files, / commands" : "Ask anything, @ files"}
+        placeholder={props.decline ? "Send feedback to decline this request" : composerPlaceholder(snapshot)}
         aria-autocomplete="list" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} role="combobox"
         aria-activedescendant={menuOpen && items.length ? menuId + active : undefined}
         onChange={event => {
@@ -280,18 +326,17 @@ export const Composer = forwardRef<ComposerHandle, {
           attach([...event.target.files ?? []]);
           event.target.value = "";
         }} />
-        <button type="button" className="ce-ghost ce-attach" aria-label="Attach files or images" title="Attach files or images" onClick={() => picker.current?.click()}><Icon name="attach" size={17} /></button>
-        <span className="ce-hint">{hint}</span>
-        {capabilities && <ModelPicker models={snapshot.models} settings={settings} capabilities={capabilities} configure={configure}
+        <button type="button" className="ce-ghost ce-attach" aria-label="Attach files or images" title="Attach files or images" onClick={() => picker.current?.click()}><Icon name="attach" /></button>
+        <span className="ce-hint">{props.decline && !empty ? "Declines the request" : ""}</span>
+        {capabilities && <ModelPicker runtime={props.runtime} models={snapshot.models} settings={settings} capabilities={capabilities} configure={configure}
           open={open === "model"} setOpen={next => setOpen(next ? "model" : null)} returnFocus={textarea} />}
-        {working && <button type="button" className="ce-round is-stop" aria-label={stopping ? "Stopping" : "Stop"} title={stopping ? "Stopping" : "Stop (Esc)"} disabled={stopping} onClick={props.stop}>
+        {working && empty ? <button type="button" className="ce-round is-stop" aria-label={stopping ? "Stopping" : "Stop"} title={stopping ? "Stopping" : "Stop (Esc)"} disabled={stopping} onClick={props.stop}>
           {stopping ? <Spinner /> : <i />}
-        </button>}
-        {(!working || !empty) && <button type="button" className="ce-round is-send" aria-label={sendLabel} title={working ? canSteer ? `Queue (${MOD}-click sends it now)` : "Queue" : "Send"}
+        </button> : <button type="button" className="ce-round is-send" aria-label={sendLabel} title={sendTitle}
           disabled={empty} onClick={event => {
             send(event.metaKey || event.ctrlKey);
             textarea.current?.focus({ preventScroll: true });
-          }}><Icon name={working ? "queue" : "up"} size={17} /></button>}
+          }}><Icon name={props.decline || !working ? "send" : queues ? "queue" : "steer"} /></button>}
       </div>
     </div>
     <div className="ce-strip">
