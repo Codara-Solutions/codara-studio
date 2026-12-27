@@ -203,7 +203,7 @@ const ACCOUNT_ROWS = [
 
 export async function launchUsageHairlinesApp(
   state: HairlineState,
-  options: { forecastOff?: boolean; antigravity?: AntigravityAccount; expiredGrok?: boolean } = {},
+  options: { forecastOff?: boolean; antigravity?: AntigravityAccount; expiredGrok?: boolean; theme?: "light" } = {},
 ): Promise<UsageHairlinesApp> {
   const root = await mkdtemp(join(tmpdir(), "codara-usage-hairlines-e2e-"));
   const workspace = join(root, "workspace");
@@ -218,7 +218,7 @@ export async function launchUsageHairlinesApp(
   await writeFile(
     join(root, "spark-preferences.json"),
     JSON.stringify({
-      theme: "dark",
+      theme: options.theme ?? "dark",
       ...(options.forecastOff ? { usageForecast: false, usageForecastChosen: true } : {}),
     }),
   );

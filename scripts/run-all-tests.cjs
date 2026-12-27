@@ -407,27 +407,36 @@ function shardFromEnv(env = process.env) {
 }
 
 // The pool suites that take 15 s or more when run one at a time on a macOS
-// runner, slowest first, with those seconds (CI run 44202611290). Together
+// runner, slowest first, with those seconds (median of seven CI runs of
+// 27 Dec 2026). Refresh them when one shard keeps finishing last. Together
 // they are about half the pool's time, so they decide the balance; the
 // hundreds of short suites left do not, whichever way they fall.
 // test-run-all-tests-shard.cjs fails when one of them is renamed or removed.
 const SLOW_POOL_SUITES = {
-  "test-agent-worktrees.cjs": 187,
-  "test-agent-worktree-differential.cjs": 81,
-  "test-worktree-auto-merged.cjs": 80,
-  "test-worktree-rail-cleanup.cjs": 69,
-  "test-worktree-auto-archive.cjs": 55,
-  "test-worktree-stacked-merge.cjs": 51,
-  "test-agent-worktree-contracts.cjs": 36,
-  "test-agent-socket.cjs": 36,
-  "test-worktree-setup.cjs": 30,
-  "test-worktree-cleanup.cjs": 28,
-  "test-cos-verify-gate.cjs": 24,
-  "test-agent-worktree-base.cjs": 23,
-  "test-git-read-pacing.cjs": 20,
-  "test-worktree-cleanup-agent.cjs": 17,
-  "test-preview-waits.cjs": 17,
+  "test-agent-worktrees.cjs": 140,
+  "test-worktree-auto-merged.cjs": 95,
+  "test-worktree-rail-cleanup.cjs": 67,
+  "test-agent-worktree-differential.cjs": 45,
+  "test-worktree-auto-archive.cjs": 41,
+  "test-worktree-stacked-merge.cjs": 36,
+  "test-agent-worktree-contracts.cjs": 29,
+  "test-dialog-glass-surface.cjs": 28,
+  "test-cos-verify-gate.cjs": 27,
+  "test-worktree-setup.cjs": 27,
+  "test-worktree-cleanup.cjs": 26,
+  "test-agent-worktree-given-up.cjs": 25,
+  "test-worktree-auto-sweep.cjs": 24,
+  "test-agent-socket.cjs": 23,
+  "test-catch-up-panel.cjs": 21,
+  "test-csv-preview-ui.cjs": 21,
+  "test-worktree-cleanup-agent.cjs": 21,
+  "test-worktree-leftovers.cjs": 20,
+  "test-worktree-terraform-output.cjs": 19,
+  "test-preview-waits.cjs": 18,
+  "test-chrome-extension.mjs": 17,
+  "test-shell-integration-active-env.cjs": 17,
   "test-remote-access-hostile.mjs": 16,
+  "test-git-read-pacing.cjs": 15,
 };
 
 // Each listed slow suite, in the order listed, goes to the shard with the

@@ -1,4 +1,5 @@
 import { subscribe, subscribeSignal } from "./subscribe";
+import type { TakenOpenPaths } from "@shared/open-with";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 import type { SqlitePreview } from "@shared/preview-kind";
 import type { ProjectAction, ProjectCatalog, ProjectDocuments, ProjectResult, TeamProject } from "@shared/project-catalog";
@@ -433,8 +434,9 @@ const api = {
     onEvent: subscribe<PiSubscriptionAuthEvent>("pi-subscriptions:event"),
     installRuntime: (): Promise<PiSubscriptionOverview> =>
       ipcRenderer.invoke("pi-runtime:install"),
-    usage: (force = false): Promise<PiUsageOverview> =>
-      ipcRenderer.invoke("pi-subscriptions:usage", { force }),
+    // retryFailed re-reads only the accounts whose last check failed.
+    usage: (force = false, retryFailed = false): Promise<PiUsageOverview> =>
+      ipcRenderer.invoke("pi-subscriptions:usage", { force, ...(retryFailed ? { retryFailed } : {}) }),
     // Spends one of the account's Codex rate-limit resets, the one named by
     // creditId when given; the caller has already asked the user to confirm.
     redeemCodexReset: (profileId: string, creditId: string): Promise<PiCodexResetResult> =>
@@ -1444,6 +1446,10 @@ const api = {
       ipcRenderer.invoke("app:global-config-cleanup-notice"),
     inspectorPreloadUrl: (): Promise<string> =>
       ipcRenderer.invoke("app:inspectorPreloadUrl"),
+    // Files the user opened in Studio from Finder or Explorer. Main queues
+    // them until a renderer takes them; `onOpenPaths` only says more arrived.
+    takeOpenPaths: (): Promise<TakenOpenPaths> => ipcRenderer.invoke("app:takeOpenPaths"),
+    onOpenPaths: subscribeSignal("app:open-paths"),
     // Fired by main just before the OS suspends (system sleep). The renderer
     // should synchronously flush any state it wouldn't want to lose if the
     // process is torn down during sleep (terminal tab tree + scrollback).

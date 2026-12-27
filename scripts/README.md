@@ -171,8 +171,11 @@ each run `npm run build`, `npx playwright install chromium`, then
 `3/3` (a third of the pool each, balanced by `SLOW_POOL_SUITES`) and one suite at a time;
 `test (serial, typecheck)` runs the four typechecks and the build, then the
 serial suites. Each has a time budget (`CODARA_TEST_BUDGET_SECONDS`), and the
-required `test` check passes only when all four do. Release calls this same
-workflow before building the signed packages.
+required `test` check passes only when all four do. A push to `main` skips
+the four when `ci-tested-tree.cjs` finds that its pull request passed `test`
+on the same git tree; a direct push, a stale branch or a failed lookup runs
+them. Release calls this same workflow before building the signed packages
+and always runs them.
 
 `.github/workflows/ci-linux.yml` runs the same split under Xvfb without
 repeating the typechecks. Two more Linux runners run Playwright in parallel.
@@ -527,7 +530,9 @@ the tar major it supports),
 `test-bundled-resources`, `test-renderer-chunks.mjs` (size budget of the
 renderer's JavaScript), `test-appimage-launch` (only the process running
 from an AppImage's mount keeps its APPIMAGE, so electron-updater cannot
-replace an installed AppImage from a build that merely inherited it).
+replace an installed AppImage from a build that merely inherited it),
+`test-open-with` (Finder and Explorer "Open in Codara Studio": registered
+types, launch arguments, the open queue and its checks, generated entries).
 
 ### App state, files and system meters
 
@@ -594,7 +599,7 @@ it proves Crashpad starts early), Settings, About and the export.
 | `test-remote-access`, `test-remote-access-hostile.mjs`, `test-remote-relay-client`, `test-mutation-ledger` | `src/main/remote-access/`: pairing, the protocol, the relay, idempotent writes, attacks before sign-in. |
 | `test-remote-cora-contract`, `test-cora-history-interop`, `test-cora-run-interop`, `test-cora-run-message-window` | The exact data the phone app receives for Cora chats. |
 | `test-terminal-leases`, `test-studio-terminal-share`, `test-phone-terminal-spawn`, `test-worker-terminal-controls`, `test-remote-access-terminal-launch` | Terminals used from the phone, and that they run the desktop's own launch commands. |
-| `test-remote-access-workspace-roots`, `test-remote-access-cora-send-rate`, `test-remote-access-preview` | What a phone may not do: add the home folder or a credentials folder as a workspace, send Cora messages faster than its budget, or bypass remote Browser Preview URL, rate, frame, and lifecycle guards. |
+| `test-remote-access-workspace-roots`, `test-remote-access-cora-send-rate`, `test-remote-access-preview`, `test-remote-access-mobile-v2` | What a phone may not do: add the home folder or a credentials folder as a workspace, send Cora messages faster than its budget, bypass remote Browser Preview URL, rate, frame, open/close, and lifecycle guards, or break remote workspace tree, session search, resume, and desktop close bounds. |
 | `test-phone-notify`, `test-terminal-phone-notify` | Notifications sent to the phone. |
 | `test-remote-connection-lifecycle`, `test-box-key-retry`, `test-ssh-keys` | SSH workspaces (`src/main/remote/`), not the phone. |
 | `test-ssh-config-match` | Which `~/.ssh/config` and `/etc/ssh/ssh_config` blocks apply to a host (`ssh-config-match.ts`), checked against `ssh -G` when ssh is installed, and the refusals for a Match Codara cannot evaluate or a line ssh cannot read. |
@@ -809,9 +814,10 @@ panel: provider order, every account with its email, what a switch does),
 `test-usage-glance` (what the hairlines and the panel say: the forecast as
 "at reset" or a run-out time, "not enough history yet", which limit a
 hairline draws, when another account is suggested, which banked ChatGPT
-reset is spent and when spending is off), `test-usage-panel-ui` (heavy,
-Chromium: the open panel outlives its meter through an own-login switch, a
-failed reset and a failed poll), `test-usage-forecast-default` (the
+reset is spent and when spending is off, which providers get a meter and
+what it says without a number), `test-usage-panel-ui` (heavy, Chromium: the
+meter keeps its place through a slow or failed first read, an own-login
+switch, a failed reset and a failed poll), `test-usage-forecast-default` (the
 forecast is on by default and only the user's own choice turns it off),
 `test-settings-dialog` (Settings closes only through Escape, X, Done or
 Cancel; every search result is rendered; the face is opaque; a menu closes on
@@ -880,6 +886,7 @@ None of these are in the registry.
 | `dev-commit-message-preview.cjs` | By hand | Runs the real commit message pipeline against a repository. |
 | `release.cjs`, `publish-release.cjs` | `npm run release:mac\|win\|all` | The manual release, built from a clean worktree. Needs the untracked `.env.releases`. |
 | `check-packaged-app.cjs` | `.github/workflows/release.yml`, after both platforms are packaged; by hand with `node scripts/check-packaged-app.cjs dist` after `npm run package:linux` | Reads each `app.asar` under the folder and fails when a package that `out/main` or `out/preload` requires, or one of its own dependencies, is not inside it, which would ship an app that dies with "Cannot find module". Checked by `test-check-packaged-app`. |
+| `ci-tested-tree.cjs` | `.github/workflows/ci.yml`, on a push to `main` | Says whether the merged pull request passed `test` on the same git tree, so the macOS suites are not repeated. |
 | `ci-version.cjs`, `release-github.cjs`, `release-bundle.cjs`, `publish-release-bundle.cjs`, `release-storage.cjs`, `notify-release.cjs` | `.github/workflows/release.yml` | The steps of the nightly release: pick the version, save the build bundle, tag, publish, announce. |
 | `check-pr-hygiene.cjs` | `.github/workflows/pr-hygiene.yml`, on every pull request | Warns above 800 changed lines, fails above 2,000 without the `large-pr` label, and fails when the branch carries already merged pull requests. Run it locally with `node scripts/check-pr-hygiene.cjs --base origin/main`. Checked by `test-pr-hygiene`. |
 | `setup-release-app.cjs` | Once, by an organization owner | Creates the GitHub App that tags releases. |
