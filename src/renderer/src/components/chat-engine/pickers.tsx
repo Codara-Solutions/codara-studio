@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, type RefObject } from "react";
 import type { ChatCapabilities, ChatModel, ChatSettings, ChatUsage } from "@shared/chat-engine";
 import AnchoredMenu, { type MenuCloseReason } from "../chat/composer/AnchoredMenu";
 import type { BrandRuntime } from "../BrandMarks";
+import { compactNumber } from "./turns";
 import { AgentMark, Icon } from "./icons";
 import { resetText } from "./rows";
 
@@ -115,7 +116,7 @@ export function PermissionPicker({ settings, capabilities, open, setOpen, config
 }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const modes = capabilities.permissionModes;
-  const mode = modes.find(item => item.id === settings.permissionMode);
+  const mode = modes.find(item => settings.permissionMode ? item.id === settings.permissionMode : item.isDefault);
   if (!modes.length) return null;
   const close = (reason?: MenuCloseReason) => {
     setOpen(false);
@@ -135,15 +136,13 @@ export function PermissionPicker({ settings, capabilities, open, setOpen, config
             close();
           }}>
           <Icon name={item.dangerous ? "shield" : "hand"} size={15} />
-          <span><strong>{item.label}{item.dangerous && <em>Dangerous</em>}</strong>{item.description && <small>{item.description}</small>}</span>
+          <span><strong>{item.label}{item.dangerous && <em>Dangerous</em>}{item.isDefault && <i>Default</i>}</strong>{item.description && <small>{item.description}</small>}</span>
           {item.id === mode?.id && <Icon name="check" size={14} />}
         </button>)}
       </div>
     </AnchoredMenu>
   </>;
 }
-
-const compactNumber = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 
 export function UsageMeter({ usage, compact, canCompact }: { usage: ChatUsage; compact(): void; canCompact: boolean }) {
   const anchor = useRef<HTMLButtonElement>(null);

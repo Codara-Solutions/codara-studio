@@ -84,8 +84,8 @@ its name or logo. When a detail is open, use T3 Code's value.
 - A finished turn folds under "Worked for", with the failure count beside it.
   Failed rows get a red icon and a text tag, never a red background.
 - Subagents are one row: stacked agent logos, the count, how many work, the
-  elapsed time. A line below names them while only they run. It offers Stop
-  only while a turn runs, because Stop does nothing after that.
+  elapsed time. A line below names them while only they run. After the turn
+  it also names commands left running, and offers Stop when the agent can.
 - Approvals, plans and queued messages sit at the end of the timeline.
   Questions, forms, tasks and errors are drawers behind the composer, 22px in
   from its sides. Two buttons at most; other choices go in the "..." menu.
