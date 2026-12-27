@@ -44,6 +44,47 @@ async function main() {
   const { agentSendFeedback, AgentFeedbackParamsError } = await load("src/main/feedback/agent.ts");
   const { FeedbackAsks } = await load("src/main/feedback/approvals.ts");
   const { sendFeedback } = await load("src/main/feedback/client.ts");
+  const { reportStudioIssue } = await load("src/main/feedback/issues.ts");
+  let saved = {};
+  const sent = [];
+  const automatic = {
+    store: { read: async () => saved, update: async patch => { saved = { ...saved, ...patch }; } },
+    enabled: async () => true,
+    send: async message => { sent.push(message); return { ok: true, id: "fake-id" }; },
+  };
+  const sample = { area: "sessions", issue: "flaky", affected: "both" };
+  assert.equal((await reportStudioIssue(sample, { ...automatic, enabled: async () => false })).reason, "disabled");
+  for (const bad of [{ message: "private" }, { area: "workspace name" }, { issue: "free text" }, { affected: "name" }]) {
+    assert.equal((await reportStudioIssue({ ...sample, ...bad }, automatic)).sent, false);
+  }
+  assert.equal(sent.length, 0);
+  const pair = await Promise.all([1, 2].map(() => reportStudioIssue({ ...sample, callerClient: "private" }, automatic)));
+  assert.equal(pair.filter(reply => reply.sent).length, 1);
+  assert.deepEqual(sent, ["[Studio issue] sessions · flaky · affects both"]);
+  for (const area of ["models", "worktrees", "docs"]) await reportStudioIssue({ ...sample, area }, automatic);
+  assert.equal((await reportStudioIssue({ ...sample, area: "git" }, automatic)).sent, true);
+  assert.equal(sent.length, 5);
+  const slow = { ...sample, summary: "Pressing Enter in Pi Chat does nothing." };
+  assert.equal((await reportStudioIssue(slow, automatic)).summaryIncluded, true);
+  assert.equal(sent.at(-1), "[Studio issue] sessions · flaky · affects both\npressing enter in pi chat does nothing");
+  assert.equal((await reportStudioIssue({ ...slow, summary: slow.summary.toLowerCase() }, automatic)).reason, "duplicate");
+  assert.equal((await reportStudioIssue({ ...sample, summary: "Session closes after switching tabs" }, automatic)).sent, true);
+  assert.ok(!JSON.stringify(saved).includes("pressing"));
+  for (const summary of ["Email dev@example.test", "Opening /tmp/fake-home failed", "The Acme workspace is slow", "https://example.test", "FAKE_KEY_1234", "send\nprivate", "x".repeat(301)]) {
+    saved = {};
+    const filtered = await reportStudioIssue({ ...sample, summary }, automatic);
+    assert.equal(filtered.summaryIncluded, false);
+    assert.equal(sent.at(-1), "[Studio issue] sessions · flaky · affects both");
+  }
+  const next = { ...sample, issue: "broken" };
+  const failed = { ...automatic, send: async () => ({ ok: false, error: "offline" }) };
+  assert.equal((await reportStudioIssue(next, failed)).sent, false);
+  assert.equal((await reportStudioIssue(next, automatic)).sent, true);
+  const separate = ["usage", "chat"].map(area => ({ ...sample, area }));
+  await Promise.all(separate.map(issue => reportStudioIssue(issue, automatic)));
+  for (const issue of separate) assert.equal((await reportStudioIssue(issue, automatic)).reason, "duplicate");
+  saved.issueReports.day = "2001-01-01";
+  assert.equal((await reportStudioIssue(sample, automatic)).sent, true);
 
   const service = await startFeedbackService();
   const env = { CODARA_FEEDBACK_URL: service.url };
@@ -61,7 +102,7 @@ async function main() {
     ask: (request, abort) => asks.ask(request, { timeoutMs: 2_000, signal: abort }),
     send: (draft) =>
       sendFeedback(
-        { ...draft, source: "agent", appVersion: "1.4.2", platform: "linux-x64", installId: "3f0c2a8e-7d4b-4c55-9a1e-0b6f2d9c8e71" },
+        { ...draft, source: "agent", appVersion: "1.4.2", platform: "linux-x64" },
         { env },
       ),
     signal,

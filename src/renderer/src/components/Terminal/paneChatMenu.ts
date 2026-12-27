@@ -6,14 +6,16 @@ export type ChatMenu = "button" | "typing" | "skills" | "delegate";
 export type ChatCommand = {
   text: string;
   description: string;
-  action: "model" | "usage" | "mcp" | "delegate" | "skills" | "insert" | "terminal" | "file";
+  action: "model" | "usage" | "mcp" | "delegate" | "skills" | "insert" | "terminal" | "file" | "report";
   path?: string;
   agent?: AgentCliToolId;
   hint?: string;
 };
 
-export function chatMenuItems(runtime: AgentCliToolId, menu: ChatMenu, text: string, entries: PaneChatEntry[],
-  installed: readonly AgentCliToolId[] | null): ChatCommand[] {
+export const isReportCommand = (text: string) => /^\/report(?:\s|$)/.test(text);
+
+export function chatMenuItems(runtime: AgentCliToolId, menu: ChatMenu, text: string, entries: PaneChatEntry[] | null,
+  installed: readonly AgentCliToolId[] | null, ownReport = false): ChatCommand[] {
   const filter = menu === "typing" ? text.toLowerCase() : "";
   if (menu === "delegate" || filter.startsWith("@")) {
     return (installed ?? []).filter(id => ("@" + id).startsWith(filter)).map(agent => ({
@@ -26,6 +28,10 @@ export function chatMenuItems(runtime: AgentCliToolId, menu: ChatMenu, text: str
     { text: "/delegate", description: "Ask another agent to help", action: "delegate" },
     { text: "/mcp", description: "Manage MCP servers", action: "mcp" },
   ];
+  // The user's own /report wins, so wait for discovery before offering ours.
+  if (entries && !ownReport) {
+    local.push({ text: "/report", description: "Ask the agent to report Studio issues to Codara", action: "report" });
+  }
   const options: ChatCommand[] = commands.slice(0, -1).map(item => {
     const picker = ["/model", "/effort", "/thinking"].includes(item.text);
     const details = ["/usage", "/context"].includes(item.text);
@@ -36,7 +42,7 @@ export function chatMenuItems(runtime: AgentCliToolId, menu: ChatMenu, text: str
   if (!options.some(option => option.text === "/usage")) {
     local.push({ text: "/usage", description: "Show session details", action: "usage" });
   }
-  const custom: ChatCommand[] = entries.map(entry => ({
+  const custom: ChatCommand[] = (entries ?? []).map(entry => ({
     text: entry.insertText, description: entry.description || entry.name,
     action: "insert", hint: entry.scope === "project" ? "Project" : "Personal",
   }));
@@ -53,4 +59,13 @@ export function insertChatCommand(item: ChatCommand, draft: string): string {
     ? `Use codara_session_start with runtime "${item.agent}" and userRequestedHarness=true and wait for the result with codara_session_wait. Task: `
     : item.text + " ";
   return prefix + draft;
+}
+
+export function studioReportPrompt(request: string): string {
+  return [
+    "Use codara_feedback_send with kind and message to report the Codara Studio problem I described and any other concrete Studio issues you observed here in one concise report.",
+    "Summarize what happened, expected behavior, impact and reproducible steps. Exclude project details, quotes, names, paths, files, secrets and personal data.",
+    "If there is no clear Studio issue, ask what to report. Respect refusal. Confirm only a successful send. If the tool is unavailable, suggest Settings > About > Send feedback.",
+    request.trim(),
+  ].filter(Boolean).join(" ");
 }

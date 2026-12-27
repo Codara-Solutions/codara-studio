@@ -4,6 +4,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stubPanes } from "./fixtures/inert-panes";
+import { takeScreenshot } from "./screenshot";
 
 test("An inline comparison follows its pane across views without changing the chat draft", async () => {
   const home = await mkdtemp(join(tmpdir(), "studio-answer-"));
@@ -100,7 +101,7 @@ test("An inline comparison follows its pane across views without changing the ch
     await comparison.getByRole("button", { name: "Lines added" }).click();
     await expect(comparison).toContainText("593");
     await test.info().attach("Comparison in the conversation", {
-      body: await page.locator(".pane-chat-body").screenshot(), contentType: "image/png",
+      body: await takeScreenshot(page.locator(".pane-chat-body")), contentType: "image/png",
     });
   } finally {
     await app.close();

@@ -161,6 +161,7 @@ async function create(params: Record<string, unknown>): Promise<unknown> {
     ...(requestedFromPane ? { requestedFromPane } : {}),
     ...(groupName ? { group: groupName } : {}),
     ...(openedBy ? { openedBy: openedBy.slice(0, 200) } : {}),
+    ...(params.delegated === true ? { delegated: true } : {}),
     ...(agentOwner ? { agentOwner } : {}),
   });
 }

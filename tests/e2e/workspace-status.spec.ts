@@ -70,7 +70,7 @@ function row(page: Page, workspaceId: string) {
 
 async function openStatusPicker(page: Page, workspaceId: string) {
   await row(page, workspaceId).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Set status…", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Set status", exact: true }).click();
   const picker = page.getByTestId("workspace-status-picker");
   await expect(picker).toBeVisible();
   return picker;
@@ -157,7 +157,7 @@ test("agents and the user set a workspace's status and progress note in the rail
     expect(String(ran.output), ran.output).toContain("PROBE-DONE");
     const probe = JSON.parse(await readFile(outFile, "utf8")) as ProbeOut;
     expect(probe.tools).toContain("codara_workspace_status");
-    expect(probe.instructions).toMatch(/codara_workspace_status.*note at each milestone.*blocked/);
+    expect(probe.instructions).toMatch(/milestone.*note.*codara_workspace_status.*blocked/);
     const [started, progressed, read, refused] = probe.replies;
     expect(started.isError, started.content[0]?.text).toBeFalsy();
     expect(body(started)).toMatchObject({
@@ -255,7 +255,7 @@ test("agents and the user set a workspace's status and progress note in the rail
     // A right-click inside one of the row's popovers stays there: the row's
     // own right-click does not swap the icon picker for the actions menu.
     await row(page, "ws-gamma").click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Change icon…", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Change icon", exact: true }).click();
     const iconPicker = page.getByRole("dialog", { name: "Change workspace icon" });
     await expect(iconPicker).toBeVisible();
     await iconPicker.click({ button: "right", position: { x: 12, y: 12 } });

@@ -3,6 +3,8 @@ import { _electron as electron } from "playwright";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { serializeCoraWhiteboardFile } from "../../src/shared/cora-whiteboard-file";
+import { takeScreenshot } from "./screenshot";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
@@ -45,11 +47,19 @@ test("whiteboard review requires current rendered evidence and survives reload",
     expect(inspected.dataUrl).toMatch(/^data:image\/png;base64,/);
     expect(inspected.imageSize.width).toBeGreaterThan(600);
     await writeFile(testInfo.outputPath("reviewed-whiteboard.png"), Buffer.from(inspected.dataUrl.split(",")[1], "base64"));
-    const reviewed = await request("review", { runId, baseRevision: 2, summary: "Checked both source files, call direction, readable labels, and spacing." });
+    const summary = "Checked both source files, call direction, readable labels, and spacing.";
+    const reviewed = await request("review", { runId, baseRevision: 2, summary });
     expect(reviewed.whiteboard.review.revision).toBe(2);
-    await page.locator(`[data-tab-id="${runId}"]`).click();
-    await page.getByRole("tab", { name: "Whiteboard", exact: true }).click();
-    await expect(page.getByText("Cora reviewed", { exact: true })).toBeVisible();
+    // The run owns the review. The visible canvas opens a .coraboard file.
+    const run = await page.evaluate((id) => window.spark.orchestration.getRun(id), runId);
+    expect(run?.whiteboard?.review).toMatchObject({ revision: 2, summary });
+    const boardPath = join(cwd, "submission.coraboard");
+    await writeFile(boardPath, serializeCoraWhiteboardFile(run!.whiteboard!));
+    await page.evaluate((path) => window.dispatchEvent(new CustomEvent("spark:open-file", { detail: { path } })), boardPath);
+    const editor = page.getByTestId("cora-whiteboard-file-editor");
+    await expect(editor.locator("[data-whiteboard-node]")).toHaveCount(2);
+    await expect(editor.locator('[data-whiteboard-node="entry"]')).toContainText("Submission entry");
+    await expect(editor.locator('[data-whiteboard-node="store"]')).toContainText("Persistence module");
     await expect.poll(async () => page.evaluate(() => {
       const canvas = document.querySelector('.cora-whiteboard-surface__canvas .react-flow')!.getBoundingClientRect();
       return Array.from(document.querySelectorAll('.cora-whiteboard-surface__canvas [data-whiteboard-node]')).every((node) => {
@@ -57,7 +67,7 @@ test("whiteboard review requires current rendered evidence and survives reload",
         return rect.left >= canvas.left && rect.right <= canvas.right && rect.top >= canvas.top && rect.bottom <= canvas.bottom;
       });
     })).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath("whiteboard-ui.png") });
+    await takeScreenshot(page, { path: testInfo.outputPath("whiteboard-ui.png") });
     await page.reload();
     expect((await request("get", { runId })).whiteboard.review.revision).toBe(2);
     await page.evaluate(async (runId) => {

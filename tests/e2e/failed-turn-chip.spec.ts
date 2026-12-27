@@ -3,6 +3,7 @@ import { _electron as electron } from "playwright";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 // A Claude Code stand-in whose turn fails on a usage limit and then goes back
 // to work in the same process. The pane's chip must say the turn stopped, never
@@ -78,7 +79,7 @@ test("a failed turn reads stopped, not crashed, and clears when the agent works 
   const shot = async (name: string, chip: string) => {
     const dir = process.env.FAILED_TURN_SHOTS;
     const path = dir ? join(dir, `${name}.png`) : test.info().outputPath(`${name}.png`);
-    await page.getByRole("status", { name: chip }).screenshot({ path });
+    await takeScreenshot(page.getByRole("status", { name: chip }), { path });
     await test.info().attach(name, { path, contentType: "image/png" });
   };
   const page = await app.firstWindow();

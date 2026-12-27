@@ -5,6 +5,7 @@ import { chmod, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 // Settings > Browser for Firefox: the connect card's Add step offers the
 // same three steps for Firefox (the extension folder, Load Temporary Add-on,
@@ -76,7 +77,7 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       for (const width of WIDTHS) {
         await codara.setViewportSize({ width, height: 860 });
         await card.evaluate((el) => el.scrollIntoView({ block: "start" }));
-        await settings.screenshot({ path: testInfo.outputPath(`chrome-connect-card-${width}-${theme}.png`), animations: "disabled" });
+        await takeScreenshot(settings, { path: testInfo.outputPath(`chrome-connect-card-${width}-${theme}.png`), animations: "disabled" });
       }
       await codara.setViewportSize({ width: 1280, height: 860 });
       await browsers.getByRole("button", { name: "Firefox" }).click();
@@ -117,7 +118,7 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       for (const width of WIDTHS) {
         await codara.setViewportSize({ width, height: 860 });
         await card.evaluate((el) => el.scrollIntoView({ block: "start" }));
-        await settings.screenshot({ path: testInfo.outputPath(`firefox-connect-card-${width}-${theme}.png`), animations: "disabled" });
+        await takeScreenshot(settings, { path: testInfo.outputPath(`firefox-connect-card-${width}-${theme}.png`), animations: "disabled" });
         // Nothing of the card is cut off at this width: it fits in its section, and nothing in it overflows.
         expect(await card.evaluate((el) => el.getBoundingClientRect().right <= el.parentElement!.getBoundingClientRect().right + 1 && el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       }

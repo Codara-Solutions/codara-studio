@@ -3,6 +3,7 @@ import { _electron as electron } from "playwright";
 import { mkdtemp, mkdir, readdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { takeScreenshot } from "./screenshot";
 
 // Codara passes the built-in codara-studio server on the command line of the
 // sessions it starts, so the per-CLI switch never edits the user's config.
@@ -122,7 +123,7 @@ test("the built-in server is per launch: old global entries are cleaned up and t
       }
     }
     await expect(dialog.getByText("Managed", { exact: true })).toHaveCount(0);
-    await page.screenshot({ path: testInfo.outputPath("builtin-switch-on.png") });
+    await takeScreenshot(page, { path: testInfo.outputPath("builtin-switch-on.png") });
 
     await claude.click();
     await expect(claude).toHaveAttribute("aria-checked", "false");
@@ -130,7 +131,7 @@ test("the built-in server is per launch: old global entries are cleaned up and t
     expect(await servers()).toEqual(["mine", "cora-preview"]);
     const optOut = JSON.parse(await readFile(join(home, "builtin-mcp.json"), "utf8"));
     expect(optOut.removedFrom).toEqual(["claude"]);
-    await page.screenshot({ path: testInfo.outputPath("builtin-switch-off.png") });
+    await takeScreenshot(page, { path: testInfo.outputPath("builtin-switch-off.png") });
 
     await claude.click();
     await expect(claude).toHaveAttribute("aria-checked", "true");
