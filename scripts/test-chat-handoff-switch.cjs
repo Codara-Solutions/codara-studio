@@ -436,6 +436,37 @@ async function main() {
     assert.equal(w.leaf.agentSession.sessionId, SESSION);
   });
 
+  await test("Terminal to Chat: Codex's daemon still holds the conversation, so Chat waits for it", async () => {
+    const held = "This conversation is open in another Codex window. Close it there, then try again.";
+    const open = async () => {
+      const w = await openTerminal(mod);
+      w.leaf.worker = { ...w.leaf.worker, runtime: "codex" };
+      w.leaf.agentSession = { ...w.leaf.agentSession, runtime: "codex" };
+      w.openError = held;
+      void w.panes.toChat("p1");
+      await clock.advance(10_000);
+      assert.deepEqual(w.choices(), ["stop"]);
+      assert.match(w.view().switching.text, /let go/);
+      return w;
+    };
+    const freed = await open();
+    await clock.advance(50_000);
+    freed.openError = null;
+    await clock.advance(4_000);
+    settled(freed);
+    assert.ok(freed.chat && freed.view().chatId, "it opens by itself");
+
+    const stopped = await open();
+    stopped.answer("stop");
+    await clock.advance(4_000);
+    assert.deepEqual(stopped.choices(), ["retry", "back"]);
+
+    const never = await open();
+    await clock.advance(95_000);
+    assert.deepEqual(never.choices(), ["retry", "back"], "a window that stays open ends the wait");
+    assert.match(never.view().switching.text, /another Codex window/);
+  });
+
   await test("closing the pane while Chat opens ends that chat", async () => {
     const w = await openTerminal(mod);
     let open;

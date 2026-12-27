@@ -1371,6 +1371,7 @@ const api = {
         remote?: boolean;
         catchUpSession?: import("@shared/catch-up").CatchUpSession | null;
         runtimeHint?: "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity" | null;
+        engineChat?: { runtime: import("@shared/agent-sessions").AgentSessionRuntime; sessionId: string | null } | null;
       }>;
     }): Promise<TerminalAgentStatePayload[]> => ipcRenderer.invoke("terminalNotify:sync", input),
     // Level-triggered recovery for renderer reload/cold hydration. Live events
