@@ -5536,6 +5536,19 @@ export default function App() {
     pendingFileOpensRef.current.delete(workspaceId);
     for (const request of queued) openEditorRequest(request);
   }, [activeId, openEditorRequest, tabs.tabsWorkspaceId]);
+  // A file the user opened from outside Studio. False with no workspace to
+  // hold its tab.
+  const openInActiveWorkspace = useCallback((path: string, view?: "preview"): boolean => {
+    const workspaceId = activeIdRef.current;
+    if (!workspaceId) return false;
+    const request: EditorOpenRequest = { workspaceId, path, view };
+    if (tabsRef.current.tabsWorkspaceId === workspaceId) {
+      openEditorRequest(request);
+    } else {
+      pendingFileOpensRef.current.set(workspaceId, [...(pendingFileOpensRef.current.get(workspaceId) ?? []), request]);
+    }
+    return true;
+  }, [openEditorRequest]);
   // A path from the file manager (src/main/desktop-command-socket.ts). Main
   // checked it and let the editor read the file. Optional for the same reason
   // as onDesktopNewTerminal.
@@ -5547,18 +5560,27 @@ export default function App() {
           await openFolderAsWorkspace(request.path);
           return "opened";
         }
-        const workspaceId = activeIdRef.current;
-        if (!workspaceId) return "no-workspace";
-        if (tabsRef.current.tabsWorkspaceId === workspaceId) {
-          openEditorRequest({ workspaceId, path: request.path });
-        } else {
-          const queued = pendingFileOpensRef.current.get(workspaceId) ?? [];
-          pendingFileOpensRef.current.set(workspaceId, [...queued, { workspaceId, path: request.path }].slice(-10));
-        }
-        return "opened";
+        return openInActiveWorkspace(request.path) ? "opened" : "no-workspace";
       }),
-    [openEditorRequest, openFolderAsWorkspace],
+    [openFolderAsWorkspace, openInActiveWorkspace],
   );
+
+  // Files opened from Finder or Explorer (src/main/open-with.ts), each in a
+  // tab of its own. Main keeps them until a workspace's tabs are on screen, so
+  // the tab list swapped in at boot cannot drop one.
+  const canTakeOpenPaths = activeId !== null && tabs.tabsWorkspaceId === activeId;
+  useEffect(() => {
+    if (!canTakeOpenPaths) return;
+    const take = () => {
+      void window.spark.app.takeOpenPaths().then(({ files, refused }) => {
+        for (const file of files) openInActiveWorkspace(file, "preview");
+        for (const { name, message } of refused) emitLocalToast(`Could not open ${name}`, message, "warning");
+      });
+    };
+    const off = window.spark.app.onOpenPaths(take);
+    take();
+    return off;
+  }, [canTakeOpenPaths, openInActiveWorkspace]);
 
   useEffect(() => {
     setEditorOpenBridge({
