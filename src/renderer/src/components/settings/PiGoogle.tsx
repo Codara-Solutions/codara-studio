@@ -4,9 +4,10 @@ import { ActionButton, ActiveBadge } from "../AccountCardPrimitives";
 import { usePreferences } from "../../preferences/usePreferences";
 import { InlineMessage, SettingRow, SettingsSection } from "./SettingsPrimitives";
 
-export function PiGoogle({ request, onConnected, onBack }: {
+export function PiGoogle({ request, onConnected, onReadFailed, onBack }: {
   request: number;
   onConnected: (connected: boolean) => void;
+  onReadFailed: (failed: boolean) => void;
   onBack?: () => void;
 }) {
   const { preferences, setPreference, hydrated } = usePreferences();
@@ -29,6 +30,8 @@ export function PiGoogle({ request, onConnected, onBack }: {
       const next = await window.spark.piProviders.google(action);
       if (request !== serial.current) return;
       setState(next);
+      // A failed sign-in is not a failed read: it stays in its own panel.
+      if (action.kind === "list") onReadFailed(!!next.error);
       if (next.error) return;
       if (action.kind === "login") {
         setLabel("");
@@ -38,7 +41,9 @@ export function PiGoogle({ request, onConnected, onBack }: {
       if (action.kind === "remove") setNotice("Removed the Pi profile from this computer.");
       if (action.kind === "reconnect") setNotice("Pi reconnected to Google.");
     } catch {
-      if (request === serial.current) setState({ available: false, profiles: [], error: "Couldn’t load Pi’s Google profiles. Try refreshing." });
+      if (request !== serial.current) return;
+      setState({ available: false, profiles: [], error: "Couldn’t load Pi’s Google profiles. Try refreshing." });
+      if (action.kind === "list") onReadFailed(true);
     } finally {
       if (request === serial.current) setBusy(undefined);
     }

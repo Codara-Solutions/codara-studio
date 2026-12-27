@@ -28,8 +28,13 @@ test("a first account has one chooser, with search and sign-in still reachable",
       const empty = { runtimeInstalled: true, runtimeSource: "user", profiles: [], connections: [] };
       ipcMain.handle("pi-subscriptions:status", () => empty);
       ipcMain.handle("native-cli-accounts:inspect", () => ({ runtimes: [] }));
-      ipcMain.handle("antigravity:account", () => ({ state: "signed-out" }));
-      ipcMain.handle("pi-providers:google", () => ({ available: true, profiles: [] }));
+      const failing = { agy: true, pi: true };
+      Object.assign(globalThis, { failing });
+      ipcMain.handle("antigravity:account", () => ({ state: failing.agy ? "unknown" : "signed-out" }));
+      ipcMain.handle("pi-providers:google", (_event, { kind }) => ({
+        available: !failing.pi, profiles: [],
+        ...(kind === "login" ? { error: "Google sign-in failed." } : failing.pi ? { error: "Profiles unreadable." } : {}),
+      }));
       ipcMain.handle("pi-subscriptions:add-account", (event, { provider, label }) => {
         if (provider === "xai") throw new Error("Sign-in unavailable. Try again.");
         event.sender.send("pi-subscriptions:event", {
@@ -46,6 +51,21 @@ test("a first account has one chooser, with search and sign-in still reachable",
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await dialog.locator("nav").getByRole("button", { name: "Accounts", exact: true }).click();
     const list = dialog.getByRole("listbox", { name: "Agent", exact: true });
+    // A Google read that failed is not "no account": the full page says so.
+    const google = dialog.getByRole("region", { name: "Google", exact: true });
+    await expect(google.getByRole("button", { name: "Check login" })).toBeVisible();
+    const recover = (read: "agy" | "pi") => app.evaluate((_electron, key) => {
+      (globalThis as unknown as { failing: Record<string, boolean> }).failing[key] = false;
+    }, read);
+    await recover("agy");
+    if (process.platform !== "win32") {
+      await google.getByRole("button", { name: "Refresh", exact: true }).click();
+      await expect(google.getByText("Sign in with Google on this computer.")).toBeVisible();
+      await expect(google.getByRole("alert")).toHaveText("Profiles unreadable.");
+      await expect(list).toBeHidden();
+      await recover("pi");
+      await google.getByRole("button", { name: "Refresh profiles" }).click();
+    } else await google.getByRole("button", { name: "Refresh", exact: true }).click();
     const codex = list.getByRole("option", { name: /Codex.*ChatGPT/ });
     await expect(codex).toBeVisible();
     await expect(list.getByRole("option")).toHaveCount(process.platform === "win32" ? 4 : 5);
@@ -83,7 +103,13 @@ test("a first account has one chooser, with search and sign-in still reachable",
     await dialog.getByRole("group", { name: "Manage Google login" }).getByText("Close").click();
     if (process.platform !== "win32") {
       await list.getByRole("option", { name: /Google AI Ultra/ }).click();
-      await expect(dialog.getByPlaceholder("Work or Personal")).toBeFocused();
+      const name = dialog.getByPlaceholder("Work or Personal");
+      await expect(name).toBeFocused();
+      await name.fill("Work");
+      await name.press("Tab");
+      await dialog.getByRole("button", { name: "Sign in with Google", exact: true }).click();
+      await expect(dialog.getByText("Google sign-in failed.")).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Add an account" })).toHaveCount(0);
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     }
     await codex.click();

@@ -41,6 +41,7 @@ test("Accounts discovers native Pi models and confirms edits without touching ot
     await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await dialog.locator("nav").getByRole("button", { name: "Accounts", exact: true }).click({ force: true });
+    await dialog.getByText("Other providers and settings", { exact: true }).click();
     const section = dialog.getByRole("region", { name: "Pi providers" });
     await expect(section.getByText("Model Lab", { exact: true })).toBeVisible();
     const click = async (name: string) => section.getByRole("button", { name, exact: true }).click();

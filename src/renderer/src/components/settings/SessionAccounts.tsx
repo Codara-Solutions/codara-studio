@@ -23,6 +23,7 @@ export function useAntigravityAccount(enabled: boolean) {
   const [setup, setSetup] = useState(0);
   const [piSetup, setPiSetup] = useState(0);
   const [piConnected, setPiConnected] = useState(false);
+  const [piReadFailed, setPiReadFailed] = useState(false);
   const [intent, setIntent] = useState<"change" | "remove" | "add">("change");
   const [busy, setBusy] = useState<"login" | "logout" | "switch">();
   const [error, setError] = useState("");
@@ -65,7 +66,7 @@ export function useAntigravityAccount(enabled: boolean) {
 
   return {
     account, checking: checking || !!busy, setup, busy, error, intent, change, piSetup,
-    piConnected, setPiConnected, closePi: () => setPiSetup(0),
+    piConnected, setPiConnected, piReadFailed, setPiReadFailed, closePi: () => setPiSetup(0),
     openPi: () => { close(); setPiSetup((v) => v + 1); },
     add: () => open("add"),
     remove: () => open("remove"),
@@ -278,7 +279,8 @@ export function AntigravityAccountGroup({ view, first = false }: { view: Antigra
           </>}
         </div>
       )}
-      {supportsPi && <PiGoogle request={view.piSetup} onConnected={view.setPiConnected} onBack={first ? view.closePi : undefined} />}
+      {supportsPi && <PiGoogle request={view.piSetup} onConnected={view.setPiConnected}
+        onReadFailed={view.setPiReadFailed} onBack={first ? view.closePi : undefined} />}
     </section>
   );
 }

@@ -48,6 +48,7 @@ async function openAccountsSettings(page: Page) {
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await expect(dialog).toBeVisible();
   await dialog.locator("nav").getByRole("button", { name: "Accounts", exact: true }).click({ force: true });
+  await dialog.getByText("Other providers and settings", { exact: true }).click();
   return dialog;
 }
 

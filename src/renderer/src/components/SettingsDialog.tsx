@@ -2552,8 +2552,8 @@ export function AccountsSettings({ guided = false, onBusyChange, children }: {
 
   // An existing local login can be used without opening a browser. Keep its
   // offer and any failed account reads on the full management page.
-  const first = accountsReady && !!overview && !antigravity.piConnected &&
-    antigravity.account?.state !== "signed-in" &&
+  const first = accountsReady && !!overview && !antigravity.piConnected && !antigravity.piReadFailed &&
+    antigravity.account?.state !== "signed-in" && antigravity.account?.state !== "unknown" &&
     providerViews.every((view) => !view.cards.length && !view.systemOffer && !view.cliError);
   const choosing = first && !login && !antigravity.setup && !antigravity.piSetup && !antigravity.busy;
   const needsRuntime = choosing && !overview.runtimeInstalled;
@@ -2716,7 +2716,7 @@ export function AccountsSettings({ guided = false, onBusyChange, children }: {
       </SettingsSection>
 
       <details className="st-account-settings" open={accountsReady && !first}>
-        <summary hidden={!first}>Other providers and settings</summary>
+        <summary hidden={accountsReady && !first}>Other providers and settings</summary>
         <div className="st-page">
           {first && <div>{switching}{explanation}</div>}
           <SettingsSection plain>
