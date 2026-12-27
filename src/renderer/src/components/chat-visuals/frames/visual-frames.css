@@ -46,5 +46,9 @@
 .visual-frame-question > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .visual-frame-question > div [data-choice]:last-child { color: var(--on-accent); background: var(--accent); border-color: transparent; }
 .visual-frame-question > div [data-choice]:last-child:hover { background: color-mix(in oklab, var(--accent) 88%, var(--ink)); }
+.visual-frame-note { margin-top: 6px; color: var(--muted); font: 400 12px/1.5 var(--font-sans); }
+.visual-frame-note summary { width: fit-content; cursor: pointer; }
+.visual-frame-note summary:hover { color: var(--ink); }
+.visual-frame-note pre { max-height: 160px; margin: 6px 0 0; overflow: auto; font: 400 12px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .visual-frame-warning { margin: 0 0 6px; color: var(--muted); font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { .visual-frame-tools { transition: none; } .visual-frame-loading { animation: none; } }

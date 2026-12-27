@@ -301,7 +301,7 @@ const afterDoctype = (text: string, from: number) => {
 
 let temporaryRoots: Promise<string[]> | null = null;
 
-/** The caller's own folders: an agent must not use Studio to read what its sandbox hides from it. */
+/** The caller's folder, a folder open in Studio or a temporary one: Studio must not read the rest of the disk for an agent. */
 async function mayRead(real: string, folder: string | null): Promise<boolean> {
   temporaryRoots ??= Promise.all([tmpdir(), "/tmp"].map((root) => realpath(root).catch(() => root)));
   const inside = (root: string) => {
