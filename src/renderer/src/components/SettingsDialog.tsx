@@ -3308,6 +3308,16 @@ function SessionsSettings({
         ) : null}
       </SettingsSection>
 
+      <SettingsSection title="Chat">
+        {hydrated ? (
+          <ToggleRow
+            title="Talk to agents directly in Chat"
+            desc="Experimental. New Chat sessions use each agent's own interface instead of typing into its terminal and reading the screen. A session is open in Chat or in Terminal, never both. Terminal sessions stay as they are."
+            {...bindToggle("structuredChat", preferences, setPreference)}
+          />
+        ) : null}
+      </SettingsSection>
+
       <SettingsSection title="Idle agents">
         {hydrated ? (
           <SettingRow
