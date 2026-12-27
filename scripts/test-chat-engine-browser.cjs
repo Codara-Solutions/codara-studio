@@ -121,10 +121,50 @@ async function main() {
   });
 
   test("a held queue says so", async page => {
-    await start(page, { items: [user("u")], queue: [{ id: "q", text: "Then this", imageCount: 0, at: 1 }] });
-    await expectSoon(page.getByText("On hold because the last turn did not finish")).toBeVisible();
+    await start(page, { items: [user("u")], queueHeld: true, queue: [{ id: "q", text: "Then this", imageCount: 0, at: 1 }] });
+    await expectSoon(page.getByText("On hold. It goes out after your next message is done.")).toBeVisible();
     await page.getByRole("button", { name: "Remove: Then this" }).click();
     await expectSoon(page.getByRole("group", { name: "Queued messages" })).toHaveCount(0);
+  });
+
+  test("queued messages change places and show their pictures", async page => {
+    const pixel = "data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=";
+    const queued = (id, rest) => ({ id, text: "Message " + id, imageCount: 0, at: 1, ...rest });
+    await start(page, { state: "working", turnId: "t", items: [user("u")], queue: [
+      queued("a", { imageCount: 2, images: [{ id: "p", name: "one.gif", mime: "image/gif", url: pixel }, { id: "q", name: "big.png", mime: "image/png" }] }), queued("b"), queued("c")] });
+    await expectSoon(page.getByText("On hold")).toHaveCount(0);
+    await expectSoon(page.getByRole("button", { name: "Preview one.gif" })).toBeVisible();
+    await expectSoon(page.getByText("big.png")).toBeVisible();
+    await expectSoon(page.getByRole("button", { name: "Move up: Message a" })).toHaveCount(0);
+    await expectSoon(page.getByRole("button", { name: "Move down: Message c" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Move down: Message a" }).click();
+    assert.deepEqual((await calls(page, "reorderQueue"))[0][2], ["b", "a", "c"]);
+    await expectSoon(page.getByRole("article", { name: "Queued message 1 of 3, not sent" })).toContainText("Message b");
+    await page.evaluate(() => { window.engine.replies.reorderQueue = { ok: false, error: "The queue changed. Try again." }; });
+    await page.getByRole("button", { name: "Move up: Message c" }).click();
+    await expectSoon(page.getByText("The queue changed. Try again.")).toBeVisible();
+    await expectSoon(page.getByRole("button", { name: "Move up: Message c" })).toBeEnabled();
+  });
+
+  test("a dev server left running can be stopped after the turn, when the agent can", async page => {
+    const server = { id: "dev", type: "tool", kind: "command", turnId: "t", at: 1, title: "Run", detail: "npm run dev", status: "running", background: true };
+    await start(page, { items: [user("u"), server, say("s", "It runs.")] });
+    const line = page.locator(".ce-waiting");
+    await expectSoon(line).toContainText("Running a command");
+    await expectSoon(line).toContainText("npm run dev");
+    await expectSoon(line.getByRole("button")).toHaveCount(0);
+    await page.evaluate(() => window.engine.emit({ type: "patch", patch: { capabilities: { ...window.engine.chat.capabilities, stopBackground: true } } }));
+    await line.getByRole("button", { name: "Stop" }).click();
+    assert.deepEqual((await calls(page, "stopBackground"))[0].slice(1), ["chat-1", ["dev"]]);
+    assert.equal((await calls(page, "stop")).length, 0);
+  });
+
+  test("a chat that cannot open offers Terminal beside the reason", async page => {
+    await page.evaluate(() => { window.engine.replies.open = { ok: false, error: "This folder is not trusted yet. Open it in Terminal first." }; window.show(); });
+    const alert = page.getByRole("alert");
+    await expectSoon(alert).toContainText("not trusted yet");
+    await alert.getByRole("button", { name: "Open in Terminal" }).click();
+    assert.equal((await calls(page, "terminal")).length, 1);
   });
 
   test("the model picker works by keyboard before the first message", async page => {

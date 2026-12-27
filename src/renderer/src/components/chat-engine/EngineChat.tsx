@@ -9,7 +9,7 @@ import {
 } from "./composerDraft";
 import { Icon, Spinner } from "./icons";
 import { inTimeline, RequestPanel, requestTitle } from "./Requests";
-import { PendingMessage, TaskList, Time, type TodoItem } from "./rows";
+import { PendingMessage, QueuedImages, TaskList, Time, type TodoItem } from "./rows";
 import { Timeline } from "./Timeline";
 import { createTimeline, type Turn, type UserItem } from "./turns";
 import { useStickToBottom } from "./useStickToBottom";
@@ -50,13 +50,14 @@ async function sentInput(item: UserItem): Promise<ChatInput> {
 
 const STOP_AGAIN_MS = 10_000;
 
-function QueueList({ queue, held, canSteer, edit, sendNow, remove }: {
+function QueueList({ queue, held, canSteer, edit, sendNow, remove, reorder }: {
   queue: ChatQueued[];
   held: boolean;
   canSteer: boolean;
   edit(id: string): void;
   sendNow(id: string): void;
   remove(id: string): void;
+  reorder(ids: string[]): Promise<boolean>;
 }) {
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -66,16 +67,29 @@ function QueueList({ queue, held, canSteer, edit, sendNow, remove }: {
     setBusy(id);
     action(id);
   };
+  const move = (index: number, by: number) => {
+    const ids = queue.map(item => item.id);
+    const [id] = ids.splice(index, 1);
+    ids.splice(index + by, 0, id);
+    setBusy(id);
+    // Below the fold the message would vanish from under the pointer.
+    if (index + by >= shown.length) setAll(true);
+    void reorder(ids).then(moved => { if (!moved) setBusy(null); });
+  };
   return <div className="ce-queue" role="group" aria-label="Queued messages" data-held={held || undefined}>
     {held && <p className="ce-queue-note" role="status"><Icon name="alert" size={14} />
-      On hold because the last turn did not finish. {queue.length === 1 ? "It goes" : "They go"} out after your next message is done.
+      On hold. {queue.length === 1 ? "It goes" : "They go"} out after your next message is done.
     </p>}
     {shown.map((item, index) => {
       const name = item.text.trim().slice(0, 60) || "message";
       return <div key={item.id} className="ce-queued" role="article" aria-label={`Queued message ${index + 1} of ${queue.length}, not sent`}>
-        <div>{item.text}{item.imageCount > 0 && <small>{item.imageCount} {item.imageCount === 1 ? "image" : "images"}</small>}</div>
+        <div>{item.text && <span>{item.text}</span>}<QueuedImages item={item} /></div>
         <p>
           <span className="ce-queued-time"><Time at={item.at} /></span>
+          {queue.length > 1 && <span className="ce-queued-move">
+            {index > 0 && <button type="button" className="ce-ghost" disabled={!!busy} aria-label={"Move up: " + name} title="Move up" onClick={() => move(index, -1)}><Icon name="down" size={14} className="is-up" /></button>}
+            {index < queue.length - 1 && <button type="button" className="ce-ghost" disabled={!!busy} aria-label={"Move down: " + name} title="Move down" onClick={() => move(index, 1)}><Icon name="down" size={14} /></button>}
+          </span>}
           {(canSteer || held && queue.length === 1) && <button type="button" className="ce-ghost has-text" disabled={!!busy} aria-label={"Send now: " + name}
             title={held ? "Send now" : "Send into the running turn"} onClick={() => run(item.id, sendNow)}><Icon name="send" size={14} />Send now</button>}
           <button type="button" className="ce-ghost" disabled={!!busy} aria-label={"Edit: " + name} title="Edit in the composer" onClick={() => run(item.id, edit)}><Icon name="edit" size={14} /></button>
@@ -175,8 +189,8 @@ export default function EngineChat(props: EngineChatProps) {
 
   const [derive] = useState(createTimeline);
   const turns = useMemo(() => derive({
-    items: snapshot?.items ?? [], active: working && !!snapshot?.turnId, outcomes: view.outcomes,
-  }), [derive, snapshot?.items, snapshot?.turnId, working, view.outcomes]);
+    items: snapshot?.items ?? [], active: working && !!snapshot?.turnId, turns: snapshot?.turns,
+  }), [derive, snapshot?.items, snapshot?.turnId, snapshot?.turns, working]);
   const { away, unseen, jump } = useStickToBottom(scroller, content, visible, snapshot?.items);
 
   useEffect(() => {
@@ -211,6 +225,7 @@ export default function EngineChat(props: EngineChatProps) {
     setStopping(true);
     void client.run((api, id) => api.stop(id)).then(result => { if (!result) setStopping(false); });
   }, [client]);
+  const stopBackground = useCallback((itemIds: string[]) => client.run((api, id) => api.stopBackground(id, itemIds)), [client]);
   const compact = useCallback(() => { void client.run((api, id) => api.compact(id)); }, [client]);
   const configure = useCallback((next: Parameters<ChatClient["configure"]>[0]) => {
     setError(null);
@@ -333,16 +348,17 @@ export default function EngineChat(props: EngineChatProps) {
                 : <h2 title={opening.cwd}>What should we work on in {opening.cwd.split(/[\\/]/).filter(Boolean).pop() ?? opening.cwd}?</h2>}
             </div>}
             <Timeline turns={turns} earlier={!!snapshot?.earlier} loadEarlier={() => client.loadEarlier()} scroller={scroller}
-              state={state} stopping={stopping} stop={stop} tail={<>{pending.map(item => <PendingMessage key={item.clientId} item={item} label={label}
+              state={state} stopping={stopping} stop={stop} stopBackground={snapshot?.capabilities.stopBackground ? stopBackground : undefined} tail={<>{pending.map(item => <PendingMessage key={item.clientId} item={item} label={label}
                 dismiss={() => client.dismiss(item.clientId)} again={() => {
                   client.dismiss(item.clientId);
                   send(item.input);
                 }} />)}
                 {request && inTimeline(request) && panel}
-                {queue.length > 0 && <QueueList queue={queue} held={settled} canSteer={!!snapshot?.capabilities.steer}
+                {queue.length > 0 && <QueueList queue={queue} held={!!snapshot?.queueHeld} canSteer={!!snapshot?.capabilities.steer}
                   edit={queued => void takeQueued(queued, input => intoComposer(inputDraft(input)))}
                   sendNow={queued => void takeQueued(queued, input => send(input, true))}
-                  remove={queued => void takeQueued(queued, () => {})} />}
+                  remove={queued => void takeQueued(queued, () => {})}
+                  reorder={async ids => !!await client.run((api, chat) => api.reorderQueue(chat, ids))} />}
               </>} />
           </div>
         </div>
@@ -354,6 +370,7 @@ export default function EngineChat(props: EngineChatProps) {
           <button type="button" className="ce-ghost" aria-label="Dismiss" onClick={() => setError(null)}><Icon name="close" size={14} /></button></div>}
         {ended && <div className="ce-alert ce-banner" data-level={state === "closed" ? "info" : undefined} role="alert"><Icon name={state === "closed" ? "info" : "alert"} />
           <p>{state === "closed" ? `${label} is closed. Send a message or reopen it to continue.` : view.openError ?? snapshot?.error ?? `${label} stopped unexpectedly.`}</p>
+          {state === "failed" && <button type="button" className="ce-btn" onClick={props.onOpenInTerminal}>Open in Terminal</button>}
           <button type="button" className="ce-btn" onClick={() => void open(null, true)}>{state === "closed" ? "Reopen" : nothing ? "Try again" : "Restart"}</button>
         </div>}
         {view.opening && snapshot && <p className="ce-reconnect ce-banner" role="status"><Spinner />Reconnecting to {label}…</p>}

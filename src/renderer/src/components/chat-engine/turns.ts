@@ -1,4 +1,4 @@
-import type { ChatFileChange, ChatItem } from "@shared/chat-engine";
+import type { ChatFileChange, ChatItem, ChatSnapshot, ChatTurn } from "@shared/chat-engine";
 import type { PaneChatFile } from "@shared/pane-chat-files";
 
 // What one turn shows and what it folds. The grouping, the summaries and the
@@ -34,7 +34,8 @@ export interface Turn {
 export interface TimelineInput {
   items: ChatItem[];
   active: boolean;
-  outcomes: Record<string, "done" | "error" | "stopped">;
+  /** Absent for history the agent replayed. */
+  turns?: ChatSnapshot["turns"];
 }
 
 function sameItems(a: readonly unknown[], b: readonly unknown[]): boolean {
@@ -167,11 +168,16 @@ export function recordedFiles(changes: ChatFileChange[]): PaneChatFile[] {
   return [...files.values()];
 }
 
-function outcomeOf(items: ChatItem[], outcomes: TimelineInput["outcomes"]): Turn["outcome"] {
+function recordOf(items: ChatItem[], turns: TimelineInput["turns"]): ChatTurn | null {
   for (let index = items.length - 1; index >= 0; index--) {
     const id = items[index].turnId;
-    if (id && outcomes[id]) return outcomes[id];
+    if (id && turns?.[id]) return turns[id];
   }
+  return null;
+}
+
+function outcomeOf(items: ChatItem[], record: ChatTurn | null): Turn["outcome"] {
+  if (record && record.status !== "running") return record.status;
   // A resumed history has no turn-ended events; its last item still tells.
   const last = items[items.length - 1];
   if (last?.type === "notice" && last.level === "error") return "error";
@@ -179,16 +185,18 @@ function outcomeOf(items: ChatItem[], outcomes: TimelineInput["outcomes"]): Turn
   return "done";
 }
 
-function deriveTurn(key: string, source: ChatItem[], active: boolean, outcomes: TimelineInput["outcomes"], previous?: Turn): Turn {
+function deriveTurn(key: string, source: ChatItem[], active: boolean, turns: TimelineInput["turns"], previous?: Turn): Turn {
   const user = source[0]?.type === "user" ? source[0] : null;
   const body = user ? source.slice(1) : source;
   const blocks = reuseBlocks(previous?.blocks, deriveBlocks(body, active));
-  const outcome = active ? null : outcomeOf(body, outcomes);
+  const record = active ? null : recordOf(body, turns);
+  const outcome = active ? null : outcomeOf(body, record);
   const changes: ChatFileChange[] = [];
   let failures = 0;
-  let endedAt = source[0]?.at ?? 0;
+  let endedAt = Math.max(source[0]?.at ?? 0, record?.endedAt ?? 0);
   for (const item of body) {
-    endedAt = Math.max(endedAt, item.at, item.type === "tool" ? item.endedAt ?? 0 : 0);
+    // Work left running can end long after its turn did.
+    if (!record?.endedAt) endedAt = Math.max(endedAt, item.at, item.type === "tool" ? item.endedAt ?? 0 : 0);
     if (item.type !== "tool") continue;
     if (item.status === "error") failures++;
     if (!active && item.changes && item.status === "done") changes.push(...item.changes);
@@ -209,8 +217,8 @@ function deriveTurn(key: string, source: ChatItem[], active: boolean, outcomes: 
 export function createTimeline(): (input: TimelineInput) => Turn[] {
   let known = new Map<string, Turn>();
   let last: Turn[] = [];
-  let seenOutcomes: TimelineInput["outcomes"] = {};
-  return ({ items, active, outcomes }) => {
+  let seenTurns: TimelineInput["turns"];
+  return ({ items, active, turns }) => {
     const groups: ChatItem[][] = [];
     const home = new Map<string, ChatItem[]>();
     for (const item of items) {
@@ -228,13 +236,13 @@ export function createTimeline(): (input: TimelineInput) => Turn[] {
       const key = source[0].id;
       const live = active && index === groups.length - 1;
       const old = known.get(key);
-      if (old && old.active === live && seenOutcomes === outcomes && sameItems(old.source, source)) return old;
-      const turn = deriveTurn(key, source, live, outcomes, old);
-      const unchanged = old && old.active === live && old.outcome === turn.outcome && sameItems(old.source, source);
+      if (old && old.active === live && seenTurns === turns && sameItems(old.source, source)) return old;
+      const turn = deriveTurn(key, source, live, turns, old);
+      const unchanged = old && old.active === live && old.outcome === turn.outcome && old.endedAt === turn.endedAt && sameItems(old.source, source);
       return unchanged ? old : turn;
     });
     known = new Map(next.map(turn => [turn.key, turn]));
-    seenOutcomes = outcomes;
+    seenTurns = turns;
     if (!sameItems(last, next)) last = next;
     return last;
   };
@@ -287,13 +295,16 @@ export function duration(ms: number): string {
   return Math.floor(minutes / 60) + "h " + (minutes % 60) + "m";
 }
 
+export const compactNumber = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
 /**
  * The subagents a chat waits on: nothing else runs, at most a finished reply
- * came after them. `active` is false once the turn ended and they go on alone.
+ * came after them. `active` is false once the turn ended: then it is all the
+ * work that goes on alone, such as a dev server.
  */
 export function waitingOn(turns: Turn[], active: boolean): ToolItem[] {
   const running = (turn: Turn) => turn.source.filter((item): item is ToolItem =>
-    item.type === "tool" && item.kind === "subagent" && item.status === "running" && !item.parentId);
+    item.type === "tool" && item.status === "running" && !item.parentId && (item.kind === "subagent" || !active && !!item.background));
   if (!active) return turns.flatMap(running);
   const turn = turns[turns.length - 1];
   if (!turn) return [];
@@ -303,6 +314,16 @@ export function waitingOn(turns: Turn[], active: boolean): ToolItem[] {
     if (block.type !== "item" || block.item.type !== "assistant" || block.item.streaming) return [];
   }
   return [];
+}
+
+export function waitingLabel(items: ToolItem[]): string {
+  const agents = items.filter(item => item.kind === "subagent").length;
+  const commands = items.filter(item => item.kind === "command").length;
+  const rest = items.length - agents - commands;
+  const some = (n: number, one: string) => n === 1 ? "a " + one : n + " " + one + "s";
+  const groups = [agents && some(agents, "subagent"), commands && some(commands, "command"), rest && some(rest, "background task")].filter(Boolean);
+  // Nobody waits for a dev server to end.
+  return (agents === items.length ? "Waiting on " : "Running ") + (groups.length > 1 ? groups.slice(0, -1).join(", ") + " and " : "") + groups[groups.length - 1];
 }
 
 /** Whether the last row already shows what the agent is doing. */

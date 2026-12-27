@@ -21,7 +21,6 @@ export interface ChatView {
   openError: string | null;
   pending: PendingSend[];
   /** How each turn ended, when this view saw it end. */
-  outcomes: Record<string, "done" | "error" | "stopped">;
   /** What the pickers show until the engine confirms a change. */
   settings: ChatSettings;
 }
@@ -83,7 +82,7 @@ function message(error: unknown): string {
  */
 export class ChatClient {
   private view: ChatView = {
-    snapshot: null, opening: false, openError: null, pending: [], outcomes: {}, settings: {},
+    snapshot: null, opening: false, openError: null, pending: [], settings: {},
   };
   private listeners = new Set<() => void>();
   private queue: ChatEventEnvelope[] = [];
@@ -196,15 +195,13 @@ export class ChatClient {
       ready.push(envelope);
     }
     if (!ready.length) return;
-    let outcomes = this.view.outcomes;
     let settings = this.view.settings;
     for (const envelope of mergeDeltas(ready)) {
       snapshot = applyChatEvent(snapshot, envelope);
       const event: ChatEvent = envelope.event;
-      if (event.type === "turn-ended") outcomes = { ...outcomes, [event.turnId]: event.status };
       if (event.type === "patch" && event.patch.settings && !this.configuring) settings = event.patch.settings;
     }
-    this.set({ snapshot, outcomes, settings });
+    this.set({ snapshot, settings });
     this.settle();
     this.release();
   }

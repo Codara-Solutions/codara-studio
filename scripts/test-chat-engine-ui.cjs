@@ -173,7 +173,7 @@ async function main() {
     assert.equal(state.returned[0][0].text, "later");
   });
 
-  const base = { active: false, outcomes: {} };
+  const base = { active: false };
 
   test("a finished turn keeps the answer and folds the work; a failed one stays open", () => {
     const items = [asked("u"), said("n", "Looking"), tool("x"), tool("y", "command", { status: "error" }), said("a", "Done")];
@@ -182,8 +182,9 @@ async function main() {
     assert.equal(turn.failures, 1);
     assert.equal(turn.blocks.length, 3);
     for (const outcome of ["error", "stopped"]) {
-      const [open] = lib.createTimeline()({ ...base, items, outcomes: { t: outcome } });
+      const [open] = lib.createTimeline()({ ...base, items, turns: { t: { startedAt: 1, endedAt: 9001, status: outcome } } });
       assert.equal(open.kept, null);
+      assert.equal(open.endedAt, 9001);
     }
     assert.equal(lib.createTimeline()({ ...base, items, active: true })[0].kept, null);
   });
@@ -238,7 +239,7 @@ async function main() {
   });
 
   test("only subagents left to wait for", () => {
-    const turns = items => lib.createTimeline()({ items, active: true, outcomes: {} });
+    const turns = items => lib.createTimeline()({ items, active: true });
     const a = tool("a", "subagent", { status: "running" });
     const names = items => lib.waitingOn(turns(items), true).map(item => item.id);
     assert.deepEqual(names([asked("u"), a, said("s", "Wait")]), ["a"]);
@@ -247,6 +248,18 @@ async function main() {
     assert.deepEqual(names([asked("u"), tool("b", "subagent")]), []);
     // A later turn does not hide an agent that goes on alone.
     assert.deepEqual(lib.waitingOn(turns([asked("u"), a, asked("v"), said("s", "Hi")]), false).map(item => item.id), ["a"]);
+  });
+
+  test("work that outlives its turn is named, and does not lengthen the turn", () => {
+    const server = tool("npm run dev", "command", { status: "running", background: true });
+    const items = [asked("u"), server, tool("a", "subagent", { status: "running" }), tool("b", "command", { status: "running" })];
+    const turns = lib.createTimeline()({ items, active: false });
+    const left = lib.waitingOn(turns, false);
+    assert.deepEqual(left.map(item => item.id), ["npm run dev", "a"]);
+    assert.equal(lib.waitingLabel(left), "Running a subagent and a command");
+    assert.equal(lib.waitingLabel([left[1], left[1]]), "Waiting on 2 subagents");
+    const over = [asked("u"), { ...server, status: "stopped", endedAt: 900_000 }];
+    assert.equal(lib.createTimeline()({ items: over, active: false, turns: { t: { startedAt: 1, endedAt: 5000, status: "done" } } })[0].endedAt, 5000);
   });
 
   test("the hint names only what the agent has", () => {
