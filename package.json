@@ -77,6 +77,7 @@
     "eval:memory": "node scripts/test-cora-memory-eval.cjs",
     "smoke:pi-live": "node scripts/smoke-pi-live.cjs",
     "smoke:pi-worker-live": "node scripts/smoke-pi-worker-live.cjs",
+    "smoke:chat-engine": "node scripts/smoke-chat-engine.mjs",
     "smoke:chat-folder-trust": "node scripts/smoke-chat-folder-trust.mjs",
     "smoke:claude-chat-driver": "node scripts/smoke-claude-chat-driver.cjs",
     "smoke:claude-hotswap": "node scripts/smoke-claude-live-slot-hotswap.cjs",

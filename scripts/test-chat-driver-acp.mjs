@@ -163,6 +163,7 @@ async function common(style) {
   assert.deepEqual(chat.items.map((item) => [item.id, item.type, item.text ?? item.title, item.status]), [
     ["u0", "user", "first", undefined], ["u0.0", "assistant", "one", undefined], ["u1", "user", "second", undefined],
     ["u2", "user", "third", undefined], ["tool:old", "tool", "ls", "stopped"],
+    ...(style === "grok" ? [["u3.0", "assistant", "woken", undefined]] : []),
   ]);
   assert.deepEqual(chat.items[0].files, ["/w/f.txt"]);
   assert.equal(chat.snapshot.turnId, null);
@@ -254,6 +255,13 @@ async function grok() {
   await assert.rejects(chat.session.stopBackground(["other"]), /no longer running/);
   await chat.session.stopBackground([last(chat, "tool").id]);
   assert.deepEqual([last(chat, "tool").status, chat.session.background()], ["stopped", []]);
+  // Its own report of that end arrives during the next turn.
+  const rows = chat.of("tool").length;
+  const slow = await chat.send("slow");
+  await pause(60);
+  await chat.session.stop();
+  await slow.ended();
+  assert.deepEqual([chat.of("tool").length, last(chat, "tool").status], [rows, "stopped"]);
   await chat.session.compact();
   assert.deepEqual([last(chat, "compact").tokensBefore, last(chat, "compact").tokensAfter], [900, 80]);
 

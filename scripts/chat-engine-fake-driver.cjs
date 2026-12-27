@@ -67,7 +67,8 @@ function createFakeDriver({ runtime = "codex", capabilities = {}, auto = ["open"
           configure: call("configure"),
           compact: call("compact"),
           stopBackground: call("stopBackground"),
-          pid: 4242,
+          // Beyond any real process, because the engine looks below it and may end what it finds.
+          pid: 999_999_999,
           rewind: call("rewind"),
           fork: call("fork"),
           earlier: call("earlier"),

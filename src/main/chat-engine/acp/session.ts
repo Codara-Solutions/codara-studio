@@ -632,6 +632,8 @@ export abstract class AcpSession implements ChatDriverSession {
       const cleaned = this.userText(entry.text + content.text);
       entry.text = cleaned.text.replace(CONTEXT_NOTE, "");
       entry.steered ||= cleaned.steered;
+      // A note from the agent to itself, such as the end of a background command.
+      if (content.text.trim() && !entry.text.trim() && !entry.files) return;
     } else if (content.type === "resource_link") {
       const file = localPath(text(content.uri) ?? "");
       if (file) entry.files = [...(entry.files ?? []), file];
@@ -715,6 +717,8 @@ export abstract class AcpSession implements ChatDriverSession {
       if (this.leftRunning.has(id) && (update.status === "completed" || update.status === "failed")) {
         return this.leftRunningEnded(id, update.status === "completed" ? "done" : "error");
       }
+      // Its row says how it ended; the agent's own report can come a turn later.
+      if (this.settledCalls.delete(id) && (update.status === "completed" || update.status === "failed")) return;
       // The rest of a call whose turn is over: it was already shown as ended.
       if (!state && update.sessionUpdate === "tool_call_update" && !this.replaying && !this.turn) return;
       state = {
@@ -782,6 +786,7 @@ export abstract class AcpSession implements ChatDriverSession {
     state.tool.output = undefined;
   }
 
+  private readonly settledCalls = new Set<string>();
   /** Commands that outlive their tool call, by that call's id. */
   private readonly leftRunning = new Map<string, ToolItem>();
   /** The calls behind these rows, or behind all of them, that still run. */
@@ -799,6 +804,7 @@ export abstract class AcpSession implements ChatDriverSession {
     const item = this.leftRunning.get(toolCallId);
     if (!item) return;
     this.leftRunning.delete(toolCallId);
+    this.settledCalls.add(toolCallId);
     this.emitItem({ ...item, status, background: undefined, endedAt: Date.now(), ...(exitCode === undefined ? {} : { exitCode }) });
   }
 

@@ -7,6 +7,7 @@ import {
 } from "@shared/chat-engine";
 import type { ChatVisual } from "@shared/chat-visuals";
 import { DeliveryUncertainError, type ChatDriver, type ChatDriverSession, type ChatMcpHost } from "./driver";
+import { AgentChildren } from "./engine-children";
 import { DeltaCoalescer } from "./engine-deltas";
 import { placeVisuals, visualItemId, visualPosition } from "./engine-visuals";
 import { emptyStoredChat, type ChatStore, type StoredChat, type StoredMessage, type VisualPosition } from "./store";
@@ -116,6 +117,10 @@ export class OpenChat {
   private markGone!: () => void;
   private readonly processGone = new Promise<void>((done) => { this.markGone = done; });
 
+  private readonly children = new AgentChildren(
+    () => this.session?.pid,
+    () => this.view.items.some((item) => item.type === "tool" && item.status === "running"),
+  );
   private readonly deltas = new DeltaCoalescer((itemId, text) => this.commit({ type: "delta", itemId, text }));
   private queue: StoredMessage[] = [];
   private uncertain: StoredMessage[] = [];
@@ -378,6 +383,7 @@ export class OpenChat {
       case "delta":
         return this.receiveDelta(this.engineId(event.itemId), event.text);
       case "item":
+        if (event.item.type === "tool" && event.item.status === "running" && this.phase === "live") this.children.watch();
         return this.receiveItem(this.adopt(event.item));
       case "remove-items":
         return this.removeItems(event.ids.map((id) => this.engineId(id)));
@@ -1011,6 +1017,7 @@ export class OpenChat {
     if (this.gone) return;
     this.gone = true;
     this.markGone();
+    this.children.finish(!info.expected);
     if (this.phase === "starting") this.failure ??= info.message ?? null;
     if (this.phase === "live") {
       if (info.expected && !this.busy && !this.view.requests.length) void this.finish();
@@ -1160,7 +1167,8 @@ export class OpenChat {
       this.markGone();
     }
     this.phase = "closed";
-    await Promise.allSettled([...this.deliveries]);
+    this.children.finish(false);
+    await Promise.allSettled([...this.deliveries, this.children.ended]);
     this.history = null;
     this.settle("stopped");
     if (this.finalSession) this.commit({ type: "patch", patch: { nativeSessionId: this.finalSession } });

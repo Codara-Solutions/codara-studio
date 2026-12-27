@@ -125,6 +125,9 @@ const replay = () => {
   user("second\n\n<app-context key=\"k\">\nnote\n</app-context>");
   user("third");
   update({ sessionUpdate: "tool_call", toolCallId: "old", title: "ls", kind: "execute", status: "in_progress", rawInput: { command: "ls" } });
+  if (style !== "grok") return;
+  user("<system-reminder>\nBackground task done\n</system-reminder>");
+  say("woken");
 };
 
 const METHODS = {
@@ -157,6 +160,7 @@ const METHODS = {
   },
   "_x.ai/task/kill": ({ taskId }) => {
     // As Grok does: the news comes before the answer, and calls it a failure.
+    if (taskId === "k2") setTimeout(() => update({ sessionUpdate: "tool_call_update", toolCallId: "b2", status: "failed", rawOutput: { exit_code: -1 } }), 30);
     if (taskId === "k2") write({ jsonrpc: "2.0", method: "_x.ai/session_notification", params: { sessionId: SESSION, update: { sessionUpdate: "background_tasks", tasks: [{ task_id: "k2", status: "failed" }] } } });
     return { result: { taskId, outcome: taskId === "k2" ? "killed" : "not_found" } };
   },

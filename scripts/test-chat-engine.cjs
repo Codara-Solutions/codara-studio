@@ -753,7 +753,7 @@ test("Studio can look at a chat from its creation without changing it", async ()
   assert.deepEqual(seen, [["starting", null, 0]]);
   const chat = world.registry.peek(id);
   assert.equal(world.registry.peekPane("pane"), chat);
-  assert.deepEqual([chat.pid, chat.account, chat.current === chat.current], [4242, "account", true]);
+  assert.deepEqual([chat.pid, chat.account, chat.current === chat.current], [999_999_999, "account", true]);
   world.fake.last.exit();
   assert.equal(chat.pid, null);
   assert.deepEqual([world.registry.peek("no"), world.registry.peekPane("no")], [null, null]);
