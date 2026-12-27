@@ -548,6 +548,7 @@ import {
   trackTerminalScrollbackPanes,
 } from "./terminal-scrollback";
 import { agentPaneAsleep, onAgentHibernationMessage, registerAgentHibernationIpc } from "./agent-hibernation";
+import { registerChatHandoffIpc } from "./chat-engine/handoff";
 import { registerAntigravityIpc } from "./antigravity-cli";
 import { isAntigravityConversationId } from "./antigravity-presence";
 import { currentAntigravityConversations } from "./session-search/antigravity-summaries";
@@ -4506,6 +4507,7 @@ export function registerIpc(): void {
   registerReviewIpc(handle);
   registerTerminalScrollbackIpc(handle);
   registerAgentHibernationIpc(handle);
+  registerChatHandoffIpc(handle);
   registerAntigravityIpc(handle);
   registerWorktreeCleanupIpc(handle);
   registerCrossWorkspaceIpc(handle);

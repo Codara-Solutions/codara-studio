@@ -58,6 +58,9 @@ import SessionAgentMark from "../components/session-search/SessionAgentMark";
 import LaunchViewSwitch from "../components/session-search/LaunchViewSwitch";
 import { agentBrandColor, agentBrandRuntime } from "../lib/agent-brand";
 import { visibleWorkerChip, workerFault } from "./terminalAgentState";
+import { mayOpenInChat, showsEngineChat } from "./engineChatLeaf";
+import { engineChatPanes, engineChatPanesVersion, subscribeEngineChatPanes } from "../lib/engineChatPanes";
+import { structuredChatOn, subscribeStructuredChat } from "../lib/structuredChat";
 import {
   TERMINAL_PANE_DRAG_MIME,
   beginTerminalPaneDrag,
@@ -126,6 +129,7 @@ const PI_WORKER_DISPLAY_SHELL: ShellInfo = {
 
 const PaneChatChildren = React.lazy(() => import("../components/Terminal/PaneChatChildren"));
 const PaneChat = React.lazy(() => import("../components/Terminal/PaneChat"));
+const EngineChatPane = React.lazy(() => import("./EngineChatPane"));
 const RemoteChat = React.lazy(() => import("../components/Terminal/RemoteChat"));
 
 interface Props {
@@ -227,6 +231,7 @@ interface Props {
   // Antigravity pointer, which must land even if the user switched away).
   onPaneSessionAdopt?: (paneId: string, session: TerminalAgentSession) => void;
   onPaneAgentView: (paneId: string, view: "chat" | "terminal") => void;
+  onChatForked: (leaf: TerminalLeaf, nativeSessionId: string) => void;
   // Run-owned worker terminals are an observation surface by default. This
   // returns to the owning run canvas without tearing down the xterm or its PTY.
   onBackToRuns: () => void;
@@ -309,6 +314,7 @@ function TerminalStack({
   onPaneWakeFailed,
   onPaneSessionAdopt,
   onPaneAgentView,
+  onChatForked,
   onBackToRuns,
 }: Props) {
   // Memoize the filtered list so it keeps a stable identity when an
@@ -710,6 +716,7 @@ function TerminalStack({
           onUndockTab={handleUndockTab}
           onCloseDockedTab={handleCloseDockedTab}
           onPaneAgentView={onPaneAgentView}
+          onChatForked={onChatForked}
           onBackToRuns={onBackToRuns}
         />
       ))}
@@ -722,6 +729,7 @@ export default React.memo(TerminalStack);
 interface TerminalTabPaneProps {
   workspaceId?: string;
   onPaneAgentView: Props["onPaneAgentView"];
+  onChatForked: Props["onChatForked"];
   tab: TerminalTab;
   visible: boolean;
   shell: ShellInfo;
@@ -764,6 +772,7 @@ interface TerminalTabPaneProps {
 const TerminalTabPane = React.memo(function TerminalTabPane({
   workspaceId,
   onPaneAgentView,
+  onChatForked,
   tab,
   visible,
   shell,
@@ -796,6 +805,8 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
   const tabDrag = tabDragState?.payload ?? null;
   const ghostPos = dragState ? dragGhostPosition(dragState) : null;
   const paneOverlays = useSyncExternalStore(subscribePaneOverlays, paneOverlaysSnapshot);
+  useSyncExternalStore(subscribeEngineChatPanes, engineChatPanesVersion);
+  useSyncExternalStore(subscribeStructuredChat, structuredChatOn);
   // The overlays as of the last commit. Read during render so a host revealed
   // by its overlay closing can tell that apart from a tab or workspace reveal;
   // written in a layout effect, which React runs after every child's reveal
@@ -1139,14 +1150,17 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
         // A restored sleeper has no live worker until Resume launches its CLI.
         const sleepingRuntime = !workerTerminal && !remote ? leaf.hibernation?.runtime : undefined;
         const runtime = sleepingRuntime ?? (!workerTerminal && workerChip?.source === "manual" ? workerChip.runtime : pending?.runtime);
-        const switchable = runtime && !overlay && (!remote || (!leaf.hibernation && runtime !== "antigravity"));
+        const engineChat = showsEngineChat(leaf);
+        const engineView = engineChatPanes()?.view(leaf.paneId);
+        const switching = Boolean(engineView?.switching || leaf.engineChat?.handoff);
+        const switchable = runtime && !engineChat && !overlay && (!remote || (!leaf.hibernation && runtime !== "antigravity"));
         const chat = !!switchable && leaf.agentView === "chat";
         const sessionId = leaf.agentSession?.runtime === runtime ? leaf.agentSession?.sessionId || null : null;
         const isZoomed = zoomedPaneId === leaf.paneId;
         const isHiddenByZoom = zoomedPaneId !== null && !isZoomed;
         // Labelled once this tab is a real split: see the paddingTop note on
         // the pane below. Worker panes carry WorkerPaneHeader instead.
-        const labelled = renderLeaves.length > 1 && !switchable && !workerTerminal && !leaf.worker;
+        const labelled = renderLeaves.length > 1 && !switchable && !engineChat && !workerTerminal && !leaf.worker;
         // Dock cell: the content itself is mounted by its own Stack and merely
         // positioned at this rect (dockGeometry), so all the grid renders here
         // is the card well behind it. Deliberately carries neither
@@ -1197,17 +1211,31 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
         // anyway so a transient mismatch parks rather than throws.
         const placeOffScreen = isParkedDragged || (!flowRect && !isZoomed);
         const chatVisible = chat && visible && !placeOffScreen && !isHiddenByZoom;
+        const openInChat = switchable && !chat && mayOpenInChat(leaf);
         const paneControls = !placeOffScreen && !workerTerminal ? (
           <PaneToolbar
             dragPayload={{ tabId: tab.id, paneId: leaf.paneId }}
-            viewSwitch={switchable ? {
+            viewSwitch={engineChat ? {
+              chat: true,
+              engine: true,
+              busy: switching,
+              agents: null,
+              worker: workerChip,
+              toggle: () => {
+                bundle.onActivate();
+                void engineChatPanes()?.toTerminal(leaf.paneId);
+              },
+            } : switchable ? {
+              engine: openInChat || switching,
+              busy: switching,
               chat,
               agents: !leaf.hibernation && !remote && visible && !isHiddenByZoom && (sessionId || runtime === "antigravity" || runtime === "grok")
                 ? { paneId: leaf.paneId, sessionId, runtime } : null,
               worker: leaf.hibernation ? null : workerChip,
               toggle: () => {
                 bundle.onActivate();
-                onPaneAgentView(leaf.paneId, chat ? "terminal" : "chat");
+                if (openInChat) void engineChatPanes()?.toChat(leaf.paneId);
+                else onPaneAgentView(leaf.paneId, chat ? "terminal" : "chat");
               },
             } : null}
             onSmartAdd={bundle.onSmartAdd}
@@ -1220,7 +1248,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
             isZoomed={isZoomed}
             visible={visible && !isHiddenByZoom}
             keepAwake={
-              leaf.agentSession?.sessionId || workerChip
+              leaf.agentSession?.sessionId || workerChip || engineChat
                 ? { pinned: leaf.keepAwake === true, onToggle: () => bundle.onKeepAwake(leaf.keepAwake !== true) }
                 : null
             }
@@ -1376,7 +1404,9 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               />
             ) : null}
             <AnswerScope paneId={leaf.paneId} session={leaf.agentSession?.sessionId}>
-            <TerminalPane
+            {!engineChat && <TerminalPane
+              // A session coming back from Chat starts over in a clean view.
+              key={engineView?.terminalMount ?? 0}
               ref={(h) => setHandle(leaf.paneId, h)}
               sessionId={leaf.paneId}
               workspaceId={workspaceId}
@@ -1437,7 +1467,19 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               externalSizeOwner={leaf.origin?.kind === "phone"}
               initialExternalCols={leaf.origin?.initialCols}
               initialExternalRows={leaf.origin?.initialRows}
-            />
+            />}
+            {leaf.engineChat || engineView?.switching ? (
+              <React.Suspense fallback={null}>
+                <EngineChatPane
+                  leaf={leaf}
+                  workspaceId={workspaceId ?? null}
+                  visible={visible && !placeOffScreen && !isHiddenByZoom}
+                  active={isActive}
+                  paneControls={engineChat ? paneControls : null}
+                  onForked={onChatForked}
+                />
+              </React.Suspense>
+            ) : null}
             {overlay ? (
               <div
                 data-pane-overlay-id={overlay.paneId}
@@ -1468,7 +1510,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                 />
               </div>
             ) : null}
-            {runtime && leaf.agentView ? (
+            {runtime && leaf.agentView && !leaf.engineChat ? (
               <React.Suspense fallback={null}>
                 {remote ? <RemoteChat key={runtime} runtime={runtime} paneId={leaf.paneId}
                   paneControls={chat ? paneControls : null}
@@ -1494,10 +1536,10 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
             ) : null}
             {!chat && !placeOffScreen && !workerTerminal && leaf.hibernation ? (
               <SleepingPaneChip hibernation={leaf.hibernation} waking={leaf.hibernation.resumeRequested === true} />
-            ) : !placeOffScreen && !workerTerminal && !switchable && workerChip ? (
+            ) : !placeOffScreen && !workerTerminal && !switchable && !engineChat && workerChip ? (
               <WorkerChip worker={workerChip} />
             ) : null}
-            {!chat && paneControls}
+            {!chat && !engineChat && paneControls}
             </AnswerScope>
             {!placeOffScreen && !chat && sleepCard}
           </div>
@@ -2555,7 +2597,8 @@ function focusResumeWhenShown(pane: HTMLElement): void {
 const SLEEP_NOW_NOTICE_MS = 6_000;
 
 interface PaneToolbarProps {
-  viewSwitch: { chat: boolean; agents: import("@shared/pane-chat").PaneChatTarget | null; worker: TerminalLeafWorker | null; toggle: () => void } | null;
+  // `engine`: the switch closes this side and reopens the session on the other.
+  viewSwitch: { chat: boolean; engine?: boolean; busy?: boolean; agents: import("@shared/pane-chat").PaneChatTarget | null; worker: TerminalLeafWorker | null; toggle: () => void } | null;
   dragPayload: TerminalPaneDragPayload;
   onSmartAdd: (autorun?: string, agentSession?: TerminalAgentSession | null, cwd?: string) => void;
   /** The pane's folder, so the Where picker knows which machine it is on. */
@@ -2700,7 +2743,12 @@ function PaneToolbar({
 
   const switchButton = viewSwitch && (
     <span role="group" aria-label="Agent view" className="pane-view-switch" style={{ display: "flex", alignItems: "center" }}>
-      <ToolbarButton title={viewSwitch.chat ? "Terminal" : IS_WINDOWS ? "Transcript" : "Chat"} onClick={viewSwitch.toggle}>
+      <ToolbarButton
+        title={viewSwitch.engine
+          ? viewSwitch.busy ? "Switching…" : viewSwitch.chat ? "Open in Terminal" : "Open in Chat"
+          : viewSwitch.chat ? "Terminal" : IS_WINDOWS ? "Transcript" : "Chat"}
+        onClick={viewSwitch.busy ? () => undefined : viewSwitch.toggle}
+      >
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
           strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.35" aria-hidden>
           {viewSwitch.chat ? (

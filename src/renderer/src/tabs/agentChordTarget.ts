@@ -46,7 +46,7 @@ export function resolveAgentChordTarget(
     const leaf = findLeaf(active.root, active.activePaneId);
     // Sleep keeps the session active for Resume. A model or effort shortcut
     // must not switch a sleeping Chat to Terminal or try to inject a command.
-    if (leaf?.hibernation) return { kind: "none" };
+    if (leaf?.hibernation || leaf?.engineChat) return { kind: "none" };
     // `active` is the field the runtime detector sets and clears as the CLI
     // comes and goes; a stale session pointer left on a pane whose agent has
     // exited must read as a plain terminal.
