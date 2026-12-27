@@ -3,11 +3,11 @@
 //
 // Everything here is filesystem-free and clock-free so the main-process scanner
 // (src/main/usage-analytics.ts), the renderer, and the .cjs test harness can all
-// share one implementation. The three providers write three different transcript
-// shapes, each with its own double-counting hazard — those rules live in the
-// per-parser comments below and are the reason this module is unit tested.
+// share one implementation. Each CLI has its own double-counting hazards.
 
-export type UsageProviderKind = "claude" | "codex" | "cora";
+export const USAGE_AGENTS = ["claude", "codex", "grok", "pi", "omp", "antigravity"] as const;
+// Legacy Cora records still feed the subscription forecast.
+export type UsageProviderKind = (typeof USAGE_AGENTS)[number] | "cora";
 
 export interface UsageTokenTotals {
   uncachedInputTokens: number;
@@ -54,6 +54,8 @@ export interface UsageDayBucket {
   costUsd: number;
   cacheSavingsUsd: number;
   costSource: UsageCostSource;
+  /** Includes mixed cells where only some requests had a price. */
+  hasUnpriced?: boolean;
   recordCount: number;
   /** Distinct session ids that contributed to this cell. */
   sessions: number;
@@ -85,6 +87,7 @@ export interface UsageProjectRow {
   project: string;
   totals: UsageTokenTotals;
   costUsd: number;
+  hasUnpriced?: boolean;
   sessions: number;
   records: number;
 }
@@ -100,6 +103,7 @@ export interface UsageSessionRow {
   lastMs: number;
   totals: UsageTokenTotals;
   costUsd: number;
+  hasUnpriced?: boolean;
   records: number;
 }
 
@@ -325,7 +329,7 @@ export function parseCodexLine(line: string, state: CodexScanState): UsageRecord
   };
 }
 
-/* ── Cora (Pi runtime) ───────────────────────────────────────────────────── */
+/* ── Pi and Oh My Pi ─────────────────────────────────────────────────────── */
 
 /** Rolling state for one Pi session file: the id from its header line. */
 export interface PiScanState {
@@ -338,13 +342,14 @@ export function initialPiScanState(fallbackSessionId = ""): PiScanState {
 }
 
 /**
- * Parses one line of a Pi runtime session (`codaraHome()/pi-agent/sessions`).
- *
- * Pi computes the exact provider cost itself, so `usage.cost.total` is trusted
- * over the local price table. One writer per file and no content-block fan-out,
- * so records need no dedupe key.
+ * OMP writes separate model_usage entries for side calls such as generating
+ * the title. A toolResult can repeat a subagent's usage and is never a call.
  */
-export function parsePiLine(line: string, state: PiScanState): UsageRecord | null {
+export function parsePiLine(
+  line: string,
+  state: PiScanState,
+  provider: "pi" | "omp" | "cora" = "cora",
+): UsageRecord | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);
@@ -363,26 +368,26 @@ export function parsePiLine(line: string, state: PiScanState): UsageRecord | nul
     return null;
   }
 
-  if (record["type"] !== "message") return null;
-
-  const message = record["message"];
+  const sideCall = provider === "omp" && record["type"] === "model_usage";
+  if (!sideCall && record["type"] !== "message") return null;
+  const message = sideCall ? record : record["message"];
   if (typeof message !== "object" || message === null) return null;
   const messageRecord = message as Record<string, unknown>;
-  if (messageRecord["role"] !== "assistant") return null;
+  if (!sideCall && messageRecord["role"] !== "assistant") return null;
 
   const usage = messageRecord["usage"];
   if (typeof usage !== "object" || usage === null) return null;
   const usageRecord = usage as Record<string, unknown>;
   // Pi writes a zeroed usage block for failed turns (transport errors); those
   // were never billed and must not land as an empty record.
-  if (int(usageRecord["totalTokens"]) === 0) return null;
+  if (usageRecord["totalTokens"] === 0 ||
+      (provider === "cora" && !int(usageRecord["totalTokens"]))) return null;
 
   const timestampMs = parseTimestampMs(record["timestamp"]);
   if (timestampMs === null) return null;
 
   const model = typeof messageRecord["model"] === "string" ? messageRecord["model"] : "";
-  if (model.length === 0) return null;
-
+  if (!model && provider === "cora") return null;
   const outputTokens = int(usageRecord["output"]);
   const cost = usageRecord["cost"];
   const reportedCostUsd =
@@ -390,26 +395,70 @@ export function parsePiLine(line: string, state: PiScanState): UsageRecord | nul
       ? finiteOrNull((cost as Record<string, unknown>)["total"])
       : null;
 
+  const totals = {
+    uncachedInputTokens: int(usageRecord["input"]),
+    cachedInputTokens: int(usageRecord["cacheRead"]),
+    cacheCreationTokens: int(usageRecord["cacheWrite"]),
+    outputTokens,
+    reasoningTokens: Math.min(outputTokens, int(usageRecord["reasoning"])),
+  };
+  if (!totalTokens(totals)) return null;
+  // Forks copy earlier messages. Entry ids are short and local to the file,
+  // so pair them with the original instant to avoid merging unrelated calls.
+  const id = nonEmptyString(record["id"]);
   return {
-    provider: "cora",
+    provider,
     timestampMs,
-    model,
+    model: model || "Unknown model",
     sessionId: state.sessionId,
     project: state.cwd,
-    totals: {
-      uncachedInputTokens: int(usageRecord["input"]),
-      cachedInputTokens: int(usageRecord["cacheRead"]),
-      cacheCreationTokens: int(usageRecord["cacheWrite"]),
-      outputTokens,
-      reasoningTokens: Math.min(outputTokens, int(usageRecord["reasoning"])),
-    },
-    reportedCostUsd,
-    dedupeKey: null,
+    totals,
+    // Unknown rates produce an all-zero cost object in both CLIs.
+    reportedCostUsd: provider === "cora" || (reportedCostUsd !== null && reportedCostUsd > 0)
+      ? reportedCostUsd : null,
+    dedupeKey: provider !== "cora" && id ? `${provider}:${timestampMs}:${id}` : null,
   };
 }
 
 function finiteOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** Only the final ACP turn update carries the billable prompt total. It
+ * includes cached tokens, unlike Grok's separate headless result format. */
+export function parseGrokLine(line: string, sessionId: string, project: string | null): UsageRecord | null {
+  let row;
+  try {
+    row = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  const update = row?.params?.update;
+  if (row?.method !== "_x.ai/session/update" || row.params?.sessionId !== sessionId ||
+      update?.sessionUpdate !== "turn_completed" || !update.usage) return null;
+  const time = finiteOrNull(row.timestamp);
+  const timestampMs = time === null ? parseTimestampMs(row.timestamp) : time < 1e12 ? time * 1000 : time;
+  if (timestampMs === null || !Number.isFinite(new Date(timestampMs).getTime())) return null;
+  const usage = update.usage;
+  const input = int(usage.inputTokens);
+  const outputTokens = int(usage.outputTokens);
+  const cachedInputTokens = int(usage.cachedReadTokens);
+  const cacheCreationTokens = int(usage.cachedWriteTokens);
+  if ((!input && !outputTokens) || cachedInputTokens + cacheCreationTokens > input) return null;
+  const turn = nonEmptyString(update.turn_id) ?? nonEmptyString(update.turnId);
+  return {
+    provider: "grok",
+    model: nonEmptyString(update.model_id) ?? nonEmptyString(update.modelId) ??
+      nonEmptyString(usage.modelId) ?? "Unknown model",
+    timestampMs, sessionId, project,
+    totals: {
+      uncachedInputTokens: input - cachedInputTokens - cacheCreationTokens,
+      cachedInputTokens, cacheCreationTokens, outputTokens,
+      reasoningTokens: Math.min(outputTokens, int(usage.reasoningTokens)),
+    },
+    reportedCostUsd: null,
+    dedupeKey: turn ? `grok:${sessionId}:${turn}` : null,
+  };
 }
 
 /* ── Pricing ─────────────────────────────────────────────────────────────── */
@@ -429,6 +478,7 @@ export interface UsagePriceRate {
 export type UsagePriceLookup = (
   model: string,
   provider: UsageProviderKind,
+  totals?: UsageTokenTotals,
 ) => UsagePriceRate | null;
 
 export interface PricedUsage {
@@ -450,7 +500,7 @@ export function priceUsageRecord(
   if (reportedCostUsd !== null && Number.isFinite(reportedCostUsd)) {
     return { costUsd: reportedCostUsd, costSource: "reported" };
   }
-  const rate = lookup(model, provider);
+  const rate = lookup(model, provider, totals);
   if (rate === null) return { costUsd: 0, costSource: "unpriced" };
 
   const costUsd =
@@ -475,7 +525,7 @@ export function cacheSavingsUsd(
   model: string,
   totals: UsageTokenTotals,
 ): number {
-  const rate = lookup(model, provider);
+  const rate = lookup(model, provider, totals);
   if (rate === null) return 0;
   return (
     (totals.cachedInputTokens * (rate.input - rate.cacheRead) -
@@ -568,6 +618,7 @@ interface MutableBucket {
 }
 
 interface MutableProject {
+  hasUnpriced?: boolean;
   provider: UsageProviderKind;
   project: string;
   totals: UsageTokenTotals;
@@ -577,6 +628,7 @@ interface MutableProject {
 }
 
 interface MutableSession {
+  hasUnpriced?: boolean;
   provider: UsageProviderKind;
   sessionId: string;
   project: string;
@@ -688,6 +740,7 @@ export class UsageAggregator {
     }
     projectRow.totals = addUsageTotals(projectRow.totals, record.totals);
     projectRow.costUsd += priced.costUsd;
+    if (priced.costSource === "unpriced") projectRow.hasUnpriced = true;
     projectRow.records += 1;
     if (record.sessionId.length > 0) projectRow.sessions.add(record.sessionId);
 
@@ -713,6 +766,7 @@ export class UsageAggregator {
       session.lastMs = Math.max(session.lastMs, record.timestampMs);
       session.totals = addUsageTotals(session.totals, record.totals);
       session.costUsd += priced.costUsd;
+      if (priced.costSource === "unpriced") session.hasUnpriced = true;
       session.records += 1;
       session.modelCounts.set(record.model, (session.modelCounts.get(record.model) ?? 0) + 1);
     }
@@ -726,6 +780,7 @@ export class UsageAggregator {
         project: row.project,
         totals: row.totals,
         costUsd: row.costUsd,
+        hasUnpriced: row.hasUnpriced,
         sessions: row.sessions.size,
         records: row.records,
       }))
@@ -756,6 +811,7 @@ export class UsageAggregator {
           lastMs: session.lastMs,
           totals: session.totals,
           costUsd: session.costUsd,
+          hasUnpriced: session.hasUnpriced,
           records: session.records,
         };
       });
@@ -769,6 +825,7 @@ export class UsageAggregator {
         costUsd: bucket.costUsd,
         cacheSavingsUsd: bucket.cacheSavingsUsd,
         costSource: resolveCostSource(bucket),
+        hasUnpriced: bucket.unpricedRecords > 0,
         recordCount: bucket.records,
         sessions: bucket.sessions.size,
       });

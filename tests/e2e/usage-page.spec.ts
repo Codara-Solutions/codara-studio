@@ -212,8 +212,13 @@ async function launch(fixture: Fixture): Promise<ElectronApplication> {
       SPARK_HOME_DIR: fixture.userDataDir,
       SPARK_SKIP_LEGACY_MIGRATION: "1",
       SPARK_NO_SHELL_INTEGRATION: "1",
-      // The scan reads all three of these; anything else would put this
-      // machine's own sessions on the page.
+      // Isolate CLI defaults too. Antigravity resolves its database relative
+      // to the OS home and Oh My Pi can prefer an XDG data directory.
+      HOME: fixture.root,
+      USERPROFILE: fixture.root,
+      XDG_DATA_HOME: join(fixture.root, "data"),
+      PI_CONFIG_DIR: ".omp",
+      PI_CODING_AGENT_DIR: "",
       CLAUDE_CONFIG_DIR: fixture.claudeConfigDir,
       CODEX_HOME: fixture.codexHomeDir,
       GROK_HOME: fixture.grokHomeDir,

@@ -379,6 +379,58 @@ function harness(lib) {
     assert.match(listAll.slice(0, 600), /agentSessionCallerRefusal/, "list_all checks the caller like relay does");
   }
 
+  // The floating card holds Send back when it appears; the bell's does not.
+  {
+    const outfile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "codara-relay-card-")), "card.cjs");
+    await esbuild.build({
+      entryPoints: [path.join(ROOT, "src", "renderer", "src", "notifications", "RelayApproval.tsx")],
+      outfile, bundle: true, platform: "node", format: "cjs", external: ["react"], plugins: [sharedAlias], logLevel: "silent",
+    });
+    // Just enough of React to call the card and run its timer by hand.
+    const mount = (props) => {
+      const states = [];
+      const timers = [];
+      let effects = [];
+      let slot = 0;
+      const react = {
+        createElement: (type, attrs, ...children) => ({ type, attrs: attrs ?? {}, children: children.flat() }),
+        useState: (initial) => {
+          const at = slot++;
+          if (!(at in states)) states[at] = initial;
+          return [states[at], (next) => { states[at] = next; }];
+        },
+        useEffect: (run) => effects.push(run),
+      };
+      const module = { exports: {} };
+      new Function("module", "exports", "require", "window", fs.readFileSync(outfile, "utf8"))(
+        module, module.exports, (id) => (id === "react" ? react : require(id)),
+        { setTimeout: (run, ms) => timers.push({ run, ms }), clearTimeout: () => undefined },
+      );
+      const sendButton = () => {
+        slot = 0;
+        effects = [];
+        const find = (node) => node?.attrs?.["data-recommended"] ? node : node?.children?.map(find).find(Boolean);
+        return find(module.exports.RelayApproval(props)).attrs;
+      };
+      const sendDisabled = () => sendButton().disabled;
+      const first = sendDisabled();
+      effects.forEach((run) => run());
+      return { first, timers, sendDisabled, sendButton, states };
+    };
+    const relay = { id: "r1", sender: "Bot", text: "hi", caller: { label: "x" }, target: { title: "t", workspace: "w" } };
+    const floating = mount({ relay, onLater: () => undefined });
+    assert.equal(floating.first, true, "a click already under way cannot press the floating Send");
+    assert.equal(floating.timers.length, 1);
+    assert.ok(floating.timers[0].ms >= 500, "longer than a double click");
+    floating.timers[0].run();
+    assert.equal(floating.sendDisabled(), false, "Send works once the card has been up");
+    floating.sendButton().onClick({ nativeEvent: { isTrusted: true }, detail: 2 });
+    assert.ok(floating.states.some(value => /Double-click ignored/.test(value)), "a quick second click explains why nothing was sent");
+    assert.equal(mount({ relay }).first, false, "the bell's card was opened by the user");
+    const center = fs.readFileSync(path.join(ROOT, "src", "renderer", "src", "notifications", "NotificationCenter.tsx"), "utf8");
+    assert.match(center, /document\.body,\s+prompt\.id,\s+\)/, "the next request mounts its own card and waits again");
+  }
+
   // 8. Relay rows from an earlier run are settled at launch.
   {
     const rows = [

@@ -5,6 +5,7 @@
 // usage-format.ts and usage-derive.ts, bundled as the renderer sees them.
 
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const path = require("node:path");
 const esbuild = require("esbuild");
 
@@ -147,7 +148,7 @@ check("cache hits count cache writes as prompt tokens", () => {
       recordCount: 3,
     }),
     bucket({
-      provider: "cora",
+      provider: "pi",
       totals: totals({ outputTokens: 10 }),
       costUsd: 0.5,
       costSource: "reported",
@@ -187,7 +188,7 @@ check("daily totals cover every day and drop buckets outside the range", () => {
   const daily = buildDailyTotals(days, [
     bucket({ day: "2026-10-01", totals: totals({ outputTokens: 10 }), costUsd: 1 }),
     bucket({ day: "2026-10-01", provider: "codex", totals: totals({ outputTokens: 5 }), costUsd: 0.25 }),
-    bucket({ day: "2026-10-03", provider: "cora", totals: totals({ outputTokens: 40 }), costUsd: 3 }),
+    bucket({ day: "2026-10-03", provider: "pi", totals: totals({ outputTokens: 40 }), costUsd: 3 }),
     bucket({ day: "2026-09-30", totals: totals({ outputTokens: 999 }), costUsd: 99 }),
   ]);
   assert.deepEqual(
@@ -206,14 +207,14 @@ check("daily totals cover every day and drop buckets outside the range", () => {
 check("the same model under two providers stays two rows, costliest first", () => {
   const rows = buildModelRows([
     bucket({ provider: "claude", model: "claude-opus-5", costUsd: 1, totals: totals({ outputTokens: 1 }) }),
-    bucket({ provider: "cora", model: "claude-opus-5", costUsd: 4, totals: totals({ outputTokens: 1 }) }),
+    bucket({ provider: "pi", model: "claude-opus-5", costUsd: 4, totals: totals({ outputTokens: 1 }) }),
     bucket({ provider: "claude", model: "claude-opus-5", costUsd: 2, totals: totals({ outputTokens: 1 }) }),
     bucket({ provider: "codex", model: "mystery", costSource: "unpriced", totals: totals({ outputTokens: 7 }) }),
   ]);
   assert.deepEqual(
     rows.map((row) => [row.provider, row.model, row.costUsd, row.unpriced]),
     [
-      ["cora", "claude-opus-5", 4, false],
+      ["pi", "claude-opus-5", 4, false],
       ["claude", "claude-opus-5", 3, false],
       ["codex", "mystery", 0, true],
     ],
@@ -222,27 +223,28 @@ check("the same model under two providers stays two rows, costliest first", () =
 
 check("a project shared by agents lists them in reading order", () => {
   const rows = buildProjectRows([
-    { provider: "cora", project: "/w/app", totals: totals({ outputTokens: 10 }), costUsd: 1, sessions: 1, records: 2 },
+    { provider: "pi", project: "/w/app", totals: totals({ outputTokens: 10 }), costUsd: 1, sessions: 1, records: 2 },
     { provider: "claude", project: "/w/app", totals: totals({ outputTokens: 20 }), costUsd: 2, sessions: 2, records: 3 },
     { provider: "codex", project: "/w/lib", totals: totals({ outputTokens: 5 }), costUsd: 0.5, sessions: 1, records: 1 },
   ]);
   assert.deepEqual(
     rows.map((row) => [row.project, row.providers, row.tokens, row.costUsd, row.sessions, row.records]),
     [
-      ["/w/app", ["claude", "cora"], 30, 3, 3, 5],
+      ["/w/app", ["claude", "pi"], 30, 3, 3, 5],
       ["/w/lib", ["codex"], 5, 0.5, 1, 1],
     ],
   );
 });
 
 check("provider cards follow the legend and carry their share", () => {
-  assert.deepEqual([...PROVIDER_READING_ORDER], ["claude", "codex", "cora"]);
-  assert.deepEqual([...PROVIDER_ORDER], ["cora", "codex", "claude"]);
+  const agents = ["claude", "codex", "grok", "pi", "omp", "antigravity"];
+  assert.deepEqual([...PROVIDER_READING_ORDER], agents);
+  assert.deepEqual([...PROVIDER_ORDER], [...agents].reverse());
   const cards = buildProviderCards(
     [
       bucket({ provider: "claude", model: "claude-opus-5", totals: totals({ outputTokens: 60 }), costUsd: 3, recordCount: 2 }),
       bucket({ provider: "claude", model: "claude-haiku-5", totals: totals({ outputTokens: 15 }), costUsd: 1 }),
-      bucket({ provider: "cora", model: "gpt-6", totals: totals({ outputTokens: 25 }), costUsd: 2 }),
+      bucket({ provider: "pi", model: "gpt-6", totals: totals({ outputTokens: 25 }), costUsd: 2 }),
     ],
     [
       { provider: "claude", dir: "/c", status: "ok", scannedFiles: 4, skippedFiles: 0, distinctSessions: 3, message: null },
@@ -255,7 +257,10 @@ check("provider cards follow the legend and carry their share", () => {
     [
       ["claude", 75, 4, 3, 3, "claude-opus-5", 0.75],
       ["codex", 0, 0, 0, 0, null, 0],
-      ["cora", 25, 2, 0, 1, "gpt-6", 0.25],
+      ["grok", 0, 0, 0, 0, null, 0],
+      ["pi", 25, 2, 0, 1, "gpt-6", 0.25],
+      ["omp", 0, 0, 0, 0, null, 0],
+      ["antigravity", 0, 0, 0, 0, null, 0],
     ],
   );
   assert.equal(cards[1].source.status, "missing");
@@ -275,6 +280,57 @@ check("a provider read from two folders sums them on its card", () => {
   assert.equal(codex.sessions, 31);
   assert.equal(codex.source.scannedFiles, 32);
   assert.equal(codex.source.status, "ok");
+});
+
+check("a partly priced cell marks its totals, model and project as unpriced", () => {
+  const mixed = bucket({ provider: "pi", model: "private", costSource: "priced", costUsd: 1, hasUnpriced: true, recordCount: 2 });
+  assert.equal(summarizeBuckets([mixed]).hasUnpriced, true);
+  assert.equal(summarizeBuckets([bucket({})]).hasUnpriced, false);
+  assert.equal(buildModelRows([mixed])[0].unpriced, true);
+  const project = { provider: "pi", project: "/w/app", totals: totals(), costUsd: 0, sessions: 1, records: 1 };
+  assert.equal(buildProjectRows([{ ...project, hasUnpriced: true }, { ...project, provider: "claude" }])[0].unpriced, true);
+  assert.equal(buildProjectRows([project])[0].unpriced, false);
+});
+
+/* ── The Sources footer, rendered from the real page module ─────────────── */
+
+function renderSourcesFooter(sources) {
+  const page = path.join(USAGE_DIR, "UsagePage.tsx");
+  const built = esbuild.buildSync({
+    stdin: {
+      contents:
+        `${fs.readFileSync(page, "utf8")}\n` +
+        'import { renderToStaticMarkup as renderForTest } from "react-dom/server";\n' +
+        "export const footerForTest = (summary: UsageSummary) => renderForTest(<SourcesFooter summary={summary} />);\n",
+      resolveDir: USAGE_DIR,
+      sourcefile: page,
+      loader: "tsx",
+    },
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    jsx: "automatic",
+    write: false,
+    outdir: "out",
+    logLevel: "silent",
+    loader: { ".css": "empty", ".svg": "dataurl", ".png": "dataurl", ".woff2": "empty" },
+    alias: { "@shared": path.join(ROOT, "src/shared"), "@": path.join(ROOT, "src/renderer/src") },
+  });
+  const loaded = { exports: {} };
+  const code = built.outputFiles.find((file) => file.path.endsWith(".js")).text;
+  new Function("module", "exports", "require", code)(loaded, loaded.exports, require);
+  return loaded.exports.footerForTest({ sources, scanDurationMs: 1200 });
+}
+
+check("the Sources footer counts Grok and names a partly failed read", () => {
+  const source = { status: "ok", scannedFiles: 3, skippedFiles: 0, distinctSessions: 2, message: null };
+  const html = renderSourcesFooter([
+    { ...source, provider: "grok", dir: "/g" },
+    { ...source, provider: "antigravity", dir: "/a", message: "Could not read 1 session file. Usage may be incomplete." },
+  ]);
+  assert.match(html, /Grok/);
+  assert.doesNotMatch(html, /not counted|no token usage/);
+  assert.match(html, /2 sessions · Could not read 1 session file\. Usage may be incomplete\./);
 });
 
 console.log(`\n${checks} usage page checks passed`);

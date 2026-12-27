@@ -380,6 +380,7 @@ async function main() {
   mod.noteTerminalHookEvent("h1", "Notification", { ...session, notification_type: "agent_completed", message: "agent done" });
   await sleep(1200);
   check("hooks: mid-turn idle frame, subagent stops and agent_completed do not finish the turn", alertCount() === beforeHookTurn);
+  check("group cleanup ignores a mid-turn idle frame", !mod.finishedAgentPanes().includes("h1"));
   check("hooks: a hook-signaled pane announces its own turns", mod.terminalAgentTurnsSignaled("h1") === true);
   check("a screen-only pane leaves turn announcements to the agent", mod.terminalAgentTurnsSignaled("p1") === false);
   check("an unknown pane is not signaled", mod.terminalAgentTurnsSignaled("nope") === false);
@@ -405,6 +406,7 @@ async function main() {
   check("hooks: Stop waits out the confirmation window", alertCount() === beforeHookTurn);
   await sleep(1100);
   check("hooks: the lead Stop finishes the turn exactly once", alertCount() === beforeHookTurn + 1);
+  check("group cleanup recognizes a confirmed Stop", mod.finishedAgentPanes().includes("h1"));
   const hookDone = T.alerts.at(-1);
   check("hooks: finished alert is kind complete", hookDone.kind === "complete");
   check("hooks: title names the agent and the tab", hookDone.title === "Claude Code finished · Claude hooks");
@@ -417,6 +419,7 @@ async function main() {
   mod.noteTerminalHookEvent("h1", "Notification", { ...session, notification_type: "idle_prompt", message: "Claude is waiting for your input" });
   mod.noteTerminalHookEvent("h1", "Stop", { ...session, last_assistant_message: "again" });
   mod.noteTerminalUserInput("h1", "abc");
+  check("group cleanup protects input after completion", !mod.finishedAgentPanes().includes("h1"));
   mod.noteTerminalUserInput("h1", "\x1b[<64;10;5M");
   mod.noteTerminalUserInput("h1", "\x1b[A");
   await sleep(1100);
@@ -920,6 +923,7 @@ async function main() {
   });
   await sleep(2000);
   check("7501 + hooks: background shells hold the turn", alertCount() === beforeBoth);
+  check("group cleanup keeps background shells", !mod.finishedAgentPanes().includes("s3"));
   check("7501 + hooks: the chip reads working in background", mod.terminalAgentStateSnapshot().find((c) => c.paneId === "s3")?.state === "background");
   feed("s3", "\x1b]7501;state=working:app=claude-code\x1b\\");
   mod.noteTerminalHookEvent("s3", "UserPromptSubmit", { ...both, prompt: "<task-notification>\n<task-id>sh2</task-id>" });
@@ -2376,6 +2380,10 @@ async function main() {
   codexTurnComplete("c-done-busy", "d-3");
   await sleep(500);
   check("codex notify before Codex's own end still waits for it", restEvidence("c-done-busy").codexAwaitingIdle === true);
+  const completed = mod.finishedAgentPanes();
+  check("group cleanup recognizes Codex completion in either event order",
+    completed.includes("c-done") && completed.includes("c-done-late"));
+  check("group cleanup waits while Codex is still busy", !completed.includes("c-done-busy"));
 
   mod.disposeAllTerminalAgentWatchers();
   check("explicit watcher disposal detaches every tap", T.taps.size === 0);
