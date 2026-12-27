@@ -86,7 +86,15 @@ test("accounts switch in one click, offer the System login, and remove for good"
         { runtime: "codex", profiles: managed("openai-codex") },
         { runtime: "grok", profiles: [] },
       ] }));
-      ipcMain.handle("pi-subscriptions:usage", () => ({ profiles: [], connections: [] }));
+      ipcMain.handle("pi-subscriptions:usage", () => ({
+        profiles: state.profiles.map(({ provider, id }) => ({
+          provider, profileId: id, status: "ok", isDefault: state.defaults[provider] === id,
+          windows: [
+            { id: "session", label: "5-hour", usedPercent: id === "codex-next" ? 68 : 31, resetsIn: "1h 20m" },
+            { id: "weekly", label: "7-day", usedPercent: 57 },
+          ],
+        })), connections: [],
+      }));
       ipcMain.handle("pi-subscriptions:make-default", (_event, input) => {
         record("make-default", input);
         state.defaults[input.provider] = input.profileId;
@@ -131,7 +139,7 @@ test("accounts switch in one click, offer the System login, and remove for good"
     await dialog.getByRole("button", { name: "How switching works" }).click();
     await expect(dialog.getByText(/Running Claude Code sessions switch on their next request\./)).toBeVisible();
     await expect(dialog.getByText(/New Codex sessions use the new account\. Running ones keep theirs\./)).toBeVisible();
-    await expect(row("main@example.com").getByText("Signed in", { exact: true })).toBeVisible();
+    await expect(row("main@example.com").getByText("Active", { exact: true })).toBeVisible();
     await expect(dialog.getByText("MCP servers that need a sign-in must be connected once in each Codara account.")).toBeVisible();
     await expect(dialog.getByText(/by claude in other terminals while "Use the Active Claude account in other terminals" is on/)).toBeVisible();
 
@@ -151,11 +159,23 @@ test("accounts switch in one click, offer the System login, and remove for good"
     await expect(follow).toHaveAttribute("aria-checked", "true");
 
     // One click switches; nothing asks to close sessions.
-    await row("next@example.com").getByRole("button", { name: "Switch to this account", exact: true }).click();
+    const codexTab = dialog.getByRole("tab", { name: /^Codex,/ });
+    const accounts = dialog.locator(".st-providers");
+    await dialog.getByRole("button", { name: "How switching works" }).click();
+    await expect(codexTab).toHaveAccessibleName("Codex, 2 accounts");
+    await codexTab.click();
+    await expect(row("main@example.com")).toHaveCount(0);
+    const used = accounts.getByRole("meter", { name: "5-hour quota used" });
+    await expect(used).toHaveAttribute("aria-valuenow", "31");
+    await takeScreenshot(accounts, { path: testInfo.outputPath("connected-multiple.png") });
+    await row("next@example.com").getByRole("button", { name: "Switch", exact: true }).click();
     await expect.poll(() => app.evaluate(() => (globalThis as FixtureGlobal).accountFixture.defaults["openai-codex"])).toBe("codex-next");
     await expect(dialog.getByRole("button", { name: /Close \d+ sessions?/ })).toHaveCount(0);
     expect((await requests())[0]).toEqual({ channel: "make-default", input: { provider: "openai-codex", profileId: "codex-next" } });
 
+    await expect(used).toHaveAttribute("aria-valuenow", "68");
+    await expect(accounts.locator(".st-acct").first()).toContainText("next@example.com");
+    await dialog.getByRole("tab", { name: /^Claude Code,/ }).click();
     // The System login is one line until the user adds it.
     const offer = dialog.getByRole("group", { name: "Claude Code login on this computer" });
     await expect(offer.getByText("Claude Code on this computer is signed in as me@example.com.")).toBeVisible();
@@ -167,11 +187,12 @@ test("accounts switch in one click, offer the System login, and remove for good"
     await expect(system.getByRole("button", { name: "Connect Studio", exact: true })).toBeVisible();
     await expect(offer).toHaveCount(0);
     await takeScreenshot(page, { path: testInfo.outputPath("accounts-system-row.png") });
-    await system.getByRole("button", { name: "Switch to this account", exact: true }).click();
+    await system.getByRole("button", { name: "Switch", exact: true }).click();
     await expect.poll(() => app.evaluate(() => (globalThis as FixtureGlobal).accountFixture.defaults.anthropic)).toBe("claude-system");
 
     // Remove asks once with the spec's sentence, then the row stays gone.
     // The menu closes when the pane scrolls, so the row is brought into view first.
+    await codexTab.click();
     const moreActions = dialog.getByRole("button", { name: "More actions for Codex Main" });
     await moreActions.scrollIntoViewIfNeeded();
     await expect(moreActions).toBeInViewport();
@@ -193,6 +214,9 @@ test("accounts switch in one click, offer the System login, and remove for good"
       channel: "delete-account", input: { profileId: "codex-main" },
     });
 
+    await expect(codexTab).toHaveAccessibleName("Codex, 1 account");
+    await takeScreenshot(accounts, { path: testInfo.outputPath("connected-single.png") });
+    await dialog.getByRole("button", { name: "How switching works" }).click();
     // Going back to the CLI's own login is an explicit choice.
     await dialog.getByRole("button", { name: "Use your Codex login", exact: true }).click();
     await expect(dialog.getByText("No account is Active. New sessions use your own Codex login.")).toBeVisible();

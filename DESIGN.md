@@ -2794,3 +2794,20 @@ the status bar. The breakdown starts with agents and switches to models,
 projects or days. Keep forecast history, accuracy and local paths collapsed
 until requested. Label API equivalents separately from plan charges, and
 distinguish missing prices from zero.
+
+## First account (2026-12-27)
+
+Use the one-list layout (A) in Settings > Accounts. Each row pairs the
+agent’s mark and name with the account it uses. Choosing a row opens just
+that sign-in. Keep other providers and settings folded until requested,
+including by Settings search. Show existing accounts, local login offers
+and account read failures on the full management page. Keep guided onboarding
+focused on Claude and ChatGPT.
+
+## Connected accounts (2026-12-27)
+
+Use option C after the first connection. Each agent has an icon tab with
+its account count when there is more than one. Show the active account and
+its reported limits first. Keep other accounts compact with Switch and a
+menu for usage and management. Add account starts with the selected agent.
+Antigravity and Pi have separate Google sign-ins.

@@ -10,10 +10,12 @@ import {
   SETTINGS_MENU_Z,
 } from "./AccountCardPrimitives";
 import AccountCard, {
+  accountCardNeedsUser,
   type AccountCardActions,
   type AccountCardView,
 } from "./AccountCard";
 import { RuntimeMark, type BrandRuntime } from "./BrandMarks";
+import { PiGoogle } from "./settings/PiGoogle";
 import { AntigravityAccountGroup, type AntigravityAccountView } from "./settings/SessionAccounts";
 
 /**
@@ -61,18 +63,21 @@ export interface AccountActions extends AccountCardActions {
   onUseSystemLogin: (provider: PiSubscriptionProvider) => void;
 }
 
-function AccountOption({ runtime, name, subtitle, disabled, onClick }: {
+function AccountOption({ runtime, name, subtitle, disabled, onClick, anchor }: {
   runtime: BrandRuntime;
   name: string;
   subtitle: React.ReactNode;
   disabled?: boolean;
   onClick: () => void;
+  anchor?: string;
 }) {
   const brand = agentBrandColor(runtime);
   return (
     <button
       type="button"
       role="option"
+      data-setting-anchor={anchor}
+      data-runtime={runtime}
       aria-selected="false"
       className="spark-menu-item st-acct-picker__option"
       disabled={disabled}
@@ -81,7 +86,7 @@ function AccountOption({ runtime, name, subtitle, disabled, onClick }: {
       <span
         aria-hidden
         className="st-acct-picker__mark"
-        style={{ color: brand, background: `color-mix(in oklch, ${brand} 14%, transparent)` }}
+        style={{ color: brand }}
       >
         <RuntimeMark runtime={runtime} size={18} />
       </span>
@@ -99,14 +104,20 @@ function AccountOption({ runtime, name, subtitle, disabled, onClick }: {
 export function AccountAddPicker({
   providers,
   actions,
+  inline = false,
+  current,
 }: {
   providers: ReadonlyArray<AccountProviderView>;
   actions: AccountActions;
+  inline?: boolean;
+  current?: AccountProviderView;
 }) {
   const [open, setOpen] = useState(false);
   const [selectedProvider, setSelectedProvider] =
     useState<PiSubscriptionProvider | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const returnTo = useRef<BrandRuntime | null>(null);
   const selectedView = providers.find(
     (view) => view.descriptor.provider === selectedProvider,
   );
@@ -129,9 +140,16 @@ export function AccountAddPicker({
   };
 
   const back = () => {
+    returnTo.current = selectedView?.descriptor.runtime ?? null;
     actions.onCancelAdd();
     setSelectedProvider(null);
   };
+
+  useEffect(() => {
+    if (!inline || selectedProvider || !returnTo.current) return;
+    listRef.current?.querySelector<HTMLButtonElement>(`[data-runtime="${returnTo.current}"]`)?.focus();
+    returnTo.current = null;
+  }, [inline, selectedProvider]);
 
   const choose = (view: AccountProviderView) => {
     setSelectedProvider(view.descriptor.provider);
@@ -144,24 +162,136 @@ export function AccountAddPicker({
     setSelectedProvider(null);
   }, [disabled]);
 
-  const stage = selectedProvider ?? "provider";
+  const pi = !/Win/i.test(navigator.platform) && <AccountOption
+    runtime="pi"
+    name="Pi"
+    subtitle="Google AI Ultra"
+    anchor="Google AI Ultra in Pi"
+    onClick={() => {
+      finish();
+      actions.antigravity.openPi();
+    }}
+  />;
+  const content = (
+    <div
+      className={inline ? "st-acct-picker is-inline" : "st-acct-picker"}
+      onKeyDown={(event) => {
+        if (!inline) return;
+        if (selectedProvider && event.key === "Escape") {
+          event.preventDefault();
+          back();
+          return;
+        }
+        const rows = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>("button:enabled") ?? []);
+        if (!rows.length) return;
+        const i = rows.indexOf(event.target as HTMLButtonElement);
+        const next = event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1
+          : event.key === "ArrowDown" ? (i + 1) % rows.length
+          : event.key === "ArrowUp" ? (i + rows.length - 1) % rows.length : -1;
+        if (next < 0) return;
+        event.preventDefault();
+        rows[next].focus();
+      }}
+    >
+      <div className="st-acct-picker__head">
+        <div className="st-acct-picker__titles">
+          <span className="st-acct-picker__title">
+            {selectedView ? `Sign in to ${selectedView.descriptor.cliLabel}` : "Add an account"}
+          </span>
+          <span className="st-acct-picker__sub">
+            {selectedView
+              ? `Continue in your browser. Studio keeps this sign-in separate from ${selectedView.descriptor.systemHome}.`
+              : "Choose the agent you want to use."}
+          </span>
+        </div>
+        {!inline && (
+          <button type="button" className="spark-icon-btn st-icon-btn" aria-label="Close account picker" onClick={close}>
+            <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        )}
+      </div>
+      {!selectedView ? (
+        <div ref={listRef} role="listbox" aria-label="Agent" className="st-acct-picker__list">
+          {providers.map((view) => {
+            const { runtime, provider, label, cliLabel } = view.descriptor;
+            return (
+              <AccountOption
+                key={provider}
+                anchor={label}
+                runtime={runtime}
+                name={cliLabel}
+                subtitle={runtime === "claude" ? "Claude" : runtime === "codex" ? "ChatGPT" : label}
+                disabled={providerDisabled(view)}
+                onClick={() => choose(view)}
+              />
+            );
+          })}
+          {!inline && pi}
+          <AccountOption
+            runtime="antigravity"
+            name="Antigravity"
+            subtitle="Google"
+            anchor="Antigravity account"
+            disabled={!!actions.antigravity.busy}
+            onClick={() => {
+              finish();
+              actions.antigravity.manage();
+            }}
+          />
+          {inline && pi}
+        </div>
+      ) : (
+        <form
+          aria-label={`Name for the new ${selectedFamily?.displayName} account`}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (providerDisabled(selectedView)) return;
+            actions.onAdd(selectedView.descriptor.provider);
+            finish();
+          }}
+          className="st-acct-picker__form"
+        >
+          <input
+            autoFocus
+            data-menu-autofocus=""
+            aria-label={`Name for the new ${selectedFamily?.displayName} account`}
+            className="spark-input"
+            maxLength={80}
+            placeholder="Account name (optional)"
+            value={selectedView.addLabel}
+            onChange={(event) => actions.onAddLabel(event.currentTarget.value)}
+            style={INPUT_STYLE}
+          />
+          <div className="st-acct-picker__buttons">
+            <ActionButton onClick={back}>Back</ActionButton>
+            <button type="submit" className="spark-btn is-primary" disabled={providerDisabled(selectedView)}>
+              Sign in
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+  if (inline) return content;
 
   return (
     <>
       <button
         ref={triggerRef}
         type="button"
-        className="spark-btn st-acct-add"
+        className="spark-btn st-btn-quiet st-acct-add"
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label="Add an account"
-        disabled={disabled}
+        disabled={disabled || current?.disabled}
         onClick={() => {
           if (open) {
             close();
             return;
           }
-          setSelectedProvider(null);
+          if (current) choose(current);
           setOpen(true);
         }}
       >
@@ -180,120 +310,10 @@ export function AccountAddPicker({
         ariaLabel="Add an account"
         placement="below"
         align="end"
-        focusSignal={stage}
+        focusSignal={selectedProvider ?? "provider"}
         zIndex={SETTINGS_MENU_Z}
       >
-        <div className="st-acct-picker">
-          <div className="st-acct-picker__head">
-            {selectedProvider ? (
-              <button
-                type="button"
-                className="spark-icon-btn st-icon-btn"
-                aria-label="Back"
-                onClick={back}
-              >
-                <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M15 6l-6 6 6 6" />
-                </svg>
-              </button>
-            ) : null}
-            <div className="st-acct-picker__titles">
-              <span className="st-acct-picker__title">
-                {!selectedView
-                  ? "Choose an agent"
-                  : `Sign in to ${selectedFamily?.displayName}`}
-              </span>
-              <span className="st-acct-picker__sub">
-                {!selectedView
-                  ? "Pick the account you want to connect."
-                  : `Sign in in your browser. Codara keeps this account in its own folder and never touches ${selectedView.descriptor.systemHome}.`}
-              </span>
-            </div>
-            <button
-              type="button"
-              className="spark-icon-btn st-icon-btn"
-              aria-label="Close account picker"
-              onClick={close}
-            >
-              <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                <path d="M6 6l12 12M18 6L6 18" />
-              </svg>
-            </button>
-          </div>
-
-          {!selectedView ? (
-            <div
-              role="listbox"
-              aria-label="Agent"
-              className="st-acct-picker__list"
-            >
-              {providers.map((view) => {
-                const { runtime, provider, label, cliLabel } = view.descriptor;
-                return (
-                  <AccountOption
-                    key={provider}
-                    runtime={runtime}
-                    name={familyForRuntime(runtime).displayName}
-                    subtitle={<>{label} · Studio and {cliLabel}</>}
-                    disabled={providerDisabled(view)}
-                    onClick={() => choose(view)}
-                  />
-                );
-              })}
-              {!/Win/i.test(navigator.platform) && <AccountOption
-                runtime="pi"
-                name="Pi"
-                subtitle="Google AI Ultra · Add a Gemini profile"
-                onClick={() => {
-                  finish();
-                  actions.antigravity.openPi();
-                }}
-              />}
-              <AccountOption
-                runtime="antigravity"
-                name="Antigravity"
-                subtitle="Google · One login on this computer"
-                disabled={!!actions.antigravity.busy}
-                onClick={() => {
-                  finish();
-                  actions.antigravity.manage();
-                }}
-              />
-            </div>
-          ) : (
-            <form
-              aria-label={`Name for the new ${selectedFamily?.displayName} account`}
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (selectedView.disabled) return;
-                actions.onAdd(selectedView.descriptor.provider);
-                finish();
-              }}
-              className="st-acct-picker__form"
-            >
-              <input
-                autoFocus
-                aria-label={`Name for the new ${selectedFamily?.displayName} account`}
-                className="spark-input"
-                maxLength={80}
-                placeholder="Account name (optional)"
-                value={selectedView.addLabel}
-                onChange={(event) => actions.onAddLabel(event.currentTarget.value)}
-                style={INPUT_STYLE}
-              />
-              <div className="st-acct-picker__buttons">
-                <ActionButton onClick={back}>Back</ActionButton>
-                <button
-                  type="submit"
-                  className="spark-btn is-primary"
-                  disabled={selectedView.disabled}
-                >
-                  Sign in
-                </button>
-              </div>
-            </form>
-          )}
-        </div>
+        {content}
       </AnchoredMenu>
     </>
   );
@@ -319,28 +339,13 @@ function AccountProviderGroup({
     <section
       aria-labelledby={`accounts-${descriptor.provider}-title`}
       className="st-provider"
-      data-setting-anchor={descriptor.label}
     >
       <div className="st-provider__head">
         <span id={`accounts-${descriptor.provider}-title`} className="st-provider__title">
-          <span aria-hidden className="st-provider__mark" style={{ color: brand }}>
-            <RuntimeMark runtime={descriptor.runtime} size={16} />
-          </span>
-          {descriptor.label}
+          {descriptor.cliLabel}
         </span>
-        <span className="st-acct__actions">
-          {view.canUseSystemLogin ? (
-            <ActionButton
-              quiet
-              disabled={view.disabled || view.busy}
-              title={`New sessions use the ${descriptor.cliLabel} login on this computer. Running sessions keep their account.`}
-              onClick={() => actions.onUseSystemLogin(descriptor.provider)}
-            >
-              <ComputerGlyph />
-              Use your {descriptor.cliLabel} login
-            </ActionButton>
-          ) : null}
-          {view.footer ? <span className="st-provider__count">{view.footer}</span> : null}
+        <span className="st-provider__count" title={view.footer}>
+          {descriptor.runtime === "claude" ? "Claude" : descriptor.runtime === "codex" ? "ChatGPT" : descriptor.label}
         </span>
       </div>
 
@@ -420,45 +425,106 @@ function AccountProviderGroup({
   );
 }
 
-function ComputerGlyph() {
-  return (
-    <svg
-      aria-hidden
-      width="13"
-      height="13"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <rect x="3" y="4" width="18" height="12" rx="2" />
-      <path d="M8 20h8M12 16v4" />
-    </svg>
-  );
-}
-
 export default function AccountCards({
-  providers,
-  actions,
+  providers, actions, first, choosing, switching, explanation, anchor,
 }: {
   providers: ReadonlyArray<AccountProviderView>;
   actions: AccountActions;
+  first: boolean;
+  choosing: boolean;
+  switching: React.ReactNode;
+  explanation: React.ReactNode;
+  anchor?: string;
 }) {
+  const agy = actions.antigravity;
+  const supportsPi = !/Win/i.test(navigator.platform);
+  const tabs: { runtime: BrandRuntime; name: string; anchor: string; count: number; issue: boolean }[] =
+    providers.map(({ descriptor, cards, cliError }) => ({
+      runtime: descriptor.runtime, name: descriptor.cliLabel, anchor: descriptor.label, count: cards.length,
+      issue: cliError || cards.some((card) => accountCardNeedsUser(card, descriptor)),
+    }));
+  tabs.push({
+    runtime: "antigravity", name: "Antigravity", anchor: "Antigravity account",
+    count: Number(agy.account?.state === "signed-in"), issue: agy.account?.state === "unknown" || !!agy.error,
+  });
+  if (supportsPi) tabs.push({
+    runtime: "pi", name: "Pi", anchor: "Google AI Ultra in Pi", count: agy.piCount, issue: agy.piReadFailed,
+  });
+  const [chosen, setChosen] = useState<BrandRuntime>();
+  const linked = tabs.find((tab) => tab.anchor === anchor)?.runtime;
+  const selected = linked ?? chosen ?? tabs.find((tab) => tab.count)?.runtime
+    // Connected without a profile yet: a Pi sign-in is still running.
+    ?? (agy.piConnected ? "pi" : undefined)
+    ?? providers.find((view) => view.systemOffer)?.descriptor.runtime
+    ?? tabs.find((tab) => tab.issue)?.runtime ?? tabs[0].runtime;
+  // Pin the initial tab while a refresh, a switch or a delayed Google read
+  // changes the counts. Returning to the first chooser starts a fresh choice.
+  useEffect(() => {
+    if (choosing) setChosen(undefined);
+    else if (!first || linked) setChosen(selected);
+  }, [selected, first, linked, choosing]);
+  const current = providers.find((view) => view.descriptor.runtime === selected);
+  const google = {
+    ...agy,
+    manage: () => { setChosen("antigravity"); agy.manage(); },
+    openPi: () => { setChosen("pi"); agy.openPi(); },
+  };
   return (
-    <div className="st-providers">
-      {providers.map((view) => (
-        <AccountProviderGroup
-          key={view.descriptor.provider}
-          view={view}
-          actions={actions}
-        />
-      ))}
-      <AntigravityAccountGroup view={actions.antigravity} />
-      <p className="st-acct-footnote">
-        MCP servers that need a sign-in must be connected once in each Codara account.
-      </p>
+    <div className={first ? "st-first-google" : "st-providers"}>
+      {!first && <div role="tablist" aria-label="Agent accounts" className="st-provider-tabs">
+        {tabs.map(({ runtime, name, count, anchor, issue }, index) => (
+          <button key={runtime} type="button" role="tab" id={`account-tab-${runtime}`}
+            data-setting-anchor={anchor} aria-controls="account-panel"
+            aria-selected={runtime === selected} tabIndex={runtime === selected ? 0 : -1}
+            title={issue ? `${name}: check account status` : name}
+            aria-label={`${name}, ${count} ${count === 1 ? "account" : "accounts"}${issue ? ", check account status" : ""}`}
+            onClick={() => setChosen(runtime)}
+            onKeyDown={(event) => {
+              const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
+                : event.key === "ArrowRight" ? (index + 1) % tabs.length
+                : event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length : -1;
+              if (next < 0) return;
+              event.preventDefault();
+              setChosen(tabs[next].runtime);
+              document.getElementById(`account-tab-${tabs[next].runtime}`)?.focus();
+            }}>
+            <span aria-hidden style={{ color: agentBrandColor(runtime) }}><RuntimeMark runtime={runtime} size={19} /></span>
+            {count > 1 && <small>{count}</small>}
+            {issue && <i aria-hidden />}
+          </button>
+        ))}
+      </div>}
+      <div id="account-panel" role={first ? undefined : "tabpanel"} aria-labelledby={first ? undefined : `account-tab-${selected}`}>
+        {!first && current && <AccountProviderGroup key={current.descriptor.provider} view={current} actions={actions} />}
+        {(first || selected === "antigravity") && <AntigravityAccountGroup view={google} first={first} />}
+        {supportsPi && <PiGoogle request={agy.piSetup} onConnected={agy.setPiConnected} onCount={agy.setPiCount}
+          visible={first || selected === "pi"} onReadFailed={agy.setPiReadFailed} first={first} onClose={agy.closePi} />}
+      </div>
+      {!first && <div className="st-acct-toolbar">
+        {switching}
+        {current && <span data-setting-anchor="Add account">
+          <AccountAddPicker providers={providers} current={current} actions={{
+            ...actions, antigravity: google,
+            onAdd: (provider) => {
+              setChosen(providers.find((view) => view.descriptor.provider === provider)?.descriptor.runtime);
+              actions.onAdd(provider);
+            },
+          }} />
+        </span>}
+      </div>}
+      {!first && explanation && <>
+        {explanation}
+        {current?.canUseSystemLogin && <div>
+          <ActionButton quiet disabled={current.disabled || current.busy}
+            title={`New sessions use the ${current.descriptor.cliLabel} login on this computer. Running sessions keep their account.`}
+            onClick={() => actions.onUseSystemLogin(current.descriptor.provider)}>
+            Use your {current.descriptor.cliLabel} login
+          </ActionButton>
+        </div>}
+        <p className="st-acct-footnote">
+          MCP servers that need a sign-in must be connected once in each Codara account.
+        </p>
+      </>}
     </div>
   );
 }
