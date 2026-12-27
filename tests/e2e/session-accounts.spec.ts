@@ -92,8 +92,8 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" "$@" > "$HOME/launch"
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1200, height: 900 });
     const meter = page.locator('[data-usage-hairline][data-provider="antigravity"]');
-    await expect(meter).toHaveAttribute("data-risk", "true");
-    await expect(meter).toHaveAttribute("title", "Antigravity: the Claude and GPT models 5-hour limit is used up.");
+    await expect(meter).toHaveAttribute("title", /^Antigravity: Gemini Models week at >99%, resets /);
+    await expect(meter).not.toHaveAttribute("data-risk", "true");
     await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await dialog.locator("nav").getByRole("button", { name: "Accounts", exact: true }).click({ force: true });
