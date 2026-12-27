@@ -526,7 +526,9 @@ the tar major it supports),
 `test-bundled-resources`, `test-renderer-chunks.mjs` (size budget of the
 renderer's JavaScript), `test-appimage-launch` (only the process running
 from an AppImage's mount keeps its APPIMAGE, so electron-updater cannot
-replace an installed AppImage from a build that merely inherited it).
+replace an installed AppImage from a build that merely inherited it),
+`test-open-with` (Finder and Explorer "Open in Codara Studio": registered
+types, launch arguments, the open queue and its checks, generated entries).
 
 ### App state, files and system meters
 
