@@ -8,6 +8,10 @@ import type { Tab, TerminalLeaf } from "../../tabs/types";
 
 /** Null is a known exit. Undefined can still be waiting for session discovery. */
 export function catchUpAttachment(leaf: TerminalLeaf) {
+  if (leaf.engineChat && !leaf.engineChat.handoff) {
+    const { runtime, nativeSessionId } = leaf.engineChat;
+    return nativeSessionId ? { runtime, sessionId: nativeSessionId } : undefined;
+  }
   const session = leaf.agentSession;
   if (!session) return undefined;
   if (leaf.hibernation || leaf.restoreAsleep || session.active ||

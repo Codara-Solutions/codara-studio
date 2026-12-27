@@ -68,6 +68,11 @@ const AGENT_START_TIMEOUT_MS = 20_000;
 // On screen without even a shell: the terminal itself could not start.
 const SHELL_TIMEOUT_MS = 40_000;
 const SETTLED_POLLS = 3;
+// A Codex started without Studio's flags leaves the conversation with its
+// shared daemon, which lets go about a minute after that window closed.
+const HELD_BY_CODEX = /open in another Codex window/;
+const HELD_TIMEOUT_MS = 90_000;
+const HELD_RETRY_MS = 3_000;
 
 const CANCEL: SwitchChoice = { id: "cancel", label: "Cancel" };
 const IDLE_VIEW: EngineChatPaneView = { mounted: false, chatId: null, switching: null, terminalMount: 0 };
@@ -762,6 +767,7 @@ export class EngineChatPanes {
     this.host.update(paneId, (leaf) => leafInChat(leaf, chat, chatWorker(chat.runtime, paneId, "starting")));
     this.step(paneId, "chat", `Opening ${name} in Chat…`);
     this.listen();
+    let held: { until: number; stopped: boolean } | null = null;
     for (;;) {
       this.leaf(paneId);
       const request: ChatOpenRequest = chatOpenRequest(chat, paneId, this.host.workspaceId(paneId));
@@ -773,9 +779,28 @@ export class EngineChatPanes {
           await this.closeChat(paneId, result.value.id);
           throw new Cancelled();
         }
+        if (held) this.pane(paneId).answer = null;
         this.attach(paneId, result.value);
         return;
       }
+      if (chat.runtime === "codex" && HELD_BY_CODEX.test(result.error)) {
+        if (!held) {
+          // One question for the whole wait: an answer given during a retry counts.
+          const wait = { until: this.host.now() + HELD_TIMEOUT_MS, stopped: false };
+          held = wait;
+          const stop = () => { wait.stopped = true; };
+          void this.ask(paneId, {
+            to: "chat",
+            text: "Waiting for Codex to let go of this conversation…",
+            details: ["This can take a minute after its terminal closed. Chat opens by itself."],
+            choices: [{ id: "stop", label: "Stop waiting" }],
+          }).then(stop, stop);
+        }
+        for (let waited = 0; waited < HELD_RETRY_MS && !held.stopped; waited += POLL_MS) await this.host.sleep(POLL_MS);
+        this.leaf(paneId);
+        if (!held.stopped && this.host.now() < held.until) continue;
+      }
+      held = null;
       this.host.update(paneId, (leaf) => (showsEngineChat(leaf) ? { ...leaf, worker: chatWorker(chat.runtime, paneId, "failed") } : leaf));
       const choice = await this.failed(paneId, "chat", result.error, [
         { id: "retry", label: "Try again", kind: "primary" }, { id: "back", label: "Back to Terminal" },
