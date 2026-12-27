@@ -90,6 +90,8 @@ export class CodexSession implements ChatDriverSession {
   private readonly unrecorded = new Map<string, { input: ChatInput; turnId: string; steered: boolean }>();
   private readonly sentNotes = new Map<string, string>();
   private readonly processIds = new Map<string, { threadId: string; processId: string }>();
+  /** Commands the user stopped. Codex reports their end as a failure, before or after its answer. */
+  private readonly ended = new Set<string>();
   private readonly reasoningPart = new Map<string, string>();
   private readonly denials = new Map<string, string>();
   private readonly failures = new Map<string, TurnError>();
@@ -597,6 +599,7 @@ export class CodexSession implements ChatDriverSession {
         mapped.output = prior.output;
         if (prior.outputTruncated) mapped.outputTruncated = true;
       }
+      if (!live && this.ended.delete(item.id) && mapped.status === "error") mapped.status = "stopped";
       const denial = this.denials.get(item.id);
       if (denial && mapped.status === "declined") mapped.detail = denial;
       // A command that outlived its turn stays marked until it ends.
@@ -703,6 +706,7 @@ export class CodexSession implements ChatDriverSession {
       for (const id of commands) {
         const terminal = this.processIds.get(id);
         this.processIds.delete(id);
+        this.ended.add(id);
         void this.rpc.request("thread/backgroundTerminals/terminate", terminal).catch(() => this.context.log("codex could not end a stopped command"));
       }
     } else void this.settleExited(threadId, commands);
@@ -748,7 +752,11 @@ export class CodexSession implements ChatDriverSession {
     if (!commands.length && !agents.length && itemIds?.length) throw new Error("That is no longer running.");
     await Promise.all([
       ...commands.map(async ({ id, terminal }) => {
-        await this.call("thread/backgroundTerminals/terminate", terminal);
+        this.ended.add(id);
+        await this.call("thread/backgroundTerminals/terminate", terminal).catch((error: unknown) => {
+          this.ended.delete(id);
+          throw error;
+        });
         this.processIds.delete(id);
         const item = this.items.get(id);
         if (item?.type !== "tool" || item.status !== "running") return;
