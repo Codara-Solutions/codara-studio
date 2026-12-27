@@ -1,5 +1,7 @@
 import type { McpAppCallToolResult, McpAppCsp } from "./mcp-app";
 
+export const VISUAL_SCHEME = "codara-visual";
+
 /** One opened visual. The token closes it. */
 export type ChatVisualFrame = { token: string; url: string } & (
   | { kind: "html" }
