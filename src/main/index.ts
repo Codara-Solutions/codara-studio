@@ -146,6 +146,18 @@ import { startClaudeFollow } from "./claude-follow/claude-follow-service";
 import { setClaudeSkipAccountPromptReader } from "./orchestration/active-cli-env-pointer";
 import { credentialMirror } from "./orchestration/credential-mirror";
 import { decideGpuDrawingAtStartup, gpuDrawingQuitGoingAhead, startGpuDrawingSafetyNet } from "./gpu-drawing";
+import { OPEN_WITH_FLAG } from "@shared/open-with";
+import {
+  forwardOpenPaths,
+  installOpenWithIntegration,
+  LATE_OPEN_PATHS_WAIT_MS,
+  leaveLaunchFolder,
+  openPathsFromArgv,
+  openPathsFromLockData,
+  queueOpenPaths,
+  relaunchWithPendingPaths,
+  takeLateOpenPaths,
+} from "./open-with";
 
 // run-store is heavy (loads the manager protocol and agent-sync transitively).
 // ipc.ts dynamically imports it for the same reason — keep startup snappy by
@@ -296,11 +308,23 @@ function exitWithReason(reason: string): void {
 // newcomer through the hand-off file (app-exit.ts): when it is broken it
 // quits, and the newcomer waits for the lock instead of quitting.
 const handoffNonce = randomUUID();
+// Finder's Quick Action and Explorer's verb launch Studio with files. A launch
+// that loses the lock hands them over in the lock data, resolved here because
+// only this process knows its own cwd.
+const launchOpenPaths = openPathsFromArgv(process.argv, process.cwd(), app.isPackaged);
+// Before anything can start a child process.
+process.argv = leaveLaunchFolder(process.argv, process.cwd(), {
+  packaged: app.isPackaged,
+  platform: process.platform,
+  execPath: process.execPath,
+  chdir: (dir) => process.chdir(dir),
+});
+const lockData = { codaraHandoff: handoffNonce, openPaths: launchOpenPaths };
 const lockHolderBefore = process.env.SPARK_ALLOW_MULTI === "1" ? null : readSingletonLockPid(app.getPath("userData"));
 const lockRequestedAt = Date.now();
 let ownsSingleInstanceLock =
   process.env.SPARK_ALLOW_MULTI === "1" ||
-  app.requestSingleInstanceLock({ codaraHandoff: handoffNonce });
+  app.requestSingleInstanceLock(lockData);
 const slowLock = describeSlowLock({
   ms: Date.now() - lockRequestedAt,
   owned: ownsSingleInstanceLock,
@@ -311,7 +335,7 @@ if (slowLock) logMainSync("lifecycle", `${slowLock} (pid ${process.pid})`);
 const lockHandoff: Promise<boolean> | null = ownsSingleInstanceLock
   ? null
   : acquireLockAfterHandoff({
-      requestLock: () => app.requestSingleInstanceLock({ codaraHandoff: handoffNonce }),
+      requestLock: () => app.requestSingleInstanceLock(lockData),
       readAnswer: () => readHandoffAnswer(app.getPath("userData"), handoffNonce),
     });
 // A launch that lost the lock never gets `ready` on macOS (Electron emits
@@ -319,26 +343,51 @@ const lockHandoff: Promise<boolean> | null = ownsSingleInstanceLock
 // waiting for it: it exits when the holder keeps the lock, and on macOS,
 // once the holder has handed the lock over and gone, it starts again as a
 // fresh launch that macOS does finish. Elsewhere the whenReady body goes on.
+// Files that reached this process as `open-file` events were not in its lock
+// request, so they are sent on, or passed to the fresh launch, before it exits.
+const lateOpenPathsWaitMs =
+  process.platform === "darwin" && app.isPackaged && launchOpenPaths.length === 0 ? LATE_OPEN_PATHS_WAIT_MS : 0;
 void lockHandoff?.then(async (owned) => {
+  let latePaths: string[];
   if (!owned) {
     console.warn("[single-instance] the running instance kept the lock; quitting");
     const answer = readHandoffAnswer(app.getPath("userData"), handoffNonce) ?? "no answer";
-    exitWithReason(`a new launch found Studio running, which kept the single-instance lock (its answer: ${answer})`);
-    return;
+    const previousHolder = readHandoffHolderPid(app.getPath("userData"), handoffNonce);
+    latePaths = await takeLateOpenPaths(lateOpenPathsWaitMs);
+    const tookOver = await forwardOpenPaths(latePaths, {
+      requestLock: (data) => app.requestSingleInstanceLock({ ...data }),
+      readAnswer: (nonce) => readHandoffAnswer(app.getPath("userData"), nonce),
+      waitForHolderExit: async (nonce) => {
+        const holder = readHandoffHolderPid(app.getPath("userData"), nonce) ?? previousHolder;
+        if (holder) await waitForProcessExit(holder, HANDOFF_HOLDER_EXIT_WAIT_MS);
+      },
+    });
+    if (!tookOver) {
+      exitWithReason(`a new launch found Studio running, which kept the single-instance lock (its answer: ${answer})`);
+      return;
+    }
+  } else {
+    console.warn("[single-instance] the running instance handed the lock over");
+    if (process.platform !== "darwin") return;
+    const holder = readHandoffHolderPid(app.getPath("userData"), handoffNonce);
+    if (holder) await waitForProcessExit(holder, HANDOFF_HOLDER_EXIT_WAIT_MS);
+    latePaths = await takeLateOpenPaths(lateOpenPathsWaitMs);
   }
-  console.warn("[single-instance] the running instance handed the lock over");
-  if (process.platform !== "darwin") return;
-  const holder = readHandoffHolderPid(app.getPath("userData"), handoffNonce);
-  if (holder) await waitForProcessExit(holder, HANDOFF_HOLDER_EXIT_WAIT_MS);
   app.releaseSingleInstanceLock();
-  app.relaunch();
+  app.relaunch({ args: relaunchWithPendingPaths(process.argv.slice(1), latePaths) });
   exitWithReason("the running instance handed the single-instance lock over: relaunching as a fresh launch");
 });
 if (process.env.SPARK_ALLOW_MULTI !== "1") {
   app.on("second-instance", (_event, _argv, _cwd, additionalData) => {
-    onSecondInstance(handoffNonceOf(additionalData));
+    onSecondInstance(handoffNonceOf(additionalData), openPathsFromLockData(additionalData));
   });
 }
+// macOS delivers Finder "Open With", Dock drops and `open -a` here, and can do
+// so before `ready` on a cold launch, so this is registered now.
+app.on("open-file", (event, file) => {
+  event.preventDefault();
+  receiveOpenPaths([file]);
+});
 // Before `ready`: Chromium launches its GPU and network processes by then,
 // and Crashpad records only the processes launched after it starts.
 if (ownsSingleInstanceLock) startCrashReporterEarly();
@@ -365,6 +414,7 @@ const trayIconPath = app.isPackaged
 
 let mainWindow: BrowserWindow | null = null;
 let desktopCommandSocket: DesktopCommandSocket | null = null;
+let bootCreatedWindow = false;
 // Tray + background-running state (Feature: "close to tray"). `isQuitting`
 // flips true only on an explicit Quit (tray menu / before-quit) so the window
 // `close` handler knows to actually close instead of hiding to the tray.
@@ -422,6 +472,21 @@ function showMainWindow(): void {
   }
   if (process.platform === "win32") mainWindow.setSkipTaskbar(false);
   revealWindow(mainWindow);
+}
+
+// Files from Finder or Explorer. Until boot creates the window they only wait:
+// the renderer asks for them once it has a workspace, and a window created from
+// here would load before its IPC is registered.
+function receiveOpenPaths(paths: readonly string[], launchId: string | null = null): void {
+  queueOpenPaths(paths, launchId);
+  // Showing a window mid-quit would create one while the cleanup runs.
+  if (!bootCreatedWindow) return;
+  if (cleanupRan || forcedQuitReason) {
+    logMainSync("lifecycle", `Open With arrived during shutdown, skipping ${paths.length} file(s)`);
+    return;
+  }
+  showMainWindow();
+  liveMainWebContents()?.send("app:open-paths");
 }
 
 // ── Renderer liveness + crash recovery ────────────────────────────────────
@@ -645,7 +710,7 @@ function onBootFailure(reason: string): void {
   // Reloads aren't fixing it. Automate the user's manual remedy.
   if (app.isPackaged && !process.argv.includes(RELAUNCHED_FLAG)) {
     logMain("boot", "escalating to full app relaunch");
-    app.relaunch({ args: [...process.argv.slice(1), RELAUNCHED_FLAG] });
+    app.relaunch({ args: relaunchWithPendingPaths([...process.argv.slice(1), RELAUNCHED_FLAG]) });
     // Skip quit-path cleanup semantics on purpose: nothing useful is running.
     exitWithReason("the renderer kept failing to boot: relaunching the app");
     return;
@@ -708,7 +773,7 @@ function rendererCannotBoot(): boolean {
   return bootGaveUp || rendererEntryRejected || (bootFailures > 0 && !rendererReadyForCurrentLoad);
 }
 
-function onSecondInstance(nonce: string | null): void {
+function onSecondInstance(nonce: string | null, openPaths: readonly string[]): void {
   const userData = app.getPath("userData");
   // Already on its way out (cleanup in flight): the newcomer waits for the lock.
   if (cleanupRan || forcedQuitReason) {
@@ -728,7 +793,7 @@ function onSecondInstance(nonce: string | null): void {
     return;
   }
   if (nonce) writeHandoffAnswer(userData, nonce, "focused");
-  showMainWindow();
+  receiveOpenPaths(openPaths, nonce);
 }
 
 // ── Renderer-entry self-check ──────────────────────────────────────────────
@@ -1312,6 +1377,24 @@ app.whenReady().then(async () => {
     startCrashReporterEarly();
   }
 
+  // A dev build launched only to forward files found no Studio to forward
+  // them to. Booting here would load a renderer with no Vite server behind it.
+  if (!app.isPackaged && process.argv.includes(OPEN_WITH_FLAG)) {
+    // First, or `npm run dev` would find Studio "running" behind this message.
+    app.releaseSingleInstanceLock();
+    // macOS shows nothing (see the helper); the reason is in main.log.
+    if (!E2E_BACKGROUND) {
+      await showMessageBoxWithoutBlocking({
+        type: "info",
+        message: "Codara Studio isn't running",
+        detail: "Start it with `npm run dev`, then open the file again.",
+      });
+    }
+    exitWithReason("a dev launch that only forwards files found no Studio running");
+    return;
+  }
+  queueOpenPaths(launchOpenPaths);
+
   // macOS bounces an app into the Dock and activates it on launch even when it
   // opens no visible window. "accessory" keeps the process out of the Dock and
   // out of the activation queue entirely, so a test run leaves no trace on the
@@ -1615,9 +1698,11 @@ app.whenReady().then(async () => {
   }
 
   createWindow();
+  bootCreatedWindow = true;
   startServers();
   startChromeLink();
   startKeepAwake();
+  void installOpenWithIntegration();
 
   // System sleep/wake handling. On suspend, checkpoint renderer state (its tab
   // tree + scrollback), flush main's stores, and pause PTY delivery into a

@@ -172,6 +172,8 @@ export interface IndexSearchInput {
   agents: readonly SessionSearchAgent[];
   /** Folder keys (sessionCwdKey) a session's folder must equal or sit under; null is every folder. */
   scopeKeys: readonly string[] | null;
+  /** When scopeKeys is set, also admit unbound Antigravity chats (cwd_key IS NULL). */
+  includeUnboundAntigravity?: boolean;
   limit: number;
   offset: number;
   now: number;
@@ -194,6 +196,7 @@ export interface IndexSessionRecord {
   sessionId: string;
   transcriptPath: string | null;
   fingerprint: string | null;
+  cwd: string | null;
 }
 
 /** The bounded session excerpt used for an encrypted transfer to another machine. */
@@ -1181,7 +1184,9 @@ export class SessionIndex {
     };
   }
 
-  private filterClause(input: Pick<IndexSearchInput, "agents" | "scopeKeys">): { sql: string; params: SqlValue[] } {
+  private filterClause(
+    input: Pick<IndexSearchInput, "agents" | "scopeKeys" | "includeUnboundAntigravity">,
+  ): { sql: string; params: SqlValue[] } {
     const clauses = ["s.message_count > 0"];
     const params: SqlValue[] = [];
     clauses.push(`s.agent IN (${input.agents.map(() => "?").join(", ") || "NULL"})`);
@@ -1190,8 +1195,9 @@ export class SessionIndex {
       const keys = input.scopeKeys.filter(Boolean);
       if (keys.length === 0 || !keys.includes("/")) {
         const ors = keys.map(() => "(s.cwd_key = ? OR substr(s.cwd_key, 1, ?) = ?)");
-        clauses.push(ors.length > 0 ? `(${ors.join(" OR ")})` : "0");
         for (const key of keys) params.push(key, key.length + 1, `${key}/`);
+        if (input.includeUnboundAntigravity) ors.push("(s.agent = 'antigravity' AND s.cwd_key IS NULL)");
+        clauses.push(ors.length > 0 ? `(${ors.join(" OR ")})` : "0");
       }
     }
     return { sql: clauses.join(" AND "), params };
@@ -1421,12 +1427,12 @@ export class SessionIndex {
     const parsed = parseSessionKey(key);
     if (!parsed) return null;
     const row = this.stmt(`
-      SELECT s.transcript, f.ino || ':' || f.size || ':' || f.mtime AS fingerprint
+      SELECT s.transcript, s.cwd, f.ino || ':' || f.size || ':' || f.mtime AS fingerprint
       FROM sessions s LEFT JOIN files f ON f.path = s.transcript AND f.session_row = s.id
       WHERE s.agent = ? AND s.session_id = ?
     `).get(parsed.agent, parsed.sessionId);
     if (!row) return null;
-    return { agent: parsed.agent, sessionId: parsed.sessionId, transcriptPath: strOrNull(row.transcript), fingerprint: strOrNull(row.fingerprint) };
+    return { agent: parsed.agent, sessionId: parsed.sessionId, transcriptPath: strOrNull(row.transcript), fingerprint: strOrNull(row.fingerprint), cwd: strOrNull(row.cwd) };
   }
 
   /** The session's messages as indexed, oldest first, for a read-only view. */
