@@ -4,8 +4,6 @@
 // tests/e2e/screenshot.ts: a capture is repeated only while Chromium says it
 // has no frame to copy, for a bounded time, and every other failure reaches
 // the spec at once.
-//
-//   node scripts/test-e2e-screenshot.cjs
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");

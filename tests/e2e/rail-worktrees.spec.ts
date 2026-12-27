@@ -285,7 +285,8 @@ test("worktrees hang under their project with their PR and their agent", async (
       await expect(row(page, "wt-pr").getByTestId("workspace-icon-tile")).toHaveCount(0);
       await expect(row(page, "wt-pr").getByTestId("workspace-branch")).toHaveText("feat/widgets");
       await expect(row(page, "wt-idle").getByTestId("worktree-agent-line")).toHaveText("No agent · from main");
-      await expect(children(page, "ws-app").getByTestId("workspace-merged-fold")).toContainText("2 merged", { timeout: 30_000 });
+      // The background project first becomes eligible for a Git read after 30 seconds.
+      await expect(children(page, "ws-app").getByTestId("workspace-merged-fold")).toContainText("2 merged", { timeout: 45_000 });
       await expect(row(page, "wt-merged")).toHaveCount(0);
     });
 
@@ -329,7 +330,6 @@ test("worktrees hang under their project with their PR and their agent", async (
     await test.step("each row counts its own tabs and how many run; a row without one stays quiet", async () => {
       const newTerminal = process.platform === "darwin" ? "Meta+t" : "Control+t";
       const tabs = (workspaceId: string) => row(page, workspaceId).getByTestId("workspace-tab-count");
-      // The e2e fixture seeds just one terminal in each visited workspace.
       await expect(tabs("wt-agent")).toHaveText("1/1");
       await page.keyboard.press(newTerminal);
       await expect(tabs("wt-agent")).toHaveText("1/2", { timeout: 10_000 });
