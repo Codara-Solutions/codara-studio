@@ -86,7 +86,6 @@ import { codaraHome } from "./codara-home";
 import type { MoneyRate } from "@shared/money";
 import { logMain } from "./file-log";
 import { isTrustedOnSender, requireTrustedSender } from "./main-window-trust";
-import { detectAgentRuntimes } from "./agent-runtimes";
 import { getPreferenceCached, loadPreferences, onPreferenceChange, setPreference } from "./preferences-store";
 import { openInSystemBrowser, openLinkFromApp } from "./open-link";
 import * as pty from "./pty-manager";
@@ -1442,29 +1441,7 @@ export function registerIpc(): void {
     return result.filePaths[0];
   });
   handle("omp:models", async () => (await import("./orchestration/omp-models")).listOmpModels());
-  handle("agents:builtins", async () => {
-    const [{ getSparkBuiltinStatus }, runtimes, { forgetResolvedBinary, resolveBinary }] = await Promise.all([
-      mcpInstaller,
-      detectAgentRuntimes(false),
-      import("./binary-resolver"),
-    ]);
-    const [pi, omp, agy] = await Promise.all(["pi", "omp", "agy"].map(async (name) => {
-      const binary = await resolveBinary(name);
-      // The CLI may be installed while Studio runs, so a miss is probed again.
-      if (!binary) forgetResolvedBinary(name);
-      return binary;
-    }));
-    const isAvailable = (kind: "claude" | "codex" | "grok") =>
-      runtimes.some((r) => r.kind === kind && r.installed);
-    return getSparkBuiltinStatus({
-      claudeRuntimeAvailable: isAvailable("claude"),
-      codexRuntimeAvailable: isAvailable("codex"),
-      grokRuntimeAvailable: isAvailable("grok"),
-      piRuntimeAvailable: Boolean(pi),
-      ompRuntimeAvailable: Boolean(omp),
-      antigravityRuntimeAvailable: Boolean(agy),
-    });
-  });
+  handle("agents:builtins", async () => (await import("./builtin-mcp-status")).readBuiltinMcpStatus());
   handle(
     "agents:installBuiltin",
     async (_e, input: { id: SparkBuiltinMcpId; runtime: SparkBuiltinRuntime }) =>

@@ -1907,9 +1907,15 @@ async function writeClaudeMcpServers(
         return [];
       }
     }
-    const existing = options?.project !== undefined
-      ? ensureProjectJsonMcpMap(parsed, findClaudeProjectKey(parsed, options.project) ?? resolve(options.project))
-      : ensureTopLevelJsonMcpMap(parsed);
+    let existing: Record<string, unknown>;
+    try {
+      existing = options?.project !== undefined
+        ? ensureProjectJsonMcpMap(parsed, findClaudeProjectKey(parsed, options.project) ?? resolve(options.project), path)
+        : ensureTopLevelJsonMcpMap(parsed, path);
+    } catch (err: unknown) {
+      result.mcp.errors.push((err as Error).message);
+      return [];
+    }
     const added: string[] = [];
     for (const server of sourceServers) {
       if (existing[server.name]) {
@@ -2122,8 +2128,8 @@ async function upsertClaudeMcpServer(
       }
     }
     const container = options?.project
-      ? ensureProjectJsonMcpMap(parsed, options.project)
-      : ensureTopLevelJsonMcpMap(parsed);
+      ? ensureProjectJsonMcpMap(parsed, options.project, path)
+      : ensureTopLevelJsonMcpMap(parsed, path);
     const replaceName = options?.replaceName ?? null;
     if (replaceName && replaceName !== server.name) delete container[replaceName];
     if (options?.requireNew && Object.hasOwn(container, server.name)) throw new Error(`'${server.name}' already exists.`);
@@ -2222,15 +2228,16 @@ function deleteOmpMcpServer(path: string, name: string): Promise<boolean> {
   });
 }
 
-function ensureTopLevelJsonMcpMap(parsed: Record<string, unknown>): Record<string, unknown> {
+function ensureTopLevelJsonMcpMap(parsed: Record<string, unknown>, path: string): Record<string, unknown> {
   const existing = jsonMcpContainer(parsed);
   if (existing) return existing;
+  if (parsed.mcpServers !== undefined) throw new Error(`Could not read ${path}: mcpServers is not an object.`);
   const created: Record<string, unknown> = {};
   parsed.mcpServers = created;
   return created;
 }
 
-function ensureProjectJsonMcpMap(parsed: Record<string, unknown>, project: string): Record<string, unknown> {
+function ensureProjectJsonMcpMap(parsed: Record<string, unknown>, project: string, path: string): Record<string, unknown> {
   const projects =
     parsed.projects && typeof parsed.projects === "object" && !Array.isArray(parsed.projects)
       ? parsed.projects as Record<string, unknown>
@@ -2241,7 +2248,7 @@ function ensureProjectJsonMcpMap(parsed: Record<string, unknown>, project: strin
       ? projects[project] as Record<string, unknown>
       : {};
   projects[project] = entry;
-  return ensureTopLevelJsonMcpMap(entry);
+  return ensureTopLevelJsonMcpMap(entry, path);
 }
 
 async function upsertCodexMcpServer(path: string, server: McpServerConfig, replaceName: string | null): Promise<void> {

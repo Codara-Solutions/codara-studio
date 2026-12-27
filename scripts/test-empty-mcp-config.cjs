@@ -54,6 +54,7 @@ const SETTINGS = { agentDisabledMcpIds: [], agentDisabledSkillIds: [], agentMcpC
 const DRAFT = { name: "tickets", transport: "stdio", command: "tickets-mcp" };
 const BLANK = ["", " \n\t\n"];
 const BROKEN = ['{"mcpServers": {', "[]", "null", "{} trailing"];
+const NOT_A_MAP = '{"mcpServers": ["x"]}';
 const read = (file) => fs.readFileSync(file, "utf8");
 const servers = (file) => JSON.parse(read(file)).mcpServers;
 const write = (file, text) => {
@@ -77,7 +78,7 @@ async function main() {
       assert.equal(added.ok, true, `${target.runtime}: ${added.error}`);
       assert.equal(servers(target.path).tickets.command, "tickets-mcp");
     }
-    for (const text of BROKEN) {
+    for (const text of [...BROKEN, NOT_A_MAP]) {
       write(target.path, text);
       const refused = await save(target);
       assert.equal(refused.ok, false, `${target.runtime} accepted ${text}`);
@@ -98,9 +99,11 @@ async function main() {
     const copied = await sync.installAgentAssetToRuntime({ id, target: runtime });
     assert.equal(copied.ok, true, `${runtime}: ${copied.error}`);
     assert.equal(servers(file).tickets.command, "tickets-mcp");
-    write(file, "{ nope");
-    assert.equal((await sync.installAgentAssetToRuntime({ id, target: runtime })).ok, false, runtime);
-    assert.equal(read(file), "{ nope");
+    for (const text of ["{ nope", NOT_A_MAP]) {
+      write(file, text);
+      assert.equal((await sync.installAgentAssetToRuntime({ id, target: runtime })).ok, false, runtime);
+      assert.equal(read(file), text);
+    }
     fs.rmSync(file);
   }
   console.log("ok 2 the matrix's add button follows the same rule");
