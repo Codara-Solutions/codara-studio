@@ -52,6 +52,18 @@ export interface ChatModel {
   isDefault?: boolean;
 }
 
+export interface ChatCommand {
+  /** Without the leading "/" or "$". */
+  name: string;
+  kind: "command" | "skill";
+  description?: string;
+  /** What the command takes, for example "[branch]". */
+  hint?: string;
+  scope?: "project" | "user" | "system";
+  /** Copied to ChatInput.skill.path. */
+  path?: string;
+}
+
 export interface ChatSettings {
   model?: string;
   effort?: string;
@@ -168,7 +180,8 @@ export type ChatRequest = {
 
 export type ChatResponse =
   | { type: "approval"; optionId: string; message?: string }
-  | { type: "question"; answers: Record<string, string[]> }
+  /** An answer is an option id, or the typed text itself. Empty answers also decline. */
+  | { type: "question"; answers: Record<string, string[]>; declined?: boolean }
   | { type: "plan"; optionId: string; message?: string }
   | { type: "elicitation"; action: "accept" | "decline" | "cancel"; content?: unknown };
 
@@ -204,6 +217,8 @@ export interface ChatSnapshot {
   capabilities: ChatCapabilities;
   settings: ChatSettings;
   models: ChatModel[];
+  /** The agent's own commands and skills. Absent until it lists them. */
+  commands?: ChatCommand[];
   usage: ChatUsage;
   items: ChatItem[];
   requests: ChatRequest[];
@@ -224,7 +239,7 @@ export type ChatEvent =
   | { type: "turn-started"; turnId: string; at: number }
   | { type: "turn-ended"; turnId: string; status: "done" | "error" | "stopped" }
   | { type: "patch"; patch: Partial<Pick<ChatSnapshot,
-      "state" | "error" | "nativeSessionId" | "title" | "capabilities" | "settings" | "models" | "usage" | "queue" | "earlier">> };
+      "state" | "error" | "nativeSessionId" | "title" | "capabilities" | "settings" | "models" | "commands" | "usage" | "queue" | "earlier">> };
 
 export interface ChatEventEnvelope { id: ChatEngineId; seq: number; event: ChatEvent }
 
