@@ -343,10 +343,15 @@ void lockHandoff?.then(async (owned) => {
   if (!owned) {
     console.warn("[single-instance] the running instance kept the lock; quitting");
     const answer = readHandoffAnswer(app.getPath("userData"), handoffNonce) ?? "no answer";
+    const previousHolder = readHandoffHolderPid(app.getPath("userData"), handoffNonce);
     latePaths = await takeLateOpenPaths(lateOpenPathsWaitMs);
     const tookOver = await forwardOpenPaths(latePaths, {
       requestLock: (data) => app.requestSingleInstanceLock({ ...data }),
       readAnswer: (nonce) => readHandoffAnswer(app.getPath("userData"), nonce),
+      waitForHolderExit: async (nonce) => {
+        const holder = readHandoffHolderPid(app.getPath("userData"), nonce) ?? previousHolder;
+        if (holder) await waitForProcessExit(holder, HANDOFF_HOLDER_EXIT_WAIT_MS);
+      },
     });
     if (!tookOver) {
       exitWithReason(`a new launch found Studio running, which kept the single-instance lock (its answer: ${answer})`);
@@ -466,7 +471,11 @@ function showMainWindow(): void {
 function receiveOpenPaths(paths: readonly string[], launchId: string | null = null): void {
   queueOpenPaths(paths, launchId);
   // Showing a window mid-quit would create one while the cleanup runs.
-  if (!bootCreatedWindow || cleanupRan || forcedQuitReason) return;
+  if (!bootCreatedWindow) return;
+  if (cleanupRan || forcedQuitReason) {
+    logMainSync("lifecycle", `Open With arrived during shutdown, skipping ${paths.length} file(s)`);
+    return;
+  }
   showMainWindow();
   liveMainWebContents()?.send("app:open-paths");
 }

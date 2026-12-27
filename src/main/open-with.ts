@@ -62,6 +62,7 @@ export async function takeLateOpenPaths(
 export interface ForwardOpenPathsDeps {
   requestLock: (data: { codaraHandoff: string; openPaths: readonly string[] }) => boolean;
   readAnswer: (nonce: string) => HandoffAnswer | null;
+  waitForHolderExit?: (nonce: string) => Promise<void>;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -74,8 +75,11 @@ export async function forwardOpenPaths(paths: readonly string[], deps: ForwardOp
   if (paths.length === 0) return false;
   const nonce = randomUUID();
   const requestLock = (): boolean => deps.requestLock({ codaraHandoff: nonce, openPaths: paths });
-  if (requestLock()) return true;
-  return acquireLockAfterHandoff({ requestLock, readAnswer: () => deps.readAnswer(nonce), sleep: deps.sleep });
+  const owned = requestLock() || await acquireLockAfterHandoff({
+    requestLock, readAnswer: () => deps.readAnswer(nonce), sleep: deps.sleep,
+  });
+  if (owned) await deps.waitForHolderExit?.(nonce);
+  return owned;
 }
 
 // The first read of a cloud-only file downloads it, which outlasts the

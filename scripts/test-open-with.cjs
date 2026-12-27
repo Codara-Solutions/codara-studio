@@ -235,12 +235,22 @@ async function main() {
 
   await test("files outlive a holder that quits while they are forwarded", async () => {
     let asked = 0;
+    let forwardedNonce, waitedFor;
     const tookOver = await mod.forwardOpenPaths([report], {
-      requestLock: () => (asked += 1) === 3,
+      requestLock: ({ codaraHandoff }) => {
+        forwardedNonce = codaraHandoff;
+        return ++asked === 3;
+      },
+      waitForHolderExit: async (nonce) => {
+        assert.equal(asked, 3);
+        waitedFor = nonce;
+      },
       readAnswer: () => "quitting",
       sleep: async () => {},
     });
     assert.equal(tookOver, true);
+    assert.ok(waitedFor);
+    assert.equal(waitedFor, forwardedNonce);
     assert.equal(asked, 3);
   });
 
