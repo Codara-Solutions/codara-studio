@@ -196,31 +196,37 @@ function same(a: Frame | null, b: Frame): boolean {
 
 function picker(target: PaneChatModelTarget, runtime: ScreenRuntime, screen: CodexTerminalScreen, guard: Guard) {
   const { paneId } = target;
+  // An opening command was written and no menu has been drawn since.
+  let unanswered = false;
   function read(): Frame | null {
-    if (runtime === "codex" && codexRewindScreen(paneId) !== screen) return null;
+    if (unanswered && menuShown(paneId, runtime, screen)) unanswered = false;
+    if (runtime === "codex" && (codexRewindScreen(paneId) !== screen || !screen.alternateFrame())) return null;
     const view = paneFrame(paneId, runtime, screen);
     const frame = view && parse(view, runtime);
     if (runtime === "codex" && frame?.kind === "idle" && screen.state() !== "idle") return null;
     return frame;
   }
-  async function press(before: Frame, key: string, expected: (frame: Frame) => boolean) {
+  async function press(before: Frame, key: string, expected: (frame: Frame) => boolean, opens = false) {
     await guard(() => {
       if (!same(read(), before)) throw new Error("Model picker changed");
       // A local menu selection is not a turn. Routing this through
       // noteTerminalUserInput would start one for the slash command.
       pty.write(paneId, key);
+      unanswered = opens;
     });
     return waitForFrame(screen, read, expected);
   }
   async function open(idle: Idle, kind: Menu["kind"]): Promise<Menu> {
     const key = bracketedPaste(kind === "models" ? "/model" : "/thinking") + "\r";
-    return await press(idle, key, f => f.kind === kind) as Menu;
+    return await press(idle, key, f => f.kind === kind, true) as Menu;
   }
   async function close(before: Menu): Promise<Idle> {
     return await press(before, "\x1b", f => f.kind === "idle") as Idle;
   }
   async function cancel(): Promise<void> {
-    await leaveNativeMenu(target, screen, guard);
+    const closed = await leaveNativeMenu(target, screen, guard, unanswered);
+    read();
+    if (!closed && unanswered) throw new UnopenedMenuError();
   }
   async function highlight(before: Menu, id: string): Promise<Menu> {
     const index = before.choices.findIndex(choice => choice.id === id);
@@ -241,22 +247,29 @@ function picker(target: PaneChatModelTarget, runtime: ScreenRuntime, screen: Cod
   return { read, press, open, close, highlight, cancel };
 }
 
+/** Whether a native menu is drawn, including Pi's, whose footer sits above its status rows. */
+export function menuShown(paneId: string, runtime: ScreenRuntime, screen: CodexTerminalScreen): boolean {
+  if (nativeMenuOpen(paneId, runtime, screen)) return true;
+  const view = runtime === "pi" && paneFrame(paneId, runtime, screen);
+  const frame = view && parse(view, runtime);
+  return !!frame && frame.kind !== "idle";
+}
+
 /**
  * Press Esc until the CLI is back at its prompt, one level at a time. Works on
  * any menu that says Esc leaves it, including ones no parser here knows.
+ * With `awaited`, a prompt counts only once the menu has been drawn: the CLI
+ * may not have read the command that opens it.
  */
 export async function leaveNativeMenu(
-  target: Pick<PaneChatModelTarget, "paneId" | "runtime">, screen: CodexTerminalScreen, guard: Guard,
+  target: Pick<PaneChatModelTarget, "paneId" | "runtime">, screen: CodexTerminalScreen, guard: Guard, awaited = false,
 ): Promise<boolean> {
   const { paneId, runtime } = target;
   if (runtime !== "claude" && runtime !== "codex" && runtime !== "pi") return false;
-  const atPrompt = () => atNativePrompt(paneId, runtime, screen) || null;
-  const open = () => {
-    if (nativeMenuOpen(paneId, runtime, screen)) return true;
-    // Pi draws its footer above the status rows.
-    const view = runtime === "pi" && paneFrame(paneId, runtime, screen);
-    const frame = view && parse(view, runtime);
-    return !!frame && frame.kind !== "idle";
+  const open = () => menuShown(paneId, runtime, screen);
+  const atPrompt = () => {
+    if (awaited && open()) awaited = false;
+    return !awaited && atNativePrompt(paneId, runtime, screen) || null;
   };
   for (let level = 0; level < 4; level++) {
     // The menu may not be drawn yet when the wait for it gave up.
@@ -443,6 +456,9 @@ export async function selectPaneChatModel(
 
 /** A pasted command that was not drawn in time. It can still appear in the prompt later. */
 export class UnsentCommandError extends Error {}
+
+/** A command whose menu was not drawn in time. The menu can still open later, over an empty prompt. */
+export class UnopenedMenuError extends Error {}
 
 /**
  * Codex's /fast flips the service tier without a picker. It is only offered

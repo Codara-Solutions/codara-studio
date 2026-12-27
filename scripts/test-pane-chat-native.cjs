@@ -49,7 +49,11 @@ const mocks = {
   "./agent-session-store": {}, "./codex-session-tracker": {}, "./antigravity-presence": {},
   "./terminal-foreground": { foregroundProcessGroup: async () => 20 },
   "./owned-process-tree": {
-    descendantProcessesWithCommands: async () => [{ parentPid: 10, pid: 20, startedAt: "now", command: state.runtime }],
+    descendantProcessesWithCommands: async () => {
+      // Output that lands between Chat's process check and its last look at the screen.
+      if (cli?.noisy && cli.probes++ % 2) cli.paint();
+      return [{ parentPid: 10, pid: 20, startedAt: "now", command: state.runtime }];
+    },
   },
   "./session-search/service": {}, "./pi-session-tracker": {}, "./session-inbox-live": {}, "./antigravity-usage": {},
   "./orchestration/grok-sessions": {},
@@ -74,7 +78,7 @@ const PICKER_FOOTER = "  ↑/↓ to navigate · s to use this session only · en
 class FakeCli {
   constructor(options) {
     Object.assign(this, { decode: () => 0, firstImage: 1, attaches: () => true, rows: [], fast: false, offersFast: true }, options);
-    Object.assign(this, { taps: new Set(), keys: [], noted: [], sent: [], revision: 0, box: "", images: 0, log: [], menu: null, painted: "" });
+    Object.assign(this, { taps: new Set(), keys: [], noted: [], sent: [], revision: 0, box: "", images: 0, log: [], menu: null, painted: "", held: [], probes: 0 });
     this.paint();
   }
 
@@ -82,24 +86,26 @@ class FakeCli {
     const lines = Array(ROWS).fill("");
     this.log.forEach((line, i) => { lines[i + 5] = line; });
     let cursor;
-    const bottom = (rows, at) => rows.forEach((row, i) => { lines[ROWS - at + i] = row; });
+    // Outside the alternate screen a CLI ends wherever its output does.
+    const end = ROWS - (this.inline ? 8 : 0);
+    const bottom = (rows, at) => rows.forEach((row, i) => { lines[end - at + i] = row; });
     if (this.menu) {
       bottom(this.menu.rows, this.menu.rows.length);
-      cursor = [ROWS - this.menu.rows.length + this.menu.cursor + 1, 3];
+      cursor = [end - this.menu.rows.length + this.menu.cursor + 1, 3];
     } else if (this.runtime === "claude") {
       // The caret is drawn over the placeholder's first letter.
       const rows = (this.box || this.placeholder && ESC + "[7mT" + ESC + "[27m" + ESC + "[2mry \"write a test\"" + ESC + "[0m" || " ").split("\n").map((row, i) => (i ? "  " : "❯ ") + row);
       bottom(["─".repeat(COLS), ...rows, "─".repeat(COLS), this.pasting ? "  Pasting…" : "  ⏵⏵ auto mode on (shift+tab to cycle)"], rows.length + 3);
-      cursor = [ROWS - 2, 3];
+      cursor = [end - 2, 3];
     } else {
       const fill = text => ESC + "[48;2;45;45;45m" + text.padEnd(COLS) + ESC + "[0m";
       const hint = this.box === "/fast" && this.offersFast ? "› /fast  2x speed, increased usage" : "";
       const text = this.box ? fill("› " + this.box) : ESC + "[48;2;45;45;45m› " + ESC + "[2m" + "Ask Codex to do anything".padEnd(COLS - 2) + ESC + "[0m";
       bottom([hint, fill(""), text, fill(""), "  GPT-6-Luna medium" + (this.fast ? " Fast" : "") + " · ~/work",
         this.box ? "  tab to queue message" : "  ← for agents · ? for shortcuts"], 6);
-      cursor = [ROWS - 3, 3];
+      cursor = [end - 3, 3];
     }
-    this.painted = ESC + "[?1049h" + ESC + "[2J" + lines.map((line, i) => line && ESC + "[" + (i + 1) + ";1H" + line).join("") +
+    this.painted = ESC + (this.inline ? "[?1049l" : "[?1049h") + ESC + "[2J" + lines.map((line, i) => line && ESC + "[" + (i + 1) + ";1H" + line).join("") +
       ESC + "[" + cursor.join(";") + "H";
     for (const tap of this.taps) tap(Buffer.from(this.painted));
     codexScreen?.write(this.painted);
@@ -108,6 +114,14 @@ class FakeCli {
   later(ms, change) { quick(() => { if (cli === this) { change(); this.paint(); } }, ms); }
 
   input(data) {
+    if (this.stall) {
+      this.held.push(data);
+      if (this.held.length === 1) this.later(this.stall, () => {
+        this.stall = 0;
+        for (const key of this.held.splice(0)) this.input(key);
+      });
+      return;
+    }
     if (this.menu) return this.menu.key(data);
     for (const [key] of data.matchAll(/\x1b\[200~[\s\S]*?\x1b\[201~|\r|\x15|\x1b/g)) {
       if (key === ENTER) this.submit();
@@ -324,6 +338,39 @@ async function checkModels() {
   COLS = 100;
   assert.deepEqual([snapshot.menu, snapshot.refusal], [undefined, null], "finishing in Terminal needs no confirmation");
 
+  // The CLI reads /model only after Studio gave up on its picker.
+  for (const options of [{ stall: 14_000 }, { slow: 14_000 }]) {
+    ({ target, act, read } = await start("claude", options));
+    cli.open = claudePicker();
+    const opened = paste("/model") + ENTER;
+    assert.match((await handlePaneChatModels(target)).refusal, /hasn’t opened its menu yet/);
+    assert.equal(cli.menu, null, "not drawn yet");
+    assert.equal((await read()).menu, true, "an unchanged prompt does not release Chat");
+    assert.equal(await act({ kind: "send", text: "hello" }), "A menu is open in Terminal.");
+    assert.match(await act({ kind: "close-menu" }), /hasn’t opened its menu yet/);
+    assert.ok(await act({ kind: "send", text: "hello" }));
+    assert.deepEqual(cli.keys, [opened]);
+    while (!cli.menu) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal((await read()).menu, true);
+    assert.equal(await act({ kind: "close-menu" }), null);
+    assert.deepEqual([cli.keys, cli.menu], [[opened, ESC], null]);
+    assert.equal((await read()).refusal, null);
+    assert.equal(await act({ kind: "send", text: "hello" }), null);
+    assert.equal(cli.sent[0].body, "hello");
+  }
+
+  // One drawn a little late is still closed, and a key in Terminal ends the wait for one.
+  ({ target, act, read } = await start("claude", { stall: 7_000 }));
+  cli.open = claudePicker();
+  assert.ok((await handlePaneChatModels(target)).refusal);
+  assert.deepEqual([cli.keys, cli.menu], [[paste("/model") + ENTER, ESC], null]);
+  assert.equal((await read()).refusal, null);
+  ({ target, act, read } = await start("claude", { stall: 60_000 }));
+  assert.ok((await handlePaneChatModels(target)).refusal);
+  assert.ok((await read()).refusal);
+  cli.revision++;
+  assert.equal((await read()).refusal, null);
+
   // A menu the user opened in Terminal must not receive a message.
   ({ target, act, read } = await start("claude"));
   claudePicker().call(cli);
@@ -419,6 +466,9 @@ async function checkFast() {
     await checkImages("claude");
     await checkImages("claude", { placeholder: true });
     await checkImages("codex");
+    await checkImages("codex", { inline: true });
+    await checkImages("claude", { noisy: true });
+    await checkImages("codex", { noisy: true });
     console.log("images reach the prompt before Enter, in order, or nothing is sent");
     await checkModels();
     console.log("models: every picker is completed or closed, and Send recovers");

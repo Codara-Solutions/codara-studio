@@ -32,12 +32,12 @@ export function openPaneScreen(paneId: string, runtime: ScreenRuntime): PaneScre
   return { screen, dispose() { untap(); screen.dispose(); } };
 }
 
-/** Claude Code also runs outside the alternate screen, with blank rows below it. */
+/** Claude Code and Codex also run outside the alternate screen, with blank rows below them. */
 export function paneFrame(paneId: string, runtime: ScreenRuntime, screen: CodexTerminalScreen) {
   const size = pty.sessionDimensions(paneId);
   if (!size || !screen.matchesSize(size.cols, size.rows)) return null;
-  const view = runtime === "claude" ? screen.frame() : screen.alternateFrame();
-  if (!view || runtime !== "claude") return view;
+  const view = runtime === "pi" ? screen.alternateFrame() : screen.frame();
+  if (!view || runtime === "pi") return view;
   let end = view.rows.length;
   while (end > view.cursorY + 1 && !rowText(view.rows[end - 1]).trim()) end--;
   return { ...view, rows: view.rows.slice(0, end) };

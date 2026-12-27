@@ -29,13 +29,14 @@ import {
 } from "./terminal-agent-notify";
 import { discoverPaneChat, paneChatCommandCollision } from "./pane-chat-discovery";
 import { transcriptInfo } from "./pane-chat-info";
-import { atNativePrompt, leaveNativeMenu, selectPaneChatModel, togglePaneChatFast, UnsentCommandError } from "./pane-chat-models";
+import { atNativePrompt, leaveNativeMenu, menuShown, selectPaneChatModel, togglePaneChatFast, UnopenedMenuError, UnsentCommandError } from "./pane-chat-models";
 import { composerContent, nativeMenuOpen, openPaneScreen, waitForScreen, type PaneScreen, type ScreenRuntime } from "./pane-chat-screen";
 import { foregroundProcessGroup, parseProcStatForegroundGroup } from "./terminal-foreground";
 
 const CHANGED = "Studio couldn’t verify the active agent. Use Terminal to send.";
 const PICKER = "Finish or cancel the rewind in Terminal.";
 const MENU = "A menu is open in Terminal.";
+const UNOPENED = "The CLI hasn’t opened its menu yet. Press Esc in Terminal, then return to Chat.";
 const LEFTOVER = "Terminal still holds images from an unsent message. Clear its prompt, then send again.";
 const NOT_ATTACHED = "The images didn’t attach, so nothing was sent. Your message and images are still here.";
 const UNCONFIRMED = "Studio couldn’t confirm that the message was sent. Check Terminal before sending it again.";
@@ -52,8 +53,8 @@ const unavailable: PaneChatSnapshot = {
 // A menu or a leftover prompt does end on screen, so those keep one.
 const handoffs = new Map<string, {
   identity: string; input: number; notice: string; pane?: PaneScreen | null; unsubscribe: () => void;
-  /** Studio pasted a command that the CLI has not drawn yet, so an empty prompt proves nothing. */
-  undrawn?: boolean;
+  /** Studio wrote a command whose text or menu the CLI has not drawn yet, so an empty prompt proves nothing. */
+  undrawn?: "text" | "menu" | false;
 }>();
 
 function forgetHandoff(paneId: string): void {
@@ -80,14 +81,15 @@ async function releaseFinishedHandoff(paneId: string, runtime: PaneChatTarget["r
   await pane.screen.settled();
   if (handoffs.get(paneId) !== handoff) return;
   if (handoff.undrawn && (pty.inputRevision(paneId) !== handoff.input ||
-      runtime === "codex" && composerContent(paneId, runtime, pane.screen))) handoff.undrawn = false;
+      (handoff.undrawn === "menu" ? menuShown(paneId, runtime as ScreenRuntime, pane.screen)
+        : runtime === "codex" && composerContent(paneId, runtime, pane.screen)))) handoff.undrawn = false;
   if (atNativePrompt(paneId, runtime, pane.screen)) {
     // A key just typed in Terminal may not be drawn yet.
     const lastInput = terminalAgentHibernationEvidence(paneId)?.lastUserInputAt ?? 0;
     if (handoff.undrawn || Date.now() - lastInput < COMPOSER_ECHO_MS) return;
     forgetHandoff(paneId);
     noteComposerEmptied(paneId);
-  } else if (handoff.notice === MENU && (runtime === "claude" || runtime === "codex") &&
+  } else if (handoff.notice === MENU && !handoff.undrawn && (runtime === "claude" || runtime === "codex") &&
       composerContent(paneId, runtime, pane.screen) !== null) {
     // The menu is gone but the prompt has text. The usual draft check applies.
     forgetHandoff(paneId);
@@ -530,10 +532,14 @@ async function drivePicker<T extends { refusal: string | null }>(
     if (wrote && pty.hibernationSessionInfo(paneId)) {
       if (error instanceof UnsentCommandError) {
         holdDraft(paneId, target.identity, DRAFT, runtime);
-        handoffs.get(paneId)!.undrawn = true;
+        handoffs.get(paneId)!.undrawn = "text";
         return { ...unavailable, refusal: "Codex didn’t respond in time. Clear “" + commands[0] + "” from its prompt in Terminal." };
       }
       holdDraft(paneId, target.identity, MENU, runtime);
+      if (error instanceof UnopenedMenuError) {
+        handoffs.get(paneId)!.undrawn = "menu";
+        return { ...unavailable, refusal: UNOPENED };
+      }
       return { ...unavailable, refusal: "The CLI’s own menu may still be open. Cancel, then choose Close menu." };
     }
     return unavailable;
@@ -569,6 +575,7 @@ async function closeMenu(action: PaneChatAction): Promise<string | null> {
   const pane = openPaneScreen(paneId, runtime);
   if (!pane) return MENU;
   let input = pty.inputRevision(paneId);
+  const awaited = handoffs.get(paneId)?.undrawn === "menu";
   try {
     await pane.screen.settled();
     const closed = await leaveNativeMenu(action, pane.screen, async commit => {
@@ -581,8 +588,8 @@ async function closeMenu(action: PaneChatAction): Promise<string | null> {
         verified = true;
       });
       if (!verified) throw new Error("Unverified menu");
-    }).catch(() => false);
-    if (!closed) return "Studio couldn’t close the menu. Close it in Terminal.";
+    }, awaited).catch(() => false);
+    if (!closed) return awaited && !menuShown(paneId, runtime, pane.screen) ? UNOPENED : "Studio couldn’t close the menu. Close it in Terminal.";
     forgetHandoff(paneId);
     return null;
   } finally {
@@ -722,7 +729,11 @@ async function sendImages(
 
   async function step(data: string, noted: string, ready: () => boolean): Promise<boolean> {
     let done = false;
-    await inspect(action, check => {
+    let parsing = true;
+    const attempt = () => inspect(action, check => {
+      // Output that arrived during the process check hides the prompt until it is parsed.
+      parsing = !screen.frame();
+      if (parsing) return;
       if (!wrote && check.identity === identity) refusal = check.refusal;
       // The chips pasted so far are the draft this check may find.
       if (check.identity !== identity || check.refusal && !(wrote && check.refusal === DRAFT) || check.state !== "idle" ||
@@ -732,12 +743,18 @@ async function sendImages(
       input = pty.inputRevision(paneId);
       wrote = done = true;
     }, !!sessionId).catch(() => undefined);
+    for (let tries = 0; tries < 5 && parsing && input === pty.inputRevision(paneId); tries++) {
+      parsing = false;
+      await screen.settled();
+      await attempt();
+    }
     return done;
   }
 
   async function empty(): Promise<boolean> {
     // An image that was still loading can appear just after the prompt was cleared.
     for (let tries = 0; tries < 4; tries++) {
+      await screen.settled();
       if (content() !== "" && !await step("\x15", "\x15", () => !!content())) return false;
       if (await waitForScreen(screen, 1_500, () => content() === "" || null)) {
         await new Promise(resolve => setTimeout(resolve, 400));
@@ -854,7 +871,8 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
     // A literal slash opens typeahead in CLIs that do not suggest on paste.
     const grokStop = stop && runtime === "grok";
     const data = grokStop ? "\x03" : stop ? "\x1b" : text === "/" ? "/" : (pictures?.data ?? bracketedPaste(text)) + (prefill ? "" : "\r");
-    await inspect(action, (check, evidence) => {
+    let parsing = true;
+    const attempt = () => inspect(action, (check, evidence) => {
       if (check.identity !== action.identity) return;
       if (check.refusal) {
         result = check.refusal;
@@ -862,6 +880,9 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
       }
       if (stop ? check.state !== "working" : check.state !== "idle") return;
       if ((pictures || action.kind === "command") && input !== pty.inputRevision(paneId)) return;
+      // Output that arrived during the process check hides the prompt until it is parsed.
+      parsing = !!pane && !pane.screen.frame();
+      if (parsing) return;
       const notice = blocked();
       if (notice) {
         holdDraft(paneId, action.identity, notice, runtime as ScreenRuntime);
@@ -887,6 +908,11 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
       if (grokStop) holdDraft(paneId, action.identity, STOPPED);
       result = null;
     }, !!images && (action.runtime === "grok" || !!action.sessionId));
+    for (let tries = 0; tries < 5 && parsing; tries++) {
+      parsing = false;
+      await pane?.screen.settled();
+      await attempt();
+    }
     return result;
   } catch {
     return action.kind === "rewind" ? STALE : CHANGED;
