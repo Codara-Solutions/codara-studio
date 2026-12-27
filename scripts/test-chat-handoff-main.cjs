@@ -211,33 +211,70 @@ async function main() {
   const commands = await load(dir, `export * from "./renderer/src/workers/launch-commands"; export * from "./main/manual-agent-startup";`, "commands");
   const parsers = Object.entries(commands).filter(([key]) => /^parse.*Startup/.test(key));
   const accepted = (line) => parsers.some(([, parse]) => { try { return parse(line); } catch { return null; } });
-  await test("settings become flags main accepts, and asking first is never dropped", async () => {
-    const id = "11111111-2222-3333-4444-555555555555";
-    const pointer = (runtime) => ({ runtime, sessionId: id, cwd: "/w", capturedAt: "x" });
-    const cases = [
-      ["claude", { model: "sonnet[1m]", effort: "high", permissionMode: "plan" }, false, /^claude --permission-mode plan .*--model 'sonnet\[1m\]' --effort high$/],
-      ["claude", { permissionMode: "bypassPermissions" }, false, /--dangerously-skip-permissions/],
-      ["claude", {}, true, /--permission-mode default/],
-      ["codex", { model: "gpt-5", effort: "high" }, true, /--ask-for-approval on-request --sandbox workspace-write.* -m gpt-5 -c model_reasoning_effort=high$/],
-      ["codex", { model: "gpt-5" }, false, /--yolo/],
-      ["grok", { model: "grok-4" }, true, /^(?!.*yolo).*--model grok-4$/],
-      ["pi", { model: "anthropic/claude", effort: "high" }, false, /--model anthropic\/claude --thinking high$/],
-      ["omp", { effort: "low" }, false, /--thinking low$/],
-    ];
-    for (const [runtime, settings, asks, expected] of cases) {
-      for (const base of [commands.agentLaunchCommand(runtime), commands.buildAgentResumeCommand(pointer(runtime))]) {
-        const line = commands.withChatSettings(base, runtime, settings, asks);
-        assert.match(line, expected);
-        if (asks) assert.doesNotMatch(line, /dangerously|yolo/);
-        assert.ok(accepted(line), `main does not know: ${line}`);
+  const ID = "11111111-2222-3333-4444-555555555555";
+  const session = (runtime) => ({ runtime, sessionId: ID, cwd: "/w", capturedAt: "x" });
+  // [agent, mode, asks first, a new session, its resume]
+  const MODES = [
+    ["claude", "default", true, "claude --permission-mode default", `claude --permission-mode default --resume ${ID}`],
+    ["claude", "acceptEdits", true, "claude --permission-mode acceptEdits", `claude --permission-mode acceptEdits --resume ${ID}`],
+    ["claude", "plan", true, "claude --permission-mode plan", `claude --permission-mode plan --resume ${ID}`],
+    ["claude", "auto", true, "claude --permission-mode auto", `claude --permission-mode auto --resume ${ID}`],
+    ["claude", "dontAsk", true, "claude --permission-mode dontAsk", `claude --permission-mode dontAsk --resume ${ID}`],
+    ["claude", "bypassPermissions", false, "claude --dangerously-skip-permissions", `claude --dangerously-skip-permissions --resume ${ID}`],
+    ["claude", undefined, true, "claude --permission-mode default", `claude --permission-mode default --resume ${ID}`],
+    ["claude", "newer", true, "claude --permission-mode plan", `claude --permission-mode plan --resume ${ID}`],
+    ["codex", "read-only", true, "codex --ask-for-approval on-request --sandbox read-only", `codex resume ${ID} --ask-for-approval on-request --sandbox read-only`],
+    ["codex", "plan", true, "codex --ask-for-approval on-request --sandbox read-only", `codex resume ${ID} --ask-for-approval on-request --sandbox read-only`],
+    ["codex", "auto", true, "codex --ask-for-approval on-request --sandbox workspace-write", `codex resume ${ID} --ask-for-approval on-request --sandbox workspace-write`],
+    ["codex", "auto-review", true, "codex --ask-for-approval on-request --sandbox workspace-write", `codex resume ${ID} --ask-for-approval on-request --sandbox workspace-write`],
+    ["codex", "custom", true, "codex", `codex resume ${ID}`],
+    ["codex", "full-access", false, "codex --yolo", `codex resume ${ID} --yolo`],
+    ["codex", "newer", true, "codex --ask-for-approval on-request --sandbox read-only", `codex resume ${ID} --ask-for-approval on-request --sandbox read-only`],
+    ["grok", "default", true, "grok --permission-mode default", `grok --permission-mode default --resume ${ID}`],
+    ["grok", "plan", true, "grok --permission-mode plan", `grok --permission-mode plan --resume ${ID}`],
+    ["grok", "always-approve", false, "grok --yolo", `grok --yolo --resume ${ID}`],
+    ["antigravity", "default", true, "agy", `agy --conversation ${ID}`],
+    ["antigravity", "plan", true, "agy --mode plan", `agy --conversation ${ID} --mode plan`],
+    ["antigravity", "accept-edits", true, "agy --mode accept-edits", `agy --conversation ${ID} --mode accept-edits`],
+    ["pi", "full", false, "pi", `pi --session ${ID}`],
+  ];
+  await test("every mode keeps its own limits in the terminal, new and resumed", async () => {
+    for (const [runtime, mode, asksFirst, fresh, resume] of MODES) {
+      const permission = { runtime, mode, asksFirst };
+      const launch = commands.withAgentPermission(commands.agentLaunchCommand(runtime), runtime, permission);
+      assert.equal(launch, fresh);
+      assert.equal(commands.buildAgentResumeCommand(session(runtime), permission), resume);
+      assert.equal(commands.terminalKeepsPermission(permission), true);
+      if (asksFirst) assert.doesNotMatch(launch + resume, /dangerously|yolo/);
+      if (runtime === "antigravity") continue;
+      for (const line of [launch, resume]) {
+        // A bare `codex` stays what it always was, the shell's own.
+        if (line !== "codex") assert.ok(accepted(line), `main does not know: ${line}`);
+        const full = commands.withChatSettings(line, runtime, { model: runtime === "pi" ? "a/b" : "m-1", effort: "high" });
+        assert.ok(accepted(full), `main does not know: ${full}`);
+        if (runtime !== "pi") assert.ok(line === resume || commands.runtimeFromAgentSessionLaunchCommand(full) === runtime, full);
       }
     }
-    const unsafe = commands.withChatSettings("claude --dangerously-skip-permissions", "claude", { model: "x; rm -rf /", effort: "$(id)", permissionMode: "a b" });
-    assert.equal(unsafe, "claude --dangerously-skip-permissions");
+  });
+  await test("an agent whose terminal cannot ask says so", async () => {
+    for (const [runtime, mode] of [["pi", "ask"], ["pi", "edits"], ["omp", "default"], ["omp", "plan"], ["antigravity", "newer"]]) {
+      assert.equal(commands.terminalKeepsPermission({ runtime, mode, asksFirst: true }), false, `${runtime} ${mode}`);
+    }
+  });
+  await test("a pane that never was in Chat, or runs another agent now, resumes as before", async () => {
+    assert.equal(commands.buildAgentResumeCommand(session("claude")), `claude --dangerously-skip-permissions --resume ${ID}`);
+    assert.equal(commands.buildAgentResumeCommand(session("codex"), { runtime: "claude", mode: "plan", asksFirst: true }), `codex resume ${ID} --yolo`);
+  });
+  await test("model and effort become flags main accepts, unsafe values and foreign flags do not", async () => {
+    assert.equal(commands.withChatSettings("claude --permission-mode plan", "claude", { model: "sonnet[1m]", effort: "high" }), "claude --permission-mode plan --model 'sonnet[1m]' --effort high");
+    assert.equal(commands.withChatSettings("codex --yolo", "codex", { model: "gpt-5", effort: "high" }), "codex --yolo -m gpt-5 -c model_reasoning_effort=high");
+    assert.equal(commands.withChatSettings("claude --permission-mode plan", "claude", { model: "x; rm -rf /", effort: "$(id)" }), "claude --permission-mode plan");
+    assert.equal(commands.withAgentPermission("claude --dangerously-skip-permissions", "claude", { runtime: "claude", mode: "a; b", asksFirst: true }), "claude --permission-mode plan");
     for (const line of [
       "claude", "claude --permission-mode plan --dangerously-skip-permissions", "claude --permission-mode nope",
-      "codex --sandbox danger-full-access --ask-for-approval on-request", "codex --yolo --sandbox workspace-write",
-      "codex --ask-for-approval on-request", "grok --model x",
+      "codex", "codex --sandbox danger-full-access --ask-for-approval on-request", "codex --yolo --sandbox workspace-write",
+      "codex --yolo --ask-for-approval on-request --sandbox read-only", "codex --ask-for-approval on-request", "codex --sandbox read-only",
+      "codex --ask-for-approval never --sandbox read-only", "grok --model x", "grok --permission-mode bypassPermissions", "grok --yolo --permission-mode plan",
     ]) assert.ok(!accepted(line), `main accepts: ${line}`);
   });
 

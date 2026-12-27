@@ -110,8 +110,8 @@ export function runtimeFromAgentSessionLaunchCommand(
   const cmd = command?.trim();
   if (!cmd) return null;
   if (cmd.startsWith(CLAUDE_LAUNCH_COMMAND) || cmd.startsWith("claude --permission-mode ")) return "claude";
-  if (cmd.startsWith(CODEX_LAUNCH_COMMAND) || cmd.startsWith("codex --ask-for-approval ") || cmd.startsWith("codex resume ") || cmd.startsWith("codex fork ")) return "codex";
-  if (cmd.startsWith(GROK_LAUNCH_COMMAND) || cmd.startsWith("grok --session-id ") || cmd.startsWith("grok --resume ") || cmd.startsWith("grok -r ")) {
+  if (cmd.startsWith(CODEX_LAUNCH_COMMAND) || cmd.startsWith("codex --ask-for-approval ") || /^codex(?: -m \S+)?(?: -c model_reasoning_effort=\S+)?$/.test(cmd) && cmd !== "codex" || cmd.startsWith("codex resume ") || cmd.startsWith("codex fork ")) return "codex";
+  if (cmd.startsWith(GROK_LAUNCH_COMMAND) || cmd.startsWith("grok --permission-mode ") || cmd.startsWith("grok --session-id ") || cmd.startsWith("grok --resume ") || cmd.startsWith("grok -r ")) {
     return "grok";
   }
   return null;
@@ -185,7 +185,11 @@ export function buildAgentForkCommand(
 export function buildAgentResumeCommand(session: {
   runtime: AgentSessionRuntime;
   sessionId: string;
-}): string {
+}, permission?: AgentPermission | null): string {
+  return withAgentPermission(plainResumeCommand(session), session.runtime, permission);
+}
+
+function plainResumeCommand(session: { runtime: AgentSessionRuntime; sessionId: string }): string {
   if (session.runtime === "claude") return buildClaudeResumeCommand(session.sessionId);
   if (session.runtime === "grok") return buildGrokResumeCommand(session.sessionId);
   if (session.runtime === "omp") return `${OMP_LAUNCH_COMMAND} --resume ${session.sessionId}`;
@@ -194,32 +198,74 @@ export function buildAgentResumeCommand(session: {
   return buildCodexResumeCommand(session.sessionId);
 }
 
-// The modes `claude --permission-mode` takes. Chat's other agents have no
-// matching flag, or name their modes differently.
-const CLAUDE_PERMISSION_MODES: ReadonlySet<string> = new Set(["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"]);
+/**
+ * What a session that comes from Chat may do without asking. It stays with the
+ * pane (TerminalLeaf.agentPermission), so every start of its terminal keeps
+ * it: a wake, a relaunch and a restart after a crash, not only the first.
+ */
+export interface AgentPermission {
+  runtime: AgentSessionRuntime;
+  /** The mode's id in Chat; absent when the agent named none. */
+  mode?: string;
+  /** The mode asks before it acts, so skipping permissions would widen it. */
+  asksFirst?: boolean;
+}
+
+const CLAUDE_MODES: ReadonlySet<string> = new Set(["default", "acceptEdits", "plan", "auto", "dontAsk"]);
+const ANTIGRAVITY_MODES: ReadonlySet<string> = new Set(["accept-edits", "auto", "plan"]);
 
 /**
- * A launch or resume command with what the session was set to in Chat. A chat
- * that asked before acting must not reach the terminal with permissions
- * skipped. A value no CLI flag can carry is left out, never approximated.
+ * The flags that keep a permission in the terminal, in place of the
+ * skip-permissions flag of Studio's own launches. Null means this agent's CLI
+ * has none, and the user must accept that before the session moves. A mode this
+ * build does not know gets the tightest flags, never the usual ones.
+ */
+function permissionFlags({ runtime, mode, asksFirst }: AgentPermission): string | null {
+  if (runtime === "claude") {
+    if (mode && CLAUDE_MODES.has(mode)) return `--permission-mode ${mode}`;
+    return asksFirst ? `--permission-mode ${mode ? "plan" : "default"}` : "--dangerously-skip-permissions";
+  }
+  if (runtime === "codex") {
+    // The user's own config.toml decides.
+    if (mode === "custom") return "";
+    if (mode === "auto" || mode === "auto-review" || (!mode && asksFirst)) return "--ask-for-approval on-request --sandbox workspace-write";
+    return mode === "read-only" || mode === "plan" || asksFirst ? "--ask-for-approval on-request --sandbox read-only" : "--yolo";
+  }
+  if (runtime === "grok") {
+    if (mode === "default" || mode === "plan") return `--permission-mode ${mode}`;
+    return asksFirst ? `--permission-mode ${mode ? "plan" : "default"}` : "--yolo";
+  }
+  if (!asksFirst) return "";
+  if (runtime !== "antigravity") return null;
+  if (!mode || mode === "default") return "";
+  return ANTIGRAVITY_MODES.has(mode) ? `--mode ${mode}` : null;
+}
+
+/** False when the terminal would let the agent do more, unasked, than the chat did. */
+export function terminalKeepsPermission(permission: AgentPermission): boolean {
+  return permissionFlags(permission) !== null;
+}
+
+/** A launch or resume command that keeps what the session was allowed in Chat. */
+export function withAgentPermission(command: string, runtime: AgentSessionRuntime, permission: AgentPermission | null | undefined): string {
+  if (permission?.runtime !== runtime) return command;
+  const flags = permissionFlags(permission);
+  if (!flags && runtime !== "codex") return command;
+  if (runtime === "antigravity") return `${command} ${flags}`;
+  const usual = runtime === "claude" ? "--dangerously-skip-permissions" : "--yolo";
+  return command.replace(usual, flags ?? "").replace(/ {2,}/g, " ").trim();
+}
+
+/**
+ * A command with the model and effort the session had in Chat. A value no CLI
+ * flag can carry is left out, never approximated.
  */
 export function withChatSettings(
   command: string,
   runtime: AgentSessionRuntime,
-  settings: { model?: string; effort?: string; permissionMode?: string } | undefined,
-  asksFirst = false,
+  settings: { model?: string; effort?: string } | undefined,
 ): string {
   let line = command;
-  const mode = settings?.permissionMode;
-  if (runtime === "claude") {
-    const own = mode && CLAUDE_PERMISSION_MODES.has(mode) && mode !== "bypassPermissions" ? mode : asksFirst ? "default" : null;
-    if (own) line = line.replace("--dangerously-skip-permissions", `--permission-mode ${own}`);
-  } else if (asksFirst && runtime === "codex") {
-    line = line.replace("--yolo", "--ask-for-approval on-request --sandbox workspace-write");
-  } else if (asksFirst && runtime === "grok") {
-    line = line.replace(" --yolo", "");
-    if (!/ --(?:resume|session-id) /.test(line)) line += ` --session-id ${crypto.randomUUID()}`;
-  }
   const model = settings?.model;
   if (model && validSessionModel(runtime, model)) {
     line += ` ${runtime === "codex" ? "-m" : "--model"} ${/^[\w./:@-]+$/.test(model) ? model : `'${model}'`}`;

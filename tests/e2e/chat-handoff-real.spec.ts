@@ -260,6 +260,8 @@ test("Codex resumed by hand: Chat waits until its daemon lets go", async () => {
     await expect(chat(page)).toHaveAttribute("data-chat-state", "idle", { timeout: 20_000 });
     for (const text of ["first words", "Reply to by hand"]) await expect(chat(page)).toContainText(text);
   } finally {
+    // The daemon inherited the app's pipes, and Playwright waits for those.
+    try { execFileSync("pkill", ["-f", `${lab.root}.*app-server`]); } catch { /* none left */ }
     await app.close().catch(() => undefined);
     await lab.close();
   }

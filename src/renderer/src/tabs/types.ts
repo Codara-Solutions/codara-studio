@@ -12,6 +12,7 @@ import type { AgentHibernationRuntime, AgentSleepSummary } from "@shared/agent-h
 import type { TerminalAgentOwner } from "@shared/agent-terminal-owner";
 import type { EditorViewState } from "./editorView";
 import type { ScopedTabView, ScrollTabView } from "./tabView";
+import type { AgentPermission } from "../workers/launch-commands";
 import type { SentenceDraft } from "../components/automations/flow/sentence-model";
 import type {
   FsEntry,
@@ -84,8 +85,8 @@ export interface TerminalLeafHibernation {
   resumeRequested?: boolean;
   // The last resume failed; the card shows why and offers it again.
   wakeError?: string | null;
-  // The session comes from Chat: its terminal starts with what Chat was set to.
-  fromChat?: Pick<TerminalLeafEngineChat, "settings" | "asksFirst">;
+  // The session comes from Chat: its first start takes Chat's model and effort.
+  fromChat?: ChatSettings;
 }
 
 // A session open in Chat through the chat engine (src/main/chat-engine), not
@@ -253,6 +254,10 @@ export interface TerminalLeaf {
   // opt-in resume-on-launch flow; the preference is checked before any command
   // is started.
   agentSession?: TerminalAgentSession | null;
+  // Durable: what this pane's session was allowed in Chat before it moved to
+  // the terminal. Beside the pointer, not in it, because hooks, discovery and
+  // main all replace pointers. Every resume of this pane keeps it.
+  agentPermission?: AgentPermission;
   // Runtime-only, one-shot cold-restore marker. It is derived from a validated
   // active agentSession during hydration and is never written to localStorage.
   bootResume?: boolean;

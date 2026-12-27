@@ -28,6 +28,8 @@ async function prepare(structuredChat: boolean): Promise<Fixture> {
   const project = join(root, "claude", "projects", f.workspace.replace(/[^a-zA-Z0-9]/g, "-"));
   for (const dir of [f.home, f.workspace, f.bin, project]) await mkdir(dir, { recursive: true });
   await writeFile(join(project, `${SESSION_ID}.jsonl`), `${JSON.stringify({ type: "user", message: { role: "user", content: "hello" } })}\n`);
+  // Chat starts Claude only in a folder its own config says is trusted.
+  await writeFile(join(root, "claude", ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true, projects: { [f.workspace]: { hasTrustDialogAccepted: true } } }));
   await writeFile(join(f.bin, "claude"), `#!${process.execPath}
 require("node:fs").appendFileSync(${JSON.stringify(f.launches)}, JSON.stringify({ pid: process.pid, args: process.argv.slice(2) }) + "\\n");
 process.stdout.write("Claude Code v2.1.261\\r\\n\\u276f \\r\\n? for shortcuts\\r\\n");
@@ -42,7 +44,7 @@ setInterval(() => {}, 1 << 30);
   return f;
 }
 
-async function start(f: Fixture, seed: boolean): Promise<{ app: ElectronApplication; page: Page }> {
+async function start(f: Fixture, seed: boolean, inChat?: object): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await electron.launch({
     args: ["."],
     env: {
@@ -86,11 +88,11 @@ async function start(f: Fixture, seed: boolean): Promise<{ app: ElectronApplicat
     });
   }, { launches: f.launches, fakeDriver: join(process.cwd(), "scripts", "chat-engine-fake-driver.cjs"), claude: join(f.bin, "claude") })).toPass({ timeout: 15_000 });
   if (seed) {
-    await page.evaluate(({ cwd, sessionId }) => {
+    await page.evaluate(({ cwd, sessionId, inChat }) => {
       const agentSession = { runtime: "claude", sessionId, cwd, capturedAt: "2026-07-18T00:00:00.000Z", active: true };
-      const root = { kind: "leaf", paneId: "p1", cwd, agentSession };
+      const root = { kind: "leaf", paneId: "p1", cwd, ...(inChat ? { engineChat: { runtime: "claude", nativeSessionId: sessionId, cwd, ...inChat } } : { agentSession }) };
       sessionStorage.setItem("seed", JSON.stringify({ v: 6, activeId: "t1", tabs: [{ id: "t1", kind: "terminal", title: "terminals", activePaneId: "p1", root }] }));
-    }, { cwd: f.workspace, sessionId: SESSION_ID });
+    }, { cwd: f.workspace, sessionId: SESSION_ID, inChat });
     await page.addInitScript(() => {
       const saved = sessionStorage.getItem("seed");
       if (saved) localStorage.setItem("spark.tabs:ws-a", saved);
@@ -227,6 +229,43 @@ test("Chat that cannot open offers the terminal back, and a chat survives a relo
     await expect(page.locator(`${PANE} .engine-chat-pane`)).toBeVisible({ timeout: 30_000 });
     await expect(page.locator(`${PANE} .xterm`)).toHaveCount(0);
     await launches(f, 2);
+  } finally {
+    await finish(app, f);
+  }
+});
+
+test("a session that asked first in Chat asks first at every start of its terminal", async () => {
+  test.setTimeout(150_000);
+  const f = await prepare(true);
+  let { app, page } = await start(f, true, { settings: { permissionMode: "acceptEdits" }, asksFirst: true });
+  const asksFirst = (args: string[]) => {
+    expect(args.join(" ")).toContain("--permission-mode acceptEdits");
+    expect(args).not.toContain("--dangerously-skip-permissions");
+    expect(args).toEqual(expect.arrayContaining(["--resume", SESSION_ID]));
+  };
+  try {
+    await expect(page.locator(`${PANE} .ce-root`)).toHaveAttribute("data-chat-state", "idle", { timeout: 30_000 });
+    await press(page, "Open in Terminal");
+    const [moved] = await launches(f, 1);
+    asksFirst(moved.args);
+    await expect(bar(page)).toHaveCount(0, { timeout: 20_000 });
+
+    const card = page.locator(`${PANE} [data-testid="pane-sleeping-card"]`);
+    await expect(async () => {
+      if (await card.count() === 0) await page.locator(PANE).getByRole("button", { name: "Sleep now" }).evaluate((button) => (button as HTMLElement).click());
+      await expect(card).toBeVisible({ timeout: 3_000 });
+    }).toPass({ timeout: 45_000 });
+    expect(alive(moved.pid)).toBe(false);
+    await card.getByTestId("pane-resume").click();
+    const [, woken] = await launches(f, 2);
+    asksFirst(woken.args);
+
+    await expect.poll(async () => (await leaf(page))?.agentPermission).toEqual({ runtime: "claude", mode: "acceptEdits", asksFirst: true });
+    await expect(page.locator(`${PANE} [title="Open in Chat"]`)).toBeAttached({ timeout: 30_000 });
+    await app.close();
+    ({ app, page } = await start(f, false));
+    const [, , relaunched] = await launches(f, 3);
+    asksFirst(relaunched.args);
   } finally {
     await finish(app, f);
   }
