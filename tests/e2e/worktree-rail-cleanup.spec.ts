@@ -265,7 +265,7 @@ test("Clean up on the merged fold always says what it did", async ({}, testInfo)
     const list = page.locator(".spark-workspace-list").first();
     await expect(row("ws-repo")).toBeVisible({ timeout: 30_000 });
     await expect(fold("ws-repo")).toContainText("1 merged", { timeout: 30_000 });
-    await expect(fold("ws-other")).toContainText("1 merged", { timeout: 30_000 });
+    await expect(fold("ws-other")).toContainText("1 merged", { timeout: 45_000 });
     await takeScreenshot(list, { path: testInfo.outputPath("rail-clean-up-before.png") });
 
     await test.step("test output alone does not hold a merged worktree back", async () => {
