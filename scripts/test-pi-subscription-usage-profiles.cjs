@@ -559,6 +559,20 @@ async function main() {
     );
   }
 
+  usage.invalidatePiSubscriptionUsageCache();
+  const normalFetch = globalThis.fetch;
+  globalThis.fetch = async (...args) => {
+    const response = await normalFetch(...args);
+    if (response.status === 429) usage.invalidatePiSubscriptionUsageCache();
+    return response;
+  };
+  codexFailure = 429;
+  await usage.inspectPiSubscriptionUsage(true);
+  codexFailure = null;
+  globalThis.fetch = normalFetch;
+  const reconnected = await usage.inspectPiSubscriptionUsage(true);
+  check("a late 429 from a replaced login cannot throttle its replacement", reconnected.profiles[0].status === "ok");
+
   // Codex credits and rate-limit resets ride the same wham/usage read; the
   // reset list is fetched only when there is a reset to spend, for its expiry.
   const codexRequests = [];

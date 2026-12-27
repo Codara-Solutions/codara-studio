@@ -415,7 +415,7 @@ function ProviderLine({ entry, loading, onConnect, onRetry }: {
   const reading = entry.usage?.status;
   const connect =
     !entry.active ||
-    (entry.active.system && entry.active.chips.length === 0 && entry.usage?.status !== "ok") ||
+    (entry.active.system && !reading && !loading) ||
     reading === "not_connected" ||
     reading === "expired";
   return (

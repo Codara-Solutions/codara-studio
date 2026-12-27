@@ -748,10 +748,11 @@ function throttledProblem(
   profile: PiAccountProfile,
   checkedAt: string,
   name: "Claude" | "ChatGPT",
+  backoffs = usageBackoffUntil,
 ): PiUsageProfile | null {
-  const waitMs = (usageBackoffUntil.get(profile.id) ?? 0) - Date.now();
+  const waitMs = (backoffs.get(profile.id) ?? 0) - Date.now();
   if (waitMs <= 0) {
-    usageBackoffUntil.delete(profile.id);
+    backoffs.delete(profile.id);
     return null;
   }
   return profileProblem(
@@ -766,7 +767,8 @@ async function anthropicUsage(
   profile: PiAccountProfile,
   checkedAt: string,
 ): Promise<PiUsageProfile> {
-  const throttled = throttledProblem(profile, checkedAt, "Claude");
+  const backoffs = usageBackoffUntil;
+  const throttled = throttledProblem(profile, checkedAt, "Claude", backoffs);
   if (throttled) return throttled;
   const resolved = await usableAccessToken(profile.id, "anthropic");
   if (!resolved) return notConnectedProfile(profile, checkedAt);
@@ -797,14 +799,14 @@ async function anthropicUsage(
       );
     }
     if (result.status === 429) {
-      usageBackoffUntil.set(profile.id, Date.now() + (result.retryAfterMs ?? DEFAULT_BACKOFF_MS));
-      return throttledProblem(profile, checkedAt, "Claude")!;
+      backoffs.set(profile.id, Date.now() + (result.retryAfterMs ?? DEFAULT_BACKOFF_MS));
+      return throttledProblem(profile, checkedAt, "Claude", backoffs)!;
     }
     const problem = profileProblem(profile, checkedAt, "error", `Claude usage check failed (HTTP ${result.status}).`);
     if (result.status >= 500) problemTtlMs.set(problem, DEFAULT_CACHE_TTL_MS);
     return problem;
   }
-  usageBackoffUntil.delete(profile.id);
+  backoffs.delete(profile.id);
   // Per-model weekly caps (Fable, Sonnet, …) arrive in a `limits[]` array
   // rather than as top-level keys, which is why they were invisible here: the
   // parser only ever read three fixed fields. Each entry carries its own
@@ -890,7 +892,8 @@ async function codexUsage(
   profile: PiAccountProfile,
   checkedAt: string,
 ): Promise<PiUsageProfile> {
-  const throttled = throttledProblem(profile, checkedAt, "ChatGPT");
+  const backoffs = usageBackoffUntil;
+  const throttled = throttledProblem(profile, checkedAt, "ChatGPT", backoffs);
   if (throttled) return throttled;
   const resolved = await usableAccessToken(profile.id, "openai-codex");
   if (!resolved) return notConnectedProfile(profile, checkedAt);
@@ -941,8 +944,8 @@ async function codexUsage(
       return refusal;
     }
     if (result.status === 429) {
-      usageBackoffUntil.set(profile.id, Date.now() + (result.retryAfterMs ?? DEFAULT_BACKOFF_MS));
-      return throttledProblem(profile, checkedAt, "ChatGPT")!;
+      backoffs.set(profile.id, Date.now() + (result.retryAfterMs ?? DEFAULT_BACKOFF_MS));
+      return throttledProblem(profile, checkedAt, "ChatGPT", backoffs)!;
     }
     return profileProblem(profile, checkedAt, "error", `ChatGPT usage check failed (HTTP ${result.status}).`);
   }
@@ -1052,7 +1055,7 @@ const problemTtlMs = new WeakMap<PiUsageProfile, number>();
 
 const profileCache = new Map<string, { at: number; usage: PiUsageProfile }>();
 const profileInflight = new Map<string, Promise<PiUsageProfile>>();
-const usageBackoffUntil = new Map<string, number>();
+let usageBackoffUntil = new Map<string, number>();
 let cachedProfileProjection: { profiles: PiUsageProfile[] } | null = null;
 
 function profileCacheTtlMs(provider: PiSubscriptionProvider): number {
@@ -1389,7 +1392,8 @@ function cloneResetCredits(value: PiUsageResetCredits): PiUsageResetCredits {
 export function invalidatePiSubscriptionUsageCache(): void {
   profileCache.clear();
   profileInflight.clear();
-  usageBackoffUntil.clear();
+  // A late 429 belongs to the old login even if its profile id is reused.
+  usageBackoffUntil = new Map();
   cachedProfileProjection = null;
 }
 

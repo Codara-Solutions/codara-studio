@@ -153,11 +153,18 @@ function useRosterAccounts() {
   const [cli, setCli] = useState<NativeCliAccountsInspection | null>(null);
 
   useEffect(() => {
-    const readAccounts = () => {
+    let revision = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const readAccounts = (failures = 0) => {
+      clearTimeout(retry);
+      const request = ++revision;
       window.spark.piSubscriptions
         .status()
-        .then(setAccounts)
-        .catch(() => undefined);
+        .then((result) => { if (revision === request) setAccounts(result); })
+        .catch(() => {
+          const delay = usageRetryDelay(failures + 1);
+          if (revision === request && delay !== null) retry = setTimeout(() => readAccounts(failures + 1), delay);
+        });
     };
     const readCli = () => {
       window.spark.nativeCliAccounts
@@ -176,6 +183,8 @@ function useRosterAccounts() {
       readAccounts();
     });
     return () => {
+      revision += 1;
+      clearTimeout(retry);
       offAccounts();
       offCli();
     };

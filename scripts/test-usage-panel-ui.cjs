@@ -84,7 +84,11 @@ const HARNESS = `
     },
     nativeCliAccounts: { inspect: async () => ({ runtimes: [] }), onChanged: off },
     piSubscriptions: {
-      status: async () => status(),
+      status: async () => {
+        if (state.rejectStatus) throw new Error("No accounts yet");
+        if (state.systemClaude) state.rows[0].builtIn = true;
+        return status();
+      },
       usage: async (force, retryFailed) => {
         state.reads = (state.reads ?? 0) + 1;
         state.lastRead = { force, retryFailed };
@@ -175,7 +179,9 @@ async function main() {
     // and a first read that fails is tried again in seconds, not at the next
     // five-minute poll.
     {
-      const { page, meter } = await open({ holdUsage: true, failed: { anthropic: true, "openai-codex": true } });
+      const { page, meter } = await open({ holdUsage: true, systemClaude: true, rejectStatus: true, failed: { anthropic: true, "openai-codex": true } });
+      await page.evaluate(() => { window.state.rejectStatus = false; });
+      await page.clock.runFor(13_000);
       await expect(meter("anthropic")).toHaveAttribute("data-state", "loading");
       await expect(meter("openai-codex")).toHaveAttribute("data-state", "loading");
       await page.evaluate(() => { window.state.holdUsage = false; window.state.releaseUsage(); });
