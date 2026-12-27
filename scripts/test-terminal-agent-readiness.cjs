@@ -99,8 +99,6 @@ assert.deepEqual(launches.antigravityRestoreCommand(true), { command: "agy --con
 const secondAgy = launches.antigravityRestoreCommand(false);
 assert.equal(secondAgy.command, "agy", "a second Antigravity pane reopened the same conversation");
 assert.match(secondAgy.notice, /Another Antigravity tab/);
-assert.match(launches.antigravityInstallCommand("linux"), /^curl -fsSL https:\/\/antigravity\.google\/cli\/install\.sh \| bash$/);
-assert.match(launches.antigravityInstallCommand("win32"), /^irm https:\/\/antigravity\.google\/cli\/install\.ps1 \| iex$/);
 
 for (const runtime of ["claude", "codex"]) {
   const worker = state.createManualAgentLaunchWorker(runtime, `pane-${runtime}`);
@@ -302,8 +300,7 @@ assert.equal(state.applyTerminalAgentState(deadManual, "idle", { runtime: "antig
 // terminal.list and a paired phone list the workspace's terminals from one
 // renderer inventory. A pane the user runs Claude Code or agy in carries a
 // manual worker chip; dropping it with Cora's workers left terminal.list empty
-// in a workspace of agent tabs. It is listed flagged agentPane, which keeps it
-// off the phone exactly as before (test-studio-terminal-share.cjs).
+// in a workspace of agent tabs. It is listed flagged agentPane.
 assert.equal(state.isListedStudioTerminal({}), true, "a plain shell is listed");
 assert.equal(
   state.isListedStudioTerminal({ worker: state.createManualAgentLaunchWorker("antigravity", "pane-agy") }),
@@ -319,7 +316,7 @@ assert.doesNotMatch(listing.slice(0, 2500), /leaf\.origin \|\| leaf\.worker\)/, 
 assert.match(
   listing.slice(0, 2500),
   /\.\.\.\(leaf\.worker \? \{ agentPane: true as const \} : \{\}\)/,
-  "every pane with a worker chip is flagged for the phone's filter",
+  "every pane with a worker chip is flagged for the agents that list it",
 );
 
 console.log(

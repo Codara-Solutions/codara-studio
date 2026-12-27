@@ -1,8 +1,9 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 
-import type { AgentCliToolStatus } from "@shared/agent-cli-updates";
+import type { AgentCliToolId, AgentCliToolStatus } from "@shared/agent-cli-updates";
 
 import { usePreferences } from "../../preferences/usePreferences";
+import { AgentInstall } from "../agent-install/AgentInstall";
 import { InlineMessage, SettingRow, SettingsSection, ToggleRow } from "../settings/SettingsPrimitives";
 import { bindToggle } from "../settings/setting-toggles";
 import { UPDATE_IN_PROGRESS, agentCliVersionLine } from "./agent-cli-text";
@@ -47,7 +48,7 @@ export function AgentToolsSection() {
         {...bindToggle("agentCliAutoUpdate", preferences, setPreference)}
       />
       {snapshot.tools.map((tool) => (
-        <AgentToolRow key={tool.id} tool={tool} versionLine={agentCliVersionLine(tool, snapshot)} />
+        <AgentToolRow key={tool.id} tool={tool} checked={snapshot.lastCheckedAt !== null} versionLine={agentCliVersionLine(tool, snapshot)} />
       ))}
       {snapshot.checkError ? (
         <div className="st-row">
@@ -68,9 +69,21 @@ function statusTone(tool: AgentCliToolStatus): "danger" | "warn" | "info" | "ok"
   return tool.message ? "muted" : null;
 }
 
-function AgentToolRow({ tool, versionLine }: { tool: AgentCliToolStatus; versionLine: string }) {
+/** The account tab each agent signs in from. */
+const SIGN_IN_ANCHOR: Partial<Record<AgentCliToolId, string>> = {
+  claude: "Anthropic", codex: "OpenAI", grok: "xAI", antigravity: "Antigravity account",
+};
+
+function AgentToolRow({ tool, checked, versionLine }: { tool: AgentCliToolStatus; checked: boolean; versionLine: string }) {
   const { pending, error } = useAgentCliRequest(tool.id);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => { if (checked && !tool.installed) setMissing(true); }, [checked, tool.installed]);
   const working = UPDATE_IN_PROGRESS.has(tool.phase);
+  // An install keeps its row, and its next step, until this page closes.
+  if (missing) return <AgentInstall id={tool.id} anchor={tool.label} next={SIGN_IN_ANCHOR[tool.id] ? {
+    label: "Sign in",
+    run: () => window.dispatchEvent(new CustomEvent("spark:open-settings", { detail: { section: "agents", anchor: SIGN_IN_ANCHOR[tool.id] } })),
+  } : undefined} />;
   const title = (
     <span className="agent-tool-row__title">
       {tool.label}

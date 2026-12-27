@@ -27,6 +27,17 @@ export const CLI_RUNTIMES: CliRuntime[] = ["claude", "codex", "grok", "pi", "omp
 export const RUNTIME_COLUMNS: RuntimeColumn[] = ["codara", ...CLI_RUNTIMES, "shared"];
 export const PAGE_SIZE = 40;
 
+/**
+ * The agents that get a column: the installed ones. Null while that is not
+ * known yet. Finding none at all is also what a failed lookup reports, so it
+ * keeps every column rather than leave a table nothing can be added from.
+ */
+export function runtimeColumns(installed: readonly CliRuntime[] | null): readonly CliRuntime[] | null {
+  if (installed === null) return null;
+  const found = CLI_RUNTIMES.filter((runtime) => installed.includes(runtime));
+  return found.length > 0 ? found : CLI_RUNTIMES;
+}
+
 export const RUNTIME_LABEL: Record<RuntimeColumn, string> = {
   codara: "Codara",
   claude: "Claude",
@@ -245,6 +256,18 @@ export function cliState(group: NameGroup, cli: CliRuntime): CliState {
     return { kind: "blocked", reason: group.any.compatibilityReason };
   }
   return { kind: "ready" };
+}
+
+/**
+ * The agents without a column that alone hold this entry. Its row then has no
+ * tick anywhere, so it has to say where the entry lives.
+ */
+export function missingHolders(group: NameGroup, columns: readonly CliRuntime[]): CliRuntime[] {
+  const items = groupItems(group);
+  if (items.some((item) => itemReadBy(item).some((runtime) => columns.includes(runtime)))) return [];
+  const holders = CLI_RUNTIMES.filter((runtime) => group.installs[runtime].length > 0);
+  const elsewhere = items.some((item) => item.runtime === "codara" || item.runtime === "shared");
+  return elsewhere || holders.some((runtime) => columns.includes(runtime)) ? [] : holders;
 }
 
 export function pairsFrom(record?: Record<string, string>): Pair[] {

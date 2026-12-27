@@ -166,7 +166,6 @@
   font-weight: 600;
 }
 .onboarding-card p,
-.onboarding-tool p,
 .onboarding-callout p,
 .onboarding-folder p,
 .onboarding-feature p {
@@ -217,46 +216,22 @@
   gap: 10px;
   margin: 14px 0 4px;
 }
-.onboarding-tools {
-  display: grid;
-  gap: 8px;
-  margin-top: 18px;
-}
-.onboarding-tool {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 16px;
-  border: 1px solid var(--rule);
-  border-radius: 10px;
-}
-.onboarding-tool h3 {
-  margin-top: 0;
-}
-.onboarding-tool small {
+.onboarding-more {
+  margin-top: 12px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
 }
-.onboarding-tool-actions {
-  display: grid;
-  gap: 6px;
-  flex: 0 0 148px;
+.onboarding-more summary {
+  width: fit-content;
+  padding: 4px 0;
 }
-.onboarding-badge {
-  font-size: 9px;
-  display: inline-block;
-  font-weight: 500;
-  padding: 3px 6px;
-  border: 1px solid var(--rule);
-  border-radius: 6px;
-  color: var(--muted);
-  margin-left: 8px;
-  vertical-align: middle;
+.onboarding-more .agent-install-list {
+  margin-top: 8px;
 }
-.onboarding-badge.ready {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+.onboarding-subhead {
+  margin: 24px 0 10px;
+  font-size: 14px;
+  font-weight: 600;
 }
 .onboarding-callout {
   padding: 16px 18px;
@@ -266,8 +241,7 @@
   border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
   font-size: 12px;
 }
-.onboarding-callout code,
-.onboarding-callout pre {
+.onboarding-callout code {
   display: block;
   font-size: 11px;
   white-space: pre-wrap;
@@ -451,14 +425,6 @@
   .onboarding-header,
   .onboarding-footer {
     padding: 16px;
-  }
-  .onboarding-tool {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .onboarding-tool-actions {
-    display: flex;
-    flex-basis: auto;
   }
   .onboarding-studio-rail {
     width: 70px;

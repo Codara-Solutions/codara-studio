@@ -1,0 +1,154 @@
+.agent-install-list {
+  min-width: 0;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  overflow: hidden;
+}
+/* In Settings it matches the account cards below it. */
+.st-provider > .agent-install-list {
+  border-color: var(--st-card-line);
+  border-radius: var(--st-card-radius);
+  background: var(--st-card);
+  box-shadow: var(--st-card-shadow);
+}
+.agent-install {
+  container-type: inline-size;
+  padding: 12px 14px;
+  color: var(--ink);
+  font: 13px/1.45 var(--font-sans);
+}
+.agent-install + .agent-install {
+  border-top: 1px solid var(--rule);
+}
+.agent-install__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.agent-install__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: color-mix(in oklab, currentColor 10%, transparent);
+}
+.agent-install__text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.agent-install__name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  font-weight: 600;
+}
+.agent-install__state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+.agent-install__state.is-ok {
+  color: var(--ok);
+}
+.agent-install__detail {
+  color: var(--st-desc, var(--muted));
+  font-size: 12px;
+}
+.agent-install__actions {
+  flex: none;
+}
+.agent-install__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 12px 0 2px 44px;
+  outline: none;
+  font-size: 12.5px;
+}
+.agent-install__command,
+.agent-install__output {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 7px;
+  background: color-mix(in oklab, var(--ink) 6%, transparent);
+  font: 11.5px/1.55 var(--font-mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.agent-install__output {
+  max-height: 160px;
+  overflow: auto;
+  color: var(--st-desc, var(--muted));
+}
+.agent-install__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.agent-install__buttons:empty {
+  display: none;
+}
+.agent-install__buttons > .st-disclosure {
+  margin-right: auto;
+}
+.agent-install__panel:not(.is-failed) .agent-install__guide {
+  margin-right: auto;
+}
+.agent-install__message {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.agent-install__panel.is-failed .st-glyph {
+  flex: none;
+  color: var(--danger);
+}
+.agent-install__bar {
+  position: relative;
+  height: 3px;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--ink) 9%, transparent);
+  overflow: hidden;
+}
+.agent-install__bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 35%;
+  border-radius: inherit;
+  background: var(--accent);
+  animation: agent-install-slide 1.6s var(--ease-in-out, ease-in-out) infinite;
+}
+@keyframes agent-install-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(290%); }
+}
+.agent-install__next {
+  display: block;
+  margin: 8px 0 0 44px;
+  font-size: 12.5px;
+}
+@container (max-width: 420px) {
+  .agent-install__panel,
+  .agent-install__next {
+    margin-left: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-install__bar::after {
+    width: 100%;
+    opacity: 0.5;
+    animation: none;
+  }
+}

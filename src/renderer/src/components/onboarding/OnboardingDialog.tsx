@@ -1,7 +1,6 @@
 import {
   lazy,
   Suspense,
-  useCallback,
   useEffect,
   useRef,
   useState,
@@ -13,8 +12,6 @@ import {
   isOnboardingServiceUnavailable,
   type OnboardingProgress,
   type OnboardingStep,
-  type SetupSnapshot,
-  type SetupToolId,
   type StudioTourFeature,
 } from "@shared/onboarding";
 import "./onboarding.css";
@@ -25,6 +22,8 @@ import { CodaraMark } from "../BrandMarks";
 import { OnboardingCoach } from "./OnboardingCoach";
 import ChromeConnectCard from "../chrome/ChromeConnectCard";
 import { useChromeLink } from "../chrome/useChromeLink";
+import { AgentInstallList } from "../agent-install/AgentInstall";
+import { checkSetupTools, useSetupTools } from "../agent-install/setupToolsStore";
 
 const Accounts = lazy(() =>
   import("../SettingsDialog").then((module) => ({
@@ -60,23 +59,20 @@ export default function OnboardingDialog({
   const { preferences, hydrated } = usePreferences();
   const [savingFeedback, setSavingFeedback] = useState(false);
   const [step, setStep] = useState<OnboardingStep>(progress.step);
-  const [snapshot, setSnapshot] = useState<SetupSnapshot | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [installing, setInstalling] = useState(false);
-  const [reviewTool, setReviewTool] = useState<SetupToolId | null>(null);
+  const { snapshot, checking, error: setupError, unavailable } = useSetupTools();
+  const installing = snapshot?.install?.state === "running";
   const [saving, setSaving] = useState(false);
   const [accountBusy, setAccountBusy] = useState(false);
   const [accountReady, setAccountReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [serviceUnavailable, setServiceUnavailable] = useState(false);
+  const [saveUnavailable, setSaveUnavailable] = useState(false);
+  const serviceUnavailable = unavailable || saveUnavailable;
   const [feature, setFeature] = useState(0);
   const [exploring, setExploring] = useState(false);
   const [visited, setVisited] = useState<StudioTourFeature[]>([]);
   const [pickingWorkspace, setPickingWorkspace] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   const saveQueue = useRef(Promise.resolve());
-  const reviewRef = useRef<HTMLDivElement>(null);
-  const installRef = useRef<HTMLDivElement>(null);
   const index = ONBOARDING_STEPS.indexOf(step);
   const currentFeature = STUDIO_TOUR[feature];
   const busy = saving || savingFeedback || accountBusy || pickingWorkspace;
@@ -93,34 +89,6 @@ export default function OnboardingDialog({
     }
   }
 
-  const check = useCallback(async () => {
-    if (!window.spark.onboarding) {
-      setServiceUnavailable(true);
-      return;
-    }
-    setChecking(true);
-    setError(null);
-    try {
-      const next = await window.spark.onboarding.check();
-      setSnapshot(next);
-      setInstalling(next.install?.state === "running");
-    } catch (err) {
-      if (isOnboardingServiceUnavailable(err)) setServiceUnavailable(true);
-      else setError((err as Error).message);
-    } finally {
-      setChecking(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void check();
-  }, [check]);
-  useEffect(() => {
-    if (reviewTool) reviewRef.current?.focus();
-  }, [reviewTool]);
-  useEffect(() => {
-    if (installing) installRef.current?.scrollIntoView({ block: "nearest" });
-  }, [installing]);
   useEffect(() => {
     let active = true;
     const refresh = () => {
@@ -150,38 +118,6 @@ export default function OnboardingDialog({
   }, []);
 
   useEffect(() => {
-    if (!installing) return;
-    let active = true;
-    let pending = false;
-    const timer = window.setInterval(() => {
-      if (pending) return;
-      pending = true;
-      void window.spark.onboarding
-        .installStatus()
-        .then((install) => {
-          if (!active) return;
-          setSnapshot((current) =>
-            current ? { ...current, install } : current,
-          );
-          if (install?.state !== "running") {
-            setInstalling(false);
-            void check();
-          }
-        })
-        .catch((err) => {
-          if (active) setError((err as Error).message);
-        })
-        .finally(() => {
-          pending = false;
-        });
-    }, 800);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [installing, check]);
-
-  useEffect(() => {
     if (exploring) return;
     const previous = document.activeElement as HTMLElement | null;
     dialogRef.current?.focus();
@@ -194,7 +130,7 @@ export default function OnboardingDialog({
     if (busy) return;
     if (serviceUnavailable || !window.spark.onboarding) {
       if (dismiss) onClose();
-      else setServiceUnavailable(true);
+      else setSaveUnavailable(true);
       return;
     }
     setSaving(true);
@@ -216,39 +152,12 @@ export default function OnboardingDialog({
       setExploring(false);
       if (dismiss) onClose();
     } catch (err) {
-      if (isOnboardingServiceUnavailable(err)) setServiceUnavailable(true);
+      if (isOnboardingServiceUnavailable(err)) setSaveUnavailable(true);
       else setError(`Could not save your progress: ${(err as Error).message}`);
       // Leaving the guide must remain possible when persistence is unavailable.
       if (dismiss) onClose();
     } finally {
       setSaving(false);
-    }
-  }
-
-  async function install() {
-    if (!reviewTool || installing) return;
-    const tool = reviewTool;
-    setReviewTool(null);
-    setInstalling(true);
-    setSnapshot((current) =>
-      current
-        ? {
-            ...current,
-            install: { tool, state: "running", output: "Starting installer…" },
-          }
-        : current,
-    );
-    setError(null);
-    try {
-      const result = await window.spark.onboarding.install(tool);
-      setSnapshot((current) =>
-        current ? { ...current, install: result } : current,
-      );
-      await check();
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setInstalling(false);
     }
   }
 
@@ -425,7 +334,7 @@ export default function OnboardingDialog({
                     [
                       "02",
                       "Bring your account",
-                      "Sign in to Claude or ChatGPT in your browser.",
+                      "Sign in to your agent in your browser.",
                     ],
                     [
                       "03",
@@ -450,148 +359,28 @@ export default function OnboardingDialog({
             {step === "tools" && (
               <>
                 <p className="onboarding-lead">
-                  These are local programs that support your projects and
-                  agents. Choose the tools you need. You only need the agent you
-                  plan to use.
+                  Install the agent you plan to use. One is enough, and you can
+                  add the others later in Settings &gt; Accounts.
                 </p>
+                <AgentInstallList
+                  group="agent"
+                  next={() => ({ label: "Sign in", run: () => void move("account") })}
+                />
+                <details className="onboarding-more">
+                  <summary>Optional: more agents</summary>
+                  <AgentInstallList group="more" />
+                </details>
+                <h2 className="onboarding-subhead">Project tools</h2>
+                <AgentInstallList group="project" />
                 <div className="onboarding-actions">
                   <button
                     className="spark-btn"
                     disabled={checking || installing}
-                    onClick={() => void check()}
+                    onClick={() => void checkSetupTools()}
                   >
                     {checking ? "Checking your computer…" : "Recheck tools"}
                   </button>
-                  <span className="onboarding-note">
-                    {snapshot
-                      ? `${snapshot.tools.filter((tool) => tool.installed).length} of ${SETUP_TOOLS.length} tools available`
-                      : "Looking for installed tools"}
-                  </span>
                 </div>
-                <div className="onboarding-tools">
-                  {SETUP_TOOLS.map((tool) => {
-                    const status = snapshot?.tools.find(
-                      (item) => item.id === tool.id,
-                    );
-                    return (
-                      <article className="onboarding-tool" key={tool.id}>
-                        <div>
-                          <h3>
-                            {tool.label}{" "}
-                            <span
-                              className={
-                                status?.installed
-                                  ? "onboarding-badge ready"
-                                  : "onboarding-badge"
-                              }
-                            >
-                              {status
-                                ? status.installed
-                                  ? "Ready"
-                                  : "Not detected"
-                                : "Checking"}
-                            </span>
-                          </h3>
-                          <p>{tool.detail}</p>
-                          {status?.installed ? (
-                            <small>{status.version}</small>
-                          ) : (
-                            status && <small>{status.help}</small>
-                          )}
-                        </div>
-                        {!status?.installed && (
-                          <div className="onboarding-tool-actions">
-                            {status?.installCommand && (
-                              <button
-                                className="spark-btn onboarding-primary"
-                                disabled={installing || checking}
-                                onClick={() => setReviewTool(tool.id)}
-                              >
-                                Set up {tool.label}
-                              </button>
-                            )}
-                            <button
-                              className="spark-btn"
-                              onClick={() =>
-                                void window.spark
-                                  .openExternal(tool.url)
-                                  .catch((err) =>
-                                    setError((err as Error).message),
-                                  )
-                              }
-                            >
-                              Official guide
-                            </button>
-                          </div>
-                        )}
-                      </article>
-                    );
-                  })}
-                </div>
-                {reviewTool && (
-                  <div
-                    ref={reviewRef}
-                    tabIndex={-1}
-                    className="onboarding-callout"
-                    role="region"
-                    aria-label="Review installation"
-                  >
-                    <h3>
-                      Install{" "}
-                      {
-                        SETUP_TOOLS.find((tool) => tool.id === reviewTool)
-                          ?.label
-                      }
-                    </h3>
-                    <p>
-                      Studio will run this installer. It downloads software and
-                      may ask for system permission. Package-manager
-                      installation accepts the package and source agreements.
-                    </p>
-                    <code>
-                      {
-                        snapshot?.tools.find((tool) => tool.id === reviewTool)
-                          ?.installCommand
-                      }
-                    </code>
-                    <div className="onboarding-actions">
-                      <button
-                        className="spark-btn"
-                        onClick={() => setReviewTool(null)}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        className="spark-btn onboarding-primary"
-                        disabled={installing}
-                        onClick={() => void install()}
-                      >
-                        Install now
-                      </button>
-                    </div>
-                  </div>
-                )}
-                {snapshot?.install && (
-                  <div
-                    ref={installRef}
-                    className="onboarding-callout"
-                    role="status"
-                  >
-                    <strong>
-                      {snapshot.install.state === "running"
-                        ? "Installation in progress"
-                        : snapshot.install.state === "succeeded"
-                          ? "Tool ready"
-                          : "Installation needs attention"}
-                    </strong>
-                    <pre>{snapshot.install.output}</pre>
-                    {snapshot.install.state === "failed" && (
-                      <p>
-                        Use the official guide above or recheck and try again.
-                      </p>
-                    )}
-                  </div>
-                )}
                 <OnboardingBrowser />
                 <p className="onboarding-note">
                   A missing tool does not prevent you from exploring Studio.
@@ -604,9 +393,9 @@ export default function OnboardingDialog({
             {step === "account" && (
               <>
                 <p className="onboarding-lead">
-                  Choose Claude or ChatGPT below. Your provider opens a browser
-                  so you can sign in with your own account. Studio uses that
-                  account for Claude Code or Codex in both Chat and Terminal.
+                  Choose an account below. Your provider opens a browser so you
+                  can sign in. Studio uses that account for its agent in both
+                  Chat and Terminal.
                 </p>
                 <ol className="onboarding-instructions">
                   <li>Choose the provider whose account you want to use.</li>
@@ -799,7 +588,7 @@ export default function OnboardingDialog({
                     {
                       title: "Local tools",
                       detail: snapshot
-                        ? `${snapshot.tools.filter((tool) => tool.installed).length} of ${SETUP_TOOLS.length} available. Only install what you need.`
+                        ? `${snapshot.tools.filter((tool) => tool.installed).map((tool) => SETUP_TOOLS.find((entry) => entry.id === tool.id)?.label).join(", ") || "Nothing"} installed. Only install what you need.`
                         : "Your tools have not been checked yet.",
                       step: "tools" as const,
                     },
@@ -845,9 +634,9 @@ export default function OnboardingDialog({
                 </p>
               </>
             )}
-            {error && !serviceUnavailable && (
+            {(error || setupError) && !serviceUnavailable && (
               <p className="onboarding-error" role="alert">
-                {error}
+                {error || setupError}
               </p>
             )}
           </div>

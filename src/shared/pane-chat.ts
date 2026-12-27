@@ -101,6 +101,8 @@ export interface PaneChatSnapshot {
   refusal: string | null;
   /** After the user interacts with a native picker, Chat must not append to a restored draft. */
   rewindInput?: number;
+  /** A CLI menu is open behind Chat. Chat can close it. */
+  menu?: boolean;
 }
 
 /** Reuse only the live tail the request named, never a browsed page. */
@@ -113,7 +115,7 @@ export function mergePaneChat(
     return { ...next, reuse: undefined, messages: prior.messages.slice(start, start + count).concat(next.messages) };
   }
   if (next.revision !== prior.revision) return next;
-  if (next.state === prior.state && next.identity === prior.identity && next.rewindInput === prior.rewindInput &&
+  if (next.state === prior.state && next.identity === prior.identity && next.rewindInput === prior.rewindInput && next.menu === prior.menu &&
       next.lastPromptHasImage === prior.lastPromptHasImage && next.refusal === prior.refusal &&
       next.turnStartedAt === prior.turnStartedAt && next.activity === prior.activity) return prior;
   return { ...next, messages: prior.messages, turns: prior.turns, earlier: prior.earlier };
@@ -126,4 +128,6 @@ export type PaneChatAction = PaneChatTarget & { identity: string } & (
   /** Confirm the latest Codex prompt in Chat, or open the CLI's native picker. */
   | { kind: "rewind"; revision: number }
   | { kind: "finish-rewind"; input: number }
+  /** Close the CLI menu that holds the prompt, without choosing anything. */
+  | { kind: "close-menu" }
 );

@@ -33,7 +33,7 @@
 
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
-import { delimiter } from "node:path";
+import { delimiter, win32 } from "node:path";
 import { withoutNpmRunScriptPath } from "./env-sanitize";
 
 const SHELL_TIMEOUT_MS = 3000;
@@ -48,10 +48,13 @@ const SENTINEL_END = "<<SPARK_PATH_END>>";
 let cachedPath: string | null = null;
 let inflight: Promise<string> | null = null;
 
+/**
+ * Reads PATH again, for a tool installed since. Launches keep the last good
+ * value until the new one is ready, and for good when the read fails.
+ */
 export async function refreshEnrichedPath(): Promise<string> {
   if (inflight) await inflight;
-  cachedPath = null;
-  return getEnrichedPath();
+  return inflight ??= startLookup();
 }
 
 /**
@@ -61,8 +64,11 @@ export async function refreshEnrichedPath(): Promise<string> {
  */
 export function getEnrichedPath(): Promise<string> {
   if (cachedPath !== null) return Promise.resolve(cachedPath);
-  if (inflight) return inflight;
-  inflight = computeEnrichedPath()
+  return inflight ??= startLookup();
+}
+
+function startLookup(): Promise<string> {
+  return computeEnrichedPath()
     .then((value) => {
       cachedPath = value;
       inflight = null;
@@ -73,11 +79,10 @@ export function getEnrichedPath(): Promise<string> {
       // only fires for a programmer error / unexpected throw. Cache the
       // process.env fallback so we don't keep retrying.
       console.error("[path-reconstruction] unexpected failure:", err);
-      cachedPath = process.env.PATH ?? process.env.Path ?? "";
+      cachedPath ??= process.env.PATH ?? process.env.Path ?? "";
       inflight = null;
       return cachedPath;
     });
-  return inflight;
 }
 
 /**
@@ -137,12 +142,13 @@ export function injectEnrichedPath(env: Record<string, string>): void {
 async function computeEnrichedPath(): Promise<string> {
   // A dev app started by `npm run dev` must not hand panes or binary lookups
   // the repository's node_modules/.bin (see env-sanitize.ts).
-  const fallback = withoutNpmRunScriptPath(process.env.PATH ?? process.env.Path ?? "", process.env);
+  const inherited = withoutNpmRunScriptPath(process.env.PATH ?? process.env.Path ?? "", process.env);
+  const fallback = cachedPath ?? inherited;
   try {
     if (process.platform === "win32") {
-      return await computeWindowsPath(fallback);
+      return await computeWindowsPath(inherited, fallback);
     }
-    return await computeUnixPath(fallback);
+    return await computeUnixPath(inherited, fallback);
   } catch (err) {
     console.error("[path-reconstruction] failed, using fallback:", err);
     return fallback;
@@ -153,7 +159,7 @@ async function computeEnrichedPath(): Promise<string> {
 // POSIX: source the user's login shell.
 // ---------------------------------------------------------------------------
 
-async function computeUnixPath(fallback: string): Promise<string> {
+async function computeUnixPath(inherited: string, fallback: string): Promise<string> {
   const shell = pickLoginShell();
   const output = await runShellCapture(shell);
   if (!output) return fallback;
@@ -167,7 +173,7 @@ async function computeUnixPath(fallback: string): Promise<string> {
   }
   const value = output.slice(start + SENTINEL_START.length, end).trim();
   if (!value) return fallback;
-  return mergePaths(value, fallback);
+  return mergePaths(value, inherited);
 }
 
 function pickLoginShell(): string {
@@ -243,7 +249,7 @@ function runShellCapture(shell: string): Promise<string | null> {
 // Windows: read the user + system Environment keys from the registry.
 // ---------------------------------------------------------------------------
 
-async function computeWindowsPath(fallback: string): Promise<string> {
+async function computeWindowsPath(inherited: string, fallback: string): Promise<string> {
   const [userPath, systemPath] = await Promise.all([
     readRegistryPath("HKCU", "Environment", "Path"),
     readRegistryPath(
@@ -257,7 +263,13 @@ async function computeWindowsPath(fallback: string): Promise<string> {
   // (system first, user appended) and keeps process-local PATH additions
   // (e.g. nvm-windows session shim, `npm config set prefix`) at the end so
   // they win on duplicate basenames thanks to mergePaths's dedupe.
-  return mergePaths(systemPath ?? "", userPath ?? "", fallback);
+  // A key that could not be read keeps its entries from the last good value.
+  return mergePaths(systemPath ?? "", userPath ?? "", systemPath && userPath ? inherited : fallback);
+}
+
+/** By full path: Windows looks for a bare name in the current folder first. */
+export function windowsRegExe(env: NodeJS.ProcessEnv = process.env): string {
+  return win32.join(env.SystemRoot?.trim() || "C:\\Windows", "System32", "reg.exe");
 }
 
 function readRegistryPath(
@@ -286,7 +298,7 @@ function readRegistryPath(
       : `HKLM\\${subkey}`;
     let child;
     try {
-      child = spawn("reg.exe", ["query", fullKey, "/v", name], {
+      child = spawn(windowsRegExe(), ["query", fullKey, "/v", name], {
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
       });

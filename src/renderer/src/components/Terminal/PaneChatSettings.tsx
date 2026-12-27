@@ -112,6 +112,8 @@ export function PaneChatSettings({ target, onTerminal, onBusy, onClose, onApply 
       </div>}
       {target.runtime === "pi" && choice && choice.id !== inventory.model &&
         <p>Reopen after switching to see this model’s thinking levels.</p>}
+      {target.runtime === "claude" && choice && (choice.id !== inventory.model || effort !== inventory.effort) &&
+        <p>Mid-conversation, the next reply can be slower and use more tokens while the new model rereads the history.</p>}
     </> : <p role="status">Reading available models…</p>}
     <div className="pane-model-actions">
       <button type="button" disabled={applying || !inventory && !error} onClick={onTerminal}>Open Terminal</button>

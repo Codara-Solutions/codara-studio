@@ -101,8 +101,13 @@ async function main() {
       ["codex", undefined, desktop.CODEX_LAUNCH_COMMAND],
       ["codex", sessionId, desktop.buildCodexResumeCommand(sessionId)],
       ["grok", undefined, desktop.GROK_LAUNCH_COMMAND],
+      ["grok", sessionId, desktop.buildGrokResumeCommand(sessionId)],
       ["pi", undefined, desktop.PI_LAUNCH_COMMAND],
+      ["pi", sessionId, desktop.buildPiResumeCommand(sessionId)],
+      ["omp", undefined, desktop.OMP_LAUNCH_COMMAND],
+      ["omp", sessionId, desktop.buildAgentResumeCommand({ runtime: "omp", sessionId })],
       ["antigravity", undefined, desktop.ANTIGRAVITY_LAUNCH_COMMAND],
+      ["antigravity", sessionId, desktop.buildAntigravityResumeCommand(sessionId)],
     ];
     for (const [profile, resume, expected] of pairs) {
       const actual = phone.remoteTerminalLaunchCommand(profile, resume);
@@ -115,6 +120,21 @@ async function main() {
     check(
       "a phone shell runs no command",
       phone.remoteTerminalLaunchCommand("shell") === undefined,
+    );
+    check(
+      "remoteTerminalLaunchCommand refuses shell resume, unsafe ids, and antigravity continue in depth",
+      [
+        ["shell", sessionId],
+        ["claude", "abc; rm -rf /"],
+        ["antigravity", "continue"],
+      ].every(([p, id]) => {
+        try {
+          phone.remoteTerminalLaunchCommand(p, id);
+          return false;
+        } catch {
+          return true;
+        }
+      }),
     );
     check(
       "Pi and Antigravity are labelled for the desktop tab title",
@@ -188,18 +208,33 @@ async function main() {
         reply,
       );
     }
-    const piResume = await create({ profile: "pi", resumeSessionId: "session-1" });
-    check(
-      "a Pi terminal cannot ask Studio to resume a session",
-      piResume?.error?.code === "invalid-params",
-      piResume,
-    );
-    const antigravityResume = await create({ profile: "antigravity", resumeSessionId: "session-1" });
-    check(
-      "an Antigravity terminal cannot ask Studio to resume a session",
-      antigravityResume?.error?.code === "invalid-params",
-      antigravityResume,
-    );
+    for (const profile of ["claude", "codex", "grok", "pi", "omp", "antigravity"]) {
+      const reply = await create({ profile, resumeSessionId: "session-1" });
+      check(
+        `terminal.create accepts resumeSessionId for ${profile}`,
+        reply?.ok === true &&
+          created.at(-1)?.profile === profile &&
+          created.at(-1)?.resumeSessionId === "session-1",
+        reply,
+      );
+      if (reply?.ok && reply.result?.terminalId) {
+        await call("terminal.close", { terminalId: reply.result.terminalId });
+      }
+    }
+    for (const params of [
+      { profile: "shell", resumeSessionId: "session-1" },
+      { resumeSessionId: "session-1" },
+      { profile: "antigravity", resumeSessionId: "continue" },
+      ...["", "../etc/passwd", "abc; rm -rf /", "-leading-dash", "a".repeat(129)].map((resumeSessionId) => ({ profile: "claude", resumeSessionId })),
+    ]) {
+      const before = created.length;
+      const reply = await create(params);
+      check(
+        `terminal.create refuses to resume ${JSON.stringify(params)}`,
+        reply?.error?.code === "invalid-params" && created.length === before,
+        reply,
+      );
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

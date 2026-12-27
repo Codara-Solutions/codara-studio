@@ -161,10 +161,18 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       expect(await fake((c) => c.tools.grok.version)).toBe("1.0.46");
       await expect(row("Pi")).toContainText("Updated from 1.7.0 to 1.7.1.");
       await expect(row("Antigravity")).toContainText("Updated from 1.5.0 to 1.5.1.");
+      // The install row reads the setup service: this computer's own Pi must not answer.
+      await electronApp.evaluate(({ ipcMain }) => {
+        ipcMain.removeHandler("onboarding:check");
+        ipcMain.handle("onboarding:check", () => ({ install: null, tools: [
+          { id: "pi", installed: false, version: null, installCommand: "test-installer pi", source: "Test source", help: "" },
+        ] }));
+      });
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await fake((c) => { delete c.tools.pi; });
       await section.getByRole("button", { name: "Check now" }).click();
-      await expect(row("Pi")).toContainText("Not installed.");
-      await expect(row("Pi").getByRole("button")).toHaveCount(0);
+      await expect(row("Pi")).toContainText("Not installed");
+      await expect(row("Pi").getByRole("button", { name: "Install Pi" })).toBeVisible();
       await capture(page, section, shots, theme, "5-waiting");
     } finally {
       await app?.close().catch(() => undefined);
