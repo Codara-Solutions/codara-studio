@@ -45,6 +45,7 @@ import type { TransferAction } from "@shared/session-transfer";
 import { antigravityCliDir } from "./antigravity-summaries";
 import type {
   IndexHandoffSource,
+  IndexSearchInput,
   IndexSearchResult,
   IndexSessionRecord,
   IndexStats,
@@ -740,21 +741,30 @@ async function folderExists(path: string | null, memo: Map<string, Promise<boole
   return known;
 }
 
+/** The folders a caller may search, in place of the ones the request's scope names. */
+export type SearchSessionsOptions = Pick<IndexSearchInput, "scopeKeys" | "includeUnboundAntigravity">;
+
 export async function searchSessions(
   raw: SessionSearchRequest,
   snippetTokens = RAIL_SNIPPET_TOKENS,
+  options?: SearchSessionsOptions,
 ): Promise<SessionSearchResult> {
   const t0 = Date.now();
   if (!preferences().enabled) return { hits: [], hasMore: false, tookMs: 0, status: sessionSearchStatus() };
   try {
-    return await searchIndex(raw, snippetTokens, t0);
+    return await searchIndex(raw, snippetTokens, t0, options);
   } catch (err) {
     setStatus({ phase: "error", error: messageOf(err) });
     return { hits: [], hasMore: false, tookMs: Date.now() - t0, status: sessionSearchStatus() };
   }
 }
 
-async function searchIndex(raw: SessionSearchRequest, snippetTokens: number, t0: number): Promise<SessionSearchResult> {
+async function searchIndex(
+  raw: SessionSearchRequest,
+  snippetTokens: number,
+  t0: number,
+  options?: SearchSessionsOptions,
+): Promise<SessionSearchResult> {
   const request = raw && typeof raw === "object" ? raw : ({} as SessionSearchRequest);
   const scope: SessionSearchScope =
     request.scope === "workspace" || request.scope === "project" ? request.scope : "all";
@@ -767,7 +777,8 @@ async function searchIndex(raw: SessionSearchRequest, snippetTokens: number, t0:
     input: {
       query: typeof request.query === "string" ? request.query.slice(0, 512) : "",
       agents: selectedAgents(request.agents),
-      scopeKeys: await scopeKeysFor(scope, cwd),
+      scopeKeys: options ? options.scopeKeys : await scopeKeysFor(scope, cwd),
+      includeUnboundAntigravity: options?.includeUnboundAntigravity,
       limit,
       offset,
       now: Date.now(),
@@ -793,6 +804,15 @@ async function sessionRecord(key: unknown): Promise<IndexSessionRecord | null> {
   if (typeof key !== "string" || key.length > 300 || !preferences().enabled) return null;
   await ensureOpen();
   return call<IndexSessionRecord | null>({ type: "session", key });
+}
+
+/** The folder an indexed session ran in; null for an unknown session, or a kept copy, which cannot be resumed. */
+export async function lookupIndexedSession(
+  agent: SessionSearchAgent,
+  sessionId: string,
+): Promise<{ cwd: string | null } | null> {
+  const record = await sessionRecord(`${agent}:${sessionId}`).catch(() => null);
+  return record?.transcriptPath ? { cwd: record.cwd } : null;
 }
 
 /** The transcript file, only when it sits inside a folder the index reads. */

@@ -67,16 +67,24 @@ import {
 import type { RemoteWorkerTerminalControlStore } from "./worker-terminal-controls";
 import { MAX_REMOTE_TERMINALS_PER_DEVICE } from "./terminal-leases";
 import {
+  isRemotelyResumable,
   isRemoteTerminalProfile,
   type RemoteTerminalProfile,
 } from "./terminal-profiles";
 import {
   isValidRemotePreviewInteractAction,
+  MAX_REMOTE_PREVIEW_URL_BYTES,
+  sanitizeRemotePreviewUrl,
   type RemotePreviewInteractAction,
   type RemotePreviewScreenshot,
   type RemotePreviewTab,
   type RemotePreviewViewportMode,
 } from "./preview-policy";
+import {
+  parseRemoteSessionSearchParams,
+  type RemoteSessionSearchRequest,
+  type RemoteSessionSearchResult,
+} from "./session-search-remote";
 
 export { isRemoteTerminalProfile };
 export type {
@@ -103,6 +111,27 @@ export interface DeviceInfo {
   version: string;
 }
 
+export interface RemoteWorkspaceWorktreeInfo {
+  branch: string;
+  baseBranch?: string;
+  createdAt?: string;
+  createdBy?: { kind: "user" | "agent"; client?: string; fromWorkspaceName?: string };
+  merged?: boolean;
+}
+
+export interface RemoteWorkspacePullRequestInfo {
+  number: number;
+  phase: "open" | "draft" | "merged" | "closed";
+  checks: "none" | "pending" | "passing" | "failing";
+}
+
+export interface RemoteWorkspaceAgentStatus {
+  state: "needs-you" | "working" | "done" | "idle";
+  label?: string;
+  since?: number;
+  note?: string;
+}
+
 export interface RemoteWorkspaceInfo {
   id: string;
   name: string;
@@ -116,6 +145,10 @@ export interface RemoteWorkspaceInfo {
   branch?: string;
   sessionCount?: number;
   lastActiveAt?: number;
+  parentWorkspaceId?: string;
+  worktree?: RemoteWorkspaceWorktreeInfo;
+  pullRequest?: RemoteWorkspacePullRequestInfo;
+  agentStatus?: RemoteWorkspaceAgentStatus;
 }
 
 export interface RemoteFleetWorkspaceOverview {
@@ -1534,6 +1567,8 @@ export interface RemoteRpcServices {
     input: RemoteImageUploadRequest,
   ): Promise<RemoteImageUploadHandle>;
   listPreviewTabs?(workspaceId: string): Promise<RemotePreviewTab[]>;
+  openPreviewTab?(input: { workspaceId: string; url: string }): Promise<RemotePreviewTab>;
+  closePreviewTab?(input: { workspaceId: string; tabId: string }): Promise<{ closed: true }>;
   capturePreviewScreenshot?(input: {
     workspaceId: string;
     tabId: string;
@@ -1546,6 +1581,10 @@ export interface RemoteRpcServices {
   // Spends one browser preview action from the authenticated phone's budget;
   // false when it is empty. Keyed by the Noise peer key in RemoteAccessService.
   allowPreviewAction?(): boolean;
+  searchSessions?(input: RemoteSessionSearchRequest): Promise<RemoteSessionSearchResult>;
+  // Spends one session search from the authenticated phone's budget;
+  // false when it is empty. Keyed by the Noise peer key in RemoteAccessService.
+  allowSessionSearch?(): boolean;
   attachWorkerTerminal?(
     request: RemoteWorkerTerminalOpenRequest,
   ): Promise<RemoteTerminalHandle>;
@@ -4456,6 +4495,32 @@ export class RpcSession {
             this.reply(id, {});
           });
           return;
+        case "terminal.closeDesktop": {
+          const shared = this.services.studioTerminalLeases;
+          if (!shared?.closeDesktop) {
+            this.replyError(id, "unknown-method", "Closing Studio terminals is not available.");
+            return;
+          }
+          if (
+            !isPlainRecord(params) ||
+            !hasExactlyKeys(params, ["terminalId", "attachmentId"], ["force"]) ||
+            !isBoundedString(params.terminalId, 128) ||
+            !isBoundedString(params.attachmentId, 128) ||
+            (params.force !== undefined && typeof params.force !== "boolean")
+          ) {
+            this.replyError(id, "invalid-params", "terminal.closeDesktop needs terminalId and attachmentId.");
+            return;
+          }
+          const result = await shared.closeDesktop(
+            params.terminalId,
+            this.terminalLeaseSubscriberId,
+            params.attachmentId,
+            params.force === true,
+          );
+          if (result.closed) this.leasedTerminalAttachments.delete(params.terminalId);
+          this.reply(id, result);
+          return;
+        }
         case "preview.list": {
           if (!this.services.listPreviewTabs) {
             this.replyError(
@@ -4630,6 +4695,84 @@ export class RpcSession {
               err,
               "Could not interact with the browser preview.",
             );
+          }
+          return;
+        }
+        case "preview.open": {
+          if (!this.services.openPreviewTab) {
+            this.replyError(id, "unknown-method", "Browser preview is not available.");
+            return;
+          }
+          if (
+            !isPlainRecord(params) ||
+            !hasExactlyKeys(params, ["workspaceId", "url"]) ||
+            !isBoundedString(params.workspaceId, 256) ||
+            !isBoundedString(params.url, MAX_REMOTE_PREVIEW_URL_BYTES)
+          ) {
+            this.replyError(id, "invalid-params", "preview.open needs workspaceId and url.");
+            return;
+          }
+          const sanitizedUrl = sanitizeRemotePreviewUrl(params.url);
+          if (!sanitizedUrl) {
+            this.replyError(id, "invalid-params", "Only http and https browser preview URLs can be opened remotely.");
+            return;
+          }
+          if (this.services.allowPreviewAction && !this.services.allowPreviewAction()) {
+            this.replyError(id, "rate-limited", "Browser preview requests are arriving too quickly. Try again shortly.");
+            return;
+          }
+          try {
+            this.reply(id, await this.services.openPreviewTab({ workspaceId: params.workspaceId, url: sanitizedUrl }));
+          } catch (err) {
+            this.replyPreviewError(id, err, "Could not open the browser preview tab.");
+          }
+          return;
+        }
+        case "preview.close": {
+          if (!this.services.closePreviewTab) {
+            this.replyError(id, "unknown-method", "Browser preview is not available.");
+            return;
+          }
+          if (
+            !isPlainRecord(params) ||
+            !hasExactlyKeys(params, ["workspaceId", "tabId"]) ||
+            !isBoundedString(params.workspaceId, 256) ||
+            !isBoundedString(params.tabId, 128)
+          ) {
+            this.replyError(id, "invalid-params", "preview.close needs workspaceId and tabId.");
+            return;
+          }
+          if (this.services.allowPreviewAction && !this.services.allowPreviewAction()) {
+            this.replyError(id, "rate-limited", "Browser preview requests are arriving too quickly. Try again shortly.");
+            return;
+          }
+          try {
+            this.reply(id, await this.services.closePreviewTab({ workspaceId: params.workspaceId, tabId: params.tabId }));
+          } catch (err) {
+            this.replyPreviewError(id, err, "Could not close the browser preview tab.");
+          }
+          return;
+        }
+        case "sessions.search": {
+          if (!this.services.searchSessions) {
+            this.replyError(id, "unknown-method", "Session search is not available.");
+            return;
+          }
+          const parsed = parseRemoteSessionSearchParams(params ?? {});
+          if (!parsed) {
+            this.replyError(id, "invalid-params", "sessions.search received invalid query or filter parameters.");
+            return;
+          }
+          if (this.services.allowSessionSearch && !this.services.allowSessionSearch()) {
+            this.replyError(id, "rate-limited", "Session search requests are arriving too quickly. Try again shortly.");
+            return;
+          }
+          try {
+            this.reply(id, await this.services.searchSessions(parsed));
+          } catch (err) {
+            // An index error can quote a local path; only messages written for the phone reach it.
+            const safe = err instanceof Error && /^Unknown workspace:/.test(err.message);
+            this.replyPreviewError(id, safe ? err : null, "Could not search sessions.");
           }
           return;
         }
@@ -5305,14 +5448,12 @@ export class RpcSession {
     }
     if (
       p.resumeSessionId !== undefined &&
-      (typeof p.resumeSessionId !== "string" ||
-        !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(p.resumeSessionId) ||
-        (p.profile !== "claude" && p.profile !== "codex"))
+      !isRemotelyResumable(p.profile, p.resumeSessionId)
     ) {
       this.replyError(
         id,
         "invalid-params",
-        "terminal.create resumeSessionId requires a Claude or Codex profile.",
+        "terminal.create resumeSessionId requires an agent profile and a valid session id.",
       );
       return;
     }
