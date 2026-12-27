@@ -1,0 +1,330 @@
+import type { AgentSessionRuntime } from "./agent-sessions";
+import type { ChatVisual } from "./chat-visuals";
+
+/**
+ * The contract between the chat engine (src/main/chat-engine), its drivers and
+ * the Chat UI. A driver turns one agent's protocol into these items and
+ * events; nothing agent-specific crosses this line.
+ */
+
+export type ChatEngineRuntime = AgentSessionRuntime;
+
+/** Studio's id for one open chat. The agent's own id is `nativeSessionId`. */
+export type ChatEngineId = string;
+
+/** What the running agent can really do. The UI hides whatever is false. */
+export interface ChatCapabilities {
+  images: boolean;
+  files: boolean;
+  /** Add a message to the turn that is already running. */
+  steer: boolean;
+  fork: boolean;
+  rewind: boolean;
+  compact: boolean;
+  fastMode: boolean;
+  modelChange: boolean;
+  effortChange: boolean;
+  permissionModes: ChatPermissionMode[];
+  mcpApps: boolean;
+}
+
+export const NO_CHAT_CAPABILITIES: ChatCapabilities = {
+  images: false, files: false, steer: false, fork: false, rewind: false, compact: false,
+  fastMode: false, modelChange: false, effortChange: false, permissionModes: [], mcpApps: false,
+};
+
+export interface ChatPermissionMode {
+  id: string;
+  label: string;
+  description?: string;
+  /** The agent stops asking before it acts. The UI marks it plainly. */
+  dangerous?: boolean;
+}
+
+export interface ChatModel {
+  id: string;
+  label: string;
+  description?: string;
+  efforts: { id: string; label: string }[];
+  defaultEffort?: string;
+  fastMode?: boolean;
+  images?: boolean;
+  isDefault?: boolean;
+}
+
+export interface ChatSettings {
+  model?: string;
+  effort?: string;
+  fastMode?: boolean;
+  permissionMode?: string;
+}
+
+export interface ChatImage {
+  id: string;
+  name: string;
+  mime: string;
+  /** Present when the picture can be shown. A resumed history may lack it. */
+  url?: string;
+}
+
+/** What the composer sends. Bytes cross IPC once and are never logged. */
+export interface ChatInput {
+  text: string;
+  images?: { name: string; mime: string; bytes: Uint8Array }[];
+  /** Absolute paths the user attached or mentioned. */
+  files?: string[];
+  skill?: { name: string; path?: string };
+}
+
+/** `uncertain`: the agent may or may not have it. Never resent by itself. */
+export type ChatDelivery = "sending" | "accepted" | "uncertain" | "failed";
+
+export type ChatStatus = "running" | "done" | "error" | "declined" | "stopped";
+
+export interface ChatFileChange {
+  path: string;
+  kind: "add" | "update" | "delete" | "move";
+  movedTo?: string;
+  /** Unified diff. */
+  diff?: string;
+  added?: number;
+  removed?: number;
+}
+
+export interface ChatLimit {
+  /** For example "5-hour limit". */
+  label: string;
+  resetsAt?: number;
+}
+
+interface ItemBase {
+  id: string;
+  turnId: string | null;
+  at: number;
+  /** Set for work done by a subagent; names that subagent's item. */
+  parentId?: string;
+}
+
+export type ChatItem = ItemBase & (
+  | { type: "user"; text: string; images?: ChatImage[]; files?: string[]; delivery: ChatDelivery; clientId?: string; steered?: boolean }
+  | { type: "assistant"; text: string; streaming: boolean }
+  | { type: "reasoning"; text: string; streaming: boolean }
+  | {
+      type: "tool";
+      kind: "command" | "read" | "edit" | "search" | "web" | "mcp" | "subagent" | "tool";
+      title: string;
+      detail?: string;
+      output?: string;
+      status: ChatStatus;
+      exitCode?: number;
+      endedAt?: number;
+      changes?: ChatFileChange[];
+      /** For `mcp`: which server and tool, so an MCP App can be matched. */
+      mcp?: { server: string; tool: string; arguments?: unknown; result?: unknown; resourceUri?: string };
+      background?: boolean;
+    }
+  | { type: "todo"; steps: { text: string; status: "pending" | "running" | "done" }[] }
+  | { type: "plan"; text: string; streaming: boolean; state: "proposed" | "accepted" | "rejected" }
+  | { type: "visual"; visual: ChatVisual }
+  | { type: "compact"; status: "running" | "done" | "error" }
+  | { type: "notice"; level: "info" | "warning" | "error"; text: string; limit?: ChatLimit; canRetry?: boolean }
+);
+
+export type ChatItemType = ChatItem["type"];
+
+export interface ChatQuestion {
+  id: string;
+  header?: string;
+  text: string;
+  options: { id: string; label: string; description?: string }[];
+  multiple: boolean;
+  allowOther: boolean;
+  secret?: boolean;
+}
+
+/** Something the agent waits for. Always answerable, always declinable. */
+export type ChatRequest = {
+  id: string;
+  turnId: string | null;
+  itemId?: string;
+  at: number;
+} & (
+  | {
+      type: "approval";
+      kind: "command" | "edit" | "permission" | "tool";
+      title: string;
+      detail?: string;
+      reason?: string;
+      cwd?: string;
+      changes?: ChatFileChange[];
+      /** Exactly the choices this agent offered, in its order. */
+      options: { id: string; label: string; role: "allow" | "allow-always" | "deny" | "stop" }[];
+    }
+  | { type: "question"; questions: ChatQuestion[] }
+  | { type: "plan"; text: string; options: { id: string; label: string; role: "allow" | "deny" }[] }
+  /** An MCP server's form or link. `schema` is its JSON Schema, unmodified. */
+  | { type: "elicitation"; server: string; message: string; schema?: unknown; url?: string }
+);
+
+export type ChatResponse =
+  | { type: "approval"; optionId: string; message?: string }
+  | { type: "question"; answers: Record<string, string[]> }
+  | { type: "plan"; optionId: string; message?: string }
+  | { type: "elicitation"; action: "accept" | "decline" | "cancel"; content?: unknown };
+
+/**
+ * starting: process launching. idle: takes a message. working: turn running.
+ * waiting: blocked on a ChatRequest. closing: letting go of the session.
+ * closed: the process has exited and another owner may open the session.
+ */
+export type ChatEngineState = "starting" | "idle" | "working" | "waiting" | "closing" | "closed" | "failed";
+
+export interface ChatUsage {
+  contextTokens?: number;
+  contextWindow?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  limits?: { label: string; usedPercent: number; resetsAt?: number }[];
+}
+
+export interface ChatQueued { id: string; text: string; imageCount: number; at: number }
+
+export interface ChatSnapshot {
+  id: ChatEngineId;
+  runtime: ChatEngineRuntime;
+  paneId: string | null;
+  cwd: string;
+  nativeSessionId: string | null;
+  title: string | null;
+  state: ChatEngineState;
+  /** Why the state is `failed`, in words the user can act on. */
+  error?: string;
+  turnId: string | null;
+  turnStartedAt?: number;
+  capabilities: ChatCapabilities;
+  settings: ChatSettings;
+  models: ChatModel[];
+  usage: ChatUsage;
+  items: ChatItem[];
+  requests: ChatRequest[];
+  queue: ChatQueued[];
+  /** True when older items exist before items[0]. */
+  earlier: boolean;
+  /** Increases by one per event. A gap means: fetch the snapshot again. */
+  seq: number;
+}
+
+export type ChatEvent =
+  | { type: "item"; item: ChatItem }
+  /** Append to `text` (assistant, reasoning, plan) or `output` (tool). */
+  | { type: "delta"; itemId: string; text: string }
+  | { type: "remove-items"; ids: string[] }
+  | { type: "request"; request: ChatRequest }
+  | { type: "request-closed"; id: string }
+  | { type: "turn-started"; turnId: string; at: number }
+  | { type: "turn-ended"; turnId: string; status: "done" | "error" | "stopped" }
+  | { type: "patch"; patch: Partial<Pick<ChatSnapshot,
+      "state" | "error" | "nativeSessionId" | "title" | "capabilities" | "settings" | "models" | "usage" | "queue" | "earlier">> };
+
+export interface ChatEventEnvelope { id: ChatEngineId; seq: number; event: ChatEvent }
+
+export interface ChatOpenRequest {
+  runtime: ChatEngineRuntime;
+  cwd: string;
+  paneId: string | null;
+  workspaceId?: string;
+  /** Resume this agent session. Omit for a new one. */
+  nativeSessionId?: string;
+  settings?: ChatSettings;
+  /** The Studio account the pane belongs to; the existing profile ids. */
+  accountProfileId?: string;
+}
+
+/** Every call resolves; `error` is text for the user. */
+export type ChatResult<T = undefined> = { ok: true; value: T } | { ok: false; error: string };
+
+/** What the resumed CLI needs, once the chat process is confirmed gone. */
+export interface ChatHandoff {
+  runtime: ChatEngineRuntime;
+  nativeSessionId: string | null;
+  cwd: string;
+  settings: ChatSettings;
+  accountProfileId?: string;
+}
+
+/** window.spark.chatEngine */
+export interface ChatEngineApi {
+  open(request: ChatOpenRequest): Promise<ChatResult<ChatSnapshot>>;
+  snapshot(id: ChatEngineId): Promise<ChatSnapshot | null>;
+  /** The open chat of a pane, after a renderer reload. */
+  forPane(paneId: string): Promise<ChatSnapshot | null>;
+  earlier(id: ChatEngineId, beforeItemId: string): Promise<ChatResult<{ items: ChatItem[]; earlier: boolean }>>;
+  /** While working: steers when `steer` is set and supported, else queues. */
+  send(id: ChatEngineId, input: ChatInput, options?: { clientId?: string; steer?: boolean }): Promise<ChatResult<{ delivery: "accepted" | "queued" | "uncertain" }>>;
+  /** Removes a queued message and returns it to the composer. */
+  unqueue(id: ChatEngineId, queuedId: string): Promise<ChatResult<ChatInput>>;
+  stop(id: ChatEngineId): Promise<ChatResult>;
+  respond(id: ChatEngineId, requestId: string, response: ChatResponse): Promise<ChatResult>;
+  configure(id: ChatEngineId, settings: ChatSettings): Promise<ChatResult>;
+  compact(id: ChatEngineId): Promise<ChatResult>;
+  /** Drops this user message and everything after it. */
+  rewind(id: ChatEngineId, itemId: string): Promise<ChatResult<ChatInput>>;
+  fork(id: ChatEngineId, itemId?: string): Promise<ChatResult<{ nativeSessionId: string }>>;
+  /** Refuses with an error while a turn runs unless `force`. */
+  close(id: ChatEngineId, options?: { force?: boolean }): Promise<ChatResult<ChatHandoff>>;
+  onEvent(listener: (envelope: ChatEventEnvelope) => void): () => void;
+}
+
+const DELTA_FIELD = { assistant: "text", reasoning: "text", plan: "text", tool: "output" } as const;
+
+// From the end: nearly every event names one of the newest items.
+function indexOfItem(items: ChatItem[], id: string): number {
+  let index = items.length - 1;
+  while (index >= 0 && items[index].id !== id) index--;
+  return index;
+}
+
+function replaceItem(items: ChatItem[], index: number, item: ChatItem): ChatItem[] {
+  const next = items.slice();
+  next[index] = item;
+  return next;
+}
+
+/** Shared by main and the renderer, so both hold the same state. */
+export function applyChatEvent(snapshot: ChatSnapshot, envelope: ChatEventEnvelope): ChatSnapshot {
+  const { event, seq } = envelope;
+  const next = { ...snapshot, seq };
+  switch (event.type) {
+    case "item": {
+      const index = indexOfItem(snapshot.items, event.item.id);
+      next.items = index < 0 ? [...snapshot.items, event.item] : replaceItem(snapshot.items, index, event.item);
+      return next;
+    }
+    case "delta": {
+      const index = indexOfItem(snapshot.items, event.itemId);
+      const item = snapshot.items[index];
+      const field = item && DELTA_FIELD[item.type as keyof typeof DELTA_FIELD];
+      if (!item || !field) return next;
+      const prior = (item as unknown as Record<string, string | undefined>)[field] ?? "";
+      next.items = replaceItem(snapshot.items, index, { ...item, [field]: prior + event.text } as ChatItem);
+      return next;
+    }
+    case "remove-items": {
+      const gone = new Set(event.ids);
+      next.items = snapshot.items.filter(item => !gone.has(item.id));
+      return next;
+    }
+    case "request":
+      next.requests = [...snapshot.requests.filter(request => request.id !== event.request.id), event.request];
+      return next;
+    case "request-closed":
+      next.requests = snapshot.requests.filter(request => request.id !== event.id);
+      return next;
+    case "turn-started":
+      return { ...next, turnId: event.turnId, turnStartedAt: event.at };
+    case "turn-ended":
+      return event.turnId === snapshot.turnId ? { ...next, turnId: null, turnStartedAt: undefined } : next;
+    case "patch":
+      return { ...next, ...event.patch };
+  }
+}
