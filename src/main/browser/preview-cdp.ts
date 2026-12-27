@@ -18,6 +18,7 @@
 import type { WebContents } from "electron";
 
 import { onTrustedPreviewGuestAttached } from "../main-window-trust";
+import { sendCdpCommand } from "./cdp-crash-guard";
 import { CdpSession, type CdpTransport, type RingBuffer } from "./cdp-session";
 import { startPageActivity } from "./page-activity";
 import { startConsoleRecorder } from "./recorders/console";
@@ -42,7 +43,7 @@ export function electronCdpTransport(wc: WebContents): CdpTransport {
     detach() {
       if (!wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach();
     },
-    send: (method, params) => wc.debugger.sendCommand(method, params),
+    send: (method, params) => sendCdpCommand(wc, method, params),
     onEvent(listener) {
       const handler = (_event: unknown, method: string, params: Record<string, unknown>) => listener(method, params ?? {});
       wc.debugger.on("message", handler);

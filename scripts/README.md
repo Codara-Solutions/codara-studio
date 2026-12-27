@@ -481,6 +481,8 @@ loop is interrupted and the session lives on; a timeout keeps the bindings;
 late calls are refused), the session lifecycle (reset, isolation, the
 dead-owner and idle sweep, six images per call) and Playwright-style locators
 driving a login form, a table and a settings form on a real Chromium page.
+`test-cdp-crashed-page` checks in Electron that resizing a tab whose page
+crashed fails with a message instead of closing the app.
 `test-browser-cdp-access` checks the DevTools allowlist
 (`src/main/browser/cdp-policy.ts`: what reaches past the tab or the machine
 is refused, navigation stays on http and https) and drives `tab.cdp` and
