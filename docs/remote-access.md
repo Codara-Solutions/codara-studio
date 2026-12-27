@@ -120,7 +120,9 @@ encrypted stream, and `production.ts` binds it to the app's live services.
   busy agent; send `force: true` once the user confirms.
 - `preview.open` and `preview.close` share the preview budget per device;
   `sessions.search` has its own. A search hit marked `kept` can be found but
-  not resumed: the agent deleted its transcript.
+  not resumed: the agent deleted its transcript. If a hit includes
+  `relativeCwd`, pass it as `cwd` to `terminal.create` with that workspace.
+  The desktop checks the folder again before launching the agent.
 - Mutations carry idempotency keys recorded in a ledger
   (`mutation-ledger.ts`), so a retry over a flaky link never applies twice.
 - Notifications reach the phone through `phone-notify.ts`, which bridges the

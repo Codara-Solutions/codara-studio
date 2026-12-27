@@ -51,6 +51,8 @@ export interface RemoteSessionSearchHit extends Pick<SessionSearchHit,
   workspaceId?: string;
   workspaceName?: string;
   cwdLabel?: string;
+  /** Pass back as terminal.create cwd for agents that resume by folder. */
+  relativeCwd?: string;
   /** The agent deleted this session's transcript: it can be found, not resumed. */
   kept?: true;
   model?: string;
@@ -197,8 +199,18 @@ export function projectRemoteSessionSearchResult(
   for (const hit of raw.hits) {
     if (!isRemotelyResumable(hit.agent, hit.sessionId)) continue;
     const cwdKey = isLocalPath(hit.cwd) ? sessionCwdKey(hit.cwd, platform) : null;
-    const workspace = cwdKey ? folders.find(([rootKey]) => isSameOrUnderCwdKey(cwdKey, rootKey))?.[1] : undefined;
+    const match = cwdKey ? folders.find(([rootKey]) => isSameOrUnderCwdKey(cwdKey, rootKey)) : undefined;
+    const workspace = match?.[1];
     if (!workspace && !(hit.agent === "antigravity" && !hit.cwd)) continue;
+    // The lookup key folds case on Windows. Keep the original segment names
+    // for the launch and never put the machine's absolute path on the wire.
+    let relativeCwd: string | undefined;
+    if (match && hit.cwd && cwdKey !== match[0]) {
+      const parts = hit.cwd.replace(/[\\/]+$/, "").split(/[\\/]/).slice(match[0].split("/").length);
+      if (parts.some((part) => !part || part === "." || part === ".." || /[:\x00-\x1f]/.test(part))) continue;
+      relativeCwd = parts.join("/");
+      if (!relativeCwd || relativeCwd.length > 4096) continue;
+    }
 
     const title = cleanText(hit.title, SESSION_SEARCH_MAX_TITLE_CHARS) ?? "Untitled session";
     const originalTitle = cleanText(hit.originalTitle, SESSION_SEARCH_MAX_TITLE_CHARS);
@@ -216,6 +228,7 @@ export function projectRemoteSessionSearchResult(
       workspaceId: workspace?.id,
       workspaceName: cleanText(workspace?.name, SESSION_SEARCH_MAX_CWD_LABEL_CHARS),
       cwdLabel: safeCwdBasename(hit.cwd),
+      relativeCwd,
       cwdExists: hit.cwdExists,
       kept: hit.kept ? true : undefined,
       model: cleanText(hit.model, SESSION_SEARCH_MAX_MODEL_CHARS),
