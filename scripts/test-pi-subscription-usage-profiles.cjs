@@ -223,6 +223,7 @@ async function main() {
   let rateLimitAnthropic = false;
   let retryAfter = "300";
   let offline = false;
+  let serverError = false;
   let anthropicFiveHour = { utilization: 12, resets_at: "2026-08-01T00:00:00.000Z" };
   const realDateNow = Date.now;
   let syntheticNow = realDateNow();
@@ -233,6 +234,7 @@ async function main() {
       anthropicFetches += 1;
       anthropicHeaders = options.headers;
       if (offline) throw new TypeError("fetch failed");
+      if (serverError) return new Response("", { status: 503 });
       if (rateLimitAnthropic) {
         return new Response('{"error":{"type":"rate_limit_error"}}', {
           status: 429,
@@ -412,6 +414,16 @@ async function main() {
       recovered.profiles.find((entry) => entry.profileId === profiles[3].id).status === "ok",
     `anthropicFetches=${anthropicFetches}`,
   );
+  serverError = true;
+  await usage.inspectPiSubscriptionUsage(true);
+  serverError = false;
+  const fetchesUnavailable = anthropicFetches;
+  syntheticNow += 59_000;
+  await usage.inspectPiSubscriptionUsage(false);
+  check("a Claude server error is kept for a minute", anthropicFetches === fetchesUnavailable);
+  syntheticNow += 2_000;
+  await usage.inspectPiSubscriptionUsage(false);
+  check("a Claude server error is not kept for the whole Claude TTL", anthropicFetches === fetchesUnavailable + 1);
   usage.invalidatePiSubscriptionUsageCache();
   rateLimitAnthropic = true;
   retryAfter = "60";

@@ -521,14 +521,15 @@ account and the credit.
 - Every provider someone is signed in to has a meter, from the moment the
   account list is known. Without a number a word takes its place: "…" before
   the first read, "retrying" after a failed one, "reconnect" for an expired
-  sign-in (the only one in warn), "connect" for a login Studio cannot read
+  or signed-out active account (the only one in warn), "connect" for a login Studio cannot read
   (the CLI's own), "n/a" for a provider that publishes no limits (Grok). Its
   panel says why and holds the one action: Try again, Connect.
 - A solid empty track is a real 0%. A dashed line means there is no reading.
 - A failed check keeps the last good number, dimmed and without its forecast,
   until its window resets; the tooltip and the panel say when it was read and
   why the check failed. Banked resets are never offered from an old reading.
-  A failed read is tried again after 12s, 30s, then every minute.
+  A failed read is tried again after 12s, 30s, then every minute
+  (Antigravity: every minute).
 - Nothing shows for a provider nobody is signed in to, an own login the user
   dismissed in Accounts, or an API key, which has no plan limits.
 - A hairline draws the limit that runs out first, else the one forecast to

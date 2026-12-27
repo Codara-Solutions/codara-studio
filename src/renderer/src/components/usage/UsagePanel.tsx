@@ -406,7 +406,12 @@ function ResetBlock({
 /** A provider with nothing to draw, as one line: what it says, and Connect
  * when signing in is what would make limits appear, or Try again after a
  * failed check. */
-function ProviderLine({ entry, onConnect, onRetry }: { entry: RosterProvider; onConnect: () => void; onRetry: () => void }) {
+function ProviderLine({ entry, loading, onConnect, onRetry }: {
+  entry: RosterProvider;
+  loading: boolean;
+  onConnect: () => void;
+  onRetry: () => void;
+}) {
   const status = entry.status ?? "No limits reported";
   const reading = entry.usage?.status;
   const connect =
@@ -426,7 +431,7 @@ function ProviderLine({ entry, onConnect, onRetry }: { entry: RosterProvider; on
         <button type="button" className="usage-line__act" onClick={onConnect}>
           Connect
         </button>
-      ) : reading === "error" ? (
+      ) : reading === "error" || (!reading && !loading) ? (
         <button type="button" className="usage-line__act" onClick={onRetry}>
           Try again
         </button>
@@ -440,7 +445,7 @@ export interface UsagePanelProps extends ReturnType<typeof useResetRequests> {
   anchor: DOMRect;
   openFrom: MeterProvider;
   usage: PiUsageOverview | null;
-  antigravity: { email?: string; limits: GlanceLimit[] } | null;
+  antigravity: { email?: string; limits: GlanceLimit[]; staleSince?: number } | null;
   usageLoading: boolean;
   accounts: PiSubscriptionOverview | null;
   cli: NativeCliAccountsInspection | null;
@@ -557,7 +562,7 @@ function ProviderPanel({
   // in the panel instead of dropping it to the document.
   useEffect(() => {
     if (document.activeElement === document.body) panelRef.current?.focus({ preventScroll: true });
-  }, [roster]);
+  }, [roster, antigravity]);
 
   const closeMenu = useCallback((provider: PiSubscriptionProvider | null) => {
     setMenu(null);
@@ -803,16 +808,28 @@ function ProviderPanel({
           limits={antigravity.limits}
           nowMs={nowMs}
           forecastOn={false}
-        />
+        >
+          {antigravity.staleSince !== undefined ? (
+            <div className="usage-stale">
+              <span>Read at {formatClock(antigravity.staleSince, nowMs)}. Could not check the limits.</span>
+              <button type="button" className="usage-line__act" onClick={onRetry}>
+                Try again
+              </button>
+            </div>
+          ) : null}
+        </ProviderSection>
       ) : antigravity ? (
-        <div className="usage-line" data-provider="antigravity" role="status">
+        <div className="usage-line" data-provider="antigravity">
           <span className="usage-line__mark" aria-hidden><AntigravityMark size={12} /></span>
-          <span className="usage-line__text">Antigravity: limits unavailable</span>
+          <span className="usage-line__text" role="status">Antigravity: limits unavailable</span>
+          <button type="button" className="usage-line__act" onClick={onRetry}>
+            Try again
+          </button>
         </div>
       ) : null}
       {roster.filter((entry) => entry.windows.length === 0).map((entry) => (
         <React.Fragment key={entry.provider}>
-          <ProviderLine entry={entry} onConnect={openAccounts} onRetry={onRetry} />
+          <ProviderLine entry={entry} loading={usageLoading} onConnect={openAccounts} onRetry={onRetry} />
           {entry.provider === "openai-codex" && resetMessage ? (
             <div className="usage-line__result">
               <ResetStatus message={resetMessage} />

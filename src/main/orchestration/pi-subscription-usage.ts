@@ -793,7 +793,9 @@ async function anthropicUsage(
         `Claude temporarily throttled usage checks. The account is still connected; retry in ${formatDuration(Math.ceil(waitMs / 1000))}.`,
       );
     }
-    return profileProblem(profile, checkedAt, "error", `Claude usage check failed (HTTP ${result.status}).`);
+    const problem = profileProblem(profile, checkedAt, "error", `Claude usage check failed (HTTP ${result.status}).`);
+    if (result.status >= 500) shortLivedProblems.set(problem, DEFAULT_CACHE_TTL_MS);
+    return problem;
   }
   anthropicBackoffUntil.delete(profile.id);
   // Per-model weekly caps (Fable, Sonnet, …) arrive in a `limits[]` array
@@ -1025,12 +1027,13 @@ async function profileUsage(
           ? `${providerLabel} usage could not be reached (network). The account is still connected; retry when online.`
           : `${providerLabel} usage could not be checked. Retry, then reconnect this account if it persists.`;
     const problem = profileProblem(profile, checkedAt, "error", message);
-    unansweredChecks.add(problem);
+    shortLivedProblems.set(problem, UNANSWERED_CACHE_TTL_MS);
     return problem;
   }
 }
 
-const unansweredChecks = new WeakSet<PiUsageProfile>();
+/** Failures that say nothing about the quota, and how long each is kept. */
+const shortLivedProblems = new WeakMap<PiUsageProfile, number>();
 
 const profileCache = new Map<string, { at: number; usage: PiUsageProfile }>();
 const profileInflight = new Map<string, Promise<PiUsageProfile>>();
@@ -1061,7 +1064,7 @@ function cacheEntryFresh(
   entry: { at: number; usage: PiUsageProfile },
 ): boolean {
   const now = Date.now();
-  const ttl = unansweredChecks.has(entry.usage) ? UNANSWERED_CACHE_TTL_MS : profileCacheTtlMs(provider);
+  const ttl = shortLivedProblems.get(entry.usage) ?? profileCacheTtlMs(provider);
   // A throttled answer has served its purpose once the wait it named is over.
   const retryAt = entry.usage.status === "error" ? anthropicBackoffUntil.get(entry.usage.profileId) : undefined;
   if (retryAt !== undefined && retryAt <= now) return false;

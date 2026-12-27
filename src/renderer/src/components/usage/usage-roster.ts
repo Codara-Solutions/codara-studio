@@ -273,6 +273,7 @@ function emailLine(email: string | undefined | null, label: string): string | nu
 
 /** What a System login without Cora's half says in place of limits. */
 const CORA_NOT_SIGNED_IN = "Limits appear once Studio is connected";
+const SIGNED_OUT_HERE = "Signed out on this computer";
 
 function rowAccount(
   profile: PiSubscriptionProfileConnection,
@@ -284,7 +285,7 @@ function rowAccount(
   const chips = usageChips(usage);
   let note: string | null = null;
   if (system && profile.coraHalf === "none") {
-    note = CORA_NOT_SIGNED_IN;
+    note = profile.terminal?.connected === false ? SIGNED_OUT_HERE : CORA_NOT_SIGNED_IN;
   } else if (chips.length === 0) {
     note = readingNote(usage, descriptor, loading)?.short ?? null;
   }
@@ -377,7 +378,7 @@ function buildProvider(provider: PiSubscriptionProvider, inputs: RosterInputs): 
       system: true,
       usage: null,
       chips: [],
-      note: signedOut ? "Signed out on this computer" : `${descriptor.cliLabel} keeps these private`,
+      note: signedOut ? SIGNED_OUT_HERE : `${descriptor.cliLabel} keeps these private`,
       action: anyActive && !signedOut ? "use-system" : null,
       blocked: null,
     });
@@ -392,9 +393,9 @@ function buildProvider(provider: PiSubscriptionProvider, inputs: RosterInputs): 
   if (!active) {
     status = "No account active";
     detail = "Choose an account below, or add one in Accounts.";
-  } else if (active.system && active.profileId === null) {
-    const signedOut = login.signedIn === false;
-    status = signedOut ? "Signed out on this computer" : `${descriptor.cliLabel} keeps these private`;
+  } else if (active.system && (active.profileId === null || active.note === SIGNED_OUT_HERE)) {
+    const signedOut = active.note === SIGNED_OUT_HERE;
+    status = signedOut ? SIGNED_OUT_HERE : `${descriptor.cliLabel} keeps these private`;
     detail = signedOut
       ? `Your own ${descriptor.cliLabel} login is signed out. Choose an account in Accounts.`
       : `Codara never reads your own ${descriptor.cliLabel} login, so its limits are not shown. Add the account in Accounts to see them here.`;

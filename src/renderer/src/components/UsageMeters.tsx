@@ -12,6 +12,7 @@ import type {
   NativeCliAccountsInspection,
   PiSubscriptionOverview,
 } from "@shared/types";
+import { formatClock } from "@shared/usage-forecast";
 import { msUntilUsageReset } from "./usage-reset-timer";
 import UsagePanel, { ProviderGlyph, providerName, useResetRequests, type MeterProvider } from "./usage/UsagePanel";
 import {
@@ -22,6 +23,7 @@ import {
   percentText,
 } from "./usage/usage-glance";
 import {
+  forgetReadings,
   providerMeter,
   settleUsage,
   usageReadFailed,
@@ -195,7 +197,7 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
   const { preferences } = usePreferences();
   const forecastOn = preferences.usageForecast !== false;
   const forecast = useUsageForecast(forecastOn);
-  const { account } = useAntigravityQuota();
+  const { account, refresh: refreshAntigravity } = useAntigravityQuota();
 
   const load = useCallback((force: boolean) => {
     window.spark.piSubscriptions
@@ -243,6 +245,7 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
   // reads live.
   useEffect(() => {
     return window.spark.piSubscriptions.onEvent((event) => {
+      if (event.type === "completed") setOverview((current) => forgetReadings(current, event.provider));
       if (event.type === "changed" || event.type === "completed" || event.type === "usage") {
         load(false);
       }
@@ -286,7 +289,11 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
     return state ? [{ provider: entry.provider, state }] : [];
   });
   const antigravity = account?.state === "signed-in" || account?.state === "unknown"
-    ? { email: account.state === "signed-in" ? account.email : undefined, limits: antigravityLimits(account, nowMs) }
+    ? {
+        email: account.state === "signed-in" ? account.email : undefined,
+        limits: antigravityLimits(account, nowMs),
+        staleSince: account.staleSince,
+      }
     : null;
   // "unknown" alone does not say anyone is signed in, so it only keeps the
   // place of a login seen before.
@@ -296,10 +303,17 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
   }, [account]);
   if (antigravity && (account?.state === "signed-in" || antigravitySeen.current)) {
     const limit = antigravityHairline(antigravity.limits);
+    const { staleSince } = antigravity;
     connected.push({
       provider: "antigravity",
       state: limit
-        ? { kind: "limit", limit, stale: false, sentence: hairlineSentence("Antigravity", limit, nowMs) }
+        ? {
+            kind: "limit",
+            limit,
+            stale: staleSince !== undefined,
+            sentence: hairlineSentence("Antigravity", limit, nowMs) +
+              (staleSince !== undefined ? ` Read at ${formatClock(staleSince, nowMs)}. Could not check the limits.` : ""),
+          }
         : wordState("retrying", "Antigravity: limits unavailable."),
     });
   }
@@ -335,7 +349,7 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
           cli={roster.cli}
           forecast={forecast.report}
           forecastOn={forecastOn}
-          onRetry={() => load(true)}
+          onRetry={openFrom === "antigravity" ? refreshAntigravity : () => load(true)}
           onAccounts={roster.setAccounts}
           onClose={closePanel}
           ownerRef={rootRef}

@@ -1,13 +1,13 @@
-import type { AntigravityAccount } from "@shared/antigravity-account";
 import type { PiUsageOverview } from "@shared/types";
 import { familyForSubscription } from "@shared/agent-families";
 import { formatClock, type UsageForecastReport } from "@shared/usage-forecast";
 import { RuntimeMark } from "../BrandMarks";
+import type { ShownAntigravityAccount } from "./useAntigravityQuota";
 import { antigravityLimits, glanceLimits, hairlineLimit, hairlineSentence, percentText } from "./usage-glance";
 
 export function LiveLimits({ overview, account, forecast, loading, error }: {
   overview: PiUsageOverview | null;
-  account: AntigravityAccount | null;
+  account: ShownAntigravityAccount | null;
   forecast: UsageForecastReport | null;
   loading: boolean;
   error: string | null;
@@ -45,7 +45,7 @@ export function LiveLimits({ overview, account, forecast, loading, error }: {
       hint: hairlineSentence("Antigravity", quota, now),
       used: quota.usedPercent,
       reset: quota.resetsAtMs,
-      forecast: null,
+      forecast: account?.staleSince !== undefined ? "Read at " + formatClock(account.staleSince, now) : null,
       risk: quota.risk,
     });
   }

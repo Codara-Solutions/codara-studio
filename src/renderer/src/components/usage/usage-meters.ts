@@ -69,6 +69,15 @@ export function settleUsage(
   };
 }
 
+/** Forgets a provider's readings once a sign-in completes: the same profile
+ * may now hold another account, whose failed read must not keep these. */
+export function forgetReadings(
+  overview: ShownUsageOverview | null,
+  provider: PiUsageProfile["provider"],
+): ShownUsageOverview | null {
+  return overview && { ...overview, profiles: overview.profiles?.filter((profile) => profile.provider !== provider) };
+}
+
 const RETRY_MS = [12_000, 30_000, 60_000];
 
 /** How soon to check again after `failures` failed reads in a row, or null
@@ -147,20 +156,21 @@ export function providerMeter(
   }
   if (!accounts) return null;
   const rows = (accounts.profiles ?? []).filter((row) => row.provider === entry.provider);
-  if (rows.length === 0) {
-    // Only the CLI's own login. No offer means it was dismissed in Accounts,
-    // and an API key has no plan limits to connect.
-    const offer = accounts.systemOffers?.[entry.provider];
-    if (!offer || offer.apiKey) return null;
-    return wordState("connect", `${who}: ${entry.detail}`);
-  }
-  if (!rows.some((row) => row.connected || row.terminal?.connected)) return null;
+  // The CLI's own login without a row. No offer means it was dismissed in
+  // Accounts, and an API key has no plan limits to connect.
+  const offer = accounts.systemOffers?.[entry.provider];
+  const ownLogin = offer !== undefined && !offer.apiKey;
+  if (!ownLogin && !rows.some((row) => row.connected || row.terminal?.connected)) return null;
   const row = rows.find((candidate) => candidate.id === active?.profileId);
   if (row?.connected) {
     return loading
       ? wordState("loading", `${who}: checking limits.`)
       : wordState("retrying", `${who}: could not read the limits yet.`);
   }
-  if (row && !row.terminal?.connected) return null;
+  // Another login still works, so the provider keeps its place and says that
+  // the account new sessions use does not.
+  if (row && !row.terminal?.connected) {
+    return wordState("reconnect", `${who}: this account is signed out. Reconnect it or choose another in Accounts.`);
+  }
   return wordState("connect", `${who}: ${entry.detail ?? "limits appear once Studio is connected."}`);
 }

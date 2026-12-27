@@ -87,6 +87,7 @@ const HARNESS = `
       status: async () => status(),
       usage: async () => {
         state.reads = (state.reads ?? 0) + 1;
+        if (state.rejectUsage) throw new Error("No answer.");
         if (state.holdUsage) await new Promise((resolve) => { state.releaseUsage = resolve; });
         return usage();
       },
@@ -187,6 +188,17 @@ async function main() {
       const reads = await page.evaluate(() => window.state.reads);
       await page.clock.runFor(120_000);
       assert.equal(await page.evaluate(() => window.state.reads), reads, "a good read ends the quick retries");
+      await page.close();
+    }
+
+    // A first read that rejects names no accounts and can still be retried.
+    {
+      const { page, meter } = await open({ rejectUsage: true });
+      await expect(meter("anthropic")).toHaveAttribute("data-state", "retrying");
+      await meter("anthropic").click();
+      await page.evaluate(() => { window.state.rejectUsage = false; });
+      await page.getByRole("dialog").getByRole("button", { name: "Try again" }).click();
+      await expect(meter("anthropic")).toHaveAttribute("data-state", "limit");
       await page.close();
     }
 
@@ -318,15 +330,19 @@ async function main() {
           window.state.noQuotas = true;
           return window.readAntigravity();
         }, state);
-        await expect(meter).toHaveAttribute("data-state", "retrying");
-        await expect(panel.getByRole("status")).toHaveText("Antigravity: limits unavailable");
-        await expect(panel.getByRole("meter")).toHaveCount(0);
+        // The same login keeps its last limits; an unconfirmed one does not.
+        const kept = state === "signed-in";
+        await expect(meter).toHaveAttribute("data-state", kept ? "stale" : "retrying");
+        if (kept) await expect(panel).toContainText("Could not check the limits.");
+        else await expect(panel.getByRole("status")).toHaveText("Antigravity: limits unavailable");
+        await expect(panel.getByRole("meter")).toHaveCount(kept ? 1 : 0);
         await panelHasFocus(page);
         await page.evaluate(() => {
           window.state.antigravity = "signed-in";
           window.state.noQuotas = false;
-          return window.readAntigravity();
         });
+        await panel.getByRole("button", { name: "Try again" }).click();
+        await expect(meter).toHaveAttribute("data-state", "limit");
         await expect(meter).toHaveAttribute("aria-expanded", "true");
         await expect(panel.getByRole("meter")).toHaveCount(1);
       }

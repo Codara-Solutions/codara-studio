@@ -387,6 +387,24 @@ console.log("ok - the confirm keeps the account and reset it opened for, and any
   assert.deepEqual(kinds(null, accounts([], { anthropic: { email: "a@example.com" } })), ["connect"]);
   assert.deepEqual(kinds(null, accounts([row({ isDefault: false })])), ["connect"]);
 
+  // The active account is signed out while another login still works.
+  const out = { ...own, connected: false };
+  const systemOut = row({ id: "sys", label: "Claude Code", connected: false, coraHalf: "none", builtIn: true, terminal: out });
+  const systemUsage = overview([profile({ profileId: "sys", status: "not_connected", windows: [] })]);
+  const mixedRows = accounts([systemOut, row({ isDefault: false })]);
+  assert.deepEqual(kinds(systemUsage, mixedRows), ["reconnect"]);
+  assert.equal(buildUsageRoster({ usage: systemUsage, accounts: mixedRows, cli: null })[0].status, "Signed out on this computer");
+  const managedOut = row({ connected: false, terminal: out });
+  const offer = { anthropic: { email: "a@example.com" } };
+  assert.deepEqual(kinds(disconnected, accounts([managedOut], offer)), ["reconnect"]);
+  assert.deepEqual(kinds(null, accounts([{ ...managedOut, isDefault: false }], offer)), ["connect"]);
+  assert.deepEqual(kinds(disconnected, accounts([managedOut], { anthropic: { apiKey: true } })), [null]);
+
+  // A completed sign-in may put another account behind the same profile.
+  const forgotten = meters.forgetReadings(good, "anthropic");
+  assert.equal(meters.settleUsage(forgotten, overview([failed]), NOW).profiles[0].status, "error");
+  assert.equal(meters.forgetReadings(good, "openai-codex").profiles.length, 1);
+
   // Nobody signed in, a dismissed offer, or an API key: nothing.
   assert.deepEqual(kinds(null, accounts([])), []);
   assert.deepEqual(kinds(disconnected, accounts([row({ connected: false, terminal: { ...own, connected: false } })])), [null]);
