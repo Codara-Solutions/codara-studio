@@ -111,6 +111,18 @@ async function main() {
     assert.deepEqual(await release(t), { ok: false, kind: "busy", waitingForUser: true });
     assert.deepEqual(t.quits, []);
   });
+  await test("an Enter the agent never worked on does not read as a turn for good", async (t) => {
+    const enter = t.deps.now();
+    Object.assign(t.evidence, { turnActive: true, structured: true, lastSubmitAt: enter, lastOutputAt: enter + 1_000, settledAt: enter });
+    assert.equal((await release(t, { action: "check" })).kind, "busy", "the answer may still be coming");
+    await t.deps.sleep(6_000);
+    assert.equal((await release(t, { action: "check" })).ok, true);
+    t.evidence.structured = false;
+    assert.equal((await release(t, { action: "check" })).kind, "busy", "a screen alone cannot say so");
+    Object.assign(t.evidence, { structured: true, state: "working", chipState: "working" });
+    assert.equal((await release(t, { action: "check" })).kind, "busy");
+  });
+
   await test("a turn that starts while the processes are listed is not cut off", async (t) => {
     t.duringList = () => Object.assign(t.evidence, { state: "working", chipState: "working", turnActive: true });
     assert.equal((await release(t)).kind, "busy");
@@ -160,6 +172,18 @@ async function main() {
     assert.deepEqual(await release(t), { ok: true });
     assert.deepEqual(await mod.terminalOwner("p1", "claude", t.deps), { pty: false, agent: false });
   });
+  await test("the daemon a plain Codex leaves behind does not hold the terminal", async (t) => {
+    t.evidence.runtime = "codex";
+    const daemon = [
+      { pid: 102, parentPid: 101, startMs: t.start, command: "/h/app-server-daemon/releases/1/bin/codex app-server --listen unix:// --managed-daemon" },
+      { pid: 103, parentPid: 101, startMs: t.start, command: "/h/app-server-daemon/releases/1/bin/codex app-server daemon pid-update-loop" },
+    ];
+    t.processes = [t.processes[0], { pid: 101, parentPid: 100, startMs: t.start, command: "codex resume abc" }, ...daemon];
+    t.onQuit = () => { t.processes = daemon.map((entry) => ({ ...entry, parentPid: 1 })); t.session = null; return true; };
+    assert.deepEqual(await release(t, { runtime: "codex" }), { ok: true });
+    assert.deepEqual(await mod.terminalOwner("p1", "codex", t.deps), { pty: false, agent: false });
+  });
+
   await test("a pty that restarted meanwhile is left alone", async (t) => {
     t.onQuit = () => false;
     assert.match((await release(t)).error, /restarted/);
