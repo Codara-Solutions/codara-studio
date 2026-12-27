@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PiGoogleAction, PiGoogleState } from "@shared/pi-google";
 import { ActionButton, ActiveBadge } from "../AccountCardPrimitives";
 import { usePreferences } from "../../preferences/usePreferences";
@@ -53,10 +53,17 @@ export function PiGoogle({ request, onConnected, onReadFailed, onBack }: {
   useEffect(reload, []);
   const signingIn = busy === "login" || busy === "reconnect" || busy === "cancel" || state?.signingIn;
   const disabled = !!busy || !!signingIn;
-  useEffect(() => {
-    if (state) onConnected(state.profiles.length > 0 || !!state.signingIn);
-  }, [state, onConnected]);
+  useLayoutEffect(() => {
+    // A form opened on the full page owns that page until it finishes.
+    // A request from the first-account list already owns its inline panel.
+    if (state) onConnected(state.profiles.length > 0 || !!state.signingIn || (!request && (adding || !!signingIn)));
+  }, [state, onConnected, request, adding, signingIn]);
   const removing = state?.profiles.find(p => p.id === removeId);
+  const close = () => {
+    setAdding(false);
+    setLabel("");
+    onBack?.();
+  };
   const open = () => {
     setNotice("");
     setRemoveId(undefined);
@@ -73,7 +80,7 @@ export function PiGoogle({ request, onConnected, onReadFailed, onBack }: {
   }, [adding, state?.available]);
 
   // Keep the profile read mounted so an existing Pi login is never hidden.
-  if (onBack && !request) return null;
+  if (onBack && !request && !adding && !signingIn) return null;
   return (
     <div ref={section} tabIndex={-1} className="st-pi-google">
       <SettingsSection
@@ -100,7 +107,7 @@ export function PiGoogle({ request, onConnected, onReadFailed, onBack }: {
               <input ref={input} id="pi-google-profile" className="spark-input" style={{ minWidth: 100, flex: 1 }}
                 maxLength={64} placeholder="Work or Personal" value={label} disabled={disabled}
                 onChange={(event) => setLabel(event.currentTarget.value)} />
-              {!signingIn && <ActionButton quiet onClick={() => { setAdding(false); setLabel(""); onBack?.(); }}>Cancel</ActionButton>}
+              {!signingIn && <ActionButton quiet onClick={close}>Cancel</ActionButton>}
               <ActionButton disabled={disabled || !label.trim()} onClick={() => void run({ kind: "login", label: label.trim() })}>
                 Sign in with Google
               </ActionButton>
@@ -137,7 +144,7 @@ export function PiGoogle({ request, onConnected, onReadFailed, onBack }: {
           <ActionButton quiet disabled={disabled} onClick={() => void run({ kind: "use", id: null })}>Use Pi’s own login</ActionButton>
         </div>}
       </SettingsSection>
-      {onBack && !signingIn && (!state?.available || !adding) && <ActionButton onClick={onBack}>Back</ActionButton>}
+      {onBack && !signingIn && (!state?.available || !adding) && <ActionButton onClick={close}>Back</ActionButton>}
     </div>
   );
 }

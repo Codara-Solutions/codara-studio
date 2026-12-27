@@ -384,10 +384,10 @@ esac
     await expect(page.locator('[data-settings-tab="agents"][aria-busy="false"]')).toBeVisible();
     // The synthetic auth.json above is a legacy single login. The accounts
     // migration archives it and never folds it into a row (bfc17dd3: the list
-    // changes only through the user), so the first-account list shows and
-    // no plan label is shown for the old login.
-    await expect(page.getByRole("listbox", { name: "Agent", exact: true })).toBeVisible();
-    await page.getByText("Other providers and settings", { exact: true }).click();
+    // changes only through the user). The signed-in agy fixture keeps the
+    // manager visible, with no plan label for the archived login.
+    await expect(page.getByText("No Anthropic account yet.")).toBeVisible();
+    await expect(page.getByText("No OpenAI account yet.")).toBeVisible();
     await expect(page.getByText("ChatGPT Plus / Pro", { exact: true })).toHaveCount(0);
     await expect(page.getByText("Claude Pro / Max", { exact: true })).toHaveCount(0);
     const piAccounts = page.getByText(/Pi can follow Studio.*Claude Code, Codex and Grok accounts/);

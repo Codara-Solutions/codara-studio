@@ -32,19 +32,19 @@ async function main() {
           preferences: stub({ load: async () => ({}) }),
           piSubscriptions: stub({ status: async () => overview }),
           nativeCliAccounts: stub({ inspect: async () => window.inspect ?? { runtimes: [] } }),
-          antigravity: stub({ account: async () => ({ state: window.agy }) }),
+          antigravity: stub({ account: async () => ({ state: await window.agy, quotas: [] }) }),
           servers: stub({ launchArgs: stub({}) }),
           piProviders: stub({ google: async ({ kind }) => {
-            const error = window.pi[kind];
+            const error = await window.pi[kind];
             if (error === "throw") throw Error("ipc");
-            return { available: true, profiles: [], error };
+            return { available: window.pi.available ?? true, profiles: window.pi.profiles ?? [], error };
           } }),
         };
         window.spark = new Proxy(spark, { get: (target, key) => target[key] ??= stub({}) });
         const view = createRoot(document.querySelector("main"));
         let instance = 0;
         window.open = () => view.render(<SettingsDialog key={++instance} settings={{}} shells={[]} defaultShell=""
-          workspaceCwd="/tmp" initialTab="agents" onClose={() => {}} onSave={async () => {}} />);
+          workspaceCwd="/tmp" onClose={() => {}} onSave={async () => {}} />);
       `,
     },
     bundle: true, write: false, jsx: "automatic", logLevel: "silent",
@@ -71,17 +71,83 @@ async function main() {
     const settings = page.getByRole("button", { name: "Open Capability Center" });
 
     await open("signed-out", {});
+    await page.getByRole("navigation").getByRole("button", { name: "Accounts", exact: true }).click();
     await expect(list).toBeVisible();
     await expect(add).toHaveCount(0);
     await expect(settings).toBeHidden();
     await fold.click();
     await expect(settings).toBeVisible();
 
+    const loading = page.getByText("Loading accounts…");
+    const pauseRead = (which) => page.evaluate((which) => {
+      const read = new Promise((resolve) => { window.answer = resolve; });
+      window.agy = which === "agy" ? read : "signed-out";
+      window.pi = which === "pi" ? { list: read, profiles: [{ id: "p", label: "Existing" }] } : {};
+      window.open();
+    }, which);
+
+    await pauseRead("pi");
+    await expect(loading).toBeVisible();
+    await expect(list).toHaveCount(0);
+    await page.evaluate(() => window.answer());
+    await expect(page.getByText("Existing", { exact: true })).toBeVisible();
+    await expect(list).toHaveCount(0);
+
+    await pauseRead("agy");
+    await expect(loading).toBeVisible();
+    await expect(list).toHaveCount(0);
+    await page.evaluate(() => window.answer("signed-in"));
+    await expect(page.getByText("On this computer", { exact: true })).toBeVisible();
+
+    // On timeout the full manager is usable. A late reply cannot close it.
+    await pauseRead("agy");
+    await expect(loading).toBeVisible();
+    await add.click();
+    await list.getByRole("option", { name: /Codex/ }).click();
+    const account = page.getByPlaceholder("Account name (optional)");
+    await account.fill("Work");
+    await page.evaluate(() => window.answer("signed-out"));
+    await expect(page.getByText("Sign in with Google on this computer.")).toBeVisible();
+    await expect(account).toHaveValue("Work");
+
+    await open("signed-out", { available: false });
+    await list.getByRole("option", { name: /Google AI Ultra/ }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(list).toBeVisible();
+    await expect(page.getByText("Google AI Ultra in Pi", { exact: true })).toBeHidden();
+
     await open("unknown", {});
     await expect(page.getByRole("button", { name: "Check login" })).toBeVisible();
     await expect(add).toBeVisible();
     await expect(list).toHaveCount(0);
     await expect(fold).toBeHidden();
+
+    // Refreshing Antigravity must preserve both a draft Pi name and the
+    // cancellation control for a pending local sign-in.
+    const google = page.getByRole("region", { name: "Google", exact: true });
+    const pi = page.getByRole("region", { name: "Google AI Ultra in Pi" });
+    for (const submit of [false, true]) {
+      await open("unknown", {});
+      await pi.getByRole("button", { name: "Add profile" }).click();
+      const name = pi.getByPlaceholder("Work or Personal");
+      await name.fill("Team");
+      await page.evaluate(() => {
+        window.agy = "signed-out";
+        window.pi.login = new Promise(() => {});
+      });
+      if (submit) await pi.getByRole("button", { name: "Sign in with Google" }).click();
+      await google.getByRole("button", { name: "Refresh", exact: true }).click();
+      await expect(google.getByText("Sign in with Google on this computer.")).toBeVisible();
+      await expect(name).toHaveValue("Team");
+      await expect(list).toHaveCount(0);
+      if (submit) {
+        await expect(pi.getByText("Finish signing in to Pi in your browser.")).toBeVisible();
+        await pi.getByRole("button", { name: "Cancel" }).click();
+        await expect(name).toBeEnabled();
+      }
+      await pi.getByRole("button", { name: "Cancel" }).click();
+      await expect(list).toBeVisible();
+    }
 
     for (const [error, text] of [["Profiles unreadable.", "Profiles unreadable."], ["throw", "Couldn’t load Pi’s Google profiles."]]) {
       await open("signed-out", { list: error });

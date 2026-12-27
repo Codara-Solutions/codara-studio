@@ -22,7 +22,8 @@ export function useAntigravityAccount(enabled: boolean) {
   const [epoch, setEpoch] = useState(0);
   const [setup, setSetup] = useState(0);
   const [piSetup, setPiSetup] = useState(0);
-  const [piConnected, setPiConnected] = useState(false);
+  // Pi Google profiles are unavailable on Windows, so no read will arrive.
+  const [piConnected, setPiConnected] = useState<boolean | undefined>(/Win/i.test(navigator.platform) ? false : undefined);
   const [piReadFailed, setPiReadFailed] = useState(false);
   const [intent, setIntent] = useState<"change" | "remove" | "add">("change");
   const [busy, setBusy] = useState<"login" | "logout" | "switch">();

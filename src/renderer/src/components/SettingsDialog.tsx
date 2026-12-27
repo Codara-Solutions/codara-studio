@@ -2501,8 +2501,21 @@ export function AccountsSettings({ guided = false, onBusyChange, children }: {
   // made the terminal-only cards pop in a beat later, which read as accounts
   // appearing out of nowhere. A store that failed has answered too: the
   // cards the other side can still build show above its error line.
-  const accountsReady =
+  const storesReady =
     (overview !== null || overviewSettled) && (cliInspection !== null || cliError !== null);
+  const emptyStores = !!overview &&
+    providerViews.every((view) => !view.cards.length && !view.systemOffer && !view.cliError);
+  const waitingForGoogle = !guided && storesReady && emptyStores &&
+    (!antigravity.account || antigravity.piConnected === undefined);
+  const [googleTimedOut, setGoogleTimedOut] = useState(false);
+  useEffect(() => {
+    if (!waitingForGoogle) return;
+    // A slow CLI must not lock users out. Keep the manager for this visit
+    // so a late answer cannot dismiss a form they have already opened.
+    const timer = window.setTimeout(() => setGoogleTimedOut(true), 1500);
+    return () => window.clearTimeout(timer);
+  }, [waitingForGoogle]);
+  const accountsReady = storesReady && (!waitingForGoogle || googleTimedOut);
 
   if (guided) return (
     <div style={{ display: "grid", gap: 14 }}>
@@ -2552,9 +2565,8 @@ export function AccountsSettings({ guided = false, onBusyChange, children }: {
 
   // An existing local login can be used without opening a browser. Keep its
   // offer and any failed account reads on the full management page.
-  const first = accountsReady && !!overview && !antigravity.piConnected && !antigravity.piReadFailed &&
-    antigravity.account?.state !== "signed-in" && antigravity.account?.state !== "unknown" &&
-    providerViews.every((view) => !view.cards.length && !view.systemOffer && !view.cliError);
+  const first = accountsReady && emptyStores && !googleTimedOut && !antigravity.piConnected && !antigravity.piReadFailed &&
+    antigravity.account?.state !== "signed-in" && antigravity.account?.state !== "unknown";
   const choosing = first && !login && !antigravity.setup && !antigravity.piSetup && !antigravity.busy;
   const needsRuntime = choosing && !overview.runtimeInstalled;
   const installer = overview && (
@@ -2689,9 +2701,9 @@ export function AccountsSettings({ guided = false, onBusyChange, children }: {
         {!first && explanation}
         {!accountsReady ? (
           <div className="st-loading">Loading accounts…</div>
-        ) : (
-          <AccountCards providers={providerViews} actions={accountActions} first={first} />
-        )}
+        ) : null}
+        {/* PiGoogle owns the profile read, so it must mount during discovery. */}
+        <AccountCards providers={providerViews} actions={accountActions} first={first || !accountsReady} />
         {!overview && loading ? <RuntimeDiagnosticSkeleton /> : null}
 
         {login ? (
