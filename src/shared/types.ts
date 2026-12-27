@@ -8,6 +8,7 @@ import type {
 import type { WorkflowCallMarker, WorkflowRunInfo } from "./workflow";
 import type { QuickCommand, TerminalRightClickPref } from "./quick-commands";
 import type { SessionSearchPreferences } from "./session-search";
+import type { AgentReportMode } from "./agent-reports";
 import type { ForecastIdeas } from "./usage-forecast";
 import type { BrowserDefaultZoom, BrowserZoomScope } from "./browser-zoom";
 
@@ -1493,11 +1494,9 @@ export interface AppPreferences {
   // Lets agents remove merged worktrees the user created too. Default off:
   // agents remove only worktrees an agent created.
   agentsMayRemoveUserWorktrees?: boolean;
-  // codara_feedback_send shows the user the text and sends only on their
-  // yes. Default on; off sends an agent's feedback without asking.
-  askBeforeAgentFeedback?: boolean;
-  // Categories and a short vocabulary-checked agent description.
-  autoReportStudioIssues?: boolean;
+  // What happens when an agent finds a problem in Studio
+  // (src/shared/agent-reports.ts). Default "ask".
+  agentProblemReports?: AgentReportMode;
   // Removes a worktree from the rail on its own once its work is provably
   // merged and nothing is left in it or using it. Default on. Off leaves such
   // a worktree in its project's merged group, one click from removal.
@@ -1753,8 +1752,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   agentWorktreesEnabled: true,
   agentWorktreeLimit: DEFAULT_AGENT_WORKTREE_LIMIT,
   agentsMayRemoveUserWorktrees: false,
-  askBeforeAgentFeedback: true,
-  autoReportStudioIssues: false,
+  agentProblemReports: "ask",
   worktreeAutoRemoveMerged: true,
   agentWorktreeRegenerableIgnoredByRepo: {},
   restoreAgentSessions: false,

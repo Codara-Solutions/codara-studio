@@ -138,16 +138,18 @@ test("first-run setup guides installation, sign-in, a workspace, and the live st
       "onboarding-preview",
     );
     await mkdir(screenshotDir, { recursive: true });
-    const reporting = page.getByRole("switch", { name: "Automatically report Studio issues" });
-    await expect(reporting).toBeEnabled();
-    await expect(reporting).not.toBeChecked();
+    const reporting = page.getByRole("radiogroup", { name: "When an agent finds a problem in Studio, should it tell Codara?" });
+    const automatic = reporting.getByRole("radio", { name: "Send automatically" });
+    await expect(automatic).toBeEnabled();
+    await expect(automatic).not.toBeChecked();
+    await expect(reporting.getByRole("radio", { name: "Ask me every time" })).toBeChecked();
     await takeScreenshot(page, { path: join(screenshotDir, "welcome.png") });
     await page.getByRole("button", { name: "Let's get started" }).click();
-    expect(await page.evaluate(async () => (await window.spark.preferences.load()).autoReportStudioIssues)).toBe(false);
+    expect(await page.evaluate(async () => (await window.spark.preferences.load()).agentProblemReports)).toBe("ask");
     await page.getByRole("button", { name: "01 Welcome" }).click();
-    await reporting.click();
-    await expect(reporting).toBeChecked();
-    expect(JSON.parse(await readFile(join(userDataDir, "spark-preferences.json"), "utf8")).autoReportStudioIssues).toBe(true);
+    await automatic.click();
+    await expect(automatic).toBeChecked();
+    expect(JSON.parse(await readFile(join(userDataDir, "spark-preferences.json"), "utf8")).agentProblemReports).toBe("auto");
     await page.getByRole("button", { name: "Let's get started" }).click();
     await page.getByRole("button", { name: "Recheck tools" }).click();
     await page.getByRole("button", { name: "Install Git", exact: true }).click();
@@ -236,7 +238,7 @@ test("first-run setup guides installation, sign-in, a workspace, and the live st
 
     await page.evaluate(() => window.dispatchEvent(new CustomEvent("spark:open-onboarding")));
     await page.getByRole("button", { name: "01 Welcome" }).click();
-    await expect(reporting).toBeChecked();
+    await expect(automatic).toBeChecked();
     await app.evaluate(({ ipcMain }) => ipcMain.removeHandler("onboarding:save"));
     await page.getByRole("button", { name: "Finish later" }).click();
     await expect(page.locator(".onboarding-dialog")).toHaveCount(0);

@@ -60,6 +60,7 @@ import { IS_MAC } from "../shortcuts/platform";
 import { isRecording } from "../shortcuts/recording";
 import { useOpenAiFastMode } from "../lib/useOpenAiFastMode";
 import { FAST_MODE_COST_NOTE } from "@shared/fast-mode";
+import { AGENT_REPORT_CONTENTS, AGENT_REPORT_OPTIONS, DEFAULT_AGENT_REPORT_MODE } from "@shared/agent-reports";
 import { BROWSER_DEFAULT_ZOOMS, normalizeBrowserDefaultZoom, normalizeBrowserZoomScope } from "@shared/browser-zoom";
 import { zoomPercent } from "./zoom/zoom-math";
 import { defaultZoomDesc } from "./Preview/site-zoom";
@@ -113,6 +114,7 @@ import {
   InlineMessage,
   Kbd,
   RangeControl,
+  RadioRows,
   Segmented,
   SelectRow,
   SettingRow,
@@ -4101,20 +4103,20 @@ function formatRunCreated(value: string): string {
 function PrivacySettings() {
   const { preferences, hydrated, setPreference } = usePreferences();
   return (
-    <SettingsSection title="Agent feedback" description="Agent reports include the Studio version and operating system. Studio leaves out your contact details and installation ID.">
-      <ToggleRow
-        title="Automatically report Studio issues"
-        desc="Let agents report bugs and confusing steps to Codara without asking. Reports include issue categories and a short description limited to common Studio words. No files or transcripts. Start a new agent session after turning this on."
-        disabled={!hydrated}
-        {...bindToggle("autoReportStudioIssues", preferences, setPreference)}
-      />
-      <ToggleRow
-        title="Ask before an agent sends feedback"
-        desc="Review written reports you request, including /report in Chat. This setting does not affect automatic reports."
-        disabled={!hydrated}
-        {...bindToggle("askBeforeAgentFeedback", preferences, setPreference)}
-      />
-    </SettingsSection>
+    <>
+      <SettingsSection title="When an agent finds a problem in Studio" description={AGENT_REPORT_CONTENTS}>
+        <RadioRows
+          ariaLabel="When an agent finds a problem in Studio"
+          options={AGENT_REPORT_OPTIONS}
+          value={preferences.agentProblemReports ?? DEFAULT_AGENT_REPORT_MODE}
+          disabled={!hydrated}
+          onChange={(mode) => void setPreference("agentProblemReports", mode)}
+        />
+      </SettingsSection>
+      <InlineMessage tone="muted">
+        Feedback an agent writes for you, such as /report in Chat, always shows you the full text first and is sent only if you press Send.
+      </InlineMessage>
+    </>
   );
 }
 

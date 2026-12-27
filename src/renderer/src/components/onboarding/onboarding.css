@@ -126,7 +126,20 @@
 .onboarding-feedback {
   --st-row-x: 0px;
   --st-desc: var(--muted);
+  padding-top: 18px;
   border-block: 1px solid var(--rule);
+}
+.onboarding-feedback h2 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.onboarding-feedback p {
+  max-width: 82ch;
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 .onboarding-feedback .st-row__desc {
   max-width: 82ch;
