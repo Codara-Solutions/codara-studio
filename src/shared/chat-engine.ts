@@ -86,6 +86,8 @@ export interface ChatInput {
   /** Absolute paths the user attached or mentioned. */
   files?: string[];
   skill?: { name: string; path?: string };
+  /** Notes open MCP Apps leave for the agent. Only main fills this in; IPC drops it. */
+  appContext?: { key: string; text: string }[];
 }
 
 /** `uncertain`: the agent may or may not have it. Never resent by itself. */

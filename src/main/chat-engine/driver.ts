@@ -19,9 +19,21 @@ export interface ChatDriverContext {
   log(message: string): void;
 }
 
+/** The MCP servers the running agent is connected to, reached through that agent. */
+export interface ChatMcpHost {
+  listTools(server: string): Promise<{ name: string; inputSchema?: unknown; annotations?: unknown; _meta?: unknown }[]>;
+  /** Applies the user's own deny rules when the agent would not. */
+  callTool(server: string, tool: string, args: Record<string, unknown>): Promise<{
+    content: unknown[]; structuredContent?: unknown; isError?: boolean; _meta?: unknown;
+  }>;
+  readResource(server: string, uri: string): Promise<{ contents: unknown[] }>;
+}
+
 /** One agent process bound to one session. */
 export interface ChatDriverSession {
   readonly capabilities: ChatCapabilities;
+  /** Present only when capabilities.mcpApps is true. Never starts a process. */
+  readonly mcp?: ChatMcpHost;
   /**
    * Resolves once the agent has taken the message. Rejects with
    * DeliveryUncertainError if it was written but never acknowledged.
