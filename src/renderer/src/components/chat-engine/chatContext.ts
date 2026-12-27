@@ -1,0 +1,35 @@
+import { createContext, useContext } from "react";
+import type { ChatEngineId, ChatEngineRuntime, ChatItem } from "@shared/chat-engine";
+import type { UserItem } from "./turns";
+
+export interface ChatActions {
+  /** Text a card, a diff or a visual hands to the composer. */
+  draft(text: string): void;
+  reply(text: string): void;
+  resend(item: UserItem): void;
+  /** Moves an undelivered message back to the composer. */
+  takeBack(item: UserItem): void;
+  retry(item: ChatItem): void;
+  rewind(item: UserItem): Promise<void>;
+  fork(itemId: string): void;
+}
+
+export interface ChatRowContext {
+  chatId: ChatEngineId;
+  runtime: ChatEngineRuntime;
+  label: string;
+  cwd: string;
+  canRewind: boolean;
+  canFork: boolean;
+  /** False while a turn runs: history cannot move under it. */
+  settled: boolean;
+  actions: ChatActions;
+}
+
+export const ChatRows = createContext<ChatRowContext | null>(null);
+
+export function useChatRows(): ChatRowContext {
+  const value = useContext(ChatRows);
+  if (!value) throw new Error("A chat row rendered outside its chat");
+  return value;
+}

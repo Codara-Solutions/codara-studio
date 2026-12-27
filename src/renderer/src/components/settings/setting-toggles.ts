@@ -65,6 +65,7 @@ export const PREFERENCE_TOGGLES = {
   inlineAutocompleteEnabled: defaultOff("inlineAutocompleteEnabled"),
   quickOpenAnywhere: defaultOn("quickOpenAnywhere"),
   rememberFileViews: defaultOn("rememberFileViews"),
+  structuredChat: defaultOff("structuredChat"),
   restoreAgentSessions: defaultOff("restoreAgentSessions"),
   restoreTerminalOutput: defaultOn("restoreTerminalOutput"),
   catchUpPanel: defaultOn("catchUpPanel"),

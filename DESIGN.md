@@ -63,6 +63,16 @@ use the empty cells beside output when available. Keep the comparison within
 reach in the pane controls when the terminal is full. Never reflow a CLI or
 write display markup to the shell.
 
+## Cards in Chat (2026-12-27)
+
+Agents show charts, tables, diagrams, images and choices as cards. One quiet
+frame for all of them: title left, small icon actions right, a hairline and
+the panel color. Chart colors are the eight `--series-*` steps in
+`chat-visuals.css`, in fixed order, with a set for each theme mode; the order
+keeps neighbors apart for color-blind readers. Text stays in the ink tokens.
+Every chart has a table view. Bars whose names do not fit under them become
+rows. A choice is a list of full-width buttons that locks after one answer.
+
 ## Agent Chat
 
 Follow the Reader layout in Tern and Studio's Markdown reader for every

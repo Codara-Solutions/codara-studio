@@ -1,0 +1,1164 @@
+import { randomUUID } from "node:crypto";
+import {
+  applyChatEvent, NO_CHAT_CAPABILITIES,
+  type ChatEngineRuntime, type ChatEngineState, type ChatEvent, type ChatEventEnvelope, type ChatHandoff, type ChatInput,
+  type ChatItem, type ChatOpenRequest, type ChatRequest, type ChatResponse, type ChatResult, type ChatSettings, type ChatSnapshot,
+} from "@shared/chat-engine";
+import type { ChatVisual } from "@shared/chat-visuals";
+import { DeliveryUncertainError, type ChatDriver, type ChatDriverSession, type ChatMcpHost } from "./driver";
+import { DeltaCoalescer } from "./engine-deltas";
+import { placeVisuals, visualItemId, visualPosition } from "./engine-visuals";
+import { emptyStoredChat, type ChatStore, type StoredChat, type StoredMessage, type VisualPosition } from "./store";
+
+/** What a chat runs with, resolved before its agent starts (launch.ts). */
+export interface ChatLaunch {
+  binary: string;
+  env: NodeJS.ProcessEnv;
+  launchArgs: string[];
+  /** The account the agent really runs on. */
+  accountProfileId?: string;
+  /** Lets go of the account and the pane's access. Called once, after the process is gone. */
+  release(): void;
+}
+
+export interface ChatEngineDeps {
+  store: ChatStore;
+  loadDriver(runtime: ChatEngineRuntime): Promise<ChatDriver | null>;
+  prepare(request: ChatOpenRequest, chatId: string): Promise<ChatLaunch>;
+  publish(envelope: ChatEventEnvelope): void;
+  log(message: string): void;
+  listVisuals?(owner: { chatId: string; paneId: string | null; sessionId: string | null }): Promise<ChatVisual[]>;
+  captureMcpApp?(input: {
+    chatId: string; paneId: string | null; item: Extract<ChatItem, { type: "tool" }>; host: ChatMcpHost;
+  }): Promise<ChatVisual | null>;
+  appContext?(chatId: string): Promise<ChatInput["appContext"]>;
+}
+
+export const AGENT_NAMES: Record<ChatEngineRuntime, string> = {
+  claude: "Claude Code", codex: "Codex", grok: "Grok", pi: "Pi", omp: "Oh My Pi", antigravity: "Antigravity",
+};
+
+export const ENGINE_LIMITS = {
+  /** Items a snapshot carries, and items one `earlier` page adds. */
+  window: 300,
+  page: 100,
+  toolOutput: 256 * 1024,
+  queued: 50,
+  queuedBytes: 128 * 1024 * 1024,
+  /** A larger picture is sent to the agent but not repeated in every snapshot. */
+  shownImage: 3 * 1024 * 1024,
+  receipts: 500,
+  /** An accepted message that starts no turn leaves the chat idle again after this. */
+  turnStartMs: 30_000,
+  /** How long Stop waits for the turn it should stop to begin. */
+  stopStartMs: 3_000,
+  /** How long a forced close lets the agent end its turn by itself. */
+  stopBeforeCloseMs: 2_000,
+  /** How long a close waits for an agent that was told to give up starting. */
+  abortMs: 5_000,
+  /** After the process is gone, how long its driver may still tidy up. */
+  exitedCloseMs: 2_000,
+};
+
+/** Text for the user. Anything else thrown is logged by name only. */
+export class ChatEngineError extends Error {}
+
+const ok = <T>(value: T): ChatResult<T> => ({ ok: true, value });
+const refuse = (error: string): { ok: false; error: string } => ({ ok: false, error });
+const messageOf = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
+
+const TIMED_OUT = Symbol("timed out");
+function within<T>(work: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
+  let timer: ReturnType<typeof setTimeout>;
+  return Promise.race([work, new Promise<typeof TIMED_OUT>((done) => { timer = setTimeout(() => done(TIMED_OUT), ms); })])
+    .finally(() => clearTimeout(timer));
+}
+
+class ProcessGoneError extends Error {}
+
+type UserItem = Extract<ChatItem, { type: "user" }>;
+type Delivery = "accepted" | "queued" | "uncertain";
+type SendResult = ChatResult<{ delivery: Delivery }>;
+
+/**
+ * One open chat: its agent process, its state and its queue. Main and the
+ * renderer both hold this state and change it only through applyChatEvent.
+ */
+export class OpenChat {
+  readonly id: string = randomUUID();
+  readonly paneId: string | null;
+  /** starting -> live -> closing -> closed, or failed at any point. */
+  phase: "starting" | "live" | "closing" | "closed" | "failed" = "starting";
+  /** Settles when the chat is open or could not be. */
+  opened: Promise<ChatResult<ChatSnapshot>> = Promise.resolve(refuse("This chat did not start."));
+
+  private view: ChatSnapshot;
+  /** Items before view.items[0] that the renderer was not given. */
+  private older: ChatItem[] = [];
+  /** The agent has items before `older`. */
+  private agentEarlier = false;
+  /** Non-null while the history arrives: applying it event by event would copy it each time. */
+  private history: { items: ChatItem[]; index: Map<string, number> } | null = { items: [], index: new Map() };
+
+  private driver: ChatDriver | null = null;
+  private session: ChatDriverSession | null = null;
+  private launch: ChatLaunch | null = null;
+  private accountId: string | undefined;
+  /** Why the start failed, when the agent said so before open() settled. */
+  private failure: string | null = null;
+  private readonly abort = new AbortController();
+  private gone = false;
+  private markGone!: () => void;
+  private readonly processGone = new Promise<void>((done) => { this.markGone = done; });
+
+  private readonly deltas = new DeltaCoalescer((itemId, text) => this.commit({ type: "delta", itemId, text }));
+  private queue: StoredMessage[] = [];
+  private uncertain: StoredMessage[] = [];
+  private positions: Record<string, VisualPosition> = {};
+  private unplaced: ChatVisual[] = [];
+  /** Queued messages wait for the user after a stop, a failure or a restart. */
+  private held = false;
+
+  private sending = 0;
+  private readonly deliveries = new Set<Promise<unknown>>();
+  private awaitingTurn: ReturnType<typeof setTimeout> | null = null;
+  private turnWaiters: (() => void)[] = [];
+  private turnsSeen = 0;
+  private exclusive = false;
+  private compacting: string | null = null;
+  private drainTimer: ReturnType<typeof setTimeout> | null = null;
+  private configured: Promise<unknown> = Promise.resolve();
+  private stopping: Promise<ChatResult> | null = null;
+  private closing: Promise<ChatResult<ChatHandoff>> | null = null;
+  private fetchingEarlier: Promise<ChatResult<{ items: ChatItem[]; earlier: boolean }>> | null = null;
+
+  private readonly receipts = new Map<string, Promise<SendResult>>();
+  private readonly answering = new Set<string>();
+  /** The engine shows a sent message at once; the agent may then name it differently. */
+  private readonly engineIds = new Map<string, string>();
+  private readonly agentIds = new Map<string, string>();
+  private readonly unmatched = new Set<string>();
+  private readonly capturedApps = new Set<string>();
+
+  constructor(
+    private readonly request: ChatOpenRequest,
+    private readonly deps: ChatEngineDeps,
+    private readonly owner: {
+      /** False when another chat already owns that session. */
+      claim(chat: OpenChat, sessionId: string): boolean;
+      /** The process is gone: the session is free for another owner. */
+      released(chat: OpenChat): void;
+      closed(chat: OpenChat): void;
+    },
+  ) {
+    this.paneId = request.paneId;
+    this.accountId = request.accountProfileId;
+    this.view = {
+      id: this.id, runtime: request.runtime, paneId: request.paneId, cwd: request.cwd,
+      nativeSessionId: request.nativeSessionId ?? null, title: null, state: "starting", turnId: null,
+      capabilities: NO_CHAT_CAPABILITIES, settings: request.settings ?? {}, models: [], usage: {},
+      items: [], requests: [], queue: [], earlier: false, seq: 0,
+    };
+  }
+
+  get runtime(): ChatEngineRuntime { return this.request.runtime; }
+  get nativeSessionId(): string | null { return this.view.nativeSessionId; }
+  get mcp(): ChatMcpHost | null { return this.phase === "live" ? this.session?.mcp ?? null : null; }
+  /** A turn, or anything else a quit would cut off. */
+  get working(): "working" | "waiting" | null {
+    const state = this.view.state;
+    return state === "working" || state === "waiting" ? state : null;
+  }
+  private get agent(): string { return AGENT_NAMES[this.runtime]; }
+
+  // ---- Opening -----------------------------------------------------------
+
+  /** `after`: the chat this one replaces, once its process is gone. */
+  start(after?: Promise<StoredChat | string>): Promise<ChatResult<ChatSnapshot>> {
+    return this.opened = this.run(after).then(() => ok(this.snapshot()), async (error) => {
+      // close() is waiting for this start to end, and ends the process itself.
+      if (this.phase !== "starting") return refuse("This chat was closed before it finished opening.");
+      const reason = this.failure ?? messageOf(error, `${this.agent} could not start.`);
+      if (!(error instanceof ChatEngineError)) this.deps.log(`${this.runtime}: chat did not open`);
+      try {
+        await this.endProcess(0);
+      } catch {
+        // Still running as far as anyone knows, so it keeps its session until a close works.
+        this.history = null;
+        this.phase = "failed";
+        this.commit({ type: "patch", patch: { state: "failed", error: reason } });
+        return refuse(reason);
+      }
+      await this.finish();
+      return refuse(reason);
+    });
+  }
+
+  private async run(after?: Promise<StoredChat | string>): Promise<void> {
+    const inherited = await after;
+    if (typeof inherited === "string") throw new ChatEngineError(inherited);
+    this.stillWanted();
+    this.driver = await this.deps.loadDriver(this.runtime);
+    if (!this.driver) throw new ChatEngineError(`This version of Codara cannot run ${this.agent} in Chat. Open it in Terminal instead.`);
+    this.stillWanted();
+    this.launch = await this.deps.prepare(this.request, this.id);
+    this.accountId = this.launch.accountProfileId ?? this.accountId;
+    this.stillWanted();
+    const refusal = await this.driver.unsupported(this.launch.binary, this.launch.env);
+    if (refusal) throw new ChatEngineError(refusal);
+    const saved = this.request.nativeSessionId
+      ? await this.deps.store.load(this.runtime, this.request.nativeSessionId).catch(() => {
+        this.deps.log(`${this.runtime}: saved chat details could not be read`);
+        return emptyStoredChat();
+      })
+      : inherited ?? emptyStoredChat();
+    this.stillWanted();
+    this.queue = saved.queue;
+    this.uncertain = saved.uncertain;
+    this.positions = saved.visuals;
+    this.held = this.queue.length > 0;
+
+    const opening = this.driver.open({
+      request: { ...this.request, accountProfileId: this.accountId },
+      binary: this.launch.binary,
+      env: this.launch.env,
+      launchArgs: this.launch.launchArgs,
+      signal: this.abort.signal,
+      emit: (event) => this.receive(event),
+      exited: (info) => this.exited(info),
+      log: (message) => this.deps.log(`${this.runtime}: ${message}`),
+    });
+    // An agent that exits while starting may leave its driver waiting for a reply.
+    const session = await Promise.race([opening, this.processGone.then(() => within(opening, ENGINE_LIMITS.exitedCloseMs))]);
+    if (typeof session === "symbol") throw new ChatEngineError(`${this.agent} stopped while it was starting.`);
+    this.session = session;
+    this.stillWanted();
+    if (this.failure) throw new ChatEngineError(this.failure);
+    if (this.gone) throw new ChatEngineError(`${this.agent} stopped while it was starting.`);
+    const visuals = await this.savedVisuals();
+    this.stillWanted();
+    if (this.gone) throw new ChatEngineError(`${this.agent} stopped while it was starting.`);
+    this.ready(session, visuals);
+  }
+
+  private stillWanted(): void {
+    if (this.phase !== "starting") throw new ChatEngineError("This chat was closed.");
+  }
+
+  private savedVisuals(): Promise<ChatVisual[]> {
+    return Promise.resolve(this.deps.listVisuals?.({ chatId: this.id, paneId: this.paneId, sessionId: this.nativeSessionId }) ?? [])
+      .catch(() => {
+        this.deps.log(`${this.runtime}: saved visuals could not be read`);
+        return [];
+      });
+  }
+
+  private ready(session: ChatDriverSession, visuals: ChatVisual[]): void {
+    this.deltas.flush();
+    const history = this.history!.items;
+    this.history = null;
+    const placed = placeVisuals(history, visuals, this.positions, this.agentEarlier);
+    this.unplaced = placed.left;
+    // A snapshot handed out while starting held no items. The gap in seq makes its holder read again.
+    this.view = { ...this.view, items: this.withUncertain(placed.items), seq: this.view.seq + 1 };
+    this.trim();
+    this.phase = "live";
+    this.commit({ type: "patch", patch: {
+      capabilities: session.capabilities, queue: this.queued(), earlier: this.hasEarlier(), state: this.liveState(),
+    } });
+    this.persist();
+  }
+
+  // The app may have died between handing over a message and hearing back.
+  private withUncertain(history: ChatItem[]): ChatItem[] {
+    const items = [...history];
+    const users = history.filter((item): item is UserItem => item.type === "user");
+    this.uncertain = this.uncertain.filter((message) => {
+      const arrived = users.some((item) => item.clientId === message.clientId ||
+        (item.text.trim() === message.input.text.trim() && item.at >= message.at - 60_000));
+      if (!arrived) items.push(this.userItem(message, "uncertain"));
+      return !arrived;
+    });
+    return items;
+  }
+
+  // ---- Reading -----------------------------------------------------------
+
+  snapshot(): ChatSnapshot {
+    this.deltas.flush();
+    this.trim();
+    return this.view;
+  }
+
+  // The renderer replaces what it holds with a snapshot, so only here may
+  // items leave the window; later events about them would not find them.
+  private trim(): void {
+    const extra = this.view.items.length - ENGINE_LIMITS.window;
+    if (this.history || extra <= 0) return;
+    this.older = [...this.older, ...this.view.items.slice(0, extra)];
+    this.view = { ...this.view, items: this.view.items.slice(extra), earlier: true };
+  }
+
+  private hasEarlier(): boolean {
+    return this.older.length > 0 || this.agentEarlier;
+  }
+
+  async earlier(beforeItemId: string): Promise<ChatResult<{ items: ChatItem[]; earlier: boolean }>> {
+    const index = this.view.items.findIndex((item) => item.id === beforeItemId);
+    if (index < 0) return refuse("That message is no longer in this chat.");
+    if (index > 0) {
+      const from = Math.max(0, index - ENGINE_LIMITS.page);
+      return ok({ items: this.view.items.slice(from, index), earlier: from > 0 || this.hasEarlier() });
+    }
+    if (this.older.length > 0) {
+      const items = this.older.splice(-ENGINE_LIMITS.page);
+      this.prepend(items);
+      return ok({ items, earlier: this.hasEarlier() });
+    }
+    if (!this.agentEarlier || !this.session?.earlier || this.phase !== "live") return ok({ items: [], earlier: false });
+    return this.fetchingEarlier ??= this.fetchEarlier(this.session).finally(() => { this.fetchingEarlier = null; });
+  }
+
+  private async fetchEarlier(session: ChatDriverSession): Promise<ChatResult<{ items: ChatItem[]; earlier: boolean }>> {
+    const first = this.view.items.find((item) => item.type !== "visual");
+    if (!first) return ok({ items: [], earlier: false });
+    try {
+      const page = await this.whileAlive(session.earlier!(this.agentId(first.id)));
+      // A rewind or a new snapshot moved the start while the agent looked.
+      if (this.view.items.find((item) => item.type !== "visual")?.id !== first.id || this.older.length) {
+        return refuse("The conversation changed. Try again.");
+      }
+      const known = new Set(this.view.items.map((item) => item.id));
+      this.agentEarlier = page.earlier;
+      const placed = placeVisuals(
+        page.items.filter((item) => !known.has(item.id)).map(clipOutput), this.unplaced, this.positions, page.earlier,
+      );
+      this.unplaced = placed.left;
+      this.prepend(placed.items);
+      return ok({ items: placed.items, earlier: this.hasEarlier() });
+    } catch (error) {
+      return refuse(messageOf(error, "Earlier messages could not be loaded."));
+    }
+  }
+
+  // From the end: nearly every event names one of the newest items.
+  private shown(id: string): ChatItem | undefined {
+    for (let index = this.view.items.length - 1; index >= 0; index--) {
+      if (this.view.items[index].id === id) return this.view.items[index];
+    }
+    return undefined;
+  }
+
+  private prepend(items: ChatItem[]): void {
+    this.view = { ...this.view, items: [...items, ...this.view.items], earlier: this.hasEarlier() };
+  }
+
+  // ---- Events ------------------------------------------------------------
+
+  private commit(event: ChatEvent): void {
+    const envelope = { id: this.id, seq: this.view.seq + 1, event };
+    this.view = applyChatEvent(this.view, envelope);
+    // Nobody can hold a chat's items before it is open. Whoever asked for it
+    // meanwhile sees the gap in seq and reads it again.
+    if (!this.history) this.deps.publish(envelope);
+  }
+
+  private receive(event: ChatEvent): void {
+    if (this.gone || this.phase === "closed" || this.phase === "failed") return;
+    switch (event?.type) {
+      case "delta":
+        return this.receiveDelta(this.engineId(event.itemId), event.text);
+      case "item":
+        return this.receiveItem(this.adopt(event.item));
+      case "remove-items":
+        return this.removeItems(event.ids.map((id) => this.engineId(id)));
+      case "request":
+        this.deltas.flush();
+        this.answering.delete(event.request.id);
+        this.commit(event);
+        return this.advance();
+      case "request-closed":
+        this.answering.delete(event.id);
+        if (this.view.requests.some((request) => request.id === event.id)) this.commit(event);
+        return this.advance();
+      case "turn-started":
+        this.deltas.flush();
+        this.turnSeen();
+        this.commit(event);
+        return this.advance();
+      case "turn-ended":
+        return this.turnEnded(event);
+      case "patch":
+        return this.receivePatch(event.patch);
+      default:
+        // A newer agent's event this build does not know.
+        return;
+    }
+  }
+
+  private receiveDelta(itemId: string, text: string): void {
+    if (typeof text !== "string") return;
+    const history = this.history;
+    if (history || !this.shown(itemId)) {
+      const list = history?.items ?? this.older;
+      const index = history ? history.index.get(itemId) ?? -1 : list.findIndex((item) => item.id === itemId);
+      if (index < 0) return;
+      const probe = applyChatEvent({ ...this.view, items: [list[index]] }, { id: this.id, seq: 0, event: { type: "delta", itemId, text } });
+      list[index] = clipOutput(probe.items[0]);
+      return;
+    }
+    const item = this.shown(itemId);
+    // The whole output comes with the finished item; until then its start is enough.
+    if (item?.type === "tool" && (item.output?.length ?? 0) >= ENGINE_LIMITS.toolOutput) return;
+    this.deltas.append(itemId, text);
+  }
+
+  private receiveItem(raw: ChatItem): void {
+    const item = clipOutput(raw);
+    if (this.history) {
+      const { items, index } = this.history;
+      const at = index.get(item.id);
+      if (at === undefined) index.set(item.id, items.push(item) - 1);
+      else items[at] = item;
+      this.view = { ...this.view, seq: this.view.seq + 1 };
+      return;
+    }
+    this.deltas.drop(item.id);
+    const hidden = this.older.findIndex((entry) => entry.id === item.id);
+    if (hidden >= 0) this.older[hidden] = item;
+    else {
+      this.deltas.flush();
+      this.commit({ type: "item", item });
+    }
+    if (item.type === "compact") {
+      if (item.status === "running") this.compacting = item.id;
+      else if (this.compacting === item.id) this.compacting = null;
+      this.advance();
+    }
+    this.captureApp(item);
+  }
+
+  private removeItems(ids: string[]): void {
+    const gone = new Set(ids);
+    if (this.history) {
+      const items = this.history.items.filter((item) => !gone.has(item.id));
+      this.history = { items, index: new Map(items.map((item, index) => [item.id, index])) };
+      return;
+    }
+    this.deltas.flush();
+    this.older = this.older.filter((item) => !gone.has(item.id));
+    const visible = this.view.items.filter((item) => gone.has(item.id)).map((item) => item.id);
+    if (visible.length) this.commit({ type: "remove-items", ids: visible });
+  }
+
+  private turnEnded(event: Extract<ChatEvent, { type: "turn-ended" }>): void {
+    this.deltas.flush();
+    const current = this.view.turnId === event.turnId || (!this.view.turnId && this.awaitingTurn !== null);
+    this.commit(event);
+    if (!current) return;
+    this.turnSeen();
+    this.compacting = null;
+    // Nothing can answer these any more.
+    for (const request of this.view.requests.filter((entry) => entry.turnId === event.turnId)) {
+      this.commit({ type: "request-closed", id: request.id });
+      this.answering.delete(request.id);
+    }
+    this.held = event.status !== "done" || this.stopping !== null;
+    this.advance();
+  }
+
+  private receivePatch(patch: Extract<ChatEvent, { type: "patch" }>["patch"]): void {
+    const { state, error, queue: _queue, earlier, nativeSessionId, ...rest } = patch;
+    if (earlier !== undefined) {
+      this.agentEarlier = earlier;
+      if (!this.history && this.hasEarlier() !== this.view.earlier) this.commit({ type: "patch", patch: { earlier: this.hasEarlier() } });
+    }
+    if (nativeSessionId && nativeSessionId !== this.view.nativeSessionId && !this.learnSession(nativeSessionId)) return;
+    if (Object.keys(rest).length) {
+      this.deltas.flush();
+      this.commit({ type: "patch", patch: rest });
+    }
+    if (state === "failed") this.fail(error || `${this.agent} reported a problem and stopped.`);
+    else if (state === "idle" && !this.view.turnId) {
+      this.turnSeen();
+      this.advance();
+    }
+  }
+
+  private learnSession(sessionId: string): boolean {
+    if (!this.owner.claim(this, sessionId)) {
+      this.fail("This session is already open in another chat.");
+      return false;
+    }
+    const previous = this.view.nativeSessionId;
+    this.commit({ type: "patch", patch: { nativeSessionId: sessionId } });
+    // The agent moved to a new session; the old one must not offer the same queue.
+    if (previous) this.save(previous, { ...emptyStoredChat(), visuals: this.positions });
+    if (this.phase !== "live") return true;
+    this.persist();
+    void this.savedVisuals().then((visuals) => {
+      if (this.phase !== "live") return;
+      const shown = new Set([...this.older, ...this.view.items].map((item) => item.id));
+      for (const visual of visuals) {
+        if (!shown.has(visualItemId(visual.id)) && !this.positions[visual.id]?.removed) this.showVisual(visual);
+      }
+    });
+    return true;
+  }
+
+  // ---- State -------------------------------------------------------------
+
+  private get busy(): boolean {
+    return this.view.turnId !== null || this.sending > 0 || this.awaitingTurn !== null || this.exclusive || this.compacting !== null;
+  }
+
+  private liveState(): ChatEngineState {
+    if (this.view.requests.some((request) => !this.answering.has(request.id))) return "waiting";
+    return this.busy || this.drainTimer ? "working" : "idle";
+  }
+
+  /** After anything that may have freed the agent: send the next queued message, tell the UI. */
+  private advance(): void {
+    if (this.phase !== "live") return;
+    // On its own tick: this runs inside the driver's event handler, and an
+    // agent may start its next turn by itself right after one ends.
+    if (!this.held && this.queue.length > 0 && !this.busy && !this.drainTimer) {
+      this.drainTimer = setTimeout(() => {
+        this.drainTimer = null;
+        if (this.phase === "live" && !this.held && !this.busy && this.queue.length > 0) this.sendQueued();
+        else this.advance();
+      }, 0);
+    }
+    const state = this.liveState();
+    if (state !== this.view.state) this.commit({ type: "patch", patch: { state } });
+  }
+
+  private turnSeen(): void {
+    this.turnsSeen++;
+    if (this.awaitingTurn) clearTimeout(this.awaitingTurn);
+    this.awaitingTurn = null;
+    for (const done of this.turnWaiters.splice(0)) done();
+  }
+
+  private expectTurn(): void {
+    if (this.view.turnId || this.awaitingTurn || this.phase !== "live") return;
+    this.awaitingTurn = setTimeout(() => {
+      this.turnSeen();
+      this.advance();
+    }, ENGINE_LIMITS.turnStartMs);
+  }
+
+  private whileAlive<T>(work: Promise<T>): Promise<T> {
+    return Promise.race([work, this.processGone.then((): never => { throw new ProcessGoneError(`${this.agent} stopped.`); })]);
+  }
+
+  private notReady(): string | null {
+    switch (this.phase) {
+      case "starting": return "This chat is still starting.";
+      case "closing": return "This chat is closing.";
+      case "closed": return "This chat is closed.";
+      case "failed": return this.view.error ?? "This chat stopped. Reopen it to continue.";
+      case "live": return null;
+    }
+  }
+
+  // ---- Sending -----------------------------------------------------------
+
+  send(input: ChatInput, options: { clientId?: string; steer?: boolean } = {}): Promise<SendResult> {
+    const clientId = options.clientId ?? randomUUID();
+    const known = this.receipts.get(clientId);
+    if (known) return known;
+    const receipt = this.accept({ id: randomUUID(), clientId, at: Date.now(), input }, options.steer === true);
+    this.receipts.set(clientId, receipt);
+    void receipt.then((result) => {
+      // Known not to have arrived, so the same message may be tried again.
+      if (!result.ok) this.receipts.delete(clientId);
+    });
+    if (this.receipts.size > ENGINE_LIMITS.receipts) this.receipts.delete(this.receipts.keys().next().value!);
+    return receipt;
+  }
+
+  private async accept(message: StoredMessage, steer: boolean): Promise<SendResult> {
+    const refusal = this.notReady() ?? this.unsupportedInput(message.input);
+    if (refusal) return refuse(refusal);
+    if (!this.busy && !this.drainTimer) return this.sendNow(message);
+    if (steer && this.view.turnId && this.view.capabilities.steer && this.session?.steer) {
+      try {
+        return ok({ delivery: await this.deliver(message, "steer") });
+      } catch {
+        // The turn ended first. The agent does not have the message, so it goes the normal way.
+        const gone = this.notReady();
+        if (gone) return refuse(gone);
+        if (!this.busy && !this.drainTimer) return this.sendNow(message);
+        return this.enqueue(message, true);
+      }
+    }
+    return this.enqueue(message, false);
+  }
+
+  private unsupportedInput(input: ChatInput): string | null {
+    const { images, files } = this.view.capabilities;
+    if (input.images?.length && !images) return `${this.agent} does not take pictures in Chat.`;
+    if (input.files?.length && !files) return `${this.agent} does not take attached files in Chat.`;
+    return null;
+  }
+
+  private async sendNow(message: StoredMessage): Promise<SendResult> {
+    try {
+      return ok({ delivery: await this.deliver(message, "send") });
+    } catch (error) {
+      return refuse(messageOf(error, `${this.agent} did not take the message.`));
+    }
+  }
+
+  private async enqueue(message: StoredMessage, first: boolean): Promise<SendResult> {
+    const bytes = [...this.queue, message].reduce(
+      (sum, entry) => sum + (entry.input.images ?? []).reduce((size, image) => size + image.bytes.byteLength, 0), 0);
+    if (this.queue.length >= ENGINE_LIMITS.queued || bytes > ENGINE_LIMITS.queuedBytes) {
+      return refuse("Too much is waiting to be sent. Wait for the agent, or take a queued message back.");
+    }
+    this.setQueue(first ? [message, ...this.queue] : [...this.queue, message]);
+    this.persist();
+    this.advance();
+    return ok({ delivery: "queued" });
+  }
+
+  /** Resolves when the agent has the message or may have it; rejects only when it does not. */
+  private deliver(message: StoredMessage, how: "send" | "steer", saved?: Promise<void>): Promise<"accepted" | "uncertain"> {
+    const itemId = `user:${message.clientId}`;
+    this.sending++;
+    this.deltas.flush();
+    this.unmatched.add(itemId);
+    // An agent that never repeats messages would leave every one of them here.
+    if (this.unmatched.size > ENGINE_LIMITS.queued) this.unmatched.delete(this.unmatched.values().next().value!);
+    this.commit({ type: "item", item: this.userItem(message, "sending", how === "steer") });
+    this.advance();
+    const work = this.handOver(message, how, saved).then((delivery) => {
+      this.setDelivery(itemId, delivery);
+      return delivery;
+    }, (error) => {
+      this.unmatched.delete(itemId);
+      this.removeItems([itemId]);
+      throw error;
+    }).finally(() => {
+      this.sending--;
+      this.deliveries.delete(work);
+      this.advance();
+    });
+    this.deliveries.add(work);
+    return work;
+  }
+
+  private async handOver(message: StoredMessage, how: "send" | "steer", saved?: Promise<void>): Promise<"accepted" | "uncertain"> {
+    await saved;
+    await this.configured;
+    const appContext = await this.deps.appContext?.(this.id).catch(() => undefined);
+    const input = appContext?.length ? { ...message.input, appContext } : message.input;
+    const session = this.session;
+    if (this.phase !== "live" || this.gone || !session) throw new ChatEngineError(this.notReady() ?? `${this.agent} stopped.`);
+    const turnsBefore = this.turnsSeen;
+    let delivery: "accepted" | "uncertain" = "accepted";
+    try {
+      await this.whileAlive(how === "steer" ? session.steer!(input, message.clientId) : session.send(input, message.clientId));
+    } catch (error) {
+      if (!(error instanceof DeliveryUncertainError) && !(error instanceof ProcessGoneError)) throw error;
+      delivery = "uncertain";
+      if (!this.uncertain.includes(message)) this.uncertain.push(message);
+      this.held = true;
+      this.persist();
+    }
+    if (how === "send" && this.turnsSeen === turnsBefore) this.expectTurn();
+    return delivery;
+  }
+
+  private sendQueued(): void {
+    const [message, ...rest] = this.queue;
+    // Recorded as uncertain before the agent sees it: if the app dies now, the
+    // message comes back marked, never sent a second time by itself.
+    this.uncertain.push(message);
+    this.setQueue(rest);
+    const settle = () => {
+      this.uncertain = this.uncertain.filter((entry) => entry !== message);
+      this.persist();
+    };
+    void this.deliver(message, "send", this.persist()).then((delivery) => {
+      if (delivery === "accepted") settle();
+    }, (error) => {
+      this.setQueue([message, ...this.queue]);
+      this.held = true;
+      settle();
+      if (this.phase !== "live") return;
+      this.commit({ type: "item", item: {
+        id: `notice:${randomUUID()}`, type: "notice", turnId: null, at: Date.now(), level: "warning",
+        text: `A queued message was not sent: ${messageOf(error, `${this.agent} did not take it.`)}`,
+      } });
+    });
+  }
+
+  unqueue(queuedId: string): ChatResult<ChatInput> {
+    const message = this.queue.find((entry) => entry.id === queuedId);
+    if (!message) return refuse("That message was already sent.");
+    this.receipts.delete(message.clientId);
+    this.setQueue(this.queue.filter((entry) => entry !== message));
+    this.persist();
+    return ok(message.input);
+  }
+
+  private queued() {
+    return this.queue.map(({ id, at, input }) => ({ id, at, text: input.text, imageCount: input.images?.length ?? 0 }));
+  }
+
+  private setQueue(queue: StoredMessage[]): void {
+    this.queue = queue;
+    this.commit({ type: "patch", patch: { queue: this.queued() } });
+  }
+
+  private userItem({ clientId, at, input }: StoredMessage, delivery: UserItem["delivery"], steered = false): UserItem {
+    return {
+      id: `user:${clientId}`, type: "user", turnId: null, at, text: input.text, clientId, delivery,
+      ...(steered ? { steered: true } : {}),
+      ...(input.files?.length ? { files: input.files } : {}),
+      ...(input.images?.length ? { images: input.images.map(({ name, mime, bytes }, index) => ({
+        id: `${clientId}:${index}`, name, mime,
+        ...(bytes.byteLength <= ENGINE_LIMITS.shownImage
+          ? { url: `data:${mime};base64,${Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64")}` } : {}),
+      })) } : {}),
+    };
+  }
+
+  private setDelivery(itemId: string, delivery: "accepted" | "uncertain"): void {
+    const item = this.shown(itemId);
+    // The agent repeating the message already proved that it arrived.
+    if (item?.type !== "user" || item.delivery === delivery || item.delivery === "accepted") return;
+    this.commit({ type: "item", item: { ...item, delivery } });
+  }
+
+  private engineId(id: string): string { return this.engineIds.get(id) ?? id; }
+  private agentId(id: string): string { return this.agentIds.get(id) ?? id; }
+
+  /** The agent's copy of a message the engine already shows becomes that item. */
+  private adopt(item: ChatItem): ChatItem {
+    if (item.type !== "user" || this.history) return item;
+    let id = this.engineIds.get(item.id);
+    if (!id) {
+      const waiting = [...this.unmatched];
+      id = item.clientId
+        ? waiting.find((entry) => entry === `user:${item.clientId}`)
+        : waiting.find((entry) => {
+          const own = this.shown(entry);
+          return own?.type === "user" && own.text.trim() === item.text.trim();
+        });
+      if (!id) return item;
+      this.unmatched.delete(id);
+      if (id !== item.id) {
+        this.engineIds.set(item.id, id);
+        this.agentIds.set(id, item.id);
+      }
+    }
+    const own = this.shown(id);
+    if (own?.type !== "user") return { ...item, id };
+    const arrived = item.delivery === "accepted" || own.delivery === "accepted";
+    if (arrived && this.uncertain.some((entry) => entry.clientId === own.clientId) && own.delivery === "uncertain") {
+      this.uncertain = this.uncertain.filter((entry) => entry.clientId !== own.clientId);
+      this.persist();
+    }
+    return {
+      ...own, turnId: item.turnId ?? own.turnId, delivery: arrived ? "accepted" : own.delivery,
+      ...(own.images || item.images ? { images: own.images ?? item.images } : {}),
+      ...(own.files || item.files ? { files: own.files ?? item.files } : {}),
+    };
+  }
+
+  // ---- Controls ----------------------------------------------------------
+
+  stop(): Promise<ChatResult> {
+    const refusal = this.notReady();
+    if (refusal) return Promise.resolve(refuse(refusal));
+    this.held = true;
+    return this.stopping ??= this.runStop().finally(() => {
+      this.stopping = null;
+      this.advance();
+    });
+  }
+
+  private async runStop(): Promise<ChatResult> {
+    try {
+      // A message on its way starts the very turn the user wants stopped.
+      await this.whileAlive(Promise.allSettled([...this.deliveries]));
+      if (this.awaitingTurn) {
+        await this.whileAlive(within(new Promise<void>((done) => this.turnWaiters.push(done)), ENGINE_LIMITS.stopStartMs));
+      }
+      if (this.phase !== "live" || !this.busy) return ok(undefined);
+      await this.whileAlive(this.session!.stop());
+      return ok(undefined);
+    } catch (error) {
+      if (error instanceof ProcessGoneError) return ok(undefined);
+      return refuse(messageOf(error, `${this.agent} could not be stopped.`));
+    }
+  }
+
+  async respond(requestId: string, response: ChatResponse): Promise<ChatResult> {
+    const refusal = this.notReady();
+    if (refusal) return refuse(refusal);
+    const request = this.view.requests.find((entry) => entry.id === requestId);
+    if (!request || this.answering.has(requestId)) return refuse("This was already answered.");
+    const invalid = invalidResponse(request, response);
+    if (invalid) return refuse(invalid);
+    this.answering.add(requestId);
+    this.advance();
+    try {
+      await this.whileAlive(this.session!.respond(requestId, response));
+    } catch (error) {
+      if (error instanceof ProcessGoneError) return refuse(`${this.agent} stopped before it got the answer.`);
+      if (error instanceof DeliveryUncertainError) {
+        this.closeRequest(requestId);
+        return refuse(`${this.agent} may not have received the answer. It was not sent again.`);
+      }
+      this.answering.delete(requestId);
+      this.advance();
+      return refuse(messageOf(error, "The answer could not be sent."));
+    }
+    this.closeRequest(requestId);
+    return ok(undefined);
+  }
+
+  private closeRequest(id: string): void {
+    // An agent may reuse the id for its next question the moment it has the answer.
+    if (this.answering.delete(id) && this.view.requests.some((request) => request.id === id)) this.commit({ type: "request-closed", id });
+    this.advance();
+  }
+
+  async configure(settings: ChatSettings): Promise<ChatResult> {
+    const refusal = this.notReady() ?? this.unsupportedSettings(settings);
+    if (refusal) return refuse(refusal);
+    // In the order asked, and before any message sent after it.
+    const change = this.configured.then(async () => {
+      if (this.phase !== "live") throw new ChatEngineError(this.notReady()!);
+      await this.whileAlive(this.session!.configure(settings));
+    });
+    this.configured = change.catch(() => undefined);
+    try {
+      await change;
+    } catch (error) {
+      return refuse(messageOf(error, "The setting could not be changed."));
+    }
+    const current = this.view.settings;
+    if ((Object.keys(settings) as (keyof ChatSettings)[]).some((key) => current[key] !== settings[key])) {
+      this.commit({ type: "patch", patch: { settings: { ...current, ...settings } } });
+    }
+    return ok(undefined);
+  }
+
+  private unsupportedSettings(settings: ChatSettings): string | null {
+    const can = this.view.capabilities;
+    if (settings.model !== undefined && !can.modelChange) return `${this.agent} cannot change its model in Chat.`;
+    if (settings.effort !== undefined && !can.effortChange) return `${this.agent} cannot change its effort in Chat.`;
+    if (settings.fastMode !== undefined && !can.fastMode) return `${this.agent} has no fast mode in Chat.`;
+    if (settings.permissionMode !== undefined && !can.permissionModes.some((mode) => mode.id === settings.permissionMode)) {
+      return `${this.agent} does not offer that permission mode.`;
+    }
+    return null;
+  }
+
+  private async alone<T>(can: boolean, what: string, work: (session: ChatDriverSession) => Promise<T>): Promise<ChatResult<T>> {
+    const refusal = this.notReady();
+    if (refusal) return refuse(refusal);
+    if (!can) return refuse(`${this.agent} cannot ${what} in Chat.`);
+    if (this.busy || this.drainTimer) return refuse("Wait for the agent to finish, or stop it first.");
+    this.exclusive = true;
+    this.advance();
+    try {
+      await this.configured;
+      return ok(await this.whileAlive(work(this.session!)));
+    } catch (error) {
+      return refuse(messageOf(error, `${this.agent} could not ${what}.`));
+    } finally {
+      this.exclusive = false;
+      this.advance();
+    }
+  }
+
+  compact(): Promise<ChatResult> {
+    return this.alone(this.view.capabilities.compact && !!this.session?.compact, "compact the conversation", async (session) => {
+      await session.compact!();
+      return undefined;
+    });
+  }
+
+  rewind(itemId: string): Promise<ChatResult<ChatInput>> {
+    return this.alone(this.view.capabilities.rewind && !!this.session?.rewind, "go back to an earlier message", async (session) => {
+      const all = [...this.older, ...this.view.items];
+      const index = all.findIndex((item) => item.id === itemId);
+      if (all[index]?.type !== "user") throw new ChatEngineError("That message is no longer in this chat.");
+      const input = await session.rewind!(this.agentId(itemId));
+      // The agent does not know the items Studio added after that message.
+      const dropped = all.slice(index);
+      this.removeItems(dropped.map((item) => item.id));
+      for (const item of dropped) {
+        if (item.type === "visual" && this.positions[item.visual.id]) this.positions[item.visual.id].removed = true;
+        if (item.type === "user") {
+          this.unmatched.delete(item.id);
+          this.uncertain = this.uncertain.filter((message) => message.clientId !== item.clientId);
+        }
+      }
+      this.persist();
+      return input;
+    });
+  }
+
+  fork(itemId?: string): Promise<ChatResult<{ nativeSessionId: string }>> {
+    return this.alone(this.view.capabilities.fork && !!this.session?.fork, "branch the conversation",
+      (session) => session.fork!(itemId === undefined ? undefined : this.agentId(itemId)));
+  }
+
+  // ---- Visuals -----------------------------------------------------------
+
+  showVisual(visual: ChatVisual): boolean {
+    if (this.phase !== "live") return false;
+    this.deltas.flush();
+    const id = visualItemId(visual.id);
+    const known = [...this.older, ...this.view.items].find((item) => item.id === id);
+    const position = this.positions[visual.id] ??=
+      visualPosition(this.view.items, this.view.turnId, visual.at, (itemId) => this.agentId(itemId));
+    delete position.removed;
+    this.receiveItem({ id, type: "visual", turnId: known?.turnId ?? position.turnId, at: known?.at ?? visual.at, visual });
+    this.persist();
+    return true;
+  }
+
+  private captureApp(item: ChatItem): void {
+    const host = this.session?.mcp;
+    if (this.phase !== "live" || !host || !this.deps.captureMcpApp || item.type !== "tool" || item.kind !== "mcp" ||
+        item.status !== "done" || !item.mcp?.resourceUri || this.capturedApps.has(item.id)) return;
+    this.capturedApps.add(item.id);
+    const failed = () => this.deps.log(`${this.runtime}: an MCP App could not be shown`);
+    try {
+      void this.deps.captureMcpApp({ chatId: this.id, paneId: this.paneId, item, host })
+        .then((visual) => { if (visual) this.showVisual(visual); }).catch(failed);
+    } catch {
+      failed();
+    }
+  }
+
+  // ---- Ending ------------------------------------------------------------
+
+  private exited(info: { expected: boolean; message?: string }): void {
+    if (this.gone) return;
+    this.gone = true;
+    this.markGone();
+    if (this.phase === "starting") this.failure ??= info.message ?? null;
+    if (this.phase === "live") {
+      if (info.expected && !this.busy && !this.view.requests.length) void this.finish();
+      else this.fail(info.message || `${this.agent} stopped unexpectedly. Reopen the chat to continue.`);
+    } else if (this.phase === "failed") this.letGo();
+  }
+
+  /** The conversation stays on screen. A process still running is ended first. */
+  private fail(message: string): void {
+    if (this.phase === "starting") {
+      // run() ends the start; the driver still has to end its process.
+      this.failure = message;
+      this.abort.abort();
+      return;
+    }
+    if (this.phase !== "live") return;
+    this.phase = "failed";
+    this.held = true;
+    this.settle("error");
+    this.commit({ type: "patch", patch: { state: "failed", error: message } });
+    this.persist();
+    if (this.gone) this.letGo();
+    else void this.endProcess(0).catch(() => this.deps.log(`${this.runtime}: the agent did not confirm that it ended`));
+  }
+
+  /** Nothing is running any more, whatever the agent managed to report. */
+  private settle(status: "error" | "stopped"): void {
+    this.deltas.flush();
+    if (this.drainTimer) clearTimeout(this.drainTimer);
+    this.drainTimer = null;
+    this.compacting = null;
+    this.turnSeen();
+    for (const item of this.view.items) {
+      if ("streaming" in item && item.streaming) this.commit({ type: "item", item: { ...item, streaming: false } });
+      else if (item.type === "tool" && item.status === "running") {
+        this.commit({ type: "item", item: { ...item, status: "stopped", endedAt: Date.now() } });
+      } else if (item.type === "compact" && item.status === "running") this.commit({ type: "item", item: { ...item, status: "error" } });
+    }
+    this.older = this.older.map((item) => item.type === "tool" && item.status === "running" ? { ...item, status: "stopped" } : item);
+    for (const { id } of this.view.requests) this.commit({ type: "request-closed", id });
+    this.answering.clear();
+    if (this.view.turnId) this.commit({ type: "turn-ended", turnId: this.view.turnId, status });
+  }
+
+  close(options: { force?: boolean; stopMs?: number } = {}): Promise<ChatResult<ChatHandoff>> {
+    if (this.closing) return this.closing;
+    if (this.phase === "closed") return this.finish().then(() => ok(this.handoff()));
+    if (this.phase === "live" && !options.force) {
+      if (this.busy || this.drainTimer || this.view.requests.length) {
+        return Promise.resolve(refuse(`${this.agent} is still working. Wait for it to finish, or stop it first.`));
+      }
+      const running = this.background();
+      if (running.length) return Promise.resolve(refuse(`Still running: ${running.join(", ")}. Closing the chat stops it.`));
+    }
+    const closing = this.runClose(options.stopMs ?? ENGINE_LIMITS.stopBeforeCloseMs);
+    this.closing = closing;
+    void closing.then((result) => {
+      // Not confirmed: the chat keeps its session, and closing can be tried again.
+      if (!result.ok) this.closing = null;
+    });
+    return closing;
+  }
+
+  private background(): string[] {
+    try {
+      return this.session?.background?.().map((task) => task.title) ?? [];
+    } catch {
+      return [];
+    }
+  }
+
+  private async runClose(stopMs: number): Promise<ChatResult<ChatHandoff>> {
+    const unconfirmed = refuse(`${this.agent} has not confirmed that it closed. Try again in a moment.`);
+    const starting = this.phase === "starting" || (this.phase === "closing" && !this.session);
+    const working = this.phase === "live" && (this.view.turnId !== null || this.awaitingTurn !== null);
+    if (this.phase !== "failed") {
+      this.phase = "closing";
+      this.held = true;
+      this.commit({ type: "patch", patch: { state: "closing" } });
+      // The start is not over, so nobody was sent the state above.
+      if (this.history) this.deps.publish({ id: this.id, seq: this.view.seq, event: { type: "patch", patch: { state: "closing" } } });
+    }
+    if (starting) {
+      this.abort.abort();
+      if (await within(this.opened, ENGINE_LIMITS.abortMs) === TIMED_OUT) {
+        // Whenever that start ends, its agent still has to go.
+        void this.opened.then(() => this.close({ force: true }));
+        return unconfirmed;
+      }
+    }
+    try {
+      await this.endProcess(working ? stopMs : 0);
+    } catch {
+      return unconfirmed;
+    }
+    await this.finish();
+    return ok(this.handoff());
+  }
+
+  private ending: Promise<void> | null = null;
+
+  /** Rejects while the process may still be alive. */
+  private endProcess(stopMs: number): Promise<void> {
+    return this.ending ??= (async () => {
+      const session = this.session;
+      if (session && !this.gone) {
+        if (stopMs > 0) await within(Promise.race([session.stop().catch(() => undefined), this.processGone]), stopMs);
+        const closed = session.close();
+        const result = await Promise.race([
+          closed, this.processGone.then(() => within(closed, ENGINE_LIMITS.exitedCloseMs)),
+        ]).catch((error): typeof TIMED_OUT => {
+          if (this.gone) return TIMED_OUT;
+          throw error;
+        });
+        if (typeof result !== "symbol") {
+          if (result.nativeSessionId !== this.view.nativeSessionId) this.finalSession = result.nativeSessionId;
+          this.commit({ type: "patch", patch: { settings: { ...this.view.settings, ...result.settings } } });
+        }
+      }
+      this.gone = true;
+      this.markGone();
+      this.letGo();
+    })().finally(() => { this.ending = null; });
+  }
+  /** What close() named, when it differs: null means nothing was saved to resume. */
+  private finalSession: string | null | undefined;
+
+  private letGo(): void {
+    const launch = this.launch;
+    this.launch = null;
+    try {
+      launch?.release();
+    } catch {
+      this.deps.log(`${this.runtime}: the account could not be released`);
+    }
+    this.owner.released(this);
+  }
+
+  private finishing: Promise<void> | null = null;
+  private finish(): Promise<void> {
+    return this.finishing ??= this.runFinish();
+  }
+
+  private async runFinish(): Promise<void> {
+    if (!this.gone) {
+      this.gone = true;
+      this.markGone();
+    }
+    this.phase = "closed";
+    await Promise.allSettled([...this.deliveries]);
+    this.history = null;
+    this.settle("stopped");
+    if (this.finalSession) this.commit({ type: "patch", patch: { nativeSessionId: this.finalSession } });
+    await this.persist();
+    this.commit({ type: "patch", patch: { state: "closed" } });
+    this.letGo();
+    this.owner.closed(this);
+  }
+
+  private handoff(): ChatHandoff {
+    return {
+      runtime: this.runtime,
+      nativeSessionId: this.finalSession === undefined ? this.view.nativeSessionId : this.finalSession,
+      cwd: this.view.cwd,
+      settings: this.view.settings,
+      ...(this.accountId ? { accountProfileId: this.accountId } : {}),
+    };
+  }
+
+  // ---- Saving ------------------------------------------------------------
+
+  /** What a chat that never learned its session hands to the one replacing it. */
+  leftover(): StoredChat {
+    return this.view.nativeSessionId ? emptyStoredChat() : { queue: this.queue, uncertain: this.uncertain, visuals: this.positions };
+  }
+
+  private persist(): Promise<void> {
+    const sessionId = this.view.nativeSessionId;
+    // Without a session there is nothing to come back to yet; it is saved when one is known.
+    if (!sessionId || this.history) return Promise.resolve();
+    return this.save(sessionId, { queue: this.queue, uncertain: this.uncertain, visuals: this.positions });
+  }
+
+  private save(sessionId: string, chat: StoredChat): Promise<void> {
+    return this.deps.store.save(this.runtime, sessionId, chat).catch(() => {
+      this.deps.log(`${this.runtime}: chat details could not be saved`);
+    });
+  }
+}
+
+function clipOutput(item: ChatItem): ChatItem {
+  const limit = ENGINE_LIMITS.toolOutput;
+  if (item.type !== "tool" || !item.output || item.output.length <= limit) return item;
+  const head = item.output.slice(0, limit / 4);
+  const tail = item.output.slice(-limit * 3 / 4);
+  return { ...item, output: `${head}\n[${item.output.length - head.length - tail.length} characters left out]\n${tail}` };
+}
+
+function invalidResponse(request: ChatRequest, response: ChatResponse): string | null {
+  if (request.type !== response.type) return "That answer does not fit the question.";
+  if ((request.type === "approval" && response.type === "approval") || (request.type === "plan" && response.type === "plan")) {
+    return request.options.some((option) => option.id === response.optionId) ? null : "That choice is not offered.";
+  }
+  if (request.type === "question" && response.type === "question") {
+    const asked = new Map(request.questions.map((question) => [question.id, question]));
+    for (const [id, answers] of Object.entries(response.answers)) {
+      const question = asked.get(id);
+      if (!question) return "That answer does not fit the question.";
+      if (!question.multiple && answers.length > 1) return "Choose one answer.";
+      if (!question.allowOther && answers.some((answer) => !question.options.some((option) => option.id === answer))) {
+        return "That choice is not offered.";
+      }
+    }
+  }
+  return null;
+}

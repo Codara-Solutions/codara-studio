@@ -427,6 +427,9 @@ async function main() {
       // Read-only sign-in probe: it derives the personal keychain service
       // name from CLAUDE_CONFIG_DIR and never launches anything.
       "src/main/agent-runtimes.ts",
+      // Chat starts Claude without a shell: like the PTY below it takes the
+      // account from the runtime and the pure env builder for the overlay.
+      "src/main/chat-engine/launch.ts",
       // claude-follow: the service asks whether the Active Claude account is
       // a managed one (to keep its flag), and the hook text names the
       // variables that pick a Claude login of the user's own, to step aside

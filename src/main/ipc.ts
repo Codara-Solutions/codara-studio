@@ -202,6 +202,8 @@ import {
 } from "./terminal-agent-notify";
 import { agentBoardActivity, registerAgentBoardIpc } from "./agent-board";
 import { catchUpInput, catchUpRevision, forgetCatchUpPane, forgetCatchUpSession, provideCatchUpMessages, registerCatchUpIpc, syncCatchUpPanes } from "./catch-up-ipc";
+import { registerChatVisualsIpc } from "./chat-visuals/ipc";
+import { forgetSessionVisuals } from "./chat-visuals/store";
 import { registerSessionRelayIpc } from "./session-relay";
 import type {
   InlineAiCompletionRequest,
@@ -549,6 +551,7 @@ import {
 } from "./terminal-scrollback";
 import { agentPaneAsleep, onAgentHibernationMessage, registerAgentHibernationIpc } from "./agent-hibernation";
 import { registerAntigravityIpc } from "./antigravity-cli";
+import { chatOwnsSession, forgetChatSession, registerChatEngineIpc } from "./chat-engine/ipc";
 import { isAntigravityConversationId } from "./antigravity-presence";
 import { currentAntigravityConversations } from "./session-search/antigravity-summaries";
 import { registerWorktreeCleanupIpc } from "./worktree-cleanup";
@@ -3514,6 +3517,13 @@ export function registerIpc(): void {
   handle(
     "agentSession:delete",
     async (_e, input: DeleteWorkerSessionInput): Promise<DeleteWorkerSessionResult> => {
+      if (typeof input?.sessionId === "string" && chatOwnsSession(input.runtime, input.sessionId)) {
+        throw new Error("Close this session’s chat before deleting it.");
+      }
+      const forgotten = async (result: DeleteWorkerSessionResult) => {
+        await forgetChatSession(input.runtime, input.sessionId).catch(() => undefined);
+        return result;
+      };
       if (typeof input?.cwd === "string") {
         assertLocalWorkspace(input.cwd, "Worker session deletion");
       }
@@ -3521,25 +3531,25 @@ export function registerIpc(): void {
         const execution = await resolveFrozenNativeClaudeProfile(
           input.nativeClaudeProfileId,
         );
-        return deleteWorkerSession(input, {
+        return forgotten(await deleteWorkerSession(input, {
           claudeStateDir:
             execution.env.CLAUDE_CONFIG_DIR ?? null,
-        });
+        }));
       }
       if (input.runtime === "grok") {
         const execution = await resolveFrozenNativeGrokProfile(
           input.nativeGrokProfileId,
         );
-        return deleteWorkerSession(input, {
+        return forgotten(await deleteWorkerSession(input, {
           grokHome: execution.env.GROK_HOME,
-        });
+        }));
       }
       const execution = await resolveFrozenNativeCodexProfile(
         input.nativeCodexProfileId,
       );
-      return deleteWorkerSession(input, {
+      return forgotten(await deleteWorkerSession(input, {
         codexHome: execution.stateHome,
-      });
+      }));
     },
   );
 
@@ -3931,6 +3941,7 @@ export function registerIpc(): void {
   provideCatchUpMessages(async (...args) => (await import("./pane-chat-messages")).paneTranscript(...args));
   provideClaudeStopTranscript(async (pane, id) => (await import("./pane-chat-messages")).paneTranscript(pane, "claude", id));
   registerCatchUpIpc(handle);
+  registerChatVisualsIpc(handle);
   // Messages an outside caller asked to send, waiting for the user's Send.
   registerSessionRelayIpc(handle);
 
@@ -4507,6 +4518,7 @@ export function registerIpc(): void {
   registerTerminalScrollbackIpc(handle);
   registerAgentHibernationIpc(handle);
   registerAntigravityIpc(handle);
+  registerChatEngineIpc(handle);
   registerWorktreeCleanupIpc(handle);
   registerCrossWorkspaceIpc(handle);
   registerTabActionIpc(handle);
@@ -4515,7 +4527,8 @@ export function registerIpc(): void {
   registerShareIpc(handle);
   registerSessionSearchIpc(handle, {
     assertClosed(agent, id) {
-      if (agentBoardActivity().some((pane) => pane.runtime === agent && pane.conversationId === id)) {
+      if (chatOwnsSession(agent, id) ||
+          agentBoardActivity().some((pane) => pane.runtime === agent && pane.conversationId === id)) {
         throw new Error("Close this session’s tab before deleting it.");
       }
     },
@@ -4524,6 +4537,8 @@ export function registerIpc(): void {
         forgetSessionStart(agent, id),
         agentSessions().forgetConversation(agent, id),
         Promise.resolve().then(() => forgetCatchUpSession(agent, id)),
+        forgetChatSession(agent, id),
+        forgetSessionVisuals(id),
       ]);
       if (results.some((result) => result.status === "rejected")) throw new Error("Session cleanup incomplete.");
     },

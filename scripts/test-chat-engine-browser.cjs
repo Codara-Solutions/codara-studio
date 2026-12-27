@@ -1,0 +1,384 @@
+#!/usr/bin/env node
+// test-runner: heavy (launches headless Chromium)
+// The structured Chat driven as a user would, against a scripted engine.
+"use strict";
+
+const assert = require("node:assert/strict");
+const { chromium, expect } = require("@playwright/test");
+const { bundle, openPage } = require("./chat-engine-harness.cjs");
+
+const expectSoon = expect.configure({ timeout: 4000 });
+
+async function main() {
+  const built = await bundle();
+  const browser = await chromium.launch();
+  const only = process.argv[2];
+  const tests = [];
+  const test = (name, run, view) => { if (!only || name.includes(only)) tests.push([name, run, view]); };
+  const calls = (page, name) => page.evaluate(name => window.engine.calls.filter(call => call[0] === name), name);
+  const emit = (page, event) => page.evaluate(event => window.engine.emit(event), event);
+  const start = (page, patch = {}, props = {}) => page.evaluate(([patch, props]) => { window.engine.set(patch); window.show(props); }, [patch, props]);
+  const box = page => page.getByRole("combobox", { name: "Message Claude" });
+  const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const user = (id, text = id) => ({ id, type: "user", turnId: "t", at: 1, text, delivery: "accepted" });
+  const say = (id, text, streaming = false) => ({ id, type: "assistant", turnId: "t", at: 1, text, streaming });
+
+  test("opens once under StrictMode, focuses the composer and sends", async page => {
+    await start(page);
+    await expectSoon(box(page)).toBeFocused();
+    assert.equal((await calls(page, "open")).length, 1);
+    await page.keyboard.type("Hello");
+    await page.keyboard.press("Shift+Enter");
+    await page.keyboard.type("there");
+    await page.keyboard.press("Enter");
+    await expectSoon(page.getByRole("article", { name: "You" })).toHaveCount(1);
+    await expectSoon(box(page)).toHaveValue("");
+    await expect.poll(async () => (await calls(page, "send")).length).toBe(1);
+    assert.equal((await calls(page, "send"))[0][2].text, "Hello\nthere");
+  });
+
+  test("a failed send returns text and image, and a remount keeps them", async page => {
+    await page.evaluate(() => { window.engine.replies.send = { ok: false, error: "The agent did not take it." }; });
+    await start(page);
+    await page.locator("input[type=file]").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: PNG });
+    await box(page).fill("Look");
+    await box(page).press("Enter");
+    await expectSoon(page.getByRole("alert")).toContainText("did not take it");
+    await expectSoon(box(page)).toHaveValue("Look");
+    await expectSoon(page.getByRole("button", { name: "Preview shot.png" })).toBeVisible();
+    await page.evaluate(() => window.show({ initialDraft: "ignored" }));
+    await expectSoon(box(page)).toHaveValue("Look");
+    await page.getByRole("button", { name: "Preview shot.png" }).click();
+    await expectSoon(page.getByRole("dialog", { name: "shot.png" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Remove shot.png" }).click();
+    await expectSoon(page.getByRole("button", { name: "Preview shot.png" })).toHaveCount(0);
+  });
+
+  test("pasted and dropped pictures attach", async page => {
+    await start(page);
+    await expectSoon(box(page)).toBeFocused();
+    for (const type of ["paste", "drop"]) {
+      await page.evaluate(([type, bytes]) => {
+        const data = new DataTransfer();
+        data.items.add(new File([new Uint8Array(bytes)], type + ".png", { type: "image/png" }));
+        const init = { bubbles: true, cancelable: true };
+        document.querySelector("textarea").dispatchEvent(type === "paste" ? new ClipboardEvent("paste", { ...init, clipboardData: data }) : new DragEvent("drop", { ...init, dataTransfer: data }));
+      }, [type, [...PNG]]);
+      await expectSoon(page.getByRole("button", { name: `Preview ${type}.png` })).toBeVisible();
+    }
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect.poll(async () => (await calls(page, "send"))[0]?.[2].images.length).toBe(2);
+  });
+
+  test("a message sent while the agent starts goes out, and a failed start returns it", async page => {
+    await page.evaluate(() => {
+      window.engine.replies.open = () => new Promise(resolve => { window.finish = resolve; });
+      window.show();
+    });
+    await box(page).fill("Early");
+    await box(page).press("Enter");
+    await expectSoon(page.getByText("Sends when Claude is ready")).toBeVisible();
+    await page.evaluate(() => window.finish({ ok: false, error: "Not installed." }));
+    await expectSoon(box(page)).toHaveValue("Early");
+    await page.evaluate(() => { window.engine.replies.open = undefined; });
+    await box(page).press("Enter");
+    await expectSoon(page.getByRole("article", { name: "You" })).toHaveCount(1);
+    assert.equal((await calls(page, "send")).length, 1);
+  });
+
+  test("an uncertain message is resent only on request", async page => {
+    await start(page, { items: [{ ...user("u", "Deploy"), delivery: "uncertain", clientId: "x", images: [{ id: "i", name: "a.png", mime: "image/png", url: "data:image/png;base64," + PNG.toString("base64") }] }] });
+    await expectSoon(page.getByText("may or may not have it")).toBeVisible();
+    assert.equal((await calls(page, "send")).length, 0);
+    await page.getByRole("button", { name: "Send again" }).click();
+    await expect.poll(async () => (await calls(page, "send")).length).toBe(1);
+    assert.equal(await page.evaluate(() => window.engine.calls.find(call => call[0] === "send")[2].images[0].bytes.length), PNG.length);
+    await expectSoon(page.getByRole("button", { name: "Send again" })).toHaveCount(0);
+  });
+
+  test("while working Enter queues, Control+Enter steers, Escape stops", async page => {
+    await start(page, { state: "working", turnId: "t", items: [user("u")] });
+    await box(page).fill("Later");
+    await box(page).press("Enter");
+    await expectSoon(page.getByRole("group", { name: "Queued messages" })).toContainText("Later");
+    await box(page).fill("Now");
+    await box(page).press("Control+Enter");
+    await expect.poll(async () => (await calls(page, "send")).length).toBe(2);
+    const sent = await calls(page, "send");
+    assert.deepEqual(sent.map(call => !!call[3].steer), [false, true]);
+    await page.getByRole("button", { name: "Edit: Later" }).click();
+    await expectSoon(box(page)).toHaveValue("Later");
+    await box(page).press("Escape");
+    assert.equal((await calls(page, "stop")).length, 1);
+    await expectSoon(page.getByRole("button", { name: "Stopping" })).toBeDisabled();
+  });
+
+  test("a held queue says so", async page => {
+    await start(page, { items: [user("u")], queue: [{ id: "q", text: "Then this", imageCount: 0, at: 1 }] });
+    await expectSoon(page.getByText("On hold because the last turn did not finish")).toBeVisible();
+    await page.getByRole("button", { name: "Remove: Then this" }).click();
+    await expectSoon(page.getByRole("group", { name: "Queued messages" })).toHaveCount(0);
+  });
+
+  test("the model picker works by keyboard before the first message", async page => {
+    await start(page);
+    await page.getByRole("button", { name: /^Model:/ }).click();
+    await expectSoon(page.getByLabel("Search models")).toBeFocused();
+    await page.keyboard.type("small");
+    await page.keyboard.press("Enter");
+    await expectSoon(page.getByRole("button", { name: "Model: Small 4.5" })).toBeVisible();
+    await expectSoon(box(page)).toBeFocused();
+    await page.locator("[data-pane-chat-composer]").evaluate(node => node.dispatchEvent(new CustomEvent("spark:pane-chat-picker", { detail: "effort" })));
+    await page.getByRole("option", { name: /Medium 5/ }).click();
+    await page.getByRole("radio", { name: "Low" }).click();
+    await expectSoon(page.getByRole("button", { name: "Model: Medium 5, Low" })).toBeVisible();
+  });
+
+  test("dangerous permissions are marked", async page => {
+    await start(page);
+    await page.getByRole("button", { name: /^Permissions:/ }).click();
+    await page.getByRole("option", { name: /Bypass permissions.*Dangerous/ }).click();
+    await expectSoon(page.getByRole("button", { name: "Permissions: Bypass permissions (dangerous)" })).toBeVisible();
+  });
+
+  test("slash commands, skills and file mentions complete from the keyboard", async page => {
+    await start(page);
+    await box(page).pressSequentially("/rev");
+    await page.keyboard.press("Enter");
+    await expectSoon(box(page)).toHaveValue("/review ");
+    await box(page).fill("");
+    await box(page).pressSequentially("$rel");
+    await page.keyboard.press("Tab");
+    await expectSoon(page.getByRole("button", { name: "Remove skill release-notes" })).toBeVisible();
+    await box(page).pressSequentially("from @rout");
+    await expectSoon(page.getByRole("option", { name: /router\.ts/ })).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Enter");
+    await expectSoon(box(page)).toHaveValue(/from @src\/server\/router\.ts $/);
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await calls(page, "send")).length).toBe(1);
+    const [[, , input]] = await calls(page, "send");
+    assert.deepEqual([input.skill, input.files], [{ name: "release-notes", path: "/skills/release-notes" }, ["/work/atlas/src/server/router.ts"]]);
+    await box(page).pressSequentially("/term");
+    await page.keyboard.press("Enter");
+    assert.equal((await calls(page, "terminal")).length, 1);
+  });
+
+  const waiting = request => ({ state: "waiting", turnId: "t", items: [user("u")], requests: [{ id: "r", at: 1, ...request }] });
+
+  test("an approval never takes focus from typing, and answers by key", async page => {
+    await start(page);
+    await box(page).fill("half a tho");
+    await page.evaluate(options => {
+      window.engine.emit({ type: "patch", patch: { state: "waiting" } });
+      window.engine.emit({ type: "request", request: { id: "r", type: "approval", kind: "command", title: "Run it?", detail: "ls", at: 1, options } });
+    }, [{ id: "y", label: "Allow", role: "allow" }, { id: "n", label: "Decline", role: "deny" }]);
+    await expectSoon(page.getByRole("region", { name: "Run it?" })).toBeVisible();
+    await page.keyboard.type("ught 1");
+    await expectSoon(box(page)).toHaveValue("half a thought 1");
+    await page.getByLabel(/what to do instead/).fill("Use make");
+    await page.getByRole("button", { name: "Decline" }).focus();
+    await page.keyboard.press("2");
+    assert.deepEqual((await calls(page, "respond"))[0].slice(2), ["r", { type: "approval", optionId: "n", message: "Use make" }]);
+  });
+
+  test("an approval without a way to refuse still offers one", async page => {
+    await start(page, waiting({ type: "approval", kind: "tool", title: "Use it?", options: [{ id: "y", label: "Allow", role: "allow" }] }));
+    await page.getByRole("button", { name: "Decline and stop" }).click();
+    assert.equal((await calls(page, "stop")).length, 1);
+  });
+
+  test("questions answer with the keyboard alone, and can be skipped", async page => {
+    const questions = [
+      { id: "a", header: "", text: "First?", multiple: false, allowOther: false, options: [{ id: "x", label: "X" }, { id: "y", label: "Y" }] },
+      { id: "b", header: "", text: "Second?", multiple: true, allowOther: true, options: [{ id: "p", label: "P" }, { id: "q", label: "Q" }] }];
+    await start(page, waiting({ type: "question", questions }));
+    await page.getByRole("radio", { name: /X/ }).focus();
+    await page.keyboard.press("2");
+    await expectSoon(page.getByRole("heading", { name: "Second?" })).toBeVisible();
+    await expectSoon(page.getByRole("checkbox", { name: /P/ })).toBeFocused();
+    await page.keyboard.press("1");
+    await page.getByLabel("Another answer").fill("Z 2");
+    await page.keyboard.press("Enter");
+    assert.deepEqual((await calls(page, "respond"))[0][3], { type: "question", answers: { a: ["y"], b: ["p", "Z 2"] } });
+    await start(page, waiting({ type: "question", questions }));
+    await page.getByRole("button", { name: "Skip" }).click();
+    assert.deepEqual((await calls(page, "respond"))[1][3], { type: "question", answers: {}, declined: true });
+  });
+
+  test("an MCP form names its errors and focuses the first", async page => {
+    await start(page, waiting({ type: "elicitation", server: "tracker", message: "Where?", schema: { type: "object", required: ["title"], properties: { title: { type: "string", title: "Title" }, points: { type: "integer", title: "Points" } } } }));
+    await page.getByRole("button", { name: "Send" }).first().click();
+    await expectSoon(page.getByLabel("Title")).toBeFocused();
+    await page.keyboard.type("Bug");
+    await page.getByLabel("Points").fill("3");
+    await page.keyboard.press("Enter");
+    assert.deepEqual((await calls(page, "respond"))[0][3], { type: "elicitation", action: "accept", content: { title: "Bug", points: 3 } });
+  });
+
+  test("an elicitation link opens only a web address", async page => {
+    await start(page, waiting({ type: "elicitation", server: "x", message: "Go", url: "file:///etc/passwd" }));
+    await expectSoon(page.getByText("Studio opens only web addresses")).toBeVisible();
+    await expectSoon(page.getByRole("button", { name: /^Open(?! in Terminal)/ })).toHaveCount(0);
+    await page.getByRole("button", { name: "Decline" }).click();
+    assert.equal((await calls(page, "respond"))[0][3].action, "decline");
+  });
+
+  test("a plan goes back with feedback", async page => {
+    await start(page, waiting({ type: "plan", text: "# Plan", options: [{ id: "go", label: "Start", role: "allow" }, { id: "no", label: "Keep planning", role: "deny" }] }));
+    await page.getByLabel(/what should change/).fill("Smaller");
+    await page.getByRole("button", { name: "Keep planning" }).click();
+    assert.deepEqual((await calls(page, "respond"))[0][3], { type: "plan", optionId: "no", message: "Smaller" });
+  });
+
+  test("rewind and fork follow the capabilities", async page => {
+    await start(page, { items: [user("u", "Original"), say("a", "Reply")] });
+    await page.getByRole("article", { name: "You" }).hover();
+    await page.getByRole("button", { name: "Fork from here" }).click();
+    await expect.poll(async () => (await calls(page, "forked")).length).toBe(1);
+    await page.getByRole("button", { name: "Edit from here" }).click();
+    await page.getByRole("group", { name: "Edit from here" }).getByRole("button", { name: "Edit from here" }).click();
+    await expectSoon(box(page)).toHaveValue("Original");
+    await page.evaluate(() => window.engine.emit({ type: "patch", patch: { capabilities: { ...window.engine.chat.capabilities, fork: false, rewind: false } } }));
+    await expectSoon(page.getByRole("button", { name: /from here/ })).toHaveCount(0);
+  });
+
+  test("a gap in the events reloads the chat", async page => {
+    await start(page, { items: [user("u")] });
+    await expectSoon(page.getByRole("article")).toHaveCount(1);
+    await page.evaluate(item => {
+      window.engine.emit({ type: "item", item: { ...item, id: "lost", text: "Missed" } }, true);
+      window.engine.emit({ type: "item", item: { ...item, id: "seen", text: "Arrived" } });
+    }, say("x", ""));
+    await expectSoon(page.getByText("Missed")).toBeAttached();
+    assert.equal((await calls(page, "snapshot")).length, 1);
+  });
+
+  const long = count => Array.from({ length: count }, (_, i) => i % 2 ? say("a" + i, `Reply ${i}\n\n` + "Some words to fill a line. ".repeat(12)) : user("u" + i, "Question " + i));
+  const gap = page => page.locator(".ce-scroll").evaluate(node => Math.round(node.scrollHeight - node.clientHeight - node.scrollTop));
+
+  test("follows a stream, lets the reader leave, and comes back", async page => {
+    await start(page, { state: "working", turnId: "t", items: [...long(20), user("last"), say("live", "Start", true)] });
+    await page.getByText("Start", { exact: true }).waitFor();
+    await emit(page, { type: "delta", itemId: "live", text: "\n\nline".repeat(40) });
+    await expect.poll(() => gap(page)).toBeLessThanOrEqual(2);
+    await page.locator(".ce-scroll").hover();
+    await page.mouse.wheel(0, -500);
+    await expect.poll(() => gap(page)).toBeGreaterThan(300);
+    const top = await page.locator(".ce-scroll").evaluate(node => node.scrollTop);
+    await emit(page, { type: "delta", itemId: "live", text: "\n\nline".repeat(40) });
+    await page.getByRole("button", { name: "New messages" }).waitFor();
+    assert.equal(await page.locator(".ce-scroll").evaluate(node => node.scrollTop), top);
+    await page.getByRole("button", { name: "New messages" }).click();
+    await expect.poll(() => gap(page)).toBeLessThanOrEqual(2);
+  });
+
+  test("earlier history loads above without moving the line being read", async page => {
+    await page.evaluate(items => { window.engine.earlierPages = [{ items, earlier: false }]; }, long(20).map(item => ({ ...item, id: "old" + item.id, text: "Old " + item.text })));
+    await start(page, { items: long(20), earlier: true });
+    await page.locator(".ce-scroll").evaluate(node => { node.scrollTop = 0; });
+    const mark = page.getByText("Question 0", { exact: true });
+    const before = (await mark.boundingBox()).y;
+    await page.getByRole("button", { name: "Show earlier messages" }).click();
+    await page.getByText("Old Question 0").waitFor({ state: "attached" });
+    const after = (await mark.boundingBox()).y;
+    // The button above the first message leaves when nothing older remains.
+    assert.ok(Math.abs(after - before) <= 2, `moved from ${before} to ${after}`);
+  });
+
+  test("a closed chat reopens its session when a message is sent", async page => {
+    await start(page, { state: "closed", items: [user("u")] }, { chatId: "chat-1" });
+    // Opening a closed chat resumes it straight away.
+    await expect.poll(async () => (await calls(page, "open")).length).toBeGreaterThan(0);
+    await emit(page, { type: "patch", patch: { state: "closed" } });
+    await expectSoon(page.getByText("Claude is closed")).toBeVisible();
+    await page.evaluate(() => { window.engine.replies.open = async () => { window.engine.chat = { ...window.engine.chat, id: "chat-2", state: "idle", seq: 0 }; return { ok: true, value: window.engine.chat }; }; });
+    await box(page).fill("Go on");
+    await box(page).press("Enter");
+    await expect.poll(async () => (await calls(page, "send")).length).toBe(1);
+    assert.equal((await calls(page, "open")).at(-1)[1].nativeSessionId, "session-1");
+  });
+
+  test("a hidden pane does not render, and shows everything on return", async page => {
+    await start(page, { state: "working", turnId: "t", items: [user("u"), say("live", "One", true)] });
+    await page.getByText("One").waitFor();
+    await page.evaluate(() => { window.__chatRenders = {}; window.update({ visible: false }); });
+    await emit(page, { type: "delta", itemId: "live", text: " two" });
+    await page.waitForFunction(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))));
+    assert.equal(await page.evaluate(() => window.__chatRenders.block ?? 0), 0);
+    await page.evaluate(() => window.update({ visible: true }));
+    await expectSoon(page.getByText("One two")).toBeVisible();
+  });
+
+  test("500 items: a delta renders one turn and one block", async page => {
+    const items = Array.from({ length: 100 }, (_, i) => [
+      user("u" + i, "Question " + i), { id: "r" + i, type: "tool", kind: "read", turnId: "t", at: 1, title: "Read", detail: "f" + i, status: "done" },
+      { id: "c" + i, type: "tool", kind: "command", turnId: "t", at: 1, title: "Run", detail: "npm test", output: "ok", status: "done" }, say("n" + i, "Note"), say("a" + i, "Answer **" + i + "**")]).flat();
+    items[499] = { ...items[499], streaming: true };
+    await start(page, { state: "working", turnId: "t", items });
+    await page.getByText("Question 99").waitFor();
+    const result = await page.evaluate(async () => {
+      const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      await frame();
+      await frame();
+      window.__chatRenders = {};
+      const times = [];
+      for (let i = 0; i < 60; i++) {
+        // The client applies events in a frame callback, between these two.
+        let begin;
+        requestAnimationFrame(() => { begin = performance.now(); });
+        window.engine.emit({ type: "delta", itemId: "a99", text: " word" });
+        await new Promise(resolve => requestAnimationFrame(() => {
+          document.querySelector(".ce-content").getBoundingClientRect();
+          times.push(performance.now() - begin);
+          resolve();
+        }));
+        await frame();
+      }
+      times.sort((a, b) => a - b);
+      return { renders: window.__chatRenders, mounted: document.querySelectorAll(".ce-turn").length, median: times[30], worst: times[59] };
+    });
+    console.log(`   500 items, 60 deltas, script and layout in ms: ${JSON.stringify(result)}`);
+    assert.ok(result.renders.turn <= 60, "each delta renders at most one turn");
+    assert.ok(result.renders.block <= 60, "each delta renders at most one block");
+    assert.ok(result.renders.turn > 0);
+  });
+
+  test("reduced motion stops the shimmer", async page => {
+    await start(page, { state: "working", turnId: "t", items: [user("u")] });
+    const shine = page.locator(".ce-working .ce-shine");
+    await shine.waitFor();
+    assert.equal(await shine.evaluate(node => getComputedStyle(node).backgroundImage), "none");
+  }, { reducedMotion: "reduce" });
+
+  let failed = 0;
+  const queue = [...tests];
+  async function worker() {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const [name, run, view] = next;
+      const { page, errors, close } = await openPage(browser, built, view);
+      page.setDefaultTimeout(5000);
+      try {
+        await run(page);
+        assert.deepEqual(errors, []);
+        console.log("ok " + name);
+      } catch (error) {
+        failed++;
+        console.error("FAILED " + name + "\n" + error.stack.slice(0, 1200), errors);
+      } finally {
+        await close();
+      }
+    }
+  }
+  try {
+    await Promise.all([worker(), worker(), worker()]);
+  } finally {
+    await browser.close();
+  }
+  if (failed) process.exitCode = 1;
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

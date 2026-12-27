@@ -835,11 +835,12 @@ function sourcePins() {
     "bashrc.bash re-chains its DEBUG trap from the prompt when another hook replaced it",
   );
   const pty = fs.readFileSync(path.join(ROOT, "src", "main", "pty-manager.ts"), "utf8");
+  const paneEnv = fs.readFileSync(path.join(ROOT, "src", "main", "pane-environment.ts"), "utf8");
   assert.ok(pty.includes('env.SPARK_FOLLOW_ACTIVE_ACCOUNT = "1"'), "pty-manager exports the flag");
-  assert.ok(pty.includes("delete env.SPARK_FOLLOW_ACTIVE_ACCOUNT"), "pty-manager strips an inherited flag");
+  assert.ok(paneEnv.includes("delete env.SPARK_FOLLOW_ACTIVE_ACCOUNT"), "a pane strips an inherited flag");
   assert.ok(pty.includes("agentShellFollowsActiveAccount: true"), "pty-manager flags user agent panes to follow once the agent exits");
   assert.ok(pty.includes("`--rcfile ${shQuote(rcfile)} -i`"), "a bash agent pane's post-agent shell loads the bundled rcfile");
-  assert.ok(pty.includes("env.SPARK_HOME_DIR = codaraHome()"), "pty-manager exports the home the hook reads");
+  assert.ok(paneEnv.includes("env.SPARK_HOME_DIR = codaraHome()"), "a pane exports the home the hook reads");
   // The hooks compare byte-exact prefixes against $SPARK_HOME_DIR, and the
   // pointer values are built from the resolved home: main must export a
   // resolved value or a trailing slash in an override breaks the follow.
