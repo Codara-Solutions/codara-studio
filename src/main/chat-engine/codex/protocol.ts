@@ -185,6 +185,7 @@ export interface CommandApproval extends RequestBase {
   cwd?: string | null;
   networkApprovalContext?: { host: string; protocol: string } | null;
   availableDecisions?: CommandDecision[] | null;
+  additionalPermissions?: PermissionProfile | null;
 }
 
 export interface FileChangeApproval extends RequestBase { grantRoot?: string | null }

@@ -10,12 +10,16 @@ import {
 } from "@shared/chat-engine";
 import { DeliveryUncertainError, type ChatDriverContext, type ChatDriverSession } from "../driver";
 import type { AgentCommand } from "./agent-process";
+import { argumentText, completeApproval, lines, mcpCallText, otherArguments, REPLACES_FILE } from "../approval";
 import { AcpClient, AcpRequestError, AcpUnansweredError, type AcpRequestId } from "./client";
 import { answered, questionForm } from "./forms";
-import { toolView, type AcpTool, type ToolView } from "./tools";
+import { contentText, EDIT_ARGUMENTS, editFromInput, toolView, type AcpTool, type ToolView } from "./tools";
 import { filled, number, record, records, text, type Json } from "./values";
 
 type ToolItem = Extract<ChatItem, { type: "tool" }>;
+/** The input of a call whose arguments the agent never sent, which is not the same as none. */
+const NOT_TOLD: Json = {};
+
 type NewRequest = ChatRequest extends infer R ? R extends ChatRequest ? Omit<R, "id" | "turnId" | "at"> : never : never;
 
 export interface UserEntry {
@@ -567,7 +571,7 @@ export abstract class AcpSession implements ChatDriverSession {
     const at = number(meta.agentTimestampMs) ?? Date.now();
     switch (update.sessionUpdate) {
       case "user_message_chunk":
-        if (this.replaying) this.replayUser(update, at);
+        if (this.replaying) this.replayUser(update, at, number(meta.agentTimestampMs) === undefined);
         return;
       case "agent_message_chunk":
         return this.say("assistant", update, at);
@@ -637,7 +641,7 @@ export abstract class AcpSession implements ChatDriverSession {
     this.context.emit({ type: "patch", patch: { commands } });
   }
 
-  private replayUser(update: Json, at: number): void {
+  private replayUser(update: Json, at: number, timeUnknown: boolean): void {
     const content = record(update.content);
     if (typeof content.text === "string" && content.text.trim() && this.agentNote(content.text)) {
       this.closeBlock();
@@ -673,7 +677,7 @@ export abstract class AcpSession implements ChatDriverSession {
     } else return;
     this.emitItem({
       id: entry.itemId, type: "user", turnId: this.historyTurn, at, text: entry.text, delivery: "accepted",
-      ...(entry.steered ? { steered: true } : {}), ...(entry.files ? { files: entry.files } : {}),
+      ...(entry.steered ? { steered: true } : {}), ...(entry.files ? { files: entry.files } : {}), ...(timeUnknown ? { timeUnknown } : {}),
     });
   }
 
@@ -837,7 +841,7 @@ export abstract class AcpSession implements ChatDriverSession {
       const name = own ? id : `${scope.key}/${id}`;
       state = {
         scope, itemId: again ? `tool:${name}:${randomUUID()}` : `tool:${name}`, status: "running", declined: false, item: null,
-        tool: { id, name: "", title: "", kind: "", input: {}, output: undefined, content: [], locations: [] },
+        tool: { id, name: "", title: "", kind: "", input: NOT_TOLD, output: undefined, content: [], locations: [] },
       };
       scope.tools.set(id, state);
     }
@@ -999,13 +1003,24 @@ export abstract class AcpSession implements ChatDriverSession {
     this.toolUpdate({ ...call, sessionUpdate: "tool_call_update", status: undefined }, Date.now(), scope);
     const state = scope.tools.get(text(call.toolCallId) ?? "");
     const view = state ? this.describe(state.tool) ?? toolView(state.tool) : null;
-    const reason = filled(record(params._meta).reason);
-    this.ask(id, {
-      type: "approval", kind: view?.kind === "command" ? "command" : view?.kind === "edit" ? "edit" : "tool",
-      title: view?.title ?? filled(call.title) ?? "Use a tool", options, cwd: this.context.request.cwd,
-      ...(state?.item ? { itemId: state.itemId } : {}), ...(view?.detail ? { detail: view.detail } : {}),
-      ...(reason ? { reason } : {}), ...(view?.changes ? { changes: view.changes } : {}),
-    }, (response) => {
+    const raw = call.rawInput ?? state?.tool.input ?? NOT_TOLD;
+    const input = record(raw);
+    const commandKey = view?.kind === "command" ? ["command", "CommandLine"].find((key) => filled(input[key])) : undefined;
+    const edit: ReturnType<typeof editFromInput> = view?.kind !== "edit" ? null : view.changes ? { changes: view.changes, shown: EDIT_ARGUMENTS } : editFromInput(input);
+    const reason = lines(
+      filled(record(params._meta).reason), commandKey && filled(input.description), edit?.whole && REPLACES_FILE,
+      commandKey ? otherArguments(input, [commandKey, "description"]) : edit ? otherArguments(input, edit.shown)
+        : view?.mcp && view.mcp.arguments !== input && otherArguments(input, ["ServerName", "ToolName", "Arguments"]),
+    );
+    const detail = commandKey ? input[commandKey] as string
+      : edit ? "" : raw === NOT_TOLD ? contentText(state?.tool.content ?? records(call.content))
+      : view?.mcp && raw === input ? mcpCallText(view.mcp.server, view.mcp.tool, view.mcp.arguments) : argumentText(raw);
+    this.ask(id, completeApproval({
+      type: "approval", kind: commandKey ? "command" : view?.kind === "edit" ? "edit" : "tool",
+      title: commandKey ? "Run this command?" : view?.title ?? filled(call.title) ?? "Use a tool", options, cwd: this.context.request.cwd,
+      ...(state?.item ? { itemId: state.itemId } : {}), ...(detail ? { detail } : {}),
+      ...(reason ? { reason } : {}), ...(edit ? { changes: edit.changes } : {}),
+    }, detail || edit ? [] : [`${this.name} did not say what it would do.`]), (response) => {
       const picked = response.type === "approval" ? options.find((option) => option.id === response.optionId) : undefined;
       if (!picked) throw new Error("That is not one of the choices.");
       if (picked.role === "deny" && state) state.declined = true;

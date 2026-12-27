@@ -94,6 +94,37 @@ async function main() {
     assert.ok(node.engineChat && !node.agentSession && !node.bootResume);
   });
 
+  test("what a session was allowed in Chat survives sleep, quit and relaunch in its terminal", () => {
+    for (const [runtime, mode] of [["claude", "default"], ["codex", "read-only"], ["codex", "custom"], ["grok", "default"]]) {
+      const permission = mod.chatPermission({ runtime, settings: { permissionMode: mode }, asksFirst: true });
+      const node = leaf({ agentSession: pointer({ runtime }), agentPermission: permission });
+      const asleep = { ...node, hibernation: { runtime, sleptAt: 1 } };
+      for (const start of [node, asleep]) {
+        const back = relaunch(relaunch(start, true), true);
+        assert.deepEqual(back.agentPermission, permission);
+        const line = mod.buildAgentResumeCommand(back.agentSession, back.agentPermission);
+        assert.doesNotMatch(line, /dangerously|yolo/, `${runtime} ${mode}: ${line}`);
+      }
+    }
+  });
+  await (async () => {
+    // Quit before the window learned the id: the hook trail names it at boot.
+    const back = relaunch(leaf({ agentPermission: { runtime: "claude", mode: "default", asksFirst: true } }), true);
+    const healed = await mod.healColdTerminalAgentSessions(back, async () => ({
+      runtime: "claude", sessionId: SESSION, cwd: "/w", active: true, timestamp: "2026-07-06T00:00:00.000Z",
+    }));
+    test("a session found only by the hook trail keeps it too", () => {
+      assert.equal(mod.buildAgentResumeCommand(healed.agentSession, healed.agentPermission), `claude --permission-mode default --resume ${SESSION}`);
+    });
+  })();
+  test("a damaged permission asks first, and panes without one stay as they were", () => {
+    for (const bad of ["x", {}, { runtime: "bash", asksFirst: true }, { runtime: "claude", mode: 5 }, { runtime: "claude", asksFirst: "no" }]) {
+      const back = relaunch(leaf({ agentSession: pointer(), agentPermission: bad }), true);
+      assert.deepEqual(back.agentPermission, { runtime: "claude", asksFirst: true }, JSON.stringify(bad));
+    }
+    assert.ok(!("agentPermission" in relaunch(leaf({ agentSession: pointer() }), true)));
+  });
+
   test("a tampered chat is dropped and the pane restores as a terminal", () => {
     for (const bad of [
       "x", {}, chat({ runtime: "bash" }), chat({ nativeSessionId: "a; rm -rf /" }), chat({ nativeSessionId: 5 }),

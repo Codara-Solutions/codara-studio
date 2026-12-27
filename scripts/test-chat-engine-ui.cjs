@@ -157,6 +157,38 @@ async function main() {
     assert.equal(client.getView().settings.model, "b");
   });
 
+  test("a model change shows the effort the agent chose with it, whichever comes first", async () => {
+    for (const early of [true, false]) {
+      let answer;
+      const { client, emit, frame } = rig({ configure: () => new Promise(resolve => { answer = resolve; }) });
+      await client.open(null, request);
+      emit(1, { type: "patch", patch: { settings: { model: "a", effort: "max" } } });
+      frame();
+      const change = client.configure({ model: "b" });
+      emit(2, { type: "patch", patch: { settings: { model: "b", effort: "medium" } } });
+      if (early) frame();
+      assert.deepEqual(client.getView().settings, { model: "b", effort: "max" });
+      answer({ ok: true });
+      await change;
+      assert.deepEqual(client.getView().settings, { model: "b", effort: "medium" });
+    }
+  });
+
+  test("a long view lets whole turns go, keeps running work, and cuts one endless turn", () => {
+    const turns = count => Array.from({ length: count }, (_, i) => i % 7 ? said("s" + i) : asked("u" + i));
+    assert.equal(lib.trimItems(turns(400)).length, 400);
+    const kept = lib.trimItems(turns(500));
+    assert.deepEqual([kept[0].id, kept.length], ["u196", 304]);
+    const busy = turns(500);
+    busy[10] = tool("server", "command", { status: "running", background: true });
+    assert.equal(lib.trimItems(busy)[0].id, "u7");
+    const endless = count => [asked("u"), ...Array.from({ length: count }, (_, i) => said("s" + i))];
+    assert.equal(lib.trimItems(endless(900)).length, 901);
+    assert.equal(lib.trimItems(endless(1_000)).length, 300);
+    const [turn] = lib.createTimeline()({ items: endless(5).slice(3), active: true, turns: { t: { startedAt: -500, status: "running" } } });
+    assert.equal(turn.startedAt, -500, "a cut turn keeps its clock");
+  });
+
   test("two mounts of one pane share one open", async () => {
     let opens = 0;
     const api = { onEvent: () => () => {}, forPane: async () => null, open: async () => { opens++; await settle(); return { ok: true, value: snapshot() }; } };

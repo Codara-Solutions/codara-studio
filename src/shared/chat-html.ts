@@ -10,8 +10,6 @@ export const VISUAL_MIN_HEIGHT = 80;
 export const VISUAL_MAX_HEIGHT = 20_000;
 export const VISUAL_MAX_TITLE = 200;
 
-export const VISUAL_SCHEME = "codara-visual";
-
 export const HOST_CONTEXT_CHANGED = "ui/notifications/host-context-changed";
 export const SIZE_CHANGED = "ui/notifications/size-changed";
 export const OPEN_LINK = "ui/open-link";

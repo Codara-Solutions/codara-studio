@@ -6,7 +6,7 @@
 
 import { protocol, type Session, type WebContents, type WebFrameMain } from "electron";
 import { randomBytes } from "node:crypto";
-import { VISUAL_SCHEME } from "@shared/chat-html";
+import { VISUAL_SCHEME } from "@shared/chat-visual-frames";
 import type { McpAppCsp } from "@shared/mcp-app";
 import { guardVisualRequests, isVisualFrame, refuseClientCertificates, type ResolveHost } from "./html-network";
 

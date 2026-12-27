@@ -32,6 +32,7 @@ const electronStub = {
         "export const dialog = {};",
         "export const webContents = { getAllWebContents: () => [] };",
         "export const session = { fromPartition: () => ({}) };",
+        "export const protocol = {};",
         "export const screen = { getDisplayMatching: () => ({ scaleFactor: 1 }) };",
         // agent-socket.ts reaches ipc.ts, which registers keep-awake and
         // diagnostics; their module scope names these.

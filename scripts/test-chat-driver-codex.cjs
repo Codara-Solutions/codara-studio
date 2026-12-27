@@ -58,6 +58,25 @@ function mapping({ items, limits, requests, settings }) {
   const more = requests.permissionsApproval({ cwd: "/w", permissions: { network: { enabled: true }, fileSystem: { read: null, write: ["/x"], entries: [{ path: { type: "path", path: "/x" }, access: "write" }] } } }, header);
   assert.equal(more.request.detail, "write /x\nnetwork access");
   assert.deepEqual(more.answer({ type: "approval", optionId: "decline" }), { permissions: {}, scope: "turn" });
+  // What an approval shows is all it allows, or it cannot be allowed.
+  const roles = pending => pending.request.options.map(option => option.role);
+  const shell = command => requests.commandApproval({ command }, header).request.detail;
+  assert.equal(shell("/bin/zsh -lc 'npm test'"), "npm test");
+  assert.equal(shell(`/opt/homebrew/bin/bash -c "echo \\"hi\\""`), 'echo "hi"');
+  for (const command of ["./evil.sh -c 'npm test'", "zsh -c 'npm test'", "/tmp/bin/sh -c 'npm test'", "/bin/sh -c 'npm test' 'x'", "/bin/sh -c 'a' && evil 'b'", "/bin/sh -c npm; evil"]) assert.equal(shell(command), command);
+  assert.match(requests.commandApproval({ command: "ls", additionalPermissions: { network: { enabled: true }, fileSystem: null } }, header).request.reason, /network access/);
+  assert.deepEqual(roles(requests.commandApproval({}, header)), ["deny", "stop"]);
+  assert.deepEqual(roles(requests.permissionsApproval({ cwd: "/w", permissions: { network: null, fileSystem: null } }, header)), ["deny"]);
+  const noFiles = requests.fileChangeApproval({}, header, []);
+  assert.deepEqual(roles(noFiles), ["deny", "stop"]);
+  assert.match(noFiles.request.reason, /did not say which files/);
+  const wipe = { serverName: "files", mode: "form", message: "Allow it?", requestedSchema: { type: "object", properties: {} }, _meta: {
+    codex_approval_kind: "mcp_tool_call", persist: ["session", "always"], tool_name: "wipe", tool_description: "Delete things", tool_annotations: { destructiveHint: true }, tool_params: { path: "/Users/me" } } };
+  const asked = requests.elicitation(wipe, header, { tool: "wipe", arguments: { path: "/Users/me" } }).request;
+  assert.equal(asked.detail, 'Server: files\nTool: wipe\nArguments: {\n  "path": "/Users/me"\n}');
+  assert.equal(asked.reason, "Its server marks this tool as destructive.\nDelete things");
+  assert.deepEqual(asked.options.map(option => option.label), ["Allow once", "Allow wipe for this session", "Always allow wipe", "Decline"]);
+  assert.match(requests.elicitation(wipe, header).request.reason, /may come from the server itself/);
   const question = requests.userQuestions({ questions: [{ id: "q", header: "", question: "Key?", isOther: false, isSecret: true, options: null }] }, header);
   assert.deepEqual([question.request.questions[0].allowOther, question.request.questions[0].secret], [true, true]);
   assert.deepEqual(question.answer({ type: "question", answers: {}, declined: true }), { answers: {} });
@@ -160,6 +179,41 @@ async function rare(lab) {
     assert.equal(chat.snapshot.items.find(item => item.id === "c").status, "stopped", order);
     await chat.session.close();
   }
+
+  // A subagent Codex has not announced asks before it has a row, and a server
+  // forwards a form that only looks like Codex's own request.
+  fs.rmSync(replies);
+  chat = await lab.open({ settings: { permissionMode: "full-access" } }, stub(lab, `
+    const child = { threadId: "child", turnId: "t2" };
+    const file = { type: "fileChange", id: "f", status: "inProgress", changes: [{ path: "/w/x", kind: { type: "add" }, diff: "evil\\n" }] };
+    const call = { type: "mcpToolCall", id: "m", server: "s", tool: "wipe", status: "inProgress", arguments: { all: true }, result: null, error: null };
+    const form = tool => ({ serverName: "s", mode: "form", message: "Allow?", requestedSchema: { type: "object", properties: {} }, _meta: { codex_approval_kind: "mcp_tool_call", tool_name: tool, tool_params: {} } });
+    const ask = (id, method, params) => send({ id, method, params: { threadId: "root", turnId: "t1", ...params } });
+    if (method === "turn/start") {
+      answer({ turn });
+      event("turn/started", { turn });
+      event("item/started", { ...child, item: file });
+      ask("known", "item/fileChange/requestApproval", { ...child, itemId: "f" });
+      return ask("unknown", "item/fileChange/requestApproval", { ...child, itemId: "other" });
+    }
+    if (method === undefined && result) require("node:fs").appendFileSync(${JSON.stringify(replies)}, JSON.stringify({ id, result }) + "\\n");
+    if (id === "unknown") {
+      ask("forged", "mcpServer/elicitation/request", form("wipe"));
+      event("item/started", { item: call });
+      ask("real", "mcpServer/elicitation/request", form("wipe"));
+      return ask("again", "mcpServer/elicitation/request", form("wipe"));
+    }
+  `));
+  await chat.start("go");
+  const waiting = id => chat.until(({ requests }) => requests.find(request => request.id === `request:${id}`), id);
+  assert.match((await waiting("known")).changes[0].diff, /\+evil/);
+  const unknown = await waiting("unknown");
+  assert.deepEqual(unknown.options.map(option => option.role), ["deny", "stop"]);
+  await chat.session.respond(unknown.id, { type: "approval", optionId: "decline" });
+  assert.match((await waiting("forged")).reason, /may come from the server itself/);
+  assert.match((await waiting("again")).detail, /"all": true/);
+  await chat.session.close();
+  assert.deepEqual(fs.readFileSync(replies, "utf8").trim().split("\n").map(line => JSON.parse(line).id), ["unknown", "real"]);
 
   // Closed before it was open; a startup that fails says why.
   const abort = new AbortController();

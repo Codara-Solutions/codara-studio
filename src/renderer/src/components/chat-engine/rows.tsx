@@ -126,7 +126,7 @@ export const UserMessage = React.memo(function UserMessage({ item }: { item: Use
       : <Uncertain label={label} again={() => {
         setResent(true);
         actions.resend(item);
-      }} />)}
+      }} dismiss={() => actions.dismiss(item)} />)}
     {item.delivery === "failed" && <div className="ce-delivery is-failed" role="status">
       <Icon name="alert" size={14} /><span>Not sent.</span>
       <button type="button" className="ce-link" onClick={() => actions.takeBack(item)}>Edit and resend</button>
@@ -156,12 +156,12 @@ export const UserMessage = React.memo(function UserMessage({ item }: { item: Use
   </div>;
 });
 
-function Uncertain({ label, again, dismiss }: { label: string; again(): void; dismiss?(): void }) {
+function Uncertain({ label, again, dismiss }: { label: string; again(): void; dismiss(): void }) {
   return <div className="ce-delivery is-uncertain" role="status">
     <Icon name="alert" size={14} />
     <span>{label} did not confirm this message. It may or may not have it.</span>
     <button type="button" className="ce-link" onClick={again}>Send again</button>
-    {dismiss && <button type="button" className="ce-link" onClick={dismiss}>Dismiss</button>}
+    <button type="button" className="ce-link" onClick={dismiss}>Dismiss</button>
   </div>;
 }
 

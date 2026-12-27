@@ -68,6 +68,31 @@ const states = {
       requests: [{ id: "r1", type: "approval", kind: "edit", title: "Change src/server/router.ts?", changes: [{ path: "src/server/router.ts", kind: "update", diff: DIFF }],
         options: [{ id: "y", label: "Allow", role: "allow" }, { id: "n", label: "Decline", role: "deny" }], at: 0 }, { id: "r2", type: "approval", kind: "command", title: "x", options: [], at: 0 }] });
   },
+  "approval-mcp": ({ make }) => {
+    const rows = Array.from({ length: 24 }, (_, i) => ({ id: i + 1, email: `user${i + 1}@example.com`, plan: i % 3 ? "free" : "team" }));
+    window.engine.set({ state: "waiting", turnId: "t1", items: [make.user("Import the new accounts")],
+      requests: [{ id: "r1", type: "approval", kind: "tool", title: 'Allow the crm MCP server to run tool "import_accounts"?', detail: "Server: crm\nTool: import_accounts\nArguments: " + JSON.stringify({ table: "accounts", replace: true, rows }, null, 2),
+        reason: "Its server marks this tool as destructive.\nReplaces the rows of a table.", cwd: "/work/atlas",
+        options: [{ id: "y", label: "Allow once", role: "allow" }, { id: "a", label: "Always allow import_accounts", role: "allow-always" }, { id: "n", label: "Decline", role: "deny" }], at: 0 }] });
+  },
+  "approval-lines": ({ make }) => {
+    window.engine.set({ state: "waiting", turnId: "t1", items: [make.user("Clean up")],
+      requests: [{ id: "r1", type: "approval", kind: "command", title: "Run this command?", detail: "echo ok # tidy the output[U+202E]\nrm -rf dist coverage\nnpm run build", reason: 'Other arguments: {"timeout":120000}', cwd: "/work/atlas",
+        options: [{ id: "y", label: "Allow once", role: "allow" }, { id: "a", label: "Allow this command in this chat", role: "allow-always" }, { id: "n", label: "Deny", role: "deny" }], at: 0 }] });
+  },
+  "approval-edits": ({ make }) => {
+    const edit = (a, b) => ({ path: "src/server/router.ts", kind: "update", added: 1, removed: 1, diff: `--- a/src/server/router.ts\n+++ b/src/server/router.ts\n@@ -1,1 +1,1 @@\n-${a}\n+${b}\n` });
+    window.engine.set({ state: "waiting", turnId: "t1", items: [make.user("Fix the cache")],
+      requests: [{ id: "r1", type: "approval", kind: "edit", title: "edit src/server/router.ts", cwd: "/work/atlas",
+        changes: [edit("const cache = {};", "const cache = new Map();"), edit("return cache[path];", "return cache.get(path);"), edit("cache[path] = route;", "cache.set(path, route); audit({ path, route, at: Date.now(), by: session.user.id, reason: 'cache write' });")],
+        options: [{ id: "y", label: "Allow once", role: "allow" }, { id: "a", label: "Allow edit in this chat", role: "allow-always" }, { id: "n", label: "Deny", role: "deny" }], at: 0 }] });
+  },
+  "approval-withheld": ({ make }) => {
+    window.engine.set({ state: "waiting", turnId: "t1", items: [make.user("Rebuild the index")],
+      requests: [{ id: "r1", type: "approval", kind: "edit", title: "Change this file?", changes: [{ path: "/work/atlas/data/index.json", kind: "update" }], cwd: "/work/atlas",
+        reason: "Chat cannot show all of what this does, so you can only decline it here.\nWhat changes in /work/atlas/data/index.json is not known.",
+        options: [{ id: "n", label: "Decline", role: "deny" }, { id: "s", label: "Decline and stop", role: "stop" }], at: 0 }] });
+  },
   question: ({ make }) => {
     window.engine.set({ state: "waiting", turnId: "t1", items: [make.user("Add a database"), make.say("Two decisions first.")],
       requests: [{ id: "r1", type: "question", at: 0, questions: [

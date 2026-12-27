@@ -24,7 +24,7 @@ function changes(name: string, input: Json, result: Json | null): ChatFileChange
     return after === undefined ? [] : [{ ...fileChange(path, null, after), kind: "update" }];
   }
   if (name !== "edit") return [];
-  return records(input.edits).slice(0, 1).flatMap((edit) => {
+  return records(input.edits).flatMap((edit) => {
     const before = text(edit.oldText);
     const after = text(edit.newText);
     return before === undefined || after === undefined ? [] : [fileChange(path, before, after)];

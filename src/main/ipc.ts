@@ -863,7 +863,7 @@ export function registerIpc(): void {
   registerNotebookIpc(handle);
   handle("onboarding:load", () => loadOnboardingProgress());
   handle("onboarding:save", (_event, value: unknown) => saveOnboardingProgress(value));
-  handle("onboarding:check", () => setupService.check());
+  handle("onboarding:check", (_event, rebuildPath: unknown) => setupService.check(rebuildPath !== false));
   handle("onboarding:install", (_event, tool: unknown) => setupService.installTool(tool));
   handle("onboarding:install-status", () => setupService.installStatus());
   // Account changes never close a terminal: a deleted account's home waits
@@ -3322,6 +3322,8 @@ export function registerIpc(): void {
     (await paneChat()).paneChatEntries(target));
   handle("paneChat:models", async (_e, target: PaneChatModelTarget) =>
     (await paneChat()).handlePaneChatModels(target));
+  handle("paneChat:toggleFast", async (_e, target: PaneChatModelTarget) =>
+    (await paneChat()).togglePaneChatFastMode(target));
   handle("paneChat:applyModel", async (_e, change: PaneChatModelChange) =>
     (await (await paneChat()).handlePaneChatModels(change, change)).refusal);
   handle("paneChat:tasks", async (_e, target: PaneChatInfoTarget) =>

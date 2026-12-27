@@ -12,7 +12,7 @@ if (args.includes("--help")) { console.log(process.env.FAKE_VERSION ? "Usage" : 
 const SESSION = "s-1";
 const write = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const note = (value) => appendFileSync(FAKE_LOG, `${JSON.stringify(value)}\n`);
-const update = (value, sessionId = SESSION) => write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: value } });
+const update = (value, sessionId = SESSION, meta) => write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: value, ...(meta ? { _meta: meta } : {}) } });
 const say = (text, messageId) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text }, ...(messageId ? { messageId } : {}) });
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const waiting = new Map();
@@ -49,6 +49,14 @@ const TURNS = {
     if (allowed) update({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "in_progress", rawOutput: { output: "line" } });
     update({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: allowed ? "completed" : "failed", rawOutput: { output: allowed ? "line\n" : "denied", exit_code: allowed ? 0 : 1 } });
     say(JSON.stringify(answer));
+  },
+  // One permission request per case: what the tool call says, and what the request repeats.
+  async approvals() {
+    const cases = JSON.parse(process.env.FAKE_APPROVALS);
+    for (const [index, call] of cases.entries()) {
+      update({ sessionUpdate: "tool_call", toolCallId: `ap${index}`, status: "pending", ...call });
+      await ask("session/request_permission", { toolCall: { toolCallId: `ap${index}` }, options: [{ optionId: "yes", name: "Yes", kind: "allow_once" }, { optionId: "no", name: "No", kind: "reject_once" }] });
+    }
   },
   async ask() {
     say(JSON.stringify(await ask("elicitation/create", { mode: "form", message: "Pick", requestedSchema: { type: "object", properties: {
@@ -125,7 +133,7 @@ const replay = () => {
   update({ sessionUpdate: "user_message_chunk", content: { type: "resource_link", uri: "file:///w/f.txt", name: "f.txt" } });
   say("one");
   user("second\n\n<app-context key=\"k\">\nnote\n</app-context>");
-  user("third");
+  update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "third" } }, SESSION, { agentTimestampMs: 1_000 });
   update({ sessionUpdate: "tool_call", toolCallId: "old", title: "ls", kind: "execute", status: "in_progress", rawInput: { command: "ls" } });
   if (style !== "grok") return;
   user("<system-reminder>\nBackground task done\n</system-reminder>");

@@ -7,7 +7,7 @@
 import { app, type Session, type WebContents, type WebFrameMain } from "electron";
 import { BlockList, isIP } from "node:net";
 import { networkInterfaces } from "node:os";
-import { VISUAL_SCHEME } from "@shared/chat-html";
+import { VISUAL_SCHEME } from "@shared/chat-visual-frames";
 
 const LOCAL_ADDRESSES = new BlockList();
 for (const [network, prefix] of [

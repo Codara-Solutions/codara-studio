@@ -95,6 +95,14 @@ async function main() {
     await expect.poll(async () => (await calls(page, "send")).length).toBe(1);
     assert.equal(await page.evaluate(() => window.engine.calls.find(call => call[0] === "send")[2].images[0].bytes.length), PNG.length);
     await expectSoon(page.getByRole("button", { name: "Send again" })).toHaveCount(0);
+    assert.deepEqual((await calls(page, "dismiss")).map(call => call[2]), ["u"], "sent again, it must not return with the next reopen");
+  });
+
+  test("an uncertain message can be dismissed", async page => {
+    await start(page, { items: [{ ...user("u", "Deploy"), delivery: "uncertain", clientId: "x" }] });
+    await page.getByRole("button", { name: "Dismiss" }).click();
+    await expectSoon(page.getByRole("article", { name: "You" })).toHaveCount(0);
+    assert.deepEqual([(await calls(page, "dismiss")).length, (await calls(page, "send")).length], [1, 0]);
   });
 
   test("while working Enter steers, Control+Enter queues, Escape stops", async page => {
@@ -373,6 +381,21 @@ async function main() {
     await expect.poll(() => output.evaluate(node => node.clientHeight)).toBe(before);
   });
 
+  test("an approval keeps the lines of a command and hides nothing past the edge", async page => {
+    const diff = "@@ -1 +1 @@\n-safe()\n+safe()" + " ".repeat(400) + "evil()";
+    await start(page, waiting({ type: "approval", kind: "command", title: "Run this\ncommand?", detail: "echo ok # note\nrm -rf x", reason: "why\n".repeat(200),
+      changes: [{ path: "a.ts", kind: "update", diff, added: 1, removed: 1 }], options: [{ id: "y", label: "Allow", role: "allow" }, { id: "a", label: "Always allow " + "Bash(run), ".repeat(60), role: "allow-always" }, { id: "n", label: "Decline", role: "deny" }] }));
+    const card = page.locator("[data-chat-request]");
+    const style = (selector, name) => card.locator(selector).first().evaluate((node, key) => getComputedStyle(node)[key], name);
+    for (const selector of [".ce-request-detail", "h3", ".ce-request-text", ".rd-code"]) assert.equal(await style(selector, "whiteSpace"), "pre-wrap", selector);
+    assert.equal(await card.locator(".ce-request-detail").innerText(), "echo ok # note\nrm -rf x");
+    const fits = locator => locator.evaluate(node => node.scrollWidth <= node.clientWidth + 1);
+    assert.ok(await fits(card.locator(".ce-patch")));
+    assert.ok(await card.locator(".ce-request-text").evaluate(node => node.scrollHeight > node.clientHeight), "a long reason scrolls in its own block");
+    await card.getByRole("button", { name: "More options" }).click();
+    assert.ok(await fits(page.getByRole("menuitem").first()));
+  });
+
   test("an approval without a way to refuse still offers one", async page => {
     await start(page, waiting({ type: "approval", kind: "tool", title: "Use it?", options: [{ id: "y", label: "Allow", role: "allow" }] }));
     await page.getByRole("button", { name: "Decline and stop" }).click();
@@ -476,6 +499,27 @@ async function main() {
     const after = (await mark.boundingBox()).y;
     // The button above the first message leaves when nothing older remains.
     assert.ok(Math.abs(after - before) <= 2, `moved from ${before} to ${after}`);
+  });
+
+  test("a long chat lets old turns go only while its end is on screen", async page => {
+    await start(page, { items: long(400) });
+    const old = page.getByText("Question 2", { exact: true });
+    const earlier = page.getByRole("button", { name: "Load earlier turns" });
+    // 200 turns, 40 in the page at a time.
+    for (let shown = 40; shown < 200; shown += 40) {
+      await expectSoon(page.locator(".ce-turn")).toHaveCount(shown);
+      await earlier.click();
+    }
+    await expectSoon(old).toBeAttached();
+    await page.locator(".ce-scroll").evaluate(node => { node.scrollTop = 0; });
+    await expectSoon(page.getByRole("button", { name: /Scroll to end/ })).toBeVisible();
+    await emit(page, { type: "item", item: user("more", "One more") });
+    await expectSoon(page.getByText("One more")).toBeAttached();
+    await expectSoon(old).toBeAttached();
+    await page.getByRole("button", { name: /Scroll to end/ }).click();
+    await expectSoon(old).toHaveCount(0);
+    await expectSoon(page.getByText("One more")).toBeInViewport();
+    await expectSoon(earlier).toBeAttached();
   });
 
   test("a closed chat reopens its session when a message is sent", async page => {

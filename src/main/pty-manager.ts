@@ -14,7 +14,7 @@ import type {
   Workspace,
 } from "@shared/types";
 import { isRemotePath, parseRemotePath } from "@shared/remote";
-import { bracketedPaste } from "../shared/terminal-text";
+import { bracketedPaste, isDeviceReply } from "../shared/terminal-text";
 import { applyPaneIdentity, applyPaneSocketAccess, inheritedPaneEnvironment } from "./pane-environment";
 import { injectEnrichedPath } from "./path-reconstruction";
 import { resolveBinary } from "./binary-resolver";
@@ -861,7 +861,7 @@ async function spawnWithSessionLock(
   }
   if (delegated?.runtime === "antigravity") {
     const binary = await resolveBinary("agy");
-    if (!binary) throw new Error("Cannot find the agy CLI.");
+    if (!binary) throw new Error("Cannot find Antigravity (agy). Install it in Settings > Accounts, then try again.");
     const userArgs = delegated.childArgv.slice(1);
     const extra = plainAgentLaunchArgs("antigravity", { userArgs });
     resolvedStartup = formatManualAgentStartup(
@@ -898,7 +898,7 @@ async function spawnWithSessionLock(
   if (parsedStartup) {
     const binary = await resolveBinary(parsedStartup.runtime);
     if (!binary) {
-      throw new Error(`Cannot find ${parsedStartup.runtime}. Install its CLI, restart Codara, and try again.`);
+      throw new Error(`Cannot find ${parsedStartup.runtime}. Install it in Settings > Accounts, then try again.`);
     }
     const [argv0, ...userArgs] = parsedStartup.childArgv;
     // Codara's hooks, MCP server and Codex notify ride on this command line
@@ -2342,7 +2342,9 @@ export function write(id: string, data: string, opts?: { typed?: boolean }): voi
     return;
   }
   s.lastInputAt = Date.now();
-  s.inputRevision = (s.inputRevision ?? 0) + 1;
+  // Moving focus away or answering a query must not look like the user
+  // taking over a picker that Chat is driving.
+  if (!isDeviceReply(data)) s.inputRevision = (s.inputRevision ?? 0) + 1;
   s.pty.write(data);
 }
 

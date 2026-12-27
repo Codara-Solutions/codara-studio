@@ -5,7 +5,7 @@ import { isSafeSessionId } from "@shared/session-search";
 import type { RuntimeState } from "@shared/types";
 import { structuredChatOn } from "../lib/structuredChat";
 import {
-  ANTIGRAVITY_CONTINUE_SESSION_ID, agentLaunchCommand, buildAgentResumeCommand,
+  ANTIGRAVITY_CONTINUE_SESSION_ID, agentLaunchCommand, buildAgentResumeCommand, type AgentPermission,
 } from "../workers/launch-commands";
 import { createManualAgentLaunchWorker } from "./terminalAgentState";
 import type { TerminalAgentSession, TerminalLeaf, TerminalLeafEngineChat, TerminalLeafWorker } from "./types";
@@ -53,6 +53,23 @@ export function savedEngineChat(value: unknown): TerminalLeafEngineChat | null {
   };
 }
 
+/** What the terminal must keep of this chat's permission mode. */
+export function chatPermission(chat: Pick<TerminalLeafEngineChat, "runtime" | "settings" | "asksFirst">): AgentPermission | undefined {
+  const mode = chat.settings?.permissionMode;
+  if (!mode && !chat.asksFirst) return undefined;
+  return { runtime: chat.runtime, ...(mode ? { mode } : {}), ...(chat.asksFirst ? { asksFirst: true } : {}) };
+}
+
+/** From the saved layout. A damaged one asks first: dropping it would skip permissions. */
+export function savedAgentPermission(value: unknown, runtime: AgentPermission["runtime"] | undefined): AgentPermission | undefined {
+  if (value === undefined || value === null) return undefined;
+  const { runtime: saved, mode, asksFirst } = (typeof value === "object" ? value : {}) as Partial<AgentPermission>;
+  if (AGENT_SESSION_RUNTIMES.includes(saved!) && (mode === undefined || text(mode, 64)) && (asksFirst === undefined || asksFirst === true)) {
+    return { runtime: saved!, ...(mode ? { mode } : {}), ...(asksFirst ? { asksFirst: true } : {}) };
+  }
+  return runtime ? { runtime, asksFirst: true } : undefined;
+}
+
 export function sessionAccount(session: Pick<TerminalAgentSession,
   "nativeClaudeProfileId" | "nativeCodexProfileId" | "nativeGrokProfileId"> | null | undefined, runtime: string): string | undefined {
   if (runtime === "claude") return session?.nativeClaudeProfileId;
@@ -91,7 +108,7 @@ export function chatOpenRequest(chat: TerminalLeafEngineChat, paneId: string, wo
 export function leafInChat(leaf: TerminalLeaf, chat: TerminalLeafEngineChat, worker: TerminalLeafWorker | null = null): TerminalLeaf {
   const {
     autorun: _autorun, agentSession: _agentSession, hibernation: _hibernation, bootResume: _bootResume,
-    restoreAsleep: _restoreAsleep, scrollback: _scrollback, agentView: _agentView, delegated: _delegated,
+    agentPermission: _agentPermission, restoreAsleep: _restoreAsleep, scrollback: _scrollback, agentView: _agentView, delegated: _delegated,
     nativeClaudeProfileId: _claude, nativeGrokProfileId: _grok, detectedUrl: _url, ...rest
   } = leaf;
   const { handoff: _handoff, ...engineChat } = chat;

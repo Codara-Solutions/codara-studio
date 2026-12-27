@@ -24,6 +24,46 @@ function setup(style, mode, extra = {}) {
 }
 const last = (chat, type) => chat.of(type).at(-1);
 
+/** An approval shows all the agent said it would do, or cannot be allowed. */
+async function approvals(style) {
+  const calls = [
+    { kind: "execute", title: "run", rawInput: { command: "echo ok # note\nrm -rf x", is_background: true } },
+    { name: "mcp__db__run", title: "db", rawInput: { sql: "DROP TABLE users" } },
+    { name: "deploy", title: "Deploy", kind: "other", rawInput: { target: "prod\u202E" } },
+    { kind: "edit", title: "Edit", rawInput: { file_path: "/w/a", old_string: "two", new_string: "three", replace_all: true } },
+    { kind: "edit", title: "Edit", rawInput: { Path: "/w/a", Content: "new" } },
+    { kind: "edit", title: "Edit", rawInput: { path: "/w/a", patch: "evil" } },
+    { kind: "other", title: "Do something" },
+    { kind: "other", title: "No arguments", rawInput: {} },
+    { kind: "delete", title: "Delete", locations: [{ path: "/w/a" }] },
+    { name: "call_mcp_tool", title: "db", rawInput: { ServerName: "db", ToolName: "run", Arguments: { sql: "DROP" }, Extra: 1 } },
+  ];
+  const chat = await Chat.open(STYLES[style], setup(style, null, { FAKE_APPROVALS: JSON.stringify(calls) }).options);
+  const turn = await chat.send("approvals");
+  const shown = [];
+  for (const _call of calls) {
+    shown.push(await chat.request("approval"));
+    await chat.session.respond(shown.at(-1).id, { type: "approval", optionId: "no" });
+  }
+  await turn.ended();
+  const [command, mcp, custom, edit, write, patch, unknown, none, remove, wrapped] = shown;
+  assert.deepEqual([command.title, command.detail, command.reason], ["Run this command?", "echo ok # note\nrm -rf x", 'Other arguments: {"is_background":true}']);
+  assert.equal(mcp.detail, 'Server: db\nTool: run\nArguments: {\n  "sql": "DROP TABLE users"\n}');
+  assert.equal(custom.detail, '{\n  "target": "prod[U+202E]"\n}');
+  assert.match(edit.changes[0].diff, /-two\n\+three/);
+  assert.match(edit.reason, /"replace_all":true/);
+  assert.match(write.changes[0].diff, /\+new/);
+  assert.match(write.reason, /replaces all/);
+  assert.match(patch.detail, /"patch": "evil"/);
+  assert.deepEqual(unknown.options.map((option) => option.role), ["deny"]);
+  assert.match(unknown.reason, /did not say what it would do/);
+  assert.deepEqual([none.detail, none.options.length], ["No arguments", 2]);
+  assert.deepEqual([remove.detail, remove.options.length], ["Delete /w/a", 2]);
+  assert.match(wrapped.detail, /"sql": "DROP"/);
+  if (style === "antigravity") assert.match(wrapped.reason, /"Extra":1/);
+  await chat.session.close();
+}
+
 async function common(style) {
   const driver = STYLES[style];
   const { options, heard } = setup(style);
@@ -70,7 +110,7 @@ async function common(style) {
   for (const [optionId, status] of [["yes", "done"], ["no", "declined"]]) {
     const turn = await chat.send("approve");
     const request = await chat.request("approval");
-    assert.deepEqual([request.kind, request.title, request.detail, request.itemId.startsWith("tool:t1")], ["command", "rm x", "remove", true]);
+    assert.deepEqual([request.kind, request.title, request.detail, request.reason, request.itemId.startsWith("tool:t1")], ["command", "Run this command?", "rm x", "remove", true]);
     assert.deepEqual(request.options.map((option) => option.role), ["allow", "allow-always", "deny"]);
     await assert.rejects(chat.session.respond(request.id, { type: "approval", optionId: "other" }), /not one of the choices/);
     await assert.rejects(chat.session.respond(request.id, { type: "question", answers: {} }), /does not fit/);
@@ -166,6 +206,8 @@ async function common(style) {
     ...(style === "grok" ? [["u3.0", "assistant", "woken", undefined]] : []),
   ]);
   assert.deepEqual(chat.items[0].files, ["/w/f.txt"]);
+  assert.deepEqual(chat.of("user").map((item) => item.timeUnknown), [true, true, undefined]);
+  assert.equal(chat.of("user")[2].at, 1_000);
   assert.equal(chat.snapshot.turnId, null);
   assert.equal((await chat.session.close()).nativeSessionId, "s-1");
   await assert.rejects(Chat.open(driver, { ...options, nativeSessionId: "gone" }), /no longer has this conversation/);
@@ -357,6 +399,7 @@ await pause(0);
 assert.ok(existsSync(fake));
 try {
   await Promise.all(Object.keys(STYLES).map(common));
+  await Promise.all(Object.keys(STYLES).map(approvals));
   await Promise.all([grok(), antigravity(), omp()]);
 } finally {
   await Chat.closeAll();

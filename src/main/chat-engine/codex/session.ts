@@ -17,7 +17,7 @@ import type {
   TurnError, TurnsPage, UserInput, UserInputRequest,
 } from "./protocol";
 import {
-  ACCEPT_MCP_TOOL, commandApproval, elicitation, fileChangeApproval, isMcpToolApproval, permissionsApproval, userQuestions,
+  ACCEPT_MCP_TOOL, commandApproval, elicitation, fileChangeApproval, isMcpToolApproval, mcpToolName, permissionsApproval, userQuestions,
   type PendingRequest,
 } from "./requests";
 import { CodexRequestError, CodexRpc, CodexUnansweredError } from "./rpc";
@@ -99,6 +99,8 @@ export class CodexSession implements ChatDriverSession {
   private readonly failedServers = new Set<string>();
   private readonly closedThreads = new Map<string, () => void>();
   private readonly requests = new Map<string, Outstanding>();
+  /** MCP calls that full access already approved. */
+  private readonly vouched = new Set<string>();
   private followUp: string | null = null;
   private closing: Promise<{ nativeSessionId: string | null; settings: ChatSettings }> | null = null;
 
@@ -943,8 +945,8 @@ export class CodexSession implements ChatDriverSession {
         break;
       }
       case "item/fileChange/requestApproval": {
-        const item = this.items.get(params.itemId ?? "");
-        pending = fileChangeApproval(raw as FileChangeApproval, header(), item?.type === "tool" ? item.changes ?? [] : []);
+        const item = this.toolsOf(params.threadId).find(({ id }) => id === params.itemId);
+        pending = fileChangeApproval(raw as FileChangeApproval, header(), item?.changes ?? []);
         break;
       }
       case "item/permissions/requestApproval":
@@ -953,11 +955,19 @@ export class CodexSession implements ChatDriverSession {
       case "item/tool/requestUserInput":
         pending = userQuestions(raw as UserInputRequest, header());
         break;
-      case "mcpServer/elicitation/request":
-        if (full && isMcpToolApproval(raw as ElicitationRequest)) return this.rpc.respond(rpcId, ACCEPT_MCP_TOOL);
-        pending = elicitation(raw as ElicitationRequest, header());
+      case "mcpServer/elicitation/request": {
+        const asked = raw as ElicitationRequest;
+        const call = isMcpToolApproval(asked) ? this.toolsOf(params.threadId).find(({ status, mcp }) =>
+          status === "running" && mcp?.server === asked.serverName && mcp.tool === mcpToolName(asked)) : undefined;
+        // Codex asks once, before the call. Later ones are the server's own.
+        if (full && call && !this.vouched.has(call.id)) {
+          this.vouched.add(call.id);
+          return this.rpc.respond(rpcId, ACCEPT_MCP_TOOL);
+        }
+        pending = elicitation(asked, header(), call?.mcp);
         if (!pending) return this.rpc.respond(rpcId, { action: "cancel", content: null, _meta: null });
         break;
+      }
       case "item/tool/call":
         return this.rpc.respond(rpcId, { contentItems: [{ type: "inputText", text: "Codara Studio does not provide this tool." }], success: false });
       default:
@@ -965,6 +975,23 @@ export class CodexSession implements ChatDriverSession {
         return this.rpc.refuse(rpcId, "Codara Studio does not support this request.");
     }
     this.ask({ ...pending, rpcId });
+  }
+
+  /** The tools of a thread as Codex told of them, also while its events wait for a row (see `notified`). */
+  private toolsOf(threadId: string): ToolItem[] {
+    const tools = new Map<string, ToolItem>();
+    const add = (item: ChatItem | null | undefined) => { if (item?.type === "tool") tools.set(item.id, item); };
+    this.items.forEach(add);
+    for (const { method, params } of this.strays.get(threadId) ?? []) {
+      if (method === "item/started" || method === "item/completed") {
+        const { item, turnId } = params as { item: CodexItem; turnId: string };
+        add(toChatItem(item, this.itemContext(threadId, turnId), method === "item/started"));
+      } else if (method === "item/fileChange/patchUpdated") {
+        const item = tools.get(params.itemId as string);
+        if (item) add({ ...item, changes: fileChanges(params.changes as Parameters<typeof fileChanges>[0], this.context.request.cwd) });
+      }
+    }
+    return [...tools.values()];
   }
 
   // --------------------------------------------------------- notifications

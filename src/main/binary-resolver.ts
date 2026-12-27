@@ -299,6 +299,10 @@ async function probeCommonDirs(name: string): Promise<string | null> {
       process.env.LOCALAPPDATA ?? join(home, "AppData", "Local");
     if (name === "agy") candidates.push(join(localAppData, "agy", "bin", "agy.exe"));
     if (name === "pi") candidates.push(join(home, ".pi", "agent", "bin", "pi.cmd"));
+    if (name === "codex") candidates.push(join(localAppData, "Programs", "OpenAI", "Codex", "bin", "codex.exe"));
+    if (name === "grok") candidates.push(join(home, ".grok", "bin", "grok.exe"));
+    if (name === "omp") candidates.push(join(localAppData, "omp", "omp.exe"));
+    candidates.push(join(home, ".local", "bin", `${name}.exe`));
     const programFiles = process.env.ProgramFiles ?? "C:\\Program Files";
     // npm global (default prefix on Windows). `.exe` first so a native image
     // beats the cmd/sh shims — the bare shim isn't launchable under node-pty.

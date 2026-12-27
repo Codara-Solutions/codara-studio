@@ -11,10 +11,13 @@ details open on a press, in place (the Catch-up panel's Finished is the model).
 
 ## Reporting consent
 
-Use the standard Settings switch on the Welcome step. Automatic reporting
-starts off. Explain what agents send where the choice is made, and let
-people continue setup without answering. Settings > Privacy uses the same
-preference. Keep review of requested reports separate.
+One question, "When an agent finds a problem in Studio", with three choices:
+Never send, Ask me every time, Send automatically. Ask is the default, and
+continuing setup without answering keeps it. Draw it as radio rows
+(`RadioRows`), so what each choice does is readable before choosing. No
+choice refers to another, and one line says what a report holds. Welcome and
+Settings > Privacy share the words and the preference. Feedback an agent
+writes is always reviewed, so it has a note and no control.
 
 ## Workspace menu and delegated tabs
 
@@ -1686,7 +1689,8 @@ app's own segmented control, inputs and buttons; no new tokens.
 - When an agent calls `codara_feedback_send`, the question is the tab
   approval's floating card (`chrome-pairing`) on the solid surface: who asks and from which
   workspace, the exact text as plain text on an opaque panel that scrolls
-  past 180 px, a countdown, Don't send and Send. An expired card says nothing
+  past 180 px, a countdown, Don't send and Send. A problem report uses the
+  same card and says where to stop the questions. An expired card says nothing
   was sent and stays 8 seconds.
 - An admin's delete uses the same card: the item's kind, sender, date,
   status and text, then Keep and Delete (`is-danger`). The admin token is
@@ -2874,7 +2878,24 @@ agent’s mark and name with the account it uses. Choosing a row opens just
 that sign-in. Keep other providers and settings folded until requested,
 including by Settings search. Show existing accounts, local login offers
 and account read failures on the full management page. Keep guided onboarding
-focused on Claude and ChatGPT.
+focused on Claude and ChatGPT, plus Grok and Google once their agents are
+installed.
+
+## Installing an agent (2026-12-27)
+
+One row, `AgentInstall`, wherever an agent can be missing: the guide,
+Settings > Accounts and New session. It shows the mark, the name, its state and one
+line about the agent, with a single action at the end. Review, progress and
+failure open inside the row, so the list never jumps to a separate panel.
+
+- Install always opens a review with the exact command and its source. Only
+  Install now runs it. Retry goes through the same review.
+- Progress is a sentence and a moving bar. Installer output stays behind
+  Details. A failure says what to do next, beside Retry and Official guide.
+- An installed agent's button is its next step: Sign in, or Start.
+- An agent that is there but fails its version check says Not starting and
+  where it is, with the official guide and no Install.
+- Pi and Oh My Pi stay folded under "Optional: more agents" in the guide.
 
 ## Connected accounts (2026-12-27)
 

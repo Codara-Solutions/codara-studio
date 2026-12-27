@@ -109,9 +109,13 @@ function base(item: CodexItem, context: ItemContext) {
   };
 }
 
+// Only a system shell with one quoted script: another program that ends in "sh"
+// is not one, and what stands after the script belongs to the command.
+const SHELL_SCRIPT = /^(?:\/usr(?:\/local)?|\/opt\/homebrew)?\/bin\/(?:ba|z|da)?sh\s+-l?c\s+('(?:[^']|'\\''|'"'"')*'|"(?:[^"\\]|\\[\s\S])*"|[^\s'"\\;&|<>()$`]+)$/;
+
 /** `/bin/zsh -lc 'npm test'` reads as `npm test`. */
 function innerCommand(command: string): string {
-  const script = /^\S*(?:ba|z|da)?sh\s+-l?c\s+([\s\S]+)$/.exec(command)?.[1];
+  const script = SHELL_SCRIPT.exec(command)?.[1];
   if (!script) return command;
   if (script.startsWith("'") && script.endsWith("'") && script.length > 1) return script.slice(1, -1).replaceAll(`'\\''`, "'").replaceAll(`'"'"'`, "'");
   if (script.startsWith('"') && script.endsWith('"') && script.length > 1) return script.slice(1, -1).replace(/\\(["\\$`])/g, "$1");

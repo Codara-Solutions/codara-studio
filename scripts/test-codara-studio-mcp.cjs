@@ -914,7 +914,14 @@ function sortedEqual(actual, expected, label) {
     assert.deepEqual(feedback(optedIn).inputSchema.properties.area.enum, ["chat"]);
     assert.equal(feedback(optedIn).inputSchema.properties.summary.maxLength, 300);
     assert.equal(feedback(studio).inputSchema.properties.summary, undefined);
-    assert.match(feedback(optedIn).description, /Automatic reporting enabled/);
+    assert.match(feedback(optedIn).description, /Automatic problem reports are on/, "a Codara from before the choice sends no mode");
+    mockResult.reportMode = "ask";
+    const asked = feedback(await listTools(""));
+    assert.deepEqual(asked.inputSchema.properties.area.enum, ["chat"]);
+    assert.match(asked.description, /shows the user each one and sends it only if they agree/);
+    assert.doesNotMatch(asked.description, /Automatic/);
+    mockResult = { configured: false };
+    assert.equal(feedback(await listTools("")).inputSchema.properties.area, undefined, "Never send offers no problem reports");
     assert.ok(!optedIn.tools.includes("codara_feedback_list"));
     mockResult = { ok: true };
     received.length = 0;
