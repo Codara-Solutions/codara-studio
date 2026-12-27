@@ -1,0 +1,363 @@
+#!/usr/bin/env node
+"use strict";
+
+// An agent in Chat reaches the rest of Studio through the entry points a
+// terminal agent uses (src/main/chat-engine/studio-events.ts): the rail's
+// state, alerts, Catch-up's reports, the quit guard, session binding and
+// titles, inbox notices and the phone. Each fact has one source, so the hooks
+// the same CLI also runs, its notify program and a leftover terminal must not
+// report anything twice, whatever the order.
+//
+//   node scripts/test-chat-studio.cjs [name filter]
+
+const assert = require("node:assert/strict");
+const clock = require("./fake-clock.cjs").installFakeClock();
+const { AGENT_PID } = require("./chat-engine-fake-driver.cjs");
+const { createWorld, loadStudio } = require("./chat-studio-harness.cjs");
+
+const tick = (ms = 1) => clock.advance(ms);
+const tests = [];
+const test = (name, run) => tests.push([name, run]);
+let mod;
+let T;
+let panes;
+let notifier;
+let count = 0;
+
+const said = (id, text, turnId, more = {}) => ({ id, turnId, at: Date.now(), type: "assistant", text, streaming: false, ...more });
+const tool = (id, title, more = {}) => ({ id, turnId: "t1", at: Date.now(), type: "tool", kind: "command", title, status: "running", ...more });
+const approval = (id, title = "npm publish") => ({ type: "request", request: {
+  id, turnId: "t1", at: Date.now(), type: "approval", kind: "command", title,
+  options: [{ id: "yes", label: "Allow", role: "allow" }, { id: "no", label: "Deny", role: "deny" }],
+} });
+
+/** One pane with an open chat, in a workspace of its own. */
+async function chatIn(options = {}) {
+  const pane = `pane-${++count}`;
+  const world = createWorld(mod, options);
+  const runtime = options.runtime ?? "codex";
+  Object.assign(world, {
+    pane, runtime,
+    watch: (more = {}) => notifier.syncTerminalNotifyPanes({
+      workspaceId: `ws-${pane}`, workspaceName: "Work",
+      panes: [{ paneId: pane, tabId: "tab", tabTitle: "Tab", excluded: false, engineChat: { runtime, sessionId: null }, ...more }],
+    }),
+    async open(more = {}) {
+      const opening = world.registry.open({ runtime, cwd: "/work", paneId: pane, ...more });
+      await tick();
+      const result = await opening;
+      assert.equal(result.ok, true, result.error);
+      world.agent = world.fake.last;
+      if (!more.nativeSessionId) world.agent.emit({ type: "patch", patch: { nativeSessionId: `${pane}-session` } });
+      await tick(10);
+      world.chat = panes.chatInPane(pane);
+      return world.chat;
+    },
+    async say(text, more = {}) {
+      const sent = world.chat.send({ text }, more);
+      await tick();
+      return sent;
+    },
+    async close() {
+      const closing = world.registry.close(world.chat.id, { force: true });
+      await tick();
+      assert.equal((await closing).ok, true);
+    },
+    alerts: () => T.alerts.filter(({ target }) => target?.paneId === pane),
+    kinds: () => world.alerts().map(({ kind }) => kind.replace("terminal.agent.", "")),
+    state: () => notifier.terminalAgentStateSnapshot().find(({ paneId }) => paneId === pane)?.state ?? null,
+    hook: (name, payload = {}) => notifier.noteTerminalHookEvent(pane, name, null, payload),
+  });
+  if (options.watch !== false) world.watch();
+  await world.open(options.request);
+  return world;
+}
+
+test("a turn shows as working, then done, with one alert that leads to its pane", async () => {
+  const world = await chatIn();
+  assert.equal(world.state(), "idle");
+  await world.say("Fix the build");
+  assert.equal(world.state(), "working");
+  world.agent.turn("t1");
+  world.agent.emit({ type: "item", item: said("a", "The build is fixed.", "t1") });
+  world.agent.end("t1");
+  await tick(10_000);
+  assert.deepEqual(world.kinds(), ["done"]);
+  const [done] = world.alerts();
+  assert.match(done.body, /The build is fixed\./);
+  assert.deepEqual([done.target.type, done.target.workspaceId, done.target.tabId], ["terminal", `ws-${world.pane}`, "tab"]);
+  assert.equal(done.soundKind, "done");
+  assert.notEqual(world.state(), "working");
+});
+
+test("an approval asks once, and its answer goes on", async () => {
+  const world = await chatIn();
+  await world.say("Publish");
+  world.agent.turn("t1");
+  world.agent.emit(approval("r1"));
+  await tick(5_000);
+  assert.equal(world.state(), "blocked");
+  assert.deepEqual(world.kinds(), ["needs-input"]);
+  assert.match(world.alerts()[0].body, /npm publish/);
+  world.agent.emit(approval("r2", "git push"));
+  await tick(5_000);
+  assert.deepEqual(world.kinds(), ["needs-input"], "a second question in the same wait stays quiet");
+  for (const id of ["r1", "r2"]) {
+    const answer = world.chat.respond(id, { type: "approval", optionId: "yes" });
+    await tick();
+    assert.equal((await answer).ok, true);
+    world.agent.emit({ type: "request-closed", id });
+  }
+  await tick();
+  assert.equal(world.state(), "working");
+  world.agent.end("t1");
+  await tick(10_000);
+  assert.deepEqual(world.kinds(), ["needs-input", "done"]);
+});
+
+test("the CLI's own hooks, its notify program and a leftover terminal add nothing", async () => {
+  for (const runtime of ["claude", "codex"]) {
+    const world = await chatIn({ runtime });
+    const session = { session_id: `${world.pane}-session` };
+    T.taps.get(world.pane)?.(Buffer.from("\x1b]9;Claude needs your permission\x07"));
+    await world.say("Go");
+    world.hook("UserPromptSubmit", { ...session, prompt: "Go" });
+    world.agent.turn("t1");
+    world.hook("PermissionRequest", { ...session, tool_name: "Bash" });
+    world.hook("Notification", { ...session, notification_type: "permission_prompt", message: "Claude needs your permission" });
+    await tick(5_000);
+    assert.equal(world.state(), "working", `${runtime}: a hook cannot block it`);
+    world.agent.emit({ type: "item", item: said("a", "Finished.", "t1") });
+    world.hook("Stop", { ...session, last_assistant_message: "Finished." });
+    world.agent.end("t1");
+    world.hook("Stop", { ...session, last_assistant_message: "Finished." });
+    world.hook("CodexNotify", { type: "agent-turn-complete", "thread-id": `${world.pane}-session`, "last-assistant-message": "Finished." });
+    T.exits.get(world.pane)?.({ exitCode: 0 });
+    await tick(60_000);
+    assert.deepEqual(world.kinds(), ["done"], runtime);
+    world.hook("Stop", { session_id: "nested", last_assistant_message: "Nested." });
+    await tick(60_000);
+    assert.deepEqual(world.kinds(), ["done"], `${runtime}: nor does a nested run`);
+  }
+});
+
+test("a queued message goes next without announcing the turn before it", async () => {
+  const world = await chatIn();
+  await world.say("First");
+  world.agent.turn("t1");
+  await world.say("Second");
+  assert.equal(world.chat.current.queue.length, 1);
+  world.agent.end("t1");
+  await tick();
+  world.agent.turn("t2");
+  await tick(10_000);
+  assert.deepEqual(world.kinds(), []);
+  assert.equal(world.state(), "working");
+  world.agent.end("t2");
+  await tick(10_000);
+  assert.deepEqual(world.kinds(), ["done"]);
+});
+
+test("stopping is silent; an error and a crash each say so once", async () => {
+  const stopped = await chatIn();
+  await stopped.say("Go");
+  stopped.agent.turn("t1");
+  const stopping = stopped.chat.stop();
+  await tick();
+  stopped.agent.end("t1", "stopped");
+  await tick(10_000);
+  assert.equal((await stopping).ok, true);
+  assert.deepEqual(stopped.kinds(), []);
+  assert.notEqual(stopped.state(), "working");
+
+  const failed = await chatIn();
+  await failed.say("Go");
+  failed.agent.turn("t1");
+  failed.agent.emit({ type: "item", item: { id: "n", turnId: "t1", at: 1, type: "notice", level: "error", text: "The model is overloaded." } });
+  failed.agent.end("t1", "error");
+  await tick(10_000);
+  assert.deepEqual(failed.kinds(), ["failed"]);
+  assert.match(failed.alerts()[0].body, /overloaded/);
+
+  const crashed = await chatIn();
+  await crashed.say("Go");
+  crashed.agent.turn("t1");
+  crashed.agent.exit({ expected: false, code: 1 });
+  await tick(10_000);
+  assert.deepEqual(crashed.kinds(), ["failed"], "the turn's end and the crash are one event");
+});
+
+test("closing or replacing a chat ends its state silently, and late events of the old one are ignored", async () => {
+  const world = await chatIn();
+  await world.say("Go");
+  world.agent.turn("t1");
+  const old = world.chat;
+  await world.close();
+  await tick(10_000);
+  assert.deepEqual(world.kinds(), []);
+  assert.equal(panes.chatInPane(world.pane), null);
+  assert.equal(notifier.terminalAgentsMidTurn().filter(({ paneId }) => paneId === world.pane).length, 0);
+  await world.open();
+  world.studio.event({ id: old.id, seq: 999, event: { type: "patch", patch: { state: "closed" } } });
+  assert.notEqual(panes.chatInPane(world.pane), null, "the old chat's end does not close the new one");
+  await world.say("Again");
+  assert.equal(world.state(), "working");
+});
+
+test("a pane the window names only later catches up with its chat", async () => {
+  const world = await chatIn({ watch: false });
+  await world.say("Publish");
+  world.agent.turn("t1");
+  world.agent.emit(approval("r1"));
+  await tick();
+  assert.equal(world.state(), null);
+  world.watch();
+  await tick(5_000);
+  assert.equal(world.state(), "blocked");
+  assert.deepEqual(world.kinds(), ["needs-input"]);
+});
+
+test("Catch-up gets the prompt and the answer once, and knows who wrote", async () => {
+  const world = await chatIn();
+  const reports = [];
+  const off = notifier.onTerminalAgentReport?.((report) => { if (report.paneId === world.pane) reports.push(report); });
+  if (!off) throw new Error("the notifier no longer has onTerminalAgentReport");
+  await world.say("Typed");
+  world.agent.turn("t1");
+  world.agent.emit({ type: "item", item: said("a", "Answer.", "t1") });
+  world.agent.end("t1");
+  await tick(5_000);
+  const from = panes.sendToChat(world.chat, "From a peer", "agent");
+  await tick();
+  assert.equal(await from, null);
+  off();
+  assert.deepEqual(reports.map(({ kind, message, prompt, typed }) => [kind, prompt ?? message, typed]),
+    [["prompt", "Typed", true], ["report", "Answer.", undefined], ["prompt", "From a peer", false]]);
+});
+
+test("the session is recorded for search and resume, once per session", async () => {
+  const world = await chatIn({ findTranscript: async (_runtime, id) => `/sessions/${id}.jsonl` });
+  const records = () => T.records.filter(({ paneId }) => paneId === world.pane);
+  await tick();
+  assert.equal(records().at(-1).sessionId, `${world.pane}-session`);
+  assert.equal(records().at(-1).transcriptPath, `/sessions/${world.pane}-session.jsonl`);
+  assert.equal(records().at(-1).nativeCodexProfileId, "account");
+  const before = records().length;
+  await world.say("Go");
+  world.agent.turn("t1");
+  world.agent.end("t1");
+  await tick(5_000);
+  assert.equal(records().length, before);
+  world.agent.emit({ type: "patch", patch: { nativeSessionId: "next" } });
+  await tick();
+  assert.equal(records().at(-1).source === "clear" || records().at(-2).source === "clear", true);
+  assert.equal(records().at(-1).sessionId, "next");
+});
+
+test("the rail reads the chat's title, account and session", async () => {
+  const world = await chatIn({ runtime: "grok" });
+  world.agent.emit({ type: "patch", patch: { title: "Fix the build" } });
+  const row = mod.board.agentBoardActivity().find(({ paneId }) => paneId === world.pane);
+  assert.deepEqual([row.programTitle?.text, row.accountProfileId, row.conversationId], ["Fix the build", "account", `${world.pane}-session`]);
+});
+
+test("a chat at work is one entry of the quit prompt, named by its tab", async () => {
+  const world = await chatIn();
+  await world.say("Go");
+  const listed = notifier.terminalAgentsMidTurn().filter(({ paneId }) => paneId === world.pane);
+  assert.deepEqual(listed.map(({ workspaceName, tabTitle }) => [workspaceName, tabTitle]), [["Work", "Tab"]]);
+  assert.ok(notifier.terminalPanePlacement(world.pane), "which is how index.ts leaves it out of chatsMidTurn()");
+});
+
+test("an inbox notice goes through the engine to an idle chat, never to a busy one or a terminal", async () => {
+  const world = await chatIn();
+  const inbox = new mod.SessionInbox(() => Date.now());
+  T.processes = [{ pid: AGENT_PID, parentPid: 1, command: "/bin/agent", startedAt: new Date(Date.now()).toISOString() }];
+  const read = async () => (await mod.inboxPanes([world.pane]))[0];
+  const pane = await read();
+  const address = inbox.key(pane);
+  assert.equal(inbox.actionsResult(address, "Run passed"), true);
+  const waking = mod.wakeInboxRecipient(inbox, pane, address);
+  await tick();
+  assert.equal(await waking, null);
+  assert.equal(world.agent.named("send").length, 1);
+  world.agent.turn("t1");
+  await tick();
+  assert.match(await mod.wakeInboxRecipient(inbox, await read(), address), /ready/);
+  world.agent.end("t1");
+  await tick(10_000);
+  assert.equal(inbox.key(await read()), address, "the notice did not change the address");
+  assert.deepEqual(T.writes, [], "nothing was typed");
+});
+
+test("the phone lists, reads, sends once, stops and answers, only while Chat is on", async () => {
+  const world = await chatIn();
+  let on = true;
+  const phone = mod.createRemoteEngineChats({ enabled: () => on, chats: panes.openChats, placement: notifier.terminalPanePlacement });
+  const chatId = world.chat.id;
+  assert.equal(phone.list().find((chat) => chat.chatId === chatId).workspaceId, `ws-${world.pane}`);
+  const twice = [1, 2].map(() => phone.send({ chatId, message: "From the phone", clientMessageId: "m1" }));
+  await tick();
+  assert.deepEqual((await Promise.all(twice)).map(({ delivery }) => delivery), ["accepted", "accepted"]);
+  assert.equal(world.agent.named("send").length, 1);
+  world.agent.turn("t1");
+  world.agent.emit({ type: "item", item: tool("big", "cat", { output: "x".repeat(50_000), mcp: { server: "s", tool: "t", result: "private" } }) });
+  world.agent.emit(approval("r1"));
+  world.agent.emit(approval("huge", "y".repeat(300_000)));
+  const view = await phone.read({ chatId });
+  const big = view.items.find(({ type }) => type === "tool");
+  assert.deepEqual([big.output.length, big.clipped, big.mcp.result], [16_000, true, undefined]);
+  assert.deepEqual([view.pending.map(({ title }) => title), view.pendingOnComputer], [["npm publish"], 1], "an approval is whole or not there");
+  await assert.rejects(phone.respond({ chatId, requestId: "r1", response: { type: "approval", optionId: "invented" } }));
+  const [requestId] = view.pending.map(({ id }) => id);
+  const answering = phone.respond({ chatId, requestId, response: { type: "approval", optionId: "yes" } });
+  await tick();
+  await answering;
+  assert.equal(world.agent.named("respond").length, 1);
+  const stopping = phone.stop(chatId);
+  await tick();
+  world.agent.end("t1", "stopped");
+  await tick();
+  await stopping;
+  for (let index = 0; index < 90; index++) world.agent.emit({ type: "item", item: said(`line-${index}`, "é\u0001".repeat(9_000), null) });
+  const long = await phone.read({ chatId });
+  assert.ok(Buffer.byteLength(JSON.stringify(long)) < 1024 * 1024, "a reply fits one frame");
+  assert.equal(long.earlier, true);
+  const older = await phone.read({ chatId, before: long.items[0].id });
+  assert.notEqual(older.items.at(-1).id, long.items.at(-1).id);
+  await world.close();
+  await assert.rejects(phone.read({ chatId }), /no longer open/);
+  on = false;
+  assert.equal(phone.enabled(), false);
+});
+
+test("without a chat nothing here answers, and terminals keep their own source", async () => {
+  panes.providePaneChats(null);
+  assert.equal(panes.chatInPane("pane"), null);
+  assert.deepEqual(panes.openChats(), []);
+  assert.equal(panes.chatPaneOfProcesses([AGENT_PID]), null);
+  notifier.syncTerminalNotifyPanes({ workspaceId: "plain", workspaceName: "Work", panes: [{ paneId: "plain", tabId: "tab", tabTitle: "Tab", excluded: false, runtimeHint: "claude" }] });
+  T.terminals.set("plain", 1);
+  notifier.noteTerminalHookEvent("plain", "UserPromptSubmit", null, { session_id: "s", prompt: "Go" });
+  notifier.noteTerminalHookEvent("plain", "Stop", null, { session_id: "s", last_assistant_message: "Done." });
+  await tick(60_000);
+  assert.equal(T.alerts.filter(({ target }) => target?.paneId === "plain").length, 1);
+});
+
+(async () => {
+  ({ mod, T } = await loadStudio());
+  ({ panes, notifier } = mod);
+  const filter = process.argv[2];
+  let failed = 0;
+  for (const [name, run] of tests) {
+    if (filter && !name.includes(filter)) continue;
+    try {
+      await run();
+      console.log(`PASS ${name}`);
+    } catch (error) {
+      failed++;
+      console.log(`FAIL ${name}\n${error.stack}`);
+    }
+  }
+  process.exit(failed ? 1 : 0);
+})();

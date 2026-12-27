@@ -16,6 +16,7 @@ import { redactCredentials } from "./diagnostics/redact";
 import { latestSessionStart, recordSessionStart, type SessionStartRecord } from "./agent-session-registry";
 import { agentSessions } from "./agent-session-store";
 import { antigravityActivityVerdict, antigravityOpenConversations } from "./antigravity-presence";
+import { chatInPane, chatIsFree, sendToChat } from "./chat-engine/studio-panes";
 import type { CodexTerminalScreen } from "./codex-terminal-screen";
 import { rewindFrame, waitForRewindFrame, waitForTerminalRevert } from "./codex-rewind";
 import { openCodexChildren, openRollouts, sessionFromOpenRollouts } from "./codex-session-tracker";
@@ -419,6 +420,16 @@ const INBOX_NOTICE = "Studio inbox: read codara_session_inbox (or run codara-too
 export async function wakeInboxRecipient(inbox: SessionInbox, pane: InboxPane, address: string): Promise<string | null> {
   const { paneId, runtime, conversationId } = pane;
   if (!conversationId) return "Studio hasn’t verified the conversation yet.";
+  const chat = chatInPane(paneId);
+  if (chat) {
+    if (chat.nativeSessionId !== conversationId || !chatIsFree(chat)) return "The recipient isn’t ready for input.";
+    let delivery: Promise<string | null> = Promise.resolve(null);
+    const sent = inbox.notifyIdle(pane, address, () => {
+      delivery = sendToChat(chat, INBOX_NOTICE, "studio");
+      return terminalAgentHibernationEvidence(paneId)?.lastUserInputAt ?? pane.lastInput;
+    });
+    return sent ? delivery : "The inbox changed or reached its automatic notice limit.";
+  }
   if (pending.has(paneId)) return "Another message is in progress.";
   const input = pty.inputRevision(paneId);
   let reason: string | null = "Studio couldn’t confirm the agent is at its prompt.";

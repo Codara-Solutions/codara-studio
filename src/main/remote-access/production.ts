@@ -128,7 +128,12 @@ import {
 import { getPreferenceCached, getPreferenceSync } from "../preferences-store";
 import * as pty from "../pty-manager";
 import { toolUpdating } from "../agent-cli-updates/launch-guard";
-import { noteTerminalUserInput } from "../terminal-agent-notify";
+import {
+  noteTerminalUserInput,
+  terminalAgentActivitySnapshot,
+  terminalAgentStateSnapshot,
+  terminalPanePlacement,
+} from "../terminal-agent-notify";
 import { codaraHome } from "../codara-home";
 import {
   loadSettings,
@@ -145,7 +150,13 @@ import {
   deleteWorkerSession as deleteLocalWorkerSession,
   listWorkerSessions as listLocalWorkerSessions,
 } from "../worker-sessions";
-import { withSessionNames } from "../session-search/service";
+import { antigravityConversationHeld } from "../antigravity-presence";
+import {
+  lookupIndexedSession,
+  scopeKeysFor,
+  searchSessions,
+  withSessionNames,
+} from "../session-search/service";
 import {
   RemoteAccessService,
   type RemoteTerminalCreateRequest,
@@ -153,6 +164,8 @@ import {
   type RemoteWorkerTerminalOpenRequest,
 } from "./index";
 import { StudioTerminalShareStore } from "./studio-terminal-share";
+import { createRemoteEngineChats } from "./engine-chats";
+import { onChatChanged, openChats } from "../chat-engine/studio-panes";
 import {
   findRemoteCoraRetry,
   KeyedSerialQueue,
@@ -261,6 +274,15 @@ import { createCoraChangedCoalescer } from "./cora-change-coalescer";
 import { projectRemoteFleetOverview } from "./fleet-overview";
 import { projectRemoteNativeCliAccounts } from "./native-cli-account-projection";
 import { projectRemoteSubscriptionProfiles } from "./subscription-profile-projection";
+import {
+  allowedLocalScopeKeys,
+  isSameOrUnderCwdKey,
+  type LocalWorkspaceDescriptor,
+  projectRemoteSessionSearchResult,
+  type RemoteSessionSearchRequest,
+  type RemoteSessionSearchResult,
+  verifyRemoteResumeSession,
+} from "./session-search-remote";
 
 let singleton: RemoteAccessService | null = null;
 let stateSavedSubscriptionInstalled = false;
@@ -440,14 +462,35 @@ export function getRemoteAccessService(): RemoteAccessService {
       beginImageUpload: beginImageUploadForRemote,
       listPreviewTabs: async (workspaceId) =>
         (await getRemotePreviewController()).listPreviewTabs(workspaceId),
+      openPreviewTab: async (input) =>
+        (await getRemotePreviewController()).openPreviewTab(input),
+      closePreviewTab: async (input) =>
+        (await getRemotePreviewController()).closePreviewTab(input),
       capturePreviewScreenshot: async (input) =>
         (await getRemotePreviewController()).capturePreviewScreenshot(input),
       interactPreviewTab: async (input) =>
         (await getRemotePreviewController()).interactPreviewTab(input),
+      searchSessions: searchSessionsForRemote,
       attachWorkerTerminal: attachRemoteWorkerTerminal,
       studioTerminalLeases: new StudioTerminalShareStore({
         onTerminalsChanged: scheduleTerminalsChangedPush,
+        closeDesktopPane: async (input) => {
+          await requireLocalWorkspace(input.workspaceId);
+          const result = await requestTerminalOp<{ closed: boolean; reason?: "working" | "waiting" }>(
+            "closePane",
+            input,
+            { timeoutMs: 5_000 },
+          );
+          if (result.closed || !pty.exists(input.paneId)) return { closed: true };
+          if (result.reason) return { closed: false, reason: result.reason };
+          throw new Error("That Studio terminal could not be closed.");
+        },
         log: (line) => logMain("remote-access", line),
+      }),
+      engineChats: createRemoteEngineChats({
+        enabled: () => getPreferenceSync("structuredChat") === true,
+        chats: openChats,
+        placement: terminalPanePlacement,
       }),
       createTerminal: createRemoteTerminal,
       log: (line) => logMain("remote-access", line),
@@ -460,6 +503,10 @@ export function getRemoteAccessService(): RemoteAccessService {
   if (!terminalInventorySubscriptionInstalled) {
     terminalInventorySubscriptionInstalled = true;
     onStudioTerminalInventoryChanged(scheduleTerminalsChangedPush);
+  }
+  if (!engineChatSubscriptionInstalled) {
+    engineChatSubscriptionInstalled = true;
+    onChatChanged(scheduleEngineChatsChangedPush);
   }
   if (!coraSendReceiptCleanupInstalled) {
     coraSendReceiptCleanupInstalled = true;
@@ -487,6 +534,23 @@ function scheduleTerminalsChangedPush(): void {
     singleton?.notifyTerminalsChanged();
   }, TERMINALS_CHANGED_COALESCE_MS);
   terminalsChangedTimer.unref?.();
+}
+
+// An answer streams in many small events; the phone reads the chat at most
+// this often while it does.
+let engineChatSubscriptionInstalled = false;
+const changedEngineChats = new Set<string>();
+let engineChatsChangedTimer: NodeJS.Timeout | null = null;
+function scheduleEngineChatsChangedPush(chatId: string): void {
+  changedEngineChats.add(chatId);
+  if (engineChatsChangedTimer) return;
+  engineChatsChangedTimer = setTimeout(() => {
+    engineChatsChangedTimer = null;
+    const chatIds = [...changedEngineChats];
+    changedEngineChats.clear();
+    singleton?.notifyEngineChatsChanged(chatIds);
+  }, TERMINALS_CHANGED_COALESCE_MS);
+  engineChatsChangedTimer.unref?.();
 }
 
 function getCoraSendReceiptIndex(): Promise<CoraSendReceiptIndex> {
@@ -518,18 +582,75 @@ export function initRemoteAccessAtBoot(): void {
 // this transport is paired to this computer, not transitively to another host.
 async function listWorkspacesForRemote(): Promise<RemoteWorkspaceInfo[]> {
   const state = await loadState();
-  const result: RemoteWorkspaceInfo[] = [];
-  let usedBytes = 2;
-  for (const workspace of state.workspaces) {
-    if (result.length >= MAX_REMOTE_WORKSPACES) break;
-    if (isRemotePath(workspace.cwd)) continue;
-    const info = await workspaceInfo(workspace);
-    const bytes = Buffer.byteLength(JSON.stringify(info), "utf8") + 1;
-    if (usedBytes + bytes > COLLECTION_BUDGET_BYTES) break;
-    result.push(info);
-    usedBytes += bytes;
+  const localWorkspaces = state.workspaces
+    .filter((workspace) => !isRemotePath(workspace.cwd))
+    .slice(0, MAX_REMOTE_WORKSPACES);
+  const baseInfos: RemoteWorkspaceInfo[] = [];
+  for (const workspace of localWorkspaces) {
+    baseInfos.push(await workspaceInfo(workspace));
   }
-  return result;
+  const [railProj, prWatch, wsStatus, hibernation] = await Promise.all([
+    import("./workspace-rail-projection"),
+    import("../github-ci-watch"),
+    import("../workspace-status"),
+    import("../agent-hibernation"),
+  ]);
+  return railProj.enrichRemoteWorkspaces({
+    workspaces: localWorkspaces,
+    baseInfos,
+    railOrder: state.workspaceRailOrder ?? [],
+    pullRequests: prWatch.pullRequestWatchEntries(),
+    agentStates: terminalAgentStateSnapshot(),
+    agentActivities: terminalAgentActivitySnapshot(),
+    agentNotes: wsStatus.listAgentNotesSnapshot(),
+    sleepingPaneIds: new Set(hibernation.sleepingAgentPanes().keys()),
+    budgetBytes: COLLECTION_BUDGET_BYTES,
+  });
+}
+
+async function localWorkspaceDescriptorsForRemote(): Promise<LocalWorkspaceDescriptor[]> {
+  const state = await loadState();
+  return Promise.all(
+    state.workspaces
+      .filter((workspace) => !isRemotePath(workspace.cwd))
+      .map(async (workspace) => ({
+        id: workspace.id,
+        name: workspace.name,
+        cwd: workspace.cwd,
+        realCwd: await realpath(resolve(workspace.cwd)).catch(() => undefined),
+      })),
+  );
+}
+
+async function searchSessionsForRemote(
+  input: RemoteSessionSearchRequest,
+): Promise<RemoteSessionSearchResult> {
+  const { scope } = input;
+  const cwd = input.workspaceId ? (await requireLocalWorkspace(input.workspaceId)).root : null;
+  const localWorkspaces = await localWorkspaceDescriptorsForRemote();
+  const localKeys = allowedLocalScopeKeys(localWorkspaces);
+  // A project's worktrees can lie outside every workspace here, and those
+  // sessions are not the phone's to read.
+  const scopeKeys =
+    scope === "all"
+      ? localKeys
+      : ((await scopeKeysFor(scope, cwd)) ?? []).filter((key) =>
+          localKeys.some((rootKey) => isSameOrUnderCwdKey(key, rootKey)),
+        );
+  const raw = await searchSessions(
+    {
+      query: input.query ?? "",
+      scope,
+      cwd,
+      agents: input.agents ?? null,
+      limit: input.limit,
+      offset: input.offset,
+      pinnedFirst: true,
+    },
+    undefined,
+    { scopeKeys, includeUnboundAntigravity: scope === "all" },
+  );
+  return projectRemoteSessionSearchResult(raw, localWorkspaces, COLLECTION_BUDGET_BYTES);
 }
 
 async function getFleetOverviewForRemote(): Promise<RemoteFleetOverviewProjection> {
@@ -3882,37 +4003,35 @@ async function createRemoteTerminal(
     directory: true,
     rejectSymlinks: true,
   });
-  const resumableRuntime =
-    request.profile === "claude" || request.profile === "codex"
-      ? request.profile
-      : null;
   const nativeClaudeExecution =
     request.profile === "claude"
       ? await resolveNewNativeClaudeProfile()
       : null;
-  const resumeSession =
-    request.resumeSessionId && resumableRuntime
-      ? (
-          await listLocalWorkerSessions(resumableRuntime, cwd.path, {
-            ...(nativeClaudeExecution
-              ? {
-                  claudeStateDir:
-                    nativeClaudeExecution.env.CLAUDE_CONFIG_DIR ?? null,
-                }
-              : {}),
-          })
-        ).find(
-          (session) => session.sessionId === request.resumeSessionId,
-        )
-      : null;
-  if (request.resumeSessionId && !resumeSession) {
+  const resumeSessionId = request.resumeSessionId
+    ? await verifyRemoteResumeSession({
+        profile: request.profile,
+        resumeSessionId: request.resumeSessionId,
+        cwd: cwd.path,
+        workspaceRoot: root,
+        claudeStateDir: nativeClaudeExecution?.env.CLAUDE_CONFIG_DIR ?? null,
+        listWorkerSessions: listLocalWorkerSessions,
+        findSessionFile: async (agent, sessionCwd, sessionId) =>
+          agent === "pi"
+            ? (await import("../pi-session-tracker")).findPiSessionFile(sessionCwd, sessionId)
+            : (await import("../omp-session-tracker")).findOmpSessionFile(sessionCwd, sessionId),
+        lookupIndexedSession,
+        antigravityConversationHeld,
+        canonicalizePath: (p) => realpath(resolve(p)).catch(() => null),
+      })
+    : undefined;
+  if (resumeSessionId === null) {
     throw new Error(
       "That worker session is no longer resumable in this workspace.",
     );
   }
   const command = remoteTerminalLaunchCommand(
     request.profile,
-    resumeSession?.sessionId,
+    resumeSessionId,
   );
   const profileLabel = remoteTerminalProfileLabel(request.profile);
   const title =
@@ -3922,6 +4041,7 @@ async function createRemoteTerminal(
     tabId: string;
     paneId: string;
     cwd: string;
+    refused?: string;
   };
   // Before a pane exists: the launch's own refusal would only reach the pane.
   const updating = toolUpdating(command);
@@ -3931,11 +4051,13 @@ async function createRemoteTerminal(
       tabId: string;
       paneId: string;
       cwd: string;
+      refused?: string;
     }>(
       "create",
       {
         cwd: cwd.path,
         ...(command ? { command } : {}),
+        ...(resumeSessionId ? { resume: { runtime: request.profile, sessionId: resumeSessionId } } : {}),
         ...(nativeClaudeExecution
           ? { nativeClaudeProfileId: nativeClaudeExecution.profileId }
           : {}),
@@ -3959,6 +4081,8 @@ async function createRemoteTerminal(
       { code: "REMOTE_TERMINAL_CREATE_OUTCOME_UNKNOWN" },
     );
   }
+  // No pane was made, so unlike an unknown outcome the phone may retry.
+  if (result?.refused) throw Object.assign(new Error(result.refused), { code: "REMOTE_SESSION_ALREADY_OPEN" });
   if (!result?.tabId || !result.paneId) {
     throw Object.assign(
       new Error("Codara did not confirm the created terminal tab."),

@@ -89,6 +89,7 @@ import { skillOriginsApi } from "./areas/skill-origins";
 import { terminalScrollbackApi } from "./areas/terminal-scrollback";
 import { agentHibernationApi } from "./areas/agent-hibernation";
 import { chatHandoffApi } from "./areas/chat-handoff";
+import { chatStudioApi } from "./areas/chat-studio";
 import { antigravityApi } from "./areas/antigravity";
 import { worktreeCleanupApi } from "./areas/worktree-cleanup";
 import { crossWorkspaceApi } from "./areas/cross-workspace";
@@ -438,8 +439,9 @@ const api = {
     onEvent: subscribe<PiSubscriptionAuthEvent>("pi-subscriptions:event"),
     installRuntime: (): Promise<PiSubscriptionOverview> =>
       ipcRenderer.invoke("pi-runtime:install"),
-    usage: (force = false): Promise<PiUsageOverview> =>
-      ipcRenderer.invoke("pi-subscriptions:usage", { force }),
+    // retryFailed re-reads only the accounts whose last check failed.
+    usage: (force = false, retryFailed = false): Promise<PiUsageOverview> =>
+      ipcRenderer.invoke("pi-subscriptions:usage", { force, ...(retryFailed ? { retryFailed } : {}) }),
     // Spends one of the account's Codex rate-limit resets, the one named by
     // creditId when given; the caller has already asked the user to confirm.
     redeemCodexReset: (profileId: string, creditId: string): Promise<PiCodexResetResult> =>
@@ -1370,6 +1372,7 @@ const api = {
         remote?: boolean;
         catchUpSession?: import("@shared/catch-up").CatchUpSession | null;
         runtimeHint?: "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity" | null;
+        engineChat?: { runtime: import("@shared/agent-sessions").AgentSessionRuntime; sessionId: string | null } | null;
       }>;
     }): Promise<TerminalAgentStatePayload[]> => ipcRenderer.invoke("terminalNotify:sync", input),
     // Level-triggered recovery for renderer reload/cold hydration. Live events
@@ -1756,6 +1759,7 @@ const api = {
   diagnostics: diagnosticsApi,
   agentHibernation: agentHibernationApi,
   chatHandoff: chatHandoffApi,
+  chatStudio: chatStudioApi,
   antigravity: antigravityApi,
   worktreeSetup: worktreeSetupApi,
   workerFeed: workerFeedApi,

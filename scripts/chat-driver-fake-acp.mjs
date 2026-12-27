@@ -99,6 +99,14 @@ const TURNS = {
     update({ sessionUpdate: "tool_call", toolCallId: "e1", title: "Again", kind: "read", status: "completed" });
   },
   async list() { update({ sessionUpdate: "plan", entries: [{ content: "a", status: "completed" }, { content: "b", status: "in_progress" }, { content: "c", status: "pending" }] }); },
+  async helper() {
+    update({ sessionUpdate: "tool_call", toolCallId: "h1", name: "task", title: "Look around", kind: "other", status: "completed", rawInput: { model: "small" }, rawOutput: "x".repeat(200_001) });
+  },
+  async daemon() {
+    const daemon = spawn("sleep", ["331"], { stdio: "ignore" });
+    note({ daemon: daemon.pid });
+    update({ sessionUpdate: "tool_call", toolCallId: "d1", title: "sleep 331", kind: "execute", status: "in_progress", rawInput: { CommandLine: "sleep 331", IsDaemon: true } });
+  },
   async wake() { setTimeout(() => say("woke up"), 100); },
   async child() {
     const child = spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});process.on('SIGHUP',()=>{});setInterval(()=>{},1000);console.log('up')"], { stdio: ["ignore", "pipe", "ignore"], detached: true });
@@ -117,6 +125,9 @@ const replay = () => {
   user("second\n\n<app-context key=\"k\">\nnote\n</app-context>");
   user("third");
   update({ sessionUpdate: "tool_call", toolCallId: "old", title: "ls", kind: "execute", status: "in_progress", rawInput: { command: "ls" } });
+  if (style !== "grok") return;
+  user("<system-reminder>\nBackground task done\n</system-reminder>");
+  say("woken");
 };
 
 const METHODS = {
@@ -143,7 +154,16 @@ const METHODS = {
   "session/close": () => ({}),
   "_session/steering": () => ({ outcome: cancel ? "injected" : "promptRequired" }),
   "_x.ai/interject": () => ({ result: { status: "queued" } }),
-  "_x.ai/compact_conversation": () => ({}),
+  "_x.ai/compact_conversation": () => {
+    write({ jsonrpc: "2.0", method: "_x.ai/session_notification", params: { sessionId: SESSION, update: { sessionUpdate: "auto_compact_completed", tokens_before: 900, tokens_after: 80 } } });
+    return {};
+  },
+  "_x.ai/task/kill": ({ taskId }) => {
+    // As Grok does: the news comes before the answer, and calls it a failure.
+    if (taskId === "k2") setTimeout(() => update({ sessionUpdate: "tool_call_update", toolCallId: "b2", status: "failed", rawOutput: { exit_code: -1 } }), 30);
+    if (taskId === "k2") write({ jsonrpc: "2.0", method: "_x.ai/session_notification", params: { sessionId: SESSION, update: { sessionUpdate: "background_tasks", tasks: [{ task_id: "k2", status: "failed" }] } } });
+    return { result: { taskId, outcome: taskId === "k2" ? "killed" : "not_found" } };
+  },
   "_x.ai/session/fork": () => ({ newSessionId: "s-2" }),
   "_x.ai/rewind/points": () => ({ rewind_points: [{ prompt_index: 0, prompt_preview: "hello" }, { prompt_index: 2, prompt_preview: "list" }, { prompt_index: 3, prompt_preview: "edit" }] }),
   "_x.ai/rewind/execute": () => ({ success: true }),
@@ -165,6 +185,10 @@ const METHODS = {
 const GROK = {
   async ask() { say(JSON.stringify(await ask("_x.ai/ask_user_question", { toolCallId: "q", questions: [{ question: "Which?", multiSelect: true, options: [{ label: "A", description: "first" }, { label: "B" }] }] }))); },
   async plan() { say(JSON.stringify(await ask("_x.ai/exit_plan_mode", { toolCallId: "p", planContent: "# The plan" }))); },
+  async serve() {
+    write({ jsonrpc: "2.0", method: "_x.ai/task_backgrounded", params: { sessionId: SESSION, update: { sessionUpdate: "task_backgrounded", tool_call_id: "b2", task_id: "k2" } } });
+    update({ sessionUpdate: "tool_call", toolCallId: "b2", title: "serve", kind: "execute", status: "completed", rawInput: { command: "serve" }, rawOutput: { type: "BackgroundTaskStarted", task_id: "k2" } });
+  },
   async background() {
     const event = (method, value) => write({ jsonrpc: "2.0", method, params: { sessionId: SESSION, update: value } });
     update({ sessionUpdate: "tool_call", toolCallId: "b1", title: "serve", kind: "execute", rawInput: { command: "serve" } });

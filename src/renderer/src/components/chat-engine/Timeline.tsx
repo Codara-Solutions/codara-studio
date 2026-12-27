@@ -54,7 +54,7 @@ const TurnView = React.memo(function TurnView({ turn }: { turn: Turn }) {
   </section>;
 });
 
-export function Timeline({ turns, earlier, loadEarlier, scroller, state, stopping, stop, tail }: {
+export function Timeline({ turns, earlier, loadEarlier, scroller, state, stopping, stop, stopBackground, tail }: {
   turns: Turn[];
   earlier: boolean;
   loadEarlier(): Promise<void>;
@@ -62,6 +62,8 @@ export function Timeline({ turns, earlier, loadEarlier, scroller, state, stoppin
   state: ChatEngineState;
   stopping: boolean;
   stop(): void;
+  /** Absent when this agent cannot end work that outlives its turn. */
+  stopBackground?(itemIds: string[]): Promise<unknown>;
   tail: ReactNode;
 }) {
   const [mounted, setMounted] = useState(MOUNTED_TURNS);
@@ -100,8 +102,7 @@ export function Timeline({ turns, earlier, loadEarlier, scroller, state, stoppin
       <span>{loading && <Spinner size={12} />}{loading ? "Loading earlier turns…" : "Load earlier turns"}</span>
     </button>}
     {shown.map(turn => <TurnView key={turn.key} turn={turn} />)}
-    {/* Stop ends a turn. Once the turn is over, nothing here can end what goes on without it. */}
-    {agents.length > 0 ? <WaitingLine agents={agents} stopping={stopping} stop={live ? stop : undefined} />
+    {agents.length > 0 ? <WaitingLine agents={agents} stopping={!!live && stopping} stop={live ? stop : stopBackground && (() => stopBackground(agents.map(agent => agent.id)))} />
       : live && (stopping || !showsActivity(live)) && <div className="ce-row ce-live">
         <span className="ce-row-icon"><Icon name={stopping ? "stopped" : "thought"} /></span><span className="ce-shine">{stopping ? "Stopping…" : "Thinking"}</span>
       </div>}

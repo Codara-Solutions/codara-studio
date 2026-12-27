@@ -1,7 +1,7 @@
 import { terminalAgentPlacement } from "@shared/agent-board";
 import type { TerminalAgentRuntime } from "@shared/types";
 import { collectLeaves, findLeaf } from "./paneTree";
-import { liveTerminalRuntime } from "./terminalAgentState";
+import { isListedStudioTerminal, liveTerminalRuntime } from "./terminalAgentState";
 import type { Tab, TerminalLeaf } from "./types";
 
 // Whether a close the user asked for would stop an agent mid-work, and what
@@ -83,6 +83,26 @@ export function closingAgents(
     }
   }
   return out;
+}
+
+/**
+ * What a paired phone's close of one pane does: the tab to close it in, the
+ * state of the agent it would stop (the phone asks its own user, then
+ * forces), or null when the pane is not one the phone was offered.
+ */
+export function planPhoneClose(
+  tabs: readonly Tab[],
+  paneId: string,
+  force: boolean,
+  workingPaneIds?: Readonly<Record<string, true>>,
+): { tabId: string } | { reason: ClosingAgentState } | null {
+  for (const tab of tabs) {
+    const leaf = tab.kind === "terminal" ? findLeaf(tab.root, paneId) : null;
+    if (!leaf || leaf.content?.type === "tab" || !isListedStudioTerminal(leaf)) continue;
+    const reason = force ? null : closingAgentState(leaf, workingPaneIds);
+    return reason ? { reason } : { tabId: tab.id };
+  }
+  return null;
 }
 
 /** The tabs closeOthers removes: everything but the kept tab, chats and run workers. */

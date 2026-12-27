@@ -99,6 +99,8 @@ export abstract class AcpSession implements ChatDriverSession {
 
   constructor(protected readonly context: ChatDriverContext) {}
 
+  get pid(): number | undefined { return this.client?.process.pid; }
+
   /** The agent's name as its users know it. */
   protected abstract readonly name: string;
   /** What to do when the agent has no usable sign-in. */
@@ -200,6 +202,11 @@ export abstract class AcpSession implements ChatDriverSession {
   protected readSetup(setup: Json): void {
     this.readModes(setup.modes);
     this.readOptions(setup.configOptions);
+    // A saved session may come back in the mode it was left in, which need not be the default.
+    if (!this.context.request.nativeSessionId) {
+      const { current, available } = this.modes;
+      this.modes = { current, available: available.map((mode) => (mode.id === current ? { ...mode, isDefault: true } : mode)) };
+    }
     this.setupAnswered(setup);
     this.refresh(false);
   }
@@ -488,12 +495,15 @@ export abstract class AcpSession implements ChatDriverSession {
     return this.turn !== turn;
   }
 
-  protected compactItem(status: "running" | "done" | "error"): void {
+  protected compactItem(status: "running" | "done" | "error", tokensBefore?: number, tokensAfter?: number): void {
     if (status === "running" && this.turn?.compacting) return;
     const id = this.turn?.compacting ?? `compact:${randomUUID()}`;
     if (this.turn) this.turn.compacting = status === "running" ? id : undefined;
     this.closeBlock();
-    this.emitItem({ id, type: "compact", turnId: this.turnId, at: Date.now(), status });
+    this.emitItem({
+      id, type: "compact", turnId: this.turnId, at: Date.now(), status,
+      ...(tokensBefore === undefined ? {} : { tokensBefore }), ...(tokensAfter === undefined ? {} : { tokensAfter }),
+    });
   }
 
   /** Runs work that has no prompt of its own as a turn, so the chat shows as busy. */
@@ -622,6 +632,8 @@ export abstract class AcpSession implements ChatDriverSession {
       const cleaned = this.userText(entry.text + content.text);
       entry.text = cleaned.text.replace(CONTEXT_NOTE, "");
       entry.steered ||= cleaned.steered;
+      // A note from the agent to itself, such as the end of a background command.
+      if (content.text.trim() && !entry.text.trim() && !entry.files) return;
     } else if (content.type === "resource_link") {
       const file = localPath(text(content.uri) ?? "");
       if (file) entry.files = [...(entry.files ?? []), file];
@@ -705,6 +717,8 @@ export abstract class AcpSession implements ChatDriverSession {
       if (this.leftRunning.has(id) && (update.status === "completed" || update.status === "failed")) {
         return this.leftRunningEnded(id, update.status === "completed" ? "done" : "error");
       }
+      // Its row says how it ended; the agent's own report can come a turn later.
+      if (this.settledCalls.delete(id) && (update.status === "completed" || update.status === "failed")) return;
       // The rest of a call whose turn is over: it was already shown as ended.
       if (!state && update.sessionUpdate === "tool_call_update" && !this.replaying && !this.turn) return;
       state = {
@@ -728,8 +742,15 @@ export abstract class AcpSession implements ChatDriverSession {
     this.showTool(state, at);
   }
 
+  private view(tool: AcpTool): (ToolView & Pick<ToolItem, "agent">) | null {
+    const view = this.describe(tool);
+    if (view?.kind !== "subagent") return view;
+    const model = filled(tool.input.model);
+    return { ...view, agent: { runtime: this.context.request.runtime, ...(model ? { model } : {}) } };
+  }
+
   private showTool(state: ToolState, at: number): void {
-    const view = this.describe(state.tool);
+    const view = this.view(state.tool);
     if (!view) return;
     const previous = state.item;
     const item: ToolItem = { id: state.itemId, type: "tool", turnId: previous?.turnId ?? this.turnId, at: previous?.at ?? at, status: state.status, ...view };
@@ -745,7 +766,7 @@ export abstract class AcpSession implements ChatDriverSession {
 
   private finishTool(state: ToolState, status: ToolItem["status"], at = Date.now()): void {
     state.status = status;
-    const view = this.describe(state.tool);
+    const view = this.view(state.tool);
     // Bookkeeping tools stay out of sight unless they failed.
     if (!view && status !== "error") return;
     const shown = view ?? toolView(state.tool);
@@ -765,8 +786,16 @@ export abstract class AcpSession implements ChatDriverSession {
     state.tool.output = undefined;
   }
 
+  private readonly settledCalls = new Set<string>();
   /** Commands that outlive their tool call, by that call's id. */
   private readonly leftRunning = new Map<string, ToolItem>();
+  /** The calls behind these rows, or behind all of them, that still run. */
+  protected callsToStop(itemIds?: string[]): string[] {
+    const calls = [...this.leftRunning].filter(([, item]) => !itemIds || itemIds.includes(item.id)).map(([call]) => call);
+    if (!calls.length && itemIds?.length) throw new Error("That is no longer running.");
+    return calls;
+  }
+
   protected leftRunningCalls(): { call: string; title: string }[] {
     return [...this.leftRunning].map(([call, { title }]) => ({ call, title }));
   }
@@ -775,6 +804,7 @@ export abstract class AcpSession implements ChatDriverSession {
     const item = this.leftRunning.get(toolCallId);
     if (!item) return;
     this.leftRunning.delete(toolCallId);
+    this.settledCalls.add(toolCallId);
     this.emitItem({ ...item, status, background: undefined, endedAt: Date.now(), ...(exitCode === undefined ? {} : { exitCode }) });
   }
 

@@ -1124,6 +1124,9 @@ export interface PiUsageProfile {
   generalLimitReached?: boolean;
   limitReached?: boolean;
   message?: string;
+  /** Set when the last check failed and the windows are still those of the
+   * good read at `checkedAt`. */
+  staleReason?: string;
   credits?: PiUsageCredits;
   resetCredits?: PiUsageResetCredits;
 }
@@ -1218,6 +1221,9 @@ export type PiSubscriptionAuthEvent =
       // show up.
       type: "changed";
       provider: PiSubscriptionProvider;
+      /** A sign-in was stored, so a profile may now hold another account.
+       * Only the window that ran the login gets its "completed". */
+      signedIn?: true;
     }
   | {
       // The main process re-read usage live because an agent finished a turn
@@ -1840,6 +1846,8 @@ export interface TerminalAgentStatePayload {
   // The agent returned to a live shell. A PTY teardown or a temporary
   // alternate-screen switch must not deactivate a saved session.
   shellReturned?: boolean;
+  /** The agent runs in Chat, not in the pane's terminal. */
+  engineChat?: boolean;
 }
 
 // A pty session's exit, as delivered to the renderer (`pty:exit:<id>`) and to

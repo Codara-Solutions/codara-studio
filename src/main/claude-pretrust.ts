@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, posix, relative, sep, win32 } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
 import { lock } from "proper-lockfile";
 import { isRemotePath } from "@shared/remote";
 import type { Workspace } from "@shared/types";
@@ -337,6 +337,69 @@ export async function pretrustClaudeFolder(
     return result;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * The main repository of a linked worktree, or null. The link must hold in
+ * both directions: a `.git` file is content anyone can ship, and one that
+ * names a trusted repository must not borrow its trust.
+ */
+async function mainRepositoryOf(worktreeRoot: string): Promise<string | null> {
+  try {
+    const link = join(worktreeRoot, ".git");
+    if (!(await fs.lstat(link)).isFile()) return null;
+    const target = /^gitdir: (.+)$/m.exec(await fs.readFile(link, "utf8"))?.[1].trim();
+    if (!target) return null;
+    const gitDir = await fs.realpath(resolve(worktreeRoot, target));
+    const back = await fs.realpath(resolve(gitDir, (await fs.readFile(join(gitDir, "gitdir"), "utf8")).trim()));
+    if (back !== (await fs.realpath(link))) return null;
+    const common = await fs.realpath(resolve(gitDir, (await fs.readFile(join(gitDir, "commondir"), "utf8")).trim()));
+    return dirname(dirname(gitDir)) === common && basename(common) === ".git" ? dirname(common) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether Claude Code would start in `cwd` without its trust question, read
+ * from the config file a session with `env` uses. For a launch that cannot
+ * show the question: without a terminal Claude Code skips it and runs the
+ * folder's hooks and settings anyway. The lookup is Claude Code's own
+ * (2.1.316): the main repository of a worktree, then every folder from `cwd`
+ * up to the repository root, or up to the filesystem root outside one. Any
+ * doubt is a no.
+ */
+export async function isClaudeFolderTrusted(
+  cwd: string,
+  env: Record<string, string | undefined>,
+  platform: NodeJS.Platform = process.platform,
+): Promise<boolean> {
+  if (ignoresPersistedTrust(env)) return false;
+  const configDir = env.CLAUDE_CONFIG_DIR?.trim() || null;
+  const homeDir = (platform === "win32" ? env.USERPROFILE : env.HOME) || homedir();
+  try {
+    const real = await realpathOrNull(cwd);
+    if (!real) return false;
+    const file = await claudeGlobalConfigFile({ configDir: configDir ?? join(homeDir, ".claude"), configDirEnv: configDir, homeDir });
+    // The user may keep it as a link; Claude Code follows that too.
+    const config = JSON.parse(await fs.readFile(file, "utf8")) as unknown;
+    if (!isRecord(config) || !isRecord(config.projects)) return false;
+    const { projects } = config;
+    const trusted = (folder: string) => {
+      const key = claudeProjectKey(folder, platform);
+      const entry = Object.hasOwn(projects, key) ? projects[key] : null;
+      return isRecord(entry) && entry.hasTrustDialogAccepted === true;
+    };
+    const root = await claudeGitRoot(real);
+    const main = root && (await mainRepositoryOf(root));
+    if (main && trusted(main)) return true;
+    for (let folder = real; ; folder = dirname(folder)) {
+      if (trusted(folder)) return true;
+      if (folder === root || dirname(folder) === folder) return false;
+    }
+  } catch {
+    return false;
   }
 }
 

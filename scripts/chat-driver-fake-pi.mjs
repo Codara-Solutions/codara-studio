@@ -23,7 +23,7 @@ const entries = [
   { type: "message", id: "e2", parentId: "e1", message: { role: "assistant", content: [{ type: "thinking", thinking: "hm" }, { type: "text", text: "one" }, { type: "toolCall", id: "t0", name: "bash", arguments: { command: "ls" } }] } },
   { type: "message", id: "e3", parentId: "e2", message: { role: "toolResult", toolCallId: "t0", toolName: "bash", content: [{ type: "text", text: "a.txt" }], isError: false } },
   user("left", "e3", "abandoned"),
-  { type: "compaction", id: "e4", parentId: "e3" },
+  { type: "compaction", id: "e4", parentId: "e3", tokensBefore: 700 },
   user("e5", "e4", "second\n\n<app-context key=\"k\">\nn\n</app-context>"),
 ];
 let leafId = "e5";
@@ -115,7 +115,7 @@ const COMMANDS = {
   steer: ({ message }) => { queue.push(message); return { disposition: "queued" }; },
   clear_queue: () => { const steering = queue; queue = []; return { steering, followUp: [] }; },
   abort: () => { abort?.(); },
-  compact: async () => { await pause(20); return { summary: "s" }; },
+  compact: async () => { await pause(20); return { summary: "s", tokensBefore: 900, estimatedTokensAfter: 80 }; },
   fork: ({ entryId }) => {
     if (!entries.some((entry) => entry.id === entryId)) throw new Error("Invalid entry");
     leaves.set(sessionId, leafId);

@@ -82,7 +82,12 @@ const DEFAULT_CACHE_TTL_MS = 60_000;
  * live read whenever an agent finishes a turn, which is the only time the
  * quota actually changes. */
 const ANTHROPIC_CACHE_TTL_MS = 5 * 60_000;
-const DEFAULT_ANTHROPIC_BACKOFF_MS = 5 * 60_000;
+/** The status bar's ordinary poll (POLL_INTERVAL_MS in UsageMeters.tsx). */
+const USAGE_POLL_MS = 5 * 60_000;
+/** A check that got no answer (no network as the computer wakes) says nothing
+ * about the quota, so it is not kept as long as a reading. */
+const UNANSWERED_CACHE_TTL_MS = 10_000;
+const DEFAULT_BACKOFF_MS = 5 * 60_000;
 const MAX_RETRY_AFTER_MS = 24 * 60 * 60_000;
 const CLAUDE_CODE_USER_AGENT = "claude-code/2.1.0";
 
@@ -738,20 +743,33 @@ async function codexAccessAfterRejection(
   return { access: refreshed, accountId };
 }
 
+/** The answer while a provider's Retry-After runs, or null once it is over. */
+function throttledProblem(
+  profile: PiAccountProfile,
+  checkedAt: string,
+  name: "Claude" | "ChatGPT",
+  backoffs = usageBackoffUntil,
+): PiUsageProfile | null {
+  const waitMs = (backoffs.get(profile.id) ?? 0) - Date.now();
+  if (waitMs <= 0) {
+    backoffs.delete(profile.id);
+    return null;
+  }
+  return profileProblem(
+    profile,
+    checkedAt,
+    "error",
+    `${name} temporarily throttled usage checks. The account is still connected; retry in ${formatDuration(Math.ceil(waitMs / 1000))}.`,
+  );
+}
+
 async function anthropicUsage(
   profile: PiAccountProfile,
   checkedAt: string,
 ): Promise<PiUsageProfile> {
-  const retryAt = anthropicBackoffUntil.get(profile.id) ?? 0;
-  if (retryAt > Date.now()) {
-    return profileProblem(
-      profile,
-      checkedAt,
-      "error",
-      `Claude temporarily throttled usage checks. The account is still connected; retry in ${formatDuration(Math.ceil((retryAt - Date.now()) / 1000))}.`,
-    );
-  }
-  anthropicBackoffUntil.delete(profile.id);
+  const backoffs = usageBackoffUntil;
+  const throttled = throttledProblem(profile, checkedAt, "Claude", backoffs);
+  if (throttled) return throttled;
   const resolved = await usableAccessToken(profile.id, "anthropic");
   if (!resolved) return notConnectedProfile(profile, checkedAt);
   if (!resolved.access) {
@@ -781,18 +799,14 @@ async function anthropicUsage(
       );
     }
     if (result.status === 429) {
-      const waitMs = result.retryAfterMs ?? DEFAULT_ANTHROPIC_BACKOFF_MS;
-      anthropicBackoffUntil.set(profile.id, Date.now() + waitMs);
-      return profileProblem(
-        profile,
-        checkedAt,
-        "error",
-        `Claude temporarily throttled usage checks. The account is still connected; retry in ${formatDuration(Math.ceil(waitMs / 1000))}.`,
-      );
+      backoffs.set(profile.id, Date.now() + (result.retryAfterMs ?? DEFAULT_BACKOFF_MS));
+      return throttledProblem(profile, checkedAt, "Claude", backoffs)!;
     }
-    return profileProblem(profile, checkedAt, "error", `Claude usage check failed (HTTP ${result.status}).`);
+    const problem = profileProblem(profile, checkedAt, "error", `Claude usage check failed (HTTP ${result.status}).`);
+    if (result.status >= 500) problemTtlMs.set(problem, DEFAULT_CACHE_TTL_MS);
+    return problem;
   }
-  anthropicBackoffUntil.delete(profile.id);
+  backoffs.delete(profile.id);
   // Per-model weekly caps (Fable, Sonnet, …) arrive in a `limits[]` array
   // rather than as top-level keys, which is why they were invisible here: the
   // parser only ever read three fixed fields. Each entry carries its own
@@ -878,6 +892,9 @@ async function codexUsage(
   profile: PiAccountProfile,
   checkedAt: string,
 ): Promise<PiUsageProfile> {
+  const backoffs = usageBackoffUntil;
+  const throttled = throttledProblem(profile, checkedAt, "ChatGPT", backoffs);
+  if (throttled) return throttled;
   const resolved = await usableAccessToken(profile.id, "openai-codex");
   if (!resolved) return notConnectedProfile(profile, checkedAt);
   if (!resolved.access) {
@@ -917,12 +934,18 @@ async function codexUsage(
     // A 403 is a refusal of this request (a policy or edge block), not of
     // the sign-in: refreshing cannot fix it, so it is no reason to reconnect.
     if (result.status === 403) {
-      return profileProblem(
+      const refusal = profileProblem(
         profile,
         checkedAt,
         "error",
         "ChatGPT refused the usage check (HTTP 403). The account is still connected; retry later.",
       );
+      problemTtlMs.set(refusal, USAGE_POLL_MS);
+      return refusal;
+    }
+    if (result.status === 429) {
+      backoffs.set(profile.id, Date.now() + (result.retryAfterMs ?? DEFAULT_BACKOFF_MS));
+      return throttledProblem(profile, checkedAt, "ChatGPT", backoffs)!;
     }
     return profileProblem(profile, checkedAt, "error", `ChatGPT usage check failed (HTTP ${result.status}).`);
   }
@@ -1021,13 +1044,18 @@ async function profileUsage(
         : detail === "fetch failed" || typeof cause === "string"
           ? `${providerLabel} usage could not be reached (network). The account is still connected; retry when online.`
           : `${providerLabel} usage could not be checked. Retry, then reconnect this account if it persists.`;
-    return profileProblem(profile, checkedAt, "error", message);
+    const problem = profileProblem(profile, checkedAt, "error", message);
+    problemTtlMs.set(problem, UNANSWERED_CACHE_TTL_MS);
+    return problem;
   }
 }
 
+/** Failures kept for another time than their provider's readings. */
+const problemTtlMs = new WeakMap<PiUsageProfile, number>();
+
 const profileCache = new Map<string, { at: number; usage: PiUsageProfile }>();
 const profileInflight = new Map<string, Promise<PiUsageProfile>>();
-const anthropicBackoffUntil = new Map<string, number>();
+let usageBackoffUntil = new Map<string, number>();
 let cachedProfileProjection: { profiles: PiUsageProfile[] } | null = null;
 
 function profileCacheTtlMs(provider: PiSubscriptionProvider): number {
@@ -1052,10 +1080,19 @@ function windowResetSince(usage: PiUsageProfile, readAtMs: number, nowMs: number
 function cacheEntryFresh(
   provider: PiSubscriptionProvider,
   entry: { at: number; usage: PiUsageProfile },
+  retryFailed = false,
 ): boolean {
   const now = Date.now();
+  // A retry is about the accounts that failed; the ones that answered wait
+  // for the ordinary poll.
+  const ttl = retryFailed && entry.usage.status !== "error"
+    ? USAGE_POLL_MS
+    : (problemTtlMs.get(entry.usage) ?? profileCacheTtlMs(provider));
+  // A throttled answer has served its purpose once the wait it named is over.
+  const retryAt = entry.usage.status === "error" ? usageBackoffUntil.get(entry.usage.profileId) : undefined;
+  if (retryAt !== undefined && retryAt <= now) return false;
   return (
-    now - entry.at < profileCacheTtlMs(provider) && !windowResetSince(entry.usage, entry.at, now)
+    now - entry.at < ttl && !windowResetSince(entry.usage, entry.at, now)
   );
 }
 
@@ -1112,17 +1149,40 @@ function compatibilityProvider(
   };
 }
 
+/**
+ * The last good reading while Claude throttles checks, marked as old, or null
+ * once every window in it has reset. The limit flags are worked out again: the
+ * one that set them may be the window that is gone.
+ */
+function throttledReading(good: PiUsageProfile, reason: string | undefined): PiUsageProfile | null {
+  const now = Date.now();
+  const windows = good.windows.filter((window) => !(Date.parse(window.resetsAt ?? "") <= now));
+  if (windows.length === 0) return null;
+  const full = windows.filter((window) => window.usedPercent >= 100);
+  return {
+    ...good,
+    windows,
+    generalLimitReached: full.some((window) => window.scope?.kind === "general"),
+    limitReached: full.length > 0,
+    staleReason: reason ?? "Could not check the limits.",
+  };
+}
+
 function cachedProfileUsage(
   profile: PiAccountProfile,
   authStatus: PiAccountProfileAuthStatus | undefined,
   force: boolean,
+  retryFailed: boolean,
 ): Promise<PiUsageProfile> {
   if (!authStatus?.connected) {
     profileCache.delete(profile.id);
     return profileUsage(profile, authStatus, new Date().toISOString());
   }
   const existing = profileCache.get(profile.id);
-  if (!force && existing && cacheEntryFresh(profile.provider, existing)) {
+  // A good entry beside a running backoff is one whose last check was
+  // throttled: it goes the long way, which marks it without a request.
+  const throttled = existing?.usage.status === "ok" && (usageBackoffUntil.get(profile.id) ?? 0) > Date.now();
+  if (!force && existing && !throttled && cacheEntryFresh(profile.provider, existing, retryFailed)) {
     return Promise.resolve(
       refreshUsageProfileCountdowns({
         ...existing.usage,
@@ -1139,16 +1199,18 @@ function cachedProfileUsage(
   const checkedAt = new Date().toISOString();
   let work: Promise<PiUsageProfile> | null = null;
   work = profileUsage(profile, authStatus, checkedAt).then((usage) => {
-    // If an explicit refresh was throttled, preserve the last good bars. The
-    // account is healthy and stale quota is more useful than replacing known
-    // data with a scary connection-looking error.
+    // If a check was throttled, preserve the last good bars, marked as old.
+    // The account is healthy and stale quota is more useful than replacing
+    // known data with a scary connection-looking error. The good entry stays
+    // cached for the last-known reader.
     if (
       profile.provider === "anthropic" &&
       usage.status === "error" &&
       existing?.usage.status === "ok" &&
-      (anthropicBackoffUntil.get(profile.id) ?? 0) > Date.now()
+      (usageBackoffUntil.get(profile.id) ?? 0) > Date.now()
     ) {
-      return refreshUsageProfileCountdowns({ ...existing.usage, label: profile.label });
+      const kept = throttledReading(existing.usage, usage.message);
+      return kept ? refreshUsageProfileCountdowns({ ...kept, label: profile.label }) : usage;
     }
     if (profileInflight.get(profile.id) === work) {
       profileCache.set(profile.id, { at: Date.now(), usage });
@@ -1164,9 +1226,10 @@ function cachedProfileUsage(
 
 /**
  * Usage for every Cora subscription account. The legacy `providers` projection
- * remains one row per provider for older consumers.
+ * remains one row per provider for older consumers. `retryFailed` re-reads only
+ * the accounts whose last check failed.
  */
-export function inspectPiSubscriptionUsage(force = false): Promise<PiUsageOverview> {
+export function inspectPiSubscriptionUsage(force = false, retryFailed = false): Promise<PiUsageOverview> {
   return (async (): Promise<PiUsageOverview> => {
     const checkedAt = new Date().toISOString();
     try {
@@ -1180,7 +1243,7 @@ export function inspectPiSubscriptionUsage(force = false): Promise<PiUsageOvervi
       );
       const rawProfiles = await Promise.all(
         inspection.snapshot.profiles.map((profile) =>
-          cachedProfileUsage(profile, statusById.get(profile.id), force),
+          cachedProfileUsage(profile, statusById.get(profile.id), force, retryFailed),
         ),
       );
       const profiles = rawProfiles.map((usage) =>
@@ -1329,7 +1392,8 @@ function cloneResetCredits(value: PiUsageResetCredits): PiUsageResetCredits {
 export function invalidatePiSubscriptionUsageCache(): void {
   profileCache.clear();
   profileInflight.clear();
-  anthropicBackoffUntil.clear();
+  // A late 429 belongs to the old login even if its profile id is reused.
+  usageBackoffUntil = new Map();
   cachedProfileProjection = null;
 }
 

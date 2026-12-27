@@ -29,7 +29,7 @@ function mapping({ items, limits, requests, settings }) {
   const command = { type: "commandExecution", id: "c", command: `/bin/zsh -lc 'echo '\\''hi'\\'''`, cwd: "/w", processId: null, source: "agent", status: "completed", commandActions: [], aggregatedOutput: "x".repeat(300_000), exitCode: 0 };
   const shown = items.toChatItem(command, at, false);
   assert.equal(shown.title, "echo 'hi'");
-  assert.ok(shown.output.length < 263_000 && shown.output.startsWith("[Earlier output"));
+  assert.ok(shown.output.length < 263_000 && shown.output.startsWith("[Earlier output") && shown.outputTruncated);
   assert.equal(items.toChatItem({ ...command, source: "unifiedExecInteraction" }, at, false), null);
   const mcp = { type: "mcpToolCall", id: "m", server: "s", tool: "t", status: "failed", arguments: {}, result: null, error: { message: "no" }, appContext: { resourceUri: "https://evil.example" } };
   assert.equal(items.toChatItem(mcp, at, false).mcp.resourceUri, undefined);
@@ -139,6 +139,27 @@ async function rare(lab) {
   await chat.session.stop();
   assert.equal(chat.snapshot.items.find(item => item.clientId === id).delivery, "failed");
   await chat.session.close();
+
+  // A stopped command reads as stopped, whichever of Codex's two messages comes first.
+  for (const order of ["ended(); answer({});", "answer({}); setTimeout(ended, 20);"]) {
+    chat = await lab.open({}, stub(lab, `
+      const command = { type: "commandExecution", id: "c", command: "serve", cwd: "/", processId: "9", status: "inProgress", commandActions: [], aggregatedOutput: null, exitCode: null };
+      const ended = () => { event("item/completed", { item: { ...command, status: "failed", exitCode: -1 } }); event("model/rerouted", { fromModel: "m", toModel: "n", reason: "highRiskCyberActivity" }); };
+      if (method === "turn/start") {
+        answer({ turn });
+        event("item/started", { item: command });
+        return event("turn/completed", { turn: { ...turn, status: "completed" } });
+      }
+      if (method === "thread/backgroundTerminals/list") return answer({ data: [{ processId: "9" }], nextCursor: null });
+      if (method === "thread/backgroundTerminals/terminate") { ${order} return; }
+    `));
+    await chat.turn("serve");
+    const notices = chat.snapshot.items.length;
+    await chat.session.stopBackground(["c"]);
+    await chat.until(({ items }) => items.length > notices, "the command to end");
+    assert.equal(chat.snapshot.items.find(item => item.id === "c").status, "stopped", order);
+    await chat.session.close();
+  }
 
   // Closed before it was open; a startup that fails says why.
   const abort = new AbortController();

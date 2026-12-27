@@ -25,7 +25,7 @@ const PAGE = `
         id: "chat-1", runtime: "claude", cwd, paneId: "pane-1", nativeSessionId: "session-1", seq: 0, state: "idle", turnId: null,
         capabilities: { images: true, files: true, steer: true, fork: true, rewind: true, compact: true, fastMode: true, modelChange: true, effortChange: true, mcpApps: false,
           permissionModes: [
-            { id: "ask", label: "Ask first", description: "Asks before it edits files or runs commands" },
+            { id: "ask", label: "Ask first", description: "Asks before it edits files or runs commands", isDefault: true },
             { id: "edits", label: "Accept edits", description: "Edits files freely and asks before commands" },
             { id: "plan", label: "Plan", description: "Reads and plans, and changes nothing" },
             { id: "bypass", label: "Bypass permissions", description: "Runs everything without asking", dangerous: true },
@@ -66,7 +66,7 @@ const PAGE = `
       send: call("send", async (id, input, { clientId }) => {
         const images = input.images?.map((image, i) => ({ id: "i" + i, name: image.name, mime: image.mime, url: URL.createObjectURL(new Blob([image.bytes], { type: image.mime })) }));
         if (engine.chat.state === "working") {
-          engine.emit({ type: "patch", patch: { queue: [...engine.chat.queue, { id: "q" + clientId, text: input.text, imageCount: images?.length ?? 0, at: Date.now() }] } });
+          engine.emit({ type: "patch", patch: { queueHeld: false, queue: [...engine.chat.queue, { id: "q" + clientId, images, text: input.text, imageCount: images?.length ?? 0, at: Date.now() }] } });
           return { ok: true, value: { delivery: "queued" } };
         }
         engine.emit({ type: "item", item: { id: "user:" + clientId, type: "user", turnId: null, at: Date.now(), text: input.text, images, files: input.files, delivery: "accepted", clientId } });
@@ -77,7 +77,15 @@ const PAGE = `
         engine.emit({ type: "patch", patch: { queue: engine.chat.queue.filter(entry => entry !== item) } });
         return { ok: true, value: { text: item.text } };
       }),
-      stop: call("stop"), respond: call("respond"), configure: call("configure", async (id, settings) => {
+      editQueued: call("editQueued", async (id, queued, input) => {
+        engine.emit({ type: "patch", patch: { queue: engine.chat.queue.map(entry => entry.id === queued ? { ...entry, text: input.text } : entry) } });
+        return { ok: true, value: undefined };
+      }),
+      reorderQueue: call("reorderQueue", async (id, ids) => {
+        engine.emit({ type: "patch", patch: { queue: ids.map(id => engine.chat.queue.find(entry => entry.id === id)) } });
+        return { ok: true, value: undefined };
+      }),
+      stopBackground: call("stopBackground"), stop: call("stop"), respond: call("respond"), configure: call("configure", async (id, settings) => {
         engine.emit({ type: "patch", patch: { settings: { ...engine.chat.settings, ...settings } } });
         return { ok: true, value: undefined };
       }), compact: call("compact"),

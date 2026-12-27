@@ -92,6 +92,16 @@ async function main() {
         "a French locale still lists every process with a readable start time",
         Boolean(entry) && mod.processStartMs(entry.startedAt) !== null && Math.abs(mod.processStartMs(entry.startedAt) - Date.now()) < 60_000,
       );
+      const shell = spawn("sh", ["-c", "sleep 5; exit 0"], { stdio: "ignore" });
+      try {
+        await sleep(200);
+        const below = mod.descendantsStartedAfter(shell.pid, Date.now() - 60_000);
+        check("a French locale still finds what started under a process", below?.length === 1);
+        check("both listings name a process by the same start stamp", mod.aliveProcesses([entry]).length === 1);
+      } finally {
+        spawnSync("pkill", ["-KILL", "-P", String(shell.pid)]);
+        shell.kill("SIGKILL");
+      }
     } finally {
       probe.kill("SIGKILL");
       if (savedAll === undefined) delete process.env.LC_ALL;

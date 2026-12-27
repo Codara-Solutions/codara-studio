@@ -78,6 +78,10 @@ test("the built-in server is per launch: old global entries are cleaned up and t
   try {
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("agentCliUpdates:installed");
+      ipcMain.handle("agentCliUpdates:installed", () => ["claude", "codex", "grok", "pi", "omp", "antigravity"]);
+    });
 
     // The boot pass removes the old managed entry, keeps the user's own, and
     // backs the file up first.

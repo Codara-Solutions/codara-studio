@@ -70,6 +70,11 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
   try {
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
+    const setInstalled = (tools: string[]) => app.evaluate(({ ipcMain }, found) => {
+      ipcMain.removeHandler("agentCliUpdates:installed");
+      ipcMain.handle("agentCliUpdates:installed", () => found);
+    }, tools);
+    await setInstalled(["claude", "codex", "grok", "pi", "omp", "antigravity"]);
     await page.getByRole("button", { name: "New session", exact: true }).click();
     await page.getByRole("dialog", { name: "New session" }).getByRole("button", { name: "MCP & skills" }).click();
     const dialog = page.getByRole("dialog", { name: "Capability Center" });
@@ -151,6 +156,9 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     await expect(dialog.getByText("Pi: set up", { exact: true })).toHaveCount(1);
     expect(JSON.parse(await readFile(pi, "utf8")).mcpServers.tickets.command).toBe(process.execPath);
     await expect(stat(antigravity)).rejects.toThrow();
+    // Antigravity creates this file with no content.
+    await mkdir(dirname(antigravity), { recursive: true });
+    await writeFile(antigravity, "");
     await expect(addTo("Antigravity")).toHaveAttribute("title", /outside Studio/);
     await addTo("Antigravity").click();
     await expect(dialog.getByText("Antigravity: set up", { exact: true })).toHaveCount(1);
@@ -194,6 +202,15 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     expect(Object.keys(await ompServers())).toEqual(["tickets"]);
     expect(JSON.parse(await readFile(omp, "utf8")).disabledServers).toEqual(["elsewhere"]);
     expect(await assignments()).toEqual(before);
+
+    // ── Only installed agents keep a column, on both tabs ─────────────────
+    await setInstalled(["claude", "antigravity"]);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const heads = dialog.locator(".agent-capability-head > span");
+    await expect(heads).toHaveText(["Server", "Claude", "Antigravity", ""]);
+    await takeScreenshot(page, { path: testInfo.outputPath("installed-columns.png") });
+    await dialog.getByRole("tab", { name: /^Skills/ }).click();
+    await expect(heads).toHaveText(["Skill", "Claude", "Antigravity", ""]);
   } finally {
     await app.close();
     await rm(root, { recursive: true, force: true });

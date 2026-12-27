@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ChatImage, ChatItem } from "@shared/chat-engine";
+import type { ChatImage, ChatItem, ChatQueued } from "@shared/chat-engine";
 import type { PaneChatFile } from "@shared/pane-chat-files";
 import Markdown from "../chat/Markdown";
 import CopyMessageControl from "../chat/CopyMessageControl";
@@ -13,7 +13,7 @@ import { AgentMark, Icon, Spinner, type IconName } from "./icons";
 import { MoreMenu } from "./MoreMenu";
 import { Lightbox, useBytesUrl } from "./pictures";
 import {
-  deriveBlocks, duration, outputSpans, plainOutput, recordedFiles, reuseBlocks, summarizeWork,
+  compactNumber, deriveBlocks, duration, outputSpans, plainOutput, recordedFiles, reuseBlocks, summarizeWork, waitingLabel,
   type Block, type ToolItem, type UserItem, type WorkItem,
 } from "./turns";
 
@@ -57,10 +57,10 @@ function Disclosure({ open }: { open: boolean }) {
 
 // ── Your messages ────────────────────────────────────────────────────────
 
-function SentImage({ image }: { image: ChatImage }) {
+function SentImage({ image, missing = "The agent's history does not include this picture" }: { image: ChatImage; missing?: string }) {
   const [open, setOpen] = useState(false);
   // A resumed session can name a picture it no longer holds.
-  if (!image.url) return <span className="ce-sent-missing" title="The agent's history does not include this picture">
+  if (!image.url) return <span className="ce-sent-missing" title={missing}>
     <Icon name="file" size={14} />{image.name}
   </span>;
   return <>
@@ -69,6 +69,17 @@ function SentImage({ image }: { image: ChatImage }) {
     </button>
     {open && <Lightbox url={image.url} name={image.name} close={() => setOpen(false)} />}
   </>;
+}
+
+/** The engine leaves out the bytes of large pictures; those show as a name. */
+export function QueuedImages({ item }: { item: ChatQueued }) {
+  const named = item.images ?? [];
+  const rest = item.imageCount - named.length;
+  if (!item.imageCount) return null;
+  return <div className="ce-queued-images">
+    {named.map((image, index) => <SentImage key={image.id + index} image={image} missing="No preview for this picture" />)}
+    {rest > 0 && <small>{rest} {rest === 1 ? "image" : "images"}</small>}
+  </div>;
 }
 
 function LocalImage({ name, mime, bytes }: { name: string; mime: string; bytes: Uint8Array }) {
@@ -292,7 +303,7 @@ const ToolRow = React.memo(function ToolRow({ item }: { item: ToolItem }) {
       <CopyMessageControl text={[command && "$ " + command, item.output && plainOutput(item.output)].filter(Boolean).join("\n") || pretty(item.mcp?.result ?? item.mcp?.arguments)} />
       {command && <pre className="ce-command"><span aria-hidden="true">$ </span>{command}</pre>}
       {item.mcp && meaningful(item.mcp.arguments) && <><h4>Input</h4><pre className="ce-output">{pretty(item.mcp.arguments)}</pre></>}
-      {item.output?.trim() ? <>{item.mcp && <h4>Result</h4>}<Output text={item.output} live={running} /></>
+      {item.output?.trim() ? <>{item.mcp && <h4>Result</h4>}{item.outputTruncated && <p className="ce-quiet">Part of the output was left out.</p>}<Output text={item.output} live={running} /></>
         : meaningful(item.mcp?.result) ? <><h4>Result</h4><pre className="ce-output" tabIndex={0}>{pretty(item.mcp!.result)}</pre></>
         : command && !running && <p className="ce-quiet">No output.</p>}
       {item.exitCode !== undefined && <p className="ce-quiet">Exit code {item.exitCode}</p>}
@@ -389,11 +400,11 @@ const Agent = React.memo(function Agent({ item, nested }: { item: ToolItem; nest
   const blocks = useMemo(() => previous.current = reuseBlocks(previous.current, deriveBlocks(nested, running)), [nested, running]);
   let now: string | null = null;
   if (running) for (const child of nested) if (child.type === "tool") now = [child.title, child.detail].filter(Boolean).join(" ");
-  const expandable = blocks.length > 0 || !!item.output?.trim() || !!item.detail && item.detail.length > 60;
+  const expandable = blocks.length > 0 || !!item.output?.trim() || !!item.agent?.model || !!item.detail && item.detail.length > 60;
   return <div className="ce-agent" data-status={item.status}>
     <button type="button" className="ce-agent-head" aria-expanded={expandable ? open : undefined} aria-controls={expandable ? id : undefined}
       disabled={!expandable} onClick={() => setOpen(!open)}>
-      <span className="ce-row-icon"><AgentMark runtime={runtime} /></span>
+      <span className="ce-row-icon"><AgentMark runtime={item.agent?.runtime ?? runtime} /></span>
       <span className="ce-agent-name"><strong>{item.title}</strong>{(now || item.detail) && <small>{now || item.detail}</small>}</span>
       {expandable && <Disclosure open={open} />}
       {running ? <Elapsed since={item.at} /> : item.endedAt && <span className="ce-num">{duration(item.endedAt - item.at)}</span>}
@@ -403,6 +414,7 @@ const Agent = React.memo(function Agent({ item, nested }: { item: ToolItem; nest
       </span>
     </button>
     <div id={id} hidden={!open}>{open && <div className="ce-agent-body">
+      {item.agent?.model && <p className="ce-quiet">{item.agent.model}</p>}
       {item.detail && item.detail.length > 60 && <p className="ce-quiet">{item.detail}</p>}
       {blocks.map(block => <BlockView key={block.key} block={block} />)}
       {item.output?.trim() && <div className="ce-agent-result"><Markdown text={item.output} /></div>}
@@ -426,7 +438,7 @@ function Agents({ agents }: { agents: AgentsBlock["agents"] }) {
   return <div className="ce-agents">
     <button type="button" className="ce-agents-head" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
       <span className="ce-stack" aria-hidden="true">
-        {agents.slice(0, agents.length > 4 ? 3 : 4).map(agent => <i key={agent.item.id}><AgentMark runtime={runtime} size={14} /></i>)}
+        {agents.slice(0, agents.length > 4 ? 3 : 4).map(agent => <i key={agent.item.id}><AgentMark runtime={agent.item.agent?.runtime ?? runtime} size={14} /></i>)}
         {agents.length > 4 && <i className="ce-num">+{agents.length - 3}</i>}
       </span>
       <span className="ce-agents-name"><strong>{agents.length} subagents</strong><small className="ce-num" data-tone={working ? "working" : failed ? "failed" : undefined}>{state}</small></span>
@@ -437,13 +449,18 @@ function Agents({ agents }: { agents: AgentsBlock["agents"] }) {
   </div>;
 }
 
-/** The last line of a chat where only subagents still run. */
-export function WaitingLine({ agents, stopping, stop }: { agents: ToolItem[]; stopping: boolean; stop?(): void }) {
+/** The last line of a chat where only work in the background still runs. */
+export function WaitingLine({ agents, stopping, stop }: { agents: ToolItem[]; stopping: boolean; stop?(): unknown }) {
+  const [asked, setAsked] = useState(false);
+  const busy = stopping || asked;
   return <div className="ce-row ce-waiting" role="status">
     <span className="ce-row-icon"><Icon name="waiting" /></span>
-    <span className="ce-waiting-label">{agents.length === 1 ? "Waiting on a subagent" : `Waiting on ${agents.length} subagents`}</span>
-    <span className="ce-waiting-names">{agents.map(agent => agent.title).join(", ")}</span>
-    {stop && <button type="button" className="ce-inline" disabled={stopping} onClick={stop}>{stopping ? "Stopping…" : "Stop"}</button>}
+    <span className="ce-waiting-label">{waitingLabel(agents)}</span>
+    <span className="ce-waiting-names">{agents.map(agent => agent.kind === "command" && agent.detail || agent.title).join(", ")}</span>
+    {stop && <button type="button" className="ce-inline" disabled={busy} onClick={() => {
+      setAsked(true);
+      void Promise.resolve(stop()).finally(() => setAsked(false));
+    }}>{busy ? "Stopping…" : "Stop"}</button>}
   </div>;
 }
 
@@ -527,12 +544,14 @@ function Notice({ item }: { item: Extract<ChatItem, { type: "notice" }> }) {
   </div>;
 }
 
-function Compaction({ status }: { status: "running" | "done" | "error" }) {
+function Compaction({ item }: { item: Extract<ChatItem, { type: "compact" }> }) {
+  const { status, tokensBefore, tokensAfter } = item;
   return <div className="ce-row" role="status" data-status={status}>
     <span className="ce-row-icon"><Icon name="compact" /></span>
     <span className={status === "running" ? "ce-shine" : undefined}>
       {status === "running" ? "Compacting context…" : status === "done" ? "Context compacted" : "Context could not be compacted"}
     </span>
+    {status === "done" && !!tokensBefore && <span className="ce-num">{tokensAfter ? `${compactNumber.format(tokensBefore)} to ${compactNumber.format(tokensAfter)} tokens` : `from ${compactNumber.format(tokensBefore)} tokens`}</span>}
   </div>;
 }
 
@@ -550,7 +569,7 @@ export const BlockView = React.memo(function BlockView({ block }: { block: Block
     case "todo": return <TodoCard item={item} />;
     case "plan": return <PlanCard item={item} />;
     case "notice": return <Notice item={item} />;
-    case "compact": return <Compaction status={item.status} />;
+    case "compact": return <Compaction item={item} />;
     case "visual": return <div className="ce-visual"><Suspense fallback={<div className="ce-visual-wait" role="status"><Spinner />Loading {item.visual.title}</div>}>
       <ChatVisualView visual={item.visual} chatId={chatId} onReply={actions.reply} />
     </Suspense></div>;
