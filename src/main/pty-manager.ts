@@ -15,7 +15,7 @@ import type {
   Workspace,
 } from "@shared/types";
 import { isRemotePath, parseRemotePath } from "@shared/remote";
-import { bracketedPaste } from "../shared/terminal-text";
+import { bracketedPaste, isDeviceReply } from "../shared/terminal-text";
 import {
   restoreUserZdotdir,
   sanitizeAppImageChildEnv,
@@ -2459,7 +2459,9 @@ export function write(id: string, data: string, opts?: { typed?: boolean }): voi
     return;
   }
   s.lastInputAt = Date.now();
-  s.inputRevision = (s.inputRevision ?? 0) + 1;
+  // Moving focus away or answering a query must not look like the user
+  // taking over a picker that Chat is driving.
+  if (!isDeviceReply(data)) s.inputRevision = (s.inputRevision ?? 0) + 1;
   s.pty.write(data);
 }
 

@@ -3314,6 +3314,8 @@ export function registerIpc(): void {
     (await paneChat()).paneChatEntries(target));
   handle("paneChat:models", async (_e, target: PaneChatModelTarget) =>
     (await paneChat()).handlePaneChatModels(target));
+  handle("paneChat:toggleFast", async (_e, target: PaneChatModelTarget) =>
+    (await paneChat()).togglePaneChatFastMode(target));
   handle("paneChat:applyModel", async (_e, change: PaneChatModelChange) =>
     (await (await paneChat()).handlePaneChatModels(change, change)).refusal);
   handle("paneChat:tasks", async (_e, target: PaneChatInfoTarget) =>

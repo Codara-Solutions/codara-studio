@@ -6,7 +6,7 @@ export type ChatMenu = "button" | "typing" | "skills" | "delegate";
 export type ChatCommand = {
   text: string;
   description: string;
-  action: "model" | "usage" | "mcp" | "delegate" | "skills" | "insert" | "terminal" | "file" | "report";
+  action: "model" | "fast" | "usage" | "mcp" | "delegate" | "skills" | "insert" | "terminal" | "file" | "report";
   path?: string;
   agent?: AgentCliToolId;
   hint?: string;
@@ -35,6 +35,7 @@ export function chatMenuItems(runtime: AgentCliToolId, menu: ChatMenu, text: str
   const options: ChatCommand[] = commands.slice(0, -1).map(item => {
     const picker = ["/model", "/effort", "/thinking"].includes(item.text);
     const details = ["/usage", "/context"].includes(item.text);
+    if (runtime === "codex" && item.text === "/fast") return { ...item, action: "fast" };
     const action = picker && ["codex", "claude", "pi", "omp"].includes(runtime) ? "model" :
       details && runtime !== "antigravity" ? "usage" : "terminal";
     return { ...item, action, hint: action === "terminal" ? "Terminal" : undefined };

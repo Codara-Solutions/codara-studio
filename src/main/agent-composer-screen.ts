@@ -52,7 +52,7 @@ const CLAUDE_GLYPHS = new Set([">", "❯", "›"]);
 const CLAUDE_FOOTER_GAP_ROWS = 4;
 const RULE_ROW_RE = /^[╭╰]?─+[╮╯]?\s*$/;
 
-function rowText(row: ScreenRow): string {
+export function rowText(row: ScreenRow): string {
   return row.map((cell) => cell.ch).join("");
 }
 
@@ -72,11 +72,26 @@ function isRule(row: ScreenRow, cols: number): boolean {
   return run >= Math.max(8, Math.floor(cols * 0.6));
 }
 
-function contentReading(cells: readonly ScreenCell[]): ComposerReading {
+export function contentReading(cells: readonly ScreenCell[]): ComposerReading {
   const shown = cells.filter((cell) => !blank(cell));
   if (shown.length === 0) return "empty";
   const rest = shown[0].inverse && !shown[0].dim ? shown.slice(1) : shown;
   return rest.length > 0 && rest.every((cell) => cell.dim) ? "empty" : "text";
+}
+
+/**
+ * Claude Code's lowest input box, whatever its footer says at the moment
+ * ("Pasting…" while an image loads). For reading what a paste put there, not
+ * for judging that the prompt is up.
+ */
+export function claudeComposerBox(rows: readonly ScreenRow[], cols: number): { first: number; last: number } | null {
+  let bottom = rows.length - 1;
+  while (bottom >= 0 && !isRule(rows[bottom], cols)) bottom -= 1;
+  let top = bottom - 1;
+  while (top >= 0 && !isRule(rows[top], cols)) top -= 1;
+  if (top < 0 || bottom - top < 2) return null;
+  const first = rows[top + 1].find((cell) => !blank(cell) && cell.ch !== "│");
+  return first && CLAUDE_GLYPHS.has(first.ch) ? { first: top + 1, last: bottom - 1 } : null;
 }
 
 function readClaude(rows: readonly ScreenRow[], cols: number): ComposerReading | null {

@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, imageSegments } from "@shared/pane-chat-images";
 import { bracketedPaste } from "@shared/terminal-text";
-import type { PublicAgentRuntime } from "@shared/agent-patterns";
 
 const outstanding = new Set<string>();
 process.once("exit", cleanup);
@@ -18,7 +17,7 @@ function extension(image: Uint8Array): string | null {
   return null;
 }
 
-export async function prepareChatImages(runtime: PublicAgentRuntime, images: Uint8Array[], text: string, offsets?: number[]) {
+export async function prepareChatImages(images: Uint8Array[], text: string, offsets?: number[]) {
   if (!Array.isArray(images) || !images.length || images.length > CHAT_IMAGE_LIMIT) return null;
   if (offsets !== undefined && (!Array.isArray(offsets) || offsets.length !== images.length)) return null;
   const segments = offsets ? imageSegments(text, offsets) : [text];
@@ -45,22 +44,36 @@ export async function prepareChatImages(runtime: PublicAgentRuntime, images: Uin
       await writeFile(file, image, { mode: 0o600, flag: "wx" });
       paths.push(file);
     }
-    // A picture needs its own paste event for these CLIs to attach pixels.
-    // Other agents use the local paths, as in Pi's clipboard handler.
-    const native = runtime === "claude" || runtime === "codex";
+    // Claude Code and Codex attach pixels, one paste event per picture. Other
+    // agents use the local paths, as in Pi's clipboard handler.
     const blocks: string[] = [];
-    if (!offsets && !native && text) blocks.push(text);
+    if (!offsets && text) blocks.push(text);
     for (const [i, path] of paths.entries()) {
       if (offsets && segments[i]) blocks.push(segments[i]);
-      blocks.push(native ? path.replace(/ /g, "\\ ") : path);
+      blocks.push(path);
     }
     const last = segments.at(-1);
-    if ((offsets || native) && last) blocks.push(last);
-    const data = native ? blocks.map(bracketedPaste).join("")
-      : bracketedPaste(offsets ? blocks.reduce((line, block) =>
-        line + (/\S$/.test(line) && /^\S/.test(block) ? " " : "") + block, "") : blocks.join("\n\n"));
+    if (offsets && last) blocks.push(last);
+    const data = bracketedPaste(offsets ? blocks.reduce((line, block) =>
+      line + (/\S$/.test(line) && /^\S/.test(block) ? " " : "") + block, "") : blocks.join("\n\n"));
     return {
-      data, discard,
+      discard,
+      /** The whole message as one paste, with the local paths in it. */
+      data,
+      /** One paste per image, for the CLIs that turn a path into an attachment. */
+      pastes: paths.map(path => bracketedPaste(path.replace(/ /g, "\\ "))),
+      /**
+       * The message in one piece, to follow its images. The CLI numbers images
+       * across the whole session, so references in the text get its numbers.
+       */
+      body(labels: number[]): string {
+        let body = "";
+        segments.forEach((segment, i) => {
+          if (i && body.trim()) body += "[Image #" + labels[i - 1] + "]";
+          body += segment;
+        });
+        return body.trim();
+      },
       sent() {
         // The CLI can open the file asynchronously, including on a later tool call.
         outstanding.add(dir);

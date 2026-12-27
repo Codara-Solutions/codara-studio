@@ -52,7 +52,7 @@ const mocks = {
     terminalPanePlacement: () => ({ workspaceId: "workspace", tabId: "tab" }),
     terminalAgentHibernationEvidence: () => state, terminalAgentSessionLive: () => ({ ...state, state: chip || state.state }),
     noteTerminalUserInput: (...args) => userInput.push(args), prepareTerminalAgentComposer: async () => {},
-    codexRewindScreen: () => screen, noteCodexRewindTransferred: () => { state.lastComposerEditAt = 0; },
+    codexRewindScreen: () => screen, noteComposerEmptied: () => { state.lastComposerEditAt = 0; },
   },
   "./agent-session-registry": { latestSessionStart: () => record, recordSessionStart: next => { record = next; } },
   "./session-inbox-live": { inboxPanes: ([paneId]) => [{ paneId, runtime: state.runtime, conversationId: id, workspaceId: "workspace" }] },
@@ -515,26 +515,6 @@ async function checkImages(target, identity) {
   process.env.TMPDIR = dir;
   try {
     if (target.runtime === "codex") {
-      const saved = record;
-      record = null;
-      const fresh = { ...target, sessionId: null };
-      const first = { ...fresh, identity: (await readPaneChat(fresh)).identity, kind: "send", text: "", images: [png] };
-      screen = new compiled.exports.CodexTerminalScreen(100, 20);
-      screen.write("› Ask Codex to do anything\r\n  ? for shortcuts");
-      await screen.settled();
-      assert.match(await actOnPaneChat(first), /Wait for the Codex model/);
-      assert.equal(writes.length, 0, "a shortcut-only composer accepts paths as plain text");
-      screen.write("\r\x1b[Kgpt-5.4 default · ~/project");
-      await screen.settled();
-      assert.equal(await actOnPaneChat(first), null);
-      const pathSent = writes.pop()[1].slice(6, -7);
-      assert.deepEqual(fs.readFileSync(pathSent), png);
-      assert.equal(path.dirname(path.dirname(pathSent)), dir);
-      fs.rmSync(path.dirname(pathSent), { recursive: true, force: true });
-      userInput.pop();
-      screen.dispose();
-      screen = null;
-      record = saved;
       rollout = { sessionId: "switched" };
       assert.ok(await send([png]), "refuse images after a Codex session switch");
       rollout = { sessionId: id, transcriptPath: record.transcriptPath };
@@ -553,6 +533,8 @@ async function checkImages(target, identity) {
     change = () => {};
     assert.deepEqual(writes, []);
     assert.deepEqual(fs.readdirSync(dir).filter(name => name.startsWith("codara-chat-")), []);
+    // These two attach pixels. test-pane-chat-native.cjs draws their prompt.
+    if (target.runtime === "claude" || target.runtime === "codex") return;
     const markerText = "Here [Image #1] then [Image #2] and [Image #3] finally";
     const offsets = [1, 2, 3].map(i => markerText.indexOf("[Image #" + i + "]"));
     const ordered = imageOffsets => actOnPaneChat({ ...target, identity, kind: "send", text: markerText,
@@ -578,9 +560,7 @@ async function checkImages(target, identity) {
         assert.deepEqual(fs.readFileSync(name), png);
         if (process.platform !== "win32") assert.equal(fs.statSync(name).mode & 0o077, 0);
       }
-      const blocks = ["codex", "claude"].includes(target.runtime) ? [...paths, text].filter(Boolean)
-        : [[text, ...paths].filter(Boolean).join("\n\n")];
-      assert.equal(data, blocks.map(value => "\x1b[200~" + value + "\x1b[201~").join("") + "\r");
+      assert.equal(data, "\x1b[200~" + [text, ...paths].filter(Boolean).join("\n\n") + "\x1b[201~\r");
       const staged = path.dirname(paths[0]);
       assert.equal(path.dirname(staged), dir);
       fs.rmSync(staged, { recursive: true, force: true });
@@ -1225,13 +1205,14 @@ async function checkModels() {
   };
   assert.ok((await select()).refusal);
   assert.deepEqual(keys(), [model, esc, model, down], "no Enter after user interaction");
-  assert.match((await readPaneChat(target)).refusal, /model picker/);
+  assert.match((await readPaneChat(target)).refusal, /menu is open/);
   assert.ok(await actOnPaneChat({ ...target, kind: "send", text: "leave the menu alone" }));
   input++;
-  assert.match((await readPaneChat(target)).refusal, /model picker/, "a focus report cannot release the handoff");
+  assert.match((await readPaneChat(target)).refusal, /menu is open/, "input alone cannot release the menu");
   assert.ok(await actOnPaneChat({ ...target, kind: "send", text: "do not submit" }));
+  assert.deepEqual(keys(), []);
   emit(idle);
-  assert.equal(await actOnPaneChat({ ...target, kind: "finish-rewind", input }), null);
+  assert.equal((await readPaneChat(target)).refusal, null, "the empty prompt does");
   respond(codexKeys);
   await list();
   assert.equal((await select()).refusal, null);
