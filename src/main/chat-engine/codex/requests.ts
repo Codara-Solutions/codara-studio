@@ -1,5 +1,6 @@
 // Approval wording and MCP approval metadata follow T3 Code
 // (CodexAdapter.ts and provider/CodexMcpElicitation.ts), MIT, (c) T3 Tools Inc.
+import { isDeepStrictEqual } from "node:util";
 import type { ChatFileChange, ChatQuestion, ChatRequest, ChatResponse } from "@shared/chat-engine";
 import { completeApproval, lines, mcpCallText, type Approval } from "../approval";
 import { commandText } from "./items";
@@ -154,9 +155,15 @@ export function isMcpToolApproval(params: ElicitationRequest): boolean {
   return (params._meta as McpApprovalMeta | null)?.codex_approval_kind === "mcp_tool_call" && Object.keys(schema?.properties ?? {}).length === 0;
 }
 
-export function mcpToolName(params: ElicitationRequest): string | null {
+function mcpToolName(params: ElicitationRequest): string | null {
   const name = (params._meta as McpApprovalMeta | null)?.tool_name;
   return typeof name === "string" ? name : null;
+}
+
+/** Whether this is the call the request is about: a claim that differs is never shown as that call. */
+export function isAskedMcpCall(params: ElicitationRequest, call?: McpCall & { server: string }): boolean {
+  const claimed = (params._meta as McpApprovalMeta | null)?.tool_params;
+  return !!call && call.server === params.serverName && call.tool === mcpToolName(params) && isDeepStrictEqual(claimed ?? {}, call.arguments ?? {});
 }
 
 export const ACCEPT_MCP_TOOL = { action: "accept", content: {}, _meta: null };
@@ -181,7 +188,10 @@ export function elicitation(params: ElicitationRequest, header: Header, call?: M
       ...(scopes.includes("session") ? [{ option: { id: "session", label: `Allow ${tool} for this session`, role: "allow-always" as const }, result: accept("session") }] : []),
       ...(scopes.includes("always") ? [{ option: { id: "always", label: `Always allow ${tool}`, role: "allow-always" as const }, result: accept("always") }] : []),
       { option: { id: "decline", label: "Decline", role: "deny" }, result: { action: "decline", content: null, _meta: null } },
-    ], tool ? [] : ["Codex did not say which tool."]);
+    ], [
+      ...(tool ? [] : ["Codex did not say which tool."]),
+      ...(call || claimed != null ? [] : ["Codex did not say with which arguments."]),
+    ]);
   }
   const link = params.mode === "url" && typeof params.url === "string";
   if (!link && !["form", "openai/form", "openaiForm"].includes(params.mode)) return null;

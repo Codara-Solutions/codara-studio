@@ -35,6 +35,8 @@ export interface ChatEngineDeps {
     chatId: string; paneId: string | null; item: Extract<ChatItem, { type: "tool" }>; host: ChatMcpHost;
   }): Promise<ChatVisual | null>;
   appContext?(chatId: string): Promise<ChatInput["appContext"]>;
+  /** Why closing now would lose something the agent still waits for, or null. */
+  awaiting?(chat: OpenChat): string | null;
   /** A chat exists, and its agent has not started yet. */
   opened?(chat: OpenChat): void;
 }
@@ -1125,6 +1127,8 @@ export class OpenChat {
       }
       const running = this.background();
       if (running.length) return Promise.resolve(refuse(`Still running: ${running.join(", ")}. Closing the chat stops it.`));
+      const awaited = this.deps.awaiting?.(this);
+      if (awaited) return Promise.resolve(refuse(awaited));
     }
     const closing = this.runClose(options.stopMs ?? ENGINE_LIMITS.stopBeforeCloseMs);
     this.closing = closing;

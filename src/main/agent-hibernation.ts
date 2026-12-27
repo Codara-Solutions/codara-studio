@@ -32,7 +32,7 @@ import { latestSessionStart } from "./agent-session-registry";
 import { agentSessions } from "./agent-session-store";
 import { paneAwaitsWorkspaceApproval } from "./cross-workspace-ipc";
 import { paneAwaitsRelayApproval } from "./session-relay";
-import { agentSessionLive } from "@shared/agent-sessions";
+import { agentSessionLive, type AgentSessionRuntime } from "@shared/agent-sessions";
 import {
   antigravityActivityVerdict,
   antigravitySleepVerdict,
@@ -345,6 +345,19 @@ export function sessionWork(paneId: string, runtime: AgentHibernationRequest["ru
   if (!place) return null;
   const children = agentSessions().childrenFor({ paneId, runtime, sessionId }, place.workspaceId, terminalPanePlacement, false);
   return children.some(child => child.status !== "available" && agentSessionLive(child.status)) ? "active-child" : null;
+}
+
+/**
+ * Why a chat may not close by itself, or null. Its next process gets a new
+ * inbox address, so an answer that is unread or still to come would be lost.
+ */
+export function chatAwaits(paneId: string, runtime: AgentSessionRuntime, sessionId: string | null): string | null {
+  const place = sessionId ? terminalPanePlacement(paneId) : null;
+  const children = place && sessionId
+    ? agentSessions().childrenFor({ paneId, runtime, sessionId }, place.workspaceId, terminalPanePlacement, false) : [];
+  const working = children.filter(child => child.status !== "available" && agentSessionLive(child.status)).map(child => child.title);
+  if (working.length) return `Agents it started are still working: ${working.join(", ")}. Closing the chat keeps their answers from it.`;
+  return inboxWatch?.unread(paneId) ? "Its agent has a message it has not read. Closing the chat drops it." : null;
 }
 
 // Finished panes whose own records show no work left. The records miss what

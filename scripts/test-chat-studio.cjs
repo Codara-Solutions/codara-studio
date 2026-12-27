@@ -315,6 +315,38 @@ test("an inbox notice goes through the engine to an idle chat, never to a busy o
   assert.deepEqual(T.writes, [], "nothing was typed");
 });
 
+test("five children that answer one by one each wake their chat, and a chain of children ends", async () => {
+  let inbox;
+  const world = await chatIn({ awaiting: ({ paneId }) => inbox.hasPending(paneId) ? "unread" : null });
+  inbox = new mod.SessionInbox(() => Date.now());
+  T.processes = [{ pid: AGENT_PID, parentPid: 1, command: "/bin/agent", startedAt: new Date(Date.now()).toISOString() }];
+  const read = async () => (await mod.inboxPanes([world.pane]))[0];
+  const address = inbox.key(await read());
+  const answer = async (id) => {
+    const parent = { paneId: world.pane, runtime: "codex", sessionId: `${world.pane}-session` };
+    assert.equal(inbox.result(address, { id: `as-${id}`, runtime: "claude", parent, callerWorkspaceId: `ws-${world.pane}`, finalMessage: "done", failure: null }), true);
+    const pane = await read();
+    assert.equal(inbox.key(pane), address);
+    const waking = mod.wakeInboxRecipient(inbox, pane, address);
+    await tick();
+    if (await waking !== null) return false;
+    world.agent.turn(`t${id}`);
+    await tick();
+    inbox.call({ paneId: world.pane, workspaceId: `ws-${world.pane}` }, {}, [await read()]);
+    world.agent.end(`t${id}`);
+    await tick(10_000);
+    return true;
+  };
+  let woken = 0;
+  while (woken < 40 && await answer(woken + 1)) woken++;
+  assert.equal(woken, 15, "three, and one for each of twelve children");
+
+  const closing = world.registry.close(world.chat.id);
+  await tick();
+  assert.deepEqual(await closing, { ok: false, error: "unread" }, "the last answer waits in the chat, which stays open");
+  await world.close();
+});
+
 test("the phone lists, reads, sends once, stops and answers, only while Chat is on", async () => {
   const world = await chatIn();
   let on = true;

@@ -119,6 +119,7 @@ function createWorld(mod, options = {}) {
     },
     loadDriver: async () => fake.driver,
     prepare: async () => ({ binary: "/bin/agent", env: {}, launchArgs: [], accountProfileId: options.account ?? "account", release() {} }),
+    awaiting: options.awaiting,
     opened: (chat) => studio.opened(chat),
     publish: (envelope) => studio.event(envelope),
     log() {},

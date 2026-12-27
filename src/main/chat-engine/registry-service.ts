@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { codaraHome } from "../codara-home";
 import { logMain } from "../file-log";
+import { chatAwaits } from "../agent-hibernation";
 import { getTrustedMainWindow } from "../main-window-trust";
 import { loadChatDriver, loadVisualModules } from "./engine-modules";
 import { prepareChatLaunch } from "./launch";
@@ -20,6 +21,7 @@ export function createChatRegistry(): { registry: ChatRegistry; store: ChatFileS
     store,
     loadDriver: loadChatDriver,
     prepare: prepareChatLaunch,
+    awaiting: ({ paneId, runtime, current }) => paneId && chatAwaits(paneId, runtime, current.nativeSessionId),
     opened: (chat) => studio.opened(chat),
     publish(envelope) {
       try {

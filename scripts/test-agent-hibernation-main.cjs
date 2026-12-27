@@ -296,6 +296,9 @@ async function main() {
   H.approval = "another-pane";
   r = await run(t => { t.deps.sessionWork = ah.sessionWork; });
   check("finished agents, historical shell records and another pane's approval permit sleep", r.result.ok, r.result);
+  check("a chat may close once its children are done", ah.chatAwaits("pane-1", "claude", "parent") === null);
+  H.children.push({ status: "working", title: "Fix the API" });
+  check("a chat does not close while a child works", /still working: Fix the API\./.test(ah.chatAwaits("pane-1", "claude", "parent")));
   H.approval = H.children = H.hints = H.placed = H.starts = undefined;
 
   // ── Close finished agent tabs ──
@@ -485,6 +488,7 @@ async function main() {
     inbox.call({ paneId: "pane-2", workspaceId: "ws" }, { target: inbox.key(listed[0]), text: "Ready." },
       [...listed, pane("pane-2", "peer")]);
     check("the registered inbox holds the agent", (await decide()) === "unread-inbox");
+    check("a chat with an unread note does not close either", /not read/.test(ah.chatAwaits("pane-1", "claude", "first")));
     listed = [];
     check("and still does when the pane cannot be verified", (await decide()) === "unread-inbox");
     listed = [pane("pane-1", "second")];

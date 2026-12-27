@@ -17,7 +17,7 @@ import type {
   TurnError, TurnsPage, UserInput, UserInputRequest,
 } from "./protocol";
 import {
-  ACCEPT_MCP_TOOL, commandApproval, elicitation, fileChangeApproval, isMcpToolApproval, mcpToolName, permissionsApproval, userQuestions,
+  ACCEPT_MCP_TOOL, commandApproval, elicitation, fileChangeApproval, isAskedMcpCall, isMcpToolApproval, permissionsApproval, userQuestions,
   type PendingRequest,
 } from "./requests";
 import { CodexRequestError, CodexRpc, CodexUnansweredError } from "./rpc";
@@ -1005,8 +1005,11 @@ export class CodexSession implements ChatDriverSession {
         break;
       case "mcpServer/elicitation/request": {
         const asked = raw as ElicitationRequest;
-        const call = isMcpToolApproval(asked) ? this.toolsOf(params.threadId).find(({ status, mcp }) =>
-          status === "running" && mcp?.server === asked.serverName && mcp.tool === mcpToolName(asked)) : undefined;
+        const parentId = params.threadId === this.threadId ? undefined : agentItemId(params.threadId);
+        // Two calls of one tool can wait at once, so the arguments must be the same too.
+        const calls = isMcpToolApproval(asked) ? this.toolsOf(params.threadId).filter((item) =>
+          item.status === "running" && item.parentId === parentId && isAskedMcpCall(asked, item.mcp)) : [];
+        const call = calls.find(({ id }) => !this.vouched.has(id)) ?? calls[0];
         // Codex asks once, before the call. Later ones are the server's own.
         if (full && call && !this.vouched.has(call.id)) {
           this.vouched.add(call.id);

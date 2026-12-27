@@ -32,6 +32,10 @@ const TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_PENDING = 512;
 const MAX_INBOX = 20;
 const MAX_FROM_ONE = 5;
+const MAX_WAKES = 3;
+// An agent may wait for this many sessions it started. Each allows one more
+// wake, and the total stops a chain that starts a new one at every answer.
+const MAX_ANSWER_WAKES = 12;
 
 export function inboxText(input: unknown): { text: string } | string {
   if (typeof input !== "string" || input.length > RELAY_TEXT_MAX_CHARS || hasInvisibleRelayChars(input)) {
@@ -45,7 +49,7 @@ export function inboxText(input: unknown): { text: string } | string {
 export class SessionInbox {
   private queue: Note[] = [];
   private readonly deferred = new Map<string, number>();
-  private readonly live = new Map<string, { pane: InboxPane; address: string; wakes: number }>();
+  private readonly live = new Map<string, { pane: InboxPane; address: string; wakes: number; answered: Set<string> }>();
 
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -89,10 +93,14 @@ export class SessionInbox {
       // previously confirmed ID can be stale after a keyboard selection.
       const uncertain = !pane.named && (!last.conversationId || pane.runtime === "pi") && pane.lastInput !== last.lastInput;
       if (changed || switched || uncertain) this.forget(pane.paneId);
-      else if (pane.lastInput !== last.lastInput) old.wakes = 0;
+      else if (pane.lastInput !== last.lastInput) {
+        old.wakes = 0;
+        old.answered.clear();
+      }
     } else this.forget(pane.paneId);
-    const address = this.live.get(pane.paneId)?.address ?? "in-" + randomBytes(12).toString("hex");
-    this.live.set(pane.paneId, { pane: { ...pane }, address, wakes: this.live.get(pane.paneId)?.wakes ?? 0 });
+    const kept = this.live.get(pane.paneId);
+    const address = kept?.address ?? "in-" + randomBytes(12).toString("hex");
+    this.live.set(pane.paneId, { pane: { ...pane }, address, wakes: kept?.wakes ?? 0, answered: kept?.answered ?? new Set() });
     if (use === "inbox" || pane.conversationId || (use === "create" && delayed)) return address;
   }
 
@@ -103,7 +111,7 @@ export class SessionInbox {
 
   deferNotice(pane: InboxPane, address: string): boolean {
     const entry = this.live.get(pane.paneId);
-    if (!pane.conversationId || entry?.address !== address || entry.wakes >= 3 || !this.hasPending(pane.paneId)) return false;
+    if (!pane.conversationId || entry?.address !== address || entry.wakes >= MAX_WAKES + entry.answered.size || !this.hasPending(pane.paneId)) return false;
     this.deferred.set(pane.paneId, pane.lastInput);
     return true;
   }
@@ -125,7 +133,7 @@ export class SessionInbox {
   notifyIdle(pane: InboxPane, address: string, notify: () => number): boolean {
     const entry = this.live.get(pane.paneId);
     if (!entry || entry.address !== address || entry.pane.lastInput !== pane.lastInput ||
-        entry.wakes >= 3 || !this.hasPending(pane.paneId)) return false;
+        entry.wakes >= MAX_WAKES + entry.answered.size || !this.hasPending(pane.paneId)) return false;
     // The notice itself counts as input. In particular, Pi's next poll
     // must not mistake it for a switch to an older conversation.
     entry.pane.lastInput = notify();
@@ -152,6 +160,7 @@ export class SessionInbox {
     const reply = inboxText((record.failure || record.finalMessage || "").slice(0, RELAY_TEXT_MAX_CHARS - header.length - 1));
     const text = typeof reply === "string" ? header : header + "\n" + reply.text;
     this.queue.push({ target, from: record.id, runtime: record.runtime, at: now, text });
+    if (origin.answered.size < MAX_ANSWER_WAKES) origin.answered.add(record.id);
     return true;
   }
 

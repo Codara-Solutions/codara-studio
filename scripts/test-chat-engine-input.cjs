@@ -149,6 +149,7 @@ async function ipc() {
       ? { webContents: { isDestroyed: () => false, send: (channel, value) => { globalThis.__chat.sent.push(channel); globalThis.__chat.listener?.({}, structuredClone(value)); } } } : null);`,
     // What Studio does with these events is test-chat-studio.cjs.
     "./studio-events": "export class StudioChats { opened() {} event() {} }",
+    "../agent-hibernation": "export const chatAwaits = (...args) => { globalThis.__chat.asked = args; return globalThis.__chat.awaits ?? null; };",
     "./studio-transcripts": "export const findChatTranscript = async () => null;",
     "./launch": "export const prepareChatLaunch = async () => ({ binary: 'x', env: {}, launchArgs: [], release() {} });",
     "./engine-modules": `export const loadChatDriver = async () => globalThis.__chat.driver;
@@ -188,6 +189,10 @@ async function ipc() {
   globalThis.__chat.trusted = false;
   const sent = globalThis.__chat.sent.length;
   fake.last.end("t1");
+  globalThis.__chat.awaits = "A child still works.";
+  assert.equal((await api.close(chat.id)).error, "A child still works.");
+  assert.deepEqual(globalThis.__chat.asked, ["p", "codex", "s1"]);
+  globalThis.__chat.awaits = null;
   assert.equal(globalThis.__chat.sent.length, sent, "no trusted window, no event");
   assert.equal((await api.close(chat.id)).ok, true);
   assert.equal(entry.chatOwnsSession("codex", "s1"), false);

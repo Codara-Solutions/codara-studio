@@ -557,11 +557,11 @@ export class EngineChatPanes {
       }
       const now = await api.snapshot(snapshot.id);
       if (now && busy(now.state)) continue;
-      // The engine names the background work it would cut off.
+      // The engine names what closing would cut off.
       await this.ask(paneId, {
         to: "terminal",
         text: closed.error,
-        choices: [{ id: "force", label: "Stop it and open in Terminal", kind: "danger" }, { id: "cancel", label: "Stay in Chat" }],
+        choices: [{ id: "force", label: "Open in Terminal anyway", kind: "danger" }, { id: "cancel", label: "Stay in Chat" }],
       });
       force = true;
     }
