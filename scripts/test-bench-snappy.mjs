@@ -190,8 +190,9 @@ const rowOf = (result, name) => result.rows.find((row) => row.name.startsWith(na
   assert.equal(feed.read({}).messages.at(-1).text, "four");
 }
 
-// A process that starts inside the CPU window counts.
-{
+// A process that starts inside the CPU window counts. The sampler reads /proc,
+// which only Linux has.
+if (process.platform === "linux") {
   const measuring = cpuOver(process.pid, 1_000);
   const child = spawn("/bin/sh", ["-c", "while :; do :; done"], { stdio: "ignore" });
   try {
