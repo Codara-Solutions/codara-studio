@@ -9987,6 +9987,10 @@ button.st-list__row:hover,
   color: var(--danger);
 }
 
+.usage-line__result {
+  padding: 0 10px 9px;
+}
+
 /* A provider with nothing to draw, as one line. */
 .usage-line {
   display: flex;

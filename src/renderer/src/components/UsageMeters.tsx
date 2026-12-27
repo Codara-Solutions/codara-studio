@@ -227,9 +227,12 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
     setOpenFrom((current) => {
       if (restoreFocus && current) {
         window.requestAnimationFrame(() => {
-          rootRef.current
-            ?.querySelector<HTMLElement>(`[data-usage-hairline][data-provider="${current}"]`)
-            ?.focus();
+          const root = rootRef.current;
+          // The meter may have gone while its panel stayed open.
+          (
+            root?.querySelector<HTMLElement>(`[data-usage-hairline][data-provider="${current}"]`) ??
+            root?.querySelector<HTMLElement>("button")
+          )?.focus();
         });
       }
       return null;
@@ -258,11 +261,7 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
     : null;
   const limit = antigravityHairline(antigravity?.limits ?? []);
   if (limit) connected.push({ provider: "antigravity", limit });
-  const hasOpener = connected.some((entry) => entry.provider === openFrom);
-  useEffect(() => {
-    if (openFrom && !hasOpener) closePanel(false);
-  }, [openFrom, hasOpener, closePanel]);
-  if (connected.length === 0 && !onOpenUsage) return null;
+  if (connected.length === 0 && !onOpenUsage && !openFrom) return null;
 
   return (
     <div
@@ -285,7 +284,7 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
         />
       ))}
       {connected.length === 0 && onOpenUsage ? <UsageTabButton onOpen={onOpenUsage} /> : null}
-      {openFrom && anchor && hasOpener ? (
+      {openFrom && anchor ? (
         <UsagePanel
           key={openFrom}
           anchor={anchor}

@@ -500,7 +500,9 @@ account and the credit.
   builds saved `usageForecast: false` for everyone.
 - Clicking a hairline opens only that provider's panel. Antigravity's line
   shows the fullest live Gemini quota when available, otherwise the fullest
-  reported quota. Its panel keeps all live model groups.
+  reported quota. Its panel keeps all live model groups. An open panel stays
+  when its meter disappears (own login, failed read) and says why; it closes
+  by itself only when the provider is gone.
 - Each panel shows the glyph, name, the active account (or the
   plan when there is no one else to switch to) and, on the right, "Switch"
   when there is another account to move new sessions to, else the email.

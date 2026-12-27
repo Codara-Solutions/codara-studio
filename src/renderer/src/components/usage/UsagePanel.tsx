@@ -309,6 +309,19 @@ const RESET_OUTCOME_TEXT: Record<string, string> = {
   already_redeemed: "That reset was already used.",
 };
 
+interface ResetMessage {
+  text: string;
+  danger: boolean;
+}
+
+function ResetStatus({ message }: { message: ResetMessage }) {
+  return (
+    <span className={`usage-resets__msg${message.danger ? " is-danger" : ""}`} role="status">
+      {message.text}
+    </span>
+  );
+}
+
 function ResetBlock({
   entry,
   nowMs,
@@ -324,11 +337,11 @@ function ResetBlock({
   confirming: ResetTarget | null;
   onConfirm: (open: boolean) => void;
   busy: boolean;
-  message: { text: string; danger: boolean } | null;
+  message: ResetMessage | null;
   onReset: (target: ResetTarget) => void;
 }) {
   const plan = planCodexReset(entry.usage, nowMs);
-  if (!plan) return null;
+  if (!plan) return message ? <ResetStatus message={message} /> : null;
   const words = resetConfirmWords(plan, entry.usage, providerName(entry.provider), nowMs);
   return (
     <div className="usage-resets" role="group" aria-label="Banked resets">
@@ -384,11 +397,7 @@ function ResetBlock({
           {plan.why ? <span className="usage-resets__note">{plan.why}</span> : null}
         </div>
       )}
-      {message ? (
-        <span className={`usage-resets__msg${message.danger ? " is-danger" : ""}`} role="status">
-          {message.text}
-        </span>
-      ) : null}
+      {message ? <ResetStatus message={message} /> : null}
     </div>
   );
 }
@@ -467,7 +476,7 @@ export default function UsagePanel({
   // The confirm holds the exact reset it was opened for: account and credit.
   const [confirming, setConfirming] = useState<ResetTarget | null>(null);
   const [resetBusy, setResetBusy] = useState(false);
-  const [resetMessage, setResetMessage] = useState<{ text: string; danger: boolean } | null>(null);
+  const [resetMessage, setResetMessage] = useState<ResetMessage | null>(null);
 
   const antigravity = openFrom === "antigravity" ? googleAccount : null;
   const roster = useMemo(() => {
@@ -485,6 +494,20 @@ export default function UsagePanel({
   useEffect(() => {
     panelRef.current?.focus({ preventScroll: true });
   }, []);
+
+  // A meter disappears whenever its account has no reading (a switch to the
+  // own login, a failed read), and the panel must stay to say why. It closes
+  // by itself only when the provider has nothing left to explain.
+  const gone = openFrom === "antigravity" ? !antigravity?.limits.length : !usageLoading && roster.length === 0;
+  useEffect(() => {
+    if (gone) onClose(panelRef.current?.contains(document.activeElement) ?? false);
+  }, [gone, onClose]);
+
+  // A new reading can remove the control that had focus; keep the keyboard
+  // in the panel instead of dropping it to the document.
+  useEffect(() => {
+    if (document.activeElement === document.body) panelRef.current?.focus({ preventScroll: true });
+  }, [roster]);
 
   const closeMenu = useCallback((provider: PiSubscriptionProvider | null) => {
     setMenu(null);
@@ -726,14 +749,15 @@ export default function UsagePanel({
         />
       ) : null}
       {roster.filter((entry) => entry.windows.length === 0).map((entry) => (
-        <ProviderLine key={entry.provider} entry={entry} onConnect={openAccounts} />
+        <React.Fragment key={entry.provider}>
+          <ProviderLine entry={entry} onConnect={openAccounts} />
+          {entry.provider === "openai-codex" && resetMessage ? (
+            <div className="usage-line__result">
+              <ResetStatus message={resetMessage} />
+            </div>
+          ) : null}
+        </React.Fragment>
       ))}
-      {antigravity && antigravity.limits.length === 0 ? (
-        <div className="usage-line" data-provider="antigravity">
-          <span className="usage-line__mark" aria-hidden><AntigravityMark size={12} /></span>
-          <span className="usage-line__text">Antigravity: limits unavailable</span>
-        </div>
-      ) : null}
       <div className="usage-pop__foot">
         {onOpenUsage ? (
           <button
