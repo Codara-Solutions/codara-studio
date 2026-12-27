@@ -190,7 +190,7 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" "$@" > "$HOME/launch"
     await writeFile(state, "offline");
     await refresh.click();
     await expect(card.getByText(/Unavailable/)).toBeVisible();
-    await expect(meter).toHaveCount(0);
+    await expect(meter).toHaveAttribute("data-state", "retrying");
     await app.evaluate(() => { delete process.env.CODARA_E2E_BIN_AGY; });
     await refresh.click();
     // The setup service still finds the fake on PATH; the row needs it gone there too.
