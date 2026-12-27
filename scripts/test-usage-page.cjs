@@ -71,6 +71,7 @@ function bucket(overrides) {
     costUsd: 0,
     cacheSavingsUsd: 0,
     costSource: "priced",
+    hasUnpriced: overrides.costSource === "unpriced",
     recordCount: 1,
     sessions: 1,
     ...overrides,
@@ -282,6 +283,22 @@ check("a provider read from two folders sums them on its card", () => {
   assert.equal(codex.source.status, "ok");
 });
 
+check("partial estimates keep priced usage and flag missing rates in each breakdown", () => {
+  const rows = [
+    bucket({ costUsd: 2, costSource: "reported", hasUnpriced: true }),
+    bucket({ provider: "codex", costSource: "unpriced", totals: totals({ outputTokens: 7 }) }),
+  ];
+  const [day] = buildDailyTotals([rows[0].day], rows);
+  assert.equal(day.costUsd, 2);
+  assert.equal(day.tokens, 7);
+  assert.equal(day.hasUnpriced, true);
+  assert.equal(day.byProvider.get("claude").hasUnpriced, true);
+  assert.equal(day.byProvider.get("codex").hasUnpriced, true);
+  assert.ok(buildModelRows(rows).every(row => row.unpriced));
+  assert.ok(buildProviderCards(rows, [], 7).filter(row => row.records).every(row => row.hasUnpriced));
+  assert.ok(summarizeBuckets(rows).unpricedRecords > 0);
+});
+
 check("a partly priced cell marks its totals, model and project as unpriced", () => {
   const mixed = bucket({ provider: "pi", model: "private", costSource: "priced", costUsd: 1, hasUnpriced: true, recordCount: 2 });
   assert.equal(summarizeBuckets([mixed]).hasUnpriced, true);
@@ -301,7 +318,7 @@ function renderSourcesFooter(sources) {
       contents:
         `${fs.readFileSync(page, "utf8")}\n` +
         'import { renderToStaticMarkup as renderForTest } from "react-dom/server";\n' +
-        "export const footerForTest = (summary: UsageSummary) => renderForTest(<SourcesFooter summary={summary} />);\n",
+        "export const footerForTest = (summary: UsageSummary) => renderForTest(<SourcesFooter summary={summary} providers={PROVIDER_READING_ORDER} />);\n",
       resolveDir: USAGE_DIR,
       sourcefile: page,
       loader: "tsx",

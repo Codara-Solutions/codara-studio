@@ -71,6 +71,8 @@ test("on by default: the panel says when a limit runs out, and the Usage tab cha
 
     await page.keyboard.press("Escape");
     await openUsage(page);
+    await expect(page.getByRole("region", { name: "Account limits" })).toContainText("Likely to run out");
+    await page.getByText("Forecast and weekly patterns", { exact: true }).click();
     const section = page.locator("[data-usage-forecast]");
     await expect(section).toBeVisible({ timeout: 20_000 });
     await expect(section.locator("svg.usage-forecast-chart")).toBeVisible();
@@ -78,6 +80,7 @@ test("on by default: the panel says when a limit runs out, and the Usage tab cha
     await expect(section).not.toContainText("Labs");
     await expect(section).toContainText(/hit the 5-hour limit at/);
     await expect(section).toContainText("Your week, Claude");
+    await section.getByText("Forecast accuracy", { exact: true }).click();
     await expect(section).toContainText("How accurate is it?");
     await expect(section).toContainText("After learning from its misses");
   } finally {

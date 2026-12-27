@@ -196,13 +196,13 @@ export function UsageForecastSection({
             </div>
           </div>
           {report && report.windows.length > 1 ? (
-            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--muted)" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--muted)", maxWidth: "100%" }}>
               Window
               <select
                 className="spark-select"
                 value={view?.key ?? ""}
                 onChange={(event) => setPicked(event.target.value)}
-                style={{ fontSize: 11.5 }}
+                style={{ fontSize: 11.5, minWidth: 0 }}
               >
                 {report.windows.map((entry) => (
                   <option key={entry.key} value={entry.key}>
@@ -263,15 +263,22 @@ export function UsageForecastSection({
       </div>
 
       {report ? (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 12 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: 12 }}>
           {report.patterns.map((pattern) => (
             <WeekPattern key={pattern.provider} pattern={pattern} />
           ))}
-          <BacktestCard tracks={report.backtest} />
+
         </div>
       ) : null}
 
-      <IdeaControls report={report} />
+      {report && <details className="usage-fold">
+        <summary>Forecast accuracy</summary>
+        <BacktestCard tracks={report.backtest} />
+      </details>}
+      <details className="usage-fold">
+        <summary>Usage reminders</summary>
+        <IdeaControls report={report} />
+      </details>
     </section>
   );
 }

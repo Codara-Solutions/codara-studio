@@ -19,10 +19,11 @@ export const PROVIDER_ORDER: readonly UsageProviderKind[] = [...USAGE_AGENTS].re
 export const PROVIDER_READING_ORDER: readonly UsageProviderKind[] = USAGE_AGENTS;
 
 export interface DayTotals {
+  hasUnpriced?: boolean;
   day: string;
   costUsd: number;
   tokens: number;
-  byProvider: Map<UsageProviderKind, { costUsd: number; tokens: number }>;
+  byProvider: Map<UsageProviderKind, { costUsd: number; tokens: number; hasUnpriced?: boolean }>;
 }
 
 export function buildDailyTotals(days: string[], buckets: UsageDayBucket[]): DayTotals[] {
@@ -41,6 +42,7 @@ export function buildDailyTotals(days: string[], buckets: UsageDayBucket[]): Day
     const provider = row.byProvider.get(bucket.provider) ?? { costUsd: 0, tokens: 0 };
     provider.costUsd += bucket.costUsd;
     provider.tokens += tokens;
+    if (bucket.hasUnpriced) row.hasUnpriced = provider.hasUnpriced = true;
     row.byProvider.set(bucket.provider, provider);
   }
   return [...rows.values()];
@@ -113,8 +115,10 @@ export function summarizeBuckets(buckets: UsageDayBucket[]): SummaryTotals {
     totals.reasoningTokens += bucket.totals.reasoningTokens;
     totals.records += bucket.recordCount;
     if (bucket.costSource === "priced") totals.pricedRecords += bucket.recordCount;
-    if (bucket.costSource === "unpriced") totals.unpricedRecords += bucket.recordCount;
-    if (bucket.hasUnpriced || bucket.costSource === "unpriced") totals.hasUnpriced = true;
+    if (bucket.hasUnpriced || bucket.costSource === "unpriced") {
+      totals.unpricedRecords += bucket.recordCount;
+      totals.hasUnpriced = true;
+    }
   }
   totals.cacheHitShare = cacheHitShare(totals);
   return totals;
@@ -202,6 +206,7 @@ export function buildProjectRows(projects: UsageProjectRow[]): ProjectRow[] {
 }
 
 export interface ProviderCardData {
+  hasUnpriced?: boolean;
   provider: UsageProviderKind;
   source: UsageSource | null;
   tokens: number;
@@ -256,6 +261,7 @@ export function buildProviderCards(
     return {
       provider,
       source,
+      hasUnpriced: buckets.some((bucket) => bucket.provider === provider && bucket.hasUnpriced),
       tokens,
       costUsd,
       sessions: source?.distinctSessions ?? 0,
