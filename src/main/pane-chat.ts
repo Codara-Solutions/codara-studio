@@ -24,12 +24,12 @@ import { processAgents } from "./pane-process-agents";
 import { newestResumedRollout, paneChatMessages, paneChatPage, paneChatUnchanged, paneTranscript } from "./pane-chat-messages";
 import * as pty from "./pty-manager";
 import {
-  codexAgentClosed, codexRewindScreen, noteComposerEmptied, noteTerminalUserInput, prepareTerminalAgentComposer,
+  codexAgentClosed, codexRewindScreen, COMPOSER_ECHO_MS, noteComposerEmptied, noteTerminalUserInput, prepareTerminalAgentComposer,
   terminalAgentHibernationEvidence, terminalAgentSessionLive, terminalAgentTaskHints, terminalPanePlacement,
 } from "./terminal-agent-notify";
 import { discoverPaneChat, paneChatCommandCollision } from "./pane-chat-discovery";
 import { transcriptInfo } from "./pane-chat-info";
-import { atNativePrompt, leaveNativeMenu, selectPaneChatModel, togglePaneChatFast } from "./pane-chat-models";
+import { atNativePrompt, leaveNativeMenu, selectPaneChatModel, togglePaneChatFast, UnsentCommandError } from "./pane-chat-models";
 import { composerContent, nativeMenuOpen, openPaneScreen, waitForScreen, type PaneScreen, type ScreenRuntime } from "./pane-chat-screen";
 import { foregroundProcessGroup, parseProcStatForegroundGroup } from "./terminal-foreground";
 
@@ -52,6 +52,8 @@ const unavailable: PaneChatSnapshot = {
 // A menu or a leftover prompt does end on screen, so those keep one.
 const handoffs = new Map<string, {
   identity: string; input: number; notice: string; pane?: PaneScreen | null; unsubscribe: () => void;
+  /** Studio pasted a command that the CLI has not drawn yet, so an empty prompt proves nothing. */
+  undrawn?: boolean;
 }>();
 
 function forgetHandoff(paneId: string): void {
@@ -71,13 +73,18 @@ function holdDraft(paneId: string, identity: string, notice: string, runtime?: S
 /** Chat unblocks itself once the CLI shows its prompt again, however the menu was left. */
 async function releaseFinishedHandoff(paneId: string, runtime: PaneChatTarget["runtime"]): Promise<void> {
   const handoff = handoffs.get(paneId);
-  if (!handoff || handoff.notice !== MENU && handoff.notice !== LEFTOVER) return;
+  if (!handoff || handoff.notice !== MENU && handoff.notice !== LEFTOVER && handoff.undrawn === undefined) return;
   // The notifier replaces the screen it keeps for Codex.
   const pane = runtime === "codex" ? openPaneScreen(paneId, runtime) : handoff.pane;
   if (!pane) return;
   await pane.screen.settled();
   if (handoffs.get(paneId) !== handoff) return;
+  if (handoff.undrawn && (pty.inputRevision(paneId) !== handoff.input ||
+      runtime === "codex" && composerContent(paneId, runtime, pane.screen))) handoff.undrawn = false;
   if (atNativePrompt(paneId, runtime, pane.screen)) {
+    // A key just typed in Terminal may not be drawn yet.
+    const lastInput = terminalAgentHibernationEvidence(paneId)?.lastUserInputAt ?? 0;
+    if (handoff.undrawn || Date.now() - lastInput < COMPOSER_ECHO_MS) return;
     forgetHandoff(paneId);
     noteComposerEmptied(paneId);
   } else if (handoff.notice === MENU && (runtime === "claude" || runtime === "codex") &&
@@ -519,8 +526,13 @@ async function drivePicker<T extends { refusal: string | null }>(
     });
     if (!result.refusal) done?.(result, input);
     return result;
-  } catch {
+  } catch (error) {
     if (wrote && pty.hibernationSessionInfo(paneId)) {
+      if (error instanceof UnsentCommandError) {
+        holdDraft(paneId, target.identity, DRAFT, runtime);
+        handoffs.get(paneId)!.undrawn = true;
+        return { ...unavailable, refusal: "Codex didn’t respond in time. Clear “" + commands[0] + "” from its prompt in Terminal." };
+      }
       holdDraft(paneId, target.identity, MENU, runtime);
       return { ...unavailable, refusal: "The CLI’s own menu may still be open. Cancel, then choose Close menu." };
     }
@@ -752,7 +764,7 @@ async function sendImages(
       if (refusal) holdDraft(paneId, identity, refusal, runtime);
       else if (runtime === "codex" && !sessionId && !screen.readyForImages()) {
         refusal = "Wait for the Codex model to appear, then retry. Your pictures are still in Chat.";
-      } else if (content() !== "") refusal = content() ? DRAFT : "Studio couldn’t read the prompt in Terminal. Try again in a moment.";
+      } else if (content() !== "") refusal = content() ? DRAFT : "Studio couldn’t read the prompt in Terminal. Try again, or attach the images there.";
       return !refusal;
     });
     if (!pasted) return giveUp();
@@ -854,6 +866,12 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
       if (notice) {
         holdDraft(paneId, action.identity, notice, runtime as ScreenRuntime);
         result = notice;
+        return;
+      }
+      // Text can be there without a key the notifier saw, such as a command
+      // Studio pasted and could not take back.
+      if (pane && (runtime === "claude" || runtime === "codex") && composerContent(paneId, runtime, pane.screen)) {
+        result = DRAFT;
         return;
       }
       if (grokStop && (evidence.state !== "working" || !evidence.turnActive ||

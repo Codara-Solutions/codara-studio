@@ -38,7 +38,7 @@ const mocks = {
     onExit: () => () => {},
   },
   "./terminal-agent-notify": {
-    codexRewindScreen: () => codexScreen,
+    codexRewindScreen: () => codexScreen, COMPOSER_ECHO_MS: 1_000,
     terminalAgentHibernationEvidence: () => state, terminalAgentSessionLive: () => state,
     noteTerminalUserInput: (_, data) => { cli.noted.push(data); state.lastComposerEditAt = data.endsWith(ENTER) ? 0 : 30; },
     noteComposerEmptied: () => { state.lastComposerEditAt = 0; },
@@ -87,7 +87,8 @@ class FakeCli {
       bottom(this.menu.rows, this.menu.rows.length);
       cursor = [ROWS - this.menu.rows.length + this.menu.cursor + 1, 3];
     } else if (this.runtime === "claude") {
-      const rows = (this.box || " ").split("\n").map((row, i) => (i ? "  " : "❯ ") + row);
+      // The caret is drawn over the placeholder's first letter.
+      const rows = (this.box || this.placeholder && ESC + "[7mT" + ESC + "[27m" + ESC + "[2mry \"write a test\"" + ESC + "[0m" || " ").split("\n").map((row, i) => (i ? "  " : "❯ ") + row);
       bottom(["─".repeat(COLS), ...rows, "─".repeat(COLS), this.pasting ? "  Pasting…" : "  ⏵⏵ auto mode on (shift+tab to cycle)"], rows.length + 3);
       cursor = [ROWS - 2, 3];
     } else {
@@ -116,6 +117,7 @@ class FakeCli {
   }
 
   pasted(text) {
+    if (this.slowPaste) return this.later(this.slowPaste, () => { this.box += text; });
     if (!/codara-chat-[^/]+\/\d+\.png$/.test(text)) {
       this.box += text.split("\n").length > 3 ? "[Pasted text #9 +" + text.split("\n").length + " lines]" : text;
       this.body = text;
@@ -147,20 +149,22 @@ class FakeCli {
   }
 }
 
-async function start(runtime, options) {
+async function startCli(runtime, options) {
   Object.assign(state, { runtime, state: "idle", attached: true, lastOutputAt: 25, lastSubmitAt: 12, lastUserInputAt: 12, lastComposerEditAt: 0 });
   codexScreen?.dispose();
   codexScreen = runtime === "codex" ? new CodexTerminalScreen(COLS, ROWS) : null;
   cli = new FakeCli({ runtime, ...options });
   await codexScreen?.settled();
-  const pane = { paneId: "native-" + ++start.count, runtime, sessionId: null };
+  const pane = { paneId: "native-" + ++startCli.count, runtime, sessionId: null };
   const target = { ...pane, identity: (await readPaneChat(pane)).identity };
   return { target, act: action => actOnPaneChat({ ...target, ...action }), read: () => readPaneChat(pane) };
 }
-start.count = 0;
+startCli.count = 0;
+const start = startCli;
 const staged = () => fs.readdirSync(temp).filter(name => name.startsWith("codara-chat-"));
 
-async function checkImages(runtime) {
+async function checkImages(runtime, look = {}) {
+  const start = (name, options) => startCli(name, { ...look, ...options });
   const text = "Compare [Image #1]\nwith [Image #2]\nand [Image #3]\nplease";
   const imageOffsets = [1, 2, 3].map(i => text.indexOf("[Image #" + i));
   // Each file differs, and the first decodes slowest.
@@ -333,6 +337,30 @@ async function checkModels() {
   assert.equal(await act({ kind: "send", text: "hello" }), null);
   assert.equal(cli.sent[0].body, "hello");
 
+  // A key typed just now may not be drawn: an empty-looking prompt is no proof.
+  ({ act, read } = await start("claude"));
+  claudePicker().call(cli);
+  cli.paint();
+  assert.ok(await act({ kind: "send", text: "hello" }));
+  cli.menu = null;
+  cli.paint();
+  Object.assign(state, { lastUserInputAt: Date.now(), lastComposerEditAt: Date.now() });
+  await read();
+  assert.ok(state.lastComposerEditAt, "the fresh edit is not taken for cleared");
+  state.lastUserInputAt = 12;
+  assert.equal((await read()).refusal, null);
+
+  // Esc closes a menu that covered a draft, and the draft stays the user's.
+  ({ act, read } = await start("claude"));
+  cli.box = "half a thought";
+  claudePicker().call(cli);
+  cli.paint();
+  assert.ok(await act({ kind: "send", text: "hello" }));
+  assert.equal(await act({ kind: "close-menu" }), null);
+  assert.deepEqual(cli.keys, [ESC]);
+  assert.match(await act({ kind: "send", text: "hello" }), /may be a draft/);
+  assert.deepEqual([cli.keys, cli.box], [[ESC], "half a thought"]);
+
   for (const reply of [ESC + "[I", ESC + "[O", ESC + "[?1;2c", ESC + "[12;3R", ESC + "]11;rgb:1e1e/1e1e/1e1e" + ESC + "\\"]) {
     assert.ok(isDeviceReply(reply), "a focus change or query reply is not the user taking over: " + JSON.stringify(reply));
   }
@@ -358,11 +386,38 @@ async function checkFast() {
   assert.ok((await togglePaneChatFastMode(target)).refusal);
   assert.equal(cli.keys.length, 2);
   assert.ok((await togglePaneChatFastMode({ ...target, runtime: "claude" })).refusal);
+
+  // Codex draws the paste only after Studio gave up on it.
+  ({ target, act, read } = await start("codex", { slowPaste: 8_000 }));
+  assert.match((await togglePaneChatFastMode(target)).refusal, /Clear “\/fast”/);
+  assert.equal(cli.box, "", "not drawn yet");
+  assert.match((await read()).refusal, /may be a draft/, "an empty prompt does not release Chat before the paste lands");
+  assert.match(await act({ kind: "send", text: "hello" }), /may be a draft/);
+  await new Promise(resolve => setTimeout(resolve, 8_000 / SPEED));
+  assert.equal(cli.box, "/fast");
+  await codexScreen.settled();
+  assert.match((await read()).refusal, /may be a draft/);
+  assert.match(await act({ kind: "send", text: "hello" }), /may be a draft/);
+  assert.deepEqual([cli.keys, cli.sent], [[paste("/fast")], []]);
+  Object.assign(cli, { box: "", slowPaste: 0 });
+  cli.paint();
+  assert.equal((await read()).refusal, null, "clearing it in Terminal releases Chat");
+  assert.equal(await act({ kind: "send", text: "hello" }), null);
+  assert.equal(cli.sent[0].body, "hello");
+
+  // Text no key accounts for is on screen all the same.
+  ({ act } = await start("codex"));
+  cli.box = "/fast";
+  cli.paint();
+  await codexScreen.settled();
+  assert.match(await act({ kind: "send", text: "hello" }), /may be a draft/);
+  assert.deepEqual(cli.keys, []);
 }
 
 (async () => {
   try {
     await checkImages("claude");
+    await checkImages("claude", { placeholder: true });
     await checkImages("codex");
     console.log("images reach the prompt before Enter, in order, or nothing is sent");
     await checkModels();

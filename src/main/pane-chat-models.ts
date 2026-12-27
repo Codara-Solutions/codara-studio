@@ -268,7 +268,9 @@ export async function leaveNativeMenu(
     });
     // A second Esc at an empty prompt opens the CLI's rewind menu, so give
     // this one time to land before deciding that another level is open.
-    if (await waitForScreen(screen, 1_000, atPrompt)) return true;
+    // The menu may also have covered a draft, which is the user's to keep.
+    if (await waitForScreen(screen, 1_000, () => atPrompt() ||
+        runtime !== "pi" && composerContent(paneId, runtime, screen) !== null || null)) return true;
   }
   return false;
 }
@@ -439,6 +441,9 @@ export async function selectPaneChatModel(
   }
 }
 
+/** A pasted command that was not drawn in time. It can still appear in the prompt later. */
+export class UnsentCommandError extends Error {}
+
 /**
  * Codex's /fast flips the service tier without a picker. It is only offered
  * for some models and accounts, and Codex sends an unknown slash command to
@@ -464,7 +469,7 @@ export async function togglePaneChatFast(target: PaneChatModelTarget, guard: Gua
     await guard(() => {
       if (!typed()) throw new Error("Codex prompt changed");
       pty.write(paneId, "\x15");
-    });
+    }).catch(() => { throw new UnsentCommandError(); });
     if (!await waitForScreen(screen, 3_000, () => ui.read()?.kind === "idle" || null)) throw new Error("Command left in the prompt");
     return { refusal: "Fast mode isn’t available for this Codex model or account." };
   }

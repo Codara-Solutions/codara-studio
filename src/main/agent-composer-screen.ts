@@ -72,7 +72,7 @@ function isRule(row: ScreenRow, cols: number): boolean {
   return run >= Math.max(8, Math.floor(cols * 0.6));
 }
 
-function contentReading(cells: readonly ScreenCell[]): ComposerReading {
+export function contentReading(cells: readonly ScreenCell[]): ComposerReading {
   const shown = cells.filter((cell) => !blank(cell));
   if (shown.length === 0) return "empty";
   const rest = shown[0].inverse && !shown[0].dim ? shown.slice(1) : shown;

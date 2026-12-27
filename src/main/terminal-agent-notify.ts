@@ -1386,7 +1386,7 @@ function draftBelieved(w: PaneWatcher): boolean {
 // A key's echo reaches the screen this long after the key at most, and a
 // frame split over several chunks arrives within this quiet time: a read
 // sooner may see the box before the key or half drawn.
-const COMPOSER_ECHO_MS = 1_000;
+export const COMPOSER_ECHO_MS = 1_000;
 const COMPOSER_QUIET_MS = 500;
 // Seed the screen with what a reloaded view replays: the pty's tail.
 const COMPOSER_SEED_BYTES = 4 * 1024 * 1024;

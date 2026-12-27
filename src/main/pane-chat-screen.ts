@@ -1,4 +1,4 @@
-import { claudeComposerBox, codexComposerBox, rowText, type ScreenRow } from "./agent-composer-screen";
+import { claudeComposerBox, codexComposerBox, contentReading, rowText, type ScreenRow } from "./agent-composer-screen";
 import { CodexTerminalScreen } from "./codex-terminal-screen";
 import * as pty from "./pty-manager";
 import { codexRewindScreen } from "./terminal-agent-notify";
@@ -68,8 +68,11 @@ export function composerContent(paneId: string, runtime: "claude" | "codex", scr
   if (!rows) return null;
   const cells = rows.map(row => row.filter(cell => cell.ch !== "│"));
   cells[0] = cells[0].slice(cells[0].findIndex(cell => cell.ch.trim()) + 1);
+  const drawn = cells.flat().filter(cell => !/^[\u2800-\u28ff]$/.test(cell.ch));
+  // Claude Code's caret sits on the placeholder's first letter, which is then not dim.
+  if (contentReading(drawn) === "empty") return "";
   // Placeholders and suggestions are dim. Text the user typed never is.
-  return cells.flat().filter(cell => !cell.dim && !/^[\u2800-\u28ff]$/.test(cell.ch))
+  return drawn.filter(cell => !cell.dim)
     .map(cell => cell.ch).join("").replace(/\s+/g, "");
 }
 
