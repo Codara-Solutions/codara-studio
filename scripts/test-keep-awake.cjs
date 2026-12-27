@@ -11,7 +11,10 @@
 //   2. The controller keeps exactly one OS blocker in step with that
 //      decision: it takes one, gives the same id back, takes a new one when
 //      the OS dropped it, survives a throwing OS, polls only in "agents" mode,
-//      and after dispose() never holds again.
+//      and after dispose() never holds again. The screen hold is a second
+//      blocker on top of it, taken only while the computer is held and the
+//      user opted in; toggling it, or the OS refusing it, never lets the
+//      computer go.
 //   3. The lid hold is only taken while the blocker is held and the user
 //      opted in, and lets go on battery at 10% or less (the lock also blocks
 //      the hibernate a critical battery triggers), taking it again once
@@ -26,7 +29,7 @@
 //      chats, automations, workers; a workflow is not counted twice.
 //   7. The preferences: defaults, normalization, and the change listener the
 //      controller reacts to.
-//   8. The wiring: the blocker type, the quit and exit release, the gated
+//   8. The wiring: the blocker types, the quit and exit release, the gated
 //      IPC, the title-bar placement, no glass in the chrome stylesheet.
 //
 //   node scripts/test-keep-awake.cjs
@@ -167,6 +170,7 @@ function fakeTimers() {
 function harness(KeepAwakeController, overrides = {}) {
   const state = {
     mode: "agents",
+    screenEnabled: false,
     lidEnabled: false,
     activity: { terminalAgents: 0, chats: 0, automations: 0, workers: 0 },
     activityReads: 0,
@@ -176,12 +180,15 @@ function harness(KeepAwakeController, overrides = {}) {
     logs: [],
   };
   const blocker = overrides.blocker ?? fakeBlocker();
+  const screen = overrides.screen ?? fakeBlocker();
   const lid = overrides.lid === undefined ? fakeLid() : overrides.lid;
   const timers = fakeTimers();
   const controller = new KeepAwakeController({
     blocker,
+    screen,
     lid,
     readMode: () => state.mode,
+    readScreenEnabled: () => state.screenEnabled,
     readLidEnabled: () => state.lidEnabled,
     readActivity: () => {
       state.activityReads += 1;
@@ -201,7 +208,7 @@ function harness(KeepAwakeController, overrides = {}) {
     clearInterval: timers.clearInterval,
     pollMs: 3000,
   });
-  return { controller, blocker, lid, timers, state };
+  return { controller, blocker, screen, lid, timers, state };
 }
 
 const ZERO = { terminalAgents: 0, chats: 0, automations: 0, workers: 0 };
@@ -243,6 +250,7 @@ async function main() {
       mode: "agents",
       holding: true,
       activity: ZERO,
+      screen: { enabled: false, active: false, error: null },
       lid: { supported: false, enabled: false, active: false, error: null, pausedForBattery: false, batteryLevel: null },
       error: null,
       ...over,
@@ -298,6 +306,22 @@ async function main() {
     assert.equal(shared.keepAwakeLidHint(lid({ error: "Refused." })), "Refused.");
     assert.equal(shared.keepAwakeLidHint(lid({ enabled: false, pausedForBattery: true })), shared.KEEP_AWAKE_LID_HINT);
     assert.match(shared.KEEP_AWAKE_LID_HINT, /until 10% is left\.$/);
+  });
+
+  await check("the screen note only promises what is held", () => {
+    const screen = (over) => ({ enabled: true, active: true, error: null, ...over });
+    const off = "The screen can still turn off and lock.";
+    assert.equal(shared.keepAwakeDisplayNote(screen({ enabled: false, active: false })), off);
+    assert.equal(shared.keepAwakeDisplayNote(null), off, "before main has answered");
+    const on = shared.keepAwakeDisplayNote(screen());
+    assert.equal(on, shared.KEEP_AWAKE_SCREEN_ON_NOTE);
+    assert.notEqual(on, off);
+    assert.equal(shared.keepAwakeDisplayNote(screen({ active: false })), on, "the condition covers a wait for work");
+    assert.equal(shared.keepAwakeDisplayNote(screen({ active: false, error: "Refused." })), off, "a refused hold claims nothing");
+    assert.notEqual(shared.keepAwakeScreenNow(screen()), off);
+    assert.equal(shared.keepAwakeScreenNow(screen({ active: false })), off, "nothing is held while nothing works");
+    assert.equal(shared.keepAwakeScreenHint(screen({ active: false, error: "Refused." })), "Refused.");
+    assert.equal(shared.keepAwakeScreenHint(screen()), shared.KEEP_AWAKE_SCREEN_HINT);
   });
 
   await check("no dashes in the keep-awake UI copy", () => {
@@ -421,6 +445,108 @@ async function main() {
     timers.tick();
     assert.equal(controller.status().holding, false);
     assert.equal(state.logs.filter((line) => line.includes("boom")).length, 1);
+  });
+
+  await check("the screen is held only when opted in and while the computer is held", () => {
+    const { controller, blocker, screen, timers, state } = harness(KeepAwakeController);
+    state.activity = { ...ZERO, terminalAgents: 1 };
+    let status = controller.start();
+    assert.equal(status.holding, true);
+    assert.equal(screen.starts, 0, "off by default: the screen may turn off");
+    assert.deepEqual(status.screen, { enabled: false, active: false, error: null });
+
+    state.screenEnabled = true;
+    status = controller.refresh("setting");
+    timers.tick();
+    assert.deepEqual(status.screen, { enabled: true, active: true, error: null });
+    assert.equal(screen.starts, 1, "one screen blocker, however many ticks");
+
+    state.activity = ZERO;
+    timers.tick();
+    status = controller.status();
+    assert.equal(status.holding, false);
+    assert.deepEqual(status.screen, { enabled: true, active: false, error: null }, "work ended: the screen may turn off");
+    assert.equal(screen.held.size, 0);
+
+    state.mode = "off";
+    state.activity = { ...ZERO, terminalAgents: 1 };
+    status = controller.refresh("setting");
+    assert.equal(status.screen.active, false, "it holds nothing by itself in Off");
+    assert.equal(screen.starts, 1);
+    assert.equal(blocker.held.size, 0);
+  });
+
+  await check("the screen hold never stands alone, and toggling it or the mode leaves no gap and no leak", () => {
+    const blocker = fakeBlocker();
+    const screen = fakeBlocker();
+    for (const method of ["start", "stop"]) {
+      const original = screen[method];
+      screen[method] = (id) => {
+        assert.equal(blocker.held.size, 1, `the computer is held during screen ${method}`);
+        return original(id);
+      };
+    }
+    const { controller, state } = harness(KeepAwakeController, { blocker, screen });
+    state.mode = "always";
+    state.activity = { ...ZERO, workers: 1 };
+    controller.start();
+    for (const [enabled, mode] of [[true, "always"], [true, "agents"], [false, "agents"], [true, "agents"], [true, "always"], [false, "always"]]) {
+      state.screenEnabled = enabled;
+      state.mode = mode;
+      const status = controller.refresh("setting");
+      assert.equal(status.holding, true);
+      assert.equal(blocker.held.size, 1);
+      assert.equal(screen.held.size, enabled ? 1 : 0);
+    }
+    assert.equal(blocker.starts, 1, "one awake hold throughout");
+    assert.deepEqual(blocker.stops, []);
+
+    state.screenEnabled = true;
+    controller.refresh("setting");
+    state.mode = "off";
+    controller.refresh("setting");
+    assert.equal(blocker.held.size + screen.held.size, 0);
+  });
+
+  await check("a refused screen hold keeps the computer awake, says so and is retried", () => {
+    const { controller, blocker, screen, state } = harness(KeepAwakeController);
+    state.mode = "always";
+    state.screenEnabled = true;
+    screen.failStart = true;
+    let status = controller.start();
+    controller.refresh("again");
+    assert.equal(status.holding, true);
+    assert.equal(status.error, null);
+    assert.equal(blocker.held.size, 1);
+    assert.equal(status.screen.active, false);
+    assert.match(status.screen.error, /refused the request to keep the screen on/);
+    assert.equal(state.logs.filter((line) => line.includes("could not hold the screen on")).length, 1, "logged once");
+
+    screen.failStart = false;
+    status = controller.refresh("retry");
+    assert.deepEqual(status.screen, { enabled: true, active: true, error: null });
+    screen.dropped.add(1);
+    controller.refresh("resume");
+    assert.equal(screen.starts, 2, "a dropped screen hold is taken again");
+    assert.equal(blocker.starts, 1);
+
+    screen.failStart = true;
+    screen.dropped.add(2);
+    controller.refresh("resume");
+    state.screenEnabled = false;
+    status = controller.refresh("setting");
+    assert.deepEqual(status.screen, { enabled: false, active: false, error: null }, "nothing to explain once it is off");
+  });
+
+  await check("a computer the OS will not hold awake holds no screen either", () => {
+    const { controller, blocker, screen, state } = harness(KeepAwakeController);
+    blocker.failStart = true;
+    state.mode = "always";
+    state.screenEnabled = true;
+    const status = controller.start();
+    assert.equal(status.holding, false);
+    assert.equal(status.screen.active, false);
+    assert.equal(screen.starts, 0);
   });
 
   await check("the lid hold follows the blocker and the user's choice", () => {
@@ -552,8 +678,9 @@ async function main() {
   });
 
   await check("dispose releases everything and nothing holds again", () => {
-    const { controller, blocker, lid, timers, state } = harness(KeepAwakeController);
+    const { controller, blocker, screen, lid, timers, state } = harness(KeepAwakeController);
     state.mode = "agents";
+    state.screenEnabled = true;
     state.lidEnabled = true;
     state.activity = { ...ZERO, chats: 1 };
     controller.start();
@@ -563,12 +690,16 @@ async function main() {
     controller.dispose();
     assert.equal(blocker.held.size, 0);
     assert.deepEqual(blocker.stops, [1]);
+    assert.equal(screen.held.size, 0);
+    assert.deepEqual(screen.stops, [1]);
+    assert.equal(controller.status().screen.active, false);
     assert.equal(lid.disposed, true);
     assert.equal(timers.intervals.size, 0);
     assert.equal(controller.status().holding, false);
     state.mode = "always";
     controller.refresh("late");
     assert.equal(blocker.starts, 1, "never acquired after dispose");
+    assert.equal(screen.starts, 1);
   });
 
   // ── 4. Linux lid helper ────────────────────────────────────────────────
@@ -1017,17 +1148,19 @@ async function main() {
 
   // ── 7. Preferences ─────────────────────────────────────────────────────
 
-  await check("the preferences default to While agents work, lid off, and normalize", async () => {
+  await check("the preferences default to While agents work, screen and lid off, and normalize", async () => {
     const { mod: types } = await load("src/shared/types.ts", "types");
     assert.equal(types.DEFAULT_PREFERENCES.keepAwakeMode, "agents");
+    assert.equal(types.DEFAULT_PREFERENCES.keepAwakeScreenOn, false);
     assert.equal(types.DEFAULT_PREFERENCES.keepAwakeLidClosed, false);
     fs.writeFileSync(
       path.join(HOME, "spark-preferences.json"),
-      JSON.stringify({ keepAwakeMode: "sometimes", keepAwakeLidClosed: "yes" }),
+      JSON.stringify({ keepAwakeMode: "sometimes", keepAwakeScreenOn: 1, keepAwakeLidClosed: "yes" }),
     );
     const { mod: prefs } = await load("src/main/preferences-store.ts", "prefs");
     const loaded = await prefs.loadPreferences();
     assert.equal(loaded.keepAwakeMode, "agents");
+    assert.equal(loaded.keepAwakeScreenOn, false);
     assert.equal(loaded.keepAwakeLidClosed, false);
 
     const seen = [];
@@ -1047,6 +1180,7 @@ async function main() {
     off();
     console.error = () => {};
     try {
+      await prefs.setPreference("keepAwakeScreenOn", true);
       await prefs.setPreference("keepAwakeLidClosed", true);
     } finally {
       console.error = originalError;
@@ -1054,15 +1188,21 @@ async function main() {
     assert.equal(seen.length, 1, "an unsubscribed listener hears nothing");
     const onDisk = JSON.parse(fs.readFileSync(path.join(HOME, "spark-preferences.json"), "utf8"));
     assert.equal(onDisk.keepAwakeMode, "always");
+    assert.equal(onDisk.keepAwakeScreenOn, true);
     assert.equal(onDisk.keepAwakeLidClosed, true);
   });
 
   // ── 8. Wiring ──────────────────────────────────────────────────────────
 
-  await check("the hold blocks idle sleep only, and ends with the app", () => {
+  await check("the hold blocks idle sleep, the screen only when opted in, and ends with the app", () => {
     const wiring = read("src", "main", "keep-awake", "index.ts");
-    assert.match(wiring, /powerSaveBlocker\.start\("prevent-app-suspension"\)/);
-    assert.doesNotMatch(wiring, /prevent-display-sleep/);
+    // The display type goes to the screen hold alone, which the controller
+    // takes only with keepAwakeScreenOn (section 2).
+    assert.match(wiring, /let blocker = electronBlocker\("prevent-app-suspension"\);/);
+    assert.match(wiring, /let screen = electronBlocker\("prevent-display-sleep"\);/);
+    assert.equal(wiring.match(/electronBlocker\("prevent-display-sleep"\)/g).length, 1);
+    assert.match(wiring, /readScreenEnabled: \(\) => getPreferenceCached\("keepAwakeScreenOn"\) === true/);
+    assert.match(wiring, /key === "keepAwakeScreenOn"/);
     assert.match(wiring, /app\.on\("will-quit", stopKeepAwake\)/);
     assert.match(wiring, /process\.on\("exit", stopKeepAwake\)/);
     // A test run must never hold the machine it runs on.
@@ -1094,7 +1234,7 @@ async function main() {
     assert.match(control, /className="spark-menu spark-fade-in keep-awake-popover"/);
     // An off switch is a grey track with a white knob everywhere; an ink
     // knob reads as on in the light themes.
-    assert.match(control, /`st-switch keep-awake-lid__track\$\{lid\.enabled \? " is-on" : ""\}`/);
+    assert.match(control, /`st-switch keep-awake-switch__track\$\{on \? " is-on" : ""\}`/);
     assert.match(control, /className="st-switch__knob"/);
   });
 

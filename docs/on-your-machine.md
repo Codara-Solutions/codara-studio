@@ -234,6 +234,7 @@ exactly as in any other terminal.
 
 **Keep awake** (Settings, General, Sleep) changes no power setting. It asks
 the system for a hold that belongs to the Codara process and ends with it.
+**Keep the screen on** adds a hold on the screen that ends the same way.
 With **Keep awake with the lid closed** on, a Linux laptop also gets a child
 process, `systemd-inhibit --what=sleep:handle-lid-switch --mode=block cat`,
 while Codara holds the computer awake. It is listed by `systemd-inhibit

@@ -6,7 +6,8 @@ import { join } from "node:path";
 
 // Keep the computer awake, end to end: the title-bar cup follows what main
 // holds, the popover's modes work from the keyboard and persist, the lid
-// option shows where main offers it and lets go on a low battery, Settings
+// option shows where main offers it and lets go on a low battery, the screen
+// is held only when asked and only while the computer is, Settings
 // has the same controls, and quitting releases every hold for good.
 //
 // Under the e2e flag main swaps the OS holds for records on
@@ -22,6 +23,7 @@ interface HoldRecord {
 
 interface ProbeSnapshot {
   blocker: HoldRecord;
+  screen: HoldRecord;
   lid: HoldRecord | null;
   holding: boolean | null;
 }
@@ -33,6 +35,7 @@ async function probe(app: ElectronApplication): Promise<ProbeSnapshot> {
     const keepAwake = (globalThis as Record<string, any>).__codaraKeepAwake;
     return {
       blocker: { ...keepAwake.blocker },
+      screen: { ...keepAwake.screen },
       lid: keepAwake.lid ? { ...keepAwake.lid } : null,
       holding: keepAwake.status()?.holding ?? null,
     };
@@ -204,6 +207,79 @@ test("keep awake follows agent work, from the title bar and Settings, and ends w
   }
 });
 
+test("the screen stays on only when asked, and only while the computer is held awake", async () => {
+  test.setTimeout(90_000);
+  const root = await mkdtemp(join(tmpdir(), "codara-keep-awake-screen-"));
+  let app: ElectronApplication | null = null;
+  try {
+    const fixture = await prepareFixture(root);
+    app = await launch(fixture, { lid: false });
+    const page = await app.firstWindow();
+    await page.waitForLoadState("domcontentloaded");
+    const cup = page.locator(".keep-awake-button");
+    await expect(cup).toHaveAttribute("data-keep-awake-mode", "agents", { timeout: 15_000 });
+    await simulate(app, { terminalAgents: 1 });
+    await expect(cup).toHaveAttribute("data-keep-awake-state", "holding");
+    expect((await probe(app)).screen.starts, "off by default").toBe(0);
+
+    await cup.click();
+    const popover = page.getByRole("dialog", { name: "Keep the computer awake" });
+    const screenSwitch = popover.getByRole("switch", { name: /^Keep the screen on/ });
+    const note = popover.locator(".keep-awake-popover__note");
+    const offNote = "The screen can still turn off and lock.";
+    const onNote =
+      "Keeping the screen on may prevent automatic locking. Lock the computer before stepping away, even if you close the lid.";
+    await expect(screenSwitch).toHaveAttribute("aria-checked", "false");
+    await expect(note).toHaveText(offNote);
+    const height = (await popover.boundingBox())?.height;
+
+    await screenSwitch.focus();
+    await page.keyboard.press("Space");
+    await expect(screenSwitch).toHaveAttribute("aria-checked", "true");
+    await expect(note).toHaveText("Lock manually before stepping away.");
+    expect((await popover.boundingBox())?.height, "a click does not move the popover").toBe(height);
+    await expect.poll(async () => (await probe(app!)).screen.active).toBe(true);
+    await expect.poll(async () => (await savedPreferences(fixture.codaraHome)).keepAwakeScreenOn).toBe(true);
+    expect((await probe(app)).blocker, "the awake hold is untouched").toMatchObject({ active: true, starts: 1, stops: 0 });
+
+    // Work ends: the screen is let go with the computer. Off holds neither.
+    await simulate(app, {});
+    await expect.poll(async () => (await probe(app!)).screen.active).toBe(false);
+    await expect(note).toHaveText(offNote);
+    await expect(screenSwitch).toHaveAttribute("aria-checked", "true");
+    await popover.getByRole("radio", { name: /^Off/ }).click();
+    await simulate(app, { terminalAgents: 1 });
+    expect((await probe(app)).screen.active).toBe(false);
+    await popover.getByRole("radio", { name: /^Always/ }).click();
+    await expect.poll(async () => (await probe(app!)).screen.active).toBe(true);
+
+    // Settings has the same switch, with the note in full.
+    await popover.getByRole("button", { name: "Settings", exact: true }).click();
+    const sleep = await settingsSleep(page);
+    const screenRow = page.getByRole("switch", { name: "Keep the screen on" });
+    await expect(screenRow).toHaveAttribute("aria-checked", "true");
+    await expect(sleep).toContainText(onNote);
+    const before = (await probe(app)).blocker;
+    await screenRow.click();
+    await expect(screenRow).toHaveAttribute("aria-checked", "false");
+    await expect(sleep).toContainText(offNote);
+    await expect.poll(async () => (await probe(app!)).screen.active).toBe(false);
+    expect((await probe(app)).blocker, "still held, never retaken").toEqual(before);
+
+    await screenRow.click();
+    await expect.poll(async () => (await probe(app!)).screen.active).toBe(true);
+    const afterQuit = await app.evaluate(({ app: electronApp }) => {
+      electronApp.emit("will-quit", { preventDefault() {} });
+      const keepAwake = (globalThis as Record<string, any>).__codaraKeepAwake;
+      return { blocker: keepAwake.blocker.active, screen: keepAwake.screen.active };
+    });
+    expect(afterQuit).toEqual({ blocker: false, screen: false });
+  } finally {
+    await app?.close().catch(() => undefined);
+    await rm(root, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
 test("the lid option is hidden where it cannot work", async () => {
   test.setTimeout(60_000);
   const root = await mkdtemp(join(tmpdir(), "codara-keep-awake-nolid-"));
@@ -217,7 +293,8 @@ test("the lid option is hidden where it cannot work", async () => {
     await cup.click();
     const popover = page.getByRole("dialog", { name: "Keep the computer awake" });
     await expect(popover.getByRole("radio")).toHaveCount(3);
-    await expect(popover.getByRole("switch")).toHaveCount(0);
+    await expect(popover.getByRole("switch")).toHaveCount(1);
+    await expect(popover.getByRole("switch", { name: /Also with the lid closed/ })).toHaveCount(0);
     await popover.getByRole("button", { name: "Settings", exact: true }).click();
     const sleep = await settingsSleep(page);
     await expect(sleep.getByRole("button", { name: "While agents work", exact: true })).toHaveAttribute(

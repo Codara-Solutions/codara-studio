@@ -26,7 +26,10 @@ import { LinuxLidInhibitor } from "./linux-lid-inhibitor";
 // pushes status to the window and makes sure every hold ends with the app.
 //
 // The hold is powerSaveBlocker "prevent-app-suspension": idle sleep is
-// blocked, the display may still sleep. The OS ties it to this process
+// blocked, the display may still sleep. "prevent-display-sleep" is added only
+// with keepAwakeScreenOn. Electron applies the strongest type among the ids it
+// was given and takes the new OS hold before dropping the old one, so adding
+// or removing the second id leaves no gap. The OS ties it to this process
 // (an IOKit assertion on macOS, a power request on Windows, a D-Bus
 // inhibitor on Linux), so it cannot outlive Codara; the Linux lid helper dies
 // with Codara through its stdin pipe (linux-lid-inhibitor.ts).
@@ -100,6 +103,7 @@ interface E2eHoldRecord {
 
 interface E2eKeepAwakeProbe {
   blocker: E2eHoldRecord;
+  screen: E2eHoldRecord;
   lid: E2eHoldRecord | null;
   simulate(activity: Partial<KeepAwakeActivity>): KeepAwakeStatus | null;
   /** null takes the battery away, as on a desktop. */
@@ -110,6 +114,7 @@ interface E2eKeepAwakeProbe {
 function e2eProbe(lidSupported: boolean): E2eKeepAwakeProbe {
   const probe: E2eKeepAwakeProbe = {
     blocker: { active: false, starts: 0, stops: 0 },
+    screen: { active: false, starts: 0, stops: 0 },
     lid: lidSupported ? { active: false, starts: 0, stops: 0 } : null,
     simulate: (activity) => {
       simulated = { ...NO_KEEP_AWAKE_ACTIVITY, ...activity };
@@ -167,11 +172,13 @@ function e2eLid(record: E2eHoldRecord): LidHold {
   };
 }
 
-const electronBlocker: SleepBlocker = {
-  start: () => powerSaveBlocker.start("prevent-app-suspension"),
-  stop: (id) => powerSaveBlocker.stop(id),
-  isStarted: (id) => powerSaveBlocker.isStarted(id),
-};
+function electronBlocker(type: "prevent-app-suspension" | "prevent-display-sleep"): SleepBlocker {
+  return {
+    start: () => powerSaveBlocker.start(type),
+    stop: (id) => powerSaveBlocker.stop(id),
+    isStarted: (id) => powerSaveBlocker.isStarted(id),
+  };
+}
 
 function scheduleRefresh(reason: string): () => void {
   let timer: NodeJS.Timeout | null = null;
@@ -215,11 +222,13 @@ export function startKeepAwake(): void {
     : detectLidSupport(systemLidSupportProbe());
   log(`lid hold ${support.supported ? "available" : `unavailable: ${support.reason}`}`);
 
-  let blocker: SleepBlocker = electronBlocker;
+  let blocker = electronBlocker("prevent-app-suspension");
+  let screen = electronBlocker("prevent-display-sleep");
   let lid: LidHold | null = null;
   if (E2E_BACKGROUND) {
     const probe = e2eProbe(support.supported);
     blocker = e2eBlocker(probe.blocker);
+    screen = e2eBlocker(probe.screen);
     lid = probe.lid ? e2eLid(probe.lid) : null;
   } else if (support.supported && support.command) {
     lid = new LinuxLidInhibitor({
@@ -231,8 +240,10 @@ export function startKeepAwake(): void {
 
   controller = new KeepAwakeController({
     blocker,
+    screen,
     lid,
     readMode: () => normalizeKeepAwakeMode(getPreferenceCached("keepAwakeMode")),
+    readScreenEnabled: () => getPreferenceCached("keepAwakeScreenOn") === true,
     readLidEnabled: () => getPreferenceCached("keepAwakeLidClosed") === true,
     readActivity,
     readBattery: lid ? readBattery : undefined,
@@ -242,7 +253,9 @@ export function startKeepAwake(): void {
 
   teardown.push(
     onPreferenceChange((key) => {
-      if (key === "keepAwakeMode" || key === "keepAwakeLidClosed") controller?.refresh(`setting ${key}`);
+      if (key === "keepAwakeMode" || key === "keepAwakeScreenOn" || key === "keepAwakeLidClosed") {
+        controller?.refresh(`setting ${key}`);
+      }
     }),
   );
   // A terminal agent starting or ending a turn, or its pane closing, pings
