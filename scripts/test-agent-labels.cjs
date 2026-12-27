@@ -35,7 +35,9 @@ assert.match(tabBar, /aria-label="New session"/);
 const launcher = read("src/renderer/src/components/session-search/SessionLauncher.tsx");
 assert.match(launcher, /SESSION_LAUNCHERS\.filter/);
 const compiled = { exports: {} };
-new Function("module", require("esbuild").transformSync(launchCommands, { loader: "ts", format: "cjs" }).code)(compiled);
+new Function("module", require("esbuild").buildSync({
+  entryPoints: [path.join(ROOT, "src/renderer/src/workers/launch-commands.ts")], bundle: true, write: false, format: "cjs", tsconfig: path.join(ROOT, "tsconfig.web.json"),
+}).outputFiles[0].text)(compiled);
 const { SESSION_LAUNCHERS, workerSessionsRuntime, ANTIGRAVITY_LAUNCH_COMMAND } = compiled.exports;
 assert.deepEqual(SESSION_LAUNCHERS.map(([runtime]) => runtime), ["claude", "codex", "grok", "pi", "omp", "antigravity"]);
 const id = "0198aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee";
