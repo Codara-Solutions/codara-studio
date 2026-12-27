@@ -86,6 +86,13 @@ its name or logo. When a detail is open, use T3 Code's value.
 - Subagents are one row: stacked agent logos, the count, how many work, the
   elapsed time. A line below names them while only they run. After the turn
   it also names commands left running, and offers Stop when the agent can.
+- A session started with another agent is a subagent row too, with that
+  agent's logo, its name and model, and what it runs now. Open leads to its
+  tab, Stop ends its turn. The answer is what the row opens to.
+- A subagent that waits for the user shows an amber "Needs you" and its
+  question, also while its group is closed. The line below says it again.
+- Delegate, beside "Open in Terminal" and as /delegate, offers only installed
+  agents.
 - Approvals, plans and queued messages sit at the end of the timeline.
   Questions, forms, tasks and errors are drawers behind the composer, 22px in
   from its sides. Two buttons at most; other choices go in the "..." menu.

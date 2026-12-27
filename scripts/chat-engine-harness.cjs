@@ -98,6 +98,16 @@ const PAGE = `
       getPathForFile: file => file.name === "notes.pdf" ? "/work/notes.pdf" : "",
       readText: async () => ({ text: "" }), exists: async () => ({ exists: false }),
     },
+    chatStudio: {
+      children: async parent => { engine.parent = parent; return structuredClone(engine.children ?? []); },
+      stopChild: call("stopChild", async () => null),
+    },
+    paneChat: {
+      delegateIdentity: async () => "identity", delegateDefaults: async () => ({}), delegate: call("delegate", async () => null),
+    },
+    servers: { launchArgs: { get: async () => ({ args: {} }), check: async () => ({ ok: true, argv: [] }) } },
+    workerModels: { catalog: async () => ({ models: [] }) },
+    agentCliUpdates: { installed: async () => engine.installed ?? ["claude", "codex"] },
     chatVisuals: { image: async () => ({ ok: false, error: "No picture here." }) },
     clipboard: { writeText: async text => { engine.copied = text; } },
     openExternal: async url => { engine.calls.push(["openExternal", url]); },

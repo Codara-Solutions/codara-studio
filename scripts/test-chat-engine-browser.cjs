@@ -261,6 +261,72 @@ async function main() {
 
   const agent = (id, title, rest = {}) => ({ id, type: "tool", kind: "subagent", turnId: "t", at: 1, title, status: "running", ...rest });
 
+  const AS = n => `as-00000000-0000-4000-8000-00000000000${n}`;
+  const child = (n, rest = {}) => ({ id: AS(n), runtime: "codex", model: "gpt-5.5", title: "Task " + n, status: "working", startedAt: Date.now(), promptAt: Date.now(), canStop: true,
+    place: { workspaceId: "w", tabId: "tab" + n, paneId: "pane" + n }, ...rest });
+  const begun = n => ({ id: "c" + n, type: "tool", kind: "mcp", turnId: "t", at: Date.now(), title: "codara_session_start", detail: "codara-studio", status: "done", output: JSON.stringify({ id: AS(n) }),
+    mcp: { server: "codara-studio", tool: "codara_session_start", arguments: { runtime: "codex", brief: "Task " + n + "\nRead the parser and say what it drops." } } });
+  const children = (page, list) => page.evaluate(list => { window.engine.children = list; }, list);
+
+  test("another agent's session reads as a subagent, asks in view, stops and answers", async page => {
+    await children(page, [child(1), child(2, { runtime: "grok", model: null })]);
+    await start(page, { items: [user("u"), begun(1), begun(2), say("s", "Two agents are on it.")] });
+    await expectSoon.poll(() => page.evaluate(() => window.engine.parent)).toEqual({ paneId: "pane-1", runtime: "claude", sessionId: "session-1" });
+    await expectSoon(page.getByRole("button", { name: /2 subagents 2 working/ })).toBeVisible();
+    await expectSoon(page.getByText("Waiting on 2 subagents")).toBeVisible();
+    // The one that asks comes out of the closed group, and leads to its tab.
+    await children(page, [child(1), child(2, { runtime: "grok", model: null, status: "needs_you", detail: "Permission for rm -rf dist", canStop: false })]);
+    await expectSoon(page.getByRole("button", { name: /2 subagents 1 needs you, 1 working/ })).toBeVisible();
+    await expectSoon(page.getByText("A subagent needs you")).toBeVisible();
+    await expectSoon(page.getByText("Permission for rm -rf dist")).toBeVisible();
+    await expectSoon(page.getByRole("button", { name: "Open Task 2 in its tab" })).toBeVisible();
+    await expectSoon(page.getByRole("button", { name: "Stop Task 2" })).toHaveCount(0);
+    await page.getByRole("button", { name: /2 subagents/ }).click();
+    await page.getByRole("button", { name: "Stop Task 1" }).click();
+    await expectSoon.poll(async () => (await calls(page, "stopChild")).map(call => call[2])).toEqual([AS(1)]);
+    await children(page, [child(1, { status: "finished", answer: "It drops **comments**.", endedAt: Date.now(), canStop: false }), child(2, { runtime: "grok", model: null, status: "closed", canStop: false, place: undefined })]);
+    await page.getByRole("button", { name: /^Task 1/ }).click();
+    await expectSoon(page.locator(".ce-agent-result strong")).toHaveText("comments");
+    await expectSoon(page.getByText("Read the parser and say what it drops.")).toBeVisible();
+    await expectSoon(page.locator(".ce-waiting")).toHaveCount(0);
+  });
+
+  test("a refused stop says why", async page => {
+    await children(page, [child(1)]);
+    await page.evaluate(() => { window.engine.replies.stopChild = async () => "The session is waiting for the user. Leave its tab open."; });
+    await start(page, { items: [user("u"), begun(1)] });
+    await page.getByRole("button", { name: "Stop Task 1" }).click();
+    await expectSoon(page.getByRole("alert")).toContainText("waiting for the user");
+  });
+
+  test("a subagent of the agent itself shows when it asks, and stops alone when it outlives its turn", async page => {
+    const caps = await page.evaluate(() => window.engine.base().capabilities);
+    await start(page, { state: "waiting", turnId: "t", capabilities: { ...caps, stopBackground: true }, items: [user("u"), agent("a", "Docs"), agent("b", "Tests", { background: true }), { ...agent("x", "rm x"), kind: "command", parentId: "a" }],
+      requests: [{ id: "r", type: "approval", kind: "command", title: "Run this?", itemId: "x", turnId: null, at: 0, options: [{ id: "y", label: "Allow", role: "allow" }, { id: "n", label: "No", role: "deny" }] }] });
+    await expectSoon(page.getByRole("button", { name: /2 subagents 1 needs you, 1 working/ })).toBeVisible();
+    await expectSoon(page.getByRole("button", { name: /^Docs/ })).toContainText("Needs you");
+    await page.getByRole("button", { name: /2 subagents/ }).click();
+    await page.getByRole("button", { name: "Stop Tests" }).click();
+    assert.deepEqual((await calls(page, "stopBackground"))[0].slice(1), ["chat-1", ["b"]]);
+    await expectSoon(page.getByRole("button", { name: "Stop Docs" })).toHaveCount(0);
+  });
+
+  test("the user delegates from the composer to an installed agent", async page => {
+    await start(page);
+    await box(page).fill("/deleg");
+    await page.keyboard.press("Enter");
+    const form = page.getByRole("region", { name: "Delegate a task" });
+    await expectSoon(form.locator("select").first().locator("option")).toHaveText(["Claude", "Codex"]);
+    await form.locator("select").first().selectOption("codex");
+    await form.getByLabel("Task for the agent").fill("Check the parser");
+    await form.getByRole("button", { name: "Start Codex" }).click();
+    await expectSoon(form).toHaveCount(0);
+    const [[, sent]] = await calls(page, "delegate");
+    assert.deepEqual([sent.runtime, sent.brief, sent.identity, sent.target.paneId, sent.target.sessionId], ["codex", "Check the parser", "identity", "pane-1", "session-1"]);
+    await children(page, [child(1, { title: "Check the parser" })]);
+    await expectSoon(page.getByRole("button", { name: /^Check the parser/ })).toBeVisible({ timeout: 8000 });
+  });
+
   test("a chat that waits on subagents names them, and offers Stop only while it can stop", async page => {
     await start(page, { state: "working", turnId: "t", items: [user("u"), agent("a", "Docs"), agent("b", "Tests"), say("s", "Two agents are on it.")] });
     await expectSoon(page.getByText("Waiting on 2 subagents")).toBeVisible();

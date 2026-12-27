@@ -1,4 +1,5 @@
 import React, { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import type { ChatImage, ChatItem, ChatQueued } from "@shared/chat-engine";
 import type { PaneChatFile } from "@shared/pane-chat-files";
 import Markdown from "../chat/Markdown";
@@ -390,74 +391,106 @@ function WorkGroup({ items, live }: { items: WorkItem[]; live: boolean }) {
 type AgentsBlock = Extract<Block, { type: "agents" }>;
 
 const AGENT_STATE = { running: "Working", done: "Finished", error: "Failed", declined: "Declined", stopped: "Stopped" } as const;
+const BRIEF_SHOWN = 600;
+
+function needsYou(item: ToolItem, asking: ReadonlySet<string>): boolean {
+  return item.status === "running" && (item.session?.status === "needs_you" || asking.has(item.id));
+}
 
 const Agent = React.memo(function Agent({ item, nested }: { item: ToolItem; nested: ChatItem[] }) {
-  const { runtime } = useChatRows();
+  const { runtime, canStopBackground, asking, actions } = useChatRows();
   const [open, setOpen] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const id = useId();
+  const { session } = item;
   const running = item.status === "running";
+  const needs = needsYou(item, asking);
   const previous = useRef<Block[]>();
   const blocks = useMemo(() => previous.current = reuseBlocks(previous.current, deriveBlocks(nested, running)), [nested, running]);
   let now: string | null = null;
   if (running) for (const child of nested) if (child.type === "tool") now = [child.title, child.detail].filter(Boolean).join(" ");
-  const expandable = blocks.length > 0 || !!item.output?.trim() || !!item.agent?.model || !!item.detail && item.detail.length > 60;
-  return <div className="ce-agent" data-status={item.status}>
-    <button type="button" className="ce-agent-head" aria-expanded={expandable ? open : undefined} aria-controls={expandable ? id : undefined}
-      disabled={!expandable} onClick={() => setOpen(!open)}>
-      <span className="ce-row-icon"><AgentMark runtime={item.agent?.runtime ?? runtime} /></span>
-      <span className="ce-agent-name"><strong>{item.title}</strong>{(now || item.detail) && <small>{now || item.detail}</small>}</span>
-      {expandable && <Disclosure open={open} />}
-      {running ? <Elapsed since={item.at} /> : item.endedAt && <span className="ce-num">{duration(item.endedAt - item.at)}</span>}
-      <span className={"ce-agent-state is-" + item.status} title={AGENT_STATE[item.status]}>
-        {running ? <Spinner /> : <Icon name={item.status === "done" ? "check" : item.status === "error" ? "close" : "stopped"} size={14} />}
-        <span className="spark-sr-only">{AGENT_STATE[item.status]}</span>
-      </span>
-    </button>
+  // Another agent's row says whose it is before anything else.
+  const about = needs && session?.detail || [session && [SESSION_SEARCH_AGENT_LABEL[session.runtime], session.model].filter(Boolean).join(" "), now || item.detail].filter(Boolean).join(" · ");
+  const task = session ? (item.mcp?.arguments as { brief?: unknown } | undefined)?.brief : item.detail;
+  const brief = typeof task === "string" && (session ? task.trim() !== item.title : task.length > 60) ? task.trim() : "";
+  const output = item.output?.trim();
+  const expandable = blocks.length > 0 || !!output || !!item.agent?.model || !!brief || !!session?.detail;
+  const label = session?.status === "closed" ? "Closed" : AGENT_STATE[item.status];
+  const canStop = running && (session ? session.canStop : canStopBackground && !!item.background);
+  const since = session && session.promptAt > session.startedAt ? session.promptAt : item.at;
+  return <div className="ce-agent" data-status={item.status} data-needs-you={needs || undefined}>
+    <div className="ce-agent-line">
+      <button type="button" className="ce-agent-head" aria-expanded={expandable ? open : undefined} aria-controls={expandable ? id : undefined}
+        disabled={!expandable} onClick={() => setOpen(!open)}>
+        <span className="ce-row-icon"><AgentMark runtime={item.agent?.runtime ?? runtime} /></span>
+        <span className="ce-agent-name"><strong>{item.title}</strong>{about && <small>{about}</small>}</span>
+        {expandable && <Disclosure open={open} />}
+        {needs && <span className="ce-tag is-warn">Needs you</span>}
+        {running ? <Elapsed since={since} /> : item.endedAt && item.endedAt >= since && <span className="ce-num">{duration(item.endedAt - since)}</span>}
+        {!needs && <span className={"ce-agent-state is-" + item.status} title={label}>
+          {running ? <Spinner /> : <Icon name={item.status === "done" ? "check" : item.status === "error" ? "close" : "stopped"} size={14} />}
+          <span className="spark-sr-only">{label}</span>
+        </span>}
+      </button>
+      {canStop && <button type="button" className="ce-ghost" disabled={stopping} aria-label={"Stop " + item.title} title={stopping ? "Stopping" : "Stop"} onClick={() => {
+        setStopping(true);
+        void actions.stopAgents([item]).finally(() => setStopping(false));
+      }}>{stopping ? <Spinner size={13} /> : <Icon name="stopped" size={14} />}</button>}
+      {session?.place && <button type="button" className={needs ? "ce-btn" : "ce-ghost"} aria-label={"Open " + item.title + " in its tab"} title="Open its tab"
+        onClick={() => actions.openSession(item)}>{needs ? "Open" : <Icon name="external" size={14} />}</button>}
+    </div>
     <div id={id} hidden={!open}>{open && <div className="ce-agent-body">
-      {item.agent?.model && <p className="ce-quiet">{item.agent.model}</p>}
-      {item.detail && item.detail.length > 60 && <p className="ce-quiet">{item.detail}</p>}
+      {(session ? session.workspace : item.agent?.model) && <p className="ce-quiet">{session ? "In " + session.workspace : item.agent?.model}</p>}
+      {brief && <p className="ce-quiet is-brief">{brief.length > BRIEF_SHOWN ? brief.slice(0, BRIEF_SHOWN).trimEnd() + "…" : brief}</p>}
+      {session?.detail && <p>{session.detail}</p>}
       {blocks.map(block => <BlockView key={block.key} block={block} />)}
-      {item.output?.trim() && <div className="ce-agent-result"><Markdown text={item.output} /></div>}
+      {output && <div className="ce-agent-result"><Markdown text={output} /></div>}
     </div>}</div>
   </div>;
 }, (a, b) => a.item === b.item && a.nested.length === b.nested.length && a.nested.every((child, index) => child === b.nested[index]));
 
 function Agents({ agents }: { agents: AgentsBlock["agents"] }) {
-  const { runtime } = useChatRows();
+  const { runtime, asking } = useChatRows();
   const [open, setOpen] = useState(false);
   const id = useId();
-  const rows = agents.map(agent => <Agent key={agent.item.id} item={agent.item} nested={agent.children} />);
-  if (agents.length === 1) return <div className="ce-agents">{rows}</div>;
+  const row = (agent: AgentsBlock["agents"][number]) => <Agent key={agent.item.id} item={agent.item} nested={agent.children} />;
+  if (agents.length === 1) return <div className="ce-agents">{row(agents[0])}</div>;
   const count = (status: ToolItem["status"]) => agents.filter(agent => agent.item.status === status).length;
-  const working = count("running");
+  // What waits for the user is never behind a closed group.
+  const needing = agents.filter(agent => needsYou(agent.item, asking));
+  const working = count("running") - needing.length;
   const failed = count("error");
   const finished = count("done");
   const start = Math.min(...agents.map(agent => agent.item.at));
   const end = Math.max(...agents.map(agent => agent.item.endedAt ?? 0));
-  const state = [working && working + " working", failed && failed + " failed", !working && finished && finished + " finished"].filter(Boolean).join(", ") || "Stopped";
+  const live = working + needing.length > 0;
+  const state = [needing.length && needing.length + (needing.length === 1 ? " needs you" : " need you"), working && working + " working", failed && failed + " failed",
+    !live && finished && finished + " finished"].filter(Boolean).join(", ") || "Stopped";
   return <div className="ce-agents">
     <button type="button" className="ce-agents-head" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
       <span className="ce-stack" aria-hidden="true">
         {agents.slice(0, agents.length > 4 ? 3 : 4).map(agent => <i key={agent.item.id}><AgentMark runtime={agent.item.agent?.runtime ?? runtime} size={14} /></i>)}
         {agents.length > 4 && <i className="ce-num">+{agents.length - 3}</i>}
       </span>
-      <span className="ce-agents-name"><strong>{agents.length} subagents</strong><small className="ce-num" data-tone={working ? "working" : failed ? "failed" : undefined}>{state}</small></span>
-      {working ? <Elapsed since={start} /> : end > start && <span className="ce-num">{duration(end - start)}</span>}
+      <span className="ce-agents-name"><strong>{agents.length} subagents</strong><small className="ce-num" data-tone={needing.length ? "needs-you" : working ? "working" : failed ? "failed" : undefined}>{state}</small></span>
+      {live ? <Elapsed since={start} /> : end > start && <span className="ce-num">{duration(end - start)}</span>}
       <Icon name="down" size={14} className={open ? "ce-flip is-open" : "ce-flip"} />
     </button>
-    <div id={id} hidden={!open} className="ce-agents-list">{open && rows}</div>
+    <div id={id} hidden={!open && !needing.length} className="ce-agents-list">{(open ? agents : needing).map(row)}</div>
   </div>;
 }
 
 /** The last line of a chat where only work in the background still runs. */
 export function WaitingLine({ agents, stopping, stop }: { agents: ToolItem[]; stopping: boolean; stop?(): unknown }) {
+  const { asking } = useChatRows();
   const [asked, setAsked] = useState(false);
   const busy = stopping || asked;
-  return <div className="ce-row ce-waiting" role="status">
-    <span className="ce-row-icon"><Icon name="waiting" /></span>
-    <span className="ce-waiting-label">{waitingLabel(agents)}</span>
-    <span className="ce-waiting-names">{agents.map(agent => agent.kind === "command" && agent.detail || agent.title).join(", ")}</span>
-    {stop && <button type="button" className="ce-inline" disabled={busy} onClick={() => {
+  const needing = agents.filter(agent => needsYou(agent, asking));
+  return <div className="ce-row ce-waiting" role="status" data-needs-you={needing.length > 0 || undefined}>
+    <span className="ce-row-icon"><Icon name={needing.length ? "alert" : "waiting"} /></span>
+    <span className="ce-waiting-label">{waitingLabel(agents, needing.length)}</span>
+    <span className="ce-waiting-names">{(needing.length ? needing : agents).map(agent => agent.kind === "command" && agent.detail || agent.title).join(", ")}</span>
+    {stop && !needing.length && <button type="button" className="ce-inline" disabled={busy} onClick={() => {
       setAsked(true);
       void Promise.resolve(stop()).finally(() => setAsked(false));
     }}>{busy ? "Stopping…" : "Stop"}</button>}

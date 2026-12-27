@@ -1,3 +1,4 @@
+import type { ChatChild } from "@shared/agent-sessions";
 import type { ChatFileChange, ChatItem, ChatSnapshot, ChatTurn } from "@shared/chat-engine";
 import type { PaneChatFile } from "@shared/pane-chat-files";
 
@@ -6,7 +7,8 @@ import type { PaneChatFile } from "@shared/pane-chat-files";
 // Tools Inc.: MessagesTimeline.logic and work-log/presentation).
 
 type Of<T extends ChatItem["type"]> = Extract<ChatItem, { type: T }>;
-export type ToolItem = Of<"tool">;
+/** `session` is set for a child that runs in a Studio tab of its own (sessions.ts). */
+export type ToolItem = Of<"tool"> & { session?: ChatChild };
 export type WorkItem = ToolItem | Of<"reasoning">;
 export type UserItem = Of<"user">;
 
@@ -98,7 +100,7 @@ export function deriveBlocks(items: ChatItem[], active: boolean): Block[] {
   return blocks;
 }
 
-function foldedView(blocks: Block[]): Block[] | null {
+function foldedView(blocks: Block[], endedAt: number): Block[] | null {
   if (!blocks.some(block => block.type !== "item")) return null;
   let answer = blocks.length - 1;
   while (answer >= 0) {
@@ -108,7 +110,8 @@ function foldedView(blocks: Block[]): Block[] | null {
   }
   return blocks.filter((block, index) => {
     // Agents that go on after the turn are not finished work.
-    if (block.type === "agents") return block.agents.some(agent => agent.item.status === "running");
+    // What a child in its own tab said later is in no reply of this turn.
+    if (block.type === "agents") return block.agents.some(({ item }) => item.status === "running" || item.session && (item.endedAt ?? 0) > endedAt);
     if (block.type !== "item") return false;
     const { item } = block;
     if (item.type === "assistant") return index === answer;
@@ -196,14 +199,14 @@ function deriveTurn(key: string, source: ChatItem[], active: boolean, turns: Tim
   let endedAt = Math.max(source[0]?.at ?? 0, record?.endedAt ?? 0);
   for (const item of body) {
     // Work left running can end long after its turn did.
-    if (!record?.endedAt) endedAt = Math.max(endedAt, item.at, item.type === "tool" ? item.endedAt ?? 0 : 0);
+    if (!record?.endedAt) endedAt = Math.max(endedAt, item.at, item.type === "tool" && !(item as ToolItem).session ? item.endedAt ?? 0 : 0);
     if (item.type !== "tool") continue;
     if (item.status === "error") failures++;
     if (!active && item.changes && item.status === "done") changes.push(...item.changes);
   }
   return {
     key, user, active, outcome, blocks,
-    kept: outcome === "done" ? foldedView(blocks) : null,
+    kept: outcome === "done" ? foldedView(blocks, endedAt) : null,
     startedAt: source[0]?.at ?? 0, endedAt, failures,
     changes: active ? [] : recordedFiles(changes),
     source,
@@ -316,7 +319,8 @@ export function waitingOn(turns: Turn[], active: boolean): ToolItem[] {
   return [];
 }
 
-export function waitingLabel(items: ToolItem[]): string {
+export function waitingLabel(items: ToolItem[], needing = 0): string {
+  if (needing) return needing === 1 ? "A subagent needs you" : needing + " subagents need you";
   const agents = items.filter(item => item.kind === "subagent").length;
   const commands = items.filter(item => item.kind === "command").length;
   const rest = items.length - agents - commands;

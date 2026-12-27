@@ -96,6 +96,34 @@ const states = {
       { ...make.tool("read", "Read", "src/server/session.ts"), parentId: a.id }, { ...make.tool("search", "Search", "session.attach", { status: "running" }), parentId: a.id }, { ...make.say("Looking at reload tests."), parentId: b.id }] });
     window.click = [/5 subagents/, /Check the tests/];
   },
+  "sessions-running": ({ make }) => { states.sessions({ make }); },
+  "sessions-open": ({ make }) => { states.sessions({ make }); window.click = [/3 subagents/]; },
+  sessions: ({ make }) => {
+    const as = n => `as-00000000-0000-4000-8000-00000000000${n}`;
+    const start = (n, runtime, brief) => make.tool("mcp", "codara_session_start", "codara-studio", { output: JSON.stringify({ id: as(n) }), mcp: { server: "codara-studio", tool: "codara_session_start", arguments: { runtime, brief } } });
+    const place = n => ({ workspaceId: "w", tabId: "t" + n, paneId: "p" + n });
+    const child = (n, runtime, model, title, rest) => ({ id: as(n), runtime, model, title, status: "working", startedAt: make.at + 4000, promptAt: make.at + 4000, canStop: rest?.status === undefined, place: place(n), ...rest });
+    window.engine.children = [
+      child(1, "codex", "gpt-5.5", "Review the session cache", { activity: "Running npm test -- router" }),
+      child(2, "grok", "grok-code-fast", "Look for the same race elsewhere", { activity: "Reading src/server/pool.ts" }),
+      child(3, "antigravity", null, "Check the public docs", { activity: "Searching the web" }),
+    ];
+    window.engine.set({ items: [make.user("Ask Codex, Grok and Antigravity to check the router with you"),
+      start(1, "codex", "Review the session cache"), start(2, "grok", "Look for the same race elsewhere"), start(3, "antigravity", "Check the public docs"),
+      make.say("All three are on it. Their answers will come here.")] });
+  },
+  "sessions-needs-you": ({ make }) => {
+    states.sessions({ make });
+    Object.assign(window.engine.children[1], { status: "needs_you", detail: "Permission for rm -rf dist", activity: undefined, canStop: false });
+  },
+  "sessions-done": ({ make }) => {
+    states.sessions({ make });
+    const [codex] = window.engine.children;
+    window.engine.children = [{ ...codex, status: "finished", activity: undefined, canStop: false, endedAt: make.at + 71_000, answer: "The cache is safe now. One gap is left:\n\n- `session.attach` still writes **twice** when both tabs time out together.\n\nI would guard it with the pending set you added." }];
+    window.engine.chat.items = [make.user("Ask Codex to review the router change"), window.engine.chat.items[1], make.say("Codex agrees with the change and found one more gap.")];
+    window.click = [/Worked for/, /^Review the session cache/];
+  },
+  "sessions-delegate": ({ make }) => { states.conversation({ make, DIFF: "", ANSWER: "Done." }); window.click = [/^Delegate$/]; },
   "subagents-waiting": ({ make }) => {
     const titles = ["Dashboard share button", "Share link API", "Share link tests", "Share link docs"];
     window.engine.set({ state: "working", turnId: "t1", items: [make.user("Add expiring share links to drafts with 4 subagents"), ...titles.map(title => make.tool("subagent", title, undefined, { status: "running" })), make.say("Okay, four agents are on it.")] });

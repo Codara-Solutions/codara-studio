@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { ChatInput, ChatOpenRequest, ChatQueued, ChatSnapshot } from "@shared/chat-engine";
+import type { ChatInput, ChatItem, ChatOpenRequest, ChatRequest, ChatQueued, ChatSnapshot } from "@shared/chat-engine";
 import { MarkdownWorkspaceContext } from "../chat/Markdown";
+import { getAgentBoardSources } from "../agent-board/agentBoardSources";
 import { ChatClient, chatEngineApi, type ChatView } from "./chatClient";
 import { ChatRows, type ChatActions } from "./chatContext";
 import { Composer, type ComposerHandle } from "./Composer";
@@ -10,6 +11,7 @@ import {
 import { Icon, Spinner } from "./icons";
 import { inTimeline, RequestPanel, requestTitle } from "./Requests";
 import { PendingMessage, QueuedImages, TaskList, Time, type TodoItem } from "./rows";
+import { createSessionRows, useChatChildren } from "./sessions";
 import { Timeline } from "./Timeline";
 import { createTimeline, type Turn, type UserItem } from "./turns";
 import { useStickToBottom } from "./useStickToBottom";
@@ -126,6 +128,23 @@ function activeTasks(turns: Turn[]): TodoItem | null {
   return null;
 }
 
+const NOBODY: ReadonlySet<string> = new Set();
+
+/** The subagents behind the open requests: the row that asks sits below them. */
+function askingAgents(items: ChatItem[], requests: ChatRequest[]): ReadonlySet<string> {
+  const from = requests.flatMap(request => request.itemId ?? []);
+  if (!from.length) return NOBODY;
+  const byId = new Map(items.map(item => [item.id, item]));
+  const found = new Set<string>();
+  for (const id of from) {
+    const own = byId.get(id);
+    // Antigravity and Codex can name the subagent itself as the one that asks.
+    if (own?.type === "tool" && own.kind === "subagent") found.add(id);
+    for (let up = own?.parentId; up && !found.has(up); up = byId.get(up)?.parentId) found.add(up);
+  }
+  return found.size ? found : NOBODY;
+}
+
 export default function EngineChat(props: EngineChatProps) {
   const { chatId, opening, visible, active, draftKey, onForked } = props;
   const label = LABEL[opening.runtime];
@@ -187,10 +206,16 @@ export default function EngineChat(props: EngineChatProps) {
     return () => clearTimeout(timer);
   }, [stopping]);
 
+  const { paneId } = opening;
+  const sessionId = snapshot?.nativeSessionId ?? null;
+  const parent = useMemo(() => paneId ? { paneId, runtime: opening.runtime, sessionId } : null, [paneId, opening.runtime, sessionId]);
+  const { children, refresh } = useChatChildren(parent, visible, working);
+  const [join] = useState(createSessionRows);
+  const items = useMemo(() => join(snapshot?.items ?? [], children), [join, snapshot?.items, children]);
   const [derive] = useState(createTimeline);
   const turns = useMemo(() => derive({
-    items: snapshot?.items ?? [], active: working && !!snapshot?.turnId, turns: snapshot?.turns,
-  }), [derive, snapshot?.items, snapshot?.turnId, snapshot?.turns, working]);
+    items, active: working && !!snapshot?.turnId, turns: snapshot?.turns,
+  }), [derive, items, snapshot?.turnId, snapshot?.turns, working]);
   const { away, unseen, jump } = useStickToBottom(scroller, content, visible, snapshot?.items);
 
   useEffect(() => {
@@ -225,7 +250,6 @@ export default function EngineChat(props: EngineChatProps) {
     setStopping(true);
     void client.run((api, id) => api.stop(id)).then(result => { if (!result) setStopping(false); });
   }, [client]);
-  const stopBackground = useCallback((itemIds: string[]) => client.run((api, id) => api.stopBackground(id, itemIds)), [client]);
   const compact = useCallback(() => { void client.run((api, id) => api.compact(id)); }, [client]);
   const configure = useCallback((next: Parameters<ChatClient["configure"]>[0]) => {
     setError(null);
@@ -271,15 +295,29 @@ export default function EngineChat(props: EngineChatProps) {
     fork: itemId => {
       void client.run((api, id) => api.fork(id, itemId)).then(result => { if (result) latest.current.onForked?.(result.value.nativeSessionId); });
     },
-  }), [client, draftKey, intoComposer, send]);
+    stopAgents: async agents => {
+      const own = agents.filter(item => !item.session);
+      const refusals = await Promise.all(agents.flatMap(({ session }) =>
+        session && parent ? [window.spark.chatStudio.stopChild(parent, session.id).catch(() => "Studio could not stop this agent. Check its tab.")] : []));
+      if (own.length) await client.run((api, id) => api.stopBackground(id, own.map(item => item.id)));
+      const refusal = refusals.find(Boolean);
+      if (refusal) setError(refusal);
+      refresh();
+    },
+    openSession: ({ session }) => {
+      if (session?.place) getAgentBoardSources().navigate?.({ type: "terminal", ...session.place });
+    },
+  }), [client, draftKey, intoComposer, parent, refresh, send]);
 
   const id = snapshot?.id ?? "";
   const canRewind = !!snapshot?.capabilities.rewind;
   const canFork = !!snapshot?.capabilities.fork && !!onForked;
+  const canStopBackground = !!snapshot?.capabilities.stopBackground;
   const settled = state === "idle";
+  const asking = useMemo(() => askingAgents(snapshot?.items ?? [], snapshot?.requests ?? []), [snapshot?.items, snapshot?.requests]);
   const rows = useMemo(() => ({
-    chatId: id, runtime: opening.runtime, label, cwd: opening.cwd, canRewind, canFork, settled, actions,
-  }), [id, opening.runtime, label, opening.cwd, canRewind, canFork, settled, actions]);
+    chatId: id, runtime: opening.runtime, label, cwd: opening.cwd, canRewind, canFork, settled, canStopBackground, asking, actions,
+  }), [id, opening.runtime, label, opening.cwd, canRewind, canFork, settled, canStopBackground, asking, actions]);
 
   const takeQueued = async (queuedId: string, then: (input: ChatInput) => void) => {
     const result = await client.run((api, chat) => api.unqueue(chat, queuedId));
@@ -312,6 +350,8 @@ export default function EngineChat(props: EngineChatProps) {
 
   const wasWorking = useRef(false);
   const [announcement, setAnnouncement] = useState("");
+  const needing = children?.find(child => child.status === "needs_you")?.title;
+  useEffect(() => { if (needing) setAnnouncement(`${needing} needs you`); }, [needing]);
   useEffect(() => {
     if (request) setAnnouncement(`${label} is waiting for you: ${requestTitle(request)}`);
     else if (working) setAnnouncement(`${label} is working`);
@@ -348,7 +388,7 @@ export default function EngineChat(props: EngineChatProps) {
                 : <h2 title={opening.cwd}>What should we work on in {opening.cwd.split(/[\\/]/).filter(Boolean).pop() ?? opening.cwd}?</h2>}
             </div>}
             <Timeline turns={turns} earlier={!!snapshot?.earlier} loadEarlier={() => client.loadEarlier()} scroller={scroller}
-              state={state} stopping={stopping} stop={stop} stopBackground={snapshot?.capabilities.stopBackground ? stopBackground : undefined} tail={<>{pending.map(item => <PendingMessage key={item.clientId} item={item} label={label}
+              state={state} stopping={stopping} stop={stop} tail={<>{pending.map(item => <PendingMessage key={item.clientId} item={item} label={label}
                 dismiss={() => client.dismiss(item.clientId)} again={() => {
                   client.dismiss(item.clientId);
                   send(item.input);
@@ -377,7 +417,8 @@ export default function EngineChat(props: EngineChatProps) {
         {request && !inTimeline(request) && panel}
         <Composer ref={composer} draftKey={draftKey} cwd={opening.cwd} label={label} runtime={opening.runtime} history={history} decline={decline} snapshot={snapshot} settings={settings}
           working={working} stopping={stopping} compacting={compacting} visible={visible} paneControls={props.paneControls}
-          submit={submit} stop={stop} configure={configure} compact={compact} openInTerminal={props.onOpenInTerminal} report={setError} />
+          submit={submit} stop={stop} configure={configure} compact={compact} openInTerminal={props.onOpenInTerminal} report={setError}
+          delegate={parent && sessionId && !ended ? parent : null} delegated={refresh} />
       </div>
       {dragging && <div className="ce-drop" aria-hidden="true"><Icon name="attach" />Drop files to attach</div>}
       <p className="spark-sr-only" role="status" aria-live="polite">{announcement}</p>

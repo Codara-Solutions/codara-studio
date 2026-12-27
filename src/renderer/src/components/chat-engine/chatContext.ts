@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 import type { ChatEngineId, ChatEngineRuntime, ChatItem } from "@shared/chat-engine";
-import type { UserItem } from "./turns";
+import type { ToolItem, UserItem } from "./turns";
 
 export interface ChatActions {
   /** Text a card, a diff or a visual hands to the composer. */
@@ -13,6 +13,10 @@ export interface ChatActions {
   retry(item: ChatItem): void;
   rewind(item: UserItem): Promise<void>;
   fork(itemId: string): void;
+  /** Ends these agents, or says why one goes on. */
+  stopAgents(items: ToolItem[]): Promise<unknown>;
+  /** Shows the tab a child runs in. */
+  openSession(item: ToolItem): void;
 }
 
 export interface ChatRowContext {
@@ -24,6 +28,10 @@ export interface ChatRowContext {
   canFork: boolean;
   /** False while a turn runs: history cannot move under it. */
   settled: boolean;
+  /** Whether work that outlives its turn can be ended by itself. */
+  canStopBackground: boolean;
+  /** Subagents of this agent that wait for an answer here. */
+  asking: ReadonlySet<string>;
   actions: ChatActions;
 }
 

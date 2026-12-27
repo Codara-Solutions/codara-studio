@@ -16,7 +16,7 @@ globalThis.localStorage = {
 async function load() {
   const { outputFiles } = await esbuild.build({
     stdin: { resolveDir: path.join(root, "src/renderer/src/components/chat-engine"), loader: "ts", contents: `
-      export * from "./chatClient"; export * from "./turns"; export * from "./composerDraft";
+      export * from "./chatClient"; export * from "./turns"; export * from "./sessions"; export * from "./composerDraft";
       export * from "./commandMenu"; export * from "./formSchema"; export { nextPinned } from "./useStickToBottom";` },
     bundle: true, write: false, platform: "node", format: "cjs", alias: { "@shared": path.join(root, "src/shared") }, external: ["react"],
   });
@@ -236,6 +236,87 @@ async function main() {
   test("output keeps the 16 colours and drops the rest", () => {
     assert.deepEqual(lib.outputSpans("a\u001b[1;32mok\u001b[0m\u001b[38;5;31mx\u001b[2Ky\u001b[91mz").map(span => [span.text, span.color, !!span.bold]),
       [["a", undefined, false], ["ok", "green", true], ["xy", undefined, false], ["z", "red", false]]);
+  });
+
+  const AS = n => `as-00000000-0000-4000-8000-00000000000${n}`;
+  const child = (n, rest = {}) => ({ id: AS(n), runtime: "codex", model: "gpt-5.5", title: "Task " + n, status: "working", startedAt: 10 + n, promptAt: 10 + n, canStop: true, ...rest });
+  const call = (id, name, args, rest = {}) => ({ id, type: "tool", kind: "mcp", turnId: "t", at: 10, title: "codara_session_" + name, detail: "codara-studio", status: "running",
+    mcp: { server: "codara-studio", tool: "codara_session_" + name, arguments: args }, ...rest });
+  const says = value => ({ status: "done", output: JSON.stringify(value) });
+  const shown = item => [item.kind, item.title, item.status, item.agent?.runtime, item.output];
+
+  test("a session started with another agent is a subagent row that follows the child", () => {
+    const join = lib.createSessionRows();
+    const start = call("c", "start", { runtime: "codex", brief: "Task 1\nDo it", userRequestedHarness: true });
+    let [row] = join([start], []);
+    assert.deepEqual(shown(row), ["subagent", "Task 1", "running", "codex", undefined], "its tab is still opening");
+    [row] = join([start], [child(1)]);
+    assert.deepEqual([row.session.id, row.agent, row.status], [AS(1), { runtime: "codex", model: "gpt-5.5" }, "running"]);
+    // The call is over, the child is not.
+    const begun = { ...start, ...says({ id: AS(1), status: "starting", title: "Task 1", runtime: "codex" }) };
+    const working = child(1, { activity: "Running npm test" });
+    const items = [begun, said("a", "Started")];
+    const first = join(items, [working]);
+    assert.deepEqual([first[0].status, first[0].detail, first[0].output, first[0].endedAt], ["running", "Running npm test", undefined, undefined]);
+    assert.equal(first[1], items[1]);
+    assert.equal(join([...items], [working])[0], first[0], "nothing moved, so nothing renders");
+    [row] = join(items, [child(1, { status: "needs_you", detail: "Permission for rm", canStop: false })]);
+    assert.deepEqual([row.status, row.detail, row.session.status], ["running", "Permission for rm", "needs_you"]);
+    [row] = join(items, [child(1, { status: "finished", answer: "All good", endedAt: 90 })]);
+    assert.deepEqual([...shown(row), row.endedAt], ["subagent", "Task 1", "done", "codex", "All good", 90]);
+    [row] = join(items, [child(1, { status: "failed", detail: "The model refused" })]);
+    assert.deepEqual([row.status, row.detail], ["error", "The model refused"]);
+    [row] = join(items, [child(1, { status: "closed", detail: "Left its tab" })]);
+    assert.equal(row.status, "stopped");
+  });
+
+  test("parallel children each find their own call, also before it answers", () => {
+    const join = lib.createSessionRows();
+    const run = (id, n, rest) => call(id, "run", { runtime: n === 3 ? "grok" : "codex", title: "Task " + n, brief: "x" }, rest);
+    const children = [child(1), child(2), child(3, { runtime: "grok" })];
+    assert.deepEqual(join([run("a", 2), run("b", 1), run("c", 3)], children).map(row => row.session.id), [AS(2), AS(1), AS(3)]);
+    // Equal titles: the one that answered is known by its id, the other gets what is left.
+    const twins = [child(1, { title: "Same" }), child(2, { title: "Same" })];
+    const same = id => call(id, "run", { runtime: "codex", title: "Same", brief: "x" });
+    const rows = join([same("a"), { ...same("b"), ...says({ id: AS(1), status: "finished" }) }], twins);
+    assert.deepEqual(rows.map(row => row.session.id), [AS(2), AS(1)]);
+  });
+
+  test("a refused start and a forgotten session say what is known", () => {
+    const join = lib.createSessionRows();
+    const refused = call("r", "start", { runtime: "codex", brief: "Task" }, { status: "error", output: "Switching from claude to codex requires userRequestedHarness=true." });
+    assert.deepEqual(shown(join([refused], [])[0]), ["subagent", "Task", "error", "codex", refused.output]);
+    const declined = call("d", "start", { runtime: "codex", brief: "Task" }, { status: "declined" });
+    assert.equal(join([declined], [])[0].status, "declined");
+    const old = call("o", "run", { runtime: "codex", brief: "Task" }, says({ id: AS(7), status: "finished", finalMessage: "42" }));
+    assert.deepEqual(shown(join([old], [])[0]), ["subagent", "Task", "done", "codex", "42"]);
+    assert.equal(join([old], null)[0], old, "Studio has not answered yet");
+    const lost = call("l", "start", { runtime: "codex", brief: "Task" }, says({ id: AS(8), status: "starting" }));
+    assert.equal(join([lost], [])[0].status, "stopped", "nothing may spin for a session nobody knows");
+    // Codex keeps the result apart, and an agent may send its arguments as text.
+    const other = call("x", "run", "{\"runtime\":\"grok\",\"brief\":\"T\"}", { status: "done" });
+    other.mcp.result = { content: [{ type: "text", text: JSON.stringify({ id: AS(9), status: "failed", finalMessage: null }) }] };
+    assert.deepEqual(shown(join([other], [])[0]).slice(0, 4), ["subagent", "T", "error", "grok"]);
+  });
+
+  test("follow-ups name the child, and a child the user started has its own row in time", () => {
+    const join = lib.createSessionRows();
+    const start = call("c", "start", { runtime: "codex", brief: "Task 1" }, says({ id: AS(1) }));
+    const wait = call("w", "wait", { ids: [AS(1), AS(2)] }, { at: 20 });
+    const items = [asked("u", { at: 5 }), start, wait, asked("v", { at: 50 }), said("a", "Hi", { at: 60 })];
+    const rows = join(items, [child(1), child(2, { startedAt: 55 })]);
+    assert.deepEqual(rows.map(row => row.id), ["u", "c", "w", "v", "session:" + AS(2), "a"]);
+    assert.deepEqual([rows[2].kind, rows[2].title], ["mcp", "Wait for Task 1, Task 2"]);
+    assert.equal(rows[4].agent.runtime, "codex");
+    // One from before what is loaded waits for its place in the history.
+    assert.equal(join([asked("u", { at: 9_000_000 })], [child(1)]).length, 1);
+    const plain = [asked("u"), tool("x")];
+    assert.equal(join(plain, []), plain);
+  });
+
+  test("a waiting line says when a subagent needs the user", () => {
+    assert.equal(lib.waitingLabel([tool("a", "subagent"), tool("b", "subagent")], 1), "A subagent needs you");
+    assert.equal(lib.waitingLabel([tool("a", "subagent"), tool("b", "subagent")], 2), "2 subagents need you");
   });
 
   test("only subagents left to wait for", () => {

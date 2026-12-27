@@ -1,7 +1,7 @@
 import type { ChatCommand, ChatSnapshot } from "@shared/chat-engine";
 import { fileMention, fileSuggestions } from "../Terminal/paneChatMentions";
 
-export type StudioAction = "model" | "permissions" | "fast" | "compact" | "terminal";
+export type StudioAction = "model" | "permissions" | "fast" | "compact" | "delegate" | "terminal";
 
 export type MenuItem =
   | { id: string; type: "file"; label: string; detail: string; path: string }
@@ -49,6 +49,7 @@ export function menuItems(trigger: Trigger, context: {
   snapshot: ChatSnapshot | null;
   cwd: string;
   files: readonly { path: string }[] | null;
+  delegate?: boolean;
 }): MenuItem[] {
   if (trigger.kind === "file") {
     return fileSuggestions(context.cwd, context.files ?? [], trigger.query).map(file => ({
@@ -66,6 +67,7 @@ export function menuItems(trigger: Trigger, context: {
     add(capabilities.permissionModes.length > 1, "permissions", "permissions", "Choose what the agent may do without asking");
     add(capabilities.fastMode, "fast", "fast", "Turn fast mode on or off");
     add(capabilities.compact, "compact", "compact", "Summarize earlier messages to free context");
+    add(!!context.delegate, "delegate", "delegate", "Give a task to another agent");
     add(true, "terminal", "terminal", "Continue this session in Terminal");
   }
   const taken = new Set(items.map(item => item.label));

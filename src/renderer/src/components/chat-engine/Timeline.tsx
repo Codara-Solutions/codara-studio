@@ -54,7 +54,7 @@ const TurnView = React.memo(function TurnView({ turn }: { turn: Turn }) {
   </section>;
 });
 
-export function Timeline({ turns, earlier, loadEarlier, scroller, state, stopping, stop, stopBackground, tail }: {
+export function Timeline({ turns, earlier, loadEarlier, scroller, state, stopping, stop, tail }: {
   turns: Turn[];
   earlier: boolean;
   loadEarlier(): Promise<void>;
@@ -62,8 +62,6 @@ export function Timeline({ turns, earlier, loadEarlier, scroller, state, stoppin
   state: ChatEngineState;
   stopping: boolean;
   stop(): void;
-  /** Absent when this agent cannot end work that outlives its turn. */
-  stopBackground?(itemIds: string[]): Promise<unknown>;
   tail: ReactNode;
 }) {
   const [mounted, setMounted] = useState(MOUNTED_TURNS);
@@ -96,13 +94,16 @@ export function Timeline({ turns, earlier, loadEarlier, scroller, state, stoppin
 
   const newest = turns[turns.length - 1];
   const live = newest?.active && state !== "waiting" ? newest : null;
+  const { canStopBackground, actions } = useChatRows();
   const agents = live || state === "idle" ? waitingOn(turns, !!live) : [];
+  const stoppable = agents.filter(agent => agent.session ? agent.session.canStop : canStopBackground);
   return <>
     {(first > 0 || earlier) && <button type="button" className="ce-earlier" disabled={loading} onClick={() => void showEarlier()}>
       <span>{loading && <Spinner size={12} />}{loading ? "Loading earlier turns…" : "Load earlier turns"}</span>
     </button>}
     {shown.map(turn => <TurnView key={turn.key} turn={turn} />)}
-    {agents.length > 0 ? <WaitingLine agents={agents} stopping={!!live && stopping} stop={live ? stop : stopBackground && (() => stopBackground(agents.map(agent => agent.id)))} />
+    {agents.length > 0 ? <WaitingLine agents={agents} stopping={!!live && stopping} stop={live ? stop
+      : stoppable.length > 0 ? () => actions.stopAgents(stoppable) : undefined} />
       : live && (stopping || !showsActivity(live)) && <div className="ce-row ce-live">
         <span className="ce-row-icon"><Icon name={stopping ? "stopped" : "thought"} /></span><span className="ce-shine">{stopping ? "Stopping…" : "Thinking"}</span>
       </div>}

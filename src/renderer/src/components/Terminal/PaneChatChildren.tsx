@@ -2,13 +2,8 @@ import { memo, useEffect, useRef, useState } from "react";
 import "./pane-chat-children.css";
 import type { PaneChatChild, PaneChatTarget } from "@shared/pane-chat";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
-import { AGENT_SESSION_BRIEF_MAX_CHARS, AGENT_SESSION_RUNTIMES } from "@shared/agent-sessions";
-import { harnessEfforts } from "@shared/automation-harness";
-import { EFFORT_LABELS } from "@shared/chat-models";
-import type { AgentEffortLevel } from "@shared/types";
-import { DelegateModelPicker, useDelegateModels } from "./DelegateModelPicker";
+import { DelegateForm } from "./DelegateForm";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
-import { useInstalledAgentTools } from "../agent-cli-updates/useInstalledAgentTools";
 import SessionAgentMark from "../session-search/SessionAgentMark";
 
 const labels: Record<PaneChatChild["status"], string> = {
@@ -50,85 +45,6 @@ function NativeReply({ target, id }: { target: PaneChatTarget; id: string }) {
   if (!lines) return <p>Reading recent replies…</p>;
   if (!lines.length) return <p>No recent reply available.</p>;
   return <div className="agent-replies">{lines.map((text, index) => <p key={index}>{text}</p>)}</div>;
-}
-
-function Delegate({ target, onEdit, close }: { target: PaneChatTarget; onEdit(): void; close(): void }) {
-  const [runtime, setRuntime] = useState(target.runtime);
-  const installed = useInstalledAgentTools(true);
-  const [model, setModel] = useState("");
-  const [effort, setEffort] = useState<AgentEffortLevel | "">("");
-  const catalog = useDelegateModels(runtime);
-  const selected = catalog.models.find(row => row.id === (model || catalog.defaultModel));
-  const needsCatalog = runtime === "pi" || runtime === "omp";
-  const efforts = selected?.efforts ?? (needsCatalog ? [] : harnessEfforts(runtime));
-  const defaultEffort = catalog.defaultEffort && efforts.includes(catalog.defaultEffort) ? catalog.defaultEffort : "";
-  const unavailable = needsCatalog && !!model && !selected;
-  const [brief, setBrief] = useState("");
-  const [identity, setIdentity] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    let active = true;
-    void window.spark.paneChat.delegateIdentity(target).catch(() => null).then(id => {
-      if (!active) return;
-      if (id) setIdentity(id);
-      else setError("Studio couldn’t verify this conversation. Check Terminal and reopen Delegate.");
-    });
-    return () => { active = false; };
-  }, [target.paneId, target.runtime, target.sessionId]);
-  const ready = !!identity && !!brief.trim() && !busy && !unavailable;
-  async function launch() {
-    if (!ready || !identity) return;
-    setBusy(true);
-    setError("");
-    const refusal = await window.spark.paneChat.delegate({
-      target, identity, runtime, model: model || undefined, brief,
-      effort: effort && efforts.includes(effort) ? effort : undefined,
-    }).catch(() => "Check the open tabs before trying again.");
-    setBusy(false);
-    if (refusal) setError(refusal);
-    else close();
-  }
-  return <li className="delegate-form" onChange={onEdit}>
-    <div>
-      <label>Agent
-        <select value={runtime} onChange={event => {
-          setRuntime(event.target.value as typeof runtime);
-          setModel("");
-          setEffort("");
-        }} disabled={busy}>
-          {AGENT_SESSION_RUNTIMES.filter(id => id !== "omp" || id === target.runtime || installed?.includes(id)).map(id => <option value={id} key={id}>{SESSION_SEARCH_AGENT_LABEL[id]}</option>)}
-        </select>
-      </label>
-      <label>Model
-        <DelegateModelPicker key={catalog.pinned ? "pinned" : runtime} runtime={runtime} model={model} selected={selected}
-          defaultModel={catalog.defaultModel}
-          models={catalog.models} disabled={busy || (catalog.pinned && !model)}
-          onSelect={id => { onEdit(); setModel(id); setEffort(""); }} />
-      </label>
-      {(catalog.status || unavailable) && <p role="status">
-        {catalog.status || "Model unavailable. Choose another model or reset it."}
-        {catalog.refresh && <button type="button" onClick={catalog.refresh}>Retry</button>}
-      </p>}
-      {!!efforts.length && <label>Effort
-        <select value={effort && efforts.includes(effort) ? effort : defaultEffort}
-          onChange={event => setEffort(event.target.value === defaultEffort ? "" : event.target.value as typeof effort)} disabled={busy}>
-          {!defaultEffort && <option value="">Choose effort</option>}
-          {efforts.map(level => <option key={level} value={level}>{EFFORT_LABELS[level]}</option>)}
-        </select>
-      </label>}
-      <textarea autoFocus aria-label="Task for the agent" placeholder="What should this agent do?" value={brief} rows={3}
-        maxLength={AGENT_SESSION_BRIEF_MAX_CHARS} onChange={event => setBrief(event.target.value)} disabled={busy} />
-      <p>Opens a tab in this workspace. Results go to the {SESSION_SEARCH_AGENT_LABEL[target.runtime]} parent’s inbox.</p>
-      {error && <p role="alert">{error}</p>}
-      <footer>
-        <button type="button" onClick={close} disabled={busy}>Cancel</button>
-        <button type="button" disabled={!ready} onClick={launch}>
-          {busy ? "Starting…" : "Start " + SESSION_SEARCH_AGENT_LABEL[runtime]}
-        </button>
-      </footer>
-    </div>
-  </li>;
 }
 
 function PaneChatChildren({ paneId, sessionId, runtime, chat }: PaneChatTarget & { chat?: boolean }) {
@@ -229,7 +145,7 @@ function PaneChatChildren({ paneId, sessionId, runtime, chat }: PaneChatTarget &
             <button type="button" onClick={() => setMenu("delegate")}>Delegate</button></>}
         </li>
         {!delegating && (active > 0 || waiting > 0) && <li>Active subagents keep this session awake.</li>}
-        {delegating && <Delegate target={{ paneId, sessionId, runtime }} onEdit={() => setMenu("delegate")} close={() => {
+        {delegating && <DelegateForm target={{ paneId, sessionId, runtime }} onEdit={() => setMenu("delegate")} close={() => {
           if (ref.current) ref.current.open = false;
         }} />}
         {!!recent.length && <li>
