@@ -1391,6 +1391,16 @@ function BrowserSettings() {
       ) : null}
 
       {hydrated ? (
+        <SettingsSection title="Visuals in Chat">
+          <ToggleRow
+            title="Let visuals load from the internet"
+            desc="Pages and MCP Apps that agents show in Chat may load scripts, images and data from public addresses. They never reach this computer, your network or your logins. Applies to open visuals right away."
+            {...bindToggle("chatVisualsNetwork", preferences, setPreference)}
+          />
+        </SettingsSection>
+      ) : null}
+
+      {hydrated ? (
         <SettingsSection title="Idle tabs">
           <SettingRow
             title="Free memory from idle browser tabs"

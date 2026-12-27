@@ -99,6 +99,8 @@ const TERMINAL_STUDIO_TOOLS = [
   ...TERMINAL_TOOLS,
   "codara_notify_user",
   "codara_present",
+  "codara_html_preview",
+  "codara_html_render",
   ...(hasWorkspaceTool ? ["codara_workspace"] : []),
   "codara_workspace_status",
   ...TASK_TOOLS,
@@ -156,7 +158,8 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // The local interactive roster includes the in-pane comparison schema.
 // Task priority, progress, report, assignment and revision checks add 600 to studio and execute.
 // One-shot sessions, owner controls, model hints and verbose fields add 2,600 to studio and execute.
-const LIST_BUDGET = { studio: 45_750, run: 39_000, worker: 35_000, execute: 108_150, automation: 69_000 };
+// The two HTML visual tools add 2,250 to studio, 1,650 of it beyond the room codara_present left: their page and theme rules are what makes a page fit the chat.
+const LIST_BUDGET = { studio: 47_400, run: 39_000, worker: 35_000, execute: 108_150, automation: 69_000 };
 const EXECUTE_TOOLS = [
   "codara_spawn_terminals",
   "codara_spawn_workers",
@@ -1268,6 +1271,11 @@ function sortedEqual(actual, expected, label) {
     assert.strictEqual(received.at(-1).method, "agent.notify");
     assert.strictEqual(received.at(-1).params.callerPaneId, "pane-caller");
     assert.strictEqual(received.at(-1).params.kind, "done");
+    for (const [tool, rpc] of [["codara_html_preview", "html.preview"], ["codara_html_render", "html.render"]]) {
+      await terminalAgentBridge.callToolByName(tool, { title: "Plan", html: "<p>x</p>", callerPid: 1, callerPaneId: "other", workspaceId: "elsewhere" });
+      const { method, params } = received.at(-1);
+      assert.deepEqual([method, params.callerPaneId, params.callerPid, params.workspaceId], [rpc, "pane-caller", process.pid, undefined]);
+    }
     await terminalAgentBridge.callToolByName("codara_present", {
       title: "Time", columns: ["Build"], rows: [{ label: "Local", values: [5] }],
       callerPid: 1, callerPaneId: "other", workspaceId: "elsewhere",
