@@ -107,6 +107,10 @@ import { flushSync } from "react-dom";
 import { pathIsInside, tabFilePaths } from "./tabs/tabsShowingPath";
 import { deliverablePanes } from "./routing/agent-destinations";
 import { forgetTerminalSessionMemory } from "./components/Terminal/useTerminalSession";
+import { closeEngineChat, engineChatPanes } from "./lib/engineChatPanes";
+import { setStructuredChat, structuredChatOn, structuredChatPreference } from "./lib/structuredChat";
+import { useEngineChatPanes } from "./lib/useEngineChatPanes";
+import { engineChatLaunch, mayOpenInChat, showsEngineChat } from "./tabs/engineChatLeaf";
 import {
   alternateScreenPanesRevision,
   isTerminalPaneInAlternateScreen,
@@ -430,7 +434,9 @@ function countTerminalPanes(node: PaneNode): number {
 function disposeTerminalPanesInTabs(tabs: Tab[]): void {
   const paneIds = new Set<string>();
   for (const tab of tabs) {
-    if (tab.kind === "terminal") collectTerminalPaneIds(tab.root, paneIds);
+    if (tab.kind !== "terminal") continue;
+    collectTerminalPaneIds(tab.root, paneIds);
+    for (const leaf of collectLeaves(tab.root)) if (leaf.engineChat) closeEngineChat(leaf.paneId);
   }
   for (const paneId of paneIds) {
     void window.spark.pty.dispose(paneId).catch(() => undefined);
@@ -866,6 +872,24 @@ export default function App() {
     markPaneAsleep,
     setPaneAgentSession: tabs.setPaneAgentSession,
   });
+
+  const structuredChat = structuredChatPreference(preferences);
+  useEffect(() => setStructuredChat(structuredChat), [structuredChat]);
+  useEngineChatPanes({
+    workspaceId: tabs.tabsWorkspaceId,
+    tabs: tabs.tabs,
+    inactive: tabs.inactiveWorkspaceLayouts,
+    updateTerminalLeaf: tabs.updateTerminalLeaf,
+  });
+  const openForkedChat = useCallback((leaf: TerminalLeaf, nativeSessionId: string) => {
+    const chat = leaf.engineChat;
+    if (!chat) return;
+    tabsRef.current.newTerminalTab(chat.cwd, undefined, {
+      engineChat: { ...chat, nativeSessionId },
+      color: workerTabBrandColor(chat.runtime),
+      title: AGENT_CLI_LABELS[chat.runtime],
+    });
+  }, []);
 
   // One shared git status/log poll per active workspace — feeds the Source
   // Control panel, the explorer's changed-file decorations, and the diff
@@ -2770,6 +2794,7 @@ export default function App() {
         confirmedAgentExitAtRef.current.set(payload.paneId, Date.now());
       }
     }
+    const leafInAnyWorkspace = activeLeaf ?? t.findTerminalPaneInInactiveWorkspaces(payload.paneId)?.leaf;
     const sessionRuntime = activeLeaf?.agentSession?.active
       ? activeLeaf.agentSession.runtime
       : null;
@@ -2783,6 +2808,8 @@ export default function App() {
       payload.tabId,
       payload.paneId,
       (existing) => {
+        // A late report about the terminal this session left.
+        if (leafInAnyWorkspace && showsEngineChat(leafInAnyWorkspace)) return existing;
         if (!existing) {
           if (!canRehydrateManualWorker || !sessionRuntime) return existing;
           return {
@@ -2884,7 +2911,8 @@ export default function App() {
             // writer; teardown via alt-screen exit still clears it). This is a rare
             // path and the bogus-alert fix is worth it; if it ever needs alerts,
             // clear leaf.worker on detach so the pane reads as a plain terminal.
-            excluded: workersTab || leaf.worker?.source === "spark",
+            // An engine chat has no terminal to watch.
+            excluded: workersTab || leaf.worker?.source === "spark" || showsEngineChat(leaf),
             runtimeHint:
               leaf.agentSession?.active === true
                 ? leaf.agentSession.runtime
@@ -4870,6 +4898,7 @@ export default function App() {
       const isUnusedPane =
         activeLeaf !== null &&
         !activeLeaf.worker &&
+        !activeLeaf.engineChat &&
         !activeLeaf.autorun &&
         !paneRuntime?.userInputAt &&
         !paneRuntime?.altScreenActive &&
@@ -4882,6 +4911,18 @@ export default function App() {
         // the pointer after the CLI starts.
         const injectCwd = options?.cwd ?? currentCwd;
         const injectSession = makeSession(injectCwd);
+        const inChat = launchRuntime && launchView(injectCwd) === "chat" ? engineChatLaunch({
+          ...activeLeaf,
+          cwd: injectCwd,
+          autorun: launchCommand,
+          agentView: "chat",
+          agentSession: injectSession,
+          worker: createManualAgentLaunchWorker(launchRuntime, target.activePaneId),
+        }).engineChat : null;
+        if (inChat) {
+          void engineChatPanes()?.startInPane(target.activePaneId, inChat);
+          return;
+        }
         if (launchRuntime) {
           tabs.setLeafWorker(
             target.id,
@@ -5024,7 +5065,9 @@ export default function App() {
   const visitOpenSession = useCallback((runtime: string, id: string) => {
     const pane = findOpenSessionPane(jumpSourcesRef.current().layouts, runtime, id);
     if (!pane) return false;
-    tabsRef.current.setPaneAgentView(pane.paneId, launchView());
+    // With structured Chat, moving a session to the other view closes it on
+    // this side: only the pane's own button does that.
+    if (!structuredChatOn()) tabsRef.current.setPaneAgentView(pane.paneId, launchView());
     workspaceJumpRef.current.jumpTo(pane);
     return true;
   }, []);
@@ -6091,9 +6134,14 @@ export default function App() {
       "composer.focus": () => {
         const tab = tabs.activeTab;
         const leaf = tab?.kind === "terminal" ? findLeafByPaneId(tab.root, tab.activePaneId) : null;
-        if (leaf && !isRemotePath(leaf.cwd) && !leaf.hibernation && visibleWorkerChip(leaf.worker)?.source === "manual") {
+        const focusChat = () =>
+          document.querySelector<HTMLElement>(`[data-terminal-pane-id="${CSS.escape(leaf!.paneId)}"] [data-pane-chat-composer]`)?.focus();
+        if (leaf?.engineChat) focusChat();
+        else if (leaf && mayOpenInChat(leaf) && visibleWorkerChip(leaf.worker)?.source === "manual") {
+          void engineChatPanes()?.toChat(leaf.paneId);
+        } else if (leaf && !isRemotePath(leaf.cwd) && !leaf.hibernation && visibleWorkerChip(leaf.worker)?.source === "manual") {
           tabs.setPaneAgentView(leaf.paneId, "chat");
-          document.querySelector<HTMLElement>(`[data-terminal-pane-id="${CSS.escape(leaf.paneId)}"] [data-pane-chat-composer]`)?.focus();
+          focusChat();
         } else openLauncher();
       },
       "sidebar.toggleLeft": () => {
@@ -7142,6 +7190,7 @@ export default function App() {
                 onPaneActivity={handlePaneActivity}
                 onPaneUserInput={handlePaneUserInput}
                 onPaneScrollback={handlePaneScrollback}
+                onChatForked={openForkedChat}
                 onTerminalPaneAgentState={onTerminalPaneAgentState}
                 onTerminalPaneRuntimeState={onTerminalPaneRuntimeState}
                 onNewTerminalTab={handleNewTerminalTab}
@@ -7782,6 +7831,7 @@ interface WorkspaceProps {
   onPaneActivity: (tabId: string, paneId: string) => void;
   onPaneUserInput: (tabId: string, paneId: string) => void;
   onPaneScrollback: (tabId: string, paneId: string, scrollback: string) => void;
+  onChatForked: (leaf: TerminalLeaf, nativeSessionId: string) => void;
   onTerminalPaneAgentState: (
     tabId: string,
     paneId: string,
@@ -7841,6 +7891,7 @@ const Workspace = React.memo(function Workspace({
   onPaneActivity,
   onPaneUserInput,
   onPaneScrollback,
+  onChatForked,
   onTerminalPaneAgentState,
   onTerminalPaneRuntimeState,
   onNewTerminalTab,
@@ -8449,6 +8500,7 @@ const Workspace = React.memo(function Workspace({
                 onPaneWakeFailed={handlePaneWakeFailed}
                 onPaneSessionAdopt={tabs.setPaneAgentSession}
                 onPaneAgentView={tabs.setPaneAgentView}
+                onChatForked={onChatForked}
                 onBackToRuns={isActive ? handleBackToRuns : noopTerminalCb}
               />
             </div>

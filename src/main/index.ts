@@ -2395,6 +2395,8 @@ app.on("before-quit", (event) => {
       tray?.destroy();
       tray = null;
       await flushAllStores();
+      // After the stores: a slow quit must not lose them to the hard exit.
+      await pty.waitForPtyExits();
       // Studio's part of the quit ends here, on disk before the window closes;
       // what follows is the window close and Chromium's own shutdown, which a
       // loaded macOS can hold for a minute (#170). The e2e exit test waits on

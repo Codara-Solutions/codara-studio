@@ -45,6 +45,7 @@ import type {
   TerminalLeaf,
   TerminalLeafOrigin,
   TerminalLeafWorker,
+  TerminalLeafEngineChat,
   TerminalLeafHibernation,
   TerminalLeafRestoreAsleep,
   TerminalSplit,
@@ -54,6 +55,8 @@ import type {
 } from "./types";
 import { isRunOwnedTab } from "./types";
 import { createManualAgentLaunchWorker } from "./terminalAgentState";
+import { engineChatLaunch, leafInChat, savedEngineChat, showsEngineChat } from "./engineChatLeaf";
+import { closeEngineChat } from "../lib/engineChatPanes";
 import { openEditor, type OpenEditorOptions } from "./openEditor";
 import { moveTabInList } from "./tabReorder";
 import {
@@ -574,7 +577,7 @@ export function savedLayoutHoldsWork(workspaceId: string): boolean {
         collectLeaves(tab.root).some(
           (leaf) =>
             Boolean(leaf.content && leaf.content.type !== "terminal") ||
-            Boolean(leaf.worker || leaf.agentSession || leaf.autorun || leaf.agentOwner),
+            Boolean(leaf.worker || leaf.agentSession || leaf.engineChat || leaf.autorun || leaf.agentOwner),
         ),
     );
   } catch {
@@ -752,6 +755,18 @@ export function cleanupTransientTerminalState(node: PaneNode, rootCwd?: string):
       if (owner) node.agentOwner = owner;
       else delete node.agentOwner;
     }
+    const engineChat = savedEngineChat(node.engineChat);
+    if (engineChat) {
+      // Chat owns this session, whatever else the blob names: a pointer or a
+      // boot resume beside it would start a second owner.
+      node.engineChat = engineChat;
+      delete node.agentSession;
+      delete node.bootResume;
+      delete node.scrollback;
+      delete node.delegated;
+      return;
+    }
+    delete node.engineChat;
     const session = validatedTerminalAgentSession(node.agentSession);
     if (node.delegated !== true || !session) delete node.delegated;
     if (session) {
@@ -889,6 +904,15 @@ function stripTransientTerminalState(tabs: Tab[], persistAgentState: boolean): T
 // state.
 export function stripTransientPaneState(node: PaneNode, keepAgentState = false): PaneNode {
   if (node.kind === "leaf") {
+    // Kept whatever the resume preference says: a chat starts nothing until
+    // its pane is on screen. One caught between Chat and Terminal is saved as
+    // the chat, so only one side can come back.
+    const engineChat = savedEngineChat(node.engineChat);
+    if (engineChat) {
+      const { chatDraft: _chatDraft, ...saved } = leafInChat(node, engineChat);
+      delete saved.worker;
+      return saved;
+    }
     if (isRemotePath(node.cwd)) keepAgentState = false;
     const session = keepAgentState ? validatedTerminalAgentSession(node.agentSession) : null;
     // Process state is dirty when the preference says strip it, or when a
@@ -1083,7 +1107,7 @@ export async function healColdTerminalAgentSessions(
   lookup: (paneId: string) => Promise<SessionStartRecord | null>,
 ): Promise<PaneNode> {
   if (node.kind === "leaf") {
-    if (isRemotePath(node.cwd)) return node;
+    if (isRemotePath(node.cwd) || node.engineChat) return node;
     const start = await lookup(node.paneId).catch(() => null);
     const session = mergeSessionStart(node.agentSession, start);
     // A pane restored asleep keeps waiting for the user's Resume: the healed
@@ -1139,6 +1163,7 @@ function releaseTerminalPanePty(leaf: TerminalLeaf | null | undefined, paneId: s
     void window.spark.pty.detach(paneId).catch(() => undefined);
     return;
   }
+  if (leaf?.engineChat) closeEngineChat(paneId);
   void window.spark.pty.dispose(paneId).catch(() => undefined);
 }
 
@@ -1480,6 +1505,7 @@ export interface UseTabsApi {
       color?: string;
       manualAgentRuntime?: TerminalAgentSession["runtime"];
       chatDraft?: string;
+      engineChat?: TerminalLeafEngineChat;
     },
   ) => TabId;
   // Create a terminal tab owned by a bridge caller (agent-socket
@@ -1657,6 +1683,9 @@ export interface UseTabsApi {
   // the conversation its agy holds open.
   setPaneAgentSession: (paneId: string, session: TerminalAgentSession) => void;
   setPaneAgentView: (paneId: string, view: "terminal" | "chat") => void;
+  // A pane's whole leaf, wherever it is: a session moving between Chat and
+  // Terminal changes several fields that must never be seen half changed.
+  updateTerminalLeaf: (paneId: string, next: (leaf: TerminalLeaf) => TerminalLeaf) => void;
   // The pane's "Keep running" pin: agent hibernation never stops a pinned pane.
   setLeafKeepAwake: (tabId: TabId, paneId: string, keepAwake: boolean) => void;
   // Rename a leaf's paneId. The caller must dispose the old PTY when it is
@@ -2469,6 +2498,7 @@ export function useTabs(
         color?: string;
         manualAgentRuntime?: TerminalAgentSession["runtime"];
         chatDraft?: string;
+        engineChat?: TerminalLeafEngineChat;
       },
     ): TabId => {
       const id = makeId("term");
@@ -2493,12 +2523,13 @@ export function useTabs(
       if (root.worker && options?.nativeGrokProfileId) {
         root.worker.nativeGrokProfileId = options.nativeGrokProfileId;
       }
+      const launched = engineChatLaunch(root);
       setTabs((curr) => {
         const tab: TerminalTab = {
           id,
           kind: "terminal",
           title: options?.title?.trim() || "terminals",
-          root,
+          root: options?.engineChat ? leafInChat(root, options.engineChat) : launched,
           activePaneId: paneId,
           ...(options?.color ? { color: options.color } : {}),
         };
@@ -2980,7 +3011,7 @@ export function useTabs(
             direction,
             // Inherit cwd from the source pane so a split reflects the user's
             // current shell directory rather than dropping back to project root.
-            newLeaf,
+            engineChatLaunch(newLeaf),
           );
           // Splitting a zoomed pane unzooms (the other panes need to be
           // visible again so the new split is meaningful).
@@ -3589,18 +3620,17 @@ export function useTabs(
     [],
   );
 
-  const updatePaneLeaf = useCallback(
-    <K extends "hibernation" | "agentSession" | "agentView">(paneId: string, key: K, next: (leaf: TerminalLeaf) => TerminalLeaf[K]) => {
+  const updateTerminalLeaf = useCallback(
+    (paneId: string, next: (leaf: TerminalLeaf) => TerminalLeaf) => {
       const updateTabs = (currentTabs: Tab[]): Tab[] => {
         let changed = false;
         const nextTabs = currentTabs.map((tab) => {
           if (tab.kind !== "terminal") return tab;
           const leaf = findLeaf(tab.root, paneId);
           if (!leaf) return tab;
-          const value = next(leaf);
-          if ((leaf[key] ?? null) === (value ?? null)) return tab;
-          const root = setLeafField(tab.root, paneId, key, value);
-          if (root === tab.root) return tab;
+          const updated = next(leaf);
+          if (updated === leaf) return tab;
+          const root = replaceLeafNode(tab.root, paneId, updated);
           changed = true;
           return { ...tab, root };
         });
@@ -3628,6 +3658,18 @@ export function useTabs(
       }
     },
     [],
+  );
+
+  // What a pane's terminal reports late (its exit, a captured session) must
+  // not land on a pane whose session Chat owns now.
+  const updatePaneLeaf = useCallback(
+    <K extends "hibernation" | "agentSession" | "agentView">(paneId: string, key: K, next: (leaf: TerminalLeaf) => TerminalLeaf[K]) =>
+      updateTerminalLeaf(paneId, (leaf) => {
+        if (showsEngineChat(leaf)) return leaf;
+        const value = next(leaf);
+        return (leaf[key] ?? null) === (value ?? null) ? leaf : { ...leaf, [key]: value };
+      }),
+    [updateTerminalLeaf],
   );
 
   const updatePaneHibernation = useCallback(
@@ -3734,7 +3776,7 @@ export function useTabs(
           if (options?.worker !== undefined) newLeaf.worker = options.worker;
           if (options?.agentSession) newLeaf.agentSession = options.agentSession;
           if (options?.agentView === "chat") newLeaf.agentView = "chat";
-          const root = splitAtLeaf(t.root, target.paneId, target.direction, newLeaf);
+          const root = splitAtLeaf(t.root, target.paneId, target.direction, engineChatLaunch(newLeaf));
           return { ...t, root, activePaneId: paneId };
         }),
       );
@@ -4883,6 +4925,7 @@ export function useTabs(
       updatePaneHibernation,
       setPaneAgentSession,
       setPaneAgentView,
+      updateTerminalLeaf,
       setLeafKeepAwake,
       renameLeaf,
       addPaneInTab,

@@ -369,7 +369,7 @@ function finishedPanesWithoutKnownWork(): Map<string, AgentHibernationRequest["r
  * sleep. A pane that cannot be read (remote, a failed listing) is kept, and
  * so is one with an unread inbox: closing it drops notes already accepted.
  */
-export async function closableFinishedPanes(deps: AgentHibernationDeps = defaultDeps): Promise<string[]> {
+export async function closableFinishedPanes(deps: AgentHibernationDeps = agentHibernationDeps): Promise<string[]> {
   const candidates = [...finishedPanesWithoutKnownWork()].flatMap(([paneId, runtime]) => {
     const session = deps.session(paneId);
     return session && !session.remote && session.pid > 0 && !deps.inbox?.unread(paneId) ? [{ paneId, runtime, session }] : [];
@@ -396,7 +396,8 @@ export async function closableFinishedPanes(deps: AgentHibernationDeps = default
     .map(({ paneId }) => paneId);
 }
 
-const defaultDeps: AgentHibernationDeps = {
+/** Also what a pane's switch to Chat reads (chat-engine/handoff.ts). */
+export const agentHibernationDeps: AgentHibernationDeps = {
   now: () => Date.now(),
   policy: currentHibernationPolicy,
   session: (paneId) => pty.hibernationSessionInfo(paneId),
@@ -777,7 +778,7 @@ function noteVerdict(paneId: string, result: AgentHibernationResult, deps: Agent
 
 export async function hibernateAgentPane(
   input: unknown,
-  deps: AgentHibernationDeps = defaultDeps,
+  deps: AgentHibernationDeps = agentHibernationDeps,
 ): Promise<AgentHibernationResult> {
   const request = validRequest(input);
   if (!request) return { ok: false, reason: "bad-request" };
@@ -808,6 +809,25 @@ function runDecision(paneId: string, run: () => Promise<AgentHibernationResult>)
   });
   inFlight.set(paneId, running);
   return running;
+}
+
+/** Runs alone with the pane's other stops: a sleep already deciding settles first. */
+export async function withPaneStop<T>(paneId: string, run: () => Promise<T>): Promise<T> {
+  for (let running = inFlight.get(paneId); running; running = inFlight.get(paneId)) await running.catch(() => null);
+  let outcome!: Promise<T>;
+  const held = runDecision(paneId, async () => {
+    outcome = run();
+    await outcome.catch(() => null);
+    return { ok: false, reason: "in-flight" };
+  });
+  await held;
+  return outcome;
+}
+
+/** The pane's session moved to Chat: nothing sleeps there any more. */
+export function forgetSleepingPane(paneId: string): void {
+  const entry = sleeping.get(paneId);
+  if (entry) forget(paneId, entry);
 }
 
 /**
@@ -844,11 +864,11 @@ async function sleepNow(request: AgentHibernationRequest, deps: AgentHibernation
 
 // The census of one pane from a listing already taken. `classify` judges a
 // later listing with the same terminal holders and evidence.
-async function takePaneCensus(
+export async function takePaneCensus(
   processes: CensusProcess[],
   session: pty.HibernationSessionInfo,
   runtime: AgentHibernationRequest["runtime"],
-  deps: AgentHibernationDeps,
+  deps: Pick<AgentHibernationDeps, "terminalPids" | "terminalInputs" | "executables">,
 ): Promise<{ census: CensusVerdict; classify: (list: CensusProcess[]) => CensusVerdict }> {
   // An unknown terminal answers null: without it, a process holding the
   // pane's terminal from outside its tree could not be seen.
