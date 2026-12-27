@@ -10,6 +10,7 @@ import { ActionButton, CardOverflowMenu, ConnectionLine } from "../AccountCardPr
 import { RuntimeMark } from "../BrandMarks";
 import { UsageMeterGrid, UsagePlaceholder } from "../SubscriptionUsage";
 import { formatResetDuration } from "../usage/usage-roster";
+import { readAntigravityQuota } from "../usage/useAntigravityQuota";
 import { PiGoogle } from "./PiGoogle";
 import { InlineMessage, SelectRow } from "./SettingsPrimitives";
 import type { CustomSelectOption } from "./CustomSelect";
@@ -28,7 +29,7 @@ export function useAntigravityAccount(enabled: boolean) {
     if (!enabled) return;
     let current = true;
     setChecking(true);
-    void window.spark.antigravity.account().catch((): AntigravityAccount => ({ state: "unknown" }))
+    void readAntigravityQuota()
       .then((value) => {
         if (!current) return;
         setAccount(value);

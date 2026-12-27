@@ -3,6 +3,7 @@
 // (scripts/test-usage-page.cjs).
 
 import {
+  USAGE_AGENTS,
   cacheHitShare,
   totalTokens,
   type UsageDayBucket,
@@ -12,16 +13,17 @@ import {
 } from "@shared/usage-analytics";
 
 /** Stacking order of the daily chart, bottom band first. */
-export const PROVIDER_ORDER: readonly UsageProviderKind[] = ["cora", "codex", "claude"];
+export const PROVIDER_ORDER: readonly UsageProviderKind[] = [...USAGE_AGENTS].reverse();
 
 /** Reading order everywhere else: the legend, the cards, the table columns. */
-export const PROVIDER_READING_ORDER: readonly UsageProviderKind[] = [...PROVIDER_ORDER].reverse();
+export const PROVIDER_READING_ORDER: readonly UsageProviderKind[] = USAGE_AGENTS;
 
 export interface DayTotals {
+  hasUnpriced?: boolean;
   day: string;
   costUsd: number;
   tokens: number;
-  byProvider: Map<UsageProviderKind, { costUsd: number; tokens: number }>;
+  byProvider: Map<UsageProviderKind, { costUsd: number; tokens: number; hasUnpriced?: boolean }>;
 }
 
 export function buildDailyTotals(days: string[], buckets: UsageDayBucket[]): DayTotals[] {
@@ -40,6 +42,7 @@ export function buildDailyTotals(days: string[], buckets: UsageDayBucket[]): Day
     const provider = row.byProvider.get(bucket.provider) ?? { costUsd: 0, tokens: 0 };
     provider.costUsd += bucket.costUsd;
     provider.tokens += tokens;
+    if (bucket.hasUnpriced) row.hasUnpriced = provider.hasUnpriced = true;
     row.byProvider.set(bucket.provider, provider);
   }
   return [...rows.values()];
@@ -79,6 +82,8 @@ export interface SummaryTotals {
   records: number;
   pricedRecords: number;
   unpricedRecords: number;
+  /** Also true for a cell where only some requests had a price. */
+  hasUnpriced: boolean;
   /** Prompt tokens read from cache over all prompt tokens; null with none. */
   cacheHitShare: number | null;
 }
@@ -96,6 +101,7 @@ export function summarizeBuckets(buckets: UsageDayBucket[]): SummaryTotals {
     records: 0,
     pricedRecords: 0,
     unpricedRecords: 0,
+    hasUnpriced: false,
     cacheHitShare: null,
   };
   for (const bucket of buckets) {
@@ -109,7 +115,10 @@ export function summarizeBuckets(buckets: UsageDayBucket[]): SummaryTotals {
     totals.reasoningTokens += bucket.totals.reasoningTokens;
     totals.records += bucket.recordCount;
     if (bucket.costSource === "priced") totals.pricedRecords += bucket.recordCount;
-    if (bucket.costSource === "unpriced") totals.unpricedRecords += bucket.recordCount;
+    if (bucket.hasUnpriced || bucket.costSource === "unpriced") {
+      totals.unpricedRecords += bucket.recordCount;
+      totals.hasUnpriced = true;
+    }
   }
   totals.cacheHitShare = cacheHitShare(totals);
   return totals;
@@ -145,7 +154,7 @@ export function buildModelRows(buckets: UsageDayBucket[]): ModelRow[] {
     row.cacheCreationTokens += bucket.totals.cacheCreationTokens;
     row.outputTokens += bucket.totals.outputTokens;
     row.costUsd += bucket.costUsd;
-    if (bucket.costSource === "unpriced") row.unpriced = true;
+    if (bucket.hasUnpriced || bucket.costSource === "unpriced") row.unpriced = true;
     rows.set(key, row);
   }
   return [...rows.values()].sort(
@@ -161,6 +170,7 @@ export interface ProjectRow {
   sessions: number;
   records: number;
   costUsd: number;
+  unpriced: boolean;
 }
 
 // The scan keeps one row per provider and directory; the table merges the
@@ -177,12 +187,14 @@ export function buildProjectRows(projects: UsageProjectRow[]): ProjectRow[] {
       sessions: 0,
       records: 0,
       costUsd: 0,
+      unpriced: false,
     };
     if (!row.providers.includes(entry.provider)) row.providers.push(entry.provider);
     row.tokens += totalTokens(entry.totals);
     row.sessions += entry.sessions;
     row.records += entry.records;
     row.costUsd += entry.costUsd;
+    if (entry.hasUnpriced) row.unpriced = true;
     rows.set(entry.project, row);
   }
   for (const row of rows.values()) {
@@ -194,6 +206,7 @@ export function buildProjectRows(projects: UsageProjectRow[]): ProjectRow[] {
 }
 
 export interface ProviderCardData {
+  hasUnpriced?: boolean;
   provider: UsageProviderKind;
   source: UsageSource | null;
   tokens: number;
@@ -248,6 +261,7 @@ export function buildProviderCards(
     return {
       provider,
       source,
+      hasUnpriced: buckets.some((bucket) => bucket.provider === provider && bucket.hasUnpriced),
       tokens,
       costUsd,
       sessions: source?.distinctSessions ?? 0,

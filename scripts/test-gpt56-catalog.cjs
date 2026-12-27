@@ -289,8 +289,8 @@ async function main() {
     "published GPT-5.6 input/output estimates are present",
     prices.MODEL_PRICES["openai/gpt-5.6-sol"].input === 5 &&
       prices.MODEL_PRICES["openai/gpt-5.6-sol"].output === 30 &&
-      prices.MODEL_PRICES["openai/gpt-5.6-terra"].input === 2.5 &&
-      prices.MODEL_PRICES["openai/gpt-5.6-luna"].output === 6,
+      prices.MODEL_PRICES["openai/gpt-5.6-terra"].input === 2 &&
+      prices.MODEL_PRICES["openai/gpt-5.6-luna"].output === 1.2,
   );
   check(
     "published GPT-6.2 short-context rates are present",

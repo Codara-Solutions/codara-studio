@@ -185,6 +185,23 @@ test("a relayed message reaches a session only after the user presses Send", asy
       expect(await finalMessage()).toContain("Answer 1 to: hello");
     });
 
+    let sendSpot = { x: 0, y: 0 };
+    await test.step("the approval appears without taking focus and Later leaves it in the bell", async () => {
+      const prompt = page.locator(".nc-relay-prompt");
+      await expect(prompt.locator(`[data-relay-id="${relayId}"]`)).toBeVisible();
+      await expect(prompt.locator(":focus")).toHaveCount(0);
+      await expect(page.locator(".nc-panel")).toHaveCount(0);
+      expect(await prompt.locator(".nc-relay-text").textContent()).toBe(hostile);
+      await expect(prompt.locator(".nc-relay-text b, .nc-relay-text a")).toHaveCount(0);
+      const send = prompt.getByRole("button", { name: "Send" });
+      await expect(send).toBeEnabled();
+      const box = (await send.boundingBox())!;
+      sendSpot = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      await prompt.getByRole("button", { name: "Later" }).click();
+      await expect(prompt).toHaveCount(0);
+      expect((await request("session.relay", { relayId })).status).toBe("pending");
+    });
+
     await test.step("the notification shows sender, target and the exact text as text", async () => {
       await page.locator('button.nc-bell').click();
       const card = page.locator(`[data-relay-id="${relayId}"]`);
@@ -255,9 +272,15 @@ test("a relayed message reaches a session only after the user presses Send", asy
       await expect(panel).toBeVisible();
     });
 
-    await test.step("Enter on a focused Send does not send it; only a click does", async () => {
+    await test.step("neither a click as the card appears nor Enter on its Send sends it, and Dismiss ends it", async () => {
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".nc-panel")).toHaveCount(0);
       const relay = await request("session.relay", { target: started.paneId, sender: "Grok Bot", text: "Keyboard approval" });
-      const card = page.locator(`[data-relay-id="${relay.relayId}"]`);
+      const card = page.locator(`.nc-relay-prompt [data-relay-id="${relay.relayId}"]`);
+      await card.waitFor();
+      await page.mouse.click(sendSpot.x, sendSpot.y);
+      await expect(card.getByRole("button", { name: "Send" })).toBeEnabled();
+      expect((await request("session.relay", { relayId: relay.relayId })).status).toBe("pending");
       await card.getByRole("button", { name: "Send" }).focus();
       await page.keyboard.press("Enter");
       await expect(card.getByRole("alert")).toHaveText("Click Send with the mouse to send it.");
@@ -266,6 +289,7 @@ test("a relayed message reaches a session only after the user presses Send", asy
       expect((await request("session.relay", { relayId: relay.relayId })).status).toBe("pending");
       expect(await finalMessage()).toContain("Answer 2 to:");
       await card.getByRole("button", { name: "Dismiss" }).click();
+      await expect(card).toHaveCount(0);
       await expect.poll(async () => (await request("session.relay", { relayId: relay.relayId })).status).toBe("dismissed");
     });
 

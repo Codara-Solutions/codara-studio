@@ -5,6 +5,7 @@
 // rules without a renderer. The words follow the mock-up Etienne picked
 // (DESIGN.md, "Usage in the title bar").
 
+import type { AntigravityAccount } from "@shared/antigravity-account";
 import { isPiResetCreditId, type PiUsageProfile, type PiUsageResetCredit, type PiUsageWindow } from "@shared/types";
 import { formatClock, type UsageForecastReport, type WindowForecastView } from "@shared/usage-forecast";
 import { formatResetDuration, orderWindows, type RosterAccount, type RosterProvider } from "./usage-roster";
@@ -102,6 +103,23 @@ export function glanceLimits(
   });
 }
 
+/** Antigravity reports remaining fractions per model group, with no forecast. */
+export function antigravityLimits(account: AntigravityAccount | null, nowMs: number): GlanceLimit[] {
+  if (account?.state !== "signed-in") return [];
+  return account.quotas.flatMap((quota, index): GlanceLimit[] => {
+    if (quota.resetAt !== undefined && quota.resetAt <= nowMs) return [];
+    const usedPercent = 100 - quota.remaining * 100;
+    return [{
+      windowId: `${quota.group}-${quota.window}-${index}`,
+      title: `${quota.group} ${quota.window === "weekly" ? "week" : "5-hour"}`,
+      usedPercent,
+      resetsAtMs: quota.resetAt ?? null,
+      outlook: limitOutlook(null, usedPercent, false),
+      risk: quota.remaining === 0,
+    }];
+  });
+}
+
 /** Where a limit is drawn to: the forecast end, the full track when it runs
  * out, or nothing past the used part when there is no forecast. */
 export function outlookEnd(limit: GlanceLimit): number | null {
@@ -125,6 +143,8 @@ export function hairlineLimit(limits: readonly GlanceLimit[]): GlanceLimit | nul
 }
 
 export function percentText(value: number): string {
+  if (value > 99 && value < 100) return ">99%";
+  if (value > 0 && value < 1) return "<1%";
   return `${Math.round(value)}%`;
 }
 

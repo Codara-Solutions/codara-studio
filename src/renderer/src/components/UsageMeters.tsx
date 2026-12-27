@@ -10,19 +10,22 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import type {
   NativeCliAccountsInspection,
   PiSubscriptionOverview,
-  PiSubscriptionProvider,
   PiUsageOverview,
   PiUsageProfile,
 } from "@shared/types";
-import type { UsageForecastReport } from "@shared/usage-forecast";
 import { msUntilUsageReset } from "./usage-reset-timer";
-import UsagePanel, { ProviderGlyph, providerName } from "./usage/UsagePanel";
-import { glanceLimits, hairlineLimit, hairlineSentence, outlookEnd } from "./usage/usage-glance";
+import UsagePanel, { ProviderGlyph, providerName, type MeterProvider } from "./usage/UsagePanel";
+import { antigravityLimits, glanceLimits, hairlineLimit, hairlineSentence, outlookEnd, type GlanceLimit } from "./usage/usage-glance";
+import { useAntigravityQuota } from "./usage/useAntigravityQuota";
 import { useUsageForecast } from "./usage/useUsageForecast";
 import { usePreferences } from "../preferences/usePreferences";
 import { useTip } from "./tooltip/Tooltip";
 
-type UsageEntry = PiUsageProfile;
+interface HairlineEntry {
+  provider: MeterProvider;
+  label?: string;
+  limit: GlanceLimit | null;
+}
 
 interface AppRegionStyle extends React.CSSProperties {
   WebkitAppRegion?: "drag" | "no-drag";
@@ -70,27 +73,21 @@ function UsageTabButton({ onOpen }: { onOpen: () => void }) {
 }
 
 function Hairline({
-  usage,
-  report,
-  forecastOn,
+  entry,
   open,
   onToggle,
 }: {
-  usage: UsageEntry;
-  report: UsageForecastReport | null;
-  forecastOn: boolean;
+  entry: HairlineEntry;
   open: boolean;
   onToggle: (rect: DOMRect | null) => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
-  const who = `${providerName(usage.provider)} · ${usage.label}`;
+  const { provider, label, limit } = entry;
+  const who = label ? `${providerName(provider)} · ${label}` : providerName(provider);
   // An expired session keeps its place: silently dropping it made a dead
   // subscription look like it was never connected, and the user only learned
   // about it when workers started failing. It says "reconnect" instead of a
   // line; the panel carries the full message.
-  const expired = usage.status === "expired";
-  const limit = hairlineLimit(glanceLimits(usage, report, forecastOn));
-  if (!limit && !expired) return null;
   const sentence = limit ? hairlineSentence(who, limit, Date.now()) : `${who}: the sign-in expired. Reconnect it in Accounts.`;
   const end = limit ? outlookEnd(limit) : null;
   return (
@@ -99,7 +96,7 @@ function Hairline({
       type="button"
       data-window-control
       data-usage-hairline
-      data-provider={usage.provider}
+      data-provider={provider}
       data-risk={limit?.risk ? "true" : undefined}
       className={`usage-hairline${open ? " is-open" : ""}${limit?.risk ? " is-risk" : ""}`}
       aria-haspopup="dialog"
@@ -110,7 +107,7 @@ function Hairline({
       style={{ WebkitAppRegion: "no-drag" } as AppRegionStyle}
     >
       <span className="usage-hairline__mark" aria-hidden>
-        <ProviderGlyph provider={usage.provider} size={11} />
+        <ProviderGlyph provider={provider} size={11} />
       </span>
       {limit ? (
         <span className="usage-hairline__track" aria-hidden>
@@ -171,13 +168,14 @@ function useRosterAccounts() {
 export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void } = {}) {
   const [overview, setOverview] = useState<PiUsageOverview | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [openFrom, setOpenFrom] = useState<PiSubscriptionProvider | null>(null);
+  const [openFrom, setOpenFrom] = useState<MeterProvider | null>(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const roster = useRosterAccounts();
   const { preferences } = usePreferences();
   const forecastOn = preferences.usageForecast !== false;
   const forecast = useUsageForecast(forecastOn);
+  const { account } = useAntigravityQuota();
 
   const load = useCallback((force: boolean) => {
     window.spark.piSubscriptions
@@ -234,13 +232,24 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
   // nothing to report. An EXPIRED one was connected and its workers will
   // fail, so it keeps its place and says "reconnect". One line per provider,
   // for the account new sessions use (isDefault); the panel lists the rest.
-  const defaults: UsageEntry[] = overview?.profiles?.filter((profile) => profile.isDefault) ?? [];
-  const connected = defaults
-    .filter((entry) => (entry.status === "ok" && entry.windows.length > 0) || entry.status === "expired")
+  const defaults: PiUsageProfile[] = overview?.profiles?.filter((profile) => profile.isDefault) ?? [];
+  const connected: HairlineEntry[] = defaults
+    .map((entry) => ({
+      provider: entry.provider,
+      label: entry.label,
+      limit: hairlineLimit(glanceLimits(entry, forecast.report, forecastOn)),
+      expired: entry.status === "expired",
+    }))
+    .filter((entry) => entry.limit || entry.expired)
     .sort(
       (left, right) =>
         (left.provider === "anthropic" ? 0 : 1) - (right.provider === "anthropic" ? 0 : 1),
     );
+  const antigravity = account?.state === "signed-in"
+    ? { email: account.email, limits: antigravityLimits(account, Date.now()) }
+    : null;
+  const limit = hairlineLimit(antigravity?.limits ?? []);
+  if (limit) connected.push({ provider: "antigravity", limit });
   if (connected.length === 0 && !onOpenUsage) return null;
 
   return (
@@ -253,10 +262,8 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
     >
       {connected.map((entry) => (
         <Hairline
-          key={entry.profileId}
-          usage={entry}
-          report={forecast.report}
-          forecastOn={forecastOn}
+          key={entry.provider}
+          entry={entry}
           open={openFrom === entry.provider}
           onToggle={(rect) => {
             roster.want();
@@ -269,7 +276,9 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
       {openFrom && anchor ? (
         <UsagePanel
           anchor={anchor}
+          openFrom={openFrom}
           usage={overview}
+          antigravity={antigravity}
           usageLoading={!loaded}
           accounts={roster.accounts}
           cli={roster.cli}

@@ -28,7 +28,14 @@ const harnessPlugin = {
         "export const useLayoutEffect = () => {};\n" +
         "export const useMemo = (fn) => fn();\n" +
         "export const useRef = (v) => ({ current: v });\n" +
-        "export const useState = (v) => [typeof v === 'function' ? v() : v, () => {}];\n",
+        "export function useState(v) {\n" +
+        "  let value = typeof v === 'function' ? v() : v;\n" +
+        "  return [value, update => {\n" +
+        "    const previous = value;\n" +
+        "    value = typeof update === 'function' ? update(value) : update;\n" +
+        "    if (previous === globalThis.strip) globalThis.strip = value;\n" +
+        "  }];\n" +
+        "}\n",
       loader: "js",
     }));
   },
@@ -61,7 +68,9 @@ async function main() {
   const groupsOut = path.join(outdir, "tabGroups.cjs");
   const useTabsOut = path.join(outdir, "useTabs.cjs");
   const nameOut = path.join(outdir, "tab-group-name.cjs");
+  const registryOut = path.join(outdir, "registry.cjs");
   for (const [entry, outfile] of [
+    [path.join(ROOT, "src/main/agent-terminal-registry.ts"), registryOut],
     [path.join(TABS_DIR, "tabGroups.ts"), groupsOut],
     [path.join(TABS_DIR, "useTabs.ts"), useTabsOut],
     [path.join(SHARED_DIR, "tab-group-name.ts"), nameOut],
@@ -81,6 +90,7 @@ async function main() {
     appendAgentTerminalToWorkspaceLayout,
     mergeDeferredWorkspaceTerminalLayout,
     migratePersisted,
+    useTabs,
   } = require(useTabsOut);
   const { normalizeTabGroupName, tabGroupNameKey, TAB_GROUP_NAME_MAX } = require(nameOut);
 
@@ -148,6 +158,69 @@ async function main() {
   const closed = tabs.filter((tab) => tab.group?.id !== gid);
   check("closing a group closes its members only", ids(closed) === "a,c");
   check("the other group survives a close", groups.tabGroupsIn(closed).length === 1);
+
+  // Two children of the same process, with renderer teardown delayed past
+  // the first PTY exit. Exercise the real ownership and tab state updaters.
+  const { AgentTerminalRegistry } = require(registryOut);
+  const registry = new AgentTerminalRegistry();
+  const disposed = [];
+  global.window = {
+    localStorage: { getItem: () => null },
+    spark: { pty: { dispose: async (id) => disposed.push(id) } },
+  };
+  const api = useTabs("ws");
+  global.strip = api.tabs;
+  const child = api.newAgentTerminalTab({ group: "pair" });
+  const sibling = api.newAgentTerminalTab({ group: "pair" });
+  const pairId = groupOf(global.strip, child.tabId).id;
+  const caller = { paneId: "parent", process: "10@20" };
+  for (const { paneId, tabId } of [child, sibling]) {
+    registry.register({ paneId, tabId, ownerProcess: caller.process, ownerPaneId: caller.paneId, runId: null });
+  }
+  const stopped = [];
+  let release;
+  const wait = new Promise((resolve) => { release = resolve; });
+  const closeChild = () => registry.close({
+    paneId: child.paneId, caller, runId: null,
+    stop: () => stopped.push(child.paneId),
+    destroyTab: async ({ tabId, paneId }) => {
+      await wait;
+      api.closeTerminalPaneInWorkspace("ws", tabId, paneId);
+    },
+  });
+  const pending = closeChild();
+  registry.markExited(child);
+  const retry = closeChild();
+  release();
+  await Promise.all([pending, retry]);
+  check("only the requested child stops and disposes once", stopped.join() === child.paneId && disposed.join() === child.paneId);
+  check("the running sibling stays in the same group after asynchronous close",
+    ids(global.strip) === sibling.tabId && groupOf(global.strip, sibling.tabId)?.id === pairId &&
+    registry.isActiveOwnedBy(sibling.paneId, null, caller));
+  delete global.strip;
+  delete global.window;
+
+  const agent = (id, runtimeState, extra = {}) => terminalTab(id, {
+    group: first.group,
+    root: { kind: "leaf", paneId: id, worker: { source: "manual", runtime: "codex", agentRunning: true, runtimeState }, ...extra },
+  });
+  const ready = agent("ready", "idle");
+  const mixed = [
+    ready, agent("selected", "idle"), agent("fresh", "idle"), agent("unknown", undefined),
+    ...["working", "background", "launching", "blocked", "stalled", "error"].map((state) => agent(state, state)),
+    agent("asleep", "idle", { hibernation: {} }), agent("draft", "idle", { chatDraft: { current: "text" } }),
+    agent("shell", "idle", { worker: null }), agent("dock", "idle", { content: { type: "tab" } }),
+    { ...agent("other", "idle"), group: undefined }, previewTab("browser", { group: first.group }),
+    { ...agent("split", "idle"), root: { kind: "split", a: ready.root, b: agent("busy", "working").root } },
+  ];
+  const snapshot = () => ({ tabs: mixed, activeId: "selected" });
+  const confirmed = async () => mixed.filter((tab) => tab.id !== "fresh").map((tab) => tab.id);
+  const picked = await groups.finishedGroupPanes(gid, snapshot, confirmed);
+  check("only a confirmed, single, unselected finished agent qualifies", picked.length === 1 && picked[0].paneId === "ready");
+  const checking = groups.finishedGroupPanes(gid, snapshot, confirmed);
+  mixed[0] = agent("ready", "working");
+  mixed.push(agent("late", "idle"));
+  check("a resumed turn and a late member survive the state check", (await checking).length === 0);
 
   // --- normalization ---------------------------------------------------------
   const scattered = [

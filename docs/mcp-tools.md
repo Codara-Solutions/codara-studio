@@ -743,7 +743,8 @@ A terminal an agent without a run opens belongs to that agent: Codara records
 the agent's process, the pane it runs in, and the agent CLI session it
 captured there. Only that agent may `codara_terminal_write` to it, run in it
 with `codara_terminal_run`, close it with `codara_terminal_close`, or close
-and move it with `codara_tab` without the user's approval;
+and move it with `codara_tab` without the user's approval (closing a whole
+group that holds a terminal always asks, see [Tab links](#tab-links));
 `codara_terminal_read` works as for any pane. The opener is the same
 process (pid and start time, so a reused pid is someone else) or the same
 captured session, so the same session resumed in another pane, or after a
@@ -778,7 +779,10 @@ run of adjacent tabs the user can collapse. A name already used there, in any
 case and ignoring extra spaces, joins that group; a new name starts one with
 the next free color. Names are cut to 48 characters, and a number (as
 `cora tool` sends `--group 2024`) is read as its digits. Without `group` a tab
-opens as before. The tab never takes focus and never lands in another
+opens loose, except a session's (`codara_session_start`): it joins the group
+of its caller's tab when it opens in the same workspace, else the one group
+the caller already gave its other tabs there. With no such group, or several,
+it opens loose too, and a blank `group` asks for that. The tab never takes focus and never lands in another
 workspace, and the result names the group it joined. An agent passes the same
 short name for the tabs and terminals of one task, so they stay together.
 Groups are the user's too: they can rename, recolor, ungroup or close them, and
@@ -813,9 +817,11 @@ Codara does nothing.
 | `unsplit` | Takes the tab out of a split, or releases everything split into it. |
 
 Close, split and unsplit act at once on tabs the agent opened: terminals it
-created and browser tabs it opened. Any other tab waits for the user's answer
-on a card listing every tab that would change, marking a running agent or
-unsaved edits. **Deny** returns `reason: "denied"`, no answer within 40 seconds
+created and browser tabs it opened. Any other tab, and closing a group that
+holds a terminal even when the agent opened all of it, waits for the user's
+answer on a card listing every tab that would change, marking a running agent,
+a terminal that will stop or unsaved edits. To close one child without the
+card, use `codara_terminal_close` with its `paneId`. **Deny** returns `reason: "denied"`, no answer within 40 seconds
 returns `reason: "no_answer"`; neither changes anything. If the agent stops
 waiting first (its call timed out or it went away), the card is withdrawn and
 says so, and nothing changes. Cards and the change itself fit inside the MCP
@@ -831,7 +837,8 @@ cross-workspace grant format. Allowing moves never allows closing, or the
 reverse. Settings > Agents lists both under Workspaces ("Tabs agents did not
 open") with Revoke. Later requests of that kind from agents of that workspace
 act without the card (`approvedBy: "grant"`), except a close that would stop a
-running agent or drop unsaved edits, which always shows the card. An Always
+running agent, drop unsaved edits or close a group that holds a terminal, which
+always shows the card. An Always
 also answers the same agent's other cards still open for the same kind of
 action and workspace, never a card for another action or another agent. Only the
 card or a stored grant approves: a pasted link or an agent saying the user
