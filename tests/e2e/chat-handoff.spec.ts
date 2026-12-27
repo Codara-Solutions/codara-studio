@@ -288,3 +288,30 @@ test("with the setting off, the view button leaves the terminal's agent alone", 
     await finish(app, f);
   }
 });
+
+test("a past session found by search opens in Chat, not in a terminal", async () => {
+  test.setTimeout(90_000);
+  const f = await prepare(true);
+  const at = new Date().toISOString();
+  await writeFile(join(f.root, "claude", "projects", f.workspace.replace(/[^a-zA-Z0-9]/g, "-"), `${SESSION_ID}.jsonl`), [
+    { type: "user", uuid: "u1", message: { role: "user", content: "Count the pelicans" } },
+    { type: "assistant", uuid: "a1", parentUuid: "u1", message: { role: "assistant", content: [{ type: "text", text: "Twelve pelicans." }] } },
+  ].map((line) => JSON.stringify({ sessionId: SESSION_ID, cwd: f.workspace, timestamp: at, ...line })).join("\n") + "\n");
+  const { app, page } = await start(f, false);
+  try {
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+H" : "Control+Shift+H");
+    const picker = page.getByTestId("session-picker");
+    await expect(picker).toBeVisible();
+    await picker.getByRole("tab", { name: "All" }).click();
+    await picker.getByRole("combobox").fill("pelicans");
+    await expect(picker.locator("[data-session-row]")).toHaveCount(1, { timeout: 30_000 });
+    await picker.getByRole("combobox").press("Enter");
+    await expect(page.locator(".engine-chat-pane .ce-root")).toHaveAttribute("data-chat-state", "idle", { timeout: 30_000 });
+    const opens = (await engine(app)).calls.filter((call) => call.name === "open");
+    expect(opens).toHaveLength(1);
+    expect(opens[0].args[0]).toMatchObject({ nativeSessionId: SESSION_ID, runtime: "claude", cwd: f.workspace });
+    await launches(f, 0);
+  } finally {
+    await finish(app, f);
+  }
+});

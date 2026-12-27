@@ -7,7 +7,7 @@ import {
 } from "@shared/chat-engine";
 import type { ChatVisual } from "@shared/chat-visuals";
 import { visibleRequest } from "./approval";
-import { DeliveryUncertainError, type ChatDriver, type ChatDriverSession, type ChatMcpHost } from "./driver";
+import { AGENT_NAMES, ChatEngineError, DeliveryUncertainError, type ChatDriver, type ChatDriverSession, type ChatMcpHost } from "./driver";
 import { AgentChildren } from "./engine-children";
 import { DeltaCoalescer } from "./engine-deltas";
 import { placeVisuals, visualItemId, visualPosition } from "./engine-visuals";
@@ -39,10 +39,6 @@ export interface ChatEngineDeps {
   opened?(chat: OpenChat): void;
 }
 
-export const AGENT_NAMES: Record<ChatEngineRuntime, string> = {
-  claude: "Claude Code", codex: "Codex", grok: "Grok", pi: "Pi", omp: "Oh My Pi", antigravity: "Antigravity",
-};
-
 export const ENGINE_LIMITS = {
   /** Items a snapshot carries, and items one `earlier` page adds. */
   window: 300,
@@ -70,9 +66,6 @@ export const ENGINE_LIMITS = {
   /** After the process is gone, how long its driver may still tidy up. */
   exitedCloseMs: 2_000,
 };
-
-/** Text for the user. Anything else thrown is logged by name only. */
-export class ChatEngineError extends Error {}
 
 const ok = <T>(value: T): ChatResult<T> => ({ ok: true, value });
 const refuse = (error: string): { ok: false; error: string } => ({ ok: false, error });

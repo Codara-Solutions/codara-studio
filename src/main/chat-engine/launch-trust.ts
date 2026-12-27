@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import type { ChatEngineRuntime } from "@shared/chat-engine";
 import type { Workspace } from "@shared/types";
 import { claudeTrustKeyForCwd, isClaudeFolderTrusted, pretrustClaudeFolder } from "../claude-pretrust";
-import { AGENT_NAMES, ChatEngineError } from "./engine";
+import { AGENT_NAMES, ChatEngineError } from "./driver";
 
 // A project's own settings can name programs to run: hooks, MCP servers,
 // extensions. In a terminal an agent asks before it uses them in a new folder.

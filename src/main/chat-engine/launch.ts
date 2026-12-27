@@ -24,7 +24,8 @@ import { assertManualAgentLaunchAllowed, workspaceProjectPolicyModeForTerminalCw
 import { applyPaneIdentity, applyPaneSocketAccess, inheritedPaneEnvironment } from "../pane-environment";
 import { claudeSkipAccountPrompt, loadPreferences } from "../preferences-store";
 import { loadState } from "../storage";
-import { AGENT_NAMES, ChatEngineError, type ChatLaunch } from "./engine";
+import { AGENT_NAMES, ChatEngineError } from "./driver";
+import type { ChatLaunch } from "./engine";
 import { isOwnFolder, requireAntigravityTrust, requireClaudeTrust, requireOwnFolder } from "./launch-trust";
 
 const COMMANDS: Record<ChatEngineRuntime, string> = {
