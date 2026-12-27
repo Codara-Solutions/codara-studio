@@ -8,6 +8,7 @@ import type {
 import type { WorkflowCallMarker, WorkflowRunInfo } from "./workflow";
 import type { QuickCommand, TerminalRightClickPref } from "./quick-commands";
 import type { SessionSearchPreferences } from "./session-search";
+import type { AgentReportMode } from "./agent-reports";
 import type { ForecastIdeas } from "./usage-forecast";
 import type { BrowserDefaultZoom, BrowserZoomScope } from "./browser-zoom";
 
@@ -1421,8 +1422,12 @@ export interface AppPreferences {
   // Keep the computer out of idle sleep (src/main/keep-awake/): "agents"
   // (default) only while a terminal agent, Cora run, automation or worker is
   // working, "always" while Codara is open, "off" never. The display may
-  // still sleep in every mode. src/shared/keep-awake.ts owns the policy.
+  // still sleep in every mode unless keepAwakeScreenOn is on.
+  // src/shared/keep-awake.ts owns the policy.
   keepAwakeMode?: "off" | "agents" | "always";
+  // Opt-in: while Codara holds the computer awake, the screen stays on too.
+  // It adds to the mode and never holds anything by itself.
+  keepAwakeScreenOn?: boolean;
   // Opt-in, Linux laptops only: while Codara holds the computer awake, a
   // closed lid does not suspend it either (a systemd-inhibit lock, no power
   // settings change). Ignored where it cannot work; the UI hides it there.
@@ -1493,11 +1498,9 @@ export interface AppPreferences {
   // Lets agents remove merged worktrees the user created too. Default off:
   // agents remove only worktrees an agent created.
   agentsMayRemoveUserWorktrees?: boolean;
-  // codara_feedback_send shows the user the text and sends only on their
-  // yes. Default on; off sends an agent's feedback without asking.
-  askBeforeAgentFeedback?: boolean;
-  // Categories and a short vocabulary-checked agent description.
-  autoReportStudioIssues?: boolean;
+  // What happens when an agent finds a problem in Studio
+  // (src/shared/agent-reports.ts). Default "ask".
+  agentProblemReports?: AgentReportMode;
   // Removes a worktree from the rail on its own once its work is provably
   // merged and nothing is left in it or using it. Default on. Off leaves such
   // a worktree in its project's merged group, one click from removal.
@@ -1734,6 +1737,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   claudeFollowsActiveAccount: true,
   claudeSkipAccountPrompt: true,
   keepAwakeMode: "agents",
+  keepAwakeScreenOn: false,
   keepAwakeLidClosed: false,
   keepAgentsInYourChrome: true,
   usageForecast: true,
@@ -1753,8 +1757,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   agentWorktreesEnabled: true,
   agentWorktreeLimit: DEFAULT_AGENT_WORKTREE_LIMIT,
   agentsMayRemoveUserWorktrees: false,
-  askBeforeAgentFeedback: true,
-  autoReportStudioIssues: false,
+  agentProblemReports: "ask",
   worktreeAutoRemoveMerged: true,
   agentWorktreeRegenerableIgnoredByRepo: {},
   restoreAgentSessions: false,

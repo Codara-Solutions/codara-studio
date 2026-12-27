@@ -431,14 +431,28 @@ and the popover say what is working right now. The cup and the popover work
 from the keyboard: Tab to the cup, Enter to open, the arrow keys to choose a
 mode, Escape to close.
 
-Only idle sleep is held off. The screen can still turn off and lock, and you
-can still put the computer to sleep yourself. Codara asks the system through
+Only idle sleep is held off. Unless **Keep the screen on** is on, the screen
+can still turn off and lock, and you can always put the computer to sleep
+yourself. Codara asks the system through
 Electron's `powerSaveBlocker` (`prevent-app-suspension`): an idle sleep
 assertion on macOS, a power request on Windows (`powercfg /requests` lists
 it), a sleep inhibitor on Linux. The hold belongs to the Codara process, so it ends when Codara
 quits or crashes; Codara also drops it as it quits. After the computer wakes
 from a sleep it could not prevent (a closed lid, a critical battery), Codara
 takes the hold again.
+
+**Keep the screen on** (off by default), in the popover and in Settings,
+asks the system to keep the display on while Keep awake is active. This uses
+more power and may prevent automatic locking. Lock the computer before
+stepping away, even if you close the lid. With **While agents work**, the
+display request ends when the last agent finishes. **Off** releases both
+requests.
+
+[Electron](https://www.electronjs.org/docs/latest/api/power-save-blocker)
+gives `prevent-display-sleep` priority while it is active. The original
+`prevent-app-suspension` request stays registered. Studio shows an error if
+Electron rejects the display request. Power and lock policies still depend
+on the operating system.
 
 **Keep awake with the lid closed** (off by default) appears only on a Linux
 laptop running systemd, the one place a closed lid can be held without admin

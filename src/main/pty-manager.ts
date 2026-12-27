@@ -15,7 +15,7 @@ import type {
   Workspace,
 } from "@shared/types";
 import { isRemotePath, parseRemotePath } from "@shared/remote";
-import { bracketedPaste } from "../shared/terminal-text";
+import { bracketedPaste, isDeviceReply } from "../shared/terminal-text";
 import {
   restoreUserZdotdir,
   sanitizeAppImageChildEnv,
@@ -318,6 +318,10 @@ const exitWaiters = new Map<string, Array<(info: PtyExitInfo) => void>>();
 const dataTaps = new Map<string, Array<(chunk: Buffer) => void>>();
 
 const pendingKills = new Map<string, NodeJS.Timeout>();
+
+// Every local PTY whose exit node-pty has not reported. A killed session leaves
+// `sessions` at once, but its process can still be dying.
+const awaitingExit = new Set<nodePty.IPty>();
 const GRACE_MS = 250;
 
 // Serialize the complete "does this id already exist? otherwise create it"
@@ -879,7 +883,7 @@ async function spawnWithSessionLock(
   }
   if (delegated?.runtime === "antigravity") {
     const binary = await resolveBinary("agy");
-    if (!binary) throw new Error("Cannot find the agy CLI.");
+    if (!binary) throw new Error("Cannot find Antigravity (agy). Install it in Settings > Accounts, then try again.");
     const userArgs = delegated.childArgv.slice(1);
     const extra = plainAgentLaunchArgs("antigravity", { userArgs });
     resolvedStartup = formatManualAgentStartup(
@@ -916,7 +920,7 @@ async function spawnWithSessionLock(
   if (parsedStartup) {
     const binary = await resolveBinary(parsedStartup.runtime);
     if (!binary) {
-      throw new Error(`Cannot find ${parsedStartup.runtime}. Install its CLI, restart Codara, and try again.`);
+      throw new Error(`Cannot find ${parsedStartup.runtime}. Install it in Settings > Accounts, then try again.`);
     }
     const [argv0, ...userArgs] = parsedStartup.childArgv;
     // Codara's hooks, MCP server and Codex notify ride on this command line
@@ -1746,6 +1750,8 @@ function doSpawn(
     paneAccess?.revoke();
     throw err;
   }
+  awaitingExit.add(pty);
+  pty.onExit(() => void awaitingExit.delete(pty));
 
   // If a renderer's xterm was bound to this sessionId on a just-killed PTY
   // (mode-flip respawn), re-adopt that webContents so the UI follows the new
@@ -2459,7 +2465,9 @@ export function write(id: string, data: string, opts?: { typed?: boolean }): voi
     return;
   }
   s.lastInputAt = Date.now();
-  s.inputRevision = (s.inputRevision ?? 0) + 1;
+  // Moving focus away or answering a query must not look like the user
+  // taking over a picker that Chat is driving.
+  if (!isDeviceReply(data)) s.inputRevision = (s.inputRevision ?? 0) + 1;
   s.pty.write(data);
 }
 
@@ -3227,6 +3235,34 @@ export async function disposeAllGraceful(maxWaitMs = 1500): Promise<void> {
   for (const timer of pendingKills.values()) clearTimeout(timer);
   pendingKills.clear();
   await disposeSessionsGraceful([...sessions.keys()], maxWaitMs);
+}
+
+/**
+ * The last wait of a quit, after disposeAllGraceful: until node-pty reported
+ * the exit of every PTY, or maxWaitMs. An exit it reports while Electron is
+ * tearing Node down cannot reach JavaScript any more, and node-pty then aborts
+ * the whole app ("quit unexpectedly" on macOS). Halfway, what is left is
+ * killed: a pane closed just before the quit can hold a process that ignores
+ * the hangup.
+ */
+export async function waitForPtyExits(maxWaitMs = 1000): Promise<void> {
+  const startedAt = Date.now();
+  let killed = process.platform === "win32";
+  while (awaitingExit.size > 0) {
+    const waited = Date.now() - startedAt;
+    if (waited >= maxWaitMs) return;
+    if (!killed && waited >= maxWaitMs / 2) {
+      killed = true;
+      for (const pty of awaitingExit) {
+        try {
+          pty.kill("SIGKILL");
+        } catch {
+          /* already gone */
+        }
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 
 function killNow(id: string): void {

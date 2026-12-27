@@ -234,6 +234,7 @@ exactly as in any other terminal.
 
 **Keep awake** (Settings, General, Sleep) changes no power setting. It asks
 the system for a hold that belongs to the Codara process and ends with it.
+**Keep the screen on** adds a hold on the screen that ends the same way.
 With **Keep awake with the lid closed** on, a Linux laptop also gets a child
 process, `systemd-inhibit --what=sleep:handle-lid-switch --mode=block cat`,
 while Codara holds the computer awake. It is listed by `systemd-inhibit
@@ -287,12 +288,15 @@ your operating system, the anonymous install id in `feedback.json`, and your
 email if you add one.
 
 Agent reports go to the same service with the app version and OS, without
-contact details or an installation ID. Check the text of a `/report` before
-sending it. If you enable **Automatically report Studio issues** during setup
-or in **Settings > Privacy**, your agent can also send issue categories and a short description
-without prompting. Studio omits the description if it contains words outside
-a limited vocabulary. Studio does not attach transcripts or logs. The service
-uses a temporary hash of the network address for rate limiting.
+contact details or an installation ID. Studio always shows you feedback an
+agent wrote, including a `/report`, and sends it only if you press Send. For
+problem reports, which hold issue categories and a short description,
+**Settings > Privacy** and the welcome screen offer **Never send**, **Ask me
+every time** (the default) and **Send automatically**. Only the last sends
+without showing you the report. Studio omits the description if it contains
+words outside a limited vocabulary. Studio does not attach transcripts or
+logs. The service uses a temporary hash of the network address for rate
+limiting.
 
 Freezes and crashes are recorded only on your computer, and
 **Export diagnostics** in Settings, About writes them to a zip you choose

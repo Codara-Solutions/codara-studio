@@ -34,6 +34,7 @@ import { normalizeQuickCommands, normalizeTerminalRightClick } from "@shared/qui
 import { normalizeAgentHibernationMinutes, normalizeAgentHibernationWorkspaces } from "@shared/agent-hibernation";
 import { RELAY_SENDER_MAX_CHARS } from "@shared/session-relay";
 import { normalizeSessionSearchPreferences } from "@shared/session-search";
+import { normalizeAgentReportMode } from "@shared/agent-reports";
 import { normalizeForecastIdeas } from "@shared/usage-forecast";
 import { normalizeRepository } from "@shared/pull-request-watch";
 import { writeFileAtomic } from "./fs-atomic";
@@ -332,6 +333,10 @@ function normalize(
         ? src.claudeSkipAccountPrompt
         : DEFAULT_PREFERENCES.claudeSkipAccountPrompt,
     keepAwakeMode: normalizeKeepAwakeMode(src.keepAwakeMode),
+    keepAwakeScreenOn:
+      typeof src.keepAwakeScreenOn === "boolean"
+        ? src.keepAwakeScreenOn
+        : DEFAULT_PREFERENCES.keepAwakeScreenOn,
     keepAwakeLidClosed:
       typeof src.keepAwakeLidClosed === "boolean"
         ? src.keepAwakeLidClosed
@@ -394,8 +399,12 @@ function normalize(
       typeof src.agentsMayRemoveUserWorktrees === "boolean"
         ? src.agentsMayRemoveUserWorktrees
         : DEFAULT_PREFERENCES.agentsMayRemoveUserWorktrees,
-    askBeforeAgentFeedback: src.askBeforeAgentFeedback !== false,
-    autoReportStudioIssues: src.autoReportStudioIssues === true,
+    // The replaced switches are not written back: an older Studio reads their
+    // absence as its defaults, which ask first and report nothing on their own.
+    agentProblemReports: normalizeAgentReportMode(
+      src.agentProblemReports,
+      (src as Record<string, unknown>).autoReportStudioIssues,
+    ),
     worktreeAutoRemoveMerged:
       typeof src.worktreeAutoRemoveMerged === "boolean"
         ? src.worktreeAutoRemoveMerged
