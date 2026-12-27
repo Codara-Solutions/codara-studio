@@ -190,7 +190,7 @@ assert.match(settings, /<SettingsSection anchor="Accounts" plain>/);
 assert.doesNotMatch(settings, /closes that tool's running sessions first/);
 assert.match(settings, /<AccountCards providers=\{providerViews\}/);
 assert.ok(
-  settings.includes("<AccountsSettings>"),
+  settings.includes("<AccountsSettings anchor={anchor}>"),
   "the Agents tab must render the merged Accounts section",
 );
 

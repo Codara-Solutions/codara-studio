@@ -4,7 +4,9 @@ import { ActionButton, ActiveBadge } from "../AccountCardPrimitives";
 import { usePreferences } from "../../preferences/usePreferences";
 import { InlineMessage, SettingRow, SettingsSection } from "./SettingsPrimitives";
 
-export function PiGoogle({ request, onConnected, onReadFailed, onBack }: {
+export function PiGoogle({ request, onConnected, onReadFailed, onCount, onBack, visible }: {
+  visible: boolean;
+  onCount: (count: number) => void;
   request: number;
   onConnected: (connected: boolean) => void;
   onReadFailed: (failed: boolean) => void;
@@ -56,8 +58,10 @@ export function PiGoogle({ request, onConnected, onReadFailed, onBack }: {
   useLayoutEffect(() => {
     // A form opened on the full page owns that page until it finishes.
     // A request from the first-account list already owns its inline panel.
-    if (state) onConnected(state.profiles.length > 0 || !!state.signingIn || (!request && (adding || !!signingIn)));
-  }, [state, onConnected, request, adding, signingIn]);
+    if (!state) return;
+    onCount(state.profiles.length);
+    onConnected(state.profiles.length > 0 || !!state.signingIn || (!request && (adding || !!signingIn)));
+  }, [state, onConnected, onCount, request, adding, signingIn]);
   const removing = state?.profiles.find(p => p.id === removeId);
   const close = () => {
     setAdding(false);
@@ -76,13 +80,14 @@ export function PiGoogle({ request, onConnected, onReadFailed, onBack }: {
     if (request) open();
   }, [request]);
   useEffect(() => {
-    if (adding && state?.available) input.current?.focus();
-  }, [adding, state?.available]);
+    if (visible && adding && state?.available) input.current?.focus();
+  }, [adding, state?.available, visible]);
 
   // Keep the profile read mounted so an existing Pi login is never hidden.
+  if (!visible) return null;
   if (onBack && !request && !adding && !signingIn) return null;
   return (
-    <div ref={section} tabIndex={-1} className="st-pi-google">
+    <div ref={section} tabIndex={-1} className="st-pi-google" data-setting-anchor="Add account">
       <SettingsSection
         title="Google AI Ultra in Pi"
         description="Gemini in Pi needs its own Google sign-in. Reconnect every 7 days."
@@ -118,7 +123,7 @@ export function PiGoogle({ request, onConnected, onReadFailed, onBack }: {
             Finish signing in to Pi in your browser.
           </InlineMessage>}
         </>}
-        {state?.profiles.map(({ id, label }) => (
+        {state?.profiles.slice().sort((a, b) => Number(b.id === state.active) - Number(a.id === state.active)).map(({ id, label }) => (
           <SettingRow key={id} title={<span style={{ overflowWrap: "anywhere" }}>{label}</span>}
             control={<>
               {id === state.active && <ActiveBadge label={preferences.piSessionProfileId ? "Selected" : "Active"} />}
@@ -126,7 +131,7 @@ export function PiGoogle({ request, onConnected, onReadFailed, onBack }: {
                 Reconnect
               </ActionButton>
               {id !== state.active && <ActionButton disabled={disabled || !state.available}
-                onClick={() => void run({ kind: "use", id })}>Use</ActionButton>}
+                onClick={() => void run({ kind: "use", id })}>Switch</ActionButton>}
               <ActionButton quiet disabled={disabled} onClick={() => { setNotice(""); setRemoveId(id); }}>Remove</ActionButton>
             </>}
           >

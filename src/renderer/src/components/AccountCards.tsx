@@ -14,6 +14,7 @@ import AccountCard, {
   type AccountCardView,
 } from "./AccountCard";
 import { RuntimeMark, type BrandRuntime } from "./BrandMarks";
+import { PiGoogle } from "./settings/PiGoogle";
 import { AntigravityAccountGroup, type AntigravityAccountView } from "./settings/SessionAccounts";
 
 /**
@@ -103,10 +104,12 @@ export function AccountAddPicker({
   providers,
   actions,
   inline = false,
+  current,
 }: {
   providers: ReadonlyArray<AccountProviderView>;
   actions: AccountActions;
   inline?: boolean;
+  current?: AccountProviderView;
 }) {
   const [open, setOpen] = useState(false);
   const [selectedProvider, setSelectedProvider] =
@@ -276,17 +279,17 @@ export function AccountAddPicker({
       <button
         ref={triggerRef}
         type="button"
-        className="spark-btn st-acct-add"
+        className="spark-btn st-btn-quiet st-acct-add"
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label="Add an account"
-        disabled={disabled}
+        disabled={disabled || current?.disabled}
         onClick={() => {
           if (open) {
             close();
             return;
           }
-          setSelectedProvider(null);
+          if (current) choose(current);
           setOpen(true);
         }}
       >
@@ -334,28 +337,13 @@ function AccountProviderGroup({
     <section
       aria-labelledby={`accounts-${descriptor.provider}-title`}
       className="st-provider"
-      data-setting-anchor={descriptor.label}
     >
       <div className="st-provider__head">
         <span id={`accounts-${descriptor.provider}-title`} className="st-provider__title">
-          <span aria-hidden className="st-provider__mark" style={{ color: brand }}>
-            <RuntimeMark runtime={descriptor.runtime} size={16} />
-          </span>
-          {descriptor.label}
+          {descriptor.cliLabel}
         </span>
-        <span className="st-acct__actions">
-          {view.canUseSystemLogin ? (
-            <ActionButton
-              quiet
-              disabled={view.disabled || view.busy}
-              title={`New sessions use the ${descriptor.cliLabel} login on this computer. Running sessions keep their account.`}
-              onClick={() => actions.onUseSystemLogin(descriptor.provider)}
-            >
-              <ComputerGlyph />
-              Use your {descriptor.cliLabel} login
-            </ActionButton>
-          ) : null}
-          {view.footer ? <span className="st-provider__count">{view.footer}</span> : null}
+        <span className="st-provider__count" title={view.footer}>
+          {descriptor.runtime === "claude" ? "Claude" : descriptor.runtime === "codex" ? "ChatGPT" : descriptor.label}
         </span>
       </div>
 
@@ -435,47 +423,103 @@ function AccountProviderGroup({
   );
 }
 
-function ComputerGlyph() {
-  return (
-    <svg
-      aria-hidden
-      width="13"
-      height="13"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <rect x="3" y="4" width="18" height="12" rx="2" />
-      <path d="M8 20h8M12 16v4" />
-    </svg>
-  );
-}
-
 export default function AccountCards({
-  providers,
-  actions,
-  first = false,
+  providers, actions, first, choosing, switching, explanation, anchor,
 }: {
   providers: ReadonlyArray<AccountProviderView>;
   actions: AccountActions;
-  first?: boolean;
+  first: boolean;
+  choosing: boolean;
+  switching: React.ReactNode;
+  explanation: React.ReactNode;
+  anchor?: string;
 }) {
+  const agy = actions.antigravity;
+  const supportsPi = !/Win/i.test(navigator.platform);
+  const tabs: { runtime: BrandRuntime; name: string; anchor: string; count: number; issue: boolean }[] =
+    providers.map(({ descriptor, cards, cliError }) => ({
+      runtime: descriptor.runtime, name: descriptor.cliLabel, anchor: descriptor.label, count: cards.length, issue: cliError,
+    }));
+  tabs.push({
+    runtime: "antigravity", name: "Antigravity", anchor: "Antigravity account",
+    count: Number(agy.account?.state === "signed-in"), issue: agy.account?.state === "unknown" || !!agy.error,
+  });
+  if (supportsPi) tabs.push({
+    runtime: "pi", name: "Pi", anchor: "Google AI Ultra in Pi", count: agy.piCount, issue: agy.piReadFailed,
+  });
+  const [chosen, setChosen] = useState<BrandRuntime>();
+  const linked = tabs.find((tab) => tab.anchor === anchor)?.runtime;
+  const selected = linked ?? chosen ?? tabs.find((tab) => tab.count)?.runtime
+    ?? providers.find((view) => view.systemOffer)?.descriptor.runtime
+    ?? tabs.find((tab) => tab.issue)?.runtime ?? tabs[0].runtime;
+  // Pin the initial tab while a refresh, a switch or a delayed Google read
+  // changes the counts. Returning to the first chooser starts a fresh choice.
+  useEffect(() => {
+    if (choosing) setChosen(undefined);
+    else if (!first || linked) setChosen(selected);
+  }, [selected, first, linked, choosing]);
+  const current = providers.find((view) => view.descriptor.runtime === selected);
+  const google = {
+    ...agy,
+    manage: () => { setChosen("antigravity"); agy.manage(); },
+    openPi: () => { setChosen("pi"); agy.openPi(); },
+  };
   return (
     <div className={first ? "st-first-google" : "st-providers"}>
-      {!first && providers.map((view) => (
-        <AccountProviderGroup
-          key={view.descriptor.provider}
-          view={view}
-          actions={actions}
-        />
-      ))}
-      <AntigravityAccountGroup view={actions.antigravity} first={first} />
-      {!first && <p className="st-acct-footnote">
-        MCP servers that need a sign-in must be connected once in each Codara account.
-      </p>}
+      {!first && <div role="tablist" aria-label="Agent accounts" className="st-provider-tabs">
+        {tabs.map(({ runtime, name, count, anchor, issue }, index) => (
+          <button key={runtime} type="button" role="tab" id={`account-tab-${runtime}`}
+            data-setting-anchor={anchor} aria-controls="account-panel"
+            aria-selected={runtime === selected} tabIndex={runtime === selected ? 0 : -1}
+            title={issue ? `${name}: check account status` : name}
+            aria-label={`${name}, ${count} ${count === 1 ? "account" : "accounts"}${issue ? ", check account status" : ""}`}
+            onClick={() => setChosen(runtime)}
+            onKeyDown={(event) => {
+              const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
+                : event.key === "ArrowRight" ? (index + 1) % tabs.length
+                : event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length : -1;
+              if (next < 0) return;
+              event.preventDefault();
+              setChosen(tabs[next].runtime);
+              document.getElementById(`account-tab-${tabs[next].runtime}`)?.focus();
+            }}>
+            <span aria-hidden style={{ color: agentBrandColor(runtime) }}><RuntimeMark runtime={runtime} size={19} /></span>
+            {count > 1 && <small>{count}</small>}
+            {issue && <i aria-hidden />}
+          </button>
+        ))}
+      </div>}
+      <div id="account-panel" role={first ? undefined : "tabpanel"} aria-labelledby={first ? undefined : `account-tab-${selected}`}>
+        {!first && current && <AccountProviderGroup key={current.descriptor.provider} view={current} actions={actions} />}
+        {(first || selected === "antigravity") && <AntigravityAccountGroup view={google} first={first} />}
+        {supportsPi && <PiGoogle request={agy.piSetup} onConnected={agy.setPiConnected} onCount={agy.setPiCount}
+          visible={first || selected === "pi"} onReadFailed={agy.setPiReadFailed} onBack={first ? agy.closePi : undefined} />}
+      </div>
+      {!first && <div className="st-acct-toolbar">
+        {switching}
+        {current && <span data-setting-anchor="Add account">
+          <AccountAddPicker providers={providers} current={current} actions={{
+            ...actions, antigravity: google,
+            onAdd: (provider) => {
+              setChosen(providers.find((view) => view.descriptor.provider === provider)?.descriptor.runtime);
+              actions.onAdd(provider);
+            },
+          }} />
+        </span>}
+      </div>}
+      {!first && explanation && <>
+        {explanation}
+        {current?.canUseSystemLogin && <div>
+          <ActionButton quiet disabled={current.disabled || current.busy}
+            title={`New sessions use the ${current.descriptor.cliLabel} login on this computer. Running sessions keep their account.`}
+            onClick={() => actions.onUseSystemLogin(current.descriptor.provider)}>
+            Use your {current.descriptor.cliLabel} login
+          </ActionButton>
+        </div>}
+        <p className="st-acct-footnote">
+          MCP servers that need a sign-in must be connected once in each Codara account.
+        </p>
+      </>}
     </div>
   );
 }

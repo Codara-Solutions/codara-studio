@@ -426,7 +426,7 @@ export default function SettingsDialog({
     git: () => <GitSettings workspaceCwd={workspaceCwd} selection={settings.commitMessageModel}
       onSelect={(commitMessageModel) => onSave({ ...settingsRef.current, commitMessageModel })} />,
     browser: () => <BrowserSettings />,
-    agents: () => <AgentsSettings onClose={onClose} />,
+    agents: () => <AgentsSettings onClose={onClose} anchor={pendingTarget?.anchor} />,
     sessions: () => (
       <SessionsSettings onOpenWorkerSession={onOpenWorkerSession} />
     ),
@@ -1969,7 +1969,8 @@ interface PiInstallView {
  * profile) that the main process pairs and keeps in step, for Anthropic,
  * OpenAI and xAI alike; the card shows one account and one Use action.
  */
-export function AccountsSettings({ guided = false, onBusyChange, children }: {
+export function AccountsSettings({ guided = false, onBusyChange, children, anchor }: {
+  anchor?: string;
   guided?: boolean;
   onBusyChange?: (busy: boolean) => void;
   children?: React.ReactNode;
@@ -2359,8 +2360,7 @@ export function AccountsSettings({ guided = false, onBusyChange, children }: {
           busy: accountMutationId === profile.id,
         };
       });
-      // The System row first: it is the CLI's own login on this computer.
-      rows.sort((left, right) => Number(right.builtIn) - Number(left.builtIn));
+      rows.sort((left, right) => Number(right.active) - Number(left.active) || Number(right.builtIn) - Number(left.builtIn));
       // Terminal profiles no row names are terminal-only halves; the card
       // offers to share them with Cora.
       const terminalOnly = cliProfiles
@@ -2698,20 +2698,12 @@ export function AccountsSettings({ guided = false, onBusyChange, children }: {
           </div>
         )}
         {needsRuntime && <div data-setting-anchor="Pi runtime">{installer}</div>}
-        {accountsReady && !first && (
-          <div className="st-acct-toolbar">
-            {switching}
-            <span data-setting-anchor="Add account">
-              <AccountAddPicker providers={providerViews} actions={accountActions} />
-            </span>
-          </div>
-        )}
-        {!first && explanation}
         {!accountsReady ? (
           <div className="st-loading">Loading accounts…</div>
         ) : null}
         {/* PiGoogle owns the profile read, so it must mount during discovery. */}
-        <AccountCards providers={providerViews} actions={accountActions} first={first || !accountsReady} />
+        <AccountCards providers={providerViews} actions={accountActions} first={first || !accountsReady}
+          choosing={choosing} anchor={anchor} switching={switching} explanation={explanation} />
         {!overview && loading ? <RuntimeDiagnosticSkeleton /> : null}
 
         {login ? (
@@ -2944,7 +2936,7 @@ function UsageForecastSettings() {
   );
 }
 
-function AgentsSettings({ onClose }: { onClose: () => void }) {
+function AgentsSettings({ onClose, anchor }: { onClose: () => void; anchor?: string }) {
   // Settings closes first so two modals never stack and fight over focus and
   // Escape. Nothing on this tab is a draft, so closing loses nothing.
   const openCapabilities = () => {
@@ -2952,7 +2944,7 @@ function AgentsSettings({ onClose }: { onClose: () => void }) {
     window.dispatchEvent(new CustomEvent("spark:open-capabilities", { detail: { tab: "mcp" } }));
   };
   return (
-    <AccountsSettings>
+    <AccountsSettings anchor={anchor}>
       <AgentToolsSection />
 
       <LaunchArgsSection />

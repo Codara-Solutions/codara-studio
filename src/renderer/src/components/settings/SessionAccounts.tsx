@@ -6,12 +6,11 @@ import { agentBrandColor } from "../../lib/agent-brand";
 import { usePreferences } from "../../preferences/usePreferences";
 import { antigravityInstallCommand } from "../../workers/launch-commands";
 import { AccountCardFrame } from "../AccountCard";
-import { ActionButton, CardOverflowMenu, ConnectionLine } from "../AccountCardPrimitives";
+import { ActionButton, CardOverflowMenu } from "../AccountCardPrimitives";
 import { RuntimeMark } from "../BrandMarks";
 import { UsageMeterGrid, UsagePlaceholder } from "../SubscriptionUsage";
 import { formatResetDuration } from "../usage/usage-roster";
 import { readAntigravityQuota } from "../usage/useAntigravityQuota";
-import { PiGoogle } from "./PiGoogle";
 import { InlineMessage, SelectRow } from "./SettingsPrimitives";
 import type { CustomSelectOption } from "./CustomSelect";
 import "./antigravity-account.css";
@@ -24,6 +23,7 @@ export function useAntigravityAccount(enabled: boolean) {
   const [piSetup, setPiSetup] = useState(0);
   // Pi Google profiles are unavailable on Windows, so no read will arrive.
   const [piConnected, setPiConnected] = useState<boolean | undefined>(/Win/i.test(navigator.platform) ? false : undefined);
+  const [piCount, setPiCount] = useState(0);
   const [piReadFailed, setPiReadFailed] = useState(false);
   const [intent, setIntent] = useState<"change" | "remove" | "add">("change");
   const [busy, setBusy] = useState<"login" | "logout" | "switch">();
@@ -67,7 +67,7 @@ export function useAntigravityAccount(enabled: boolean) {
 
   return {
     account, checking: checking || !!busy, setup, busy, error, intent, change, piSetup,
-    piConnected, setPiConnected, piReadFailed, setPiReadFailed, closePi: () => setPiSetup(0),
+    piConnected, setPiConnected, piCount, setPiCount, piReadFailed, setPiReadFailed, closePi: () => setPiSetup(0),
     openPi: () => { close(); setPiSetup((v) => v + 1); },
     add: () => open("add"),
     remove: () => open("remove"),
@@ -174,15 +174,9 @@ export function AntigravityAccountGroup({ view, first = false }: { view: Antigra
 
   return (
     <section className="st-provider st-agy"
-      aria-label={first ? "Google" : undefined}
-      aria-labelledby={first ? undefined : "accounts-google-title"} ref={section} tabIndex={-1}>
-      {!first && <div className="st-provider__head" data-setting-anchor="Antigravity account">
-        <span id="accounts-google-title" className="st-provider__title">
-          <span aria-hidden className="st-provider__mark" style={{ color: brand }}>
-            <RuntimeMark runtime="antigravity" size={16} />
-          </span>
-          Google
-        </span>
+      aria-label="Google" ref={section} tabIndex={-1}>
+      {!first && <div className="st-provider__head" data-setting-anchor="Add account">
+        <span className="st-provider__title">Antigravity</span>
         <span className="st-acct__actions">
           {!setup && !busy && <ActionButton quiet onClick={refresh} disabled={checking}>{checking ? "Checking…" : "Refresh"}</ActionButton>}
           {!setup && !busy && supportsPi && <ActionButton onClick={view.add} disabled={checking}>Add Google account</ActionButton>}
@@ -194,7 +188,7 @@ export function AntigravityAccountGroup({ view, first = false }: { view: Antigra
             card={{ label: "Antigravity", email: account.email, active: true, busy: false }}
             tone={brand}
             badge={<span className="st-acct-badge">On this computer</span>}
-            status={<ConnectionLine state={{ ok: true, text: "Signed in" }} />}
+            status={null}
             usage={<AntigravityUsage quotas={account.quotas} />}
             menu={
               <CardOverflowMenu
@@ -280,8 +274,6 @@ export function AntigravityAccountGroup({ view, first = false }: { view: Antigra
           </>}
         </div>
       )}
-      {supportsPi && <PiGoogle request={view.piSetup} onConnected={view.setPiConnected}
-        onReadFailed={view.setPiReadFailed} onBack={first ? view.closePi : undefined} />}
     </section>
   );
 }

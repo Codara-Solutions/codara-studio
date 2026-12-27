@@ -67,6 +67,7 @@ async function main() {
     }, [agy, pi]);
     const list = page.getByRole("listbox", { name: "Agent", exact: true });
     const add = page.getByRole("button", { name: "Add an account" });
+    const tab = (name) => page.getByRole("tab", { name });
     const fold = page.getByText("Other providers and settings", { exact: true });
     const settings = page.getByRole("button", { name: "Open Capability Center" });
 
@@ -102,12 +103,12 @@ async function main() {
     // On timeout the full manager is usable. A late reply cannot close it.
     await pauseRead("agy");
     await expect(loading).toBeVisible();
+    await tab(/Codex/).click();
     await add.click();
-    await list.getByRole("option", { name: /Codex/ }).click();
     const account = page.getByPlaceholder("Account name (optional)");
     await account.fill("Work");
     await page.evaluate(() => window.answer("signed-out"));
-    await expect(page.getByText("Sign in with Google on this computer.")).toBeVisible();
+    await expect(tab(/Codex/)).toHaveAttribute("aria-selected", "true");
     await expect(account).toHaveValue("Work");
 
     await open("signed-out", { available: false });
@@ -118,7 +119,7 @@ async function main() {
 
     await open("unknown", {});
     await expect(page.getByRole("button", { name: "Check login" })).toBeVisible();
-    await expect(add).toBeVisible();
+    await expect(tab(/Codex/)).toBeVisible();
     await expect(list).toHaveCount(0);
     await expect(fold).toBeHidden();
 
@@ -128,6 +129,7 @@ async function main() {
     const pi = page.getByRole("region", { name: "Google AI Ultra in Pi" });
     for (const submit of [false, true]) {
       await open("unknown", {});
+      await tab(/^Pi,/).click();
       await pi.getByRole("button", { name: "Add profile" }).click();
       const name = pi.getByPlaceholder("Work or Personal");
       await name.fill("Team");
@@ -136,8 +138,10 @@ async function main() {
         window.pi.login = new Promise(() => {});
       });
       if (submit) await pi.getByRole("button", { name: "Sign in with Google" }).click();
+      await tab(/Antigravity/).click();
       await google.getByRole("button", { name: "Refresh", exact: true }).click();
       await expect(google.getByText("Sign in with Google on this computer.")).toBeVisible();
+      await tab(/^Pi,/).click();
       await expect(name).toHaveValue("Team");
       await expect(list).toHaveCount(0);
       if (submit) {
@@ -152,7 +156,7 @@ async function main() {
     for (const [error, text] of [["Profiles unreadable.", "Profiles unreadable."], ["throw", "Couldn’t load Pi’s Google profiles."]]) {
       await open("signed-out", { list: error });
       await expect(page.getByRole("alert")).toContainText(text);
-      await expect(add).toBeVisible();
+      await expect(tab(/Codex/)).toBeVisible();
       await expect(list).toHaveCount(0);
       if (error !== "throw") continue;
       await page.evaluate(() => { window.pi = {}; });

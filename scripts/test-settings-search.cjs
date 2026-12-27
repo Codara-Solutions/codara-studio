@@ -300,8 +300,9 @@ async function main() {
       if (rendered[entry.tab]?.has(entry.title)) continue;
       const provider =
         entry.tab === "agents" &&
-        /data-setting-anchor=\{descriptor\.label\}/.test(cards) &&
-        families.includes(`vendorLabel: "${entry.title}"`);
+        /data-setting-anchor=\{anchor\}/.test(cards) &&
+        (cards.includes(`anchor: "${entry.title}"`) ||
+          (cards.includes("anchor: descriptor.label") && families.includes(`vendorLabel: "${entry.title}"`)));
       if (!provider) stale.push(`${entry.tab} › ${entry.title}`);
     }
     assert.deepEqual(stale, [], `entries nothing renders:\n  ${stale.join("\n  ")}`);

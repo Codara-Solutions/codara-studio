@@ -275,24 +275,6 @@ function primaryAction(
   }
 }
 
-function SwitchGlyph() {
-  return (
-    <svg
-      aria-hidden
-      width="12"
-      height="12"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M4 8h13l-3.5-3.5M20 16H7l3.5 3.5" />
-    </svg>
-  );
-}
-
 /** The text a Remove asks to confirm (accounts spec 13). */
 export function removeConfirmText(
   card: AccountCardView,
@@ -333,6 +315,7 @@ export default function AccountCard({
   /** The card's place in its provider's list, which picks its avatar color. */
   position?: number;
 }) {
+  const [showUsage, setShowUsage] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const brand = agentBrandColor(descriptor.brand);
@@ -353,6 +336,14 @@ export default function AccountCard({
         setRenaming(true);
         setConfirmingRemove(false);
       },
+    });
+  }
+  if (!card.active) {
+    menuActions.push({
+      id: "usage",
+      label: showUsage ? "Hide usage" : "Show usage",
+      disabled: false,
+      run: () => setShowUsage(!showUsage),
     });
   }
   const systemCora = state === "system" ? systemCoraState(card) : null;
@@ -391,11 +382,10 @@ export default function AccountCard({
       action={action ? (
         <ActionButton
           disabled={action.disabled}
-          title={action.title}
+          title={action.title ?? action.label}
           onClick={() => void action.run()}
         >
-          {action.id === "use" ? <SwitchGlyph /> : null}
-          {action.label}
+          {action.id === "use" ? "Switch" : action.label}
         </ActionButton>
       ) : null}
       menu={menuActions.length > 0 || destructiveActions.length > 0 ? (
@@ -405,7 +395,7 @@ export default function AccountCard({
           onClose={() => undefined}
         />
       ) : null}
-      status={
+      status={status.text === "Signed in" && !systemCora ? null :
         <>
           <ConnectionLine
             state={action && status.danger ? { ...status, text: firstSentence(status.text) } : status}
@@ -414,14 +404,14 @@ export default function AccountCard({
           {systemCora ? <ConnectionLine state={systemCora} action={connectCora} /> : null}
         </>
       }
-      usage={card.usage ?? (
+      usage={card.active || showUsage ? card.usage ?? (
         <UsagePlaceholder
           labels={descriptor.usageWindows}
           note={card.usageNote ?? "Not available"}
           // A refusal is already the status line, beside its Reconnect.
           message={state === "needs-reconnect" && card.cora?.rejected ? undefined : card.usageMessage}
         />
-      )}
+      ) : null}
     >
       {renaming ? (
         <RenameForm
@@ -487,7 +477,7 @@ export function AccountCardFrame({
         <div className="st-acct__head">
           <div className="st-acct__id">
             <div className="st-acct__name-line">
-              <span className="st-acct__name">{card.label}</span>
+              <span className="st-acct__name" title={card.label}>{card.label}</span>
               {/* Every badge rides the name line, so the line under it is
                   only the email. */}
               {card.plan ? <span className="st-acct__plan">{card.plan} plan</span> : null}
@@ -523,8 +513,8 @@ export function AccountCardFrame({
 
         {/* One quiet status line: the sign-in states sit side by side and
             wrap only when the row is narrow. */}
-        <div className="st-acct__status">{status}</div>
-        <div className="st-acct__usage">{usage}</div>
+        {status && <div className="st-acct__status">{status}</div>}
+        {usage && <div className="st-acct__usage">{usage}</div>}
         {children}
       </div>
     </div>

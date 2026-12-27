@@ -25,7 +25,7 @@ test("a first account has one chooser, with search and sign-in still reachable",
         "pi-subscriptions:status", "native-cli-accounts:inspect", "antigravity:account",
         "pi-providers:google", "pi-subscriptions:add-account",
       ]) ipcMain.removeHandler(channel);
-      const empty = { runtimeInstalled: true, runtimeSource: "user", profiles: [], connections: [] };
+      const empty = { runtimeInstalled: true, runtimeSource: "user", profiles: [] as object[], connections: [] };
       ipcMain.handle("pi-subscriptions:status", () => empty);
       ipcMain.handle("native-cli-accounts:inspect", () => ({ runtimes: [] }));
       const failing = { agy: true, pi: true };
@@ -37,12 +37,12 @@ test("a first account has one chooser, with search and sign-in still reachable",
       }));
       ipcMain.handle("pi-subscriptions:add-account", (event, { provider, label }) => {
         if (provider === "xai") throw new Error("Sign-in unavailable. Try again.");
+        empty.profiles = [{
+          id: "test", provider, label, cliProfileId: "managed-test", email: "work@example.com", connected: true, isDefault: true,
+          terminal: { connected: true, expired: false, canRefresh: true },
+        }];
         event.sender.send("pi-subscriptions:event", {
-          type: "completed", requestId: "fixture", provider, message: "Ready",
-          overview: { ...empty, profiles: [{
-            id: "test", provider, label, email: "work@example.com", connected: true, isDefault: true,
-            terminal: { connected: true, expired: false, canRefresh: true },
-          }] },
+          type: "completed", requestId: "fixture", provider, message: "Ready", overview: empty,
         });
         return { requestId: "fixture" };
       });
@@ -61,10 +61,11 @@ test("a first account has one chooser, with search and sign-in still reachable",
     if (process.platform !== "win32") {
       await google.getByRole("button", { name: "Refresh", exact: true }).click();
       await expect(google.getByText("Sign in with Google on this computer.")).toBeVisible();
-      await expect(google.getByRole("alert")).toHaveText("Profiles unreadable.");
+      await dialog.getByRole("tab", { name: /^Pi,/ }).click();
+      await expect(dialog.getByRole("alert")).toHaveText("Profiles unreadable.");
       await expect(list).toBeHidden();
       await recover("pi");
-      await google.getByRole("button", { name: "Refresh profiles" }).click();
+      await dialog.getByRole("button", { name: "Refresh profiles" }).click();
     } else await google.getByRole("button", { name: "Refresh", exact: true }).click();
     const codex = list.getByRole("option", { name: /Codex.*ChatGPT/ });
     await expect(codex).toBeVisible();
@@ -118,8 +119,19 @@ test("a first account has one chooser, with search and sign-in still reachable",
     await expect(dialog.getByRole("button", { name: "More actions for Work" })).toBeVisible();
     await expect(pi).toBeVisible();
     await expect(advanced).toBeHidden();
+    const selected = dialog.getByRole("tab", { selected: true });
+    await expect(selected).toHaveAccessibleName("Codex, 1 account");
+    await selected.press("ArrowRight");
+    await expect(selected).toHaveAccessibleName("Grok, 0 accounts");
+    await expect(dialog.getByText("No xAI account yet.")).toBeVisible();
+    await search.fill("OpenAI accounts");
+    await search.press("Enter");
+    await expect(selected).toHaveAccessibleName("Codex, 1 account");
+    await expect(selected).toBeFocused();
     await dialog.getByRole("button", { name: "Add an account" }).click();
     const picker = page.getByRole("dialog", { name: "Add an account" });
+    await expect(picker.getByRole("textbox", { name: /Codex/ })).toBeVisible();
+    await picker.getByRole("button", { name: "Back" }).click();
     await expect(picker.getByRole("option", { name: /Codex.*ChatGPT/ })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("returning.png") });
   } finally {
