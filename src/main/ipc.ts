@@ -8,6 +8,7 @@ import { homedir, tmpdir } from "node:os";
 import { isSecretFileOnDisk } from "./secret-file-check";
 import { readSqlitePreview } from "./sqlite-preview";
 import { kernelPath } from "./open-file";
+import { takeOpenPaths } from "./open-with";
 import { listShells, defaultShell } from "./shells";
 import { createFile, createFolder, deleteFile, deleteToStash, importEntries, listDir, listFiles, moveEntries, purgeDeleteStash, readFileBytes, readFileEx, readTextFile, readTextFileTail, renameFile, statFile, undoDeleteFromStash, writeTextFile } from "./fs-tree";
 import {
@@ -4075,6 +4076,9 @@ export function registerIpc(): void {
     const { globalConfigCleanupNotice } = await import("./global-config-cleanup");
     return globalConfigCleanupNotice();
   });
+  // Files handed over by Finder or Explorer. Each goes to one renderer load,
+  // checked and let through the read sandbox as it is taken.
+  handle("app:takeOpenPaths", () => takeOpenPaths({ home: homedir, codaraHome, grantResolvedFile }));
 
   // Resolve the absolute file:// URL of the webview-side inspector preload
   // bundle so the renderer can attach it via `<webview preload="...">`.
