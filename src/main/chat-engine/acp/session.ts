@@ -1,0 +1,912 @@
+// Turn ownership, tool merging and setup order follow T3 Code's provider-acp
+// package (packages/provider-acp/src/server/AcpSessionRuntime.ts and
+// runtimeModel.ts), MIT, (c) T3 Tools Inc.
+import { randomUUID } from "node:crypto";
+import { basename } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  NO_CHAT_CAPABILITIES, type ChatCapabilities, type ChatCommand, type ChatInput, type ChatItem, type ChatModel,
+  type ChatPermissionMode, type ChatRequest, type ChatResponse, type ChatSettings, type ChatUsage,
+} from "@shared/chat-engine";
+import { DeliveryUncertainError, type ChatDriverContext, type ChatDriverSession } from "../driver";
+import type { AgentCommand } from "./agent-process";
+import { AcpClient, AcpRequestError, AcpUnansweredError, type AcpRequestId } from "./client";
+import { answered, questionForm } from "./forms";
+import { toolView, type AcpTool, type ToolView } from "./tools";
+import { filled, number, record, records, text, type Json } from "./values";
+
+type ToolItem = Extract<ChatItem, { type: "tool" }>;
+type NewRequest = ChatRequest extends infer R ? R extends ChatRequest ? Omit<R, "id" | "turnId" | "at"> : never : never;
+
+export interface UserEntry {
+  itemId: string;
+  clientId?: string;
+  text: string;
+  files?: string[];
+  images?: ChatInput["images"];
+  /** Added to a running turn, so it does not begin one of its own. */
+  steered: boolean;
+  /** The agent's name for the last reply below this message. */
+  replyId?: string;
+}
+
+interface Turn {
+  id: string;
+  /** Prompts the agent has not answered yet. Zero: the agent woke by itself. */
+  prompts: number;
+  stopping: boolean;
+  compacting?: string;
+  error?: string;
+  quiet?: NodeJS.Timeout;
+}
+
+interface ToolState { itemId: string; tool: AcpTool; item: ToolItem | null; status: ToolItem["status"]; declined: boolean }
+interface Ask { respond(response: ChatResponse): void; cancel(): void }
+interface Block { id: string; type: "assistant" | "reasoning"; messageId?: string; text: string; at: number }
+interface Option { id: string; category: string; current: string; values: { id: string; label: string; description?: string }[] }
+
+// ACP does not acknowledge a prompt. The agent's first word about it counts,
+// or this much silence from a live agent that would refuse at once.
+const ACCEPT_MS = 3_000;
+const START_TIMEOUT_MS = 30_000;
+const STOP_TIMEOUT_MS = 20_000;
+const CLOSE_STOP_MS = 2_000;
+// An agent that woke by itself ends no prompt, so quiet ends its turn.
+const WAKE_QUIET_MS = 4_000;
+const MAX_PROMPT_BYTES = 30 * 1024 * 1024;
+const KEPT_IMAGE_MESSAGES = 5;
+const AUTH_REQUIRED = -32000;
+const NOT_FOUND = -32002;
+// Refused before the agent looked at the message.
+const REFUSED = new Set([AUTH_REQUIRED, NOT_FOUND, -32600, -32601, -32602, -32700]);
+const CONTEXT_NOTE = /\n*<app-context key="[^"]*">\n[\s\S]*?\n<\/app-context>/g;
+
+function sameJson(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function localPath(uri: string): string | null {
+  if (!uri.startsWith("file:")) return null;
+  try { return fileURLToPath(uri); } catch { return null; }
+}
+
+/** One ACP agent process bound to one session. Each agent adds what is its own. */
+export abstract class AcpSession implements ChatDriverSession {
+  capabilities: ChatCapabilities = NO_CHAT_CAPABILITIES;
+  protected client!: AcpClient;
+  protected sessionId = "";
+  protected initialized: Json = {};
+  protected settings: ChatSettings = {};
+  protected users: UserEntry[] = [];
+  protected options: Option[] = [];
+  protected modes: { current: string; available: ChatPermissionMode[] } = { current: "", available: [] };
+  private models: ChatModel[] = [];
+  private usage: ChatUsage = {};
+  private turn: Turn | null = null;
+  private handover: { accept(): void } | null = null;
+  private block: Block | null = null;
+  private blocks = 0;
+  private userSerial = 0;
+  private replaying = false;
+  private historyTurn: string | null = null;
+  private replayedUser: { entry: UserEntry; key: string } | null = null;
+  private readonly tools = new Map<string, ToolState>();
+  private readonly asks = new Map<string, Ask>();
+  private turnWaiters: (() => void)[] = [];
+  private todoTurn: string | null = null;
+  private saved = false;
+  private ending = false;
+
+  constructor(protected readonly context: ChatDriverContext) {}
+
+  /** The agent's name as its users know it. */
+  protected abstract readonly name: string;
+  /** What to do when the agent has no usable sign-in. */
+  protected abstract readonly signIn: string;
+  protected abstract command(): Promise<AgentCommand>;
+  /** Read after setup, and again when the session's options change. */
+  protected abstract features(): ChatCapabilities;
+
+  protected clientCapabilities(): Json {
+    return { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } };
+  }
+  protected sessionMeta(): Json | undefined { return undefined; }
+  protected describe(tool: AcpTool): ToolView | null { return toolView(tool); }
+  /** The message as the user wrote it. The agent stores it with notes of its own. */
+  protected userText(value: string): { text: string; steered: boolean } { return { text: value, steered: false }; }
+  protected setupAnswered(_result: Json): void { /* nothing more to read */ }
+  protected agentNotification(_method: string, _params: Json): void { /* not known here, and safe to skip */ }
+  protected agentRequest(_id: AcpRequestId, _method: string, _params: Json): boolean { return false; }
+  /** An error the agent reports as if the model had said it. */
+  protected saidError(_said: string): string | null { return null; }
+  protected isSkill(_command: Json): boolean { return false; }
+  protected promptAnswered(_result: Json): void { /* nothing more to read */ }
+
+  // ---- Opening -----------------------------------------------------------
+
+  async start(): Promise<this> {
+    const { signal, request } = this.context;
+    const abort = () => { void this.end(); };
+    try {
+      signal?.throwIfAborted();
+      const command = await this.command();
+      signal?.throwIfAborted();
+      this.client = new AcpClient(command, { cwd: request.cwd, env: this.context.env }, {
+        notification: (method, params) => this.notification(method, params),
+        request: (id, method, params) => this.agentAsks(id, method, params),
+        exit: (info) => this.processExited(info.code),
+        log: (message) => this.context.log(message),
+      });
+      signal?.addEventListener("abort", abort, { once: true });
+      this.initialized = await this.client.request("initialize", {
+        protocolVersion: 1, clientCapabilities: this.clientCapabilities(), clientInfo: { name: "codara-studio", title: "Codara Studio", version: "1" },
+      }, START_TIMEOUT_MS);
+      if (this.initialized.protocolVersion !== 1) throw new Error(`This version of ${this.name} speaks a protocol Studio does not know.`);
+      this.settings = { ...(request.settings?.permissionMode ? { permissionMode: request.settings.permissionMode } : {}) };
+      const setup = request.nativeSessionId ? await this.load(request.nativeSessionId) : await this.create();
+      this.readSetup(setup);
+      if (request.settings) await this.applyStored(request.settings);
+      signal?.throwIfAborted();
+      this.context.emit({ type: "patch", patch: {
+        nativeSessionId: this.sessionId, capabilities: this.capabilities, models: this.models, settings: this.settings,
+      } });
+      return this;
+    } catch (error) {
+      // Read before the process goes: its last words explain a failed start.
+      const reason = signal?.aborted ? new Error("The chat was closed before it had started.") : this.explain(error, true);
+      await this.end();
+      throw reason;
+    } finally {
+      signal?.removeEventListener("abort", abort);
+    }
+  }
+
+  private async create(): Promise<Json> {
+    const result = await this.client.request("session/new", this.sessionParams());
+    const id = filled(result.sessionId);
+    if (!id) throw new Error(`${this.name} did not start a session.`);
+    this.sessionId = id;
+    return result;
+  }
+
+  private load(id: string): Promise<Json> {
+    this.sessionId = id;
+    this.replaying = true;
+    this.saved = true;
+    return new Promise((resolve, reject) => {
+      this.client.call("session/load", { ...this.sessionParams(), sessionId: id }, (error, result) => {
+        this.endReplay();
+        if (error) reject(error);
+        else resolve(record(result));
+      }, 120_000);
+    });
+  }
+
+  protected sessionParams(): Json {
+    const meta = this.sessionMeta();
+    return { cwd: this.context.request.cwd, mcpServers: [], ...(meta ? { _meta: meta } : {}) };
+  }
+
+  private endReplay(): void {
+    this.closeBlock();
+    this.replaying = false;
+    this.replayedUser = null;
+    // Whatever ran when the last process ended is not running now.
+    for (const state of this.tools.values()) if (state.status === "running") this.finishTool(state, "stopped");
+    this.tools.clear();
+    this.historyTurn = null;
+  }
+
+  protected readSetup(setup: Json): void {
+    this.readModes(setup.modes);
+    this.readOptions(setup.configOptions);
+    this.setupAnswered(setup);
+    this.refresh(false);
+  }
+
+  private async applyStored(settings: ChatSettings): Promise<void> {
+    const wanted: ChatSettings = {};
+    if (settings.model && this.capabilities.modelChange) wanted.model = settings.model;
+    if (settings.effort && this.capabilities.effortChange) wanted.effort = settings.effort;
+    if (settings.permissionMode && this.capabilities.permissionModes.some((mode) => mode.id === settings.permissionMode)) wanted.permissionMode = settings.permissionMode;
+    for (const [key, value] of Object.entries(wanted) as [keyof ChatSettings, string][]) {
+      try {
+        await this.configure({ [key]: value });
+      } catch (error) {
+        if (error instanceof AcpUnansweredError) throw error;
+        // A model can be retired between two sessions; the chat still opens.
+        const what = key === "permissionMode" ? "permission mode" : key;
+        this.notice("warning", `${this.name} did not accept the saved ${what}, so it uses its own.`);
+      }
+    }
+  }
+
+  // ---- Models, modes and settings ----------------------------------------
+
+  private readModes(value: unknown): void {
+    const modes = record(value);
+    if (!Array.isArray(modes.availableModes)) return;
+    this.modes = {
+      current: text(modes.currentModeId) ?? "",
+      available: records(modes.availableModes).flatMap((mode) => {
+        const id = filled(mode.id);
+        return id ? [{ id, label: filled(mode.name) ?? id, ...(filled(mode.description) ? { description: mode.description as string } : {}) }] : [];
+      }),
+    };
+  }
+
+  protected readOptions(value: unknown): void {
+    if (!Array.isArray(value)) return;
+    this.options = records(value).flatMap((option) => {
+      const id = filled(option.id);
+      if (!id || !Array.isArray(option.options)) return [];
+      // Choices may come in named groups.
+      const values = records(option.options).flatMap((entry) => Array.isArray(entry.options) ? records(entry.options) : [entry]);
+      return [{
+        id, category: text(option.category) ?? id, current: text(option.currentValue) ?? "",
+        values: values.flatMap((entry) => {
+          const value = text(entry.value);
+          return value === undefined ? [] : [{ id: value, label: filled(entry.name) ?? value, ...(filled(entry.description) ? { description: entry.description as string } : {}) }];
+        }),
+      }];
+    });
+    const mode = this.option("mode");
+    if (mode) this.modes = { ...this.modes, current: mode.current };
+  }
+
+  protected option(category: string): Option | undefined {
+    return this.options.find((option) => option.category === category);
+  }
+
+  protected listModels(): ChatModel[] {
+    const model = this.option("model");
+    // An agent lists thinking levels for the model in use only.
+    const efforts = this.option("thought_level")?.values.map(({ id, label }) => ({ id, label })) ?? [];
+    return (model?.values ?? []).map((entry) => ({
+      id: entry.id, label: entry.label, ...(entry.description && entry.description !== entry.id ? { description: entry.description } : {}),
+      efforts: entry.id === model!.current ? efforts : [], images: this.capabilities.images,
+    }));
+  }
+
+  protected currentSettings(): ChatSettings {
+    const model = this.option("model")?.current;
+    const effort = this.option("thought_level")?.current;
+    return { ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(this.modes.current ? { permissionMode: this.modes.current } : {}) };
+  }
+
+  protected refresh(announce = true): void {
+    const capabilities = this.features();
+    const changed = !sameJson(capabilities, this.capabilities);
+    this.capabilities = capabilities;
+    const models = this.listModels();
+    const settings = this.currentSettings();
+    const patch = {
+      ...(changed ? { capabilities } : {}),
+      ...(sameJson(models, this.models) ? {} : { models }),
+      ...(sameJson(settings, this.settings) ? {} : { settings }),
+    };
+    this.models = models;
+    this.settings = settings;
+    if (announce && Object.keys(patch).length) this.context.emit({ type: "patch", patch });
+  }
+
+  async configure(settings: ChatSettings): Promise<void> {
+    // The levels on offer belong to the model, so the model goes first.
+    if (settings.model !== undefined && settings.model !== this.settings.model) await this.setModel(settings.model);
+    if (settings.effort !== undefined && settings.effort !== this.settings.effort) await this.setEffort(settings.effort);
+    if (settings.permissionMode !== undefined && settings.permissionMode !== this.settings.permissionMode) await this.setPermissionMode(settings.permissionMode);
+    this.refresh();
+  }
+
+  protected setModel(model: string): Promise<void> { return this.setOption("model", model); }
+  protected setEffort(effort: string): Promise<void> { return this.setOption("thought_level", effort); }
+
+  protected async setPermissionMode(mode: string): Promise<void> {
+    await this.client.request("session/set_mode", { sessionId: this.sessionId, modeId: mode });
+    this.modes = { ...this.modes, current: mode };
+  }
+
+  protected async setOption(category: string, value: string): Promise<void> {
+    const option = this.option(category);
+    if (!option?.values.some((entry) => entry.id === value)) throw new Error(`${this.name} does not offer "${value}" now.`);
+    const result = await this.client.request("session/set_config_option", { sessionId: this.sessionId, configId: option.id, value });
+    if (Array.isArray(result.configOptions)) this.readOptions(result.configOptions);
+    else this.options = this.options.map((entry) => entry === option ? { ...entry, current: value } : entry);
+  }
+
+  // ---- Sending -----------------------------------------------------------
+
+  async send(input: ChatInput, clientId: string): Promise<void> {
+    if (this.turn || this.handover) throw new Error(`${this.name} is still working.`);
+    await this.prompt(this.promptBlocks(input), { input, clientId });
+  }
+
+  protected promptBlocks(input: ChatInput): Json[] {
+    const command = input.skill ? `/${input.skill.name}` : "";
+    const written = command && !input.text.trimStart().startsWith(command) ? `${command} ${input.text}`.trim() : input.text;
+    const notes = (input.appContext ?? []).map(({ key, text: note }) =>
+      `\n\n<app-context key="${key.replace(/["<>\n]/g, " ")}">\n${note}\n</app-context>`).join("");
+    const blocks: Json[] = written || notes ? [{ type: "text", text: written + notes }] : [];
+    let bytes = 0;
+    for (const image of input.images ?? []) {
+      bytes += image.bytes.byteLength;
+      blocks.push({
+        type: "image", mimeType: image.mime,
+        data: Buffer.from(image.bytes.buffer, image.bytes.byteOffset, image.bytes.byteLength).toString("base64"),
+      });
+    }
+    if (bytes > MAX_PROMPT_BYTES) throw new Error("These pictures are too large to send together. Send fewer or smaller ones.");
+    for (const file of input.files ?? []) blocks.push({ type: "resource_link", uri: pathToFileURL(file).href, name: basename(file) });
+    if (blocks.length === 0) throw new Error("There is nothing to send.");
+    return blocks;
+  }
+
+  /** Resolves once the agent took the prompt; the turn it starts ends on its own. */
+  protected prompt(blocks: Json[], user: { input: ChatInput; clientId: string } | null, compact = false): Promise<void> {
+    const steering = this.turn;
+    if (steering) steering.prompts++;
+    return new Promise((resolve, reject) => {
+      let accepted = false;
+      const handover = {
+        accept: () => {
+          if (accepted) return;
+          accepted = true;
+          clearTimeout(timer);
+          if (this.handover === handover) this.handover = null;
+          this.saved = true;
+          const turn = this.turn ?? { id: randomUUID(), prompts: 1, stopping: false };
+          if (user) this.sentUser(user, turn.id, !!steering);
+          if (!this.turn) this.beginTurn(turn);
+          if (compact) this.compactItem("running");
+          resolve();
+        },
+      };
+      const timer = setTimeout(handover.accept, ACCEPT_MS);
+      this.handover = handover;
+      this.client.call("session/prompt", { sessionId: this.sessionId, prompt: blocks }, (error, result) => {
+        const refused = error && (!(error instanceof AcpRequestError) || REFUSED.has(error.code));
+        if (refused && !accepted) {
+          clearTimeout(timer);
+          if (this.handover === handover) this.handover = null;
+          reject(error instanceof AcpUnansweredError ? new DeliveryUncertainError(error.message) : this.explain(error));
+          if (steering && this.turn === steering) this.promptEnded(null, {});
+          return;
+        }
+        handover.accept();
+        this.promptEnded(error, record(result));
+      });
+    });
+  }
+
+  protected sentUser({ input, clientId }: { input: ChatInput; clientId: string }, turnId: string, steered: boolean): void {
+    this.closeBlock();
+    const entry: UserEntry = {
+      itemId: this.nextUserId(), clientId, text: input.text, steered,
+      ...(input.files?.length ? { files: input.files } : {}), ...(input.images?.length ? { images: input.images } : {}),
+    };
+    this.users.push(entry);
+    this.blocks = 0;
+    const withImages = this.users.filter((user) => user.images);
+    for (const old of withImages.slice(0, -KEPT_IMAGE_MESSAGES)) delete old.images;
+    this.emitItem({
+      id: entry.itemId, type: "user", turnId, at: Date.now(), text: input.text, clientId, delivery: "accepted",
+      ...(steered ? { steered } : {}), ...(input.files?.length ? { files: input.files } : {}),
+    });
+  }
+
+  private beginTurn(turn: Turn): Turn {
+    this.closeBlock();
+    this.turn = turn;
+    this.tools.clear();
+    this.context.emit({ type: "turn-started", turnId: turn.id, at: Date.now() });
+    return turn;
+  }
+
+  private promptEnded(error: Error | null, result: Json): void {
+    const turn = this.turn;
+    if (!turn) return;
+    turn.prompts--;
+    this.readUsage(record(result.usage));
+    this.promptAnswered(result);
+    // The agent moved on to the message that was added, so it has that one.
+    this.handover?.accept();
+    if (turn.prompts > 0) return;
+    if (error) {
+      if (!turn.stopping && !(error instanceof AcpUnansweredError)) this.notice("error", this.explain(error).message, true);
+      return this.endTurn("error");
+    }
+    const reason = text(result.stopReason);
+    if (reason === "cancelled") return this.endTurn("stopped");
+    if (turn.error) {
+      if (!turn.stopping) this.notice("error", turn.error, true);
+      return this.endTurn("error");
+    }
+    if (reason === "refusal") {
+      this.notice("error", `${this.name} declined to answer this message.`);
+      return this.endTurn("error");
+    }
+    if (reason === "max_tokens") this.notice("warning", "The answer was cut off at the model's length limit.");
+    if (reason === "max_turn_requests") this.notice("warning", `${this.name} reached its limit of steps for one message.`, true);
+    this.endTurn("done");
+  }
+
+  protected endTurn(outcome: "done" | "error" | "stopped"): void {
+    const turn = this.turn;
+    if (!turn) return;
+    clearTimeout(turn.quiet);
+    const status = turn.stopping ? "stopped" : outcome;
+    this.closeBlock();
+    this.cancelAsks();
+    for (const [id, state] of this.tools) {
+      if (state.status !== "running") continue;
+      if (state.item?.background && status === "done") this.leftRunning.set(id, state.item);
+      else this.finishTool(state, status === "done" ? "done" : "stopped");
+    }
+    if (turn.compacting) this.compactItem(status === "done" ? "done" : "error");
+    this.turn = null;
+    this.context.emit({ type: "turn-ended", turnId: turn.id, status });
+    for (const done of this.turnWaiters.splice(0)) done();
+  }
+
+  /** For work the agent began by itself, such as after a background command ended. */
+  protected wokenTurnEnded(): void {
+    if (this.turn?.prompts === 0) this.endTurn("done");
+  }
+
+  private wake(): void {
+    if (this.replaying || this.handover || (this.turn && this.turn.prompts > 0)) return;
+    const turn = this.turn ?? this.beginTurn({ id: randomUUID(), prompts: 0, stopping: false });
+    clearTimeout(turn.quiet);
+    turn.quiet = setTimeout(() => {
+      if (this.turn !== turn || turn.prompts > 0) return;
+      if (this.asks.size || [...this.tools.values()].some((state) => state.status === "running" && !state.item?.background)) this.wake();
+      else this.endTurn("done");
+    }, WAKE_QUIET_MS);
+  }
+
+  async stop(): Promise<void> {
+    if (!(await this.interrupt(STOP_TIMEOUT_MS))) throw new Error(`${this.name} did not stop. Close the chat to end it.`);
+  }
+
+  private async interrupt(timeoutMs: number): Promise<boolean> {
+    this.handover?.accept();
+    const turn = this.turn;
+    if (!turn) return true;
+    turn.stopping = true;
+    this.client.notify("session/cancel", { sessionId: this.sessionId });
+    this.cancelAsks();
+    if (turn.prompts === 0) {
+      this.endTurn("stopped");
+      return true;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      new Promise<void>((resolve) => this.turnWaiters.push(resolve)),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); }),
+    ]);
+    clearTimeout(timer);
+    return this.turn !== turn;
+  }
+
+  protected compactItem(status: "running" | "done" | "error"): void {
+    if (status === "running" && this.turn?.compacting) return;
+    const id = this.turn?.compacting ?? `compact:${randomUUID()}`;
+    if (this.turn) this.turn.compacting = status === "running" ? id : undefined;
+    this.closeBlock();
+    this.emitItem({ id, type: "compact", turnId: this.turnId, at: Date.now(), status });
+  }
+
+  /** Runs work that has no prompt of its own as a turn, so the chat shows as busy. */
+  protected async asTurn(work: () => Promise<void>): Promise<void> {
+    const turn = this.beginTurn({ id: randomUUID(), prompts: 1, stopping: false });
+    try {
+      await work();
+      if (this.turn === turn) this.endTurn("done");
+    } catch (error) {
+      if (this.turn === turn) this.endTurn("error");
+      throw this.explain(error);
+    }
+  }
+
+  // ---- What the agent says -----------------------------------------------
+
+  protected get turnId(): string | null { return this.turn?.id ?? this.historyTurn; }
+  protected get working(): boolean { return this.turn !== null; }
+  protected emitItem(item: ChatItem): void { this.context.emit({ type: "item", item }); }
+
+  protected notice(level: "info" | "warning" | "error", message: string, canRetry = false): void {
+    this.emitItem({ id: `notice:${randomUUID()}`, type: "notice", turnId: this.turnId, at: Date.now(), level, text: message, ...(canRetry ? { canRetry } : {}) });
+  }
+
+  private notification(method: string, params: Json): void {
+    // A subagent may report under a session of its own.
+    if (this.sessionId && params.sessionId !== undefined && params.sessionId !== this.sessionId) return;
+    if (method === "session/update") this.update(record(params.update), record(params._meta));
+    else this.agentNotification(method, params);
+  }
+
+  private update(update: Json, meta: Json): void {
+    const at = number(meta.agentTimestampMs) ?? Date.now();
+    switch (update.sessionUpdate) {
+      case "user_message_chunk":
+        if (this.replaying) this.replayUser(update, at);
+        return;
+      case "agent_message_chunk":
+        return this.say("assistant", update, at);
+      case "agent_thought_chunk":
+        return this.say("reasoning", update, at);
+      case "tool_call":
+      case "tool_call_update":
+        return this.toolUpdate(update, at);
+      case "plan":
+        this.handover?.accept();
+        return this.todo(records(update.entries).flatMap((entry) => {
+          const step = filled(entry.content);
+          return step ? [{ text: step, status: entry.status === "completed" ? "done" as const : entry.status === "in_progress" ? "running" as const : "pending" as const }] : [];
+        }), at);
+      case "usage_update":
+        return this.readUsage({ size: update.size, used: update.used });
+      case "session_info_update": {
+        const title = filled(update.title);
+        if (title) this.context.emit({ type: "patch", patch: { title } });
+        return;
+      }
+      case "available_commands_update":
+        return this.readCommands(update.availableCommands);
+      case "current_mode_update": {
+        const mode = filled(update.currentModeId);
+        if (!mode) return;
+        this.modes = { ...this.modes, current: mode };
+        return this.refresh(!!this.models.length);
+      }
+      case "config_option_update":
+        this.readOptions(update.configOptions);
+        return this.refresh(!!this.models.length);
+      default:
+        // A newer agent's update this build does not know.
+        return;
+    }
+  }
+
+  private readUsage(value: Json): void {
+    const usage: ChatUsage = {
+      ...this.usage,
+      ...(number(value.used) === undefined ? {} : { contextTokens: number(value.used) }),
+      ...(number(value.size) === undefined ? {} : { contextWindow: number(value.size) }),
+      ...(number(value.inputTokens) === undefined ? {} : { inputTokens: number(value.inputTokens) }),
+      ...(number(value.outputTokens) === undefined ? {} : { outputTokens: number(value.outputTokens) }),
+    };
+    if (sameJson(usage, this.usage)) return;
+    this.usage = usage;
+    this.context.emit({ type: "patch", patch: { usage } });
+  }
+
+  protected reportUsage(usage: { contextTokens?: number; contextWindow?: number; inputTokens?: number; outputTokens?: number }): void {
+    this.readUsage({ used: usage.contextTokens, size: usage.contextWindow, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens });
+  }
+
+  private readCommands(value: unknown): void {
+    if (!Array.isArray(value)) return;
+    const commands = records(value).flatMap((entry): ChatCommand[] => {
+      const name = filled(entry.name)?.replace(/^\//, "");
+      if (!name) return [];
+      const hint = filled(record(entry.input).hint);
+      return [{
+        name, kind: this.isSkill(entry) ? "skill" : "command",
+        ...(filled(entry.description) ? { description: entry.description as string } : {}), ...(hint ? { hint } : {}),
+      }];
+    });
+    this.context.emit({ type: "patch", patch: { commands } });
+  }
+
+  private replayUser(update: Json, at: number): void {
+    const content = record(update.content);
+    const key = String(record(update._meta).promptIndex ?? update.messageId ?? "");
+    let current = this.replayedUser;
+    // Without ids, a second text is a second message: a prompt has one text and what is attached to it.
+    if (!current || current.key !== key || (!key && content.type === "text" && current.entry.text)) {
+      this.closeBlock();
+      if (text(content.text)?.trim() === "/compact") {
+        this.replayedUser = null;
+        this.emitItem({ id: `compact:${this.nextBlockId()}`, type: "compact", turnId: this.historyTurn, at, status: "done" });
+        return;
+      }
+      current = { entry: { itemId: this.nextUserId(), text: "", steered: false }, key };
+      this.replayedUser = current;
+      this.users.push(current.entry);
+      this.blocks = 0;
+      this.historyTurn = `history:${current.entry.itemId}`;
+    }
+    const { entry } = current;
+    if (content.type === "text" && typeof content.text === "string") {
+      const cleaned = this.userText(entry.text + content.text);
+      entry.text = cleaned.text.replace(CONTEXT_NOTE, "");
+      entry.steered ||= cleaned.steered;
+    } else if (content.type === "resource_link") {
+      const file = localPath(text(content.uri) ?? "");
+      if (file) entry.files = [...(entry.files ?? []), file];
+    } else return;
+    this.emitItem({
+      id: entry.itemId, type: "user", turnId: this.historyTurn, at, text: entry.text, delivery: "accepted",
+      ...(entry.steered ? { steered: true } : {}), ...(entry.files ? { files: entry.files } : {}),
+    });
+  }
+
+  /** Counted, so a reopened session gives its items the same ids. Never reused after a rewind. */
+  private nextUserId(): string { return `u${this.userSerial++}`; }
+  private nextBlockId(): string { return `${this.users.at(-1)?.itemId ?? "u"}.${this.blocks++}`; }
+
+  /** The message whose turn holds this item, as an index into `users`. */
+  protected userOf(itemId: string): number {
+    return this.users.findIndex((user) => user.itemId === itemId || itemId.startsWith(`${user.itemId}.`));
+  }
+
+  /** The message that begins the turn after this item's, or -1 when its turn is the last. */
+  protected nextTurnUser(itemId: string): number {
+    const own = this.userOf(itemId);
+    if (own < 0) throw new Error("Studio cannot branch from this place in the conversation.");
+    return this.users.findIndex((user, index) => index > own && !user.steered);
+  }
+
+  private say(type: Block["type"], update: Json, at: number): void {
+    const content = record(update.content);
+    const said = text(content.text) ?? (content.type === "resource_link" && filled(content.uri) ? `[${filled(content.name) ?? content.uri}](${content.uri})` : "");
+    if (!said) return;
+    this.handover?.accept();
+    this.wake();
+    this.replayedUser = null;
+    const problem = type === "assistant" ? this.saidError(said) : null;
+    if (problem) {
+      this.closeBlock();
+      // Known to be the end only when the prompt is answered: the agent may retry.
+      if (this.turn) this.turn.error = problem;
+      else this.notice("error", problem);
+      return;
+    }
+    if (this.turn) this.turn.error = undefined;
+    const messageId = filled(update.messageId);
+    if (messageId && this.users.length) this.users[this.users.length - 1].replyId = messageId;
+    if (this.block && (this.block.type !== type || (messageId && this.block.messageId && this.block.messageId !== messageId))) this.closeBlock();
+    if (this.block) {
+      this.block.text += said;
+      this.context.emit({ type: "delta", itemId: this.block.id, text: said });
+      return;
+    }
+    this.block = { id: this.nextBlockId(), type, messageId, text: said, at };
+    this.emitItem({ id: this.block.id, type, turnId: this.turnId, at, text: said, streaming: true });
+  }
+
+  private closeBlock(): void {
+    const block = this.block;
+    if (!block) return;
+    this.block = null;
+    this.emitItem({ id: block.id, type: block.type, turnId: this.turnId, at: block.at, text: block.text, streaming: false });
+  }
+
+  protected todo(steps: Extract<ChatItem, { type: "todo" }>["steps"], at = Date.now()): void {
+    if (!steps.length && this.todoTurn !== this.turnId) return;
+    this.todoTurn = this.turnId;
+    this.closeBlock();
+    this.emitItem({ id: `todo:${this.turnId ?? "session"}`, type: "todo", turnId: this.turnId, at, steps });
+  }
+
+  // ---- Tools -------------------------------------------------------------
+
+  private toolUpdate(update: Json, at: number): void {
+    const id = filled(update.toolCallId);
+    if (!id) return;
+    // Before the lookup: a turn that begins here starts with no tools.
+    this.handover?.accept();
+    if (update.sessionUpdate === "tool_call" || this.tools.get(id)?.status === "running") this.wake();
+    let state = this.tools.get(id);
+    // Some model servers number their calls from zero again on every request.
+    const again = !!state && update.sessionUpdate === "tool_call" && state.status !== "running";
+    if (!state || again) {
+      if (this.leftRunning.has(id) && (update.status === "completed" || update.status === "failed")) {
+        return this.leftRunningEnded(id, update.status === "completed" ? "done" : "error");
+      }
+      // The rest of a call whose turn is over: it was already shown as ended.
+      if (!state && update.sessionUpdate === "tool_call_update" && !this.replaying && !this.turn) return;
+      state = {
+        itemId: again ? `tool:${id}:${randomUUID()}` : `tool:${id}`, status: "running", declined: false, item: null,
+        tool: { id, name: "", title: "", kind: "", input: {}, output: undefined, content: [], locations: [] },
+      };
+      this.tools.set(id, state);
+    }
+    this.replayedUser = null;
+    const { tool } = state;
+    tool.name = filled(update.name) ?? filled(record(record(update._meta)["x.ai/tool"]).name) ?? tool.name;
+    tool.title = filled(update.title) ?? tool.title;
+    tool.kind = filled(update.kind) ?? tool.kind;
+    if (update.rawInput !== undefined) tool.input = record(update.rawInput);
+    if (update.rawOutput !== undefined) tool.output = update.rawOutput;
+    if (Array.isArray(update.content)) tool.content = records(update.content);
+    if (Array.isArray(update.locations)) tool.locations = records(update.locations);
+    const status = update.status === "completed" ? "done" as const
+      : update.status === "failed" ? (state.declined ? "declined" as const : "error" as const) : null;
+    if (status) return this.finishTool(state, status, at);
+    this.showTool(state, at);
+  }
+
+  private showTool(state: ToolState, at: number): void {
+    const view = this.describe(state.tool);
+    if (!view) return;
+    const previous = state.item;
+    const item: ToolItem = { id: state.itemId, type: "tool", turnId: previous?.turnId ?? this.turnId, at: previous?.at ?? at, status: state.status, ...view };
+    if (previous && sameJson(item, previous)) return;
+    if (!previous) this.closeBlock();
+    state.item = item;
+    const { output = "", ...rest } = item;
+    const { output: before = "", ...priorRest } = previous ?? {};
+    if (previous && output.startsWith(before) && sameJson(rest, priorRest)) {
+      this.context.emit({ type: "delta", itemId: item.id, text: output.slice(before.length) });
+    } else this.emitItem(item);
+  }
+
+  private finishTool(state: ToolState, status: ToolItem["status"], at = Date.now()): void {
+    state.status = status;
+    const view = this.describe(state.tool);
+    // Bookkeeping tools stay out of sight unless they failed.
+    if (!view && status !== "error") return;
+    const shown = view ?? toolView(state.tool);
+    // What comes back then is a note to the model about the refusal.
+    if (status === "declined") delete shown.output;
+    // The call returned, but what it started goes on.
+    const background = !!shown.background && status === "done" && !this.replaying;
+    if (!background) this.leftRunning.delete(state.tool.id);
+    if (!state.item) this.closeBlock();
+    state.item = {
+      id: state.itemId, type: "tool", turnId: state.item?.turnId ?? this.turnId, at: state.item?.at ?? at,
+      ...shown, ...(background ? { status: "running" } : { status, background: undefined, endedAt: at }),
+    };
+    this.emitItem(state.item);
+    if (background) this.leftRunning.set(state.tool.id, state.item);
+    state.tool.content = [];
+    state.tool.output = undefined;
+  }
+
+  /** Commands that outlive their tool call, by that call's id. */
+  private readonly leftRunning = new Map<string, ToolItem>();
+  protected leftRunningCalls(): { call: string; title: string }[] {
+    return [...this.leftRunning].map(([call, { title }]) => ({ call, title }));
+  }
+
+  protected leftRunningEnded(toolCallId: string, status: "done" | "error" | "stopped", exitCode?: number): void {
+    const item = this.leftRunning.get(toolCallId);
+    if (!item) return;
+    this.leftRunning.delete(toolCallId);
+    this.emitItem({ ...item, status, background: undefined, endedAt: Date.now(), ...(exitCode === undefined ? {} : { exitCode }) });
+  }
+
+  background(): { id: string; title: string }[] {
+    return [...this.leftRunning.values()].map(({ id, title }) => ({ id, title }));
+  }
+
+  // ---- Questions to the user ---------------------------------------------
+
+  private agentAsks(id: AcpRequestId, method: string, params: Json): void {
+    this.handover?.accept();
+    if (method === "session/request_permission") return this.permission(id, params);
+    if (method === "elicitation/create") return this.elicitation(id, params);
+    if (!this.agentRequest(id, method, params)) this.client.refuseUnknown(id);
+  }
+
+  /** `answer` turns the user's response into the agent's own reply. */
+  protected ask(id: AcpRequestId, request: NewRequest, answer: (response: ChatResponse) => unknown, cancelled: unknown): void {
+    this.wake();
+    this.closeBlock();
+    const requestId = `request:${randomUUID()}`;
+    const reply = (result: unknown) => {
+      this.client.reply(id, result);
+      this.asks.delete(requestId);
+      this.context.emit({ type: "request-closed", id: requestId });
+    };
+    this.asks.set(requestId, {
+      respond: (response) => {
+        if (response.type !== request.type) throw new Error("This answer does not fit the question.");
+        reply(answer(response));
+      },
+      cancel: () => reply(cancelled),
+    });
+    this.context.emit({ type: "request", request: { ...request, id: requestId, turnId: this.turnId, at: Date.now() } as ChatRequest });
+  }
+
+  async respond(requestId: string, response: ChatResponse): Promise<void> {
+    const ask = this.asks.get(requestId);
+    if (!ask) throw new Error("This was already answered.");
+    ask.respond(response);
+  }
+
+  private cancelAsks(): void {
+    for (const ask of [...this.asks.values()]) {
+      try { ask.cancel(); } catch { /* the process is gone, and the question with it */ }
+    }
+    this.asks.clear();
+  }
+
+  private permission(id: AcpRequestId, params: Json): void {
+    const call = record(params.toolCall);
+    const cancelled = { outcome: { outcome: "cancelled" } };
+    const options = records(params.options).flatMap((option) => {
+      const optionId = filled(option.optionId);
+      const kind = text(option.kind) ?? "";
+      const role = kind === "allow_always" ? "allow-always" as const : kind.startsWith("allow") ? "allow" as const : "deny" as const;
+      return optionId ? [{ id: optionId, label: filled(option.name) ?? optionId, role }] : [];
+    });
+    if (options.length === 0 || this.turn?.stopping) return this.client.reply(id, cancelled);
+    this.toolUpdate({ ...call, sessionUpdate: "tool_call_update", status: undefined }, Date.now());
+    const state = this.tools.get(text(call.toolCallId) ?? "");
+    const view = state ? this.describe(state.tool) ?? toolView(state.tool) : null;
+    const reason = filled(record(params._meta).reason);
+    this.ask(id, {
+      type: "approval", kind: view?.kind === "command" ? "command" : view?.kind === "edit" ? "edit" : "tool",
+      title: view?.title ?? filled(call.title) ?? "Use a tool", options, cwd: this.context.request.cwd,
+      ...(state?.item ? { itemId: state.itemId } : {}), ...(view?.detail ? { detail: view.detail } : {}),
+      ...(reason ? { reason } : {}), ...(view?.changes ? { changes: view.changes } : {}),
+    }, (response) => {
+      const picked = response.type === "approval" ? options.find((option) => option.id === response.optionId) : undefined;
+      if (!picked) throw new Error("That is not one of the choices.");
+      if (picked.role === "deny" && state) state.declined = true;
+      return { outcome: { outcome: "selected", optionId: picked.id } };
+    }, cancelled);
+  }
+
+  private elicitation(id: AcpRequestId, params: Json): void {
+    const cancelled = { action: "cancel" };
+    const message = text(params.message) ?? "";
+    if (params.mode !== undefined && params.mode !== "form") return this.client.reply(id, { action: "decline" });
+    if (this.turn?.stopping) return this.client.reply(id, cancelled);
+    const state = this.tools.get(text(params.toolCallId) ?? "");
+    const itemId = state?.item ? { itemId: state.itemId } : {};
+    const form = questionForm(message, params.requestedSchema);
+    if (form) {
+      return this.ask(id, { type: "question", questions: form.questions, ...itemId }, (response) => {
+        if (response.type !== "question" || response.declined || !answered(response.answers)) return { action: "decline" };
+        return { action: "accept", content: form.content(response.answers) };
+      }, cancelled);
+    }
+    this.ask(id, { type: "elicitation", server: filled(record(params._meta).serverName) ?? this.name, message, schema: params.requestedSchema, ...itemId },
+      (response) => response.type === "elicitation" && response.action === "accept"
+        ? { action: "accept", content: response.content ?? {} } : { action: response.type === "elicitation" ? response.action : "cancel" }, cancelled);
+  }
+
+  // ---- Ending ------------------------------------------------------------
+
+  protected explain(error: unknown, starting = false): Error {
+    if (error instanceof AcpRequestError) {
+      if (error.code === AUTH_REQUIRED || /authentication required|not (?:logged|signed) in/i.test(error.message)) return new Error(this.signIn);
+      const { code, message, details } = record(error.data);
+      const detail = filled(message) ?? filled(details);
+      if (starting && this.saved && (error.code === NOT_FOUND || code === "FS_NOT_FOUND" || /not found/i.test(detail ?? error.message))) {
+        return new Error(`${this.name} no longer has this conversation in this folder.`);
+      }
+      return new Error(`${this.name}: ${detail && !error.message.includes(detail) ? detail : error.message}`);
+    }
+    if (starting && error instanceof AcpUnansweredError) {
+      const said = this.client.process.startupError();
+      return new Error(said ? `${this.name} could not start: ${said}` : `${this.name} stopped before it was ready.`);
+    }
+    return error instanceof Error ? error : new Error(`${this.name} reported a problem.`);
+  }
+
+  private processExited(code: number | null): void {
+    this.handover = null;
+    this.asks.clear();
+    this.endTurn("error");
+    this.context.exited(this.ending ? { expected: true } : {
+      expected: false, message: `${this.name} stopped unexpectedly${code ? ` (exit code ${code})` : ""}. Reopen the chat to continue.`,
+    });
+  }
+
+  private async end(): Promise<void> {
+    this.ending = true;
+    await this.client?.process.close();
+  }
+
+  async close(): Promise<{ nativeSessionId: string | null; settings: ChatSettings }> {
+    // The agent stops its own commands on a cancel, and saves what it has.
+    if (this.client.process.running) await this.interrupt(CLOSE_STOP_MS).catch(() => false);
+    await this.end();
+    return { nativeSessionId: this.saved ? this.sessionId : null, settings: this.settings };
+  }
+}

@@ -1,0 +1,126 @@
+// The steering and resume rules follow T3 Code's AntigravityAdapter
+// (apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts), MIT, (c) T3 Tools Inc.
+import type { ChatCapabilities, ChatInput } from "@shared/chat-engine";
+import type { ChatDriver, ChatDriverContext, ChatDriverSession } from "../driver";
+import {
+  aliveProcesses, captureOwnedProcessTree, descendantProcessesWithCommands, type OwnedProcessIdentity,
+} from "../../owned-process-tree";
+import { agentCommand, agentOutput, versionAtLeast, type AgentCommand } from "../acp/agent-process";
+import { AcpSession } from "../acp/session";
+import { toolView, type AcpTool, type ToolView } from "../acp/tools";
+import { filled, record, records, type Json } from "../acp/values";
+
+// Earlier releases queued a message sent during a turn instead of steering it.
+const MINIMUM_VERSION = "1.5.0";
+const COMMAND_RESULT = /^Command [^\n]*\n\n(?:Command output:\n)?/;
+const SAID_ERROR = /^\s*\u26a0\s*agent executor error: (?:generating and executing: )?([\s\S]*)$/;
+
+class AntigravitySession extends AcpSession {
+  protected readonly name = "Antigravity";
+  protected readonly signIn = "Antigravity is not signed in. Run `agy` in a terminal and sign in, then try again.";
+  private readonly daemons = new Map<string, OwnedProcessIdentity[]>();
+
+  protected command(): Promise<AgentCommand> {
+    return agentCommand(this.context.binary, [...this.context.launchArgs, "acp"]);
+  }
+
+  protected features(): ChatCapabilities {
+    const agent = record(this.initialized.agentCapabilities);
+    return {
+      images: record(agent.promptCapabilities).image === true, files: true, steer: true,
+      fork: record(agent.sessionCapabilities).fork !== undefined, rewind: false, compact: true, fastMode: false,
+      modelChange: !!this.option("model"), effortChange: !!this.option("thought_level"),
+      permissionModes: this.modes.available, mcpApps: false,
+    };
+  }
+
+  protected saidError(said: string): string | null {
+    const error = SAID_ERROR.exec(said)?.[1].trim();
+    return error ? `Antigravity: ${error}` : null;
+  }
+
+  protected describe(tool: AcpTool): ToolView | null {
+    if (tool.name === "ask_question") return null;
+    if (tool.name === "update_steps") {
+      const steps = records(tool.input.steps).flatMap((step) => {
+        const title = filled(step.title);
+        return title ? [{ text: title, status: step.status === "in_progress" ? "running" as const : step.status === "pending" ? "pending" as const : "done" as const }] : [];
+      });
+      if (steps.length) this.todo(steps);
+      return null;
+    }
+    const view = toolView(tool);
+    const server = filled(tool.input.ServerName);
+    const name = filled(tool.input.ToolName);
+    if (tool.name === "call_mcp_tool" && server && name) {
+      return { ...view, kind: "mcp", title: `${server}: ${name}`, mcp: { server, tool: name, arguments: tool.input.Arguments } };
+    }
+    if (view.kind === "command") {
+      if (view.output) view.output = view.output.replace(COMMAND_RESULT, "");
+      // A daemon's call stays open for as long as it runs.
+      if (tool.input.IsDaemon === true && tool.output === undefined) view.background = true;
+    }
+    return view;
+  }
+
+  /** A second prompt joins the running turn: the first one ends, and this one owns the rest. */
+  async steer(input: ChatInput, clientId: string): Promise<void> {
+    if (!this.working) throw new Error("Antigravity has already finished.");
+    await this.prompt(this.promptBlocks(input), { input, clientId });
+  }
+
+  async compact(): Promise<void> {
+    await this.prompt([{ type: "text", text: "/compact" }], null, true);
+  }
+
+  async fork(itemId?: string): Promise<{ nativeSessionId: string }> {
+    const params: Json = { ...this.sessionParams(), sessionId: this.sessionId };
+    if (itemId !== undefined && this.nextTurnUser(itemId) >= 0) {
+      const messageId = this.users[this.userOf(itemId)].replyId;
+      if (!messageId) throw new Error("Antigravity can only branch after one of its answers.");
+      params._meta = { jetbrains: { air: { fork: { messageId } } } };
+    }
+    const id = filled((await this.client.request("session/fork", params)).sessionId);
+    if (!id) throw new Error("Antigravity did not branch the conversation.");
+    await this.client.request("session/close", { sessionId: id });
+    return { nativeSessionId: id };
+  }
+
+  protected endTurn(outcome: "done" | "error" | "stopped"): void {
+    super.endTurn(outcome);
+    for (const { call, title } of this.leftRunningCalls()) if (!this.daemons.has(call)) void this.findDaemon(call, title);
+  }
+
+  /** Antigravity does not always say when a daemon ends, so its processes are watched instead. */
+  private async findDaemon(call: string, command: string): Promise<void> {
+    const root = this.client.process.pid;
+    const below = root ? await descendantProcessesWithCommands(root) : null;
+    if (!root || !below) return;
+    const pids = new Set(below.filter((entry) => entry.command.includes(command)).map((entry) => entry.pid));
+    // aliveProcesses compares with the narrow listing, whose dates may be in another language.
+    const found = captureOwnedProcessTree(root)?.members.filter((entry) => pids.has(entry.pid)) ?? [];
+    if (found.length) this.daemons.set(call, found);
+  }
+
+  background(): { id: string; title: string }[] {
+    for (const [call, processes] of this.daemons) {
+      if (aliveProcesses(processes).length > 0) continue;
+      this.daemons.delete(call);
+      this.leftRunningEnded(call, "stopped");
+    }
+    // One whose process was not found is still named: better than to end it silently.
+    return super.background();
+  }
+}
+
+export const antigravityDriver: ChatDriver = {
+  runtime: "antigravity",
+  async unsupported(binary, env) {
+    const version = await agentOutput(await agentCommand(binary, ["--version"]), env);
+    if (version === null) return "Studio could not start Antigravity.";
+    return versionAtLeast(version, MINIMUM_VERSION) ? null : "This version of Antigravity is too old for Chat. Update it, then try again.";
+  },
+  open(context: ChatDriverContext): Promise<ChatDriverSession> {
+    return new AntigravitySession(context).start();
+  },
+};

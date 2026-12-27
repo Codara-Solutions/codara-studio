@@ -314,6 +314,18 @@ prints retrieval metrics for the prompts that follow; no model or network.
 `test-unstarted-run-profile` covers the profile a board-minted chat takes on
 its first send (`run-store.ts`).
 
+### Chat drivers (structured chat with an agent's own CLI)
+
+| Suites | Covers |
+|---|---|
+| `test-chat-driver-acp.mjs` | `chat-engine/acp/` and the Grok, Antigravity and Oh My Pi drivers on it, against the scripted agent in `chat-driver-fake-acp.mjs`: approvals, questions, plans, stop, steer, crash, resume, branch, rewind, unknown and malformed updates, and a close that waits for the whole process tree. |
+| `test-chat-driver-pi.mjs` | The same for `chat-engine/pi/` against `chat-driver-fake-pi.mjs`, with its permission extension and the dialogs of the user's own extensions. |
+
+`node scripts/smoke-chat-drivers.mjs` drives the real `grok` and `agy` through
+the same drivers (`pi=/path` and `omp=/path` add those), in a throwaway HOME
+with a model server on this machine. It needs no account. It also continues
+each conversation with the CLI's own terminal command and reads it back.
+
 ### Automations, looms and the board
 
 | Suites | Covers |

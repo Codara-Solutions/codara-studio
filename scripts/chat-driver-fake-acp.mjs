@@ -1,0 +1,205 @@
+// A scripted Agent Client Protocol agent for test-chat-driver-acp.mjs. The
+// words of a prompt say what it does; FAKE_STYLE says whose dialect it speaks.
+import { spawn } from "node:child_process";
+import { appendFileSync } from "node:fs";
+
+const { FAKE_LOG, FAKE_STYLE: style, FAKE_MODE: mode } = process.env;
+const args = process.argv.slice(2);
+if (args.includes("--version")) { console.log(process.env.FAKE_VERSION ?? "fake 99.0.0"); process.exit(0); }
+if (args.includes("--help")) { console.log(process.env.FAKE_VERSION ? "Usage" : "  stdio  Run over stdio\n  --no-leader"); process.exit(0); }
+
+const SESSION = "s-1";
+const write = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
+const note = (value) => appendFileSync(FAKE_LOG, `${JSON.stringify(value)}\n`);
+const update = (value, sessionId = SESSION) => write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: value } });
+const say = (text, messageId) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text }, ...(messageId ? { messageId } : {}) });
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const waiting = new Map();
+let asked = 0;
+const ask = (method, params) => new Promise((resolve) => {
+  // From zero, as Grok counts: an id that is falsy is still an id.
+  const id = asked++;
+  waiting.set(id, resolve);
+  write({ jsonrpc: "2.0", id, method, params: { sessionId: SESSION, ...params } });
+});
+
+const option = (id, category, currentValue, values) => ({ id, category, type: "select", currentValue, options: values.map((value) => ({ value, name: value.toUpperCase() })) });
+let options = [option("model", "model", "m1", ["m1", "m2"]), option("effort-id", "thought_level", "low", ["low", "high"])];
+let cancel = null;
+
+const TURNS = {
+  async hello() {
+    update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "thinking" }, messageId: "r1" });
+    say("Hel", "r1");
+    say("lo\u2028there", "r1");
+    say("Second", "r2");
+    update({ sessionUpdate: "usage_update", used: 50, size: 1000 });
+    return { stopReason: "end_turn", usage: { inputTokens: 40, outputTokens: 10 } };
+  },
+  async approve() {
+    update({ sessionUpdate: "tool_call", toolCallId: "t1", title: "run", kind: "execute", status: "pending", rawInput: { command: "rm x", description: "remove" } });
+    const answer = await ask("session/request_permission", {
+      toolCall: { toolCallId: "t1", kind: "execute" },
+      options: [{ optionId: "yes", name: "Yes", kind: "allow_once" }, { optionId: "all", name: "Always", kind: "allow_always" }, { optionId: "no", name: "No", kind: "reject_once" }],
+    });
+    const allowed = answer.outcome.optionId === "yes" || answer.outcome.optionId === "all";
+    update({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "in_progress", rawOutput: { output: "li" } });
+    if (allowed) update({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "in_progress", rawOutput: { output: "line" } });
+    update({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: allowed ? "completed" : "failed", rawOutput: { output: allowed ? "line\n" : "denied", exit_code: allowed ? 0 : 1 } });
+    say(JSON.stringify(answer));
+  },
+  async ask() {
+    say(JSON.stringify(await ask("elicitation/create", { mode: "form", message: "Pick", requestedSchema: { type: "object", properties: {
+      one: { type: "string", title: "One?", oneOf: [{ const: "a", title: "A" }, { const: "b", title: "B" }] }, one__other: { type: "string", title: "Other" },
+      many: { type: "array", title: "Many?", items: { anyOf: [{ const: "x", title: "X" }, { const: "y", title: "Y" }] } },
+    } } })));
+  },
+  async form() {
+    say(JSON.stringify(await ask("elicitation/create", { mode: "form", message: "How many?", requestedSchema: { type: "object", properties: { count: { type: "integer" } } } })));
+  },
+  async hang() {
+    update({ sessionUpdate: "tool_call", toolCallId: "t2", title: "wait", kind: "execute", status: "in_progress", rawInput: { command: "wait" } });
+    await new Promise((resolve) => { cancel = resolve; });
+    return { stopReason: "cancelled" };
+  },
+  async hangask() {
+    const [answer] = await Promise.all([
+      ask("session/request_permission", { toolCall: { toolCallId: "t3", title: "x" }, options: [{ optionId: "yes", name: "Yes", kind: "allow_once" }] }),
+      new Promise((resolve) => { cancel = resolve; }),
+    ]);
+    note({ cancelled: answer });
+    return { stopReason: "cancelled" };
+  },
+  async crash() { say("about to"); await pause(20); process.exit(3); },
+  async vanish() { process.exit(3); },
+  async refuse() { throw { code: -32602, message: "bad prompt" }; },
+  async nologin() { throw { code: -32000, message: "Authentication required" }; },
+  async fail() { say("trying"); throw { code: -32603, message: "Internal error", data: { message: "the model is down" } }; },
+  async saiderror() { say("\n\u26a0 agent executor error: generating and executing: Error 400\n"); },
+  async weird() {
+    process.stdout.write("Welcome to the agent\n[1,2]\n42\n{\"jsonrpc\":\n");
+    for (const value of [null, 7, {}, { sessionUpdate: "from_the_future", stuff: [1] }, { sessionUpdate: "agent_message_chunk" },
+      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: 5 } }, { sessionUpdate: "tool_call", toolCallId: 9 },
+      { sessionUpdate: "tool_call", toolCallId: "odd", title: null, content: "x", rawInput: [1], locations: {} }, { sessionUpdate: "plan", entries: "none" },
+      { sessionUpdate: "available_commands_update", availableCommands: [null, { name: "" }, { name: "/fine" }] }, { sessionUpdate: "config_option_update", configOptions: [{ id: 1 }, null, ...options] },
+      { sessionUpdate: "tool_call_update", toolCallId: "never-seen", status: "completed" }, { sessionUpdate: "usage_update", used: "many" }]) update(value);
+    write({ jsonrpc: "2.0", method: "session/update" });
+    write({ jsonrpc: "2.0", method: "_vendor/unknown", params: { sessionId: SESSION } });
+    write({ jsonrpc: "2.0", id: 999, result: {} });
+    write({ jsonrpc: "2.0", id: 998, error: "text" });
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "from a subagent" } }, "another-session");
+    note({ unknown: await ask("vendor/unknown", {}) });
+    say("still here");
+  },
+  async edit() {
+    update({ sessionUpdate: "tool_call", toolCallId: "e1", title: "Edit f", kind: "edit", status: "completed", content: [{ type: "diff", path: "/w/f", oldText: "a\nb\n", newText: "a\nc\n" }] });
+    update({ sessionUpdate: "tool_call", toolCallId: "e2", title: "Write g", kind: "edit", status: "completed", content: [{ type: "diff", path: "/w/g", newText: "n\n" }] });
+    update({ sessionUpdate: "tool_call", toolCallId: "e3", name: "mcp__srv__do_it", title: "x", status: "completed", rawInput: { q: 1 }, content: [{ type: "content", content: { type: "text", text: "ok" } }] });
+    // A model server that numbers its calls from zero again.
+    update({ sessionUpdate: "tool_call", toolCallId: "e1", title: "Again", kind: "read", status: "completed" });
+  },
+  async list() { update({ sessionUpdate: "plan", entries: [{ content: "a", status: "completed" }, { content: "b", status: "in_progress" }, { content: "c", status: "pending" }] }); },
+  async wake() { setTimeout(() => say("woke up"), 100); },
+  async child() {
+    const child = spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});process.on('SIGHUP',()=>{});setInterval(()=>{},1000);console.log('up')"], { stdio: ["ignore", "pipe", "ignore"], detached: true });
+    await new Promise((resolve) => child.stdout.once("data", resolve));
+    say(String(child.pid));
+  },
+  async slow() { say("slow"); await new Promise((resolve) => { cancel = resolve; }); return { stopReason: "end_turn" }; },
+  async "/compact"() { update({ sessionUpdate: "usage_update", used: 5, size: 1000 }); },
+};
+
+const replay = () => {
+  const user = (text, extra = {}) => update({ sessionUpdate: "user_message_chunk", content: { type: "text", text }, ...extra });
+  user("first");
+  update({ sessionUpdate: "user_message_chunk", content: { type: "resource_link", uri: "file:///w/f.txt", name: "f.txt" } });
+  say("one");
+  user("second\n\n<app-context key=\"k\">\nnote\n</app-context>");
+  user("third");
+  update({ sessionUpdate: "tool_call", toolCallId: "old", title: "ls", kind: "execute", status: "in_progress", rawInput: { command: "ls" } });
+};
+
+const METHODS = {
+  initialize: () => mode === "silent" ? new Promise(() => {}) : { protocolVersion: mode === "future" ? 9 : 1, _meta: { steering: { supported: true } }, agentCapabilities: { loadSession: true, promptCapabilities: { image: true }, sessionCapabilities: { fork: {} } } },
+  "session/new": () => {
+    if (mode === "nologin") throw { code: -32000, message: "Authentication required" };
+    if (mode === "dies") { console.error("Error: config.toml is broken"); process.exit(1); }
+    return { sessionId: SESSION, configOptions: options, modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }, { id: "plan", name: "Plan" }] },
+      ...(style === "grok" ? { models: { availableModels: [{ modelId: "m1", _meta: { totalContextTokens: 1000, supportsReasoningEffort: true, reasoningEfforts: [{ value: "low", label: "Low", default: true }, { value: "high", label: "High" }] } }, { modelId: "m2", _meta: {} }] } } : {}) };
+  },
+  "session/load": ({ sessionId }) => {
+    if (sessionId !== SESSION) throw { code: -32002, message: `Session not found: ${sessionId}` };
+    replay();
+    const { sessionId: _own, ...setup } = METHODS["session/new"]();
+    return setup;
+  },
+  "session/resume": () => ({}),
+  "session/set_mode": () => ({}),
+  "session/set_config_option": ({ configId, value }) => {
+    options = options.map((entry) => entry.id === configId ? { ...entry, currentValue: value } : entry);
+    return { configOptions: options };
+  },
+  "session/fork": () => ({ sessionId: "s-2" }),
+  "session/close": () => ({}),
+  "_session/steering": () => ({ outcome: cancel ? "injected" : "promptRequired" }),
+  "_x.ai/interject": () => ({ result: { status: "queued" } }),
+  "_x.ai/compact_conversation": () => ({}),
+  "_x.ai/session/fork": () => ({ newSessionId: "s-2" }),
+  "_x.ai/rewind/points": () => ({ rewind_points: [{ prompt_index: 0, prompt_preview: "hello" }, { prompt_index: 2, prompt_preview: "list" }, { prompt_index: 3, prompt_preview: "edit" }] }),
+  "_x.ai/rewind/execute": () => ({ success: true }),
+  async "session/prompt"({ prompt }) {
+    const said = prompt.find((block) => block.type === "text")?.text ?? "";
+    const [word] = said.split(" ");
+    if (word === "steer") {
+      // Antigravity: the running prompt ends, and this one owns the rest.
+      cancel?.();
+      await pause(20);
+      say("steered");
+      return { stopReason: "end_turn" };
+    }
+    const custom = style === "grok" && GROK[word];
+    return (await (custom || TURNS[word] || TURNS.hello)()) ?? { stopReason: "end_turn" };
+  },
+};
+
+const GROK = {
+  async ask() { say(JSON.stringify(await ask("_x.ai/ask_user_question", { toolCallId: "q", questions: [{ question: "Which?", multiSelect: true, options: [{ label: "A", description: "first" }, { label: "B" }] }] }))); },
+  async plan() { say(JSON.stringify(await ask("_x.ai/exit_plan_mode", { toolCallId: "p", planContent: "# The plan" }))); },
+  async background() {
+    const event = (method, value) => write({ jsonrpc: "2.0", method, params: { sessionId: SESSION, update: value } });
+    update({ sessionUpdate: "tool_call", toolCallId: "b1", title: "serve", kind: "execute", rawInput: { command: "serve" } });
+    event("_x.ai/task_backgrounded", { sessionUpdate: "task_backgrounded", tool_call_id: "b1", task_id: "k1" });
+    update({ sessionUpdate: "tool_call_update", toolCallId: "b1", status: "completed", rawOutput: { type: "BackgroundTaskStarted", task_id: "k1" }, content: [{ type: "content", content: { type: "text", text: "Background task started" } }] });
+    setTimeout(() => event("_x.ai/session_notification", { sessionUpdate: "background_tasks", tasks: [{ task_id: "k1", status: "completed", exit_code: 0 }] }), 300);
+  },
+};
+
+if (mode === "stubborn") process.on("SIGTERM", () => {});
+note({ start: args, pid: process.pid });
+let buffer = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  const lines = buffer.split("\n");
+  buffer = lines.pop();
+  for (const line of lines) void receive(JSON.parse(line));
+});
+process.stdin.on("end", () => { if (mode !== "stubborn") process.exit(0); });
+if (mode === "stubborn") setInterval(() => {}, 1000);
+
+async function receive(message) {
+  note(message);
+  if (message.method === undefined) {
+    waiting.get(message.id)?.(message.result ?? { error: message.error });
+    waiting.delete(message.id);
+    return;
+  }
+  if (message.method === "session/cancel") return cancel?.();
+  try {
+    const result = await METHODS[message.method]?.(message.params);
+    if (result === undefined) throw { code: -32601, message: "Method not found" };
+    write({ jsonrpc: "2.0", id: message.id, result });
+  } catch (error) {
+    write({ jsonrpc: "2.0", id: message.id, error });
+  }
+}
