@@ -643,6 +643,20 @@ function tempDir() {
       startedAt: T0 + 1, model: "CLI default" },
   ]);
   assert.equal(lookup("ws-target")[1].tabId, "tab-remote", "a verified child also opens across workspaces");
+  // A structured chat follows its conversation: resumed in another pane it
+  // keeps its children, those that left their tab included.
+  const started = (who) => persisted.startedBy(who).map(({ id }) => id);
+  const own = ["as-delay-true", "as-closed", "as-elsewhere", "as-remote", "as-local", "as-sibling"];
+  assert.deepEqual(started(parent).sort(), [...own].sort());
+  assert.deepEqual(started({ ...parent, paneId: "resumed elsewhere" }).sort(), [...own].sort());
+  assert.deepEqual(started({ ...parent, sessionId: "previous" }), ["as-stale"]);
+  assert.deepEqual(started({ ...parent, runtime: "codex" }), ["as-different"]);
+  assert.deepEqual(started({ ...parent, sessionId: null }), [], "a pane alone names no parent, nor does a start that never bound");
+  const early = record({ id: "as-early", paneId: "early", parent: { ...parent, paneId: "new chat", sessionId: "" } });
+  await persisted.add(early);
+  assert.deepEqual(started({ ...parent, paneId: "new chat", sessionId: null }), []);
+  persisted.deferParent(early, async () => true);
+  assert.deepEqual(started({ ...parent, paneId: "new chat", sessionId: null }), ["as-early"], "its first turn already shows them");
   const nested = { paneId: "local", runtime: "claude", sessionId: "native" };
   assert.equal(persisted.parentOf(nested, "ws-caller").parent.sessionId, "current");
   assert.equal(persisted.parentOf({ ...nested, sessionId: "switched" }, "ws-caller"), undefined);

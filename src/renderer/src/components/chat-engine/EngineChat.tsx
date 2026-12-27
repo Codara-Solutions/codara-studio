@@ -1,3 +1,4 @@
+import { AGENT_INBOX_NOTICE } from "@shared/agent-sessions";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ChatInput, ChatItem, ChatOpenRequest, ChatRequest, ChatQueued, ChatSnapshot } from "@shared/chat-engine";
 import { MarkdownWorkspaceContext } from "../chat/Markdown";
@@ -344,7 +345,7 @@ export default function EngineChat(props: EngineChatProps) {
     });
   } : undefined;
   const history = () => (client.getView().snapshot?.items ?? []).flatMap(item =>
-    item.type === "user" && !item.parentId && item.text.trim() ? [{ id: item.id, text: item.text }] : []);
+    item.type === "user" && !item.parentId && item.text.trim() && item.text !== AGENT_INBOX_NOTICE ? [{ id: item.id, text: item.text }] : []);
   const waitsBelow = requests.some(inTimeline) ? "Needs your approval" : unseen ? "New messages" : null;
   const panel = <RequestPanel requests={requests} respond={respond} stop={stop} />;
 

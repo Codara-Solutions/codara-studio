@@ -2558,7 +2558,9 @@ async function handleSessionStart(
       finalMessage: null,
       closedAt: null,
     };
-    sessions.trackReply(record, sessionTranscript, address && parent ? result => inbox?.result(address, result) : undefined);
+    sessions.trackReply(record, sessionTranscript, address && parent ? result => {
+      if (inbox?.result(address, result)) void wakeChatParent(parent.paneId, address);
+    } : undefined);
     await sessions.add(record);
     if (address && parent && !parent.sessionId) {
       sessions.deferParent(record, async () => await liveAgentKey(parent.paneId) === address);
@@ -2642,7 +2644,9 @@ async function handleSessionStatus(params: Record<string, unknown>, id: JsonRpcI
     if ("error" in found) return errorResponse(id, ERR_INVALID_PARAMS, found.error);
     if ("record" in found) {
       await sessions.captureReply(found.record);
-      return successResponse(id, sessionResult(sessions.view(found.record), params.verbose));
+      const view = sessions.view(found.record);
+      resultsRead(caller, [view]);
+      return successResponse(id, sessionResult(view, params.verbose));
     }
     if (caller.run || !state) return errorResponse(id, ERR_INVALID_PARAMS, `no session ${sessionId.slice(0, 80)} was started from your workspace`);
     if (refusal) return errorResponse(id, ERR_FORBIDDEN, refusal.replace("start sessions", "read sessions"));
@@ -2683,6 +2687,7 @@ async function handleSessionWait(
   const waited = await sessions.wait({ records, mode, timeoutMs, cancelled: () => clientGone(res) });
   const result = { ...waited, sessions: waited.sessions.map(view => sessionResult(view, params.verbose)) };
   if (result.reason === "cancelled") return errorResponse(id, ERR_INTERNAL, "session.wait aborted: client disconnected");
+  resultsRead(caller, waited.sessions);
   // Cora waits in short chunks; Studio holds the user's queued messages
   // itself (Pi never sees them mid-turn), so it says so here and her wait
   // ends at the chunk's end instead of running on.
@@ -2717,6 +2722,7 @@ async function handleSessionRun(
   const { reason, sessions: [view] } = await sessions.wait({
     records: [record], mode: "any", timeoutMs, cancelled: () => clientGone(res),
   });
+  if (reason === "any_settled") resultsRead({ paneId: record.parent?.paneId ?? null }, [view]);
   let closed = false;
   let closeError: string | undefined;
   if (params.autoClose !== false && reason === "any_settled" && view.status === "finished" && view.finalMessage && !clientGone(res)) {
@@ -2765,12 +2771,16 @@ export async function stopChatChild(parent: ChatParent, sessionId: string): Prom
   return controlRefusal("interrupt", record, await seeSessionPane(record)) ?? interruptSession(record);
 }
 
+// A CLI that asks something before its first turn reports nothing to Studio.
+const SLOW_START_MS = 20_000;
+
 /** What a chat shows of the sessions its agent started. Reads only what Studio already knows. */
 export async function readChatChildren(parent: ChatParent): Promise<ChatChild[]> {
   const sessions = agentSessions();
   await sessions.load();
   return sessions.startedBy(parent).map((record) => {
-    const { status, detail, tool, finalMessage } = sessions.view(record);
+    const { status, detail: said, tool, finalMessage } = sessions.view(record);
+    const detail = said ?? (status === "starting" && Date.now() - record.startedAt > SLOW_START_MS ? "Not started yet. It may be asking something in its tab." : undefined);
     const place = record.closedAt === null ? terminalPanePlacement(record.paneId) : null;
     const ended = status === "finished" || status === "failed" ? record.turnEndedAt : status === "closed" ? record.closedAt : null;
     return {
@@ -2914,6 +2924,25 @@ onTerminalAgentTurnEnded(({ paneId, failed }) => {
     }
   }).catch(() => { /* Keep the note available for the next inbox read. */ });
 });
+
+/** An idle chat hears of a child's answer. A terminal stays asleep: its prompt may hold a draft. */
+async function wakeChatParent(paneId: string, address: string): Promise<void> {
+  const current = inbox;
+  if (!current || !chatInPane(paneId)) return;
+  try {
+    const [pane] = await inboxPanes([paneId]);
+    if (!pane || current.key(pane) !== address) return;
+    if (!terminalAgentHibernationEvidence(paneId)?.turnActive &&
+        await (await import("./pane-chat")).wakeInboxRecipient(current, pane, address) === null) return;
+    current.deferNotice(pane, address);
+  } catch { /* Keep the note available for the next inbox read. */ }
+}
+
+/** A result the chat's agent has just been handed needs no notice of its own. */
+function resultsRead(caller: { paneId: string | null }, views: readonly AgentSessionView[]): void {
+  if (!caller.paneId || !chatInPane(caller.paneId)) return;
+  for (const { id, status } of views) if (status === "finished" || status === "failed") inbox?.resultRead(caller.paneId, id);
+}
 
 async function inboxHint(paneId: string | null | undefined) {
   if (!paneId || !inbox?.hasPending(paneId)) return {};

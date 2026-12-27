@@ -155,6 +155,12 @@ export class SessionInbox {
     return true;
   }
 
+  /** The agent in this pane was given the session's result another way. */
+  resultRead(paneId: string, sessionId: string): void {
+    const address = this.live.get(paneId)?.address;
+    this.queue = this.queue.filter(note => note.target !== address || note.from !== sessionId);
+  }
+
   private full(target: string, from: string): boolean {
     const waiting = this.queue.filter(note => note.target === target);
     return this.queue.length >= MAX_PENDING || waiting.length >= MAX_INBOX ||

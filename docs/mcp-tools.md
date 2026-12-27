@@ -962,7 +962,8 @@ from the error or omit `model` to use the default.
 
 Both run and wait accept `timeoutSeconds` (default 120, maximum 540).
 On `reason: "timeout"`, the session keeps running. Wait again with the
-returned id. A result in the verified parent’s inbox leaves an idle parent asleep.
+returned id. A result in the verified parent’s inbox leaves an idle terminal parent asleep. An idle
+parent in structured Chat gets the inbox notice, unless it already read that result.
 
 Status and wait return the turn number, `promptAt` while active, and
 `finishedAt` and `finalMessageAt` when available. Use `verbose: true` for pane, tab, workspace

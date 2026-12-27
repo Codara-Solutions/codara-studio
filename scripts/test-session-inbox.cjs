@@ -48,6 +48,18 @@ for (const bad of ["", "  ", "\u001b", "x".repeat(4_001), "invi\u200bsible", "[A
 }
 assert.deepEqual(inbox.hint(reader.paneId), {});
 
+// A result handed over another way leaves the inbox, and only that one.
+{
+  const parent = { paneId: reader.paneId, runtime: reader.runtime, sessionId: reader.conversationId };
+  const target = address(reader);
+  for (const id of ["as-1", "as-2"]) {
+    assert.equal(sessions.result(target, { id, parent, runtime: "claude", callerWorkspaceId: "one", failure: null, finalMessage: "Done" }), true);
+  }
+  sessions.resultRead(sender.paneId, "as-1");
+  sessions.resultRead(reader.paneId, "as-1");
+  assert.deepEqual(inbox.call(reader, {}).messages.map(({ from }) => from), ["as-2"]);
+}
+
 // Every direction, including a busy pane. A reply is addressed to the
 // original session; there is no caller-supplied identity on the wire.
 for (const from of panes) {
