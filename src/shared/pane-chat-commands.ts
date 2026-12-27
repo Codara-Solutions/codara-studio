@@ -2,6 +2,7 @@ import type { PublicAgentRuntime } from "./agent-patterns";
 
 const descriptions = {
   model: "Change model",
+  fast: "Turn fast mode on or off",
   effort: "Set reasoning effort",
   thinking: "Set thinking level",
   context: "Inspect context usage",
@@ -19,7 +20,7 @@ const descriptions = {
 // skills, commands that start billed turns and actions that can change files.
 const commands: Record<PublicAgentRuntime, (keyof typeof descriptions)[]> = {
   claude: ["model", "effort", "context", "usage", "status", "permissions", "diff"],
-  codex: ["model", "status", "permissions", "diff"],
+  codex: ["model", "fast", "status", "permissions", "diff"],
   grok: ["model", "effort", "context", "usage", "settings", "help"],
   omp: ["model", "effort", "session", "settings", "usage"],
   pi: ["model", "thinking", "session", "settings", "hotkeys"],

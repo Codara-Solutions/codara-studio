@@ -2237,7 +2237,7 @@ async function main() {
       out("x1", framed(placeholder, "  ? for shortcuts"));
       s = await seen("x1");
       check("Codex ruled box is empty after the move to Chat", s.ev.composerOnScreen === "empty", s.ev);
-      notify.noteCodexRewindTransferred("x1");
+      notify.noteComposerEmptied("x1");
       check("Chat can immediately edit the transferred draft", !shared.unsentInputBelieved(notify.terminalAgentHibernationEvidence("x1")));
     }
 

@@ -2,6 +2,7 @@
 // admin-token.ts, who is asking (agent-tool.ts), the delete question card and
 // the items this session listed. The rules are in admin-agent.ts.
 
+import { DEFAULT_AGENT_REPORT_MODE } from "@shared/agent-reports";
 import type { FeedbackItem } from "@shared/feedback";
 import type { PreviewToolHost } from "../preview-tools/types";
 import { FEEDBACK_ASK_TIMEOUT_MS } from "./agent";
@@ -25,8 +26,11 @@ function deps(params: Record<string, unknown>, host: PreviewToolHost, tool: stri
 }
 
 export async function feedbackAdminConfigured() {
-  const automatic = (await loadPreferences()).autoReportStudioIssues === true;
-  return { configured: (await feedbackAdminToken()) !== null, ...(automatic ? { issueCategories } : {}) };
+  const reportMode = (await loadPreferences()).agentProblemReports ?? DEFAULT_AGENT_REPORT_MODE;
+  return {
+    configured: (await feedbackAdminToken()) !== null,
+    ...(reportMode === "never" ? {} : { issueCategories, reportMode }),
+  };
 }
 
 export const runFeedbackList = (params: Record<string, unknown>, host: PreviewToolHost) => adminListFeedback(params, deps(params, host, "codara_feedback_list"));

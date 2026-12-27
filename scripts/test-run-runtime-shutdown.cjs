@@ -175,8 +175,13 @@ function testRunStoreAndQuitWiring() {
   // or calls app.quit(). Both paths sit after the PTY teardown.
   const finalQuitAt = beforeQuit.indexOf("cleanQuit = true;");
   const quitCallAt = beforeQuit.indexOf("app.quit()", finalQuitAt);
+  // An exit node-pty reports while Electron tears Node down aborts the app.
+  const storesAt = beforeQuit.indexOf("await flushAllStores();", ptyAt);
+  const exitsAt = beforeQuit.indexOf("await pty.waitForPtyExits();");
   assert(drainAt >= 0, "before-quit must await the runtime drain");
   assert(drainAt < ptyAt, "runtime drain must precede broad PTY teardown");
+  assert(storesAt > ptyAt && exitsAt > storesAt, "the wait for PTY exits must not delay saving the stores");
+  assert(exitsAt < finalQuitAt, "every PTY exit must be waited for before the final quit");
   assert(ptyAt < finalQuitAt, "PTY teardown must finish before the final quit");
   assert(quitCallAt > finalQuitAt, "a quit path must follow the cleanQuit flip");
 }

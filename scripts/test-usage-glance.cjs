@@ -28,6 +28,23 @@ const shim = { exports: {} };
 new Function("module", "exports", "require", result.outputFiles[0].text)(shim, shim.exports, require);
 const glance = shim.exports;
 
+const loadModule = (file) => {
+  const built = esbuild.buildSync({
+    entryPoints: [path.join(ROOT, "src/renderer/src/components/usage", file)],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    write: false,
+    logLevel: "silent",
+    alias: { "@shared": path.join(ROOT, "src/shared") },
+  });
+  const loaded = { exports: {} };
+  new Function("module", "exports", "require", built.outputFiles[0].text)(loaded, loaded.exports, require);
+  return loaded.exports;
+};
+const meters = loadModule("usage-meters.ts");
+const { buildUsageRoster } = loadModule("usage-roster.ts");
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -316,3 +333,92 @@ assert.equal(glance.resetTarget("codex", codex(91, { available: 2, applicable: 2
 assert.equal(glance.resetTarget("codex", codex(91, { available: 2, applicable: 0, credits }), NOW), null);
 assert.equal(glance.sameResetTarget(null, null), false);
 console.log("ok - the confirm keeps the account and reset it opened for, and any change is a different target");
+
+// ── Which meters the status bar shows ─────────────────────────────────────
+{
+  const profile = (over = {}) => ({
+    profileId: "claude", provider: "anthropic", label: "Main", isDefault: true, status: "ok", checkedAt: at(-MINUTE),
+    windows: [win("five_hour", "5-hour", 62, at(HOUR)), win("seven_day", "7-day", 20, at(3 * DAY))], ...over,
+  });
+  const overview = (profiles, providers = []) => ({ checkedAt: at(0), profiles, providers });
+  const failed = profile({ status: "error", windows: [], checkedAt: at(0), message: "No network." });
+  const row = (over = {}) => ({
+    id: "claude", provider: "anthropic", label: "Main", isDefault: true, connected: true, expired: false,
+    canRefresh: true, expiresAt: null, coraHalf: "linked", cliProfileId: "managed", ...over,
+  });
+  const accounts = (profiles, systemOffers) => ({ runtimeInstalled: true, connections: [], profiles, systemOffers });
+  const meter = (usage, list, { loading = false, cli = null, nowMs = NOW } = {}) => {
+    const entries = buildUsageRoster({ usage, accounts: list, cli, usageLoading: loading });
+    return entries.map((entry) => meters.providerMeter(entry, entry.name, { accounts: list, report: null, forecastOn: true, nowMs, loading }));
+  };
+  const kinds = (...args) => meter(...args).map((state) => state?.kind ?? null);
+
+  // A failed check keeps the last reading until its windows reset.
+  const good = meters.settleUsage(null, overview([profile({ resetCredits: { available: 1 } })]), NOW);
+  const kept = meters.settleUsage(good, overview([failed]), NOW).profiles[0];
+  assert.equal(kept.windows.length, 2);
+  assert.equal(kept.staleReason, "No network.");
+  assert.equal(kept.checkedAt, at(-MINUTE));
+  assert.equal(kept.resetCredits, undefined);
+  const later = meters.settleUsage({ ...good, profiles: [kept] }, overview([failed]), NOW + 2 * HOUR).profiles[0];
+  assert.deepEqual(later.windows.map((window) => window.id), ["seven_day"]);
+  assert.equal(meters.settleUsage(good, overview([failed]), NOW + 4 * DAY).profiles[0].status, "error");
+  assert.equal(meters.settleUsage(good, overview([profile({ status: "expired", windows: [] })]), NOW).profiles[0].status, "expired");
+  // A read that failed as a whole names no accounts; they are still there.
+  const whole = meters.settleUsage(good, overview([], [{ provider: "anthropic", status: "error", message: "Retry." }]), NOW);
+  assert.equal(whole.profiles[0].staleReason, "Retry.");
+  // The last account removed is not a failure.
+  assert.deepEqual(meters.settleUsage(good, overview([], [{ provider: "anthropic", status: "not_connected" }]), NOW).profiles, []);
+
+  const [stale] = meter({ ...good, profiles: [kept] }, accounts([row()]));
+  assert.equal(stale.kind, "limit");
+  assert.equal(stale.stale, true);
+  assert.match(stale.sentence, /^Claude · Main: /);
+  assert.match(stale.sentence, /at 62%.*Read at 16:59\. No network\.$/);
+
+  // Every state of a signed-in provider keeps its place.
+  assert.deepEqual(kinds(null, accounts([row()]), { loading: true }), ["loading"]);
+  assert.deepEqual(kinds(overview([failed]), accounts([row()])), ["retrying"]);
+  assert.deepEqual(kinds(overview([profile({ status: "expired", windows: [] })]), accounts([row()])), ["reconnect"]);
+  assert.deepEqual(kinds(overview([profile({ provider: "xai", windows: [] })]), accounts([row({ provider: "xai" })])), ["none"]);
+  const own = { connected: true, expired: false, canRefresh: true };
+  const disconnected = overview([profile({ status: "not_connected", windows: [] })]);
+  assert.deepEqual(kinds(disconnected, accounts([row({ connected: false, coraHalf: "none", builtIn: true, terminal: own })])), ["connect"]);
+  assert.deepEqual(kinds(null, accounts([], { anthropic: { email: "a@example.com" } })), ["connect"]);
+  assert.deepEqual(kinds(null, accounts([row({ isDefault: false })])), ["connect"]);
+
+  // The active account is signed out while another login still works.
+  const out = { ...own, connected: false };
+  const systemOut = row({ id: "sys", label: "Claude Code", connected: false, coraHalf: "none", builtIn: true, terminal: out });
+  const systemUsage = overview([profile({ profileId: "sys", status: "not_connected", windows: [] })]);
+  const mixedRows = accounts([systemOut, row({ isDefault: false })]);
+  assert.deepEqual(kinds(systemUsage, mixedRows), ["reconnect"]);
+  assert.equal(buildUsageRoster({ usage: systemUsage, accounts: mixedRows, cli: null })[0].status, "Signed out on this computer");
+  const managedOut = row({ connected: false, terminal: out });
+  const offer = { anthropic: { email: "a@example.com" } };
+  assert.deepEqual(kinds(disconnected, accounts([managedOut], offer)), ["reconnect"]);
+  assert.deepEqual(kinds(null, accounts([{ ...managedOut, isDefault: false }], offer)), ["connect"]);
+  assert.deepEqual(kinds(disconnected, accounts([managedOut], { anthropic: { apiKey: true } })), [null]);
+
+  // A completed sign-in may put another account behind the same profile.
+  const forgotten = meters.forgetReadings(good, "anthropic");
+  assert.equal(meters.settleUsage(forgotten, overview([failed]), NOW).profiles[0].status, "error");
+  assert.equal(meters.forgetReadings(good, "openai-codex").profiles.length, 1);
+
+  // Nobody signed in, a dismissed offer, or an API key: nothing.
+  assert.deepEqual(kinds(null, accounts([])), []);
+  assert.deepEqual(kinds(disconnected, accounts([row({ connected: false, terminal: { ...own, connected: false } })])), [null]);
+  const cli = { runtimes: [{ runtime: "claude", defaultProfileId: "personal", profiles: [{ id: "personal", managed: false, status: "connected" }] }] };
+  assert.deepEqual(kinds(null, accounts([]), { cli }), [null]);
+  assert.deepEqual(kinds(null, accounts([], { "openai-codex": { apiKey: true } })), [null]);
+
+  // A failed read is retried in seconds, then every minute.
+  assert.deepEqual([0, 1, 2, 3, 9].map(meters.usageRetryDelay), [null, 12_000, 30_000, 60_000, 60_000]);
+  assert.equal(meters.usageReadFailed(overview([failed])), true);
+  assert.equal(meters.usageReadFailed(overview([{ ...failed, isDefault: false }])), false);
+  // A throttled reading that main kept is shown as old and tried again.
+  const throttled = overview([profile({ staleReason: "Throttled." })]);
+  assert.equal(meters.usageReadFailed(throttled), true);
+  assert.equal(meter(meters.settleUsage(null, throttled, NOW), accounts([row()]))[0].stale, true);
+}
+console.log("ok - a signed-in provider keeps its meter through slow, failed and unreadable limits");
