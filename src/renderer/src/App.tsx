@@ -108,9 +108,10 @@ import { pathIsInside, tabFilePaths } from "./tabs/tabsShowingPath";
 import { deliverablePanes } from "./routing/agent-destinations";
 import { forgetTerminalSessionMemory } from "./components/Terminal/useTerminalSession";
 import { closeEngineChat, engineChatPanes } from "./lib/engineChatPanes";
-import { setStructuredChat, structuredChatOn, structuredChatPreference } from "./lib/structuredChat";
+import { setStructuredChat, structuredChatOn } from "./lib/structuredChat";
 import { useEngineChatPanes } from "./lib/useEngineChatPanes";
 import { engineChatLaunch, mayOpenInChat, showsEngineChat } from "./tabs/engineChatLeaf";
+import type { AgentSessionRuntime } from "@shared/agent-sessions";
 import {
   alternateScreenPanesRevision,
   isTerminalPaneInAlternateScreen,
@@ -873,7 +874,7 @@ export default function App() {
     setPaneAgentSession: tabs.setPaneAgentSession,
   });
 
-  const structuredChat = structuredChatPreference(preferences);
+  const structuredChat = preferences.structuredChat === true;
   useEffect(() => setStructuredChat(structuredChat), [structuredChat]);
   useEngineChatPanes({
     workspaceId: tabs.tabsWorkspaceId,
@@ -2808,8 +2809,17 @@ export default function App() {
       payload.tabId,
       payload.paneId,
       (existing) => {
-        // A late report about the terminal this session left.
-        if (leafInAnyWorkspace && showsEngineChat(leafInAnyWorkspace)) return existing;
+        if (leafInAnyWorkspace?.engineChat && showsEngineChat(leafInAnyWorkspace)) {
+          // EngineChatPanes follows a chat it opened. One that kept running
+          // through a window reload is known to main only, until it is shown.
+          // Anything else is a late report about the terminal the session left.
+          const fromEngine = "engineChat" in payload && payload.engineChat === true;
+          if (!fromEngine || engineChatPanes()?.view(payload.paneId).chatId) return existing;
+          return {
+            ...createManualAgentLaunchWorker(leafInAnyWorkspace.engineChat.runtime, payload.paneId),
+            runtimeState: payload.state === "done" ? "idle" : payload.state,
+          };
+        }
         if (!existing) {
           if (!canRehydrateManualWorker || !sessionRuntime) return existing;
           return {
@@ -2867,6 +2877,7 @@ export default function App() {
         tabTitle: string;
         excluded: boolean;
         remote: boolean;
+        engineChat?: { runtime: AgentSessionRuntime; sessionId: string | null };
         catchUpSession?: Pick<TerminalAgentSession, "runtime" | "sessionId"> | null;
         runtimeHint?: "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity" | null;
       }> = [];
@@ -2911,8 +2922,10 @@ export default function App() {
             // writer; teardown via alt-screen exit still clears it). This is a rare
             // path and the bogus-alert fix is worth it; if it ever needs alerts,
             // clear leaf.worker on detach so the pane reads as a plain terminal.
-            // An engine chat has no terminal to watch.
-            excluded: workersTab || leaf.worker?.source === "spark" || showsEngineChat(leaf),
+            excluded: workersTab || leaf.worker?.source === "spark",
+            // Main reads such a pane from the engine: it has no terminal to watch.
+            ...(showsEngineChat(leaf) && leaf.engineChat
+              ? { engineChat: { runtime: leaf.engineChat.runtime, sessionId: leaf.engineChat.nativeSessionId } } : {}),
             runtimeHint:
               leaf.agentSession?.active === true
                 ? leaf.agentSession.runtime

@@ -5,8 +5,6 @@
 import { useEffect, useRef } from "react";
 import { anyAgentHibernation, policyIdleMs } from "@shared/agent-hibernation";
 import type { AgentSessionRuntime } from "@shared/agent-sessions";
-import type { ChatEngineApi } from "@shared/chat-engine";
-import type { ChatHandoffApi } from "@shared/chat-handoff";
 import {
   decideResume, mergeSessionStart, relocateResumePointer, type ResumeProbe,
 } from "../components/Terminal/resume-policy";
@@ -23,14 +21,6 @@ interface Layouts {
   workspaceId: string | null;
   tabs: readonly Tab[];
   inactive: ReadonlyArray<{ workspaceId: string; tabs: readonly Tab[] }>;
-}
-
-function chatEngineApi(): ChatEngineApi | undefined {
-  return (window.spark as typeof window.spark & { chatEngine?: ChatEngineApi }).chatEngine;
-}
-
-function chatHandoffApi(): ChatHandoffApi | undefined {
-  return (window.spark as typeof window.spark & { chatHandoff?: ChatHandoffApi }).chatHandoff;
 }
 
 /** The conversation Chat would resume: healed and probed like a sleep's (requestAgentSleep.ts). */
@@ -86,8 +76,8 @@ export function useEngineChatPanes(input: Layouts & {
       return null;
     };
     panes.current = new EngineChatPanes({
-      chat: chatEngineApi,
-      terminal: chatHandoffApi,
+      chat: () => window.spark.chatEngine,
+      terminal: () => window.spark.chatHandoff,
       leaf: (paneId) => find(paneId)?.leaf ?? null,
       workspaceId: (paneId) => find(paneId)?.workspaceId ?? null,
       update: (paneId, next) => latest.current.updateTerminalLeaf(paneId, next),
