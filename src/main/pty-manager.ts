@@ -318,6 +318,10 @@ const exitWaiters = new Map<string, Array<(info: PtyExitInfo) => void>>();
 const dataTaps = new Map<string, Array<(chunk: Buffer) => void>>();
 
 const pendingKills = new Map<string, NodeJS.Timeout>();
+
+// Every local PTY whose exit node-pty has not reported. A killed session leaves
+// `sessions` at once, but its process can still be dying.
+const awaitingExit = new Set<nodePty.IPty>();
 const GRACE_MS = 250;
 
 // Serialize the complete "does this id already exist? otherwise create it"
@@ -1746,6 +1750,8 @@ function doSpawn(
     paneAccess?.revoke();
     throw err;
   }
+  awaitingExit.add(pty);
+  pty.onExit(() => void awaitingExit.delete(pty));
 
   // If a renderer's xterm was bound to this sessionId on a just-killed PTY
   // (mode-flip respawn), re-adopt that webContents so the UI follows the new
@@ -3229,6 +3235,34 @@ export async function disposeAllGraceful(maxWaitMs = 1500): Promise<void> {
   for (const timer of pendingKills.values()) clearTimeout(timer);
   pendingKills.clear();
   await disposeSessionsGraceful([...sessions.keys()], maxWaitMs);
+}
+
+/**
+ * The last wait of a quit, after disposeAllGraceful: until node-pty reported
+ * the exit of every PTY, or maxWaitMs. An exit it reports while Electron is
+ * tearing Node down cannot reach JavaScript any more, and node-pty then aborts
+ * the whole app ("quit unexpectedly" on macOS). Halfway, what is left is
+ * killed: a pane closed just before the quit can hold a process that ignores
+ * the hangup.
+ */
+export async function waitForPtyExits(maxWaitMs = 1000): Promise<void> {
+  const startedAt = Date.now();
+  let killed = process.platform === "win32";
+  while (awaitingExit.size > 0) {
+    const waited = Date.now() - startedAt;
+    if (waited >= maxWaitMs) return;
+    if (!killed && waited >= maxWaitMs / 2) {
+      killed = true;
+      for (const pty of awaitingExit) {
+        try {
+          pty.kill("SIGKILL");
+        } catch {
+          /* already gone */
+        }
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 
 function killNow(id: string): void {
