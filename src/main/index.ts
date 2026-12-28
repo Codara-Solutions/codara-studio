@@ -2214,7 +2214,9 @@ function quitWithoutPrompt(reason: string): void {
 // signal or a second launch still reaches this process while it is open, and
 // a yes quits again.
 function confirmQuitWithLiveWork(): boolean {
-  if (quitWithLiveWorkConfirmed || E2E_BACKGROUND) return true;
+  // A test app quits without asking, except in the suite about this prompt.
+  const asks = !E2E_BACKGROUND || process.env.CODARA_E2E_QUIT_PROMPT === "1";
+  if (quitWithLiveWorkConfirmed || !asks) return true;
   // Restart now on a waiting update restart already answered this.
   if (updaterModCached?.isInstallForced() === true) return true;
   const live = currentLiveWork();

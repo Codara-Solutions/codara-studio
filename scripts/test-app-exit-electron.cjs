@@ -273,9 +273,8 @@ function fabricateLiveChat(home, runId) {
 async function sigtermWithLiveWork() {
   console.log("SIGTERM while Cora work is live");
   const home = freshHome("sigterm");
-  // No SPARK_E2E_BACKGROUND: under it the live-work prompt never asks, and
-  // this case is about a quit that must not ask.
-  const app = launchApp(appEnv(home, { SPARK_ALLOW_MULTI: "1" }));
+  // The live-work prompt stays on: this case is about a quit that must not ask.
+  const app = launchApp(appEnv(home, { SPARK_ALLOW_MULTI: "1", SPARK_E2E_BACKGROUND: "1", CODARA_E2E_QUIT_PROMPT: "1" }));
   const handshakeFile = path.join(home, "agent-socket.json");
   const ready = await until(() => fs.existsSync(handshakeFile) && mainLog(home).includes("renderer ready"), 60_000);
   check("the app booted", ready, mainLog(home).slice(-600));
