@@ -1240,7 +1240,7 @@ async function main() {
   );
   check(
     "queueing is refused on an automation's chat, where the nudge never runs",
-    // board-nudge drops any run carrying an automationId, so the queue lane
+    // The nudge drops any run carrying an automationId, so the queue lane
     // there would be a promise nothing keeps. The phone hides the action; the
     // server must not accept it either.
     /if\s*\(run\.automationId\)\s*\{/.test(productionSource) &&

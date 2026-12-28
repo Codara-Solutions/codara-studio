@@ -131,7 +131,6 @@
     "test:posix-pty-tree-cleanup": "node scripts/test-posix-pty-tree-cleanup.cjs",
     "test:manager-playbooks": "node scripts/test-manager-playbooks.cjs",
     "test:chat-timeline": "node scripts/test-chat-timeline.cjs",
-    "test:chat-tool-transcript": "node scripts/test-chat-tool-transcript.cjs",
     "test:composer-fast-mode": "node scripts/test-composer-fast-mode.cjs",
     "test:model-effort-shortcuts": "node scripts/test-model-effort-shortcuts.cjs",
     "test:worker-independence": "node scripts/test-worker-independence.cjs",

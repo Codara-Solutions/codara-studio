@@ -17,7 +17,6 @@ const esbuild = require("esbuild");
 
 const ROOT = path.resolve(__dirname, "..");
 const TIMELINE = path.join(ROOT, "src", "renderer", "src", "components", "chat", "timeline.ts");
-const TOOL_LABELS = path.join(ROOT, "src", "renderer", "src", "components", "chat", "tool-labels.ts");
 const RUN_FORMAT = path.join(ROOT, "src", "renderer", "src", "components", "runs", "run-format.ts");
 const WORKSPACE_RAIL = path.join(ROOT, "src", "renderer", "src", "components", "WorkspaceRail.tsx");
 const APP = path.join(ROOT, "src", "renderer", "src", "App.tsx");
@@ -28,8 +27,6 @@ async function loadContract() {
     stdin: {
       contents:
         `export * from ${JSON.stringify(TIMELINE)};\n` +
-        `export { directPassStateWithoutWorker, directTurnState } from ${JSON.stringify(path.join(path.dirname(TIMELINE), "direct-turn-state.ts"))};\n` +
-        `export { waitForWorkersTaskIds } from ${JSON.stringify(TOOL_LABELS)};\n` +
         // The run graph's own projection: the chip, the chat row and the graph
         // node must agree on what counts as a running worker.
         `export { deriveAgentStatus, attemptStatusColor } from ${JSON.stringify(RUN_FORMAT)};
@@ -1140,19 +1137,6 @@ async function main() {
     ]);
   });
 
-  test("wait task ids are read only off the wait tool", () => {
-    assert.deepEqual(
-      T.waitForWorkersTaskIds("mcp__codara-studio__codara_wait_for_workers", {
-        worker_task_ids: ["task-a", "task-b"],
-        mode: "all",
-      }),
-      ["task-a", "task-b"],
-    );
-    assert.equal(T.waitForWorkersTaskIds("codara_spawn_workers", { workers: [] }), null);
-    assert.equal(T.waitForWorkersTaskIds("codara_wait_for_workers", {}), null);
-    assert.equal(T.waitForWorkersTaskIds("codara_wait_for_workers", { worker_task_ids: [] }), null);
-  });
-
   // ── The composer's worker status strip ────────────────────────────────────
   //
   // Fixture distilled from run-ms9ikoef-mnucvq: step 1's worker failed on a
@@ -1904,17 +1888,6 @@ async function main() {
     assert.equal(steps[0].direct.stopped, undefined, "an earlier, finished turn is not");
     const worker = steps[1].workers[0];
     assert.equal(worker.status, "failed");
-    assert.equal(T.directTurnState(worker, "failed", false, true), "stopped", "not red Failed");
-    assert.equal(T.directTurnState({ status: "running" }, "live", false, true), "stopped", "no spinner for a worker still saved as running");
-    assert.equal(T.directTurnState({ status: "cancelled" }, undefined, false, true), "stopped");
-    assert.equal(T.directTurnState({ status: "accepted" }, undefined, false, true), "done", "a turn that finished keeps its fold");
-    // A pass stopped before its worker existed.
-    assert.equal(T.directPassStateWithoutWorker("running", { stopped: true }), "stopped", "never Starting with a live dot");
-    assert.equal(T.directPassStateWithoutWorker("queued", { stopped: true }), "stopped");
-    assert.equal(T.directPassStateWithoutWorker("running", {}), "starting");
-    assert.equal(T.directPassStateWithoutWorker("failed", {}), "failed");
-    assert.equal(T.directPassStateWithoutWorker("blocked", { awaitingAnswer: true }), "blocked");
-    assert.equal(T.directPassStateWithoutWorker("complete", { stopped: true }), "done");
     // A cancelled run stopped its turn too; a running one did not.
     assert.equal(T.buildChatTimeline(directChat({ status: "cancelled" })).filter((item) => item.kind === "step")[1].direct.stopped, true);
     assert.equal(T.buildChatTimeline(directChat({ status: "running" })).filter((item) => item.kind === "step")[1].direct.stopped, undefined);
@@ -1936,7 +1909,6 @@ async function main() {
       answersMessageId: "msg-q", createdAt: at(61), deliveryState: "acknowledged",
     });
     assert.ok(T.buildChatTimeline(answered).every((item) => item.kind !== "step" || !item.direct.awaitingAnswer));
-    assert.equal(T.directTurnState({ status: "blocked" }, undefined, false), "done", "after the answer it reads as finished");
   });
 
   test("a direct step draws as a direct turn only with at most its one worker", () => {
@@ -1955,19 +1927,6 @@ async function main() {
     starting.steps.push({ ...starting.steps[1], id: "step-d3", index: 3, workerTaskIds: [] });
     const third = T.buildChatTimeline(starting).find((item) => item.kind === "step" && item.id === "step-d3");
     assert.deepEqual(third.direct, { runId: "run-1" });
-  });
-
-  test("a direct turn's head: done, stopped, failed, waiting for an answer, working", () => {
-    assert.equal(T.directTurnState({ status: "accepted" }), "done");
-    assert.equal(T.directTurnState({ status: "cancelled" }), "stopped");
-    assert.equal(T.directTurnState({ status: "failed" }), "failed");
-    assert.equal(T.directTurnState({ status: "running" }, "failed"), "failed");
-    assert.equal(T.directTurnState({ status: "blocked" }, undefined, true), "blocked", "a worker asking a question is not a failure");
-    assert.equal(T.directTurnState({ status: "blocked" }, "failed", true), "blocked");
-    assert.equal(T.directTurnState({ status: "running" }), "running");
-    assert.equal(T.directTurnState({ status: "queued", runtimeState: "working" }), "running");
-    assert.equal(T.directTurnState({ status: "queued" }, "live"), "running");
-    assert.equal(T.directTurnState({ status: "queued" }), "starting");
   });
 
   test("Find searches what a direct turn draws: its model and changed files", () => {

@@ -4127,7 +4127,7 @@ export interface HumanRunMessage {
    *  renderer hides its body and shows the matching call as maintenance. */
   compaction?: true;
   /** Marks the synthetic note the board nudge injects when queued cards are
-   *  waiting for this chat's manager (see board-nudge.ts). Informational, like
+   *  waiting for this chat's manager. Informational, like
    *  `compaction` — the note's header labels it in the timeline. */
   boardNote?: true;
   /** Marks the synthetic note a paused resume injects to tell the manager which
@@ -5084,9 +5084,7 @@ export interface ImportedCoraWhiteboardFile {
 // ONE run and is persisted on RunState (run.json), so it survives reloads and
 // is shared by the renderer, the run's own Cora manager, and remote surfaces.
 // The user drops terse idea cards (sometimes just an image); queueing a card
-// asks THIS chat's Cora to work it — a main-process nudge
-// (src/main/orchestration/board-nudge.ts) wakes the idle manager, which reads
-// the board, enriches each queued card into a proper worker prompt, spawns
+// asks THIS chat's Cora to work it: the manager reads the board, enriches each queued card into a proper worker prompt, spawns
 // workers via codara_spawn_workers, and moves cards through the lanes as the
 // work progresses. No separate run is ever created per card.
 

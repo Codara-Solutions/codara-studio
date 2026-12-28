@@ -265,7 +265,7 @@ calls.
 | `test-completion-tail`, `test-codara-complete-application`, `test-result-manifest`, `test-run-verdict`, `test-run-questions`, `test-autonomous-question-policy`, `test-manual-review` | Completion and results: the `codara_complete` outbox, the result manifest, verdicts, questions to the user. |
 | `test-lifecycle-events`, `test-buffered-events`, `test-run-retention-sandbox-safety` | The event journal (`event-log.ts`) and run retention. |
 | `test-agent-liveness`, `test-orchestration-timeout-margin`, `test-failure-taxonomy` | Liveness timers, deadlines between the MCP client and the socket, classifying worker failures. |
-| `test-direct-conversation`, `test-cora-evidence-rules`, `test-prompt-punctuation`, `test-autocompaction`, `test-cora-model-preference`, `test-gpt56-catalog` | Direct conversations, prompt rules, compaction, the remembered manager model, the model catalog. |
+| `test-direct-conversation`, `test-cora-evidence-rules`, `test-prompt-punctuation`, `test-autocompaction`, `test-cora-model-preference`, `test-gpt56-catalog` | Direct conversations, prompt rules, compaction, model order and fallback, the model catalog. |
 
 ### Workers
 
@@ -273,8 +273,7 @@ calls.
 |---|---|
 | `test-worker-*` (access, cleanup-safety, diff, independence, model-hint, pane-harness-gate, prompt-budget, session-memory-options, session-reuse, sessions; `test-worker-terminal-controls` belongs to remote access) | Worker prompts, tool access, sessions, diffs, and the pane a worker runs in. |
 | `test-worker-feed`, `test-worker-feed-session` | A worker's own conversation as records (`src/shared/worker-feed.ts`, `worker-feed.ts`): bounds, the cap, the file read back after a restart, and the real run-store writing it from a scripted Pi session, with a message sent to the running worker. |
-| `test-worker-activity` | What each live Cora worker is doing now, for the agents rail: the feed writer pushes only changes (`main/orchestration/worker-feed.ts`), the renderer keeps the newer copy (`lib/useWorkerActivity.ts`), and the rail's marks, "+N", groups and labels (`components/chat/agents-rail.ts`). |
-| `test-worker-view` | Going inside a Cora worker (`components/chat/worker-view.ts`): its state, its feed as chat rows, what folds once it finished, and the bar's arrows. |
+| `test-worker-activity` | What each live Cora worker is doing now: the feed writer pushes only changes (`main/orchestration/worker-feed.ts`). |
 | `test-spawn-batch-guard`, `test-parallel-wave`, `test-autopilot-wave`, `test-peer-comms-opt-in`, `test-verifier-scoping`, `test-direct-worker` | How workers are batched and scheduled (`src/shared/parallel-wave.ts`, `autopilot-wave.ts`), and verifiers. |
 | `test-agent-sessions` | Sessions one agent starts for another (`agent-sessions.ts`, `src/shared/agent-sessions.ts`): statuses, the live cap, waits, the launch command, and a brief passed whole through real bash, sh and zsh. |
 | `test-agent-terminal-cleanup`, `test-agent-terminal-lifecycle`, `test-agent-terminal-placement` | Terminals that agents open (`agent-terminal-registry.ts`, `agent-terminal-lifecycle.ts`). |
@@ -340,7 +339,7 @@ each conversation with the CLI's own terminal command and reads it back.
 | `test-automation-precheck`, `test-automation-catchup` | The precheck command (exit codes, output tail, timeout kills the process tree, the Windows and PowerShell invocations), and missed-run catch-up: which cron and interval times were missed, one catch-up pass or one skip at start and wake, the precheck gating trigger and cadence passes but never Run now, and concurrent job writes. |
 | `test-loom-graph`, `test-loom-predicates`, `test-loom-steps`, `test-step-live-stream`, `test-loom-model` | Loom graphs, guard nodes, fixed step nodes, and the flow editor's model. |
 | `test-flow-form-hooks-order` | The flow editor's worker and step forms call every hook before an early return (read from the syntax tree). |
-| `test-board-store`, `test-board-agent-writes`, `test-board-nudge` | The board of each chat (`board-store.ts`, `board-nudge.ts`). |
+| `test-board-store`, `test-board-agent-writes`, `test-user-intent` | The board of each chat (`board-store.ts`), and that its note never reads as the user's own words (`user-intent.ts`). |
 | `test-workflow-sandbox`, `test-workflow-runtime`, `test-workflow-prelude`, `test-workflow-meta`, `test-workflow-schema` | The workflow script sandbox (no escape), the script API, journal replay and resume caching, and schema checks. |
 | `test-workflow-driver`, `test-workflow-admission`, `test-workflow-registry`, `test-workflow-worktree`, `test-pi-worker-workflow-result` | Workflow runs (`workflow-driver.ts`): caps, a failed agent as `null`, stop, resume and restart recovery, saved workflows, worktree isolation, and the result a worker reports. |
 | `test-workflow-agent-memory` | Workflow agents and automation workers run on their prompt alone: no saved Cora memory is pinned into them. |
@@ -395,6 +394,7 @@ each conversation with the CLI's own terminal command and reads it back.
 | `test-remote-agent-brief` | The Catch-up brief of an agent on an SSH host (`remote/agent-brief.ts`), read from its transcript there. |
 | `test-results-drawer`, `test-recorded-diff` | The Results drawer in a real browser, and the diffs a transcript recorded. |
 | `test-app-exit`, `test-app-exit-electron` | Quits nobody confirms (`app-exit.ts`): the dev launcher watch that quits once electron-vite is gone, SIGTERM, SIGINT and SIGHUP quitting without the live-work prompt (installed after Chromium's own handlers), and a new launch replacing an instance whose window cannot load while still only focusing a healthy one. Also the reason lines in main.log for every exit Studio makes itself and for a quit it did not start (Electron's own exit when the display server or session bus is lost), a window closed while not quitting, and a lock request Chromium held for seconds. The Electron suite drives all of it in the built app, including a private session bus that goes away and a lock holder that does not answer (Chromium kills it after 20 s). |
+| `test-saved-notes` | The one-time copy of old Notebook notes to Markdown files (`src/main/saved-notes.ts`): nothing overwritten, nothing done without notes. |
 | `test-gpu-drawing`, `test-gpu-drawing-main`, `test-preferences-load` | Drawing with the graphics card (`src/shared/gpu-drawing.ts`, and `src/main/gpu-drawing.ts` with a fake Electron app and a real state file): on only where Codara never turns it off, off by default on native Wayland, the Settings switch and the `CODARA_WAYLAND_HARDWARE_ACCELERATION` override in both directions, the marker a GPU crash or an unclean exit leaves (CPU drawing at the next start, the switch turned off, one notice, cleared by turning it on by hand), and the startup wiring in `index.ts` with the Vulkan blocks and ANGLE pin kept; early preference loads sharing one read, so turning the switch off at startup is never undone by a late read. |
 | `test-dev-home` | Which data folder `npm run dev` uses (`dev-home.cjs`): its own by default, also from a Studio terminal; the real one with `--real-data`, `CODARA_DEV_REAL_DATA=1` or `.env.local`; a home named in the environment is kept. |
 | `test-dev-log-filter` | The `npm run dev` launcher (`dev.cjs`) hides only Chromium's harmless "Frame latency is negative" stderr lines: the match, other ERROR lines kept, lines split across chunks. |
@@ -758,7 +758,7 @@ sections, stacks, times, that the badge, tab and pinned header agree, and
 what a click on a gone target does), `test-notify-run-settle` (a run that
 is deleted, stopped, cancelled or ends its automation settles its question),
 `test-toast-lifecycle`, `test-auto-updater` (packaged and development checks
-with a simulated clock), `test-sse-client` (stream framing and `notify-release.cjs`).
+with a simulated clock), `test-notify-release` (`notify-release.cjs`).
 
 ### Renderer UI logic
 

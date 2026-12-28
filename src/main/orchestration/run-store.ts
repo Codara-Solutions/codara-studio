@@ -1578,8 +1578,7 @@ export async function reassignCoraProfileRuns(
   return reassigned;
 }
 
-// Mirrors isUnstartedChatRun in the renderer (chat/cora-view.ts): a run the
-// board minted that has never had a conversation.
+// A run the board minted that has never had a conversation.
 function isUnstartedRun(run: RunState): boolean {
   return (
     run.status === "idle" &&
@@ -14420,9 +14419,8 @@ export async function updateRunBoardFromAgent(input: {
 }
 
 // ── Board nudge ─────────────────────────────────────────────────────────────
-// When cards are queued on a run's board and that run's manager is idle, the
-// board-nudge module asks this function to hand the queued cards to the
-// manager: it injects one synthetic queued user note describing them (the
+// When cards are queued on a run's board and that run's manager is idle, this
+// hands the queued cards to the manager: it injects one synthetic queued user note describing them (the
 // house pattern for synthetic conversation input; flagged boardNote so the
 // renderer can label it) and schedules a chat decision, exactly like the
 // terminal-revive path in addRunMessage. It never touches automation runs and

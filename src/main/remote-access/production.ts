@@ -3222,8 +3222,8 @@ async function updateCoraBoardForRemote(input: {
       if (target.status !== "idea") {
         throw new Error("Only an idea card can be queued from the phone.");
       }
-      // The nudge deliberately ignores automation runs (board-nudge's
-      // attemptNudge drops any run with an automationId), so queueing on one
+      // The nudge deliberately ignores automation runs (nudgeBoardManager
+      // refuses any run with an automationId), so queueing on one
       // would be a promise nothing keeps. The phone hides the action; this is
       // the enforcement behind it.
       if (run.automationId) {
@@ -3231,8 +3231,7 @@ async function updateCoraBoardForRemote(input: {
           "Cards on an automation's chat cannot be queued from the phone.",
         );
       }
-      // Queueing is the go signal: the board write emits run.board_updated,
-      // which is what wakes this chat's Cora (orchestration/board-nudge).
+      // Queueing is the go signal the chat's Cora reads on its next turn.
       const lane = cards.filter((card) => card.status === "queued");
       const order =
         lane.length > 0 ? Math.max(...lane.map((card) => card.order)) + 1 : 1;

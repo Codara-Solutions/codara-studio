@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 
-// Native Chat focus, shortcuts and the draft prefill helper.
+// Native Chat focus and shortcuts.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -34,37 +34,9 @@ assert.match(
 assert.match(composer, /className="ce-round is-stop"/, "the shortcut presses this button");
 assert.doesNotMatch(app, /new CustomEvent\("spark:stop-chat"\)/);
 
-(async () => {
-  const esbuild = require("esbuild");
-  const out = await esbuild.build({
-    entryPoints: [path.join(ROOT, "src/renderer/src/components/chat/composer/prefill-draft.ts")],
-    bundle: true,
-    format: "cjs",
-    platform: "node",
-    write: false,
-    logLevel: "silent",
-    tsconfig: path.join(ROOT, "tsconfig.node.json"),
-  });
-  const mod = { exports: {} };
-  // eslint-disable-next-line no-new-func
-  new Function("module", "exports", "require", out.outputFiles[0].text)(mod, mod.exports, require);
-  const { prefillDraft } = mod.exports;
-  // A lead-in starter runs into the draft.
-  assert.equal(
-    prefillDraft("  the login loop", "Investigate and fix this bug in the current project: ", { prepend: true }),
-    "Investigate and fix this bug in the current project: the login loop",
-  );
-  // A complete starter must not glue the draft onto its last sentence.
-  assert.equal(
-    prefillDraft("focus on auth", "Map this project for me.", { prepend: true }),
-    "Map this project for me.\n\nfocus on auth",
-  );
-  assert.equal(prefillDraft("   ", "Map this project for me.", { prepend: true }), "Map this project for me.");
-  assert.equal(prefillDraft("draft", "restored", { replace: true }), "restored");
-  assert.equal(prefillDraft("draft", "more"), "draft\nmore");
-  assert.equal(prefillDraft("draft\n", "more"), "draft\nmore");
-  console.log("chat composer ux: ok");
-})().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+// ── OpenRouter cost in the session inspector ───────────────────────────────
+const inspector = read("src/renderer/src/components/SessionInspector.tsx");
+assert.match(inspector, /isOpenRouterModelId\(call\.model\)/);
+assert.match(inspector, /OpenRouter USD/);
+
+console.log("chat composer ux: ok");

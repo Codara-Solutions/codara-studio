@@ -1,5 +1,5 @@
 // Pure user-intent text heuristics shared by run-store's plan rewriters, kept
-// dependency-free so scripts/test-board-nudge.cjs can pin their interaction
+// dependency-free so scripts/test-user-intent.cjs can pin their interaction
 // with the synthetic board-nudge note without loading run-store.
 
 import type { HumanRunMessage, RunState } from "@shared/types";

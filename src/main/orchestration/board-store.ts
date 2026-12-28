@@ -326,7 +326,7 @@ export function applyUserBoardUpdate(
  * "spawn ... workers" and "parallel" in user text. Those heuristics skip
  * boardNote messages at the root, but the instruction sentence still avoids
  * the trigger vocabulary so a copy of it (a compaction summary, a quote in a
- * reply) can never arm them either. Pinned by scripts/test-board-nudge.cjs.
+ * reply) can never arm them either. Pinned by scripts/test-user-intent.cjs.
  */
 export function composeBoardNudgeMessage(cards: BoardCard[]): string {
   const shown = cards.slice(0, 20);
