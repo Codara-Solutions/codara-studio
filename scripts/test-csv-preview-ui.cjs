@@ -437,7 +437,6 @@ async function main() {
               },
             },
             clipboard: { writeText: async () => {} },
-            share: { status: async () => ({ available: false }) },
           };
           function Harness() {
             const [path, setPath] = useState("/workspace/editable.csv");

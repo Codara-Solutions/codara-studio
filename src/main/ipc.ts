@@ -6,6 +6,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { homedir, tmpdir } from "node:os";
 import { isSecretFileOnDisk } from "./secret-file-check";
+import { readMarkdownImage } from "./markdown-image";
 import { readSqlitePreview } from "./sqlite-preview";
 import { kernelPath } from "./open-file";
 import { takeOpenPaths } from "./open-with";
@@ -556,7 +557,6 @@ import { registerTabActionIpc } from "./tab-action-ipc";
 import { registerWorktreeSetupIpc } from "./worktree-setup";
 import { createGuestSessions } from "./remote/guest-sessions";
 import { registerPortForwardIpc } from "./remote/port-forward-runtime";
-import { registerShareIpc } from "./share/ipc";
 import { registerFeedbackIpc } from "./feedback/ipc";
 
 function nativeCliAccountRuntimeFromIpc(value: unknown): NativeCliAccountRuntime {
@@ -1780,6 +1780,7 @@ export function registerIpc(): void {
   // notes.html that points at a .env): such a file opens as plain text, with
   // no preview, share or inline completion. Answers yes or no, never content.
   handle("fs:isSecretFile", async (_e, file: unknown): Promise<boolean> => isSecretFileOnDisk(file));
+  handle("fs:readMarkdownImage", (_e, request: unknown) => readMarkdownImage(request, assertAllowedReadPathResolved));
 
   // Quick Open's "Elsewhere on this computer": file names under the home
   // folder. One search per window at a time; the pick grants the read sandbox
@@ -4496,7 +4497,6 @@ export function registerIpc(): void {
   registerTabActionIpc(handle);
   registerFeatureTipsIpc(handle);
   registerPortForwardIpc(handle);
-  registerShareIpc(handle);
   registerSessionSearchIpc(handle, {
     assertClosed(agent, id) {
       if (agentBoardActivity().some((pane) => pane.runtime === agent && pane.conversationId === id)) {

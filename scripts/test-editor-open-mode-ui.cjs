@@ -73,7 +73,6 @@ async function main() {
               writeText: async (_, text) => { window.saved = text; return { kind: "ok", mtimeMs: 2 }; },
             },
             clipboard: { writeText: async () => {} },
-            share: { status: async () => ({ available: false, message: "" }) },
           };
           window.seen = { editor: false, preview: false };
           new MutationObserver((records) => {

@@ -204,9 +204,6 @@ async function main() {
     for (const row of renderedRows(read(path.join(COMPONENTS, "machines", "MachinesSettings.tsx")))) {
       if (!findable("machines", row.name)) missing.push(`machines › ${row.name}`);
     }
-    for (const row of renderedRows(read(path.join(COMPONENTS, "share", "SharedPagesSettings.tsx")))) {
-      if (!findable("shared-pages", row.name)) missing.push(`shared-pages › ${row.name}`);
-    }
     for (const file of CHROME_SECTION_FILES) {
       for (const row of renderedRows(read(path.join(COMPONENTS, "chrome", file)))) {
         if (!findable("browser", row.name)) missing.push(`browser › ${row.name} (${file})`);
@@ -277,9 +274,6 @@ async function main() {
     );
     rendered.machines = new Set(
       renderedRows(read(path.join(COMPONENTS, "machines", "MachinesSettings.tsx"))).map((row) => row.name),
-    );
-    rendered["shared-pages"] = new Set(
-      renderedRows(read(path.join(COMPONENTS, "share", "SharedPagesSettings.tsx"))).map((row) => row.name),
     );
     for (const row of renderedRows(read(path.join(COMPONENTS, "cross-workspace", "CrossWorkspaceTerminalsSetting.tsx")))) rendered.agents.add(row.name);
     for (const row of launchArgsRows()) rendered.agents.add(row.name);

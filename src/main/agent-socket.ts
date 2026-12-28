@@ -90,9 +90,7 @@ import { defaultShell } from "./shells";
 import { loadPreferences, setPreference } from "./preferences-store";
 import { piSessionModelRefusal } from "@shared/pi-session-account";
 import { loadSettings, loadState, saveState, updateState } from "./storage";
-import { assertAllowedReadPathResolved, setAllowedRoots } from "./fs-sandbox";
-import { shareServiceStatus } from "./share/availability";
-import { ShareOfferGate } from "./share/offer";
+import { setAllowedRoots } from "./fs-sandbox";
 import {
   createAgentWorktree,
   createTerminalWorktree,
@@ -484,9 +482,6 @@ async function writeHandshakeFile(input: { url: string; token: string }): Promis
     token: input.token,
     pid: process.pid,
     appVersion: app.getVersion(),
-    // The MCP server lists codara_share_offer and its guidance only when this
-    // is true (share/availability.ts).
-    shareAvailable: shareServiceStatus().available,
     writtenAt: new Date().toISOString(),
   }, null, 2);
   await writeFileAtomic(handshakeFilePath(), payload, { mode: 0o600 });
@@ -704,7 +699,6 @@ const UNTRUSTED_PULL_REQUEST_BLOCKED_METHODS = new Set<string>([
   "agent.present",
   "project.context",
   "workspace.action",
-  "share.offer",
   "orchestrator.spawn_terminals",
   "orchestrator.remember",
   "orchestrator.recall",
@@ -860,8 +854,6 @@ async function dispatch(
       }
       case "agent.notify":
         return await handleAgentNotify(params, id);
-      case "share.offer":
-        return await handleShareOffer(params, id);
       case "chat.append":
         return await handleChatAppend(params, id);
       case "chat.create":
@@ -1524,39 +1516,6 @@ async function handleAgentNotify(
     },
   });
   return successResponse(id, { published: true });
-}
-
-const shareOfferGate = new ShareOfferGate({
-  assertReadable: assertAllowedReadPathResolved,
-  status: () => shareServiceStatus(),
-});
-
-// An agent asks Studio to offer sharing a page it wrote. This only shows the
-// user the Share prompt for that file; nothing is uploaded unless they click
-// Share there (docs/share-links.md). The page itself is never read here.
-async function handleShareOffer(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-): Promise<JsonRpcResponse> {
-  const runId = stringParam(params, "runId");
-  const callerKey = runId
-    ? `run:${runId}`
-    : `pane:${(await resolveCallerPaneId(params)) ?? "none"}`;
-  const checked = await shareOfferGate.check(params.path, callerKey);
-  if (!checked.ok) {
-    return successResponse(id, { offered: false, reason: checked.reason, note: checked.message });
-  }
-  // The trusted app window only: a popup a page opened must never be handed
-  // a path to put in front of the user.
-  const win = getTrustedMainWindow();
-  if (!win || win.webContents.isDestroyed()) {
-    return successResponse(id, { offered: false, reason: "no_window", note: "Codara has no open window." });
-  }
-  win.webContents.send("share:offer", { path: checked.path });
-  return successResponse(id, {
-    offered: true,
-    note: "Codara opened the file and showed the user a Share prompt. Nothing is uploaded unless the user chooses Share; do not ask again.",
-  });
 }
 
 // The pane the calling agent runs in: its new terminal opens beside it, and

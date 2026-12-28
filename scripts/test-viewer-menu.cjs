@@ -127,13 +127,11 @@ async function main() {
     fullscreen: false,
     wrap: null,
     findChord: chord("f", { ctrl: true }),
-    canShare: true,
     canCopySource: true,
     platform: "Linux x86_64",
     run: {
       toggleFullscreen: noop,
       toggleWrap: noop,
-      share: noop,
       copySource: noop,
       copyPath: noop,
       reveal: noop,
@@ -152,11 +150,11 @@ async function main() {
     tools: spec.tools.map((r) => r.id),
   });
 
-  test("Markdown preview: zoom, full screen, share, copy, reveal, find", () => {
+  test("Markdown preview: zoom, full screen, copy, reveal, find", () => {
     assert.deepEqual(ids(M.fileViewMenu(input({}))), {
       zoom: "110%",
       view: ["fullscreen"],
-      share: ["share", "copy-source", "copy-rich", "copy-path", "reveal"],
+      share: ["copy-source", "copy-rich", "copy-path", "reveal"],
       tools: ["find"],
     });
   });
@@ -213,10 +211,10 @@ async function main() {
     }
   });
 
-  test("Markdown edit: the editor's text size, word wrap with its keys, full screen, Go to line; no share when the service is off", () => {
+  test("Markdown edit: the editor's text size, word wrap with its keys, full screen, Go to line", () => {
     const altZ = chord("z", { alt: true });
     const editorZoom = { level: 1.25, apply: noop, focus: noop };
-    const spec = M.fileViewMenu(input({ preview: false, zoom: editorZoom, wrap: { on: true, chord: altZ }, canShare: false, outline: true }));
+    const spec = M.fileViewMenu(input({ preview: false, zoom: editorZoom, wrap: { on: true, chord: altZ }, outline: true }));
     assert.deepEqual(ids(spec), {
       zoom: "125%",
       view: ["wrap", "fullscreen"],
@@ -248,7 +246,7 @@ async function main() {
 
   test("HTML preview: open in browser, and reload and developer tools once the page is ready", () => {
     const ready = M.fileViewMenu(input({ kind: "html", reload: noop, devTools: noop }));
-    assert.deepEqual(ids(ready).share, ["share", "copy-source", "copy-path", "open-browser", "reveal"]);
+    assert.deepEqual(ids(ready).share, ["copy-source", "copy-path", "open-browser", "reveal"]);
     assert.deepEqual(ids(ready).tools, ["find", "reload", "devtools"]);
     // Reload has no key: Ctrl+R is not bound for a file's page.
     assert.equal(ready.tools[1].chord, undefined);
@@ -264,13 +262,13 @@ async function main() {
       assert.equal(M.fileBarShown("code", status, false), false, status);
     }
     for (const kind of ["markdown", "html", "code"]) assert.equal(M.fileBarShown(kind, "ready", false), true, kind);
-    const unread = M.fileViewMenu(input({ kind: "html", canShare: false, canCopySource: false, reload: noop, devTools: noop }));
+    const unread = M.fileViewMenu(input({ kind: "html", canCopySource: false, reload: noop, devTools: noop }));
     assert.deepEqual(ids(unread).share, ["copy-path", "open-browser", "reveal"]);
     assert.deepEqual(ids(unread).tools, ["find", "reload", "devtools"]);
   });
 
   test("a remote HTML file offers no Open in browser: a browser tab cannot load ssh://", () => {
-    assert.deepEqual(ids(M.fileViewMenu(input({ kind: "html", remote: true }))).share, ["share", "copy-source", "copy-path"]);
+    assert.deepEqual(ids(M.fileViewMenu(input({ kind: "html", remote: true }))).share, ["copy-source", "copy-path"]);
   });
 
   test("a remote file offers no Reveal, and a remote page in Preview no Find: neither can work there", () => {
@@ -283,7 +281,7 @@ async function main() {
     assert.deepEqual(ids(M.fileViewMenu(input({ kind: "markdown", remote: true }))).tools, ["find"]);
   });
 
-  test("code: text size, word wrap, full screen, copy source and path, reveal, find and Go to line; no share", () => {
+  test("code: text size, word wrap, full screen, copy source and path, reveal, find and Go to line", () => {
     const spec = M.fileViewMenu(
       input({ kind: "code", preview: false, zoom: { level: 1, apply: noop, focus: noop }, fullscreen: false, wrap: { on: false } }),
     );

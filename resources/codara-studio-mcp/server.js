@@ -686,23 +686,6 @@ const CATCH_UP_PIN_TOOL = {
   },
 };
 
-// An agent that wrote a page meant for someone else can offer to share it.
-// The call only shows the user Codara's Share prompt for the file; nothing is
-// uploaded unless the user clicks Share there.
-const SHARE_TOOL = {
-  name: "codara_share_offer",
-  description:
-    "Show the user Codara's Share prompt for an HTML or Markdown page you wrote. Nothing uploads unless they choose Share. path: absolute or cwd-relative.",
-  inputSchema: {
-    type: "object",
-    required: ["path"],
-    properties: {
-      path: { type: "string" },
-    },
-    additionalProperties: false,
-  },
-};
-
 // Opens a file in an editor tab of the caller's workspace for the user, as
 // text or in the viewer its name picks (src/main/preview-tools/open-file.ts).
 // The file's content is never returned.
@@ -2259,7 +2242,6 @@ if (IS_AUTOMATION_MODE) {
     ...TASK_TOOLS,
     ...SESSION_TOOLS,
     SESSION_SEARCH_TOOL,
-    SHARE_TOOL,
     OPEN_FILE_TOOL,
     FEEDBACK_TOOL,
   ];
@@ -2272,7 +2254,6 @@ if (IS_AUTOMATION_MODE) {
     ...TASK_TOOL_TO_RPC,
     ...SESSION_TOOL_TO_RPC,
     codara_session_search: "session.search",
-    codara_share_offer: "share.offer",
     codara_open_file: "file.open",
     codara_feedback_send: "feedback.send",
   };
@@ -2280,14 +2261,13 @@ if (IS_AUTOMATION_MODE) {
   TOOLS = WORKER_TOOLS;
   TOOL_TO_RPC = WORKER_TOOL_TO_RPC;
 } else if (process.env.CODARA_PI_DIRECT_TASK === "1") {
-  TOOLS = [...STUDIO_TOOLS, DIRECT_MEMORY_TOOL, RECALL_TOOL, ...WORKTREE_TOOLS, ...SESSION_TOOLS, SHARE_TOOL, OPEN_FILE_TOOL];
+  TOOLS = [...STUDIO_TOOLS, DIRECT_MEMORY_TOOL, RECALL_TOOL, ...WORKTREE_TOOLS, ...SESSION_TOOLS, OPEN_FILE_TOOL];
   TOOL_TO_RPC = {
     ...STUDIO_TOOL_TO_RPC,
     codara_remember: "orchestrator.remember",
     codara_recall: "orchestrator.recall",
     ...WORKTREE_TOOL_TO_RPC,
     ...SESSION_TOOL_TO_RPC,
-    codara_share_offer: "share.offer",
     codara_open_file: "file.open",
   };
 } else if (STARTUP_RUN_ID) {
@@ -2310,7 +2290,6 @@ if (IS_AUTOMATION_MODE) {
     SESSION_SEARCH_TOOL,
     CATCH_UP_READ_TOOL,
     CATCH_UP_PIN_TOOL,
-    SHARE_TOOL,
     OPEN_FILE_TOOL,
     FEEDBACK_TOOL,
   ];
@@ -2326,7 +2305,6 @@ if (IS_AUTOMATION_MODE) {
     codara_session_search: "session.search",
     codara_catch_up_read: "catchUp.read",
     codara_catch_up_pin: "catchUp.pin",
-    codara_share_offer: "share.offer",
     codara_open_file: "file.open",
     codara_feedback_send: "feedback.send",
     ...FEEDBACK_ADMIN_TOOL_TO_RPC,
@@ -2467,19 +2445,6 @@ const FEEDBACK_ADMIN_LISTED = FEEDBACK_ADMIN_TOOLS.map(annotated);
 // tools rather than holding up the agent's start.
 const FEEDBACK_ADMIN_PROBE_MS = 1_500;
 
-// Share as link is off in a build with no share service, and Codara says so
-// in its handshake. An agent told to offer sharing would only collect
-// refusals, so the tool and its guidance are listed only when the running app
-// says sharing is on.
-function shareOfferAvailable() {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(handshakePath(), "utf8"));
-    return Boolean(parsed) && parsed.shareAvailable === true;
-  } catch {
-    return false;
-  }
-}
-
 function offersProjectContext() {
   const role = worktreeCallerRole();
   if (IS_UNTRUSTED_PULL_REQUEST || role !== "studio" || !["linux", "darwin"].includes(process.platform)) return false;
@@ -2494,13 +2459,8 @@ function projectTools() {
   return offersProjectContext() ? [...TOOLS, annotated(PROJECT_CONTEXT_TOOL)] : TOOLS;
 }
 
-function baseTools() {
-  const tools = projectTools();
-  return shareOfferAvailable() ? tools : tools.filter((tool) => tool.name !== SHARE_TOOL.name);
-}
-
 async function listedTools() {
-  const tools = baseTools();
+  const tools = projectTools();
   if (!OFFERS_FEEDBACK_ADMIN) return tools;
   try {
     if (!fs.existsSync(handshakePath())) return tools;
@@ -2524,18 +2484,13 @@ async function listedTools() {
 // scripts/test-codara-studio-mcp.cjs holds every roster under 4,000 and the
 // paragraphs that make an agent show or tell the user something come first.
 function buildInstructions() {
-  const listed = new Set(baseTools().map((tool) => tool.name));
+  const listed = new Set(projectTools().map((tool) => tool.name));
   const parts = [
     "Studio tools use your workspace and chat. Never pass ids for them. If offline, ask the user to open Codara and retry once.",
   ];
   if (listed.has("codara_open_file")) {
     parts.push(
       "For \"open X\" or a result to show, call codara_open_file with its path. Open only selected files. Use view=preview for HTML or Markdown in Studio without a browser tab, or line for source.",
-    );
-  }
-  if (listed.has("codara_share_offer")) {
-    parts.push(
-      "Only when asked to share an HTML or Markdown page, call codara_share_offer once. It only shows the user a Share prompt. Nothing uploads unless they choose Share.",
     );
   }
   if (listed.has("codara_notify_user")) {
@@ -2706,7 +2661,6 @@ const CALLER_LOCATED_RPCS = new Set([
   "session.search",
   "catchUp.read",
   "catchUp.pin",
-  "share.offer",
   "file.open",
   "task.add",
   "task.update",
@@ -3300,7 +3254,6 @@ async function callTool(params, ctx = {}) {
   stampWorktreeCaller(rpc, args, ctx);
   stampWorkspaceStatusCaller(rpc, args, ctx);
   clampPreviewWait(rpc, args);
-  resolveShareOfferPath(rpc, args);
   resolveOpenFilePath(rpc, args);
 
   const timeoutMs = rpcTimeoutMs(rpc, args);
@@ -3356,9 +3309,6 @@ async function callTool(params, ctx = {}) {
     if (rpc === "feedback.send" && err && err.code === "SPARK_OFFLINE") {
       return toToolResult({ sent: false, reason: "codara_offline", note: "Codara is not open, so nothing was sent." });
     }
-    if (rpc === "share.offer" && err && err.code === "SPARK_OFFLINE") {
-      return toToolResult({ offered: false, reason: "codara_offline", note: "Codara is not open, so nothing was offered." });
-    }
     return toolError(errorText(err));
   } finally {
     if (heartbeat) clearInterval(heartbeat);
@@ -3366,13 +3316,8 @@ async function callTool(params, ctx = {}) {
 }
 
 // Codara resolves nothing against its own working directory: a relative path
-// is the agent's, so it is made absolute here, where the agent's cwd is known.
-function resolveShareOfferPath(rpc, args) {
-  if (rpc !== "share.offer" || typeof args.path !== "string" || args.path.length === 0) return;
-  if (!path.isAbsolute(args.path)) args.path = path.resolve(process.cwd(), args.path);
-}
-
-// The same for codara_open_file, and `~/` is the agent's home as in its shell.
+// is the agent's, so it is made absolute here, where the agent's cwd is known,
+// and `~/` is the agent's home as in its shell.
 function resolveOpenFilePath(rpc, args) {
   if (rpc !== "file.open" || typeof args.path !== "string" || args.path.length === 0) return;
   // Joined as text, not normalized: Studio resolves any ".." through links
@@ -3540,7 +3485,6 @@ function toolManifest() {
     status: names([WORKSPACE_STATUS_TOOL]),
     workspace: names([WORKSPACE_TOOL]),
     tasks: names(TASK_TOOLS),
-    share: names([SHARE_TOOL]),
     files: names(offersProjectContext() ? [OPEN_FILE_TOOL, PROJECT_CONTEXT_TOOL] : [OPEN_FILE_TOOL]),
     feedback: names([FEEDBACK_TOOL]),
     worktree: names(WORKTREE_TOOLS),

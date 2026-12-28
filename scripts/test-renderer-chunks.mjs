@@ -143,7 +143,7 @@ assert(!genericVendor, `generic vendor chunk returned as ${genericVendor?.fileNa
 
 const normalizeId = (id) => id.replaceAll("\\", "/");
 // The React runtime. react-dom/server is a separate renderer with no state
-// of its own, used only by the Share packager; it gets its own lazy chunk
+// of its own, used only by Copy as rich text; it gets its own lazy chunk
 // (react-dom-server-vendor) and is checked below as feature-only.
 const reactServerPattern = /\/node_modules\/react-dom\/(?:server|cjs\/react-dom-server)/;
 const reactModulePattern = { test: (id) => /\/node_modules\/(?:react|react-dom)\//.test(id) && !reactServerPattern.test(id) };
@@ -180,7 +180,7 @@ const featureOnlyPackages = [
     pattern: /\/node_modules\/(?:mermaid|@mermaid-js)\//,
   },
   {
-    label: "React server rendering (Share packager)",
+    label: "React server rendering (Copy as rich text)",
     pattern: reactServerPattern,
   },
   {

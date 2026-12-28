@@ -17,8 +17,8 @@ import { markdownRemarkPlugins } from "./pipeline";
 import { markdownRehypePipeline } from "./pipeline-rehype";
 import "./markdown.css";
 
-// Plugins and the sanitizer schema live in ./pipeline, shared with the Share
-// packager (components/share/) so a shared page renders like this preview.
+// Plugins and the sanitizer schema live in ./pipeline, shared with Copy as rich
+// text (richText.tsx) so the copy renders like this preview.
 
 interface HastNode {
   type: string;

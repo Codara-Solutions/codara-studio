@@ -741,6 +741,8 @@ and which row takes over from one that left), `test-explorer-keyboard-ui` (the
 Explorer from the keyboard in headless Chromium: rows, menus, rename, delete
 and focus, in a small and in a virtualized tree),
 `test-file-preview-capabilities`, `test-csv-preview`, `test-csv-preview-ui`,
+`test-markdown-image` (the local pictures of a Markdown preview: main reads only
+a picture really inside the document's folder or workspace, links resolved),
 `test-viewer-menu` (the viewer bar's View menu: its fixed section order,
 where a sub-menu opens in a wide and a 480 px pane, the rows each file type
 gets, and Find reaching the document inside a pane; `tests/e2e/viewer-bar-menu.spec.ts`
@@ -803,10 +805,6 @@ never zooms in, nor from a lowest zoom below 10%),
 `test-document-reload-ui` (heavy, Chromium: a deck or Word file that failed
 to load is drawn once the file changes on disk; a slide show stays up
 through a reload, and Escape while the file is read ends it for good),
-`test-share-prompt-ui` (heavy, Chromium, upload stubbed: an agent's offer
-for a tab in the background shares the page as it is when the prompt first
-shows, never an edit made behind the open prompt, and nothing is uploaded
-before Share),
 `test-browser-view-menu` (the browser pane's View menu: every action of its
 old More menu, bar and keys as a row, rows that wait for a page, bound keys
 only; `tests/e2e/browser-view-menu.spec.ts` runs it in the built app),

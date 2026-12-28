@@ -16,8 +16,7 @@
 //   5. The read sandbox grants the one file an agent opened, not its folder.
 //   6. The file.open handler opens in the caller's workspace and refuses
 //      without touching the tabs or the sandbox.
-//   7. A file reached through a .env link is a secret too (secret-file-check),
-//      and no secret file becomes a share link.
+//   7. A file reached through a .env link is a secret too (secret-file-check).
 //
 //   node scripts/test-open-file-paths.cjs
 
@@ -230,7 +229,6 @@ async function main() {
   });
 
   const { isSecretFileOnDisk, MAX_LINK_HOPS } = await bundle("src/main/secret-file-check.ts", "secret-file-check");
-  const { shareableKind } = await bundle("src/shared/share.ts", "share");
   await check("a file reached through a secret is a secret: every link, the kernel's way", async () => {
     const w = path.join(TMP, "links");
     fs.mkdirSync(path.join(w, "actual", "inner"), { recursive: true });
@@ -318,13 +316,6 @@ async function main() {
     } finally {
       process.env.HOME = realHomeVar;
     }
-  });
-
-  await check("a .env never becomes a share link, whatever its last extension", () => {
-    assert.equal(shareableKind("/a/.env.backup.html"), null);
-    assert.equal(shareableKind("/a/secrets.env"), null);
-    assert.equal(shareableKind("/a/page.html"), "html");
-    assert.equal(shareableKind("/a/notes.md"), "markdown");
   });
 
   const { checkOpenFile } = await bundle("src/main/open-file.ts", "open-file");

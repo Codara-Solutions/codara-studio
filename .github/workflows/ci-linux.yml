@@ -91,7 +91,6 @@ jobs:
           tests/e2e/orchestration-smoke.spec.ts
           tests/e2e/crash-diagnostics.spec.ts
           tests/e2e/startup-flags-status.spec.ts
-          tests/e2e/share-link.spec.ts
           tests/e2e/file-tree-marquee.spec.ts
           tests/e2e/agent-cli-updates.spec.ts
           tests/e2e/firefox-connect-card.spec.ts

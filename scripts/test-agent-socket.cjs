@@ -341,10 +341,6 @@ async function main() {
       SPARK_NO_SHELL_INTEGRATION: "1",
       // Keeps the booted app off the user's desktop (headless on Linux).
       SPARK_E2E_BACKGROUND: "1",
-      // A share service address turns Share as link on, so the share.offer
-      // checks below reach the path gates. An offer never uploads, so nothing
-      // listens there.
-      CODARA_SHARE_URL: "http://127.0.0.1:9",
       // Main counts the window ready only once this file exists, so the early
       // terminal.list below reaches it before the window is ready on any
       // machine (index.ts, under test only).
@@ -979,7 +975,6 @@ async function main() {
       ["agent.notify", { runId: "run-untrusted-pr", kind: "done" }],
       ["project.context", { runId: "run-untrusted-pr" }],
       ["workspace.action", { runId: "run-untrusted-pr", action: "list" }],
-      ["share.offer", { runId: "run-untrusted-pr", path: "/tmp/page.html" }],
       ["orchestrator.spawn_terminals", { runId: "run-untrusted-pr", terminals: [] }],
       ["orchestrator.remember", {
         runId: "run-untrusted-pr",
@@ -1067,23 +1062,6 @@ async function main() {
         placeless.result?.reason === "not_in_codara_terminal",
       JSON.stringify(placeless).slice(0, 180),
     );
-    // A share offer only ever names a page in a folder the app may read, and
-    // a refusal is an answer for the agent, not an error.
-    const shareDir = fs.mkdtempSync(path.join(os.tmpdir(), "cora-share-offer-"));
-    fs.writeFileSync(path.join(shareDir, "notes.txt"), "plain");
-    for (const [label, offerPath, reason] of [
-      ["a relative path", "page.html", "invalid"],
-      ["a file that is not a page", path.join(shareDir, "notes.txt"), "not_shareable"],
-      ["a missing file", path.join(shareDir, "gone.md"), "missing"],
-    ]) {
-      const refused = await rpc(handshake, "share.offer", { path: offerPath, callerPid: 1 });
-      check(
-        `share.offer refuses ${label}`,
-        !refused.error && refused.result?.offered === false && refused.result?.reason === reason,
-        JSON.stringify(refused).slice(0, 180),
-      );
-    }
-    fs.rmSync(shareDir, { recursive: true, force: true });
     // The workspace status passes the same gates in the real app: an
     // imported pull request cannot write the rail, and a caller outside every
     // pane gets an answer, never the workspace on screen.

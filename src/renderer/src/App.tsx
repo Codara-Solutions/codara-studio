@@ -260,7 +260,7 @@ import { workspaceRailSequence, worktreeSourceWorkspace } from "./components/jum
 import { useWorkspaceJump } from "./components/jump/useWorkspaceJump";
 import { nextTerminalStop, type TerminalSwitchScope } from "./components/jump/terminal-switch";
 import type { JumpSources } from "./components/jump/jump-model";
-import { requestShareOffer, setShareWorkspaceRoots } from "./components/share/offer-store";
+import { setMarkdownImageRoots } from "./components/markdown-preview/image-roots";
 import { routeZoom } from "./components/zoom/zoom-router";
 import {
   buildAwayDigest,
@@ -1766,8 +1766,7 @@ export default function App() {
   useEffect(() => {
     if (!booted) return;
     const cwds = workspaceCwdsKey ? workspaceCwdsKey.split("\0").filter((c) => c.length > 0) : [];
-    // The same folders bound what a shared page may embed (components/share/).
-    setShareWorkspaceRoots(cwds);
+    setMarkdownImageRoots(cwds);
     void window.spark.ui?.setAllowedRoots(cwds).catch(() => {
       /* sandbox push is best-effort; failures only restrict reachable reads */
     });
@@ -4587,15 +4586,6 @@ export default function App() {
     pendingReviewWorkspaceRef.current = null;
     tabsRef.current.openReviewTab();
   }, [activeId, tabs.tabsWorkspaceId]);
-
-  // An agent offered to share a page it wrote (codara_share_offer): open the
-  // file and its Share prompt. Nothing is uploaded until the user clicks Share.
-  useEffect(() => {
-    return window.spark.share?.onOffer(({ path }) => {
-      requestShareOffer(path);
-      openFileByPath(path);
-    });
-  }, [openFileByPath]);
 
   // Which diff tab is focused — highlights its ChangeRow in the git panel.
   // Commit-scoped diff tabs have no working-tree row to highlight.

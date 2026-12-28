@@ -16,7 +16,7 @@ export function usePreviewFullscreen(enabled: boolean) {
     if (!fullscreen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      // An open View menu or Share prompt takes this Escape for itself, even
+      // An open View menu takes this Escape for itself, even
       // in the frame before focus has moved into it; so does a slide show,
       // which leaves the tab in full screen as it found it.
       if (document.querySelector(".view-menu, .share-pop, .slide-show")) return;

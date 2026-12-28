@@ -10,9 +10,9 @@ import { join } from "node:path";
 // wrap, full screen, copy source and path, find, and on an HTML page reload,
 // developer tools and open in browser. Where focus lands after Escape, a click
 // outside and a zoom step; the menu leaving with its hidden tab; two panes,
-// each with its View; Share as link above full screen. With VIEWER_BAR_SHOTS
-// set to a folder, it also saves the bar and the open menu in dark and light,
-// at the default width and with a 480 px pane.
+// each with its View. With VIEWER_BAR_SHOTS set to a folder, it also saves the
+// bar and the open menu in dark and light, at the default width and with a
+// 480 px pane.
 
 const SHOTS = process.env.VIEWER_BAR_SHOTS;
 
@@ -32,7 +32,6 @@ const CODE = Array.from(
 
 async function studio(
   extra: Record<string, string> = {},
-  env: Record<string, string> = {},
 ): Promise<{ app: ElectronApplication; page: Page; cwd: string; open: (name: string) => Promise<void> }> {
   const root = await mkdtemp(join(tmpdir(), "codara-viewer-bar-"));
   const home = join(root, "home");
@@ -62,7 +61,6 @@ async function studio(
       SPARK_NO_SHELL_INTEGRATION: "1",
       SPARK_ALLOW_MULTI: "1",
       CODARA_E2E_SEED_TERMINAL: "0",
-      ...env,
     },
   });
   const page = await app.firstWindow();
@@ -557,78 +555,6 @@ test("two panes, each with its View: one menu at a time, and a row gives focus b
     await page.setViewportSize({ width: 2400, height: 900 });
     await expect(word).toBeVisible();
     await still(page, "docked-wide");
-  } finally {
-    await app.close();
-  }
-});
-
-test("Share as link: shown on Markdown and HTML, and its prompt sits above full screen, where Escape closes it first", async () => {
-  test.setTimeout(120_000);
-  // A loopback address is enough for the row and the prompt; nothing is uploaded.
-  const { app, page, open } = await studio({}, { CODARA_SHARE_URL: "http://127.0.0.1:9" });
-  try {
-    const b = bar(page);
-    await open("page.html");
-    await expect(b.chip).toHaveText("100%", { timeout: 20_000 });
-    await b.open();
-    await expect(b.row("Share as link")).toBeVisible();
-    await page.keyboard.press("Escape");
-
-    await open("guide.md");
-    await expect(page.locator(".cm-content:visible")).toBeVisible({ timeout: 15_000 });
-    await b.open();
-    await expect(b.row("Share as link")).toBeVisible();
-    await page.keyboard.press("Escape");
-
-    // A prompt open in a tab that leaves the front waits for that tab: it
-    // is not drawn over the tab in front, where it would take its Escape.
-    const prompt = page.getByRole("dialog", { name: "Share as link" });
-    const guideTab = page.getByRole("tab", { name: "guide.md" });
-    await page.getByRole("tab", { name: "page.html" }).click();
-    await b.open();
-    await b.row("Share as link").click();
-    await expect(prompt).toBeVisible();
-    // A choice made in the prompt is still there when its tab comes back: the
-    // prompt keeps its progress (a link already made) while hidden.
-    const week = prompt.getByRole("radio", { name: "7 days" });
-    await week.click({ timeout: 15_000 });
-    await expect(week).toHaveAttribute("aria-checked", "true");
-    await page.keyboard.press("Control+PageDown");
-    await expect(guideTab).toHaveAttribute("aria-selected", "true");
-    await expect(prompt).toHaveCount(0);
-    await page.keyboard.press("Control+PageUp");
-    await expect(guideTab).toHaveAttribute("aria-selected", "false");
-    await expect(prompt).toBeVisible();
-    await expect(week).toHaveAttribute("aria-checked", "true");
-    await page.keyboard.press("Escape");
-    await expect(prompt).toHaveCount(0);
-    await guideTab.click();
-    await expect(page.locator(".cm-content:visible")).toBeVisible({ timeout: 15_000 });
-
-    await page.getByRole("button", { name: "Preview", exact: true }).click();
-    await expect(page.locator(".spark-markdown:visible")).toBeVisible({ timeout: 15_000 });
-
-    const fullscreenOn = async () => (await b.view.boundingBox())!.x > 1300;
-    await b.open();
-    await b.row("Full screen").click();
-    await expect.poll(fullscreenOn).toBe(true);
-    await b.open();
-    await b.row("Share as link").click();
-    await expect(prompt).toBeVisible();
-    // On top of the full-screen layer: what is drawn at its centre is the prompt.
-    const onTop = () =>
-      prompt.evaluate((el) => {
-        const r = el.getBoundingClientRect();
-        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-        return !!hit && el.contains(hit);
-      });
-    await expect.poll(onTop).toBe(true);
-    await still(page, "fullscreen-share");
-    await page.keyboard.press("Escape");
-    await expect(prompt).toHaveCount(0);
-    await expect.poll(fullscreenOn).toBe(true);
-    await page.keyboard.press("Escape");
-    await expect.poll(fullscreenOn).toBe(false);
   } finally {
     await app.close();
   }

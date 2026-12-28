@@ -96,13 +96,13 @@ environment variable that Codara sets for the agent:
 
 | Set | Who sees it | What it adds |
 |---|---|---|
-| `studio` (default) | Agents you run yourself in any terminal | Browser, terminals, sessions, `codara_tab`, `codara_notify_user`, `codara_workspace_status`, `codara_workspace` in a Studio pane, the task list tools, `codara_session_search`, `codara_catch_up_read`, `codara_catch_up_pin`, `codara_share_offer`, `codara_open_file`, `codara_feedback_send` and the worktree tools. Whiteboard and board are available inside a Cora chat. |
+| `studio` (default) | Agents you run yourself in any terminal | Browser, terminals, sessions, `codara_tab`, `codara_notify_user`, `codara_workspace_status`, `codara_workspace` in a Studio pane, the task list tools, `codara_session_search`, `codara_catch_up_read`, `codara_catch_up_pin`, `codara_open_file`, `codara_feedback_send` and the worktree tools. Whiteboard and board are available inside a Cora chat. |
 | `worker` | Workers in automation passes | `studio` with the whiteboard and board read-only and without `codara_tab` or the session tools, plus `codara_ask_user` and `codara_request_next_iteration` |
-| `execute` | A Cora chat that orchestrates work | `studio`, plus orchestration, automation management, the task list tools, `codara_session_search`, the worktree tools, `codara_share_offer`, `codara_open_file` and `codara_feedback_send` |
+| `execute` | A Cora chat that orchestrates work | `studio`, plus orchestration, automation management, the task list tools, `codara_session_search`, the worktree tools, `codara_open_file` and `codara_feedback_send` |
 | `automation` | The chat that designs automations | `studio`, plus automation management, `codara_ask_user` and `codara_name_chat` |
 
 A Cora chat that answers directly, without workers, gets `studio` plus
-`codara_remember`, `codara_share_offer`, `codara_open_file` and the worktree tools, with the whiteboard and board
+`codara_remember`, `codara_open_file` and the worktree tools, with the whiteboard and board
 read-only. Cora's chat workers and Talk chats do not get the worktree tools. Requests to draw
 on the whiteboard, change the board or schedule work therefore go to the
 orchestrating chat, and a direct chat hands over to it when a follow-up needs
@@ -1370,15 +1370,6 @@ Imported pull request runs cannot call them. The rail shows the count line
 under the workspace's name, and the reason in red when a task needs you.
 From a shell: `cora task list|add|move|merge|worktree` and `cora inbox add`.
 
-## Share offer
-
-In `studio` outside a Cora chat, in `execute`, and in a Cora chat that answers
-directly. Never for workers or an imported pull request.
-
-| Tool | What it does |
-|---|---|
-| `codara_share_offer` | Takes `path`, an HTML or Markdown file (absolute, or relative to the agent's working directory) in a folder open in Codara, at most 5 MB. Codara opens the file and shows its Share prompt; nothing is uploaded unless you click Share there, and the agent never gets the link. Returns `offered: true`, or `offered: false` with a `reason` (`unavailable` while this build has no share service, `invalid`, `not_shareable`, `missing`, `too_large`, `not_allowed`, `rate_limited`, `no_window`, `codara_offline`). One prompt per agent every 10 seconds. See [share-links.md](./share-links.md). |
-
 ## Opening a file for the user
 
 In `studio` outside a Cora chat, in `execute`, and in a Cora chat that answers
@@ -1387,7 +1378,7 @@ directly. Never for workers or an imported pull request.
 Choose the finished files you want to show. Creating a file or mentioning it
 in a reply leaves it closed. To render a local HTML or Markdown result in
 Studio, call `codara_open_file` with `{"path":"report.md","view":"preview"}`.
-This opens a file tab without a browser or a Share prompt. The user's usual
+This opens a file tab without a browser. The user's usual
 opening mode stays unchanged. Omit `view` to use that mode or show a source
 line. An unsaved edit stays in the editor.
 

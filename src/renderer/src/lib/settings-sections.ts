@@ -35,7 +35,6 @@ export const SETTINGS_PAGE_GROUPS = [
       { id: "quick-commands", title: "Quick commands", description: "Shell commands and agent prompts you run in one click." },
       { id: "git", title: "Git", description: "Commit messages, background fetch, pull request alerts and worktrees." },
       { id: "browser", title: "Browser", description: "Links, idle tabs, zoom and agents in your own Chrome or Firefox." },
-      { id: "shared-pages", title: "Shared pages", description: "Pages you shared from the editor as links, and when they expire." },
     ],
   },
   {

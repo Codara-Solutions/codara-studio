@@ -93,7 +93,6 @@ import {
 import { stableAccountCardKeys } from "../lib/account-card-keys";
 import RemoteAccessSettings from "./RemoteAccessSettings";
 import MachinesSettings from "./machines/MachinesSettings";
-import SharedPagesSettings from "./share/SharedPagesSettings";
 import { CardOverflowMenu } from "./AccountCardPrimitives";
 import { CodaraMark, RuntimeMark } from "./BrandMarks";
 import { EDITOR_THEME_LABEL } from "./editor-cm/themes";
@@ -436,7 +435,6 @@ export default function SettingsDialog({
     ),
     machines: () => <MachinesSettings onClose={onClose} />,
     "remote-access": () => <RemoteAccessSettings />,
-    "shared-pages": () => <SharedPagesSettings />,
     keybindings: () => <KeybindingsTab />,
     runs: () => <RunsSettings onOpenRun={onOpenRun} />,
     about: () => <AboutSettings onClose={onClose} />,
