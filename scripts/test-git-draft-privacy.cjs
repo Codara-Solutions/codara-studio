@@ -1,0 +1,149 @@
+#!/usr/bin/env node
+"use strict";
+
+// Capture the complete model inputs, including the second split pass. Only
+// Git runs for real, in an isolated repo with a local base ref and no remote.
+const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const esbuild = require("esbuild");
+
+async function load(capture) {
+  const root = path.resolve(__dirname, "..");
+  const out = await esbuild.build({
+    stdin: {
+      contents: `
+        export { generateCommitMessage } from "./src/main/git-commit-message";
+        export { planSplitCommits } from "./src/main/git-split-commits";
+        export { draftGitHubShare } from "./src/main/github-share";
+      `,
+      resolveDir: root,
+    },
+    platform: "node", format: "cjs", bundle: true, write: false,
+    alias: { "@shared": path.join(root, "src/shared") },
+    external: ["electron", "cpu-features", "ssh2"],
+    plugins: [{
+      name: "local-only",
+      setup(build) {
+        build.onResolve({ filter: /^\.\/(git-draft|storage|github-cli|github-publish|git-branches)$/ },
+          () => ({ path: "stub", namespace: "stub" }));
+        build.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: `
+          export const loadSettings = async () => ({ commitMessageModel: "FAKE_MODEL" });
+          export const createGitHubCliAdapter = () => ({ resolveRepository: async () => ({ defaultBranch: "main" }) });
+          export const runGitDraft = async input => capture(input);
+          export const createBranch = null, publishGitHubWorktree = null, parsePublishInput = null;
+        ` }));
+      },
+    }],
+  });
+  const mod = { exports: {} };
+  new Function("module", "require", "capture", out.outputFiles[0].text)(mod, require, capture);
+  return mod.exports;
+}
+
+async function main() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "draft-privacy-"));
+  Object.assign(process.env, {
+    HOME: dir, USERPROFILE: dir, GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: path.join(dir, "empty-config"),
+  });
+  const git = (...args) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
+  const write = (name, value) => fs.writeFileSync(path.join(dir, name), value + "\n");
+  const prompts = [];
+  let groups;
+  const take = () => {
+    assert.ok(prompts.length);
+    for (const input of prompts) assert.doesNotMatch(JSON.stringify(input), /FAKE_PRIVATE/);
+    return prompts.splice(0).map(input => input.prompt);
+  };
+  try {
+    const api = await load(input => {
+      prompts.push(input);
+      return groups && input.systemPrompt.startsWith("You group") ? { text: JSON.stringify({ groups }) } : null;
+    });
+    git("init", "-q", "-b", "main");
+    git("config", "user.name", "FAKE_AUTHOR");
+    git("config", "user.email", "FAKE_AUTHOR@example.invalid");
+    fs.mkdirSync(path.join(dir, "sub"));
+    fs.mkdirSync(path.join(dir, ".aws"));
+    write("sub/ordinary.txt", "FAKE_ORIGINAL");
+    write("start.txt", "FAKE_PUBLIC_RENAME\n".repeat(12));
+    write("other.txt", "FAKE_BEFORE");
+    write("auth.json", "FAKE_PRIVATE_OLD");
+    write(".env.local", "FAKE_PRIVATE_SOURCE\n".repeat(12));
+    write("before.txt", "FAKE_PRIVATE_DESTINATION\n".repeat(12));
+    write("old.pem", "FAKE_PRIVATE_BRANCH_SOURCE\n".repeat(12));
+    git("add", ".");
+    git("commit", "-qm", "FAKE_BASE");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("mv", "old.pem", "renamed.txt");
+    fs.appendFileSync(path.join(dir, "renamed.txt"), "FAKE_PRIVATE_BRANCH_EDIT\n");
+    write(".env", "FAKE_PRIVATE_BRANCH");
+    write("readme.md", "FAKE_PUBLIC_BRANCH");
+    git("add", ".");
+    git("commit", "-qm", "FAKE_BRANCH");
+
+    write("auth.json", "FAKE_PRIVATE_STAGED");
+    git("add", "auth.json");
+    const summary = await api.generateCommitMessage(dir);
+    assert.deepEqual(summary, { ok: true, message: "Update auth" });
+    assert.match(take()[0], /auth\.json/);
+
+    git("restore", "--staged", "auth.json");
+    write("auth.json", "FAKE_PRIVATE_UNSTAGED");
+    write(".aws/config", "FAKE_PRIVATE_STORE");
+    write("other.txt", "FAKE_PUBLIC_UNSTAGED");
+    write("new.txt", "FAKE_PUBLIC_NEW");
+    write("server.KEY", "FAKE_PRIVATE_NEW");
+    if (process.platform !== "win32") fs.symlinkSync("server.KEY", path.join(dir, "link.txt"));
+    await api.generateCommitMessage(path.join(dir, "sub"));
+    const [all] = take();
+    assert.match(all, /FAKE_PUBLIC_UNSTAGED/);
+    assert.match(all, /FAKE_PUBLIC_NEW/);
+
+    git("mv", ".env.local", "now plain.txt");
+    git("mv", "before.txt", "after.pem");
+    git("mv", "start.txt", "finish.txt");
+    fs.appendFileSync(path.join(dir, "finish.txt"), "FAKE_PUBLIC_RENAME_EDIT\n");
+    fs.appendFileSync(path.join(dir, "now plain.txt"), "FAKE_PRIVATE_RENAME\n");
+    fs.appendFileSync(path.join(dir, "after.pem"), "FAKE_PRIVATE_KEY\n");
+    write("sub/ordinary.txt", "FAKE_PUBLIC_STAGED");
+    git("add", "auth.json", "now plain.txt", "after.pem", "finish.txt", "sub/ordinary.txt");
+    fs.appendFileSync(path.join(dir, "now plain.txt"), "FAKE_PRIVATE_AFTER_RENAME\n");
+    await api.generateCommitMessage(dir);
+    const [staged] = take();
+    assert.match(staged, /FAKE_PUBLIC_STAGED/);
+    assert.match(staged, /FAKE_PUBLIC_RENAME_EDIT/);
+    assert.doesNotMatch(staged, /FAKE_PUBLIC_(UNSTAGED|NEW)/);
+
+    groups = [
+      { message: "FAKE_GROUP_A", files: ["sub/ordinary.txt", "finish.txt", "auth.json", "now plain.txt", "after.pem"] },
+      { message: "FAKE_GROUP_B", files: ["other.txt", "new.txt", "server.KEY", ".aws/config", "link.txt"] },
+    ];
+    const plan = await api.planSplitCommits(dir);
+    assert.equal(plan.source, "ai");
+    assert.ok(plan.groups.some(g => g.files.includes("auth.json")));
+    const [first, ...messages] = take();
+    assert.match(first, /FAKE_PUBLIC_STAGED/);
+    assert.match(first, /FAKE_PUBLIC_UNSTAGED/);
+    assert.match(first, /FAKE_PUBLIC_NEW/);
+    assert.equal(messages.length, 2);
+    assert.ok(messages.some(p => p.includes("FAKE_PUBLIC_STAGED") && !p.includes("FAKE_PUBLIC_NEW")));
+    assert.ok(messages.some(p => p.includes("FAKE_PUBLIC_NEW") && p.includes("FAKE_PUBLIC_UNSTAGED")));
+
+    git("config", "status.renames", "false");
+    const share = await api.draftGitHubShare(dir);
+    assert.equal(share.source, "fallback");
+    const [prompt] = take();
+    assert.match(prompt, /FAKE_PUBLIC_BRANCH/);
+    assert.match(prompt, /FAKE_PUBLIC_STAGED/);
+    assert.match(prompt, /FAKE_PUBLIC_UNSTAGED/);
+    console.log("Git draft privacy: ok");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });
