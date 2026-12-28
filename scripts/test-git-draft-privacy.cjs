@@ -195,6 +195,17 @@ async function main() {
         write(".gitattributes", ".env* binary");
         move();
       },
+      "a copy of a new secret file"() {
+        write("new.env", secret);
+        write("settings.txt", secret);
+        git("add", "settings.txt");
+      },
+      "a new variable in the example file and the readme"() {
+        write(".env.example", "FAKE_PUBLIC_VARIABLE=");
+        write("readme.md", "FAKE_PUBLIC_VARIABLE=");
+        git("add", "-A");
+        return /FAKE_PUBLIC_VARIABLE=/;
+      },
       "a secret file git stops tracking"() {
         git("rm", "-q", "--cached", ".env.local");
         write(".gitignore", ".env.local");

@@ -55,6 +55,9 @@ function inCredentialFolder(path: string): boolean {
   return parts.some((_, i) => isCredentialHomePath(parts.slice(i).join("/")));
 }
 
+// Their lines are meant to be repeated, in a README for example.
+const isTemplate = (path: string) => /\.(example|sample|template)$/i.test(path);
+
 function pathspecBatches(paths: Iterable<string>): string[][] {
   const batches: string[][] = [];
   let room = 0;
@@ -125,6 +128,29 @@ export async function prepareDraftDiff(cwd: string, status: GitStatus, base?: st
     }
   }
 
+  // The text of a new file as a patch, or null when it must not or cannot be read.
+  async function newFilePatch(path: string): Promise<string | null> {
+    const file = join(root, path);
+    try {
+      const info = await fs.lstat(file);
+      if (!info.isFile() || (await fs.realpath(file)) !== file) return null;
+      // A link or replacement between the check and open must not supply
+      // the text. Windows has no O_NOFOLLOW, so check identity too.
+      const handle = await fs.open(file, READ_FLAGS);
+      try {
+        const opened = await handle.stat();
+        if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino) return null;
+        const diff = untrackedFileDiff(path, await handle.readFile());
+        const text = diff.binary ? "Binary file" : diff.lines.map((line) => line.text).join("\n");
+        return `diff --git a/${path} b/${path}\n${text}`;
+      } finally {
+        await handle.close();
+      }
+    } catch {
+      return null;
+    }
+  }
+
   // Git misses many moves: one side unstaged, heavy edits, a second copy, a
   // move over an existing file. So compare text too: a file showing a line of
   // a secret file from the same changes is withheld. Null when unreadable.
@@ -137,14 +163,19 @@ export async function prepareDraftDiff(cwd: string, status: GitStatus, base?: st
     ];
     try {
       for (const [revisions, entries] of sources) {
-        const names = entries
-          .flatMap(({ path, oldPath }) => (oldPath ? [path, oldPath] : [path]))
-          .filter((name) => hidden.has(name) || isSecretFilePath(name) || inCredentialFolder(name));
-        for (const specs of pathspecBatches(new Set(names))) {
+        const names = new Set<string>();
+        for (const name of entries.flatMap(({ path, oldPath }) => (oldPath ? [path, oldPath] : [path]))) {
+          if (hidden.has(name) || (!isTemplate(name) && (await sensitive(name)))) names.add(name);
+        }
+        for (const specs of pathspecBatches(names)) {
           const whole = ["--no-renames", "--text", "--unified=1000000"];
           const { stdout } = await runGit(cwd, [...DIFF, ...whole, ...revisions, "--", ...specs]);
           for (const patch of filePatches(stdout)) for (const line of telltaleLines(patch)) lines.add(line);
         }
+      }
+      for (const { path } of root ? untracked : []) {
+        if (isTemplate(path) || !(isSecretFilePath(path) || inCredentialFolder(path))) continue;
+        for (const line of telltaleLines((await newFilePatch(path)) ?? "")) lines.add(line);
       }
       return lines;
     } catch {
@@ -185,26 +216,10 @@ export async function prepareDraftDiff(cwd: string, status: GitStatus, base?: st
         break;
       }
       if ((files && !files.has(path)) || hidden.has(path)) continue;
-      const file = join(root, path);
-      try {
-        const info = await fs.lstat(file);
-        if (!info.isFile() || (await fs.realpath(file)) !== file || (await sensitive(path))) continue;
-        // A link or replacement between the check and open must not supply
-        // the preview. Windows has no O_NOFOLLOW, so check identity too.
-        const handle = await fs.open(file, READ_FLAGS);
-        try {
-          const opened = await handle.stat();
-          if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino) continue;
-          const diff = untrackedFileDiff(path, await handle.readFile());
-          const text = diff.binary ? "Binary file" : diff.lines.map((line) => line.text).join("\n");
-          const patch = `diff --git a/${path} b/${path}\n${text}`;
-          if (!showsSecret(patch)) parts.push(patch);
-        } finally {
-          await handle.close();
-        }
-      } catch {
-        // A missing or unreadable file stays in the change list only.
-      }
+      if (await sensitive(path)) continue;
+      // A missing or unreadable file stays in the change list only.
+      const patch = await newFilePatch(path);
+      if (patch && !showsSecret(patch)) parts.push(patch);
     }
     return parts.join("\n\n");
   }
