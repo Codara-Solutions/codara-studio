@@ -2,8 +2,8 @@
 // Dependency-free so scripts/test-browser-pane.cjs bundles this file as is.
 //
 // A sleeping tab has no page process: its webview is removed and comes back
-// with the same URL when the tab is shown again or an agent calls it. Back and
-// forward history and unsaved page state are lost, so a tab someone is using
+// with the same history and scroll position when the tab is shown again or an
+// agent calls it. The page's own state is lost, so a tab someone is using
 // never sleeps. A logged-out tab would lose its temporary session too.
 
 export const AUTO_SLEEP_AFTER_MS = 30 * 60_000;
@@ -11,7 +11,7 @@ export const AUTO_SLEEP_AFTER_MS = 30 * 60_000;
 // An agent that acted this recently is still using the tab.
 export const AGENT_ACTIVE_MS = 10 * 60_000;
 
-export type SleepBlocker = "visible" | "isolated" | "recording" | "agent" | "media" | "edited";
+export type SleepBlocker = "visible" | "isolated" | "recording" | "agent" | "media" | "edited" | "download" | "dialog" | "devtools";
 
 export interface SleepCandidate {
   id: string;
@@ -23,6 +23,11 @@ export interface SleepCandidate {
   recording: boolean;
   playing: boolean;
   edited: boolean;
+  downloading: boolean;
+  /** A page dialog waits for an answer. */
+  dialog: boolean;
+  /** Its developer tools are open. */
+  devTools: boolean;
   /** When an agent last acted on the tab, or null. */
   agentActiveAt: number | null;
 }
@@ -32,9 +37,33 @@ export function sleepBlocker(tab: SleepCandidate, now: number): SleepBlocker | n
   if (tab.recording) return "recording";
   if (tab.playing) return "media";
   if (tab.edited) return "edited";
+  if (tab.downloading) return "download";
+  if (tab.dialog) return "dialog";
+  if (tab.devTools) return "devtools";
   if (tab.agentActiveAt !== null && now - tab.agentActiveAt < AGENT_ACTIVE_MS) return "agent";
   if (tab.isolated) return "isolated";
   return null;
+}
+
+/**
+ * Whether Chromium may slow the tab once it is hidden: timers run once a
+ * second and nothing is drawn. Its messages still arrive, so hot reload works.
+ */
+export function mayThrottle(tab: SleepCandidate, now: number): boolean {
+  if (tab.recording || tab.playing || tab.devTools) return false;
+  return tab.agentActiveAt === null || now - tab.agentActiveAt >= AGENT_ACTIVE_MS;
+}
+
+/**
+ * When a hidden tab next needs a look: an agent's hold on it ends, or it is
+ * due to sleep. Anything else that changes the answer arrives as an event.
+ */
+export function nextCheckAt(tab: SleepCandidate, now: number, afterMs: number): number | null {
+  if (tab.asleep) return null;
+  const agentEnds = tab.agentActiveAt === null ? 0 : tab.agentActiveAt + AGENT_ACTIVE_MS;
+  if (agentEnds > now) return agentEnds;
+  if (!afterMs || sleepBlocker(tab, now)) return null;
+  return Math.max(now, Math.max(tab.lastSeenAt, tab.agentActiveAt ?? 0) + afterMs);
 }
 
 export function sleepBlockerText(blocker: SleepBlocker): string {
@@ -47,6 +76,12 @@ export function sleepBlockerText(blocker: SleepBlocker): string {
       return "This tab is playing media";
     case "edited":
       return "This page may have unsaved edits";
+    case "download":
+      return "This tab is downloading a file";
+    case "dialog":
+      return "This page is waiting for an answer";
+    case "devtools":
+      return "This tab's developer tools are open";
     case "agent":
       return "An agent used this tab recently";
     case "isolated":

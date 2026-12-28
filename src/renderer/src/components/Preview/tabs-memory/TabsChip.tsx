@@ -64,7 +64,7 @@ export default function TabsChip({ tabId, workspaceId }: Props) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement | null>(null);
 
-  useEffect(() => watchTabMemory(open), [open]);
+  useEffect(() => (open ? watchTabMemory() : undefined), [open]);
 
   const total = totalMemory(tabs);
   const asleep = tabs.filter((tab) => tab.asleep).length;

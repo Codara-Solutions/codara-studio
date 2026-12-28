@@ -56,6 +56,8 @@ export type PreviewOpName =
   // (browser/fresh-tabs.ts wipes its data).
   | "open_isolated"
   | "close_isolated"
+  // Internal: a page plays sound or downloads, which keeps its tab awake.
+  | "tab_use"
   // codara_preview_close: closes a tab the way the user's close button does.
   | "close";
 

@@ -1617,6 +1617,12 @@ const api = {
     /** Tells main a tab went full screen, so Escape in its page leaves and "display" fills the screen. */
     fullScreen: (request: BrowserFullScreenRequest): Promise<boolean> =>
       ipcRenderer.invoke("preview-bridge:full-screen", request),
+    /** Lets Chromium slow a tab's page while it is hidden, or not. */
+    throttleTab: (request: { webContentsId: number; on: boolean }): Promise<void> =>
+      ipcRenderer.invoke("preview-bridge:throttle-tab", request),
+    /** Main keeps the tab's history while it sleeps; without a page, main forgets it. */
+    parkTab: (request: { tabId: string; webContentsId: number | null }): Promise<boolean> =>
+      ipcRenderer.invoke("preview-bridge:park-tab", request),
   },
   // codara-studio MCP terminal bridge: main forwards terminal.create requests
   // here, the renderer mints an agent-tinted terminal tab via useTabs and sends

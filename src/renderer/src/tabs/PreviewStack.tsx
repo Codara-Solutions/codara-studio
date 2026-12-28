@@ -38,8 +38,8 @@ import {
 // acceptable on modern machines for the persistence guarantee.
 //
 // To free memory anyway, a tab can sleep (components/Preview/tabs-memory/):
-// BrowserPane removes its webview but stays mounted, keeping the title, URL
-// and a picture, and loads the page again when the tab is shown. The user
+// BrowserPane removes its webview but stays mounted, keeping the title, URL,
+// history and a picture, and loads the page again when the tab is shown. The user
 // decides, or auto-sleep does after 30 minutes unseen; never while a tab is
 // in use (sleepPolicy.ts).
 //

@@ -35,13 +35,16 @@ import {
   noteTabPage,
   noteTabReady,
   noteTabVisible,
+  setTabHistory,
   setTabSnapshot,
+  takeTabHistory,
   takeWakeUrl,
   useBrowserTab,
   wakeTab,
   watchTabActivity,
 } from "./tabs-memory/browserTabs";
 import type { PreviewTabView } from "../../tabs/types";
+import { historySrc } from "@shared/browser-tabs";
 import { formatTabReference } from "@shared/point-format";
 import { useOptionalSelectionRouting } from "../../routing/SelectionRoutingContext";
 
@@ -376,11 +379,9 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       if (!initialUrl) return; // empty url -> empty state, do not create the element
       webview = document.createElement("webview") as WebviewElement;
       // Sandboxed safety: keep contextIsolation on for the embedded site.
-      // backgroundThrottling=no keeps timers, animations, and websocket
-      // heartbeats running at full speed when the preview tab is hidden
-      // behind another Codara tab — without this, dev servers (Vite, webpack)
-      // drop their HMR socket on Chromium's throttle and trigger a refresh
-      // when the user comes back.
+      // backgroundThrottling=no: a page an agent opens behind another tab
+      // loads and paints at full speed. Once no agent uses it, a hidden page's
+      // timers are slowed (mayThrottle in tabs-memory/sleepPolicy.ts).
       // transparent=no: the page paints its own canvas, as in a browser: dark
       // when its root asks for the dark scheme (Chromium's text, JSON and XML
       // viewers do). A see-through guest showed that light text on the pane's
@@ -402,7 +403,8 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       webview.style.height = "100%";
       webview.style.border = "0";
       webview.style.background = "white";
-      webview.src = initialUrl;
+      const kept = tabIdRef.current ? takeTabHistory(tabIdRef.current) : false;
+      webview.src = kept ? historySrc(tabIdRef.current!, initialUrl) : initialUrl;
       appliedUrlRef.current = initialUrl;
       if (tabIdRef.current) watchTabActivity(tabIdRef.current, webview);
       host.appendChild(webview);
@@ -606,6 +608,16 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       const picture = await capturePage().then(shrinkSnapshot).catch(() => null);
       if (cancelled || !isTabAsleep(tabId)) return;
       if (picture) setTabSnapshot(tabId, picture);
+      const guest = (() => {
+        try {
+          return wv.getWebContentsId?.() ?? null;
+        } catch {
+          return null;
+        }
+      })();
+      const kept = guest === null ? false : await window.spark.previewBridge.parkTab({ tabId, webContentsId: guest }).catch(() => false);
+      if (cancelled || !isTabAsleep(tabId)) return;
+      setTabHistory(tabId, kept);
       if (webviewRef.current === wv) webviewRef.current = null;
       domReadyRef.current = false;
       setDomReady(false);
