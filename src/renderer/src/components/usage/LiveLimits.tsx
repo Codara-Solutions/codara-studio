@@ -3,7 +3,7 @@ import { formatClock } from "./format-clock";
 import { useNowTick } from "../runs/run-format";
 import { barText, limitPlans } from "./limit-plans";
 import { percentText } from "./usage-glance";
-import { PROVIDER_COLOR, ProviderMark } from "./usage-look";
+import { MARK_COLOR, PROVIDER_COLOR, ProviderMark } from "./usage-look";
 import { formatResetDuration } from "./usage-roster";
 import type { ShownAntigravityAccount } from "./useAntigravityQuota";
 
@@ -23,7 +23,7 @@ export function LiveLimits({ overview, account, loading, error }: {
       {plans.map((plan) => (
         <div key={plan.agent} className="usage-split usage-plan" data-usage-plan={plan.agent}>
           <span className="usage-identity">
-            <i aria-hidden style={{ display: "flex", color: PROVIDER_COLOR[plan.agent] }}><ProviderMark provider={plan.agent} size={15} /></i>
+            <i aria-hidden style={{ display: "flex", color: MARK_COLOR[plan.agent] }}><ProviderMark provider={plan.agent} size={15} /></i>
             {plan.name}
           </span>
           <div className="usage-plan-windows">

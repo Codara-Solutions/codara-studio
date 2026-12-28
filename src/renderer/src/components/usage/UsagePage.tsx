@@ -37,7 +37,7 @@ import {
   formatUsdShort,
   spansYears,
 } from "./usage-format";
-import { LABEL, MONO, PROVIDER_COLOR, PROVIDER_LABEL, ProviderMark, costText, type UsageMetric } from "./usage-look";
+import { LABEL, MONO, MARK_COLOR, PROVIDER_COLOR, PROVIDER_LABEL, ProviderMark, costText, type UsageMetric } from "./usage-look";
 import { useUsageData } from "./useUsageData";
 import {
   buildDailyTotals,
@@ -89,7 +89,7 @@ function ProviderBadge({
     <span
       title={PROVIDER_LABEL[provider]}
       aria-label={PROVIDER_LABEL[provider]}
-      style={{ display: "flex", color: PROVIDER_COLOR[provider] }}
+      style={{ display: "flex", color: MARK_COLOR[provider] }}
     >
       <ProviderMark provider={provider} size={size} />
       <span className="spark-sr-only">{PROVIDER_LABEL[provider]}</span>
@@ -610,7 +610,7 @@ function AgentShares({ rows, metric, costUsd }: { rows: ProviderCardData[]; metr
         <li key={row.provider} data-usage-agent={row.provider}>
           <div className="usage-spread">
             <span className="usage-identity">
-              <i aria-hidden style={{ display: "flex", color: PROVIDER_COLOR[row.provider] }}><ProviderMark provider={row.provider} size={13} /></i>
+              <i aria-hidden style={{ display: "flex", color: MARK_COLOR[row.provider] }}><ProviderMark provider={row.provider} size={13} /></i>
               <span className="usage-agent-name">{PROVIDER_LABEL[row.provider]}</span>
             </span>
             <span className="usage-agent-value">

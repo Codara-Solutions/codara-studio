@@ -28,6 +28,13 @@ export const PROVIDER_COLOR: Record<UsageProviderKind, string> = {
   cora: "var(--accent)",
 };
 
+/** Logos as the status bar draws them. OpenAI's has no colour, so its blue is for data only. */
+export const MARK_COLOR: Record<UsageProviderKind, string> = {
+  ...PROVIDER_COLOR,
+  claude: "var(--agent-claude)",
+  codex: "var(--ink)",
+};
+
 export function ProviderMark({
   provider,
   size = 12,

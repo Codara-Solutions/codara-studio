@@ -4,7 +4,7 @@ import { totalTokens, type UsageProviderKind } from "@shared/usage-analytics";
 import type { DaySlot, LimitProvider, UsageDaySummary } from "@shared/usage-day";
 import Segmented from "./Segmented";
 import { formatTokens, formatUsdShort } from "./usage-format";
-import { PROVIDER_COLOR, PROVIDER_LABEL, ProviderMark, costText, niceScale, topRoundedBar } from "./usage-look";
+import { MARK_COLOR, PROVIDER_COLOR, PROVIDER_LABEL, ProviderMark, costText, niceScale, topRoundedBar } from "./usage-look";
 import { PROVIDER_ORDER } from "./usage-derive";
 import {
   clockLabel,
@@ -346,7 +346,7 @@ function LimitPlot({ limit, isToday, accountLabels, onAccount, ...plot }: PlotPr
       <div className="usage-side">
         <div className="usage-spread">
           <span className="usage-identity">
-            <i aria-hidden style={{ display: "flex", color: PROVIDER_COLOR[agent] }}><ProviderMark provider={agent} size={13} /></i>
+            <i aria-hidden style={{ display: "flex", color: MARK_COLOR[agent] }}><ProviderMark provider={agent} size={13} /></i>
             {name}
           </span>
           <small>{isToday ? "now" : "at the end"}</small>
