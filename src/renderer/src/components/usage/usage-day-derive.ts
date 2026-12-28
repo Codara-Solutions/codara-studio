@@ -85,10 +85,19 @@ export interface LimitGroup {
   accounts: { account: string | null; key: string; series: LimitSeries[] }[];
 }
 
-/** The two windows a plan has; another length only when it has neither. */
+const WINDOW_MINUTES: Record<string, number> = { minute: 1, hour: 60, day: 1440 };
+
+function windowMinutes(label: string): number {
+  const [, amount, unit] = /^(\d+)-(minute|hour|day)$/.exec(label) ?? [];
+  return amount && unit ? Number(amount) * WINDOW_MINUTES[unit] : Number.MAX_SAFE_INTEGER;
+}
+
+/** Every window the plan has, shortest first, whatever lengths those are. Two
+ * of one length read the same on screen, so the one that moved more stays. */
 function plottable(series: readonly LimitSeries[]): LimitSeries[] {
-  const known = ["5-hour", "7-day"].flatMap((label) => series.find((entry) => entry.label === label) ?? []);
-  return known.length > 0 ? known : series.slice(0, 1);
+  return series
+    .filter((entry, index) => series.findIndex((other) => other.label === entry.label) === index)
+    .sort((a, b) => windowMinutes(a.label) - windowMinutes(b.label));
 }
 
 export function groupLimits(limits: LimitDay): LimitGroup[] {

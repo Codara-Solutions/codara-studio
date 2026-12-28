@@ -92,7 +92,7 @@ check("a small rise is never shown as nothing", () => {
   assert.equal(m.pointsText(5.6), "6");
 });
 
-check("accounts and unnamed log readings stay apart; two windows each", () => {
+check("accounts and unnamed log readings stay apart", () => {
   const groups = m.groupLimits(detail([
     series(), series({ windowId: "seven_day", label: "7-day" }), series({ windowId: "x", label: "1-day" }),
     series({ account: "b" }),
@@ -100,9 +100,32 @@ check("accounts and unnamed log readings stay apart; two windows each", () => {
     series({ provider: "openai-codex", account: null, windowId: "log-7-day-0", label: "7-day" }),
   ]).limits);
   assert.deepEqual(groups.map((group) => [group.provider, group.accounts.map((entry) => entry.series.map((one) => one.label))]), [
-    ["anthropic", [["5-hour", "7-day"], ["5-hour"]]],
+    ["anthropic", [["5-hour", "1-day", "7-day"], ["5-hour"]]],
     ["openai-codex", [["5-hour", "7-day"]]],
   ]);
+});
+
+check("a plan shows every window it has, shortest first, and no other", () => {
+  const shown = (...labels) => m.groupLimits(detail(labels.map((label) => series({ windowId: `w-${label}`, label }))).limits)
+    .flatMap((group) => group.accounts.map((entry) => entry.series.map((one) => one.label)));
+  assert.deepEqual(shown("7-day"), [["7-day"]]);
+  assert.deepEqual(shown("5-hour"), [["5-hour"]]);
+  assert.deepEqual(shown("30-day"), [["30-day"]]);
+  assert.deepEqual(shown("30-day", "5-hour"), [["5-hour", "30-day"]]);
+  assert.deepEqual(shown("30-day", "7-day", "5-hour"), [["5-hour", "7-day", "30-day"]]);
+  assert.deepEqual(shown("custom", "other", "90-minute"), [["90-minute", "custom", "other"]]);
+});
+
+check("two windows of one length show the one that moved more", () => {
+  const [group] = m.groupLimits(detail([series({ windowId: "a", risePoints: 9 }), series({ windowId: "b", risePoints: 1 })]).limits);
+  assert.deepEqual(group.accounts[0].series.map((one) => one.windowId), ["a"]);
+});
+
+check("the summary names the shortest window a plan has", () => {
+  for (const [label, name] of [["7-day", "weekly"], ["30-day", "30-day"]]) {
+    const only = detail([series({ label })]);
+    assert.match(m.daySentence(only, m.groupLimits(only.limits).map((group) => group.accounts[0].series)), new RegExp(`^Claude’s ${name} limit rose 34 points`));
+  }
 });
 
 check("a day without limits says why", () => {
