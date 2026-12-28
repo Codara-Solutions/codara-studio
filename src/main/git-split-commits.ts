@@ -14,10 +14,9 @@ import {
   stageFiles,
   unstageAll,
   commitChanges,
-  exactPath,
-  readUntrackedAsDiff,
 } from "./git-ops";
 import { readGitText } from "./git-exec";
+import { prepareDraftDiff } from "./git-prompt-diff";
 import { runGitDraft } from "./git-draft";
 import { loadSettings } from "./storage";
 
@@ -31,7 +30,6 @@ import { loadSettings } from "./storage";
 
 const MAX_PROMPT_CHARS = 60_000;
 const MAX_DIFF_CHARS = 24_000;
-const MAX_UNTRACKED_PREVIEW = 10;
 
 const PLAN_SYSTEM_PROMPT = `You group uncommitted changes into separate, coherent Git commits.
 
@@ -85,20 +83,6 @@ function changeByPath(status: GitStatus): Map<string, GitFileChange> {
   return map;
 }
 
-async function collectUntrackedDiff(cwd: string, status: GitStatus): Promise<string> {
-  const untracked = status.unstaged.filter((f) => f.untracked).slice(0, MAX_UNTRACKED_PREVIEW);
-  if (untracked.length === 0) return "";
-  const parts = await Promise.all(
-    untracked.map(async (f) => {
-      const diff = await readUntrackedAsDiff(cwd, f.path).catch(() => null);
-      if (!diff || diff.error) return `diff --git a/${f.path} b/${f.path}\n[unreadable]`;
-      if (diff.binary) return `diff --git a/${f.path} b/${f.path}\nBinary file`;
-      return `diff --git a/${f.path} b/${f.path}\n${diff.lines.map((l) => l.text).join("\n")}`;
-    }),
-  );
-  return truncate(parts.join("\n\n"), MAX_DIFF_CHARS / 2);
-}
-
 /** The single-commit degradation: everything in one group, honest label. */
 function fallbackPlan(paths: string[]): GitSplitPlanResult {
   return {
@@ -144,21 +128,7 @@ async function runModel(
 
 /** The exact diff of one group's files (staged + unstaged + untracked). */
 export async function groupDiff(cwd: string, status: GitStatus, files: string[]): Promise<string> {
-  const fileSet = new Set(files);
-  const untracked = status.unstaged.filter((f) => f.untracked && fileSet.has(f.path));
-  const tracked = files.filter((p) => !untracked.some((f) => f.path === p));
-  const parts = await Promise.all([
-    tracked.length > 0
-      ? readGitText(cwd, ["diff", "HEAD", "--no-color", "--no-ext-diff", "--unified=3", "--", ...tracked.map(exactPath)]).catch(() => "")
-      : Promise.resolve(""),
-    ...untracked.map(async (f) => {
-      const diff = await readUntrackedAsDiff(cwd, f.path).catch(() => null);
-      if (!diff || diff.error) return `diff --git a/${f.path} b/${f.path}\n[unreadable]`;
-      if (diff.binary) return `diff --git a/${f.path} b/${f.path}\nBinary file`;
-      return `diff --git a/${f.path} b/${f.path}\n${diff.lines.map((l) => l.text).join("\n")}`;
-    }),
-  ]);
-  return parts.filter(Boolean).join("\n\n");
+  return (await prepareDraftDiff(cwd, status)).group(files);
 }
 
 /**
@@ -224,13 +194,14 @@ export async function planSplitCommits(cwd: string): Promise<GitSplitPlanResult>
       return { ok: false, error: "Only one file changed — a split needs at least two." };
     }
 
+    const diff = await prepareDraftDiff(cwd, status);
     const [recentSubjects, statusShort, stagedDiff, unstagedDiff, untrackedDiff, settings] =
       await Promise.all([
         readGitText(cwd, ["log", "--max-count=12", "--pretty=format:%s"]).catch(() => ""),
         readGitText(cwd, ["status", "--short"]),
-        readGitText(cwd, ["diff", "--cached", "--no-color", "--no-ext-diff", "--unified=3"]),
-        readGitText(cwd, ["diff", "--no-color", "--no-ext-diff", "--unified=3"]),
-        collectUntrackedDiff(cwd, status),
+        diff.staged(),
+        diff.unstaged(),
+        diff.preview(),
         loadSettings(),
       ]);
 
@@ -251,7 +222,7 @@ DIFF (unstaged):
 ${truncate(unstagedDiff, MAX_DIFF_CHARS)}
 
 NEW FILES:
-${untrackedDiff || "(none)"}
+${truncate(untrackedDiff || "(none)", MAX_DIFF_CHARS / 2)}
 
 Group the changed files into separate commits and answer with the JSON object only.`,
       MAX_PROMPT_CHARS,
@@ -279,7 +250,7 @@ Group the changed files into separate commits and answer with the JSON object on
     // added exports/imports, and topologically sort so foundations (shared
     // types, plumbing) land before the commits importing them — the model's
     // ordering is a suggestion; the diffs are the truth.
-    const diffs = await Promise.all(groups.map((g) => groupDiff(cwd, status, g.files)));
+    const diffs = await Promise.all(groups.map((g) => diff.group(g.files)));
     const order = orderSplitGroups(diffs.map(extractDiffSymbols));
     const orderedGroups = order.map((i) => groups[i]);
     const orderedDiffs = order.map((i) => diffs[i]);
