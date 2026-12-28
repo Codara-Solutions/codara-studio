@@ -743,6 +743,13 @@ const api = {
       opts?: { expectedMtimeMs?: number },
     ): Promise<FsWriteResult> =>
       ipcRenderer.invoke("fs:writeText", { path, content, expectedMtimeMs: opts?.expectedMtimeMs }),
+    // The same save for a previewer that edits a binary file (Word).
+    writeBytes: (
+      path: string,
+      bytes: Uint8Array,
+      opts?: { expectedMtimeMs?: number },
+    ): Promise<FsWriteResult> =>
+      ipcRenderer.invoke("fs:writeBytes", { path, bytes, expectedMtimeMs: opts?.expectedMtimeMs }),
     renameFile: (input: RenameFileInput): Promise<FsEntry> =>
       ipcRenderer.invoke("fs:renameFile", input),
     deleteFile: (path: string): Promise<void> => ipcRenderer.invoke("fs:deleteFile", path),

@@ -1031,8 +1031,8 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             kind={previewKind!}
             toolbarAction={fullscreenAction}
             forceLocalToolbar={fullscreen}
-            onWhiteboardDirtyChange={handleWhiteboardDirty}
-            onWhiteboardSaved={handleWhiteboardSaved}
+            onDirtyChange={handleWhiteboardDirty}
+            onSaved={handleWhiteboardSaved}
           />
         )}
         {toggleKind && secretKnown && viewMode === "preview" && (

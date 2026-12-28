@@ -803,7 +803,12 @@ or has just come back; a zoom below 50% comes back at its level and Zoom out
 never zooms in, nor from a lowest zoom below 10%),
 `test-document-reload-ui` (heavy, Chromium: a deck or Word file that failed
 to load is drawn once the file changes on disk; a slide show stays up
-through a reload, and Escape while the file is read ends it for good),
+through a reload, and Escape while the file is read ends it for good; Word
+edits are typed, undone and saved, and a file changed on disk is never
+written over without a yes),
+`test-docx-edit` (editing a Word file's text: every other part and paragraph
+stays byte for byte, what is locked and why, and the copy of the XML that
+the pages are drawn from),
 `test-share-prompt-ui` (heavy, Chromium, upload stubbed: an agent's offer
 for a tab in the background shares the page as it is when the prompt first
 shows, never an edit made behind the open prompt, and nothing is uploaded

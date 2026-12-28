@@ -2431,7 +2431,8 @@ is shown while there is room).
   The chip shows the level it gives ("62%"); a zoom step goes on from that
   level and turns it off; Whole page again comes back to it; Whole page while
   on, the chip or Ctrl 0 go back to the width the file opened at (a PDF's
-  fitted width, a Word page's own size). It rides on the tab's saved zoom
+  fitted width; a Word page's own size, or the pane's width when that is
+  narrower). It rides on the tab's saved zoom
   (`page: true`), so a tab or workspace switch and a restart keep it. Below
   50% the zoom out stops at Whole page. No key is shown: none is bound.
   `tests/e2e/viewer-bar-documents.spec.ts` runs it in the built app.
@@ -2448,6 +2449,21 @@ is shown while there is room).
   is read again at each copy, so an open tab keeps no copy of its bytes.
   `scripts/test-document-text.cjs` checks both texts;
   `tests/e2e/viewer-bar-documents.spec.ts` runs the rows in the built app.
+- **Word: pages and Edit** (2026-12). The pages are white paper on the
+  pane's own ground, in dark and light, with comments (a highlight, the note
+  on hover) and tracked changes (green underlined, red struck) shown. **Edit**
+  on the bar is a toggle and off at first: a file opened to be read is never
+  changed by a stray key. While on, **B**, **I** and **U** stand beside it, and
+  **Save** shows only while there is something to save; nothing saves by
+  itself. It edits text, those three styles and whole paragraphs, and it is
+  meant to stay that small. A save writes back only the edited paragraphs;
+  one that holds anything an edit could lose (a field, a picture, a note, a
+  comment, a tracked change, a content control, an equation) is locked, and
+  its tooltip says what it has. A file that is signed, protected or records
+  changes stays read-only and says why. A file that changed on disk meanwhile
+  gets the code editor's strip (Reload from disk, Keep my edits), and unsaved
+  edits come back with the tab. `scripts/test-docx-edit.cjs` proves the
+  rest of the file stays byte for byte.
 - `scripts/test-viewer-menu.cjs` checks the order, the placement and the
   rows of each type; `tests/e2e/viewer-bar-menu.spec.ts` proves every old
   action on Markdown, HTML and code tabs is in the bar or menu and works,

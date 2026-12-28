@@ -153,7 +153,7 @@ export async function remoteReadFileBytes(remotePath: string): Promise<Uint8Arra
 // mtime conflict guard (autosave) is honored exactly as locally.
 export async function remoteWriteText(
   remotePath: string,
-  content: string,
+  content: string | Buffer,
   opts?: { expectedMtimeMs?: number },
 ): Promise<FsWriteResult> {
   const parts = parseRemotePath(remotePath);

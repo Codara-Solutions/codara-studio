@@ -1,5 +1,5 @@
 import { app, shell } from "electron";
-import { promises as fs } from "node:fs";
+import { constants, promises as fs } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
 import type { FileListResult, FsEntry, FsFileContent, FsReadResult, FsWriteResult } from "@shared/types";
 import { FS_READ_BYTES_LIMIT_BYTES, FS_READ_TEXT_LIMIT_BYTES } from "@shared/types";
@@ -213,6 +213,22 @@ export async function readFileEx(path: string): Promise<FsReadResult> {
   };
 }
 
+async function changedSince(path: string, expectedMtimeMs: number | undefined): Promise<FsWriteResult | null> {
+  if (expectedMtimeMs == null) return null;
+  let before;
+  try {
+    before = await fs.stat(path);
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return { kind: "conflict", path, reason: "deleted", diskMtimeMs: null };
+    }
+    throw err;
+  }
+  return before.mtimeMs === expectedMtimeMs
+    ? null
+    : { kind: "conflict", path, reason: "modified", diskMtimeMs: before.mtimeMs };
+}
+
 // Conflict-aware editor save. When `expectedMtimeMs` is provided (autosave),
 // the write is refused if the file on disk changed since the buffer was
 // loaded — an agent in a terminal, a git operation, or a checkpoint restore
@@ -224,21 +240,35 @@ export async function writeTextFile(
   opts?: { expectedMtimeMs?: number },
 ): Promise<FsWriteResult> {
   if (isRemotePath(path)) return remoteFs.remoteWriteText(path, content, opts);
-  if (opts?.expectedMtimeMs != null) {
-    let before;
-    try {
-      before = await fs.stat(path);
-    } catch (err: unknown) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-        return { kind: "conflict", path, reason: "deleted", diskMtimeMs: null };
-      }
-      throw err;
-    }
-    if (before.mtimeMs !== opts.expectedMtimeMs) {
-      return { kind: "conflict", path, reason: "modified", diskMtimeMs: before.mtimeMs };
-    }
-  }
+  const conflict = await changedSince(path, opts?.expectedMtimeMs);
+  if (conflict) return conflict;
   await writeFileAtomic(path, content, { outsideWrite: USER_FILE_SAVE });
+  const st = await fs.stat(path);
+  return { kind: "ok", path, size: st.size, mtimeMs: st.mtimeMs };
+}
+
+// The save of a previewer that edits a binary file (a Word document), with the
+// same conflict check. The rename that lands it would replace a read-only file,
+// a link and the file's permissions, so those are looked at first.
+export async function writeFileBytes(
+  path: string,
+  bytes: Uint8Array,
+  opts?: { expectedMtimeMs?: number },
+): Promise<FsWriteResult> {
+  if (isRemotePath(path)) return remoteFs.remoteWriteText(path, Buffer.from(bytes), opts);
+  const conflict = await changedSince(path, opts?.expectedMtimeMs);
+  if (conflict) return conflict;
+  const existing = await fs.stat(path).catch(() => null);
+  const target = existing ? await fs.realpath(path) : path;
+  if (existing) {
+    await fs.access(target, constants.W_OK).catch(() => {
+      throw new Error("This file is read-only.");
+    });
+  }
+  await writeFileAtomic(target, bytes, {
+    outsideWrite: USER_FILE_SAVE,
+    ...(existing ? { mode: existing.mode & 0o777 } : {}),
+  });
   const st = await fs.stat(path);
   return { kind: "ok", path, size: st.size, mtimeMs: st.mtimeMs };
 }

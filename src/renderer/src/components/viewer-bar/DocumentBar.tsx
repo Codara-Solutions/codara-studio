@@ -30,10 +30,11 @@ export default function DocumentBar({
   menuZIndex?: number;
   shown: boolean;
 }) {
-  const { zoom, pager, slides, document } = useViewerControls(store);
+  const { zoom, pager, control, slides, document } = useViewerControls(store);
   return (
     <ViewerBar
       left={pager ? <DocumentPager pager={pager} /> : null}
+      control={control}
       chip={
         zoom ? (
           <ZoomChip
