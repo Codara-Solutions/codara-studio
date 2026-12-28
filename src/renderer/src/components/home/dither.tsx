@@ -119,31 +119,3 @@ export function column(field: Field, x: number, top: number, bottom: number, ton
   const to = previous === null ? top : Math.max(top, previous);
   for (let y = from; y <= to; y += 1) field.put(x, y, edge);
 }
-
-/** How bright the glow is here, 0 to 1: strongest just under the composer. */
-export function glowAt(across: number, down: number): number {
-  const x = (across - 0.5) / 0.62;
-  const y = (down - 0.5) / (down < 0.5 ? 0.52 : 0.5);
-  const near = Math.max(0, 1 - Math.sqrt(x * x + y * y));
-  return near * near * (3 - 2 * near);
-}
-
-function glow(field: Field): void {
-  const { width, height } = field;
-  const steps = GLOW_TONES.length;
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      const near = glowAt(x / width, y / height);
-      if (!lit(x, y, 0.06 + near * 0.8) || near < 0.004) continue;
-      // The next tone fades in dot by dot too, or its edge shows as a ring.
-      const tone = Math.min(steps - 1, Math.floor(near * steps + (lit(y, x, near * steps % 1) ? 0.5 : -0.5)));
-      field.put(x, y, Math.max(0, tone), Math.min(1, 0.15 + near * 1.3));
-    }
-  }
-}
-
-const GLOW_TONES = ["var(--home-glow)", "var(--home-glow-mid)", "var(--home-glow-core)"];
-
-export function Glow() {
-  return <div className="home-glow" aria-hidden><Dither dot={3} tones={GLOW_TONES} draw={glow} /></div>;
-}

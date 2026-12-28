@@ -22,7 +22,7 @@ const { outputFiles } = esbuild.buildSync({
   stdin: {
     contents: `
       export * from "./src/renderer/src/components/home/limit-chart";
-      export { lit, glowAt } from "./src/renderer/src/components/home/dither";
+      export { lit } from "./src/renderer/src/components/home/dither";
       export { WIDGETS, widgetOffers } from "./src/renderer/src/components/home/widgets";
       export * from "./src/renderer/src/components/chat-engine/agentMemory";
       export * from "./src/renderer/src/components/chat-engine/firstMessage";
@@ -72,9 +72,6 @@ test("the dither lights as many dots as the strength asks for", () => {
     return count;
   };
   assert.deepEqual([0, 0.25, 0.5, 1].map(share), [0, 16, 32, 64]);
-  assert.equal(home.glowAt(0.5, 0.5), 1);
-  assert.ok(home.glowAt(0.3, 0.5) < 1 && home.glowAt(0.3, 0.5) > home.glowAt(0.1, 0.5));
-  assert.equal(home.glowAt(0.5, 1), 0);
 });
 
 const caps = (more) => ({ images: true, files: true, steer: true, fork: true, rewind: true, compact: true, fastMode: true, modelChange: true, effortChange: true, permissionModes: [{ id: "x", label: "X" }], mcpApps: false, ...more });

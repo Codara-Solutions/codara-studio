@@ -19,7 +19,6 @@ import { launchView, setLaunchView, type LaunchView } from "../session-search/la
 import LaunchViewSwitch from "../session-search/LaunchViewSwitch";
 import SessionAgentMark from "../session-search/SessionAgentMark";
 import { requestSessionSearch } from "../session-search/sessionSearchStore";
-import { Glow } from "./dither";
 import HomeComposer from "./HomeComposer";
 import "../session-search/session-launcher.css";
 import "./home.css";
@@ -133,7 +132,6 @@ export default function HomePage({ workspace, hints, onStart, onGuestResume, onS
 
   return <div ref={root} className="session-home home-page" onKeyDown={keys}>
     <div className="home-scroll">
-      <Glow />
       <div className="home-column">
         <section className="home-top" aria-label="Start a session">
           <h1>{workspace ? <>What should we build in <b>{workspace.name}</b>?</> : "What should we build?"}</h1>

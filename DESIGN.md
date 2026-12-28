@@ -1285,9 +1285,8 @@ menu. One question, one message box, widgets below.
 - The title names the workspace. The message box is the Chat composer itself,
   so what works in a chat works here. One quiet row under it: checkout and
   branch on the left, permission mode on the right.
-- One static glow in the workspace accent, brightest just under the message
-  box, drawn once as dots. Nothing on the page moves by itself. Words over the
-  glow get a translucent ground of their own.
+- The page keeps the plain background of the other tabs, with nothing drawn
+  behind the message box or the cards. Nothing on the page moves by itself.
 - A card has an icon and a title at the top left, one short fact at the top
   right, one large number, then the picture.
 - Pictures are ordered dither from `home/dither.tsx`: a solid top line, then
