@@ -67,7 +67,7 @@ module.exports = {
       rpc: "preview.click",
       step: { order: 20, properties: { trusted: { type: "boolean" }, mouseAction: { type: "string" } } },
       description:
-        "Click an @reference or unique CSS selector. Use trusted:true for mouse events. Coordinates (CSS pixels), mouseAction or modifiers select mouse input too.",
+        "Click an @reference or unique CSS selector. trusted:true is a real press. Coordinates (CSS pixels), mouseAction or modifiers select mouse input too.",
       inputSchema: {
         type: "object",
         properties: {
@@ -87,7 +87,7 @@ module.exports = {
       rpc: "preview.type",
       step: { order: 30 },
       description:
-        "Type into an input, textarea or contentEditable (@reference or unique selector), or pick a native dropdown option by exact value. clearFirst empties it first.",
+        "Type into an input, textarea or contentEditable (@reference or unique selector), or pick a dropdown option by value or label. clearFirst empties it first.",
       inputSchema: {
         type: "object",
         required: ["selector", "text"],

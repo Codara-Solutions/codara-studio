@@ -248,6 +248,7 @@ const link = new LinkClient({
       return;
     }
     keepAwake(true);
+    reported = "";
     void reportTabs();
     void ready.then(() => sendLive({ type: "presence_settings", ...presenceSettings(state.presence) }));
   },
@@ -1028,14 +1029,19 @@ for (const [event, toEvent] of [[chrome.webRequest.onCompleted, finishedEvent], 
 // ── Tabs ────────────────────────────────────────────────────────────────────
 
 let reportTimer = null;
+// What each tab's button shows and the last list sent, so an event that
+// changes neither costs no call. The browser clears a tab's button when the
+// tab loads another page.
+const badges = new Map();
+let reported = "";
 
 /** Tell Codara which tabs agents may use. Unshared tabs are never sent, and a blocked one only as blocked. */
-async function reportTabs() {
+async function reportTabs(known) {
   await ready;
   const socket = liveSocket();
   if (!socket) return;
   const list = [];
-  const tabs = await chrome.tabs.query({});
+  const tabs = known ?? (await chrome.tabs.query({}));
   if (liveSocket() !== socket) return;
   for (const tab of tabs) {
     if (!shared(tab)) continue;
@@ -1052,22 +1058,31 @@ async function reportTabs() {
       openedByAgent: state.agentTabs.includes(tab.id),
     });
   }
+  const report = JSON.stringify(list);
+  if (report === reported) return;
+  reported = report;
   // Opening tabs is not in Firefox yet, so Codara picks another browser for it.
   link.send({ type: "tabs", tabs: list, allowOpen: false, session: state.browserSession });
 }
+
+const UNSHARED_BADGE = ` ${badgeTitle({ shared: false })}`;
 
 async function updateBadge(tab) {
   const usable = shared(tab) && !firefoxBlockingRule(tab.url, rules);
   const attached = state.attached.includes(tab.id);
   const text = !usable ? "" : attached ? "AI" : "ON";
+  const title = badgeTitle({ shared: usable, attached, usage: state.usage[tab.id], now: Date.now() });
+  const shown = `${text} ${title}`;
+  if ((badges.get(tab.id) ?? UNSHARED_BADGE) === shown) return;
+  badges.set(tab.id, shown);
   await chrome.action.setBadgeText({ tabId: tab.id, text }).catch(() => {});
   if (text) await chrome.action.setBadgeBackgroundColor({ tabId: tab.id, color: attached ? "#b45309" : "#15803d" }).catch(() => {});
-  await chrome.action.setTitle({ tabId: tab.id, title: badgeTitle({ shared: usable, attached, usage: state.usage[tab.id], now: Date.now() }) }).catch(() => {});
+  await chrome.action.setTitle({ tabId: tab.id, title }).catch(() => {});
 }
 
-async function updateBadges() {
+async function updateBadges(tabs) {
   await ready;
-  for (const tab of await chrome.tabs.query({})) await updateBadge(tab);
+  for (const tab of tabs ?? (await chrome.tabs.query({}))) await updateBadge(tab);
 }
 
 async function updateTabBadge(tabId) {
@@ -1076,7 +1091,8 @@ async function updateTabBadge(tabId) {
 }
 
 async function refresh() {
-  await Promise.all([reportTabs(), updateBadges()]);
+  const tabs = await chrome.tabs.query({});
+  await Promise.all([reportTabs(tabs), updateBadges(tabs)]);
 }
 
 function scheduleRefresh() {
@@ -1147,7 +1163,11 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
       sendLive({ type: "detached", tabId, reason: "blocked_site" });
     }
   }
-  if (change.url !== undefined || change.title !== undefined || change.status !== undefined) scheduleRefresh();
+  if (change.url === undefined && change.title === undefined && change.status === undefined) return;
+  await ready;
+  if (change.status === "loading") badges.delete(tabId);
+  // Nothing about a tab agents may not use is shown or sent.
+  if (shared(tab)) scheduleRefresh();
 });
 chrome.windows.onRemoved.addListener(async (windowId) => {
   await ready;
@@ -1158,6 +1178,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   // Kept heard, so a lookup answered before the close does not bring the tab back.
   heardOf(tabId);
   tabsSeen.delete(tabId);
+  badges.delete(tabId);
   handedDocuments.delete(tabId);
   attachedSince.delete(tabId);
   consoleSwitches.delete(tabId);

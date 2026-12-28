@@ -221,7 +221,7 @@ async function main() {
   assert.equal(clicked.change, "The page updated (3 DOM changes); same URL and title.");
   assert.ok(app.scripts.some((code) => code.includes('"watch":true')), "the click probe watches the page");
   app.changes = 0;
-  assert.equal((await call("click", { ...caller, tabId: "tab-new-1", selector: "#noop" })).change, "Nothing on the page changed yet; same URL and title.");
+  assert.equal((await call("click", { ...caller, tabId: "tab-new-1", selector: "#noop" })).change, "Nothing on the page changed yet; same URL and title. If it should have, look again, then try trusted: true.");
   const typed = await call("type", { ...caller, tabId: "tab-new-1", selector: "#name", text: "hello" });
   assert.equal(typed.change, 'The field now holds "hello".');
   await assert.rejects(call("resize", { ...caller, tabId: "tab-new-1", width: 0, height: 0 }), /resize needs width and height in CSS pixels above 0, such as 375 and 667/);

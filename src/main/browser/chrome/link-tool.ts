@@ -12,6 +12,9 @@ import { formatTabRef, parseTabRef } from "../tab-ref";
 import { chromeAgentLabel, recordChromeActivity } from "./activity";
 import { chromeLinkRuntime } from "./runtime";
 
+const NOT_CONNECTED =
+  "No browser is connected to Codara. Use the in-app browser (codara_preview_navigate) for pages that need no sign-in; for the others ask the user to connect the Codara extension (Settings, Browser).";
+
 /** The group of a tab opened without one: named like the caller's workspace, so each workspace gets its own. */
 async function workspaceGroup(params: Record<string, unknown>, host: PreviewToolHost): Promise<string> {
   const workspaceId = typeof params.workspaceId === "string" && params.workspaceId ? params.workspaceId : null;
@@ -38,19 +41,19 @@ export async function chromeLinkTool(params: Record<string, unknown>, _method: s
         })),
         tabs: backend.summaries(),
         ...(links.length === 0
-          ? { hint: "No browser is connected. The user installs the Codara extension (Settings, Browser) and connects it from its popup." }
+          ? { hint: NOT_CONNECTED }
           : {}),
       };
     case "open": {
       const url = typeof params.url === "string" ? params.url.trim() : "";
       if (!/^https?:\/\//i.test(url)) throw new PreviewToolParamsError("open needs an http or https url.");
-      if (links.length === 0) throw new Error("No browser is connected to Codara.");
+      if (links.length === 0) throw new Error(NOT_CONNECTED);
       const link = links.find((candidate) => candidate.allowOpen);
       if (!link) {
         // Firefox's extension cannot open tabs at all: say so, not which switch to turn on.
         const firefox = links.every((candidate) => candidate.extensionKind === "firefox") ? firefoxRefusal("preview.chrome", { action: "open" }) : null;
         if (firefox) throw new PreviewToolParamsError(firefox);
-        throw new Error('The user has not let agents open tabs. They can turn on "Open new tabs in a group" in the Codara extension popup, or share an existing tab.');
+        throw new Error('The user has not let agents open tabs. They can turn on "Open new tabs in a group" in the Codara extension popup, or share an existing tab. Until then use a shared tab from codara_preview_list, or codara_preview_navigate for a page that needs no sign-in.');
       }
       const group = normalizeTabGroupName(params.group) || (await workspaceGroup(params, host));
       const opened = await link.request<{ tabId: number; url?: string; title?: string; blocked?: boolean; group?: string }>(

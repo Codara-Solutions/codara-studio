@@ -1,13 +1,14 @@
 import { test, expect, type Page } from "@playwright/test";
 import { _electron as electron, chromium, type BrowserContext, type Worker } from "playwright";
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { cp, mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer as createNetServer } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { fullChromium } from "./full-chromium";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
@@ -107,20 +108,6 @@ function mcpClient(home: string): { call(method: string, params?: Record<string,
 }
 
 const textOf = (result: { content: McpContent[] }): string => result.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
-
-// Extensions load only in a full Chromium: the headless shell Playwright also
-// installs ignores --load-extension.
-function fullChromium(): string | null {
-  const expected = chromium.executablePath();
-  if (existsSync(expected) && !expected.includes("headless_shell")) return expected;
-  const cache = join(homedir(), process.platform === "darwin" ? "Library/Caches/ms-playwright" : ".cache/ms-playwright");
-  const found = (existsSync(cache) ? readdirSync(cache) : [])
-    .filter((name) => /^chromium-\d+$/.test(name))
-    .flatMap((name) => ["chrome-linux64/chrome", "chrome-linux/chrome", "chrome-mac/Chromium.app/Contents/MacOS/Chromium", "chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium"].map((binary) => join(cache, name, binary)))
-    .filter((candidate) => existsSync(candidate))
-    .sort();
-  return found.pop() ?? null;
-}
 
 // Chromium keeps an unpacked extension enabled only while chrome://extensions
 // has Developer mode on, which a person's Load unpacked needs in the first

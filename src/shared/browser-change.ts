@@ -69,7 +69,7 @@ export function describeChange(before: PageState, after: PageState, mutations?: 
   if (!sameUrl(before.url, after.url)) return `Now on ${describePage(after)}.`;
   if (before.title !== after.title) return `Title is now ${quoted(after.title, TITLE_MAX)}; same URL.`;
   if (typeof mutations === "number" && mutations > 0) return `The page updated (${mutations} DOM change${mutations === 1 ? "" : "s"}); same URL and title.`;
-  if (mutations === 0) return "Nothing on the page changed yet; same URL and title.";
+  if (mutations === 0) return "Nothing on the page changed yet; same URL and title. If it should have, look again, then try trusted: true.";
   return "Same URL and title.";
 }
 
