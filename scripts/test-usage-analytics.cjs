@@ -1132,23 +1132,9 @@ async function main() {
     }
   }
   {
-    // The forecast keeps the worker between its scans; turning it off must
-    // not leave the worker holding the memo for the rest of that time.
     const analytics = await bundle(ANALYTICS_TS, path.join(tmp, "analytics.bundle.cjs"));
-    const kinds = async forecast => [...new Set((await analytics.resolveProviderRoots(forecast)).map(r => r.provider))];
-    eq("Usage history excludes Studio's managed runs", (await kinds(false)).join(","), "claude,codex,grok,pi,omp,antigravity");
-    eq("The existing quota forecast keeps its original inputs", (await kinds(true)).join(","), "claude,codex,cora");
-    const now = Date.now();
-    analytics.keepWorkerFor(20 * 60_000, now);
-    eq("worker: a forecast scan keeps it 20 minutes", analytics.workerIdleDelayMs(now), 20 * 60_000);
-    analytics.releaseForecastWorker();
-    eq("worker: turning the forecast off drops that to the idle delay", analytics.workerIdleDelayMs(now), 3 * 60_000);
-    // A scan that checked the flag, then waited while it was turned off,
-    // asks for the keep-alive after the release already ran.
-    let forecastOn = true;
-    analytics.keepWorkerFor(20 * 60_000, now, () => forecastOn);
-    forecastOn = false;
-    eq("worker: a keep-alive asked for just before the forecast turned off does not hold it", analytics.workerIdleDelayMs(now), 3 * 60_000);
+    const kinds = [...new Set((await analytics.resolveProviderRoots()).map(r => r.provider))];
+    eq("Usage history excludes Studio's managed runs", kinds.join(","), "claude,codex,grok,pi,omp,antigravity");
   }
   {
     // Codex moves finished sessions to archived_sessions beside sessions.

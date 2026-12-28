@@ -1,23 +1,22 @@
 import type { PiUsageOverview } from "@shared/types";
 import { familyForSubscription } from "@shared/agent-families";
-import { formatClock, type UsageForecastReport } from "@shared/usage-forecast";
 import { RuntimeMark } from "../BrandMarks";
+import { formatClock } from "./format-clock";
 import type { ShownAntigravityAccount } from "./useAntigravityQuota";
-import { antigravityLimits, glanceLimits, hairlineLimit, hairlineSentence, percentText } from "./usage-glance";
+import { antigravityLimits, closestLimit, glanceLimits, limitsSentence, percentText } from "./usage-glance";
 
-export function LiveLimits({ overview, account, forecast, loading, error }: {
+export function LiveLimits({ overview, account, loading, error }: {
   overview: PiUsageOverview | null;
   account: ShownAntigravityAccount | null;
-  forecast: UsageForecastReport | null;
   loading: boolean;
   error: string | null;
 }) {
   const now = Date.now();
   const limits = (overview?.profiles ?? []).flatMap(profile => {
     if (!profile.isDefault) return [];
-    const windows = glanceLimits(profile, forecast, !!forecast && profile.staleReason === undefined)
+    const windows = glanceLimits(profile)
       .filter(limit => Number.isFinite(limit.usedPercent) && (limit.resetsAtMs === null || limit.resetsAtMs > now));
-    const limit = hairlineLimit(windows);
+    const limit = closestLimit(windows);
     if (!limit) return [];
     const family = familyForSubscription(profile.provider);
     const name: string = family.displayName;
@@ -26,29 +25,26 @@ export function LiveLimits({ overview, account, forecast, loading, error }: {
       icon: <RuntimeMark runtime={family.runtime} />,
       name,
       title: limit.title,
-      hint: hairlineSentence(name, limit, now),
+      hint: limitsSentence(name, windows, now),
       used: limit.usedPercent,
       reset: limit.resetsAtMs,
-      forecast: profile.staleReason !== undefined
-        ? "Read at " + formatClock(Date.parse(profile.checkedAt), now)
-        : limit.outlook.kind === "out"
-        ? "Likely to run out " + formatClock(limit.outlook.atMs, now)
-        : limit.outlook.kind === "end" ? "Expected " + percentText(limit.outlook.endPercent) : null,
-      risk: limit.risk,
+      readAt: profile.staleReason !== undefined ? Date.parse(profile.checkedAt) : null,
+      level: limit.level,
     }];
   });
-  const quota = hairlineLimit(antigravityLimits(account, now));
+  const quotas = antigravityLimits(account, now);
+  const quota = closestLimit(quotas);
   if (quota) {
     limits.push({
       key: "antigravity",
       icon: <RuntimeMark runtime="antigravity" />,
       name: "Antigravity",
       title: quota.title,
-      hint: hairlineSentence("Antigravity", quota, now),
+      hint: limitsSentence("Antigravity", quotas, now),
       used: quota.usedPercent,
       reset: quota.resetsAtMs,
-      forecast: account?.staleSince !== undefined ? "Read at " + formatClock(account.staleSince, now) : null,
-      risk: quota.risk,
+      readAt: account?.staleSince ?? null,
+      level: quota.level,
     });
   }
 
@@ -62,9 +58,9 @@ export function LiveLimits({ overview, account, forecast, loading, error }: {
             <b>{percentText(row.used)}</b>
           </div>
           <div role="meter" aria-label={row.name + " " + row.title} aria-valuenow={Math.round(row.used)} aria-valuemin={0} aria-valuemax={100}>
-            <div style={{ width: row.used + "%", background: row.risk ? "var(--danger)" : "var(--info)" }} />
+            <div style={{ width: row.used + "%", background: row.level === "full" ? "var(--danger)" : row.level === "near" ? "var(--warn)" : "var(--info)" }} />
           </div>
-          <small>{[row.reset && "Resets " + formatClock(row.reset, now), row.forecast].filter(Boolean).join(" · ")}</small>
+          <small>{[row.reset && "Resets " + formatClock(row.reset, now), row.readAt && "Read at " + formatClock(row.readAt, now)].filter(Boolean).join(" · ")}</small>
         </div>
       ))}
       {error && <small>Couldn’t refresh subscription limits.</small>}

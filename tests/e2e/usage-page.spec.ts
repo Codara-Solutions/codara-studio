@@ -174,13 +174,9 @@ async function seedStudioRun(homeDir: string): Promise<void> {
 }
 
 async function openUsage(page: Page): Promise<void> {
-  await page.keyboard.press("Control+Shift+U");
-  const opened = await page
-    .locator("[data-usage-page]")
-    .waitFor({ timeout: 5_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!opened) await page.getByRole("button", { name: "Usage analytics" }).first().click();
+  // The window is ready for shortcuts once its tab bar is there.
+  await expect(page.locator(".spark-tabbar")).toBeVisible({ timeout: 30_000 });
+  await page.keyboard.press("ControlOrMeta+Shift+U");
   await expect(page.locator("[data-usage-page]")).toBeVisible();
 }
 

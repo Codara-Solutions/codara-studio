@@ -45,11 +45,19 @@ function nextRead(value: AntigravityAccount, now: number): number {
   return soonest <= POLL_MS ? soonest + RESET_REREAD_GRACE_MS : POLL_MS;
 }
 
+/** Antigravity also sells Claude and GPT models with limits of their own.
+ * Codara shows only the Gemini ones, everywhere. */
+function geminiOnly(value: AntigravityAccount): AntigravityAccount {
+  return value.state === "signed-in"
+    ? { ...value, quotas: value.quotas.filter(({ group }) => /\bgemini\b/i.test(group)) }
+    : value;
+}
+
 // Accounts also calls this after a login change. A probe that started before
 // the switch must never restore the previous account's limits.
 export async function readAntigravityQuota(): Promise<AntigravityAccount> {
   window.clearTimeout(timer);
-  const read = window.spark.antigravity.account().catch((): AntigravityAccount => ({ state: "unknown" }));
+  const read = window.spark.antigravity.account().then(geminiOnly).catch((): AntigravityAccount => ({ state: "unknown" }));
   pending = read;
   const value = await read;
   if (pending === read) {

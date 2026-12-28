@@ -124,7 +124,7 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   { tab: "quick-commands", title: "Saved commands", label: "Quick commands", desc: "Shell commands and agent prompts you run in one click.", keywords: "quick command snippet saved script prompt macro favorite run button play add edit delete reorder branch cwd variables" },
   { tab: "quick-commands", title: "Right-click in a terminal", desc: "Copy or paste, or open the menu with your quick commands.", section: "Terminal", keywords: "context menu mouse right click shift copy paste quick commands" },
   { tab: "agents", title: "Add account", desc: "Sign in to Claude, ChatGPT, xAI or Google.", keywords: "new sign in login another account connect claude codex grok antigravity" },
-  { tab: "agents", title: "Usage forecast", desc: "Say whether a limit runs out before it resets.", section: "Usage", keywords: "usage limit forecast predict run out reset quota title bar", toggle: "usageForecast" },
+  { tab: "agents", title: "Usage in the status bar", desc: "Show both limits, the 5-hour, the weekly or the closest to full.", section: "Usage", keywords: "usage limit quota percent 5h 7d week five hour meter bottom bar claude chatgpt gemini highest" },
   { tab: "agents", title: "How switching works", desc: "What a switch moves, and which sessions follow.", keywords: "switch account active use change sessions" },
   { tab: "agents", title: "Anthropic", label: "Anthropic accounts", desc: "Claude accounts for Claude Code.", keywords: "claude code claude login account email limits switch system own login" },
   { tab: "agents", title: "OpenAI", label: "OpenAI accounts", desc: "ChatGPT accounts for Codex.", keywords: "codex chatgpt codex login account email limits switch system own login" },

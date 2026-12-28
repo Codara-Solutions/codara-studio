@@ -812,7 +812,7 @@ old More menu, bar and keys as a row, rows that wait for a page, bound keys
 only; `tests/e2e/browser-view-menu.spec.ts` runs it in the built app),
 `test-run-graph-layout`, `test-overlay-performance`,
 `test-renderer-boot-ready`, `test-onboarding`, `test-usage-analytics`,
-`test-usage-roster` (who is behind each provider in the title bar's usage
+`test-usage-roster` (who is behind each provider in the status bar's usage
 panel: provider order, every account with its email, what a switch does),
 `test-usage-day` (one day by the hour: days with a clock change, midnight, how
 each limit moved, which rises are marked as used elsewhere, Codex's logged
@@ -820,15 +820,17 @@ limits, the worker's scan), `test-usage-day-view` (what the page says about
 that day), `test-limit-history` (the limit recorder: what it keeps, for how
 long, a damaged file), `tests/e2e/usage-day.spec.ts` (Today, picking a day and
 the + menu in the built app),
-`test-antigravity-quota` (shared refresh, resets and sign-out),
-`test-usage-glance` (what the hairlines and the panel say: the forecast as
-"at reset" or a run-out time, "not enough history yet", which limit a
-hairline draws, when another account is suggested, which banked ChatGPT
-reset is spent and when spending is off, which providers get a meter and
-what it says without a number), `test-usage-panel-ui` (heavy, Chromium: the
-meter keeps its place through a slow or failed first read, an own-login
-switch, a failed reset and a failed poll), `test-usage-forecast-default` (the
-forecast is on by default and only the user's own choice turns it off),
+`test-antigravity-quota` (shared refresh, Gemini limits only, resets and
+sign-out),
+`test-usage-glance` (what the status bar's meters and the panel say: which
+limits each choice of the setting shows, when one counts as nearly used up,
+when another account is suggested, which banked ChatGPT reset is spent and
+when spending is off, which providers get a meter and what it says without a
+number), `test-usage-panel-ui` (heavy, Chromium: the meter keeps its place
+through a slow or failed first read, an own-login switch, a failed reset and
+a failed poll, and providers that are not connected have none),
+`test-usage-bar-preference` (both limits by default, a choice sticks, and a
+preferences file from a build with the usage forecast still loads),
 `test-settings-dialog` (Settings closes only through Escape, X, Done or
 Cancel; every search result is rendered; the face is opaque; a menu closes on
 a scroll only when its anchor moved), `test-settings-search` (every rendered

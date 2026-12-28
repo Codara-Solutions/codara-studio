@@ -1,34 +1,34 @@
-// A Codara whose title bar shows Claude, ChatGPT and Grok usage, stubbed at
-// the IPC boundary. Two states mirror the mock-up Etienne picked from:
-// "fine" (every limit far from running out, two banked ChatGPT resets that
-// cannot be used yet) and "busy" (Claude's 5-hour limit runs out before it
-// resets, ChatGPT's week is at 91%). No real login, CLI home or network is
-// touched, and spending a reset only records the request.
+// A Codara whose status bar shows usage, stubbed at the IPC boundary. Two
+// states: "fine" (every limit has room, two banked ChatGPT resets that cannot
+// be used yet) and "busy" (Claude's 5-hour limit is at 94%, ChatGPT's week at
+// 91%). Grok is signed in only through its own login, so Studio has no
+// connected account for it. No real login, CLI home or network is touched,
+// and spending a reset only records the request.
 
 import { _electron as electron, type ElectronApplication, type Page } from "playwright";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AntigravityAccount } from "../../src/shared/antigravity-account";
-import type { UsageForecastReport, WindowForecastView } from "../../src/shared/usage-forecast";
+import type { UsageBarLimits } from "../../src/shared/usage-bar";
 
-export type HairlineState = "fine" | "busy";
+export type UsageState = "fine" | "busy";
 
 type Request = { channel: string; input: unknown };
 type FixtureGlobal = typeof globalThis & {
-  usageHairlinesFixture: {
-    state: HairlineState;
+  usageBarFixture: {
+    state: UsageState;
     defaults: Record<string, string | undefined>;
     requests: Request[];
   };
 };
 
-export interface UsageHairlinesApp {
+export interface UsageBarApp {
   app: ElectronApplication;
   page: Page;
   requests: () => Promise<Request[]>;
   /** Swaps the data main answers with and reloads the window. */
-  setState: (state: HairlineState) => Promise<void>;
+  setState: (state: UsageState) => Promise<void>;
   close: () => Promise<void>;
 }
 
@@ -47,61 +47,13 @@ function usageWindow(id: string, label: string, usedPercent: number, resetsAt: n
   };
 }
 
-/** What the renderer reads of a forecast, with the rest filled plausibly. */
-function view(
-  now: number,
-  profileId: string,
-  provider: "anthropic" | "openai-codex",
-  windowId: string,
-  windowLabel: string,
-  usedPercent: number,
-  resetsAtMs: number,
-  lengthMs: number,
-  outcome: { end: number } | { hitAt: number },
-): WindowForecastView {
-  const hit = "hitAt" in outcome ? outcome.hitAt : null;
-  const end = "end" in outcome ? outcome.end : 100;
-  return {
-    key: `${profileId}|${windowId}`,
-    profileId,
-    provider,
-    accountLabel: profileId,
-    active: true,
-    windowId,
-    windowLabel,
-    source: "live",
-    calibration: { method: "readings", anchors: 12, spread: [1, 1], note: "Fixture." },
-    learning: null,
-    result: {
-      nowMs: now,
-      windowStartMs: resetsAtMs - lengthMs,
-      resetsAtMs,
-      usedPercent,
-      kind: lengthMs === 5 * HOUR ? "5h" : "7d",
-      observed: [[now, usedPercent]],
-      cone: [],
-      endPercent: { p10: Math.max(usedPercent, end - 5), p50: end, p90: Math.min(100, end + 6) },
-      hitProbability: hit === null ? 0.02 : 0.82,
-      growthQuantiles: [],
-      hitAt: { p10: hit === null ? null : hit - 10 * MINUTE, p50: hit, p90: hit === null ? null : hit + 15 * MINUTE },
-      pace: { recentPerHour: 4, usualPerHour: 3, ratio: 1.3 },
-      analogDays: 14,
-      level: 1,
-      inUse: true,
-    },
-    verdict: { tone: hit === null ? "calm" : "danger", headline: "", detail: "" },
-    nudge: null,
-    goAhead: null,
-  } as WindowForecastView;
-}
-
-function data(state: HairlineState, now: number) {
+function data(state: UsageState, now: number) {
   const busy = state === "busy";
   const checkedAt = new Date(now - MINUTE).toISOString();
   const fiveHourReset = now + 3 * HOUR + 30 * MINUTE;
   const weekReset = now + 6 * DAY + 7 * HOUR;
   const codexReset = now + 5 * DAY + 15 * HOUR;
-  const used = busy ? { five: 82, week: 34, fable: 12, codex: 91 } : { five: 0, week: 1, fable: 0, codex: 0 };
+  const used = busy ? { five: 94, week: 34, fable: 12, codex: 91 } : { five: 42, week: 18, fable: 6, codex: 0 };
   const overview = {
     checkedAt,
     providers: [],
@@ -171,27 +123,7 @@ function data(state: HairlineState, now: number) {
       },
     ],
   };
-  const windows: WindowForecastView[] = [
-    view(now, "claude-main", "anthropic", "five_hour", "5-hour", used.five, fiveHourReset, 5 * HOUR,
-      busy ? { hitAt: now + 40 * MINUTE } : { end: 35 }),
-    view(now, "claude-main", "anthropic", "seven_day", "7-day", used.week, weekReset, 7 * DAY, { end: busy ? 61 : 24 }),
-    view(now, "codex-pro", "openai-codex", "secondary", "7-day", used.codex, codexReset, 7 * DAY,
-      busy ? { hitAt: codexReset - (3 * DAY + 21 * HOUR) } : { end: 6 }),
-  ];
-  // Fable has a forecast only when busy: when fine it shows what a window
-  // with too little history looks like.
-  if (busy) windows.push(view(now, "claude-main", "anthropic", "limit_fable", "Fable 7-day", used.fable, weekReset, 7 * DAY, { end: 30 }));
-  const report: UsageForecastReport = {
-    generatedAt: now,
-    windows,
-    nextAccount: {},
-    activeSessions: { anthropic: busy ? 3 : 0, "openai-codex": busy ? 1 : 0 },
-    patterns: [],
-    backtest: [],
-    sources: ["Fixture."],
-    notes: [],
-  } as unknown as UsageForecastReport;
-  return { overview, report };
+  return { overview };
 }
 
 const ACCOUNT_ROWS = [
@@ -201,11 +133,19 @@ const ACCOUNT_ROWS = [
   { id: "grok-1", provider: "xai", label: "Account 1", email: "grok@example.com", cliProfileId: null, coraHalf: "none", builtIn: true },
 ];
 
-export async function launchUsageHairlinesApp(
-  state: HairlineState,
-  options: { forecastOff?: boolean; antigravity?: AntigravityAccount; expiredGrok?: boolean; theme?: "light" } = {},
-): Promise<UsageHairlinesApp> {
-  const root = await mkdtemp(join(tmpdir(), "codara-usage-hairlines-e2e-"));
+export async function launchUsageBarApp(
+  state: UsageState,
+  options: {
+    antigravity?: AntigravityAccount;
+    /** Claude's sign-in expired. */
+    expiredClaude?: boolean;
+    /** Only the CLIs' own logins: nothing connected to Studio. */
+    disconnected?: boolean;
+    limits?: UsageBarLimits;
+    theme?: "light";
+  } = {},
+): Promise<UsageBarApp> {
+  const root = await mkdtemp(join(tmpdir(), "codara-usage-bar-e2e-"));
   const workspace = join(root, "workspace");
   await mkdir(workspace);
   await writeFile(
@@ -219,7 +159,7 @@ export async function launchUsageHairlinesApp(
     join(root, "spark-preferences.json"),
     JSON.stringify({
       theme: options.theme ?? "dark",
-      ...(options.forecastOff ? { usageForecast: false, usageForecastChosen: true } : {}),
+      ...(options.limits ? { usageBarLimits: options.limits } : {}),
     }),
   );
   const app = await electron.launch({
@@ -244,12 +184,12 @@ export async function launchUsageHairlinesApp(
   const now = Date.now();
   await app.evaluate(
     ({ ipcMain, webContents }, fixture) => {
-      const store: FixtureGlobal["usageHairlinesFixture"] = {
+      const store: FixtureGlobal["usageBarFixture"] = {
         state: fixture.state,
         defaults: { anthropic: "claude-main", "openai-codex": "codex-pro", xai: "grok-1" },
         requests: [],
       };
-      (globalThis as FixtureGlobal).usageHairlinesFixture = store;
+      (globalThis as FixtureGlobal).usageBarFixture = store;
       const current = () => fixture.data[store.state];
       const status = () => ({
         runtimeInstalled: true,
@@ -260,8 +200,8 @@ export async function launchUsageHairlinesApp(
         profiles: fixture.rows.map((row) => ({
           ...row,
           connected: row.coraHalf !== "none",
-          expired: fixture.expiredGrok && row.provider === "xai",
-          canRefresh: !(fixture.expiredGrok && row.provider === "xai"),
+          expired: fixture.expiredClaude && row.provider === "anthropic",
+          canRefresh: !(fixture.expiredClaude && row.provider === "anthropic"),
           expiresAt: null,
           isDefault: store.defaults[row.provider] === row.id,
           terminal: { connected: true, expired: false, canRefresh: true },
@@ -271,7 +211,8 @@ export async function launchUsageHairlinesApp(
         ...current().overview,
         profiles: current().overview.profiles.map((profile) => ({
           ...profile,
-          status: fixture.expiredGrok && profile.provider === "xai" ? "expired" : profile.status,
+          status: fixture.disconnected ? "not_connected" : fixture.expiredClaude && profile.provider === "anthropic" ? "expired" : profile.status,
+          ...(fixture.disconnected || (fixture.expiredClaude && profile.provider === "anthropic") ? { windows: [] } : {}),
           isDefault: store.defaults[profile.provider] === profile.profileId,
         })),
       });
@@ -283,7 +224,6 @@ export async function launchUsageHairlinesApp(
         "pi-subscriptions:make-default",
         "pi-subscriptions:use-system-login",
         "pi-subscriptions:codex-reset",
-        "usage-forecast:read",
       ];
       for (const channel of channels) ipcMain.removeHandler(channel);
       const record = (channel: string, input: unknown) => store.requests.push({ channel, input });
@@ -319,7 +259,6 @@ export async function launchUsageHairlinesApp(
         record("usage", input);
         return usage();
       });
-      ipcMain.handle("usage-forecast:read", () => (fixture.forecastOff ? null : current().report));
       ipcMain.handle("pi-subscriptions:make-default", (_event, input) => {
         record("make-default", input);
         store.defaults[input.provider] = input.profileId;
@@ -341,12 +280,10 @@ export async function launchUsageHairlinesApp(
     },
     {
       state,
-      rows: ACCOUNT_ROWS.map((row) => options.expiredGrok && row.provider === "xai"
-        ? { ...row, coraHalf: "linked" }
-        : row),
-      expiredGrok: options.expiredGrok === true,
+      rows: ACCOUNT_ROWS.map((row) => (options.disconnected ? { ...row, coraHalf: "none" } : row)),
+      expiredClaude: options.expiredClaude === true,
+      disconnected: options.disconnected === true,
       antigravity: options.antigravity,
-      forecastOff: options.forecastOff === true,
       data: { fine: data("fine", now), busy: data("busy", now) },
     },
   );
@@ -355,7 +292,7 @@ export async function launchUsageHairlinesApp(
   const win = await app.browserWindow(page);
   await win.evaluate((window) => {
     window.webContents.once("did-navigate", () => {
-      const store = (globalThis as FixtureGlobal).usageHairlinesFixture;
+      const store = (globalThis as FixtureGlobal).usageBarFixture;
       store.requests = store.requests.filter((request) => request.channel !== "antigravity");
     });
   });
@@ -365,10 +302,10 @@ export async function launchUsageHairlinesApp(
   return {
     app,
     page,
-    requests: () => app.evaluate(() => (globalThis as FixtureGlobal).usageHairlinesFixture.requests),
+    requests: () => app.evaluate(() => (globalThis as FixtureGlobal).usageBarFixture.requests),
     setState: async (next) => {
       await app.evaluate((_electron, value) => {
-        (globalThis as FixtureGlobal).usageHairlinesFixture.state = value;
+        (globalThis as FixtureGlobal).usageBarFixture.state = value;
       }, next);
       await page.reload();
       await page.waitForLoadState("domcontentloaded");

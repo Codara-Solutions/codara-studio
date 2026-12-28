@@ -434,6 +434,14 @@ export function describeHeadroomForPrompt(
       `Prefer ${rosterModelFor(preferred, "standard")} workers on the ${preferred} runtime while ` +
         `${constrained} is tight; a provider with no remaining quota will fail its workers.`,
     );
+  } else {
+    const tight = usable.filter(isTight).map((entry) => entry.label);
+    if (tight.length > 0) {
+      lines.push(
+        `${tight.join(" and ")} ${tight.length === 1 ? "is" : "are"} nearly used up and no other provider has clear room: ` +
+          "dispatch fewer workers at once.",
+      );
+    }
   }
   return lines.join("\n");
 }

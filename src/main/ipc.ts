@@ -1163,11 +1163,6 @@ export function registerIpc(): void {
     await unifiedAccountsReady();
     const { inspectPiSubscriptionUsage } = await import("./orchestration/pi-subscription-usage");
     const overview = await inspectPiSubscriptionUsage(input?.force === true, input?.retryFailed === true);
-    if (getPreferenceCached("usageForecast") === true) {
-      void import("./usage-forecast")
-        .then(({ recordUsageReadings }) => recordUsageReadings(overview))
-        .catch((err: unknown) => logMain("usage", `forecast reading not recorded: ${String(err).slice(0, 200)}`));
-    }
     void import("./limit-history")
       .then(({ recordOverview }) => recordOverview(overview))
       .catch((err: unknown) => logMain("usage", `limit reading not kept: ${String(err).slice(0, 200)}`));
@@ -1185,22 +1180,6 @@ export function registerIpc(): void {
     void import("./claude-follow/claude-follow-service")
       .then(({ refreshClaudeFollowFlag }) => refreshClaudeFollowFlag())
       .catch(() => undefined);
-  });
-  onPreferenceChange((key, prefs) => {
-    if (key !== "usageForecast" || prefs.usageForecast === true) return;
-    void import("./usage-analytics")
-      .then(({ releaseForecastWorker }) => releaseForecastWorker())
-      .catch(() => undefined);
-  });
-  handle("usage-forecast:read", async () => {
-    if (getPreferenceCached("usageForecast") !== true) return null;
-    await unifiedAccountsReady();
-    const [{ inspectPiSubscriptionUsage }, { buildUsageForecastReport }] = await Promise.all([
-      import("./orchestration/pi-subscription-usage"),
-      import("./usage-forecast"),
-    ]);
-    const overview = await inspectPiSubscriptionUsage(false);
-    return buildUsageForecastReport(overview, getPreferenceCached("usageForecastIdeas"));
   });
   // Spends one Codex rate-limit reset of one account, after the user
   // confirmed it in the usage panel. Every window then re-reads that

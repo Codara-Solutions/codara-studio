@@ -514,7 +514,7 @@ export function HourTable({ detail, rows, scroll: Scroll, cell, num, head, table
           {shown.map(({ row, index }) => (
             <tr key={row.slot.startMs} className="usage-row">
               <td style={cell} title={hourRangeLabel(row.slot)}>{hourLabel(row.slot)}{row.slot.repeat && " (second time)"}</td>
-              <td style={num}>{row.tokens > 0 ? formatTokens(row.tokens) : "—"}</td>
+              <td style={num}>{formatTokens(row.tokens)}</td>
               {limits.map(({ provider, series, cells }) => {
                 const rise = cells.find((entry) => entry.toSlot === index);
                 const level = levelIn(series, detail.slots, index);
@@ -526,7 +526,7 @@ export function HourTable({ detail, rows, scroll: Scroll, cell, num, head, table
                 );
               })}
               {[row.totals.uncachedInputTokens, row.totals.cachedInputTokens, row.totals.cacheCreationTokens, row.totals.outputTokens]
-                .map((value, at) => <td key={at} style={num}>{value > 0 ? formatTokens(value) : "—"}</td>)}
+                .map((value, at) => <td key={at} style={num}>{formatTokens(value)}</td>)}
             </tr>
           ))}
         </tbody>

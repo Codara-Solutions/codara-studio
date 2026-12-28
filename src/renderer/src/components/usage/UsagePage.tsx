@@ -16,8 +16,6 @@ import {
 } from "@shared/usage-analytics";
 import { DAY_PATTERN, type UsageDaySummary } from "@shared/usage-day";
 import Segmented from "./Segmented";
-import { UsageForecastSection } from "./UsageForecast";
-import { useUsageForecast } from "./useUsageForecast";
 import { useSubscriptionUsage } from "../SubscriptionUsage";
 import { LiveLimits } from "./LiveLimits";
 import { useAntigravityQuota } from "./useAntigravityQuota";
@@ -27,7 +25,6 @@ import IntensityGrid from "./IntensityGrid";
 import UsageDayView, { DayNotes, HourTable } from "./UsageDayView";
 import { buildHourRows, busiestHour, clockLabel, formatDayLong, hourLabel, noLimitsText } from "./usage-day-derive";
 import "./usage-page.css";
-import { usePreferences } from "../../preferences/usePreferences";
 import { useTabViewMemory, type TabViewPatch } from "../../tabs/tabView";
 import type { UsageTabView } from "../../tabs/types";
 import {
@@ -121,12 +118,9 @@ export default function UsagePage({
   onViewChange?: (scope: string, patch: TabViewPatch<UsageTabView>) => void;
   active?: boolean;
 } = {}) {
-  const { preferences } = usePreferences();
-  const forecastOn = preferences.usageForecast !== false;
-  const forecast = useUsageForecast(forecastOn);
   const { overview, loading: limitsLoading, error: limitsError, load: loadLimits } = useSubscriptionUsage();
   const { account, refresh: refreshQuota } = useAntigravityQuota();
-  const limits = <LiveLimits overview={overview} account={account} forecast={forecastOn ? forecast.report : null}
+  const limits = <LiveLimits overview={overview} account={account}
     loading={limitsLoading} error={limitsError} />;
   // A workspace switch unmounts this page: what was chosen comes back from
   // the tab, written at once since each is a click.
@@ -490,12 +484,6 @@ export default function UsagePage({
               </>
             )}
 
-            {forecastOn && (
-              <details className="usage-fold">
-                <summary>Forecast and weekly patterns</summary>
-                <UsageForecastSection report={forecast.report} loading={forecast.loading} error={forecast.error} />
-              </details>
-            )}
             <details className="usage-fold" open={(totals.records === 0 && detail === null) || summary.sources.some(source => source.status === "error")}>
               <summary>Local sources</summary>
               <SourcesFooter summary={summary} providers={providers} />
