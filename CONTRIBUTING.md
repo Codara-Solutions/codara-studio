@@ -38,6 +38,14 @@ the Claude Code, Codex and Grok config files
 instance apart, give it its own home: see "A separate dev instance" in the
 [codebase tour](./docs/codebase-tour.md#5-run-test-debug).
 
+**Try another version.** `npm run dev -- --switch` lists the other checkouts
+of the repository and starts the one you pick as a second Studio, next to the
+one you have open. `npm run dev -- --switch 714` does the same for a pull
+request, and `-- --switch some-branch` for a branch. It runs that version's
+code, so only pick one you trust. The second Studio keeps its own settings and
+data in `~/.codarastudio-test`; delete that folder to start fresh, then run
+`git worktree prune`.
+
 ## 2. Find your way around
 
 Read these first, in this order:
