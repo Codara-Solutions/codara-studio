@@ -1,0 +1,30 @@
+.subagent-panel {
+  position: absolute; z-index: 5; top: 0; right: 0; bottom: 0; display: flex; box-sizing: border-box; pointer-events: auto;
+  background: var(--panel); outline: none; color: var(--ink); font: 400 13px/1.4 var(--font-sans);
+}
+.subagent-panel[data-covers] { padding-left: var(--terminal-pane-pad); }
+.subagent-panel-body {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; margin: var(--terminal-pane-pad) var(--terminal-pane-pad) var(--terminal-pane-pad) 0;
+  background: var(--bg); border-radius: var(--terminal-pane-radius); box-shadow: 0 0 0 1px var(--rule-soft); overflow: hidden;
+}
+.subagent-panel header { flex: none; display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--rule-soft); }
+.subagent-panel header > div { flex: 1; min-width: 0; display: flex; flex-direction: column; margin-left: 2px; }
+.subagent-panel header :is(strong, small, select) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subagent-panel header strong { font-weight: 550; }
+.subagent-panel header small { color: var(--ink-dim); font-size: 11.5px; }
+.subagent-panel header [data-status="needs_you"] { color: var(--warn); }
+.subagent-panel header select {
+  height: 18px; max-width: 100%; align-self: flex-start; margin-left: -4px; padding: 0 4px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--ink); font: 550 13px/1.4 var(--font-sans);
+}
+.subagent-panel header select:hover { background: var(--hover); }
+.subagent-panel header button {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px;
+  background: transparent; color: var(--ink-dim);
+}
+.subagent-panel header button:hover { background: var(--hover); color: var(--ink); }
+.subagent-panel header button:disabled { opacity: 0.5; }
+.subagent-panel .is-back { transform: rotate(180deg); }
+.subagent-panel-chat { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.subagent-panel-error { flex: none; margin: 0; padding: 10px 14px; color: var(--warn); user-select: text; }
+.subagent-panel-error span { display: block; margin-top: 8px; color: var(--ink); white-space: pre-wrap; }

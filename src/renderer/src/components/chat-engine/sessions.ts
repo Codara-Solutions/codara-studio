@@ -147,6 +147,10 @@ export function createSessionRows(): (items: ChatItem[], children: readonly Chat
   };
 }
 
+export const CHILD_LABEL: Record<AgentSessionStatus, string> = {
+  starting: "Starting", working: "Working", needs_you: "Needs you", finished: "Finished", failed: "Failed", closed: "Closed",
+};
+
 export const isLive = (child: ChatChild): boolean => STATUS[child.status] === "running";
 
 const LIVE_MS = 1_200;
@@ -154,7 +158,7 @@ const REST_MS = 4_000;
 
 /**
  * This chat's children, read while the pane is in view. Their state lives in
- * their own tabs and reaches no event of this chat.
+ * their own chats and reaches no event of this one.
  */
 export function useChatChildren(parent: ChatParent | null, visible: boolean, starting: boolean): { children: ChatChild[] | null; refresh(): void } {
   const [children, setChildren] = useState<ChatChild[] | null>(null);

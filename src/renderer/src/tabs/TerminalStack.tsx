@@ -58,6 +58,7 @@ import { agentBrandColor, agentBrandRuntime } from "../lib/agent-brand";
 import { visibleWorkerChip, workerFault } from "./terminalAgentState";
 import { mayOpenInChat, showsEngineChat } from "./engineChatLeaf";
 import { engineChatPanes, engineChatPanesVersion, subscribeEngineChatPanes } from "../lib/engineChatPanes";
+import { subagentPanel, subagentPanelsVersion, subscribeSubagentPanels } from "../lib/subagentPanels";
 import {
   TERMINAL_PANE_DRAG_MIME,
   beginTerminalPaneDrag,
@@ -127,6 +128,7 @@ const PI_WORKER_DISPLAY_SHELL: ShellInfo = {
 
 const PaneAgents = React.lazy(() => import("../components/Terminal/PaneAgents"));
 const EngineChatPane = React.lazy(() => import("./EngineChatPane"));
+const SubagentPanel = React.lazy(() => import("./SubagentPanel"));
 
 interface Props {
   workspaceId?: string;
@@ -719,6 +721,13 @@ function TerminalStack({
 
 export default React.memo(TerminalStack);
 
+// The least width of a subagent's panel, and of what stays beside it.
+const PANE_BESIDE_PANEL = 340;
+const PANEL_WIDTH_KEY = "codara.subagentPanel.width";
+const savedPanelWidth = (): number => {
+  try { return Number(localStorage.getItem(PANEL_WIDTH_KEY)) || 460; } catch { return 460; }
+};
+
 interface TerminalTabPaneProps {
   workspaceId?: string;
   onChatForked: Props["onChatForked"];
@@ -805,6 +814,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
   useLayoutEffect(() => {
     committedOverlaysRef.current = paneOverlays;
   });
+  useSyncExternalStore(subscribeSubagentPanels, subagentPanelsVersion);
   const workerTerminal = tab.scope?.kind === "workers";
   // Worker terminals open in observation mode. Keep this renderer-local: it
   // is a safety latch for the current view, not durable run state, so every
@@ -1072,6 +1082,25 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
     return { width, height };
   })();
 
+  const panelPane = renderLeaves.find(({ leaf }) => subagentPanel(leaf.paneId))?.leaf.paneId;
+  const panel = panelPane ? subagentPanel(panelPane) : undefined;
+  const [panelWidth, setPanelWidth] = useState(savedPanelWidth);
+  const [tabWidth, setTabWidth] = useState(0);
+  useLayoutEffect(() => {
+    const stack = panel && tabRootRef.current?.parentElement;
+    if (!stack) return;
+    const observer = new ResizeObserver(() => setTabWidth(stack.clientWidth));
+    setTabWidth(stack.clientWidth);
+    observer.observe(stack);
+    return () => observer.disconnect();
+  }, [!panel]);
+  const panelCovers = tabWidth < 2 * PANE_BESIDE_PANEL;
+  const panelMax = Math.max(PANE_BESIDE_PANEL, tabWidth - PANE_BESIDE_PANEL);
+  const panelSize = Math.min(panelMax, Math.max(PANE_BESIDE_PANEL, panelWidth));
+  // Docked content is placed by other stacks, which know nothing of the panel: it lies over them.
+  const besidePanel = panel && !panelCovers && !renderLeaves.some(({ leaf }) => isDockLeaf(leaf));
+  const tabInset = { top: 0, left: 0, bottom: 0, right: besidePanel ? panelSize : 0 };
+
   return (
     <>
     <div
@@ -1114,7 +1143,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
       }}
       style={{
         position: "absolute",
-        inset: 0,
+        ...tabInset,
         zIndex: visible ? 2 : 1,
         visibility: visible ? "visible" : "hidden",
         pointerEvents: visible ? "auto" : "none",
@@ -1534,7 +1563,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
         aria-hidden={!visible}
         style={{
           position: "absolute",
-          inset: 0,
+          ...tabInset,
           zIndex: DOCK_CHROME_Z,
           pointerEvents: "none",
           visibility: visible ? "visible" : "hidden",
@@ -1620,6 +1649,15 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
           ) : null,
         )}
       </div>
+      {panel && panelPane && (
+        <React.Suspense fallback={null}>
+          <SubagentPanel paneId={panelPane} view={panel} visible={visible} width={panelSize} min={PANE_BESIDE_PANEL} max={panelMax} covers={panelCovers}
+            onWidth={(width, done) => {
+              setPanelWidth(width);
+              if (done) try { localStorage.setItem(PANEL_WIDTH_KEY, String(Math.round(width))); } catch { /* The width lasts until the next start. */ }
+            }} />
+        </React.Suspense>
+      )}
     </>
   );
 });

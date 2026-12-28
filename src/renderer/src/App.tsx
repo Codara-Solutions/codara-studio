@@ -3358,6 +3358,14 @@ export default function App() {
           manualAgentRuntime: workerSessionsRuntime(command) ?? undefined,
         });
       },
+      openChatTab: ({ runtime, cwd, nativeSessionId, settings, accountProfileId }, title, paneId) => {
+        tabsRef.current.newTerminalTab(cwd, undefined, {
+          paneId,
+          engineChat: { runtime, cwd, nativeSessionId: nativeSessionId ?? null, settings, accountProfileId },
+          color: workerTabBrandColor(runtime),
+          title,
+        });
+      },
       worktreeStates: worktreeByWorkspaceId,
     });
   }, [

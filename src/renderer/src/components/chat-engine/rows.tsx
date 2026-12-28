@@ -438,7 +438,7 @@ const Agent = React.memo(function Agent({ item, nested }: { item: ToolItem; nest
         setStopping(true);
         void actions.stopAgents([item]).finally(() => setStopping(false));
       }}>{stopping ? <Spinner size={13} /> : <Icon name="stopped" size={14} />}</button>}
-      {session?.place && <button type="button" className={needs ? "ce-btn" : "ce-ghost"} aria-label={"Open " + item.title + " in its tab"} title="Open its tab"
+      {(session?.place || session?.panel) && <button type="button" className={needs ? "ce-btn" : "ce-ghost"} aria-label={"Open " + item.title + (session.place ? " in its tab" : "")} title={session.place ? "Open its tab" : "Open"}
         onClick={() => actions.openSession(item)}>{needs ? "Open" : <Icon name="external" size={14} />}</button>}
     </div>
     <div id={id} hidden={!open}>{open && <div className="ce-agent-body">

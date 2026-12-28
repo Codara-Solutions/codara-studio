@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import "./pane-agents.css";
 import type { PaneAgentChild, PaneAgentTarget } from "@shared/pane-agent";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
+import { openSubagent } from "../../lib/subagentPanels";
 import { DelegateForm } from "./DelegateForm";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
 import SessionAgentMark from "../session-search/SessionAgentMark";
@@ -22,7 +23,7 @@ function sameChildren(a?: PaneAgentChild[], b?: PaneAgentChild[]): boolean {
     return row.id === next.id && row.parent === next.parent && row.status === next.status && row.runtime === next.runtime && row.title === next.title &&
       row.summary === next.summary && row.tabId === next.tabId && row.workspace === next.workspace &&
       row.paneId === next.paneId && row.workspaceId === next.workspaceId && row.depth === next.depth && row.model === next.model &&
-      row.startedAt === next.startedAt && row.endedAt === next.endedAt;
+      row.startedAt === next.startedAt && row.endedAt === next.endedAt && row.panel === next.panel;
   });
 }
 
@@ -97,6 +98,10 @@ function PaneAgents({ paneId, sessionId, runtime }: PaneAgentTarget) {
     if (menu === "roster" && !count && !parent && !(showRecent && recent.length) && ref.current) ref.current.open = false;
   }, [menu, count, parent, showRecent, recent.length]);
   const label = count ? count + (count === 1 ? " subagent" : " subagents") : parent ? "Parent agent" : "Delegate";
+  function show(id: string) {
+    openSubagent({ paneId, sessionId, runtime }, id);
+    if (ref.current) ref.current.open = false;
+  }
   async function visit(id: string) {
     const roster = await window.spark.paneAgent.children({ paneId, sessionId, runtime }).catch(() => []);
     const row = roster.find(child => child.id === id);
@@ -129,7 +134,7 @@ function PaneAgents({ paneId, sessionId, runtime }: PaneAgentTarget) {
           <path d="M4 5v6M4 6q0 2 3 2h3" />
         </svg>
         {count || null}<span>{count ? count === 1 ? "subagent" : "subagents" : label}</span>
-        {!!waiting && <b className="needs-you">{waiting} waiting</b>}
+        {!!waiting && <><i className="waiting-dot" /><b className="needs-you">{waiting} waiting</b></>}
       </summary>
       {expanded && <ul className="spark-glass">
         <li className="roster-head">{delegating ? "Delegate task" : "Agents"}
@@ -145,7 +150,7 @@ function PaneAgents({ paneId, sessionId, runtime }: PaneAgentTarget) {
             {showRecent ? "Hide recent tasks" : "Recent tasks"}
           </button>
         </li>}
-        {(showRecent ? [...roster, ...recent] : roster).map(({ id, runtime, title, status, summary, tabId, workspace, workspaceId, model,
+        {(showRecent ? [...roster, ...recent] : roster).map(({ id, runtime, title, status, summary, tabId, workspace, workspaceId, model, panel,
           startedAt, endedAt, depth, parent }) => (
           <li key={id} data-agent-state={status} style={depth ? { marginInlineStart: Math.min(depth, 5) * 14 } : undefined}>
             <SessionAgentMark agent={runtime} size={14} />
@@ -163,6 +168,9 @@ function PaneAgents({ paneId, sessionId, runtime }: PaneAgentTarget) {
             </div>
             {id.startsWith("native-") && <button type="button" aria-expanded={inspecting === id}
               onClick={() => setInspecting(inspecting === id ? "" : id)}>{inspecting === id ? "Hide" : "Inspect"}</button>}
+            {panel && (status === "finished" || status === "failed") && <button type="button" aria-label={"Close " + title}
+              onClick={() => void window.spark.chatStudio.closeSession(id).then(refusal => { if (!refusal) setSessions(rows => rows.filter(row => row.id !== id)); }, () => {})}>Close</button>}
+            {panel && <button type="button" aria-label={"Open " + title} onClick={() => show(id)}>Open</button>}
             {tabId && workspaceId && <button type="button" aria-label={parent ? "Return to parent agent" : "Open " + title + " in its tab"}
               onClick={() => visit(id)}>{parent ? "Return" : "Open"}</button>}
           </li>
