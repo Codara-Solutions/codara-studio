@@ -12,7 +12,7 @@ process.on("exit", () => fs.rmSync(tmp, { recursive: true, force: true }));
 // Before the module reads it: versions are checked out under the home folder.
 process.env.HOME = process.env.USERPROFILE = path.join(tmp, "home");
 fs.mkdirSync(process.env.HOME);
-const { switchRequest, separateEnv, otherVersions, resolveVersion, dataFolders, openStudio, closeStudio, backUp, TEST_HOME } = require("./dev-switch.cjs");
+const { switchRequest, separateEnv, replaceEnv, otherVersions, resolveVersion, dataFolders, openStudio, closeStudio, backUp, TEST_HOME } = require("./dev-switch.cjs");
 assert.ok(TEST_HOME.startsWith(tmp));
 
 // Plain `npm run dev` never switches.
@@ -99,6 +99,13 @@ console.log("PASS a branch works too, and the calling checkout stays as it was")
     home: path.join("/me", ".codarastudio"), app: path.join("/me", "Library", "Application Support", "Codara Studio"),
   });
   assert.deepEqual(dataFolders({ SPARK_HOME_DIR: "/a", SPARK_USER_DATA_DIR: "/b" }, "linux", "/me"), { home: "/a", app: "/b" });
+
+  const { planDevHome } = require("./dev-home.cjs");
+  const replaced = planDevHome({ env: replaceEnv({ npm_config_switch: "x", npm_config_replace: "true" }), args: [], root: tmp, userHome: tmp });
+  assert.match(replaced.message, /real Codara Studio data/);
+  assert.deepEqual(replaced.env, { CODARA_DEV_REAL_DATA: "1" });
+  const apart = separateEnv({}, path.join(tmp, "apart"));
+  assert.equal(planDevHome({ env: apart, args: [], root: tmp, userHome: tmp }).env.CODARA_HOME_DIR, path.join(tmp, "apart"));
 
   const home = path.join(tmp, "data-home");
   const app = path.join(tmp, "data-app");

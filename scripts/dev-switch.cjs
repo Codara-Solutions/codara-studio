@@ -233,12 +233,18 @@ function backUp({ home, app }, to) {
   copy(app, "app", (relative) => caches.has(path.basename(relative)) || relative.startsWith("Singleton"));
 }
 
+/** For the version that takes the open Studio's place: the same data, which a dev build does not use unless asked (dev-home.cjs). */
+function replaceEnv(source) {
+  const env = { ...source, CODARA_DEV_REAL_DATA: "1" };
+  delete env.npm_config_switch;
+  delete env.npm_config_replace;
+  return env;
+}
+
 async function replaceOpen(dir) {
   if (process.platform === "win32") throw new Error("--replace does not work on Windows. Close Studio, then run npm run dev in " + dir);
   if (process.env.SPARK_PANE_ID) throw new Error("Run this in a terminal outside Studio: closing Studio closes its own terminals.");
-  const env = { ...process.env };
-  delete env.npm_config_switch;
-  delete env.npm_config_replace;
+  const env = replaceEnv(process.env);
   installIfNeeded(dir, env);
   const folders = dataFolders(env);
   const pid = openStudio(folders.app);
@@ -281,4 +287,4 @@ function launch(dir, env) {
   });
 }
 
-module.exports = { switchRequest, separateEnv, parseWorktrees, otherVersions, resolveVersion, dataFolders, openStudio, closeStudio, backUp, runSwitch, TEST_HOME };
+module.exports = { switchRequest, separateEnv, replaceEnv, parseWorktrees, otherVersions, resolveVersion, dataFolders, openStudio, closeStudio, backUp, runSwitch, TEST_HOME };
