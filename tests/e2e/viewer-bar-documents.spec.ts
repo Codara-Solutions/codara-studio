@@ -1,9 +1,10 @@
 import { test, expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { copyFile, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { barTool, pickZoom, zoomLevel } from "./viewer-bar-kit";
+import JSZip from "jszip";
 
 // The viewer bar and its View menu on PDF, Word and slides tabs: every action
 // their old toolbars had is still on screen and still works. The page field
@@ -493,6 +494,11 @@ test("Word: page field, chip, menu zoom, full screen, copy path, reveal and find
     await open("memo.docx");
     const scroller = page.locator(".codara-find-scroller:visible").filter({ has: page.locator("section.docx") });
     await expect(scroller.locator("section.docx")).toHaveCount(2, { timeout: 20_000 });
+    // A pane narrower than the page opens it whole in width; a wide one, at its own size.
+    await expect(bar(page).chip).toHaveText("Fit");
+    expect(await scroller.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await page.setViewportSize({ width: 1700, height: 900 });
+    await expect(bar(page).chip).toHaveText("100%");
     await expect(b.field).toHaveValue("1");
     await expect(b.pager).toContainText("/ 2");
     await b.pager.getByRole("button", { name: "Next page" }).click();
@@ -750,6 +756,8 @@ test("Word: Whole page, Copy text and Copy as Markdown, kept across a tab and a 
     await open("memo.docx");
     const scroller = () => page.locator(".codara-find-scroller:visible").filter({ has: page.locator("section.docx") });
     await expect(scroller().locator("section.docx")).toHaveCount(2, { timeout: 20_000 });
+    // Room for the page at its own size, which the row goes back to.
+    await page.setViewportSize({ width: 1700, height: 900 });
     await wholePage(page, scroller, "section.docx", "memo.docx", "report.pdf", awayAndBack, "docx");
 
     await open("plan.docx");
@@ -805,6 +813,55 @@ test("Word: Whole page, Copy text and Copy as Markdown, kept across a tab and a 
     await b.row("Copy text").click();
     await expect(b.view).toContainText("No text to copy");
     expect(await clipboardText(app)).toBe("before");
+  } finally {
+    await app.close();
+  }
+});
+
+test("Word: Edit types into the page and saves only what changed; a read-only file is left alone", async () => {
+  test.setTimeout(120_000);
+  const { app, page, cwd, open, awayAndBack } = await studio();
+  const file = join(cwd, "plan.docx");
+  const parts = async () => {
+    const zip = await JSZip.loadAsync(await readFile(file));
+    return Object.fromEntries(await Promise.all(Object.keys(zip.files).map(async (name) => [name, await zip.file(name)!.async("string")])));
+  };
+  try {
+    await chmod(file, 0o640);
+    const before = await parts();
+    await open("plan.docx");
+    const line = page.locator("article p").filter({ hasText: "Thanks" });
+    await expect(line).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const caretAtEnd = () => line.evaluate((p) => getSelection()!.setBaseAndExtent(p, p.childNodes.length, p, p.childNodes.length));
+    await line.click();
+    await caretAtEnd();
+    // Mod+B is bold here, not the sidebar.
+    const explorer = page.locator(`[data-fs-path="${file.replace(/\\/g, "\\\\")}"]`);
+    await page.keyboard.press("ControlOrMeta+b");
+    await page.keyboard.type(" All of you");
+    await expect(explorer).toBeVisible();
+    // Opening and typing write nothing; the edits outlive a workspace switch.
+    expect(await parts()).toEqual(before);
+    await awayAndBack("plan.docx");
+    await expect(line).toHaveText("Thanks. All of you");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+    const xml = "word/document.xml";
+    expect(await parts()).toEqual({
+      ...before,
+      [xml]: before[xml].replace("Thanks.</w:t></w:r>", 'Thanks.</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve"> All of you</w:t></w:r>'),
+    });
+    expect((await stat(file)).mode & 0o777).toBe(process.platform === "win32" ? (await stat(file)).mode & 0o777 : 0o640);
+
+    const saved = await parts();
+    await chmod(file, 0o440);
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await line.click();
+    await page.keyboard.type("x");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(page.getByText("Not saved. This file is read-only.")).toBeVisible();
+    expect(await parts()).toEqual(saved);
   } finally {
     await app.close();
   }

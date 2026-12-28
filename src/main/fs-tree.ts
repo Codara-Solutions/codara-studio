@@ -214,6 +214,39 @@ export async function readFileEx(path: string): Promise<FsReadResult> {
   };
 }
 
+async function changedSince(path: string, expectedMtimeMs: number | undefined): Promise<FsWriteResult | null> {
+  if (expectedMtimeMs == null) return null;
+  let before;
+  try {
+    before = await fs.stat(path);
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return { kind: "conflict", path, reason: "deleted", diskMtimeMs: null };
+    }
+    throw err;
+  }
+  return before.mtimeMs === expectedMtimeMs
+    ? null
+    : { kind: "conflict", path, reason: "modified", diskMtimeMs: before.mtimeMs };
+}
+
+// The save renames a new file into place: through a link it must land on the
+// file the link names, keep that file's permissions, and respect a lock.
+async function saveBytes(path: string, bytes: Uint8Array, expectedMtimeMs: number | undefined): Promise<FsWriteResult> {
+  const conflict = await changedSince(path, expectedMtimeMs);
+  if (conflict) return conflict;
+  const target = await fs.realpath(path).catch(() => path);
+  const mode = await fs.stat(target).then((st) => st.mode & 0o777, () => undefined);
+  if (mode !== undefined) {
+    await fs.access(target, constants.W_OK).catch(() => {
+      throw new Error("This file is read-only.");
+    });
+  }
+  await writeFileAtomic(target, bytes, { mode, outsideWrite: USER_FILE_SAVE });
+  const st = await fs.stat(path);
+  return { kind: "ok", path, size: st.size, mtimeMs: st.mtimeMs };
+}
+
 // Conflict-aware editor save. When `expectedMtimeMs` is provided (autosave),
 // the write is refused if the file on disk changed since the buffer was
 // loaded — an agent in a terminal, a git operation, or a checkpoint restore
@@ -225,29 +258,18 @@ export async function writeTextFile(
   opts?: { expectedMtimeMs?: number; encoding?: TextEncoding },
 ): Promise<FsWriteResult> {
   if (isRemotePath(path)) return remoteFs.remoteWriteText(path, content, opts);
-  if (opts?.expectedMtimeMs != null) {
-    let before;
-    try {
-      before = await fs.stat(path);
-    } catch (err: unknown) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-        return { kind: "conflict", path, reason: "deleted", diskMtimeMs: null };
-      }
-      throw err;
-    }
-    if (before.mtimeMs !== opts.expectedMtimeMs) {
-      return { kind: "conflict", path, reason: "modified", diskMtimeMs: before.mtimeMs };
-    }
-  }
   const { bytes, encoding } = encodeText(content, opts?.encoding);
-  // The save renames a new file into place: through a link it must land on the
-  // file the link names, keep that file's permissions, and respect a lock.
-  const target = await fs.realpath(path).catch(() => path);
-  const mode = await fs.stat(target).then((st) => st.mode & 0o777, () => undefined);
-  if (mode !== undefined) await fs.access(target, constants.W_OK);
-  await writeFileAtomic(target, bytes, { mode, outsideWrite: USER_FILE_SAVE });
-  const st = await fs.stat(path);
-  return { kind: "ok", path, size: st.size, mtimeMs: st.mtimeMs, encoding };
+  const result = await saveBytes(path, bytes, opts?.expectedMtimeMs);
+  return result.kind === "ok" ? { ...result, encoding } : result;
+}
+// The save of a previewer that edits a binary file (a Word document, a workbook).
+export async function writeFileBytes(
+  path: string,
+  bytes: Uint8Array,
+  opts?: { expectedMtimeMs?: number },
+): Promise<FsWriteResult> {
+  if (isRemotePath(path)) return remoteFs.remoteWriteText(path, Buffer.from(bytes), opts);
+  return saveBytes(path, bytes, opts?.expectedMtimeMs);
 }
 
 export async function renameFile(path: string, newName: string): Promise<FsEntry> {

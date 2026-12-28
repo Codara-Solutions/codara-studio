@@ -748,6 +748,9 @@ const api = {
       opts?: { expectedMtimeMs?: number; encoding?: TextEncoding },
     ): Promise<FsWriteResult> =>
       ipcRenderer.invoke("fs:writeText", { path, content, ...opts }),
+    // The same save for a previewer that edits a binary file (Word, Excel).
+    writeBytes: (path: string, bytes: Uint8Array, opts?: { expectedMtimeMs?: number }): Promise<FsWriteResult> =>
+      ipcRenderer.invoke("fs:writeBytes", { path, bytes, ...opts }),
     renameFile: (input: RenameFileInput): Promise<FsEntry> =>
       ipcRenderer.invoke("fs:renameFile", input),
     deleteFile: (path: string): Promise<void> => ipcRenderer.invoke("fs:deleteFile", path),

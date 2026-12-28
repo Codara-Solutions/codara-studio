@@ -1,0 +1,57 @@
+/* A Word document's pages, over docx-preview's own styles (its class names). */
+.docx-host .docx-wrapper { background: none; padding: 0; gap: 16px; align-items: safe center; }
+.docx-host .docx-wrapper > section.docx {
+  margin: 0;
+  box-shadow: 0 0 0 1px var(--rule-soft), 0 6px 20px rgba(0, 0, 0, 0.16);
+}
+/* Word's own defaults, for a file that names no font: not the app's. */
+.docx-host .docx { font: 10pt/normal "Times New Roman", Times, serif; letter-spacing: normal; text-align: start; }
+.docx-host .docx sup, .docx-host .docx sub { font-size: 0.65em; line-height: 0; }
+.docx-host span:has(> sup), .docx-host span:has(> sub) { vertical-align: baseline !important; }
+.docx-host p[class*="docx-num-"]::before {
+  display: inline-block;
+  box-sizing: border-box;
+  min-width: var(--docx-hang, 0);
+  padding-right: 4px;
+  text-indent: 0;
+  line-height: 0;
+}
+.docx-host .docx-tab { display: inline-block; overflow: hidden; vertical-align: baseline; text-indent: 0; }
+.docx-host .docx-tab--leader { background: radial-gradient(circle, currentColor 0.6px, transparent 0.8px) 0 calc(100% - 0.28em) / 4px 3px repeat-x; }
+.docx-host ins { color: #1a6b3c; text-decoration: underline; }
+.docx-host del { color: #b3261e; text-decoration: line-through; }
+.docx-host section.docx > ol { margin: 0; padding: 6px 0 0 18px; border-top: 1px solid #999; font-size: 9pt; }
+.docx-host .docx-comment-ref { font-size: 11px; text-indent: 0; }
+.docx-host .docx-comment-popover { padding: 8px 10px; border-radius: 6px; color: #222; font: 12px/1.4 var(--font-sans, system-ui); text-indent: 0; }
+.docx-host .docx-comment-popover p, .docx-host .docx-comment-popover span { font: inherit !important; }
+::highlight(docx-comments) { background: #fff1b8; }
+.docx-host iframe { width: 100%; border: 0; }
+
+/* Edit on: what can be typed in looks as it did, what cannot says so. */
+.docx-host.is-editing [contenteditable="true"] { outline: none; caret-color: #000; }
+.docx-host.is-editing [data-lock] { cursor: not-allowed; }
+.docx-host.is-editing [data-lock]:hover { background: rgba(0, 0, 0, 0.05); }
+.docx-host p[hidden] { display: none; }
+.docx-host p [data-fill] { display: inline; }
+.docx-strip {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--rule-soft);
+  background: color-mix(in oklch, var(--warn) 12%, var(--panel));
+  color: var(--muted);
+  font-size: 12px;
+}
+.docx-strip strong { color: var(--warn); font-weight: 600; }
+.docx-strip span { flex: 1 1 200px; }
+.docx-strip button { padding: 2px 10px; font-size: 11px; }
+
+/* Edit, Save and B I U on the tab's bar; docked, its slot takes no pointer. */
+.docx-tools { display: inline-flex; flex: none; align-items: center; gap: 2px; pointer-events: auto; }
+/* A narrow pane has no room for B I U: their keys still work. */
+@container viewer-bar (max-width: 460px) {
+  .docx-tools .bp-tool--icon { display: none; }
+}

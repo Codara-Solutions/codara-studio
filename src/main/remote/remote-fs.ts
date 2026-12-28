@@ -155,7 +155,7 @@ export async function remoteReadFileBytes(remotePath: string): Promise<Uint8Arra
 // mtime conflict guard (autosave) is honored exactly as locally.
 export async function remoteWriteText(
   remotePath: string,
-  content: string,
+  content: string | Buffer,
   opts?: { expectedMtimeMs?: number; encoding?: TextEncoding },
 ): Promise<FsWriteResult> {
   const parts = parseRemotePath(remotePath);
@@ -177,7 +177,7 @@ export async function remoteWriteText(
     }
   }
 
-  const { bytes, encoding } = encodeText(content, opts?.encoding);
+  const { bytes, encoding } = typeof content === "string" ? encodeText(content, opts?.encoding) : { bytes: content, encoding: undefined };
   const tmp = `${parts.path}.spark-tmp-${Date.now()}`;
   await new Promise<void>((resolve, reject) => {
     sftp.writeFile(tmp, bytes, (err) => (err ? reject(err) : resolve()));

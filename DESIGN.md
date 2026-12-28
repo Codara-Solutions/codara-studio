@@ -2632,6 +2632,22 @@ section titles; an accent colour on a control at rest.
   its name, kind and size, one plain line, and one button. The button is Open
   in default app only for a type on that row's allow list; for any other it
   shows the file in the file manager.
+- **Word: pages and Edit** (2026-12). The pages are white paper on the
+  pane's own ground, in dark and light, with comments (a highlight, the note
+  on hover) and tracked changes (green underlined, red struck) shown. They
+  open at the page's own size, or at the pane's width when that is narrower. **Edit**
+  on the bar is a toggle and off at first: a file opened to be read is never
+  changed by a stray key. While on, **B**, **I** and **U** stand beside it, and
+  **Save** shows only while there is something to save; nothing saves by
+  itself. It edits text, those three styles and whole paragraphs, and it is
+  meant to stay that small. A save writes back only the edited paragraphs;
+  one that holds anything an edit could lose (a field, a picture, a note, a
+  comment, a tracked change, a content control, an equation) is locked, and
+  its tooltip says what it has. A file that is signed, protected or records
+  changes stays read-only and says why. A file that changed on disk meanwhile
+  gets the code editor's strip (Reload from disk, Keep my edits), and unsaved
+  edits come back with the tab. `scripts/test-docx-edit.cjs` proves the
+  rest of the file stays byte for byte.
 - `scripts/test-viewer-menu.cjs` checks the order, the placement and the
   rows of each type; `tests/e2e/viewer-bar-menu.spec.ts` proves every old
   action on Markdown, HTML and code tabs is in the bar or menu and works,

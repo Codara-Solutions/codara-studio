@@ -6485,6 +6485,8 @@ export default function App() {
     // instead of triggering their currently bound command.
     isDisabled: (id, event) => {
       if (isRecording()) return true;
+      // Bold, italic and underline while a Word document is being edited.
+      if (/^[biu]$/i.test(event.key) && (event.metaKey || event.ctrlKey) && event.target instanceof Element && event.target.closest(".docx-host.is-editing")) return true;
       // Bare F11 and F12 belong to terminals and editors unless a browser tab
       // is the one they would act on.
       if ((id === "browser.fullScreen" || id === "browser.devTools") && !browserFullScreen().tabId && !targetBrowserTabId()) return true;

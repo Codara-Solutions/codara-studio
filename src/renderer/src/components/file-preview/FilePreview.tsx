@@ -22,11 +22,11 @@ interface Props {
   kind: PreviewKind;
   toolbarAction?: ReactNode;
   forceLocalToolbar?: boolean;
-  // Whiteboard-only (kind === "whiteboard"): the .coraboard surface is an
-  // editable board, so it reports dirty/saved state up to the hosting editor
-  // tab (dirty dot in the strip, git refresh on save).
-  onWhiteboardDirtyChange?: (dirty: boolean) => void;
-  onWhiteboardSaved?: (path: string) => void;
+  // A board and a Word document can be edited here, so they report their
+  // dirty/saved state up to the hosting editor tab (dirty dot in the strip,
+  // git refresh on save).
+  onDirtyChange?: (dirty: boolean) => void;
+  onSaved?: (path: string) => void;
   // HTML-only: the page at phone, tablet and desktop widths, while set.
   htmlResponsive?: { onClose: () => void };
 }
@@ -40,14 +40,15 @@ export default function FilePreview({
   kind,
   toolbarAction,
   forceLocalToolbar,
-  onWhiteboardDirtyChange,
-  onWhiteboardSaved,
+  onDirtyChange,
+  onSaved,
   htmlResponsive,
 }: Props) {
   const [stat, setStat] = useState<{ size: number; mtimeMs: number } | null>(null);
   const [missing, setMissing] = useState(false);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [docDirty, setDocDirty] = useState(false);
   // In a file tab, an image, a player and a board draw the tab's bar and
   // View menu, which holds full screen: no floating button over them.
   const tab = useFileTabBar();
@@ -149,15 +150,16 @@ export default function FilePreview({
         >
           <WhiteboardFilePreview
             path={path}
-            onDirtyChange={onWhiteboardDirtyChange}
-            onSaved={onWhiteboardSaved}
+            onDirtyChange={onDirtyChange}
+            onSaved={onSaved}
           />
         </Suspense>
       </div>
     );
   }
 
-  if (missing) {
+  // The same for a Word file with edits that are not saved.
+  if (missing && !(kind === "docx" && docDirty)) {
     return (
       <div style={hostStyle}>
         <div style={{ margin: "auto", textAlign: "center", color: "var(--muted)", fontSize: 12 }}>
@@ -272,6 +274,11 @@ export default function FilePreview({
             key={path}
             path={path}
             mtimeMs={stat?.mtimeMs ?? 0}
+            onDirtyChange={(dirty) => {
+              setDocDirty(dirty);
+              onDirtyChange?.(dirty);
+            }}
+            onSaved={onSaved}
           />
         </Suspense>
       </div>

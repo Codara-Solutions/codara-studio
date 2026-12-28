@@ -521,7 +521,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     try {
       await save();
     } catch (error) {
-      say(/EACCES|EPERM|EROFS/.test(String(error)) ? "This file is locked" : "Could not save", false, 4000);
+      say(/EACCES|EPERM|EROFS|read-only/.test(String(error)) ? "This file is locked" : "Could not save", false, 4000);
       throw error;
     }
   };
@@ -1123,8 +1123,8 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             kind={previewKind!}
             toolbarAction={fullscreenAction}
             forceLocalToolbar={fullscreen}
-            onWhiteboardDirtyChange={handleWhiteboardDirty}
-            onWhiteboardSaved={handleWhiteboardSaved}
+            onDirtyChange={handleWhiteboardDirty}
+            onSaved={handleWhiteboardSaved}
           />
         )}
         {toggleKind && secretKnown && viewMode === "preview" && (

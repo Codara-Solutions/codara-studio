@@ -29,7 +29,7 @@ export default function DocumentBar({
   menuZIndex?: number;
   shown: boolean;
 }) {
-  const { zoom, pager, slides, document } = useViewerControls(store);
+  const { zoom, pager, control, slides, document } = useViewerControls(store);
   const side = slides
     ? { label: "Slide strip", shown: slides.strip, toggle: slides.toggleStrip }
     : document?.side && { label: "Pages", ...document.side };
@@ -52,6 +52,7 @@ export default function DocumentBar({
           {pager ? <DocumentPager pager={pager} /> : null}
         </>
       }
+      control={control}
       menu={documentViewMenu({ ...menu, zoom: zoom ?? null, slides: slides ?? null, document: document ?? null })}
       viewButtonRef={viewButtonRef}
       boundsRef={boundsRef}

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useSyncExternalStore, type ReactNode } from "react";
 import type { ZoomAction } from "../zoom/zoom-math";
 import type { CsvViewHandle } from "./dataMenus";
 import type { DocumentViewHandle } from "./documentMenus";
@@ -48,6 +48,8 @@ export interface ViewerControls {
   /** The code editor's text size, while the editor is on screen. */
   editorZoom?: ViewerZoomHandle;
   pager?: ViewerPagerHandle;
+  /** The type's own buttons on the bar: a Word document's Edit and Save. */
+  control?: ReactNode;
   reload?: () => void;
   devTools?: () => void;
   csv?: CsvViewHandle;
