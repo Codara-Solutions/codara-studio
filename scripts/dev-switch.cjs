@@ -214,22 +214,32 @@ async function closeStudio(pid, waitMs = 180_000) {
 function backUp({ home, app }, to) {
   fs.mkdirSync(to, { recursive: true, mode: 0o700 });
   const caches = new Set(["Cache", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache"]);
-  const copy = (from, name, skip) => {
-    if (!fs.existsSync(from)) return;
-    fs.cpSync(from, path.join(to, name), {
-      recursive: true,
-      verbatimSymlinks: true,
-      preserveTimestamps: true,
-      // Takes no space until either side changes, where the disk can do that.
-      mode: fs.constants.COPYFILE_FICLONE,
-      filter: (source) => {
-        if (skip(path.relative(from, source))) return false;
-        const stat = fs.lstatSync(source);
-        return stat.isFile() || stat.isDirectory() || stat.isSymbolicLink();
-      },
-    });
+  const copyEntry = (source, target, relative, skip) => {
+    if (skip(relative)) return;
+    try {
+      const stat = fs.lstatSync(source);
+      if (stat.isDirectory()) {
+        fs.mkdirSync(target, { recursive: true, mode: stat.mode & 0o777 });
+        for (const name of fs.readdirSync(source)) copyEntry(path.join(source, name), path.join(target, name), path.join(relative, name), skip);
+      } else if (stat.isSymbolicLink()) {
+        fs.symlinkSync(fs.readlinkSync(source), target);
+      } else if (stat.isFile()) {
+        // Takes no space until either side changes, where the disk can do that.
+        fs.copyFileSync(source, target, fs.constants.COPYFILE_FICLONE);
+        fs.utimesSync(target, stat.atime, stat.mtime);
+      }
+    } catch (error) {
+      // Agents that are still closing move and delete their event files. Only
+      // a file that is gone may be left out of the copy.
+      if (error.code !== "ENOENT" || fs.lstatSync(source, { throwIfNoEntry: false })) throw error;
+    }
   };
-  copy(home, "home", (relative) => relative === "worktrees");
+  const copy = (from, name, skip) => {
+    if (fs.existsSync(from)) copyEntry(from, path.join(to, name), "", skip);
+  };
+  // Hook events that were already handled are thousands of files nothing reads again.
+  const handled = path.join("hooks", "processed");
+  copy(home, "home", (relative) => relative === "worktrees" || relative === handled);
   copy(app, "app", (relative) => caches.has(path.basename(relative)) || relative.startsWith("Singleton"));
 }
 
@@ -249,11 +259,13 @@ async function replaceOpen(dir) {
   const folders = dataFolders(env);
   const pid = openStudio(folders.app);
   if (pid) {
-    console.log("[switch] Closing the open Studio. If it asks about agents still working, answer there.");
+    console.log("[switch] Closing the open Studio. Agents that are working stop.");
     await closeStudio(pid);
   }
   const backup = path.join(TEST_HOME, "backups", new Date().toISOString().replace(/[:.]/g, "-"));
+  console.log("[switch] Copying your data first. Leave Studio closed: the new version opens by itself in under a minute.");
   backUp(folders, backup);
+  if (openStudio(folders.app)) throw new Error("Studio was opened again during the copy, so the new version did not start. Run this again and leave Studio closed.");
   console.log(`[switch] Your data was copied to ${backup}`);
   return env;
 }

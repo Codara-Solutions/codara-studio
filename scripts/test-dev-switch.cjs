@@ -114,7 +114,22 @@ console.log("PASS a branch works too, and the calling checkout stays as it was")
     fs.writeFileSync(path.join(...file), "x");
   }
   const to = path.join(tmp, "backup");
-  backUp({ home, app }, to);
+  fs.mkdirSync(path.join(home, "hooks", "processed"), { recursive: true });
+  fs.writeFileSync(path.join(home, "hooks", "kept.json"), "{}");
+  fs.writeFileSync(path.join(home, "hooks", "moved.json"), "{}");
+  fs.writeFileSync(path.join(home, "hooks", "processed", "old.json"), "{}");
+  // An agent that is still closing takes its event file away mid-copy.
+  const copyFileSync = fs.copyFileSync;
+  fs.copyFileSync = (source, ...rest) => {
+    if (path.basename(source) === "moved.json") fs.rmSync(source);
+    return copyFileSync(source, ...rest);
+  };
+  try {
+    backUp({ home, app }, to);
+  } finally {
+    fs.copyFileSync = copyFileSync;
+  }
+  assert.deepEqual(fs.readdirSync(path.join(to, "home", "hooks")), ["kept.json"]);
   assert.ok(fs.existsSync(path.join(to, "home", "spark-state.json")));
   assert.ok(fs.existsSync(path.join(to, "app", "Local Storage", "db")));
   assert.ok(!fs.existsSync(path.join(to, "home", "worktrees")) && !fs.existsSync(path.join(to, "app", "Cache")));
