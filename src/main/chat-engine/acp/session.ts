@@ -140,6 +140,7 @@ export abstract class AcpSession implements ChatDriverSession {
     return { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } };
   }
   protected sessionMeta(): Json | undefined { return undefined; }
+  protected mcpServers(): Json[] { return []; }
   protected describe(tool: AcpTool): ToolView | null { return toolView(tool); }
   /** The message as the user wrote it. The agent stores it with notes of its own. */
   protected userText(value: string): { text: string; steered: boolean } { return { text: value, steered: false }; }
@@ -215,7 +216,7 @@ export abstract class AcpSession implements ChatDriverSession {
 
   protected sessionParams(): Json {
     const meta = this.sessionMeta();
-    return { cwd: this.context.request.cwd, mcpServers: [], ...(meta ? { _meta: meta } : {}) };
+    return { cwd: this.context.request.cwd, mcpServers: this.mcpServers(), ...(meta ? { _meta: meta } : {}) };
   }
 
   private endReplay(): void {

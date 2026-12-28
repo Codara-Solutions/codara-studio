@@ -7,7 +7,7 @@ import {
 } from "@shared/chat-engine";
 import type { ChatVisual } from "@shared/chat-visuals";
 import { visibleRequest } from "./approval";
-import { AGENT_NAMES, ChatEngineError, FolderTrustError, DeliveryUncertainError, type ChatDriver, type ChatDriverSession, type ChatMcpHost } from "./driver";
+import { AGENT_NAMES, ChatEngineError, FolderTrustError, DeliveryUncertainError, type ChatDriver, type ChatDriverSession, type ChatMcpHost, type ChatMcpServer } from "./driver";
 import { AgentChildren } from "./engine-children";
 import { DeltaCoalescer } from "./engine-deltas";
 import { placeVisuals, visualItemId, visualPosition } from "./engine-visuals";
@@ -18,6 +18,7 @@ export interface ChatLaunch {
   binary: string;
   env: NodeJS.ProcessEnv;
   launchArgs: string[];
+  mcpServer?: ChatMcpServer;
   /** The account the agent really runs on. */
   accountProfileId?: string;
   /** Lets go of the account and the pane's access. Called once, after the process is gone. */
@@ -245,6 +246,7 @@ export class OpenChat {
       binary: this.launch.binary,
       env: this.launch.env,
       launchArgs: this.launch.launchArgs,
+      ...(this.launch.mcpServer ? { mcpServer: this.launch.mcpServer } : {}),
       signal: this.abort.signal,
       emit: (event) => this.receive(event),
       exited: (info) => this.exited(info),

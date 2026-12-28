@@ -217,6 +217,7 @@ async function launch() {
   const { prepareChatLaunch } = await bundle("launch", `export * from ${JSON.stringify(source("chat-engine", "launch.ts"))};`, {
     electron: `export const app = { isPackaged: false, getAppPath: () => ${JSON.stringify(ROOT)} };`,
     "../binary-resolver": "export const resolveBinary = async (name) => (globalThis.__launch.missing ? null : `/tools/${name}`);",
+    "../mcp-installer": "export const antigravityChatServer = () => globalThis.__launch.server ?? null;",
     "../agent-launch-integration": `
       export const integrationFilesReady = async () => {};
       export const claudeLaunchArgs = (input) => ["--settings", "s", JSON.stringify(input)];
@@ -287,6 +288,11 @@ async function launch() {
   }
   fs.writeFileSync(settings, JSON.stringify({ trustedWorkspaces: [ROOT] }));
   assert.equal((await prepare({ runtime: "antigravity" })).binary, "/tools/agy");
+  assert.ok(!("mcpServer" in await prepare({ runtime: "antigravity" })), "its own settings name the server");
+  calls.server = { name: "codara-studio", command: "node", args: [], env: {} };
+  const agy = await prepare({ runtime: "antigravity" });
+  assert.deepEqual([agy.mcpServer, agy.env.SPARK_PANE_TOKEN], [calls.server, "mine"]);
+  assert.ok(!("mcpServer" in await prepare({ runtime: "omp" })), "the others take it from their flags");
   assert.deepEqual((await prepare({ runtime: "omp" })).launchArgs, ["--extension", "studio.ts"]);
   calls.released.length = 0;
   if (process.platform !== "win32") {

@@ -4,6 +4,8 @@ import type {
 } from "@shared/chat-engine";
 
 /** What the engine resolved for a driver before it starts a process. */
+export interface ChatMcpServer { name: string; command: string; args: string[]; env: Record<string, string> }
+
 export interface ChatDriverContext {
   request: ChatOpenRequest;
   /** The user's own CLI, never a bundled copy. */
@@ -12,6 +14,8 @@ export interface ChatDriverContext {
   env: NodeJS.ProcessEnv;
   /** Flags Studio adds for its MCP server and hooks. */
   launchArgs: string[];
+  /** Studio's MCP server, for an agent that takes servers from its client and not from a flag. */
+  mcpServer?: ChatMcpServer;
   /** Aborted when the chat closes before open() settles: end the process, then reject. */
   signal?: AbortSignal;
   /** Ordered. The engine numbers and forwards; a driver never sets seq. */

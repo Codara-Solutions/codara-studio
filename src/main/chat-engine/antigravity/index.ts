@@ -14,6 +14,9 @@ import { filled, record, records, text, type Json } from "../acp/values";
 const MINIMUM_VERSION = "1.5.0";
 const COMMAND_RESULT = /^Command [^\n]*\n\n(?:Command output:\n)?/;
 const SPAWN = "invoke_subagent";
+// How it names a tool of a server the client marked eager. A server name with
+// an underscore cannot be told from the tool's, so that call keeps its title.
+const DIRECT_MCP = /^mcp_([^_]+)_([^_].*)$/;
 const SAID_ERROR = /^\s*\u26a0\s*agent executor error: (?:generating and executing: )?([\s\S]*)$/;
 
 class AntigravitySession extends AcpSession {
@@ -23,6 +26,19 @@ class AntigravitySession extends AcpSession {
 
   protected command(): Promise<AgentCommand> {
     return agentCommand(this.context.binary, [...this.context.launchArgs, "acp"]);
+  }
+
+  protected mcpServers(): Json[] {
+    const server = this.context.mcpServer;
+    // The pane's identity and socket token reach the server through Antigravity's
+    // own environment. They stay out of here: it may keep what a client sends.
+    return server ? [{ ...server, env: Object.entries(server.env).map(([name, value]) => ({ name, value })) }] : [];
+  }
+
+  /** Otherwise the model has to look the tools up first, and does not know that it can. Releases before 1.5.26 skip this. */
+  protected sessionMeta(): Json | undefined {
+    const server = this.context.mcpServer;
+    return server && { antigravity: { eagerMcpServers: [server.name] } };
   }
 
   protected features(): ChatCapabilities {
@@ -66,6 +82,8 @@ class AntigravitySession extends AcpSession {
     if (tool.name === "call_mcp_tool" && server && name) {
       return { ...view, kind: "mcp", title: `${server}: ${name}`, mcp: { server, tool: name, arguments: tool.input.Arguments } };
     }
+    const direct = DIRECT_MCP.exec(tool.name);
+    if (direct) return { ...view, kind: "mcp", title: `${direct[1]}: ${direct[2]}`, mcp: { server: direct[1], tool: direct[2], arguments: tool.input } };
     if (view.kind === "command") {
       if (view.output) view.output = view.output.replace(COMMAND_RESULT, "");
       // A daemon's call stays open for as long as it runs.
@@ -119,7 +137,7 @@ class AntigravitySession extends AcpSession {
     if (itemId !== undefined && this.nextTurnUser(itemId) >= 0) {
       const messageId = this.users[this.userOf(itemId)].replyId;
       if (!messageId) throw new Error("Antigravity can only branch after one of its answers.");
-      params._meta = { jetbrains: { air: { fork: { messageId } } } };
+      params._meta = { ...record(params._meta), jetbrains: { air: { fork: { messageId } } } };
     }
     const id = filled((await this.client.request("session/fork", params)).sessionId);
     if (!id) throw new Error("Antigravity did not branch the conversation.");

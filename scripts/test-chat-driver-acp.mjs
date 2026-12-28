@@ -362,6 +362,36 @@ async function grok() {
   console.log("grok extensions: ok");
 }
 
+/** Antigravity has no flag for Studio's server: it gets it with each session. */
+async function studioTools() {
+  const calls = [{ name: "mcp_codara-studio_codara_session_start", title: "Run mcp_codara-studio_codara_session_start", kind: "other", rawInput: { runtime: "claude", brief: "Say the time" } }];
+  const { options, heard } = setup("antigravity", null, { FAKE_APPROVALS: JSON.stringify(calls), SPARK_AGENT_TOKEN: "FAKE_token" });
+  const mcpServer = { name: "codara-studio", command: "/bin/node", args: ["server.js"], env: { ELECTRON_RUN_AS_NODE: "1" } };
+  const chat = await Chat.open(antigravityDriver, { ...options, mcpServer });
+  const given = {
+    mcpServers: [{ name: "codara-studio", command: "/bin/node", args: ["server.js"], env: [{ name: "ELECTRON_RUN_AS_NODE", value: "1" }] }],
+    _meta: { antigravity: { eagerMcpServers: ["codara-studio"] } },
+  };
+  assert.deepEqual(heard().find((message) => message.method === "session/new").params, { cwd: options.cwd, ...given });
+  assert.ok(!JSON.stringify(heard()).includes("FAKE_token"), "the pane's token is never sent");
+
+  const turn = await chat.send("approvals");
+  const asked = await chat.request("approval");
+  assert.equal(asked.title, "codara-studio: codara_session_start");
+  assert.match(asked.detail, /Say the time/);
+  await chat.session.respond(asked.id, { type: "approval", optionId: "no" });
+  await turn.ended();
+  const { kind, mcp } = last(chat, "tool");
+  assert.deepEqual([kind, mcp], ["mcp", { server: "codara-studio", tool: "codara_session_start", arguments: calls[0].rawInput }]);
+
+  await chat.run("hello");
+  await chat.run("list");
+  await chat.session.fork(chat.of("user").at(-2).id);
+  const { params } = heard().findLast((message) => message.method === "session/fork");
+  assert.deepEqual([params.mcpServers, params._meta], [given.mcpServers, { ...given._meta, jetbrains: { air: { fork: { messageId: params._meta.jetbrains.air.fork.messageId } } } }]);
+  await chat.session.close();
+}
+
 async function antigravity() {
   const { options, heard } = setup("antigravity");
   const chat = await Chat.open(antigravityDriver, options);
@@ -386,6 +416,8 @@ async function antigravity() {
   await chat.session.stopBackground();
   assert.deepEqual([last(chat, "tool").status, chat.session.background(), alive(daemon)], ["stopped", [], false]);
   await chat.session.close();
+  assert.deepEqual(heard().find((message) => message.method === "session/new").params, { cwd: options.cwd, mcpServers: [] });
+  await studioTools();
   console.log("antigravity extensions: ok");
 }
 

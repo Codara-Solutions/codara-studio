@@ -20,11 +20,12 @@ import {
 import {
   acquireNativeGrokProfileLease, notifyNativeGrokProfileLeaseReleased, resolveFrozenNativeGrokProfile, resolveNewNativeGrokProfile,
 } from "../orchestration/native-grok-profile-runtime";
+import { antigravityChatServer } from "../mcp-installer";
 import { assertManualAgentLaunchAllowed, workspaceProjectPolicyModeForTerminalCwd } from "../orchestration/project-policy";
 import { applyPaneIdentity, applyPaneSocketAccess, inheritedPaneEnvironment } from "../pane-environment";
 import { claudeSkipAccountPrompt, loadPreferences } from "../preferences-store";
 import { loadState } from "../storage";
-import { AGENT_NAMES, ChatEngineError } from "./driver";
+import { AGENT_NAMES, ChatEngineError, type ChatMcpServer } from "./driver";
 import type { ChatLaunch } from "./engine";
 import { isOwnFolder, requireAntigravityTrust, requireClaudeTrust, requireOwnFolder } from "./launch-trust";
 
@@ -35,6 +36,7 @@ const COMMANDS: Record<ChatEngineRuntime, string> = {
 interface Account {
   env: NodeJS.ProcessEnv;
   args: string[];
+  mcpServer?: ChatMcpServer;
   accountProfileId?: string;
 }
 
@@ -85,7 +87,7 @@ export async function prepareChatLaunch(request: ChatOpenRequest, chatId: string
       const revoke = applyPaneSocketAccess(childEnv, request.paneId);
       if (revoke) releases.push(revoke);
     }
-    return { binary, env: childEnv, launchArgs: account.args, accountProfileId: account.accountProfileId, release };
+    return { binary, env: childEnv, launchArgs: account.args, ...(account.mcpServer ? { mcpServer: account.mcpServer } : {}), accountProfileId: account.accountProfileId, release };
   } catch (error) {
     release();
     throw error;
@@ -163,8 +165,10 @@ async function accountFor(
       if (args.includes("--extension")) await writeOmpIntegration();
       return { env, args };
     }
-    case "antigravity":
+    case "antigravity": {
       await requireAntigravityTrust(cwd, env);
-      return { env, args: plainAgentLaunchArgs("antigravity", { userArgs: [] }) };
+      const server = antigravityChatServer();
+      return { env, args: plainAgentLaunchArgs("antigravity", { userArgs: [] }), ...(server ? { mcpServer: server } : {}) };
+    }
   }
 }
