@@ -35,8 +35,9 @@ function identifier(value: unknown): string | undefined {
   return typeof value === "string" && /^[\w.:|/-]{1,256}$/.test(value) ? value : undefined;
 }
 
-function commandTitle(value: string): string | undefined {
-  const limit = 240;
+/** One line safe to show: control codes and credentials out, length bounded. */
+export function cleanText(value: unknown, limit = 240): string | undefined {
+  if (typeof value !== "string") return;
   // Keep a margin so a cut through a key doesn't defeat the recognizer.
   const raw = plainLogText(value.slice(0, limit + 1024));
   const text = redactCredentials(raw)
@@ -44,7 +45,7 @@ function commandTitle(value: string): string | undefined {
     .replace(/((?:authorization|set-cookie|cookie)\s*:)[^\n]*/gi, "$1 [redacted]")
     .replace(/[\u202a-\u202e\u2066-\u2069]/g, "").trim();
   if (!text) return;
-  // Sliced strings can retain the backing store of a huge command.
+  // Sliced strings can retain the backing store of a huge input.
   const clipped = text.length > limit || value.length > limit + 1024 ? text.slice(0, limit - 1) + "…" : text;
   return value.length > limit ? Buffer.from(clipped).toString() : clipped;
 }
@@ -62,7 +63,7 @@ function shell(raw?: string): string | undefined {
   const hide = !line || line.length > 2_000 ||
     /(?:^|[\s/;|&])(?:printenv|env|secret-tool|security|pass|keyring|claude|codex|grok|pi|omp|agy)(?:[\s;|&]|$)|\bgh\s+auth\b|--prompt\b|<<|(?:^|\s)-(?:e|[li]*c)\s/.test(line) ||
     line.split(/[\s"'=;|&]+/).some(path => looksLikeSecretsFile(path) || isSecretFilePath(path));
-  return hide ? undefined : commandTitle(line);
+  return hide ? undefined : cleanText(line);
 }
 
 function describe(name: string, input: unknown): Pick<Call, "title" | "session"> {
@@ -111,12 +112,17 @@ function result(id: string, row: Fields, output: unknown): Result {
   return { type: "result", id, session, status: failed ? "error" : session !== undefined && exit == null ? "running" : "done" };
 }
 
-export function parseCommandEvents(runtime: FileRuntime, row: Fields): CommandEvent[] | undefined {
+/** `onCall` hears every tool the agent called, not only its commands. */
+export function parseCommandEvents(
+  runtime: FileRuntime, row: Fields, onCall?: (name: string, input: unknown) => void,
+): CommandEvent[] | undefined {
   const events: CommandEvent[] = [];
   const message = object(row.message);
   const call = (key: unknown, name: unknown, input: unknown, source?: Call["source"]) => {
+    if (typeof name !== "string") return;
+    onCall?.(name, input);
     const id = identifier(key);
-    if (!id || typeof name !== "string") return;
+    if (!id) return;
     const described = describe(name, input);
     if (described.title || described.session !== undefined) events.push({ type: "call", id, source, ...described });
   };

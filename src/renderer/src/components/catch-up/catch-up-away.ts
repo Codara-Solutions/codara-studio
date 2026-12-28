@@ -1,19 +1,20 @@
 // What came while the user was away from a tab (DESIGN.md, "Catch-up
-// panel"): "While you were away", at most three existing headlines, shown
+// panel"): "While you were away", at most five existing headlines, shown
 // only after more than ten minutes out of focus, and where the "New since you
 // looked" line goes in the thread. Times come from the stored exchanges and
 // asks; when he last looked is kept per session in localStorage. No model.
 // Kept apart from React so scripts/test-catch-up-thread.cjs runs it without
 // the app.
 
-import { catchUpListedQuestions, type CatchUpPane } from "@shared/catch-up";
+import { catchUpListedQuestions, catchUpRoutine, questionKey, type CatchUpPane } from "@shared/catch-up";
+import { catchUpIsFiller } from "@shared/catch-up-filler";
 import { formatAgentSpan } from "@shared/agent-board";
 import { catchUpAnswerState, catchUpBareText, catchUpVerdict, type CatchUpAnswerState, type CatchUpThread } from "./catch-up-thread";
 import { catchUpAskLines } from "./catch-up-rows";
 
 /** Out of focus for longer than this, the panel says what came meanwhile. */
 export const CATCH_UP_AWAY_MS = 10 * 60_000;
-export const CATCH_UP_AWAY_LINES = 3;
+export const CATCH_UP_AWAY_LINES = 5;
 
 export interface CatchUpAwayLine {
   text: string;
@@ -39,7 +40,7 @@ const RANK: Record<CatchUpAnswerState, number> = { asked: 0, failed: 1, working:
 
 /**
  * What arrived after `since` and up to `until` (when he came back), at most
- * three headlines as the thread and the cards already word them. Null when he
+ * five headlines as the thread and the cards already word them. Null when he
  * was not away for more than ten minutes, or nothing came.
  */
 export function catchUpAway(pane: CatchUpPane | null, since: number | null, until: number): CatchUpAway | null {
@@ -59,8 +60,20 @@ export function catchUpAway(pane: CatchUpPane | null, since: number | null, unti
       if (within(update.at) && !update.asks) lines.push({ text: headline(update.line), state: catchUpAnswerState(update.line, false), at: update.at });
     }
   }
-  // An answer that only asked is worded as its ask: one line.
-  const once = lines.filter((line, index) => line.text && lines.findIndex((other) => other.text === line.text) === index);
+  // What it reported mid-turn counts too, when it names a result: a long turn
+  // may finish several things before its one answer.
+  for (const update of pane.highlights ?? []) {
+    if (update.kind !== "update" || !within(update.at)) continue;
+    const state = catchUpAnswerState(update.text, false);
+    if (state !== "answered" && !catchUpRoutine(update.text)) lines.push({ text: headline(update.text), state, at: update.at });
+  }
+  // An answer that only asked is worded as its ask, and a turn's last message
+  // is also its answer: one line each.
+  const once: CatchUpAwayLine[] = [];
+  for (const line of lines) {
+    const key = questionKey(line.text);
+    if (key && !catchUpIsFiller(line.text) && !once.some((other) => questionKey(other.text) === key)) once.push(line);
+  }
   if (!once.length) return null;
   once.sort((a, b) => RANK[a.state] - RANK[b.state] || b.at - a.at);
   return { span: awaySpan(until - since), lines: once.slice(0, CATCH_UP_AWAY_LINES) };

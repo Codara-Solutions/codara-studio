@@ -2112,8 +2112,9 @@ name).
 
 **Studio Next, 13 Dec 2026**
 
-Catch-up opens a brief for the focused session under Explorer. Your move
-and a pinned action come first. The most recent request and progress follow,
+Catch-up opens a brief for the focused session under Explorer. Where the
+session stands comes first (27 Dec 2026, "Status first" below), with Your
+move right under its name. The most recent request and progress follow,
 with the newer section first. Expand either heading for earlier entries.
 Checks from a structured report travel with that report. Counts show what
 arrived between visits. Press a line to find its source in Chat or Terminal.
@@ -2147,6 +2148,33 @@ Turn the panel off under Settings, Sessions to stop recording.
 
 **Rules:**
 
+- Status first (27 Dec 2026: the panel said what was said, "Resuming." under
+  "resume!", not where things stood). On top, the session's name and state
+  (Working, Needs you, Done, Answered, Failed, Asleep; the age ticks), then
+  Your move, then up to three rows (`catch-up-status.ts`). **Now**, only while
+  it works: the newer of its rail note from this stretch of work and the task
+  its own list has in progress, else its live step. **Needs you**: what a
+  blocked note says, or "Nothing right now", and that only where Studio sees
+  the agent's state and has an answer or a running turn to go by. **Left**: the
+  open tasks of its own list (`src/main/pane-plan.ts` reads Claude Code's,
+  Codex's and Grok's from the transcript), else its note's "left:" part, else
+  a Left or Pendiente heading in its last report. A note, list or report from
+  before the user's latest task does not count. With no source the row is
+  absent: nothing is guessed.
+- The name is the user's rename, else the tab's or the program's title, else
+  the newest request that names a task, else the agent. A request that only
+  says go on ("resume!", "sigue") opens no entry of its own in the brief: what
+  follows belongs to the request before it.
+- Filler (`src/shared/catch-up-filler.ts`, English and Spanish) is never a
+  headline: the last useful update stays until a better one comes. A sentence
+  is filler only when all of it is, so "Yes." and "It failed." always show.
+- Pull requests of the session share one row, each with its state from the
+  watcher the rail uses (`pullRequestWatchStore.ts`), whatever workspace it
+  watches it for. One it saw merged is remembered after its worktree goes. A
+  state it does not know is not shown, and the panel asks GitHub nothing.
+- Up to three images of a turn show as previews, then "+N"; they open the
+  Results drawer. They are read through `resultFile`, which only reads the
+  session's own local files. Reports are still read on a press only.
 - Turn details uses the agent's final report and the user's prompts (`src/shared/catch-up.ts`,
   `src/shared/catch-up-asked.ts`, `catch-up-thread.ts` in the panel's folder).
   The parser reads bold headings Changed, Verified, Still running and Need
@@ -2208,13 +2236,15 @@ Turn the panel off under Settings, Sessions to stop recording.
   waiting:") is cut; a "Still waiting" line that repeats open asks adds no
   card; a line under Need from you that says nothing is needed is no ask; a
   message that says nothing came of the turn is no result.
-- In Turn details, when the user returns to the tab after more than 10
+- In the brief and in Turn details, when the user returns to the tab after more than 10
   minutes out of focus (another pane in front, or the window without focus),
-  a box at the top says "While you were away · 14 min" with at most three
+  a box says "While you were away · 14 min" with at most five
   lines: the headlines the thread and the cards already show (an ask's
-  question, an answer's or an update's first sentence), each with its
-  state dot, an ask first, then a failure, then the newest. Only what came
-  while he was away; nothing when nothing came. It stays for that visit.
+  question, an answer's or an update's first sentence) and results the agent
+  named mid-turn, each with its mark (✓, ! or ?), an ask first, then a
+  failure, then the newest. Only what came while he was away; nothing when
+  nothing came. It is open by itself, and once closed it stays closed for
+  that absence.
 - New since you looked: one line, "New since you looked", before the first
   answer or update that came after he last had this tab in front
   (inside an older answer when only its updates are new). His own
@@ -2233,7 +2263,8 @@ Turn the panel off under Settings, Sessions to stop recording.
   never triggers a jump.
 - The bottom line: what still runs in this tab, the agent's live line with
   how long it has worked, else the one thing its last report says still
-  runs, else "N things running in this tab", else "Nothing running".
+  runs, else "N things running in this tab", else "Nothing running". Left out while
+  the brief's own rows already say it.
 - A thread stays still while the pointer or keyboard is in it. Switching
   sessions changes the panel immediately, even during a selection. One agent's
   live line changes at most once a minute (`throttleCatchUpLive`); a prompt

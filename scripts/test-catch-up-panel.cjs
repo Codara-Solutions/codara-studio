@@ -125,6 +125,15 @@ function fakeSpark() {
       changeBoard: async (id, change) => { window.__saved = [id, change]; },
       onChanged: fn => { window.__boardChanged = fn; return () => { window.__boardChanged = null; }; },
     },
+    // What the pull request watcher last said about each workspace's branch.
+    pullRequestWatch: {
+      list: async () => window.__watched ?? [],
+      onChanged: fn => { window.__watch = entry => fn({ workspaceId: entry.workspaceId, entry }); },
+    },
+    workspaceStatus: {
+      agentNotes: async () => window.__notes ?? {},
+      onAgentNoteChanged: fn => { window.__note = (key, entry) => fn({ key, note: entry && { key, workspaceId: "ws-1", entry } }); },
+    },
     clipboard: { writeText: async (literal) => { window.__copied = literal; } },
     catchUp: {
       noteGotIt: async (workspace, notes) => {
@@ -521,7 +530,9 @@ test("a repeat request awaiting an answer never inherits the previous answer or 
   const pairs = page.locator(".catch-up__pair");
   await pairs.nth(1).waitFor({ timeout: 5000 });
   assert.doesNotMatch(await pairs.first().innerText(), /passed|#42/);
-  assert.match(await pairs.nth(1).innerText(), /passed[\s\S]*#42/);
+  assert.match(await pairs.nth(1).innerText(), /passed/);
+  // The session's pull requests have their own row, with no state Studio does not know.
+  assert.deepEqual(await page.locator(".catch-up__prs button").allTextContents(), ["#42"]);
   await page.close();
 });
 
@@ -579,9 +590,9 @@ test("Results compares local images, copies the checked path and follows the ori
     window.addEventListener("spark:open-file", event => { window.__file = event.detail.path; });
   });
   await page.getByText("Codex · Local · Release · topic").waitFor();
-  await page.locator(".catch-up__missed summary").click();
-  await page.locator(".catch-up__missed p").first().waitFor();
-  assert.deepEqual(await page.evaluate(() => window.__requests), []);
+  // It is open by itself. Only the previews were read, never the report.
+  assert.equal(await page.getByTestId("catch-up-away").evaluate(node => node.open), true);
+  assert.deepEqual(await page.evaluate(() => window.__requests.filter(row => row[2] === "missing.md")), []);
   await page.getByRole("button", { name: /1 image · 1 report/ }).click();
   const drawer = page.getByRole("dialog", { name: "Results" });
   await drawer.getByText("Unavailable paths · 1").waitFor();
@@ -714,6 +725,10 @@ test("nothing needs him: the calm card, and the header alone with no agent tab y
   await page.locator('[data-testid="catch-up-calm"]', { hasText: "Nothing needs you in this tab." }).waitFor({ timeout: 5_000 });
   await page.evaluate(() => window.__focus("pane-editor"));
   await page.getByText("Nothing new").waitFor({ timeout: 5_000 });
+  // An agent just resumed, with no history read yet, is named with its state.
+  await page.evaluate(entry => { window.__push([]); window.__focus("pane-a"); window.__setLines([entry]); }, named("working"));
+  await page.locator(".catch-up__title", { hasText: "New Chat for Codara Studio" }).waitFor({ timeout: 5_000 });
+  assert.equal(await page.getByText("Nothing right now").count(), 0);
   await page.close();
   const none = await browser.newPage();
   await none.addInitScript(fakeSpark);
@@ -733,7 +748,7 @@ test("back after 25 minutes: While you were away, then New since you looked befo
     "No, it is shared.",
     "It's live and healthy: three checks pass.",
   ]);
-  assert.deepEqual(await summary.locator(".catch-up__dot").evaluateAll((dots) => dots.map((dot) => dot.className.replace("catch-up__dot ", ""))), ["is-asked", "is-answered", "is-done"]);
+  assert.deepEqual(await summary.getByRole("img").evaluateAll((marks) => marks.map((mark) => mark.getAttribute("aria-label"))), ["Asked you", "Answered", "Done"]);
   // Inside the release answer, before its + New line: the answer itself is older.
   const since = page.locator('[data-testid="catch-up-since"]');
   assert.equal(await since.count(), 1);
@@ -813,6 +828,99 @@ test("a link in an answer opens and does not scroll the terminal", async (browse
   await page.getByRole("menuitem", { name: "Open in Codara browser" }).waitFor({ timeout: 5000 });
   await page.keyboard.press("Escape");
   assert.deepEqual(await page.evaluate(() => window.__reveals), []);
+  await page.close();
+});
+
+const named = (state, extra = {}) => ({ ...line("a", state, null, now - 4 * MIN), fromNote: false, task: "New Chat for Codara Studio", taskSource: "program", ...extra });
+const waiting = (prompt, at) => ({ key: "ask@w" + at, text: prompt, headline: prompt, at, lastAt: at, prompts: 1, state: "waiting" });
+const RESUMED = {
+  ...pane("a", [exchange("ask@1", "Finish the New Chat screen.", "New Chat finished.", now - 180 * MIN), waiting("resume!", now - 5 * MIN)]),
+  runtime: "claude",
+  highlights: [
+    { kind: "request", text: "Finish the New Chat screen.", at: now - 180 * MIN },
+    { kind: "update", text: "New Chat finished.", at: now - 179 * MIN },
+    { kind: "request", text: "resume!", at: now - 5 * MIN },
+    { kind: "update", text: "Resuming.", at: now - 4 * MIN },
+  ],
+  plan: { at: now - 3 * MIN, items: [
+    { text: "Rerun tests", active: "Rerunning 2 tests that failed", state: "active" },
+    ...["Full test suite", "Open the PR", "Clean up", "Write notes"].map(text => ({ text, state: "open" })),
+  ] },
+};
+const SEEN_A = { [JSON.stringify(["ws-1", "claude", "session-a"])]: now - 219 * MIN };
+
+test("status first: the session's name, what it does, that nothing needs him and what is left", async (browser, directory) => {
+  const page = await openPage(browser, directory, [RESUMED]);
+  page.setDefaultTimeout(5000);
+  await page.evaluate(entry => window.__setLines([entry]), named("working"));
+  const rows = page.getByTestId("catch-up-rows");
+  await rows.getByText("Rerunning 2 tests that failed").waitFor();
+  assert.deepEqual(await rows.locator("dt").allTextContents(), ["Now", "Needs you", "Left"]);
+  assert.deepEqual(await rows.locator("dd").allTextContents(), ["Rerunning 2 tests that failed", "Nothing right now", "Full test suite · Open the PR · Clean up · +1 more"]);
+  assert.equal(await page.locator(".catch-up__title h2").textContent(), "New Chat for Codara Studio");
+  assert.match(await page.getByTestId("catch-up-status").textContent(), /^Working · 4m$/);
+  // "resume!" and "Resuming." are nowhere: the last useful update stays.
+  const brief = page.getByTestId("catch-up-brief");
+  assert.equal(await brief.locator(".catch-up__pair").count(), 1);
+  assert.doesNotMatch(await page.getByTestId("catch-up-panel").innerText(), /resum/i);
+  assert.match(await brief.innerText(), /New Chat finished\./);
+  // An ask goes over the rows, and nothing says that nothing is needed.
+  await page.evaluate(([panes, entry]) => { window.__push(panes); window.__setLines([entry]); }, [[{ ...RESUMED, questions: [ASK] }], named("needs-you", { fromOpenQuestion: true })]);
+  await page.getByTestId("catch-up-move").waitFor();
+  assert.equal(await page.getByTestId("catch-up-status").textContent(), "Needs you");
+  assert.equal(await page.getByText("Nothing right now").count(), 0);
+  assert.ok(await page.getByTestId("catch-up-move").evaluate(node => node.getBoundingClientRect().top < document.querySelector(".catch-up__rows").getBoundingClientRect().top));
+  await page.close();
+});
+
+test("While you were away opens by itself and stays closed for that absence", async (browser, directory) => {
+  const page = await openPage(browser, directory, [RESUMED, { ...pane("b", B), runtime: "claude" }], SEEN_A);
+  page.setDefaultTimeout(5000);
+  const away = page.getByTestId("catch-up-away");
+  await away.getByText("New Chat finished.").waitFor();
+  assert.equal(await away.getByRole("img").getAttribute("aria-label"), "Done");
+  await away.locator("summary").press("Enter");
+  assert.equal(await away.evaluate(node => node.open), false);
+  await page.getByRole("button", { name: "Turn details" }).click();
+  assert.equal(await away.evaluate(node => node.open), false, "the same absence in the thread view");
+  await page.getByRole("button", { name: "Back to brief" }).click();
+  await page.evaluate(panes => window.__push(panes), [{ ...RESUMED, updatedAt: 1 }]);
+  await page.waitForTimeout(100);
+  assert.equal(await away.evaluate(node => node.open), false);
+  await page.close();
+});
+
+test("pull requests show the state the watcher knows, a merge outlives its worktree, images show as previews", async (browser, directory) => {
+  const link = n => ({ kind: "pull-request", text: `https://github.com/Test/example/pull/${n}` });
+  const images = ["a.png", "b.png", "c.png", "d.png", "e.png"].map(text => ({ kind: "image", text }));
+  const page = await openPage(browser, directory, []);
+  page.setDefaultTimeout(5000);
+  await page.evaluate(() => {
+    window.__read = [];
+    window.spark.catchUp.resultFile = async (id, cwd, name, preview) => {
+      window.__read.push([name, preview]);
+      return { path: "/tmp/" + name, image: document.createElement("canvas").toDataURL() };
+    };
+  });
+  await page.evaluate(panes => window.__push(panes), [{ ...RESUMED, results: [{ index: 0, requestAt: now - 180 * MIN, at: now - 179 * MIN, request: "Finish", items: [1, 2, 3, 4].map(link).concat(images) }] }]);
+  const row = page.locator(".catch-up__prs button");
+  await row.first().waitFor();
+  assert.deepEqual(await row.allTextContents(), ["#4", "#3", "#2", "#1"], "unknown: no state");
+  const watch = (n, phase, checks) => ({ workspaceId: "w" + n, watching: true, repository: "test/example",
+    pullRequest: { number: n, url: `https://github.com/test/example/pull/${n}`, phase, checks, failed: [], title: "x" } });
+  await page.evaluate(list => list.forEach(entry => window.__watch(entry)), [watch(1, "merged", "passing"), watch(2, "open", "failing"), watch(3, "draft", "pending")]);
+  await page.getByRole("button", { name: "Pull request #1, merged" }).waitFor();
+  assert.deepEqual(await row.allTextContents(), ["#4", "#3Draft", "#2Checks failing", "#1Merged"]);
+  await page.evaluate(() => { const spark = window.__watch; spark({ workspaceId: "w1", watching: false }); spark({ workspaceId: "w3", watching: false }); });
+  await page.waitForFunction(() => !document.body.innerText.includes("Draft"));
+  assert.deepEqual(await row.allTextContents(), ["#4", "#3", "#2Checks failing", "#1Merged"]);
+  const previews = page.getByRole("button", { name: "5 images" });
+  await previews.locator("img").nth(2).waitFor();
+  assert.equal(await previews.locator("img").count(), 3);
+  assert.equal(await previews.innerText(), "+2");
+  assert.deepEqual(await page.evaluate(() => window.__read), [["a.png", true], ["b.png", true], ["c.png", true]]);
+  await previews.press("Enter");
+  await page.getByRole("dialog", { name: "Results" }).waitFor();
   await page.close();
 });
 

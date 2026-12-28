@@ -58,6 +58,136 @@
   margin-top: 10px;
 }
 
+/* Where it stands: its name and state, then what it does, needs and has left. */
+.catch-up__title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.catch-up__title h2 {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.catch-up__status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-dim);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.catch-up__status.is-asked { color: var(--warn); font-weight: 600; }
+.catch-up__status.is-failed { color: var(--danger); }
+
+.catch-up__rows {
+  margin-bottom: 0;
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.catch-up__rows > div {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  padding: 2px 0;
+}
+
+.catch-up__rows dt { color: var(--muted); }
+.catch-up__rows dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* A step changes while the agent works: one line, so nothing below it moves. */
+.catch-up__rows .is-step dd { display: block; white-space: nowrap; text-overflow: ellipsis; }
+.catch-up__rows .is-quiet dd { color: var(--ink-dim); }
+.catch-up__rows .is-needed :is(dt, dd) { color: var(--warn); font-weight: 600; }
+
+.catch-up__prs {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  font-size: 11.5px;
+}
+
+.catch-up__prs > div { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.catch-up__prs h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 22px;
+}
+
+.catch-up__prs button {
+  display: inline-flex;
+  gap: 5px;
+  padding: 3px 7px;
+  border: none;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--ink) 6%, transparent);
+  color: var(--ink);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.catch-up__prs button:hover { background: color-mix(in oklab, var(--ink) 11%, transparent); }
+.catch-up__prs button span { color: var(--ink-dim); }
+.catch-up__prs button .is-merged { color: var(--ok); }
+.catch-up__prs button .is-failing { color: var(--danger); }
+
+.catch-up__previews {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-dim);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* The box is there before its picture, so nothing moves when it comes. */
+.catch-up__preview {
+  flex: 0 1 64px;
+  height: 42px;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  background: color-mix(in oklab, var(--ink) 5%, transparent);
+  overflow: hidden;
+}
+
+.catch-up__preview img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.catch-up__previews:hover .catch-up__preview { border-color: var(--rule-strong); }
+.catch-up__preview-rest { flex: none; }
+
+.catch-up :is(.catch-up__prs button, .catch-up__previews, .catch-up__away-title):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .catch-up__identity, .catch-up__results, .catch-up__missed {
   color: var(--ink-dim);
   font-size: 11.5px;
@@ -88,7 +218,6 @@
 }
 
 .catch-up__missed summary { cursor: pointer; color: var(--accent-text); }
-.catch-up__missed p { margin: 3px 0; }
 
 .catch-up__overview .catch-up__session {
   display: grid;
@@ -450,6 +579,7 @@
 }
 
 .catch-up__pair { display: flow-root; }
+.catch-up__pair:first-child { padding-inline: 0; }
 .catch-up__when {
   float: right;
   position: relative;
@@ -749,26 +879,32 @@
   box-shadow: var(--focus-ring);
 }
 
-/* While you were away: up to three headlines, each with its state dot. */
+/* While you were away: up to five results, each with its mark. */
 .catch-up__away {
   flex: none;
-  margin: 8px 10px 0;
   padding: 7px 10px;
   border-radius: 8px;
   background: color-mix(in oklab, var(--ink) 5%, var(--panel));
 }
 
+/* Over the thread, it leaves the thread most of the room. */
+.catch-up__body > .catch-up__away {
+  max-height: 45%;
+  margin: 8px 10px 0;
+  overflow: auto;
+}
+
 .catch-up__away-title {
-  margin: 0 0 3px;
-  color: var(--muted);
-  font-size: 10.5px;
+  border-radius: 4px;
+  color: var(--ink-dim);
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  line-height: 18px;
+  cursor: pointer;
 }
 
 .catch-up__away ul {
-  margin: 0;
+  margin: 4px 0 0;
   padding: 0;
   list-style: none;
 }
@@ -779,7 +915,7 @@
   gap: 7px;
   color: var(--ink);
   font-size: 12px;
-  line-height: 17px;
+  line-height: 18px;
 }
 
 .catch-up__away-line > span:last-child {
@@ -789,9 +925,18 @@
   overflow: hidden;
 }
 
-.catch-up__away-line .catch-up__dot {
-  transform: translateY(-1px);
+.catch-up__mark {
+  flex: none;
+  width: 11px;
+  color: var(--ok);
+  font-weight: 700;
+  text-align: center;
 }
+
+.catch-up__mark::before { content: attr(data-mark); }
+.catch-up__mark.is-asked { color: var(--warn); }
+.catch-up__mark.is-failed { color: var(--danger); }
+.catch-up__mark.is-working { color: var(--accent); }
 
 /* New since you looked: a rule with its words in the middle. */
 .catch-up__since {

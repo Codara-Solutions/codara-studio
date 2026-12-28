@@ -288,7 +288,7 @@ test("an agent in a terminal keeps its controls clear of its text and shares its
     await input.pressSequentially("Check project order.");
     await input.press("Enter");
     await expect.poll(() => readFile(join(home, "heard.log"), "utf8").catch(() => "")).toBe("Check project order.\n");
-    await expect(page.getByTestId("catch-up-running").locator(".is-working")).toBeVisible();
+    await expect(page.getByTestId("catch-up-status").locator(".is-working")).toBeVisible();
     const paneId = (await page.locator("[data-terminal-pane-id]:visible").first().getAttribute("data-terminal-pane-id"))!;
     const latest = () => page.evaluate(async (id) => (await window.spark.agentSession.latestStart(id))?.sessionId, paneId);
     const hooks = join(home, "hooks");
@@ -312,7 +312,7 @@ test("an agent in a terminal keeps its controls clear of its text and shares its
     const panel = page.getByTestId("catch-up-panel");
     await expect(panel).toContainText("Check the thread", { timeout: 15_000 });
     const brief = panel.getByTestId("catch-up-brief");
-    await expect(brief).toContainText("Check project order.");
+    await expect(panel).toContainText("Check project order.");
     await expect(brief).toContainText("Both checks passed.");
     await brief.getByText("Both checks passed.", { exact: true }).click();
     await expect(page.locator(".terminal-reveal-flash")).toHaveCount(1);
