@@ -859,8 +859,8 @@ limits, the worker's scan), `test-usage-day-view` (what the page says about
 that day), `test-limit-history` (the limit recorder: what it keeps, for how
 long, a damaged file), `tests/e2e/usage-day.spec.ts` (Today, picking a day and
 the + menu in the built app, a plan without a 5-hour limit),
-`test-home-data` (the home page's saved layouts, its weather and service status
-readers without a network, the library of widgets agents make, and the recorded
+`test-home-data` (the home page's saved layouts, where a dragged card
+goes, its service status reader without a network, the library of widgets agents make, and the recorded
 week of limits), `test-home-page`
 (chart columns, light panels, what the composer remembers of each agent, how a past
 session opens again, which widgets can be added),

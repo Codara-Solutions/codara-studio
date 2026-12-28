@@ -378,6 +378,11 @@ export class AgentSessions {
   noteTurnStart(paneId: string, at: number, source: "input" | "prompt", studio = false): void {
     for (const record of this.forPane(paneId)) {
       if (record.closedAt !== null || at <= record.promptAt) continue;
+      // Claude and Codex report their session once the startup questions (trust
+      // this folder, trust these hooks) are answered. Until then a submit is
+      // that answer, and the brief is still to come.
+      if (source === "input" && !record.nativeSessionId && record.turnEndedAt === null &&
+          (record.runtime === "claude" || record.runtime === "codex")) continue;
       // Stopping a turn silently produces no end event. A new submit
       // still supersedes it, whereas a prompt hook can be the first turn,
       // unless it reports Studio's own notice, which is never the first.

@@ -1,7 +1,7 @@
 import type { ChatVisualFrame } from "./chat-visual-frames";
 import type { VisualTheme } from "./chat-html";
 import type { CustomWidget } from "./home-custom";
-import type { HomeLimitProvider, HomePlace, HomeStatusService } from "./home-layout";
+import type { HomeLimitProvider, HomeStatusService } from "./home-layout";
 
 // What main sends the home page's widgets.
 
@@ -21,36 +21,6 @@ export interface LimitWeek {
   series: LimitWeekSeries[];
 }
 
-export type HomeAnswer<T> = { ok: true; value: T; at: number } | { ok: false; error: string };
-
-export type WeatherLook = "clear" | "partly" | "cloudy" | "fog" | "rain" | "snow" | "storm";
-
-export interface WeatherHour {
-  /** Local time there, "14:00". */
-  time: string;
-  temperature: number;
-  look: WeatherLook;
-  night: boolean;
-}
-
-export interface Weather {
-  temperature: number;
-  feels: number;
-  high: number;
-  low: number;
-  look: WeatherLook;
-  words: string;
-  night: boolean;
-  unit: "celsius" | "fahrenheit";
-  hours: WeatherHour[];
-}
-
-export interface WeatherRequest {
-  latitude: number;
-  longitude: number;
-  unit: "celsius" | "fahrenheit";
-}
-
 export type ServicePart = "up" | "slow" | "down" | "maintenance";
 
 export interface ServiceStatus {
@@ -64,8 +34,6 @@ export interface ServiceStatus {
 
 export interface HomeApi {
   limits(): Promise<LimitWeek>;
-  places(query: string): Promise<HomeAnswer<HomePlace[]>>;
-  weather(request: WeatherRequest): Promise<HomeAnswer<Weather>>;
   status(services: HomeStatusService[]): Promise<ServiceStatus[]>;
   /** Every widget agents made, by name. */
   library(): Promise<CustomWidget[]>;

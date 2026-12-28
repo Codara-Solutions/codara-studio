@@ -4,7 +4,6 @@ const icons = {
   limits: "M3 12.5a6 6 0 1 1 10 0M8 9.5l2.6-3",
   activity: "M2.5 4h11v9.5h-11zM2.5 7h11M5.5 2v3m5-3v3",
   usage: "M2.5 2.5v11h11M5.5 11V8m3 3V5m3 6V6.5",
-  weather: "M5 12.5a2.7 2.7 0 0 1-.3-5.4 3.8 3.8 0 0 1 7.3.9 2.3 2.3 0 0 1-.3 4.5z",
   status: "M1.5 8h3l2-4.5 3 9 2-4.5h3",
   sessions: "M8 4.5V8l2.3 1.5M2.6 6A5.8 5.8 0 1 1 2.3 9M2.3 3v3h3",
   agents: "M3 5.5h10v7H3zM8 5.5V3M6 8.5v1m4-1v1",

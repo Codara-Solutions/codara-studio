@@ -826,13 +826,23 @@ function tempDir() {
   changes.noteTurnEnd({ paneId: turn.paneId, at: T0 + 3_200, failed: false, message: "read the notice" });
   assert.equal(changes.view(turn).finalMessage, "current", "a Studio notice keeps the settled answer");
   assert.equal(control("close", turn, "finished", idle), null, "and the session stays its starter's to close");
-  const stopped = record({ id: "as-stopped", paneId: "stopped" });
+  for (const runtime of ["claude", "codex"]) {
+    const asked = record({ id: `as-asked-${runtime}`, paneId: `asked-${runtime}`, runtime });
+    state = live({ runtime });
+    await changes.add(asked);
+    changes.noteTurnStart(asked.paneId, T0 + 100, "input");
+    changes.noteTurnEnd({ paneId: asked.paneId, at: T0 + 300, failed: false, message: "11:42" });
+    assert.equal(changes.view(asked).finalMessage, "11:42", "answering a startup question is not a new task");
+    assert.equal(control("close", asked, "finished", { ...idle, runtime }), null, "and the starter can still close the tab");
+  }
+  state = live();
+  const stopped = record({ id: "as-stopped", paneId: "stopped", nativeSessionId: "native-stopped" });
   await changes.add(stopped);
   changes.noteTurnStart(stopped.paneId, T0 + 100, "input");
   changes.noteTurnEnd({ paneId: stopped.paneId, at: T0 + 300, failed: false, message: "private" });
   assert.equal(stopped.finalMessage, null, "an independent submit after a silent stop has no delegated answer");
   for (const source of ["input", "prompt"]) {
-    const noticed = record({ id: `as-noticed-${source}`, paneId: `noticed-${source}` });
+    const noticed = record({ id: `as-noticed-${source}`, paneId: `noticed-${source}`, nativeSessionId: `native-${source}` });
     await changes.add(noticed);
     changes.noteTurnStart(noticed.paneId, T0 + 100, source, true);
     changes.noteTurnEnd({ paneId: noticed.paneId, at: T0 + 300, failed: false, message: "read the notice" });

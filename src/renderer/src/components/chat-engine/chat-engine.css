@@ -420,6 +420,14 @@ button.ce-row:not(:disabled):hover { color: var(--ink); }
 .ce-model-menu .ce-menu-list button > svg { margin: 0; }
 .ce-menu-list button > .ce-mark { flex: none; }
 .ce-menu-list button > .ce-model-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ce-model-menu:has(.ce-agent-rail) { width: min(560px, calc(100vw - 16px)); }
+.ce-model-menu:has(.ce-agent-rail) .ce-model-columns { min-height: 280px; }
+.ce-agent-rail { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 4px; border-right: 1px solid var(--rule-soft); background: var(--hover); overflow: auto; }
+.ce-menu .ce-agent-rail button { position: relative; display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 8px; }
+.ce-menu .ce-agent-rail button:hover { background: var(--hover-strong); }
+.ce-menu .ce-agent-rail [aria-checked=true] { background: var(--hover-strong); }
+.ce-agent-rail [aria-checked=true]::after { content: ""; position: absolute; right: -4px; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; background: var(--accent); }
+.ce-menu .ce-model-default { flex: 1; color: var(--ink-dim); }
 .ce-effort { flex: 0 0 170px; min-width: 0; overflow: auto; padding: 6px 8px; border-left: 1px solid var(--rule-soft); background: var(--hover); }
 .ce-effort h4 { display: flex; justify-content: space-between; gap: 8px; box-sizing: border-box; align-items: center; height: 40px; margin: -6px -8px 6px; padding: 0 16px; border-bottom: 1px solid var(--rule-soft); font-size: 13px; line-height: 21px; font-weight: 400; color: var(--ink-dim); }
 .ce-effort h4 > span + span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -432,6 +440,8 @@ button.ce-row:not(:disabled):hover { color: var(--ink); }
 .ce-menu .ce-speed [aria-checked=true] { background: var(--hover-strong); color: var(--ink); }
 @container (max-width: 420px) {
   .ce-model-columns { flex-direction: column; overflow: auto; }
+  .ce-agent-rail { flex-direction: row; border: 0; border-bottom: 1px solid var(--rule-soft); }
+  .ce-agent-rail [aria-checked=true]::after { inset: auto 9px -4px; width: auto; height: 3px; }
   .ce-model-list { flex: none; }
   .ce-effort { flex: none; border: 0; border-top: 1px solid var(--rule-soft); }
 }

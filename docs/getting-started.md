@@ -115,16 +115,14 @@ you start there takes the tab's place.
   the way you last used it; each row also has **Chat** and **Terminal**.
 - In an SSH workspace agents open in Terminal, so there is no message box.
 
-Below are widgets: the limits of each connected account with the past week,
-your activity, tokens and cost, the weather, and whether Claude, OpenAI and
-GitHub are up. **Edit widgets** adds, removes, resizes and moves them. Drag a
-widget by its header, or focus the header and use the arrow keys. **Reset**
-brings the first set back.
+Below are widgets: your activity, the limits of each connected account with the
+past week, tokens and cost. **Edit widgets** adds more, and removes, resizes and
+moves them. Drag a widget to where the outline shows, or focus its header and
+use the arrow keys. **Default** makes this page the one every workspace you have
+not changed shows, or goes back to a default.
 
-The weather asks open-meteo.com for the city you typed, and nothing before you
-choose one. Studio never looks up where you are. The status widget reads the
-public status pages of the services you keep selected. Both are read while the
-page is visible.
+The status widget reads the public status pages of the services you keep
+selected, while the page is visible.
 
 ### Catch up on a session
 

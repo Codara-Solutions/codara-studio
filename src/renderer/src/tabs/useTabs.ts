@@ -60,6 +60,7 @@ import { engineChatLaunch, leafInChat, savedAgentPermission, savedEngineChat, sh
 import { closeEngineChat } from "../lib/engineChatPanes";
 import type { ChatSettings } from "@shared/chat-engine";
 import type { ComposerDraft } from "../components/chat-engine/composerDraft";
+import { chosenAgent } from "../components/chat-engine/agentMemory";
 import { keepFirstMessage } from "../components/chat-engine/firstMessage";
 import { openEditor, type OpenEditorOptions } from "./openEditor";
 import { moveTabInList } from "./tabReorder";
@@ -2554,6 +2555,10 @@ export function useTabs(
         root.worker.nativeGrokProfileId = options.nativeGrokProfileId;
       }
       const launched = options?.view === "chat" ? engineChatLaunch(root) : root;
+      if (launched.engineChat && !launched.engineChat.nativeSessionId && !launched.engineChat.settings && !launched.engineChat.asksFirst) {
+        const chosen = chosenAgent().settings[launched.engineChat.runtime];
+        if (chosen && Object.keys(chosen).length) launched.engineChat = { ...launched.engineChat, settings: chosen };
+      }
       if (options?.chatStart && launched.engineChat) {
         launched.engineChat = { ...launched.engineChat, settings: options.chatStart.settings };
         keepFirstMessage(paneId, options.chatStart.message);

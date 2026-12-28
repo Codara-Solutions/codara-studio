@@ -70,6 +70,8 @@ export default function HomeComposer({ agents, cwd, draftKey, place, onSend, onT
     setChosen(chosenAgent());
   };
 
+  const choice = { agents: agents.map(([id]) => id), choose: (id: ChatEngineRuntime) => change(id, chosen.settings[id] ?? {}) };
+
   useEffect(() => {
     const focused = document.activeElement;
     if (!focused || focused === document.body || !focused.matches("input, textarea, [contenteditable=true]")) composer.current?.focus();
@@ -90,7 +92,7 @@ export default function HomeComposer({ agents, cwd, draftKey, place, onSend, onT
     }}>
     <Composer ref={composer} draftKey={draftKey} cwd={cwd} label={AGENT_CLI_LABELS[agent]} runtime={agent} history={nobody}
       snapshot={snapshot} settings={settings} place={place} working={false} stopping={false} compacting={false} visible
-      agentPicker={<AgentPicker agents={agents} agent={agent} choose={(id) => change(id, chosen.settings[id] ?? {})} />}
+      agentChoice={choice}
       submit={(message) => {
         change(agent, settings);
         onSend(entry, settings, message);

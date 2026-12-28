@@ -32,3 +32,11 @@ export const PI_PERMISSION_MODES: ChatPermissionMode[] = [
   { id: "edits", label: "Accept edits", description: "Pi edits files freely and asks before anything else that changes something." },
   { id: "ask", label: "Ask", description: "Pi asks before it runs commands or edits files." },
 ];
+
+/** Claude calls its first model "Default (recommended)" and names a family without its version; the description has both. */
+export function claudeModelLabel(label: string, description = ""): string {
+  const current = /\(currently ([^)]+)\)/.exec(description)?.[1];
+  if (current && /^default\b/i.test(label)) return current;
+  const version = /^([A-Z][a-z]+) [\d.]+(?= ·)/.exec(description);
+  return version?.[1] === label ? version[0] : label;
+}

@@ -3,7 +3,7 @@ import {
   type ChatSnapshot,
 } from "@shared/chat-engine";
 import {
-  CLAUDE_PERMISSION_MODES, CODEX_PERMISSION_MODES, GROK_PERMISSION_MODES, PI_PERMISSION_MODES,
+  CLAUDE_PERMISSION_MODES, CODEX_PERMISSION_MODES, GROK_PERMISSION_MODES, PI_PERMISSION_MODES, claudeModelLabel,
 } from "@shared/chat-permission-modes";
 
 // What each agent offered the last time it ran in Chat, so Home can show its
@@ -50,7 +50,8 @@ export function rememberAgent({ runtime, cwd, models, capabilities, commands }: 
 function recall(runtime: ChatEngineRuntime): AgentMemory | null {
   const saved = read(KEY + runtime) as Partial<AgentMemory> | null;
   if (!saved || !Array.isArray(saved.models) || !Array.isArray(saved.capabilities?.permissionModes)) return null;
-  const models = saved.models.filter((model) => typeof model?.id === "string" && typeof model.label === "string" && Array.isArray(model.efforts));
+  const models = saved.models.filter((model) => typeof model?.id === "string" && typeof model.label === "string" && Array.isArray(model.efforts))
+    .map((model) => (runtime === "claude" ? { ...model, label: claudeModelLabel(model.label, model.description) } : model));
   const commands = (Array.isArray(saved.commands) ? saved.commands : []).filter((command) => typeof command?.name === "string");
   return { cwd: String(saved.cwd), models, commands, capabilities: { ...NO_CHAT_CAPABILITIES, ...saved.capabilities } };
 }
@@ -91,6 +92,15 @@ export function chosenAgent(): Chosen {
     ...(typeof saved?.agent === "string" ? { agent: saved.agent } : {}),
     settings: saved?.settings && typeof saved.settings === "object" ? saved.settings : {},
   };
+}
+
+/** A choice made in a chat is what the next chat of this agent starts with. Plan is for one task. */
+export function rememberChosenSettings(agent: ChatEngineRuntime, next: ChatSettings): void {
+  const { permissionMode, ...rest } = next;
+  const kept = permissionMode && permissionMode !== "plan" ? { ...rest, permissionMode } : rest;
+  if (!Object.keys(kept).length) return;
+  const chosen = chosenAgent();
+  write(CHOSEN, { ...chosen, settings: { ...chosen.settings, [agent]: { ...chosen.settings[agent], ...kept } } } satisfies Chosen);
 }
 
 export function rememberChosenAgent(agent: ChatEngineRuntime, settings: ChatSettings): void {

@@ -1,14 +1,15 @@
 import { useMemo, useRef, useState, type RefObject } from "react";
-import type { ChatCapabilities, ChatModel, ChatSettings, ChatUsage } from "@shared/chat-engine";
+import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
+import type { ChatCapabilities, ChatEngineRuntime, ChatModel, ChatSettings, ChatUsage } from "@shared/chat-engine";
 import AnchoredMenu, { type MenuCloseReason } from "../chat/composer/AnchoredMenu";
 import type { BrandRuntime } from "../BrandMarks";
 import { compactNumber } from "./turns";
 import { AgentMark, Icon } from "./icons";
 import { resetText } from "./rows";
 
-// The model menu (models left, effort right, speed below) follows T3 Code
-// (github.com/pingdotgg/t3code, MIT, (c) T3 Tools Inc.: ModelPickerContent,
-// ModelListRow and ComposerModelEffort).
+// The model menu (agents in a rail before a chat exists, models left, effort right, speed below) follows T3 Code
+// (github.com/pingdotgg/t3code, MIT, (c) T3 Tools Inc.: ModelPickerSidebar,
+// ModelPickerContent, ModelListRow and ComposerModelEffort).
 
 export function currentModel(models: ChatModel[], settings: ChatSettings): ChatModel | undefined {
   return models.find(model => model.id === settings.model) ?? (settings.model ? undefined : models.find(model => model.isDefault) ?? models[0]);
@@ -23,6 +24,18 @@ export function filterModels(models: ChatModel[], query: string): ChatModel[] {
   });
 }
 
+/** One row per model: a default that is also listed under its own name shows once, as the one in use. */
+export function modelRows(models: ChatModel[], current?: ChatModel): ChatModel[] {
+  const usual = models.find(model => model.isDefault);
+  const twin = usual && models.find(model => model !== usual && model.label === usual.label);
+  return twin ? models.filter(model => model !== (current === twin ? usual : twin)) : models;
+}
+
+export interface AgentChoice {
+  agents: readonly ChatEngineRuntime[];
+  choose(agent: ChatEngineRuntime): void;
+}
+
 /** Keeps only the effort and speed the next model can use. */
 export function modelSettings(model: ChatModel, settings: ChatSettings): ChatSettings {
   const next: ChatSettings = { model: model.id };
@@ -33,8 +46,10 @@ export function modelSettings(model: ChatModel, settings: ChatSettings): ChatSet
   return next;
 }
 
-export function ModelPicker({ runtime, models, settings, capabilities, open, setOpen, configure, returnFocus }: {
+export function ModelPicker({ runtime, agents, models, settings, capabilities, open, setOpen, configure, returnFocus }: {
   runtime: BrandRuntime;
+  /** Only before a chat exists: a running one keeps its agent. */
+  agents?: AgentChoice;
   models: ChatModel[];
   settings: ChatSettings;
   capabilities: ChatCapabilities;
@@ -47,9 +62,9 @@ export function ModelPicker({ runtime, models, settings, capabilities, open, set
   const [query, setQuery] = useState("");
   const model = currentModel(models, settings);
   const effort = model?.efforts.find(item => item.id === (settings.effort ?? model.defaultEffort));
-  const shown = useMemo(() => filterModels(models, query), [models, query]);
-  const name = model?.label ?? settings.model ?? "Default model";
-  if (!models.length || !(capabilities.modelChange || capabilities.effortChange || capabilities.fastMode)) {
+  const shown = useMemo(() => filterModels(modelRows(models, model), query), [models, model, query]);
+  const name = model?.label ?? settings.model ?? (agents && runtime in AGENT_CLI_LABELS ? AGENT_CLI_LABELS[runtime as ChatEngineRuntime] : "Default model");
+  if (!agents && (!models.length || !(capabilities.modelChange || capabilities.effortChange || capabilities.fastMode))) {
     return settings.model ? <span className="ce-picker is-static"><AgentMark runtime={runtime} /><span>{name}</span></span> : null;
   }
   const close = (reason?: MenuCloseReason) => {
@@ -65,7 +80,23 @@ export function ModelPicker({ runtime, models, settings, capabilities, open, set
     </button>
     <AnchoredMenu anchorRef={anchor} open={open} onClose={close} className="spark-menu ce-menu ce-model-menu" role="dialog" ariaLabel="Model and effort" placement="above" align="end">
       <div className="ce-model-columns">
-        {capabilities.modelChange && <div className="ce-model-list">
+        {agents && <div className="ce-agent-rail" role="radiogroup" aria-label="Agent" onKeyDown={event => {
+          const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+          if (!step) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const buttons = [...event.currentTarget.querySelectorAll("button")];
+          const next = (agents.agents.indexOf(runtime as ChatEngineRuntime) + step + buttons.length) % buttons.length;
+          agents.choose(agents.agents[next]);
+          buttons[next].focus();
+        }}>
+          {agents.agents.map(id => <button key={id} type="button" role="radio" aria-checked={id === runtime} tabIndex={id === runtime ? 0 : -1}
+            aria-label={AGENT_CLI_LABELS[id]} title={AGENT_CLI_LABELS[id]} onClick={() => {
+              agents.choose(id);
+              setQuery("");
+            }}><AgentMark runtime={id} size={18} /></button>)}
+        </div>}
+        {(capabilities.modelChange || agents) && <div className="ce-model-list">
           <label className="ce-menu-search"><Icon name="search" size={14} />
             <input data-menu-autofocus value={query} placeholder="Search models..." aria-label="Search models" onChange={event => setQuery(event.target.value)}
               onKeyDown={event => {
@@ -81,9 +112,9 @@ export function ModelPicker({ runtime, models, settings, capabilities, open, set
               // A model with levels leaves the menu open to choose one.
               if (item.efforts.length < 2) close();
             }}>
-              <AgentMark runtime={runtime} /><span className="ce-model-name">{item.label}</span>{item.id === model?.id && <Icon name="check" size={14} />}
+              <AgentMark runtime={runtime} /><span className="ce-model-name">{item.label}</span>{item.isDefault && <small className="ce-model-default">Default</small>}{item.id === model?.id && <Icon name="check" size={14} />}
             </button>)}
-            {!shown.length && <p className="ce-quiet">No models found</p>}
+            {!shown.length && <p className="ce-quiet">{models.length ? "No models found" : "Its models show here after its first chat."}</p>}
           </div>
         </div>}
         {capabilities.effortChange && <div className="ce-effort">

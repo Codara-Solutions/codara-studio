@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 
-// The home page without its screen: the saved layout, the weather and status
+// The home page without its screen: the saved layout, the status
 // readers (no network: every answer is made here) and the week of limits.
 
 const assert = require("node:assert/strict");
@@ -23,7 +23,6 @@ const built = esbuild.build({
       export { visualTheme } from "./src/shared/chat-html";
       export * from "./src/main/home/widget-library";
       export * from "./src/main/home/fetch-json";
-      export * from "./src/main/home/weather";
       export * from "./src/main/home/service-status";
       export * from "./src/main/home/limit-week";
     `,
@@ -41,15 +40,16 @@ test("an untouched page is null and follows the connected accounts", () => {
   assert.equal(home.normalizeHomeLayout(undefined), null);
   assert.equal(home.normalizeHomeLayout({ items: "x" }), null);
   assert.deepEqual(home.defaultHomeItems(["openai-codex", "anthropic"]).map((item) => item.id),
-    ["limits-anthropic", "limits-openai-codex", "activity", "usage", "weather", "status"]);
-  assert.deepEqual(home.defaultHomeItems([]).map((item) => item.kind), ["activity", "usage", "weather", "status"]);
+    ["activity", "limits-anthropic", "limits-openai-codex", "usage"]);
+  assert.deepEqual(home.defaultHomeItems([]).map((item) => [item.kind, item.size]), [["activity", "wide"], ["usage", "small"]]);
   // Removing every widget is a choice, not an untouched page.
   assert.deepEqual(home.normalizeHomeLayout({ items: [] }), { version: 1, items: [] });
 });
 
 test("a saved layout keeps order, size and settings and drops what is damaged", () => {
   const saved = home.normalizeHomeLayout({ version: 1, items: [
-    { id: "weather", kind: "weather", size: "wide", settings: { place: { name: " Lyon ", latitude: 45.7, longitude: 4.8 }, unit: "kelvin", key: "secret" } },
+    { id: "weather", kind: "weather", size: "wide", settings: { place: { name: "Lyon", latitude: 45.7, longitude: 4.8 } } },
+    { id: "activity", kind: "activity", size: "wide", settings: { key: "secret" } },
     { id: "status", kind: "status", size: "huge", settings: { services: ["github", "claude", "evil"] } },
     { id: "status", kind: "usage", size: "small" },
     { id: "limits", kind: "limits", size: "small", settings: { provider: "nobody" } },
@@ -57,7 +57,7 @@ test("a saved layout keeps order, size and settings and drops what is damaged", 
     { id: "limits-xai", kind: "limits", size: "small", settings: { provider: "xai" } },
   ] });
   assert.deepEqual(saved.items, [
-    { id: "weather", kind: "weather", size: "wide", settings: { place: { name: "Lyon", latitude: 45.7, longitude: 4.8 } } },
+    { id: "activity", kind: "activity", size: "wide" },
     { id: "status", kind: "status", size: "small", settings: { services: ["claude", "github"] } },
     { id: "limits-xai", kind: "limits", size: "small", settings: { provider: "xai" } },
   ]);
@@ -86,12 +86,36 @@ test("a worktree shows the page of the project it came from", () => {
   assert.equal(home.homePageKey(null), "/");
 });
 
-test("a new page starts with the city chosen last", () => {
-  const weather = (name) => ({ version: 1, items: [{ id: "weather", kind: "weather", size: "small", settings: { place: { name, latitude: 1, longitude: 2 } } }] });
-  const settings = home.homeWeather({ a: weather("Lyon"), b: weather("Oslo"), c: { version: 1, items: [] } });
-  assert.equal(settings.place.name, "Oslo");
-  assert.deepEqual(home.defaultHomeItems([], settings).find((item) => item.kind === "weather").settings, settings);
-  assert.equal(home.homeWeather({}), undefined);
+test("the user's own default is what a page they never changed shows", () => {
+  const own = { version: 1, items: [{ id: "status", kind: "status", size: "wide" }] };
+  assert.deepEqual(home.defaultHomeItems(["anthropic"], own), own.items);
+  const page = home.showCustomWidget({}, "/a", WIDGET, own)["/a"];
+  assert.deepEqual(page.items.map((item) => item.kind), ["status", "custom"]);
+});
+
+test("a dragged card goes to the place nearest to it, whatever the sizes", () => {
+  const grid = { columns: 2, width: 214, gap: 14 };
+  const small = { size: "small", height: 100 };
+  const wide = { size: "wide", height: 60 };
+  assert.deepEqual(home.homeCardSpots([wide, small, small, small, wide], grid),
+    [{ x: 107, y: 30 }, { x: 50, y: 124 }, { x: 164, y: 124 }, { x: 50, y: 238 }, { x: 107, y: 332 }]);
+  const drop = (others, card, x, y, on = grid) => home.homeDropIndex(others, card, on, { x, y });
+  assert.equal(drop([small, small, small], small, 60, 40), 0);
+  assert.equal(drop([small, small, small], small, 150, 40), 1);
+  assert.equal(drop([small, small, small], small, 170, 170), 3);
+  assert.equal(drop([small, small, small], small, 999, 999), 3);
+  assert.equal(drop([wide, small, small], wide, 107, 20), 0);
+  assert.equal(drop([small, small, small], wide, 107, 400), 3);
+  assert.equal(drop([small, small], small, 50, 160, { columns: 1, width: 100, gap: 14 }), 1);
+  // Letting go in the middle of any place gives that place back.
+  for (const card of [small, wide]) {
+    const others = [wide, small, small, wide, small];
+    for (let to = 0; to <= others.length; to += 1) {
+      const at = home.homeCardSpots([...others.slice(0, to), card, ...others.slice(to)], grid)[to];
+      const found = home.homeDropIndex(others, card, grid, at);
+      assert.deepEqual(home.homeCardSpots([...others.slice(0, found), card, ...others.slice(found)], grid)[found], at);
+    }
+  }
 });
 
 const WIDGET = "w-0123456789ab";
@@ -164,75 +188,7 @@ test("moving clamps to the ends and new ids never clash", () => {
   assert.equal(order(home.moveHomeItem(items, "zz", 0)), "abc");
   assert.equal(home.newHomeItemId(items, "a"), "a-2");
   assert.equal(home.newHomeItemId([...items, { id: "a-2" }], "a"), "a-3");
-  assert.equal(home.newHomeItemId(items, "weather"), "weather");
-});
-
-const FORECAST = {
-  current: { time: "2026-12-27T22:30", temperature_2m: 30.8, apparent_temperature: 24, weather_code: 2, is_day: 0 },
-  hourly: {
-    time: Array.from({ length: 48 }, (_, i) => `2026-12-${i < 24 ? 27 : 28}T${String(i % 24).padStart(2, "0")}:00`),
-    temperature_2m: Array.from({ length: 48 }, (_, i) => i), weather_code: Array.from({ length: 48 }, () => 71), is_day: Array.from({ length: 48 }, () => 1),
-  },
-  daily: { temperature_2m_max: [44, 40], temperature_2m_min: [31, 20] },
-};
-
-test("weather is read from the current hour on", () => {
-  const weather = home.parseWeather(FORECAST, "fahrenheit");
-  assert.equal(weather.temperature, 30.8);
-  assert.equal(weather.feels, 24);
-  assert.deepEqual([weather.high, weather.low, weather.look, weather.words, weather.night], [44, 31, "partly", "Partly cloudy", true]);
-  assert.deepEqual(weather.hours[0], { time: "22:00", temperature: 22, look: "snow", night: false });
-  assert.equal(weather.hours[2].time, "00:00");
-  assert.equal(home.parseWeather({}, "celsius"), null);
-  assert.equal(home.parseWeather({ ...FORECAST, daily: {} }, "celsius"), null);
-  for (const [code, look] of [[0, "clear"], [45, "fog"], [61, "rain"], [81, "rain"], [86, "snow"], [96, "storm"], [1234, "cloudy"]]) {
-    assert.equal(home.weatherLook(code).look, look);
-  }
-});
-
-test("cities are told apart and damaged ones left out", () => {
-  assert.deepEqual(home.parsePlaces({ results: [
-    { name: "Springfield", admin1: "Illinois", country: "United States", latitude: 39.8, longitude: -89.6 },
-    { name: "Nowhere", latitude: 900, longitude: 0 }, null,
-    { name: "Monaco", country: "Monaco", latitude: 43.7, longitude: 7.4 },
-  ] }), [
-    { name: "Springfield", region: "Illinois, United States", latitude: 39.8, longitude: -89.6 },
-    { name: "Monaco", latitude: 43.7, longitude: 7.4 },
-  ]);
-  assert.deepEqual(home.parsePlaces({}), []);
-});
-
-test("weather asks once per half hour, for a rounded place, and only with one", async () => {
-  let now = 0;
-  const asked = [];
-  const reader = new home.WeatherReader(async (url) => { asked.push(url); return FORECAST; }, () => now);
-  assert.equal((await reader.at({ unit: "celsius" })).ok, false);
-  assert.equal(asked.length, 0);
-  const place = { latitude: 39.80172, longitude: -89.64371, unit: "celsius", name: "ignored" };
-  const [first] = await Promise.all([reader.at(place), reader.at(place)]);
-  assert.equal(first.ok, true);
-  assert.equal(asked.length, 1);
-  assert.match(asked[0], /^https:\/\/api\.open-meteo\.com\/v1\/forecast\?latitude=39\.80&longitude=-89\.64&/);
-  now = 29 * 60_000;
-  await reader.at(place);
-  assert.equal(asked.length, 1);
-  now = 31 * 60_000;
-  await reader.at(place);
-  assert.equal(asked.length, 2);
-  await reader.at({ ...place, unit: "fahrenheit" });
-  assert.match(asked[2], /temperature_unit=fahrenheit/);
-  await reader.places("a");
-  assert.equal(asked.length, 3);
-  await reader.places("São Paulo & co");
-  assert.match(asked[3], /^https:\/\/geocoding-api\.open-meteo\.com\/v1\/search\?name=S%C3%A3o\+Paulo\+%26\+co&count=6/);
-});
-
-test("a failed read says so and is tried again", async () => {
-  let fail = true;
-  const reader = new home.WeatherReader(async () => { if (fail) throw new Error("offline"); return FORECAST; });
-  assert.deepEqual(Object.keys(await reader.at({ latitude: 1, longitude: 1 })), ["ok", "error"]);
-  fail = false;
-  assert.equal((await reader.at({ latitude: 1, longitude: 1 })).ok, true);
+  assert.equal(home.newHomeItemId(items, "status"), "status");
 });
 
 const PAGE = {

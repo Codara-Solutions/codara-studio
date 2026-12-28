@@ -46,8 +46,6 @@ export default function WidgetLibrary({ entries, workspaceCwd, full, agents, onA
   useModalDialog(dialog, onClose, { initialFocus: ".home-library-row" });
   const current = entries[Math.min(at, entries.length - 1)];
   const nameOf = (entry: LibraryEntry) => entry.custom?.name ?? WIDGETS[entry.kind].title({ id: entry.base, kind: entry.kind, size: "small", settings: entry.settings }, null);
-  const detailOf = (entry: LibraryEntry) => (entry.kind !== "weather" ? undefined
-    : entry.settings?.place?.name ?? (entries.some((other) => other.kind === "weather" && other.shown) && !entry.shown ? "Another city" : undefined));
   return createPortal(<div className="home-library-layer">
     <div className="spark-scrim" onMouseDown={onClose} />
     <div ref={dialog} className="home-page home-library spark-glass--strong spark-overlay-surface" role="dialog" aria-modal="true" aria-label="Widget library" tabIndex={-1}>
@@ -64,7 +62,7 @@ export default function WidgetLibrary({ entries, workspaceCwd, full, agents, onA
             aria-disabled={(full && !entry.shown) || undefined} data-current={entry === current || undefined}
             onMouseEnter={() => setAt(index)} onFocus={() => setAt(index)} onClick={() => { if (!full || entry.shown) onToggle(entry); }}>
             <WidgetIcon name={WIDGETS[entry.kind].icon} />
-            <span>{nameOf(entry)}{detailOf(entry) && <small> {detailOf(entry)}</small>}</span>
+            <span>{nameOf(entry)}</span>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d={entry.shown ? "m3.5 8.5 3 3 6-7" : "M8 3.5v9M3.5 8h9"} /></svg>
           </button>

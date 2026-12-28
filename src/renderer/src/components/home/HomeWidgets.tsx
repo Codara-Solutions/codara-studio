@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
-  defaultHomeItems, HOME_LIMIT_PROVIDERS, homeWeather, MAX_HOME_WIDGETS, moveHomeItem, newHomeItemId, normalizeHomeLayouts, withHomeLayout,
+  defaultHomeItems, HOME_LIMIT_PROVIDERS, MAX_HOME_WIDGETS, moveHomeItem, newHomeItemId, normalizeHomeLayout, normalizeHomeLayouts, withHomeLayout,
   type HomeLayout, type HomeWidget, type HomeWidgetSettings,
 } from "@shared/home-layout";
 import { usePreferences } from "../../preferences/usePreferences";
+import AnchoredMenu from "../chat/composer/AnchoredMenu";
 import { WidgetBoundary } from "./boundary";
 import { Card, Quiet, WidgetIcon } from "./card";
 import { CustomWidgets, useCustomWidgets } from "./CustomWidget";
 import { LimitsContext, UsageContext, useLimitsFeed, useUsageFeed, type UsageFeed } from "./feeds";
+import { useCardDrag } from "./useCardDrag";
 import { widgetLibrary, WIDGETS, type LibraryEntry } from "./widgets";
 import WidgetLibrary from "./WidgetLibrary";
 import type { AskAgent } from "./WidgetMaker";
@@ -53,7 +55,9 @@ export default function HomeWidgets({ page, workspaceCwd, agents, onAsk }: {
   const [settingsOf, setSettingsOf] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [said, setSaid] = useState("");
-  const [drag, setDrag] = useState<{ id: string; items: HomeWidget[] } | null>(null);
+  const [note, setNote] = useState("");
+  const [defaults, setDefaults] = useState(false);
+  const defaultsButton = useRef<HTMLButtonElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const refocus = useRef<string | null>(null);
@@ -61,7 +65,9 @@ export default function HomeWidgets({ page, workspaceCwd, agents, onAsk }: {
   // All providers are in the layout, and those not connected stay out of
   // sight: one connected later finds its card where it belongs.
   const layout = pending ? pending.layout : saved;
-  const items = drag?.items ?? layout?.items ?? defaultHomeItems(HOME_LIMIT_PROVIDERS, homeWeather(layouts));
+  const own = useMemo(() => normalizeHomeLayout(preferences.homeDefault), [preferences.homeDefault]);
+  const standard = defaultHomeItems(HOME_LIMIT_PROVIDERS, own);
+  const items = layout?.items ?? standard;
   const visible = (item: HomeWidget) => (item.kind === "limits" ? limits.connected.includes(item.settings?.provider ?? "anthropic")
     : item.kind !== "custom" || !!custom?.some(({ id }) => id === item.settings?.widget));
   const shown = items.filter(visible);
@@ -99,37 +105,21 @@ export default function HomeWidgets({ page, workspaceCwd, agents, onAsk }: {
     setSaid(`${titleOf(item)}, place ${to + 1} of ${shown.length}`);
   };
 
-  const over = (event: PointerEvent) => {
-    if (!drag) return;
-    const card = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-widget]");
-    const id = card?.dataset.widget;
-    if (!card || !id || id === drag.id || !grid.current?.contains(card)) return;
-    const box = card.getBoundingClientRect();
-    const from = shown.findIndex((item) => item.id === drag.id);
-    const to = shown.findIndex((item) => item.id === id);
-    // Past the middle only: cards of two sizes would trade places forever.
-    const inRow = box.top < (grid.current.querySelector(`[data-widget="${drag.id}"]`)?.getBoundingClientRect().bottom ?? 0)
-      && box.bottom > (grid.current.querySelector(`[data-widget="${drag.id}"]`)?.getBoundingClientRect().top ?? 0);
-    const past = inRow ? (event.clientX - box.left) / box.width : (event.clientY - box.top) / box.height;
-    if (to > from ? past < 0.5 : past > 0.5) return;
-    setDrag({ id: drag.id, items: place(drag.items, drag.id, to) });
+  const titleOfId = (id: string) => titleOf(items.find((item) => item.id === id)!);
+  const { drag, press } = useCardDrag({
+    grid, ids: shown.map((item) => item.id), layout: shown.map((item) => item.id + item.size).join(),
+    onDrop: (id, to) => {
+      save(place(items, id, to));
+      setSaid(`${titleOfId(id)}, place ${to + 1} of ${shown.length}`);
+    },
+  });
+
+  const orderOf = (id: string) => {
+    const at = shown.filter((item) => item.id !== drag?.id).findIndex((item) => item.id === id);
+    return at < drag!.to ? at : at + 1;
   };
-  const drop = () => {
-    if (!drag) return;
-    save(drag.items);
-    setDrag(null);
-  };
-  useEffect(() => {
-    if (!drag) return;
-    const cancel = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      setDrag(null);
-    };
-    window.addEventListener("keydown", cancel, true);
-    return () => window.removeEventListener("keydown", cancel, true);
-  }, [drag]);
+  /** This page already looks like the default. */
+  const standing = JSON.stringify(items) === JSON.stringify(standard);
 
   const change = (id: string, next: Partial<HomeWidget>) => save(items.map((item) => (item.id === id ? { ...item, ...next } : item)));
   const add = ({ base, kind, settings }: LibraryEntry) => {
@@ -148,11 +138,27 @@ export default function HomeWidgets({ page, workspaceCwd, agents, onAsk }: {
     if (!refocus.current) addButton.current?.focus();
     takeOff(item);
   };
+  const chooseDefault = (action: "keep" | "reset" | "studio") => {
+    setDefaults(false);
+    setSettingsOf(null);
+    if (action === "keep") {
+      // The page keeps a layout of its own, so another default later leaves it as it is.
+      const mine: HomeLayout = { version: 1, items: items.filter((item) => item.kind !== "custom" || visible(item)) };
+      if (!layout) write(mine);
+      void setPreference("homeDefault", mine);
+      setNote("Saved. Workspaces you have not changed show this too.");
+      return;
+    }
+    if (action === "studio") void setPreference("homeDefault", null);
+    write(null);
+    setNote(action === "studio" ? "Back to Codara's default." : "Back to your default.");
+  };
   const closeLibrary = useCallback(() => setAdding(false), []);
   const finish = () => {
     setEditing(false);
     setSettingsOf(null);
     setAdding(false);
+    setNote("");
   };
 
   if (!hydrated) return null;
@@ -164,13 +170,20 @@ export default function HomeWidgets({ page, workspaceCwd, agents, onAsk }: {
       if (settingsOf) setSettingsOf(null);
       else finish();
     }}>
-      <div ref={grid} className="home-grid" onPointerMove={over} onPointerUp={drop} onPointerCancel={() => setDrag(null)}>
+      <div ref={grid} className="home-grid" data-moving={drag ? "" : undefined}>
+        {drag && <div className="home-slot" data-size={items.find((item) => item.id === drag.id)?.size} aria-hidden style={{ order: drag.to, minHeight: drag.height }} />}
         {shown.map((item) => {
           const { component: Widget, settings: Settings, icon } = WIDGETS[item.kind];
           const title = titleOf(item);
           const setting = settingsOf === item.id && Settings;
           return <article key={item.id} className="home-card" data-widget={item.id} data-kind={item.kind} data-size={item.size}
-            data-dragging={drag?.id === item.id || undefined} aria-label={title}>
+            data-dragging={drag?.id === item.id || undefined} aria-label={title}
+            style={!drag ? undefined : drag.id === item.id ? { width: drag.width, height: drag.height } : { order: orderOf(item.id) }}
+            onPointerDown={(event) => {
+              if (!editing || setting || event.pointerType !== "mouse" || (event.target as Element).closest("button, a, input, select, textarea, label")) return;
+              event.preventDefault();
+              press(event, item.id);
+            }}>
             {editing && <div className="home-tools" role="group" aria-label={`Edit ${title}`}>
               <button type="button" className="home-handle" aria-label={`Move ${title}`} title="Drag to move, or use the arrow keys"
                 onKeyDown={(event) => move(event, item)}
@@ -178,8 +191,7 @@ export default function HomeWidgets({ page, workspaceCwd, agents, onAsk }: {
                   if (event.button !== 0) return;
                   event.preventDefault();
                   event.currentTarget.focus();
-                  grid.current?.setPointerCapture(event.pointerId);
-                  setDrag({ id: item.id, items });
+                  press(event, item.id);
                 }}><Glyph d="M6 4v.01M10 4v.01M6 8v.01M10 8v.01M6 12v.01M10 12v.01" /><span>{title}</span></button>
               {Settings && <button type="button" aria-label={`${title} settings`} title="Settings" aria-pressed={!!setting}
                 onClick={() => setSettingsOf(setting ? null : item.id)}><Glyph d="M2.5 5h11M2.5 11h11M6 3.4v3.2M10 9.4v3.2" /></button>}
@@ -203,11 +215,19 @@ export default function HomeWidgets({ page, workspaceCwd, agents, onAsk }: {
       <footer className="home-edit">
         {editing ? <>
           <button ref={addButton} type="button" className="spark-btn" aria-haspopup="dialog" onClick={() => setAdding(true)}>Add widget</button>
-          <button type="button" className="spark-btn" onClick={() => { setSettingsOf(null); write(null); setSaid("Widgets reset"); }}>Reset</button>
+          <button ref={defaultsButton} type="button" className="spark-btn" aria-haspopup="menu" aria-expanded={defaults} onClick={() => setDefaults(!defaults)}>Default</button>
+          <AnchoredMenu anchorRef={defaultsButton} open={defaults} className="spark-menu home-defaults" role="menu" ariaLabel="Default widgets" menuItems
+            onClose={(reason) => { setDefaults(false); if (reason === "escape") defaultsButton.current?.focus(); }}>
+            <button type="button" role="menuitem" className="spark-menu-item" disabled={standing} onClick={() => chooseDefault("keep")}>Use this page as my default</button>
+            {own && <button type="button" role="menuitem" className="spark-menu-item" disabled={standing} onClick={() => chooseDefault("reset")}>Reset to my default</button>}
+            {own && <hr />}
+            <button type="button" role="menuitem" className="spark-menu-item" disabled={standing && !own} onClick={() => chooseDefault("studio")}>Reset to Codara’s default</button>
+          </AnchoredMenu>
           <button type="button" className="spark-btn is-primary" onClick={finish}>Done</button>
         </> : <button type="button" className="home-link" onClick={() => setEditing(true)}>Edit widgets</button>}
       </footer>
-      {adding && <WidgetLibrary entries={widgetLibrary(shown, limits.connected, custom ?? [], homeWeather(layouts))} workspaceCwd={workspaceCwd}
+      {editing && note && <p className="home-default-note" role="status">{note}</p>}
+      {adding && <WidgetLibrary entries={widgetLibrary(shown, limits.connected, custom ?? [])} workspaceCwd={workspaceCwd}
         agents={agents} onAsk={(...request) => { finish(); onAsk(...request); }}
         full={items.length >= MAX_HOME_WIDGETS} onClose={closeLibrary} onToggle={(entry) => (entry.shown ? takeOff(entry.shown) : add(entry))} />}
       <p className="spark-sr-only" role="status" aria-live="polite">{said}</p>

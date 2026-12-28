@@ -2,13 +2,14 @@
 // (apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts), MIT, (c) T3 Tools Inc.
 import { CLAUDE_PERMISSION_MODES } from "@shared/chat-permission-modes";
 import type { ModelInfo, PermissionMode, SDKRateLimitInfo, SlashCommand } from "@anthropic-ai/claude-agent-sdk";
+import { claudeModelLabel } from "@shared/chat-permission-modes";
 import type { ChatCommand, ChatLimit, ChatModel, ChatPermissionMode, ChatUsage } from "@shared/chat-engine";
 
 const EFFORTS: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 
 export function toModels(models: ModelInfo[]): ChatModel[] {
   return models.map((model) => ({
-    id: model.value, label: model.displayName, images: true,
+    id: model.value, label: claudeModelLabel(model.displayName, model.description), images: true,
     ...(model.description ? { description: model.description } : {}),
     efforts: (model.supportsEffort ? model.supportedEffortLevels ?? [] : []).map((id) => ({ id, label: EFFORTS[id] ?? id })),
     ...(model.supportsFastMode ? { fastMode: true } : {}),

@@ -1,5 +1,5 @@
 // A Codara with a home page worth looking at: made-up accounts, limits, usage,
-// weather and status pages, stubbed at the IPC boundary, and sessions in a temp
+// status pages, stubbed at the IPC boundary, and sessions in a temp
 // HOME. No login, network or real CLI is touched.
 
 import { _electron as electron, type ElectronApplication, type Page } from "playwright";
@@ -103,17 +103,6 @@ function answers(now: number, empty: boolean) {
       profiles: rows.map((row) => ({ ...row, connected: true, expired: false, canRefresh: true, expiresAt: null, isDefault: true, terminal: { connected: true, expired: false, canRefresh: true } })),
     },
     buckets,
-    places: [
-      { name: "Springfield", region: "Illinois, United States", latitude: 39.8, longitude: -89.64 },
-      { name: "Springfield", region: "Missouri, United States", latitude: 37.21, longitude: -93.29 },
-    ],
-    weather: {
-      temperature: 41, feels: 36, high: 47, low: 31, look: "partly", words: "Partly cloudy", night: false, unit: "fahrenheit",
-      hours: [41, 43, 45, 46, 47, 47, 46, 45, 44, 42, 40, 38, 36, 35, 34, 33, 33, 32, 31, 31, 33, 35, 37, 39].map((temperature, index) => ({
-        time: `${String((9 + index) % 24).padStart(2, "0")}:00`, temperature, night: index > 9 && index < 22,
-        look: ["partly", "cloudy", "cloudy", "rain", "rain", "rain", "cloudy", "partly", "clear", "clear", "clear", "clear"][index % 12],
-      })),
-    },
     services: [
       { service: "claude", state: "up", headline: "All Systems Operational", parts: ["claude.ai", "Claude Console", "Claude API", "Claude Code"].map((name) => ({ name, state: "up" })) },
       { service: "openai", state: "slow", headline: "Partial System Degradation", parts: ["Chat Completions", "Responses", "Codex", "Login"].map((name) => ({ name, state: name === "Codex" ? "slow" : "up" })) },
@@ -142,8 +131,6 @@ async function stubHome(app: ElectronApplication, empty: boolean, terminals = fa
       projects: [], recentSessions: [], sources: [], scanDurationMs: 1, pricedBy: "model-prices",
     }));
     answer("home:limits", () => data.limits);
-    answer("home:places", (query: string) => ({ ok: true, at: Date.now(), value: /spring/i.test(query) ? data.places : [] }));
-    answer("home:weather", (request: { unit: string }) => ({ ok: true, at: Date.now(), value: { ...data.weather, unit: request.unit } }));
     answer("home:status", (services: string[]) => (off ? services.map((service) => ({ service, parts: [] })) : data.services.filter(({ service }) => services.includes(service))));
     // The panes stay inert: what a tab was asked to run is all these tests need.
     if (!terminals) answer("pty:spawn", (args: { id?: string }) => ({ id: args?.id, pid: 0, startupCommandHandled: true }));

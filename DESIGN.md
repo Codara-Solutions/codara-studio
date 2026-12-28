@@ -1298,15 +1298,18 @@ menu. One question, one message box, widgets below.
 - One library lists every widget for all of Studio, by name, with a live
   picture of the one under the pointer. Each project picks from it: its own
   widgets, order and sizes. A worktree shows, and edits, the page of the project
-  it came from. A page never changed is the default one, with the city chosen
-  last elsewhere. Reset touches only the page on screen.
+  it came from. A page never changed shows the default: activity across the
+  top, the connected limits, usage. The user can make any page their own
+  default. It reaches only the pages they never changed.
 - Limits show what was recorded and stop at NOW. No forecast, no "lasts until",
   no sum across accounts, and only limits the account reports. The next reset
   time is a fact and may be shown.
 - Handles, sizes and remove buttons exist only while editing. Every move works
-  with the arrow keys too.
+  with the arrow keys too. A card is dragged by any part of it that is not a
+  control. It follows the pointer, a dashed place shows where it will land, and
+  the others glide out of the way. Escape puts it back.
 - A widget that fails says so in its own card. Widgets read only while the page
-  is visible, and one that needs a place or a service asks for it first.
+  is visible, and one that needs a service asks for it first.
 - The user's agent makes more widgets, asked in any chat or terminal or with
   Create widget in the library, which starts a chat beside Home. Studio draws
   the card and its name; the page inside gets the theme's colors and the look

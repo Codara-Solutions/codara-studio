@@ -41,15 +41,21 @@ test("with no tab open, a message starts a chat with it", async () => {
     await expect(limits.getByRole("button", { name: /5-hour/ })).toBeVisible();
     await expect(card(page, "Codex limits")).not.toContainText("5-hour");
     await expect(card(page, "Grok limits")).toHaveCount(0);
-    await expect(widgets(page)).toContainText("Choose a city");
-    expect((await home.asked()).filter(([channel]) => channel === "home:weather")).toEqual([]);
+    expect((await home.asked()).filter(([channel]) => channel === "home:status")).toEqual([]);
     await expect(start(page).locator(".home-place")).toHaveText(["Current checkout", "feat/coupons"]);
-    await shot(page, "home-dark-no-city");
+    await shot(page, "home-dark");
 
     const composer = start(page).getByRole("combobox", { name: "Message Claude Code" });
     await expect(composer).toBeFocused();
-    await start(page).getByRole("button", { name: "Agent: Claude Code" }).click();
-    await page.getByRole("menuitemradio", { name: "Codex" }).click();
+    await start(page).getByRole("button", { name: /^Permissions/ }).click();
+    await page.getByRole("option", { name: /Bypass permissions/ }).click();
+    await expect(start(page).getByRole("button", { name: "Permissions: Bypass permissions (dangerous)" })).toBeVisible();
+    await start(page).getByRole("button", { name: /^Model: / }).click();
+    await expect(page.getByRole("radiogroup", { name: "Agent" }).getByRole("radio", { name: "Claude Code" })).toBeChecked();
+    await shot(page, "home-model-menu");
+    await page.getByRole("radiogroup", { name: "Agent" }).getByRole("radio", { name: "Codex" }).click();
+    await shot(page, "home-model-menu-codex");
+    await page.keyboard.press("Escape");
     await start(page).getByRole("combobox", { name: "Message Codex" }).fill("Add a coupon field to the checkout");
     await page.keyboard.press("Enter");
     await expect.poll(async () => (await chatRecord(app)).sent.map((input) => input.text)).toEqual(["Add a coupon field to the checkout"]);
@@ -140,32 +146,56 @@ test("widgets are added, removed, moved and resized, and stay so after a restart
   try {
     let page = home.page;
     await ready(page);
-    expect(await order(page)).toEqual(["limits-anthropic", "limits-openai-codex", "activity", "usage", "weather", "status"]);
+    expect(await order(page)).toEqual(["activity", "limits-anthropic", "limits-openai-codex", "usage"]);
     await expect(page.locator(".home-tools")).toHaveCount(0);
 
-    await card(page, "Weather").getByRole("button", { name: "Choose a city" }).click();
-    await card(page, "Weather").getByRole("textbox", { name: "City" }).fill("Springfield");
-    await page.keyboard.press("Enter");
-    await card(page, "Weather").getByRole("button", { name: /Illinois/ }).click();
-    await expect(card(page, "Weather")).toContainText("Partly cloudy");
-    await shot(page, "home-dark");
-
     await widgets(page).getByRole("button", { name: "Edit widgets" }).click();
-    await card(page, "Status").getByRole("button", { name: "Remove Status" }).click();
+    await card(page, "Activity").getByRole("button", { name: "Make Activity small" }).click();
     await card(page, "Usage").getByRole("button", { name: "Make Usage wide" }).click();
     await card(page, "Usage").getByRole("button", { name: "Move Usage", exact: true }).focus();
     await page.keyboard.press("ArrowLeft");
     await expect(card(page, "Usage").getByRole("button", { name: "Move Usage", exact: true })).toBeFocused();
-    expect(await order(page)).toEqual(["limits-anthropic", "limits-openai-codex", "usage", "activity", "weather"]);
+    expect(await order(page)).toEqual(["activity", "limits-anthropic", "usage", "limits-openai-codex"]);
+    await page.waitForTimeout(300);
 
-    const handle = (await card(page, "Codex limits").getByRole("button", { name: "Move Codex limits", exact: true }).boundingBox())!;
-    const target = (await card(page, "Claude limits").boundingBox())!;
-    await page.mouse.move(handle.x + 20, handle.y + 10);
-    await page.mouse.down();
-    await page.mouse.move(target.x + target.width / 2, target.y + 60, { steps: 6 });
-    await page.mouse.move(target.x + 40, target.y + 60, { steps: 6 });
+    // Held by its handle, then by its picture: an open place says where it goes.
+    const slot = widgets(page).locator(".home-slot");
+    const middle = async (name: string) => {
+      const box = (await card(page, name).boundingBox())!;
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2, box };
+    };
+    const still = () => page.waitForFunction(() => document.getAnimations().every((animation) => animation.id !== "home-glide" || animation.playState !== "running"));
+    const lift = async (name: string, onto: string, held: "handle" | "picture") => {
+      await still();
+      const from = await middle(name);
+      const to = await middle(onto);
+      const grip = held === "handle" ? { x: from.box.x + 40, y: from.box.y + 20 } : { x: from.x, y: from.y + 20 };
+      await page.mouse.move(grip.x, grip.y);
+      await page.mouse.down();
+      await page.mouse.move(grip.x + (to.x - from.x) * 0.9, grip.y + (to.y - from.y) * 0.9, { steps: 12 });
+      await expect(slot).toBeVisible();
+      await still();
+    };
+    await lift("Claude limits", "Activity", "handle");
+    const open = (await slot.boundingBox())!;
+    expect(Math.abs(open.x - (await page.locator(".home-grid").boundingBox())!.x)).toBeLessThan(2);
+    await shot(page, "home-dragging");
+    await page.keyboard.press("Escape");
+    await expect(slot).toHaveCount(0);
     await page.mouse.up();
-    expect(await order(page)).toEqual(["limits-openai-codex", "limits-anthropic", "usage", "activity", "weather"]);
+    expect(await order(page), "Escape puts it back").toEqual(["activity", "limits-anthropic", "usage", "limits-openai-codex"]);
+    await expect(widgets(page).getByRole("button", { name: "Done" })).toBeVisible();
+    await page.waitForTimeout(300);
+
+    await lift("Claude limits", "Activity", "picture");
+    await page.mouse.up();
+    await expect(slot).toHaveCount(0);
+    expect(await order(page)).toEqual(["limits-anthropic", "activity", "usage", "limits-openai-codex"]);
+    await page.waitForTimeout(300);
+    await lift("Usage", "Claude limits", "handle");
+    await expect(slot).toHaveAttribute("data-size", "wide");
+    await page.mouse.up();
+    expect(await order(page)).toEqual(["usage", "limits-anthropic", "activity", "limits-openai-codex"]);
 
     await widgets(page).getByRole("button", { name: "Add widget" }).click();
     const library = page.getByRole("dialog", { name: "Widget library" });
@@ -182,7 +212,7 @@ test("widgets are added, removed, moved and resized, and stay so after a restart
     await expect(card(page, "Recent sessions").getByRole("button", { name: /Checkout rollout plan/ })).toBeVisible({ timeout: 30_000 });
     await shot(page, "home-edit");
     await widgets(page).getByRole("button", { name: "Done" }).click();
-    const changed = ["limits-openai-codex", "limits-anthropic", "usage", "activity", "weather", "sessions"];
+    const changed = ["usage", "limits-anthropic", "activity", "limits-openai-codex", "sessions"];
     expect(await order(page)).toEqual(changed);
     await page.waitForTimeout(1_000);
 
@@ -192,8 +222,9 @@ test("widgets are added, removed, moved and resized, and stay so after a restart
     expect(await order(page)).toEqual(changed);
     await expect(card(page, "Usage")).toHaveAttribute("data-size", "wide");
     await widgets(page).getByRole("button", { name: "Edit widgets" }).click();
-    await widgets(page).getByRole("button", { name: "Reset" }).click();
-    expect(await order(page)).toEqual(["limits-anthropic", "limits-openai-codex", "activity", "usage", "weather", "status"]);
+    await widgets(page).getByRole("button", { name: "Default", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Reset to Codara’s default" }).click();
+    expect(await order(page)).toEqual(["activity", "limits-anthropic", "limits-openai-codex", "usage"]);
   } finally {
     await home.close();
   }
@@ -204,12 +235,16 @@ test("each workspace has its own widgets, and a worktree shows its project's", a
   const home = await launchHome({ second: true });
   const show = (id: string) => home.page.locator(`[data-workspace-id="${id}"]`).click();
   const title = (name: string) => expect(start(home.page).getByRole("heading")).toHaveText(`What should we build in ${name}?`);
-  const all = ["limits-anthropic", "limits-openai-codex", "activity", "usage", "weather", "status"];
+  const all = ["activity", "limits-anthropic", "limits-openai-codex", "usage"];
+  const byDefault = async (name: string) => {
+    await widgets(home.page).getByRole("button", { name: "Default", exact: true }).click();
+    await home.page.getByRole("menuitem", { name }).click();
+  };
   try {
     await ready(home.page);
     await widgets(home.page).getByRole("button", { name: "Edit widgets" }).click();
-    for (const name of ["Status", "Activity"]) await card(home.page, name).getByRole("button", { name: `Remove ${name}` }).click();
-    const own = all.filter((id) => id !== "status" && id !== "activity");
+    for (const name of ["Codex limits", "Activity"]) await card(home.page, name).getByRole("button", { name: `Remove ${name}` }).click();
+    const own = all.filter((id) => id !== "limits-openai-codex" && id !== "activity");
     await expect.poll(() => order(home.page)).toEqual(own);
 
     await show("ws-docs");
@@ -227,11 +262,29 @@ test("each workspace has its own widgets, and a worktree shows its project's", a
     await title("docs-site");
     await expect.poll(() => order(home.page), { timeout: 30_000 }).toEqual(all.filter((id) => id !== "usage"));
     await widgets(home.page).getByRole("button", { name: "Edit widgets" }).click();
-    await widgets(home.page).getByRole("button", { name: "Reset" }).click();
+    await byDefault("Reset to Codara’s default");
     await expect.poll(() => order(home.page)).toEqual(all);
     await show("ws-home");
     await title("sample-shop");
     await expect.poll(() => order(home.page)).toEqual(own);
+
+    // A default of the user's own reaches the pages they never changed, and stays after a restart.
+    await widgets(home.page).getByRole("button", { name: "Edit widgets" }).click();
+    await widgets(home.page).getByRole("button", { name: "Default", exact: true }).click();
+    await shot(home.page, "home-default-menu");
+    await home.page.getByRole("menuitem", { name: "Use this page as my default" }).click();
+    await expect(widgets(home.page)).toContainText("Workspaces you have not changed show this too.");
+    await home.page.waitForTimeout(1_000);
+    await home.restart();
+    await show("ws-docs");
+    await title("docs-site");
+    await expect.poll(() => order(home.page), { timeout: 30_000 }).toEqual(own);
+    await widgets(home.page).getByRole("button", { name: "Edit widgets" }).click();
+    await card(home.page, "Usage").getByRole("button", { name: "Remove Usage" }).click();
+    await byDefault("Reset to my default");
+    await expect.poll(() => order(home.page)).toEqual(own);
+    await byDefault("Reset to Codara’s default");
+    await expect.poll(() => order(home.page)).toEqual(all);
   } finally {
     await home.close();
   }
@@ -262,7 +315,7 @@ test("with nothing connected the page says what to do", async () => {
     await expect(start(page).getByRole("combobox")).toHaveCount(0);
     await expect(start(page).getByRole("button", { name: /Open shell/ })).toBeVisible();
     await expect(card(page, "Usage")).toContainText("Nothing used", { timeout: 30_000 });
-    expect(await order(page)).toEqual(["activity", "usage", "weather", "status"]);
+    expect(await order(page)).toEqual(["activity", "usage"]);
     await shot(page, "home-first-run");
   } finally {
     await home.close();

@@ -79,8 +79,8 @@ async function save(params: Record<string, unknown>, folder: string | null, work
 }
 
 async function showOnPage(workspace: Workspace, id: string): Promise<boolean> {
-  const { homeLayouts } = await loadPreferences();
-  const next = showCustomWidget(normalizeHomeLayouts(homeLayouts), homePageKey(workspace), id);
+  const { homeLayouts, homeDefault } = await loadPreferences();
+  const next = showCustomWidget(normalizeHomeLayouts(homeLayouts), homePageKey(workspace), id, homeDefault);
   if (!next) return false;
   const saved = await setPreference("homeLayouts", next);
   (await import("../ipc")).broadcastPreferencesChanged({ key: "homeLayouts", value: saved.homeLayouts });

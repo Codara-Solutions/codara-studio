@@ -25,6 +25,8 @@ const { outputFiles } = esbuild.buildSync({
       export { column, rowsFor } from "./src/renderer/src/components/home/lights";
       export { WIDGETS, widgetLibrary } from "./src/renderer/src/components/home/widgets";
       export * from "./src/renderer/src/components/chat-engine/agentMemory";
+      export { modelRows } from "./src/renderer/src/components/chat-engine/pickers";
+      export { claudeModelLabel } from "./src/shared/chat-permission-modes";
       export * from "./src/renderer/src/components/chat-engine/firstMessage";
       export * from "./src/renderer/src/components/session-search/last-view";
       export { HOME_WIDGET_KINDS } from "./src/shared/home-layout";
@@ -124,22 +126,36 @@ test("a session opens again the way it was last shown", () => {
   assert.match(store.get("codara.sessions.lastView"), /claude:one/);
 });
 
+test("a choice made in a chat starts the next one, and Claude's models carry their version", () => {
+  home.rememberChosenAgent("codex", { model: "gpt" });
+  home.rememberChosenSettings("claude", { permissionMode: "bypassPermissions" });
+  home.rememberChosenSettings("claude", { effort: "low" });
+  home.rememberChosenSettings("claude", { permissionMode: "plan" });
+  assert.equal(home.chosenAgent().agent, "codex", "the agent of the page stays");
+  const { permissionMode, effort } = home.chosenAgent().settings.claude;
+  assert.deepEqual([permissionMode, effort], ["bypassPermissions", "low"], "a plan is for one task");
+  assert.equal(home.claudeModelLabel("Default (recommended)", "Use the default model (currently Opus 5.6) · $4/$20 per Mtok"), "Opus 5.6");
+  assert.equal(home.claudeModelLabel("Opus", "Opus 5.6 · For complex work"), "Opus 5.6");
+  assert.equal(home.claudeModelLabel("Opus 4.6", "Newer version available · select Opus for Opus 5.6"), "Opus 4.6");
+  const [usual, opus, haiku] = [{ id: "default", label: "Opus 5.6", isDefault: true, efforts: [] }, { id: "opus", label: "Opus 5.6", efforts: [] }, { id: "haiku", label: "Haiku 5.5", efforts: [] }];
+  const ids = (current) => home.modelRows([usual, opus, haiku], current).map((model) => model.id);
+  assert.deepEqual(ids(usual), ["default", "haiku"]);
+  assert.deepEqual(ids(opus), ["opus", "haiku"]);
+});
+
 test("the library lists every widget in one order and marks what the page shows", () => {
   assert.deepEqual(Object.keys(home.WIDGETS).sort(), [...home.HOME_WIDGET_KINDS].sort());
   const usage = { id: "usage", kind: "usage", size: "wide" };
-  const city = { place: { name: "Lyon", latitude: 45, longitude: 4 } };
   const trains = { id: "w-0123456789ab", name: "Trains", updatedAt: 1 };
-  const list = (shown) => home.widgetLibrary(shown, ["anthropic", "openai-codex"], [trains], city);
-  const shown = [usage, { id: "weather", kind: "weather", size: "small" }, { id: "limits-anthropic", kind: "limits", size: "small", settings: { provider: "anthropic" } }];
+  const list = (shown) => home.widgetLibrary(shown, ["anthropic", "openai-codex"], [trains]);
+  const shown = [usage, { id: "status", kind: "status", size: "small" }, { id: "limits-anthropic", kind: "limits", size: "small", settings: { provider: "anthropic" } }];
   assert.deepEqual(list(shown).map((entry) => [entry.key, !!entry.shown]), [
     ["limits-anthropic", true], ["limits-openai-codex", false], ["add-activity", false], ["usage", true],
-    ["weather", true], ["add-weather", false], ["add-status", false], ["add-sessions", false], ["add-agents", false], [trains.id, false],
+    ["status", true], ["add-sessions", false], ["add-agents", false], [trains.id, false],
   ]);
   const added = { id: `custom-${trains.id}`, kind: "custom", size: "small", settings: { widget: trains.id } };
   assert.equal(list([added]).at(-1).shown, added);
   assert.equal(home.WIDGETS.custom.title(added, [trains]), "Trains");
-  assert.equal(list(shown).find((entry) => entry.key === "add-weather").settings, undefined, "a second one is for another city");
-  assert.equal(list([]).find((entry) => entry.key === "add-weather").settings, city);
 });
 
 console.log(`${passed} home page checks passed`);

@@ -3,7 +3,7 @@
 
 import { CUSTOM_WIDGET_ID } from "./home-custom";
 
-export const HOME_WIDGET_KINDS = ["limits", "activity", "usage", "weather", "status", "sessions", "agents", "custom"] as const;
+export const HOME_WIDGET_KINDS = ["limits", "activity", "usage", "status", "sessions", "agents", "custom"] as const;
 export type HomeWidgetKind = (typeof HOME_WIDGET_KINDS)[number];
 export type HomeWidgetSize = "small" | "wide";
 
@@ -13,20 +13,9 @@ export type HomeLimitProvider = (typeof HOME_LIMIT_PROVIDERS)[number];
 export const HOME_STATUS_SERVICES = ["claude", "openai", "github"] as const;
 export type HomeStatusService = (typeof HOME_STATUS_SERVICES)[number];
 
-export interface HomePlace {
-  name: string;
-  /** Region and country, to tell two cities of one name apart. */
-  region?: string;
-  latitude: number;
-  longitude: number;
-}
-
 export interface HomeWidgetSettings {
   /** limits */
   provider?: HomeLimitProvider;
-  /** weather */
-  place?: HomePlace;
-  unit?: "celsius" | "fahrenheit";
   /** status */
   services?: HomeStatusService[];
   /** custom: its id in the library, which has its name and page. */
@@ -53,34 +42,11 @@ export const MAX_HOME_WIDGETS = 40;
 export const MAX_HOME_LAYOUTS = 200;
 const ID = /^[a-z0-9][a-z0-9:_-]{0,79}$/i;
 
-function word(value: unknown, max: number): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const text = value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
-  return text || undefined;
-}
-
-export function normalizeHomePlace(value: unknown): HomePlace | null {
-  if (!value || typeof value !== "object") return null;
-  const { name, region, latitude, longitude } = value as Record<string, unknown>;
-  const label = word(name, 100);
-  if (!label || typeof latitude !== "number" || typeof longitude !== "number") return null;
-  if (!(Math.abs(latitude) <= 90) || !(Math.abs(longitude) <= 180)) return null;
-  const area = word(region, 120);
-  return { name: label, ...(area ? { region: area } : {}), latitude, longitude };
-}
-
 function settingsFor(kind: HomeWidgetKind, value: unknown): HomeWidgetSettings | null {
   const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   if (kind === "limits") {
     const provider = HOME_LIMIT_PROVIDERS.find((id) => id === raw.provider);
     return provider ? { provider } : null;
-  }
-  if (kind === "weather") {
-    const place = normalizeHomePlace(raw.place);
-    return {
-      ...(place ? { place } : {}),
-      ...(raw.unit === "celsius" || raw.unit === "fahrenheit" ? { unit: raw.unit } : {}),
-    };
   }
   if (kind === "status") {
     if (!Array.isArray(raw.services)) return {};
@@ -134,26 +100,20 @@ export function withHomeLayout(layouts: HomeLayouts, key: string, layout: HomeLa
   return layout ? { ...others, [key]: layout } : others;
 }
 
-/** The city chosen last on any page, so a new workspace does not ask for it again. */
-export function homeWeather(layouts: HomeLayouts): HomeWidgetSettings | undefined {
-  return Object.values(layouts).flatMap(({ items }) => items)
-    .filter((item) => item.kind === "weather" && item.settings?.place).pop()?.settings;
-}
-
-export function defaultHomeItems(connected: readonly HomeLimitProvider[], weather?: HomeWidgetSettings): HomeWidget[] {
+/** What a page the user never changed shows: the user's own default, or Studio's. */
+export function defaultHomeItems(connected: readonly HomeLimitProvider[], own: HomeLayout | null = null): HomeWidget[] {
+  if (own) return own.items;
   return [
+    { id: "activity", kind: "activity", size: "wide" },
     ...HOME_LIMIT_PROVIDERS.filter((provider) => connected.includes(provider))
       .map((provider): HomeWidget => ({ id: `limits-${provider}`, kind: "limits", size: "small", settings: { provider } })),
-    { id: "activity", kind: "activity", size: "small" },
     { id: "usage", kind: "usage", size: "small" },
-    { id: "weather", kind: "weather", size: "small", ...(weather ? { settings: weather } : {}) },
-    { id: "status", kind: "status", size: "small" },
   ];
 }
 
 /** One page with this library widget added; null when it is there already or the page is full. */
-export function showCustomWidget(layouts: HomeLayouts, key: string, widget: string): HomeLayouts | null {
-  const items = layouts[key]?.items ?? defaultHomeItems(HOME_LIMIT_PROVIDERS, homeWeather(layouts));
+export function showCustomWidget(layouts: HomeLayouts, key: string, widget: string, own: HomeLayout | null = null): HomeLayouts | null {
+  const items = layouts[key]?.items ?? defaultHomeItems(HOME_LIMIT_PROVIDERS, own);
   if (items.length >= MAX_HOME_WIDGETS || items.some((item) => item.settings?.widget === widget)) return null;
   const item: HomeWidget = { id: newHomeItemId(items, `custom-${widget}`), kind: "custom", size: "small", settings: { widget } };
   return withHomeLayout(layouts, key, { version: 1, items: [...items, item] });
@@ -166,6 +126,41 @@ export function moveHomeItem(items: readonly HomeWidget[], id: string, to: numbe
   const [item] = next.splice(from, 1);
   next.splice(Math.max(0, Math.min(next.length, to)), 0, item);
   return next;
+}
+
+export interface HomeSpotCard {
+  size: HomeWidgetSize;
+  height: number;
+}
+
+/** The middle of each card, laid out as the page's grid does it: in order, a wide card in a row of its own. */
+export function homeCardSpots(cards: readonly HomeSpotCard[], { columns, width, gap }: { columns: number; width: number; gap: number }): { x: number; y: number }[] {
+  const cell = (width - gap * (columns - 1)) / columns;
+  const spots: { x: number; y: number }[] = [];
+  let top = 0;
+  for (let at = 0; at < cards.length;) {
+    let count = 1;
+    if (cards[at].size === "small") while (count < columns && cards[at + count]?.size === "small") count += 1;
+    const row = cards.slice(at, at + count);
+    const height = Math.max(...row.map((card) => card.height));
+    row.forEach((card, column) => spots.push({ x: card.size === "wide" ? width / 2 : column * (cell + gap) + cell / 2, y: top + height / 2 }));
+    top += height + gap;
+    at += count;
+  }
+  return spots;
+}
+
+/** Where a card held with its middle at `held` goes: the place whose middle is nearest. The answer depends on
+ * nothing but the point, so cards of two sizes cannot trade places back and forth under a still pointer. */
+export function homeDropIndex(others: readonly HomeSpotCard[], card: HomeSpotCard, grid: { columns: number; width: number; gap: number }, held: { x: number; y: number }): number {
+  let best = 0;
+  let nearest = Infinity;
+  for (let to = 0; to <= others.length; to += 1) {
+    const spot = homeCardSpots([...others.slice(0, to), card, ...others.slice(to)], grid)[to];
+    const far = Math.hypot(spot.x - held.x, spot.y - held.y);
+    if (far < nearest - 0.5) [best, nearest] = [to, far];
+  }
+  return best;
 }
 
 export function newHomeItemId(items: readonly HomeWidget[], base: string): string {

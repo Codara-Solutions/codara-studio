@@ -73,7 +73,7 @@ export default function LimitsWidget({ item }: { item: HomeWidget }) {
   const shown = limits.find((limit) => limit.windowId === picked) ?? [...limits].reverse().find((limit) => limit.general) ?? limits[0];
   const now = Date.now();
   const title = `${LIMIT_NAMES[provider]} limits`;
-  return <Card icon={{ mark: <span className="home-mark" style={{ color: MARK[provider].color }}><RuntimeMark runtime={MARK[provider].runtime} size={15} /></span> }} title={title} note={limits.length > 1 ? (
+  return <Card icon={{ mark: <span className="home-mark" style={{ color: MARK[provider].color }}><RuntimeMark runtime={MARK[provider].runtime} size={15} /></span> }} title={limits.length > 1 ? LIMIT_NAMES[provider] : title} note={limits.length > 1 ? (
     <div className="home-tabs" role="group" aria-label={`${title} shown`}>
       {limits.map((limit) => <button key={limit.windowId} type="button" aria-pressed={limit === shown} data-level={limit.level}
         onClick={() => {

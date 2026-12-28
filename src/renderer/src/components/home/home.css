@@ -16,7 +16,7 @@
 .home-under { margin: -12px 0 18px; text-align: center; color: var(--ink-dim); }
 .home-link { border: 0; padding: 2px 6px; margin-left: 4px; border-radius: 5px; background: none; color: var(--ink); font: inherit; font-weight: 550; cursor: default; }
 .home-link:hover { background: var(--hover-strong); }
-.home-page :is(.home-link, .home-tools button, .home-tabs button, .home-rows button, .home-places button, .home-agents .session-choice):focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.home-page :is(.home-link, .home-tools button, .home-tabs button, .home-rows button, .home-agents .session-choice):focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 .ce-root.home-composer { position: relative; inset: auto; width: 100%; height: auto; overflow: visible; background: none; container: none; z-index: 2; }
 .home-composer .ce-composer { border-radius: 22px; border-color: color-mix(in oklab, var(--ink) 18%, transparent); }
@@ -56,7 +56,7 @@
 .home-install, .session-launcher.home-remote { margin: 12px 0 0; padding: 14px 16px; border: 1px solid var(--home-line); border-radius: 14px; }
 
 .home-widgets { margin-top: 26px; }
-.home-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.home-grid { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .home-card { position: relative; box-sizing: border-box; display: flex; flex-direction: column; min-width: 0; min-height: 232px; padding: 14px 18px 16px; border: 1px solid var(--home-line); border-radius: 12px; }
 .home-card[data-size="wide"] { grid-column: 1 / -1; }
 .home-card-head { display: flex; align-items: center; gap: 8px; min-height: 22px; color: var(--ink-dim); }
@@ -116,21 +116,6 @@
 .home-legend i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; }
 .home-legend b { font-weight: 500; color: var(--ink); }
 
-.home-hours { display: flex; justify-content: space-between; margin: 0 0 6px; padding: 0; list-style: none; text-align: center; font-variant-numeric: tabular-nums; }
-.home-hours li { flex: 1; min-width: 0; display: grid; justify-items: center; }
-.home-hours b { font-weight: 600; }
-.home-hours small { color: var(--ink-dim); font-size: 10px; white-space: nowrap; }
-.home-sky { width: 34px; height: 28px; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.home-sky [data-tone="sun"] { fill: var(--home-sun); stroke: var(--home-sun); }
-.home-sky [data-tone="moon"] { fill: color-mix(in oklab, var(--ink) 80%, var(--info)); }
-.home-sky [data-tone="cloud"] { fill: color-mix(in oklab, var(--ink) 74%, var(--bg)); }
-.home-sky [data-tone="fog"] { stroke: color-mix(in oklab, var(--ink) 60%, var(--bg)); }
-.home-sky [data-tone="rain"] { stroke: var(--info); }
-.home-sky [data-tone="snow"] { stroke: color-mix(in oklab, var(--info) 45%, var(--ink)); stroke-width: 2; }
-.home-sky [data-tone="bolt"] { fill: var(--home-sun); }
-.home-page { --home-sun: oklch(.82 .16 82); }
-.home-chart.home-warmth { min-height: 36px; border-top: 0; }
-.home-ask { margin: auto; text-align: center; color: var(--ink-dim); }
 
 .home-parts { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px 14px; margin: 6px 0 0; padding: 0; list-style: none; font-size: 12px; }
 .home-parts li { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -149,14 +134,7 @@
 
 .home-settings { display: grid; align-content: start; gap: 8px; margin: 10px 0 0; padding: 0; border: 0; min-width: 0; }
 .home-settings legend { margin-bottom: 8px; padding: 0; color: var(--ink-dim); }
-.home-settings-row { display: flex; align-items: center; gap: 8px; }
-.home-settings-row > input { flex: 1; min-width: 0; }
-.home-settings small { color: var(--ink-dim); }
 .home-check { display: flex; align-items: center; gap: 8px; }
-.home-places { max-height: 132px; overflow: auto; }
-.home-places button { display: block; width: 100%; padding: 6px 8px; border: 0; border-radius: 7px; background: none; color: var(--ink-dim); font: inherit; text-align: left; }
-.home-places button:hover { background: var(--hover); }
-.home-places b { color: var(--ink); font-weight: 550; }
 
 .home-edit { display: flex; justify-content: center; gap: 8px; margin-top: 16px; }
 .home-edit .home-link { color: var(--ink-dim); font-weight: 500; }
@@ -166,8 +144,14 @@
 .home-tools button:hover, .home-tools button[aria-pressed="true"] { background: var(--hover-strong); color: var(--ink); }
 .home-tools .home-handle { flex: 1; display: flex; align-items: center; justify-content: flex-start; gap: 6px; padding: 0 6px; font: 500 12px var(--font-sans); cursor: grab; touch-action: none; }
 .home-widgets.is-editing .home-card { border-style: dashed; border-color: color-mix(in oklab, var(--ink) 26%, transparent); }
-.home-card[data-dragging] { opacity: .55; border-color: var(--accent) !important; }
-.home-grid:has([data-dragging]) { cursor: grabbing; user-select: none; }
+.home-widgets.is-editing .home-card { user-select: none; }
+.home-grid[data-moving] { cursor: grabbing; user-select: none; }
+.home-widgets.is-editing .home-card[data-dragging] { position: absolute; top: 0; left: 0; z-index: 3; min-height: 0; border-style: solid; border-color: var(--accent); background: var(--bg); box-shadow: var(--shadow-2, 0 12px 32px rgb(0 0 0 / .35)); scale: 1.015; cursor: grabbing; pointer-events: none; }
+/* Where the card goes when it is let go. */
+.home-slot { box-sizing: border-box; border: 2px dashed var(--accent); border-radius: 12px; background: color-mix(in oklab, var(--accent) 10%, transparent); }
+.home-slot[data-size="wide"] { grid-column: 1 / -1; }
+.home-defaults hr { margin: 4px 0; border: 0; border-top: 1px solid var(--rule); }
+.home-default-note { margin: 8px 0 0; text-align: center; font-size: 12px; color: var(--ink-dim); }
 .home-library-layer { position: fixed; inset: 0; z-index: 1300; display: grid; place-items: center; padding: 24px; }
 .home-library-layer > .spark-scrim { z-index: 0; }
 .home-page.home-library { position: relative; z-index: 1; box-sizing: border-box; display: flex; flex-direction: column; width: min(760px, 100%); height: auto; max-height: 100%; padding: 14px 16px 16px; border-radius: 14px; }

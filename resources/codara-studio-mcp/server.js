@@ -754,7 +754,7 @@ const CATCH_UP_PIN_TOOL = {
 const OPEN_FILE_TOOL = {
   name: "codara_open_file",
   description:
-    "Show a selected file in Studio. Use view=preview to render HTML or Markdown. Path can be absolute, ~/ or cwd-relative.",
+    "Show a file the user wants to see in Studio, not every file you write. Use view=preview to render HTML or Markdown. Path can be absolute, ~/ or cwd-relative.",
   inputSchema: {
     type: "object",
     required: ["path"],
@@ -2562,7 +2562,7 @@ function buildInstructions() {
   ];
   if (listed.has("codara_open_file")) {
     parts.push(
-      "For \"open X\" or a result to show, call codara_open_file with its path. Open only selected files. Use view=preview for HTML or Markdown in Studio without a browser tab, or line for source.",
+      "For \"open X\", or a file the user asked you to make for them to read, call codara_open_file with its path. Never open notes, plans or docs you wrote along the way: name the path. Use view=preview for HTML or Markdown in Studio without a browser tab, or line for source.",
     );
   }
   if (listed.has("codara_notify_user")) {

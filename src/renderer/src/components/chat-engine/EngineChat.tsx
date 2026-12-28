@@ -9,7 +9,7 @@ import { Composer, type ComposerHandle } from "./Composer";
 import {
   dataUrlBytes, draftInput, EMPTY_DRAFT, inputDraft, isEmptyDraft, mergeDraft, readDraft, seedDraft, writeDraft, type ComposerDraft,
 } from "./composerDraft";
-import { rememberAgent } from "./agentMemory";
+import { rememberAgent, rememberChosenSettings } from "./agentMemory";
 import { takeFirstMessage } from "./firstMessage";
 import { Icon, Spinner } from "./icons";
 import { inTimeline, RequestPanel, requestTitle } from "./Requests";
@@ -280,6 +280,7 @@ export default function EngineChat(props: EngineChatProps) {
   const compact = useCallback(() => { void client.run((api, id) => api.compact(id)); }, [client]);
   const configure = useCallback((next: Parameters<ChatClient["configure"]>[0]) => {
     setError(null);
+    rememberChosenSettings(latest.current.opening.runtime, next);
     void client.configure(next);
   }, [client]);
 
