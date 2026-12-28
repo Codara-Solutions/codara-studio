@@ -2590,7 +2590,8 @@ section titles; an accent colour on a control at rest.
   a table's Filter; a notebook's Code, Text and Run All); then the switch.
   They are bar buttons: no viewer has a toolbar of its own. In a narrow pane
   Save loses its word first, then Undo, Redo and the styles go, and their
-  keys still work.
+  keys still work. Save's key works in every view while Save shows, a preview
+  too.
 - **A file that changed on disk** under unsaved edits gets one strip under the
   bar in every type (`DiskConflict`): Reload from disk, or Keep my edits. No
   save writes over the other version until the person picks.

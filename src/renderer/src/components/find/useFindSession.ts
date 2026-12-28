@@ -12,7 +12,7 @@ import { isShown, registerFindTarget } from "./find-router";
  * pane (EditorPane provides it). Without a provider a surface counts as
  * shown but never as the focused document.
  */
-export const DocumentFindContext = createContext<{ active: boolean; focused: boolean }>({
+export const DocumentFindContext = createContext<{ active: boolean; focused: boolean; pane?: RefObject<HTMLElement> }>({
   active: true,
   focused: false,
 });
