@@ -258,7 +258,7 @@ test("a native chat opens in its own tab beside a shell on compact screens", asy
     const codex = launcher.getByRole("button", { name: "Codex", exact: true });
     await expect(codex).toBeVisible();
     await codex.click();
-    await expect(page.getByRole("textbox", { name: "Message Codex" })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Message Codex" })).toBeVisible();
     await expect(page.locator('[role="tab"][data-tab-id]')).toHaveCount(2);
     // The rail header button's accessible name is "Explorer <workspace name>";
     // a bare /Explorer/ regex also matches the Refresh/Reveal icon buttons.
