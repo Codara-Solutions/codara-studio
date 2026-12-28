@@ -5,6 +5,8 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
+import { chatRecord, stubChats } from "./fixtures/inert-chats";
+
 // Quick commands as the owner uses them: a saved shell command runs in the
 // focused terminal from the tab bar with {branch} filled in, the palette
 // (Mod+Shift+P) runs one in a new terminal, a prompt for the focused agent is
@@ -34,6 +36,10 @@ test("quick commands run from the tab bar, the palette and the terminal menu", a
   try {
     app = await launch(fixture);
     const page = await app.firstWindow();
+    await page.waitForLoadState("domcontentloaded");
+    // The fake Claude Code is a program for a terminal.
+    await page.evaluate(() => localStorage.setItem("codara.sessions.launchView", "terminal"));
+    await page.reload();
     await page.waitForLoadState("domcontentloaded");
     const isMac = await page.evaluate(() => /^Mac/i.test(navigator.platform));
     const mod = isMac ? "Meta" : "Control";
@@ -208,7 +214,7 @@ test("quick commands run from the tab bar, the palette and the terminal menu", a
   }
 });
 
-test("a saved Cora prompt opens an unsent draft in the chosen native session", async () => {
+test("a saved Cora prompt opens an unsent draft in the chosen agent", async () => {
   const fixture = await prepareFixture();
   let app: ElectronApplication | null = null;
   try {
@@ -219,6 +225,7 @@ test("a saved Cora prompt opens an unsent draft in the chosen native session", a
       ipcMain.removeHandler("agentCliUpdates:installed");
       ipcMain.handle("agentCliUpdates:installed", () => ["claude"]);
     });
+    await stubChats(app);
     const open = async () => {
       await page.getByRole("button", { name: "Quick commands", exact: true }).click();
       await page.getByRole("menu", { name: "Quick commands" }).locator('[data-quick-command="qc-chat"]').click();
@@ -232,16 +239,14 @@ test("a saved Cora prompt opens an unsent draft in the chosen native session", a
     await expect(page.locator("[data-pane-chat-composer]")).toHaveCount(0);
     await open();
     await picker.getByRole("button", { name: "Claude Code" }).click();
-    const draft = page.getByRole("textbox", { name: "Message Claude Code" });
+    const draft = page.getByRole("combobox", { name: "Message Claude" });
     await expect(draft).toHaveValue(`Inspect ${BRANCH} in ${fixture.workspaceDir}`);
-    await expect.poll(() => readText(join(fixture.root, "agent-cwd.txt"))).toContain(fixture.workspaceDir);
+    await expect.poll(async () => (await chatRecord(app!)).opened.map(({ runtime, cwd }) => [runtime, cwd])).toEqual([["claude", fixture.workspaceDir]]);
+    expect((await chatRecord(app)).sent).toEqual([]);
     expect(await readText(fixture.capture)).toBe("");
     expect(await page.evaluate(() => window.spark.orchestration.listRuns())).toEqual([]);
-    expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(`Inspect ${BRANCH}`);
-    await draft.fill("Still editing");
-    await page.getByRole("button", { name: "Terminal", exact: true }).last().click();
-    await page.getByRole("button", { name: "Chat", exact: true }).last().click();
-    await expect(draft).toHaveValue("Still editing");
+    // The composer keeps the draft; the saved tab must not start with it again.
+    expect(await page.evaluate(() => localStorage.getItem("spark.tabs:ws-quick"))).not.toContain(`Inspect ${BRANCH}`);
   } finally {
     await app?.close().catch(() => undefined);
     await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);

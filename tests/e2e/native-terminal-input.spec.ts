@@ -10,21 +10,12 @@ const cli = String.raw`#!/usr/bin/env node
 const fs = require("node:fs");
 const tty = process.stdout;
 const codex = process.argv[1].endsWith("/codex");
-const pi = process.argv[1].endsWith("/pi");
-let draft = "";
 let working = codex;
 process.stdin.setRawMode(true);
 function draw() {
-  const y = tty.rows - (codex || pi ? 3 : 2);
+  const y = tty.rows - (codex ? 3 : 2);
   const rule = "─".repeat(tty.columns);
   const at = i => "\x1b[" + i + ";1H";
-  if (pi) {
-    tty.write("\x1b[2J" + at(2) + "▀▀█  v1.11.0\r\n█▀ █ escape interrupt" +
-      at(y-1) + rule + at(y) + draft + "\x1b[7m \x1b[0m" + at(y+1) + rule +
-      at(y+2) + "~/project" + at(y+3) + "1.1%/128k (auto)     local" +
-      "\x1b[" + y + ";" + (draft.length + 1) + "H");
-    return;
-  }
   if (codex) {
     const dot = "\x1b[38;2;98;98;98m⠂\x1b[39m";
     const shade = row => "\x1b[48;2;47;47;49m" + row +
@@ -52,21 +43,14 @@ if (codex) {
     draw();
     tty.write("\x1b]7501;app=codex:state=idle\x07");
   });
-} else tty.write("\x1b]7501;app=" + (pi ? "pi" : "claude") + ":state=idle\x07");
+} else tty.write("\x1b]7501;app=claude:state=idle\x07");
 process.stdin.on("data", data => {
   fs.appendFileSync(process.env.TEST_INPUT, data);
-  if (!pi) return;
-  for (const key of data.toString()) {
-    if (key === "\x7f") draft = draft.slice(0, -1);
-    else if (key === "\r") draft = "";
-    else draft += key;
-  }
-  draw();
 });
 `;
 
-for (const [runtime, submit] of [["claude"], ["codex"], ["pi", "Enter"], ["pi", "Send"]] as const)
-test(runtime + " keeps native Terminal input separate from the Chat draft" + (submit ? " with " + submit : ""), async () => {
+for (const runtime of ["claude", "codex"])
+test(runtime + " gets exactly what is typed and pasted in its terminal", async () => {
   test.skip(process.platform !== "linux", "The foreground-process check uses a Linux PTY.");
   test.setTimeout(75_000);
   const root = await mkdtemp(join(tmpdir(), "studio-native-input-"));
@@ -94,10 +78,6 @@ test(runtime + " keeps native Terminal input separate from the Chat draft" + (su
     await page.keyboard.press("Control+t");
     const pane = page.locator("[data-terminal-pane-id]:visible").first();
     const terminal = pane.locator(".xterm-helper-textarea");
-    const mode = pane.getByRole("group", { name: "Agent view" });
-    const chat = () => mode.getByRole("button", { name: "Chat", exact: true }).click();
-    const consoleView = () => mode.getByRole("button", { name: "Terminal", exact: true }).click();
-    const composer = pane.locator("[data-pane-chat-composer]:visible");
     const received = () => readFile(heard, "utf8");
     const status = pane.locator(".spark-pane-agent-status");
     const copyImage = (width: number) => app.evaluate(({ clipboard, nativeImage }, w) => {
@@ -109,29 +89,6 @@ test(runtime + " keeps native Terminal input separate from the Chat draft" + (su
     await terminal.press("Enter");
     await expect(status).toContainText(runtime === "codex" ? "Working" : "Ready", { timeout: 15_000 });
     await expect(terminal).toBeFocused();
-    if (runtime === "pi") {
-      await terminal.press("x");
-      await expect.poll(received).toBe("x");
-      await chat();
-      const send = pane.getByRole("button", { name: "Send message" });
-      await composer.fill("Hello Pi");
-      await expect(pane.locator(".pane-chat-notice")).toContainText("draft in Terminal");
-      await expect(send).toBeDisabled();
-      await composer.press("Enter");
-      await expect(composer).toHaveValue("Hello Pi");
-      await consoleView();
-      await expect(terminal).toBeFocused();
-      await terminal.press("Backspace");
-      await expect.poll(received).toBe("x\x7f");
-      await chat();
-      await expect(composer).toHaveValue("Hello Pi");
-      await expect(send).toBeEnabled({ timeout: 10_000 });
-      if (submit === "Enter") await composer.press("Enter");
-      else await send.click();
-      await expect(composer).toHaveValue("");
-      await expect.poll(received).toBe("x\x7f\x1b[200~Hello Pi\x1b[201~\r");
-      return;
-    }
     if (runtime === "codex") {
       // Paste first into Codex's empty, shaded prompt during a turn.
       await copyImage(12);
@@ -147,50 +104,10 @@ test(runtime + " keeps native Terminal input separate from the Chat draft" + (su
       const queued = pasted + "review\t\x1b";
       await expect.poll(received).toBe(queued);
       await expect(terminal).toBeFocused();
-      await chat();
-      await expect(composer).toHaveValue("");
-      await copyImage(1);
-      await composer.press("Control+Shift+v");
-      let value = "[Image #1]";
-      await expect(composer).toHaveValue(value);
-      // Different widths prove the outgoing pictures arrive in order.
-      for (let i = 2; i <= 9; i++) {
-        await copyImage(i);
-        const newline = i === 4 || i === 7;
-        if (newline) await composer.press("Shift+Enter");
-        const label = (newline ? "" : "   ") + "Step " + i;
-        await page.keyboard.type(label);
-        await composer.press("Control+v");
-        value += (newline ? "\n" : "") + label + " [Image #" + i + "]";
-        await expect(composer).toHaveValue(value);
-      }
-      await composer.press("Control+Shift+v");
-      await expect(composer).toHaveValue(value + " [Image #10]");
-      await composer.press("Backspace");
-      await expect(composer).toHaveValue(value);
-      await composer.press("Control+Home");
-      await page.keyboard.type("Review ");
-      await consoleView();
-      await expect(terminal).toBeFocused();
       await writeFile(heard + ".idle", "ready");
       await expect(status).toContainText("Ready");
       await expect(terminal).toBeFocused();
-      await chat();
-      await expect(composer).toBeFocused();
-      await expect(composer).toHaveValue("Review " + value);
-      await expect(pane.locator(".pane-chat-editor .pane-picture")).toHaveCount(9);
-      expect(await composer.evaluate((node: HTMLTextAreaElement) => node.selectionStart)).toBe("Review ".length);
-      await page.keyboard.type("this ");
-      await expect(pane.getByRole("button", { name: "Send message" })).toBeEnabled();
       expect(await received()).toBe(queued);
-      await composer.press("Enter");
-      await expect.poll(received).toMatch(/\r$/);
-      const raw = (await received()).slice(queued.length);
-      const paths = [...raw.matchAll(/\x1b\[200~(\/[^\x1b\n]*?\/codara-chat-[\w-]+\/\d\.png)\x1b\[201~/g)];
-      expect(await Promise.all(paths.map(async ([, path]) => (await readFile(path)).readUInt32BE(16))))
-        .toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
-      const sent = raw.replace(/\x1b\[(?:200|201)~/g, "").replace(/\/[^\n]*?\/codara-chat-[\w-]+\/(\d)\.png/g, "[Image #$1]");
-      expect(sent).toBe("Review this " + value + "\r");
       return;
     }
     await page.keyboard.type("Plan v1");
@@ -200,22 +117,10 @@ test(runtime + " keeps native Terminal input separate from the Chat draft" + (su
     await page.keyboard.press("Control+Shift+v");
     const typed = "Plan v1\x1b[200~ café notes\x1b[201~";
     await expect.poll(received).toBe(typed);
-    await chat();
-    await expect(composer).toHaveValue("");
-    await composer.fill("Stay in Chat");
-    await composer.press("Control+Home");
-    await composer.press("Shift+End");
-    await consoleView();
-    await expect(terminal).toBeFocused();
-    expect(await received()).toBe(typed);
     await page.keyboard.press("Enter");
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("Escape");
     await expect.poll(received).toBe(typed + "\r\x1b[A\x1b");
-    await chat();
-    await expect(composer).toHaveValue("Stay in Chat");
-    expect(await composer.evaluate((node: HTMLTextAreaElement) => [node.selectionStart, node.selectionEnd]))
-      .toEqual([0, "Stay in Chat".length]);
   } finally {
     await app.close();
     await rm(root, { force: true, recursive: true });

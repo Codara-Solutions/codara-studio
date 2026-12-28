@@ -1,6 +1,6 @@
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -101,11 +101,7 @@ test("Antigravity opens in its own tab, shows its state, and comes back after a 
 
     // agy quit before Codara did: nothing comes back after the next restart.
     await expect(page.getByRole("status", { name: "ANTIGRAVITY ready" })).toBeVisible({ timeout: 30_000 });
-    const view = page.getByRole("group", { name: "Agent view" });
-    if (await page.locator(".pane-chat:visible").count()) {
-      await view.getByRole("button", { name: "Terminal", exact: true }).click();
-    }
-    await expect(view.getByRole("button", { name: process.platform === "win32" ? "Transcript" : "Chat", exact: true })).toBeVisible();
+    await expect(page.locator('[title="Open in Chat"]:visible')).toHaveCount(1);
     const agyInput = page.locator(".xterm-helper-textarea:visible").first();
     await agyInput.focus();
     await agyInput.pressSequentially("/quit", { delay: 5 });
@@ -257,7 +253,8 @@ async function readExits(fixture: Fixture): Promise<number> {
 }
 
 async function prepareFixture(defaultShots: string, restoreAgentSessions = true): Promise<Fixture> {
-  const root = await mkdtemp(join(tmpdir(), "codara-antigravity-tab-"));
+  // macOS links /var to /private/var, and a shell reports the real path.
+  const root = await realpath(await mkdtemp(join(tmpdir(), "codara-antigravity-tab-")));
   const homeDir = join(root, "home");
   const userDataDir = join(root, "user-data");
   const workspaceDir = join(root, "workspace");

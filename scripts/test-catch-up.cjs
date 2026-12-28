@@ -1638,7 +1638,7 @@ test("an unsent turn is removed on screen, on disk and from the resumed session"
       { role: "user", text: "Yes, use the sprinkler.", at: 3 * MIN },
       { role: "assistant", text: "Sprinkler scheduled.", at: 4 * MIN },
     ];
-    const turns = [{ index: 2, files: [{ path: "sprinkler.png" }], steps: [] }];
+    const turns = [{ index: 2, files: ["sprinkler.png"], commands: [] }];
     let tail = { messages, turns, complete: true, removed: [] };
     const open = async (paneId) => {
       const store = new mod.CatchUpStore({

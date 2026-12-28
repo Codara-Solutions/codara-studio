@@ -38,14 +38,14 @@
 
 Studio runs the agent CLIs installed on your computer with the accounts you
 already use. Choose **New session**, pick **Chat** or **Terminal**, then select
-an agent. Both views show the same running agent, so you can switch at any
-time without starting a second one.
+an agent. You can move a session from one to the other between turns, and it
+continues where it was.
 
 - **Workspaces** keep each project's tabs, splits and terminals together.
   Organize projects into groups with icons and colors. An optional
   [team setup](./docs/team-projects.md) connects local folders to repositories,
   shared documents and an existing memory provider.
-- **Chat** offers `/` commands, `@` file references and up to six images per
+- **Chat** offers `/` commands, `@` file references and up to 12 images per
   message. Expand tool steps to see what ran or inspect a failure.
 - **Delegate** gives a task to another agent in its own session. For example,
   ask Codex to review a change while Claude Code works on the next file.
@@ -53,8 +53,8 @@ time without starting a second one.
   existing agent through Studio's MCP server.
 - **MCP & skills** shows which tools and skills are available to each agent.
   Connected agents can show interactive comparisons alongside their answers.
-- **Models** and reasoning levels can be changed from the chat in Claude Code,
-  Codex and Pi.
+- **Models** and reasoning levels can be changed from Chat where the agent
+  offers them.
 - **Session search** finds past conversations by their words. Resume, fork
   or delete a local session where the agent supports it.
 - **Catch-up** follows the selected session and shows open questions, the latest
@@ -64,10 +64,9 @@ time without starting a second one.
   supplies them.
 - **Sleep** frees the memory of idle agents and resumes them when you return.
 
-Some views depend on the agent or the system. On Windows, Chat is a read-only
-transcript and you type in Terminal. Remote workspaces open agents in Terminal.
-Antigravity shows its terminal output in Chat, and session search covers only
-its titles and previews.
+Some views depend on the agent or the system. Remote workspaces open
+agents in Terminal, and session search covers only Antigravity's titles and
+previews.
 
 ## A board that checks the work
 

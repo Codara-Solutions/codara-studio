@@ -86,7 +86,7 @@ exec "${installed("codex")}" "$@"`);
   // Pi may not be installed: all that counts here is whether it was started.
   script("pi", `echo "$$" >> "${pids}"\nexec sleep 600`);
   script("bash", 'exec /bin/bash --noprofile --norc "$@"');
-  writeFileSync(join(home, "spark-preferences.json"), JSON.stringify({ restoreAgentSessions: true, agentHibernationMinutes: 0, structuredChat: true }));
+  writeFileSync(join(home, "spark-preferences.json"), JSON.stringify({ restoreAgentSessions: true, agentHibernationMinutes: 0 }));
   writeFileSync(join(home, "spark-state.json"), JSON.stringify({
     workspaces: [
       { id: "ws-a", name: "workspace", cwd, color: "#34D3C3", workers: [] },

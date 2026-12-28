@@ -65,7 +65,7 @@ function fakeBridge() {
     agentCliUpdates: { installed: async () => ["codex", "pi", "grok"] },
     preferences: { load: async () => ({}), onChanged: () => () => {} },
     servers: { launchArgs: { get: async () => ({ args: {} }) } },
-    paneChat: { delegateDefaults: async () => ({}) },
+    paneAgent: { delegateDefaults: async () => ({}) },
     workerModels: { catalog: async () => ({ models: [] }) },
     nativeCliAccounts: { onChanged: () => () => {} },
     piProviders: { automationModels: async () => [{ id: "worker/example", name: "Example", provider: "worker" }] },

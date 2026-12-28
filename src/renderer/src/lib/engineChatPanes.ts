@@ -602,7 +602,6 @@ export class EngineChatPanes {
         return {
           ...leaf,
           cwd: chat.cwd,
-          agentView: undefined,
           engineChat: { ...chat, handoff: "to-terminal" },
           worker,
           agentSession: pointer,

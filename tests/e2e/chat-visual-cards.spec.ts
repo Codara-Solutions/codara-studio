@@ -28,9 +28,9 @@ test("Cards an agent shows reach its pane, open beside the terminal and survive 
   try {
     let page = await app.firstWindow();
     await stubPanes(app);
-    await page.getByRole("region", { name: "Start a session" })
-      .getByRole("button", { name: "Codex", exact: true }).click();
-    await page.getByRole("textbox", { name: "Message Codex" }).waitFor();
+    const launcher = page.getByRole("region", { name: "Start a session" });
+    await launcher.getByRole("button", { name: "Terminal", exact: true }).click();
+    await launcher.getByRole("button", { name: "Codex", exact: true }).click();
     const paneId = await page.locator(".codara-terminal-session").first().getAttribute("data-pane-id");
     const save = (n: number, title: string, card: unknown) => writeFile(join(home, "chat-visuals", `00000000-0000-4000-8000-00000000000${n}.json`),
       JSON.stringify({ version: 1, paneId, sessionId: null, chatId: null,
@@ -38,14 +38,12 @@ test("Cards an agent shows reach its pane, open beside the terminal and survive 
 
     const chart = { type: "chart", chart: "bar", x: ["a", "b"], series: [{ name: "Runs", values: [3, 5] }] };
     await app.evaluate(({ BrowserWindow }, [paneId, card]) => {
-      for (const window of BrowserWindow.getAllWindows()) window.webContents.send("paneChat:answer", {
+      for (const window of BrowserWindow.getAllWindows()) window.webContents.send("paneAgent:answer", {
         paneId, visual: { id: "00000000-0000-4000-8000-000000000001", title: "Runs", at: Date.now(), kind: "card", card },
       });
     }, [paneId, chart] as const);
     const runs = page.getByRole("region", { name: "Runs", exact: true });
     await expect(runs.locator("svg text", { hasText: "5" }).first()).toBeVisible();
-    await takeScreenshot(page, { path: info.outputPath("chat.png") });
-    await page.locator(".pane-chat-tools").getByRole("button", { name: "Terminal", exact: true }).click();
     await expect(page.locator(".inline-answer-terminal")).toBeVisible();
     await takeScreenshot(page, { path: info.outputPath("terminal.png") });
 

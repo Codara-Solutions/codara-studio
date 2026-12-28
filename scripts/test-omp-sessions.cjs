@@ -74,7 +74,7 @@ async function main() {
     tracker.stop();
     const state = m.initialTranscriptState();
     const entries = rows.map(row => m.transcriptEntry(JSON.stringify(row), "omp", state)).filter(Boolean);
-    const visible = m.projectChatHistory(entries, true);
+    const visible = m.projectHistory(entries, true);
     assert.equal(m.sessionTitle(state), "Native title");
     assert.deepEqual(visible.messages.map(item => item.text), ["Synthetic request", "Synthetic reply"]);
     assert.deepEqual(visible.removed.map(item => item.text), ["Discarded", "Late reply on discarded branch"]);

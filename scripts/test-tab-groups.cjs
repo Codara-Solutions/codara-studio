@@ -208,7 +208,7 @@ async function main() {
   const mixed = [
     ready, agent("selected", "idle"), agent("fresh", "idle"), agent("unknown", undefined),
     ...["working", "background", "launching", "blocked", "stalled", "error"].map((state) => agent(state, state)),
-    agent("asleep", "idle", { hibernation: {} }), agent("draft", "idle", { chatDraft: { current: "text" } }),
+    agent("asleep", "idle", { hibernation: {} }), agent("draft", "idle", { chatDraft: "text" }),
     agent("shell", "idle", { worker: null }), agent("dock", "idle", { content: { type: "tab" } }),
     { ...agent("other", "idle"), group: undefined }, previewTab("browser", { group: first.group }),
     { ...agent("split", "idle"), root: { kind: "split", a: ready.root, b: agent("busy", "working").root } },

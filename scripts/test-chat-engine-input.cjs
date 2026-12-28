@@ -133,7 +133,7 @@ async function store() {
 }
 
 async function ipc() {
-  globalThis.__chat = { sent: [], logs: [], enabled: false, trusted: true };
+  globalThis.__chat = { sent: [], logs: [], trusted: true };
   const fake = createFakeDriver({ auto: ["open", "close", "configure", "send", "stopBackground"] });
   globalThis.__chat.driver = fake.driver;
   const entry = await bundle("ipc", `
@@ -142,7 +142,6 @@ async function ipc() {
     electron: `export const ipcRenderer = {
       invoke: (channel, ...args) => globalThis.__chat.handlers[channel]({}, ...args),
       on: (channel, listener) => { globalThis.__chat.listener = listener; }, off: () => { globalThis.__chat.listener = null; } };`,
-    "../preferences-store": "export const loadPreferences = async () => ({ structuredChat: globalThis.__chat.enabled });",
     "../file-log": "export const logMain = (_area, text) => { globalThis.__chat.logs.push(text); };",
     "../codara-home": `export const codaraHome = () => ${JSON.stringify(path.join(OUT, "home"))};`,
     "../main-window-trust": `export const getTrustedMainWindow = () => (globalThis.__chat.trusted
@@ -162,11 +161,9 @@ async function ipc() {
   const api = entry.chatEngineApi;
   await new Promise((done) => setImmediate(done));
   const request = { runtime: "codex", cwd: ROOT, paneId: "p", nativeSessionId: "s1" };
-  assert.match((await api.open(request)).error, /Settings/);
   assert.equal(await api.forPane("p"), null);
   assert.equal(entry.showVisual("p", {}), false);
   assert.deepEqual(entry.chatsMidTurn(), []);
-  globalThis.__chat.enabled = true;
   assert.match((await api.open({ ...request, cwd: "x" })).error, /Invalid folder/);
   assert.match((await api.trustFolder("x")).error, /Invalid folder/);
   assert.equal(globalThis.__chat.trustedFolder, undefined);
@@ -206,7 +203,7 @@ async function ipc() {
   assert.ok(new Set(globalThis.__chat.sent).size === 1 && globalThis.__chat.sent[0] === "chatEngine:event");
   await entry.closeAllChats(1_000);
   assert.match((await api.open(request)).error, /closing/);
-  pass("every channel validates, answers in words, sends only to the trusted window, and needs the setting");
+  pass("every channel validates, answers in words, and sends only to the trusted window");
 }
 
 async function launch() {

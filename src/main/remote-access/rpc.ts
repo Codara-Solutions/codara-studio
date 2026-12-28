@@ -1898,8 +1898,8 @@ export class RpcSession {
 
   private async handleEngineChat(id: number, method: string, params: unknown): Promise<void> {
     const chats = this.services.engineChats;
-    if (!chats?.enabled()) {
-      this.replyError(id, "unknown-method", "Chat with agents is turned off on this computer.");
+    if (!chats) {
+      this.replyError(id, "unknown-method", "Chat with agents is not available on this computer.");
       return;
     }
     const p = isPlainRecord(params) ? params : {};

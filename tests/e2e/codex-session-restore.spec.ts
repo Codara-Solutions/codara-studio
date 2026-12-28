@@ -70,26 +70,19 @@ test("Codex captures a delayed transcript, follows a session switch, and resumes
     await input.press("c");
     await update("started", "browser_sleep");
     await update("started", "github_review");
-    const list = page.locator(".pane-chat-children:visible");
+    const list = page.locator(".pane-delegates:visible");
     await expect(list.locator("summary")).toHaveAccessibleName("2 subagents", { timeout: 15_000 });
     await expect(list.locator('[data-agent-state="working"]')).toHaveCount(2);
     await expect(list.getByLabel("Task for the agent")).toBeHidden();
     await expect(list.getByText("github_review")).toBeVisible();
     await expect(list.getByText("gpt-6.3-astra xhigh")).toHaveCount(2);
     if (process.env.CODARA_PROOF_DIR) await page.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "native.png") });
-    const view = page.getByRole("group", { name: "Agent view" });
-    await view.getByRole("button", { name: "Chat", exact: true }).click();
-    await expect(list.locator("summary")).toHaveAccessibleName("2 subagents");
-    await expect(list.locator(".pane-agent-name")).toHaveText("browser_sleep");
-    await expect(list.locator("summary")).toContainText("+1");
-    await list.locator("summary").click();
-    await expect(list.locator('[data-agent-state="working"]')).toHaveCount(2);
     await update("completed", "browser_sleep");
     await expect(list.locator("summary")).toHaveAccessibleName("1 subagent", { timeout: 12_000 });
     await expect(list.getByText("browser_sleep")).toHaveCount(0);
     await list.getByRole("button", { name: "Recent tasks" }).click();
     await expect(list.getByText("Codex · Available")).toBeVisible();
-    await expect(list.locator(".pane-agent-name")).toHaveText("github_review");
+    await expect(list.locator("li strong")).toHaveText(["github_review", "browser_sleep"]);
     await expect(list.locator(".roster-head")).toContainText("1 working");
     await expect(list.getByText("browser_sleep")).toBeVisible();
     const active = list.locator("li").filter({ hasText: "browser_sleep" });
@@ -97,10 +90,6 @@ test("Codex captures a delayed transcript, follows a session switch, and resumes
     await expect(active).toContainText("Verified the idle timer.");
     await expect(active).not.toContainText("hidden tool output");
     if (process.env.CODARA_PROOF_DIR) await page.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "native-open.png") });
-    await view.getByRole("button", { name: "Terminal", exact: true }).click();
-    await list.locator("summary").click();
-    await list.getByRole("button", { name: "Recent tasks" }).click();
-    await expect(list.getByText("browser_sleep")).toBeVisible();
     await input.press("d");
     await expect(list.getByText("browser_sleep")).toHaveCount(0, { timeout: 10_000 });
     await expect(list.getByText("github_review")).toBeVisible();
@@ -118,9 +107,8 @@ test("Codex captures a delayed transcript, follows a session switch, and resumes
     await update("closed", "github_review");
     await expect(list.locator("summary")).toHaveAccessibleName("1 subagent", { timeout: 10_000 });
     await update("completed", "browser_sleep");
-    await expect(list).toHaveCount(0, { timeout: 10_000 });
+    await expect(agents.locator("summary")).toHaveAccessibleName("Delegate", { timeout: 10_000 });
     await expect(agents.locator("ul")).toBeHidden();
-    await expect(agents.locator("summary")).toHaveAccessibleName("Delegate");
     if (process.env.CODARA_PROOF_DIR) await page.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "native-idle.png") });
     await agents.locator("summary").click();
     await expect(agents.getByText("browser_sleep")).toHaveCount(0);
@@ -137,13 +125,7 @@ test("Codex captures a delayed transcript, follows a session switch, and resumes
     await input.press("s");
     await expect.poll(async () => (await fixture.records()).find((rec) => rec.paneId === paneId)?.sessionId,
       { timeout: 10_000 }).toBe(SECOND);
-    await expect(list).toHaveCount(0, { timeout: 10_000 });
-    await appendFile(fixture.secondPath, JSON.stringify({
-      type: "event_msg", payload: { type: "token_count", info: {
-        total_token_usage: { input_tokens: 813, output_tokens: 167, cached_input_tokens: 425 },
-        last_token_usage: { total_tokens: 367 }, model_context_window: 500,
-      } },
-    }) + "\n");
+    await expect(list.locator("summary")).toHaveAccessibleName("Delegate", { timeout: 10_000 });
     await app.close();
     app = null;
     expect((await fixture.records()).find((rec) => rec.paneId === paneId)?.active).toBe(true);
@@ -153,10 +135,6 @@ test("Codex captures a delayed transcript, follows a session switch, and resumes
     const restoredPage = await app.firstWindow();
     await expect(restoredPage.locator('[data-workspace-id="ws-restore"]'))
       .toHaveAttribute("data-agent-count", "1", { timeout: 15_000 });
-    await restoredPage.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Chat" }).click();
-    await restoredPage.getByRole("button", { name: "Session details" }).click({ timeout: 15_000 });
-    const details = restoredPage.getByRole("dialog", { name: "Session details" });
-    await expect(details.locator("dd")).toHaveText(["367", "500", "813", "425", "167"]);
     if (process.env.CODARA_PROOF_DIR) await restoredPage.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "restored.png") });
   } finally {
     await app?.close();
@@ -570,7 +548,8 @@ test("restart restores hidden Claude and leaves a closed Claude conversation clo
 });
 
 async function prepare() {
-  const root = await mkdtemp(join(tmpdir(), "codara-codex-restore-e2e-"));
+  // macOS links /var to /private/var, and a child's transcript must not be behind a link.
+  const root = await realpath(await mkdtemp(join(tmpdir(), "codara-codex-restore-e2e-")));
   const userData = join(root, "app");
   const workspace = join(root, "workspace");
   const bin = join(root, "bin");

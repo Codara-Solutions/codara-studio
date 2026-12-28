@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import "./pane-chat-children.css";
+import "./pane-agents.css";
 import { AGENT_SESSION_BRIEF_MAX_CHARS, AGENT_SESSION_RUNTIMES } from "@shared/agent-sessions";
 import { harnessEfforts } from "@shared/automation-harness";
 import { EFFORT_LABELS } from "@shared/chat-models";
-import type { PaneChatTarget } from "@shared/pane-chat";
+import type { PaneAgentTarget } from "@shared/pane-agent";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import type { AgentEffortLevel } from "@shared/types";
 import { useInstalledAgentTools } from "../agent-cli-updates/useInstalledAgentTools";
@@ -11,8 +11,8 @@ import { DelegateModelPicker, useDelegateModels } from "./DelegateModelPicker";
 
 /** Starts an agent for this conversation. The click is the user's own choice of agent. */
 export function DelegateForm({ target, chat, onEdit, close }: {
-  target: PaneChatTarget;
-  /** In the structured Chat: offers only what is installed. */
+  target: PaneAgentTarget;
+  /** In Chat: offers only what is installed. */
   chat?: boolean;
   onEdit?(): void;
   close(): void;
@@ -33,7 +33,7 @@ export function DelegateForm({ target, chat, onEdit, close }: {
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let active = true;
-    void window.spark.paneChat.delegateIdentity(target).catch(() => null).then(id => {
+    void window.spark.paneAgent.delegateIdentity(target).catch(() => null).then(id => {
       if (!active) return;
       if (id) setIdentity(id);
       else setError(chat ? "Studio couldn’t verify this conversation yet. Reopen Delegate in a moment." : "Studio couldn’t verify this conversation. Check Terminal and reopen Delegate.");
@@ -45,7 +45,7 @@ export function DelegateForm({ target, chat, onEdit, close }: {
     if (!ready || !identity) return;
     setBusy(true);
     setError("");
-    const refusal = await window.spark.paneChat.delegate({
+    const refusal = await window.spark.paneAgent.delegate({
       target, identity, runtime, model: model || undefined, brief,
       effort: effort && efforts.includes(effort) ? effort : undefined,
     }).catch(() => "Check the open tabs before trying again.");

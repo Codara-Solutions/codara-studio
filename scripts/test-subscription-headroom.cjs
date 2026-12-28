@@ -562,7 +562,7 @@ async function main() {
   check(
     "the phone marks user-typed messages and automated sources do not",
     !/typedByUser: true/i.test(fsSource("src/main/ipc.ts")) &&
-      !/TypedByUser/i.test(fsSource("src/renderer/src/components/Terminal/PaneChat.tsx")) &&
+      !/TypedByUser/i.test(fsSource("src/renderer/src/components/chat-engine/EngineChat.tsx")) &&
       !/TypedByUser/i.test(fsSource("src/renderer/src/routing/useSelectionRoutingApi.ts")) &&
       !/TypedByUser/i.test(fsSource("src/renderer/src/App.tsx")) &&
       /typedByUser: true,/.test(fsSource("src/main/remote-access/production.ts")) &&

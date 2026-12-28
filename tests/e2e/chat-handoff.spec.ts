@@ -22,7 +22,7 @@ interface Engine {
 
 test.skip(process.platform === "win32", "the fake CLI is a POSIX script");
 
-async function prepare(structuredChat?: boolean, trusted = true): Promise<Fixture> {
+async function prepare(trusted = true): Promise<Fixture> {
   const root = await realpath(await mkdtemp(join(tmpdir(), "codara-chat-handoff-e2e-")));
   const f = { root, home: join(root, "home"), workspace: join(root, "workspace"), launches: join(root, "launches.jsonl"), bin: join(root, "bin") };
   const project = join(root, "claude", "projects", f.workspace.replace(/[^a-zA-Z0-9]/g, "-"));
@@ -37,14 +37,14 @@ setInterval(() => {}, 1 << 30);
 `);
   await writeFile(join(f.bin, "bash"), '#!/bin/sh\nexec /bin/bash --noprofile --norc "$@"\n');
   await Promise.all(["claude", "bash"].map((name) => chmod(join(f.bin, name), 0o755)));
-  await writeFile(join(f.home, "spark-preferences.json"), JSON.stringify({ restoreAgentSessions: true, agentHibernationMinutes: 0, structuredChat }));
+  await writeFile(join(f.home, "spark-preferences.json"), JSON.stringify({ restoreAgentSessions: true, agentHibernationMinutes: 0 }));
   await writeFile(join(f.home, "spark-state.json"), JSON.stringify({
     workspaces: [{ id: "ws-a", name: "workspace", cwd: f.workspace, color: "#34D3C3", workers: [] }], activeWorkspaceId: "ws-a",
   }));
   return f;
 }
 
-async function start(f: Fixture, seed: boolean, inChat?: object): Promise<{ app: ElectronApplication; page: Page }> {
+async function start(f: Fixture, seed: boolean, inChat?: object, saved: object = {}): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await electron.launch({
     args: ["."],
     env: {
@@ -88,11 +88,11 @@ async function start(f: Fixture, seed: boolean, inChat?: object): Promise<{ app:
     });
   }, { launches: f.launches, fakeDriver: join(process.cwd(), "scripts", "chat-engine-fake-driver.cjs"), claude: join(f.bin, "claude") })).toPass({ timeout: 15_000 });
   if (seed) {
-    await page.evaluate(({ cwd, sessionId, inChat }) => {
+    await page.evaluate(({ cwd, sessionId, inChat, saved }) => {
       const agentSession = { runtime: "claude", sessionId, cwd, capturedAt: "2026-07-18T00:00:00.000Z", active: true };
-      const root = { kind: "leaf", paneId: "p1", cwd, ...(inChat ? { engineChat: { runtime: "claude", nativeSessionId: sessionId, cwd, ...inChat } } : { agentSession }) };
+      const root = { kind: "leaf", paneId: "p1", cwd, ...saved, ...(inChat ? { engineChat: { runtime: "claude", nativeSessionId: sessionId, cwd, ...inChat } } : { agentSession }) };
       sessionStorage.setItem("seed", JSON.stringify({ v: 6, activeId: "t1", tabs: [{ id: "t1", kind: "terminal", title: "terminals", activePaneId: "p1", root }] }));
-    }, { cwd: f.workspace, sessionId: SESSION_ID, inChat });
+    }, { cwd: f.workspace, sessionId: SESSION_ID, inChat, saved });
     await page.addInitScript(() => {
       const saved = sessionStorage.getItem("seed");
       if (saved) localStorage.setItem("spark.tabs:ws-a", saved);
@@ -146,7 +146,7 @@ async function finish(app: ElectronApplication, f: Fixture): Promise<void> {
 
 test("a session moves to Chat and back, with one owner at every step", async () => {
   test.setTimeout(120_000);
-  const f = await prepare(true);
+  const f = await prepare();
   const { app, page } = await start(f, true);
   try {
     const [first] = await launches(f, 1);
@@ -196,7 +196,7 @@ test("a session moves to Chat and back, with one owner at every step", async () 
 
 test("Chat that cannot open offers the terminal back, and a chat survives a reload and a relaunch", async () => {
   test.setTimeout(150_000);
-  const f = await prepare(true);
+  const f = await prepare();
   let { app, page } = await start(f, true);
   try {
     await launches(f, 1);
@@ -234,9 +234,31 @@ test("Chat that cannot open offers the terminal back, and a chat survives a relo
   }
 });
 
-test("on by default, Chat asks about a new folder once, then starts there by itself", async () => {
+test("a quick command's prompt reaches the new agent it starts in Chat", async () => {
+  test.setTimeout(120_000);
+  const f = await prepare();
+  await writeFile(join(f.home, "spark-preferences.json"), JSON.stringify({
+    restoreAgentSessions: true, agentHibernationMinutes: 0,
+    quickCommands: [{ id: "qc-ask", kind: "prompt", label: "Ask Claude", prompt: "Summarize this folder", target: "new", agent: "claude", submit: true, scope: { type: "global" } }],
+  }));
+  const { app, page } = await start(f, false);
+  try {
+    await page.getByRole("button", { name: "Quick commands", exact: true }).click({ timeout: 30_000 });
+    await page.locator('[data-quick-command="qc-ask"]').click();
+    const sent = () => app.evaluate(() => {
+      const { fake } = (globalThis as Record<string, unknown>).__engine as { fake: { last?: { calls: { name: string; args: unknown[] }[] } } };
+      return JSON.stringify(fake.last?.calls.filter((call) => call.name === "send").map((call) => call.args) ?? []);
+    });
+    await expect.poll(sent, { timeout: 45_000 }).toContain("Summarize this folder");
+    await launches(f, 0);
+  } finally {
+    await finish(app, f);
+  }
+});
+
+test("Chat asks about a new folder once, then starts there by itself", async () => {
   test.setTimeout(150_000);
-  const f = await prepare(undefined, false);
+  const f = await prepare(false);
   const inChat = { runtime: "claude", nativeSessionId: null, cwd: f.workspace };
   let { app, page } = await start(f, true, inChat);
   try {
@@ -260,7 +282,7 @@ test("on by default, Chat asks about a new folder once, then starts there by its
 
 test("a session that asked first in Chat asks first at every start of its terminal", async () => {
   test.setTimeout(150_000);
-  const f = await prepare(true);
+  const f = await prepare();
   let { app, page } = await start(f, true, { settings: { permissionMode: "acceptEdits" }, asksFirst: true });
   const asksFirst = (args: string[]) => {
     expect(args.join(" ")).toContain("--permission-mode acceptEdits");
@@ -295,19 +317,24 @@ test("a session that asked first in Chat asks first at every start of its termin
   }
 });
 
-test("with the setting off, the view button leaves the terminal's agent alone", async () => {
+test("a pane saved in the Chat that read the terminal opens as its terminal and moves to Chat", async () => {
   test.setTimeout(90_000);
-  const f = await prepare(false);
-  const { app, page } = await start(f, true);
+  const f = await prepare();
+  // Both were written by versions whose Chat was a setting.
+  const preferences = join(f.home, "spark-preferences.json");
+  await writeFile(preferences, JSON.stringify({ ...JSON.parse(await readFile(preferences, "utf8")), structuredChat: false }));
+  const { app, page } = await start(f, true, undefined, { agentView: "chat", chatDraft: { runtime: "claude", current: "old draft" } });
   try {
-    const [first] = await launches(f, 1);
-    await expect(page.locator(`${PANE} [title="Chat"]`)).toBeAttached({ timeout: 30_000 });
-    await expect(page.locator(`${PANE} [title="Open in Chat"]`)).toHaveCount(0);
-    await press(page, "Chat");
-    await expect(page.locator(`${PANE} .pane-chat`)).toBeVisible();
-    expect(alive(first.pid)).toBe(true);
-    expect((await engine(app)).calls).toEqual([]);
-    expect((await leaf(page)).engineChat).toBeUndefined();
+    await launches(f, 1);
+    await expect(page.locator(`${PANE} .xterm`)).toHaveCount(1);
+    await expect(page.locator(`${PANE} [title="Open in Chat"]`)).toBeAttached({ timeout: 30_000 });
+    expect(Object.keys(await leaf(page))).not.toContain("agentView");
+    await expect(async () => {
+      if (await choice(page, "retry").count()) await choice(page, "retry").click();
+      else if (await bar(page).count() === 0 && (await engine(app)).running === 0) await press(page, "Open in Chat");
+      expect((await engine(app)).running).toBe(1);
+    }).toPass({ timeout: 45_000 });
+    await expect(page.locator(`${PANE} .ce-root textarea`).first()).toHaveValue("");
   } finally {
     await finish(app, f);
   }
@@ -315,7 +342,7 @@ test("with the setting off, the view button leaves the terminal's agent alone", 
 
 test("a past session found by search opens in Chat, not in a terminal", async () => {
   test.setTimeout(90_000);
-  const f = await prepare(true);
+  const f = await prepare();
   const at = new Date().toISOString();
   await writeFile(join(f.root, "claude", "projects", f.workspace.replace(/[^a-zA-Z0-9]/g, "-"), `${SESSION_ID}.jsonl`), [
     { type: "user", uuid: "u1", message: { role: "user", content: "Count the pelicans" } },

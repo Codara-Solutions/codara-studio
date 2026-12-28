@@ -466,11 +466,11 @@ test("a brief puts the decision first, opens earlier updates on demand and jumps
   await page.close();
 });
 
-test("a split and chat follow focus even while held, including same-pane replacement and a moved session's visit", async (browser, directory) => {
-  const leaf = (id, session, view) => ({ kind: "leaf", paneId: id, agentView: view, agentSession: { runtime: "pi", sessionId: session, active: true } });
+test("a split follows focus even while held, including same-pane replacement and a moved session's visit", async (browser, directory) => {
+  const leaf = (id, session) => ({ kind: "leaf", paneId: id, agentSession: { runtime: "pi", sessionId: session, active: true } });
   const tab = (a, b) => [{ kind: "terminal", id: "split", title: "Work", root: { kind: "split", a, b } }];
-  const first = leaf("pane-a", "session-a", "terminal");
-  const second = leaf("pane-b", "session-b", "chat");
+  const first = leaf("pane-a", "session-a");
+  const second = leaf("pane-b", "session-b");
   const page = await openPage(browser, directory, [{ ...pane("a", A), runtime: "pi" }, { ...pane("b", B), runtime: "pi" }],
     { [JSON.stringify(["ws-1", "pi", "session-b"])]: now - 30 * MIN });
   await page.evaluate((tabs) => window.__focus("pane-a", tabs), tab(first, second));
@@ -479,7 +479,7 @@ test("a split and chat follow focus even while held, including same-pane replace
   await page.getByTestId("catch-up-brief").getByText("Renamed parseRow to readRow in four files.").waitFor({ timeout: 5_000 });
   await page.getByTestId("catch-up-brief").getByText("1 new").first().waitFor({ timeout: 5_000 });
   assert.equal(await page.getByText("Did the release work?").count(), 0);
-  await page.evaluate((tabs) => window.__focus("pane-b", tabs), tab(first, leaf("pane-b", "fresh", "terminal")));
+  await page.evaluate((tabs) => window.__focus("pane-b", tabs), tab(first, leaf("pane-b", "fresh")));
   await page.locator('[data-testid="catch-up-calm"]').waitFor({ timeout: 5_000 });
   assert.equal(await page.locator('[data-testid="catch-up-exchange"]').count(), 0);
   assert.equal(await page.locator('[data-testid="catch-up-away"]').count(), 0);
@@ -789,15 +789,15 @@ test("pressing a prompt, an answer, a + New line or an ask asks that pane's term
 test("the focused SSH pane shows its host, usage and request without approval controls", async (browser, directory) => {
   const page = await openPage(browser, directory, [pane("a", A)]);
   await page.evaluate(() => {
-    window.spark.paneChat = { read: async t => t.remote && t.sessionId === null && ({
-      messages: [{ role: "assistant", text: "Ready to review." }], state: "blocked",
-      remote: { host: "devbox", usage: "100 input · 20 output tokens", question: "Allow edits?", updated: Date.now() },
+    window.spark.paneAgent = { remoteBrief: async t => t.paneId === "away" && t.runtime === "codex" && ({
+      messages: [{ role: "assistant", text: "Ready to review." }], state: "blocked", stale: false,
+      host: "devbox", usage: "100 input · 20 output tokens", question: "Allow edits?", updated: Date.now(),
     }) };
     window.__focus("away", [{ kind: "terminal", id: "remote", title: "Work", root: {
       kind: "leaf", paneId: "away", cwd: "ssh://devbox/tmp/fake-home/demo", worker: { source: "manual", runtime: "codex" },
     } }]);
   });
-  const brief = page.locator(".remote-chat-brief");
+  const brief = page.locator(".remote-brief");
   await brief.getByText("Allow edits?", { exact: false }).waitFor({ timeout: 5000 });
   assert.match(await brief.innerText(), /devbox[\s\S]*Ready to review[\s\S]*20 output tokens/);
   assert.equal(await brief.locator("button, textarea, input").count(), 0);

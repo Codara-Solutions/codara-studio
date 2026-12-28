@@ -3,7 +3,6 @@ import { AGENT_SESSION_RUNTIMES } from "@shared/agent-sessions";
 import { isRemotePath } from "@shared/remote";
 import { isSafeSessionId } from "@shared/session-search";
 import type { RuntimeState } from "@shared/types";
-import { structuredChatOn } from "../lib/structuredChat";
 import {
   ANTIGRAVITY_CONTINUE_SESSION_ID, agentLaunchCommand, buildAgentResumeCommand, type AgentPermission,
 } from "../workers/launch-commands";
@@ -108,7 +107,7 @@ export function chatOpenRequest(chat: TerminalLeafEngineChat, paneId: string, wo
 export function leafInChat(leaf: TerminalLeaf, chat: TerminalLeafEngineChat, worker: TerminalLeafWorker | null = null): TerminalLeaf {
   const {
     autorun: _autorun, agentSession: _agentSession, hibernation: _hibernation, bootResume: _bootResume,
-    agentPermission: _agentPermission, restoreAsleep: _restoreAsleep, scrollback: _scrollback, agentView: _agentView, delegated: _delegated,
+    agentPermission: _agentPermission, restoreAsleep: _restoreAsleep, scrollback: _scrollback, delegated: _delegated,
     nativeClaudeProfileId: _claude, nativeGrokProfileId: _grok, detectedUrl: _url, ...rest
   } = leaf;
   const { handoff: _handoff, ...engineChat } = chat;
@@ -121,7 +120,7 @@ export function leafInChat(leaf: TerminalLeaf, chat: TerminalLeafEngineChat, wor
  * driven through their terminal, so they stay there.
  */
 export function mayOpenInChat(leaf: TerminalLeaf): boolean {
-  return structuredChatOn() && !leaf.engineChat && !leaf.content && !isRemotePath(leaf.cwd) &&
+  return !leaf.engineChat && !leaf.content && !isRemotePath(leaf.cwd) &&
     !leaf.machineAttachment && !leaf.guestSession && !leaf.origin && !leaf.openedBy && !leaf.agentOwner &&
     !leaf.delegated && leaf.worker?.source !== "spark";
 }
@@ -132,7 +131,7 @@ export function mayOpenInChat(leaf: TerminalLeaf): boolean {
  * command with its own flags means something only the CLI can do.
  */
 export function engineChatLaunch(leaf: TerminalLeaf): TerminalLeaf {
-  if (leaf.agentView !== "chat" || !mayOpenInChat(leaf)) return leaf;
+  if (!mayOpenInChat(leaf)) return leaf;
   const worker = leaf.worker;
   const runtime = worker?.source === "manual" ? worker.runtime : undefined;
   const cwd = leaf.agentSession?.cwd ?? leaf.cwd;

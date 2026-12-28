@@ -1,7 +1,7 @@
 import type { ChatCommand, ChatSnapshot } from "@shared/chat-engine";
-import { fileMention, fileSuggestions } from "../Terminal/paneChatMentions";
+import { fileMention, fileSuggestions } from "./fileMentions";
 
-export type StudioAction = "model" | "permissions" | "fast" | "compact" | "delegate" | "terminal";
+export type StudioAction = "model" | "permissions" | "fast" | "compact" | "delegate" | "mcp" | "report" | "terminal";
 
 export type MenuItem =
   | { id: string; type: "file"; label: string; detail: string; path: string }
@@ -35,6 +35,23 @@ export function findTrigger(text: string, caret: number): Trigger | null {
   return mention && { kind: "file", query: mention.query, start: mention.start, end: mention.end };
 }
 
+/** The user's own /report wins, so ours waits until the agent has named its commands. */
+function offersReport(snapshot: ChatSnapshot | null): boolean {
+  return !!snapshot?.commands && !snapshot.commands.some(command => command.kind !== "skill" && command.name === "report");
+}
+
+/** What "/report" and any words after it ask of the agent. Null for any other text. */
+export function reportPrompt(text: string, snapshot: ChatSnapshot | null): string | null {
+  const report = /^\s*\/report(?:\s+([\s\S]*))?$/.exec(text);
+  if (!report || !offersReport(snapshot)) return null;
+  return [
+    "Use codara_feedback_send with kind and message to report the Codara Studio problem I described and any other concrete Studio issues you observed here in one concise report.",
+    "Summarize what happened, expected behavior, impact and reproducible steps. Exclude project details, quotes, names, paths, files, secrets and personal data.",
+    "If there is no clear Studio issue, ask what to report. Respect refusal. Confirm only a successful send. If the tool is unavailable, suggest Settings > About > Send feedback.",
+    report[1]?.trim(),
+  ].filter(Boolean).join(" ");
+}
+
 function rank(name: string, query: string): number {
   const value = name.toLowerCase();
   const needle = query.toLowerCase();
@@ -53,7 +70,7 @@ export function menuItems(trigger: Trigger, context: {
 }): MenuItem[] {
   if (trigger.kind === "file") {
     return fileSuggestions(context.cwd, context.files ?? [], trigger.query).map(file => ({
-      id: "file:" + file.path, type: "file", label: file.text, detail: file.description === "./" ? "" : file.description, path: file.path!,
+      id: "file:" + file.path, type: "file", label: file.name, detail: file.folder, path: file.path,
     }));
   }
   const { snapshot } = context;
@@ -68,6 +85,8 @@ export function menuItems(trigger: Trigger, context: {
     add(capabilities.fastMode, "fast", "fast", "Turn fast mode on or off");
     add(capabilities.compact, "compact", "compact", "Summarize earlier messages to free context");
     add(!!context.delegate, "delegate", "delegate", "Give a task to another agent");
+    add(true, "mcp", "mcp", "Manage MCP servers");
+    add(offersReport(snapshot), "report", "report", "Ask the agent to report Studio issues to Codara");
     add(true, "terminal", "terminal", "Continue this session in Terminal");
   }
   const taken = new Set(items.map(item => item.label));

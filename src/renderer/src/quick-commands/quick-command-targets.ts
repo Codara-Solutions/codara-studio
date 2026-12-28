@@ -84,7 +84,8 @@ export function paneActivity(
   detected: Readonly<Record<string, true>>,
 ): PaneActivity {
   // A sleeping pane (agent hibernation) wakes into its agent, never a shell.
-  if (leaf.hibernation) return "agent";
+  // Nor does a pane in Chat have one, even once its agent closed.
+  if (leaf.hibernation || leaf.engineChat) return "agent";
   const worker = leaf.worker && leaf.worker.agentRunning !== false && leaf.worker.state !== "done" ? leaf.worker : null;
   if (worker || detected[leaf.paneId] || detected[leafInjectId(leaf)]) return "agent";
   if (runtime?.altScreenActive) return "program";

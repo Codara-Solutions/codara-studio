@@ -487,7 +487,6 @@ export function getRemoteAccessService(): RemoteAccessService {
         log: (line) => logMain("remote-access", line),
       }),
       engineChats: createRemoteEngineChats({
-        enabled: () => getPreferenceSync("structuredChat") === true,
         chats: openChats,
         placement: terminalPanePlacement,
       }),

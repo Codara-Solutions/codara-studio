@@ -7,9 +7,9 @@ import type { ChatEngineRuntime, ChatSettings, ChatSnapshot } from "@shared/chat
 import { PANE_CHAT_PICKER_EVENT } from "../../tabs/agentChordTarget";
 import LazyFileNodeIcon from "../file-icons/LazyFileNodeIcon";
 import { DelegateForm } from "../Terminal/DelegateForm";
-import { pasteDraftImages } from "../Terminal/chatImageDraft";
-import { completeMention } from "../Terminal/paneChatMentions";
-import { composerPlaceholder, findTrigger, menuItems, scopeLabel, type MenuItem, type StudioAction, type Trigger } from "./commandMenu";
+import { pasteDraftImages } from "./pasteImages";
+import { completeMention } from "./fileMentions";
+import { composerPlaceholder, findTrigger, menuItems, reportPrompt, scopeLabel, type MenuItem, type StudioAction, type Trigger } from "./commandMenu";
 import {
   addPictures, EMPTY_DRAFT, isEmptyDraft, readDraft, stepHistory, subscribeDraft, writeDraft, type ComposerDraft, type HistoryPosition,
 } from "./composerDraft";
@@ -196,6 +196,7 @@ export const Composer = forwardRef<ComposerHandle, {
     if (action === "model" || action === "permissions" || action === "delegate") setOpen(action);
     else if (action === "fast") configure({ fastMode: !settings.fastMode });
     else if (action === "compact") props.compact();
+    else if (action === "mcp") window.dispatchEvent(new CustomEvent("spark:open-capabilities", { detail: { tab: "mcp" } }));
     else props.openInTerminal();
   };
 
@@ -205,14 +206,14 @@ export const Composer = forwardRef<ComposerHandle, {
     if (item.type === "file") {
       const next = completeMention(draft.text, trigger, item.path);
       place(next.draft, next.caret);
-    } else if (item.type === "studio") {
+    } else if (item.type === "studio" && item.action !== "report") {
       place(without, trigger.start);
       act(item.action);
-    } else if (item.command.kind === "skill") {
+    } else if (item.type === "agent" && item.command.kind === "skill") {
       update({ skill: { name: item.command.name, ...(item.command.path ? { path: item.command.path } : {}) } });
       place(without, trigger.start);
     } else {
-      const text = "/" + item.command.name + " ";
+      const text = "/" + (item.type === "agent" ? item.command.name : "report") + " ";
       place(draft.text.slice(0, trigger.start) + text + draft.text.slice(trigger.end), trigger.start + text.length);
     }
   };
@@ -224,12 +225,14 @@ export const Composer = forwardRef<ComposerHandle, {
     const typed = /^\/([\w-]+)$/.exec(taken.text.trim());
     const local = typed && !taken.pictures.length && !taken.files.length && !taken.skill &&
       menuItems({ kind: "command", query: typed[1], start: 0, end: 0 }, { snapshot, cwd, files: null, delegate: !!props.delegate })
-        .find(item => item.type === "studio" && item.label === "/" + typed[1]);
+        .find(item => item.type === "studio" && item.action !== "report" && item.label === "/" + typed[1]);
+    const issue = props.decline ? null : reportPrompt(taken.text, snapshot);
     writeDraft(draftKey, EMPTY_DRAFT);
     setCaret(null);
     report(null);
     position.current = null;
-    if (local && local.type === "studio") act(local.action);
+    if (issue) props.submit({ ...taken, text: issue }, !queue && working && canSteer);
+    else if (local && local.type === "studio") act(local.action);
     else if (props.decline && taken.text.trim() && !taken.pictures.length && !taken.files.length && !taken.skill) props.decline(taken.text.trim());
     else props.submit(taken, !queue && working && canSteer);
   };

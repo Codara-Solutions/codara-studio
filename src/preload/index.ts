@@ -57,11 +57,7 @@ import type { MoneyRate } from "@shared/money";
 import type { NativeCliShellProfileLeftover } from "@shared/native-cli-shell-leftover";
 import type { ClaudeFollowStatus } from "@shared/claude-follow";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "@shared/agent-delivery";
-import type { PaneChatInfo, PaneChatInfoTarget } from "@shared/pane-chat-info";
-import type { PaneChatAction, PaneChatChild, PaneChatDelegate, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
-import type { PaneChatDiscovery, PaneChatDiscoveryTarget } from "@shared/pane-chat-discovery";
-import type { PaneChatFast, PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
-import type { PaneChatTask, PaneChatTaskStop } from "@shared/pane-chat-tasks";
+import type { PaneAgentChild, PaneAgentDelegate, PaneAgentTarget, RemoteAgentBrief } from "@shared/pane-agent";
 import { agentBoardApi } from "./areas/agent-board";
 import type { NotebookRunRequest, NotebookRunResult, NotebookSessionRequest } from "@shared/notebook-execution";
 import { catchUpApi } from "./areas/catch-up";
@@ -1166,23 +1162,17 @@ const api = {
     deliver: (request: AgentDeliveryRequest): Promise<AgentDeliveryResult> =>
       ipcRenderer.invoke("agent:deliver", request),
   },
-  paneChat: {
-    onAnswer: subscribe<import("@shared/inline-answer").PaneAnswer>("paneChat:answer"),
-    children: (target: PaneChatTarget): Promise<PaneChatChild[]> => ipcRenderer.invoke("paneChat:children", target),
-    inspectChild: (target: PaneChatTarget, id: string): Promise<string[]> => ipcRenderer.invoke("paneChat:inspectChild", target, id),
-    delegateDefaults: (runtime: PaneChatDelegate["runtime"]): Promise<Pick<PaneChatDelegate, "model" | "effort">> =>
-      ipcRenderer.invoke("paneChat:delegateDefaults", runtime),
-    delegateIdentity: (target: PaneChatTarget): Promise<string | null> => ipcRenderer.invoke("paneChat:delegateIdentity", target),
-    delegate: (input: PaneChatDelegate): Promise<string | null> => ipcRenderer.invoke("paneChat:delegate", input),
-    info: (target: PaneChatInfoTarget): Promise<PaneChatInfo | null> => ipcRenderer.invoke("paneChat:info", target),
-    read: (target: PaneChatTarget): Promise<PaneChatSnapshot> => ipcRenderer.invoke("paneChat:read", target),
-    act: (action: PaneChatAction): Promise<string | null> => ipcRenderer.invoke("paneChat:act", action),
-    discover: (target: PaneChatDiscoveryTarget): Promise<PaneChatDiscovery> => ipcRenderer.invoke("paneChat:discover", target),
-    models: (target: PaneChatModelTarget): Promise<PaneChatModels> => ipcRenderer.invoke("paneChat:models", target),
-    toggleFast: (target: PaneChatModelTarget): Promise<PaneChatFast> => ipcRenderer.invoke("paneChat:toggleFast", target),
-    applyModel: (change: PaneChatModelChange): Promise<string | null> => ipcRenderer.invoke("paneChat:applyModel", change),
-    tasks: (target: PaneChatInfoTarget): Promise<PaneChatTask[]> => ipcRenderer.invoke("paneChat:tasks", target),
-    stopTask: (target: PaneChatTaskStop): Promise<string | null> => ipcRenderer.invoke("paneChat:stopTask", target),
+  paneAgent: {
+    onAnswer: subscribe<import("@shared/inline-answer").PaneAnswer>("paneAgent:answer"),
+    children: (target: PaneAgentTarget): Promise<PaneAgentChild[]> => ipcRenderer.invoke("paneAgent:children", target),
+    inspectChild: (target: PaneAgentTarget, id: string): Promise<string[]> => ipcRenderer.invoke("paneAgent:inspectChild", target, id),
+    delegateDefaults: (runtime: PaneAgentDelegate["runtime"]): Promise<Pick<PaneAgentDelegate, "model" | "effort">> =>
+      ipcRenderer.invoke("paneAgent:delegateDefaults", runtime),
+    delegateIdentity: (target: PaneAgentTarget): Promise<string | null> => ipcRenderer.invoke("paneAgent:delegateIdentity", target),
+    delegate: (input: PaneAgentDelegate): Promise<string | null> => ipcRenderer.invoke("paneAgent:delegate", input),
+    reply: (target: PaneAgentTarget, text: string): Promise<string | null> => ipcRenderer.invoke("paneAgent:reply", target, text),
+    remoteBrief: (target: Pick<PaneAgentTarget, "paneId" | "runtime">): Promise<RemoteAgentBrief | null> =>
+      ipcRenderer.invoke("paneAgent:remoteBrief", target),
   },
   pty: {
     spawn: (args: {

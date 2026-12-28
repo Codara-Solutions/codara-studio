@@ -11,7 +11,6 @@ import type { GuestSessionAgent } from "@shared/guest-sessions";
 import GuestSessionHistory from "./GuestSessionHistory";
 import SessionPicker from "./SessionPicker";
 import { agentBrandColor } from "../../lib/agent-brand";
-import { IS_WINDOWS } from "../../shortcuts/platform";
 import { keyBelongsToOtherModal } from "../../shortcuts/modal-keys";
 import { setLaunchView } from "./launch-view";
 import LaunchViewSwitch from "./LaunchViewSwitch";
@@ -80,7 +79,6 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
     : state ? `Couldn’t check agents on ${hostId}.` : `Checking agents on ${hostId}…`;
   const heading = draft ? "Choose an agent" : "Start a session";
   const hint = !cwd ? "Remote agents open in Terminal."
-    : IS_WINDOWS ? (draft ? "Copy your draft from Transcript and paste it into Terminal." : "Send messages in Terminal. Read replies in Transcript.")
     : draft ? "Review the draft in Chat before sending it." : null;
   const dialog = useRef<HTMLDivElement>(null);
   const first = useRef<HTMLButtonElement>(null);

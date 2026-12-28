@@ -1,4 +1,4 @@
-import { test, expect, type ElectronApplication, type Page } from "@playwright/test";
+import { test, expect, type ElectronApplication } from "@playwright/test";
 import { _electron as electron } from "playwright";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -29,7 +29,7 @@ test("Agent chat drafts survive editor and workspace navigation", async () => {
     await stubPanes(app);
     const launch = () => page.getByRole("region", { name: "Start a session" })
       .getByRole("button", { name: "Codex", exact: true }).click();
-    const composer = page.getByRole("textbox", { name: "Message Codex" });
+    const composer = page.getByRole("combobox", { name: "Message Codex" });
     await launch();
     await expect(composer).toBeVisible();
     const tabId = await page.locator('[role="tab"][aria-selected="true"][data-tab-id]').getAttribute("data-tab-id");
@@ -44,10 +44,7 @@ test("Agent chat drafts survive editor and workspace navigation", async () => {
       window.dispatchEvent(new CustomEvent("spark:open-file", { detail: { path } }));
     }, fixture.workspaceAFile);
     await expect(page.getByRole("tab", { name: /README\.md/ })).toBeVisible();
-    // The routing hook belongs only to a visible composer. Probe the
-    // retained node directly while the editor covers it.
     await expect(page.locator('[data-retained-draft-probe="workspace-a"]')).toHaveValue("Workspace A keeps this unfinished prompt.");
-    await expect(page.locator("[data-pane-chat-composer]")).toHaveCount(0);
     await expect(composer).toHaveCount(0);
 
     await agentTab.click();

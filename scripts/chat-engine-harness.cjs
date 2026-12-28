@@ -106,7 +106,7 @@ const PAGE = `
       children: async parent => { engine.parent = parent; return structuredClone(engine.children ?? []); },
       stopChild: call("stopChild", async () => null),
     },
-    paneChat: {
+    paneAgent: {
       delegateIdentity: async () => "identity", delegateDefaults: async () => ({}), delegate: call("delegate", async () => null),
     },
     servers: { launchArgs: { get: async () => ({ args: {} }), check: async () => ({ ok: true, argv: [] }) } },

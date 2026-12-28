@@ -317,8 +317,6 @@ function normalize(
         ? src.keepRunningInBackground
         : DEFAULT_PREFERENCES.keepRunningInBackground,
     piSessionProfileId: normalizePiSessionProfileId(src.piSessionProfileId),
-    // Opt-in while experimental.
-    structuredChat: src.structuredChat !== false,
     agentCliAutoUpdate:
       typeof src.agentCliAutoUpdate === "boolean"
         ? src.agentCliAutoUpdate

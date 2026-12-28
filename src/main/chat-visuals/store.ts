@@ -27,7 +27,7 @@ async function announce(paneId: string, visual: ChatVisual): Promise<void> {
   if (showInChat?.(paneId, visual)) return;
   const { getTrustedMainWindow } = await import("../main-window-trust");
   const win = getTrustedMainWindow();
-  if (win && !win.webContents.isDestroyed()) win.webContents.send("paneChat:answer", { paneId, visual });
+  if (win && !win.webContents.isDestroyed()) win.webContents.send("paneAgent:answer", { paneId, visual });
 }
 
 function currentSession(paneId: string | null): string | null {

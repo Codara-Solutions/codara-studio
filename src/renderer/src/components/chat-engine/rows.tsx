@@ -2,7 +2,7 @@ import { AGENT_INBOX_NOTICE } from "@shared/agent-sessions";
 import React, { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import type { ChatImage, ChatItem, ChatQueued } from "@shared/chat-engine";
-import type { PaneChatFile } from "@shared/pane-chat-files";
+import type { RecordedFile } from "@shared/recorded-file";
 import Markdown from "../chat/Markdown";
 import CopyMessageControl from "../chat/CopyMessageControl";
 import { shouldCollapseUserMessage } from "../chat/turn-fold";
@@ -118,7 +118,7 @@ export const UserMessage = React.memo(function UserMessage({ item }: { item: Use
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   if (item.text === AGENT_INBOX_NOTICE) return <p className="ce-quiet">Studio told the agent that its inbox has an answer or a message.</p>;
-  return <div className="ce-user" role="article" aria-label="You">
+  return <div className="ce-user" role="article" aria-label="You" data-message={item.id}>
     <Bubble text={item.text} files={item.files} faded={item.delivery === "sending"}
       pictures={!!item.images?.length && <div className="ce-sent-images" data-count={Math.min(item.images.length, 2)}>{item.images.map(image => <SentImage key={image.id} image={image} />)}</div>} />
     {item.delivery === "uncertain" && (resent
@@ -239,7 +239,7 @@ function meaningful(value: unknown): boolean {
   return value != null && value !== "" && !(typeof value === "object" && !Object.keys(value).length);
 }
 
-function FileDiffs({ files }: { files: PaneChatFile[] }) {
+function FileDiffs({ files }: { files: RecordedFile[] }) {
   const { actions } = useChatRows();
   const [selected, setSelected] = useState<number | null>(null);
   return <div className="ce-diffs">
@@ -600,7 +600,7 @@ export const BlockView = React.memo(function BlockView({ block }: { block: Block
   const { item } = block;
   switch (item.type) {
     case "user": return <UserMessage item={item} />;
-    case "assistant": return <div className="ce-reply"><Markdown text={item.text} streaming={item.streaming} /></div>;
+    case "assistant": return <div className="ce-reply" data-message={item.id}><Markdown text={item.text} streaming={item.streaming} /></div>;
     case "todo": return <TodoCard item={item} />;
     case "plan": return <PlanCard item={item} />;
     case "notice": return <Notice item={item} />;
@@ -617,7 +617,7 @@ export function countRender(name: string) {
   if (counts) counts[name] = (counts[name] ?? 0) + 1;
 }
 
-export function ChangedFiles({ files }: { files: PaneChatFile[] }) {
+export function ChangedFiles({ files }: { files: RecordedFile[] }) {
   const { actions } = useChatRows();
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);

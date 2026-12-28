@@ -186,7 +186,7 @@ async function main() {
   const stale = terminalTab("t3", leaf("pane-b", { runtime: "claude", active: false }), "pane-b");
   assert.deepEqual(resolve([stale], "t3"), { kind: "none" });
 
-  const asleep = { ...live.root, agentView: "chat", hibernation: { runtime: "claude", sleptAt: 1 } };
+  const asleep = { ...live.root, hibernation: { runtime: "claude", sleptAt: 1 } };
   assert.deepEqual(resolve([{ ...live, root: asleep }], "t2"), { kind: "none" });
 
   // Never launched an agent at all.

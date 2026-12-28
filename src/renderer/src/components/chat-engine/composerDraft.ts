@@ -1,5 +1,5 @@
 import type { ChatInput } from "@shared/chat-engine";
-import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, CHAT_IMAGE_TYPES, IMAGE_LIMIT_MESSAGE } from "@shared/pane-chat-images";
+import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, CHAT_IMAGE_TYPES, IMAGE_LIMIT_MESSAGE } from "@shared/chat-images";
 
 export interface DraftPicture { id: string; name: string; mime: string; blob: Blob }
 

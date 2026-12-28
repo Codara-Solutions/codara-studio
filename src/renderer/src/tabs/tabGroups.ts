@@ -29,7 +29,7 @@ export async function finishedGroupPanes(
           tab.scope?.kind === "workers" || tab.root.kind !== "leaf") return [];
       const leaf = tab.root;
       const worker = leaf.worker;
-      if (leaf.content?.type === "tab" || leaf.hibernation || leaf.keepAwake || leaf.chatDraft?.current ||
+      if (leaf.content?.type === "tab" || leaf.hibernation || leaf.keepAwake || leaf.chatDraft ||
           leaf.origin || leaf.machineAttachment || worker?.source !== "manual" || !worker.runtime ||
           worker.agentRunning !== true || worker.runtimeState !== "idle") return [];
       return [{ tabId: tab.id, leaf }];

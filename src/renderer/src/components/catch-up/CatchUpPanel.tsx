@@ -29,7 +29,7 @@ import { useWorkspaceAgentLinesWithSteps } from "../workspace-status/agentLinesS
 import "./catch-up.css";
 import "./workspace-views.css";
 
-const RemoteChat = lazy(() => import("../Terminal/RemoteChat"));
+const RemoteBrief = lazy(() => import("./RemoteBrief"));
 const WorkspaceBoard = lazy(() => import("./WorkspaceBoard"));
 const WorkspaceNotebook = lazy(() => import("../notebook/WorkspaceNotebook").then(module => ({ default: module.WorkspaceNotebook })));
 
@@ -228,9 +228,9 @@ export default function CatchUpPanel({
   const showThread = !folded && view === "catchUp";
   const remote = scope.session && routes?.get(scope.session)?.remote;
 
-  // Chat already reports revisions. Only the visible, working terminal needs
+  // Only the visible, working agent needs
   // a check between native hooks. Never fan it out to the other open tabs.
-  const terminal = !surface && !remote && !folded && (view === "catchUp" || view === "results") && current.session && !routes?.get(current.session)?.chat &&
+  const terminal = !surface && !remote && !folded && (view === "catchUp" || view === "results") && current.session &&
     current.pane?.runtime !== "antigravity" ? current.session : null;
   const working = wanted.some((entry) => entry.key === "pane:" + terminal && entry.kind === "running");
   useEffect(() => {
@@ -368,7 +368,7 @@ export default function CatchUpPanel({
         </div>
       )}
       {showThread && scope.session && remote && <Suspense fallback={null}>
-        <RemoteChat key={scope.session + remote} runtime={remote} paneId={scope.session} compact visible open />
+        <RemoteBrief key={scope.session + remote} runtime={remote} paneId={scope.session} />
       </Suspense>}
       {showThread && scope.session && !remote && (
         <div className="catch-up__body">

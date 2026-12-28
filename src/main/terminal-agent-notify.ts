@@ -18,7 +18,6 @@ import {
   unescapeOsc633,
   type PublicAgentRuntime,
 } from "@shared/agent-patterns";
-import { COMPACTING_CONTEXT } from "@shared/pane-chat";
 import * as pty from "./pty-manager";
 import { parseDelegatedStartup } from "./manual-agent-startup";
 import { CodexTerminalScreen } from "./codex-terminal-screen";
@@ -97,6 +96,7 @@ import { cleanIndexText } from "./session-search/transcript-parsers";
 // turns, prompts and state. The CLI still runs its hooks with this pane's id:
 // they only confirm which session and folder it is in.
 
+const COMPACTING_CONTEXT = "Compacting context";
 const RING_MAX = 8_192;
 // Banner-sniff window: while a pane has no detected runtime (every plain
 // shell, forever), each chunk is sniffed as fresh-decoded-text + this much
@@ -1416,7 +1416,7 @@ function draftBelieved(w: PaneWatcher): boolean {
 // A key's echo reaches the screen this long after the key at most, and a
 // frame split over several chunks arrives within this quiet time: a read
 // sooner may see the box before the key or half drawn.
-export const COMPOSER_ECHO_MS = 1_000;
+const COMPOSER_ECHO_MS = 1_000;
 const COMPOSER_QUIET_MS = 500;
 // Seed the screen with what a reloaded view replays: the pty's tail.
 const COMPOSER_SEED_BYTES = 4 * 1024 * 1024;
@@ -1425,8 +1425,8 @@ const COMPOSER_SEED_BYTES = 4 * 1024 * 1024;
 // rule only; null when it cannot be read (another runtime, a
 // screen not kept or still parsing, a key or output a moment ago, a layout
 // not recognized).
-function composerOnScreen(w: PaneWatcher, now: number, chat: boolean): ComposerReading | null {
-  if (w.runtime !== "claude" && w.runtime !== "codex" && !(chat && w.runtime === "pi")) return null;
+function composerOnScreen(w: PaneWatcher, now: number, sending: boolean): ComposerReading | null {
+  if (w.runtime !== "claude" && w.runtime !== "codex" && !(sending && w.runtime === "pi")) return null;
   if (now - w.lastUserInputAt < COMPOSER_ECHO_MS || now - w.lastOutputAt < COMPOSER_QUIET_MS) return null;
   const dimensions = pty.sessionDimensions(w.paneId);
   if (!dimensions) return null;
@@ -1442,11 +1442,11 @@ function composerOnScreen(w: PaneWatcher, now: number, chat: boolean): ComposerR
  * tail and kept, fed every chunk, until the text is sent or cleared; Codex
  * keeps one anyway. Resolves once the screen has parsed every byte so far.
  */
-export function prepareTerminalAgentComposer(paneId: string, purpose?: "chat"): Promise<void> {
+export function prepareTerminalAgentComposer(paneId: string, purpose?: "send"): Promise<void> {
   const w = watchers.get(paneId);
   if (!w || w.excluded || !draftBelieved(w)) return Promise.resolve();
   if (w.runtime === "codex") return w.codexScreen?.settled() ?? Promise.resolve();
-  if (w.runtime !== "claude" && !(purpose === "chat" && w.runtime === "pi")) return Promise.resolve();
+  if (w.runtime !== "claude" && !(purpose === "send" && w.runtime === "pi")) return Promise.resolve();
   if (!w.composerScreen) {
     const dimensions = pty.sessionDimensions(paneId);
     if (!dimensions) return Promise.resolve();
@@ -1463,12 +1463,6 @@ export function codexRewindScreen(paneId: string): CodexTerminalScreen | null {
   if (!w || w.runtime !== "codex" || w.excluded || w.composerGap || !w.codexScreen) return null;
   const dimensions = pty.sessionDimensions(paneId);
   return dimensions && w.codexScreen.matchesSize(dimensions.cols, dimensions.rows) ? w.codexScreen : null;
-}
-
-/** Chat has verified on screen that the prompt it filled or restored is empty again. */
-export function noteComposerEmptied(paneId: string): void {
-  const w = watchers.get(paneId);
-  if (w) w.lastComposerClearAt = w.lastComposerEditAt;
 }
 
 const AGENT_PROMPTS_KEPT = 8;
@@ -2466,7 +2460,7 @@ function scheduledWorkNow(w: PaneWatcher): string | null {
 // What agent hibernation (src/main/agent-hibernation.ts) needs to know about
 // a pane's agent: whether its turn ended, whether it waits on the user, and
 // whether text may sit unsent in its input box. Null for an unknown pane.
-export function terminalAgentHibernationEvidence(paneId: string, purpose?: "chat"): AgentHibernationEvidence | null {
+export function terminalAgentHibernationEvidence(paneId: string, purpose?: "send"): AgentHibernationEvidence | null {
   const w = watchers.get(paneId);
   if (!w) return null;
   return {
@@ -2488,7 +2482,7 @@ export function terminalAgentHibernationEvidence(paneId: string, purpose?: "chat
     lastComposerEditAt: w.lastComposerEditAt,
     lastSubmitAt: w.lastSubmitAt,
     lastComposerClearAt: w.lastComposerClearAt,
-    composerOnScreen: draftBelieved(w) ? composerOnScreen(w, Date.now(), purpose === "chat") : null,
+    composerOnScreen: draftBelieved(w) ? composerOnScreen(w, Date.now(), purpose === "send") : null,
     scheduledWork: scheduledWorkNow(w),
     screenDialog: screenDialogOpen(w),
     lastOutputAt: w.lastOutputAt,

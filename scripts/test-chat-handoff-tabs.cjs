@@ -1,6 +1,6 @@
 // A pane whose session is open in Chat (TerminalLeaf.engineChat), in the tab
 // layout: what is saved and restored, a quit in the middle of a switch, which
-// launches become engine chats, and that nothing does with structuredChat off.
+// launches become engine chats, and what is left of the Chat that read the terminal.
 //
 //   node scripts/test-chat-handoff-tabs.cjs
 
@@ -20,9 +20,9 @@ async function load() {
   await esbuild.build({
     stdin: {
       contents: `
-        export * from "./tabs/useTabs"; export * from "./tabs/engineChatLeaf"; export * from "./lib/structuredChat";
+        export * from "./tabs/useTabs"; export * from "./tabs/engineChatLeaf";
         export * from "./tabs/terminalAgentState"; export * from "./workers/session-resume"; export * from "./workers/launch-commands";
-        export { resolveAgentChordTarget } from "./tabs/agentChordTarget"; export { launchView } from "./components/session-search/launch-view";`,
+        export { resolveAgentChordTarget } from "./tabs/agentChordTarget"; export { launchView, setLaunchView } from "./components/session-search/launch-view";`,
       resolveDir: path.join(ROOT, "src/renderer/src"), loader: "ts",
     },
     bundle: true, platform: "node", format: "cjs", outfile, logLevel: "silent",
@@ -64,7 +64,7 @@ async function main() {
   const worker = mod.createManualAgentLaunchWorker("claude", "p1");
 
   test("a chat comes back as its chat, with or without the resume preference", () => {
-    const node = leaf({ worker, engineChat: chat({ settings: { model: "opus", permissionMode: "plan" }, asksFirst: true, accountProfileId: "personal" }), chatDraft: { runtime: "claude", current: "secret" } });
+    const node = leaf({ worker, engineChat: chat({ settings: { model: "opus", permissionMode: "plan" }, asksFirst: true, accountProfileId: "personal" }), chatDraft: "secret" });
     for (const keep of [true, false]) {
       const back = relaunch(node, keep);
       assert.deepEqual(back.engineChat, node.engineChat);
@@ -143,15 +143,27 @@ async function main() {
     assert.equal(mod.stripTransientPaneState(node, true), node);
   });
 
-  const launch = (extra) => mod.engineChatLaunch(leaf({ agentView: "chat", worker, autorun: "claude --dangerously-skip-permissions", ...extra }));
-  test("with structuredChat off every launch is untouched", () => {
-    mod.setStructuredChat(false);
-    const node = leaf({ agentView: "chat", worker, autorun: "claude --dangerously-skip-permissions" });
-    assert.equal(mod.engineChatLaunch(node), node);
-    assert.equal(mod.mayOpenInChat(leaf({ worker })), false);
+  test("a pane saved in the Chat that read the terminal comes back as its terminal", () => {
+    const blob = () => leaf({ agentView: "chat", agentSession: pointer(), chatDraft: { runtime: "claude", current: "old", images: [] } });
+    const first = blob();
+    mod.cleanupTransientTerminalState(first);
+    for (const back of [first, relaunch(first, true)]) {
+      for (const key of ["agentView", "chatDraft", "engineChat"]) assert.ok(!(key in back), key);
+      assert.equal(back.agentSession.sessionId, SESSION);
+      assert.equal(mod.mayOpenInChat(back), true);
+    }
   });
-  test("with it on, plain launches and resumes in Chat view become engine chats", () => {
-    mod.setStructuredChat(true);
+  test("the view last picked for new sessions is kept, except where Chat cannot run", () => {
+    mod.store.set("codara.sessions.launchView", "terminal");
+    assert.equal(mod.launchView("/w"), "terminal");
+    mod.setLaunchView("chat");
+    assert.equal(mod.launchView("/w"), "chat");
+    assert.equal(mod.launchView(REMOTE), "terminal");
+    mod.store.clear();
+  });
+
+  const launch = (extra) => mod.engineChatLaunch(leaf({ worker, autorun: "claude --dangerously-skip-permissions", ...extra }));
+  test("plain launches and resumes in Chat view become engine chats", () => {
     const fresh = launch();
     assert.deepEqual(fresh.engineChat, { runtime: "claude", nativeSessionId: null, cwd: "/w" });
     assert.ok(!fresh.autorun && !fresh.agentSession && fresh.worker.runtimeState === "launching");
@@ -164,11 +176,10 @@ async function main() {
   });
   test("everything driven through its terminal stays there", () => {
     for (const extra of [
-      { agentView: undefined }, { cwd: REMOTE }, { machineAttachment: {} }, { guestSession: "g" }, { origin: { kind: "phone" } },
+      { cwd: REMOTE }, { machineAttachment: {} }, { guestSession: "g" }, { origin: { kind: "phone" } },
       { openedBy: {} }, { agentOwner: {} }, { delegated: true }, { worker: { ...worker, source: "spark" } }, { worker: null },
       { autorun: "claude --dangerously-skip-permissions --model x" }, { autorun: `claude --resume ${SESSION} --fork-session`, agentSession: pointer() },
     ]) assert.ok(!launch(extra).engineChat, JSON.stringify(extra));
-    mod.setStructuredChat(false);
   });
 
   test("the tab, the shortcuts and the session list see a chat pane", () => {

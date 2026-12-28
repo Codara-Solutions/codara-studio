@@ -1,6 +1,6 @@
 import type { ChatChild } from "@shared/agent-sessions";
 import type { ChatFileChange, ChatItem, ChatSnapshot, ChatTurn } from "@shared/chat-engine";
-import type { PaneChatFile } from "@shared/pane-chat-files";
+import type { RecordedFile } from "@shared/recorded-file";
 
 // What one turn shows and what it folds. The grouping, the summaries and the
 // "Worked for" fold follow T3 Code (github.com/pingdotgg/t3code, MIT, (c) T3
@@ -29,7 +29,7 @@ export interface Turn {
   startedAt: number;
   endedAt: number;
   failures: number;
-  changes: PaneChatFile[];
+  changes: RecordedFile[];
   source: ChatItem[];
 }
 
@@ -147,13 +147,13 @@ export function countPatch(patch: string | undefined): { added?: number; removed
   return { added, removed };
 }
 
-export function recordedFiles(changes: ChatFileChange[]): PaneChatFile[] {
-  const files = new Map<string, PaneChatFile>();
+export function recordedFiles(changes: ChatFileChange[]): RecordedFile[] {
+  const files = new Map<string, RecordedFile>();
   for (const change of changes) {
     const path = change.movedTo ?? change.path;
     const patch = recordedPatch(change.diff);
     const counted = countPatch(patch);
-    const file: PaneChatFile = {
+    const file: RecordedFile = {
       path, patch,
       added: change.added ?? counted.added,
       removed: change.removed ?? counted.removed,

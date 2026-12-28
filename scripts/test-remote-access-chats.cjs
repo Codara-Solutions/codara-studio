@@ -2,8 +2,8 @@
 "use strict";
 
 // The chats.* methods a paired phone uses to follow and steer an agent in
-// Chat, over the real service and RPC session with fake streams: unknown while
-// Chat is off, every field checked before it reaches the engine, messages
+// Chat, over the real service and RPC session with fake streams: unknown where
+// there are no chats, every field checked before it reaches the engine, messages
 // limited per phone, and changes announced only to phones that said hello.
 // What the engine does with each call is in test-chat-studio.cjs.
 //
@@ -81,7 +81,6 @@ async function main() {
   const rpc = await bundle(path.join(ROOT, "src", "main", "remote-access", "rpc.ts"), "rpc.cjs", bundleDir);
   const remoteAccess = await bundle(path.join(ROOT, "src", "main", "remote-access", "index.ts"), "remote-access.cjs", bundleDir);
 
-  let on = false;
   const calls = [];
   const note = (name, answer) => async (input) => { calls.push([name, input]); return answer; };
   const service = new remoteAccess.RemoteAccessService({
@@ -90,7 +89,6 @@ async function main() {
     appVersion: "test",
     listWorkspaces: async () => [],
     engineChats: {
-      enabled: () => on,
       list: () => [{ chatId: "chat-1" }],
       read: note("read", { chatId: "chat-1", seq: 7, items: [] }),
       send: note("send", { delivery: "accepted" }),
@@ -124,12 +122,6 @@ async function main() {
       protocol: rpc.RPC_PROTOCOL_VERSION, device: { publicKey: "claimed", name: "Phone", role: "phone", version: "1" },
     });
 
-    const methods = ["chats.list", "chats.read", "chats.send", "chats.stop", "chats.respond"];
-    const off = [];
-    for (const method of methods) off.push(await call(phone, method, { chatId: "chat-1" }));
-    check("while Chat is off the methods do not exist", off.every((reply) => reply?.error?.code === "unknown-method") && calls.length === 0, off);
-
-    on = true;
     check("the open chats are listed", (await call(phone, "chats.list", {}))?.result?.chats?.length === 1);
     const read = await call(phone, "chats.read", { chatId: "chat-1" });
     check("a chat is read", read?.result?.chat?.seq === 7, read);

@@ -523,11 +523,7 @@ import { isPiResetCreditId } from "@shared/types";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "../shared/agent-delivery";
 import { agentDelivery } from "./agent-delivery";
 import { AGENT_SESSION_RUNTIMES, type ChatParent } from "@shared/agent-sessions";
-import type { PaneChatInfoTarget } from "@shared/pane-chat-info";
-import type { PaneChatAction, PaneChatDelegate, PaneChatTarget } from "@shared/pane-chat";
-import type { PaneChatDiscoveryTarget } from "@shared/pane-chat-discovery";
-import type { PaneChatModelChange, PaneChatModelTarget } from "@shared/pane-chat-models";
-import type { PaneChatTaskStop } from "@shared/pane-chat-tasks";
+import type { PaneAgentDelegate, PaneAgentTarget } from "@shared/pane-agent";
 import { registerCaptureIpc } from "./browser/capture/ipc";
 import { registerPreviewTabsIpc } from "./browser/preview-tabs";
 import { registerChromeLinkIpc } from "./browser/chrome";
@@ -3296,40 +3292,25 @@ export function registerIpc(): void {
     if (!pty.hasSession(id)) await pty.waitForSpawn(id, 10_000);
   };
 
-  const paneChat = () => import("./pane-chat");
-  handle("paneChat:info", async (_e, target: PaneChatInfoTarget) => (await paneChat()).readPaneChatInfo(target));
-  handle("paneChat:children", async (_e, target: PaneChatTarget) => (await paneChat()).readPaneChildren(target));
-  handle("paneChat:inspectChild", async (_e, target: PaneChatTarget, id: string) =>
-    (await import("./pane-chat-child")).inspectNativeChild(target, id));
-  handle("paneChat:delegateDefaults", async (_e, runtime: PaneChatDelegate["runtime"]) => {
+  const paneAgent = () => import("./pane-agent");
+  handle("paneAgent:children", async (_e, target: PaneAgentTarget) => (await paneAgent()).readPaneChildren(target));
+  handle("paneAgent:inspectChild", async (_e, target: PaneAgentTarget, id: string) =>
+    (await import("./pane-agent-child")).inspectNativeChild(target, id));
+  handle("paneAgent:delegateDefaults", async (_e, runtime: PaneAgentDelegate["runtime"]) => {
     if (!AGENT_SESSION_RUNTIMES.includes(runtime)) return {};
     return (await import("./delegate-defaults")).readDelegateDefaults(runtime);
   });
-  handle("paneChat:delegateIdentity", async (_e, target: PaneChatTarget) =>
+  handle("paneAgent:delegateIdentity", async (_e, target: PaneAgentTarget) =>
     (await import("./agent-socket")).paneDelegateIdentity(target));
-  handle("paneChat:delegate", async (_e, input: PaneChatDelegate) =>
+  handle("paneAgent:delegate", async (_e, input: PaneAgentDelegate) =>
     (await import("./agent-socket")).delegateFromPane(input));
   handle("chatStudio:children", async (_e, parent: ChatParent) => (await import("./agent-socket")).readChatChildren(parent));
   handle("chatStudio:stopChild", async (_e, parent: ChatParent, sessionId: string) =>
     (await import("./agent-socket")).stopChatChild(parent, sessionId));
-  handle("paneChat:read", async (_e, target: PaneChatTarget) => {
-    const snapshot = await (await paneChat()).readPaneChat(target);
-    if (snapshot.revision !== undefined && snapshot.revision !== target.revision) catchUpRevision(target.paneId);
-    return snapshot;
-  });
-  handle("paneChat:act", async (_e, action: PaneChatAction) => (await paneChat()).actOnPaneChat(action));
-  handle("paneChat:discover", async (_e, target: PaneChatDiscoveryTarget) =>
-    (await paneChat()).paneChatEntries(target));
-  handle("paneChat:models", async (_e, target: PaneChatModelTarget) =>
-    (await paneChat()).handlePaneChatModels(target));
-  handle("paneChat:toggleFast", async (_e, target: PaneChatModelTarget) =>
-    (await paneChat()).togglePaneChatFastMode(target));
-  handle("paneChat:applyModel", async (_e, change: PaneChatModelChange) =>
-    (await (await paneChat()).handlePaneChatModels(change, change)).refusal);
-  handle("paneChat:tasks", async (_e, target: PaneChatInfoTarget) =>
-    (await import("./pane-chat-tasks")).readPaneChatTasks(target));
-  handle("paneChat:stopTask", async (_e, target: PaneChatTaskStop) =>
-    (await import("./pane-chat-tasks")).stopPaneChatTask(target));
+  handle("paneAgent:reply", async (_e, target: PaneAgentTarget, text: string) =>
+    (await paneAgent()).replyToPaneAgent(target, text));
+  handle("paneAgent:remoteBrief", async (_e, target: Pick<PaneAgentTarget, "paneId" | "runtime">) =>
+    (await import("./remote/agent-brief")).readRemoteAgentBrief(pty, target));
   handle("pty:write", async (_e, args: { id: string; data: string; typed?: boolean }) => {
     await awaitPendingSpawn(args.id);
     pty.write(args.id, args.data, { typed: args.typed === true });
@@ -3339,7 +3320,7 @@ export function registerIpc(): void {
     if (picker) {
       const session = latestSessionStart(args.id);
       if (session?.runtime === "codex") {
-        void paneChat().then(chat => chat.followTerminalRewind(session, picker)).then(changed => {
+        void paneAgent().then(agent => agent.followTerminalRewind(session, picker)).then(changed => {
           if (changed) catchUpRevision(args.id);
         }).catch(() => { /* regular session discovery can retry */ });
       }
@@ -3927,8 +3908,8 @@ export function registerIpc(): void {
   // The rail's Agents view: per-pane activity and its change ping.
   registerAgentBoardIpc(handle);
   // The Catch-up panel: agents' reports, read only while its setting is on.
-  provideCatchUpMessages(async (...args) => (await import("./pane-chat-messages")).paneTranscript(...args));
-  provideClaudeStopTranscript(async (pane, id) => (await import("./pane-chat-messages")).paneTranscript(pane, "claude", id));
+  provideCatchUpMessages(async (...args) => (await import("./pane-transcript-reader")).paneTranscript(...args));
+  provideClaudeStopTranscript(async (pane, id) => (await import("./pane-transcript-reader")).paneTranscript(pane, "claude", id));
   registerCatchUpIpc(handle);
   registerChatVisualsIpc(handle);
   registerChatVisualFramesIpc(handle);

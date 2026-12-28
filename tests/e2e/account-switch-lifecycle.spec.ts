@@ -93,7 +93,7 @@ test("accounts switch in one click, offer the System login, and remove for good"
             { id: "session", label: "5-hour", usedPercent: id === "codex-next" ? 68 : 31, resetsIn: "1h 20m" },
             { id: "weekly", label: "7-day", usedPercent: 57 },
           ],
-        })), connections: [],
+        })), providers: [],
       }));
       ipcMain.handle("pi-subscriptions:make-default", (_event, input) => {
         record("make-default", input);

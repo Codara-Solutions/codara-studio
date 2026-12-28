@@ -24,7 +24,7 @@ export function catchUpAttachment(leaf: TerminalLeaf) {
 
 export function catchUpRoutes(tabs: readonly Tab[] | undefined, workspaceId: string) {
   if (!tabs) return null;
-  const routes = new Map<string, { key: string | null; title: string; tabId: string; chat: boolean; cwd: string | null; remote?: PublicAgentRuntime }>();
+  const routes = new Map<string, { key: string | null; title: string; tabId: string; cwd: string | null; remote?: PublicAgentRuntime }>();
   for (const tab of tabs) {
     if (tab.kind !== "terminal" || tab.scope?.kind === "workers") continue;
     for (const leaf of collectLeaves(tab.root)) {
@@ -33,7 +33,7 @@ export function catchUpRoutes(tabs: readonly Tab[] | undefined, workspaceId: str
       if (session === null) continue;
       const key = session ? catchUpSessionKey({ workspaceId, ...session }) : null;
       const remote = isRemotePath(leaf.cwd) && leaf.worker?.agentRunning !== false && leaf.worker?.runtime;
-      routes.set(leaf.paneId, { key, title: tab.title, tabId: tab.id, chat: leaf.agentView === "chat",
+      routes.set(leaf.paneId, { key, title: tab.title, tabId: tab.id,
         cwd: leaf.agentSession?.cwd ?? leaf.cwd ?? null,
         ...(remote && remote !== "antigravity" ? { remote } : {}) });
     }

@@ -44,10 +44,7 @@ for (const runtime of ["claude", "codex"] as const) {
       await expect(page.getByRole("status", { name: `${label} starting` })).toHaveCount(0);
       if (process.platform === "linux" || (launchKind !== "manual" && process.platform === "darwin")) {
         const view = page.getByRole("group", { name: "Agent view" });
-        if (await page.locator(".pane-chat:visible").count()) {
-          await view.getByRole("button", { name: "Terminal", exact: true }).click();
-        }
-        await expect(view.getByRole("button", { name: "Chat" })).toBeVisible();
+        await expect(view.getByRole("button", { name: "Open in Chat" })).toBeVisible();
         const input = page.locator(".xterm-helper-textarea:visible").first();
         await input.press("Control+c");
         await expect(view).toHaveCount(0, { timeout: 8_000 });
@@ -90,6 +87,7 @@ async function openSession(
   const sessions = page.getByTestId("session-picker");
   const search = sessions.getByRole("combobox", { name: "Search session names and what was said" });
   await search.fill("readiness fixture");
+  if (process.platform !== "win32") await sessions.getByRole("button", { name: "Terminal", exact: true }).click();
   const row = sessions.locator(`[data-session-row][data-session-agent="${runtime}"]`);
   await expect(row).toBeVisible({ timeout: 20_000 });
   await row.dblclick();

@@ -65,17 +65,13 @@ test("workspace switches retain the expanded Explorer and refresh it in the back
     await app.evaluate(({ ipcMain }) => {
       ipcMain.removeHandler("agentCliUpdates:installed");
       ipcMain.handle("agentCliUpdates:installed", () => ["codex"]);
-      ipcMain.removeHandler("paneChat:read");
-      ipcMain.handle("paneChat:read", () => ({
-        identity: "fixture", activity: null, refusal: null, state: "idle", messages: [],
-      }));
     });
     await page.getByRole("button", { name: "New session", exact: true }).click();
     const launcher = page.getByRole("region", { name: "Start a session" });
     await launcher.getByRole("button", { name: "Codex", exact: true }).click();
-    const composer = page.getByRole("textbox", { name: "Message Codex" });
+    const composer = page.getByRole("combobox", { name: "Message Codex" });
     await composer.fill("@cached");
-    const mentionMenu = page.getByRole("listbox", { name: "Project files" });
+    const mentionMenu = page.getByRole("listbox", { name: "Files and folders" });
     await expect(mentionMenu.getByRole("option", { name: /cached\.ts/ })).toBeVisible();
     await composer.fill("");
 

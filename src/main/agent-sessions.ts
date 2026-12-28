@@ -32,7 +32,7 @@ import {
   type AgentSessionStatus,
   type ChatParent,
 } from "@shared/agent-sessions";
-import type { PaneChatChild } from "@shared/pane-chat";
+import type { PaneAgentChild } from "@shared/pane-agent";
 import { judgeAgentEvidence, unsentInputBelieved, type AgentHibernationEvidence } from "@shared/agent-hibernation";
 import { plainTerminalText } from "@shared/terminal-text";
 import { tabLink } from "@shared/tab-links";
@@ -598,7 +598,7 @@ export class AgentSessions {
     placement: (paneId: string) => { workspaceId: string; tabId: string } | null,
     summaries = true,
     ancestors = new Set([parent.paneId]),
-  ): PaneChatChild[] {
+  ): PaneAgentChild[] {
     const now = this.now();
     const matches = [];
     for (const record of this.records.values()) {
@@ -613,7 +613,7 @@ export class AgentSessions {
       matches.push({ record, live, status, detail, active, at: record.promptAt });
     }
     matches.sort((a, b) => Number(b.active) - Number(a.active) || b.at - a.at);
-    const children: PaneChatChild[] = [];
+    const children: PaneAgentChild[] = [];
     for (const { record, live, status, detail } of matches) {
       const place = live ? placement(record.paneId) : null;
       const local = record.workspaceId === workspaceId;
