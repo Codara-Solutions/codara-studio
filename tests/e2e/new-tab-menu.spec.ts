@@ -38,7 +38,7 @@ test("New tab offers Home, tabs, workspace views and Usage, and Auto opens Autom
     const add = page.getByRole("button", { name: "New tab", exact: true });
     await add.click();
     const menu = page.getByRole("menu", { name: "New tab" });
-    const names = ["Home", "Terminal", "Browser", "Board", "Results", "Catch-up", "Usage"];
+    const names = ["Home", "Terminal", "Browser", "Board", "Catch-up", "Usage"];
     await expect(menu.getByRole("menuitem")).toHaveCount(names.length);
     for (const name of names) {
       await expect(menu.getByRole("menuitem", { name, exact: true })).toBeFocused();

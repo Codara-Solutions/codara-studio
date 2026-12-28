@@ -369,7 +369,7 @@ uses your machine's browser. **Codara browser** opens a tab in the current
 workspace. Notifications also use this choice when you Ctrl+click or Cmd+click
 a web link or turn off **Ask where notification links open**.
 
-Terminals, Chat, Catch-up and Results ask every time you open a web link.
+Terminals, Chat and Catch-up ask every time you open a web link.
 Some actions have a fixed destination.
 
 - Local `file:` links always open in Codara, because handing a file to the

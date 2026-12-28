@@ -2,7 +2,7 @@ import type { CatchUpPane } from "@shared/catch-up";
 import type { KnownPullRequest } from "../../git/pullRequestWatchStore";
 import { sessionResults, type SessionResult } from "@shared/session-results";
 
-export const WORKSPACE_VIEWS = { catchUp: "Catch-up", board: "Board", results: "Results" };
+export const WORKSPACE_VIEWS = { catchUp: "Catch-up", board: "Board" };
 export type WorkspaceView = keyof typeof WORKSPACE_VIEWS;
 
 const viewKey = (workspaceId: string) => "codara.workspaceDock:v1:" + workspaceId;

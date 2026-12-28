@@ -301,33 +301,6 @@ test("Board keeps decisions and evidence distinct and refuses a stale draft", as
   await page.close();
 });
 
-test("Results reuses the viewer, scopes to the workspace and follows a rollback", async (browser, directory) => {
-  const initial = [
-    pane("a", [exchange("a", "Check release", "See `release.md`", now)]),
-    pane("b", [exchange("b", "Show chart", "See `chart.png`", now + MIN)]),
-    { ...pane("c", [exchange("c", "Unrelated", "See `other.md`", now)]), workspaceId: "ws-2" },
-  ];
-  const page = await openPage(browser, directory, initial);
-  page.setDefaultTimeout(5000);
-  await page.evaluate(() => {
-    window.spark.catchUp.resultFile = async (id, cwd, name, preview, paneId) => {
-      window.__file = [id, name, paneId];
-      return { path: name, excerpt: "Example text" };
-    };
-  });
-  await page.evaluate(() => window.__view("results"));
-  const results = page.getByTestId("workspace-results");
-  await results.getByText("release.md").waitFor();
-  assert.deepEqual(await results.locator("h3").allTextContents(), ["Agent b", "Agent a"]);
-  await results.getByText("release.md").click();
-  await page.getByRole("dialog").getByText("Example text").waitFor();
-  assert.deepEqual(await page.evaluate(() => window.__file), ["ws-1", "release.md", "pane-a"]);
-  await page.keyboard.press("Escape");
-  await page.evaluate(() => window.__push([]));
-  await results.getByText(/open agent sessions/).waitFor();
-  assert.equal(await results.locator("h3").count(), 0);
-  await page.close();
-});
 const A = [
   exchange("ask@1", "Did the release work?", "Releasing now. The new version is rolling out.", now - 30 * MIN, { updates: [{ at: now - 10 * MIN, line: "It's live and healthy: three checks pass." }], quiet: 2 }),
   exchange("ask@2", "Is the cache per user?", "**No, it is shared.** One cache serves every user of the server.", now - 8 * MIN),

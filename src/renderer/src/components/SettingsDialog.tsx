@@ -1368,7 +1368,7 @@ function BrowserSettings() {
         <SettingsSection title="Links">
           <SelectRow
             title="Open links in"
-            desc="Used for links in GitHub panels and Markdown previews. Terminals, Chat, Catch-up and Results always ask which browser to use."
+            desc="Used for links in GitHub panels and Markdown previews. Terminals, Chat and Catch-up always ask which browser to use."
             setting="link-open-target"
             width={190}
             value={preferences.linkOpenTarget ?? "system"}
@@ -3343,7 +3343,7 @@ function SessionsSettings({
         {hydrated ? (
           <ToggleRow
             title="Catch-up panel"
-            desc="Under Explorer, use View to choose Catch-up for agent updates, Board for shared tasks or Results for files and links. Studio remembers the view for each workspace. Drag the header to move the panel or the line above it to resize it."
+            desc="Under Explorer, use View to choose Catch-up for agent updates or Board for shared tasks. Studio remembers the view for each workspace. Drag the header to move the panel or the line above it to resize it."
             {...bindToggle("catchUpPanel", preferences, setPreference)}
           />
         ) : null}

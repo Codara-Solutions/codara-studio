@@ -31,9 +31,9 @@ test("Workspace views retain tasks between visits", async () => {
     };
     await newTab.click();
     const menu = page.getByRole("menu", { name: "New tab" });
-    await expect(menu.getByRole("menuitem")).toHaveCount(7);
+    await expect(menu.getByRole("menuitem")).toHaveCount(6);
     await expect(menu).not.toContainText(/New file|Jupyter notebook|Markdown|CSV table/);
-    for (const name of ["Home", "Terminal", "Browser", "Board", "Results", "Catch-up", "Usage"]) {
+    for (const name of ["Home", "Terminal", "Browser", "Board", "Catch-up", "Usage"]) {
       await expect(menu.getByRole("menuitem", { name, exact: true })).toBeVisible();
     }
     if (process.env.VIEWER_BAR_SHOTS) {
@@ -96,18 +96,11 @@ test("Workspace views retain tasks between visits", async () => {
     // A folder without a repo has no trusted checks to close this card.
     await expect(lane("needs_you").getByText("Polish notebook cells")).toBeVisible();
     await expect(lane("done").locator("[data-card]")).toHaveCount(0);
-    await shortcut("Results");
-    await expect(page.getByTestId("workspace-results")).toBeVisible();
     await app.evaluate(({ ipcMain }) => {
       ipcMain.removeHandler("agentCliUpdates:installed");
       ipcMain.handle("agentCliUpdates:installed", () => ["claude", "codex", "grok", "pi", "omp", "antigravity"]);
     });
-    await tab("Results").dragTo(panel);
-    await expect(panel.getByTestId("workspace-results")).toBeVisible();
-    await expect(tab("Results")).toHaveCount(0);
     const restore = panel.getByRole("button", { name: "Return to Catch-up" });
-    await restore.click();
-    await checkSidebar();
     await shortcut("Terminal");
     const addPane = page.getByRole("button", { name: "Add pane…" });
     await page.evaluate(() => {

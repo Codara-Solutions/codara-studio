@@ -21,7 +21,6 @@ import { getAgentBoardSources, useActivePaneOf, useAgentBoardSources, useAgentTa
 import ResultsButton from "./ResultsButton";
 import { useWorkspaceDrop } from "./useWorkspaceDrop";
 import { paneResults, pullRequestStateLabel, readWorkspaceView, resultLinkLabel, saveWorkspaceView, watchWorkspaceView, WORKSPACE_VIEWS, type WorkspaceView } from "./workspace-views";
-import WorkspaceResults from "./WorkspaceResults";
 import { TERMINAL_REVEAL_EVENT, type TerminalRevealDetail, type TerminalRevealResult } from "../Terminal/terminalReveal";
 import { catchUpAway, catchUpNewMark, type CatchUpAway, type CatchUpNewMark } from "./catch-up-away";
 import { catchUpStatus, type CatchUpStatus } from "./catch-up-status";
@@ -69,7 +68,7 @@ export default function CatchUpPanel({
   onLabelChange,
   surface,
 }: {
-  surface?: "catchUp" | "results";
+  surface?: "catchUp";
   workspaceId: string;
   workspaceName: string;
   // The fold, the height and the place are the panel layout's, like every
@@ -239,7 +238,7 @@ export default function CatchUpPanel({
 
   // Only the visible, working agent needs
   // a check between native hooks. Never fan it out to the other open tabs.
-  const terminal = !surface && !remote && !folded && (view === "catchUp" || view === "results") && current.session &&
+  const terminal = !surface && !remote && !folded && view === "catchUp" && current.session &&
     current.pane?.runtime !== "antigravity" ? current.session : null;
   const working = wanted.some((entry) => entry.key === "pane:" + terminal && entry.kind === "running");
   useEffect(() => {
@@ -384,9 +383,6 @@ export default function CatchUpPanel({
       {!folded && view === "board" && <Suspense fallback={<span role="status">Loading tasks…</span>}>
         <WorkspaceBoard key={workspaceId} workspaceId={workspaceId} routes={routes} />
       </Suspense>}
-      {!folded && view === "results" && (
-        <WorkspaceResults workspaceId={workspaceId} panes={latest} routes={routes} names={names} />
-      )}
       {showThread && !scope.session && (
         <div className="catch-up__scroll catch-up__overview" data-testid="catch-up-overview">
           {scope.overview.map(({ paneId, tabId, name, text, asks, working }) => (

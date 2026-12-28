@@ -23,8 +23,7 @@ function usePreviews(paths: string[], workspaceId: string | undefined, cwd: stri
   return shown;
 }
 
-export default function ResultsButton({ groups, group, cwd, workspaceId, paneId, caption }: {
-  caption?: string;
+export default function ResultsButton({ groups, group, cwd, workspaceId, paneId }: {
   groups: SessionResultGroup[];
   group: SessionResultGroup;
   cwd: string | null;
@@ -37,7 +36,7 @@ export default function ResultsButton({ groups, group, cwd, workspaceId, paneId,
     const count = new Set(items.filter(item => item.kind === kind).map(item => item.text)).size;
     return count ? count + " " + kind + (count > 1 ? "s" : "") : "";
   }).filter(Boolean).join(" · ") || "View files";
-  const images = workspaceId && !caption ? [...new Set(items.filter(item => item.kind === "image").map(item => item.text))] : [];
+  const images = workspaceId ? [...new Set(items.filter(item => item.kind === "image").map(item => item.text))] : [];
   const previews = usePreviews(images.slice(0, PREVIEWS), workspaceId, cwd, paneId, group.at);
   const pictures = images.slice(0, PREVIEWS).filter(path => previews[path] !== null);
   const rest = [images.length > pictures.length && "+" + (images.length - pictures.length), label.split(" · ").find(part => /report/.test(part))]
@@ -55,7 +54,7 @@ export default function ResultsButton({ groups, group, cwd, workspaceId, paneId,
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
         strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M2 2h12v12H2zM2 7h12M7 7v7" />
-      </svg>{caption ?? label}
+      </svg>{label}
     </button>}
     {open && <Suspense fallback={<span role="status">Opening results…</span>}>
       <ResultsDrawer paneId={paneId} groups={groups} initial={group.index} workspaceId={open.workspaceId} cwd={cwd} close={() => setOpen(null)} />

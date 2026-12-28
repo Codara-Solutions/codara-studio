@@ -14,7 +14,6 @@ export const draggedWorkspaceView = () => dragging;
 
 const icons: Record<WorkspaceView, string> = {
   board: "M3 4h18v16H3z M8 8v7M12 8v4M16 8v8",
-  results: "M4 20V4m0 16h16M9 16v-5m5 5V6m5 10V9",
   catchUp: "M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2",
 };
 
@@ -31,7 +30,7 @@ export default function WorkspaceMenuItems({ close, source }: { close(): void; s
   if (!reveal) return null;
   return <div className="tab-strip-group" role="group" aria-label="Workspace">
     {!source && <hr />}
-    {(source ? ["catchUp"] as const : ["board", "results", "catchUp"] as const).map(view => (
+    {(source ? ["catchUp"] as const : ["board", "catchUp"] as const).map(view => (
       <button type="button" className="spark-menu-item" role="menuitem" key={view}
         draggable
         onDragStart={event => {

@@ -12,29 +12,6 @@
   box-sizing: border-box;
 }
 
-.workspace-tool .workspace-view { font-size: 13px; }
-
-.workspace-view {
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--ink-dim);
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-
-.workspace-view > p { margin: 8px 4px; color: var(--muted); }
-.workspace-view .catch-up__results { margin-top: 5px; }
-.workspace-view .catch-up__switch { margin: 0; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
-.workspace-view .catch-up__switch:disabled { opacity: 0.6; cursor: default; }
-.workspace-view .catch-up__switch svg { flex: none; }
-.workspace-view__request {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  margin-top: 3px;
-}
-
 .workspace-tool[data-workspace-tool="board"] { max-width: 1540px; }
 .workspace-board__bar, .workspace-board__card footer, .workspace-board__lane > details > summary {
   display: flex;
