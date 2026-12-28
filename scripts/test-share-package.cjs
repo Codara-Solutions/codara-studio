@@ -526,6 +526,14 @@ async function main() {
       assert.ok(html.includes("<title>a &quot;b&quot; &lt;c&gt;</title>"), "the title is escaped");
     });
 
+    await check("broken Unicode (two low surrogates in a row) does not stop a page", async () => {
+      const text = "<p>before \uDC00\uDC00 after</p>";
+      for (const file of ["/x/a.md", "/x/a.html"]) {
+        const page = await mod.packageForShare({ path: file, text, workspaceRoots: [] }, { reader: fsReader });
+        assert.match(page.html, /before [^<]* after/, file);
+      }
+    });
+
     await check("only HTML and Markdown files can be packaged", async () => {
       await assert.rejects(
         mod.packageForShare({ path: "/x/a.txt", text: "x", workspaceRoots: [] }, { reader: fsReader }),
