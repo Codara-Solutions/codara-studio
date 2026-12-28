@@ -151,6 +151,7 @@ const cfg =
     ? { devServerUrl: null, rendererEntryPath: PCT_ENTRY }
     : { devServerUrl: null, rendererEntryPath: RENDERER_ENTRY };
 
+app.dock?.hide();
 let win = null;
 
 // --- PRE-FIX gate: trusts a live event.senderFrame.url read (the defect). ----

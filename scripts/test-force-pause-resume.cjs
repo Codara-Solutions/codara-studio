@@ -1680,7 +1680,7 @@ async function main() {
     );
     check(
       "the e2e suite and OS shutdown never see the quit prompt",
-      /if \(quitWithLiveWorkConfirmed \|\| E2E_BACKGROUND\) return true;/.test(indexSource) &&
+      /const asks = !E2E_BACKGROUND \|\| process\.env\.CODARA_E2E_QUIT_PROMPT === "1";\s*if \(quitWithLiveWorkConfirmed \|\| !asks\) return true;/.test(indexSource) &&
         /powerMonitor\.on\("shutdown", \(\) => \{\s*quitWithLiveWorkConfirmed = true;/.test(indexSource),
     );
   }

@@ -136,7 +136,9 @@ with `sudo apt install xvfb`, or point `CODARA_XVFB` at an Xvfb binary). On
 macOS and Windows the window is transparent and inactive. The app plays no
 sounds and raises no OS notifications: it builds each one without showing
 it and lists it in main as `globalThis.__codaraNativeNotifications`, where a
-spec can fire its click. A throwaway script that launches
+spec can fire its click. Native dialogs answer as cancelled and links, files
+and folders open nothing outside the app, unless a spec replaces the method.
+A throwaway script that launches
 Electron itself should call `keepTestAppOffDesktop()` from that module first.
 When no private display can be started on a Linux desktop, Playwright and
 anything else that opens app windows refuse to start instead of showing

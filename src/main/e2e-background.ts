@@ -1,4 +1,4 @@
-import { app, type BrowserWindow } from "electron";
+import { app, dialog, shell, type BrowserWindow } from "electron";
 
 /**
  * True when this process was launched by the e2e suite, which sets
@@ -32,6 +32,37 @@ export const E2E_BACKGROUND = process.env.SPARK_E2E_BACKGROUND === "1";
 export function isolateE2eFromDesktop(): void {
   if (!E2E_BACKGROUND) return;
   app.commandLine.appendSwitch("mute-audio");
+  silenceNativePrompts(dialog, shell);
+}
+
+/**
+ * Answer every native dialog as cancelled and open nothing outside the app.
+ * A sheet is a window of its own, so it shows even on an invisible parent, and
+ * nobody is there to answer it. A spec that needs an answer replaces the
+ * method, as it always had to.
+ */
+export function silenceNativePrompts(dialogs: object, opener: object): void {
+  const cancelled = (args: unknown[]): number => {
+    const options = args.find((arg) => typeof arg === "object" && arg !== null && "message" in arg) as
+      | { cancelId?: number; buttons?: string[] }
+      | undefined;
+    return options?.cancelId ?? Math.max(0, (options?.buttons?.length ?? 1) - 1);
+  };
+  Object.assign(dialogs, {
+    showMessageBox: async (...args: unknown[]) => ({ response: cancelled(args), checkboxChecked: false }),
+    showMessageBoxSync: (...args: unknown[]) => cancelled(args),
+    showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
+    showOpenDialogSync: () => undefined,
+    showSaveDialog: async () => ({ canceled: true, filePath: "" }),
+    showSaveDialogSync: () => "",
+    showErrorBox: (title: string, content: string) => console.error(`[e2e] error box: ${title}: ${content}`),
+  });
+  Object.assign(opener, {
+    openExternal: async () => undefined,
+    openPath: async () => "",
+    showItemInFolder: () => undefined,
+    beep: () => undefined,
+  });
 }
 
 /**
