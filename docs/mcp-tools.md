@@ -963,7 +963,7 @@ from the error or omit `model` to use the default.
 Both run and wait accept `timeoutSeconds` (default 120, maximum 540).
 On `reason: "timeout"`, the session keeps running. Wait again with the
 returned id. A result in the verified parent’s inbox leaves an idle terminal parent asleep. An idle
-parent in structured Chat gets the inbox notice, unless it already read that result.
+parent in Chat gets the inbox notice, unless it already read that result.
 
 Status and wait return the turn number, `promptAt` while active, and
 `finishedAt` and `finalMessageAt` when available. Use `verbose: true` for pane, tab, workspace
@@ -1003,7 +1003,7 @@ Rules:
 - A message is refused while the session is working, is waiting for you, is
   closed, or has text you were typing. Its owner can still steer a working
   session with `codara_terminal_write`, unless it is under a limit (below).
-- A session started from structured Chat may never do more without asking than
+- A session started from Chat may never do more without asking than
   that chat. When the chat asks before it acts, Claude Code starts in its
   default mode, Codex asks and stays inside the workspace, and Grok and
   Antigravity get no flag that skips their prompts. From a plan or read-only
@@ -1454,8 +1454,8 @@ tools) or an imported pull request. In Cora, Stop withdraws the card.
 In Studio Chat, type `/report` or `/report <problem>` to ask the current agent
 for one written report about Studio, including related issues it observed.
 If you or the project already have a `/report` command or skill, that one runs
-instead. If Studio cannot read all your commands, it leaves `/report` in the
-terminal for you to review. The agent needs Studio MCP access. You always see
+instead. Until the agent has listed its commands, `/report` is not offered. The
+agent needs Studio MCP access. You always see
 the written report before it is sent, whatever you chose for problem reports.
 
 **When an agent finds a problem in Studio**, in **Settings > Privacy** and on

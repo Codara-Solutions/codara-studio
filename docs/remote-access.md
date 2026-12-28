@@ -37,7 +37,7 @@ A paired phone can:
   (review, publish, merge, auto-merge);
 - follow Cora runs, send messages, stop, resume and undo, and edit a run's
   board;
-- read agents open in Chat (on by default, Settings, Sessions), send them
+- read agents open in Chat (not in Terminal), send them
   messages, stop a turn and answer their approvals and questions. The computer
   side of this is ready; the phone app must add screens for it;
 - run, pause, resume and toggle automations, and use their worker terminals;
@@ -130,8 +130,7 @@ encrypted stream, and `production.ts` binds it to the app's live services.
   The desktop checks the folder again before launching the agent.
 - Agents in Chat are reached with `chats.list`, `chats.read`, `chats.send`,
   `chats.stop` and `chats.respond` (`engine-chats.ts`), and `chats.changed`
-  names the chats to read again. While Chat is off these answer
-  `unknown-method`. An approval too large for a frame is counted, not
+  names the chats to read again. An approval too large for a frame is counted, not
   shortened: it is answered on the computer. `chats.send` shares the
   `cora.send` budget.
 - Mutations carry idempotency keys recorded in a ledger

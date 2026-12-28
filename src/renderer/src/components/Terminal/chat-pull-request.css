@@ -14,13 +14,14 @@
   display: flex; align-items: center; gap: 8px; color: var(--ink-dim);
 }
 .chat-pr-repo button, .chat-pr-status button { margin-left: auto; }
-.pane-chat .chat-pr button {
+.chat-pr button {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
-  padding: 6px 10px; border-radius: 8px; background: var(--panel-2);
+  padding: 6px 10px; border: 0; border-radius: 8px; background: var(--panel-2);
+  color: var(--ink-dim); font: 500 12px/16px var(--font-sans);
 }
-.pane-chat .chat-pr button:hover { color: var(--ink); background: var(--hover); }
-.pane-chat .chat-pr :is(.chat-pr-repo, .chat-pr-status) button:not(:hover) { background: transparent; }
-.pane-chat .chat-pr-actions button:first-child { color: var(--ink); border: 1px solid var(--rule); }
+.chat-pr button:hover { color: var(--ink); background: var(--hover); }
+.chat-pr :is(.chat-pr-repo, .chat-pr-status) button:not(:hover) { background: transparent; }
+.chat-pr-actions button:first-child { color: var(--ink); border: 1px solid var(--rule); }
 .chat-pr [data-state=Open], .chat-pr [data-state=APPROVED], .chat-pr [data-state=passed] { color: var(--ok); }
 .chat-pr [data-state=Closed], .chat-pr [data-state=CHANGES_REQUESTED], .chat-pr [data-state=failed] { color: var(--danger); }
 .chat-pr [data-state=pending] { color: var(--warn); }
@@ -45,7 +46,7 @@
 .chat-pr-list li { padding: 8px 0; border-top: 1px solid var(--rule-soft); }
 .chat-pr-list bdi { color: var(--ink); font: 12px/1.5 var(--font-mono); min-width: 0; white-space: pre-wrap; }
 .chat-pr-list bdi span { color: var(--ink-dim); }
-.pane-chat .chat-pr button.chat-pr-match { color: var(--accent-text); background: var(--accent-soft); font-size: 11px; padding: 2px 8px; }
+.chat-pr button.chat-pr-match { color: var(--accent-text); background: var(--accent-soft); font-size: 11px; padding: 2px 8px; }
 .chat-pr-list .chat-change-count { flex: none; margin-left: auto; }
 @container chat-pr (max-width: 540px) {
   .chat-pr-overview { padding: 14px; }

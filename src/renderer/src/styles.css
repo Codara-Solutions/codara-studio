@@ -521,18 +521,6 @@
   background: transparent;
   border-color: transparent;
 }
-:root .pane-chat-editor {
-  border-radius: 20px;
-  background: var(--chat-field, var(--panel-2));
-  box-shadow: none;
-}
-:root .pane-chat-editor:not(:focus-within) { border-color: var(--rule-strong); }
-:root .pane-chat-editor:focus-within { border-color: var(--muted-2); }
-:root .pane-chat-editor textarea::placeholder { color: var(--ink-dim); }
-:root .pane-chat-prompt {
-  border-radius: 16px;
-  background: var(--panel-3);
-}
 :root .spark-pane-controls :is(.spark-pane-agent-status, .pane-delegates summary, .spark-pane-toolbar) {
   border-radius: var(--radius-control);
   background: var(--pane-badge, var(--panel-2));
@@ -2054,13 +2042,13 @@ a { color: inherit; }
     --reveal-from: -2px;
     transform-origin: center top;
   }
-  :is(.pane-command-menu, .pane-chat .pane-delegates > ul, .keep-awake-popover, .usage-pop, .system-activity) {
+  :is(.keep-awake-popover, .usage-pop, .system-activity) {
     --reveal-from: 2px;
     transform-origin: center bottom;
   }
   .tab-strip-menu, .spark-tabbar-picker, .nc-panel[role], .pane-delegates > ul,
-  .pane-command-menu, .spark-menu.keep-awake-popover, .usage-pop, .system-activity,
-  .result-request-menu, .pane-chat-notice, .pane-chat-latest {
+  .spark-menu.keep-awake-popover, .usage-pop, .system-activity,
+  .result-request-menu {
     animation: studio-reveal var(--motion) var(--ease-out) backwards;
   }
 }
@@ -3861,7 +3849,7 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   /* These dialog surfaces use plain blur above. Their entry motion can
      run on the card, keeping the scrim and the rest of the window still. */
   html:not([data-glass="off"]) .spark-glass,
-  html:not([data-glass="off"]) .spark-glass--strong:not(:where(.spark-overlay-surface:is(.ss-dialog, .session-dialog, .session-results, .pane-command-menu))),
+  html:not([data-glass="off"]) .spark-glass--strong:not(:where(.spark-overlay-surface:is(.ss-dialog, .session-dialog, .session-results))),
   html:not([data-glass="off"]) .spark-menu {
     animation: none !important;
   }

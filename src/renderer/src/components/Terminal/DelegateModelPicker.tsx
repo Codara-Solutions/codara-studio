@@ -27,7 +27,7 @@ export function useDelegateModels(runtime: AgentSessionRuntime) {
       const check = await flags.check(runtime, text);
       return check.ok ? check.argv : [];
     }).catch(() => []);
-    const profile = window.spark.paneChat.delegateDefaults(runtime).catch(() => ({}));
+    const profile = window.spark.paneAgent.delegateDefaults(runtime).catch(() => ({}));
     void Promise.all([launch, profile]).then(([argv, settings]) => {
       if (active) setStartup({ runtime, ...delegateStartupDefaults(runtime, argv, settings) });
     });

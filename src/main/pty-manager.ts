@@ -3,7 +3,6 @@ import { spawn as spawnChild } from "node:child_process";
 import { promises as fsp, chmodSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join } from "node:path";
-import { homedir } from "node:os";
 import type { WebContents } from "electron";
 import type {
   PtyExitInfo,
@@ -101,12 +100,12 @@ type PtyHandle = Pick<nodePty.IPty, "pid" | "write" | "resize" | "kill" | "onDat
   // child producing at full speed. See pauseFlow below.
   Partial<Pick<nodePty.IPty, "pause" | "resume">> &
   // Remote agent panes only (remote/remote-pty.ts).
-  Partial<Pick<RemotePtyHandle, "waitingForKey" | "reconnectByUser" | "chat">>;
+  Partial<Pick<RemotePtyHandle, "waitingForKey" | "reconnectByUser" | "agent">>;
 
-export function remoteChatSource(id: string) {
+export function remoteAgentSource(id: string) {
   const session = sessions.get(id);
   if (!session || session.disposed || session.exitEmitted || pendingKills.has(id)) return;
-  return session.pty.chat;
+  return session.pty.agent;
 }
 
 interface Session {
@@ -114,7 +113,6 @@ interface Session {
   guestWorkspaceId?: string;
   guestSessionCreatedAt?: number;
   releasePiSession?: () => Promise<void>;
-  resourceHomes?: { home: string; claude?: string; codex?: string; grok?: string; pi?: string };
   id: string;
   // Process-generation fence. A same-id respawn receives a new value so a
   // diagnostic sweep can never act on a replacement process using stale data.
@@ -469,7 +467,6 @@ export interface SpawnOptions {
   /** Takes the past session chosen for this new SSH pane (remote/guest-sessions.ts). Throws when it cannot. */
   claimGuestSession?: (hostKey: string | undefined) => { command: string; hostKey: string };
   releasePiSession?: () => Promise<void>;
-  piAgentDir?: string;
   id: string;
   shell: ShellInfo;
   cwd: string;
@@ -892,7 +889,7 @@ async function spawnWithSessionLock(
       if (extra.includes("--extension")) await writePiIntegration();
       const launch = await piSessionLaunch(id, opts.cwd, opts.shell.family, piArgs, extra, binary);
       resolvedStartup = launch.command;
-      preparedOpts = { ...preparedOpts, releasePiSession: launch.release, piAgentDir: launch.agentDir };
+      preparedOpts = { ...preparedOpts, releasePiSession: launch.release };
     }
   }
   if (parsedStartup) {
@@ -1349,7 +1346,7 @@ async function doSpawnRemote(
   const clear = replay ? "printf '\\033[H\\033[2J'" : "clear";
   const setup =
     `cd ${shQuote(parts.path)} || exit 1; export SPARK_TERMINAL=1 SPARK_REMOTE=1 && ${clear}` +
-    (first ? ` && ${handle.chat ? "env SPARK_CHAT_CHANNEL=" + handle.chat.channelId() + " " : ""}${first}` : "") +
+    (first ? ` && ${handle.agent ? "env SPARK_CHAT_CHANNEL=" + handle.agent.channelId() + " " : ""}${first}` : "") +
     "\n";
   channel.write(setup);
 
@@ -1679,12 +1676,6 @@ function doSpawn(
     nativeGrokProfileId: opts.nativeGrokProfileId,
     releaseNativeGrokProfileLease: opts.releaseNativeGrokProfileLease,
     releasePiSession: opts.releasePiSession,
-    // Keep only the resource paths, never the child environment. A pinned
-    // Pi session may have a private agent directory with no personal skills.
-    resourceHomes: {
-      home: env.HOME || homedir(), claude: env.CLAUDE_CONFIG_DIR, codex: env.CODEX_HOME,
-      grok: env.GROK_HOME, pi: opts.piAgentDir ?? env.PI_CODING_AGENT_DIR,
-    },
     revokePaneAccess: revokeAccess,
   };
 
@@ -2710,10 +2701,6 @@ export function sessionsUnderCwd(dir: string): string[] {
 // The directory a session was spawned in. The shell may have moved since.
 export function sessionCwd(id: string): string | null {
   return sessions.get(id)?.cwd ?? null;
-}
-
-export function sessionResourceHomes(id: string) {
-  return sessions.get(id)?.resourceHomes;
 }
 
 // Every live session and the directory it was spawned in (the Machines page).

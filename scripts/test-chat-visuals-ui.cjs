@@ -17,10 +17,7 @@ const HARNESS = `
   import { createRoot } from "react-dom/client";
   import { flushSync } from "react-dom";
   import "./styles.css";
-  import "./components/Terminal/pane-chat.css";
   import ChatVisualView from "./components/chat-visuals/ChatVisualView";
-  import { AnswerScope } from "./components/Terminal/InlineAnswer";
-  import PaneChat from "./components/Terminal/PaneChat";
   let root;
   window.show = (visual, reply) => {
     root?.unmount();
@@ -28,13 +25,6 @@ const HARNESS = `
     window.replies = [];
     flushSync(() => root.render(<ChatVisualView visual={visual} chatId="chat"
       onReply={reply === "none" ? undefined : async text => { window.replies.push(text); return reply ?? null; }} />));
-  };
-  window.showPane = () => {
-    root?.unmount();
-    root = createRoot(document.querySelector("main"));
-    flushSync(() => root.render(<AnswerScope paneId="p" session="s" runtime="claude">
-      <PaneChat paneId="p" runtime="claude" sessionId="s" cwd="/w" open visible active onUserInput={() => {}} onPaneAgentView={() => {}} />
-    </AnswerScope>));
   };
 `;
 
@@ -215,42 +205,6 @@ async function main() {
     await page.evaluate(() => window.show({ id: "gone", title: "Old page", at: 1, kind: "html" }));
     await card.getByText("This visual is no longer saved.").waitFor();
 
-    // Today's Chat: saved cards come back in their place, and a choice is the
-    // user's next message, or waits in the composer while the agent works.
-    await page.setViewportSize({ width: 760, height: 900 });
-    await page.addStyleTag({ content: "main { position: relative; height: 860px }" });
-    await page.evaluate(visuals => {
-      window.acts = [];
-      window.removed = [];
-      window.agentState = "idle";
-      const said = (role, text, at) => ({ role, text, at });
-      Object.assign(window.spark.chatVisuals, { list: async (...owner) => { window.owner = owner; return visuals; }, remove: async id => { window.removed.push(id); } });
-      window.spark.paneChat = {
-        read: async () => ({ identity: "i", state: window.agentState, refusal: null, activity: null, revision: 1,
-          messages: [said("user", "first", 1), said("assistant", "one", 2), said("user", "second", 10), said("assistant", "two", 11)] }),
-        act: async action => { window.acts.push(action); return null; },
-        info: async () => null, tasks: async () => [], discover: async () => ({ entries: [], ownReport: false }),
-      };
-      window.showPane();
-    }, [{ ...visual("bar"), id: "saved-bar", at: 3 }, { ...visual("choices"), id: "ask-1", at: 12 }, { ...visual("choices"), id: "ask-2", title: "Later", at: 13 }]);
-    const pane = page.locator(".pane-chat-body");
-    await pane.getByRole("region", { name: "Later" }).waitFor();
-    assert.deepEqual(await page.evaluate(() => window.owner), ["p", "s"]);
-    assert.deepEqual(await pane.locator("article, .chat-visual").evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label"))),
-      ["You", "Claude Code", "Build time by package", "You", "Claude Code", "Storage", "Later"]);
-    const glyph = await pane.locator(".chat-visual-action svg").first().boundingBox();
-    assert.equal(glyph.width, 16, "the pane's own button rules do not shrink a card's icons");
-    if (shots) await page.screenshot({ path: path.join(shots, "pane-chat.png") });
-    await pane.getByRole("region", { name: "Storage" }).getByRole("button", { name: /^SQLite/ }).click();
-    await page.waitForFunction(() => window.acts.length === 1);
-    assert.deepEqual(await page.evaluate(() => [window.acts[0].kind, window.acts[0].text]), ["send", "Storage: SQLite"]);
-    await page.evaluate(() => { window.agentState = "working"; });
-    await page.locator('button[aria-label^="Stop"]').first().waitFor();
-    await pane.getByRole("region", { name: "Later" }).getByRole("button", { name: /^Memory only/ }).click();
-    await page.waitForFunction(() => document.querySelector("[data-pane-chat-composer]").value === "Later: Memory only");
-    assert.equal(await page.evaluate(() => window.acts.length), 1, "a running turn is not interrupted");
-    await pane.getByRole("region", { name: "Build time by package" }).getByRole("button", { name: "Remove visual" }).click();
-    assert.deepEqual(await page.evaluate(() => window.removed), ["saved-bar"]);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

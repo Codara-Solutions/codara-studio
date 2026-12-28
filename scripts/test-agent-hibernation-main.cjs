@@ -1976,16 +1976,16 @@ async function main() {
     keys("p1", "x", "\x7f");
     const piBox = async (input, meter = "1.1%/128k (auto)") => {
       out("p1", "\x1b[2J\x1b[10;1H" + [RULE, input, RULE, "~/project", meter].join("\r\n"));
-      await notify.prepareTerminalAgentComposer("p1", "chat");
-      return later(() => notify.terminalAgentHibernationEvidence("p1", "chat").composerOnScreen);
+      await notify.prepareTerminalAgentComposer("p1", "send");
+      return later(() => notify.terminalAgentHibernationEvidence("p1", "send").composerOnScreen);
     };
-    check("Pi Chat protects typed text", await piBox("pending" + CARET) === "text");
-    check("Pi Chat protects a multiline prompt", await piBox("line one\r\n" + CARET) === null);
-    check("Pi Chat requires the live footer", await piBox(CARET, "history") === null);
-    check("Pi Chat requires the caret", await piBox("") === null);
-    check("Pi Chat recognizes the empty prompt", await piBox(CARET) === "empty");
-    check("Pi Chat recognizes a TPS footer", await piBox(CARET, "137.5 TPS | 7.2k / 300k auto 2%") === "empty");
-    check("Pi Chat cannot relax hibernation", (await seen("p1")).ev.composerOnScreen === null);
+    check("Sending to Pi protects typed text", await piBox("pending" + CARET) === "text");
+    check("Sending to Pi protects a multiline prompt", await piBox("line one\r\n" + CARET) === null);
+    check("Sending to Pi requires the live footer", await piBox(CARET, "history") === null);
+    check("Sending to Pi requires the caret", await piBox("") === null);
+    check("Sending to Pi recognizes the empty prompt", await piBox(CARET) === "empty");
+    check("Sending to Pi recognizes a TPS footer", await piBox(CARET, "137.5 TPS | 7.2k / 300k auto 2%") === "empty");
+    check("Sending to Pi cannot relax hibernation", (await seen("p1")).ev.composerOnScreen === null);
 
     // A decision through main with the notifier's own evidence, the pane
     // quiet for 40 minutes.
@@ -2240,9 +2240,7 @@ async function main() {
       keys("x1", "\x15");
       out("x1", framed(placeholder, "  ? for shortcuts"));
       s = await seen("x1");
-      check("Codex ruled box is empty after the move to Chat", s.ev.composerOnScreen === "empty", s.ev);
-      notify.noteComposerEmptied("x1");
-      check("Chat can immediately edit the transferred draft", !shared.unsentInputBelieved(notify.terminalAgentHibernationEvidence("x1")));
+      check("Codex ruled box reads empty once the restored prompt is cleared", s.ev.composerOnScreen === "empty", s.ev);
     }
 
     // A runtime whose box is not read: today's rule.

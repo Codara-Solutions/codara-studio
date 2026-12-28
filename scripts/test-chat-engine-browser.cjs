@@ -365,6 +365,35 @@ async function main() {
     await expectSoon(page.getByRole("button", { name: /Warm/ })).toHaveAttribute("aria-disabled", "true");
   });
 
+  test("Catch-up finds a message by its words, and says when it is not on screen", async page => {
+    const items = Array.from({ length: 30 }, (_, i) => [user("u" + i, "Question " + i), say("a" + i, i === 3 ? "The **sprinkler** runs at noon." : "Filler. ".repeat(40))]).flat();
+    await start(page, { items });
+    const reveal = (paneId, needle) => page.evaluate(([paneId, needle]) => new Promise(resolve => {
+      window.dispatchEvent(new CustomEvent("codara:terminal-reveal", { detail: { paneId, needles: [needle], reply: resolve } }));
+      setTimeout(() => resolve("silent"), 200);
+    }), [paneId, needle]);
+    const message = page.getByText("runs at noon");
+    await expectSoon(message).not.toBeInViewport();
+    assert.equal(await reveal("pane-1", "The sprinkler runs at noon."), "shown");
+    await expectSoon(message).toBeInViewport();
+    assert.equal(await reveal("pane-1", "Words that nobody wrote"), "off-screen");
+    assert.equal(await reveal("pane-2", "The sprinkler runs at noon."), "silent", "another pane's words");
+  });
+
+  test("/mcp opens the servers and /report tells the agent how to report", async page => {
+    await start(page);
+    await page.evaluate(() => { window.tabs = []; window.addEventListener("spark:open-capabilities", event => window.tabs.push(event.detail.tab)); });
+    await box(page).fill("/mcp");
+    await box(page).press("Enter");
+    assert.deepEqual(await page.evaluate(() => window.tabs), ["mcp"]);
+    await box(page).fill("/report The rail flickers");
+    await box(page).press("Enter");
+    await expect.poll(async () => (await calls(page, "send")).length).toBe(1);
+    const { text } = (await calls(page, "send"))[0][2];
+    assert.match(text, /codara_feedback_send/);
+    assert.match(text, /The rail flickers/);
+  });
+
   test("command output keeps its colours and its height can be set", async page => {
     await start(page, { items: [user("u"), { id: "c", type: "tool", kind: "command", turnId: "t", at: 1, title: "Run", detail: "npm test", status: "error", exitCode: 1, output: "\u001b[31mfailed\u001b[0m\n" + "line\n".repeat(60) }] });
     // A turn that failed stays open, so the row is in view.

@@ -93,11 +93,15 @@ export async function launch(fixture) {
     const terminal = [...document.querySelectorAll(".codara-terminal-session")].find((el) => shown(el.querySelector(".xterm-screen")));
     return Boolean(shown(document.querySelector("[data-workspace-id]")) && terminal);
   });
-  await app.evaluate(({ ipcMain }, path) => {
-    const feed = process.getBuiltinModule("node:module").createRequire(path)(path).createChatFeed();
+  await app.evaluate(({ BrowserWindow, ipcMain }, path) => {
+    const feed = process.getBuiltinModule("node:module").createRequire(path)(path).createChatFeed((envelope) => {
+      for (const window of BrowserWindow.getAllWindows()) window.webContents.send("chatEngine:event", envelope);
+    });
     globalThis.__benchFeed = feed;
-    ipcMain.removeHandler("paneChat:read");
-    ipcMain.handle("paneChat:read", (_event, target) => feed.read(target));
+    for (const [method, answer] of Object.entries(feed.calls)) {
+      ipcMain.removeHandler(`chatEngine:${method}`);
+      ipcMain.handle(`chatEngine:${method}`, (_event, ...args) => answer(...args));
+    }
   }, CHAT_FEED);
   return session;
 }
@@ -128,8 +132,8 @@ async function openTerminal(page) {
   return screen;
 }
 
-// One Claude Code session in Chat view, started from the launcher as a user
-// would; the CLI behind it is the fake agent.
+// One Claude Code session in Chat, started from the launcher as a user would.
+// The feed stands in for the agent behind it.
 async function openChat(page) {
   const composer = page.locator(`${COMPOSER}:visible`).first();
   if (await page.locator(tab("chat")).count()) await page.locator(tab("chat")).dispatchEvent("click");
@@ -191,14 +195,14 @@ export const flows = {
 
   // A 120-message chat (about 100 KB of markdown with code and tables): bring
   // its tab to the front, timed until the last answer is painted, then scroll
-  // up through it, which loads earlier pages, and back down.
+  // up through it and back down.
   async chatOpenScroll({ page, app }) {
     await openChat(page);
     await openTerminal(page);
     await setChat(app, chatHistory(60, 1500, "long60"));
     const openMs = await clickAndPaint(page, tab("chat"), visibleText, "Answer 60 for long60");
     await sleep(1000);
-    const box = await page.locator(".pane-chat-log:visible").first().boundingBox();
+    const box = await page.locator(".ce-scroll:visible").first().boundingBox();
     const domNodes = await page.evaluate(() => document.querySelectorAll("*").length);
     const scroll = await measureScroll(page, box.x + box.width / 2, box.y + box.height / 2, async () => {
       await wheel(page, 60, -400);
@@ -259,36 +263,23 @@ export const flows = {
     return result;
   },
 
-  // A long reply arriving the way a CLI's transcript records it: whole
-  // messages of about 600 characters, each written once its last character
-  // has been generated at 150 four-character deltas a second. Chat polls
-  // the transcript, so the final delay includes the wait for the next poll.
+  // A long reply arriving as 150 four-character deltas a second.
   async chatStream(session, _fixture, { totalChars = 24_000, deltasPerSecond = 150 } = {}) {
     const { page, app } = session;
     await setChat(app, chatHistory(1, 300, "stream"));
     await openChat(page);
     await page.getByText("Answer 1 for stream").first().waitFor({ timeout: 15_000 });
-    const { chunks } = streamChunks(totalChars);
     const [head, tail] = ["Stream opening.", "Stream closing."];
-    const messages = [];
-    let text = `${head}\n\n`;
-    for (const block of chunks.join("").split("\n\n")) {
-      text += `${block}\n\n`;
-      if (text.length > 600) {
-        messages.push(text);
-        text = "";
-      }
-    }
-    messages.push(`${text}${tail}`);
+    const chunks = [`${head}\n\n`, ...streamChunks(totalChars).chunks, `\n\n${tail}`];
     return measureStream(session, {
       chunks,
       head,
       tail,
       deltasPerSecond,
       send: () =>
-        app.evaluate((_electron, { messages, charsPerSecond }) => globalThis.__benchFeed.stream("Question 2: stream a long answer", messages, charsPerSecond), {
-          messages,
-          charsPerSecond: deltasPerSecond * 4,
+        app.evaluate((_electron, { chunks, deltasPerSecond }) => globalThis.__benchFeed.stream("Question 2: stream a long answer", chunks, deltasPerSecond), {
+          chunks,
+          deltasPerSecond,
         }),
       stop: () => app.evaluate(() => globalThis.__benchFeed.stopStream()),
     });

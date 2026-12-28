@@ -288,6 +288,11 @@ async function main() {
       "agent",
       "a sleeping pane wakes into its agent, so a shell command never goes there",
     );
+    assert.equal(
+      targets.paneActivity({ kind: "leaf", paneId: "p-chat", worker: null, engineChat: { runtime: "claude", nativeSessionId: null, cwd: "/repo" } }, undefined, {}),
+      "agent",
+      "a closed chat has no shell either",
+    );
 
     const sh = shell("s");
     assert.deepEqual(targets.planShellCommand(sh, shellPane, "shell"), { kind: "pane", pane: shellPane });

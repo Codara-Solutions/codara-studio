@@ -315,7 +315,7 @@ async function workspaces(prefix: string) {
   return { root, home, repo, notes, logs, env };
 }
 
-test("Chat follows a delegated MCP session while its own transcript stays still", async () => {
+test("a terminal follows the session its agent delegates to while its own transcript stays still", async () => {
   test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
   test.setTimeout(90_000);
   const { root, home, logs, notes, env } = await workspaces("codara-chat-delegation-");
@@ -333,30 +333,33 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     const parent = response.result;
     const tab = page.locator(`[data-tab-id="${parent.tabId}"]`);
     await tab.click();
-    await page.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Chat", exact: true }).click();
-    await expect(page.locator(".pane-chat-prompt")).toContainText("Check the release notes.", { timeout: 15_000 });
-    const composer = page.locator("[data-pane-chat-composer]:visible");
+    const pane = page.locator(`[data-terminal-pane-id="${parent.paneId}"]`);
+    const input = pane.locator(".xterm-helper-textarea");
+    const say = async (text: string) => {
+      await input.focus();
+      await page.keyboard.type(text);
+      await page.keyboard.press("Enter");
+    };
+    const group = page.locator(".pane-delegates:visible");
+    const summary = group.locator("summary");
+    await expect(summary).toHaveAccessibleName("Delegate", { timeout: 15_000 });
     await writeFile(join(logs, "codex"), `
       const fs = require("node:fs");
       const stop = require("node:path").join(process.env.FAKE_LOG_DIR, "finish-task");
       fs.watchFile(stop, { interval: 100 }, s => { if (s.size) process.exit(0); });
       setTimeout(() => process.exit(0), 30000);
     `);
-    await composer.fill("Background review");
-    await composer.press("Enter");
-    const processList = page.locator(".pane-chat-children:visible");
-    await expect(processList.locator("summary")).toHaveAccessibleName("1 subagent", { timeout: 12_000 });
-    await processList.locator("summary").click();
-    await expect(processList).toContainText("Codex · Working");
-    await expect(processList).toContainText("gpt-6.3-astra");
-    await expect(processList).not.toContainText("hidden prompt");
+    await say("Background review");
+    await expect(summary).toHaveAccessibleName("1 subagent", { timeout: 12_000 });
+    await summary.click();
+    await expect(group).toContainText("Codex · Working");
+    await expect(group).toContainText("gpt-6.3-astra");
+    await expect(group).not.toContainText("hidden prompt");
     await shot(page, "process-review.png");
-    await processList.locator("summary").click();
+    await summary.click();
     await writeFile(join(logs, "finish-task"), "done");
-    await expect(processList).toHaveCount(0, { timeout: 8_000 });
-    await composer.fill("Delegate");
-    await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeEnabled();
-    await composer.press("Enter");
+    await expect(summary).toHaveAccessibleName("Delegate", { timeout: 8_000 });
+    await say("Delegate");
     const childLog = join(logs, "child.json");
     await expect.poll(() => readFile(childLog, "utf8").catch(() => ""), { timeout: 20_000 }).toContain("paneId");
     const child = JSON.parse(await readFile(childLog, "utf8"));
@@ -364,22 +367,8 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     expect(child.workspaceId).toBe("ws-notes");
     expect(child).not.toHaveProperty("next");
     await tab.click();
-    const group = page.locator(".pane-chat-children:visible");
-    await expect(group.locator("summary")).toHaveAccessibleName("1 subagent", { timeout: 15_000 });
-    const pane = page.locator(`[data-terminal-pane-id="${parent.paneId}"]`);
-    await expect(pane.locator(".spark-pane-controls")).toHaveCount(0);
-    await expect(group.locator(".pane-agent-name")).toHaveText("Check release notes");
-    await expect(group.locator(".pane-agent-state")).toHaveText("Working");
-    for (const width of [1550, 380]) {
-      await page.setViewportSize({ width, height: 800 });
-      await expect(pane.getByRole("button", { name: "Terminal", exact: true })).toBeInViewport();
-      await expect(pane.getByRole("button", { name: "Send message" })).toBeInViewport();
-      const controls = pane.locator(".pane-chat-controls");
-      expect(await controls.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-      if (width === 380) expect(await controls.evaluate(el => el.clientWidth)).toBeLessThan(380);
-      if (process.env.CODARA_PROOF_DIR) await pane.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "chat-" + width + ".png") });
-    }
-    await group.locator("summary").click();
+    await expect(summary).toHaveAccessibleName("1 subagent", { timeout: 15_000 });
+    await summary.click();
     await expect(group).toContainText("Check release notes");
     await expect(group).toContainText("Claude · Working");
     await shot(page, "agents-working.png");
@@ -389,40 +378,34 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     await shot(page, "chat-delegate.png");
     await page.keyboard.press("Escape");
     await expect(group.locator("ul")).toBeHidden();
-    await group.locator("summary").click();
+    await summary.click();
     await expect(group.locator('[data-agent-state="working"]')).toContainText("Check release notes");
     await expect(group.getByLabel("Task for the agent")).toBeHidden();
-    await group.locator("summary").click();
+    await summary.click();
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Terminal", exact: true }).click();
-    await expect(pane.locator(".spark-pane-controls")).toBeVisible();
-    await group.locator("summary").click();
+    await summary.click();
     await expect(group.locator("ul")).toBeVisible();
     await expect(group).toContainText("Check release notes");
     await writeFile(join(logs, "release"), "ok");
-    const navigation = page.locator(".pane-delegates:visible");
-    await expect(group).toHaveCount(0, { timeout: 15_000 });
-    await expect(navigation.locator("summary")).toHaveAccessibleName("Delegate");
-    await expect(navigation.locator("ul")).toBeHidden();
-    await navigation.locator("summary").click();
-    await expect(navigation).not.toContainText("Claude · Finished");
-    await navigation.getByRole("button", { name: "Recent tasks" }).click();
-    await expect(navigation).toContainText("All three links work.");
-    await expect(navigation).toContainText("Claude · Finished");
+    await expect(summary).toHaveAccessibleName("Delegate", { timeout: 15_000 });
+    await expect(group.locator("ul")).toBeHidden();
+    await summary.click();
+    await expect(group).not.toContainText("Claude · Finished");
+    await group.getByRole("button", { name: "Recent tasks" }).click();
+    await expect(group).toContainText("All three links work.");
+    await expect(group).toContainText("Claude · Finished");
     await shot(page, "chat-delegation.png");
-    await navigation.getByRole("button", { name: "Open Check release notes in its tab" }).click();
+    await group.getByRole("button", { name: "Open Check release notes in its tab" }).click();
     await expect(page.locator(`[data-terminal-pane-id="${child.paneId}"]:visible`)).toBeVisible();
-    await navigation.locator("summary").filter({ hasText: "Parent agent" }).click({ timeout: 15_000 });
-    await navigation.getByRole("button", { name: "Return to parent agent" }).click();
+    await summary.filter({ hasText: "Parent agent" }).click({ timeout: 15_000 });
+    await group.getByRole("button", { name: "Return to parent agent" }).click();
     await expect(page.locator(`[data-terminal-pane-id="${parent.paneId}"]:visible`)).toBeVisible();
-    await page.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Chat", exact: true }).click();
-    await composer.fill("Collect");
-    await composer.press("Enter");
+    await say("Collect");
     await expect.poll(() => readFile(join(logs, "inbox.json"), "utf8").catch(() => ""), { timeout: 15_000 })
       .toContain("All three links work.");
-    await navigation.locator("summary").click();
-    await navigation.getByRole("button", { name: "Recent tasks" }).click();
-    await navigation.getByRole("button", { name: "Open Check release notes in its tab" }).click();
+    await summary.click();
+    await group.getByRole("button", { name: "Recent tasks" }).click();
+    await group.getByRole("button", { name: "Open Check release notes in its tab" }).click();
     const childTab = page.locator(`[data-tab-id="${child.tabId}"]`);
     await expect(childTab).toHaveAttribute("aria-selected", "true");
     await expect(childTab.getByText("Subagent", { exact: true })).toBeVisible();
@@ -430,10 +413,8 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     await childTab.getByRole("button", { name: "Close tab" }).click({ timeout: 5000 });
     await tab.click();
     await expect(page.locator(`[data-terminal-pane-id="${parent.paneId}"]:visible`)).toBeVisible();
-    await expect(group).toHaveCount(0, { timeout: 10_000 });
-    await expect(pane.locator(".pane-agent-state")).toHaveCount(0);
-    await expect(navigation.locator("summary")).toHaveAccessibleName("Delegate");
-    await navigation.locator("summary").click();
+    await expect(summary).toHaveAccessibleName("Delegate", { timeout: 10_000 });
+    await summary.click();
     await app.evaluate(({ ipcMain }) => {
       ipcMain.removeHandler("antigravity:models");
       ipcMain.removeHandler("worker-models:catalog");
@@ -454,9 +435,9 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
         { provider: "openai-codex", id: "openai-codex/Example", name: "Example", efforts: [] },
       ]);
     });
-    const agent = navigation.getByRole("combobox", { name: "Agent" });
-    const model = navigation.getByRole("button", { name: "Model", exact: true });
-    const effort = navigation.getByRole("combobox", { name: "Effort" });
+    const agent = group.getByRole("combobox", { name: "Agent" });
+    const model = group.getByRole("button", { name: "Model", exact: true });
+    const effort = group.getByRole("combobox", { name: "Effort" });
     const search = page.getByRole("textbox", { name: "Search models" });
     await agent.selectOption("pi");
     await model.click();
@@ -488,20 +469,20 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     await agent.selectOption("codex");
     await expect(model).toHaveText("GPT-6.3-Astra");
     await expect(effort.locator("option:checked")).toHaveText("Medium");
-    await expect(navigation).not.toContainText("Automatic");
+    await expect(group).not.toContainText("Automatic");
     await shot(page, "delegate-defaults.png");
     await model.click();
     const models = page.getByRole("listbox", { name: "Models" });
     await expect(models.getByRole("option", { selected: true })).toContainText("GPT-6.3-Astra");
     await expect(models.getByRole("option")).toHaveCount(1);
     await search.press("Escape");
-    await expect(navigation.locator("ul")).toHaveClass(/spark-glass/);
-    const refused = await page.evaluate(paneId => window.spark.paneChat.delegate({
+    await expect(group.locator("ul")).toHaveClass(/spark-glass/);
+    const refused = await page.evaluate(paneId => window.spark.paneAgent.delegate({
       target: { paneId, runtime: "claude", sessionId: null },
       identity: "stale", runtime: "codex", brief: "Do not send",
     }), parent.paneId);
     expect(refused).toContain("conversation changed");
-    await navigation.getByLabel("Task for the agent").fill("Check types");
+    await group.getByLabel("Task for the agent").fill("Check types");
     await model.click();
     await search.fill("stand-in-codex");
     await search.press("Enter");
@@ -509,18 +490,18 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     const codexLog = () => readFile(join(logs, "codex.jsonl"), "utf8").catch(() => "");
     expect(await codexLog()).toBe("");
     await shot(page, "delegate-form.png");
-    await navigation.getByRole("button", { name: "Start Codex" }).click({ timeout: 10_000 });
+    await group.getByRole("button", { name: "Start Codex" }).click({ timeout: 10_000 });
     await expect.poll(codexLog, { timeout: 15_000 }).toContain("Check types");
     expect(await codexLog()).toContain("model_reasoning_effort=high");
-    await expect(group.locator("summary")).toHaveAccessibleName("1 subagent", { timeout: 10_000 });
-    await group.locator("summary").click();
+    await expect(summary).toHaveAccessibleName("1 subagent", { timeout: 10_000 });
+    await summary.click();
     await expect(group).toContainText("stand-in-codex");
     await writeFile(join(logs, "finish-codex"), "ok");
-    await expect(navigation.locator("summary")).toHaveAccessibleName("Delegate", { timeout: 10_000 });
-    await expect(navigation.locator("ul")).toBeHidden();
-    await navigation.locator("summary").click();
-    await navigation.getByRole("button", { name: "Recent tasks" }).click();
-    await expect(navigation).toContainText("stand-in-codex");
+    await expect(summary).toHaveAccessibleName("Delegate", { timeout: 10_000 });
+    await expect(group.locator("ul")).toBeHidden();
+    await summary.click();
+    await group.getByRole("button", { name: "Recent tasks" }).click();
+    await expect(group).toContainText("stand-in-codex");
   } finally {
     await app.close().catch(() => undefined);
     await rm(root, { recursive: true, force: true }).catch(() => undefined);

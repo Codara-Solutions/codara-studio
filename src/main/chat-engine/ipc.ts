@@ -2,7 +2,6 @@ import type { ChatEngineRuntime, ChatResult } from "@shared/chat-engine";
 import type { ChatVisual } from "@shared/chat-visuals";
 import type { TerminalAgentMidTurn } from "../terminal-agent-notify";
 import type { IpcHandle } from "../ipc";
-import { loadPreferences } from "../preferences-store";
 import { logMain } from "../file-log";
 import { absolutePath, ChatInputError, parseId, parseIds, parseInput, parseOpenRequest, parseResponse, parseSendOptions, parseSettings } from "./ipc-input";
 import { trustFolder } from "./launch-trust";
@@ -63,13 +62,7 @@ export function registerChatEngineIpc(handle: IpcHandle): void {
     });
   };
 
-  call("open", async (registry, [request]) => {
-    const parsed = parseOpenRequest(request);
-    if ((await loadPreferences()).structuredChat !== true) {
-      return { ok: false, error: "Turn on \"Talk to agents directly in Chat\" in Settings, Sessions." };
-    }
-    return registry.open(parsed);
-  });
+  call("open", async (registry, [request]) => registry.open(parseOpenRequest(request)));
   call("trustFolder", async (_registry, [cwd]) => {
     await trustFolder(absolutePath(cwd, "folder"));
     return { ok: true, value: undefined };

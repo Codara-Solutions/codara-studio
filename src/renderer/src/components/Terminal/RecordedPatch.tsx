@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import type { RootContent } from "hast";
-import type { PaneChatFile } from "@shared/pane-chat-files";
+import type { RecordedFile } from "@shared/recorded-file";
 import { getLowlight } from "../../lib/rehype-highlight-shared";
 import { editBlocks, quoteLine, type EditLine } from "./recordedDiffModel";
 
@@ -33,7 +33,7 @@ function codeTokens(line: EditLine, lang: string): ReactNode {
 }
 
 interface Props {
-  file: PaneChatFile;
+  file: RecordedFile;
   split: boolean;
   onDraft?: (text: string) => void;
 }

@@ -25,7 +25,7 @@ async function load() {
   const outfile = path.join(dir, "panes.cjs");
   await esbuild.build({
     stdin: {
-      contents: `export * from "./lib/engineChatPanes"; export * from "./tabs/engineChatLeaf"; export * from "./lib/structuredChat"; export * from "./workers/launch-commands";`,
+      contents: `export * from "./lib/engineChatPanes"; export * from "./tabs/engineChatLeaf"; export * from "./workers/launch-commands";`,
       resolveDir: path.join(ROOT, "src/renderer/src"), loader: "ts",
     },
     bundle: true, platform: "node", format: "cjs", outfile, logLevel: "silent",

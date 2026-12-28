@@ -1,9 +1,8 @@
 import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Terminal } from "@xterm/xterm";
 import type { ChatVisual } from "@shared/chat-visuals";
-import { answerPosition, type InlineAnswer, type PaneAnswer } from "@shared/inline-answer";
-import type { PaneChatTarget } from "@shared/pane-chat";
-import type { SessionTranscriptMessage } from "@shared/session-search";
+import type { InlineAnswer, PaneAnswer } from "@shared/inline-answer";
+import type { PaneAgentTarget } from "@shared/pane-agent";
 import { IS_WINDOWS } from "../../shortcuts/platform";
 import NumbersCard from "../chat-visuals/NumbersCard";
 import "./inline-answer.css";
@@ -21,7 +20,6 @@ interface Card {
   visual?: ChatVisual;
   column: number;
   quantities?: number[];
-  folded: boolean;
 }
 
 // One conversation's cards, oldest first. Main keeps more than this.
@@ -32,13 +30,13 @@ function toCard({ answer, visual }: Pick<PaneAnswer, "answer" | "visual">): Card
   const title = visual?.title ?? numbers?.title;
   if (!title) return null;
   return { id: visual?.id ?? crypto.randomUUID(), received: visual?.at ?? Date.now(), title, answer: numbers, visual,
-    column: 0, quantities: numbers?.quantities, folded: false };
+    column: 0, quantities: numbers?.quantities };
 }
 
 interface Scope {
   paneId: string;
   session?: string | null;
-  runtime?: PaneChatTarget["runtime"];
+  runtime?: PaneAgentTarget["runtime"];
   cards: Card[];
   update: (id: string, card: Card | null) => void;
   mode: "auto" | "open" | "hidden";
@@ -52,7 +50,7 @@ let unsubscribe: (() => void) | undefined;
 export function AnswerScope({ paneId, session, runtime, children }: {
   paneId: string;
   session?: string | null;
-  runtime?: PaneChatTarget["runtime"];
+  runtime?: PaneAgentTarget["runtime"];
   children: ReactNode;
 }) {
   const [cards, set] = useState<Card[]>([]);
@@ -71,7 +69,7 @@ export function AnswerScope({ paneId, session, runtime, children }: {
       set(items => [...items.filter(item => item.id !== card.id).slice(1 - SHOWN), card]);
       modeTo("auto");
     });
-    unsubscribe ??= window.spark.paneChat?.onAnswer?.(event => listeners.get(event.paneId)?.(event));
+    unsubscribe ??= window.spark.paneAgent?.onAnswer?.(event => listeners.get(event.paneId)?.(event));
     return () => {
       listeners.delete(paneId);
       if (!listeners.size) {
@@ -103,19 +101,6 @@ export function AnswerScope({ paneId, session, runtime, children }: {
   return <Context.Provider value={cards.length ? { paneId, session, runtime, cards, update, mode, modeTo } : null}>{children}</Context.Provider>;
 }
 
-export function useAnswerRows(messages: SessionTranscriptMessage[], earlier: boolean, onReply?: Reply) {
-  const scope = useContext(Context);
-  const rows = new Map<number, ReactNode[]>();
-  if (scope) for (const card of scope.cards) {
-    const index = answerPosition(messages, card.received, earlier);
-    if (index === undefined) continue;
-    const row = rows.get(index) ?? [];
-    row.push(<AnswerView key={card.id} card={card} scope={scope} onReply={onReply} />);
-    rows.set(index, row);
-  }
-  return rows;
-}
-
 export function AnswerToggle() {
   const scope = useContext(Context);
   const card = scope?.cards.at(-1);
@@ -123,10 +108,7 @@ export function AnswerToggle() {
   const open = scope.mode === "open";
   return <button type="button" className="answer-toggle" aria-pressed={open}
     aria-label={(card.answer ? "Show comparison: " : "Show visual: ") + card.title} title={card.title}
-    onClick={() => {
-      if (card.folded) scope.update(card.id, { ...card, folded: false });
-      scope.modeTo(open ? "hidden" : "open");
-    }}>
+    onClick={() => scope.modeTo(open ? "hidden" : "open")}>
     <svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" fill="none" strokeWidth="2" aria-hidden>
       <path d="M2 3h7M2 8h12M2 13h5" />
     </svg>
@@ -200,36 +182,30 @@ function TerminalAnswer({ scope, card, terminal }: { scope: Scope; card: Card; t
   return <div ref={ref} className={"inline-answer-terminal" + (mode === "open" ? " is-open" : "")} onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget) && mode === "open") modeTo("hidden");
   }}>
-    <AnswerView card={card} scope={scope} onReply={terminalReply(scope)} terminal />
+    <AnswerView card={card} scope={scope} onReply={terminalReply(scope)} />
   </div>;
 }
 
-// Chat's composer is not on screen here, so the answer goes out on its own.
 // Main refuses it while the agent works or the terminal prompt holds text.
 function terminalReply({ paneId, session, runtime }: Scope): Reply | undefined {
   if (!runtime || IS_WINDOWS) return undefined;
-  return async text => {
-    const target = { paneId, runtime, sessionId: session ?? null };
-    const { identity, refusal, state } = await window.spark.paneChat.read(target);
-    if (!identity || refusal || state !== "idle") return refusal ?? "Wait for the agent to finish, then choose again.";
-    return window.spark.paneChat.act({ ...target, identity, kind: "send", text });
-  };
+  return text => window.spark.paneAgent.reply({ paneId, runtime, sessionId: session ?? null }, text);
 }
 
 function CloseGlyph() {
   return <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.6" fill="none" aria-hidden><path d="M4 4l8 8m0-8-8 8" /></svg>;
 }
 
-function AnswerView({ card, scope, terminal, onReply }: { card: Card; scope: Scope; terminal?: boolean; onReply?: Reply }) {
+function AnswerView({ card, scope, onReply }: { card: Card; scope: Scope; onReply?: Reply }) {
   const update = (next: Card | null) => scope.update(card.id, next);
   const dismiss = () => {
     if (card.visual) void window.spark.chatVisuals.remove(card.visual.id).catch(() => undefined);
     update(null);
   };
-  const { answer, visual, title, folded } = card;
+  const { answer, visual, title } = card;
   if (!answer) return visual ? <div className="chat-visual-slot" onKeyDown={event => {
     event.stopPropagation();
-    if (event.key === "Escape" && terminal) scope.modeTo("hidden");
+    if (event.key === "Escape") scope.modeTo("hidden");
   }}>
     <Suspense fallback={null}>
       <ChatVisualView visual={visual} chatId={scope.paneId} onReply={onReply}
@@ -242,15 +218,15 @@ function AnswerView({ card, scope, terminal, onReply }: { card: Card; scope: Sco
       if (event.key === "Escape") update(null);
     }}>
     <header>
-      <button type="button" aria-expanded={!folded} onClick={() => terminal ? scope.modeTo("hidden") : update({ ...card, folded: !folded })}>
+      <button type="button" aria-expanded onClick={() => scope.modeTo("hidden")}>
         <strong>{title}</strong>
         <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" fill="none" aria-hidden>
-          <path d={folded ? "M4 6l4 4 4-4" : "M4 10l4-4 4 4"} />
+          <path d="M4 10l4-4 4 4" />
         </svg>
       </button>
-      {card.quantities && !folded && <button type="button" onClick={() => update({ ...card, quantities: answer.quantities })}>Reset</button>}
+      {card.quantities && <button type="button" onClick={() => update({ ...card, quantities: answer.quantities })}>Reset</button>}
       <button type="button" aria-label="Dismiss answer" title="Close comparison" onClick={dismiss}><CloseGlyph /></button>
     </header>
-    {!folded && <NumbersCard answer={answer} state={card} onState={next => update({ ...card, ...next })} />}
+    <NumbersCard answer={answer} state={card} onState={next => update({ ...card, ...next })} />
   </section>;
 }

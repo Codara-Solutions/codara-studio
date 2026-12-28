@@ -1400,9 +1400,6 @@ export interface AppPreferences {
   keepRunningInBackground?: boolean;
   // Update supported installed agent CLIs while their sessions are idle.
   agentCliAutoUpdate?: boolean;
-  // On by default: Chat sessions talk to agents through their own interfaces (chat-engine)
-  // instead of typing into a terminal.
-  structuredChat?: boolean;
   /** Empty adds active compatible subscriptions, "personal" uses Pi alone, a profile id pins one account. */
   piSessionProfileId?: string;
   // Opt-in (default off): draw with the graphics card on native Wayland,
@@ -1738,7 +1735,6 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   glassChroma: 100,
   keepRunningInBackground: true,
   agentCliAutoUpdate: true,
-  structuredChat: true,
   piSessionProfileId: "",
   waylandHardwareAcceleration: false,
   browserCpuHintDismissed: false,

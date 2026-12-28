@@ -185,7 +185,7 @@ test("a tip stays clear of the composer, and Settings controls whether tips show
     await expect(page.locator(".spark-tabbar")).toBeVisible({ timeout: 30_000 });
     await page.getByRole("button", { name: "Toggle right sidebar", exact: true }).click();
     await page.getByRole("region", { name: "Start a session" }).getByRole("button", { name: "Codex", exact: true }).click();
-    const composer = page.locator(".pane-chat-editor:visible").first();
+    const composer = page.locator(".ce-composer:visible").first();
     await expect(composer).toBeVisible();
     const tip = page.locator(TIP);
 

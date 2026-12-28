@@ -97,7 +97,7 @@ async function loadStudio() {
       export { SessionInbox } from "./session-inbox";
       export { CallerPaneResolver } from "./caller-pane";
       export { createRemoteEngineChats } from "./remote-access/engine-chats";
-      export { wakeInboxRecipient } from "./pane-chat";
+      export { wakeInboxRecipient } from "./pane-agent";
       export { collectLiveWork } from "./quit-guard";
       export { callerAgentSession } from "@shared/agent-terminal-owner";
     `, resolveDir: MAIN, loader: "ts" },

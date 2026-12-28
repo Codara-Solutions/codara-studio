@@ -44,3 +44,13 @@
   gap: 8px;
   margin-top: 12px;
 }
+
+/* The pane's own actions, on the chat's bottom row. */
+.chat-pane-tools { display: contents; }
+.chat-pane-tools .spark-icon-btn { padding: 0; width: 26px; height: 26px; flex-basis: 26px; color: var(--ink-dim); }
+.chat-pane-tools .spark-icon-btn:hover { color: var(--ink); }
+.chat-pane-tools .pane-view-switch { margin-left: auto; }
+.chat-pane-actions {
+  position: absolute; z-index: 3; right: 0; bottom: calc(100% + 7px); display: flex; flex-wrap: wrap;
+  max-width: 100%; gap: 2px; padding: 5px; border-radius: 12px;
+}

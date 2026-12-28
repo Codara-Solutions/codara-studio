@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { GitHubPullRequestDetails } from "@shared/github";
-import type { PaneChatFile } from "@shared/pane-chat-files";
+import type { RecordedFile } from "@shared/recorded-file";
 import { BranchIcon, CopyIcon, RefreshIcon } from "../git/git-ui";
 import { ExternalLinkIcon, FileIcon } from "../icons";
 import { useConversationLinks } from "./TerminalLinkMenu";
@@ -8,7 +8,7 @@ import "./chat-pull-request.css";
 
 interface Props {
   cwd: string;
-  files: PaneChatFile[];
+  files: RecordedFile[];
   onShowEdit?: (path: string) => void;
   onOpenInStudio: () => void;
   onDraft?: (text: string) => void;

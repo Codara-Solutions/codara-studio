@@ -47,7 +47,7 @@ exec "${real}" "$@"
 `);
   writeFileSync(join(bin, "bash"), '#!/bin/sh\nexec /bin/bash --noprofile --norc "$@"\n');
   for (const name of ["claude", "bash"]) chmodSync(join(bin, name), 0o755);
-  writeFileSync(join(home, "spark-preferences.json"), JSON.stringify({ restoreAgentSessions: true, agentHibernationMinutes: 0, structuredChat: true }));
+  writeFileSync(join(home, "spark-preferences.json"), JSON.stringify({ restoreAgentSessions: true, agentHibernationMinutes: 0 }));
   writeFileSync(join(home, "spark-state.json"), JSON.stringify({
     workspaces: [{ id: "ws-a", name: "workspace", cwd: lab.cwd, color: "#34D3C3", workers: [] }], activeWorkspaceId: "ws-a",
   }));

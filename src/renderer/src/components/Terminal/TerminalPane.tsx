@@ -38,7 +38,6 @@ interface Props {
   workspaceId?: string;
   shell: ShellInfo;
   visible: boolean;
-  chatVisible?: boolean;
   scrollbackLineLimit: number;
   initialCwd?: string;
   initialCommand?: string;
@@ -129,7 +128,6 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
       workspaceId,
       shell,
       visible,
-      chatVisible,
       scrollbackLineLimit,
       initialCwd,
       initialCommand,
@@ -176,7 +174,6 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
     const session = useTerminalSession({
       container: containerRef,
       visible,
-      chatVisible,
       sessionId,
       workspaceId,
       shell,

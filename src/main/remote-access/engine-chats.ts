@@ -42,8 +42,6 @@ export interface RemoteEngineChatView extends RemoteEngineChatSummary {
 }
 
 export interface RemoteEngineChats {
-  /** False: the user has Chat turned off, so the phone is told the methods do not exist. */
-  enabled(): boolean;
   list(): RemoteEngineChatSummary[];
   read(input: { chatId: string; before?: string }): Promise<RemoteEngineChatView>;
   /** The same clientMessageId is never sent twice. */
@@ -53,7 +51,6 @@ export interface RemoteEngineChats {
 }
 
 export interface EngineChatsDeps {
-  enabled(): boolean;
   chats(): readonly OpenChat[];
   placement(paneId: string): { workspaceId: string; tabId: string } | null;
 }
@@ -76,7 +73,6 @@ export function createRemoteEngineChats(deps: EngineChatsDeps): RemoteEngineChat
   };
 
   return {
-    enabled: deps.enabled,
     list: () => deps.chats().flatMap((chat) => summary(chat) ?? []),
     async read({ chatId, before }) {
       const { chat } = find(chatId);

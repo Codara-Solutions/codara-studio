@@ -197,14 +197,12 @@ export type PaneContent =
 export interface TerminalLeaf {
   machineAttachment?: import("@shared/machines").MachineAttachment;
   kind: "leaf";
-  /** Two views of this pane's own live agent. A bare shell always shows the terminal. */
-  agentView?: "terminal" | "chat";
   // Durable. While set (and not in a handoff) the pane shows Chat and has no
   // pty: agentSession and autorun stay empty, so nothing can start a second
   // owner of the session. `worker` mirrors the chat's state for tabs and rail.
   engineChat?: TerminalLeafEngineChat | null;
-  /** In-memory draft. Stays out of the command, PTY and persisted layout. */
-  chatDraft?: { runtime: TerminalAgentSession["runtime"]; current: string; identity?: string | null };
+  /** What Chat's composer starts with. Stays out of the persisted layout. */
+  chatDraft?: string;
   // Cell identity. For terminal cells this is also the PTY session id; dock
   // cells use a `dock_*` id that is never handed to the PTY layer. Every
   // paneTree operation keys off this alone, which is why splitting, moving,

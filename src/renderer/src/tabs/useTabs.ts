@@ -96,7 +96,7 @@ import { resolveBootActiveTabId } from "./bootSelection";
 import { mergeSessionStart, type SessionStartRecord } from "../components/Terminal/resume-policy";
 import { mergePreviewView } from "../components/Preview/site-zoom";
 import { workerSessionsRuntime } from "../workers/launch-commands";
-import { launchView } from "../components/session-search/launch-view";
+import { launchView, type LaunchView } from "../components/session-search/launch-view";
 import {
   DOCKABLE_KINDS,
   buildDockIndex,
@@ -738,7 +738,8 @@ export function cleanupTransientTerminalState(node: PaneNode, rootCwd?: string):
     const restoreAsleep = validatedRestoreAsleep(node.restoreAsleep);
     delete node.restoreAsleep;
     if (node.keepAwake !== true) delete node.keepAwake;
-    if (node.agentView !== "chat") delete node.agentView;
+    // Layouts of builds whose Chat was a view over the terminal.
+    delete (node as { agentView?: unknown }).agentView;
     // Older layouts saved SSH output and local CLI pointers. Only the guest
     // can restore an SSH pane, using its pane id or machine attachment.
     if (isRemotePath(node.cwd)) {
@@ -1515,7 +1516,7 @@ export interface UseTabsApi {
     autorun?: string,
     options?: {
       focus?: boolean;
-      agentView?: TerminalLeaf["agentView"];
+      view?: LaunchView;
       machineAttachment?: TerminalLeaf["machineAttachment"];
       guestSession?: string;
       agentSession?: TerminalAgentSession | null;
@@ -1703,7 +1704,6 @@ export interface UseTabsApi {
   // the visible workspace only): an Antigravity pane going to sleep names
   // the conversation its agy holds open.
   setPaneAgentSession: (paneId: string, session: TerminalAgentSession) => void;
-  setPaneAgentView: (paneId: string, view: "terminal" | "chat") => void;
   // A pane's whole leaf, wherever it is: a session moving between Chat and
   // Terminal changes several fields that must never be seen half changed.
   updateTerminalLeaf: (paneId: string, next: (leaf: TerminalLeaf) => TerminalLeaf) => void;
@@ -1721,7 +1721,7 @@ export interface UseTabsApi {
     tabId: TabId,
     paneId: string,
     options?: {
-      agentView?: TerminalLeaf["agentView"];
+      view?: LaunchView;
       rootWidth?: number;
       rootHeight?: number;
       cwd?: string;
@@ -2510,7 +2510,7 @@ export function useTabs(
       autorun?: string,
       options?: {
         focus?: boolean;
-        agentView?: TerminalLeaf["agentView"];
+        view?: LaunchView;
         machineAttachment?: TerminalLeaf["machineAttachment"];
         guestSession?: string;
         agentSession?: TerminalAgentSession | null;
@@ -2532,9 +2532,8 @@ export function useTabs(
       // Durable resume pointer (Claude launches only) — set at creation so it is
       // persisted immediately, independent of post-hoc discovery.
       if (options?.agentSession) root.agentSession = options.agentSession;
-      if (options?.agentView === "chat") root.agentView = "chat";
       if (options?.manualAgentRuntime) {
-        if (options.chatDraft) root.chatDraft = { runtime: options.manualAgentRuntime, current: options.chatDraft };
+        if (options.chatDraft) root.chatDraft = options.chatDraft;
         root.worker = createManualAgentLaunchWorker(options.manualAgentRuntime, paneId);
       }
       if (root.worker && options?.nativeCodexProfileId) {
@@ -2546,7 +2545,7 @@ export function useTabs(
       if (root.worker && options?.nativeGrokProfileId) {
         root.worker.nativeGrokProfileId = options.nativeGrokProfileId;
       }
-      const launched = engineChatLaunch(root);
+      const launched = options?.view === "chat" ? engineChatLaunch(root) : root;
       setTabs((curr) => {
         const tab: TerminalTab = {
           id,
@@ -3028,7 +3027,6 @@ export function useTabs(
             agentSession?.runtime ?? workerSessionsRuntime(autorun);
           if (launchRuntime) {
             newLeaf.worker = createManualAgentLaunchWorker(launchRuntime, fresh);
-            if (launchView(inheritedCwd) === "chat") newLeaf.agentView = "chat";
           }
           const root = splitAtLeaf(
             t.root,
@@ -3036,7 +3034,7 @@ export function useTabs(
             direction,
             // Inherit cwd from the source pane so a split reflects the user's
             // current shell directory rather than dropping back to project root.
-            engineChatLaunch(newLeaf),
+            launchView(inheritedCwd) === "chat" ? engineChatLaunch(newLeaf) : newLeaf,
           );
           // Splitting a zoomed pane unzooms (the other panes need to be
           // visible again so the new split is meaningful).
@@ -3688,7 +3686,7 @@ export function useTabs(
   // What a pane's terminal reports late (its exit, a captured session) must
   // not land on a pane whose session Chat owns now.
   const updatePaneLeaf = useCallback(
-    <K extends "hibernation" | "agentSession" | "agentView">(paneId: string, key: K, next: (leaf: TerminalLeaf) => TerminalLeaf[K]) =>
+    <K extends "hibernation" | "agentSession">(paneId: string, key: K, next: (leaf: TerminalLeaf) => TerminalLeaf[K]) =>
       updateTerminalLeaf(paneId, (leaf) => {
         if (showsEngineChat(leaf)) return leaf;
         const value = next(leaf);
@@ -3705,11 +3703,6 @@ export function useTabs(
 
   const setPaneAgentSession = useCallback(
     (paneId: string, session: TerminalAgentSession) => updatePaneLeaf(paneId, "agentSession", () => session),
-    [updatePaneLeaf],
-  );
-
-  const setPaneAgentView = useCallback(
-    (paneId: string, view: "terminal" | "chat") => updatePaneLeaf(paneId, "agentView", () => view),
     [updatePaneLeaf],
   );
 
@@ -3774,7 +3767,7 @@ export function useTabs(
       tabId: TabId,
       paneId: string,
       options?: {
-        agentView?: TerminalLeaf["agentView"];
+        view?: LaunchView;
         rootWidth?: number;
         rootHeight?: number;
         cwd?: string;
@@ -3800,8 +3793,7 @@ export function useTabs(
           const newLeaf = leaf(paneId, options?.cwd, options?.autorun);
           if (options?.worker !== undefined) newLeaf.worker = options.worker;
           if (options?.agentSession) newLeaf.agentSession = options.agentSession;
-          if (options?.agentView === "chat") newLeaf.agentView = "chat";
-          const root = splitAtLeaf(t.root, target.paneId, target.direction, engineChatLaunch(newLeaf));
+          const root = splitAtLeaf(t.root, target.paneId, target.direction, options?.view === "chat" ? engineChatLaunch(newLeaf) : newLeaf);
           return { ...t, root, activePaneId: paneId };
         }),
       );
@@ -4950,7 +4942,6 @@ export function useTabs(
       patchPaneHibernation,
       updatePaneHibernation,
       setPaneAgentSession,
-      setPaneAgentView,
       updateTerminalLeaf,
       setLeafKeepAwake,
       renameLeaf,

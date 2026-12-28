@@ -4,6 +4,8 @@ import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
+import { chatRecord, stubChats } from "./fixtures/inert-chats";
+
 // The session picker in a temp HOME holding made-up sessions: it opens from
 // the rail and its chord, an agent filter shows that agent's history, one box
 // finds a session by name or by what either side said and says which, a new
@@ -245,8 +247,15 @@ async function openTerminalLauncher(page: Page): Promise<Locator> {
   await page.getByRole("button", { name: "New session", exact: true }).click();
   const launcher = page.getByRole("dialog", { name: "New session" });
   await expect(launcher).toBeVisible();
-  if (process.platform !== "win32") await launcher.getByRole("button", { name: "Terminal", exact: true }).click();
+  await launcher.getByRole("button", { name: "Terminal", exact: true }).click();
   return launcher;
+}
+
+/** For the tests that read the command a terminal was given. */
+async function startInTerminal(page: Page): Promise<void> {
+  await page.evaluate(() => localStorage.setItem("codara.sessions.launchView", "terminal"));
+  await page.reload();
+  await page.waitForLoadState("domcontentloaded");
 }
 
 async function openWithChord(page: Page): Promise<Locator> {
@@ -266,28 +275,18 @@ test("the session launcher and picker start and resume in the chosen view", asyn
   test.skip(process.platform !== "linux" || process.env.SPARK_E2E_BACKGROUND !== "1", "Requires Linux and the test CLI resolver.");
   test.setTimeout(110_000);
   const fixture = await prepareFixture();
-  const codex = join(fixture.binDir, "codex");
-  const shell = join(fixture.binDir, "bash");
-  await writeFile(shell, '#!/bin/sh\nexec /bin/bash --noprofile --norc "$@"\n', { mode: 0o755 });
-  await writeFile(codex, `#!${process.execPath}
-const log = (line) => require("node:fs").appendFileSync(${JSON.stringify(fixture.launchLog)}, line + "\\n");
-if (!process.stdin.isTTY || process.argv.includes("--version")) process.exit();
-log("started");
-process.stdout.write("\\x1b[?1049h>_ OpenAI Codex (v0.130.0)\\r\\n› Write tests for @filename\\r\\ngpt-5.6-sol default · Context 100% left");
-process.stdin.setRawMode(true);
-process.stdin.on("data", bytes => log(bytes.toString()));
-`);
+  await writeFakeCli(join(fixture.binDir, "codex"), fixture.launchLog);
   await writeFile(join(fixture.userDataDir, "spark-preferences.json"), JSON.stringify({
     sessionSearch: { enabled: true, introSeen: true },
   }));
   const { app, page } = await launch(fixture, {
-    SHELL: shell,
     CODARA_E2E_SEED_TERMINAL: "0",
-    CODARA_E2E_BIN_CODEX: codex,
+    CODARA_E2E_BIN_CODEX: join(fixture.binDir, "codex"),
     CODARA_E2E_BIN_CLAUDE: join(fixture.binDir, "claude"),
     SPARK_DISABLE_RUNTIMES: "grok,pi,antigravity,omp",
   });
   try {
+    await stubChats(app);
     await page.setViewportSize({ width: 1400, height: 875 });
     await page.getByText("Start a session", { exact: true }).waitFor();
     await page.evaluate(() => window.spark.sessionSearch.refresh());
@@ -336,15 +335,9 @@ process.stdin.on("data", bytes => log(bytes.toString()));
     const composer = page.locator("[data-pane-chat-composer]:visible");
     await expect(composer).toBeFocused({ timeout: 12_000 });
     await composer.fill("Check the invoice totals");
-    await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled({ timeout: 18_000 });
     if (SHOTS) await page.screenshot({ path: join(SHOTS, "home-chat.png") });
     await composer.press("Enter");
-    await expect.poll(() => readFile(fixture.launchLog, "utf8")).toContain("Check the invoice totals");
-    await page.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Terminal", exact: true }).click();
-    await expect(composer).toHaveCount(0);
-    await page.keyboard.press("Control+l");
-    await expect(composer).toBeFocused();
-    expect((await launches(fixture)).filter((line) => line === "started")).toHaveLength(1);
+    await expect.poll(async () => (await chatRecord(app)).sent.map(({ text }) => text)).toEqual(["Check the invoice totals"]);
     await recordLaunchCommands(app);
     await page.keyboard.press("Control+Alt+n");
     await expect(home).toBeVisible();
@@ -373,16 +366,19 @@ process.stdin.on("data", bytes => log(bytes.toString()));
       await dialog.screenshot({ path: join(SHOTS, "launcher-dracula.png"), animations: "disabled" });
       await setTheme(page, "dark");
     }
+    // Its terminal is open already, so choosing Chat goes there.
     await home.getByRole("button", { name: "Chat", exact: true }).click();
     await home.getByText("Checkout rollout plan").click();
-    await expect(composer).toBeVisible();
+    await expect(home).toBeHidden();
     expect(await launchCommands(app)).toHaveLength(2);
     await page.keyboard.press("Control+k");
     const picker = page.getByTestId("session-picker");
     await picker.getByRole("button", { name: "Chat", exact: true }).click();
     await row(picker, IDS.invoices, "codex").dblclick();
-    await expect.poll(async () => (await launchCommands(app))[2]).toContain(`resume ${IDS.invoices}`);
     await expect(composer).toBeVisible();
+    expect((await chatRecord(app)).opened.map(({ runtime, nativeSessionId }) => [runtime, nativeSessionId ?? null]))
+      .toEqual([["codex", null], ["codex", IDS.invoices]]);
+    expect(await launchCommands(app)).toHaveLength(2);
     expect(await page.evaluate(async () => (await window.spark.orchestration.listRuns()).length)).toBe(0);
   } finally {
     await app.close();
@@ -390,15 +386,17 @@ process.stdin.on("data", bytes => log(bytes.toString()));
   }
 });
 
-test("Windows starts in Terminal even after a saved Chat choice", async () => {
+test("Windows offers Chat and keeps a saved choice", async () => {
   const fixture = await prepareFixture();
   const { app, page } = await launch(fixture, { CODARA_E2E_SEED_TERMINAL: "0" });
   try {
-    await page.evaluate(() => localStorage.setItem("codara.sessions.launchView", "chat"));
+    await page.evaluate(() => localStorage.setItem("codara.sessions.launchView", "terminal"));
     await page.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "Win32" }));
     await page.reload();
-    await expect(page.getByText("Send messages in Terminal. Read replies in Transcript.")).toBeVisible();
-    await expect(page.getByRole("group", { name: "Open session in" })).toHaveCount(0);
+    const view = page.getByRole("group", { name: "Open session in" });
+    await expect(view.getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
+    await view.getByRole("button", { name: "Chat" }).click();
+    await expect(view.getByRole("button", { name: "Chat" })).toHaveAttribute("aria-pressed", "true");
   } finally {
     await app.close();
     await rm(fixture.root, { recursive: true });
@@ -558,6 +556,7 @@ test("the pane's + menu offers history and stays in its tab; chords keep their s
     const launched = await launch(fixture);
     app = launched.app;
     const { page } = launched;
+    await startInTerminal(page);
     await page.waitForTimeout(500);
     await page.getByText("terminals", { exact: true }).first().click();
     await recordLaunchCommands(app);
@@ -807,6 +806,7 @@ test("resume, fork, pin, delete and a session whose folder is gone", async () =>
     const launched = await launch(fixture);
     app = launched.app;
     const { page } = launched;
+    await startInTerminal(page);
     await page.waitForTimeout(500);
     await recordLaunchCommands(app);
 
@@ -1030,6 +1030,7 @@ test("an encrypted handoff survives shutdown and becomes an unsent draft on a di
 
     const { app: receiving, page } = await launch(b);
     app = receiving;
+    await stubChats(app);
     await app.evaluate(({ dialog }, selected) => {
       dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [selected] })) as unknown as typeof dialog.showOpenDialog;
     }, file);
@@ -1052,8 +1053,9 @@ test("an encrypted handoff survives shutdown and becomes an unsent draft on a di
     if (SHOTS) await destination.screenshot({ path: join(SHOTS, "handoff-import.png") });
     await open.click();
     await expect(page.locator("[data-pane-chat-composer]:visible")).toHaveValue("Check the empty cart on a small screen.", { timeout: 15_000 });
-    await expect.poll(() => launches(b)).toContainEqual(expect.stringMatching(/\|claude .*--dangerously-skip-permissions/));
-    expect((await launches(b)).join(" ")).not.toContain("|codex ");
+    const record = await chatRecord(app);
+    expect(record.opened.map(({ runtime }) => runtime)).toEqual(["claude"]);
+    expect(record.sent).toEqual([]);
     expect((await launches(b)).join(" ")).not.toContain("Check the empty cart");
   } finally {
     await app?.close().catch(() => undefined);

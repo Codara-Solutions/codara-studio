@@ -10,14 +10,9 @@ const path = require("node:path");
 const ROOT = path.resolve(__dirname, "..");
 const read = (...segments) => fs.readFileSync(path.join(ROOT, ...segments), "utf8");
 
-const composer = read("src/renderer/src/components/Terminal/PaneChatComposer.tsx");
+const composer = read("src/renderer/src/components/chat-engine/Composer.tsx");
 const commands = read("src/renderer/src/shortcuts/commands.ts");
 const app = read("src/renderer/src/App.tsx");
-
-// A disabled textarea loses focus during a send.
-assert.match(composer, /<textarea data-pane-chat-composer[\s\S]*?readOnly=\{sending\}/);
-assert.match(composer, /working \? "Stop generation"/);
-assert.match(composer, /onSubmit\(\{ kind: "stop" \}\)/);
 
 assert.match(
   read("src/renderer/src/components/chat/composer/CapabilitiesButton.tsx"),
@@ -34,8 +29,9 @@ assert.match(
 assert.equal(commands.match(/mod\("\."\)/g).length, 1, "Mod+. is bound twice");
 assert.match(
   app,
-  /"chat\.stop": \(\) => \{[\s\S]*?pane\.activePaneId[\s\S]*?Stop generation/,
+  /"chat\.stop": \(\) => \{[\s\S]*?pane\.activePaneId[\s\S]*?\.ce-round\.is-stop/,
 );
+assert.match(composer, /className="ce-round is-stop"/, "the shortcut presses this button");
 assert.doesNotMatch(app, /new CustomEvent\("spark:stop-chat"\)/);
 
 (async () => {

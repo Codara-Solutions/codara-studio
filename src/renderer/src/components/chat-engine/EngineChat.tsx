@@ -15,6 +15,7 @@ import { PendingMessage, QueuedImages, TaskList, Time, type TodoItem } from "./r
 import { createSessionRows, useChatChildren } from "./sessions";
 import { Timeline } from "./Timeline";
 import { createTimeline, type Turn, type UserItem } from "./turns";
+import { useReveal } from "./useReveal";
 import { useStickToBottom } from "./useStickToBottom";
 import "./chat-engine.css";
 
@@ -219,6 +220,8 @@ export default function EngineChat(props: EngineChatProps) {
   }), [derive, items, snapshot?.turnId, snapshot?.turns, working]);
   const { away, unseen, jump } = useStickToBottom(scroller, content, visible, snapshot?.items);
   useEffect(() => client.follow(!away), [client, away]);
+  const itemsNow = useCallback(() => client.getView().snapshot?.items ?? [], [client]);
+  useReveal(content, paneId, visible, itemsNow);
 
   useEffect(() => {
     if (!visible || !active) return;

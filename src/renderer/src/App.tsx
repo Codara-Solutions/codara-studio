@@ -109,7 +109,6 @@ import { pathIsInside, tabFilePaths } from "./tabs/tabsShowingPath";
 import { deliverablePanes } from "./routing/agent-destinations";
 import { forgetTerminalSessionMemory } from "./components/Terminal/useTerminalSession";
 import { closeEngineChat, engineChatPanes } from "./lib/engineChatPanes";
-import { setStructuredChat, structuredChatOn } from "./lib/structuredChat";
 import { useEngineChatPanes } from "./lib/useEngineChatPanes";
 import { engineChatLaunch, mayOpenInChat, showsEngineChat } from "./tabs/engineChatLeaf";
 import type { AgentSessionRuntime } from "@shared/agent-sessions";
@@ -877,8 +876,6 @@ export default function App() {
     setPaneAgentSession: tabs.setPaneAgentSession,
   });
 
-  const structuredChat = preferences.structuredChat !== false;
-  useEffect(() => setStructuredChat(structuredChat), [structuredChat]);
   useEngineChatPanes({
     workspaceId: tabs.tabsWorkspaceId,
     tabs: tabs.tabs,
@@ -4190,7 +4187,7 @@ export default function App() {
     if (!runtime || !activeWorkspace) return;
     tabsRef.current.newTerminalTab(activeWorkspace.cwd, command, {
       manualAgentRuntime: runtime,
-      agentView: chatDraft ? "chat" : launchView(activeWorkspace.cwd),
+      view: chatDraft ? "chat" : launchView(activeWorkspace.cwd),
       chatDraft,
       color: workerTabBrandColor(runtime),
       title: runtime === "antigravity" ? "Antigravity" : AGENT_CLI_LABELS[runtime],
@@ -4892,7 +4889,7 @@ export default function App() {
         const seedCwd = options?.cwd ?? activeWorkspace?.cwd ?? undefined;
         tabs.newTerminalTab(seedCwd, launchCommand, {
           agentSession: makeSession(seedCwd),
-          agentView: launchView(seedCwd),
+          view: launchView(seedCwd),
           manualAgentRuntime: launchRuntime ?? undefined,
           color: workerTabBrandColor(launchRuntime, launchCommand),
         });
@@ -4932,7 +4929,6 @@ export default function App() {
           ...activeLeaf,
           cwd: injectCwd,
           autorun: launchCommand,
-          agentView: "chat",
           agentSession: injectSession,
           worker: createManualAgentLaunchWorker(launchRuntime, target.activePaneId),
         }).engineChat : null;
@@ -4947,7 +4943,6 @@ export default function App() {
             createManualAgentLaunchWorker(launchRuntime, target.activePaneId),
           );
         }
-        if (launchRuntime) tabs.setPaneAgentView(target.activePaneId, launchView(injectCwd));
         if (injectSession) {
           tabs.setLeafAgentSession(target.id, target.activePaneId, injectSession);
         }
@@ -4966,7 +4961,7 @@ export default function App() {
         cwd,
         autorun: launchCommand,
         agentSession: makeSession(cwd),
-        agentView: launchView(cwd),
+        view: launchView(cwd),
         worker: launchRuntime
           ? createManualAgentLaunchWorker(launchRuntime, paneId)
           : undefined,
@@ -4979,7 +4974,7 @@ export default function App() {
 
       tabs.newTerminalTab(cwd, launchCommand, {
         agentSession: makeSession(cwd),
-        agentView: launchView(cwd),
+        view: launchView(cwd),
         manualAgentRuntime: launchRuntime ?? undefined,
         color: workerTabBrandColor(launchRuntime, launchCommand),
       });
@@ -5005,7 +5000,7 @@ export default function App() {
       const cwd = options?.cwd ?? activeWorkspace?.cwd ?? undefined;
       return tabs.newTerminalTab(cwd, launchCommand, {
         agentSession: makeSession(cwd),
-        agentView: launchView(cwd),
+        view: launchView(cwd),
         manualAgentRuntime: launchRuntime ?? undefined,
         color: workerTabBrandColor(launchRuntime, launchCommand),
       });
@@ -5082,9 +5077,8 @@ export default function App() {
   const visitOpenSession = useCallback((runtime: string, id: string) => {
     const pane = findOpenSessionPane(jumpSourcesRef.current().layouts, runtime, id);
     if (!pane) return false;
-    // With structured Chat, moving a session to the other view closes it on
-    // this side: only the pane's own button does that.
-    if (!structuredChatOn()) tabsRef.current.setPaneAgentView(pane.paneId, launchView());
+    // Moving a session to the other view closes it on this side: only the
+    // pane's own button does that.
     workspaceJumpRef.current.jumpTo(pane);
     return true;
   }, []);
@@ -5101,7 +5095,7 @@ export default function App() {
     const title = request.title ?? (request.runtime === "antigravity" ? "Antigravity" : AGENT_CLI_LABELS[request.runtime]);
     tabsRef.current.newTerminalTab(request.cwd, launch.command, {
       agentSession: launch.pointer,
-      agentView: launchView(),
+      view: launchView(request.cwd),
       manualAgentRuntime: request.runtime,
       color: workerTabBrandColor(request.runtime),
       ...(title ? { title } : {}),
@@ -6181,14 +6175,10 @@ export default function App() {
       "composer.focus": () => {
         const tab = tabs.activeTab;
         const leaf = tab?.kind === "terminal" ? findLeafByPaneId(tab.root, tab.activePaneId) : null;
-        const focusChat = () =>
-          document.querySelector<HTMLElement>(`[data-terminal-pane-id="${CSS.escape(leaf!.paneId)}"] [data-pane-chat-composer]`)?.focus();
-        if (leaf?.engineChat) focusChat();
-        else if (leaf && mayOpenInChat(leaf) && visibleWorkerChip(leaf.worker)?.source === "manual") {
+        if (leaf?.engineChat) {
+          document.querySelector<HTMLElement>(`[data-terminal-pane-id="${CSS.escape(leaf.paneId)}"] [data-pane-chat-composer]`)?.focus();
+        } else if (leaf && mayOpenInChat(leaf) && visibleWorkerChip(leaf.worker)?.source === "manual") {
           void engineChatPanes()?.toChat(leaf.paneId);
-        } else if (leaf && !isRemotePath(leaf.cwd) && !leaf.hibernation && visibleWorkerChip(leaf.worker)?.source === "manual") {
-          tabs.setPaneAgentView(leaf.paneId, "chat");
-          focusChat();
         } else openLauncher();
       },
       "sidebar.toggleLeft": () => {
@@ -6335,12 +6325,10 @@ export default function App() {
         void copyTerminalContext(active.activePaneId);
       },
       "quickCommands.open": () => requestQuickCommands({ action: "palette" }),
-      // CLI menus render inside the terminal. Keep the Chat draft mounted.
       "agent.cycleModel": () => {
         if (requestChatPicker(visibleWorkbenchTabs, activeVisibleTabId, "model")) return;
         const target = resolveAgentChordTarget(visibleWorkbenchTabs, activeVisibleTabId);
         if (target.kind === "terminal" && target.runtime !== "antigravity") {
-          tabs.setPaneAgentView(target.paneId, "terminal");
           // Bracketed paste + submit, the same path autorun uses, so the CLI
           // receives it exactly as if the user had typed it. For Claude Code
           // the draft is stashed first (its own Ctrl+S) so a half-written
@@ -6362,7 +6350,6 @@ export default function App() {
         if (requestChatPicker(visibleWorkbenchTabs, activeVisibleTabId, "effort")) return;
         const target = resolveAgentChordTarget(visibleWorkbenchTabs, activeVisibleTabId);
         if (target.kind === "terminal" && target.runtime !== "antigravity") {
-          tabs.setPaneAgentView(target.paneId, "terminal");
           // Claude Code has a real mid-session command for this: `/effort`
           // ("Set effort level for model usage"), which with no argument opens
           // its own picker. `--effort` is ALSO a spawn-time flag — that is what
@@ -6406,7 +6393,7 @@ export default function App() {
         const pane = tabs.activeTab;
         if (pane?.kind !== "terminal") return;
         document.querySelector<HTMLButtonElement>(
-          `[data-terminal-pane-id="${CSS.escape(pane.activePaneId)}"] [aria-label="Stop generation"]`,
+          `[data-terminal-pane-id="${CSS.escape(pane.activePaneId)}"] .ce-round.is-stop`,
         )?.click();
       },
       "markdown.togglePreview": () => {
@@ -8546,7 +8533,6 @@ const Workspace = React.memo(function Workspace({
                 onPaneResumeRequest={handlePaneResumeRequest}
                 onPaneWakeFailed={handlePaneWakeFailed}
                 onPaneSessionAdopt={tabs.setPaneAgentSession}
-                onPaneAgentView={tabs.setPaneAgentView}
                 onChatForked={onChatForked}
                 onBackToRuns={isActive ? handleBackToRuns : noopTerminalCb}
               />

@@ -111,7 +111,7 @@ test("Ctrl+T opens a new terminal tab from every part of the workbench", async (
     await stubPanes(app);
     await page.getByRole("button", { name: "New session", exact: true }).click();
     await page.getByRole("button", { name: "Codex", exact: true }).click();
-    const composer = page.getByRole("textbox", { name: "Message Codex" });
+    const composer = page.getByRole("combobox", { name: "Message Codex" });
     await expect(composer).toBeVisible({ timeout: 15_000 });
     await composer.focus();
     await expect(composer).toBeFocused();

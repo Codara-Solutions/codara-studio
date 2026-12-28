@@ -347,10 +347,9 @@ test("five children that answer one by one each wake their chat, and a chain of 
   await world.close();
 });
 
-test("the phone lists, reads, sends once, stops and answers, only while Chat is on", async () => {
+test("the phone lists, reads, sends once, stops and answers", async () => {
   const world = await chatIn();
-  let on = true;
-  const phone = mod.createRemoteEngineChats({ enabled: () => on, chats: panes.openChats, placement: notifier.terminalPanePlacement });
+  const phone = mod.createRemoteEngineChats({ chats: panes.openChats, placement: notifier.terminalPanePlacement });
   const chatId = world.chat.id;
   assert.equal(phone.list().find((chat) => chat.chatId === chatId).workspaceId, `ws-${world.pane}`);
   const twice = [1, 2].map(() => phone.send({ chatId, message: "From the phone", clientMessageId: "m1" }));
@@ -384,8 +383,6 @@ test("the phone lists, reads, sends once, stops and answers, only while Chat is 
   assert.notEqual(older.items.at(-1).id, long.items.at(-1).id);
   await world.close();
   await assert.rejects(phone.read({ chatId }), /no longer open/);
-  on = false;
-  assert.equal(phone.enabled(), false);
 });
 
 test("without a chat nothing here answers, and terminals keep their own source", async () => {

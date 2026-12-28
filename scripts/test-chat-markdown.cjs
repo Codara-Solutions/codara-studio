@@ -317,10 +317,8 @@ async function main() {
   });
 
   test("native Chat provides its pane's workspace to Markdown", () => {
-    const conversation = read("src/renderer/src/components/Terminal/PaneChat.tsx");
-    assert.match(conversation, /<MarkdownWorkspaceContext\.Provider value=\{cwd \|\| null\}>/);
-    const stack = read("src/renderer/src/tabs/TerminalStack.tsx");
-    assert.match(stack, /<PaneChat[\s\S]*?cwd=\{leaf\.cwd\}/);
+    const conversation = read("src/renderer/src/components/chat-engine/EngineChat.tsx");
+    assert.match(conversation, /<MarkdownWorkspaceContext\.Provider value=\{opening\.cwd\}>/);
   });
 
   test("code blocks, highlighting and tables are styled for chat", () => {

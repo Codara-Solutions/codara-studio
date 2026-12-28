@@ -101,7 +101,7 @@ export default function EngineChatPane({ leaf, workspaceId, visible, active, pan
                 onOpenInTerminal={onOpenInTerminal}
                 onForked={forked}
                 draftKey={paneId}
-                initialDraft={leaf.chatDraft?.current}
+                initialDraft={leaf.chatDraft}
               />
             </React.Suspense>
           ) : paneControls}

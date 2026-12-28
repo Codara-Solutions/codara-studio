@@ -91,17 +91,14 @@ supplies a session extension for the MCP servers you choose in **MCP & skills**.
 1. Open a workspace and choose **New session**. Pick **Chat** or
    **Terminal**, then choose Claude Code, Codex, Grok, Pi or Antigravity.
    Use **Open shell** if you prefer to type the command yourself.
-2. In Chat, use Shift+Enter for another line. Type `/` for commands,
-   choose **Model** for session settings or type `@` to ask your agent
-   to delegate a task. Hover over the pane and use the button beside the
-   drag handle to switch views. Your unsent draft stays in Chat.
-3. Use Terminal to sign in or answer a CLI prompt. Studio also directs
-   input there for remote workspaces, Windows and any pane where it
-   cannot confirm which program would receive your text.
+2. In Chat, use Shift+Enter for another line. Type `/` for commands, `@`
+   for files, and use **Delegate** to give a task to another agent. Hover
+   over the pane and use the button beside the drag handle to move the
+   session between Chat and Terminal.
+3. Use Terminal to sign in or to use a screen only the CLI has. Remote
+   workspaces open in Terminal.
 4. Search in **New session** or open **Resume a session** to find earlier work.
    [Session search](./agent-session-search.md) explains what each CLI saves.
-   The active chat follows recent transcript messages where available.
-   Antigravity shows terminal output in place of a role-by-role transcript.
 
 ### Catch up on a session
 

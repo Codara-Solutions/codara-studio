@@ -76,9 +76,9 @@ keeps neighbors apart for color-blind readers. Text stays in the ink tokens.
 Every chart has a table view. Bars whose names do not fit under them become
 rows. A choice is a list of full-width buttons that locks after one answer.
 
-## Structured Chat (2026-12-27)
+## Chat (2026-12-27)
 
-The Chat pane behind `structuredChat` copies the chat of T3 Code
+The Chat pane of an agent session copies the chat of T3 Code
 (github.com/pingdotgg/t3code, MIT) in Studio's color and font tokens, without
 its name or logo. When a detail is open, use T3 Code's value.
 

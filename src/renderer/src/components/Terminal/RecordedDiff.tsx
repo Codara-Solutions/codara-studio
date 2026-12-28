@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import type { PaneChatFile } from "@shared/pane-chat-files";
+import type { RecordedFile } from "@shared/recorded-file";
 import FileNodeIcon from "../file-icons/LazyFileNodeIcon";
 import ChangeCounts from "./ChangeCounts";
 import { MarkdownWorkspaceContext } from "../chat/Markdown";
@@ -26,7 +26,7 @@ function Icon({ name }: { name: keyof typeof paths }) {
 }
 
 interface Props {
-  files: PaneChatFile[];
+  files: RecordedFile[];
   selected: number;
   close(): void;
   onDraft?: (text: string) => void;

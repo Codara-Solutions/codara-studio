@@ -60,7 +60,7 @@ import { disabledWorkerModels, hasQueuedUserInput, managerSessionModelRefusal } 
 import { buildLiveSessions, resolveInboxTab, resolveSessionTarget, type SessionTabPane } from "@shared/live-sessions";
 import { agentBoardActivity } from "./agent-board";
 import type { InboxPane, SessionInbox } from "./session-inbox";
-import type { PaneChatDelegate, PaneChatTarget } from "@shared/pane-chat";
+import type { PaneAgentDelegate, PaneAgentTarget } from "@shared/pane-agent";
 import { inboxPanes } from "./session-inbox-live";
 import { isOwnFolder } from "./chat-engine/launch-trust";
 import { parseRelayRequest, relayAnswerForgery } from "@shared/session-relay";
@@ -1352,11 +1352,7 @@ async function paneLimit(paneId: string | null | undefined, within?: CreateDeadl
   if (!paneId) return null;
   const chat = chatInPane(paneId);
   if (chat) return chatLimit(chat.current);
-  // Only Chat makes limits, so with it off a busy window refuses nobody.
-  const listed = await listStudioTerminals(within).catch(async (error: unknown) => {
-    if ((await loadPreferences()).structuredChat) throw error;
-    return [];
-  });
+  const listed = await listStudioTerminals(within);
   return permissionLimit(listed.find((entry) => entry.paneId === paneId)?.agentPermission);
 }
 
@@ -2352,7 +2348,7 @@ export async function agentSessionViewForUser(sessionId: string): Promise<AgentS
   return sessions.view(record);
 }
 
-async function delegationParent(target: PaneChatTarget) {
+async function delegationParent(target: PaneAgentTarget) {
   const [pane] = await inboxPanes([target.paneId]);
   if (!pane?.conversationId || pane.runtime !== target.runtime ||
       target.sessionId && !(target.runtime === "antigravity" && target.sessionId === "continue") &&
@@ -2361,13 +2357,13 @@ async function delegationParent(target: PaneChatTarget) {
   return identity ? { pane, identity } : null;
 }
 
-export async function paneDelegateIdentity(target: PaneChatTarget): Promise<string | null> {
+export async function paneDelegateIdentity(target: PaneAgentTarget): Promise<string | null> {
   return (await delegationParent(target))?.identity ?? null;
 }
 
 /** A click can only start a child of the same live conversation that
  * opened the form, in its own workspace. No renderer-supplied caller. */
-export async function delegateFromPane(input: PaneChatDelegate): Promise<string | null> {
+export async function delegateFromPane(input: PaneAgentDelegate): Promise<string | null> {
   const origin = await delegationParent(input.target);
   if (!origin || origin.identity !== input.identity) return "The conversation changed. Reopen Delegate.";
   const { pane } = origin;
@@ -2383,7 +2379,7 @@ export async function delegateFromPane(input: PaneChatDelegate): Promise<string 
 async function sessionTranscript(record: AgentSessionRecord) {
   const { runtime, paneId, nativeSessionId: nativeId } = record;
   if (!nativeId) return [];
-  const { paneTranscript } = await import("./pane-chat-messages");
+  const { paneTranscript } = await import("./pane-transcript-reader");
   const transcript = await paneTranscript(paneId, runtime, nativeId, true);
   return transcript?.complete && ((runtime !== "pi" && runtime !== "omp") || transcript.piFinal) ? transcript.messages : [];
 }
@@ -2997,7 +2993,7 @@ onTerminalAgentTurnEnded(({ paneId, failed }) => {
   if (!current || !notice || failed) return;
   void inboxPanes([paneId]).then(async ([pane]) => {
     if (pane && pane.lastInput === notice.lastInput && current.key(pane) === notice.address) {
-      await (await import("./pane-chat")).wakeInboxRecipient(current, pane, notice.address);
+      await (await import("./pane-agent")).wakeInboxRecipient(current, pane, notice.address);
     }
   }).catch(() => { /* Keep the note available for the next inbox read. */ });
 });
@@ -3007,7 +3003,7 @@ const chatChildResults = createChatChildResults({
   inChat: (paneId) => chatInPane(paneId) !== null,
   pane: async (paneId) => (await inboxPanes([paneId]))[0],
   turnActive: (paneId) => terminalAgentHibernationEvidence(paneId)?.turnActive === true,
-  wake: async (pane, address) => (await import("./pane-chat")).wakeInboxRecipient(await getInbox(), pane, address),
+  wake: async (pane, address) => (await import("./pane-agent")).wakeInboxRecipient(await getInbox(), pane, address),
 });
 
 async function inboxHint(paneId: string | null | undefined) {
@@ -3089,7 +3085,7 @@ async function handleSessionInbox(params: Record<string, unknown>, id: JsonRpcId
     // that causes the sender to retry and duplicate it.
     const reason = params.wake === false ? "Quiet delivery requested."
       : !peer ? "The recipient is unavailable."
-      : await import("./pane-chat").then(m => m.wakeInboxRecipient(sessionInbox, peer, address))
+      : await import("./pane-agent").then(m => m.wakeInboxRecipient(sessionInbox, peer, address))
         .catch(() => "Studio couldn’t send the notice.");
     result.wakeSent = reason === null;
     result.note = reason ? `Queued without waking the agent. ${reason}`

@@ -21,52 +21,34 @@ three recent sessions.
 The session picker offers the same view choice. Studio remembers it for
 the next launch. Remote workspaces open in Terminal.
 
-Both views share the same process. Hover over the pane and use the button
-next to the drag handle to switch views. Mod+L focuses Chat in an active
-agent pane. The **Open shell** button starts a plain terminal.
+Chat talks to the agent through its own programming interface, and Terminal
+runs its CLI. One of them owns a session at a time. Hover over the pane and
+use **Open in Chat** or **Open in Terminal** next to the drag handle to move
+the session: Studio closes it in one and resumes it in the other. During a
+turn it asks whether to wait or stop. A pane that belongs to a Cora run, another agent or
+another device stays in Terminal. Mod+L focuses Chat in an active agent pane.
+The **Open shell** button starts a plain terminal.
 
-Type `/` in Chat to see the current agent's commands. **Model** reads the
-running CLI's picker on demand. On recognized Claude Code, Codex and Pi
-screens, choose a model and reasoning level and press **Apply** for this
-session. With Pi, reopen the picker after switching models to see its
-thinking levels. Use Terminal for other agents and unfamiliar screens.
-Returning to Chat restores an unsent draft.
+Type `/` in Chat for the agent's commands and Studio's own, `$` for skills
+and `@` for files. The menu lists what the agent supports.
 
-Paste an image, drop it on Chat or use the paperclip. Click a thumbnail to
-inspect it or use its × to remove it. Attach up to six PNG, JPEG or WebP
-images per message (8 MB total), with or without a caption. Studio sends
-them only when you submit. Codex and Claude Code receive separate image
-pastes. Pi, Grok and Antigravity receive local file paths, so the agent needs
-permission to open the files. Studio removes the temporary copies on normal
-exit or after 24 hours.
-
-- `/usage` shows available token counts for the session, turn or last request.
-  Antigravity opens its own usage screen. A missing count means the agent
-  hasn't reported it.
-- `/skills` lists skills and commands from the agent's standard personal
-  and project folders. Choosing one inserts it into your draft. Check
-  unfamiliar slash commands in Terminal before submitting.
+- `/model`, `/permissions`, `/fast` and `/compact` change this session.
+- `/delegate` starts another installed agent on a task in its own
+  [Studio session](./mcp-tools.md#sessions).
 - `/mcp` opens Studio's MCP settings.
-- `/delegate` or `@` at the start of a message lists installed agents.
-  Choosing one adds a request for your current agent to start a separate
-  [Studio session](./mcp-tools.md#sessions). Describe the task and send
-  when ready. Your agent needs access to Studio's MCP tools and can ask
-  for approval. Selecting an agent alone starts nothing.
+- `/report` asks the agent to report a problem in Studio.
+- `/terminal` moves the session to Terminal, for commands only the CLI has.
 
-In a verified Claude Code, Codex or Pi parent conversation, expand
-**delegated sessions** to see running tasks and up to four results from
-the last day. **Open** goes to a child tab in the current workspace.
-Check Antigravity's tab for the answer.
+Paste an image, drop it on Chat or use the attach button. A message takes up
+to 12 PNG, JPEG or WebP images (8 MB total), with or without a caption, if
+the agent accepts pictures.
 
-For Undo, finish the active turn and clear any unsent draft first.
-On supported Linux Codex sessions, Studio waits for a confirmed rewind
-before restoring the last text prompt to Chat. For a message with pictures,
-confirm the turn in Codex’s rewind picker. The draft stays in Terminal
-so the pictures stay attached. With Claude Code, Pi, Grok or Antigravity,
-choose the turn in the agent’s own history controls. To keep
-file edits, choose conversation only. Antigravity's `/undo` can also
-restore files. If you cancel the picker, check for a restored draft in
-Terminal before resuming Chat.
+**Edit from here** on one of your messages removes it and everything after it
+from the conversation, and puts its text back in the composer. Files the agent
+changed stay as they are. It is there for agents that can rewind.
+
+In the terminal of a Claude Code, Codex or Pi session, the subagents button
+shows running tasks and recent results. **Open** goes to the child's tab.
 
 **MCP & skills** in New session shows the tools available to each CLI.
 Add a server to a CLI to make it available in new sessions. Pi loads

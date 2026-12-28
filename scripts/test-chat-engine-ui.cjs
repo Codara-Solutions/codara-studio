@@ -469,6 +469,15 @@ async function main() {
     assert.deepEqual(lib.menuItems({ kind: "skill", query: "", start: 0, end: 0 }, context).map(item => item.label), ["$review"]);
   });
 
+  test("/report waits for the agent's commands and yields to one of its own", () => {
+    const ready = commands => snapshot({ commands });
+    assert.match(lib.reportPrompt(" /report The rail flickers", ready([])), /^Use codara_feedback_send .*The rail flickers$/);
+    assert.ok(lib.reportPrompt("/report", ready([{ name: "report", kind: "skill" }])));
+    assert.equal(lib.reportPrompt("/report", ready([{ name: "report", kind: "command" }])), null);
+    assert.equal(lib.reportPrompt("/report", ready(undefined)), null);
+    for (const text of ["/reports", "see /report"]) assert.equal(lib.reportPrompt(text, ready([])), null, text);
+  });
+
   test("an MCP form reads its schema, checks answers and sends typed values", () => {
     const fields = lib.formFields({ type: "object", required: ["name", "tags"], properties: {
       name: { type: "string", minLength: 2 }, mail: { type: "string", format: "email" }, count: { type: "integer", minimum: 1 }, on: { type: "boolean" },

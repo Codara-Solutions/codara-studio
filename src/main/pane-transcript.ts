@@ -1,8 +1,8 @@
-import { labelChatImagePaths } from "@shared/pane-chat-images";
+import { labelChatImagePaths } from "@shared/chat-images";
 import type { PublicAgentRuntime } from "@shared/agent-patterns";
-import { boundPaneEditHistory, parsePaneEditEvents, paneTurnFiles, type PaneEditEvent } from "./pane-chat-files";
-import type { PaneChatTurn } from "@shared/pane-chat";
-import { boundPaneActivity, paneTurnSteps, parsePaneActivity, type PaneActivity } from "./pane-chat-activity";
+import type { TranscriptTurn } from "@shared/session-results";
+import { boundCommandHistory, parseCommandEvents, turnCommands, type CommandEvent } from "./pane-transcript-commands";
+import { boundEditHistory, parseEditEvents, turnFiles, type EditEvent } from "./pane-transcript-files";
 import {
   LINE_PARSERS, MAX_MESSAGE_CHARS, parseCodexRecord, timestampOf, type IndexedMessage, type TranscriptState,
 } from "./session-search/transcript-parsers";
@@ -11,12 +11,10 @@ export type FileRuntime = Exclude<PublicAgentRuntime, "antigravity">;
 export interface PaneTranscript {
   messages: IndexedMessage[];
   finalStatus?: "pending" | "retry" | "complete";
-  turns?: PaneChatTurn[];
+  turns?: TranscriptTurn[];
   complete: boolean;
   removed: IndexedMessage[];
   piFinal?: boolean;
-  lastPromptHasImage?: boolean;
-  imagePromptText?: string;
 }
 
 // Keep links through tools and other non-prose entries. Pi can even switch
@@ -25,15 +23,14 @@ export interface TranscriptEntry {
   message?: IndexedMessage;
   finalReply?: boolean;
   stop?: "complete" | "retry";
-  activity?: PaneActivity[];
-  editEvents?: PaneEditEvent[];
+  commandEvents?: CommandEvent[];
+  editEvents?: EditEvent[];
   id?: string;
   parent?: string | null;
   rollback?: number;
   linkOnly?: boolean;
   activeLeaf?: string | null;
   imagePrompt?: boolean;
-  imagePromptText?: string;
   piFinal?: boolean;
 }
 
@@ -59,9 +56,7 @@ function validateMessage(value: unknown): void {
   }
 }
 
-// Usage needs the same branch links through tool results as Chat, without
-// retaining the message text, activity or edits for an entire recovery read.
-export function transcriptLink(runtime: "claude" | "pi" | "omp", row: RecordValue): TranscriptEntry {
+function transcriptLink(runtime: "claude" | "pi" | "omp", row: RecordValue): TranscriptEntry {
   if (typeof row.type !== "string") throw new Error("Invalid transcript entry");
   const entry: TranscriptEntry = {};
   const prose = row.type === "user" || row.type === "assistant";
@@ -111,6 +106,7 @@ export function transcriptEntry(
     }
   }
   if (runtime === "claude" && row.isSidechain === true) return null;
+  let caption: string | undefined;
   const entry: TranscriptEntry = runtime === "claude" || runtime === "pi" || runtime === "omp" ? transcriptLink(runtime, row) : {};
   // Both CLIs persist the answer before running Stop. A blocking hook then
   // continues the same turn. Keep the verdict separate from the prose so a
@@ -140,7 +136,7 @@ export function transcriptEntry(
       validateMessage(payload);
       if (payload.role === "assistant" && payload.phase === "final_answer") entry.finalReply = true;
       // The serialized hook result carries the user role, but is neither
-      // a prompt for the native rewind picker nor a new turn in Chat.
+      // a prompt nor a new turn.
       if (payload.role === "user" && Array.isArray(payload.content) && payload.content.length === 1) {
         const [part] = payload.content;
         const meta = payload.internal_chat_message_metadata_passthrough;
@@ -153,11 +149,11 @@ export function transcriptEntry(
       if (payload.role === "user" && Array.isArray(payload.content) &&
           payload.content.some(part => record(part) && part.type === "input_image")) {
         entry.imagePrompt = true;
-        // The native picker shows the chips that Chat strips from captions.
-        // Never reconstruct them from attachment paths or the previous prompt.
+        // The chips the caption drops say where each picture stood. Never
+        // reconstruct them from attachment paths or the previous prompt.
         const last = payload.content.at(-1);
         if (record(last) && last.type === "input_text" && typeof last.text === "string" &&
-            last.text.length <= MAX_MESSAGE_CHARS && /\[Image #\d+\]/.test(last.text)) entry.imagePromptText = last.text;
+            last.text.length <= MAX_MESSAGE_CHARS && /\[Image #\d+\]/.test(last.text)) caption = last.text;
       }
     }
   }
@@ -167,10 +163,9 @@ export function transcriptEntry(
   if (((runtime === "pi" || runtime === "omp") && row.type === "session" || runtime === "codex" && row.type === "session_meta") && !state.sessionId) {
     throw new Error("Missing session ID");
   }
-  // Search omits pictures. Keep the native positions for an opened chat
+  // Search omits pictures. Keep the native positions
   // without keeping any binary contents or loading paths from its transcript.
   if (entry.imagePrompt) {
-    let caption = entry.imagePromptText;
     if (runtime === "claude" && record(row.message) && Array.isArray(row.message.content)) {
       let number = 0;
       caption = row.message.content.map(part => !record(part) ? "" :
@@ -187,9 +182,9 @@ export function transcriptEntry(
   }
   // A tool result or an empty error can follow the last visible text.
   if (entry.piFinal && !entry.message) entry.piFinal = false;
-  entry.activity = parsePaneActivity(runtime, row);
-  entry.editEvents = parsePaneEditEvents(runtime, row);
-  return entry.message || entry.id || entry.stop || entry.imagePrompt || entry.activity || entry.editEvents || entry.piFinal !== undefined ? entry : null;
+  entry.commandEvents = parseCommandEvents(runtime, row);
+  entry.editEvents = parseEditEvents(runtime, row);
+  return entry.message || entry.id || entry.stop || entry.imagePrompt || entry.commandEvents || entry.editEvents || entry.piFinal !== undefined ? entry : null;
 }
 
 const MAX_MESSAGES = 120;
@@ -197,8 +192,8 @@ const MAX_CHARS = 120_000;
 
 /** Leave room for both the active and the removed messages, plus tool links. */
 export function boundHistory(entries: TranscriptEntry[]): boolean {
-  boundPaneActivity(entries);
-  boundPaneEditHistory(entries);
+  boundCommandHistory(entries);
+  boundEditHistory(entries);
   let chars = 0;
   let start = entries.length;
   while (start && entries.length - start < 1024 && chars < 2 * MAX_CHARS) {
@@ -233,8 +228,6 @@ export function projectHistory<T extends TranscriptEntry>(
   let { parent, turns = 0 } = branch;
   let finalStatus: PaneTranscript["finalStatus"];
   let piFinal: boolean | undefined;
-  let lastPromptHasImage: boolean | undefined;
-  let imagePromptText: string | undefined;
   // Follow the latest leaf backwards. Commit a skipped group only after
   // finding its fork point or the user prompt for the rolled-back turn.
   for (let index = entries.length - 1; index >= 0; index--) {
@@ -266,10 +259,6 @@ export function projectHistory<T extends TranscriptEntry>(
       pending.length = 0;
       visitActive?.(entries[index]);
       piFinal ??= entries[index].piFinal;
-      if (lastPromptHasImage === undefined && (message?.role === "user" || imagePrompt)) {
-        lastPromptHasImage = !!imagePrompt;
-        imagePromptText = entries[index].imagePromptText;
-      }
       if (entries[index].stop) branch.stop = entries[index].stop;
       if (message?.role === "user") branch.stop = "complete";
       if (message && entries[index].finalReply) {
@@ -282,14 +271,13 @@ export function projectHistory<T extends TranscriptEntry>(
   branch.parent = parent;
   branch.turns = turns;
   trim(removed);
-  return { messages, complete: trim(messages) && complete && !parent && !turns, removed, finalStatus,
-    piFinal, lastPromptHasImage, imagePromptText };
+  return { messages, complete: trim(messages) && complete && !parent && !turns, removed, finalStatus, piFinal };
 }
 
 // Active entries arrive newest first. Only the messages that survived trim()
-// have an index in Chat. Discard work whose prompt is outside that window.
-export function groupTurnEntries<T extends TranscriptEntry>(messages: IndexedMessage[], active: T[]) {
-  const groups: { index: number; entries: T[] }[] = [];
+// have an index. Discard work whose prompt is outside that window.
+function groupTurnEntries(messages: IndexedMessage[], active: TranscriptEntry[]) {
+  const groups: { index: number; entries: TranscriptEntry[] }[] = [];
   let index = 0;
   for (let i = active.length - 1; i >= 0; i--) {
     const entry = active[i];
@@ -303,16 +291,15 @@ export function groupTurnEntries<T extends TranscriptEntry>(messages: IndexedMes
   return groups;
 }
 
-export function projectChatHistory(entries: TranscriptEntry[], complete: boolean, branch?: TranscriptBranch): PaneTranscript {
+export function projectTurnHistory(entries: TranscriptEntry[], complete: boolean, branch?: TranscriptBranch): PaneTranscript {
   const active: TranscriptEntry[] = [];
   const snapshot = projectHistory(entries, complete, (entry) => active.push(entry), branch);
-  return withChatTurns(snapshot, active);
+  return withTurns(snapshot, active);
 }
 
-export function withChatTurns(snapshot: PaneTranscript, active: TranscriptEntry[]): PaneTranscript {
-  const groups = groupTurnEntries(snapshot.messages, active);
-  snapshot.turns = groups.map(({ index, entries }, i) => ({
-    index, steps: paneTurnSteps(entries, index, i === groups.length - 1), files: paneTurnFiles(entries),
-  })).filter(turn => turn.steps.length || turn.files?.length);
+export function withTurns(snapshot: PaneTranscript, active: TranscriptEntry[]): PaneTranscript {
+  snapshot.turns = groupTurnEntries(snapshot.messages, active).map(({ index, entries }) => ({
+    index, commands: turnCommands(entries), files: turnFiles(entries),
+  })).filter(turn => turn.commands.length || turn.files.length);
   return snapshot;
 }
