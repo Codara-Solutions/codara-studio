@@ -1062,55 +1062,6 @@ function AppearanceSettings() {
             desc="Makes those layers translucent. Off makes them opaque. Always off when the system reduces transparency."
             {...bindToggle("glassEffects", preferences, setPreference)}
           />
-          {preferences.glassEffects !== false ? (
-            <Advanced
-              name="Fine-tune glass"
-              label="Fine-tune glass"
-              hint="Tint, blur, refraction and fringe"
-            >
-              <GlassSliderRow
-                label="Tint"
-                hint="Lower is clearer"
-                // Floor at 10%: veil 0 + blur 0 leaves menus as border-only
-                // outlines over live content, which reads as a rendering bug.
-                floor={10}
-                value={preferences.glassVeil ?? 100}
-                onChange={(v) => void setPreference("glassVeil", v)}
-              />
-              <GlassSliderRow
-                label="Blur"
-                hint="Frost behind floating surfaces"
-                value={preferences.glassBlur ?? 100}
-                onChange={(v) => void setPreference("glassBlur", v)}
-              />
-              <GlassSliderRow
-                label="Refraction"
-                hint="How much menu edges bend light"
-                value={preferences.glassRefraction ?? 100}
-                onChange={(v) => void setPreference("glassRefraction", v)}
-              />
-              <GlassSliderRow
-                label="Fringe"
-                hint="Color split along the edge"
-                value={preferences.glassChroma ?? 100}
-                onChange={(v) => void setPreference("glassChroma", v)}
-              />
-              <div className="st-row st-row--foot">
-                <button
-                  type="button"
-                  className="spark-btn"
-                  onClick={() => {
-                    void setPreference("glassVeil", 100);
-                    void setPreference("glassBlur", 100);
-                    void setPreference("glassRefraction", 100);
-                    void setPreference("glassChroma", 100);
-                  }}
-                >
-                  Reset to defaults
-                </button>
-              </div>
-            </Advanced>
-          ) : null}
         </SettingsSection>
       ) : null}
     </>
@@ -4202,71 +4153,5 @@ function AboutSettings({ onClose }: { onClose: () => void }) {
         </SettingRow>
       </SettingsSection>
     </>
-  );
-}
-
-// One liquid-glass tuning slider: 0 to 200% of the design default. Keep drag
-// state local and persist once on release/blur. Sending an IPC preference
-// write for every pointer sample forced the whole themed app (including SVG
-// lens filters) to repaint dozens of times per second and made Settings feel
-// sticky.
-function GlassSliderRow({
-  label,
-  hint,
-  floor = 0,
-  value,
-  onChange,
-}: {
-  label: string;
-  hint: string;
-  /**
-   * Minimum stored value. Enforced by clamping onChange, NOT by shrinking the
-   * slider's min: every row shares the same 0 to 200 track so equal values
-   * line up thumb-for-thumb regardless of floor.
-   */
-  floor?: number;
-  value: number;
-  onChange: (next: number) => void;
-}) {
-  const [draftValue, setDraftValue] = useState(value);
-  const dragging = useRef(false);
-  const committedValue = useRef(value);
-
-  useEffect(() => {
-    committedValue.current = value;
-    if (!dragging.current) setDraftValue(value);
-  }, [value]);
-
-  const commit = (next: number) => {
-    dragging.current = false;
-    const clamped = Math.max(floor, next);
-    setDraftValue(clamped);
-    if (clamped !== committedValue.current) {
-      committedValue.current = clamped;
-      onChange(clamped);
-    }
-  };
-
-  return (
-    <SettingRow
-      title={label}
-      desc={hint}
-      anchor={label}
-      control={
-        <RangeControl
-          ariaLabel={`${label}: ${hint}`}
-          min={0}
-          max={200}
-          step={5}
-          value={draftValue}
-          display={`${draftValue}%`}
-          onPointerDown={() => {
-            dragging.current = true;
-          }}
-          onChange={(next) => setDraftValue(Math.max(floor, next))}
-          onCommit={commit}
-        />
-      }
-    />
   );
 }

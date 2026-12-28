@@ -139,12 +139,13 @@ function migratePinnedKeys(
   return { ...keybindings, "agents.openPinned": null };
 }
 
-// Liquid-glass tuning percentages: 0 to 200% of the design default. 200 is also
-// the ceiling the veil can take before color-mix percentages would exceed
-// 100% in styles.css.
-function normalizeGlassPct(value: unknown, fallback: number | undefined): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback ?? 100;
-  return Math.max(0, Math.min(200, Math.round(value)));
+// Builds before the plain switch also saved four strengths, as percentages.
+// With no blur, no bend and at least the normal tint, nothing of the glass was
+// left but a flat fill, so that choice becomes off; any other one keeps the
+// switch it had. The next save drops the strengths.
+function glassWasTunedAway(src: Record<string, unknown>): boolean {
+  const { glassBlur, glassRefraction, glassVeil } = src;
+  return glassBlur === 0 && glassRefraction === 0 && (typeof glassVeil !== "number" || glassVeil >= 100);
 }
 
 function normalizeAutosaveDelay(value: unknown): number {
@@ -279,17 +280,11 @@ function normalize(
         ? src.notificationsDnd
         : DEFAULT_PREFERENCES.notificationsDnd,
     selectedWorkspaceIconOnly: src.selectedWorkspaceIconOnly === true,
-    glassEffects:
-      typeof src.glassEffects === "boolean"
+    glassEffects: glassWasTunedAway(src as Record<string, unknown>)
+      ? false
+      : typeof src.glassEffects === "boolean"
         ? src.glassEffects
         : DEFAULT_PREFERENCES.glassEffects,
-    glassVeil: normalizeGlassPct(src.glassVeil, DEFAULT_PREFERENCES.glassVeil),
-    glassBlur: normalizeGlassPct(src.glassBlur, DEFAULT_PREFERENCES.glassBlur),
-    glassRefraction: normalizeGlassPct(
-      src.glassRefraction,
-      DEFAULT_PREFERENCES.glassRefraction,
-    ),
-    glassChroma: normalizeGlassPct(src.glassChroma, DEFAULT_PREFERENCES.glassChroma),
     keepRunningInBackground:
       typeof src.keepRunningInBackground === "boolean"
         ? src.keepRunningInBackground

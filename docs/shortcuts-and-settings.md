@@ -347,7 +347,7 @@ The pages:
 | Tab | What lives there |
 |---|---|
 | General | Getting started (reopens the first-run guide, turns feature tips on or off, and lets tips you have seen come back), Window (keep running in the background when the window is closed, middle-click to close tabs, the workspace switch badge, and drawing with the graphics card; see [Draw with the graphics card](#draw-with-the-graphics-card)), Sleep (keep the computer awake while agents work, always or never, and on a Linux laptop with the lid closed; see [Keep the computer awake](#keep-the-computer-awake)). |
-| Appearance | Theme, and Glass (liquid glass for menus, popovers, toasts and dialogs, with tint, blur, refraction and fringe under **Fine-tune glass**). |
+| Appearance | Theme, and Glass (liquid glass for menus, popovers, toasts and dialogs, on or off). |
 | Notifications | In the app (toast and how long it stays), On your computer (native OS notification, sound, dock badge and taskbar flash). |
 | Editor | Code editor (Vim mode, word wrap, autosave), and how files open: whether a file comes back with the view it was left with, and whether Markdown and HTML open in Preview or Edit. |
 | Terminal | The shell for new panes, output history and scrollback lines (3,000 by default, 2,000 on a computer with 8 GB of memory or less), whether programs may copy to the clipboard, clearing the terminal output Codara saved (**Clear saved terminal output**), a resource overview, and the run terminal lifecycle for worker panes. |

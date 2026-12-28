@@ -104,7 +104,6 @@ const ROW_PROPS = {
   NumberRow: ["title"],
   Label: ["text", "anchor"],
   Disclosure: ["anchor"],
-  GlassSliderRow: ["label"],
 };
 
 /** Every row name a source renders: [{ name, line }]. */
@@ -184,7 +183,7 @@ async function main() {
       const rows = renderedRows(body);
       const tab = DIALOG_FUNCTION_TABS[name];
       if (!tab) {
-        if (rows.length > 0 && !["SearchResults", "NumberRow", "GlassSliderRow"].includes(name)) {
+        if (rows.length > 0 && !["SearchResults", "NumberRow"].includes(name)) {
           missing.push(`${name} renders rows but has no page in DIALOG_FUNCTION_TABS`);
         }
         continue;
@@ -398,8 +397,6 @@ async function main() {
 
   check("the settings the owner asked about are all found first", () => {
     assert.equal(top("liquid glass"), "Liquid glass");
-    assert.equal(top("glass blur"), "Blur");
-    assert.equal(top("fringe"), "Fringe");
     assert.equal(top("fast mode"), "Fast mode");
     assert.equal(top("connect to chrome"), "Connect to Chrome");
     assert.equal(top("codex flags"), "Codex flags");
@@ -465,8 +462,7 @@ async function main() {
   check("a row ranks above the rows folded under it", () => {
     assert.equal(top("glas"), "Liquid glass");
     assert.equal(top("glass"), "Liquid glass");
-    assert.ok(rankOf("glass", "Fine-tune glass") < rankOf("glass", "Tint"));
-    assert.equal(top("glass tint"), "Tint");
+    assert.ok(rankOf("worktree", "Worktree setup file") < rankOf("worktree", "Copy-branch setup command"));
   });
 
   check("synonyms and filler words", () => {

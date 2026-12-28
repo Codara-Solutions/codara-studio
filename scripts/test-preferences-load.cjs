@@ -18,6 +18,9 @@
 // autoReportStudioIssues true becomes Send automatically, and a saved file
 // holds nothing an older Studio reads as permission to send unasked.
 //
+// The glass strengths became one switch: saved strengths are dropped, and
+// only a glass tuned down to a flat fill turns the switch off, once.
+//
 //   node scripts/test-preferences-load.cjs
 //
 // Exits non-zero on any failed assertion.
@@ -144,6 +147,21 @@ const sharedAlias = {
       const written = JSON.parse(fs.readFileSync(file, "utf8"));
       check("and is saved without the old switches", written.agentProblemReports === mode && !("autoReportStudioIssues" in written) && !("askBeforeAgentFeedback" in written));
       check("and survives a restart", (await restart().loadPreferences()).agentProblemReports === mode);
+    }
+    for (const [stored, on] of [
+      [{}, true],
+      [{ glassEffects: false, glassVeil: 40 }, false],
+      [{ glassEffects: true, glassVeil: 40, glassBlur: 200, glassRefraction: 0, glassChroma: 0 }, true],
+      [{ glassEffects: true, glassVeil: 10, glassBlur: 0, glassRefraction: 0 }, true],
+      [{ glassEffects: true, glassVeil: 200, glassBlur: 0, glassRefraction: 0 }, false],
+    ]) {
+      fs.writeFileSync(file, JSON.stringify(stored));
+      const store = restart();
+      check(`glass ${JSON.stringify(stored)} loads ${on ? "on" : "off"}`, (await store.loadPreferences()).glassEffects === on);
+      await store.setPreference("glassEffects", true);
+      await store.flushPreferences();
+      check("and is saved without the strengths", !/glass(Veil|Blur|Refraction|Chroma)/.test(fs.readFileSync(file, "utf8")));
+      check("and can be turned on for good", (await restart().loadPreferences()).glassEffects === true);
     }
     const reports = restart();
     await reports.setPreference("agentProblemReports", "never");
