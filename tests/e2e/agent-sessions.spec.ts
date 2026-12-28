@@ -722,7 +722,10 @@ test("an agent starts a session in another workspace, gets its answer back, and 
       const relaunched = await request("session.status", { ...nextSession, id: slow.id });
       expect(relaunched.finalMessage).toContain("Answer 1 to: slow work");
       await running.page.waitForTimeout(2_000);
-      expect((await briefs()).length).toBe(before);
+      // Its agent comes back with Studio, but the brief is not run again.
+      const back = (await briefs()).slice(before);
+      expect(back.length).toBeLessThanOrEqual(1);
+      expect(JSON.stringify(back)).not.toMatch(/agent-session-briefs|slow work/);
     });
   } finally {
     await running.app.close().catch(() => undefined);
