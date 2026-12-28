@@ -402,6 +402,29 @@ test("the lines of one session, in order, each going to its source", async (brow
   await page.close();
 });
 
+test("a long line ends after a whole word, two lines at most and one under it, at any width; hover has it whole", async (browser, directory) => {
+  const long = "Rebuilt the seed catalogue so that every variety keeps its photographs, notes, watering plan and supplier";
+  const page = await openPage(browser, directory, [{ ...pane("a", [], []), runtime: "claude", title: "claude",
+    highlights: [{ kind: "request", text: "Fix the seed catalogue on the phone", at: now - 9 * MIN }, { kind: "update", text: `${long}.`, at: now - 5 * MIN }] }]);
+  const line = page.getByTestId("catch-up-done").locator(".catch-up__line");
+  await line.waitFor();
+  const words = new Set(long.replace(/,/g, "").toLowerCase().split(" "));
+  const texts = [];
+  for (const width of [360, 300, 283, 260]) {
+    await page.evaluate((px) => { document.getElementById("root").style.width = px + "px"; }, width);
+    await page.waitForTimeout(80);
+    const parts = await line.locator(".catch-up__fit").evaluateAll((nodes) => nodes.map((node) => ({ text: node.textContent, lines: Math.round(node.clientHeight / parseFloat(getComputedStyle(node).lineHeight)), over: node.scrollHeight - node.clientHeight })));
+    assert.deepEqual(parts.map((part) => [part.lines <= 2, part.over]), [[true, 0], [true, 0]], `${width}`);
+    assert.equal(parts[1].lines, 1);
+    for (const { text } of parts) for (const word of text.replace(/[,\u2026]/g, "").toLowerCase().split(" ")) assert.ok(words.has(word), `${width}: "${word}" is cut`);
+    texts.push(parts[1].text);
+  }
+  assert.ok(texts[0].length > texts.at(-1).length && texts.at(-1).endsWith("\u2026"));
+  const title = await line.getAttribute("title");
+  assert.ok(title.includes(long), title);
+  await page.close();
+});
+
 test("a split follows focus even while held, including same-pane replacement and a moved session's visit", async (browser, directory) => {
   const leaf = (id, session) => ({ kind: "leaf", paneId: id, agentSession: { runtime: "pi", sessionId: session, active: true } });
   const tab = (a, b) => [{ kind: "terminal", id: "split", title: "Work", root: { kind: "split", a, b } }];
@@ -631,7 +654,7 @@ test("back after 25 minutes: Done since you looked, and the thread marks what ca
   const page = await openPage(browser, directory, [pane("a", turns, [ASK])], { "pane-a": now - 25 * MIN });
   page.setDefaultTimeout(5000);
   await page.getByText("Done since you looked").waitFor();
-  assert.match(await page.getByTestId("catch-up-done").innerText(), /Fixed the cache[\s\S]*It's live and healthy/);
+  assert.match(await page.getByTestId("catch-up-done").innerText(), /Fixed the cache[\s\S]*Three checks pass/);
   await openThread(page);
   // Inside the release answer, before its update: the answer itself is older.
   assert.equal(await page.getByTestId("catch-up-since").textContent(), "New since you looked");

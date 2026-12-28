@@ -18,6 +18,7 @@ import {
   applyCatchUpPrompt,
   applyCatchUpReport,
   CATCH_UP_CLOSED_MAX,
+  CATCH_UP_NOTES_MAX,
   catchUpGotItRecord,
   catchUpGotItTakesNotes,
   catchUpPlainPane,
@@ -38,6 +39,7 @@ import { CATCH_UP_LINE_MAX, CATCH_UP_POINTS_MAX } from "@shared/catch-up-brief";
 import { applyCatchUpAnswer, applyCatchUpAsk, applyCatchUpAskedExpiry, applyCatchUpAskEnded, catchUpAskedAt, catchUpWaitingAsk, validCatchUpAsked } from "@shared/catch-up-asked";
 import { CATCH_UP_EXPLAIN_REPEAT_MS, catchUpExplainText, catchUpReadView, type CatchUpExplainNote, type CatchUpRead } from "@shared/catch-up-notes";
 import { studioTypedMessage } from "@shared/studio-message";
+import { WORKSPACE_STATUS_NOTE_MAX } from "@shared/workspace-status";
 import type { TerminalAgentReport, TerminalNotifyPaneEntry } from "./terminal-agent-notify";
 import type { PaneTranscript } from "./pane-transcript";
 import { CatchUpInboxReceipts, type CatchUpInboxSender } from "./catch-up-inbox";
@@ -161,6 +163,10 @@ function cleanPane(pane: CatchUpPane): CatchUpPane {
       // Stored when extracts were cut short: read from the transcript again.
       clean.highlights.some((line) => line.text.endsWith("\u2026")))) {
     delete clean.highlights;
+  }
+  if (clean.notes !== undefined && (!Array.isArray(clean.notes) || clean.notes.length > CATCH_UP_NOTES_MAX ||
+      !clean.notes.every((note) => note && Number.isFinite(note.at) && typeof note.text === "string" && Array.from(note.text).length <= WORKSPACE_STATUS_NOTE_MAX))) {
+    delete clean.notes;
   }
   if (clean.pin !== undefined) {
     const pin = clean.pin;
@@ -403,6 +409,21 @@ export class CatchUpStore {
     this.save();
     this.deps.changed(workspaceId);
     return true;
+  }
+
+  /** Keeps what the agent in the pane noted on the rail, with its session. */
+  note(paneId: string, workspaceId: string, text: string, at: number): void {
+    if (!this.enabled || this.remotePanes.has(paneId)) return;
+    this.load();
+    const pane = this.panes.get(paneId);
+    const binding = this.bindings.get(paneId);
+    const source = binding ?? pane;
+    if (!source || source.workspaceId !== workspaceId || (pane && (pane.workspaceId !== workspaceId || pane.sessionId !== source.sessionId))) return;
+    if (pane?.notes?.at(-1)?.text === text) return;
+    const base = pane ?? { ...emptyCatchUpPane(paneId, workspaceId, source.tabId, binding?.tabTitle ?? "", at), runtime: source.runtime, sessionId: source.sessionId, sessionSince: at };
+    this.panes.set(paneId, { ...base, notes: [...(base.notes ?? []), { at, text }].slice(-CATCH_UP_NOTES_MAX) });
+    this.save();
+    this.deps.changed(workspaceId);
   }
 
   /** The layout knows a resumed session before the agent writes its first report. */

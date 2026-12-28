@@ -27,6 +27,7 @@ import { loadPreferences, onPreferenceChange } from "./preferences-store";
 import { noteTerminalUserInput, onTerminalAgentReport, onTerminalAgentTurnEnded, onTerminalPaneRemoved, terminalAgentHibernationEvidence, type TerminalNotifyPaneEntry } from "./terminal-agent-notify";
 import { foregroundProcessGroup } from "./terminal-foreground";
 import { workspaceDataDir, workspaceDataRoot } from "./workspace-data";
+import { workspaceStatusService } from "./workspace-status/service";
 
 let store: CatchUpStore | null = null;
 let messages: CatchUpStoreDeps["messages"];
@@ -112,7 +113,10 @@ export function registerCatchUpIpc(handle: IpcHandle): void {
       // Cold restore can publish the layout before the CLI binds its transcript.
       const binds = subscribeSessionBinds(({ paneId, active }) => { if (active) void store?.refresh(paneId); });
       const removed = onTerminalPaneRemoved(forgetCatchUpPane);
-      return () => { reports(); turns(); binds(); removed(); };
+      const notes = workspaceStatusService().notes().onChange((key, note) => {
+        if (key.startsWith("pane:") && note?.entry.note) store?.note(key.slice("pane:".length), note.workspaceId, note.entry.note, note.entry.updatedAt);
+      });
+      return () => { reports(); turns(); binds(); removed(); notes(); };
     },
     changed: (workspaceId) => {
       const win = activeWindow();

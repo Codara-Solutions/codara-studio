@@ -11,6 +11,7 @@ import { catchUpAnswerMarkdown, questionKey, type CatchUpHighlight, type CatchUp
 import { catchUpAnswerBrief, catchUpCutAtWord, catchUpRequest, catchUpSentences, catchUpToldToDo } from "@shared/catch-up-brief";
 import { isDefaultTabTitle } from "@shared/agent-session-name";
 import { catchUpIsFiller, catchUpIsProgress, catchUpTrivialRequest } from "@shared/catch-up-filler";
+import { catchUpAdds, catchUpNoteParts, catchUpSameTopic, catchUpStatement } from "@shared/catch-up-statement";
 import { catchUpResultText } from "@shared/catch-up-summary";
 import type { PaneAgentChild } from "@shared/pane-agent";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
@@ -22,6 +23,8 @@ export interface CatchUpStoryLine {
   key: string;
   text: string;
   detail?: string;
+  /** Its source words in whole, when the line is a part of them. */
+  full?: string;
   /** 0 when its time is not known. */
   at?: number;
   failed?: boolean;
@@ -50,12 +53,14 @@ export interface CatchUpStory {
   asked: CatchUpStoryLine[];
 }
 
-const LINE_MAX = 110;
+const LINE_MAX = 90;
+// Past this a line gives its second clause to the line under it.
+const SPLIT_AT = 60;
 
 // Escaped: String.raw text stays as written in the bundle, which must be ASCII.
 const LEFT_WORDS = String.raw`(?:what(?:'s| is) left|(?:still )?left|remaining|(?:still )?to[- ]?do|pendientes?|(?:lo que |qu\u00e9 )?(?:queda|falta)|por hacer)`;
 const LEFT_RE = new RegExp(String.raw`^\s*(?:#{1,6}\s*|[-*]\s+)?(?:\*\*|__)?${LEFT_WORDS}(?:\s*:)?(?:\*\*|__)?\s*(:?)\s*(.*)$`, "iu");
-const NOTE_LEFT_RE = new RegExp(String.raw`(?:^|[;,.]\s+|\s[-\u2013\u2014]\s)${LEFT_WORDS}\s*:\s*(.+)$`, "iu");
+const NOTE_LEFT_RE = new RegExp(String.raw`(?:^|[;,.]\s+|\s[-\u2013\u2014]\s)(?:${LEFT_WORDS}|next|luego|siguiente)\s*:\s*(.+)$`, "iu");
 const NOTHING_RE = /^(?:nothing|none|n\/?a|nada|ningun[oa])\b[^,;]{0,20}$/i;
 const ITEM_RE = /^\s*(?:[-*+•]|\d{1,2}[.)])\s+(?:\[ \]\s*)?(.*)$/;
 
@@ -92,14 +97,16 @@ const bare = (text: string) => capital(text.trim().replace(/(?<!\.)[.:;,]$/, "")
 const TURN_RE = /^(?:but|except|although|though|however|only|not|pero|aunque|salvo|excepto|sin embargo)\b/i;
 
 /** One sentence as a line, and what was cut off its end. */
-function lineOf(sentence: string): { text: string; rest: string } {
-  const said = sentence.replace(/^(?:I|We)(?:'ve|’ve| have) (?=\p{L}+(?:ed|t|n|de)\b)/u, "");
-  if (said.length > LINE_MAX) {
+function lineOf(sentence: string, splitAt = LINE_MAX): { text: string; rest: string } {
+  const said = sentence.replace(/^(?:(?:I|We)(?:'ve|’ve| have) (?=\p{L}+(?:ed|t|n|de)\b)|(?:I|We) (?:also )?(?=(?!need)\p{L}+ed\b|found\b|made\b|built\b|wrote\b))/u, "");
+  if (said.length > splitAt) {
     for (const match of said.matchAll(/[;:]\s+|\s+[-\u2013\u2014]\s+/g)) {
       const at = match.index ?? 0;
       const rest = said.slice(at + match[0].length);
       if (at >= 25 && at <= LINE_MAX && !TURN_RE.test(rest)) return { text: bare(said.slice(0, at)), rest: bare(rest) };
     }
+    const reason = /^(.{25,}?),?\s+(?:because|so that|which|porque|para que|ya que)\s/iu.exec(said)?.[1];
+    if (reason && reason.length <= LINE_MAX) return { text: bare(reason), rest: bare(said.slice(reason.length).replace(/^[,\s]+/, "")) };
   }
   return { text: bare(catchUpCutAtWord(said, LINE_MAX)), rest: "" };
 }
@@ -112,19 +119,39 @@ function detailOf(sentence: string | undefined): { detail?: string } {
 /** Whether these words say that something failed. */
 const saysFailed = (text: string | undefined) => !!text && catchUpAnswerState(text, false) === "failed";
 
-/** A message as a thing done: its first statement that is no talk about the work, and one more. */
-function outcome(line: CatchUpHighlight): CatchUpStoryLine | null {
-  const says = (text: string) => catchUpSentences(text)
-    .flatMap((sentence) => sentence.split(/;\s+/))
-    .filter((sentence) => !catchUpIsProgress(sentence) && !/[?\uff1f]["')\]]*$/.test(sentence));
-  const [first, second] = says([line.text, line.points?.[0]].filter(Boolean).join(" "));
-  // "Done." says less than the sentence after it.
-  const lead = first && second && first.length < 12 ? second : first;
+/** A message as a thing done: its first sentence that names one, and one more that adds to it. */
+function outcome(line: CatchUpHighlight): (CatchUpStoryLine & { weak: boolean }) | null {
+  const says = [line.text, ...(line.points ?? []).slice(0, 3), line.checks ?? ""]
+    .flatMap(catchUpSentences).flatMap((sentence) => sentence.split(/;\s+/)).filter(Boolean);
+  const named = says.map(catchUpStatement);
+  const strong = named.findIndex((entry) => entry && !entry.weak);
+  const at = strong >= 0 ? strong : named.findIndex(Boolean);
+  const lead = named[at];
   if (!lead) return null;
-  const { text, rest } = lineOf(lead);
-  const { detail } = detailOf(line.checks || rest || (lead === first ? second : undefined));
-  return { key: "m" + line.at, text, ...(detail ? { detail } : {}), at: line.at, needles: [lead, line.text],
-    ...(saysFailed(text) || saysFailed(detail) ? { failed: true } : {}) };
+  const { text, rest } = lineOf(lead.text, SPLIT_AT);
+  const more = [rest, says[at + 1], line.checks].find((entry) => entry && catchUpAdds(entry, text, lead.part && entry !== rest));
+  const { detail } = detailOf(more);
+  // "It failed because ..." under a line that says it passes now is history.
+  const failed = saysFailed(text) || (saysFailed(detail) && catchUpAnswerState(text, false) !== "done");
+  return { key: "m" + line.at, text, ...(detail ? { detail } : {}), at: line.at, needles: [says[at], line.text], weak: lead.weak,
+    full: more && more !== rest ? says[at] + "\n" + more : says[at], ...(failed ? { failed: true } : {}) };
+}
+
+/** What the agent's rail notes say was done, oldest first; notes in a row about one thing are its newest. */
+function noteLines(pane: CatchUpPane | null): CatchUpStoryLine[] {
+  const lines: CatchUpStoryLine[] = [];
+  for (const { at, text: note } of pane?.notes ?? []) {
+    const named = catchUpNoteParts(note.replace(NOTE_LEFT_RE, "")).done.flatMap((part) => catchUpStatement(part) ?? []);
+    const lead = named.find((entry) => !entry.weak);
+    // "Tests pass" alone is evidence for the note before it.
+    if (!lead) continue;
+    const { text, rest } = lineOf(lead.text, SPLIT_AT);
+    const { detail } = detailOf([rest, ...named.filter((entry) => entry !== lead).map((entry) => entry.text)].find((entry) => entry && catchUpAdds(entry, text)));
+    const last = lines.at(-1);
+    if (last && catchUpSameTopic(last.text, text)) lines.pop();
+    lines.push({ key: "w" + at, text, ...(detail ? { detail } : {}), at, full: note, needles: [], ...(saysFailed(text) ? { failed: true } : {}) });
+  }
+  return lines;
 }
 
 /** The requests and messages, oldest first. Hooks supply them when a harness has no readable transcript. */
@@ -225,6 +252,9 @@ function once(lines: CatchUpStoryLine[]): CatchUpStoryLine[] {
   return [...seen.values()];
 }
 
+/** What was found out, which no word for a finished change says. */
+const FOUND_RE = /^(?:found|the (?:cause|reason|problem|bug)|it turns out|encontr\u00e9|encontrado|la causa|el (?:problema|fallo|motivo))(?!\p{L})/iu;
+
 function doneLines(pane: CatchUpPane | null, children: readonly PaneAgentChild[], working: boolean): CatchUpStoryLine[] {
   const running = new Set(children.filter(live).map((row) => row.id));
   const runs = new Set((pane?.agents ?? []).map((run) => "native-" + run.id));
@@ -239,19 +269,24 @@ function doneLines(pane: CatchUpPane | null, children: readonly PaneAgentChild[]
     ...children.filter((row) => !row.parent && !runs.has(row.id) && row.endedAt && (row.status === "finished" || row.status === "failed"))
       .map((row) => ({ ...childLine(row), at: row.endedAt!, ...(row.status === "failed" ? { failed: true } : {}) })),
   ];
-  // Its messages speak for a request only where its list and its subagents do
-  // not, but for the report that closed it.
+  // Its rail notes speak for a request where its list does not, and its
+  // messages only where nothing else does, but for the report that closed it.
+  const noted = noteLines(pane);
   const said: CatchUpStoryLine[] = [];
   let updates: CatchUpHighlight[] = [];
   let from = 0;
   const close = (until: number, over: boolean) => {
-    const own = facts.some((line) => line.at! > from && line.at! <= until);
+    const within = (line: CatchUpStoryLine) => line.at! > from && line.at! <= until;
+    const notes = facts.some((line) => line.key.startsWith("p") && within(line)) ? [] : noted.filter(within);
+    const own = notes.length > 0 || facts.some(within);
+    said.push(...notes);
     for (const [index, update] of updates.entries()) {
       const last = over && index === updates.length - 1;
       const state = catchUpAnswerState(update.text, false);
-      if (last ? own && state === "answered" : own || state === "answered") continue;
       const line = outcome(update);
-      if (line) said.push(line);
+      const tells = state !== "answered" || (!!line && (catchUpAnswerState(line.text, false) !== "answered" || FOUND_RE.test(line.text)));
+      if (last ? own && state === "answered" : own || !tells) continue;
+      if (line && !(notes.length && !line.failed && (line.weak || notes.some((note) => catchUpSameTopic(note.text, line.text))))) said.push(line);
     }
     updates = [];
     from = until;
@@ -299,9 +334,10 @@ export function catchUpStory({ pane, line, live: lines, note, asks, blocker, tab
   const said = (noteLeft ? noteText.slice(0, noteLeft.index) : noteText).trim();
 
   const needsYou = asks > 0 || (own === "needs-you" && !line?.fromOpenQuestion);
-  const waits = needsYou ? null : current?.status === "blocked" ? said || noteText : active ? null : blocker || toldToDo(pane);
+  const waits = needsYou ? null : current?.status === "blocked" ? catchUpNoteParts(said).doing || said || noteText : active ? null : blocker || toldToDo(pane);
 
-  const news = !waits && said && !catchUpIsFiller(said) ? said : null;
+  const doingNow = catchUpNoteParts(said).doing;
+  const news = !waits && doingNow && !catchUpIsFiller(doingNow) ? doingNow : null;
   const doing = working ? (plan?.items ?? []).filter((item) => item.state === "active" && (item.active || item.text)) : [];
   let now = once([
     ...doing.map((item, index) => ({ key: "p" + (item.id ?? index), text: bare(item.active || item.text), needles: [item.text, item.active ?? ""].filter(Boolean),
