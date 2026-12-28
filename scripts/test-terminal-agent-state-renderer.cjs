@@ -96,6 +96,9 @@ assert.deepEqual(mirror.exits, [{ exitSignal: true }], "a real Codex exit still 
 const pi = createHarness("pi");
 pi.observe({ paneId: "pane", runtime: "pi", state: "done" });
 assert.deepEqual(pi.exits, [{ exitSignal: true }], "main's done clears a Pi agent phase");
+const agy = createHarness("antigravity");
+agy.observe({ paneId: "pane", runtime: "antigravity", state: "done" });
+assert.deepEqual(agy.exits, [{ exitSignal: true }], "main's done clears an Antigravity agent phase");
 const claude = createHarness("claude");
 claude.observe({ paneId: "pane", runtime: "claude", state: "done" });
 assert.deepEqual(claude.exits, [], "Claude keeps relying on its own exit signals");

@@ -1262,6 +1262,44 @@ async function main() {
   check("process arguments mentioning Codex do not create a chip", !T.chips.some((chip) => chip.paneId === "p11"));
   feed("p12", "› Review this branch\r\ngpt-6-astra high fast · ~/src\r\n");
   check("GPT-6 footer recovers Codex without a startup banner", mod.terminalAgentStateSnapshot().some((chip) => chip.paneId === "p12" && chip.runtime === "codex"));
+  // agy behind a wrapper the table cannot name, which reports its own name.
+  const wrappedAgy = (shellPid) => [
+    { pid: shellPid + 2000, parentPid: shellPid + 1000, depth: 2, command: "/home/u/.local/bin/agy" },
+    { pid: shellPid + 1000, parentPid: shellPid, depth: 1, command: "python3 /home/u/.local/bin/wrapper" },
+  ];
+  for (const [paneId, pid] of [["agy-first", 1041], ["agy-late", 1042]]) {
+    T.pids.set(paneId, pid);
+    T.processes.set(pid, wrappedAgy(pid));
+  }
+  mod.syncTerminalNotifyPanes({ workspaceId: "agy", workspaceName: "Agy", panes: [
+    { paneId: "agy-first", tabId: "ta1", tabTitle: "Report first", excluded: false },
+    { paneId: "agy-late", tabId: "ta2", tabTitle: "Screen first", excluded: false },
+  ] });
+  const agyHint = "shift+tab to cycle modes\r\n";
+  const agyIdle = "\x1b]7501;state=idle:app=antigravity\x1b\\";
+  const agyRuntime = (paneId) => mod.terminalAgentStateSnapshot().find((chip) => chip.paneId === paneId)?.runtime;
+  feed("agy-first", agyIdle);
+  feed("agy-first", agyHint);
+  check("Antigravity's own report names its pane", agyRuntime("agy-first") === "antigravity");
+  feed("agy-late", agyHint);
+  check("the mode hint alone reads as Claude", agyRuntime("agy-late") === "claude");
+  feed("agy-late", agyIdle);
+  check("Antigravity's report corrects a name read off the screen", agyRuntime("agy-late") === "antigravity");
+  const agyConfirmBy = Date.now() + 6000;
+  const agyConfirmed = () => ["agy-first", "agy-late"].every((paneId) => {
+    const last = T.chips.findLast((chip) => chip.paneId === paneId);
+    return last?.runtime === "antigravity" && last.runtimeFromScreen === false;
+  });
+  while (Date.now() < agyConfirmBy && !agyConfirmed()) await sleep(50);
+  check("the renderer is told once agy's process confirms the name", agyConfirmed());
+  feed("agy-first", "\x1b[?1049h");
+  feed("agy-first", "\x1b[?1049l" + agyHint);
+  check("closing a full-screen view does not end an Antigravity session",
+    agyRuntime("agy-first") === "antigravity" &&
+      !T.chips.some((chip) => chip.paneId === "agy-first" && chip.state === "done"));
+  feed("agy-first", "\x1b]633;A\x07");
+  check("the shell prompt ends an Antigravity session", agyRuntime("agy-first") === undefined);
+
   // Screen text is a guess: Antigravity printing Claude Code's banner must
   // not turn its pane into a Claude one, and the process corrects the label.
   const agyUnder = (shellPid, pid) => [{ pid, parentPid: shellPid, depth: 1, command: "agy" }];

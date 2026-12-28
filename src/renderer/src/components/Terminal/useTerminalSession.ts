@@ -2753,7 +2753,7 @@ export function useTerminalSession({
         // Main's "done" for these means the TUI is gone (prompt marker or the
         // process tree), which a Pi pane without shell integration, as after a
         // restore, cannot show the renderer any other way.
-        if ((activeRuntime === "codex" || activeRuntime === "pi" || activeRuntime === "omp") && state.state === "done") {
+        if ((activeRuntime === "codex" || activeRuntime === "pi" || activeRuntime === "omp" || activeRuntime === "antigravity") && state.state === "done") {
           resetAgentPhase({ exitSignal: true });
           return;
         }
@@ -3060,7 +3060,7 @@ export function useTerminalSession({
           cancelAltScreenExitConfirm();
           resetAgentPhase({ exitSignal: true });
         } else if (sawAltScreenLeave) {
-          if (activeRuntime === "codex" && authoritativeAgentState !== null) return;
+          if ((activeRuntime === "codex" || activeRuntime === "antigravity") && authoritativeAgentState !== null) return;
           // Ambiguous: a real exit, or a full-screen view being closed. Decide
           // once the repaint that follows has reached the rows.
           cancelAltScreenExitConfirm();
