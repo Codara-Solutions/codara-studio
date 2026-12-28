@@ -158,6 +158,8 @@ export interface CatchUpHighlight {
   at: number;
   kind: "request" | "update";
   text: string;
+  /** The request's other parts, or what the message says after its opening, a whole sentence or more each. */
+  points?: string[];
   checks?: string;
 }
 
@@ -247,7 +249,7 @@ export interface CatchUpAsked {
   key: string;
   /** The prompt as typed (several when more came before the answer), Markdown; "" when the agent started it. */
   text: string;
-  /** Its first question, else its first sentence, one plain line. */
+  /** Its main ask, from the start of the message, one plain line. */
   headline: string;
   at: number;
   /** When the newest prompt joined it. */
@@ -1036,6 +1038,8 @@ export function catchUpHeadline(message: string): string {
 /** A line that is only a section's title ("**Changed**", "## Summary"): no sentence of its own. */
 export function catchUpIsTitle(line: string): boolean {
   const head = heading(line);
+  // "**It worked.**" alone on its line is a statement, "**Done.**" a heading this parser knows.
+  if (head?.block === "other" && /[.!](?:\*\*|__)?\s*$/.test(line)) return false;
   return head !== null && head.strong && !head.label && !head.rest.trim();
 }
 

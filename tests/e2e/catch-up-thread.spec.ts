@@ -341,7 +341,7 @@ test("an agent in a terminal keeps its controls clear of its text and shares its
     await input.focus();
     await input.pressSequentially("Check the empty state.");
     await input.press("Enter");
-    await expect(brief).toContainText("Check the empty state.");
+    await expect(panel).toContainText("Check the empty state.");
     await letGo(page);
     // Let the submit read finish, then feed progress with no Stop event or
     // keystroke to help Catch-up.

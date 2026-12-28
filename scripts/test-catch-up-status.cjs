@@ -55,13 +55,20 @@ test("filler is a whole sentence that only says work starts or goes on, in both 
   for (const text of ["Run again.", "go to settings", "yesterday", "si falla, avisa"]) assert.equal(mod.catchUpTrivialRequest(text), false, text);
 });
 
-test("the title is the session's name, else the newest request that names a task", () => {
+test("the title is a name given to the agent, else the newest request that names a task", () => {
+  const title = (...args) => mod.catchUpTitle(...args).title;
   const asked = [turn("Fix the drawer.", T, "Fixed."), turn("resume!", T + MIN)];
-  assert.equal(mod.catchUpTitle(pane({ asked }), line({ task: "New Chat", taskSource: "program" }), "terminals"), "New Chat");
-  assert.equal(mod.catchUpTitle(pane({ asked }), line({ task: "resume!", taskSource: "prompt" }), "Release"), "Release");
-  assert.equal(mod.catchUpTitle(pane({ asked }), line({ task: "resume!", taskSource: "prompt" }), "terminals"), "Fix the drawer.");
-  assert.equal(mod.catchUpTitle(pane({ asked }), null, "Release", "My name"), "My name");
-  assert.equal(mod.catchUpTitle(pane({ asked: [turn("resume!", T)] }), null, "claude"), "Claude");
+  // The program names a session once, from its first messages: never over the newest request.
+  assert.deepEqual(mod.catchUpTitle(pane({ asked }), line({ task: "New Chat", taskSource: "program" }), "terminals"), { title: "Fix the drawer.", parts: [], name: "New Chat" });
+  assert.deepEqual(mod.catchUpTitle(pane(), line({ task: "New Chat", taskSource: "program" }), "terminals"), { title: "New Chat", parts: null, name: null });
+  assert.equal(title(pane({ asked }), line({ task: "Drawers", taskSource: "program-rename" }), "terminals"), "Drawers");
+  const parts = [turn("1 the drawer does not open 2 the handle is too small on phones", T)];
+  assert.deepEqual(mod.catchUpTitle(pane({ asked: parts }), null, "terminals"), { title: "1 the drawer does not open", parts: ["2 the handle is too small on phones"], name: null });
+  // A tab opened by resuming a session carries that old title as well.
+  assert.deepEqual(mod.catchUpTitle(pane({ asked }), line({ task: "Release", taskSource: "tab" }), "Release"), { title: "Fix the drawer.", parts: [], name: "Release" });
+  assert.equal(title(pane({ asked }), line({ task: "resume!", taskSource: "prompt" }), "terminals"), "Fix the drawer.");
+  assert.equal(title(pane({ asked }), null, "Release", "My name"), "My name");
+  assert.equal(title(pane({ asked: [turn("resume!", T)] }), null, "claude"), "Claude");
 });
 
 test("Now and Left come only from a source of this task; with none the rows are absent", () => {
@@ -81,7 +88,7 @@ test("Now and Left come only from a source of this task; with none the rows are 
   assert.equal(status({ note: note("Old news", T - MIN) }).now, null, "a note from before this stretch");
   assert.equal(status({ note: note("On it", T + MIN) }).now, null);
   const step = { key: "pane:p", kind: "running", name: "Claude", text: "Runs npm test", step: true, since: T };
-  assert.deepEqual(status({ live: [step] }).now, { text: "Runs npm test", step: true });
+  assert.deepEqual(status({ live: [step] }).now, { text: "Runs npm test" });
   assert.equal(status({ live: [step], line: line({ state: "idle" }) }).now, null, "idle: nothing is happening now");
 });
 
@@ -109,6 +116,19 @@ test("Needs you says nothing only where Studio knows it, and a blocked note says
   const over = (answer) => status({ line: line({ state: "idle" }), pane: pane({ asked: [turn("Ship it.", T, answer)] }) }).state;
   assert.deepEqual([over("Shipped 2.5.").label, over("The build failed.").label], ["Done", "Failed"]);
   assert.equal(status({ line: line({ state: "idle", asleep: true }) }).state.label, "Asleep");
+});
+
+test("Needs you is what the last answer told the user to do, until they write again", () => {
+  const idle = line({ state: "idle" });
+  const told = (answer, extra = {}, more = []) => status({ line: idle, pane: pane({ asked: [{ ...turn("Fix it.", T, answer), ...extra }, ...more] }) });
+  const run = told("The command is ready.\n\nRun this in your own terminal:\n\n```\nnode try.cjs\n```");
+  assert.deepEqual([run.needs, run.state.label], ["Run this in your own terminal: node try.cjs", "Needs you"]);
+  assert.equal(told("Fixed.", { updates: [{ line: "You need to restart the app to see it.", at: T + 2 * MIN }] }).needs, "You need to restart the app to see it.");
+  assert.equal(told("Fixed. If you want, restart the app.").needs, null);
+  assert.equal(told("Fixed. You need to restart the app.", {}, [turn("Now the docs.", T + 3 * MIN)]).needs, null);
+  assert.equal(status({ pane: pane({ asked: [turn("Fix it.", T, "You need to restart the app.")] }) }).needs, null, "it works again");
+  // An ask is a card of its own; dismissed, it does not come back as a row.
+  assert.equal(told("Fixed it.\n\n**Need from you**\n- Should I merge it?").needs, null);
 });
 
 const at = (n) => new Date(T + n * 1000).toISOString();

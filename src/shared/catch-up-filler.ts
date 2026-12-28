@@ -28,6 +28,24 @@ const FILLER_RE = new RegExp(`^${words(
 )}$`, "iu");
 // Said before filler they add nothing; alone they can be the answer.
 const ACK_RE = /^(?:ok(?:ay)?|sure|alright|great|perfect|good|thanks|vale|claro|perfecto|genial|bien|de acuerdo|gracias)$/i;
+// Courtesies in front of what a message says: "Good question.", "Thanks, that's clear feedback, and you're right:".
+const COURTESY_RE = new RegExp(`^(?:and |but |y |pero )?${words(
+  "ok(?:ay)?|sure(?: thing)?|alright|great|perfect|good|absolutely|certainly|of course|vale|claro(?: que s\u00ed)?|perfecto|genial|bien|de acuerdo|por supuesto",
+  "(?:many )?thanks(?: a lot| so much)?(?: for .{1,60})?|thank you(?: so much| very much)?(?: for .{1,60})?|(?:muchas )?gracias(?: por .{1,60})?",
+  "(?:(?:that's|that is|this is) )?(?:an? )?(?:very |really )?(?:good|great|excellent|fair|nice|clear|helpful|useful) (?:question|point|catch|idea|feedback|call|report)",
+  "(?:(?:es|eso es) )?(?:una? )?(?:muy )?(?:buen[ao]?|gran|excelente) (?:pregunta|punto|idea|observaci\u00f3n)",
+  "(?:you're|you are) (?:absolutely |completely |totally |quite )?right|tienes (?:toda la )?raz\u00f3n",
+  "sorry(?: about (?:that|this))?|my apologies|perd\u00f3n|disculpa",
+)}$`, "iu");
+const CLAUSE_RE = /^([^,.!:;\n]{2,90}?)(?:\s+[-\u2013\u2014]|[,.!:;])(?:\s+|$)/u;
+
+function withoutCourtesy(text: string): string {
+  let rest = text;
+  for (let clause = CLAUSE_RE.exec(rest); clause && COURTESY_RE.test(clause[1].replace(/[\u2019]/g, "'").trim()); clause = CLAUSE_RE.exec(rest)) {
+    rest = rest.slice(clause[0].length).trimStart();
+  }
+  return rest === text ? text : rest.charAt(0).toUpperCase() + rest.slice(1);
+}
 
 /** Whether a sentence only says that work starts or goes on. */
 export function catchUpIsFiller(sentence: string): boolean {
@@ -43,6 +61,10 @@ const FIRST_SENTENCE_RE = /^\s*[^\n]*?(?:[.!?…]+(?:\*\*|__)?(?=\s|$)|(?=\n|$))
 export function catchUpWithoutFiller(markdown: string): string {
   let text = markdown.trim();
   while (text) {
+    const said = withoutCourtesy(text);
+    // Nothing but a courtesy: it is all the message says.
+    if (!said) break;
+    text = said;
     const first = FIRST_SENTENCE_RE.exec(text)?.[0] ?? "";
     if (!first || !catchUpIsFiller(first)) break;
     text = text.slice(first.length).trim();

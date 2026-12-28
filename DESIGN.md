@@ -2154,17 +2154,39 @@ Turn the panel off under Settings, Sessions to stop recording.
   Your move, then up to three rows (`catch-up-status.ts`). **Now**, only while
   it works: the newer of its rail note from this stretch of work and the task
   its own list has in progress, else its live step. **Needs you**: what a
-  blocked note says, or "Nothing right now", and that only where Studio sees
-  the agent's state and has an answer or a running turn to go by. **Left**: the
+  blocked note says, else what the newest answer told the user to do ("Run it
+  in your own terminal", "Tienes que reiniciar la app"), until they write
+  again. What they may do ("if you want") is not it. **Left**: the
   open tasks of its own list (`src/main/pane-plan.ts` reads Claude Code's,
   Codex's and Grok's from the transcript), else its note's "left:" part, else
   a Left or Pendiente heading in its last report. A note, list or report from
   before the user's latest task does not count. With no source the row is
-  absent: nothing is guessed.
-- The name is the user's rename, else the tab's or the program's title, else
-  the newest request that names a task, else the agent. A request that only
+  absent: nothing is guessed. Nor does a row say that there is nothing (28 Dec
+  2026: "Nothing right now" and "Nothing running" took lines from what there
+  was to read); only a screen reader hears it.
+- The heading is the name given to the agent (a rename in Studio or in the
+  program), else the newest request that names a task with its other parts
+  under it, else the tab's or the program's title, else the agent. A program
+  titles a session once, from its first messages, and a tab opened by
+  resuming a session keeps that title, so after days both name the wrong work:
+  they come second, beside the agent and folder (28 Dec 2026). A request that only
   says go on ("resume!", "sigue") opens no entry of its own in the brief: what
   follows belongs to the request before it.
+- Enough to read (user, 28 Dec 2026: "there is so little to read", everything
+  cut short with half the panel empty). No line in the brief is cut with an
+  ellipsis: it wraps, and what does not fit folds after a whole sentence or
+  item and opens in place ("Show 4 more"). A panel at least 420px high shows
+  more before it folds. The rules are in `src/shared/catch-up-brief.ts`.
+  - A request reads from its start, past a greeting or a bare "yes". A later
+    question never replaces it. Its numbered parts, list items or paragraphs
+    follow, as typed, without "[Image #2]".
+  - A message is its opening statement, then the points after it: its list
+    items and the first sentences of its paragraphs. Courtesies ("Good
+    question.", "Thanks, that's clear feedback, and you're right:") are
+    dropped from the front. Test counts and other checks go under it, and
+    lead only when they are all the message says or what was asked for.
+  - While it works, the last few messages of the turn show with their points.
+    An older request keeps one line for itself and one for its outcome.
 - Filler (`src/shared/catch-up-filler.ts`, English and Spanish) is never a
   headline: the last useful update stays until a better one comes. A sentence
   is filler only when all of it is, so "Yes." and "It failed." always show.
@@ -2263,7 +2285,7 @@ Turn the panel off under Settings, Sessions to stop recording.
   never triggers a jump.
 - The bottom line: what still runs in this tab, the agent's live line with
   how long it has worked, else the one thing its last report says still
-  runs, else "N things running in this tab", else "Nothing running". Left out while
+  runs, else "N things running in this tab", else nothing. Left out while
   the brief's own rows already say it.
 - A thread stays still while the pointer or keyboard is in it. Switching
   sessions changes the panel immediately, even during a selection. One agent's
