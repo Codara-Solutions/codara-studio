@@ -8,20 +8,25 @@ const esbuild = require("esbuild");
 async function main() {
   const requests = [], events = [], commands = [];
   let zoomFactor = 1;
-  const document = { activeElement: null };
+  const document = { activeElement: null, createTreeWalker: () => ({ nextNode: () => null }) };
   const target = {
     isConnected: true,
     closest: () => null,
     matches: () => false,
+    tagName: 'BUTTON',
+    getAttribute: () => null,
+    parentElement: null,
+    getRootNode: () => document,
     getClientRects: () => [{}],
-    getBoundingClientRect: () => ({ left: -100, right: 300, top: 10, bottom: 50 }),
+    getBoundingClientRect: () => ({ left: -100, right: 300, top: 10, bottom: 50, width: 400, height: 40 }),
     scrollIntoView() {},
     contains: node => node === target,
     focus: () => { document.activeElement = target; },
   };
-  document.querySelectorAll = selector => selector === 'dialog:modal' ? [] : selector === '.duplicate' ? [target, target] : [target];
+  target.ownerDocument = document;
+  document.querySelectorAll = selector => selector === 'dialog:modal' ? [] : selector === '.duplicate' ? [target, target] : target.isConnected ? [target] : [];
   document.elementFromPoint = () => target;
-  const context = vm.createContext({ window: {}, document, crypto: webcrypto, Uint32Array, innerWidth: 100, innerHeight: 100,
+  const context = vm.createContext({ window: { HTMLInputElement: class {} }, document, crypto: webcrypto, Uint32Array, queueMicrotask, NodeFilter: { SHOW_TEXT: 4 }, innerWidth: 100, innerHeight: 100,
     getComputedStyle: () => ({ visibility: 'visible' }), setTimeout, clearTimeout });
   const domBundle = await esbuild.build({ entryPoints: [path.join(__dirname, '../src/shared/preview-dom.ts')], bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'contract' });
   vm.runInContext(domBundle.outputFiles[0].text, context);

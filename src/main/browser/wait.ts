@@ -185,7 +185,7 @@ export function waitProbe(
     const el = dom.find(args.selector, true);
     elements = el ? [el] : [];
   } else {
-    elements = Array.from(document.querySelectorAll(args.selector));
+    elements = dom.all(args.selector);
   }
   const baseline = host[Symbol.for("codara.preview.baseline")] as {
     seen: WeakSet<Element>;

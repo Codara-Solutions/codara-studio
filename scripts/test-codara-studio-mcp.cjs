@@ -396,8 +396,8 @@ function sortedEqual(actual, expected, label) {
     assert.doesNotMatch(studio.init.instructions, /baseRevision/, "chat-only guidance stays out of a terminal session");
     // Agents use the user's own Chrome through the extension, in their
     // workspace's tab group, and never start a browser of their own.
-    assert.match(studio.init.instructions, /use their Chrome: codara_preview_chrome open \(the tab joins this workspace's tab group\)/);
-    assert.match(studio.init.instructions, /in-app browser for local dev servers and whenever Chrome is not connected/);
+    assert.match(studio.init.instructions, /use the user's own browser, codara_preview_chrome open \(a tab in this workspace's group\), and do there only what the task asks/);
+    assert.match(studio.init.instructions, /In-app browser: local dev servers, or no extension connected/);
     assert.match(studio.init.instructions, /read any pane but write only to terminals you created/);
     assert.match(studio.init.instructions, /codara_terminal_close when done/);
     assert.match(studio.init.instructions, /Never launch a separate browser or Chrome window: no chrome-devtools-mcp, Playwright or puppeteer windows, no google-chrome or xdg-open/);

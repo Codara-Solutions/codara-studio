@@ -39,7 +39,12 @@ interface SessionEntry {
   tabId: number;
   session: CdpSession;
   transport: ChromeRelayTransport;
+  idle: ReturnType<typeof setTimeout>;
 }
+
+// A tab no agent has used for this long is let go: the browser's debugging
+// bar and the recording end, and the next call attaches again.
+const IDLE_DETACH_MS = 10 * 60_000;
 
 const VIEWPORT_CAPTURE_MS = 5_000;
 const BEYOND_VIEWPORT_CAPTURE_MS = 15_000;
@@ -136,7 +141,7 @@ export class ChromeTargetBackend implements BrowserTargetBackend {
     const links = this.source.links();
     const id = formatTabRef(ref);
     if (links.length === 0) {
-      throw new Error("No browser is connected to Codara. The user connects one from the Codara extension's popup.");
+      throw new Error("No browser is connected to Codara any more, so this tab is out of reach. Use codara_preview_navigate if the page needs no sign-in, or ask the user to connect from the Codara extension's popup.");
     }
     let candidates: ChromeLink[];
     if (ref.linkId) {
@@ -224,6 +229,7 @@ export class ChromeTargetBackend implements BrowserTargetBackend {
       async showActivity(action, point) {
         if (point) link.send({ type: "presence_point", tabId: tab.tabId, x: point.x, y: point.y, press: action === "click" });
       },
+      tabs: () => [...link.tabs.values()].filter((open) => !open.blocked).map((open) => this.refFor(link, open.tabId)),
       storageAllowed: () => (link.tabs.get(tab.tabId) ?? tab).storage === true,
     };
     return target;
@@ -251,8 +257,9 @@ export class ChromeTargetBackend implements BrowserTargetBackend {
     for (const [key, entry] of this.sessions) this.drop(key, entry);
   }
 
-  private drop(key: string, entry: SessionEntry): void {
-    entry.session.dispose({ detach: false });
+  private drop(key: string, entry: SessionEntry, detach = false): void {
+    clearTimeout(entry.idle);
+    entry.session.dispose({ detach });
     entry.transport.release();
     this.sessions.delete(key);
   }
@@ -263,13 +270,22 @@ export class ChromeTargetBackend implements BrowserTargetBackend {
     if (existing && existing.link === link && !existing.session.isDisposed) return existing;
     if (existing) this.drop(key, existing);
     const transport = chromeRelayTransport(link, tabId);
+    const send = transport.send;
+    // Set before the session exists: attaching already sends.
+    let entry: SessionEntry | null = null;
+    transport.send = (method, sent) => {
+      entry?.idle.refresh();
+      return send(method, sent);
+    };
     const session = new CdpSession(`chrome:${key}`, transport);
     session.onDetach((reason) => this.stopReasons.set(key, reason));
     this.stopReasons.delete(key);
     startConsoleRecorder(session);
     startNetworkRecorder(session);
-    const entry = { link, tabId, session, transport };
-    this.sessions.set(key, entry);
-    return entry;
+    const created: SessionEntry = { link, tabId, session, transport, idle: setTimeout(() => this.drop(key, created, true), IDLE_DETACH_MS) };
+    created.idle.unref();
+    entry = created;
+    this.sessions.set(key, created);
+    return created;
   }
 }

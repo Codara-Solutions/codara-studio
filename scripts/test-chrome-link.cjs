@@ -551,6 +551,8 @@ function extension(port, { id = EXT_A, origin, host, path: urlPath = "/codara-ch
   const pageDomains = new Set();
   const pageListeners = new Map();
   const pageSession = {
+    // As Firefox answers: no trusted input, so a typed value is scripted.
+    refuses: (method) => (method.startsWith("Input.") ? "no input" : null),
     async enable(domain) {
       pageDomains.add(domain);
       return async () => {};

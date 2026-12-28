@@ -90,6 +90,7 @@ const LOCAL_DEFAULTS = {
 const RELOAD_CARRY = "reloadCarry";
 const ALARM = "codara-link";
 const OPEN_LOAD_TIMEOUT_MS = 15_000;
+const OPEN_SETTLE_MS = 3_000;
 const PORT_PROBE_TIMEOUT_MS = 1_500;
 
 let state = null;
@@ -196,6 +197,7 @@ const link = new LinkClient({
   onConnected: () => {
     // Stops pressed while Codara was away go first; their tabs relay nothing until Codara confirms.
     void ready.then(() => sendPending());
+    reported = "";
     void reportTabs();
     void ready.then(() => link.send({ type: "presence_settings", ...presenceSettings(state.presence) }));
   },
@@ -320,6 +322,7 @@ async function relayCommand(request, link) {
     if (rule) throw new Error(`${url} is on a site agents may not use ("${rule.raw}" in the extension's blocked sites).`);
   }
   if (!state.attached.includes(tab.id)) throw new Error(`${agentTabId(tab.id)} is not attached.`);
+  if (method === "Runtime.evaluate" || method.startsWith("Input.")) acted.set(tab.id, Date.now());
   // The overlay's own world is not the agent's to use.
   if (stopPending(state.pendingStops, tab.id)) {
     throw new Error(`The user pressed Stop on ${agentTabId(tab.id)}; Codara has not confirmed it yet, so nothing runs there. Do not retry; ask the user.`);
@@ -612,16 +615,57 @@ async function openTab(request, link) {
   const tab = await chrome.tabs.create({ url, active: request.active === true });
   await save({ shareTabs: withValue(state.shareTabs, tab.id), agentTabs: withValue(state.agentTabs, tab.id) });
   const group = await groupOpenedTab(tab, request.group, link);
-  const deadline = Date.now() + OPEN_LOAD_TIMEOUT_MS;
+  let deadline = Date.now() + OPEN_LOAD_TIMEOUT_MS;
+  let arrived = false;
   let current = tab;
   while (current && current.status !== "complete" && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, 50));
     current = await chrome.tabs.get(tab.id).catch(() => null);
+    // The page is there: a request that never ends does not hold up the agent.
+    if (!arrived && /^https?:/i.test(current?.url ?? "")) {
+      arrived = true;
+      deadline = Math.min(deadline, Date.now() + OPEN_SETTLE_MS);
+    }
   }
   // The tab list goes out before the answer, so Codara knows the tab is
   // shared by the time the agent uses its id.
   await refresh();
   return { ...openedTabAnswer(tab.id, current, url, rules), ...(group ? { group } : {}) };
+}
+
+// A page in a tab an agent opened opens a tab of its own (a link with a
+// target, a report): it is the agent's too, in the same group, but only when
+// the page itself opened it while an agent was acting there and the user lets
+// agents open tabs. A tab the user opens from there stays theirs. Told apart
+// by the address the page asked for: openerTabId names the tab the user is
+// looking at when the page is in the background.
+const OPENS_WITHIN_MS = 2_000;
+const acted = new Map();
+let opening = null;
+
+function noteWindowOpen(openerId, url) {
+  if (!state.allowOpen || !state.agentTabs.includes(openerId) || Date.now() - (acted.get(openerId) ?? 0) > OPENS_WITHIN_MS) return;
+  opening = { openerId, url: url || "about:blank", at: Date.now() };
+}
+
+async function adoptOpenedTab(tab) {
+  const asked = opening;
+  if (!asked || Date.now() - asked.at > OPENS_WITHIN_MS) return;
+  // A new tab has no address in its first moments.
+  let current = tab;
+  for (let tries = 0; current && !(current.pendingUrl || current.url) && tries < 20; tries += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    current = await chrome.tabs.get(tab.id).catch(() => null);
+  }
+  if (!current || opening !== asked || (current.pendingUrl || current.url || "about:blank") !== asked.url) return;
+  const { openerId } = asked;
+  opening = null;
+  await save({ shareTabs: withValue(state.shareTabs, tab.id), agentTabs: withValue(state.agentTabs, tab.id) });
+  // The user keeps the tab they were on.
+  if (tab.active && typeof tab.openerTabId === "number" && tab.openerTabId !== openerId) await chrome.tabs.update(tab.openerTabId, { active: true }).catch(() => {});
+  const opener = await chrome.tabs.get(openerId).catch(() => null);
+  if (state.agentGroups.includes(opener?.groupId)) await chrome.tabs.group({ groupId: opener.groupId, tabIds: tab.id }).catch(() => {});
+  await refresh();
 }
 
 // Puts a tab an agent just opened in the agent's named group in its window,
@@ -767,6 +811,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     return;
   }
   if (isBlockedEvent(method, params)) return;
+  if (method === "Page.windowOpen") noteWindowOpen(source.tabId, params?.url);
   link.send({
     type: "cdp_event",
     tabId: source.tabId,
@@ -796,12 +841,18 @@ chrome.debugger.onDetach.addListener(async (source, reason) => {
 // ── Tabs ────────────────────────────────────────────────────────────────────
 
 let reportTimer = null;
+// What each tab's button shows and the last list sent, so an event that
+// changes neither costs no call. The browser clears a tab's button when the
+// tab loads another page.
+const badges = new Map();
+let reported = "";
+let reportedTabs = new Set();
 
 /** Tell Codara which tabs agents may use. Unshared tabs are never sent, and a blocked one only as blocked. */
-async function reportTabs() {
+async function reportTabs(tabs) {
   await ready;
   if (!link.connected) return;
-  const tabs = await chrome.tabs.query({});
+  tabs ??= await chrome.tabs.query({});
   const shared = [];
   for (const tab of tabs) {
     if (!isTabShared(shareChoice(), tab)) continue;
@@ -818,22 +869,31 @@ async function reportTabs() {
       openedByAgent: state.agentTabs.includes(tab.id),
     });
   }
+  const list = JSON.stringify([shared, state.allowOpen]);
+  if (list === reported) return;
+  reported = list;
+  reportedTabs = new Set(shared.map((tab) => tab.tabId ?? tab.id));
   link.send({ type: "tabs", tabs: shared, allowOpen: state.allowOpen, session: state.browserSession });
 }
+
+const UNSHARED_BADGE = ` ${badgeTitle({ shared: false })}`;
 
 async function updateBadge(tab) {
   const shared = isTabShared(shareChoice(), tab) && !blockingRule(tab.url, rules);
   const attached = state.attached.includes(tab.id);
   const text = !shared ? "" : attached ? "AI" : "ON";
+  const title = badgeTitle({ shared, attached, usage: state.usage[tab.id], now: Date.now() });
+  const shown = `${text} ${title}`;
+  if ((badges.get(tab.id) ?? UNSHARED_BADGE) === shown) return;
+  badges.set(tab.id, shown);
   await chrome.action.setBadgeText({ tabId: tab.id, text }).catch(() => {});
   if (text) await chrome.action.setBadgeBackgroundColor({ tabId: tab.id, color: attached ? "#b45309" : "#15803d" }).catch(() => {});
-  const title = badgeTitle({ shared, attached, usage: state.usage[tab.id], now: Date.now() });
   await chrome.action.setTitle({ tabId: tab.id, title }).catch(() => {});
 }
 
-async function updateBadges() {
+async function updateBadges(tabs) {
   await ready;
-  for (const tab of await chrome.tabs.query({})) await updateBadge(tab);
+  for (const tab of tabs ?? (await chrome.tabs.query({}))) await updateBadge(tab);
 }
 
 /** The button of one tab, after an agent's call on it. */
@@ -843,7 +903,8 @@ async function updateTabBadge(tabId) {
 }
 
 async function refresh() {
-  await Promise.all([reportTabs(), updateBadges()]);
+  const tabs = await chrome.tabs.query({});
+  await Promise.all([reportTabs(tabs), updateBadges(tabs)]);
 }
 
 function scheduleRefresh() {
@@ -852,11 +913,12 @@ function scheduleRefresh() {
 }
 
 chrome.tabs.onCreated.addListener(scheduleRefresh);
+chrome.tabs.onCreated.addListener((tab) => void adoptOpenedTab(tab));
 chrome.tabs.onActivated.addListener(scheduleRefresh);
 chrome.tabs.onAttached.addListener(scheduleRefresh);
 chrome.tabs.onDetached.addListener(scheduleRefresh);
 chrome.tabs.onReplaced.addListener(scheduleRefresh);
-chrome.tabs.onUpdated.addListener(async (tabId, change) => {
+chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
   // A new document drops the overlay with its isolated world: draw it again.
   if (change.status !== undefined && presence.has(tabId)) {
     worlds.delete(tabId);
@@ -869,7 +931,12 @@ chrome.tabs.onUpdated.addListener(async (tabId, change) => {
       link.send({ type: "detached", tabId, reason: "blocked_site" });
     }
   }
-  if (change.url !== undefined || change.title !== undefined || change.status !== undefined) scheduleRefresh();
+  if (change.url === undefined && change.title === undefined && change.status === undefined) return;
+  await ready;
+  if (change.status === "loading") badges.delete(tabId);
+  // Nothing about a tab agents may not use is shown or sent. One that was
+  // listed and moved to a page they may not use still has to leave the list.
+  if (isTabShared(shareChoice(), tab) || reportedTabs.has(tabId)) scheduleRefresh();
 });
 chrome.tabGroups?.onRemoved.addListener(async (group) => {
   await ready;
@@ -884,6 +951,8 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   await ready;
+  badges.delete(tabId);
+  acted.delete(tabId);
   const usage = { ...state.usage };
   delete usage[tabId];
   const stoppedAgents = { ...state.stoppedAgents };

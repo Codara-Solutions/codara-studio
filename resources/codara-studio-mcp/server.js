@@ -1965,7 +1965,7 @@ function buildInstructions() {
     parts.push(...TOOL_REGISTRY.instructions);
     parts.push(
       (listed.has("codara_preview_chrome")
-        ? "For signed-in sites, or when the user asks, use their Chrome: codara_preview_chrome open (the tab joins this workspace's tab group). Use the in-app browser for local dev servers and whenever Chrome is not connected (ask the user to connect the Codara extension: Settings, Browser). "
+        ? "Real websites, above all signed-in ones: use the user's own browser, codara_preview_chrome open (a tab in this workspace's group), and do there only what the task asks. In-app browser: local dev servers, or no extension connected (for a sign-in, ask the user: Settings, Browser). "
         : "") +
         "Never launch a separate browser or Chrome window: no chrome-devtools-mcp, Playwright or puppeteer windows, no google-chrome or xdg-open from the shell.",
     );

@@ -139,9 +139,9 @@ workspace on screen.
 | `codara_preview_list` | Lists the browser tabs in the workspace, with id, `link`, title, URL, tab group and which one is active. |
 | `codara_preview_navigate` | Loads a URL (http, https or file) in a tab, creating one for the run if needed. `group` puts a tab it opens in a tab group; with `tabId` it moves that tab into the group, and `url` may then be left out. |
 | `codara_preview_close` | Closes a browser tab: this session's own by default, or the `tabId` given. A `chrome:` tabId closes a Chrome tab an agent opened or the user shared. |
-| `codara_preview_snapshot` | Reads the page as a compact outline with `@references` that other tools accept as selectors, link targets (`-> /path`) and names for icon-only links and buttons. Can return only what changed since a previous snapshot. |
-| `codara_preview_click` | Clicks an `@reference` or CSS selector. Use `trusted: true`, coordinates or `mouseAction` for mouse input. |
-| `codara_preview_type` | Types into a field, or picks an option in a native dropdown. |
+| `codara_preview_snapshot` | Reads the page as a compact outline with `@references` that other tools accept as selectors, link targets (`-> /path`) and names for icon-only links and buttons. It reads into open shadow roots and frames of the same site; a canvas, a frame of another site and a closed component show as a box with `at x,y WxH` to click by coordinates. Can return only what changed since a previous snapshot. |
+| `codara_preview_click` | Clicks an `@reference` or CSS selector. Use `trusted: true`, coordinates or `mouseAction` for mouse input. A covered element is refused with the name of what covers it and its buttons. |
+| `codara_preview_type` | Types into a field, or picks an option in a native dropdown by value or label. |
 | `codara_preview_press_key` | Sends a key to the focused element or a selector. Focus the target first for chords like `Mod+K` or `trusted: true`. |
 | `codara_preview_evaluate` | Runs JavaScript in the page and returns the result. |
 | `codara_preview_wait_for` | Waits for page conditions: a selector (optionally only elements added since the last action), a URL, a committed navigation, load or network idle, a quiet DOM, or a finished dev-server hot update. A timeout says what it saw. |
@@ -311,6 +311,13 @@ own. With two browsers paired, ids carry the browser:
   blocked site. Without `group` the
   tab goes in a group named after the caller's workspace, so it never lands
   loose among the user's own tabs.
+- When a click in a tab an agent opened makes the page open another tab, the
+  answer carries `openedTab`. With "Let agents open new tabs" on, that tab is
+  shared and grouped like its opener, and the user's own tab keeps the focus;
+  otherwise the answer holds only its address. A tab the user shared never
+  passes its sharing on.
+- Codara lets go of a tab's debugger after 10 minutes without a command; the
+  next tool call attaches again.
 - **Keep agents in your Chrome** (Settings > Browser > Chrome extension, on
   by default) keeps agents off browser tools that start a Chrome of their
   own, with a separate profile and the "controlled by automated test
