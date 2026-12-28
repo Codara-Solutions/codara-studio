@@ -1,0 +1,135 @@
+#!/usr/bin/env node
+"use strict";
+
+// The home page's own rules without a screen: a week of a limit as chart
+// columns, the dither pattern, what the composer remembers of each agent, how
+// a past session is opened again, and which widgets can be added.
+
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const esbuild = require("esbuild");
+
+const ROOT = path.resolve(__dirname, "..");
+const store = new Map();
+global.window = {
+  localStorage: { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)), removeItem: (key) => store.delete(key) },
+  addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
+};
+global.localStorage = window.localStorage;
+Object.defineProperty(global, "navigator", { value: { platform: "MacIntel", userAgent: "" }, configurable: true });
+
+const { outputFiles } = esbuild.buildSync({
+  stdin: {
+    contents: `
+      export * from "./src/renderer/src/components/home/limit-chart";
+      export { lit, glowAt } from "./src/renderer/src/components/home/dither";
+      export { WIDGETS, widgetOffers } from "./src/renderer/src/components/home/widgets";
+      export * from "./src/renderer/src/components/chat-engine/agentMemory";
+      export * from "./src/renderer/src/components/chat-engine/firstMessage";
+      export * from "./src/renderer/src/components/session-search/last-view";
+      export { HOME_WIDGET_KINDS } from "./src/shared/home-layout";
+    `,
+    resolveDir: ROOT, loader: "ts",
+  },
+  bundle: true, write: false, platform: "node", format: "cjs", jsx: "automatic", logLevel: "silent",
+  alias: { "@shared": path.join(ROOT, "src/shared") }, loader: { ".css": "empty", ".svg": "text", ".png": "empty" },
+  define: { "import.meta.env": "{}" },
+});
+const compiled = { exports: {} };
+new Function("module", "exports", "require", outputFiles[0].text)(compiled, compiled.exports, require);
+const home = compiled.exports;
+
+let passed = 0;
+const test = (name, run) => { run(); passed += 1; console.log(`ok - ${name}`); };
+const HOUR = 3_600_000;
+
+test("a week is drawn from its readings, with a gap where none was made and nothing after the last", () => {
+  const series = { provider: "anthropic", windowId: "seven_day", label: "7-day", resets: [5 * HOUR], lines: [[[0, 40], [HOUR, 30]], [[5 * HOUR, 100], [6 * HOUR, 90]]] };
+  assert.deepEqual(home.weekColumns(series, 0, 10 * HOUR, 10), [40, 30, null, null, null, 100, 90, null, null, null]);
+  assert.deepEqual(home.weekColumns(undefined, 0, HOUR, 3), [null, null, null]);
+  assert.deepEqual(home.weekColumns(series, HOUR, HOUR, 2), [null, null]);
+  assert.deepEqual(home.weekColumns(series, 0, HOUR, 0), []);
+});
+
+test("a limit finds its own recorded week and never another one's", () => {
+  const series = [{ provider: "anthropic", windowId: "five_hour" }, { provider: "anthropic", windowId: "seven_day" }, { provider: "antigravity", windowId: "gemini-weekly" }];
+  assert.equal(home.seriesFor(series, "anthropic", "seven-day"), series[1]);
+  assert.equal(home.seriesFor(series, "openai-codex", "seven_day"), undefined);
+  assert.equal(home.seriesFor(series, "antigravity", "gemini-weekly-0"), series[2]);
+});
+
+test("the days of the axis are midnights inside the week", () => {
+  const from = new Date(2026, 11, 21, 12).getTime();
+  const marks = home.dayMarks(from, new Date(2026, 11, 24, 12).getTime());
+  assert.deepEqual(marks.map((mark) => mark.label), ["Tue", "Wed", "Thu"]);
+  assert.ok(marks.every((mark) => mark.at > 0 && mark.at < 1));
+});
+
+test("the dither lights as many dots as the strength asks for", () => {
+  const share = (strength) => {
+    let count = 0;
+    for (let y = 0; y < 8; y += 1) for (let x = 0; x < 8; x += 1) count += home.lit(x, y, strength) ? 1 : 0;
+    return count;
+  };
+  assert.deepEqual([0, 0.25, 0.5, 1].map(share), [0, 16, 32, 64]);
+  assert.equal(home.glowAt(0.5, 0.5), 1);
+  assert.ok(home.glowAt(0.3, 0.5) < 1 && home.glowAt(0.3, 0.5) > home.glowAt(0.1, 0.5));
+  assert.equal(home.glowAt(0.5, 1), 0);
+});
+
+const caps = (more) => ({ images: true, files: true, steer: true, fork: true, rewind: true, compact: true, fastMode: true, modelChange: true, effortChange: true, permissionModes: [{ id: "x", label: "X" }], mcpApps: false, ...more });
+
+test("the composer shows what an agent offered last, without offering what needs a conversation", () => {
+  const listed = [{ id: "m", label: "M", efforts: [] }];
+  const fresh = home.agentPreview("claude", "/a", {}, listed);
+  assert.equal(fresh.models, listed);
+  assert.ok(fresh.capabilities.permissionModes.length > 0);
+  assert.ok(!fresh.capabilities.permissionModes.some((mode) => mode.id === "auto"), "not every Claude model has Auto");
+  home.rememberAgent({ runtime: "claude", cwd: "/a", models: [], capabilities: caps(), commands: [] });
+  assert.equal(home.agentPreview("claude", "/a", {}, listed).models, listed, "a chat that listed nothing is not remembered");
+  home.rememberAgent({
+    runtime: "claude", cwd: "/a", models: [{ id: "opus", label: "Opus", efforts: [] }], capabilities: caps(),
+    commands: [{ name: "review", scope: "user" }, { name: "deploy", scope: "project" }],
+  });
+  const here = home.agentPreview("claude", "/a", { model: "opus" }, listed);
+  assert.deepEqual([here.models[0].id, here.settings.model, here.capabilities.fastMode], ["opus", "opus", true]);
+  assert.deepEqual([here.capabilities.fork, here.capabilities.steer, here.capabilities.compact], [false, false, false]);
+  assert.deepEqual(here.commands.map((command) => command.name), ["review", "deploy"]);
+  assert.deepEqual(home.agentPreview("claude", "/b", {}, listed).commands.map((command) => command.name), ["review"], "another project's commands stay there");
+  store.set("codara.chat.agent.claude", "{broken");
+  assert.equal(home.agentPreview("claude", "/a", {}, listed).models, listed);
+});
+
+test("the agent and its settings are remembered per agent", () => {
+  assert.deepEqual(home.chosenAgent(), { settings: {} });
+  home.rememberChosenAgent("codex", { model: "gpt" });
+  home.rememberChosenAgent("claude", { model: "opus", effort: "high" });
+  assert.deepEqual(home.chosenAgent(), { agent: "claude", settings: { codex: { model: "gpt" }, claude: { model: "opus", effort: "high" } } });
+});
+
+test("a first message is given out once", () => {
+  const draft = { text: "Hello", attachments: [] };
+  home.keepFirstMessage("p", draft);
+  assert.equal(home.takeFirstMessage("p"), draft);
+  assert.equal(home.takeFirstMessage("p"), undefined);
+});
+
+test("a session opens again the way it was last shown", () => {
+  const leaf = (more) => ({ kind: "leaf", id: "x", ...more });
+  store.set("codara.sessions.launchView", "chat");
+  home.rememberSessionViews([{ kind: "terminal", root: { kind: "split", a: leaf({ agentSession: { runtime: "claude", sessionId: "one", cwd: "/a" } }), b: leaf({ engineChat: { runtime: "codex", nativeSessionId: "two" } }) } }]);
+  assert.equal(home.lastSessionView("claude", "one", "/a"), "terminal");
+  assert.equal(home.lastSessionView("codex", "two", "/a"), "chat");
+  home.rememberSessionViews([{ kind: "terminal", root: leaf({ engineChat: { runtime: "claude", nativeSessionId: "one" } }) }]);
+  assert.equal(home.lastSessionView("claude", "one", "/a"), "chat");
+  assert.match(store.get("codara.sessions.lastView"), /claude:one/);
+});
+
+test("every kind has a widget, and the menu offers what is not shown", () => {
+  assert.deepEqual(Object.keys(home.WIDGETS).sort(), [...home.HOME_WIDGET_KINDS].sort());
+  const shown = [{ id: "limits-anthropic", kind: "limits", size: "small", settings: { provider: "anthropic" } }, { id: "usage", kind: "usage", size: "wide" }, { id: "weather", kind: "weather", size: "small" }];
+  const offers = home.widgetOffers(shown, ["anthropic", "openai-codex"]).map((offer) => offer.base);
+  assert.deepEqual(offers, ["limits-openai-codex", "activity", "weather", "status", "sessions", "agents"]);
+});
+
+console.log(`${passed} home page checks passed`);

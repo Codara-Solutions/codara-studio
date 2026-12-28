@@ -114,7 +114,7 @@ test("an SSH workspace offers only the agents its own login shell finds", async 
     await expect(launcher).toBeVisible({ timeout: 30_000 });
     await expect(launcher.getByRole("button", { name: "Open shell" })).toBeEnabled();
     const connect = launcher.getByRole("button", { name: "Connect" });
-    const choices = launcher.locator(".session-agents .session-choice");
+    const choices = launcher.getByRole("group", { name: "Start with an agent" }).getByRole("button");
     await expect(connect.or(choices.first())).toBeVisible({ timeout: 30_000 });
     if (await connect.isVisible()) await connect.click();
     await expect(choices).toHaveText(["Pi", "Oh My Pi"], { timeout: 30_000 });

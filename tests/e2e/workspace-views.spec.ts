@@ -32,9 +32,9 @@ test("Workspace views retain tasks and notebook outputs between visits", async (
     };
     await newTab.click();
     const menu = page.getByRole("menu", { name: "New tab" });
-    await expect(menu.getByRole("menuitem")).toHaveCount(6);
+    await expect(menu.getByRole("menuitem")).toHaveCount(8);
     await expect(menu).not.toContainText(/New file|Jupyter notebook|Markdown|CSV table/);
-    for (const name of ["Terminal", "Browser", "Board", "Workspace notebook", "Results", "Catch-up"]) {
+    for (const name of ["Home", "Terminal", "Browser", "Board", "Notebook", "Results", "Catch-up", "Usage"]) {
       await expect(menu.getByRole("menuitem", { name, exact: true })).toBeVisible();
     }
     if (process.env.VIEWER_BAR_SHOTS) {
@@ -97,7 +97,7 @@ test("Workspace views retain tasks and notebook outputs between visits", async (
     // A folder without a repo has no trusted checks to close this card.
     await expect(lane("needs_you").getByText("Polish notebook cells")).toBeVisible();
     await expect(lane("done").locator("[data-card]")).toHaveCount(0);
-    await shortcut("Workspace notebook");
+    await shortcut("Notebook");
     await notebook.getByLabel("Note 1").fill("Weekly review");
     await notebook.getByRole("button", { name: "Add chart" }).click();
     await notebook.getByLabel("Code 2").press("Shift+Enter");
@@ -183,7 +183,7 @@ test("Workspace views retain tasks and notebook outputs between visits", async (
     await expect(paneMenu).toBeHidden();
     await page.reload();
     await expect(panel.getByLabel("Note 1")).toHaveValue("Weekly review");
-    await shortcut("Workspace notebook");
+    await shortcut("Notebook");
     await expect(chart).toBeVisible();
     await checkSidebar();
   } finally { await app.close(); }

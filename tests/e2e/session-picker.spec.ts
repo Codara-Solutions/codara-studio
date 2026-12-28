@@ -288,32 +288,21 @@ test("the session launcher and picker start and resume in the chosen view", asyn
   try {
     await stubChats(app);
     await page.setViewportSize({ width: 1400, height: 875 });
-    await page.getByText("Start a session", { exact: true }).waitFor();
+    const start = page.getByRole("region", { name: "Start a session" });
+    await start.waitFor();
     await page.evaluate(() => window.spark.sessionSearch.refresh());
-    const home = page.locator(".session-launcher");
-    await expect(home.locator(".session-recent")).toHaveCount(3, { timeout: 30_000 });
-    const agents = home.getByRole("group", { name: "Start with an agent" }).getByRole("button");
+    const agents = start.getByRole("group", { name: "Start with an agent" }).getByRole("button");
     await expect(agents).toHaveText(["Claude Code", "Codex"]);
-    const checkout = home.getByRole("button", { name: /Checkout rollout plan/ });
-    await expect(checkout).toContainText("Claude Code · feat/new-checkout");
-    expect(await agents.evaluateAll((items) => new Set(items.map((item) => item.getBoundingClientRect().top)).size)).toBe(1);
-    if (SHOTS) for (const mode of ["light", "dark"] as const) {
-      await setTheme(page, mode);
-      await page.screenshot({ path: join(SHOTS, `home-${mode}.png`), animations: "disabled" });
+    const panel = page.locator(".home-scroll");
+    for (const size of [{ width: 580, height: 525 }, { width: 380, height: 720 }]) {
+      await page.setViewportSize(size);
+      expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      expect(await agents.evaluateAll((items) => items.every((item) => item.scrollWidth <= item.clientWidth))).toBe(true);
     }
-    await page.setViewportSize({ width: 580, height: 525 });
-    const panel = page.locator(".session-home");
-    expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-    if (SHOTS) await page.screenshot({ path: join(SHOTS, "home-narrow.png"), animations: "disabled" });
-    await page.setViewportSize({ width: 380, height: 720 });
-    expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-    expect(await agents.evaluateAll((items) => items.every((item) => item.scrollWidth <= item.clientWidth))).toBe(true);
-    if (SHOTS) await panel.screenshot({ path: join(SHOTS, "home-compact.png"), animations: "disabled" });
     await page.setViewportSize({ width: 1400, height: 875 });
     await page.keyboard.press("Control+Alt+n");
-    await expect(home.getByText("Claude Code", { exact: true })).toBeVisible();
-    await expect(agents.first()).toBeFocused();
-    const view = home.getByRole("group", { name: "Open session in" });
+    await expect(start.getByRole("combobox", { name: "Message Claude Code" })).toBeFocused();
+    const view = start.getByRole("group", { name: "Open session in" });
     const chat = view.getByRole("button", { name: "Chat" });
     const terminal = view.getByRole("button", { name: "Terminal" });
     await chat.focus();
@@ -323,15 +312,18 @@ test("the session launcher and picker start and resume in the chosen view", asyn
     await page.keyboard.press("ArrowLeft");
     await expect(chat).toBeFocused();
     await expect(chat).toHaveAttribute("aria-pressed", "true");
-    await page.keyboard.press("ArrowDown");
-    await expect(agents.first()).toBeFocused();
+    await agents.first().focus();
     await page.keyboard.press("ArrowUp");
-    await expect(home.locator(".session-recent").last()).toBeFocused();
+    await expect(agents.last()).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await expect(agents.first()).toBeFocused();
-    await page.keyboard.press("ArrowDown");
-    await expect(home.getByRole("button", { name: "Codex", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(agents.last()).toBeFocused();
     await page.keyboard.press("Enter");
+    // With a tab open, New session is a dialog.
+    const home = page.locator(".session-launcher");
+    const checkout = home.getByRole("button", { name: /Checkout rollout plan/ });
+    const dialogView = home.getByRole("group", { name: "Open session in" }).getByRole("button", { name: "Terminal" });
     const composer = page.locator("[data-pane-chat-composer]:visible");
     await expect(composer).toBeFocused({ timeout: 12_000 });
     await composer.fill("Check the invoice totals");
@@ -342,8 +334,8 @@ test("the session launcher and picker start and resume in the chosen view", asyn
     await page.keyboard.press("Control+Alt+n");
     await expect(home).toBeVisible();
     await page.keyboard.press("ArrowRight");
-    await expect(agents.first()).toBeFocused();
-    await expect(terminal).toHaveAttribute("aria-pressed", "true");
+    await expect(home.getByRole("button", { name: "Claude Code", exact: true })).toBeFocused();
+    await expect(dialogView).toHaveAttribute("aria-pressed", "true");
     await page.keyboard.press("Enter");
     await expect.poll(() => launchCommands(app)).toEqual(["claude --dangerously-skip-permissions"]);
     await expect(composer).toHaveCount(0);
@@ -484,26 +476,25 @@ test("New session starts a fresh terminal or searches and resumes in the same di
   }
 });
 
-test("Home searches workspace text and older titles, and scopes reach other folders inline", async () => {
+test("New session searches workspace text and older titles, and scopes reach other folders inline", async () => {
   test.setTimeout(90_000);
   const fixture = await prepareFixture();
   const other = join(fixture.root, "warehouse");
   await mkdir(other);
   await writeClaudeSession(fixture, other, "12345678-3333-4333-8333-123456789012", "Warehouse purchase notes",
     [["Which cartons arrived?", "The small ones."]], 3, "main");
-  const { app, page } = await launch(fixture, { CODARA_E2E_SEED_TERMINAL: "0" });
+  const { app, page } = await launch(fixture);
   try {
     await recordLaunchCommands(app);
     await page.setViewportSize({ width: 1400, height: 900 });
-    const home = page.getByRole("region", { name: "Start a session" });
-    const search = home.getByRole("combobox");
     await page.evaluate(() => window.spark.sessionSearch.refresh());
+    const home = await openTerminalLauncher(page);
+    const search = home.getByRole("combobox");
     await expect(home.locator(".session-recent")).toHaveCount(3, { timeout: 30_000 });
     await expect(home.locator(".session-recent").first()).toContainText("Checkout rollout plan");
     await expect(home.getByText("Warehouse purchase notes")).toHaveCount(0);
     await expect(home.getByText("Dark theme contrast")).toHaveCount(0);
     await expect(home.getByRole("tab")).toHaveText(["Workspace", "Project", "All"]);
-    await page.keyboard.press(process.platform === "darwin" ? "Meta+Alt+n" : "Control+Alt+n");
     await page.keyboard.press("/");
     await expect(search).toBeFocused();
     await search.fill("contrast");
