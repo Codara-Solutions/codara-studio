@@ -4,7 +4,8 @@
 //
 // Every copy of these packages in package-lock.json and cli/package-lock.json
 // must be at or above the first version that fixes the advisories GitHub
-// raised against them (Dependabot alerts 204 to 248). Several are reached
+// raised against them (Dependabot alerts 204 to 252, 256, 257, 259
+// and 260). Several are reached
 // only through `overrides` in package.json and cli/package.json: Pi 1.7.0
 // pins cross-spawn 7.0.6 and minimatch 11.0.3 exactly, so a lockfile
 // regenerated without those overrides, or an override that stops matching,
@@ -26,9 +27,12 @@ const FLOORS = [
   { name: "dompurify", min: "3.5.0", advisories: "GHSA-hrxw-jjj6-2g2j, GHSA-qm7q-q8h9-jg8q" },
   { name: "ws", min: "8.23.0", advisories: "GHSA-37g9-w4hg-h9qr" },
   { name: "minimatch", from: "7.0.0", min: "11.0.10", advisories: "GHSA-cf2h-pxjq-68xw, GHSA-hqmv-qgp3-jx75, GHSA-c859-jr93-m5j4, GHSA-3924-r96c-gp9w" },
-  { name: "hono", min: "4.13.16", advisories: "GHSA-h7mg-cq63-vhpq and four more" },
+  { name: "hono", min: "4.13.26", advisories: "GHSA-h7mg-cq63-vhpq, GHSA-fchq-xxfc-3c5m and four more" },
   { name: "@hono/node-server", min: "2.1.6", advisories: "GHSA-jpvv-r467-5p4w, GHSA-qv5m-9pm6-hqp3" },
-  { name: "tar", min: "7.5.24", advisories: "GHSA-ph3c-p786-j4rp" },
+  { name: "tar", min: "8.0.2", advisories: "GHSA-7c32-79xj-j3jp and 17 more" },
+  { name: "parse5", from: "7.0.0", min: "8.1.1", advisories: "GHSA-wp8c-jm64-5g84" },
+  { name: "es-toolkit", min: "1.53.1", advisories: "GHSA-mc5p-3gj7-h877" },
+  { name: "semver", from: "7.0.0", min: "7.8.6", advisories: "GHSA-rfgr-cjwv-66j6" },
 ];
 
 function parse(version) {
@@ -84,10 +88,12 @@ for (const manifest of ["package.json", "cli/package.json"]) {
   }
 }
 
-// npm applies an override without checking the range it replaces. node-gyp
+// npm applies an override without checking the range it replaces. node-gyp 12
 // pipes the Electron headers into tar.extract(), which tar 8 no longer returns
-// a stream for, so a fresh `npm ci` on Linux fails unless node-gyp keeps the
-// major it asks for. A machine with the headers cached never notices.
+// a stream for, so a fresh `npm ci` on Linux fails unless node-gyp gets the
+// major it asks for: 13.2.0 is the first release that asks for tar 8, and
+// @electron/rebuild still asks for node-gyp 12, hence the node-gyp override.
+// A machine with the headers cached never notices.
 for (const lockfile of LOCKFILES) {
   const packages = JSON.parse(fs.readFileSync(path.join(ROOT, lockfile), "utf8")).packages || {};
   for (const [location, entry] of Object.entries(packages)) {

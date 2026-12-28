@@ -12,6 +12,7 @@ import { createBranch } from "./git-branches";
 import { readGitText } from "./git-exec";
 import { createGitHubCliAdapter } from "./github-cli";
 import { publishGitHubWorktree, parsePublishInput } from "./github-publish";
+import { prepareDraftDiff } from "./git-prompt-diff";
 import { runGitDraft } from "./git-draft";
 import { loadSettings } from "./storage";
 
@@ -111,22 +112,15 @@ function parseDraftJson(raw: string): {
   }
 }
 
-async function collectShareContext(cwd: string, base: string | null) {
+async function collectShareContext(cwd: string, base: string | null, status: GitStatus) {
+  const diff = await prepareDraftDiff(cwd, status, base);
   const [recentSubjects, statusShort, workingDiff, stagedDiff, branchDiff, branchLog] =
     await Promise.all([
       readGitText(cwd, ["log", `--max-count=${MAX_LOG_SUBJECTS}`, "--pretty=format:%s"]),
       readGitText(cwd, ["status", "--short"]),
-      readGitText(cwd, ["diff", "--no-color", "--no-ext-diff", "--unified=3"]),
-      readGitText(cwd, ["diff", "--cached", "--no-color", "--no-ext-diff", "--unified=3"]),
-      base
-        ? readGitText(cwd, [
-            "diff",
-            "--no-color",
-            "--no-ext-diff",
-            "--unified=3",
-            `origin/${base}...HEAD`,
-          ])
-        : Promise.resolve(""),
+      diff.unstaged(),
+      diff.staged(),
+      diff.branch(),
       base
         ? readGitText(cwd, ["log", "--pretty=format:%s%n%b", `origin/${base}..HEAD`])
         : Promise.resolve(""),
@@ -150,7 +144,7 @@ export async function draftGitHubShare(cwd: string): Promise<GitHubShareDraft> {
     // GitHub being unreachable must not block drafting: the diff still exists.
   }
 
-  const context = await collectShareContext(cwd, base);
+  const context = await collectShareContext(cwd, base, status);
   const fallback = fallbackDraft(status, context.recentSubjects);
 
   const prompt = truncate(

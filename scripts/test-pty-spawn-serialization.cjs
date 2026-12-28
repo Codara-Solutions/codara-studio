@@ -242,7 +242,7 @@ function stubPlugin() {
       }
     `,
     "./hook-rpc": "export function getHookRpcEnvSafe() { return null; }",
-    "./codara-home": "export function codaraHome() { return '/tmp/codara-pty-test'; }",
+    "./codara-home": "export function codaraHome() { return '/tmp/codara-pty-test'; } export const defaultCodaraHome = codaraHome;",
     "./orchestration/native-codex-profile-runtime": `
       export function resolveNewNativeCodexProfile() {
         return Promise.resolve(globalThis.__codaraPtySpawnHarness.resolveProfile());

@@ -645,7 +645,7 @@ depend on them.
 ## 5. Run, test, debug
 
 ```sh
-npm install        # Node 22+, a C++ toolchain, Python 3.8+ (see CONTRIBUTING.md)
+npm install        # Node 22.22.2+ or 24.15+, a C++ toolchain, Python 3.8+ (see CONTRIBUTING.md)
 npm run dev        # the app with hot reload (electron-vite dev)
 npm run typecheck  # node, web, e2e and pi-cora projects
 npm test           # every unit suite; npm test -- <regex> for some
@@ -670,17 +670,18 @@ Debugging:
 - **Renderer**: open DevTools from the View menu. The app keeps Electron's
   default menu, which has Toggle Developer Tools. On Windows and Linux,
   press Alt to show the menu bar.
-- **A separate dev instance.** A dev build reads and writes the same
-  `~/.codarastudio` as your installed app. To keep them apart, start it
-  with its own home, as `docs/harness-lab/README.md` describes:
-  `CODARA_HOME_DIR`, `SPARK_HOME_DIR` and `SPARK_USER_DATA_DIR` pointing at
-  one directory outside the repository, plus `SPARK_ALLOW_MULTI=1` to lift
-  the single-instance lock. When `npm run dev` stops, the app it started
+- **The dev data folder.** `npm run dev` uses `~/.codarastudio-dev`, not the
+  `~/.codarastudio` of your installed app (`scripts/dev-home.cjs`); for the
+  real one, `npm run dev -- --real-data`. The paths under `~/.codarastudio`
+  on this page are then under the dev folder, and `cora` commands need
+  `CODARA_HOME_DIR=~/.codarastudio-dev` to reach the dev app. For another
+  folder, set `CODARA_HOME_DIR` to one outside any Git repository.
+  When `npm run dev` stops, the app it started
   quits too (it watches the electron-vite process), and a new launch
   replaces an instance whose window cannot load instead of quitting, so a
   dead dev instance never keeps the next one from starting. On its first
-  start a build also removes what earlier builds wrote into the CLIs' own
-  configs, with a backup; see
+  start on the real data a build also removes what earlier builds wrote into
+  the CLIs' own configs, with a backup; see
   [on-your-machine.md](./on-your-machine.md).
 - **Talk to the running app.** `node cli/cora.cjs rpc <method> [params-json]`
   calls any agent-socket method. The `app.*` methods (`app.screenshot`,

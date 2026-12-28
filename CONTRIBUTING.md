@@ -4,17 +4,35 @@ Thanks for wanting to make Codara Studio better. This page gets you from a
 fresh clone to a merged pull request. The rules here apply to people and AI
 coding agents alike. Agents also follow [AGENTS.md](./AGENTS.md).
 
+**Who is behind it.** Codara, a small company, maintains Studio;
+[@Ed3scombe3s](https://github.com/Ed3scombe3s) and
+[@Jorgeherrero10](https://github.com/Jorgeherrero10) review the pull requests.
+There is no fixed reply time: if you have heard nothing after a week, leave a
+comment to remind us.
+
+**Where help is most welcome.** Issues labelled
+[good first issue](https://github.com/Codara-Solutions/codara-studio/labels/good%20first%20issue)
+are small and clear. Bug reports and fixes from Windows are valuable too,
+because CI does not test it.
+
+**For anything big, open an issue first**, so we can agree on the approach
+before you spend time on it. Small fixes can go straight to a pull request.
+
 ## 1. Set up
 
 You need:
 
-- **Node 22 or newer.** `.nvmrc` pins the version CI uses.
+- **Node 22.22.2 or newer** (on Node 24, 24.15 or newer; Node 23 and 25 are not
+  supported). `node-gyp` needs it to build the native modules. `.nvmrc` pins the
+  version CI uses.
 - **A C++ toolchain.** `npm install` builds the native modules
   (`node-pty`, `sodium-native`) for Electron.
 - **Python 3.8 or newer.** The Claude Code hook script needs it.
-- **gitleaks.** The pre-commit hook refuses to commit without it:
-  `brew install gitleaks`, `winget install Gitleaks.Gitleaks`, or a binary
-  from [its releases](https://github.com/gitleaks/gitleaks/releases) on Linux.
+- **gitleaks** (optional). With it, the pre-commit hook stops a secret before
+  it leaves your computer: `brew install gitleaks`,
+  `winget install Gitleaks.Gitleaks`, or a binary from
+  [its releases](https://github.com/gitleaks/gitleaks/releases) on Linux.
+  Without it you can still commit; GitHub scans every pull request.
 
 Then:
 
@@ -31,12 +49,13 @@ Xvfb (`ci-linux.yml`: build, every unit suite and an e2e smoke set).
 same events. The app also packages for Windows (`npm run package:win`), but CI
 does not test it.
 
-**Your real data.** A dev build uses the same `~/.codarastudio` as an
-installed Codara Studio. It also writes the same hooks and MCP entries into
-the Claude Code, Codex and Grok config files
-([on-your-machine.md](./docs/on-your-machine.md) lists them). To keep a dev
-instance apart, give it its own home: see "A separate dev instance" in the
-[codebase tour](./docs/codebase-tour.md#5-run-test-debug).
+**Your real data is safe.** `npm run dev` keeps its settings, workspaces and
+logins in `~/.codarastudio-dev`, so it starts empty and runs next to an
+installed Codara Studio without touching its data. Delete that folder to start
+fresh. To run a dev build on your real `~/.codarastudio`, use
+`npm run dev -- --real-data`, or put `CODARA_DEV_REAL_DATA=1` in `.env.local`
+to make that the default for your checkout. Only one Studio can use a data
+folder at a time.
 
 **Try another version.** `npm run dev -- --switch` lists the other checkouts
 of the repository and starts the one you pick as a second Studio, next to the
@@ -121,7 +140,7 @@ normal change.
 ### Secrets
 
 gitleaks scans twice, with the same `.gitleaks.toml`: the pre-commit hook
-scans what you stage, and the `Gitleaks` workflow scans every commit a pull
+scans what you stage if gitleaks is installed, and the `Gitleaks` workflow scans every commit a pull
 request adds. Tests often need values that look like real keys. Make them
 obviously fake so neither scan stops you:
 
@@ -151,10 +170,10 @@ allowlist its own finding anyway.
   starts them. A newer push cancels the older run. `Gitleaks` and
   `PR hygiene` run on drafts too.
 - Keep it small. `PR hygiene` (`scripts/check-pr-hygiene.cjs`) counts the
-  added and deleted lines, leaving out lockfiles and `docs/`: above 800 it
-  warns, above 2,000 it fails unless the pull request has the `large-pr`
-  label. Split big work behind a flag instead where you can.
-- Branch from the branch you merge into. `PR hygiene` also fails when your
+  added and deleted lines, leaving out lockfiles and `docs/`, and warns above
+  800. Above 2,000 a comment also suggests splitting it. Size never blocks a
+  merge. Split big work behind a flag where you can.
+- Branch from the branch you merge into. `PR hygiene` fails when your
   branch carries pull requests that are already merged (squash commits
   ending in `(#123)`), and prints the `git rebase --onto` that removes them.
 - A maintainer must approve the pull request before it merges.

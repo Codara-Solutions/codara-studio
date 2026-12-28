@@ -48,7 +48,7 @@ import { writeFileAtomic } from "./fs-atomic";
 import { resolveCodexHomePaths } from "./orchestration/codex-home";
 import { claudeConfigDir, claudeUserConfigFile } from "./orchestration/claude-paths";
 import { defaultPersonalGrokHomeDir } from "./orchestration/grok-cli-account-profiles";
-import { codaraHome } from "./codara-home";
+import { codaraHome, defaultCodaraHome } from "./codara-home";
 import { runsFromAppImage, type AppImageLaunchProbe } from "./appimage-launch";
 import { isTransientPath } from "./hook-installer";
 import { isInsideTemporaryRoot } from "./temporary-roots";
@@ -349,6 +349,9 @@ export interface CleanupGateProbe extends AppImageLaunchProbe {
 // counts as installed there. Otherwise the hooks, Codex notify program and
 // MCP entries an older build wrote keep firing outside Codara with nothing
 // left to remove them.
+//
+// A dev build on a home of its own (`npm run dev`, scripts/dev-home.cjs) never
+// cleans up: an older installed Studio may still rely on those entries.
 export async function globalCleanupBlockedReason(
   probe: CleanupGateProbe = {
     packaged: app.isPackaged,
@@ -358,6 +361,9 @@ export async function globalCleanupBlockedReason(
   },
 ): Promise<string | null> {
   const blocked = await (probe.installBlockedReason ?? globalInstallBlockedReason)();
+  if (!blocked && !probe.packaged && codaraHome() !== defaultCodaraHome()) {
+    return "This development build runs on its own data folder.";
+  }
   if (!blocked || isSandboxedHome() || !probe.packaged || !runsFromAppImage(probe)) return blocked;
   return (await isTransientPath(probe.appImage!.trim())) ? blocked : null;
 }

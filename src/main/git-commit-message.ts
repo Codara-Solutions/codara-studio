@@ -1,6 +1,7 @@
 import { gitChangeCount, type GitCommitMessageResult, type GitFileChange, type GitStatus } from "@shared/types";
-import { computeGitStatus, readUntrackedAsDiff } from "./git-ops";
+import { computeGitStatus } from "./git-ops";
 import { readGitText } from "./git-exec";
+import { prepareDraftDiff } from "./git-prompt-diff";
 import { runGitDraft } from "./git-draft";
 import { loadSettings } from "./storage";
 
@@ -13,7 +14,6 @@ import { loadSettings } from "./storage";
 // by its smallest file because the rest was truncated away).
 const MAX_PROMPT_CHARS = 60_000;
 const MAX_DIFF_CHARS = 24_000;
-const MAX_UNTRACKED_FILES = 10;
 
 type Scope = "staged" | "all";
 
@@ -43,28 +43,6 @@ function formatChangeList(files: GitFileChange[]): string {
       return `${file.status}: ${path}`;
     })
     .join("\n");
-}
-
-async function collectUntrackedDiff(cwd: string, status: GitStatus): Promise<string> {
-  const untracked = status.unstaged.filter((file) => file.untracked);
-  if (untracked.length === 0) return "";
-  const chunks: string[] = [];
-  for (const file of untracked.slice(0, MAX_UNTRACKED_FILES)) {
-    const diff = await readUntrackedAsDiff(cwd, file.path);
-    if (diff.binary) {
-      chunks.push(`diff --git a/${file.path} b/${file.path}\nBinary file`);
-    } else if (diff.error) {
-      chunks.push(`diff --git a/${file.path} b/${file.path}\n[error: ${diff.error}]`);
-    } else {
-      chunks.push(
-        `diff --git a/${file.path} b/${file.path}\n${diff.lines.map((line) => line.text).join("\n")}`,
-      );
-    }
-  }
-  if (untracked.length > MAX_UNTRACKED_FILES) {
-    chunks.push(`[${untracked.length - MAX_UNTRACKED_FILES} more untracked files omitted]`);
-  }
-  return chunks.join("\n\n");
 }
 
 // A label models sometimes prepend to the answer ("Here is the commit
@@ -315,13 +293,12 @@ export async function generateCommitMessage(cwd: string): Promise<GitCommitMessa
 
     const settings = await loadSettings();
 
+    const diff = await prepareDraftDiff(cwd, status);
     const [statusShort, stagedDiff, unstagedDiff, untrackedDiff] = await Promise.all([
       readGitText(cwd, ["status", "--short"]),
-      readGitText(cwd, ["diff", "--cached", "--no-color", "--no-ext-diff", "--unified=3"]),
-      scope === "all"
-        ? readGitText(cwd, ["diff", "--no-color", "--no-ext-diff", "--unified=3"])
-        : Promise.resolve(""),
-      scope === "all" ? collectUntrackedDiff(cwd, status) : Promise.resolve(""),
+      diff.staged(),
+      scope === "all" ? diff.unstaged() : "",
+      scope === "all" ? diff.preview() : "",
     ]);
 
     const prompt = buildPrompt({

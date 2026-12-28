@@ -48,9 +48,10 @@ export async function isSecretFileOnDisk(file: unknown): Promise<boolean> {
   try {
     await fsp.lstat(file);
   } catch (error) {
-    // Nothing on disk yet (a new file): only its name can be a secret.
-    // Anything else (no permission, a broken folder) counts as a secret.
-    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+    // Nothing on disk (a new file, or its folder is now a file): only its name
+    // can be a secret. Anything else (no permission) counts as a secret.
+    const code = (error as NodeJS.ErrnoException).code;
+    return code !== "ENOENT" && code !== "ENOTDIR";
   }
   try {
     let current = file;
