@@ -170,21 +170,25 @@ const ADDRESS_LABEL_RE = /^\s*(?:https?:\/\/|www\.|[\w-]+(?:\.[\w-]+)+(?:[/:]|\s
  * opened row the links). A link's own words stay, unless they are an address.
  */
 export function catchUpResultText(line: string): string {
+  return catchUpFirstSentence(catchUpResultWords(line));
+}
+
+/** The same words, every sentence of them. */
+export function catchUpResultWords(line: string): string {
   const text = line
     .replace(BRACKETED_RE, "")
     .replace(MD_LINK_RE, (_whole, label: string) => (ADDRESS_LABEL_RE.test(label) ? "" : label))
     .replace(ADDRESS_RE, "");
-  const plain = catchUpPlainText(text)
-    .replace(/\*\*|__|`/g, "")
-    // What pointed at an address that went: "see", "at", "in" before a stop.
-    .replace(/\s+(?:see|at|via|here|in|on|from)\s*:?\s*(?=[.,;:!?)]|$)/gi, "")
+  const plain = catchUpPlainText(text).replace(/\*\*|__|`/g, "");
+  // What pointed at an address that went: "see", "at", "in" before a stop.
+  return (text === line ? plain : plain
+    .replace(/\s+(?:see|at|via|here|in|on|from)\s*:?\s*(?=[.,;:!?)]|$)/gi, ""))
     .replace(/\(\s*\)|\[\s*\]/g, "")
     .replace(/\s+([.,;:!?)])/g, "$1")
     .replace(/([,;:])(?=[.,;:!?])/g, "")
     .replace(/\s+/g, " ")
     .replace(/^[\s,;:]+|[\s,;:]+$/g, "")
     .trim();
-  return catchUpFirstSentence(plain);
 }
 
 const ABBREVIATIONS = new Set(["e.g", "eg", "i.e", "ie", "vs", "etc", "approx", "cf", "incl", "ca"]);

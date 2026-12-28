@@ -1537,7 +1537,7 @@ test("a running Codex turn updates its brief before completion, even with multip
   await store.refreshVisible("ws", "p");
   assert.equal(changes, initial + 1);
   assert.deepEqual(brief().map((entry) => entry.text), [
-    "Check the plan.", "I found a stale link.", "Also check the dates.", "Check the plan.", "Fixed the dates.",
+    "Check the plan.", "I found a stale link.", "Also check the dates.", "Check the plan.", "Fixed the dates. More details.",
   ]);
   assert.equal(brief().at(-1).checks, "12 checks passed.");
   assert.equal(store.list()[0].asked.length, 1, "interim messages are not final exchanges");

@@ -1278,7 +1278,7 @@ test("Chat keeps its draft across view switches and shares the session transcrip
     await composer.fill("Check the empty state.");
     await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled();
     await composer.press("Enter");
-    await expect(brief).toContainText("Check the empty state.");
+    await expect(panel).toContainText("Check the empty state.");
     await mode.getByRole("button", { name: "Terminal", exact: true }).click();
     await letGo(page);
     // Let the submit read finish, then feed progress with no Stop event,
