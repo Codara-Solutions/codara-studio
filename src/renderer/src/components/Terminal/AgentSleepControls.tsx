@@ -164,7 +164,7 @@ export function SleepNowAnnouncer({ message }: { message: string | null }) {
  * click. Screen readers hear it from SleepNowAnnouncer, so this copy is
  * hidden from them.
  */
-export function SleepNowNotice({ message, above, onDismiss }: { message: string; above?: boolean; onDismiss: () => void }) {
+export function SleepNowNotice({ message, onDismiss }: { message: string; onDismiss: () => void }) {
   return (
     <div
       className="spark-fade-in"
@@ -178,7 +178,7 @@ export function SleepNowNotice({ message, above, onDismiss }: { message: string;
       }}
       style={{
         position: "absolute",
-        ...(above ? { bottom: "calc(100% + 52px)" } : { top: "calc(100% + 4px)" }),
+        top: "calc(100% + 4px)",
         right: 0,
         maxWidth: "min(360px, 100%)",
         pointerEvents: "auto",

@@ -12,6 +12,7 @@ import {
   useTerminalSession,
   type SparkOpenInput,
 } from "./useTerminalSession";
+import type { ChatSettings } from "@shared/chat-engine";
 import type { TerminalAgentSession, TerminalLeafHibernation } from "../../tabs/types";
 import type { AgentPermission } from "../../workers/launch-commands";
 import { TerminalLinkMenu, type TerminalLinkMenuRequest } from "./TerminalLinkMenu";
@@ -115,6 +116,9 @@ interface Props {
   // Enter or a printable key in the sleeping pane.
   onResumeRequest?: () => void;
   onWakeFailed?: (message: string) => void;
+  // The session moves here from Chat; see useTerminalSession.
+  fromChat?: ChatSettings | null;
+  onFromChatFailed?: (message: string) => void;
 }
 
 // Far enough past any display edge that no part of the pane intersects the
@@ -165,6 +169,8 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
       onAsleep,
       onResumeRequest,
       onWakeFailed,
+      fromChat,
+      onFromChatFailed,
     },
     ref,
   ) {
@@ -215,6 +221,8 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
       onAsleep,
       onResumeRequest,
       onWakeFailed,
+      fromChat,
+      onFromChatFailed,
     });
 
     // A pane that leaves the screen takes its link menu with it.

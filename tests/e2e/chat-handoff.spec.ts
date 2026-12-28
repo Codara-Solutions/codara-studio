@@ -366,3 +366,161 @@ test("a past session found by search opens in Chat, not in a terminal", async ()
     await finish(app, f);
   }
 });
+
+const shot = async (page: Page, name: string) => {
+  if (process.env.CODARA_E2E_SHOTS) await page.screenshot({ path: join(process.env.CODARA_E2E_SHOTS, `${name}.png`) });
+};
+
+test("the chat's pane menu opens on screen above its button and its items work", async () => {
+  test.setTimeout(120_000);
+  const f = await prepare();
+  const { app, page } = await start(f, true, {});
+  const more = page.locator(`${PANE} .ce-strip [aria-label="More pane actions"]`);
+  const menu = page.getByRole("menu", { name: "More pane actions" });
+  const item = (name: string) => menu.locator('[role^="menuitem"]').filter({ hasText: name });
+  const onScreen = async () => {
+    await expect(menu).toBeVisible();
+    const seen = await menu.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const button = document.querySelector('[data-terminal-pane-id="p1"] .ce-strip [aria-label="More pane actions"]')!.getBoundingClientRect();
+      const pane = document.querySelector('[data-terminal-pane-id="p1"]')!.getBoundingClientRect();
+      return {
+        inside: box.top >= 0 && box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
+        above: box.bottom <= button.top,
+        buttonInPane: button.width >= 20 && button.right <= pane.right && button.left >= pane.left,
+        // Nothing clips or covers a row.
+        reachable: Array.from(node.querySelectorAll('[role^="menuitem"]')).every((row) => {
+          const at = row.getBoundingClientRect();
+          return row.contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2));
+        }),
+      };
+    });
+    expect(seen).toEqual({ inside: true, above: true, buttonInPane: true, reachable: true });
+  };
+  try {
+    await expect(page.locator(`${PANE} .ce-root`)).toHaveAttribute("data-chat-state", "idle", { timeout: 30_000 });
+    await more.click();
+    await onScreen();
+    await shot(page, "menu-full-window");
+    // One pane fills the tab, so there is nothing to zoom.
+    await expect(menu.locator('[role^="menuitem"]')).toHaveText(["Add pane…", "Split right", "Split down", "Keep running", "Close pane"]);
+    await item("Keep running").click();
+    await expect(menu).toHaveCount(0);
+    await expect.poll(async () => (await leaf(page))?.keepAwake).toBe(true);
+    await more.click();
+    await expect(item("Keep running")).toHaveAttribute("aria-checked", "true");
+    await page.mouse.click(5, 5);
+    await expect(menu).toHaveCount(0);
+
+    // By keyboard, down to the picker that Add pane opens.
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await expect(item("Add pane")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(more).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(item("Add pane")).toBeFocused();
+    await page.keyboard.press("Enter");
+    const add = page.getByRole("menu", { name: "Add terminal pane" });
+    await expect(add).toBeVisible();
+    await expect(add.getByRole("menuitem", { name: "Agent" })).toBeFocused();
+    await shot(page, "menu-add-pane");
+    expect(await add.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      return box.top >= 0 && box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+    })).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(add).toHaveCount(0);
+    await expect(more).toBeFocused();
+
+    // A narrow pane, then a short one too.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(960, 620));
+    await page.keyboard.press("Enter");
+    await expect(item("Add pane")).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(item("Split right")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await leaf(page))?.kind).toBe("split");
+    await more.click();
+    await onScreen();
+    await shot(page, "menu-narrow-pane");
+    await item("Zoom pane").click();
+    await more.click();
+    await onScreen();
+    await item("Restore pane").click();
+    await more.click();
+    await item("Split down").click();
+    await expect(page.locator("[data-terminal-pane-id]")).toHaveCount(3);
+    await more.click();
+    await onScreen();
+    await shot(page, "menu-short-pane");
+    await item("Close pane").click();
+    await expect(page.locator(PANE)).toHaveCount(0);
+    await expect.poll(async () => (await engine(app)).running).toBe(0);
+  } finally {
+    await finish(app, f);
+  }
+});
+
+test("a switch the user starts never shows the pane asleep, empty or half open", async () => {
+  test.setTimeout(120_000);
+  const f = await prepare();
+  const { app, page } = await start(f, true, { settings: { model: "opus", effort: "low" } });
+  const recorded = () => page.evaluate(() => (window as unknown as { __seen: string[] }).__seen);
+  try {
+    await expect(page.locator(`${PANE} .ce-root`)).toHaveAttribute("data-chat-state", "idle", { timeout: 30_000 });
+    // Every change of the pane and every frame, not a sample a flash could slip through.
+    await page.evaluate((selector) => {
+      const seen: string[] = [];
+      (window as unknown as { __seen: string[] }).__seen = seen;
+      const note = (what: string) => { if (seen.at(-1) !== what) seen.push(what); };
+      const look = () => {
+        const pane = document.querySelector(selector);
+        if (!pane) return note("no pane");
+        if (pane.querySelector('[data-testid^="pane-sleeping"], [data-testid="pane-resume"]')) note("asleep");
+        const bar = pane.querySelector('[data-testid="chat-switch"]');
+        if (bar) note(`bar: ${bar.textContent}`);
+        const cover = pane.querySelector('[data-testid="chat-switch-cover"]');
+        const chat = pane.querySelector(".engine-chat-pane");
+        if (chat && !cover && !pane.querySelector(".ce-root")) note("empty chat");
+        if (chat && !cover && /Starting Claude/.test(chat.textContent ?? "")) note("starting chat");
+      };
+      new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+      const frame = () => { look(); requestAnimationFrame(frame); };
+      frame();
+    }, PANE);
+
+    await page.locator(`${PANE} .ce-strip [aria-label="Open in Terminal"]`).click();
+    const cover = page.locator(`${PANE} [data-testid="chat-switch-cover"]`);
+    await expect(cover).toBeVisible();
+    await shot(page, "switch-to-terminal");
+    const [moved] = await launches(f, 1);
+    expect(moved.args.join(" ")).toContain(`--resume ${SESSION_ID} --model opus --effort low`);
+    await expect(bar(page)).toHaveCount(0, { timeout: 20_000 });
+    await expect(cover).toHaveCount(0);
+    await expect(page.locator(`${PANE} .xterm`)).toBeVisible();
+    await shot(page, "switched-to-terminal");
+    expect(await recorded()).toEqual(["bar: Opening Claude in Terminal…"]);
+    const log = await readFile(join(f.home, "logs", "main.log"), "utf8");
+    expect(log).toContain("pane=p1 opens from Chat (claude)");
+    expect(log).not.toMatch(/restored asleep|waking from sleep/);
+
+    await page.evaluate(() => { (window as unknown as { __seen: string[] }).__seen.length = 0; });
+    await expect(page.locator(`${PANE} [title="Open in Chat"]`)).toBeAttached({ timeout: 30_000 });
+    await expect(async () => {
+      // Main may still need a moment of evidence about the CLI; that question is not this test's.
+      if (await choice(page, "retry").count()) {
+        await choice(page, "retry").click();
+        await page.evaluate(() => { (window as unknown as { __seen: string[] }).__seen.length = 0; });
+      } else if (await bar(page).count() === 0 && (await engine(app)).running === 0) await press(page, "Open in Chat");
+      expect((await engine(app)).running).toBe(1);
+    }).toPass({ timeout: 45_000 });
+    await expect(bar(page)).toHaveCount(0);
+    await expect(page.locator(`${PANE} .ce-root`)).toHaveAttribute("data-chat-state", "idle");
+    await shot(page, "switched-to-chat");
+    expect(await recorded()).toEqual(["bar: Opening Claude in Chat…"]);
+  } finally {
+    await finish(app, f);
+  }
+});

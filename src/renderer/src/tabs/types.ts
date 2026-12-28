@@ -85,8 +85,6 @@ export interface TerminalLeafHibernation {
   resumeRequested?: boolean;
   // The last resume failed; the card shows why and offers it again.
   wakeError?: string | null;
-  // The session comes from Chat: its first start takes Chat's model and effort.
-  fromChat?: ChatSettings;
 }
 
 // A session open in Chat through the chat engine (src/main/chat-engine), not
