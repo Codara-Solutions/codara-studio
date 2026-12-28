@@ -195,7 +195,6 @@ const SHORTCUT_KEYWORDS: Partial<Record<CommandId, string>> = {
   "workspace.selectByIndex": "number digit switch shift",
   "workspace.back": "previous history navigate",
   "workspace.forward": "next history navigate",
-  "review.open": "review notes diff comments agent",
   "worktrees.cleanup": "prune remove delete disk space merged stale",
   "terminal.copyContext": "copy output agent context",
 };

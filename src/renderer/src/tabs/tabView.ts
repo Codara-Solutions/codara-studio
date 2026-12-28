@@ -80,7 +80,7 @@ export function useTabViewMemory<V extends ScopedTabView>({
         const saved = viewRef.current?.scope === current ? viewRef.current : undefined;
         const held = pending.current?.scope === current ? pending.current.patch : undefined;
         // A plain spread: this runs on every scroll event, and mergeTabView
-        // compares whole records (a review tab holds up to 2000 folded paths).
+        // compares whole records.
         return held ? ({ ...saved, ...held, scope: current } as V) : saved;
       },
       hold,
@@ -114,23 +114,16 @@ export interface ScrollTabView extends ScopedTabView {
   scroll?: Partial<Record<EditorViewSurface, EditorViewScroll>>;
 }
 
-/** Folded files kept for a review, at most. */
-export const MAX_COLLAPSED_FILES = 2000;
-
 // A diff tab comes back from the saved layout, which anyone can edit: only a
 // well-formed record is kept, field by field.
-export function sanitizeDiffTabView(value: unknown): { scope: string; scroll?: { preview: EditorViewScroll }; collapsed?: string[] } | undefined {
+export function sanitizeDiffTabView(value: unknown): { scope: string; scroll?: { preview: EditorViewScroll } } | undefined {
   if (!value || typeof value !== "object") return undefined;
   const raw = value as Record<string, unknown>;
   if (typeof raw.scope !== "string" || !raw.scope) return undefined;
   const preview = sanitizeScroll((raw.scroll as Record<string, unknown> | undefined)?.preview);
-  const collapsed = Array.isArray(raw.collapsed)
-    ? raw.collapsed.filter((path): path is string => typeof path === "string").slice(0, MAX_COLLAPSED_FILES)
-    : [];
   return {
     scope: raw.scope,
     ...(preview ? { scroll: { preview } } : {}),
-    ...(collapsed.length ? { collapsed } : {}),
   };
 }
 

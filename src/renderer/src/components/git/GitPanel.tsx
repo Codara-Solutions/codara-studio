@@ -17,7 +17,6 @@ import type { GitHubWorkQueueItem } from "@shared/github";
 import type { WorktreeRailCleanupResult, WorktreeRailExternal } from "@shared/worktree-cleanup";
 import type { RailCleanUpAnswer } from "../rail/RailCleanUp";
 import SectionHeader, { type SectionHeaderDragProps } from "../../panels/SectionHeader";
-import { ReviewNotesIcon } from "../review/ReviewNotesIcon";
 import ChangeList from "./ChangeList";
 import ChangeSection from "./ChangeSection";
 import UntrackedNotListed from "./UntrackedNotListed";
@@ -779,15 +778,6 @@ export default function GitPanel({
         }
         actions={
           <>
-            {status?.isRepo ? (
-              <IconButton
-                title="Review all changes and leave notes for an agent"
-                onClick={() => window.dispatchEvent(new CustomEvent("spark:open-review"))}
-                size={22}
-              >
-                <ReviewNotesIcon />
-              </IconButton>
-            ) : null}
             <IconButton
               title="Refresh"
               onClick={handleRefresh}

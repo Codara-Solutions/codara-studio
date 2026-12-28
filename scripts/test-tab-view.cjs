@@ -44,14 +44,14 @@ async function test(name, fn) {
   const scroll = { top: 400, left: 0, height: 3000, width: 800 };
 
   await test("a save starts a record for its scope and merges into it after", () => {
-    const first = view.mergeTabView(undefined, "/repo", { collapsed: ["a.ts"] });
-    assert.deepEqual(first, { scope: "/repo", collapsed: ["a.ts"] });
+    const first = view.mergeTabView(undefined, "/repo", { search: "a" });
+    assert.deepEqual(first, { scope: "/repo", search: "a" });
     const second = view.mergeTabView(first, "/repo", { scroll: { preview: scroll } });
-    assert.deepEqual(second, { scope: "/repo", collapsed: ["a.ts"], scroll: { preview: scroll } });
+    assert.deepEqual(second, { scope: "/repo", search: "a", scroll: { preview: scroll } });
   });
 
-  await test("a save for another scope starts over, so one repository's folds never reach another", () => {
-    const record = { scope: "/repo-a", collapsed: ["a.ts"], scroll: { preview: scroll } };
+  await test("a save for another scope starts over, so one repository's scroll never reaches another", () => {
+    const record = { scope: "/repo-a", scroll: { preview: scroll } };
     assert.deepEqual(view.mergeTabView(record, "/repo-b", { search: "x" }), { scope: "/repo-b", search: "x" });
   });
 
@@ -68,32 +68,26 @@ async function test(name, fn) {
     assert.notEqual(view.mergeTabView(record, "usage", { windowDays: 30 }), record);
   });
 
-  await test("a diff tab's saved record keeps its scope, scroll and folds", () => {
-    const raw = { scope: "/repo", scroll: { preview: scroll }, collapsed: ["a.ts", "b.ts"] };
+  await test("a diff tab's saved record keeps its scope and scroll", () => {
+    const raw = { scope: "/repo", scroll: { preview: scroll } };
     assert.deepEqual(view.sanitizeDiffTabView(raw), raw);
   });
 
   await test("a diff tab's saved record drops what is not well formed", () => {
     assert.equal(view.sanitizeDiffTabView(undefined), undefined);
     assert.equal(view.sanitizeDiffTabView("x"), undefined);
-    assert.equal(view.sanitizeDiffTabView({ collapsed: ["a.ts"] }), undefined, "no scope, nothing kept");
+    assert.equal(view.sanitizeDiffTabView({ scroll: { preview: scroll } }), undefined, "no scope, nothing kept");
     assert.equal(view.sanitizeDiffTabView({ scope: "" }), undefined);
     assert.deepEqual(
-      view.sanitizeDiffTabView({ scope: "/repo", scroll: { preview: { top: "far" } }, collapsed: ["a.ts", 4, null], extra: 1 }),
-      { scope: "/repo", collapsed: ["a.ts"] },
+      view.sanitizeDiffTabView({ scope: "/repo", scroll: { preview: { top: "far" } }, collapsed: ["a.ts"] }),
+      { scope: "/repo" },
     );
-    assert.deepEqual(view.sanitizeDiffTabView({ scope: "/repo", collapsed: "a.ts" }), { scope: "/repo" });
-  });
-
-  await test("a diff tab's saved folds are capped", () => {
-    const many = Array.from({ length: view.MAX_COLLAPSED_FILES + 50 }, (_, i) => `f${i}.ts`);
-    assert.equal(view.sanitizeDiffTabView({ scope: "/repo", collapsed: many }).collapsed.length, view.MAX_COLLAPSED_FILES);
   });
 
   await test("a saved layout keeps no Usage view", () => {
     const tabs = [
       { id: "u", kind: "usage", view: { scope: "usage", windowDays: 30 } },
-      { id: "d", kind: "diff", view: { scope: "/repo", collapsed: ["a.ts"] } },
+      { id: "d", kind: "diff", view: { scope: "/repo", scroll: { preview: scroll } } },
       { id: "e", kind: "editor", view: { path: "/repo/a.ts" } },
     ];
     const saved = view.withoutRunOnlyTabViews(tabs);

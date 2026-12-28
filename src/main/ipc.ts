@@ -492,7 +492,8 @@ import { registerCaptureIpc } from "./browser/capture/ipc";
 import { registerPreviewTabsIpc } from "./browser/preview-tabs";
 import { registerChromeLinkIpc } from "./browser/chrome";
 import { registerPointIpc } from "./browser/point";
-import { registerReviewIpc, reviewBaseDeps } from "./review";
+import { laneBaseDeps } from "./lane-base";
+import { registerReviewIpc } from "./review";
 import { registerGitFixIpc } from "./git-fix-ipc";
 import { registerDiagnosticsIpc } from "./diagnostics";
 import { registerFeatureTipsIpc } from "./feature-tips";
@@ -2062,7 +2063,7 @@ export function registerIpc(): void {
     if (!Array.isArray(cwds)) return {};
     const wanted = cwds.filter((cwd): cwd is string => typeof cwd === "string" && cwd.length > 0 && cwd.length <= 16_384);
     const { readLaneChanges } = await import("./git-lanes");
-    return readLaneChanges(wanted, reviewBaseDeps);
+    return readLaneChanges(wanted, laneBaseDeps);
   });
 
   handle("git:laneCollisions", async (_e, cwds: unknown) => {

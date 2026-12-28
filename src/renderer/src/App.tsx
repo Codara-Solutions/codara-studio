@@ -254,6 +254,7 @@ import { isRunningStatus } from "./lib/run-status";
 import { leavesRunListUnchanged } from "@shared/live-events";
 import { isAppTearingDown, markAppTearingDown } from "./lib/app-lifecycle";
 import { requestEditorReveal } from "./components/editor-cm/reveal";
+import { OPEN_LANE_FILE_EVENT, type LaneFileOpen } from "./components/git/lanes/lane-file-open";
 import { workspaceRailSequence, worktreeSourceWorkspace } from "./components/jump/rail-order";
 import { useWorkspaceJump } from "./components/jump/useWorkspaceJump";
 import { nextTerminalStop, type TerminalSwitchScope } from "./components/jump/terminal-switch";
@@ -4043,7 +4044,6 @@ export default function App() {
   // always the working-tree (unstaged) diff — matching VS Code's entry point.
   const activeCwdRef = useRef<string | null>(gitCwd);
   activeCwdRef.current = gitCwd;
-  const pendingReviewWorkspaceRef = useRef<string | null>(null);
   // Chat file links ('spark:open-diff') share one diff tab (useTabs keeps it).
   const handleOpenDiffForPath = useCallback((absolutePath: string, fromChat = false) => {
     const cwd = activeCwdRef.current;
@@ -4062,6 +4062,19 @@ export default function App() {
     }
     tabsRef.current.openDiffTab(rel.replace(/\\/g, "/"), false, fromChat ? { fromChat: true } : undefined);
   }, []);
+
+  const pendingLaneFileRef = useRef<LaneFileOpen | null>(null);
+  const showLaneFile = useCallback((request: LaneFileOpen) => {
+    const trim = (path: string | null) => (path ?? "").replace(/[\\/]+$/, "");
+    // Diff tabs read the repository Source Control shows. With another one
+    // picked there, the file itself opens.
+    if (request.diff && trim(activeCwdRef.current) === trim(request.cwd)) {
+      tabsRef.current.openDiffTab(request.diff.path, request.diff.staged);
+      return;
+    }
+    openFileByPath(request.file);
+    if (request.line > 0) requestEditorReveal(request.file, { line: request.line });
+  }, [openFileByPath]);
 
   // Result cards use window events so the deeply nested chat renderer stays
   // reusable and does not need the entire tabs API threaded through it.
@@ -4082,39 +4095,38 @@ export default function App() {
       const path = (event as CustomEvent<{ path?: string }>).detail?.path;
       if (path) handleOpenDiffForPath(path, true);
     };
-    // The Source Control header and the Markdown preview's notes bar open the review tab.
-    const openReview = (event: Event) => {
-      const workspaceId = (event as CustomEvent<{ workspaceId?: string } | undefined>).detail?.workspaceId;
-      if (workspaceId && workspaceId !== tabsRef.current.tabsWorkspaceId) {
-        pendingReviewWorkspaceRef.current = workspaceId;
-        if (workspaceId !== activeIdRef.current) handleActivateWorkspace(workspaceId);
+    const openLane = (event: Event) => {
+      const request = (event as CustomEvent<LaneFileOpen>).detail;
+      if (request.workspaceId === tabsRef.current.tabsWorkspaceId) {
+        showLaneFile(request);
         return;
       }
-      tabsRef.current.openReviewTab();
+      pendingLaneFileRef.current = request;
+      if (request.workspaceId !== activeIdRef.current) handleActivateWorkspace(request.workspaceId);
     };
     window.addEventListener("spark:open-file", openFile);
     window.addEventListener("spark:open-diff", openDiff);
-    window.addEventListener("spark:open-review", openReview);
+    window.addEventListener(OPEN_LANE_FILE_EVENT, openLane);
     return () => {
       window.removeEventListener("spark:open-file", openFile);
       window.removeEventListener("spark:open-diff", openDiff);
-      window.removeEventListener("spark:open-review", openReview);
+      window.removeEventListener(OPEN_LANE_FILE_EVENT, openLane);
     };
-  }, [handleActivateWorkspace, handleOpenDiffForPath, openFileByPath]);
+  }, [handleActivateWorkspace, handleOpenDiffForPath, openFileByPath, showLaneFile]);
 
-  // A review asked for from another workspace's lane waits until that
-  // workspace's tabs are the ones on screen.
+  // A file opened from another workspace's lane waits until that workspace's
+  // tabs are the ones on screen.
   useEffect(() => {
-    const pending = pendingReviewWorkspaceRef.current;
+    const pending = pendingLaneFileRef.current;
     if (!pending) return;
-    if (pending !== activeId) {
-      pendingReviewWorkspaceRef.current = null;
+    if (pending.workspaceId !== activeId) {
+      pendingLaneFileRef.current = null;
       return;
     }
-    if (pending !== tabs.tabsWorkspaceId) return;
-    pendingReviewWorkspaceRef.current = null;
-    tabsRef.current.openReviewTab();
-  }, [activeId, tabs.tabsWorkspaceId]);
+    if (pending.workspaceId !== tabs.tabsWorkspaceId) return;
+    pendingLaneFileRef.current = null;
+    showLaneFile(pending);
+  }, [activeId, showLaneFile, tabs.tabsWorkspaceId]);
 
   // Which diff tab is focused — highlights its ChangeRow in the git panel.
   // Commit-scoped diff tabs have no working-tree row to highlight.
@@ -5611,7 +5623,6 @@ export default function App() {
       "feedback.open": () => window.dispatchEvent(new CustomEvent("spark:open-feedback")),
       "usage.open": () => tabs.openUsageTab(),
       "home.open": () => tabs.openHomeTab(),
-      "review.open": () => tabs.openReviewTab(),
       "worktrees.cleanup": () => openWorktreeCleanup(activeIdRef.current),
       "composer.focus": () => {
         const tab = tabs.activeTab;
@@ -7210,28 +7221,6 @@ const Workspace = React.memo(function Workspace({
   // per-workspace write-backs — deliberately out of scope here.
   const noopTerminalCb = useCallback(() => {}, []);
 
-  // The review tab opens a file's own diff (to stage single hunks there) and
-  // starts a new agent CLI on its notes in a terminal tab of its own.
-  const openDiffTabFromReview = tabs.openDiffTab;
-  const newTerminalTabFromReview = tabs.newTerminalTab;
-  const openReviewFileDiff = useCallback(
-    (path: string, staged: boolean) => {
-      openDiffTabFromReview(path, staged, { pin: true });
-    },
-    [openDiffTabFromReview],
-  );
-  const launchReviewAgent = useCallback(
-    (command: string, cwd: string) => {
-      const runtime = workerSessionsRuntime(command);
-      newTerminalTabFromReview(cwd, command, {
-        agentSession: null,
-        manualAgentRuntime: runtime ?? undefined,
-        color: workerTabBrandColor(runtime, command),
-      });
-    },
-    [newTerminalTabFromReview],
-  );
-
   // Keep the current workspace and one recently-used workspace mounted. Each
   // TerminalStack owns xterm buffers plus a DOM/WebGL renderer, so keeping every
   // visited workspace hidden made renderer RAM grow for the whole app session.
@@ -7636,8 +7625,6 @@ const Workspace = React.memo(function Workspace({
               onOpenFile={onSparkOpenFile}
               onChanged={onGitChanged}
               onCloseTab={handleTabClose}
-              onOpenFileDiff={openReviewFileDiff}
-              onLaunchAgent={launchReviewAgent}
               onViewChange={setTabView}
             />
           </Suspense>

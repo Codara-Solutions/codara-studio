@@ -2,9 +2,8 @@
 // its findings back once, through a one-time id only its own prompt holds, and
 // a review on a session Codara started ends when that session does, so a
 // reviewer that stopped without reporting says so instead of waiting for ever.
-// The window adds the notes (its store owns the whole list on disk) and
-// acknowledges them. No Electron import: scripts/test-agent-review.cjs drives
-// it with a fake clock.
+// Findings stay in memory only. No Electron import: scripts/test-agent-review.cjs
+// drives it with a fake clock.
 
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -14,7 +13,7 @@ import { join, sep } from "node:path";
 import { looksLikeSecretsFile, redactSecrets } from "@shared/git-fix";
 import {
   agentReviewBrief,
-  findingToNote,
+  clampQuote,
   parseAgentReviewFindings,
   type AgentReviewState,
 } from "@shared/agent-review";
@@ -32,6 +31,8 @@ export interface AgentReviewStartRequest {
   base: string | null;
   reviewer: string;
   runtime?: "claude" | "codex";
+  /** The pane of a reviewer that is already running. */
+  reviewerPaneId?: string;
 }
 
 export interface AgentReviewDeps {
@@ -51,9 +52,9 @@ interface Entry {
   timer: unknown;
 }
 
-// The lines a finding points at, so the note shows them. A link is not
+// The lines a finding points at, for the agent it is handed to. A link is not
 // followed, nothing outside the folder is read whatever the path says, and no
-// secret gets into a note, which is saved and sent on to other agents.
+// secret gets into a quote, which is sent on to other agents.
 export async function quoteLines(cwd: string, path: string, start: number, end: number): Promise<string> {
   if (start <= 0 || looksLikeSecretsFile(path)) return "";
   try {
@@ -73,13 +74,7 @@ export async function quoteLines(cwd: string, path: string, start: number, end: 
       const source = body.toString("utf8");
       // The lines asked for can sit inside a key whose marker they leave out.
       if (/-----BEGIN [A-Z ]*PRIVATE KEY/.test(source)) return "";
-      return redactSecrets(
-        source
-          .split("\n")
-          .slice(start - 1, end)
-          .map((line) => `+${line}`)
-          .join("\n"),
-      );
+      return clampQuote(redactSecrets(source.split("\n").slice(start - 1, end).join("\n")));
     } finally {
       await handle.close().catch(() => undefined);
     }
@@ -115,6 +110,7 @@ export class AgentReviews {
       reviewer: input.reviewer,
       status: "running",
       startedAt: this.now(),
+      ...(input.reviewerPaneId ? { reviewerPaneId: input.reviewerPaneId } : {}),
     };
     const entry: Entry = { state, cwd: input.cwd, sessionId: null, timer: null };
     this.entries.set(id, entry);
@@ -151,32 +147,23 @@ export class AgentReviews {
   async submit(id: string, rawFindings: unknown): Promise<{ accepted: boolean; count: number }> {
     const entry = this.entries.get(id);
     if (!entry || entry.state.status === "done") return { accepted: false, count: 0 };
-    // Claimed before the first await: a second call must not add the notes twice.
-    this.setState(entry, { status: "done", count: 0, detail: undefined }, false);
+    // Claimed before the first await: a second call must not add its findings too.
+    this.setState(entry, { status: "done", detail: undefined }, false);
     this.stopTimer(entry);
-    const findings = parseAgentReviewFindings(rawFindings);
-    const notes = await Promise.all(
-      findings.map(async (finding, index) =>
-        findingToNote(finding, {
-          id: `${id}-${index}`,
-          reviewer: entry.state.reviewer,
-          now: this.now(),
-          quote: await quoteLines(entry.cwd, finding.path, finding.line, finding.endLine),
-        }),
-      ),
+    const findings = await Promise.all(
+      parseAgentReviewFindings(rawFindings).map(async (finding) => {
+        const quote = await quoteLines(entry.cwd, finding.path, finding.line, finding.endLine);
+        return quote ? { ...finding, quote } : finding;
+      }),
     );
-    this.setState(entry, { status: "done", count: notes.length, notes });
-    return { accepted: true, count: notes.length };
-  }
-
-  /** The window saved these notes. Any others stay here for it to try again. */
-  acknowledge(id: string, savedIds: readonly string[]): void {
-    const entry = this.entries.get(id);
-    if (!entry?.state.notes) return;
-    const saved = new Set(savedIds);
-    const left = entry.state.notes.filter((note) => !saved.has(note.id));
-    const { notes: _held, ...rest } = entry.state;
-    entry.state = left.length > 0 ? { ...rest, notes: left } : rest;
+    // The lane shows a workspace's newest answer only.
+    for (const [other, { state }] of this.entries) {
+      if (other !== id && state.workspaceId === entry.state.workspaceId && state.status === "done" && state.startedAt <= entry.state.startedAt) {
+        this.entries.delete(other);
+      }
+    }
+    this.setState(entry, { findings });
+    return { accepted: true, count: findings.length };
   }
 
   /** Forgets a finished review, or stops waiting for a running one. */

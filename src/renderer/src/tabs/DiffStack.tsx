@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useMemo } from "react";
+import React, { useMemo } from "react";
 import type { GitStatus } from "@shared/types";
 import DiffTabHost from "../components/git/DiffTabHost";
 import DockedSurface from "./DockedSurface";
@@ -10,10 +10,6 @@ import type { DiffTab, DiffTabView, Tab, TabId } from "./types";
 // mounted in an absolutely-positioned wrapper and visibility toggles on the
 // active id, so scroll position and pending discard-confirm state survive
 // tab switches.
-
-// The review screen loads the first time a review tab opens: most sessions
-// never open one, and it keeps its own diff list, notes and send controls.
-const ReviewTabHost = lazy(() => import("../components/review/ReviewTabHost"));
 
 interface Props {
   tabs: Tab[];
@@ -28,10 +24,7 @@ interface Props {
   onOpenFile: (absolutePath: string) => void;
   onChanged: () => void;
   onCloseTab: (id: TabId) => void;
-  // The review tab opens a file's own diff and can start an agent on its notes.
-  onOpenFileDiff?: (path: string, staged: boolean) => void;
-  onLaunchAgent?: (command: string, cwd: string) => void;
-  // Saves the scroll and folded files on the tab (DiffTab.view).
+  // Saves the scroll on the tab (DiffTab.view).
   onViewChange?: (id: TabId, scope: string, patch: TabViewPatch<DiffTabView>) => void;
 }
 
@@ -45,8 +38,6 @@ function DiffStack({
   onOpenFile,
   onChanged,
   onCloseTab,
-  onOpenFileDiff,
-  onLaunchAgent,
   onViewChange,
 }: Props) {
   const diffTabs = useMemo(
@@ -63,44 +54,26 @@ function DiffStack({
           docked={dockIndex.has(t.id)}
           active={t.id === activeId}
         >
-          {(visible) =>
-            t.review ? (
-              <Suspense fallback={null}>
-                <ReviewTabHost
-                  key={cwd ?? ""}
-                  cwd={cwd}
-                  status={status}
-                  gitVersion={gitVersion}
-                  visible={visible}
-                  onOpenFile={onOpenFile}
-                  onOpenFileDiff={onOpenFileDiff}
-                  onChanged={onChanged}
-                  onLaunchAgent={onLaunchAgent}
-                  view={t.view}
-                  onViewChange={(scope, patch) => onViewChange?.(t.id, scope, patch)}
-                />
-              </Suspense>
-            ) : (
-              <DiffTabHost
-                // A new repository shown (DESIGN.md, "Parent folders and agents
-                // elsewhere") is a new diff: nothing armed in the old one, such as
-                // a discard waiting for its second click, carries over.
-                key={cwd ?? ""}
-                cwd={cwd}
-                path={t.path}
-                staged={t.staged}
-                commitHash={t.commitHash}
-                status={status}
-                gitVersion={gitVersion}
-                onOpenFile={onOpenFile}
-                onChanged={onChanged}
-                onClose={() => onCloseTab(t.id)}
-                visible={visible}
-                view={t.view}
-                onViewChange={(scope, patch) => onViewChange?.(t.id, scope, patch)}
-              />
-            )
-          }
+          {(visible) => (
+            <DiffTabHost
+              // A new repository shown (DESIGN.md, "Parent folders and agents
+              // elsewhere") is a new diff: nothing armed in the old one, such as
+              // a discard waiting for its second click, carries over.
+              key={cwd ?? ""}
+              cwd={cwd}
+              path={t.path}
+              staged={t.staged}
+              commitHash={t.commitHash}
+              status={status}
+              gitVersion={gitVersion}
+              onOpenFile={onOpenFile}
+              onChanged={onChanged}
+              onClose={() => onCloseTab(t.id)}
+              visible={visible}
+              view={t.view}
+              onViewChange={(scope, patch) => onViewChange?.(t.id, scope, patch)}
+            />
+          )}
         </DockedSurface>
       ))}
     </div>

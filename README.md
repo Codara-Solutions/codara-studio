@@ -83,14 +83,12 @@ a tab, or **+** in a terminal to open it beside your session.
 
 ## Review before you commit
 
-![Review changes showing a unified diff of the trail guide and two notes for the agent](./docs/images/studio-review.webp)
+Open any changed file from **Source Control** to read its diff, and stage it
+whole or by hunk.
 
-**Review changes** puts every edit in one place. Look at uncommitted work or
-compare your whole branch with its base.
-
-- Leave notes on a line, a range, a file or rendered Markdown.
-- Mark files as reviewed and see which ones changed since.
-- Send all your notes to an agent in one message.
+On a branch under **Agents**, press **Review with agent** and pick who reads the
+change. Its findings list under the branch. Press one to open the file, or send
+them all to the agent that wrote the change.
 
 ## Git and GitHub
 
@@ -203,7 +201,7 @@ been merged.
 | Start or resume an agent | Press Cmd+Option+N on Mac or Ctrl+Alt+N elsewhere. |
 | Jump to any workspace, tab or agent | Press Cmd+J on Mac or Ctrl+Shift+J elsewhere. |
 | Open Catch-up in a tab | Click **+** in the tab strip. |
-| Review changes | Click the review button at the top of Source Control. |
+| Have an agent review a branch | Open Source Control, **Agents**, and press **Review with agent**. |
 | See token use and cost | Press Cmd+Shift+U on Mac or Ctrl+Shift+U elsewhere. |
 | Pair a phone | Open Settings, **Remote access**. |
 

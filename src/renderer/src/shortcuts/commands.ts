@@ -32,7 +32,6 @@ export type CommandId =
   | "feedback.open"
   | "usage.open"
   | "home.open"
-  | "review.open"
   | "worktrees.cleanup"
   | "composer.focus"
   | "chat.new"
@@ -212,14 +211,6 @@ export const COMMANDS: Command[] = [
     group: "Navigation",
     // Mod+Shift+O: the only O binding in the table, and free on macOS.
     defaultChords: [mod("o", { shift: true })],
-  },
-  {
-    id: "review.open",
-    label: "Review changes",
-    group: "Navigation",
-    // No default chord: Mod+Shift+G is the editor's find-previous. The Source
-    // Control header has a button for it too.
-    defaultChords: [],
   },
   {
     id: "worktrees.cleanup",

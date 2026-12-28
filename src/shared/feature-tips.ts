@@ -143,28 +143,6 @@ export const FEATURE_CATALOG: readonly FeatureCatalogEntry[] = [
     },
   },
   {
-    id: "review-notes",
-    name: "Review notes",
-    used: "The review of all changes was opened, or a review note was added or sent to an agent.",
-    signals: {
-      clicks: ['button[title="Review all changes and leave notes for an agent"]'],
-      commands: ["review.open"],
-    },
-    tip: {
-      title: "Leave review notes on a diff",
-      body: "Add notes on the lines you want changed, then send them all to an agent to fix.",
-      fresh: true,
-      tour: [
-        {
-          target: 'button[title="Review all changes and leave notes for an agent"]',
-          title: "Review notes",
-          body: "Open the review here, add a note on any diff line, then send your notes to an agent together.",
-          placement: "bottom",
-        },
-      ],
-    },
-  },
-  {
     id: "worktree-cleanup",
     name: "Clean up worktrees",
     used: "Clean up worktrees was opened or used.",

@@ -47,7 +47,6 @@ never trigger Codara's shortcuts.
 | Forward to the next workspace | Cmd+Option+Right on macOS, Alt+] on Windows and Linux | `workspace.forward` |
 | Open Usage | Mod+Shift+U | `usage.open` |
 | Open Home | Mod+Shift+O | `home.open` |
-| Review changes | (unbound) | `review.open` |
 | Focus chat composer | Mod+L | `composer.focus` |
 | Search in files | Mod+Shift+F | `search.open` |
 

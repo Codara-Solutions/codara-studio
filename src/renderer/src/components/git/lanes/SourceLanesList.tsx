@@ -10,13 +10,13 @@ import { unwrapIpcError } from "../../../lib/ipc-error";
 import { emitLocalToast } from "../../../notifications/local-toast";
 import { getAgentBoardSources } from "../../agent-board/agentBoardSources";
 import FileNodeIcon from "../../file-icons/LazyFileNodeIcon";
-import { requestReviewAgainstBase } from "../../review/review-view-prefs";
 import { setRailFold, useRailFold } from "../../rail/railFolds";
 import { Chevron, MergedFold, WorktreeAgentLine } from "../../rail/WorkspaceChildren";
 import FixWithAgentButton from "../fix/FixWithAgentButton";
 import { MergePullRequestDialog } from "../GitHubSection";
 import { splitPath, statusColor, statusGlyph, statusLabel } from "../git-ui";
 import { overlapLabel, type SharedFile } from "./overlaps";
+import { openLaneFile } from "./lane-file-open";
 import LaneReviewButton from "./LaneReviewButton";
 import LaneSize, { hasLaneSize, LaneSizeFace } from "./LaneSize";
 import NewAgentDialog from "./NewAgentDialog";
@@ -27,7 +27,7 @@ import "./lanes.css";
 // can read what every agent did from one place; only the lane's own actions
 // and its files go somewhere else.
 
-/** A lane's short file list; the Review tab has the rest. */
+/** A lane's file list until the user asks for the rest. */
 const LANE_FILES_SHOWN = 8;
 
 export interface LaneActions {
@@ -88,12 +88,10 @@ function LaneDetail({
 }): React.ReactElement {
   const files = lane.changes?.files ?? [];
   const total = lane.changes?.fileCount ?? 0;
-  const review = () => {
-    if (!lane.workspaceId) {
-      openLane(lane, actions);
-      return;
-    }
-    requestReviewAgainstBase(lane.workspaceId);
+  const [allFiles, setAllFiles] = useState(false);
+  const openFile = (file: LaneFile) => {
+    if (!lane.workspaceId) openLane(lane, actions);
+    else void openLaneFile({ workspaceId: lane.workspaceId, path: lane.path }, file.path, { deleted: file.status === "deleted" });
   };
   const runStep = (step: LaneStep) => {
     if (step === "merge") onMerge(lane);
@@ -118,12 +116,15 @@ function LaneDetail({
       ) : files.length === 0 ? (
         <div className="lane-empty">{lane.changes ? "No changes yet." : "Reading changes…"}</div>
       ) : (
-        files.slice(0, LANE_FILES_SHOWN).map((file) => <LaneFileRow key={file.path} file={file} onOpen={review} />)
+        files.slice(0, allFiles ? undefined : LANE_FILES_SHOWN).map((file) => <LaneFileRow key={file.path} file={file} onOpen={() => openFile(file)} />)
       )}
-      {total > LANE_FILES_SHOWN && (
-        <button type="button" className="lane-more" onClick={review}>
+      {files.length > LANE_FILES_SHOWN && !allFiles && (
+        <button type="button" className="lane-more" onClick={() => setAllFiles(true)}>
           {total - LANE_FILES_SHOWN} more file{total - LANE_FILES_SHOWN === 1 ? "" : "s"}
         </button>
+      )}
+      {allFiles && total > files.length && (
+        <div className="lane-empty">{total - files.length} smaller changes are not listed.</div>
       )}
       <div className="lane-actions">
         {lane.steps.map((step, index) =>
@@ -147,11 +148,6 @@ function LaneDetail({
               {LANE_STEP_LABELS[step]}
             </button>
           ),
-        )}
-        {lane.workspaceId && total > 0 && (
-          <button type="button" className="lane-action" data-testid="source-lane-review" onClick={review}>
-            Review
-          </button>
         )}
         {total > 0 && <LaneReviewButton lane={lane} />}
       </div>

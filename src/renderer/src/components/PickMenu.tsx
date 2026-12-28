@@ -1,13 +1,10 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-// Also opened from Source Control while no review tab has loaded this sheet;
-// without it the menu is not fixed and lands at the end of the page.
-import "./review.css";
+import "./pick-menu.css";
 
-// The review tab's floating menus: where to send the notes, and which branch
-// to compare against. Glass through .spark-menu, keyboard first: arrows move,
-// Enter picks, Escape closes and gives focus back to the button that opened
-// the menu.
+// A floating list to pick one row from, such as who reviews a lane. Glass
+// through .spark-menu, keyboard first: arrows move, Enter picks, Escape closes
+// and gives focus back to the button that opened the menu.
 
 export interface MenuRow {
   id: string;
@@ -35,7 +32,7 @@ interface Props {
   onClose: () => void;
 }
 
-export default function ReviewMenu({
+export default function PickMenu({
   anchor,
   label,
   rows,
@@ -93,10 +90,10 @@ export default function ReviewMenu({
   // A long list scrolls inside the menu; the arrow keys must not walk off it.
   const activeRowId = enabled[activeIndex]?.id;
   useEffect(() => {
-    const row = menuRef.current?.querySelector<HTMLElement>(".rv-menu__row.is-active");
+    const row = menuRef.current?.querySelector<HTMLElement>(".pick-menu__row.is-active");
     // The first row of a group brings its heading along.
     const heading = row?.previousElementSibling;
-    if (heading instanceof HTMLElement && heading.classList.contains("rv-menu__group")) heading.scrollIntoView({ block: "nearest" });
+    if (heading instanceof HTMLElement && heading.classList.contains("pick-menu__group")) heading.scrollIntoView({ block: "nearest" });
     row?.scrollIntoView({ block: "nearest" });
   }, [activeRowId, position]);
 
@@ -163,14 +160,14 @@ export default function ReviewMenu({
       tabIndex={-1}
       aria-label={label}
       data-testid={testId}
-      className="spark-menu rv-menu"
+      className="spark-menu pick-menu"
       style={{ left: position.left, top: position.top, bottom: position.bottom, maxHeight: position.maxHeight, width }}
       onKeyDown={onKeyDown}
     >
       {filterPlaceholder ? (
         <input
           ref={filterRef}
-          className="rv-menu__filter"
+          className="pick-menu__filter"
           value={filter}
           placeholder={filterPlaceholder}
           aria-label={filterPlaceholder}
@@ -178,17 +175,17 @@ export default function ReviewMenu({
         />
       ) : null}
       {/* Only the rows scroll: the filter stays in view while the arrow keys walk a long list. */}
-      <div className="rv-menu__list">
+      <div className="pick-menu__list">
         {sections.map((section, index) => (
           <div key={section.title ?? `loose-${index}`} role="group" aria-label={section.title ?? undefined}>
-            {section.title ? <div className="spark-eyebrow rv-menu__group">{section.title}</div> : null}
+            {section.title ? <div className="spark-eyebrow pick-menu__group">{section.title}</div> : null}
             {section.rows.map((row) => (
               <button
                 key={row.id}
                 type="button"
                 role="option"
                 aria-selected={row.id === selectedId}
-                className={`spark-menu-item rv-menu__row${row.id === activeId ? " is-active" : ""}`}
+                className={`spark-menu-item pick-menu__row${row.id === activeId ? " is-active" : ""}`}
                 disabled={row.disabled}
                 title={row.disabledReason ?? row.label}
                 onMouseEnter={() => {
@@ -198,12 +195,12 @@ export default function ReviewMenu({
                 onClick={() => onChoose(row.id)}
               >
                 <span>{row.label}</span>
-                {row.sublabel ? <span className="rv-menu__sub">{row.sublabel}</span> : <span />}
+                {row.sublabel ? <span className="pick-menu__sub">{row.sublabel}</span> : <span />}
               </button>
             ))}
           </div>
         ))}
-        {ordered.length === 0 ? <div className="rv-notes__empty">Nothing matches.</div> : null}
+        {ordered.length === 0 ? <div className="pick-menu__empty">Nothing matches.</div> : null}
       </div>
     </div>,
     document.body,

@@ -207,8 +207,6 @@ const closedSurfaceModules = [
   "components/CopyBranchDialogs.tsx",
   "shortcuts/ShortcutsDialog.tsx",
   "components/file-preview/SpreadsheetPreview.tsx",
-  "components/review/ReviewTabHost.tsx",
-  "components/review/ReviewNoteCards.tsx",
   "components/jump/jump-model.ts",
   "components/system-activity/SystemActivityPopover.tsx",
   "components/system-activity/model.ts",

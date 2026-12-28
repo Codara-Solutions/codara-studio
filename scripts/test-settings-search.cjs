@@ -419,7 +419,6 @@ async function main() {
     assert.ok(rankOf("palette", "Jump to a workspace, tab or agent") >= 0, "the jump palette under palette");
     assert.equal(top("clean up worktrees"), "Clean up worktrees");
     assert.ok(rankOf("prune worktrees", "Clean up worktrees") === 0, "prune finds the cleanup screen");
-    assert.equal(top("review notes"), "Review changes");
   });
 
   check("word order does not matter", () => {

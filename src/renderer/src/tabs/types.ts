@@ -410,18 +410,12 @@ export interface DiffTab extends BaseTab {
   // row or the tab pill. One shared preview slot across both diff flavors.
   // Mirrors EditorTab.preview.
   preview?: boolean;
-  // The review tab: every change of the workspace in one diff, with notes for
-  // an agent (components/review). One per workspace; path is "" and staged,
-  // commitHash and preview are unused.
-  review?: boolean;
-  // Where the diff was scrolled and, in the review, which files are folded;
-  // scope is the repository it was set for (see tabView.ts).
+  // Where the diff was scrolled; scope is the repository it was set for (see
+  // tabView.ts).
   view?: DiffTabView;
 }
 
-export interface DiffTabView extends ScrollTabView {
-  collapsed?: string[];
-}
+export type DiffTabView = ScrollTabView;
 
 // Usage tabs host the token/cost analytics scanned from the provider CLIs'
 // on-disk transcripts, fetched through window.spark.usageAnalytics.

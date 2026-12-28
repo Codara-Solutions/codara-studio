@@ -503,7 +503,10 @@ export function migratePersisted(parsed: PersistedShape | null): PersistedShape 
   // 6 -> 7: dock cells are additive; nothing to rewrite.
   if (version === 6) version = 7;
   if (version !== TAB_VERSION) return null;
-  return { ...parsed, v: version };
+  // The review tab was removed; a layout saved while it was open drops it.
+  // A split that showed it loses the cell in validateDockLeaves.
+  const tabs = parsed.tabs.filter((tab) => !(tab?.kind === "diff" && (tab as { review?: unknown }).review === true));
+  return { ...parsed, v: version, tabs };
 }
 
 // A dock leaf points at another tab by id. Drop references that can't resolve,
@@ -1788,8 +1791,6 @@ export interface UseTabsApi {
   // Opens as a VS Code-style preview (next commit file replaces it) unless
   // options.pin, which also promotes an existing preview to persistent.
   openCommitDiffTab: (path: string, commitHash: string, options?: { pin?: boolean }) => TabId;
-  // Focus the workspace's review tab, or open it.
-  openReviewTab: () => TabId;
   closeWorkerTerminalTabFor: (runId: string) => void;
   // run.deleted cleanup for background workspaces: purge the dead run's owned
   // tabs from the frozen live-snapshot map and the inactive-layout mirror so
@@ -4237,24 +4238,6 @@ export function useTabs(
     [],
   );
 
-  // The review tab is a singleton per workspace: the
-  // existence check runs inside the updater so a double click opens one.
-  const openReviewTab = useCallback((): TabId => {
-    const existingId = tabsRef.current.find((t): t is DiffTab => t.kind === "diff" && t.review === true)?.id;
-    const resultId = existingId ?? makeId("review");
-    setTabs((curr) => {
-      const existing = curr.find((t): t is DiffTab => t.kind === "diff" && t.review === true);
-      if (existing) {
-        setActiveId(existing.id);
-        return curr;
-      }
-      const tab: DiffTab = { id: resultId, kind: "diff", title: "Review changes", path: "", staged: false, review: true };
-      setActiveId(resultId);
-      return [...curr, tab];
-    });
-    return resultId;
-  }, []);
-
   const setLeafScrollback = useCallback(
     (tabId: TabId, paneId: string, scrollback: string) => {
       const trimmed = trimPersistedTerminalScrollback(
@@ -4823,7 +4806,6 @@ export function useTabs(
       saveWhiteboardTabAs,
       openDiffTab,
       openCommitDiffTab,
-      openReviewTab,
       closeWorkerTerminalTabFor,
       pruneDeletedRunTabsFromInactiveWorkspaces,
       openEditorTab,
