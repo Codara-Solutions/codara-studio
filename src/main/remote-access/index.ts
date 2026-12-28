@@ -181,7 +181,6 @@ export interface RemoteAccessDeps {
   forcePauseCoraRun?: RemoteRpcServices["forcePauseCoraRun"];
   resumePausedCoraRun?: RemoteRpcServices["resumePausedCoraRun"];
   undoCoraRun?: RemoteRpcServices["undoCoraRun"];
-  getCoraWhiteboard?: RemoteRpcServices["getCoraWhiteboard"];
   getCoraBoard?: RemoteRpcServices["getCoraBoard"];
   updateCoraBoard?: RemoteRpcServices["updateCoraBoard"];
   getOpenAiFastMode?: RemoteRpcServices["getOpenAiFastMode"];
@@ -1071,7 +1070,6 @@ export class RemoteAccessService {
       // arrives stale and is refused rather than obeyed. Clients still re-poll
       // cora.get instead of blind-retrying; see undoCoraRunForRemote.
       undoCoraRun: this.deps.undoCoraRun,
-      getCoraWhiteboard: this.deps.getCoraWhiteboard,
       getCoraBoard: this.deps.getCoraBoard,
       updateCoraBoard: this.deps.updateCoraBoard,
       // Writing one global boolean is idempotent, so no ledger receipt: a

@@ -1,16 +1,15 @@
 import type { ReactNode } from "react";
 import { RangeControl } from "../settings/SettingsPrimitives";
-import { copyMarkdownRow, copyPathRow, fileShareRows, findRow, fullscreenRow, revealRow, type FileTabBar } from "./fileTabBar";
+import { fileShareRows, fullscreenRow, type FileTabBar } from "./fileTabBar";
 import type { MenuCustomRow, MenuItemRow, ViewMenuSpec } from "./menuModel";
 import type { ViewerZoomHandle } from "./viewerControls";
 import type { ImageBackground } from "../../tabs/editorView";
 
-// The View menus of the media viewers and the board: an image, a video, a
-// sound and a .coraboard. Each holds what the viewer could already do (an
-// player's volume, picture in
-// picture and full screen, from its own controls and the old floating button;
-// a board's zoom, its plus, minus and fit buttons) and the rows added since:
-// an image's Background and Copy image, a player's Speed and Loop.
+// The View menus of the media viewers: an image, a video and a sound. Each
+// holds what the viewer could already do (a player's volume, picture in
+// picture and full screen, from its own controls and the old floating button)
+// and the rows added since: an image's Background and Copy image, a player's
+// Speed and Loop.
 
 /** "86 KB", "1.2 MB": a file's size as the bar says it. */
 export function formatSize(bytes: number): string {
@@ -150,32 +149,6 @@ export function playerViewMenu({ video, tab, volume, speed, loop, pip }: PlayerM
     ],
     view,
     share: fileShareRows(tab),
-  };
-}
-
-export function boardViewMenu({
-  zoom,
-  tab,
-  markdown,
-}: {
-  zoom: ViewerZoomHandle | null;
-  tab: FileTabBar;
-  /** The board's cards and links as an outline (boardMarkdown). */
-  markdown: () => string;
-}): ViewMenuSpec {
-  return {
-    zoom,
-    view: [fullscreenRow(tab.fullscreen, tab.toggleFullscreen)],
-    share: [
-      {
-        ...copyMarkdownRow("copy-markdown", "Copy as Markdown", () => tab.copyText(markdown())),
-        title: "The cards and their links as an outline, for an agent or a note",
-      },
-      // A board is Studio's own file, no other app opens it: no Open in default app.
-      copyPathRow(tab.copyPath),
-      ...(tab.reveal ? [revealRow(tab.platform, tab.reveal)] : []),
-    ],
-    tools: [findRow(tab.find)],
   };
 }
 

@@ -521,15 +521,15 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   const editorFullscreenRef = useRef<(() => void) | null>(null);
   editorFullscreenRef.current = barEditor ? toggleFullscreen : null;
 
-  // Whiteboard (.coraboard) tabs render an editable board through FilePreview;
-  // these adapters map its dirty/saved reports onto the editor-tab callbacks
-  // so the strip's dirty dot and the shared git refresh keep working.
+  // A Word document and a workbook are edited inside FilePreview; these
+  // adapters map its dirty/saved reports onto the editor-tab callbacks so the
+  // strip's dirty dot and the shared git refresh keep working.
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
-  const handleWhiteboardDirty = useCallback((dirty: boolean) => {
+  const handlePreviewDirty = useCallback((dirty: boolean) => {
     onDirtyChangeRef.current?.(pathRef.current, dirty);
   }, []);
-  const handleWhiteboardSaved = useCallback((savedPath: string) => {
+  const handlePreviewSaved = useCallback((savedPath: string) => {
     onSavedRef.current?.(savedPath);
   }, []);
 
@@ -1106,8 +1106,8 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
           <FilePreview
             path={path}
             kind={previewKind!}
-            onDirtyChange={handleWhiteboardDirty}
-            onSaved={handleWhiteboardSaved}
+            onDirtyChange={handlePreviewDirty}
+            onSaved={handlePreviewSaved}
           />
         )}
         {toggleKind && secretKnown && viewMode === "preview" && (

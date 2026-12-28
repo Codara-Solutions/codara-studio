@@ -49,7 +49,6 @@ import type {
   TerminalSplit,
   TerminalTab,
   UsageTab,
-  WhiteboardTab,
 } from "./types";
 import { isRunOwnedTab } from "./types";
 import { createManualAgentLaunchWorker } from "./terminalAgentState";
@@ -686,10 +685,9 @@ function loadPersisted(workspaceId: string | null, scrollbackLineLimit: number, 
             // it rather than restore a ghost tab no stack renders.
             (tab.kind as string) !== "board" &&
             (tab.kind !== "workspace" || (typeof tab.tool === "string" && Object.hasOwn(WORKSPACE_VIEWS, tab.tool))) &&
-            // Untitled whiteboard drafts hold their board in renderer memory
-            // only; restoring the tab shell after a relaunch would open an
-            // empty husk. Saved boards come back as editor tabs instead.
-            tab.kind !== "whiteboard" &&
+            // The whiteboard was removed; blobs persisted by builds that had it
+            // may still carry its tabs.
+            (tab.kind as string) !== "whiteboard" &&
             tab.kind !== "chat" &&
             !(tab.kind === "terminal" && tab.scope?.kind === "workers"),
         ),
@@ -1772,11 +1770,7 @@ export interface UseTabsApi {
   openUsageTab: () => TabId;
   // Focus the workspace's single Home tab, else append one and focus it.
   openHomeTab: () => TabId;
-  // Append a fresh untitled whiteboard tab and focus it (one draft per call,
-  // not a singleton). See WhiteboardTab in types.ts for the draft contract.
-  newWhiteboardTab: () => TabId;
   openWorkspaceTab: (tool: WorkspaceView, source?: { tabId: string; paneId: string }) => void;
-  saveWhiteboardTabAs: (id: TabId, entry: FsEntry) => void;
   // Open (or focus) the diff tab for a changed file. Identity is
   // (path, staged) — the same file can have a Working Tree tab and a Staged
   // tab open side by side, exactly like VS Code's separate diff editors.
@@ -4129,18 +4123,6 @@ export function useTabs(
     }
   }, [dockTabInTerminal, undockTab]);
 
-  // Append a fresh untitled whiteboard tab and focus it. NOT a singleton:
-  // each "+ New whiteboard" starts its own draft board. The board content is
-  // owned by the WhiteboardFilePreview draft map (keyed by this tab id); the
-  // first save-as swaps the tab for an editor tab bound to the file.
-  const newWhiteboardTab = useCallback((): TabId => {
-    const id = makeId("board");
-    const tab: WhiteboardTab = { id, kind: "whiteboard", title: "Untitled whiteboard" };
-    setTabs((curr) => [...curr, tab]);
-    setActiveId(id);
-    return id;
-  }, []);
-
   // Open (or focus) a changed file's diff tab. Existence check + setActiveId
   // both run INSIDE the updater (same double-click race note as
   // openUsageTab above).
@@ -4498,25 +4480,6 @@ export function useTabs(
     });
   }, []);
 
-  const saveWhiteboardTabAs = useCallback((id: TabId, entry: FsEntry) => {
-    setTabs((current) => {
-      if (!current.some((tab) => tab.id === id && tab.kind === "whiteboard")) return current;
-      const existing = current.find((tab): tab is EditorTab => tab.kind === "editor" && tab.path === entry.path);
-      fireDispose(id);
-      if (existing) {
-        setActiveId((active) => active === id ? existing.id : active);
-        return pruneDockCellsFor(current.filter((tab) => tab.id !== id).map((tab) =>
-          tab.id === existing.id ? { ...tab, preview: false } : tab), id);
-      }
-      // Keep the draft's identity and selection through the save. Separate
-      // open/close updates can reroute focus before React evaluates the open.
-      return current.map((tab): Tab => tab.id === id ? {
-        id, kind: "editor", title: basename(entry.path), path: entry.path,
-        entry, dirty: false, preview: false,
-      } : tab);
-    });
-  }, [fireDispose]);
-
   const openEditorTab = useCallback((entry: FsEntry, options: OpenEditorOptions = {}): TabId => {
     const ids = { editor: makeId("editor"), host: makeId("term"), targetCell: makeId("dock"), sourceCell: makeId("dock") };
     let editorId = ids.editor;
@@ -4802,8 +4765,6 @@ export function useTabs(
       openUsageTab,
       openHomeTab,
       openWorkspaceTab,
-      newWhiteboardTab,
-      saveWhiteboardTabAs,
       openDiffTab,
       openCommitDiffTab,
       closeWorkerTerminalTabFor,

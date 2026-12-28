@@ -423,50 +423,6 @@ test("Split right pairs the two surfaces on screen, with no shell between them",
   }
 });
 
-test("a whiteboard splits like every other workspace surface", async () => {
-  test.setTimeout(120_000);
-  const { app, page } = await launch();
-  try {
-    await openTerminalTab(page);
-
-    // Whiteboards, diffs and usage were not dockable at all: the
-    // pill's context menu simply had nothing on it. Any surface that can fill
-    // the workbench can now take half of it instead.
-    await expect(page.getByRole("button", { name: "New tab", exact: true })).toBeAttached();
-    const mod = process.platform === "darwin" ? "Meta" : "Control";
-    await page.keyboard.press(`${mod}+Shift+W`);
-    const boardPill = page.getByRole("tab", { name: /Untitled whiteboard/i }).first();
-    await expect(boardPill).toBeVisible({ timeout: 20_000 });
-
-    const pillBox = (await boardPill.boundingBox())!;
-    await boardPill.dispatchEvent("contextmenu", {
-      clientX: Math.round(pillBox.x + pillBox.width / 2),
-      clientY: Math.round(pillBox.y + pillBox.height / 2),
-    });
-    await page.getByText("Open in split", { exact: true }).dispatchEvent("click");
-
-    // Docked beside the shell it was split against, labelled for what it is.
-    const cell = page.locator("[data-dock-cell-id]");
-    await expect(cell).toHaveCount(1, { timeout: 15_000 });
-    await expect(page.locator(".spark-terminal-pane:visible")).toHaveCount(1);
-    // Scoped to the cell's chrome: terminal panes share the label class now
-    // (that is the point — one visual language for every cell in the grid).
-    await expect(page.locator(".spark-dock-chrome .spark-dock-chrome__label")).toHaveText(
-      "Whiteboard",
-    );
-
-    // The canvas is live inside the cell, not an empty husk.
-    const board = page.getByTestId("cora-whiteboard-file-editor");
-    await expect(board).toBeVisible({ timeout: 15_000 });
-    const cellBox = (await cell.boundingBox())!;
-    const boardBox = (await board.boundingBox())!;
-    expect(boardBox.x).toBeGreaterThanOrEqual(cellBox.x - 2);
-    expect(boardBox.x + boardBox.width).toBeLessThanOrEqual(cellBox.x + cellBox.width + 2);
-  } finally {
-    await app.close();
-  }
-});
-
 test("a terminal tab splits an active browser at every edge without restarting either surface", async () => {
   test.setTimeout(120_000);
   const { app, page, pageUrl } = await launch();

@@ -73,8 +73,6 @@ async function main() {
     "ce-root",
     "ce-composer",
     "ce-scroll",
-    "cora-board-inspector",
-    "cora-board-editor",
   ];
   const rules = styles.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g);
   for (const [, selectorText, body] of rules) {

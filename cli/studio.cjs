@@ -56,7 +56,6 @@ ${c.bold("TASKS")}  the workspace's one task list and inbox (TASKS.md), shared w
 
 ${c.bold("SURFACES")}
   board <run>                  the run's kanban board
-  whiteboard <run>             the run's whiteboard markdown
 
 ${c.bold("BENCH")}
   bench [--split train|holdout|all] [--task NAME[,NAME]] [--repeat N] [--keep]
@@ -160,8 +159,6 @@ async function main(argv) {
 
     case "board":
       return require("./commands/board.cjs").board(args, flags);
-    case "whiteboard":
-      return require("./commands/board.cjs").whiteboard(args, flags);
 
     case "bench":
       return require("./commands/bench.cjs").bench(args, flags);

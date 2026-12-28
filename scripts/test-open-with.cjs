@@ -139,7 +139,8 @@ async function main() {
     assert.ok(nsh.includes('DeleteRegKey HKCU "Software\\Classes\\SystemFileAssociations\\.${EXT}\\shell\\CodaraStudio.Open"'));
     assert.ok(nsh.includes('DeleteRegValue HKCU "Software\\Classes\\.${EXT}\\OpenWithProgids" "CodaraStudio.Preview"'));
     const removed = [...nsh.matchAll(/!insertmacro removeOpenWith "(\w+)"/g)].map((m) => m[1]);
-    assert.deepEqual(removed.sort(), [...exts].sort());
+    // coraboard: registered by versions with the whiteboard.
+    assert.deepEqual(removed.sort(), [...exts, "coraboard"].sort());
   });
 
   console.log("launch arguments:");

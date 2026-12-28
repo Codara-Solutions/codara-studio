@@ -431,10 +431,6 @@ import type {
   AgentSkillCreateInput,
   AgentSkillImportSource,
   UpdateChatBackendInput,
-  UpdateCoraWhiteboardInput,
-  ExportCoraWhiteboardFileInput,
-  ExportFileDialogInput,
-  ImportedCoraWhiteboardFile,
   NativeCliAccountDeleteResult,
   NativeCliAccountMutationResult,
   NativeCliAccountProfileInput,
@@ -644,13 +640,6 @@ async function inspectAfterPiAccountMetadataChange(
   const { inspectPiSubscriptions } = await getPiSubscriptionAuth();
   return inspectPiSubscriptions();
 }
-
-import {
-  parseCoraWhiteboard,
-  parseCoraWhiteboardFile,
-  serializeCoraWhiteboardFile,
-  whiteboardFileName,
-} from "@shared/cora-whiteboard-file";
 
 // A small document glyph used as the drag image for `webContents.startDrag`.
 // Windows rejects an empty icon ("Must specify non-empty 'icon' option"), so
@@ -1501,89 +1490,6 @@ export function registerIpc(): void {
     if (result.canceled || result.filePaths.length === 0) return null;
     return result.filePaths[0];
   });
-
-  handle(
-    "dialog:exportWhiteboard",
-    async (e, input: ExportCoraWhiteboardFileInput): Promise<string | null> => {
-      const win = BrowserWindow.fromWebContents(e.sender);
-      const board = parseCoraWhiteboard(input?.board);
-      const suggestedName = whiteboardFileName(input?.suggestedName || board.title);
-      const result = await dialog.showSaveDialog(win!, {
-        title: "Export Cora whiteboard",
-        defaultPath: input?.defaultPath || join(app.getPath("documents"), suggestedName),
-        filters: [{ name: "Codara Whiteboard", extensions: ["coraboard"] }],
-      });
-      if (result.canceled || !result.filePath) return null;
-      const destination = result.filePath.toLowerCase().endsWith(".coraboard")
-        ? result.filePath
-        : `${result.filePath}.coraboard`;
-      await fs.writeFile(destination, serializeCoraWhiteboardFile(board), "utf8");
-      return destination;
-    },
-  );
-
-  handle(
-    "dialog:importWhiteboard",
-    async (e, defaultPath?: string): Promise<ImportedCoraWhiteboardFile | null> => {
-      const win = BrowserWindow.fromWebContents(e.sender);
-      const result = await dialog.showOpenDialog(win!, {
-        title: "Import Cora whiteboard",
-        properties: ["openFile"],
-        defaultPath: defaultPath || app.getPath("documents"),
-        filters: [
-          { name: "Codara Whiteboard", extensions: ["coraboard"] },
-          { name: "JSON", extensions: ["json"] },
-        ],
-      });
-      if (result.canceled || result.filePaths.length === 0) return null;
-      const path = result.filePaths[0];
-      const stat = await fs.stat(path);
-      if (stat.size > 4 * 1024 * 1024) throw new Error("Whiteboard files must be smaller than 4 MB.");
-      const board = parseCoraWhiteboardFile(await fs.readFile(path, "utf8"));
-      return { path, board };
-    },
-  );
-
-  // Generic dialog-based export: prompt for a destination and write a
-  // renderer-produced payload (board SVG/PNG images today). One narrow channel
-  // instead of one IPC surface per format; the extension is forced onto the
-  // chosen name exactly like dialog:exportWhiteboard does for .coraboard.
-  handle(
-    "dialog:exportFile",
-    async (e, input: ExportFileDialogInput): Promise<string | null> => {
-      const win = BrowserWindow.fromWebContents(e.sender);
-      if (typeof input?.data !== "string") throw new Error("Export payload must be a string.");
-      if (input.data.length > 64 * 1024 * 1024) throw new Error("Export payload is too large.");
-      const filters = (Array.isArray(input.filters) ? input.filters : []).filter(
-        (filter) =>
-          filter &&
-          typeof filter.name === "string" &&
-          Array.isArray(filter.extensions) &&
-          filter.extensions.every((ext) => typeof ext === "string" && /^[a-z0-9]+$/i.test(ext)) &&
-          filter.extensions.length > 0,
-      );
-      if (filters.length === 0) throw new Error("Export requires at least one file filter.");
-      const extensions = filters.flatMap((filter) => filter.extensions.map((ext) => ext.toLowerCase()));
-      const result = await dialog.showSaveDialog(win!, {
-        title: input.title || "Export file",
-        defaultPath:
-          input.defaultPath ||
-          join(app.getPath("documents"), input.suggestedName || `export.${extensions[0]}`),
-        filters,
-      });
-      if (result.canceled || !result.filePath) return null;
-      const lower = result.filePath.toLowerCase();
-      const destination = extensions.some((ext) => lower.endsWith(`.${ext}`))
-        ? result.filePath
-        : `${result.filePath}.${extensions[0]}`;
-      if (input.encoding === "base64") {
-        await fs.writeFile(destination, Buffer.from(input.data, "base64"));
-      } else {
-        await fs.writeFile(destination, input.data, "utf8");
-      }
-      return destination;
-    },
-  );
 
   handle(
     "attachments:savePastedImage",
@@ -2766,14 +2672,6 @@ export function registerIpc(): void {
     const { renameRun } = await getRunStore();
     return renameRun(input);
   });
-
-  handle(
-    "orchestration:updateWhiteboard",
-    async (_e, input: UpdateCoraWhiteboardInput): Promise<RunState> => {
-      const { updateCoraWhiteboard } = await getRunStore();
-      return updateCoraWhiteboard(input);
-    },
-  );
 
   handle(
     "orchestration:updateChatBackend",

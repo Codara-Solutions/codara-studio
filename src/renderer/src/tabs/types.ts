@@ -174,7 +174,6 @@ export type DockableTabKind =
   | "chat"
   | "diff"
   | "workspace"
-  | "whiteboard"
   | "usage";
 
 // What a grid cell hosts. `undefined` on a leaf means a terminal, which keeps
@@ -436,15 +435,6 @@ export interface UsageTabView extends ScopedTabView {
   breakdown?: string;
 }
 
-// An untitled whiteboard draft opened from the "+" picker. The board content
-// itself is runtime-only (a module-level draft map in WhiteboardFilePreview
-// keyed by this tab's id), so these tabs are never restored from a persisted
-// layout — the first save-as replaces the draft tab with a regular editor tab
-// bound to the saved .coraboard file, which IS durable.
-export interface WhiteboardTab extends BaseTab {
-  kind: "whiteboard";
-}
-
 // The home page as a tab of its own. It holds nothing: whatever is started
 // from it takes its place (newTerminalTab's replaceTab).
 export interface HomeTab extends BaseTab {
@@ -464,7 +454,6 @@ export type Tab =
   | TerminalTab
   | PreviewTab
   | UsageTab
-  | WhiteboardTab
   | DiffTab;
 
 // A run's worker terminals. The tab is the app's, not the user's: it is not

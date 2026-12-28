@@ -260,7 +260,7 @@ export function shouldProvisionWorkerMailbox(
 }
 
 // Pi-harness workers load resources/pi-cora/worker.ts, which registers the
-// codara-studio bridge tools (preview/terminal/whiteboard-read)
+// codara-studio bridge tools (preview/terminal/board-read)
 // in-process, no CLI config file involved.
 function usesPiWorkerHarness(task: WorkerTask): boolean {
   return (

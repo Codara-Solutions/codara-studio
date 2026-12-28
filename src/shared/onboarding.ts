@@ -146,8 +146,7 @@ export type StudioTourFeature =
   | "chat"
   | "terminal"
   | "browser"
-  | "files"
-  | "whiteboard";
+  | "files";
 export const STUDIO_TOUR: ReadonlyArray<{
   id: StudioTourFeature;
   label: string;
@@ -185,14 +184,6 @@ export const STUDIO_TOUR: ReadonlyArray<{
     title: "Stay close to the changes",
     detail:
       "The Explorer shows files in the active workspace. Open a file to edit it. Source control shows changes you can review before making a Git commit. Copy branches isolate experiments.",
-    task: "Choose a file in the Explorer to read it. After an agent makes a change, inspect its diff in source control before committing. A workspace is a folder, not automatically a Git repository.",
-  },
-  {
-    id: "whiteboard",
-    label: "Whiteboard",
-    title: "Give your ideas some space",
-    detail:
-      "Use a whiteboard to sketch a flow or organize an idea alongside your code and conversations. Tabs and split panes let you arrange the studio around your task.",
-    task: "Open a whiteboard and sketch your first idea. You can return to this guide anytime from Settings > General.",
+    task: "Choose a file in the Explorer to read it. After an agent makes a change, inspect its diff in source control before committing. A workspace is a folder, not automatically a Git repository. You can return to this guide anytime from Settings > General.",
   },
 ];

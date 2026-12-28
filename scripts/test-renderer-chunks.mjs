@@ -196,7 +196,7 @@ const featureOnlyPackages = [
     pattern: /\/node_modules\/(?:jszip|pako)\//,
   },
   {
-    label: "React Flow (run graphs, looms, whiteboards)",
+    label: "React Flow (run graphs, looms)",
     pattern: /\/node_modules\/@xyflow\//,
   },
 ];
@@ -212,7 +212,6 @@ const closedSurfaceModules = [
   "components/system-activity/model.ts",
   "components/chat-engine/EngineChat.tsx",
   "components/chat-engine/Composer.tsx",
-  "components/whiteboard/CoraWhiteboardCanvas.tsx",
 ];
 const allModuleIds = chunks.flatMap((chunk) => Object.keys(chunk.modules));
 const staticModuleIds = staticChunks.flatMap((chunk) => Object.keys(chunk.modules));

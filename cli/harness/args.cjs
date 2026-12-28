@@ -16,7 +16,7 @@ const STUDIO_TOOLS = new Set([
 ]);
 const MOVED = new Set([
   "chat", "start", "send", "wait", "tail", "cancel", "runs", "run", "log", "agents", "watch",
-  "agent", "board", "whiteboard", "auth", "accounts", "profile", "status", "bench", "ws",
+  "agent", "board", "auth", "accounts", "profile", "status", "bench", "ws",
   "read", "rpc",
 ]);
 /** Pi flags cora forwards as they are. Anything else is refused, never ignored. */

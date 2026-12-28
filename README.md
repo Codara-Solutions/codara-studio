@@ -117,7 +117,6 @@ them all to the agent that wrote the change.
   CSV, SQLite and HTML. Older `.doc`, `.ppt` and `.xls` files and OpenDocument
   spreadsheets are not supported. **Edit** on a Word document changes its text,
   bold, italic and underline, and leaves the rest of the file as it was.
-- **Whiteboards** are saved as `.coraboard` files in your project.
 - **Jupyter notebooks** open, edit and run in local workspaces.
 
 Studio asks you to trust a notebook before it runs any code. Cells use the
@@ -222,7 +221,6 @@ been merged.
 | [Team projects](./docs/team-projects.md) | Connect workspaces to shared documents and an existing memory provider. |
 | [What Codara writes on your machine](./docs/on-your-machine.md) | Audit or undo every file and setting Codara touches. |
 | [The `cora` CLI](./docs/cli.md) | Inspect legacy runs from a terminal. |
-| [Whiteboards and review](./docs/whiteboard-review.md) | Read older project maps and review records. |
 | [Glossary](./docs/glossary.md) | Look up a term such as run, worker or step. |
 | [Codebase tour](./docs/codebase-tour.md) | Find your way around the code as a new contributor. |
 | [Architecture](./docs/architecture.md) | Understand how the parts fit together and why. |

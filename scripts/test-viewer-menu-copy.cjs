@@ -1,7 +1,6 @@
-// The new rows of the data and board View menus: Copy as Markdown table on a
-// CSV table and a sheet, Freeze top row on a sheet, Copy as Markdown on a
-// board. What each copy puts on the clipboard (pipes, line breaks, empty
-// cells, the row and size caps; linked and unlinked cards), and that each row
+// The new rows of the data View menus: Copy as Markdown table on a CSV table
+// and a sheet, Freeze top row on a sheet. What each copy puts on the clipboard
+// (pipes, line breaks, empty cells, the row and size caps), and that each row
 // sits in Share or View and goes through the tab's copy, which says "Copied".
 //
 //   node scripts/test-viewer-menu-copy.cjs
@@ -23,7 +22,6 @@ async function load() {
       contents: [
         'export * from "./markdownCopy";',
         'export { csvViewMenu, sheetViewMenu } from "./dataMenus";',
-        'export { boardViewMenu } from "./mediaMenus";',
       ].join("\n"),
       resolveDir: BAR,
       loader: "ts",
@@ -159,8 +157,6 @@ async function main() {
       // A bare & is not an entity: left as typed.
       "| Q&A |",
     ]);
-    const outline = M.boardMarkdown({ title: "R&amp;D ~~draft~~", nodes: [], edges: [] });
-    assert.equal(outline.split("\n")[0], "# R\\&amp;D \\~\\~draft\\~\\~");
   });
 
   test("a copy of a table loaded only in part names the table's own row count", () => {
@@ -204,72 +200,6 @@ async function main() {
     assert.match(table, new RegExp(`_First ${copied} of 50 rows\\._\\n$`));
   });
 
-  const board = {
-    title: "Release *plan*",
-    summary: "What ships this week.",
-    nodes: [
-      { id: "c", kind: "note", title: "Take the pictures", x: 160, y: 220 },
-      { id: "b", kind: "flow", title: "Write the tests", x: 320, y: 0, body: "Unit first\n\nthen e2e", sources: ["src/a.ts:12"] },
-      { id: "a", kind: "topic", title: "Ship the bar", x: 0, y: 0 },
-      { id: "d", kind: "risk", title: "  Alone  ", x: 0, y: 500 },
-    ],
-    edges: [
-      { id: "ab", from: "a", to: "b", label: "needs" },
-      { id: "bc", from: "b", to: "c" },
-      { id: "gone", from: "a", to: "missing" },
-    ],
-  };
-
-  test("a board: title, summary, then each card in reading order with what it links to; unlinked cards too", () => {
-    assert.equal(
-      M.boardMarkdown(board),
-      [
-        "# Release \\*plan\\*",
-        "",
-        "What ships this week.",
-        "",
-        "- **Ship the bar** (topic)",
-        "  - Links to **Write the tests**: needs",
-        "- **Write the tests** (flow)",
-        "",
-        "  Unit first",
-        "",
-        "  then e2e",
-        "",
-        "  Sources: src/a.ts:12",
-        "  - Links to **Take the pictures**",
-        "- **Take the pictures** (note)",
-        "- **Alone** (risk)",
-        "",
-      ].join("\n"),
-    );
-  });
-
-  test("a board with a cycle of links, and a card that links to itself: each link is listed once", () => {
-    const cycle = {
-      title: "Loop",
-      nodes: [
-        { id: "a", kind: "note", title: "A", x: 0, y: 0 },
-        { id: "b", kind: "note", title: "B", x: 0, y: 100 },
-      ],
-      edges: [
-        { id: "ab", from: "a", to: "b" },
-        { id: "ba", from: "b", to: "a" },
-        { id: "aa", from: "a", to: "a", label: "again" },
-      ],
-    };
-    assert.equal(
-      M.boardMarkdown(cycle),
-      ["# Loop", "", "- **A** (note)", "  - Links to **B**", "  - Links to **A**: again", "- **B** (note)", "  - Links to **A**", ""].join("\n"),
-    );
-  });
-
-  test("a board with no cards, or untitled ones, still reads", () => {
-    assert.equal(M.boardMarkdown({ title: "", nodes: [], edges: [] }), "# Untitled board\n\nNo cards.\n");
-    const one = M.boardMarkdown({ title: "B", nodes: [{ id: "a", kind: "note", title: " ", x: 0, y: 0 }], edges: [] });
-    assert.equal(one, "# B\n\n- **Untitled card** (note)\n");
-  });
-
   test("CSV: Copy as Markdown table is first in Share and copies through the tab", () => {
     const calls = [];
     const spec = M.csvViewMenu({ table: true, csv: csv(), zoom: null, tab: tab(calls), wrap: null, toggleWrap: noop });
@@ -311,17 +241,6 @@ async function main() {
     const none = M.sheetViewMenu({ zoom: null, tab: tab([]), table: null });
     assert.deepEqual(ids(none.view), ["fullscreen"]);
     assert.deepEqual(ids(none.share), ["copy-path", "reveal"]);
-  });
-
-  test("board: Copy as Markdown is first in Share and copies the outline through the tab", () => {
-    const calls = [];
-    const spec = M.boardViewMenu({ zoom: null, tab: tab(calls), markdown: () => M.boardMarkdown(board) });
-    assert.deepEqual(ids(spec.share), ["copy-markdown", "copy-path", "reveal"]);
-    assert.equal(spec.share[0].label, "Copy as Markdown");
-    spec.share[0].onSelect();
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0][0], "copy");
-    assert.match(calls[0][1], /^# Release/);
   });
 
   console.log(`\n${passed} copy and freeze row checks passed`);

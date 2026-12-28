@@ -45,14 +45,14 @@ async function loadExtension() {
   return mod.exports.default;
 }
 
-const WHITEBOARD = ["codara_whiteboard_get", "codara_whiteboard_update"];
+const BOARD = ["codara_board_get", "codara_board_update"];
 const BROWSER = ["codara_preview_navigate"];
 
 async function main() {
   const extension = await loadExtension();
   globalThis.toolFamilyTestBridge = {
     listTools: () =>
-      [...WHITEBOARD, ...BROWSER, "codara_complete"].map((name) => ({
+      [...BOARD, ...BROWSER, "codara_complete"].map((name) => ({
         name,
         description: `${name}. Longer detail that the snippet drops.`,
         inputSchema: {},
@@ -88,18 +88,18 @@ async function main() {
   const isHidden = (names) => names.every((name) => !active.includes(name));
 
   assert.ok(registered.has("codara_tools"), "the loader is registered when families exist");
-  assert.equal(registered.get("codara_whiteboard_get").promptSnippet, undefined, "deferred tools carry no snippet");
+  assert.equal(registered.get("codara_board_get").promptSnippet, undefined, "deferred tools carry no snippet");
   assert.match(registered.get("codara_complete").promptSnippet, /^codara_complete\.$/, "core tools get a one-line snippet");
 
   // 1. A fresh session hides every family.
   await emit("session_start", {}, []);
-  assert.ok(isHidden([...WHITEBOARD, ...BROWSER]));
+  assert.ok(isHidden([...BOARD, ...BROWSER]));
   assert.ok(active.includes("codara_complete") && active.includes("codara_tools"));
 
   // 2. Before the first model request, a request that plainly needs a family
   // loads it for free.
-  await emit("before_agent_start", { prompt: "Draw the auth flow as a diagram" }, []);
-  assert.ok(isActive(WHITEBOARD));
+  await emit("before_agent_start", { prompt: "Move the login card to done on the board" }, []);
+  assert.ok(isActive(BOARD));
   assert.ok(isHidden(BROWSER));
 
   // 3. Once the session has an assistant turn, request text no longer loads
@@ -117,7 +117,7 @@ async function main() {
   // 5. A session switch hides the families again; loading the same family a
   // second time must re-activate its tools, not trust an earlier load.
   await emit("session_start", {}, []);
-  assert.ok(isHidden([...WHITEBOARD, ...BROWSER]));
+  assert.ok(isHidden([...BOARD, ...BROWSER]));
   const callsBefore = setCalls;
   await registered.get("codara_tools").execute("reload", { families: ["browser"] });
   assert.ok(isActive(BROWSER), "a family hidden by a session switch loads again");
@@ -127,10 +127,10 @@ async function main() {
 
   // 6. A resumed session keeps the families its transcript already used.
   const resumed = [
-    { type: "message", message: { role: "assistant", content: [{ type: "toolCall", name: "codara_whiteboard_update" }] } },
+    { type: "message", message: { role: "assistant", content: [{ type: "toolCall", name: "codara_board_update" }] } },
   ];
   await emit("session_start", {}, resumed);
-  assert.ok(isActive(WHITEBOARD), "a family the transcript used is active again, even after a session hid it");
+  assert.ok(isActive(BOARD), "a family the transcript used is active again, even after a session hid it");
   assert.ok(isHidden(BROWSER));
 
   await assert.rejects(registered.get("codara_tools").execute("empty", { families: [] }), /Name at least one family/);

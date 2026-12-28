@@ -3430,13 +3430,12 @@ export interface RunState {
   sparkCalls: SparkCall[];
   humanMessages: HumanRunMessage[];
   /**
-   * Cora-owned visual explanation for this chat. The whiteboard is stored in
-   * run.json so it survives reloads and is shared by the renderer, Pi, Claude,
-   * and Codex rather than living in browser-only component state.
+   * The whiteboard of a run saved by a version that had one. Nothing reads it;
+   * it is declared so that saving the run keeps it exactly as it was.
    */
-  whiteboard?: CoraWhiteboard;
+  whiteboard?: unknown;
   /**
-   * This chat's kanban. Stored in run.json like the whiteboard so it survives
+   * This chat's kanban. Stored in run.json so it survives
    * reloads and is shared by the renderer, this run's Cora manager (over the
    * agent socket), and remote surfaces. Absent until the first card lands.
    */
@@ -4885,109 +4884,8 @@ export interface RenameRunInput {
   title: string;
 }
 
-export type CoraWhiteboardNodeKind =
-  | "topic"
-  | "group"
-  | "file"
-  | "symbol"
-  | "flow"
-  | "condition"
-  | "decision"
-  | "risk"
-  | "note";
-
-export type CoraWhiteboardEdgeTone = "default" | "accent" | "success" | "warning" | "danger";
-export type CoraWhiteboardEdgeStyle = "solid" | "dashed";
-export type CoraWhiteboardEditor = "cora" | "user" | "import";
-
-export interface CoraWhiteboardEvidence {
-  /** Repository-relative path:line references supporting this claim. */
-  sources?: string[];
-  confidence?: "confirmed" | "inferred";
-}
-
-export interface CoraWhiteboardNode extends CoraWhiteboardEvidence {
-  id: string;
-  kind: CoraWhiteboardNodeKind;
-  title: string;
-  body?: string;
-  /** Infinite-canvas coordinates in logical CSS pixels. */
-  x: number;
-  y: number;
-  width?: number;
-  height?: number;
-  /**
-   * Optional status accent overriding the kind's default color — e.g. a green
-   * "done" flow node or a red "broken" file node. Absent = kind color.
-   */
-  tone?: CoraWhiteboardEdgeTone;
-}
-
-export interface CoraWhiteboardEdge extends CoraWhiteboardEvidence {
-  id: string;
-  from: string;
-  to: string;
-  label?: string;
-  tone?: CoraWhiteboardEdgeTone;
-  /** dashed marks soft/optional relations; absent renders solid. */
-  style?: CoraWhiteboardEdgeStyle;
-}
-
-export interface CoraWhiteboardReview {
-  revision: number;
-  reviewedAt: string;
-  summary: string;
-  limitations: string[];
-}
-
-export interface CoraWhiteboard {
-  version: 1;
-  /** Monotonic edit revision used to prevent Cora and a human overwriting each other. */
-  revision?: number;
-  lastEditedBy?: CoraWhiteboardEditor;
-  review?: CoraWhiteboardReview;
-  title: string;
-  summary?: string;
-  nodes: CoraWhiteboardNode[];
-  edges: CoraWhiteboardEdge[];
-  updatedAt: string;
-}
-
-export interface UpdateCoraWhiteboardInput {
-  runId: string;
-  action?: "replace" | "merge" | "clear";
-  /** Reject the update when the persisted board has changed since this revision. */
-  baseRevision?: number;
-  editor?: CoraWhiteboardEditor;
-  title?: string;
-  summary?: string;
-  nodes?: Array<Pick<CoraWhiteboardNode, "id"> & Partial<CoraWhiteboardNode>>;
-  edges?: Array<Pick<CoraWhiteboardEdge, "id"> & Partial<CoraWhiteboardEdge>>;
-  removeNodeIds?: string[];
-  removeEdgeIds?: string[];
-}
-
-/** Portable, repository-friendly representation written to *.coraboard files. */
-export interface CoraWhiteboardFile {
-  format: "codara.whiteboard";
-  version: 1;
-  exportedAt: string;
-  board: CoraWhiteboard;
-}
-
-export interface ExportCoraWhiteboardFileInput {
-  board: CoraWhiteboard;
-  defaultPath?: string;
-  suggestedName?: string;
-}
-
-export interface ImportedCoraWhiteboardFile {
-  path: string;
-  board: CoraWhiteboard;
-}
-
 // ── Cora Board ──────────────────────────────────────────────────────────────
-// A per-chat kanban of task cards. Like the whiteboard, the board belongs to
+// A per-chat kanban of task cards. The board belongs to
 // ONE run and is persisted on RunState (run.json), so it survives reloads and
 // is shared by the renderer, the run's own Cora manager, and remote surfaces.
 // The user drops terse idea cards (sometimes just an image); queueing a card
@@ -5080,22 +4978,6 @@ export interface RunBoardUpdateResult {
 export interface RunBoardChangedPayload {
   runId: string;
   board: RunBoard;
-}
-
-/**
- * Generic dialog-based file export (dialog:exportFile): prompt for a
- * destination and write a renderer-produced payload — board images today,
- * any small artifact tomorrow. `data` is utf8 text or base64 bytes per
- * `encoding`.
- */
-export interface ExportFileDialogInput {
-  title?: string;
-  /** Full default path including file name; falls back to Documents + suggestedName. */
-  defaultPath?: string;
-  suggestedName?: string;
-  filters: { name: string; extensions: string[] }[];
-  data: string;
-  encoding?: "utf8" | "base64";
 }
 
 export interface CreateStepInput {

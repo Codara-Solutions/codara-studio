@@ -84,7 +84,7 @@ async function main() {
       plugins: [{
         name: "other-viewers",
         setup(build) {
-          build.onResolve({ filter: /\/(Pdf|Html|Docx|Pptx|WhiteboardFile|Image|Media)Preview$/ }, (args) => ({ path: args.path, namespace: "unused" }));
+          build.onResolve({ filter: /\/(Pdf|Html|Docx|Pptx|Image|Media)Preview$/ }, (args) => ({ path: args.path, namespace: "unused" }));
           build.onLoad({ filter: /.*/, namespace: "unused" }, () => ({ contents: "export default () => null", loader: "js" }));
         },
       }],

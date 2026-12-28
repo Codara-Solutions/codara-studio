@@ -19,8 +19,8 @@ that defines it (types are in `src/shared/types.ts` unless noted).
   (`direct-execution.ts`, `run.executionMode`).
 - **Manager.** The Pi process that plans a managed Cora chat and delegates
   to workers (`resources/pi-cora/index.ts`).
-- **Run.** One Cora chat and everything it did: messages, steps, workers,
-  board and whiteboard. Stored in `~/.codarastudio/runs/<id>/run.json`
+- **Run.** One Cora chat and everything it did: messages, steps, workers
+  and board. Stored in `~/.codarastudio/runs/<id>/run.json`
   (`RunState`). Its status is one of idle, planning, running, reviewing,
   blocked, paused, complete, failed or cancelled (`RunStatus`).
 - **Step.** A planned phase of a run (`StepState`): either a batch of workers
@@ -37,9 +37,6 @@ that defines it (types are in `src/shared/types.ts` unless noted).
 - **Board.** A chat's kanban of task cards (`RunBoard`, `BoardCard`) with the
   lanes idea, queued, running, blocked, review, done and failed. You and Cora
   both edit it, and so can a paired phone.
-- **Whiteboard.** A chat's infinite canvas of cards and connections
-  (`CoraWhiteboard`), shared between you and Cora. Standalone whiteboards are
-  saved as `.coraboard` files. See [whiteboard-review.md](./whiteboard-review.md).
 - **Cora profile.** A named Cora identity with its own global and
   per-workspace memory (`CoraProfile`).
 - **Service pane and temporary pane.** Terminals a run owns. Temporary panes

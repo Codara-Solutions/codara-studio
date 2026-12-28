@@ -9,7 +9,6 @@
 // that does the DOM work — this gives us click/type/snapshot without
 // pulling in Playwright or a CDP layer.
 
-import type { CoraWhiteboard } from "@shared/types";
 import { createPreviewDOM } from "@shared/preview-dom";
 import { createPreviewNames } from "@shared/preview-names";
 import {
@@ -45,7 +44,6 @@ import {
 import { assignTabToGroup, tabGroupNameOf } from "../../tabs/tabGroupBridge";
 
 type PreviewOpName =
-  | "whiteboard_inspect"
   | "activity"
   | "list"
   | "navigate"
@@ -156,10 +154,6 @@ export function registerPreviewRpcHandler(): void {
 
 async function dispatch(req: BridgeRequest): Promise<unknown> {
   switch (req.op) {
-    case "whiteboard_inspect": {
-      const { inspectWhiteboard } = await import("../whiteboard/inspect-whiteboard");
-      return inspectWhiteboard(req.params.board as CoraWhiteboard, req.params.nodeIds as string[] | undefined);
-    }
     case "list":
       return { tabs: listPreviewTabs(readString(req.params, "workspaceId"), readString(req.params, "callerPaneId")) };
     case "activity": {

@@ -112,7 +112,6 @@ try {
     "repository-wide work stays managed regardless of workspace size",
   );
   for (const prompt of [
-    "Draw the auth flow on the whiteboard.",
     "Move the login card to done on the board.",
   ]) {
     assert.equal(
@@ -139,7 +138,7 @@ try {
   );
   // A finished direct chat hands a follow-up to the manager only when the
   // direct worker cannot serve it; greetings and bounded fixes stay direct.
-  assert.equal(followUpNeedsManager("now draw this on the whiteboard"), true);
+  assert.equal(followUpNeedsManager("now add this to the board"), true);
   assert.equal(followUpNeedsManager("refactor the whole codebase in parallel"), true);
   assert.equal(followUpNeedsManager("thanks!"), false);
   assert.equal(followUpNeedsManager("also fix the typo in utils.ts"), false);

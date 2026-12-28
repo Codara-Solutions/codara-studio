@@ -2595,12 +2595,12 @@ section titles; an accent colour on a control at rest.
   action on Markdown, HTML and code tabs is in the bar or menu and works,
   and where focus lands, in one pane and in two.
 
-### New rows for data and board tabs (2026-12, round 2, first cut)
+### New rows for data tabs (2026-12, round 2, first cut)
 
 **Chosen:** the first new actions in these menus, from the round 2 list the
 owner approved ("yes looks good!"): **Copy as Markdown table** in Share on a
-CSV table and a spreadsheet, **Freeze top row** in a spreadsheet's View, and
-**Copy as Markdown** in a board's Share. The Markdown is built in
+CSV table and a spreadsheet, and **Freeze top row** in a spreadsheet's View.
+The Markdown is built in
 `viewer-bar/markdownCopy.ts`.
 
 **Rules it implies:**
@@ -2619,12 +2619,6 @@ CSV table and a spreadsheet, **Freeze top row** in a spreadsheet's View, and
 - A copy holds at most 1,000 rows and 500,000 characters. A table longer
   than that says "First 1,000 rows" on the row before it runs, and the copy
   ends with a line naming the rows it holds ("First 1,000 of 1,199 rows.").
-- A board copy is an outline for agents: the title, the summary, then each
-  card in reading order (top to bottom, then left to right) with its kind,
-  its text and sources as paragraphs of its item, and the cards it links
-  to (with the link's words). Cards with no link are listed too; a link to
-  a missing card is left out. It copies the board as it is on screen,
-  unsaved edits included.
 - Freeze top row moves the sheet's first row into the fixed header, under
   the column letters, with a firmer line under it. A workbook opens with the
   panes it was saved with frozen. It is a
@@ -2818,7 +2812,7 @@ tab's file in the system's app for its type. No key, chooser or setting.
   list is the owner's call.
 - A refusal says why on View: "Not opened: could run code", "File not
   found", "No app for this file type".
-- Not on HTML (it has Open in browser), a board, the browser pane or an
+- Not on HTML (it has Open in browser), the browser pane or an
   SSH file.
 - `scripts/test-open-in-app.cjs` tries the script and program types and
   the cases above; `tests/e2e/viewer-open-in-app.spec.ts` clicks the row

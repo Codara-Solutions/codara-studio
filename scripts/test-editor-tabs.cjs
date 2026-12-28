@@ -32,7 +32,7 @@ async function main() {
     const dirty = { ...first, tabs: first.tabs.map((tab) => ({ ...tab, dirty: true })) };
     assert.equal(open(dirty, "two.md").tabs.length, 2, "dirty preview survives browsing");
 
-    for (const name of ["two.md", "image.png", "document.pdf", "sheet.xlsx", "slides.pptx", "page.html", "board.coraboard", "source.ts"]) {
+    for (const name of ["two.md", "image.png", "document.pdf", "sheet.xlsx", "slides.pptx", "page.html", "old.coraboard", "source.ts"]) {
       const split = open(first, name, { toSide: true });
       const host = split.tabs.find((tab) => tab.id === split.activeId);
       assert.equal(host.kind, "terminal");

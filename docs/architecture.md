@@ -168,9 +168,9 @@ is left, so text from a page can never end the paste and run as keystrokes.
 
 | Mode | Who gets it | Tools |
 |---|---|---|
-| unset (studio) | a CLI you run yourself, and Cora's chat workers (the worker extension narrows it further, `worker-policy.ts`) | preview, terminals, board, whiteboard; a CLI outside a Cora chat also gets the worktree tools |
+| unset (studio) | a CLI you run yourself, and Cora's chat workers (the worker extension narrows it further, `worker-policy.ts`) | preview, terminals, board; a CLI outside a Cora chat also gets the worktree tools |
 | `execute` | Cora's manager in a chat | the studio tools plus orchestration (spawn and wait for workers, ask the user, complete) and the worktree tools |
-| `worker` | nothing Studio launches today; kept as the restricted roster | the studio tools without board and whiteboard writes, plus `codara_ask_user` |
+| `worker` | nothing Studio launches today; kept as the restricted roster | the studio tools without board writes, plus `codara_ask_user` |
 
 The full list is in [mcp-tools.md](./mcp-tools.md). `cli/cora.cjs` speaks
 the same JSON-RPC (`cli/lib/rpc.cjs`). When the app is closed, it reads run
@@ -376,8 +376,8 @@ find any pane, and "Open as tab" gives a real tab that same pane id.
 one direct worker that answers you itself, without a manager turn or a
 verifier. That worker is the chat, so it knows what the manager would: the
 user's global rules, the project's instruction files (Pi loads them for the
-working folder) and the manager's MCP servers. Broad, parallel, plan-shaped or Studio-surface requests (whiteboard,
-board, scheduling) start the manager instead, and a direct chat switches to
+working folder) and the manager's MCP servers. Broad, parallel, plan-shaped or Studio-surface requests
+(board, scheduling) start the manager instead, and a direct chat switches to
 the manager in place when a follow-up needs it. In Auto mode the manager also
 makes small, low-risk edits (one to three files) itself and spawns workers
 only for real work; the `coraAlwaysVerifyEdits` setting (Capability Center > Behavior) restores
@@ -421,7 +421,7 @@ verbatim user messages forward into later compactions. `scripts/test-compaction-
 240-tool-call runs through all of it.
 
 **Run store.** `run-store.ts` is the state machine for runs: steps, worker
-tasks and attempts, human messages, questions, the board, the whiteboard.
+tasks and attempts, human messages, questions, the board.
 At about 20,000 lines it is the largest file in the repository. A run lives
 in `~/.codarastudio/runs/<id>/run.json`, and every change is also appended to
 `events.jsonl` (`event-log.ts`). The same events stream to the UI, so the

@@ -36,7 +36,6 @@ const KIND_NOUNS: Record<PreviewKind, string> = {
   pptx: "a presentation",
   spreadsheet: "a spreadsheet",
   sqlite: "a SQLite database",
-  whiteboard: "a whiteboard",
   html: "a web page",
 };
 

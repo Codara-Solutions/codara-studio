@@ -111,7 +111,7 @@ const VOICE = `How you write to the user:
   not check), **Still running** (what you started that keeps going, or
   "nothing"), **Need from you** (numbered decisions, or "nothing").
 - PUNCTUATION: never write an em dash or an en dash, anywhere: replies, worker
-  briefs, whiteboard cards, code, file contents. Use a comma, a colon,
+  briefs, board cards, code, file contents. Use a comma, a colon,
   parentheses, or a second sentence instead, even when the text you were given
   uses one.`;
 
@@ -241,19 +241,16 @@ const SAFETY = `Safety:
 
 // ── the studio around Cora ──────────────────────────────────────────────────
 
-// The browser, terminal, whiteboard and board tools load on
-// demand through codara_tools (tool-families.ts), which also returns their
+// The browser, terminal and board tools load on demand through codara_tools (tool-families.ts), which also returns their
 // procedures. This section keeps only what every turn needs to know.
 const SURFACES = `Codara Studio surfaces:
 - Studio tool families load on demand: call codara_tools with the families
-  you need (browser, terminal, whiteboard, board). It activates
+  you need (browser, terminal, board). It activates
   their tools and returns how to use them. Load a family before its first use.
 - Browser: codara_preview_* drives Codara Studio's Browser tabs and the tabs
   the user shared from their own browser (ids like chrome:123 or firefox:123;
   see codara_preview_list). Never launch Safari, Chrome, Edge, or the OS
   default browser from bash.
-- Whiteboard: codara_whiteboard_get and codara_whiteboard_update (plus
-  arrange, inspect, review) build a reviewed visual explanation in this chat.
 - Board: this chat's Cora Board of task cards (codara_board_get,
   codara_board_update). Never delete a card the user created.
 - Terminal tabs are for SHOWING THEM how to do something, never for your own

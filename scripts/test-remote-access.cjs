@@ -1611,7 +1611,7 @@ async function main() {
         !rpcSource
           .slice(
             rpcSource.indexOf("undoCoraRun?(input: {"),
-            rpcSource.indexOf("getCoraWhiteboard?(input: {"),
+            rpcSource.indexOf("getCoraBoard?(input: {"),
           )
           .includes("scope"),
     );
@@ -5027,20 +5027,6 @@ async function main() {
           warnings: ["Codex's delete command failed"],
         };
       },
-      getCoraWhiteboard: async (input) => {
-        calls.push(["cora.whiteboard.get", input]);
-        if (input.runId === "run-blank") return null;
-        return {
-          title: "How the phone reads a run",
-          summary: "Flattened for the phone",
-          nodes: [
-            { id: "n1", kind: "topic", title: "Remote access" },
-            { id: "n2", kind: "risk", title: "Frame budget", tone: "warning" },
-          ],
-          edges: [{ id: "e1", from: "n1", to: "n2", label: "bounded by" }],
-          updatedAt: "2026-07-29T10:00:00.000Z",
-        };
-      },
       getCoraBoard: async (input) => {
         calls.push(["cora.board.get", input]);
         return boardProjection.projectRemoteBoardRead(
@@ -7208,31 +7194,6 @@ async function main() {
       );
     }
 
-    /* ---- Cora whiteboard ------------------------------------------------ */
-
-    exReq(99, "cora.whiteboard.get", { workspaceId: "ws1", runId: "run-1" });
-    await flush();
-    check(
-      "cora.whiteboard.get returns nodes and edges without canvas geometry",
-      calls.at(-1)?.[0] === "cora.whiteboard.get" &&
-        ex.outbox.at(-1)?.result?.whiteboard?.nodes?.length === 2 &&
-        ex.outbox.at(-1)?.result?.whiteboard?.edges?.[0]?.label ===
-          "bounded by" &&
-        !("x" in (ex.outbox.at(-1)?.result?.whiteboard?.nodes?.[0] ?? {})),
-      { call: calls.at(-1), response: ex.outbox.at(-1) },
-    );
-    exReq(991, "cora.whiteboard.get", {
-      workspaceId: "ws1",
-      runId: "run-blank",
-    });
-    await flush();
-    check(
-      "a chat with no whiteboard answers null rather than an error",
-      ex.outbox.at(-1)?.ok === true &&
-        ex.outbox.at(-1)?.result?.whiteboard === null,
-      ex.outbox.at(-1),
-    );
-
     /* ---- Cora Board ---------------------------------------------------- */
 
     exReq(100, "cora.board.get", { workspaceId: "ws1", runId: "run-1" });
@@ -7811,13 +7772,6 @@ async function main() {
     );
     old.inject(
       rpc.encodeFrame({
-        id: 5,
-        method: "cora.whiteboard.get",
-        params: { workspaceId: "ws1", runId: "run-1" },
-      }),
-    );
-    old.inject(
-      rpc.encodeFrame({
         id: 3,
         method: "cora.board.update",
         params: {
@@ -7889,7 +7843,7 @@ async function main() {
     const answers = old.outbox.slice(before);
     check(
       "an older Studio answers unknown-method for newer phone surfaces",
-      answers.length === 11 &&
+      answers.length === 10 &&
         answers.every(
           (frame) =>
             frame?.ok === false && frame?.error?.code === "unknown-method",

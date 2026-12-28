@@ -1,7 +1,7 @@
 // Cora Board model — the pure card/board logic for the PER-CHAT kanban.
 //
 // The board itself now lives on RunState.board and is persisted by run-store
-// through commitRunChange (exactly like the whiteboard), so this module holds
+// through commitRunChange, so this module holds
 // no storage of its own. It owns three things:
 //
 //   1. Normalization: coercing untrusted card lists (renderer IPC payloads,

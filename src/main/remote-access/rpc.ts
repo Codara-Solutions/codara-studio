@@ -721,9 +721,6 @@ export interface RemoteCoraRun extends RemoteCoraRunSummary {
   // Cards on this chat's board, so the phone can badge the Board tab without
   // fetching the board itself on every poll.
   boardCards?: number;
-  // Nodes on this chat's whiteboard. Only the count rides the run poll; the
-  // diagram itself is fetched on demand through cora.whiteboard.get.
-  whiteboardNodes?: number;
   /**
    * Context-window occupancy of the newest manager turn that reported any,
    * measured against the EFFECTIVE ceiling this chat compacts at rather than
@@ -788,56 +785,6 @@ export interface RemoteCoraResumeResult {
   outcome: RemoteCoraResumeOutcome;
   recoveryId: string;
   reason?: string;
-}
-
-/* -------------------------------------------------------------------------- */
-/* Cora whiteboard (this chat's diagram, flattened for a phone)               */
-/* -------------------------------------------------------------------------- */
-
-export type RemoteWhiteboardNodeKind =
-  | "topic"
-  | "group"
-  | "file"
-  | "symbol"
-  | "flow"
-  | "condition"
-  | "decision"
-  | "risk"
-  | "note";
-
-export type RemoteWhiteboardTone =
-  "default" | "accent" | "success" | "warning" | "danger";
-
-// The canvas coordinates are deliberately dropped: the phone renders the
-// whiteboard as a grouped list, never as a diagram, so x/y/width/height would
-// be bytes it can do nothing with.
-export interface RemoteWhiteboardNode {
-  id: string;
-  kind: RemoteWhiteboardNodeKind;
-  title: string;
-  body?: string;
-  tone?: RemoteWhiteboardTone;
-}
-
-export interface RemoteWhiteboardEdge {
-  id: string;
-  from: string;
-  to: string;
-  label?: string;
-  tone?: RemoteWhiteboardTone;
-  // "dashed" marks a soft or optional relation, as on the desktop canvas.
-  style?: "solid" | "dashed";
-}
-
-export interface RemoteWhiteboard {
-  title: string;
-  summary?: string;
-  nodes: RemoteWhiteboardNode[];
-  edges: RemoteWhiteboardEdge[];
-  updatedAt: string;
-  // True when the caps below dropped part of the diagram, so the phone can say
-  // so instead of quietly showing a partial picture.
-  truncated?: boolean;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1398,11 +1345,6 @@ export interface RemoteRpcServices {
     runId: string;
     checkpointId: string;
   }): Promise<{ restoredText?: string }>;
-  // Resolves null when the chat has no whiteboard yet.
-  getCoraWhiteboard?(input: {
-    workspaceId: string;
-    runId: string;
-  }): Promise<RemoteWhiteboard | null>;
   getCoraBoard?(input: {
     workspaceId: string;
     runId: string;
@@ -3559,37 +3501,6 @@ export class RpcSession {
           });
           const revision = projectionRevision(projection.run);
           this.reply(id, buildCoraRunWireResult(projection, revision));
-          return;
-        }
-        case "cora.whiteboard.get": {
-          if (!this.services.getCoraWhiteboard) {
-            this.replyError(
-              id,
-              "unknown-method",
-              "The Cora whiteboard is not available.",
-            );
-            return;
-          }
-          const p = (params ?? {}) as {
-            workspaceId?: unknown;
-            runId?: unknown;
-          };
-          if (
-            !isBoundedString(p.workspaceId, 256) ||
-            !isBoundedString(p.runId, 256)
-          ) {
-            this.replyError(
-              id,
-              "invalid-params",
-              "cora.whiteboard.get needs workspaceId and runId.",
-            );
-            return;
-          }
-          const whiteboard = await this.services.getCoraWhiteboard({
-            workspaceId: p.workspaceId,
-            runId: p.runId,
-          });
-          this.reply(id, { whiteboard });
           return;
         }
         case "cora.board.get": {

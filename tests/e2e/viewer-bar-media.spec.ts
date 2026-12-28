@@ -4,13 +4,12 @@ import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import { bar, clipboardText, fullScreen, hiddenTabClosesMenu, shots, studio, pickZoom, zoomLevel } from "./viewer-bar-kit";
 
-// The viewer bar and its View menu on an image, a video, a sound and a
-// .coraboard. Every action the old bar, the floating full screen button and
-// the board's own zoom buttons had is on the bar or a row, and works: an
-// image's zoom, actual pixels and fit; a player's speed (the chip), volume,
-// picture in picture and full screen; a board's zoom, fit (the chip) and
-// Save. Each type also walks the menu by keyboard, loses it with its hidden
-// tab, and gives focus back to the viewer after a row. With VIEWER_BAR_SHOTS
+// The viewer bar and its View menu on an image, a video and a sound. Every
+// action the old bar and the floating full screen button had is on the bar or
+// a row, and works: an image's zoom, actual pixels and fit; a player's speed
+// (the chip), volume, picture in picture and full screen. Each type also walks
+// the menu by keyboard, loses it with its hidden tab, and gives focus back to
+// the viewer after a row. With VIEWER_BAR_SHOTS
 // set to a folder, it saves the bar and the open menu in dark and light, at
 // the default width and with a 480 px pane.
 
@@ -62,37 +61,16 @@ function wav(): Buffer {
   return out;
 }
 
-const BOARD = JSON.stringify({
-  format: "codara.whiteboard",
-  version: 1,
-  board: {
-    version: 1,
-    title: "Release plan",
-    nodes: [
-      { id: "a", kind: "topic", title: "Ship the bar", x: 0, y: 0 },
-      { id: "b", kind: "note", title: "Write the tests", x: 320, y: 0 },
-      { id: "c", kind: "note", title: "Take the pictures", x: 160, y: 220 },
-    ],
-    edges: [
-      { id: "ab", from: "a", to: "b" },
-      { id: "bc", from: "b", to: "c" },
-    ],
-  },
-});
-
 async function files() {
   return {
     "notes.md": MARKDOWN,
     "wide.png": png(2400, 1800),
     "tone.wav": wav(),
     "clip.webm": await readFile(join(__dirname, "fixtures", "sample-clip.webm")),
-    "plan.coraboard": BOARD,
   };
 }
 
 const share = ["Copy path", "Open in default app", expect.stringMatching(/^Reveal in /)];
-/** A board is Studio's own file: no Open in default app. */
-const boardShare = ["Copy path", expect.stringMatching(/^Reveal in /)];
 
 /** After a row ran from a mouse-opened menu, focus is back on what had it. */
 async function copyPathKeepsFocus(page: Page, focused: () => Promise<boolean>) {
@@ -281,85 +259,6 @@ test("audio: time, type and size, the speed chip and every View row, by keyboard
     await expect.poll(() => clipboardText(app)).toBe(join(cwd, "tone.wav"));
 
     await hiddenTabClosesMenu(page, "tone.wav");
-  } finally {
-    await app.close();
-  }
-});
-
-test("board: the title on the left, the zoom chip, Save, and every View row, by keyboard too", async () => {
-  test.setTimeout(180_000);
-  const { app, page, cwd, open } = await studio(await files());
-  try {
-    const b = bar(page);
-    await open("notes.md");
-    await open("plan.coraboard");
-    const editor = page.getByTestId("cora-whiteboard-file-editor");
-    const canvas = page.getByTestId("cora-whiteboard-canvas").filter({ visible: true });
-    await expect(page.getByText("Ship the bar", { exact: true })).toBeVisible({ timeout: 15_000 });
-    const left = page.locator(".viewer-bar__board:visible");
-    await expect(left).toContainText("Release plan");
-    await expect(left).toContainText("Saved");
-    await expect(left).toContainText("3 cards · 2 links");
-    // The title is left of the chip; the board's own zoom buttons are gone.
-    expect((await left.boundingBox())!.x).toBeLessThan((await b.chip.boundingBox())!.x);
-    await expect(editor.getByRole("button", { name: "Fit board" })).toHaveCount(0);
-    await expect(editor.locator(".react-flow__controls")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
-    await expect(b.chip).toHaveText(/^\d+%$/);
-    // The board frames itself once its cards are measured: wait until the level holds.
-    const level = async () => {
-      const first = (await b.chip.textContent())!.trim();
-      await page.waitForTimeout(400);
-      return first === (await b.chip.textContent())!.trim() ? first : "";
-    };
-    await expect.poll(level).not.toBe("");
-    const fitted = (await b.chip.textContent())!.trim();
-    await shots(page, "board");
-
-    // By keyboard: a zoom step, and Escape gives the keys back to the board.
-    await b.view.focus();
-    await page.keyboard.press("Enter");
-    expect(await b.rows()).toEqual([
-      "Copy as Markdown",
-      ...boardShare,
-    ]);
-    await b.close();
-    await b.tool("Zoom out").click();
-    await expect(b.chip).not.toHaveText(fitted);
-    const onBoard = () => canvas.evaluate((el) => el.contains(document.activeElement));
-    await expect.poll(onBoard).toBe(true);
-    // The zoom keys and the chip agree; the chip fits the board again.
-    await page.keyboard.press("ControlOrMeta+=");
-    await page.keyboard.press("ControlOrMeta+=");
-    await expect(b.chip).not.toHaveText(fitted);
-    await pickZoom(page, "Fit");
-    await expect(b.chip).toHaveText(fitted);
-
-    await fullScreen(page);
-
-    await b.tool("Find").click();
-    await expect(page.getByRole("textbox", { name: /Find on board/i }).filter({ visible: true })).toBeFocused();
-    await page.keyboard.press("Escape");
-
-    // An edit shows Save on the bar until it is saved.
-    await editor.getByRole("button", { name: /Add card/ }).click();
-    const title = page.getByRole("complementary", { name: "Whiteboard card inspector" }).getByRole("textbox", { name: "Title" });
-    await title.fill("Fourth card");
-    await title.press("Tab");
-    await expect(left).toContainText("Unsaved changes");
-    await expect(left).toContainText("4 cards · 2 links");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(left).toContainText("Saved");
-    await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
-    await expect
-      .poll(async () => JSON.parse(await readFile(join(cwd, "plan.coraboard"), "utf8")).board.nodes.length)
-      .toBe(4);
-
-    await canvas.focus();
-    await copyPathKeepsFocus(page, onBoard);
-    await expect.poll(() => clipboardText(app)).toBe(join(cwd, "plan.coraboard"));
-
-    await hiddenTabClosesMenu(page, "plan.coraboard");
   } finally {
     await app.close();
   }

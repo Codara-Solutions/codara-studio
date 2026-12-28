@@ -11,7 +11,6 @@ import { codaraHome } from "./codara-home";
 import { paneIdleMs, setAgentInboxWatch } from "./agent-hibernation";
 import { worktreeArchiveRoot } from "./worktree-cleanup/archive";
 import { writeFileAtomic } from "./fs-atomic";
-import { requestPreviewOp } from "./preview-bridge";
 import { PreviewToolParamsError, type PreviewToolHost } from "./preview-tools/types";
 import { createChatChildResults } from "./chat-child-results";
 import { getTrustedMainWindow } from "./main-window-trust";
@@ -172,9 +171,6 @@ import { normalizeTabGroupName } from "@shared/tab-group-name";
 import { groupLink, tabLink } from "@shared/tab-links";
 import { callerAgentSession, restoredAgentTerminal, type TerminalAgentOwner } from "@shared/agent-terminal-owner";
 import { DEFAULT_PREFERENCES } from "@shared/types";
-import { whiteboardIssues } from "@shared/whiteboard-quality";
-import type { WhiteboardIssue } from "@shared/whiteboard-quality";
-import { rememberWhiteboardInspection, requireWhiteboardInspection, whiteboardSourceIssues } from "./whiteboard-review";
 import {
   authorizeAgentSocketCapability,
   authorizePaneSocketCapability,
@@ -226,7 +222,6 @@ import type {
   AgentEffortLevel,
   BoardCard,
   BoardCardStatus,
-  CoraWhiteboard,
   ChatBackendKind,
   ChatMode,
   CoraExecutionStrategy,
@@ -238,7 +233,6 @@ import type {
   RunQuestionCategory,
   RunState,
   SparkEvent,
-  UpdateCoraWhiteboardInput,
   WorkerAttempt,
   WorkerTask,
   Workspace,
@@ -275,13 +269,12 @@ const ERR_FORBIDDEN = -32003;
 const ERR_TERMINAL_SPAWN = -32000;
 
 const MAX_REQUEST_BYTES = 64 * 1024;
-// The board and whiteboard writes resend the whole card or node list, which
-// passes 64 KB at about 150 described cards. Only those methods get the larger
-// cap; anything over it is still drained and answered rather than reset, so
-// the caller sees why instead of "socket hang up".
+// A board write resends the whole card list, which passes 64 KB at about 150
+// described cards. Only these methods get the larger cap; anything over it is
+// still drained and answered rather than reset, so the caller sees why instead
+// of "socket hang up".
 const MAX_LARGE_REQUEST_BYTES = 1024 * 1024;
 const LARGE_REQUEST_METHODS: ReadonlySet<string> = new Set([
-  "orchestrator.whiteboard_update",
   "orchestrator.board_update",
   // A page of up to 512,000 characters.
   "html.preview",
@@ -606,7 +599,7 @@ function readBody(req: IncomingMessage): Promise<string | { tooLarge: number } |
 // calling them - a stray codara_spawn_workers / codara_complete / codara_ask_user
 // mid-compaction would mutate a run whose conversation is about to cut over.
 // Read-only methods (get_worker_status, wait_for_workers, check_messages,
-// whiteboard_get, board_get) and codara_remember (writes memory files, not run
+// board_get) and codara_remember (writes memory files, not run
 // state) stay available. spawn_terminals is absent because it carries no runId
 // and opens desktop terminals via the terminal bridge without touching RunState.
 const MID_COMPACTION_BLOCKED_METHODS = new Set<string>([
@@ -616,9 +609,6 @@ const MID_COMPACTION_BLOCKED_METHODS = new Set<string>([
   "orchestrator.message_workers",
   "orchestrator.name_chat",
   "orchestrator.plan_update",
-  "orchestrator.whiteboard_update",
-  "orchestrator.whiteboard_arrange",
-  "orchestrator.whiteboard_review",
   "orchestrator.board_update",
   "worktree.create",
   "worktree.remove",
@@ -913,14 +903,6 @@ async function dispatch(
         return await handleOrchestratorNameChat(params, id);
       case "orchestrator.plan_update":
         return await handleOrchestratorPlanUpdate(params, id);
-      case "orchestrator.whiteboard_inspect":
-      case "orchestrator.whiteboard_arrange":
-      case "orchestrator.whiteboard_review":
-        return await handleOrchestratorWhiteboardQuality(method, params, id);
-      case "orchestrator.whiteboard_get":
-        return await handleOrchestratorWhiteboardGet(params, id);
-      case "orchestrator.whiteboard_update":
-        return await handleOrchestratorWhiteboardUpdate(params, id);
       case "orchestrator.board_get":
         return await handleOrchestratorBoardGet(params, id);
       case "orchestrator.board_update":
@@ -6761,129 +6743,6 @@ async function handleOrchestratorPlanUpdate(
   }
 }
 
-async function handleOrchestratorWhiteboardGet(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-): Promise<JsonRpcResponse> {
-  const runId = stringParam(params, "runId");
-  if (!runId) return errorResponse(id, ERR_INVALID_PARAMS, "runId is required");
-  const runStore = await getRunStore();
-  const run = await runStore.getRun(runId);
-  if (!run) return errorResponse(id, ERR_INVALID_PARAMS, `Run not found: ${runId}`);
-  return successResponse(id, {
-    run_id: run.id,
-    whiteboard: run.whiteboard ?? null,
-    issues: run.whiteboard ? whiteboardIssues(run.whiteboard) : [],
-  });
-}
-
-// Write results echo what changed, not the whole canvas the caller just sent:
-// a 40-card board is several thousand tokens per round trip. The revision and
-// review fields keep the shape Cora's draft guard reads
-// (resources/pi-cora/whiteboard-review-policy.ts).
-function whiteboardWriteSummary(board: CoraWhiteboard | undefined): Record<string, unknown> | null {
-  if (!board) return null;
-  return {
-    revision: board.revision ?? 0,
-    title: board.title,
-    nodeCount: board.nodes.length,
-    edgeCount: board.edges.length,
-    review: board.review ? { revision: board.review.revision } : null,
-  };
-}
-
-async function handleOrchestratorWhiteboardUpdate(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-): Promise<JsonRpcResponse> {
-  const runId = stringParam(params, "runId");
-  if (!runId) return errorResponse(id, ERR_INVALID_PARAMS, "runId is required");
-  const rawAction = stringParam(params, "action") ?? "replace";
-  if (rawAction !== "replace" && rawAction !== "merge" && rawAction !== "clear") {
-    return errorResponse(id, ERR_INVALID_PARAMS, "action must be replace, merge, or clear");
-  }
-  const input: UpdateCoraWhiteboardInput = {
-    runId,
-    action: rawAction,
-    editor: "cora",
-    baseRevision:
-      typeof params.baseRevision === "number" && Number.isFinite(params.baseRevision)
-        ? Math.max(0, Math.floor(params.baseRevision))
-        : undefined,
-    title: stringParam(params, "title") ?? undefined,
-    summary: stringParam(params, "summary") ?? undefined,
-    nodes: Array.isArray(params.nodes)
-      ? params.nodes as UpdateCoraWhiteboardInput["nodes"]
-      : undefined,
-    edges: Array.isArray(params.edges)
-      ? params.edges as UpdateCoraWhiteboardInput["edges"]
-      : undefined,
-    removeNodeIds: Array.isArray(params.removeNodeIds)
-      ? params.removeNodeIds.filter((value): value is string => typeof value === "string")
-      : undefined,
-    removeEdgeIds: Array.isArray(params.removeEdgeIds)
-      ? params.removeEdgeIds.filter((value): value is string => typeof value === "string")
-      : undefined,
-  };
-  try {
-    const runStore = await getRunStore();
-    const updated = await runStore.updateCoraWhiteboard(input);
-    return successResponse(id, {
-      ok: true,
-      run_id: updated.id,
-      whiteboard: whiteboardWriteSummary(updated.whiteboard),
-      issues: updated.whiteboard ? whiteboardIssues(updated.whiteboard) : [],
-      next: updated.whiteboard ? "Draft saved. Inspect the rendered board, fix issues, and review the final revision before finishing." : undefined,
-    });
-  } catch (err) {
-    return errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message);
-  }
-}
-
-async function handleOrchestratorWhiteboardQuality(
-  method: string, params: Record<string, unknown>, id: JsonRpcId,
-): Promise<JsonRpcResponse> {
-  try {
-    const runId = stringParam(params, "runId");
-    if (!runId) throw new Error("runId is required");
-    const store = await getRunStore();
-    const run = await store.getRun(runId);
-    const board = run?.whiteboard;
-    if (!run || !board) throw new Error("No whiteboard exists for this chat. Create a draft first.");
-    const revision = board.revision ?? 0;
-    if (params.baseRevision !== revision) throw new Error(`Whiteboard changed or baseRevision is missing. Read revision ${revision} first.`);
-    if (method === "orchestrator.whiteboard_arrange") {
-      const { arrangeWhiteboard } = await import("@shared/whiteboard-layout");
-      const nodes = arrangeWhiteboard(board.nodes, board.edges);
-      const updated = await store.updateCoraWhiteboard({ runId, action: "merge", editor: "cora", baseRevision: revision, nodes });
-      return successResponse(id, { ok: true, whiteboard: whiteboardWriteSummary(updated.whiteboard), issues: whiteboardIssues(updated.whiteboard!), next: "Inspect the arranged revision before reviewing it." });
-    }
-    if (method === "orchestrator.whiteboard_review") {
-      const issues = requireWhiteboardInspection(runId, board);
-      const summary = stringParam(params, "summary");
-      if (!summary?.trim()) throw new Error("Summarize the source and visual checks you actually performed.");
-      const limitations = Array.isArray(params.limitations) ? params.limitations.filter((value): value is string => typeof value === "string" && Boolean(value.trim())) : [];
-      if (issues.some((issue) => issue.severity === "warning") && !limitations.length) throw new Error("Record unresolved inspection warnings as limitations, or fix them and inspect again.");
-      const updated = await store.reviewCoraWhiteboard({ runId, baseRevision: revision, summary, limitations });
-      return successResponse(id, { ok: true, whiteboard: whiteboardWriteSummary(updated.whiteboard) });
-    }
-    const nodeIds = Array.isArray(params.nodeIds) ? params.nodeIds.filter((value): value is string => typeof value === "string").slice(0, 50) : [];
-    const result = await requestPreviewOp<{
-      dataUrl: string; issues: WhiteboardIssue[]; nodeIds: string[]; detailNeeded: boolean;
-      [key: string]: unknown;
-    }>("whiteboard_inspect", { board, nodeIds });
-    if (!result.dataUrl?.startsWith("data:image/png;base64,")) throw new Error("Whiteboard inspection returned no image.");
-    const sourceIssues = await whiteboardSourceIssues(board, run.settingsSnapshot?.workspaceCwd as string | undefined);
-    result.issues.push(...sourceIssues);
-    const current = await store.getRun(runId);
-    if (current?.whiteboard?.revision !== board.revision || current?.whiteboard?.updatedAt !== board.updatedAt) throw new Error("Whiteboard changed while capturing. Read and inspect the current revision again.");
-    rememberWhiteboardInspection(runId, board, result.issues, result.detailNeeded ? [] : result.nodeIds);
-    return successResponse(id, { ...result, run_id: runId });
-  } catch (error) {
-    return errorResponse(id, ERR_INVALID_PARAMS, (error as Error).message);
-  }
-}
-
 // orchestrator.board_get / board_update, the Cora Board RPCs. The board
 // belongs to the RUN: both handlers resolve the calling run's own board, so a
 // run can never reach another chat's board (cross-run access is structurally
@@ -7087,9 +6946,9 @@ async function handleOrchestratorBoardUpdate(
       return errorResponse(id, ERR_INVALID_PARAMS, authorized.error);
     }
     // A stale revision means a human drag landed first. updateRunBoardFromAgent
-    // throws (mirroring the whiteboard's conflict) so the model re-reads
-    // instead of treating a dropped write as success; the current revision
-    // travels in the message so the retry can succeed.
+    // throws so the model re-reads instead of treating a dropped write as
+    // success; the current revision travels in the message so the retry can
+    // succeed.
     const board = await runStore.updateRunBoardFromAgent({
       runId: run.id,
       baseRevision: Math.max(0, Math.floor(params.baseRevision)),

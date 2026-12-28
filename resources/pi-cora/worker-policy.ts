@@ -7,8 +7,8 @@
 // a bounded roster, but this allowlist, not the
 // env-selected roster, is what keeps manager orchestration tools
 // (spawn_workers, complete, message_workers, ...) out of workers even if a
-// future launch plan changes the mode. Whiteboard/board stay read-only for
-// EVERY worker: the board is the calling chat's own kanban (scoped by
+// future launch plan changes the mode. The board stays read-only for
+// EVERY worker: it is the calling chat's own kanban (scoped by
 // SPARK_RUN_ID), so reading it is harmless context, while edits are the
 // manager's call.
 
@@ -26,8 +26,6 @@ export function isWorkerSafeBridgeTool(
     name.startsWith("codara_preview_") ||
     name === CODE_TOOL ||
     name.startsWith("codara_terminal_") ||
-    name === "codara_whiteboard_get" ||
-    name === "codara_whiteboard_inspect" ||
     name === "codara_board_get"
   ) {
     return true;

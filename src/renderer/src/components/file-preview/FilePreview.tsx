@@ -14,13 +14,12 @@ const HtmlPreview = lazy(() => import("./HtmlPreview"));
 const DocxPreview = lazy(() => import("./DocxPreview"));
 const PptxPreview = lazy(() => import("./PptxPreview"));
 const SpreadsheetPreview = lazy(() => import("./SpreadsheetPreview"));
-const WhiteboardFilePreview = lazy(() => import("./WhiteboardFilePreview"));
 const ImagePreview = lazy(() => import("./ImagePreview"));
 
 interface Props {
   path: string;
   kind: PreviewKind;
-  // A board, a Word document and a workbook can be edited here, so they report their
+  // A Word document and a workbook can be edited here, so they report their
   // dirty/saved state up to the hosting editor tab (dirty dot in the strip,
   // git refresh on save).
   onDirtyChange?: (dirty: boolean) => void;
@@ -55,8 +54,7 @@ export default function FilePreview({
   };
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  // In a file tab, an image, a player and a board draw the tab's bar and
-  // View menu.
+  // In a file tab, an image and a player draw the tab's bar and View menu.
   const tab = useFileTabBar();
 
   // Blob fallback: pull bytes over IPC and objectURL them when the direct
@@ -98,7 +96,7 @@ export default function FilePreview({
     };
     refreshStat();
     // Remote native media has no file:// form, so load it into a blob URL.
-    // Document/board/spreadsheet viewers already read their own bytes over
+    // Document/spreadsheet viewers already read their own bytes over
     // IPC; creating another whole-file blob for them only doubles memory.
     if (
       isRemotePath(path) &&
@@ -140,30 +138,7 @@ export default function FilePreview({
   }, [path, stat]);
   const src = blobUrl ?? fileUrl;
 
-  // Whiteboard first — before the `missing` branch. The board surface is an
-  // EDITOR, so an external delete must not unmount it and drop unsaved edits;
-  // the next Ctrl+S simply recreates the file (last write wins).
-  if (kind === "whiteboard") {
-    return (
-      <div style={{ ...hostStyle, overflow: "hidden" }}>
-        <Suspense
-          fallback={
-            <div style={{ margin: "auto", color: "var(--muted)", fontSize: 12 }}>
-              Loading whiteboard…
-            </div>
-          }
-        >
-          <WhiteboardFilePreview
-            path={path}
-            onDirtyChange={onDirtyChange}
-            onSaved={onSaved}
-          />
-        </Suspense>
-      </div>
-    );
-  }
-
-  // Unsaved edits stay on screen too; their save says the file is gone.
+  // Unsaved edits stay on screen; their save says the file is gone.
   if (missing && !edited) {
     return (
       <div style={hostStyle}>

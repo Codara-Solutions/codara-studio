@@ -316,7 +316,6 @@ const PreviewStack = lazyPart("Preview", () => import("./tabs/PreviewStack")).Co
 const EditorStack = lazy(() => import("./tabs/EditorStack"));
 const UsageStack = lazy(() => import("./tabs/UsageStack"));
 const WorkspaceTool = lazy(() => import("./components/catch-up/CatchUpPanel").then(m => ({ default: m.WorkspaceTool })));
-const WhiteboardStack = lazy(() => import("./tabs/WhiteboardStack"));
 
 // React StrictMode intentionally remounts effects in development. The ready
 // handshake is document-scoped, so send it once per evaluated renderer module
@@ -999,7 +998,6 @@ export default function App() {
     newAgentTerminalTabInWorkspace,
     newPreviewTab,
     closePreviewTab,
-    newWhiteboardTab,
     closeChatTabForRun,
     renameChatTab,
     setPreviewUrl,
@@ -4752,10 +4750,6 @@ export default function App() {
     newPreviewTab("");
   }, [newPreviewTab]);
 
-  const handleNewWhiteboard = useCallback(() => {
-    newWhiteboardTab();
-  }, [newWhiteboardTab]);
-
   // Chat-tab "×" — close-only, and it STICKS (no auto-respawn). Drafts dissolve
   // locally; run-backed chats only have their top-strip tab removed and a
   // closedChatRunIds marker recorded so the runs-sync effect won't resurrect
@@ -4843,7 +4837,6 @@ export default function App() {
     if (feature === "chat") openLauncher();
     else if (feature === "terminal") current.newTerminalTab();
     else if (feature === "browser") current.newPreviewTab("https://studio.codarasolutions.com/");
-    else if (feature === "whiteboard") current.newWhiteboardTab();
     else {
       const side: PanelSide = panelsRef.current.sections.left.includes("explorer") ? "left" : "right";
       if (compactWorkbenchRef.current) setCompactPanel(side);
@@ -5685,7 +5678,6 @@ export default function App() {
       "terminal.newBalancedPane": handleNewBalancedTerminalPane,
       "tab.newEditor": handleNewEditorTab,
       "tab.newPreview": handleNewPreviewTab,
-      "tab.newWhiteboard": handleNewWhiteboard,
       "worker.newClaude": () => handleNewWorkerPane(CLAUDE_LAUNCH_COMMAND),
       "worker.newCodex": () => handleNewWorkerPane(CODEX_LAUNCH_COMMAND),
       "worker.newGrok": () => handleNewWorkerPane(GROK_LAUNCH_COMMAND),
@@ -5871,7 +5863,6 @@ export default function App() {
       handleNewEditorTab,
       handleNewPreviewTab,
       handleNewTerminalTab,
-      handleNewWhiteboard,
       handleNewWorkerPane,
       offerWorkerPane,
       handleCloseChatTab,
@@ -5957,7 +5948,7 @@ export default function App() {
       if (terminalKeepsChord(id, event.target)) return true;
       // The terminal split chords only act on terminal tabs; swallowing them
       // at capture phase elsewhere would kill surface-local bindings that
-      // share the chord (the whiteboard's Ctrl+D duplicate).
+      // share the chord.
       if (
         (id === "terminal.splitRight" || id === "terminal.splitDown") &&
         visibleWorkbenchTabs.find((t) => t.id === activeVisibleTabId)?.kind !== "terminal"
@@ -7172,7 +7163,6 @@ const Workspace = React.memo(function Workspace({
     dockTabInTerminal,
     undockTab,
     toggleTerminalPaneZoom,
-    registerDispose,
     setLeafAgentSession,
     setPaneAgentSession,
     setLeafBootResumeConsumed,
@@ -7535,10 +7525,6 @@ const Workspace = React.memo(function Workspace({
       patchPaneHibernation(paneId, { resumeRequested: false, wakeError: message }),
     [patchPaneHibernation],
   );
-  const handleWhiteboardSavedAs = useCallback(
-    (id: TabId, path: string) => tabs.saveWhiteboardTabAs(id, entryFromPath(path)),
-    [tabs.saveWhiteboardTabAs],
-  );
 
   // Keep Preview registry synced with the active workspace even before any
   // preview tab loads PreviewStack.
@@ -7731,19 +7717,6 @@ const Workspace = React.memo(function Workspace({
             </Suspense>}
           </DockedSurface>
         ))}
-        {visibleTabs.some((tab) => tab.kind === "whiteboard") && (
-          <Suspense fallback={null}>
-            <WhiteboardStack
-              tabs={visibleTabs}
-              activeId={effectiveActiveId}
-              dockIndex={dockIndex}
-              workspacePath={workspace?.cwd ?? null}
-              registerDispose={registerDispose}
-              onSavedAs={handleWhiteboardSavedAs}
-              onSaved={onFileSaved}
-            />
-          </Suspense>
-        )}
         {/* The legacy hidden orchestration TerminalGrid was removed: worker
             PTYs now spawn inside the user-visible TerminalStack via the
             launch_requested claim flow in App.tsx. This means worker
