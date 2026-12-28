@@ -191,16 +191,6 @@ async function main() {
       { empty: empty.revision, changed: changed.revision },
     );
   }
-  const workerTerminalControls = await bundle(
-    path.join(
-      ROOT,
-      "src",
-      "main",
-      "remote-access",
-      "worker-terminal-controls.ts",
-    ),
-    "worker-terminal-controls-test.cjs",
-  );
   const identity = await bundle(
     path.join(ROOT, "src", "main", "remote-access", "identity.ts"),
     "remote-access-identity-test.cjs",
@@ -378,21 +368,6 @@ async function main() {
         error,
       );
     }
-  }
-  {
-    const selected = coraPolicy.selectRemoteConversationRuns(
-      [
-        { id: "run-chat-1" },
-        { id: "run-automation", automationId: "automation-1" },
-        { id: "run-chat-2" },
-      ],
-      2,
-    );
-    check(
-      "Cora history excludes automation runs before applying its page limit",
-      selected.map((run) => run.id).join(",") === "run-chat-1,run-chat-2",
-      selected,
-    );
   }
   const fleetOverview = await bundle(
     path.join(ROOT, "src", "main", "remote-access", "fleet-overview.ts"),
@@ -754,22 +729,6 @@ async function main() {
         workerTasks: [{ id: "task-active-2", title: "Verify mobile cache" }],
       },
       {
-        id: "automation-newest",
-        workspaceId: "ws-1",
-        automationId: "loom-1",
-        status: "running",
-        createdAt: "2026-07-30T09:30:00.000Z",
-        updatedAt: "2026-07-30T10:00:00.000Z",
-        workerAttempts: [
-          attempt("loom-worker-1", "running"),
-          attempt("loom-worker-2", "launching"),
-        ],
-        workerTasks: [
-          { id: "task-loom-worker-1", title: "Automation pass" },
-          { id: "task-loom-worker-2", title: "Automation verifier" },
-        ],
-      },
-      {
         id: "chat-other",
         workspaceId: "ws-2",
         status: "complete",
@@ -779,29 +738,14 @@ async function main() {
         workerTasks: [],
       },
     ];
-    const automations = [
-      {
-        id: "loom-1",
-        name: "Nightly audit",
-        input: { workspaceId: "ws-1" },
-        state: { status: "running" },
-      },
-      { input: { workspaceId: "ws-1" }, state: { status: "blocked" } },
-      { input: { workspaceId: "ws-1" }, state: { status: "paused" } },
-      { input: { workspaceId: "ws-2" }, state: { status: "idle" } },
-    ];
-    const counted = fleetOverview.projectRemoteFleetOverview(workspaces, runs, automations, {
+    const counted = fleetOverview.projectRemoteFleetOverview(workspaces, runs, {
       agentCounts: { "ws-1": { total: 3, working: 1 }, "ws-2": { total: 1, working: 2 } },
     });
     check("fleet uses the desktop census without recounting sessions", counted.workspaces[0]?.agentCount?.total === 3
       && counted.workspaces[0]?.agentCount?.working === 1 && counted.workspaces[1]?.agentCount === undefined, counted);
-    const projection = fleetOverview.projectRemoteFleetOverview(
-      workspaces,
-      runs,
-      automations,
-    );
+    const projection = fleetOverview.projectRemoteFleetOverview(workspaces, runs);
     check(
-      "fleet projection excludes automation runs from every conversation aggregate",
+      "fleet projection aggregates the conversations of each workspace",
       projection.workspaces[0]?.conversationCount === 2 &&
         projection.workspaces[0]?.latestConversation?.status === "blocked" &&
         projection.workspaces[0]?.latestConversation?.updatedAt ===
@@ -810,20 +754,20 @@ async function main() {
       projection,
     );
     check(
-      "fleet projection carries compact workspace identity and active automation counts",
+      "fleet projection carries compact workspace identity",
       projection.workspaces[0]?.id === "ws-1" &&
         projection.workspaces[0]?.name === "Studio" &&
         projection.workspaces[0]?.color === "#123456" &&
         projection.workspaces[0]?.icon === "cloud" &&
         projection.workspaces[1]?.icon === undefined &&
         projection.workspaces[0]?.branch === "feature/mobile" &&
-        projection.workspaces[0]?.activeAutomations === 2 &&
+        projection.workspaces[0]?.activeAutomations === 0 &&
         !JSON.stringify(projection).includes("/private/"),
       projection,
     );
     check(
-      "fleet projection exposes a path-free live agent roster across chats and automations",
-      projection.agents.length === 4 &&
+      "fleet projection exposes a path-free live agent roster",
+      projection.agents.length === 2 &&
         projection.agents.some(
           (agent) =>
             agent.id === "active-1" &&
@@ -831,15 +775,7 @@ async function main() {
             agent.runtime === "claude" &&
             agent.model === "claude-opus-5" &&
             agent.runtimeState === "working" &&
-            agent.runtimeActivity === "Read src/main/remote-access/rpc.ts" &&
-            agent.automated !== true,
-        ) &&
-        projection.agents.some(
-          (agent) =>
-            agent.id === "loom-worker-1" &&
-            agent.automated === true &&
-            agent.automationId === "loom-1" &&
-            agent.automationName === "Nightly audit",
+            agent.runtimeActivity === "Read src/main/remote-access/rpc.ts",
         ) &&
         !JSON.stringify(projection.agents).includes("/private/"),
       projection.agents,
@@ -862,7 +798,6 @@ async function main() {
           workerTasks: [{ id: "task-shouty-1", title: "Shouty worker" }],
         },
       ],
-      [],
     );
     const cappedAgentActivity = cappedActivity.agents[0]?.runtimeActivity ?? "";
     check(
@@ -876,7 +811,6 @@ async function main() {
     const oneRow = fleetOverview.projectRemoteFleetOverview(
       workspaces,
       runs,
-      automations,
       { maxRows: 1 },
     );
     check(
@@ -887,7 +821,6 @@ async function main() {
     const oneAgent = fleetOverview.projectRemoteFleetOverview(
       workspaces,
       runs,
-      automations,
       { maxAgents: 1 },
     );
     check(
@@ -916,7 +849,6 @@ async function main() {
           })),
         },
       ],
-      [],
     );
     check(
       "fleet projection can supervise more than one hundred active agents in one bounded snapshot",
@@ -935,7 +867,6 @@ async function main() {
     const byteBounded = fleetOverview.projectRemoteFleetOverview(
       workspaces,
       runs,
-      automations,
       { maxBytes: emptyBytes + 1 },
     );
     check(
@@ -1238,49 +1169,6 @@ async function main() {
       productionSource.includes("baseRevision: current.revision") &&
       productionSource.includes("workspaceCwd: root"),
   );
-  check(
-    "queueing is refused on an automation's chat, where the nudge never runs",
-    // The nudge drops any run carrying an automationId, so the queue lane
-    // there would be a promise nothing keeps. The phone hides the action; the
-    // server must not accept it either.
-    /if\s*\(run\.automationId\)\s*\{/.test(productionSource) &&
-      productionSource.includes("cannot be queued from the phone") &&
-      // and the phone is told which runs those are
-      productionSource.includes(
-        'requireRemoteCoraIdentity(run.automationId, "run.automationId")',
-      ) &&
-      /\.\.\.\(automationId\s*\?\s*\{\s*automated:\s*true,\s*automationId\s*\}\s*:\s*\{\}\)/s.test(
-        productionSource,
-      ),
-  );
-  check(
-    "run summary carries the owning automation's identity, gated on automationId",
-    // automationName/iteration come from the scheduler join and must be
-    // impossible on a plain chat: every spread is guarded by run.automationId.
-    productionSource.includes(
-      "automationName: truncateUtf8(automation.name, 200)",
-    ) &&
-      productionSource.includes("...(automationId && automation?.name") &&
-      productionSource.includes("Number.isSafeInteger(automationIteration)") &&
-      productionSource.includes("{ iteration: automationIteration }"),
-  );
-  check(
-    "automation rows carry a summary-level model chip, attempt model over task hint",
-    /\[\.\.\.run\.workerAttempts\]\.reverse\(\)\.find\(\(attempt\)\s*=>\s*attempt\.model\)\s*\?\.\s*model/s.test(
-      productionSource,
-    ) &&
-      /\[\.\.\.run\.workerTasks\]\.reverse\(\)\.find\(\(task\)\s*=>\s*task\.modelHint\)\s*\?\.\s*modelHint/s.test(
-        productionSource,
-      ) &&
-      /typeof displayedModel === "string"\s*&&\s*displayedModel\s*\?\s*\{\s*model:\s*truncateUtf8\(displayedModel,\s*120\)\s*\}\s*:\s*\{\}/s.test(
-        productionSource,
-      ),
-  );
-  check(
-    "the automation join reads the job store once per listing, not once per run",
-    productionSource.includes("sliced.some((run) => run.automationId)") &&
-      productionSource.includes("buildAutomationJoin(await listJobs()"),
-  );
   {
     const fleetReader =
       productionSource.match(
@@ -1288,12 +1176,11 @@ async function main() {
       )?.[0] ?? "";
     const occurrences = (needle) => fleetReader.split(needle).length - 1;
     check(
-      "fleet overview reads workspaces, runs and automations once each",
+      "fleet overview reads workspaces and runs once each",
       occurrences("listWorkspacesForRemote()") === 1 &&
         occurrences("listRuns()") === 1 &&
-        occurrences("listJobs()") === 1 &&
         fleetReader.includes(
-          "projectRemoteFleetOverview(workspaces, runs, automations, { agentCounts })",
+          "projectRemoteFleetOverview(workspaces, runs, { agentCounts })",
         ),
       fleetReader,
     );
@@ -1311,21 +1198,6 @@ async function main() {
       ) &&
       !productionSource.includes(
         "(run.totalCostUsd ?? 0) + (run.estimatedWorkerCostUsd ?? 0)",
-      ),
-  );
-  check(
-    "automation spend splits measured spentUsd from the estimate remainder",
-    productionSource.includes(
-      "usdRemainder(job.state.spentUsd, measuredSpentUsd)",
-    ) &&
-      productionSource.includes(
-        "...(measuredSpentUsd ? { spentUsd: measuredSpentUsd } : {})",
-      ) &&
-      productionSource.includes(
-        "...(estimatedSpentUsd ? { estimatedSpentUsd } : {})",
-      ) &&
-      productionSource.includes(
-        "...(record.measuredCostUsd ? { costUsd: record.measuredCostUsd } : {})",
       ),
   );
   check(
@@ -1615,30 +1487,6 @@ async function main() {
     );
   }
   {
-    const liveRunProjection = productionSource.slice(
-      productionSource.indexOf("async function toRemoteAutomationLiveRun("),
-      productionSource.indexOf("// The loom's detail:"),
-    );
-    const liveRunContract = rpcSource.slice(
-      rpcSource.indexOf("export interface RemoteAutomationLiveRun"),
-      rpcSource.indexOf("export interface RemoteAutomationDetail"),
-    );
-    check(
-      "automation detail projects a message-free live run graph and shared worker roster",
-      liveRunProjection.includes("id: run.id") &&
-        liveRunProjection.includes("status: run.status") &&
-        liveRunProjection.includes("workers: toRemoteRunWorkers(run)") &&
-        liveRunProjection.includes("steps: plan.steps") &&
-        liveRunProjection.includes("currentStepId: run.currentStepId") &&
-        !liveRunProjection.includes("messages") &&
-        !liveRunProjection.includes("toRemoteRun(") &&
-        liveRunContract.includes("id: string") &&
-        liveRunContract.includes("status: RemoteCoraRunStatus") &&
-        liveRunContract.includes("workers: RemoteCoraWorker[]") &&
-        liveRunContract.includes("steps?: RemoteCoraStep[]") &&
-        !liveRunContract.includes("messages"),
-      { liveRunProjection, liveRunContract },
-    );
     check(
       "the shared remote worker roster is capped by count and serialized bytes",
       productionSource.includes("const MAX_CORA_RUN_WORKERS = 12") &&
@@ -4445,11 +4293,8 @@ async function main() {
     let fastModeSetting = false;
     let sharedTerminal = null;
     const sharedTerminals = [];
-    let sharedWorkerTerminal = null;
     const uploadedImageChunks = [];
     let imageUploadAborts = 0;
-    const workerControlRegistry =
-      new workerTerminalControls.WorkerTerminalControlRegistry();
     const extendedServices = {
       ...services,
       peerDevice: {
@@ -4496,7 +4341,7 @@ async function main() {
                 updatedAt: "2026-07-30T09:00:00.000Z",
               },
               activeConversationWorkers: 2,
-              activeAutomations: 1,
+              activeAutomations: 0,
             },
           ],
         };
@@ -5182,47 +5027,6 @@ async function main() {
           warnings: ["Codex's delete command failed"],
         };
       },
-      getAutomation: async (input) => {
-        calls.push(["automations.get", input]);
-        return {
-          id: input.automationId,
-          name: "Nightly sweep",
-          enabled: true,
-          status: "idle",
-          triggerKind: "cron",
-          triggerSummary: "Every night at 02:00",
-          iteration: 3,
-          model: "claude-opus-5",
-          effort: "high",
-          prompt: "Review yesterday's diffs",
-          liveRun: {
-            id: "run-loom-live",
-            status: "running",
-            workers: [
-              {
-                id: "attempt-live-1",
-                title: "Inspect the renderer",
-                runtime: "codex",
-                model: "gpt-5.6-codex",
-                status: "running",
-                runtimeState: "working",
-              },
-            ],
-          },
-          history: [
-            {
-              iteration: 2,
-              runId: "run-loom-2",
-              startedAt: "2026-07-29T02:00:00.000Z",
-              finishedAt: "2026-07-29T02:11:00.000Z",
-              status: "complete",
-              summary: "Nothing to fix",
-              costUsd: 0.42,
-              stopReason: "agent-done",
-            },
-          ],
-        };
-      },
       getCoraWhiteboard: async (input) => {
         calls.push(["cora.whiteboard.get", input]);
         if (input.runId === "run-blank") return null;
@@ -5297,25 +5101,6 @@ async function main() {
           },
         };
       },
-      attachWorkerTerminal: async (request) => {
-        calls.push(["automations.workerTerminal.open", request]);
-        request.onData("worker bootstrap");
-        sharedWorkerTerminal = {
-          closed: false,
-          written: [],
-          write(data) {
-            this.written.push(data);
-          },
-          resize() {},
-          close() {
-            this.closed = true;
-          },
-          title: "Automation worker",
-          controlTargetId: "automation-worker:ws1:run-loom-live:attempt-live-1:g1",
-          controlCapability: "steer",
-        };
-        return sharedWorkerTerminal;
-      },
       createTerminal: async (request) => {
         calls.push(["terminal.create", request]);
         // A renderer-backed shell can print its prompt before the awaited
@@ -5377,7 +5162,6 @@ async function main() {
       revokeOwner() {},
       shutdown() {},
     };
-    extendedServices.workerTerminalControls = workerControlRegistry;
     const notificationHistory = [{ id: "event-1", computerId: "studio", kind: "blocked", title: "Needs answer", body: "Question", workspaceId: "ws1", createdAt: "2026-09-09T10:00:00Z" }];
     extendedServices.listNotificationHistory = async () => notificationHistory;
     const ex = makeFakeStream();
@@ -5417,7 +5201,7 @@ async function main() {
       ex.outbox.at(-1)?.result?.workspaces?.[0]?.conversationCount === 3 &&
         ex.outbox.at(-1)?.result?.workspaces?.[0]?.activeConversationWorkers ===
           2 &&
-        ex.outbox.at(-1)?.result?.workspaces?.[0]?.activeAutomations === 1 &&
+        ex.outbox.at(-1)?.result?.workspaces?.[0]?.activeAutomations === 0 &&
         typeof fleetRevision === "string" &&
         fleetRevision.length > 20,
       ex.outbox.at(-1),
@@ -7424,157 +7208,6 @@ async function main() {
       );
     }
 
-    /* ---- automation detail --------------------------------------------- */
-
-    exReq(97, "automations.get", {
-      workspaceId: "ws1",
-      automationId: "loom-1",
-    });
-    await flush();
-    check(
-      "automations.get returns the loom's worker, prompt and pass history",
-      calls.at(-1)?.[0] === "automations.get" &&
-        calls.at(-1)?.[1]?.workspaceId === "ws1" &&
-        ex.outbox.at(-1)?.result?.automation?.model === "claude-opus-5" &&
-        ex.outbox.at(-1)?.result?.automation?.history?.[0]?.stopReason ===
-          "agent-done" &&
-        ex.outbox.at(-1)?.result?.automation?.history?.[0]?.costUsd === 0.42 &&
-        ex.outbox.at(-1)?.result?.automation?.liveRun?.id ===
-          "run-loom-live" &&
-        ex.outbox.at(-1)?.result?.automation?.liveRun?.workers?.[0]?.id ===
-          "attempt-live-1" &&
-        ex.outbox.at(-1)?.result?.automation?.liveRun?.messages === undefined,
-      { call: calls.at(-1), response: ex.outbox.at(-1) },
-    );
-    {
-      const callsBefore = calls.length;
-      for (const params of [
-        null,
-        { workspaceId: "ws1" },
-        { automationId: "loom-1" },
-      ]) {
-        exReq(971, "automations.get", params);
-      }
-      await flush();
-      const refusals = ex.outbox
-        .slice(-3)
-        .filter(
-          (frame) =>
-            frame?.ok === false && frame?.error?.code === "invalid-params",
-        );
-      check(
-        "automations.get refuses a request that does not name both the workspace and the loom",
-        refusals.length === 3 && calls.length === callsBefore,
-        { refusals: refusals.length, newCalls: calls.length - callsBefore },
-      );
-    }
-
-    const workerTerminalBefore = ex.outbox.length;
-    exReq(972, "automations.workerTerminal.open", {
-      workspaceId: "ws1",
-      runId: "run-loom-live",
-      workerId: "attempt-live-1",
-    });
-    await flush();
-    const workerTerminalFrames = ex.outbox.slice(workerTerminalBefore);
-    const workerTerminalResponse = workerTerminalFrames.find(
-      (frame) => frame?.id === 972,
-    );
-    const workerTerminalData = workerTerminalFrames.find(
-      (frame) => frame?.event === "terminal.data",
-    );
-    check(
-      "automation worker terminal validates ownership inputs and streams after its response",
-      calls.at(-1)?.[0] === "automations.workerTerminal.open" &&
-        calls.at(-1)?.[1]?.workspaceId === "ws1" &&
-        calls.at(-1)?.[1]?.runId === "run-loom-live" &&
-        calls.at(-1)?.[1]?.workerId === "attempt-live-1" &&
-        workerTerminalResponse?.ok === true &&
-        workerTerminalResponse?.result?.controlCapability === "steer" &&
-        workerTerminalData?.payload?.terminalId ===
-          workerTerminalResponse?.result?.terminalId &&
-        workerTerminalData?.payload?.sequence === 1 &&
-        workerTerminalFrames.indexOf(workerTerminalResponse) <
-          workerTerminalFrames.indexOf(workerTerminalData),
-      { call: calls.at(-1), frames: workerTerminalFrames },
-    );
-    const beforeWorkerLive = ex.outbox.length;
-    calls.at(-1)?.[1]?.onData("worker live");
-    const workerLiveData = ex.outbox.slice(beforeWorkerLive).find(
-      (frame) => frame?.event === "terminal.data",
-    );
-    check(
-      "automation worker live output continues the terminal sequence",
-      workerLiveData?.payload?.terminalId ===
-        workerTerminalResponse?.result?.terminalId &&
-        workerLiveData?.payload?.sequence === 2 &&
-        workerLiveData?.payload?.data === "worker live",
-      workerLiveData,
-    );
-    const workerTerminalId = workerTerminalResponse?.result?.terminalId;
-    exReq(9721, "automations.workerTerminal.acquire", {
-      terminalId: workerTerminalId,
-    });
-    await flush();
-    const controlLease = ex.outbox.at(-1)?.result;
-    check(
-      "an authenticated phone explicitly acquires a short worker control lease",
-      ex.outbox.at(-1)?.ok === true &&
-        typeof controlLease?.controlLeaseId === "string" &&
-        controlLease?.nextInputSequence === 1 &&
-        Number.isSafeInteger(controlLease?.expiresAt),
-      ex.outbox.at(-1),
-    );
-    exReq(9722, "automations.workerTerminal.write", {
-      terminalId: workerTerminalId,
-      controlLeaseId: controlLease?.controlLeaseId,
-      inputSequence: 1,
-      data: "check the failing test\r",
-    });
-    await flush();
-    exReq(9723, "automations.workerTerminal.write", {
-      terminalId: workerTerminalId,
-      controlLeaseId: controlLease?.controlLeaseId,
-      inputSequence: 1,
-      data: "check the failing test\r",
-    });
-    await flush();
-    check(
-      "worker input retries are exactly once through the RPC boundary",
-      sharedWorkerTerminal?.written?.length === 1 &&
-        sharedWorkerTerminal.written[0] === "check the failing test\r" &&
-        ex.outbox.at(-1)?.ok === true &&
-        ex.outbox.at(-1)?.result?.nextInputSequence === 2,
-      {
-        writes: sharedWorkerTerminal?.written,
-        response: ex.outbox.at(-1),
-      },
-    );
-    exReq(9724, "automations.workerTerminal.write", {
-      terminalId: workerTerminalId,
-      controlLeaseId: "forged-worker-control",
-      inputSequence: 2,
-      data: "must not run\r",
-    });
-    await flush();
-    check(
-      "a forged worker control lease cannot write",
-      ex.outbox.at(-1)?.ok === false &&
-        ex.outbox.at(-1)?.error?.code === "terminal-control-lost" &&
-        sharedWorkerTerminal?.written?.length === 1,
-      ex.outbox.at(-1),
-    );
-    exReq(973, "terminal.close", { terminalId: workerTerminalId });
-    await flush();
-    check(
-      "a durable-terminal session still closes its connection-scoped worker mirror with {terminalId}",
-      ex.outbox.at(-1)?.id === 973 &&
-        ex.outbox.at(-1)?.ok === true &&
-        sharedWorkerTerminal?.closed === true,
-      { response: ex.outbox.at(-1), worker: sharedWorkerTerminal },
-    );
-    workerControlRegistry.shutdown();
-
     /* ---- Cora whiteboard ------------------------------------------------ */
 
     exReq(99, "cora.whiteboard.get", { workspaceId: "ws1", runId: "run-1" });
@@ -8205,13 +7838,6 @@ async function main() {
     );
     old.inject(
       rpc.encodeFrame({
-        id: 6,
-        method: "automations.workerTerminal.open",
-        params: { workspaceId: "ws1", runId: "run-1", workerId: "attempt-1" },
-      }),
-    );
-    old.inject(
-      rpc.encodeFrame({
         id: 7,
         method: "fleet.overview",
         params: {},
@@ -8263,7 +7889,7 @@ async function main() {
     const answers = old.outbox.slice(before);
     check(
       "an older Studio answers unknown-method for newer phone surfaces",
-      answers.length === 12 &&
+      answers.length === 11 &&
         answers.every(
           (frame) =>
             frame?.ok === false && frame?.error?.code === "unknown-method",

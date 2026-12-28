@@ -7,8 +7,7 @@ import { isNeedsYouKind, signInKey, targetWorkspaceId } from "@shared/notify-cen
 // per-source dedup state. NO Electron imports — this module must stay
 // require-able from a plain node test script (scripts/test-notify-policy.cjs).
 //
-// The three rules it enforces, unified across runs / terminal agents /
-// automations:
+// The three rules it enforces, unified across runs / terminal agents:
 //   1. Alerts deliver only when the user is not watching the exact source.
 //   2. Completions suppressed while watching are still recorded pre-read.
 //   3. Same kind twice for the same source is a no-op until rearm() —
@@ -18,12 +17,6 @@ import { isNeedsYouKind, signInKey, targetWorkspaceId } from "@shared/notify-cen
 // turn's tail and are swallowed until real new work rearms the source.
 
 // Alerts meaning "the agent stopped and waits on the user".
-// automation.blocked is deliberately NOT a member: it must alert on every
-// blocked loom iteration, and membership here would let the completion guard
-// swallow it after any completion on its source. Its source is run-scoped and
-// loom runs never publish run.complete/failed (the run adapter suppresses
-// them), so the guard would otherwise be dormant — keeping it out of this set
-// makes "a blocked iteration always alerts" robust rather than incidental.
 const NEEDS_INPUT_KINDS: ReadonlySet<NotifyKind> = new Set([
   "run.blocked",
   "terminal.agent.needs-input",
@@ -71,7 +64,7 @@ export function createBurstFilter() {
 export interface PolicyContext {
   // The user is focused on the exact surface that raised the event (the
   // run's chat / the exact selected terminal pane). Computed by the caller from the attention
-  // tracker; always false for automation events.
+  // tracker.
   watching: boolean;
   // Do Not Disturb preference: mute delivery, still record unread.
   dnd: boolean;
@@ -151,8 +144,7 @@ export function terminalAlertWatched(
 }
 
 // Real new activity began on this source (run re-entered running/planning/
-// reviewing, terminal agent entered a working phase, automation started an
-// iteration): clear both the no-change memory and the completion guard so
+// reviewing, terminal agent entered a working phase): clear both the no-change memory and the completion guard so
 // the next alert of any kind delivers.
 export function rearm(state: PolicyState, sourceKey: string): void {
   state.lastAlertedKind.delete(sourceKey);

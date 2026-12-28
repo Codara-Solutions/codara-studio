@@ -196,7 +196,6 @@ for your approval does not hold the worker, which starts without it.
 
 - Workspaces imported from a pull request: their checkout is untrusted, so
   no setup runs there.
-- The worktrees a workflow gives an agent with `isolation: "worktree"`.
 - SSH workspaces.
 
 ## Linked folders

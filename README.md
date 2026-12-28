@@ -30,8 +30,7 @@
   <a href="#git-and-github">Git&nbsp;and&nbsp;GitHub</a> ·
   <a href="#files-and-notebooks">Files&nbsp;and&nbsp;notebooks</a> ·
   <a href="#a-browser-agents-can-use">Browser</a> ·
-  <a href="#remote-machines-and-your-phone">SSH&nbsp;and&nbsp;phone</a> ·
-  <a href="#automations">Automations</a>
+  <a href="#remote-machines-and-your-phone">SSH&nbsp;and&nbsp;phone</a>
 </p>
 
 ## Six agents, one window
@@ -159,12 +158,6 @@ everything you can do at the computer, so
 pair only phones you control. [Remote access](./docs/remote-access.md) explains
 the security design.
 
-## Automations
-
-Start a job on demand, on a schedule, or when a folder or branch changes. A new
-pull request, a failed CI run or another automation can start one too. Combine
-agents with shell, script, HTTP, file and notification steps.
-
 ## Accounts and privacy
 
 Keep several Claude, ChatGPT and Grok accounts and choose which one is active.
@@ -211,7 +204,6 @@ been merged.
 | Jump to any workspace, tab or agent | Press Cmd+J on Mac or Ctrl+Shift+J elsewhere. |
 | Open Catch-up in a tab | Click **+** in the tab strip. |
 | Review changes | Click the review button at the top of Source Control. |
-| Open automations | Press Cmd+Shift+A on Mac or Ctrl+Shift+A elsewhere. |
 | See token use and cost | Press Cmd+Shift+U on Mac or Ctrl+Shift+U elsewhere. |
 | Pair a phone | Open Settings, **Remote access**. |
 
@@ -232,7 +224,7 @@ been merged.
 | [What Codara writes on your machine](./docs/on-your-machine.md) | Audit or undo every file and setting Codara touches. |
 | [The `cora` CLI](./docs/cli.md) | Inspect legacy runs from a terminal. |
 | [Whiteboards and review](./docs/whiteboard-review.md) | Read older project maps and review records. |
-| [Glossary](./docs/glossary.md) | Look up a term such as run, worker, loom or pass. |
+| [Glossary](./docs/glossary.md) | Look up a term such as run, worker or step. |
 | [Codebase tour](./docs/codebase-tour.md) | Find your way around the code as a new contributor. |
 | [Architecture](./docs/architecture.md) | Understand how the parts fit together and why. |
 | [Tests and scripts](./scripts/README.md) | Run, debug or add a test suite. |

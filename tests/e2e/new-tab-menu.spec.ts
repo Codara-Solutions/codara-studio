@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-test("New tab offers Home, tabs, workspace views and Usage, and Auto opens Automations directly", async ({}, testInfo) => {
+test("New tab offers Home, tabs, workspace views and Usage", async ({}, testInfo) => {
   const root = await mkdtemp(join(tmpdir(), "codara-new-tab-menu-"));
   const userDataDir = join(root, "user-data");
   const workspaceDir = join(root, "workspace");
@@ -56,10 +56,6 @@ test("New tab offers Home, tabs, workspace views and Usage, and Auto opens Autom
     await page.keyboard.press("Escape");
     await expect(menu).toBeHidden();
     await expect(add).toBeFocused();
-    await expect(page.locator(".tab-strip-automations button")).toHaveCount(1);
-    await expect(page.getByRole("button", { name: "Automations menu" })).toHaveCount(0);
-    await page.getByRole("button", { name: "Open the Automations tab" }).click();
-    await expect(page.getByRole("tab", { name: /Automations/ })).toBeVisible();
   } finally {
     await app?.close().catch(() => undefined);
     await rm(root, { recursive: true, force: true }).catch(() => undefined);

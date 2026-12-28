@@ -27,7 +27,7 @@ import {
 // timer while unfocused. The user can also click the close button to drop one
 // early. Click anywhere else on the card routes the event's NavigationTarget
 // through navigateTo — this lets a "needs you" alert deep-link the user
-// straight to the chat, terminal pane, or loom that needs them. Acting on the
+// straight to the run or terminal pane that needs them. Acting on the
 // card marks its notification-center row read; visiting the matching run or
 // pane does the same. The row itself stays in the center's history. The
 // close button and visual timeout only hide the card, so a missed alert
@@ -71,9 +71,9 @@ let localToastSeq = 0;
 const localReveals = new Map<string, string>();
 
 export interface ToastHostProps {
-  // Routes a clicked card to its target (run chat / terminal pane / loom).
+  // Routes a clicked card to its target (run / terminal pane).
   navigateTo?: NavigateTo;
-  // Show the answer hint only while the automation's question is still open.
+  // Show the answer hint only while the run's question is still open.
   resolveQuestion?: (runId: string) => ResolvedRunQuestion | null;
   // The exact workbench surface currently visible to the user.
   activeView: ActiveNotificationView;
@@ -119,7 +119,7 @@ export default function ToastHost({
     const off = window.spark.notifications.onInAppNotification((payload) => {
       // The bell hosts the persistent Send card for these requests.
       if (payload.kind === "session.relay") return;
-      if (isNotificationTargetViewed(payload.target, activeViewRef.current, payload.kind)) {
+      if (isNotificationTargetViewed(payload.target, activeViewRef.current)) {
         acknowledge(payload.id);
         return;
       }
@@ -204,13 +204,13 @@ export default function ToastHost({
   useEffect(() => {
     const view = activeViewRef.current;
     const matchingVisible = toastsRef.current.filter(
-      (toast) => !isLocalToast(toast) && isNotificationTargetViewed(toast.target, view, toast.kind),
+      (toast) => !isLocalToast(toast) && isNotificationTargetViewed(toast.target, view),
     );
     if (matchingVisible.length > 0) {
       const matchingIds = new Set(matchingVisible.map((toast) => toast.id));
       setToasts((current) => current.filter((toast) => !matchingIds.has(toast.id)));
     }
-    if (!view.visibleRunId && !view.terminal && !view.automation) return;
+    if (!view.visibleRunId && !view.terminal) return;
     void window.spark.notifications.markViewed(view).catch(() => undefined);
   }, [activeViewKey]);
 
@@ -334,9 +334,7 @@ function ToastCard({
   // so urgency reads as gravitas, not a generic spinner.
   const tone = toast.tone ?? meta.tone;
   // The accent token driving the stripe + icon chip. Tone → --danger/--warn/
-  // --ok for run/terminal kinds; the automation family overrides to the violet
-  // --automation so it reads as a distinct group (see accentVar). The a11y role
-  // below still keys off the raw tone.
+  // --ok (see accentVar). The a11y role below still keys off the raw tone.
   const toneVar = accentVar(toast.kind, tone);
   const palette = {
     status: toneVar,
@@ -478,7 +476,7 @@ function ToastCard({
               fontSize: 11,
             }}
           >
-            Open the run to answer
+            Answer it in Notifications
           </div>
         )}
       </div>
@@ -592,13 +590,6 @@ export function NotifyGlyphSvg({ glyph, size = 13 }: { glyph: NotifyGlyph; size?
         <>
           <path d="M7 2 a3.4 3.4 0 0 1 3.4 3.4 c0 2.6 1 3.4 1 3.4 H2.6 s1 -0.8 1 -3.4 A3.4 3.4 0 0 1 7 2 Z" />
           <path d="M5.9 11.2 a1.2 1.2 0 0 0 2.2 0" />
-        </>
-      ) : glyph === "loop" ? (
-        <>
-          {/* Circular-arrow "repeats" mark — the automation family glyph, same
-              geometry as the app's reload icon (gap + arrowhead reads clockwise). */}
-          <path d="M11 7 A4 4 0 1 1 9.6 3.9" />
-          <path d="M11.2 1.8 L11.2 4.2 L8.8 4.2" />
         </>
       ) : glyph === "commit" ? (
         <>

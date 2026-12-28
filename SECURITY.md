@@ -15,7 +15,7 @@ and credit in the fix notes unless you ask otherwise.
 ## Scope
 
 - The Codara Studio desktop application (this repository), including the
-  orchestration engine, automations, terminal and remote-access surfaces, the
+  orchestration engine, terminal and remote-access surfaces, the
   bundled MCP server, the Claude Code hook, and the `cora` CLI.
 - The release and auto-update pipeline: the build and publish scripts in
   `scripts/`, the GitHub Actions workflows, the update feed, and the

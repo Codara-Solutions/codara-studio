@@ -99,13 +99,6 @@ async function main() {
   assert.doesNotMatch(fast.FAST_MODE_COST_NOTE, /Claude|extra usage/);
   assert.doesNotMatch(fast.FAST_MODE_COST_NOTE, /\u2014/);
 
-  // Fast mode was never a chat feature flag and must not become one again:
-  // the per-chat flag machinery is gone from chat-policy entirely.
-  const policy = await loadModule("src/shared/chat-policy.ts");
-  assert.equal(policy.normalizeChatFeatureFlags, undefined);
-  assert.equal(policy.effectiveChatFastMode, undefined);
-  assert.equal(policy.chatModelIsOpenAi, undefined);
-
   console.log(
     "PASS composer fast-mode toggle (Codex models only, global setting, session identity) and no Technical details section",
   );

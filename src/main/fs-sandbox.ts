@@ -222,9 +222,7 @@ function staticAllowed(): string[] {
     // be allowlisted here.
     path.join(codaraHome(), "memory"),
     // Run artifacts (worker stdout/raw logs, prompts, final reports under
-    // runs/<runId>/...) are rendered by the automations live feed, the Runs
-    // inspector, and the worker peek panes via fs:readTextTail/fs:readText.
-    // Scoped to the runs subdirectory for the same reason memory is: the
+    // runs/<runId>/...) can be opened in Studio via fs:readText. Scoped to the runs subdirectory for the same reason memory is: the
     // sensitive siblings (pi-agent/auth.json, remote/) stay sealed.
     path.join(codaraHome(), "runs"),
     app.getPath("userData"),

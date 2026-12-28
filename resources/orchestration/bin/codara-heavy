@@ -2,7 +2,7 @@
 # codara-heavy <command> [args...]
 #
 # Runs one heavy command (a build, a full test suite, an end-to-end run) for a
-# Codara workflow agent. Heavy commands from every agent take one of a few
+# Codara agent. Heavy commands from every agent take one of a few
 # machine-wide slots, so many parallel agents cannot all build at once, and on
 # Linux with a user systemd the command runs in a memory-capped scope, so a
 # runaway build is killed instead of freezing the desktop. It writes no

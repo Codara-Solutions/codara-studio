@@ -27,7 +27,6 @@ import {
   sanitizeMutes,
   setRead,
   settleIds,
-  settleJob,
   settleMissingWorkspaces,
   settleSource,
   settleTerminalQuestions,
@@ -275,10 +274,6 @@ export function settleCenterSource(sourceKey: string): Promise<void> {
 
 export function endCenterSource(sourceKey: string): Promise<void> {
   return enqueue(() => commit({ entries: endSource(entries, sourceKey) }));
-}
-
-export function settleCenterJob(jobId: string): Promise<void> {
-  return enqueue(() => commit({ entries: settleJob(entries, jobId) }));
 }
 
 // The renderer found these questions' panes or runs gone. Main has no view

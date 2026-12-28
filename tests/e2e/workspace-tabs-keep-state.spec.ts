@@ -5,12 +5,11 @@ import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// The diff, review, Automations and Usage tabs are drawn only while their
+// The diff, review and Usage tabs are drawn only while their
 // workspace is on screen, so going to another workspace unmounts them, as it
 // does a file tab's viewer. Each comes back as the person left it: a diff
-// scrolled down, a review with a file folded and its list scrolled, a half
-// filled New automation form and a search word, the Usage window, and an HTML
-// file's zoom and scroll in Preview.
+// scrolled down, a review with a file folded and its list scrolled, the Usage
+// window, and an HTML file's zoom and scroll in Preview.
 
 interface Studio {
   app: ElectronApplication;
@@ -217,38 +216,6 @@ test("a review tab keeps its folded file and its scroll across a workspace switc
       })
       .toBe(0);
     await expect(folded).toHaveAttribute("aria-expanded", "false");
-  } finally {
-    await close(s);
-  }
-});
-
-test("Automations keeps a half-filled New automation form and its search word across a workspace switch", async () => {
-  test.setTimeout(120_000);
-  const s = await studio();
-  try {
-    const { page } = s;
-    await page.getByRole("button", { name: "Open the Automations tab" }).first().click();
-    const search = page.getByLabel("Find an automation");
-    await expect(search).toBeVisible({ timeout: 15_000 });
-    await search.fill("nightly");
-    await page.locator('button[aria-label="New automation"]').click();
-    const builder = page.getByTestId("automation-builder");
-    await expect(builder).toBeVisible({ timeout: 15_000 });
-    await builder.getByLabel("Name").fill("Tidy the changelog");
-    await builder.getByLabel("What it should do").fill("Merge duplicate entries and sort by date.");
-
-    await s.visitBetaAndBack(/^Automations/);
-    await expect(search).toHaveValue("nightly");
-    await expect(builder.getByLabel("Name")).toHaveValue("Tidy the changelog");
-    await expect(builder.getByLabel("What it should do")).toHaveValue("Merge duplicate entries and sort by date.");
-
-    // Cancelled, the form is gone for good.
-    await builder.getByRole("button", { name: "Cancel", exact: true }).click();
-    await builder.getByRole("button", { name: "Discard changes?", exact: true }).click();
-    await expect(builder).toHaveCount(0);
-    await s.visitBetaAndBack(/^Automations/);
-    await expect(search).toHaveValue("nightly");
-    await expect(page.getByTestId("automation-builder")).toHaveCount(0);
   } finally {
     await close(s);
   }

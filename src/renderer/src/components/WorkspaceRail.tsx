@@ -183,7 +183,7 @@ interface RailProps {
   // passes a memoized object so this prop stays referentially stable and the
   // rail's React.memo keeps holding off unrelated re-renders.
   toneByWorkspaceId?: Record<string, ChatStatusTone | null>;
-  // Per-workspace "something inside is working" flag (a live run, a loom pass,
+  // Per-workspace "something inside is working" flag (a live run
   // or a manual terminal agent mid-turn). Spins the workspace color dot. App
   // passes a memoized object so this prop stays referentially stable like
   // toneByWorkspaceId.

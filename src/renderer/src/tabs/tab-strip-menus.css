@@ -90,32 +90,3 @@ body:has(.spark-tabbar-picker, .tab-search, .tab-strip-menu) webview {
   color: var(--ink-dim);
   font: 10.5px var(--font-mono);
 }
-.tab-strip-automations {
-  display: flex;
-  flex: none;
-  align-items: center;
-  background: color-mix(in oklab, var(--ink) 4%, transparent);
-  border-radius: 7px;
-}
-.tab-strip-automations .spark-tabbar-new {
-  margin: 0;
-  padding: 0 7px;
-  border-radius: 7px;
-  background: transparent;
-}
-.tab-strip-automations .tab-strip-automations__open {
-  width: auto;
-  flex-basis: auto;
-  gap: 5px;
-  font: 600 11px var(--font-sans);
-}
-.tab-strip-automations .spark-tabbar-new:hover {
-  background: var(--hover-strong);
-  color: var(--ink);
-}
-.tab-strip-automations__blocked {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--danger);
-}

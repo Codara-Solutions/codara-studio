@@ -172,7 +172,6 @@ async function main() {
       workspaceId: "workspace-1",
       title: "Lifecycle",
       status: "blocked",
-      automationId: "automation-1",
       artifactDir: "/tmp/run-status",
       createdAt: "2026-07-13T00:00:00.000Z",
       updatedAt: "2026-07-13T00:00:01.000Z",
@@ -206,7 +205,6 @@ async function main() {
     assert.equal(event.payload.previousStatus, "running");
     assert.equal(event.payload.status, "blocked");
     assert.equal(event.payload.causeEventId, "evt-cause");
-    assert.equal(event.payload.automationId, "automation-1");
     assert.equal(event.payload.questionMessageId, "question-1");
     assert.equal(event.payload.blocker.category, "credentials_access");
 

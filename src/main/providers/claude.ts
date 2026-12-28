@@ -31,10 +31,7 @@ import type { CliProvider, ResumeOpts, SpawnOpts } from "./types";
 // throughput/latency, not the available knobs.
 //
 // Fable 5 is Anthropic's premium tier (above Opus 4.8). It is available
-// everywhere a model can be picked — chat, Cora-spawned workers, automation
-// (loom) workers; the automation engine validates pinned/handoff models
-// against THIS list, so its presence here is what unblocks
-// `worker.model = "claude-fable-5"`. Opus 4.8 keeps `isDefault` so a launch
+// everywhere a model can be picked: chat and Cora-spawned workers. Opus 4.8 keeps `isDefault` so a launch
 // with NO model specified never silently lands on the premium tier — picking
 // Fable is always a deliberate choice (see WORKER_DEFAULT_CLAUDE_MODEL in
 // worker-model-hint.ts for the worker-side pin).

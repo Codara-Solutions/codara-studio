@@ -77,11 +77,8 @@ test("a live worker pane returns after the renderer misses its launch event", as
     );
     expect(storedPrompt).toContain("A deterministic shell-only worker");
 
-    await page.evaluate((id) => {
-      window.dispatchEvent(new CustomEvent("spark:show-run-in-runs", { detail: { runId: id } }));
-    }, seeded.runId);
-    await expect(page.getByRole("tab", { name: "Runs" })).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByRole("tab", { name: "Workers" })).toHaveCount(0);
+    const workerTab = () => page.locator(".spark-tabbar").getByRole("tab", { name: /workers/i });
+    await expect(workerTab()).toBeVisible({ timeout: 10_000 });
     await expect
       .poll(() =>
         page.evaluate(
@@ -103,24 +100,7 @@ test("a live worker pane returns after the renderer misses its launch event", as
       page.locator(".spark-tabbar").getByRole("tab", { name: /preview-target\.html/ }),
     ).toBeVisible();
     await expect(page.getByRole("button", { name: "New tab" })).toBeVisible();
-    await page.evaluate((id) => {
-      window.dispatchEvent(new CustomEvent("spark:show-run-in-runs", { detail: { runId: id } }));
-    }, seeded.runId);
-
-    // A single click on a worker card only selects it — the inspector opens
-    // with the worker's detail and the terminal is reached deliberately via
-    // its "Open worker terminal" action. Dispatch semantic clicks instead of
-    // waiting on Playwright's geometry-stability heuristic (the behavior
-    // under test is routing).
-    await page.getByRole("tab", { name: "Runs" }).dispatchEvent("click");
-    const workerCard = page
-      .locator('[data-testid="run-canvas-viewport"]')
-      .getByRole("button", { name: /Manual worker/ });
-    const openTerminal = page.getByRole("button", { name: "Open worker terminal" });
-    await workerCard.dispatchEvent("click");
-    await expect(openTerminal).toBeVisible();
-    await expect(page.getByTestId("cora-worker-terminal-guard")).toHaveCount(0);
-    await openTerminal.dispatchEvent("click");
+    await workerTab().dispatchEvent("click");
 
     // A worker terminal is a protected observation surface by default. It
     // keeps the live canonical xterm (and therefore PTY sizing) but drops user
@@ -173,28 +153,13 @@ test("a live worker pane returns after the renderer misses its launch event", as
       delete target.__workerGuardOutput;
     });
 
-    // The worker terminal is subordinate to Runs: the escape action returns
-    // there without closing the still-running pane.
-    await page.getByRole("button", { name: "Back to Runs" }).dispatchEvent("click");
-    await expect(page.getByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "true");
-    await expect(guard).toBeHidden();
-    // The click-selection survived, so the inspector still offers the action.
-    await openTerminal.dispatchEvent("click");
-    await expect(guard).toBeVisible();
-    await expect(guard).toHaveAttribute("data-input-protected", "true");
-    await page.getByRole("button", { name: "Back to Runs" }).dispatchEvent("click");
-
     // Reload destroys the renderer subscription and cold hydration strips
     // run-owned worker tabs. The PTY remains main-process-owned. The durable
     // run/PTY reconciliation must recreate the subtab without launching a
     // second worker.
     await page.reload();
     await page.waitForLoadState("domcontentloaded");
-    await page.evaluate((id) => {
-      window.dispatchEvent(new CustomEvent("spark:show-run-in-runs", { detail: { runId: id } }));
-    }, seeded.runId);
-    await expect(page.getByRole("tab", { name: "Runs" })).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByRole("tab", { name: "Workers" })).toHaveCount(0);
+    await expect(workerTab()).toBeVisible({ timeout: 20_000 });
     await expect
       .poll(() =>
         page.evaluate(
@@ -205,28 +170,8 @@ test("a live worker pane returns after the renderer misses its launch event", as
       )
       .toBe(true);
 
-    // The recreated pane wears no pill in any strip: a workers-scoped terminal
-    // is run-owned (isRunOwnedTab, tabs/types.ts:291), and isTopStripTab
-    // (App.tsx:5817) keeps run-owned tabs out of the top bar, while the inner
-    // strip deliberately offers no Workers destination (asserted above). The
-    // graph is the only door, so walking it is the proof: the Inspector's
-    // action resolves a live pane or flashes "No terminal open", and the guard
-    // appearing means reconciliation rebuilt the tab around the PTY that
-    // survived the reload.
-    //
-    // Retry the click rather than firing it once. The pty.exists poll above
-    // cannot gate this: the PTY is main-owned and never died, so it is already
-    // true the instant the renderer comes back, while the pane is rebuilt by a
-    // level-triggered 1s loop that may not have ticked yet. A single click
-    // races it — and retrying is exactly what a user does when the button says
-    // no terminal is open.
-    await page.getByRole("tab", { name: "Runs" }).dispatchEvent("click");
-    await workerCard.dispatchEvent("click");
-    await expect(openTerminal).toBeVisible();
-    await expect(async () => {
-      await openTerminal.dispatchEvent("click");
-      await expect(guard).toBeVisible({ timeout: 1_000 });
-    }).toPass({ timeout: 20_000 });
+    await workerTab().dispatchEvent("click");
+    await expect(guard).toBeVisible({ timeout: 20_000 });
     await expect(guard).toHaveAttribute("data-input-protected", "true");
 
     // A failed worker is represented durably in the run transcript, not by

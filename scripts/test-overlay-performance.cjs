@@ -14,7 +14,6 @@ function source(...parts) {
 
 async function main() {
   const overlayFiles = [
-    ["components", "SessionInspector.tsx"],
     ["components", "Search", "SearchPanel.tsx"],
     ["components", "Search", "FileSearchPanel.tsx"],
     ["shortcuts", "ShortcutsDialog.tsx"],
@@ -29,21 +28,11 @@ async function main() {
   assert.doesNotMatch(shortcuts, /backdropFilter|WebkitBackdropFilter/);
   assert.match(shortcuts, /binding\.chords\.length > 0/);
 
-  const inspector = source("components", "SessionInspector.tsx");
-  assert.match(inspector, /useRunEvents/);
-  assert.doesNotMatch(inspector, /\buseRunExecutionRecord\(/);
-  assert.match(inspector, /<Virtuoso/);
-
   const quickOpen = source("components", "Search", "FileSearchPanel.tsx");
   assert.match(quickOpen, /FILE_LIST_CACHE_MS/);
   assert.match(quickOpen, /tokens\.length === 0/);
   assert.match(quickOpen, /!keyboardMoveRef\.current/);
 
-  const app = source("App.tsx");
-  const awayDigest = app.slice(app.indexOf("function AwayDigestCard"));
-  // The digest is a plain toast surface; extra classes (its status mark) are fine.
-  assert.match(awayDigest, /className="spark-toast(?: [\w-]+)*"/);
-  assert.doesNotMatch(awayDigest.slice(0, awayDigest.indexOf("function AppContent")), /spark-glass--strong/);
   const styles = source("styles.css");
   assert.match(styles, /html:not\(\[data-glass="off"\]\) \.spark-toast[\s\S]*?backdrop-filter:/);
 
@@ -62,7 +51,6 @@ async function main() {
     "settings-dialog-surface",
     "agent-capabilities-surface",
     "nc-panel",
-    "automation-variable-chip__tooltip",
     "spark-workspace-switch-hud",
   ];
   const baseClasses = [
@@ -82,14 +70,11 @@ async function main() {
     "spark-segmented-item",
     "system-meters-pill",
     "spark-pane-toolbar",
-    "runs-header",
-    "automations-list-head",
     "ce-root",
     "ce-composer",
     "ce-scroll",
     "cora-board-inspector",
     "cora-board-editor",
-    "loom-flow",
   ];
   const rules = styles.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g);
   for (const [, selectorText, body] of rules) {

@@ -12,7 +12,7 @@ import { normalizeCoraExecutionPolicy } from "@shared/cora-execution-policy";
  * cannot drift apart.
  *
  * `run.coraExecutionPolicy` survives as a pin, not a preference: pre-picker
- * runs carry it, and non-UI callers (automations) set it deliberately.
+ * runs carry it, and non-UI callers set it deliberately.
  */
 export function effectiveRunExecutionPolicy(run: RunState): CoraExecutionPolicy {
   const pinned = normalizeCoraExecutionPolicy(run.coraExecutionPolicy);

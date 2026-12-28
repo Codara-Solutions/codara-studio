@@ -316,7 +316,7 @@ async function main() {
       enabled: false,
       used: { "split-panes": 10, "from-a-newer-build": 20, "Bad Id": 5, "usage-panel": -1, "zoom-pane": "x" },
       tips: {
-        automations: { shownAt: 30, outcome: "toured" },
+        "notification-center": { shownAt: 30, outcome: "toured" },
         "usage-panel": { shownAt: 40, outcome: "exploded" },
         "zoom-pane": { outcome: "dismissed" },
       },
@@ -325,7 +325,7 @@ async function main() {
     assert.equal(state.enabled, false);
     assert.deepEqual(state.used, { "split-panes": 10, "from-a-newer-build": 20 });
     assert.deepEqual(state.tips, {
-      automations: { shownAt: 30, outcome: "toured" },
+      "notification-center": { shownAt: 30, outcome: "toured" },
       "usage-panel": { shownAt: 40, outcome: "shown" },
     });
     assert.equal(state.lastTipAt, 40);
@@ -350,7 +350,7 @@ async function main() {
     state = withTipOutcome(state, "usage-panel", "toured", 700);
     assert.deepEqual(state.tips["usage-panel"], { shownAt: 500, outcome: "toured" });
     assert.equal(withTipOutcome(state, "usage-panel", "bogus", 700), state);
-    state = withTipOutcome(state, "automations", "turned-off", 800);
+    state = withTipOutcome(state, "notification-center", "turned-off", 800);
     assert.equal(state.enabled, false, "Don't show tips turns tips off");
     state = withTipsEnabled(state, true);
     assert.equal(state.enabled, true);
@@ -562,9 +562,9 @@ async function main() {
     assert.ok(all.slice(0, firstOld).every((entry) => entry.tip.fresh));
     assert.ok(all.slice(firstOld).every((entry) => !entry.tip.fresh));
     state = withFeaturesUsed(state, ["split-panes"], 1);
-    state = withTipShown(state, "automations", 2);
+    state = withTipShown(state, "zoom-pane", 2);
     const ids = pendingTips(state).map((entry) => entry.id);
-    assert.ok(!ids.includes("split-panes") && !ids.includes("automations"));
+    assert.ok(!ids.includes("split-panes") && !ids.includes("zoom-pane"));
     const offered = new Set(["usage-panel", "notification-center"]);
     assert.equal(pickNextTip(state, (entry) => offered.has(entry.id)).id, "notification-center");
     assert.equal(pickNextTip(state, () => false), null);
@@ -677,12 +677,12 @@ async function main() {
     const writes = await Promise.all([
       store.update((state) => withFeaturesUsed(state, ["split-panes"], 1)),
       store.update((state) => withFeaturesUsed(state, ["zoom-pane"], 2)),
-      store.update((state) => withTipShown(state, "automations", 3)),
+      store.update((state) => withTipShown(state, "notification-center", 3)),
     ]);
     assert.deepEqual(writes.map((write) => write.changed), [true, true, true]);
     const disk = JSON.parse(fs.readFileSync(file, "utf8"));
     assert.deepEqual(disk.used, { "split-panes": 1, "zoom-pane": 2 });
-    assert.equal(disk.tips.automations.outcome, "shown");
+    assert.equal(disk.tips["notification-center"].outcome, "shown");
     const same = await store.update((state) => withFeaturesUsed(state, ["split-panes"], 9));
     assert.equal(same.changed, false);
     fs.writeFileSync(file, "{ not json");
@@ -724,9 +724,9 @@ async function main() {
     assert.equal(sent.length, 1, "no change, no broadcast");
     await invoke("feature-tips:record-use", "usage-panel");
     assert.equal(sent.length, 1, "a non-array is ignored");
-    state = await invoke("feature-tips:tip-shown", "automations");
-    assert.equal(state.tips.automations.outcome, "shown");
-    state = await invoke("feature-tips:tip-outcome", "automations", "turned-off");
+    state = await invoke("feature-tips:tip-shown", "notification-center");
+    assert.equal(state.tips["notification-center"].outcome, "shown");
+    state = await invoke("feature-tips:tip-outcome", "notification-center", "turned-off");
     assert.equal(state.enabled, false);
     state = await invoke("feature-tips:set-enabled", true);
     assert.equal(state.enabled, true);

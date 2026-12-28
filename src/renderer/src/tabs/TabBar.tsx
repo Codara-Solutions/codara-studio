@@ -5,8 +5,6 @@ import "./tab-strip-menus.css";
 import type { ChatTab, Tab, TabGroup, TabGroupColor, TabId, TerminalTab } from "./types";
 import { buildDockIndex, canDockTab, isDockLeaf } from "./dock";
 import { CloseIcon, FileIcon, GlobeIcon, HomeIcon, PhoneIcon, PlusIcon } from "../components/icons";
-import { AutomationsGlyph } from "../components/automations/AutomationsGlyph";
-import AutomationsStripButton from "../components/automations/AutomationsStripButton";
 import { CodaraMark, RuntimeMark, type BrandRuntime } from "../components/BrandMarks";
 import { terminalTabAgents } from "./terminalAgentState";
 import { tabPicked } from "./tabPick";
@@ -116,7 +114,6 @@ interface Props {
   // When true, a middle-click (mouse wheel button) anywhere on a tab closes
   // it. User-configurable via Settings → General (closeTabsOnMiddleClick pref).
   closeOnMiddleClick: boolean;
-  // The Automations status is scoped to the current workspace.
   workspaceId: string | null;
 }
 
@@ -1053,8 +1050,6 @@ function TabBar({
         <CodaraMark size={12} />
         <span>New session</span>
       </button>
-      {workspaceId && <AutomationsStripButton workspaceId={workspaceId} />}
-      {/* Saved shell commands and agent prompts, one click away. */}
       <button
         ref={pickerRef}
         type="button"
@@ -2039,23 +2034,6 @@ function KindIcon({ tab, agents }: { tab: Tab; agents: TabAgents | null }) {
   if (tab.kind === "preview") return <span style={{ display: "inline-flex", flex: "0 0 14px" }}>
     <GlobeIcon size={13} />
   </span>;
-  if (tab.kind === "automations") {
-    return (
-      <span
-        aria-hidden
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          width: 14,
-          flex: "0 0 14px",
-          color: "var(--accent-text)",
-        }}
-      >
-        <AutomationsGlyph size={12} />
-      </span>
-    );
-  }
   if (tab.kind === "usage") {
     return (
       <span
@@ -2196,7 +2174,6 @@ function labelFor(t: Tab): string {
     } catch { return t.title; }
   }
   if (t.kind === "terminal") return t.title || "terminals";
-  if (t.kind === "automations") return t.title || "Automations";
   if (t.kind === "usage") return t.title || "Usage";
   if (t.kind === "diff") {
     if (t.review) return t.title;
@@ -2219,7 +2196,6 @@ function titleFor(t: Tab, agents: TabAgents | null): string {
     if (openedBy) return `${t.title}${asleep}, opened by an agent in ${openedBy}`;
     return `${t.title}${asleep}`;
   }
-  if (t.kind === "automations") return t.title;
   if (t.kind === "usage") return t.title;
   if (t.kind === "diff") {
     if (t.review) return "Review every change of the workspace and leave notes for an agent";

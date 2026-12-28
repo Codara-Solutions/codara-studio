@@ -40,20 +40,20 @@ async function bundle(entry) {
 }
 
 async function main() {
-  const composerTypes = await bundle(path.join(
+  const chatModels = await bundle(path.join(
     ROOT,
-    "src/renderer/src/components/chat/composer/types.ts",
+    "src/shared/chat-models.ts",
   ));
-  const groups = composerTypes.buildVisibleGroups({ piCatalog: [
+  const groups = chatModels.buildVisibleGroups({ piCatalog: [
     { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", provider: "openai-codex" },
   ] });
   assert.equal(groups[0].models[0].id, "gpt-6.2-sol", "GPT-6.2 Sol must lead OpenAI");
   assert.equal(
-    composerTypes.resolvePreferredChatModel(groups, "gpt-6.2-astra")?.id,
+    chatModels.resolvePreferredChatModel(groups, "gpt-6.2-astra")?.id,
     "gpt-6.2-astra",
   );
   assert.equal(
-    composerTypes.resolvePreferredChatModel(composerTypes.buildVisibleGroups({}), "gpt-6-astra")?.id,
+    chatModels.resolvePreferredChatModel(chatModels.buildVisibleGroups({}), "gpt-6-astra")?.id,
     "gpt-5.6-sol",
     "an unavailable saved model must use the normal fallback",
   );

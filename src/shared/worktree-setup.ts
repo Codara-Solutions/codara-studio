@@ -9,8 +9,7 @@
 //                             whether agents wait for it, and terminals.
 //
 // JSON rather than YAML: Codara ships no YAML parser and JSON has one reading
-// only, editors check it without plugins, and it lives next to the
-// .codara/workflows Codara already keeps in repositories.
+// only, and editors check it without plugins.
 
 export const WORKTREE_INCLUDE_FILE = ".worktreeinclude";
 export const WORKTREE_SETUP_FILE = ".codara/worktree.json";
@@ -58,7 +57,7 @@ export type WorktreeSetupState =
   | "succeeded"
   | "failed"
   | "stopped";
-export type WorktreeSetupTrigger = "ui" | "agent" | "issue" | "worker" | "workflow";
+export type WorktreeSetupTrigger = "ui" | "agent" | "issue" | "worker";
 export type WorktreeSetupCommandState = "pending" | "running" | "succeeded" | "failed" | "skipped" | "stopped";
 
 export interface WorktreeSetupCommand {

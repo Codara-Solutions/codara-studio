@@ -147,7 +147,6 @@ export type StudioTourFeature =
   | "terminal"
   | "browser"
   | "files"
-  | "automations"
   | "whiteboard";
 export const STUDIO_TOUR: ReadonlyArray<{
   id: StudioTourFeature;
@@ -187,14 +186,6 @@ export const STUDIO_TOUR: ReadonlyArray<{
     detail:
       "The Explorer shows files in the active workspace. Open a file to edit it. Source control shows changes you can review before making a Git commit. Copy branches isolate experiments.",
     task: "Choose a file in the Explorer to read it. After an agent makes a change, inspect its diff in source control before committing. A workspace is a folder, not automatically a Git repository.",
-  },
-  {
-    id: "automations",
-    label: "Automations",
-    title: "Good work, on repeat",
-    detail:
-      "Save repeatable workflows and run them manually, on a schedule, or from Git events. Runs let you follow progress and inspect the result.",
-    task: "Open Automations and look around. Start with a manual workflow before enabling a schedule. Agent work uses your connected account and its limits.",
   },
   {
     id: "whiteboard",

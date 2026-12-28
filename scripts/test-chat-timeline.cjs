@@ -17,7 +17,6 @@ const esbuild = require("esbuild");
 
 const ROOT = path.resolve(__dirname, "..");
 const TIMELINE = path.join(ROOT, "src", "renderer", "src", "components", "chat", "timeline.ts");
-const RUN_FORMAT = path.join(ROOT, "src", "renderer", "src", "components", "runs", "run-format.ts");
 const WORKSPACE_RAIL = path.join(ROOT, "src", "renderer", "src", "components", "WorkspaceRail.tsx");
 const APP = path.join(ROOT, "src", "renderer", "src", "App.tsx");
 const RUN_STORE = path.join(ROOT, "src", "main", "orchestration", "run-store.ts");
@@ -27,10 +26,6 @@ async function loadContract() {
     stdin: {
       contents:
         `export * from ${JSON.stringify(TIMELINE)};\n` +
-        // The run graph's own projection: the chip, the chat row and the graph
-        // node must agree on what counts as a running worker.
-        `export { deriveAgentStatus, attemptStatusColor } from ${JSON.stringify(RUN_FORMAT)};
-` +
         // The park predicate the rail and the chat header both read.
         `export { isBackendFailurePark, MANAGER_TURN_FAILURE_REASON } from "@shared/run-questions";`,
       resolveDir: ROOT,
@@ -285,71 +280,6 @@ async function main() {
       workerTasks: [],
     });
     assert.equal(T.effectiveMessageDeliveryState(state, message), "queued");
-  });
-
-  test("away digest includes only attention states that changed after baseline", () => {
-    const blockedBefore = digestRun("blocked-before", "blocked");
-    const changedToBlocked = digestRun("changed", "running");
-    const newlyFinished = digestRun("finished", "running");
-    const baseline = T.captureAwayDigestBaseline([
-      blockedBefore,
-      changedToBlocked,
-      newlyFinished,
-    ]);
-    changedToBlocked.status = "blocked";
-    newlyFinished.status = "complete";
-    newlyFinished.seen = false;
-
-    const digest = T.buildAwayDigest(
-      [blockedBefore, changedToBlocked, newlyFinished],
-      baseline,
-      null,
-    );
-    assert.deepEqual(digest.needsYou.map((entry) => entry.id), ["changed"]);
-    assert.deepEqual(digest.doneUnseen.map((entry) => entry.id), ["finished"]);
-    assert.equal(digest.total, 2);
-  });
-
-  test("away digest does not open for a working-only transition", () => {
-    const working = digestRun("working", "queued");
-    const baseline = T.captureAwayDigestBaseline([working]);
-    working.status = "running";
-    const digest = T.buildAwayDigest([working], baseline, null);
-    assert.equal(digest.total, 0);
-    assert.deepEqual(digest.needsYou, []);
-    assert.deepEqual(digest.doneUnseen, []);
-    assert.deepEqual(digest.working.map((entry) => entry.id), ["working"]);
-  });
-
-  test("away digest excludes the run surface visible on focus", () => {
-    const visible = digestRun("visible", "running");
-    const background = digestRun("background", "running");
-    const baseline = T.captureAwayDigestBaseline([visible, background]);
-    visible.status = "blocked";
-    background.status = "blocked";
-    const digest = T.buildAwayDigest([visible, background], baseline, "visible");
-    assert.deepEqual(digest.needsYou.map((entry) => entry.id), ["background"]);
-    assert.equal(digest.total, 1);
-  });
-
-  test("away digest pruning preserves unvisited origins and closes when empty", () => {
-    const first = digestRun("first", "blocked");
-    const second = digestRun("second", "complete", { seen: false });
-    const third = digestRun("third", "running");
-    const digest = {
-      total: 2,
-      needsYou: [first],
-      doneUnseen: [second],
-      working: [third],
-    };
-    const withoutWorking = T.pruneAwayDigest(digest, "third");
-    assert.equal(withoutWorking.total, 2);
-    assert.deepEqual(withoutWorking.working, []);
-    const afterFirst = T.pruneAwayDigest(digest, "first");
-    assert.equal(afterFirst.total, 1);
-    assert.deepEqual(afterFirst.doneUnseen.map((entry) => entry.id), ["second"]);
-    assert.deepEqual(afterFirst.working.map((entry) => entry.id), ["third"]);
-    assert.equal(T.pruneAwayDigest(afterFirst, "second"), null);
   });
 
   test("a superseded failure reads as a retry, not a dead end", () => {
@@ -1302,17 +1232,7 @@ async function main() {
     assert.equal(activity.runPaused, false);
   });
 
-  test("a loom worker keeps the model its automation pinned", () => {
-    const state = pausedRunWithQueuedWorker({
-      executionMode: "direct",
-      automationId: "auto-1",
-    });
-    // Automations vet their own model, so the roster coercion must not rewrite
-    // it — the strip shows what the loom will really launch.
-    assert.deepEqual(T.deriveComposerWorkerActivity(state).engines, ["Sonnet 5"]);
-  });
-
-  test("chip, chat row and graph node agree that a prepared attempt is not running", () => {
+  test("chip and chat row agree that a prepared attempt is not running", () => {
     const state = pausedRunWithQueuedWorker();
     const task = state.workerTasks.find((entry) => entry.id === "task-s2");
     const prepared = state.workerAttempts.find((entry) => entry.id === "attempt-s2");
@@ -1325,12 +1245,8 @@ async function main() {
     assert.equal(row.tone, "queued");
     assert.equal(row.detail, "Sonnet 5 · queued");
     assert.equal(T.isToolRowTicking(row), false);
-    // 3. the graph node + the inspector's attempt dot
-    assert.equal(T.deriveAgentStatus(task, prepared, "ready"), "queued");
-    assert.equal(T.attemptStatusColor("prompt_ready"), "var(--muted)");
-    assert.equal(T.attemptStatusColor("preparing"), "var(--muted)");
 
-    // And all three flip together the moment a process exists.
+    // And both flip together the moment a process exists.
     prepared.status = "running";
     prepared.model = "claude-opus-5";
     prepared.startedAt = at(40);
@@ -1338,37 +1254,6 @@ async function main() {
     const liveRow = rowFor(T.buildChatTimeline(state), "Research Spain news today");
     assert.equal(liveRow.status, "started");
     assert.equal(liveRow.tone, "live");
-    assert.equal(T.deriveAgentStatus(task, prepared, "running"), "running");
-    assert.equal(T.attemptStatusColor("running"), "var(--accent)");
-    assert.equal(T.attemptStatusColor("launching"), "var(--accent)");
-    assert.equal(T.attemptStatusColor("finishing"), "var(--accent)");
-  });
-
-  test("the graph never paints an unfinished or failed worker as done", () => {
-    const task = (status) => ({ id: "t", status });
-    const attempt = (status) => ({ id: "a", status });
-    // A failed attempt whose synthetic report left the task awaiting review.
-    assert.equal(T.deriveAgentStatus(task("needs_review"), attempt("failed"), "reviewing"), "blocked");
-    assert.equal(T.deriveAgentStatus(task("needs_review"), attempt("timed_out"), "reviewing"), "blocked");
-    // A clean exit whose report said failed or partial.
-    assert.equal(T.deriveAgentStatus(task("failed"), attempt("succeeded"), "failed"), "blocked");
-    assert.equal(T.deriveAgentStatus(task("blocked"), attempt("succeeded"), "blocked"), "blocked");
-    // Finished but not yet reviewed is still in progress.
-    assert.equal(T.deriveAgentStatus(task("needs_review"), attempt("succeeded"), "reviewing"), "running");
-    // Only an accepted task, or a settled success with no task verdict, is done.
-    assert.equal(T.deriveAgentStatus(task("accepted"), attempt("succeeded"), "complete"), "done");
-    assert.equal(T.deriveAgentStatus(undefined, attempt("succeeded"), "running"), "done");
-  });
-
-  test("a relaunched attempt never shows the previous run's report", () => {
-    // A relaunch reuses the attempt id and the report path, so the cache must
-    // be keyed by when and how the attempt settled, and a live attempt shows
-    // no report at all.
-    const source = fs.readFileSync(RUN_FORMAT, "utf8");
-    const hook = source.slice(source.indexOf("export function useRunReports("));
-    assert.match(hook, /key: `\$\{attempt\.finalReportPath\}\|\$\{attempt\.finishedAt \?\? ""\}\|\$\{attempt\.status\}`/);
-    assert.match(hook, /LIVE_REPORT_ATTEMPT_STATUSES\.has\(attempt\.status\)\) continue;/);
-    assert.match(hook, /cacheRef\.current\.get\(key\)/);
   });
 
   test("a queued worker row names its allowed roster model", () => {
@@ -1830,15 +1715,6 @@ async function main() {
     assert.equal(T.isDirectChatRun(managed), false);
     assert.equal(T.railWorkers(managed).length, 2);
     assert.equal(T.buildChatTimeline(managed).some((item) => item.kind === "step" && item.direct), false);
-    const loom = directChat({ automationId: "auto-1" });
-    assert.equal(T.isDirectChatRun(loom), false, "a Loom keeps its steps and rail");
-    assert.equal(T.railWorkers(loom).length, 2);
-    assert.equal(T.buildChatTimeline(loom).some((item) => item.kind === "step" && item.direct), false);
-    const workflow = directChat({ workflow: { script: "x" } });
-    assert.equal(T.isDirectChatRun(workflow), false, "a workflow keeps its steps and rail");
-    assert.equal(T.railWorkers(workflow).length, 2, "a workflow lists its workers on the rail");
-    assert.equal(T.buildChatTimeline(workflow).some((item) => item.kind === "step" && item.direct), false,
-      "a workflow's steps stay step cards");
   });
 
   test("a chat the manager took over keeps its earlier direct turns, never listed on the rail", () => {
@@ -1869,7 +1745,6 @@ async function main() {
     assert.deepEqual(T.railWorkers(state).map((worker) => worker.id), ["task-fix"]);
     assert.equal(T.isDirectPassStep(state, [{ loomNodeId: "w0", followUpOfTaskId: "task-d2" }]), false);
     assert.equal(T.isDirectPassStep(state, [{ loomNodeId: "w0" }]), true);
-    assert.equal(T.isDirectPassStep({ executionMode: "direct", automationId: "a" }, [{ loomNodeId: "w0" }]), false);
   });
 
   test("a turn the user stopped reads Stopped, whatever its saved step and worker say", () => {
@@ -1937,14 +1812,6 @@ async function main() {
     assert.match(text, /src\/example\.ts/);
     assert.match(text, /README\.md/);
     assert.match(text, /Sol/i);
-  });
-
-  test("Send now is offered on managed and direct chats, never on a Loom or a workflow", () => {
-    assert.equal(T.offersSendNow({ executionMode: "managed" }), true);
-    assert.equal(T.offersSendNow({}), true);
-    assert.equal(T.offersSendNow({ executionMode: "direct" }), true);
-    assert.equal(T.offersSendNow({ executionMode: "direct", automationId: "auto-1" }), false);
-    assert.equal(T.offersSendNow({ executionMode: "direct", workflow: { script: "x" } }), false);
   });
 
   console.log(`\n${passed} chat timeline contract tests passed`);

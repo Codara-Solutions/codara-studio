@@ -40,9 +40,9 @@ function developmentVersion(): string {
   return `${packageJson.version}-dev`;
 }
 
-// The workflow sandbox, browser code kernel and usage scan threads start from source text
+// The browser code kernel and usage scan threads start from source text
 // (`eval: true`), so each file must be one self-contained CommonJS bundle (the
-// sandbox's with QuickJS inside): a relative require or a rollup chunk would
+// kernel's with QuickJS inside): a relative require or a rollup chunk would
 // not resolve from an eval'd worker. They are built beside the main bundle
 // with esbuild instead of as rollup inputs. The Windows uninstaller runs the
 // claude-follow cleanup the same way, a self-contained script started by the

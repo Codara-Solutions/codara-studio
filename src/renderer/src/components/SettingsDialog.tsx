@@ -23,7 +23,6 @@ import type {
   PiSubscriptionPrompt,
   PiSubscriptionProvider,
   PtyResourceSnapshot,
-  RunState,
   ShellInfo,
   WorkerSessionMemoryScope,
   WorkerSessionRuntime,
@@ -45,7 +44,6 @@ import {
   GIT_AUTO_FETCH_INTERVAL_PRESETS,
   TOAST_DURATION_PRESETS,
 } from "@shared/types";
-import { runStatusColor } from "../lib/run-status";
 import { useTheme } from "../theme/theme-context";
 import { usePreferences } from "../preferences/usePreferences";
 import { PiSessionAccount, useAntigravityAccount } from "./settings/SessionAccounts";
@@ -160,9 +158,6 @@ interface SettingsDialogProps {
   link?: { section: string; anchor?: string };
   onClose: () => void;
   onSave: (settings: AppSettings) => Promise<void>;
-  // Click "Open" on a row in the Runs tab. Caller is expected to switch
-  // active workspace, select the run, and close this dialog.
-  onOpenRun: (runId: string, workspaceId: string) => void;
   onOpenWorkerSession: (
     runtime: WorkerSessionRuntime,
     cwd: string,
@@ -182,7 +177,6 @@ export default function SettingsDialog({
   link,
   onClose,
   onSave,
-  onOpenRun,
   onOpenWorkerSession,
 }: SettingsDialogProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>(() =>
@@ -435,7 +429,6 @@ export default function SettingsDialog({
     machines: () => <MachinesSettings onClose={onClose} />,
     "remote-access": () => <RemoteAccessSettings />,
     keybindings: () => <KeybindingsTab />,
-    runs: () => <RunsSettings onOpenRun={onOpenRun} />,
     about: () => <AboutSettings onClose={onClose} />,
   };
 
@@ -998,7 +991,7 @@ function GeneralSettings() {
         <SettingsSection title="Window">
           <ToggleRow
             title="Keep running in the background"
-            desc="Closing the window hides Codara Studio to the tray, so automations keep running. Quit from the tray menu."
+            desc="Closing the window hides Codara Studio to the tray, so agents keep running. Quit from the tray menu."
             {...bindToggle("keepRunningInBackground", preferences, setPreference)}
           />
           <ToggleRow
@@ -2862,7 +2855,7 @@ function FastModeRow() {
   return (
     <ToggleRow
       title="Fast mode"
-      desc={`Use faster Codex models for automation workers. ${FAST_MODE_COST_NOTE}`}
+      desc={`Use faster Codex models for Cora's workers. ${FAST_MODE_COST_NOTE}`}
       checked={fastMode.enabled}
       onChange={() => fastMode.toggle()}
     />
@@ -3541,14 +3534,6 @@ function SessionsGlyph() {
   );
 }
 
-function RunsGlyph() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M3 12h4l2.5-6 4 13 2.5-7H21" />
-    </svg>
-  );
-}
-
 /** The last two segments of a path, so rows stay short; the full path is the tooltip. */
 function shortPath(cwd: string): string {
   const parts = cwd.split(/[\\/]+/).filter(Boolean);
@@ -3651,26 +3636,6 @@ function SessionManagerRow({
   );
 }
 
-function SessionTrashIcon() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.7}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <path d="M5 7h14" />
-      <path d="M9.5 7V5.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V7" />
-      <path d="M6.8 7 7.6 18.4a1.5 1.5 0 0 0 1.5 1.4h5.8a1.5 1.5 0 0 0 1.5-1.4L17.2 7" />
-    </svg>
-  );
-}
-
 function SessionManagerMessage({
   tone,
   children,
@@ -3712,279 +3677,6 @@ function formatSessionUpdated(value: string): string {
     .format(timestamp);
 }
 
-// Cross-workspace runs index. Shows every run on disk with its status,
-// title, workspace, created-at, and id. Each row has Open (close the
-// dialog and surface the run on the canvas) and Delete (hard-delete via
-// the same code path the runs list uses, including the Force-pause-then-
-// remove flow that bypasses Windows' "are you sure?" prompts).
-function RunsSettings({
-  onOpenRun,
-}: {
-  onOpenRun: (runId: string, workspaceId: string) => void;
-}) {
-  const [runs, setRuns] = useState<RunState[] | null>(null);
-  const [filter, setFilter] = useState("");
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [workspaceNames, setWorkspaceNames] = useState<Record<string, string>>({});
-  // Pending trailing-debounce handle for the event-driven refresh below.
-  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const refresh = async () => {
-    try {
-      const next = await window.spark.orchestration.listRuns();
-      setRuns(next);
-      setError(null);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  };
-
-  // Workspace ids on a RunState aren't human-readable, so we look up the
-  // matching workspace name from the persisted app state. Falls back to
-  // a truncated id chip when the workspace has been deleted.
-  useEffect(() => {
-    let alive = true;
-    void window.spark.state
-      .load()
-      .then((state) => {
-        if (!alive) return;
-        const map: Record<string, string> = {};
-        for (const ws of state.workspaces) map[ws.id] = ws.name;
-        setWorkspaceNames(map);
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-    const off = window.spark.orchestration.onEvent((event) => {
-      // Lightweight refresh trigger: any orchestration event involving a
-      // run can change the list (created, status update, deleted). We
-      // re-fetch instead of patching in place, which avoids a parallel state
-      // tree, and the list rarely exceeds a hundred items.
-      if (
-        event.type === "run.created" ||
-        event.type === "run.deleted" ||
-        event.type.startsWith("run.")
-      ) {
-        // A live run emits run.* events in bursts; debounce so a flurry
-        // collapses into a single listRuns() once the burst settles
-        // (trailing edge, ~300ms) instead of one fetch per event.
-        if (refreshTimer.current) clearTimeout(refreshTimer.current);
-        refreshTimer.current = setTimeout(() => {
-          refreshTimer.current = null;
-          void refresh();
-        }, 300);
-      }
-    }, "updates");
-    return () => {
-      off();
-      // Drop any pending debounced refresh so it can't fire post-unmount.
-      if (refreshTimer.current) {
-        clearTimeout(refreshTimer.current);
-        refreshTimer.current = null;
-      }
-    };
-  }, []);
-
-  const filtered = useMemo(() => {
-    if (!runs) return [];
-    const q = filter.trim().toLowerCase();
-    if (!q) return runs;
-    return runs.filter((run) => {
-      if (run.id.toLowerCase().includes(q)) return true;
-      if (run.title.toLowerCase().includes(q)) return true;
-      const wsName = workspaceNames[run.workspaceId];
-      if (wsName && wsName.toLowerCase().includes(q)) return true;
-      return false;
-    });
-  }, [runs, filter, workspaceNames]);
-
-  const deleteRun = async (run: RunState) => {
-    // Confirmation is handled in-app by RunRow's two-step delete button
-    // (click to arm, click again to confirm), never a native OS dialog.
-    setBusyId(run.id);
-    setError(null);
-    try {
-      await window.spark.orchestration.deleteRun(run.id);
-      await refresh();
-    } catch (err) {
-      setError((err as Error).message);
-    }
-    setBusyId(null);
-  };
-
-  const empty = runs !== null && runs.length === 0;
-
-  return (
-    <SettingsSection
-      title="All runs"
-      description="Open a run to inspect it on the canvas. Delete removes its artifact directory."
-      plain
-    >
-      {empty ? null : (
-        <div className="st-toolbar">
-          <span className="st-search st-search--inline">
-            <span className="st-search__icon">
-              <SearchGlyphSmall />
-            </span>
-            <input
-              className="st-search__input"
-              type="text"
-              aria-label="Filter runs"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder="Filter by id, title, or workspace"
-            />
-          </span>
-          <button
-            type="button"
-            className="spark-icon-btn st-icon-btn"
-            aria-label="Refresh runs"
-            title="Refresh"
-            onClick={() => void refresh()}
-          >
-            <RefreshGlyph />
-          </button>
-        </div>
-      )}
-
-      {error ? <InlineMessage tone="danger" role="alert">{error}</InlineMessage> : null}
-
-      {runs === null ? (
-        <div className="st-loading">Loading runs…</div>
-      ) : empty ? (
-        <EmptyState
-          icon={<RunsGlyph />}
-          title="No runs yet."
-          body="Past runs and automation results from every workspace appear here."
-          action={
-            <button type="button" className="spark-btn" onClick={() => void refresh()}>
-              Check again
-            </button>
-          }
-        />
-      ) : (
-        <div className="st-list">
-          <div className="st-list__head">
-            <span className="st-list__count">
-              {filtered.length === runs.length
-                ? `${runs.length} ${runs.length === 1 ? "run" : "runs"}`
-                : `${filtered.length} of ${runs.length}`}
-            </span>
-          </div>
-          <div className="st-list__scroll">
-            {filtered.length === 0 ? (
-              <EmptyState
-                title="No runs match that filter."
-                action={
-                  <button type="button" className="spark-btn" onClick={() => setFilter("")}>
-                    Clear filter
-                  </button>
-                }
-              />
-            ) : (
-              filtered.map((run) => (
-                <RunRow
-                  key={run.id}
-                  run={run}
-                  workspaceName={workspaceNames[run.workspaceId]}
-                  busy={busyId === run.id}
-                  onOpen={() => onOpenRun(run.id, run.workspaceId)}
-                  onDelete={() => void deleteRun(run)}
-                />
-              ))
-            )}
-          </div>
-        </div>
-      )}
-    </SettingsSection>
-  );
-}
-
-function RunRow({
-  run,
-  workspaceName,
-  busy,
-  onOpen,
-  onDelete,
-}: {
-  run: RunState;
-  workspaceName: string | undefined;
-  busy: boolean;
-  onOpen: () => void;
-  onDelete: () => void;
-}) {
-  const status = run.status;
-  const statusColor = runStatusColor(status);
-  const created = formatRunCreated(run.createdAt);
-  const live = status === "running" || status === "planning" || status === "reviewing";
-  // Two-step delete: first click arms, second click confirms. Disarms when the
-  // pointer leaves the button group, so a stray click never deletes a run.
-  const [armed, setArmed] = useState(false);
-  return (
-    <div className="st-list__row st-run">
-      <span
-        aria-hidden
-        className={`st-run__dot${live ? " is-live" : ""}`}
-        style={{ background: statusColor }}
-      />
-      <div className="st-run__text">
-        <div className="st-run__title-line">
-          <span title={run.title} className="st-run__title">
-            {run.title}
-          </span>
-          <span className="st-run__status" style={{ color: statusColor }}>
-            {status.charAt(0).toUpperCase() + status.slice(1)}
-          </span>
-        </div>
-        <div className="st-run__meta">
-          {workspaceName ? <span>{workspaceName}</span> : null}
-          {workspaceName ? <span aria-hidden>·</span> : null}
-          <span>{created}</span>
-          <span aria-hidden>·</span>
-          <span title={run.id} className="st-session__id">{run.id}</span>
-        </div>
-      </div>
-      <div
-        className="st-row-actions"
-        onMouseLeave={() => setArmed(false)}
-        onBlur={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node)) setArmed(false);
-        }}
-      >
-        <FooterButton onClick={onOpen}>Open</FooterButton>
-        {armed ? (
-          <DangerButton onClick={() => {
-            setArmed(false);
-            onDelete();
-          }} disabled={busy}>
-            Confirm delete
-          </DangerButton>
-        ) : (
-          <button
-            type="button"
-            className="spark-icon-btn st-icon-btn st-icon-btn--danger"
-            aria-label="Delete"
-            title={`Delete “${run.title}”`}
-            disabled={busy}
-            onClick={() => {
-              if (busy) return;
-              setArmed(true);
-            }}
-          >
-            <SessionTrashIcon />
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
 function DangerButton({
   children,
   onClick,
@@ -3995,7 +3687,7 @@ function DangerButton({
   disabled?: boolean;
 }) {
   // The shared destructive button. The two-step arm/confirm semantics stay in
-  // the caller (RunRow); this is styling only, matching FooterButton's size.
+  // the caller (SessionManagerRow); this is styling only, matching FooterButton's size.
   return (
     <button
       type="button"
@@ -4006,15 +3698,6 @@ function DangerButton({
       {children}
     </button>
   );
-}
-
-function formatRunCreated(value: string): string {
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return "Unknown date";
-  // "2026-05-10 18:29": short and unambiguous; the row already shows the
-  // run id for disambiguation if two runs share a creation minute.
-  const pad = (n: number): string => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function PrivacySettings() {

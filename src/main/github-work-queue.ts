@@ -662,7 +662,6 @@ function runsGroupedByWorkspace(
 ): Map<string, RunLinkSummary[]> {
   const result = new Map<string, RunLinkSummary[]>();
   for (const run of runs) {
-    if (run.automationId) continue;
     const existing = result.get(run.workspaceId);
     if (existing) existing.push(run);
     else result.set(run.workspaceId, [run]);

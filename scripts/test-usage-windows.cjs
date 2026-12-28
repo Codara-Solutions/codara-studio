@@ -8,8 +8,7 @@
 // harness pins the shape so it cannot regress.
 //
 // The module reaches Electron via ./pi-runtime-electron, so that import is
-// stubbed (the tested helpers never call it). Same approach as
-// scripts/test-loom-model.cjs.
+// stubbed (the tested helpers never call it).
 //
 //   node scripts/test-usage-windows.cjs
 //

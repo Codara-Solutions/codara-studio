@@ -64,7 +64,6 @@ import {
   isRemoteCoraIdentity,
   jsonUtf8Bytes,
 } from "./remote-cora-contract";
-import type { RemoteWorkerTerminalControlStore } from "./worker-terminal-controls";
 import type { RemoteEngineChats } from "./engine-chats";
 import { ChatInputError, parseResponse } from "../chat-engine/ipc-input";
 import { MAX_REMOTE_TERMINALS_PER_DEVICE } from "./terminal-leases";
@@ -160,21 +159,20 @@ export interface RemoteFleetWorkspaceOverview {
   color: string;
   icon?: string;
   branch?: string;
-  /** Ordinary Cora conversations only; automation-owned runs are excluded. */
+  /** Cora conversations. */
   conversationCount: number;
   latestConversation?: {
     status: RemoteCoraRunStatus;
     updatedAt: string;
   };
-  /** Active attempts across ordinary conversations only. */
+  /** Active attempts across its conversations. */
   activeConversationWorkers: number;
-  /** Scheduler entries whose live state is running or blocked. */
+  /** Always 0: phone builds from before Automations was removed read it. */
   activeAutomations: number;
 }
 
 /**
- * One currently-live worker across ordinary Cora conversations and
- * automation-owned runs. Deliberately excludes paths, commands and account
+ * One currently-live worker across Cora conversations. Deliberately excludes paths, commands and account
  * identity so a phone can supervise a large fleet without receiving secrets
  * or terminal payloads.
  */
@@ -190,9 +188,6 @@ export interface RemoteFleetAgentOverview {
   runtimeState?: string;
   runtimeActivity?: string;
   startedAt?: string;
-  automated?: true;
-  automationId?: string;
-  automationName?: string;
 }
 
 export interface RemoteFleetOverviewProjection {
@@ -575,21 +570,6 @@ export interface RemoteCoraRunSummary {
   // real cost — the estimate-only remainder, never overlapping costUsd.
   // Absent when every attempt is measured (or there are none).
   estimatedCostUsd?: number;
-  // True when an automation owns this run. Board cards on such a chat are
-  // never handed to a manager, so the phone hides the queue action there.
-  automated?: boolean;
-  // Identity of the owning automation so the phone can render automation
-  // sessions distinctly from ordinary worker chats. `automationId` always
-  // accompanies `automated`; name and pass iteration come from the scheduler's
-  // job store and are absent when the job no longer exists.
-  automationId?: string;
-  automationName?: string;
-  // 0-based pass index (mobile renders iteration + 1, matching
-  // RemoteAutomationRunRecord.iteration).
-  iteration?: number;
-  // Worker model for automation runs (newest attempt's resolved model, else
-  // the newest task's model hint) so the phone can chip the model on the row
-  // without opening the run. Absent on non-automation runs.
   model?: string;
   effort?: RemoteCoraThinkingLevel;
   /** Content-free explanation that a manager turn is recoverable. */
@@ -914,79 +894,6 @@ export interface RemoteBoardUpdateResult {
   applied: boolean;
 }
 
-export type RemoteAutomationStatus =
-  "idle" | "running" | "paused" | "stopped" | "blocked";
-
-export type RemoteAutomationTriggerKind =
-  "cron" | "interval" | "folder" | "manual" | "continuous" | "chain";
-
-export interface RemoteAutomationInfo {
-  id: string;
-  name: string;
-  enabled: boolean;
-  status: RemoteAutomationStatus;
-  triggerKind: RemoteAutomationTriggerKind;
-  // Short human-readable trigger description, built on the computer so the
-  // phone never re-implements cron/interval formatting.
-  triggerSummary: string;
-  // Count of iterations started for the current loop cycle.
-  iteration: number;
-  nextFireAt?: string;
-  lastRunAt?: string;
-  lastRunStatus?: RemoteCoraRunStatus;
-  lastRunSummary?: string;
-  // MEASURED spend across the loop's passes; absent when nothing measured.
-  spentUsd?: number;
-  // Estimate-only remainder of the loop's spend (attempts that reported no
-  // real cost). Never overlaps spentUsd; absent when zero.
-  estimatedSpentUsd?: number;
-}
-
-// One completed (or live) pass of an automation's loop.
-export interface RemoteAutomationRunRecord {
-  iteration: number;
-  runId: string;
-  startedAt: string;
-  finishedAt?: string;
-  status: RemoteCoraRunStatus;
-  summary?: string;
-  // MEASURED spend for this pass; absent when nothing measured.
-  costUsd?: number;
-  // Estimate-only remainder for this pass; never overlaps costUsd.
-  estimatedCostUsd?: number;
-  // Free-form on the wire on purpose: the phone renders it as text, and a new
-  // stop reason on the computer must not need a phone update to display.
-  stopReason?: string;
-}
-
-// Compact, message-free projection of the automation's current run. The
-// worker objects are the same bounded roster used by cora.get, so the phone
-// can open the existing worker-terminal path without loading a conversation.
-export interface RemoteAutomationLiveRun {
-  id: string;
-  status: RemoteCoraRunStatus;
-  workers: RemoteCoraWorker[];
-  currentStepId?: string;
-  steps?: RemoteCoraStep[];
-  stepsTotal?: number;
-  stepsFinished?: number;
-}
-
-export interface RemoteAutomationDetail extends RemoteAutomationInfo {
-  model?: string;
-  effort?: string;
-  timeoutMinutes?: number;
-  // Opening of the prompt template. The phone shows what the loom is asking
-  // for; editing it stays on the desktop.
-  prompt?: string;
-  promptTruncated?: boolean;
-  // Most recent pass first, capped.
-  history: RemoteAutomationRunRecord[];
-  // Present only while the scheduler owns a current run. It carries the
-  // bounded step/worker graph, never conversation messages or board payloads.
-  liveRun?: RemoteAutomationLiveRun;
-}
-
 export interface RemoteWorkerSessionInfo {
   runtime: "claude" | "codex" | "grok";
   sessionId: string;
@@ -1026,11 +933,11 @@ export interface RemoteWorkerSessionDeleteResult {
 /* Phone notifications                                                        */
 /* -------------------------------------------------------------------------- */
 
-// Mirrors the desktop notify pipeline's run/automation alerts for the phone:
+// Mirrors the desktop notify pipeline's run alerts for the phone:
 // blocked = a run needs an answer, completed/failed = run outcomes, and
-// automation = loom lifecycle, github = repository activity and PR checks.
+// github = repository activity and PR checks.
 export type RemotePhoneNotificationKind =
-  "blocked" | "completed" | "failed" | "automation" | "github";
+  "blocked" | "completed" | "failed" | "github";
 
 export interface RemotePhoneNotification {
   /** Sending Studio public key; optional for older remote peers. */
@@ -1046,7 +953,6 @@ export interface RemotePhoneNotification {
   terminalPaneId?: string;
   sourceView?: "queue" | "history";
   runId?: string;
-  automationId?: string;
   createdAt: string;
 }
 
@@ -1068,7 +974,6 @@ export interface RemotePhoneNotificationPrefs {
   github?: boolean;
   needsAnswer: boolean;
   completed: boolean;
-  automations: boolean;
 }
 
 export interface RemoteNotificationRegistration {
@@ -1285,10 +1190,6 @@ export interface RemoteTerminalHandle {
   // Renderer-owned tab metadata for a terminal shared with the desktop.
   desktopTabId?: string;
   desktopPaneId?: string;
-  // Stable server-derived identity for an automation worker PTY. It is never
-  // sent by the phone and is required before the control registry will write.
-  controlTargetId?: string;
-  controlCapability?: "pty" | "steer";
   title?: string;
   write(data: string): void;
   resize(cols: number, rows: number): void | Promise<void>;
@@ -1312,14 +1213,6 @@ export interface RemoteTerminalCreateRequest {
   title?: string;
   // Stamped by the authenticated desktop session; never supplied by the phone.
   origin: { kind: "phone"; deviceName: string };
-  onData(data: string): void;
-  onExit(): void;
-}
-
-export interface RemoteWorkerTerminalOpenRequest {
-  workspaceId: string;
-  runId: string;
-  workerId: string;
   onData(data: string): void;
   onExit(): void;
 }
@@ -1541,28 +1434,6 @@ export interface RemoteRpcServices {
     sessionId: string;
     memoryScope: RemoteWorkerSessionMemoryScope;
   }): Promise<RemoteWorkerSessionDeleteResult>;
-  listAutomations?(workspaceId: string): Promise<RemoteAutomationInfo[]>;
-  getAutomation?(input: {
-    workspaceId: string;
-    automationId: string;
-  }): Promise<RemoteAutomationDetail>;
-  runAutomation?(input: {
-    workspaceId: string;
-    automationId: string;
-  }): Promise<{ automation: RemoteAutomationInfo; runId: string }>;
-  pauseAutomation?(input: {
-    workspaceId: string;
-    automationId: string;
-  }): Promise<RemoteAutomationInfo>;
-  resumeAutomation?(input: {
-    workspaceId: string;
-    automationId: string;
-  }): Promise<RemoteAutomationInfo>;
-  setAutomationEnabled?(input: {
-    workspaceId: string;
-    automationId: string;
-    enabled: boolean;
-  }): Promise<RemoteAutomationInfo>;
   // The session's peer identity is bound by the service wiring (index.ts), so
   // a registration can never name another device.
   registerNotifications?(input: RemoteNotificationRegistration): Promise<void>;
@@ -1589,18 +1460,12 @@ export interface RemoteRpcServices {
   // Spends one session search from the authenticated phone's budget;
   // false when it is empty. Keyed by the Noise peer key in RemoteAccessService.
   allowSessionSearch?(): boolean;
-  attachWorkerTerminal?(
-    request: RemoteWorkerTerminalOpenRequest,
-  ): Promise<RemoteTerminalHandle>;
   // Production shares this device-scoped store across authenticated socket
   // generations. Tests and the interop harness may omit it to exercise the
   // legacy one-connection lifecycle.
   terminalLeases?: RemoteTerminalLeaseStore;
   /** Desktop-owned terminals mirrored safely to authenticated phones. */
   studioTerminalLeases?: RemoteTerminalLeaseStore;
-  // Shared across authenticated sessions so two phones cannot steer the same
-  // automation worker concurrently.
-  workerTerminalControls?: RemoteWorkerTerminalControlStore;
   // Rejects with an Error whose message is safe to send to the peer.
   createTerminal(
     request: RemoteTerminalCreateRequest,
@@ -1640,7 +1505,6 @@ export const MAX_PENDING_WRITE_BYTES = 4 * 1024 * 1024;
 // One terminal.data event must remain comfortably below MAX_FRAME_BYTES even
 // after JSON escapes ANSI control bytes (ESC becomes six wire bytes).
 const MAX_TERMINAL_EVENT_DATA_BYTES = 128 * 1024;
-const MAX_WORKER_TERMINAL_INPUT_BYTES = 16 * 1024;
 // Output produced while a visible renderer terminal is still being created is
 // held until the terminal.create response gives the phone its terminalId.
 const MAX_TERMINAL_BOOTSTRAP_BYTES = 256 * 1024;
@@ -1688,8 +1552,6 @@ export class RpcSession {
   private readonly terminals = new Map<string, RemoteTerminalHandle>();
   private readonly legacyTerminalSequences = new Map<string, number>();
   private readonly leasedTerminalAttachments = new Map<string, string>();
-  private readonly workerControlLeases = new Map<string, string>();
-  private readonly workerControlTargets = new Map<string, string>();
   private readonly terminalLeaseSubscriberId = randomUUID();
   private readonly imageUploads = new Map<string, SessionImageUpload>();
   private imageBytesAccepted = 0;
@@ -1792,9 +1654,6 @@ export class RpcSession {
     this.services.studioTerminalLeases?.detachSubscriber(
       this.terminalLeaseSubscriberId,
     );
-    this.services.workerTerminalControls?.releaseHolder(
-      this.terminalLeaseSubscriberId,
-    );
     this.leasedTerminalAttachments.clear();
     for (const terminal of this.terminals.values()) {
       try {
@@ -1805,8 +1664,6 @@ export class RpcSession {
     }
     this.terminals.clear();
     this.legacyTerminalSequences.clear();
-    this.workerControlLeases.clear();
-    this.workerControlTargets.clear();
     for (const upload of this.imageUploads.values()) {
       clearTimeout(upload.timer);
       void upload.handle.abort().catch(() => undefined);
@@ -3371,7 +3228,7 @@ export class RpcSession {
               : {}),
           });
           // updatedAt is a storage revision, not necessarily a wire-projection
-          // revision: joined worker/automation metadata can change around it.
+          // revision: joined worker metadata can change around it.
           // Hash the exact FULL bounded DTO so "not modified" can never hide a
           // server-side projection change and the digest never depends on
           // whether this caller qualified for a message delta.
@@ -3926,262 +3783,6 @@ export class RpcSession {
           this.reply(id, result);
           return;
         }
-        case "automations.list": {
-          if (!this.services.listAutomations) {
-            this.replyError(
-              id,
-              "unknown-method",
-              "Automations are not available.",
-            );
-            return;
-          }
-          const p = (params ?? {}) as { workspaceId?: unknown };
-          if (
-            typeof p.workspaceId !== "string" ||
-            p.workspaceId.length === 0 ||
-            p.workspaceId.length > 256
-          ) {
-            this.replyError(
-              id,
-              "invalid-params",
-              "automations.list needs workspaceId.",
-            );
-            return;
-          }
-          const automations = await this.services.listAutomations(
-            p.workspaceId,
-          );
-          this.reply(id, { automations });
-          return;
-        }
-        case "automations.get": {
-          if (!this.services.getAutomation) {
-            this.replyError(
-              id,
-              "unknown-method",
-              "Automation detail is not available.",
-            );
-            return;
-          }
-          const p = automationActionParams(params);
-          if (!p) {
-            this.replyError(
-              id,
-              "invalid-params",
-              "automations.get needs workspaceId and automationId.",
-            );
-            return;
-          }
-          const automation = await this.services.getAutomation(p);
-          this.reply(id, { automation });
-          return;
-        }
-        case "automations.run": {
-          if (!this.services.runAutomation) {
-            this.replyError(
-              id,
-              "unknown-method",
-              "Automations are not available.",
-            );
-            return;
-          }
-          const p = automationActionParams(params);
-          if (!p) {
-            this.replyError(
-              id,
-              "invalid-params",
-              "automations.run needs workspaceId and automationId.",
-            );
-            return;
-          }
-          const result = await this.services.runAutomation(p);
-          this.reply(id, result);
-          return;
-        }
-        case "automations.pause": {
-          if (!this.services.pauseAutomation) {
-            this.replyError(
-              id,
-              "unknown-method",
-              "Automations are not available.",
-            );
-            return;
-          }
-          const p = automationActionParams(params);
-          if (!p) {
-            this.replyError(
-              id,
-              "invalid-params",
-              "automations.pause needs workspaceId and automationId.",
-            );
-            return;
-          }
-          const automation = await this.services.pauseAutomation(p);
-          this.reply(id, { automation });
-          return;
-        }
-        case "automations.resume": {
-          if (!this.services.resumeAutomation) {
-            this.replyError(
-              id,
-              "unknown-method",
-              "Automations are not available.",
-            );
-            return;
-          }
-          const p = automationActionParams(params);
-          if (!p) {
-            this.replyError(
-              id,
-              "invalid-params",
-              "automations.resume needs workspaceId and automationId.",
-            );
-            return;
-          }
-          const automation = await this.services.resumeAutomation(p);
-          this.reply(id, { automation });
-          return;
-        }
-        case "automations.setEnabled": {
-          if (!this.services.setAutomationEnabled) {
-            this.replyError(
-              id,
-              "unknown-method",
-              "Automations are not available.",
-            );
-            return;
-          }
-          const base = automationActionParams(params);
-          const enabled = ((params ?? {}) as { enabled?: unknown }).enabled;
-          if (!base || typeof enabled !== "boolean") {
-            this.replyError(
-              id,
-              "invalid-params",
-              "automations.setEnabled needs workspaceId, automationId and enabled.",
-            );
-            return;
-          }
-          const automation = await this.services.setAutomationEnabled({
-            ...base,
-            enabled,
-          });
-          this.reply(id, { automation });
-          return;
-        }
-        case "automations.workerTerminal.open":
-          await this.handleWorkerTerminalOpen(id, params);
-          return;
-        case "automations.workerTerminal.acquire": {
-          const p = (params ?? {}) as { terminalId?: unknown };
-          if (
-            !isPlainRecord(params) ||
-            !hasExactlyKeys(params, ["terminalId"]) ||
-            !isBoundedString(p.terminalId, 128)
-          ) {
-            this.replyError(
-              id,
-              "invalid-params",
-              "automations.workerTerminal.acquire needs terminalId.",
-            );
-            return;
-          }
-          const { terminal, targetId } = this.workerControlTerminal(
-            p.terminalId,
-          );
-          void terminal;
-          const lease = this.services.workerTerminalControls!.acquire(
-            this.terminalLeaseOwnerKey(),
-            this.terminalLeaseSubscriberId,
-            targetId,
-          );
-          this.workerControlLeases.set(p.terminalId, lease.controlLeaseId);
-          this.reply(id, lease);
-          return;
-        }
-        case "automations.workerTerminal.write": {
-          const p = (params ?? {}) as {
-            terminalId?: unknown;
-            controlLeaseId?: unknown;
-            inputSequence?: unknown;
-            data?: unknown;
-          };
-          if (
-            !isPlainRecord(params) ||
-            !hasExactlyKeys(params, [
-              "terminalId",
-              "controlLeaseId",
-              "inputSequence",
-              "data",
-            ]) ||
-            !isBoundedString(p.terminalId, 128) ||
-            !isBoundedString(p.controlLeaseId, 128) ||
-            !Number.isSafeInteger(p.inputSequence) ||
-            (p.inputSequence as number) <= 0 ||
-            typeof p.data !== "string" ||
-            p.data.includes("\0") ||
-            Buffer.byteLength(p.data, "utf8") >
-              MAX_WORKER_TERMINAL_INPUT_BYTES
-          ) {
-            this.replyError(
-              id,
-              "invalid-params",
-              "automations.workerTerminal.write needs a control lease, positive input sequence, and bounded string data.",
-            );
-            return;
-          }
-          const { terminal, targetId } = this.workerControlTerminal(
-            p.terminalId,
-          );
-          const lease = this.services.workerTerminalControls!.write(
-            this.terminalLeaseOwnerKey(),
-            this.terminalLeaseSubscriberId,
-            targetId,
-            p.controlLeaseId,
-            p.inputSequence as number,
-            p.data,
-            terminal,
-          );
-          this.workerControlLeases.set(p.terminalId, lease.controlLeaseId);
-          this.reply(id, {
-            nextInputSequence: lease.nextInputSequence,
-            expiresAt: lease.expiresAt,
-          });
-          return;
-        }
-        case "automations.workerTerminal.release": {
-          const p = (params ?? {}) as {
-            terminalId?: unknown;
-            controlLeaseId?: unknown;
-          };
-          if (
-            !isPlainRecord(params) ||
-            !hasExactlyKeys(params, ["terminalId", "controlLeaseId"]) ||
-            !isBoundedString(p.terminalId, 128) ||
-            !isBoundedString(p.controlLeaseId, 128)
-          ) {
-            this.replyError(
-              id,
-              "invalid-params",
-              "automations.workerTerminal.release needs terminalId and controlLeaseId.",
-            );
-            return;
-          }
-          const { targetId } = this.workerControlTerminal(p.terminalId);
-          this.services.workerTerminalControls!.release(
-            this.terminalLeaseOwnerKey(),
-            this.terminalLeaseSubscriberId,
-            targetId,
-            p.controlLeaseId,
-          );
-          if (
-            this.workerControlLeases.get(p.terminalId) ===
-            p.controlLeaseId
-          ) {
-            this.workerControlLeases.delete(p.terminalId);
-          }
-          this.reply(id, {});
-          return;
-        }
         case "notifications.history": {
           if (!this.services.listNotificationHistory) {
             this.replyError(id, "unknown-method", "Phone notification history is not available.");
@@ -4476,52 +4077,6 @@ export class RpcSession {
         }
         case "terminal.close":
           if (this.services.terminalLeases) {
-            // Automation worker terminals are connection-scoped read-only
-            // mirrors, not durable interactive leases. An exact one-field
-            // close may only reach that private map; knowing a durable
-            // terminal id is never enough to close its PTY.
-            if (
-              isPlainRecord(params) &&
-              hasExactlyKeys(params, ["terminalId"]) &&
-              isBoundedString(params.terminalId, 128)
-            ) {
-              const workerTerminal = this.terminals.get(params.terminalId);
-              if (!workerTerminal) {
-                this.replyError(
-                  id,
-                  "unknown-terminal",
-                  "That worker terminal is no longer open on this connection.",
-                );
-                return;
-              }
-              workerTerminal.close();
-              const controlLeaseId = this.workerControlLeases.get(
-                params.terminalId,
-              );
-              if (controlLeaseId && workerTerminal.controlTargetId) {
-                try {
-                  this.services.workerTerminalControls?.release(
-                    this.terminalLeaseOwnerKey(),
-                    this.terminalLeaseSubscriberId,
-                    workerTerminal.controlTargetId,
-                    controlLeaseId,
-                  );
-                } catch {
-                  // Closing a read mirror is idempotent even if its short
-                  // control lease already expired.
-                }
-              }
-              this.terminals.delete(params.terminalId);
-              this.legacyTerminalSequences.delete(params.terminalId);
-              this.workerControlLeases.delete(params.terminalId);
-              if (workerTerminal.controlTargetId) {
-                this.workerControlTargets.delete(
-                  workerTerminal.controlTargetId,
-                );
-              }
-              this.reply(id, {});
-              return;
-            }
             const p = (params ?? {}) as {
               terminalId?: unknown;
               attachmentId?: unknown;
@@ -4858,8 +4413,7 @@ export class RpcSession {
       // KNOWN COARSENESS: every service rejection lands here as "internal",
       // including ordinary user-level outcomes the phone could act on more
       // precisely — a board card that was already deleted, a worker session
-      // that left the workspace's history, a queue refused on an automation's
-      // chat. The message is written to be shown verbatim, so the phone reads
+      // that left the workspace's history. The message is written to be shown verbatim, so the phone reads
       // correctly today; it just cannot branch on the code. If a future change
       // splits these out (a "conflict" or "gone" code), it belongs here, and
       // the phone's catch blocks in board-panel.tsx and terminal.tsx are the
@@ -5277,179 +4831,6 @@ export class RpcSession {
     return timer;
   }
 
-  private async handleWorkerTerminalOpen(
-    id: number,
-    params: unknown,
-  ): Promise<void> {
-    if (this.destroyed) return;
-    if (!this.services.attachWorkerTerminal) {
-      this.replyError(
-        id,
-        "unknown-method",
-        "Live automation worker terminals are not available.",
-      );
-      return;
-    }
-    const p = (params ?? {}) as {
-      workspaceId?: unknown;
-      runId?: unknown;
-      workerId?: unknown;
-    };
-    if (
-      !isPlainRecord(params) ||
-      !hasExactlyKeys(params, ["workspaceId", "runId", "workerId"]) ||
-      !isBoundedString(p.workspaceId, 256) ||
-      !isBoundedString(p.runId, 256) ||
-      !isBoundedString(p.workerId, 256)
-    ) {
-      this.replyError(
-        id,
-        "invalid-params",
-        "automations.workerTerminal.open needs workspaceId, runId, and workerId.",
-      );
-      return;
-    }
-    if (
-      this.terminals.size + this.pendingTerminalCreates >=
-      MAX_TERMINALS_PER_CONNECTION
-    ) {
-      this.replyError(
-        id,
-        "internal",
-        `This connection already has ${MAX_TERMINALS_PER_CONNECTION} terminals open.`,
-      );
-      return;
-    }
-
-    const terminalId = `rt-${randomUUID()}`;
-    let handle: RemoteTerminalHandle;
-    let exitedBeforeRegistration = false;
-    const bootstrapOutput: string[] = [];
-    let bootstrapBytes = 0;
-    let droppedBootstrap = false;
-    this.pendingTerminalCreates += 1;
-    try {
-      if (this.destroyed) return;
-      handle = await this.services.attachWorkerTerminal({
-        workspaceId: p.workspaceId,
-        runId: p.runId,
-        workerId: p.workerId,
-        onData: (data) => {
-          if (this.terminals.has(terminalId)) {
-            this.pushTerminalData(terminalId, data);
-            return;
-          }
-          const remaining = MAX_TERMINAL_BOOTSTRAP_BYTES - bootstrapBytes;
-          if (remaining <= 0) {
-            droppedBootstrap = true;
-            return;
-          }
-          const chunk = utf8Prefix(data, remaining);
-          if (chunk) {
-            bootstrapOutput.push(chunk);
-            bootstrapBytes += Buffer.byteLength(chunk, "utf8");
-          }
-          if (
-            Buffer.byteLength(data, "utf8") > Buffer.byteLength(chunk, "utf8")
-          ) {
-            droppedBootstrap = true;
-          }
-        },
-        onExit: () => {
-          if (!this.terminals.has(terminalId)) {
-            exitedBeforeRegistration = true;
-            return;
-          }
-          this.terminals.delete(terminalId);
-          const controlLeaseId = this.workerControlLeases.get(terminalId);
-          if (controlLeaseId && handle?.controlTargetId) {
-            try {
-              this.services.workerTerminalControls?.release(
-                this.terminalLeaseOwnerKey(),
-                this.terminalLeaseSubscriberId,
-                handle.controlTargetId,
-                controlLeaseId,
-              );
-            } catch {
-              // The timer or another teardown path already released it.
-            }
-          }
-          this.workerControlLeases.delete(terminalId);
-          if (handle?.controlTargetId) {
-            this.workerControlTargets.delete(handle.controlTargetId);
-          }
-          const sequence = this.nextLegacyTerminalSequence(terminalId);
-          this.pushEvent("terminal.exit", { terminalId, sequence });
-          this.legacyTerminalSequences.delete(terminalId);
-        },
-      });
-    } catch (err) {
-      const message =
-        (err as Error).message || "Could not open the worker terminal.";
-      this.replyError(
-        id,
-        /workspace/i.test(message) ? "unknown-workspace" : "internal",
-        message,
-      );
-      return;
-    } finally {
-      this.pendingTerminalCreates -= 1;
-    }
-    if (this.destroyed) {
-      try {
-        handle.close();
-      } catch {
-        // Best effort.
-      }
-      return;
-    }
-    if (exitedBeforeRegistration) {
-      try {
-        handle.close();
-      } catch {
-        // Best effort; the worker already exited.
-      }
-      this.replyError(
-        id,
-        "internal",
-        "The worker terminal ended before it was ready.",
-      );
-      return;
-    }
-    if (
-      handle.controlTargetId &&
-      this.workerControlTargets.has(handle.controlTargetId)
-    ) {
-      try {
-        handle.close();
-      } catch {
-        // Best effort; the first mirror remains canonical.
-      }
-      this.replyError(
-        id,
-        "mutation-conflict",
-        "This worker terminal is already open on this phone.",
-      );
-      return;
-    }
-
-    this.terminals.set(terminalId, handle);
-    if (handle.controlTargetId) {
-      this.workerControlTargets.set(handle.controlTargetId, terminalId);
-    }
-    this.reply(id, {
-      terminalId,
-      ...(handle.title ? { title: handle.title } : {}),
-      ...(handle.controlCapability
-        ? { controlCapability: handle.controlCapability }
-        : {}),
-    });
-    for (const data of bootstrapOutput) this.pushTerminalData(terminalId, data);
-    if (droppedBootstrap) {
-      this.log(`truncated worker terminal bootstrap output for ${terminalId}`);
-    }
-  }
-
   private async handleTerminalCreate(
     id: number,
     params: unknown,
@@ -5751,27 +5132,6 @@ export class RpcSession {
     return ownerKey;
   }
 
-  private workerControlTerminal(terminalId: string): {
-    terminal: RemoteTerminalHandle;
-    targetId: string;
-  } {
-    const controls = this.services.workerTerminalControls;
-    const terminal = this.terminals.get(terminalId);
-    if (
-      !controls ||
-      !terminal?.controlTargetId ||
-      this.workerControlTargets.get(terminal.controlTargetId) !== terminalId
-    ) {
-      throw Object.assign(
-        new Error(
-          "That worker terminal is no longer open or cannot be controlled.",
-        ),
-        { code: "WORKER_TERMINAL_CONTROL_LOST" },
-      );
-    }
-    return { terminal, targetId: terminal.controlTargetId };
-  }
-
   private attachTerminalLease(
     terminalId: string,
     afterSequence: number,
@@ -5929,14 +5289,12 @@ function parseNotificationRegistration(
   const prefs = (p.prefs ?? {}) as {
     needsAnswer?: unknown;
     completed?: unknown;
-    automations?: unknown;
     github?: unknown;
   };
   if (
     typeof p.enabled !== "boolean" ||
     typeof prefs.needsAnswer !== "boolean" ||
     typeof prefs.completed !== "boolean" ||
-    typeof prefs.automations !== "boolean" ||
     (prefs.github !== undefined && typeof prefs.github !== "boolean") ||
     (p.token !== undefined &&
       (typeof p.token !== "string" ||
@@ -5952,7 +5310,6 @@ function parseNotificationRegistration(
     prefs: {
       needsAnswer: prefs.needsAnswer,
       completed: prefs.completed,
-      automations: prefs.automations,
       ...(typeof prefs.github === "boolean" ? { github: prefs.github } : {}),
     },
     ...(typeof p.token === "string" ? { token: p.token } : {}),
@@ -6456,23 +5813,6 @@ function boardUpdateParams(params: unknown): {
 
   if (!isBoundedString(p.cardId, MAX_BOARD_CARD_ID_LENGTH)) return null;
   return { ...base, cardId: p.cardId };
-}
-
-function automationActionParams(
-  params: unknown,
-): { workspaceId: string; automationId: string } | null {
-  const p = (params ?? {}) as { workspaceId?: unknown; automationId?: unknown };
-  if (
-    typeof p.workspaceId !== "string" ||
-    p.workspaceId.length === 0 ||
-    p.workspaceId.length > 256 ||
-    typeof p.automationId !== "string" ||
-    p.automationId.length === 0 ||
-    p.automationId.length > 256
-  ) {
-    return null;
-  }
-  return { workspaceId: p.workspaceId, automationId: p.automationId };
 }
 
 function normalizeDimension(value: unknown): number | null {

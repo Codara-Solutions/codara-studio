@@ -1,4 +1,4 @@
-// What a person set in a diff, review, Automations or Usage tab rides on the
+// What a person set in a diff, review or Usage tab rides on the
 // tab record: how a save merges into it, and what of a diff tab's record
 // survives a saved layout that anyone could have edited.
 //
@@ -90,25 +90,23 @@ async function test(name, fn) {
     assert.equal(view.sanitizeDiffTabView({ scope: "/repo", collapsed: many }).collapsed.length, view.MAX_COLLAPSED_FILES);
   });
 
-  await test("a saved layout keeps no Automations or Usage view, so a half-typed automation never reaches disk", () => {
+  await test("a saved layout keeps no Usage view", () => {
     const tabs = [
-      { id: "a", kind: "automations", view: { scope: "ws", search: "nightly", draft: { prompt: "curl -H 'Authorization: x'" } } },
       { id: "u", kind: "usage", view: { scope: "usage", windowDays: 30 } },
       { id: "d", kind: "diff", view: { scope: "/repo", collapsed: ["a.ts"] } },
       { id: "e", kind: "editor", view: { path: "/repo/a.ts" } },
     ];
     const saved = view.withoutRunOnlyTabViews(tabs);
-    assert.ok(!("view" in saved[0]) && !("view" in saved[1]), "no view on automations or usage");
-    assert.equal(saved[2], tabs[2], "a diff tab keeps its view");
-    assert.equal(saved[3], tabs[3], "a file tab keeps its view");
+    assert.ok(!("view" in saved[0]), "no view on usage");
+    assert.equal(saved[1], tabs[1], "a diff tab keeps its view");
+    assert.equal(saved[2], tabs[2], "a file tab keeps its view");
     assert.ok("view" in tabs[0], "the tabs in memory keep theirs for this run");
-    assert.equal(view.savesTabView("automations"), false);
     assert.equal(view.savesTabView("usage"), false);
     assert.equal(view.savesTabView("diff"), true);
   });
 
   await test("a layout with no run-only view is saved as it is", () => {
-    const tabs = [{ id: "a", kind: "automations" }, { id: "d", kind: "diff", view: { scope: "/repo" } }];
+    const tabs = [{ id: "u", kind: "usage" }, { id: "d", kind: "diff", view: { scope: "/repo" } }];
     assert.equal(view.withoutRunOnlyTabViews(tabs), tabs);
   });
 

@@ -148,7 +148,7 @@ export default function CrossWorkspacePrompt(): React.ReactElement | null {
       )}
       {!unasked && <p className="chrome-pairing__body">
         Always lets every agent in {request.callerName} open terminals and make worktrees in {request.targetName}{" "}
-        without asking again. This includes future sessions and automations. Allow all workspaces lets agents open
+        without asking again. This includes future sessions. Allow all workspaces lets agents open
         terminals in any workspace. You can change these permissions in Settings.
       </p>}
       <div className="chrome-pairing__actions">

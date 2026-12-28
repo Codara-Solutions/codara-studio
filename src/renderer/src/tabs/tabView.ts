@@ -2,13 +2,13 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { ViewerMemory } from "../components/viewerMemory";
 import { holdEditorView, sanitizeScroll, type EditorViewScroll, type EditorViewSurface } from "./editorView";
 
-// What a person set in a diff, review, Automations or Usage tab: those stacks
+// What a person set in a diff, review or Usage tab: those stacks
 // draw a tab only while its workspace is on screen, so a workspace switch
 // unmounts it. As for a file tab (EditorTab.view, editorView.ts), the record
 // rides on the tab itself, which useTabs keeps per workspace.
 //
 // `scope` names what the record was set for (the repository of a diff, the
-// workspace of the Automations page): a surface showing something else, as
+// workspace of the Usage page): a surface showing something else, as
 // during the render where the workspace changes before its tabs do, reads
 // nothing and starts its own record.
 export interface ScopedTabView {
@@ -150,10 +150,9 @@ export function useTabScrollMemory<V extends ScrollTabView>(memory: TabViewMemor
   );
 }
 
-// The Automations and Usage pages do not come back after a restart
-// (loadPersisted drops their tabs), so their record is for this run only: a
-// half-typed automation (a pasted token, a curl header) never reaches disk.
-const RUN_ONLY_VIEW_KINDS: ReadonlySet<string> = new Set(["automations", "usage"]);
+// The Usage page does not come back after a restart (loadPersisted drops its
+// tab), so its record is for this run only.
+const RUN_ONLY_VIEW_KINDS: ReadonlySet<string> = new Set(["usage"]);
 
 /** Whether a tab of this kind keeps its view in the saved layout. */
 export function savesTabView(kind: string): boolean {

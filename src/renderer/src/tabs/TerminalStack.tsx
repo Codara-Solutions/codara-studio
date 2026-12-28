@@ -49,8 +49,8 @@ import type {
   TerminalSplit,
   TerminalTab,
 } from "./types";
-import { BackIcon, CloseIcon, DragHandleIcon, GlobeIcon, LockIcon, PlusIcon, SplitDownIcon, SplitRightIcon, ZoomPaneIcon } from "../components/icons";
-import { workerModelLabel } from "../components/runs/run-format";
+import { CloseIcon, DragHandleIcon, GlobeIcon, LockIcon, PlusIcon, SplitDownIcon, SplitRightIcon, ZoomPaneIcon } from "../components/icons";
+import { workerModelLabel } from "../lib/worker-model-label";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import SessionAgentMark from "../components/session-search/SessionAgentMark";
 import LaunchViewSwitch from "../components/session-search/LaunchViewSwitch";
@@ -227,9 +227,6 @@ interface Props {
   // Antigravity pointer, which must land even if the user switched away).
   onPaneSessionAdopt?: (paneId: string, session: TerminalAgentSession) => void;
   onChatForked: (leaf: TerminalLeaf, nativeSessionId: string) => void;
-  // Run-owned worker terminals are an observation surface by default. This
-  // returns to the owning run canvas without tearing down the xterm or its PTY.
-  onBackToRuns: () => void;
 }
 
 // Per-pane bundle of stable callbacks. Cached per `tabId:paneId` so a
@@ -309,7 +306,6 @@ function TerminalStack({
   onPaneWakeFailed,
   onPaneSessionAdopt,
   onChatForked,
-  onBackToRuns,
 }: Props) {
   // Memoize the filtered list so it keeps a stable identity when an
   // unrelated tab kind mutates, and so the bundle-GC effect (keyed on
@@ -710,7 +706,6 @@ function TerminalStack({
           onUndockTab={handleUndockTab}
           onCloseDockedTab={handleCloseDockedTab}
           onChatForked={onChatForked}
-          onBackToRuns={onBackToRuns}
         />
       ))}
     </div>
@@ -753,7 +748,6 @@ interface TerminalTabPaneProps {
       mode: "split" | "line";
     },
   ) => void;
-  onBackToRuns: () => void;
 }
 
 // One terminal tab's flattened pane area. Extracted from TerminalStack and
@@ -777,7 +771,6 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
   onDockTabDrop,
   onUndockTab,
   onCloseDockedTab,
-  onBackToRuns,
 }: TerminalTabPaneProps) {
   const tabRootRef = useRef<HTMLDivElement | null>(null);
   const reducedMotion = usePrefersReducedMotion();
@@ -811,21 +804,11 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
   // fresh app/tab mount returns to protected input automatically.
   const [workerInputProtected, setWorkerInputProtected] = useState(true);
   const workerWasVisibleRef = useRef(false);
-  // Where the guard controls dock: the inner tab strip's right-aligned slot,
-  // so they sit in the strip's empty space instead of covering the top-right
-  // pane's title. Null (strip not rendered) falls back to floating in-tab.
-  const [guardSlot, setGuardSlot] = useState<HTMLElement | null>(null);
-
-  useLayoutEffect(() => {
-    if (!workerTerminal || !visible) return;
-    setGuardSlot(document.querySelector<HTMLElement>("[data-cora-guard-slot]"));
-  }, [workerTerminal, visible]);
-
   useLayoutEffect(() => {
     if (!workerTerminal) return;
     // Treat each navigation into the worker terminal as a fresh observation
     // visit. An explicit unlock lasts for the current visit only; returning
-    // from Runs (or any other tab) restores the safe default.
+    // from any other tab restores the safe default.
     if (visible && !workerWasVisibleRef.current) setWorkerInputProtected(true);
     workerWasVisibleRef.current = visible;
   }, [visible, workerTerminal]);
@@ -1327,7 +1310,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
             style={{
               position: "absolute",
               // Title band, on the same terms as a docked cell's. A grid whose
-              // other cells announce themselves ("Chat", "Automations") while the
+              // other cells announce themselves ("Chat", "Usage") while the
               // shells stay anonymous reads as half-finished, so once a tab holds
               // more than one cell every cell is labelled. A tab with a single
               // full-bleed terminal keeps the bare surface — there is nothing to
@@ -1376,11 +1359,9 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
             {workerTerminal && leaf.worker ? (
               <WorkerPaneHeader
                 worker={leaf.worker}
-                // Only when the guard controls could not dock into the inner
-                // tab strip do they float over the tab's top-right corner; the
-                // pane rendered there then keeps its header meta clear of them.
+                // The guard control floats over the tab's top-right corner; the
+                // pane rendered there keeps its header meta clear of it.
                 reserveControlsSpace={
-                  guardSlot === null &&
                   renderRect.top < 0.001 &&
                   renderRect.left + renderRect.width > 0.999
                 }
@@ -1508,15 +1489,8 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
       })}
       {workerTerminal && visible ? (
         <WorkerTerminalGuard
-          slot={guardSlot}
           protectedInput={workerInputProtected}
           onToggleProtection={() => setWorkerInputProtected((current) => !current)}
-          onBackToRuns={() => {
-            // Lock before leaving so the still-mounted xterm can never remain
-            // writable behind the Runs surface or on the next visit.
-            setWorkerInputProtected(true);
-            onBackToRuns();
-          }}
         />
       ) : null}
       </div>
@@ -1625,34 +1599,18 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
 });
 
 function WorkerTerminalGuard({
-  slot,
   protectedInput,
   onToggleProtection,
-  onBackToRuns,
 }: {
-  // Inner tab strip slot to dock the controls into. Null floats them over
-  // the tab's top-right corner instead (strip not rendered).
-  slot: HTMLElement | null;
   protectedInput: boolean;
   onToggleProtection: () => void;
-  onBackToRuns: () => void;
 }) {
   const controls = (
     <div
-      className={`cora-worker-terminal-controls${slot ? " is-docked" : ""}`}
+      className="cora-worker-terminal-controls"
       role="toolbar"
       aria-label="Worker terminal controls"
     >
-        <button
-          type="button"
-          className="cora-worker-terminal-control"
-          onClick={onBackToRuns}
-          title="Return to the run graph"
-        >
-          <BackIcon size={12} />
-          <span>Back to Runs</span>
-        </button>
-        <span className="cora-worker-terminal-control-divider" aria-hidden="true" />
         <button
           type="button"
           className={`cora-worker-terminal-control${protectedInput ? " is-protected" : ""}`}
@@ -1682,7 +1640,7 @@ function WorkerTerminalGuard({
           aria-hidden="true"
         />
       ) : null}
-      {slot ? createPortal(controls, slot) : controls}
+      {controls}
     </div>
   );
 }
@@ -3248,7 +3206,7 @@ function WorkerPaneHeader({
   reserveControlsSpace?: boolean;
 }) {
   const tone = deriveChipTone(worker);
-  const title = worker.title?.trim() || "Automation worker";
+  const title = worker.title?.trim() || "Worker";
   const elapsed = useWorkerElapsed(worker.state === "running" ? worker.startedAt : undefined);
   const runtimeLabel =
     worker.runtime === "claude"
@@ -3300,7 +3258,7 @@ function WorkerPaneHeader({
         minWidth: 0,
         height: 28,
         padding: "0 10px",
-        paddingRight: reserveControlsSpace ? 236 : 10,
+        paddingRight: reserveControlsSpace ? 142 : 10,
         borderBottom: "1px solid var(--rule-soft)",
         background: "var(--panel)",
         fontSize: 11,

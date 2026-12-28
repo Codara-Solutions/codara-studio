@@ -1,4 +1,3 @@
-import { monthSpentUsd, normalizeAutomationGuard } from "@shared/automation-guard";
 import { app, BrowserWindow } from "electron";
 import { createServer, IncomingMessage, type Server, ServerResponse } from "node:http";
 import { Socket } from "node:net";
@@ -128,11 +127,9 @@ import {
 import { broadcastPreferencesChanged } from "./ipc";
 import { paneSourceKey, publish } from "./notify";
 import {
-  appendEvent,
   listEvents,
   subscribeToEvents,
 } from "./orchestration/event-log";
-import { validateWorkerAccessFields } from "./orchestration/worker-access";
 import {
   dependencyIdsForSpawnedStep,
   findLiveVerifierFeedbackRetry,
@@ -165,20 +162,12 @@ import {
   type WorkerSessionReuseDecision,
 } from "./orchestration/worker-session-reuse";
 import { normalizePiAccountProfileId } from "./orchestration/pi-account-execution";
-import { effectiveChatMode } from "@shared/chat-policy";
 import { isRemotePath } from "@shared/remote";
 import { normalizeTabGroupName } from "@shared/tab-group-name";
 import { groupLink, tabLink } from "@shared/tab-links";
 import { callerAgentSession, restoredAgentTerminal, type TerminalAgentOwner } from "@shared/agent-terminal-owner";
 import { DEFAULT_PREFERENCES } from "@shared/types";
 import { whiteboardIssues } from "@shared/whiteboard-quality";
-import {
-  MAX_PRECHECK_COMMAND_CHARS,
-  missedRunsSummary,
-  normalizeAutomationPrecheck,
-  normalizeMissedRuns,
-  precheckSummary,
-} from "@shared/automation-catchup";
 import type { WhiteboardIssue } from "@shared/whiteboard-quality";
 import { rememberWhiteboardInspection, requireWhiteboardInspection, whiteboardSourceIssues } from "./whiteboard-review";
 import {
@@ -198,30 +187,14 @@ import {
   type CrossWorkspaceDecision,
 } from "./cross-workspace-terminals";
 import { allowUnaskedAgent, crossWorkspaceApprover } from "./cross-workspace-ipc";
-import { nativeWorkerProblem } from "@shared/automation-harness";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
-import { fence } from "@shared/git-fix";
 import type { CrossWorkspaceAction } from "@shared/cross-workspace";
-import {
-  CODEX_MODEL_CATALOG,
-  normalizeCodexModelId,
-} from "@shared/model-catalog";
 import {
   ALLOWED_WORKER_MODELS,
   enabledWorkerModelFor,
   rosterModelFor,
 } from "./orchestration/worker-model-hint";
 import { coraWorkerModelAvailability } from "./orchestration/worker-model-availability";
-import {
-  WORKFLOW_DEFAULTS,
-  clampWorkflowCaps,
-  type WorkflowCaps,
-  type WorkflowEstimate,
-  type WorkflowMeta,
-  type WorkflowRunInfo,
-  type WorkflowRunStatus,
-} from "@shared/workflow";
-import { readWorkflowMeta } from "./orchestration/workflow-meta";
 import {
   constrainedRuntimesForHeadroom,
   headroomForRuntime,
@@ -257,20 +230,9 @@ import type {
   NotificationSoundKind,
   NotifyKind,
   PrefKey,
-  AutomationLoop,
-  AutomationMissedRuns,
-  AutomationGuard,
-  AutomationOwnBranch,
-  AutomationPrecheck,
-  AutomationTrigger,
-  CreateScheduledJobInput,
-  LoomGraph,
-  LoomWorkerConfig,
   RunQuestionCategory,
   RunState,
   SparkEvent,
-  ScheduledJob,
-  UpdateScheduledJobInput,
   UpdateCoraWhiteboardInput,
   WorkerAttempt,
   WorkerTask,
@@ -379,16 +341,6 @@ let runStoreMod: typeof import("./orchestration/run-store") | undefined;
 async function getRunStore(): Promise<typeof import("./orchestration/run-store")> {
   runStoreMod ??= await import("./orchestration/run-store");
   return runStoreMod;
-}
-
-// Same lazy-load trick for the scheduler - the Automation-mode architect's
-// automation.* RPCs proxy straight into these. createJob/updateJob/deleteJob/
-// setEnabled already emit the `automation.updated` event from inside scheduler,
-// so the Automations Hub refreshes live without us re-emitting here.
-let schedulerMod: typeof import("./orchestration/scheduler") | undefined;
-async function getScheduler(): Promise<typeof import("./orchestration/scheduler")> {
-  schedulerMod ??= await import("./orchestration/scheduler");
-  return schedulerMod;
 }
 
 interface ServerHandle {
@@ -652,16 +604,10 @@ function readBody(req: IncomingMessage): Promise<string | { tooLarge: number } |
 // whiteboard_get, board_get) and codara_remember (writes memory files, not run
 // state) stay available. spawn_terminals is absent because it carries no runId
 // and opens desktop terminals via the terminal bridge without touching RunState.
-// The automation.* mutators join them for the same reason, now that an ordinary
-// auto/execute chat carries the automation roster: creating, editing, firing, or
-// deleting a loom mid-compaction would mutate durable scheduler state (and the
-// consent gate would post a blocking question) against a conversation that is
-// about to cut over. The read-only verbs (list/get/wait) stay available.
 const MID_COMPACTION_BLOCKED_METHODS = new Set<string>([
   "orchestrator.spawn_workers",
   "orchestrator.ask_user",
   "orchestrator.complete",
-  "orchestrator.request_next_iteration",
   "orchestrator.message_workers",
   "orchestrator.name_chat",
   "orchestrator.plan_update",
@@ -669,19 +615,6 @@ const MID_COMPACTION_BLOCKED_METHODS = new Set<string>([
   "orchestrator.whiteboard_arrange",
   "orchestrator.whiteboard_review",
   "orchestrator.board_update",
-  "automation.create",
-  "automation.update",
-  "automation.run_now",
-  "automation.set_enabled",
-  "automation.pause",
-  "automation.resume",
-  "automation.stop",
-  "automation.delete",
-  "automation.name_chat",
-  "workflow.run",
-  "workflow.stop",
-  "workflow.resume",
-  "workflow.save",
   "worktree.create",
   "worktree.remove",
   "session.start",
@@ -697,8 +630,8 @@ const MID_COMPACTION_BLOCKED_METHODS = new Set<string>([
 // The in-process Pi extension and MCP roster both hide these capabilities for
 // imported PR runs. Enforce the same boundary at the authenticated socket so a
 // stale extension, hand-crafted request, or future roster regression cannot
-// turn adversarial repository content into terminal execution, durable memory,
-// or an automation that later runs with trusted policy.
+// turn adversarial repository content into terminal execution or durable
+// memory.
 const UNTRUSTED_PULL_REQUEST_BLOCKED_METHODS = new Set<string>([
   "terminal.read",
   "terminal.create",
@@ -745,8 +678,6 @@ function midCompactionBlocked(method: string, params: Record<string, unknown>): 
 function isUntrustedPullRequestBlockedMethod(method: string, previewToolRefusesUntrustedRuns: (name: string) => boolean): boolean {
   return (
     UNTRUSTED_PULL_REQUEST_BLOCKED_METHODS.has(method) ||
-    method.startsWith("automation.") ||
-    method.startsWith("workflow.") ||
     previewToolRefusesUntrustedRuns(method)
   );
 }
@@ -965,8 +896,6 @@ async function dispatch(
         return await handleOrchestratorAskUser(params, id, res);
       case "orchestrator.complete":
         return await handleOrchestratorComplete(params, id);
-      case "orchestrator.request_next_iteration":
-        return await handleOrchestratorRequestNextIteration(params, id);
       case "orchestrator.get_worker_status":
         return await handleOrchestratorGetWorkerStatus(params, id);
       case "orchestrator.wait_for_workers":
@@ -995,53 +924,6 @@ async function dispatch(
         return await handleOrchestratorRemember(params, id);
       case "orchestrator.recall":
         return await handleOrchestratorRecall(params, id);
-      case "automation.list":
-        return await handleAutomationList(params, id);
-      case "automation.get":
-        return await handleAutomationGet(params, id);
-      case "automation.create":
-        return await handleAutomationCreate(params, id);
-      case "automation.update":
-        // res threads through so the server-side consent gate can long-poll for
-        // the user's Allow/Deny and abort cleanly if the MCP client hangs up.
-        return await handleAutomationUpdate(params, id, res);
-      case "automation.run_now":
-        return await handleAutomationRunNow(params, id);
-      case "automation.wait":
-        return await handleAutomationWait(params, id, res);
-      case "automation.set_enabled":
-        return await handleAutomationSetEnabled(params, id, res);
-      case "automation.pause":
-        return await handleAutomationPause(params, id);
-      case "automation.resume":
-        return await handleAutomationResume(params, id);
-      case "automation.stop":
-        return await handleAutomationStop(params, id);
-      case "automation.delete":
-        // res threads through for the same consent gate as update (deletes are
-        // destructive and require explicit user approval).
-        return await handleAutomationDelete(params, id, res);
-      case "automation.name_chat":
-        return await handleAutomationNameChat(params, id);
-      case "workflow.list":
-        return await handleWorkflowList(params, id);
-      case "workflow.get":
-        return await handleWorkflowGet(params, id);
-      case "workflow.check":
-        return await handleWorkflowCheck(params, id);
-      case "workflow.run":
-        // res threads through for the consent gate and its client-gone abort.
-        return await handleWorkflowRun(params, id, res);
-      case "workflow.status":
-        return await handleWorkflowStatus(params, id);
-      case "workflow.wait":
-        return await handleWorkflowWait(params, id, res);
-      case "workflow.stop":
-        return await handleWorkflowStop(params, id);
-      case "workflow.resume":
-        return await handleWorkflowResume(params, id, res);
-      case "workflow.save":
-        return await handleWorkflowSave(params, id, res);
       case "pane.split":
         // Splitting a pane in an EXISTING tab still needs active-tab/active-pane
         // selection semantics we haven't designed yet. terminal.create (above)
@@ -3604,7 +3486,6 @@ const WORKTREE_CALLER_ROLES = new Set<WorktreeCallerRole>([
   "studio",
   "talk",
   "worker",
-  "automation",
 ]);
 
 let worktreeAudit: ((entry: Parameters<AgentWorktreeDeps["audit"]>[0]) => Promise<void>) | null = null;
@@ -4134,11 +4015,8 @@ async function handleChatCreate(
   // Visible Claude/Codex worker panes are owned by the renderer workspace
   // store. A run left in a background workspace can create task envelopes, but
   // the renderer correctly refuses to put their PTYs in the currently active
-  // project's tab store, so activate the workspace for any mode that can spawn
-  // workers.
-  if (effectiveChatMode(mode) === "auto") {
-    await activateCliWorkspace(binding.workspace.id);
-  }
+  // project's tab store, so activate the workspace first.
+  await activateCliWorkspace(binding.workspace.id);
 
   const prompt = rawPrompt.slice(0, CHAT_APPEND_MAX_CHARS);
   const title = stringParam(params, "title")?.trim();
@@ -4730,20 +4608,18 @@ const CHAT_RESUME_REASON_MAX_CHARS = 320;
 
 function publicManagerTurnResumeReason(
   outcome: PublicManagerTurnResumeOutcome,
-  context?: "automation" | "missing-recovery",
+  context?: "missing-recovery",
 ): string | undefined {
   const reason =
-    context === "automation"
-      ? "Automation runs do not have resumable Cora manager turns."
-      : context === "missing-recovery"
-        ? "No current parked Cora manager turn is available to resume."
-        : outcome === "stale"
-          ? "The parked Cora manager turn is no longer resumable."
-          : outcome === "account-unavailable"
-            ? "The selected subscription account is unavailable or needs to be reconnected."
-            : outcome === "account-incompatible"
-              ? "The selected subscription account is incompatible with this manager turn."
-              : undefined;
+    context === "missing-recovery"
+      ? "No current parked Cora manager turn is available to resume."
+      : outcome === "stale"
+        ? "The parked Cora manager turn is no longer resumable."
+        : outcome === "account-unavailable"
+          ? "The selected subscription account is unavailable or needs to be reconnected."
+          : outcome === "account-incompatible"
+            ? "The selected subscription account is incompatible with this manager turn."
+            : undefined;
   return reason
     ? stripVTControlCharacters(reason).replace(/[\r\n\t]+/g, " ").slice(0, CHAT_RESUME_REASON_MAX_CHARS)
     : undefined;
@@ -4785,16 +4661,6 @@ async function handleChatResume(
       ERR_INVALID_PARAMS,
       `Run not found or prefix is ambiguous: ${runIdOrPrefix}`,
     );
-  }
-
-  if (run.automationId || run.chatMode === "automation") {
-    const outcome: PublicManagerTurnResumeOutcome = "stale";
-    return successResponse(id, {
-      runId: run.id,
-      recoveryId: null,
-      outcome,
-      reason: publicManagerTurnResumeReason(outcome, "automation"),
-    });
   }
 
   const recovery = run.managerTurnRecovery;
@@ -4943,10 +4809,6 @@ const NOTIFY_KINDS: ReadonlySet<string> = new Set<NotifyKind>([
   "terminal.agent.needs-input",
   "terminal.agent.done",
   "terminal.agent.failed",
-  "automation.finished",
-  "automation.failed",
-  "automation.blocked",
-  "automation.step",
   "app.update-ready",
   "git.teammate-push",
   "git.pull-request",
@@ -4998,21 +4860,17 @@ async function handleAppNotify(
   const workspaceId = stringParam(params, "workspaceId");
   const tabId = stringParam(params, "tabId");
   const paneId = stringParam(params, "paneId");
-  const jobId = stringParam(params, "jobId");
   const runId = stringParam(params, "runId");
-  // Any target a producer can raise: a pane, an automation (and its run), a
-  // run, or a workspace alone (a worktree, or with panel "git" a push or a
-  // pull request).
+  // Any target a producer can raise: a pane, a run, or a workspace alone (a
+  // worktree, or with panel "git" a push or a pull request).
   const target: NavigationTarget =
     workspaceId && tabId && paneId
       ? { type: "terminal", workspaceId, tabId, paneId }
-      : jobId
-        ? { type: "automation", jobId, ...(runId ? { runId } : {}), ...(workspaceId ? { workspaceId } : {}) }
-        : runId
-          ? { type: "run", runId, ...(workspaceId ? { workspaceId } : {}) }
-          : workspaceId
-            ? { type: "workspace", workspaceId, ...(stringParam(params, "panel") === "git" ? { panel: "git" as const } : {}) }
-            : { type: "run", runId: "cli-test" };
+      : runId
+        ? { type: "run", runId, ...(workspaceId ? { workspaceId } : {}) }
+        : workspaceId
+          ? { type: "workspace", workspaceId, ...(stringParam(params, "panel") === "git" ? { panel: "git" as const } : {}) }
+          : { type: "run", runId: "cli-test" };
   const url = stringParam(params, "url");
   const foldUrl = stringParam(params, "foldUrl");
   publish({
@@ -5306,8 +5164,8 @@ function verifierRoundCapForRun(run: RunState): number {
 }
 
 // Backstop on manager-minted steps: every spawn RPC creates one synthetic
-// worker_batch step, and a runaway manager can chain them without limit -
-// chat autopilot has no automation-loop hardCap. Generous on purpose: it
+// worker_batch step, and a runaway manager can chain them without limit.
+// Generous on purpose: it
 // bounds pathological loops, not normal runs. Scoped to the current user
 // turn (batches minted since the latest user-authored message or Resume)
 // because chat runs are long-lived - legitimate batches spread across many
@@ -5350,8 +5208,8 @@ function validateUntrustedPullRequestWorkers(
   run: RunState,
   workers: unknown[],
 ): string | null {
-  if (run.automationId || run.executionMode === "direct") {
-    return "an imported pull-request run cannot delegate through an automation or direct-worker run";
+  if (run.executionMode === "direct") {
+    return "an imported pull-request run cannot delegate through a direct-worker run";
   }
   if (workers.length > UNTRUSTED_PR_MAX_WORKERS_PER_BATCH) {
     return `an imported pull-request run may start at most ${UNTRUSTED_PR_MAX_WORKERS_PER_BATCH} workers per batch`;
@@ -5404,8 +5262,6 @@ async function handleOrchestratorSpawnWorkers(
   if (!run) {
     return errorResponse(id, ERR_INVALID_PARAMS, `Run not found: ${runId}`);
   }
-  const blocked = rejectIfAutomationRun(run, id, "codara_spawn_workers");
-  if (blocked) return blocked;
   const untrustedPullRequest =
     runProjectPolicyMode(run) === "untrusted-pull-request";
   if (untrustedPullRequest) {
@@ -6272,17 +6128,12 @@ async function handleOrchestratorComplete(
   const runStore = await getRunStore();
   const run = await runStore.getRun(runId);
   if (!run) return errorResponse(id, ERR_INVALID_PARAMS, `Run not found: ${runId}`);
-  const blocked = rejectIfAutomationRun(run, id, "codara_complete");
-  if (blocked) return blocked;
   // `codara_complete` is the terminal half of the managed execution protocol,
   // not a substitute for spawning work. Rejecting it before any worker has
   // existed prevents a manager from turning a prose-only "I'll spawn..."
   // response into a successful zero-edit run. Read-only chat answers do not
   // call this tool, and completed managed runs always retain worker history.
-  if (
-    effectiveChatMode(run.chatMode) === "auto" &&
-    (run.workerTasks ?? []).length === 0
-  ) {
+  if ((run.workerTasks ?? []).length === 0) {
     return errorResponse(
       id,
       ERR_INVALID_PARAMS,
@@ -6442,82 +6293,6 @@ async function handleOrchestratorComplete(
     return successResponse(id, applied.result);
   } catch (err) {
     return errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message);
-  }
-}
-
-// Agent-driven automation loops: the orchestrator records whether the loop
-// should run another iteration. The loop driver reads this in onTerminal. Has
-// no effect on a normal (non-automation) run - the signal is simply unread.
-async function handleOrchestratorRequestNextIteration(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-): Promise<JsonRpcResponse> {
-  const runId = stringParam(params, "runId");
-  if (!runId) return errorResponse(id, ERR_INVALID_PARAMS, "runId is required");
-  const done = params.done === true;
-  const prompt = stringParam(params, "prompt") ?? undefined;
-  // Slice 7: which loom node this worker executes (SPARK_NODE_ID, auto-injected
-  // by the MCP server). Used by the loop driver to read only the SINK node's
-  // signal in a multi-node wave; undefined for single-node looms.
-  const nodeId = stringParam(params, "nodeId") ?? undefined;
-
-  // Looms-on-Pi handoff: the agent may steer the NEXT pass's model/effort.
-  // Invalid fields are dropped (never an error response - the continue/stop
-  // signal must always be recorded; killing the loop over a typo'd model id
-  // would be worse than ignoring the steering). Whatever survives validation
-  // is honored by the loop driver for the next pass. A legacy `nextEngine`
-  // from an old transcript is tolerated and ignored - the model id alone
-  // selects the Pi provider.
-  const requestedEngine = stringParam(params, "nextEngine") ?? undefined;
-  const requestedModel = stringParam(params, "nextModel") ?? undefined;
-  const requestedEffort = stringParam(params, "nextEffort") ?? undefined;
-  let nextModel: string | undefined;
-  let nextEffort: "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | undefined;
-  let warning: string | undefined;
-  if (requestedEngine !== undefined || requestedModel !== undefined || requestedEffort !== undefined) {
-    try {
-      if (requestedModel) {
-        // Trim + lowercase both families: Pi's provider gate is
-        // case-sensitive, so a mixed-case handoff id would throw at the next
-        // launch instead of steering it.
-        const trimmed = /^gpt-/i.test(requestedModel)
-          ? normalizeCodexModelId(requestedModel.trim()).toLowerCase()
-          : requestedModel.trim().toLowerCase();
-        if (/^(claude|gpt)-[a-z0-9.\-]+$/.test(trimmed)) {
-          nextModel = trimmed;
-        } else {
-          warning = `nextModel "${requestedModel}" is not a claude-* or gpt-* model id; keeping the loom's own model.`;
-        }
-      }
-      if (requestedEngine !== undefined && !nextModel) {
-        warning = warning ?? "nextEngine is no longer supported: automations run on Pi; steer with nextModel instead.";
-      }
-      if (["minimal", "low", "medium", "high", "xhigh", "max"].includes(requestedEffort ?? "")) {
-        nextEffort = requestedEffort as typeof nextEffort;
-      } else if (requestedEffort !== undefined) {
-        warning = warning ?? `nextEffort "${requestedEffort}" is not a valid effort level; ignored.`;
-      }
-      if (warning) {
-        await appendEvent({
-          workspaceId: "",
-          type: "automation.handoff_rejected",
-          payload: { runId, requestedEngine, requestedModel, requestedEffort, warning },
-        }).catch(() => undefined);
-      }
-    } catch {
-      // Validation failing must never block the continue signal.
-      nextModel = undefined;
-      nextEffort = undefined;
-    }
-  }
-
-  try {
-    const { recordAgentSignal } = await import("./orchestration/automation-loop");
-    recordAgentSignal(runId, { continue: !done, prompt, nextModel, nextEffort, nodeId });
-    const accepted = nextModel || nextEffort ? { nextModel, nextEffort } : undefined;
-    return successResponse(id, { ok: true, continue: !done, accepted, warning });
-  } catch (err) {
-    return errorResponse(id, ERR_INTERNAL, (err as Error).message);
   }
 }
 
@@ -6692,8 +6467,6 @@ async function handleOrchestratorWaitForWorkers(
   };
   const firstRun = await runStore.getRun(runId);
   if (!firstRun) return errorResponse(id, ERR_INVALID_PARAMS, `Run not found: ${runId}`);
-  const blocked = rejectIfAutomationRun(firstRun, id, "codara_wait_for_workers");
-  if (blocked) return blocked;
   const unknownIds = workerTaskIds.filter(
     (wtid) => !firstRun.workerTasks.some((wt) => wt.id === wtid),
   );
@@ -6774,8 +6547,6 @@ async function handleOrchestratorMessageWorkers(
   const runStore = await getRunStore();
   const run = await runStore.getRun(runId);
   if (!run) return errorResponse(id, ERR_INVALID_PARAMS, `Run not found: ${runId}`);
-  const blocked = rejectIfAutomationRun(run, id, "codara_message_workers");
-  if (blocked) return blocked;
   // Guard against addressing a worker that isn't in this run; "all" is always
   // valid (broadcast to the whole batch's mailbox).
   const recipient = to === "all" ? undefined : run.workerTasks.find((wt) => wt.id === to);
@@ -6811,8 +6582,6 @@ async function handleOrchestratorCheckMessages(
   const runStore = await getRunStore();
   const run = await runStore.getRun(runId);
   if (!run) return errorResponse(id, ERR_INVALID_PARAMS, `Run not found: ${runId}`);
-  const blocked = rejectIfAutomationRun(run, id, "codara_check_messages");
-  if (blocked) return blocked;
   try {
     const messages = await runStore.readManagerInbox(runId, { markRead: true });
     return successResponse(id, { messages });
@@ -6834,8 +6603,6 @@ async function handleOrchestratorGetWorkerStatus(
   if (!run) {
     return errorResponse(id, ERR_INVALID_PARAMS, `Run not found: ${runId}`);
   }
-  const blocked = rejectIfAutomationRun(run, id, "codara_get_worker_status");
-  if (blocked) return blocked;
   try {
     const task = run.workerTasks.find((wt) => wt.id === workerTaskId);
     if (!task) {
@@ -6894,1786 +6661,14 @@ function workerAttemptDiagnostics(attempt: WorkerAttempt | null | undefined): {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Automation (loom) handlers. The MCP server proxies the codara_*_automation
-// tools to these automation.* RPCs, and both the Automations Hub assist chat
-// (SPARK_MCP_MODE=automation) and an ordinary auto/execute chat carry them, so
-// the user can have Cora build and manage a loom in the conversation they are
-// already in. What still fences them: the roster keeps them away from workers
-// and studio sub-agents, every handler resolves the run by runId, loadJobForRun
-// pins each loom to the calling chat's workspace, and requestUserConsent gates
-// every mutation of an existing loom on an explicit in-chat approval.
-// ---------------------------------------------------------------------------
-
-const AUTOMATION_WAIT_POLL_MS = 2000;
-const AUTOMATION_WAIT_DEFAULT_TIMEOUT_MS = 10 * 60 * 1000; // 10 min
-// 19 min, deliberately UNDER the MCP server's 20-min transport timeout in
-// postJsonRpc - so a max-length wait still returns a clean reason:"timeout"
-// snapshot instead of the client tearing the socket down first.
-const AUTOMATION_WAIT_MAX_TIMEOUT_MS = 19 * 60 * 1000;
-
-/**
- * Whether an automation has reached a state worth returning to a waiting
- * architect. "stopped"/"blocked" are unambiguously terminal. "idle" is
- * overloaded - it is BOTH the pre-run resting state (iteration 0, never fired)
- * AND the between-iterations parking state of a cadence loop (nextFireAt
- * armed). We must only treat "idle" as "this run settled" when at least one
- * iteration has completed AND the loop is not waiting to fire again, otherwise
- * the waiter would report a not-yet-started automation, or a mid-cadence pause,
- * as a finished run.
- */
-function isAutomationSettled(job: ScheduledJob): boolean {
-  const status = job.state?.status ?? "idle";
-  if (status === "stopped" || status === "blocked") return true;
-  if (status === "idle") {
-    const ranAtLeastOnce = (job.state?.iteration ?? 0) > 0;
-    const waitingToFireAgain = Boolean(job.state?.nextFireAt);
-    // currentRunId is cleared by finalize() but still set during the brief
-    // resumeJob() paused→idle flip that precedes resumeLoop's re-decide, so
-    // requiring it absent avoids reporting an about-to-relaunch loop as done.
-    const hasLiveRun = Boolean(job.state?.currentRunId);
-    return ranAtLeastOnce && !waitingToFireAgain && !hasLiveRun;
-  }
-  return false;
-}
-
-/**
- * Symmetric guard for the worker-orchestration RPCs (spawn/complete/wait/
- * get_status). Automation mode is sold as read-only on the workspace - it may
- * only manage automations - so a chat in that mode must not be able to spawn,
- * complete, or steer execute-mode workers. On the Codex backend the globally-
- * installed MCP has no per-run env, so a Codex automation chat still SEES the
- * execute roster; this is the enforcement boundary for it (Claude automation
- * chats never see these tools - their per-run MCP config is mode-scoped).
- * Returns an error response to short-circuit, or null when the run may proceed.
- */
-function rejectIfAutomationRun(
-  run: RunState,
-  id: JsonRpcId,
-  toolName: string,
-): JsonRpcResponse | null {
-  if (run.chatMode !== "automation") return null;
-  return errorResponse(
-    id,
-    ERR_INVALID_PARAMS,
-    `${toolName} is not available in Automation mode (this chat is read-only on the workspace and may only manage automations). Switch the chat to Execute mode to drive workers.`,
-  );
-}
-
-/**
- * Shared guard for every automation.* handler. Resolves the calling run.
- *
- * There is deliberately NO chat-mode check here any more: Cora manages
- * automations from an ordinary auto/execute chat, which is the whole point of
- * shipping the automation roster outside Automation mode. The remaining fences
- * are the ones that still mean something:
- *   - the ROSTER: only the automation and execute MCP modes carry these tools,
- *     so a worker (SPARK_MCP_MODE=worker) and a plain studio sub-agent never see
- *     them. Same shape as board_update / whiteboard_update, and it is the only
- *     worker fence available: a structured worker inherits its loom run's
- *     SPARK_RUN_ID, so a worker call is indistinguishable from its manager's
- *     here.
- *   - loadJobForRun: a chat may only touch looms in its OWN workspace.
- *   - requestUserConsent: every mutation of an EXISTING loom needs the user's
- *     explicit in-chat approval.
- * Returns the loaded run on success, or a ready-to-return error response.
- */
-async function resolveAutomationCallerRun(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-): Promise<{ run: RunState } | { error: JsonRpcResponse }> {
-  const runId = stringParam(params, "runId");
-  if (!runId) return { error: errorResponse(id, ERR_INVALID_PARAMS, "runId is required") };
-  const runStore = await getRunStore();
-  const run = await runStore.getRun(runId);
-  if (!run) return { error: errorResponse(id, ERR_INVALID_PARAMS, `Run not found: ${runId}`) };
-  if (runProjectPolicyMode(run) === "untrusted-pull-request") {
-    return {
-      error: errorResponse(
-        id,
-        ERR_FORBIDDEN,
-        "automations are unavailable for an imported pull-request run",
-      ),
-    };
-  }
-  return { run };
-}
-
-/**
- * Resolve an automation by id AND enforce that it belongs to the calling
- * chat's workspace. The Automations Hub only ever shows looms whose
- * `input.workspaceId` matches the active workspace (AutomationsHub filters on
- * exactly this field), so an architect chat must see and mutate the same set -
- * otherwise it "sees" (and could edit/delete) looms from other workspaces the
- * user can't even see in the panel, which produced the phantom-duplicate report.
- * Returns the loaded job on success, or a ready-to-return error response
- * (not-found, or a helpful "belongs to a different workspace" message).
- */
-async function loadJobForRun(
-  automationId: string,
-  run: RunState,
-  id: JsonRpcId,
-): Promise<{ job: ScheduledJob } | { error: JsonRpcResponse }> {
-  const { getJob } = await getScheduler();
-  const job = await getJob(automationId);
-  if (!job) {
-    return { error: errorResponse(id, ERR_INVALID_PARAMS, `automation not found: ${automationId}`) };
-  }
-  if (job.input?.workspaceId !== run.workspaceId) {
-    return {
-      error: errorResponse(
-        id,
-        ERR_INVALID_PARAMS,
-        `automation "${job.name}" (${automationId}) belongs to a different workspace and can't be accessed or changed from this chat. ` +
-          `Only automations in this chat's workspace are available; call codara_list_automations to see them.`,
-      ),
-    };
-  }
-  return { job };
-}
-
-// ── Consent gate for destructive automation edits ───────────────────────────
-// The architect model may freely CREATE looms, but it must not modify or delete
-// an EXISTING loom without the user's explicit approval - enforced here on the
-// server so the model cannot bypass it via prompt injection. Mechanism mirrors
-// handleOrchestratorAskUser: post a blocking `question` message with quick-pick
-// options, then long-poll the run's humanMessages for the user's answer, giving
-// up if the MCP client disconnects (clientGone) or the deadline passes.
-const CONSENT_POLL_MS = 500;
-const CONSENT_TIMEOUT_MS = 15 * 60 * 1000; // 15 min - matches ask_user's AFK budget
-// Explicit affirmatives only. Anything else (including "Deny", "Not now", a
-// stray chat message, or free-form text) FAILS SAFE to a decline - a consent
-// gate must never treat ambiguity as approval.
-const CONSENT_ALLOW_ANSWERS: ReadonlySet<string> = new Set([
-  "allow",
-  "approve",
-  "approved",
-  "yes",
-  "confirm",
-  "ok",
-]);
-
-/**
- * Post a consent question and block until the user answers. Returns
- * `{ approved: true }` only on an explicit affirmative; otherwise returns
- * `{ approved: false, response }` with a ready-to-return response the caller
- * hands straight back to the model:
- *   - decline / timeout → an error-SHAPED SUCCESS `{ approved:false, message }`
- *     so the model can read it and narrate to the user instead of retrying.
- *   - client disconnected / run vanished → a JSON-RPC error (the socket is
- *     usually already dead, so this is a no-op write, same as ask_user).
- *
- * NOTE: the run-store's question normalizer discards option sets with fewer than
- * 3 entries and substitutes generic fallbacks, so we always supply three (one
- * allow + two decline variants) to guarantee the real Allow/Deny buttons render.
- */
-// One consent gate per run at a time. Claude/Codex issue parallel tool_use
-// blocks, and the MCP server services each tools/call as an independent HTTP
-// request - without serialization, two gates could poll concurrently and a
-// single Allow click would approve BOTH (the UI only surfaces the latest open
-// question, so the user would never even see the second one).
-const pendingConsentRuns = new Set<string>();
-
-async function requestUserConsent(opts: {
-  runStore: Awaited<ReturnType<typeof getRunStore>>;
-  runId: string;
-  res: ServerResponse;
-  id: JsonRpcId;
-  question: string;
-  denyMessage: string;
-  reason?: string;
-}): Promise<{ approved: true } | { approved: false; response: JsonRpcResponse }> {
-  const { runStore, runId, res, id, question, denyMessage } = opts;
-  if (pendingConsentRuns.has(runId)) {
-    return {
-      approved: false,
-      response: successResponse(id, {
-        approved: false,
-        message:
-          "Another change is already awaiting the user's approval in this chat. " +
-          "Wait for that answer before requesting a new one. Do not retry immediately.",
-      }),
-    };
-  }
-  pendingConsentRuns.add(runId);
-  try {
-    // Unique clientMessageId per ask: identifies the question message we just
-    // posted (so answers can be matched to IT), and marks a re-ask with
-    // identical diff text as a distinct question for the dedup swallow.
-    const askClientId = `consent-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    let questionMessageId: string | undefined;
-    try {
-      const posted = await runStore.postRunQuestion({
-        runId,
-        clientMessageId: askClientId,
-        message: question,
-        questionOptions: [
-          { id: "allow", label: "Allow", description: "Apply this change now", answer: "Allow", recommended: true },
-          { id: "deny", label: "Deny", description: "Do not make this change", answer: "Deny" },
-          { id: "not_now", label: "Not now", description: "Skip this change for now", answer: "Not now" },
-        ],
-        category: "destructive_irreversible",
-        reason: opts.reason ?? "Changing an automation requires explicit user approval.",
-        recommendedOptionId: "allow",
-        source: "consent_gate",
-        resumeStrategy: "active_rpc",
-      });
-      questionMessageId = posted.questionMessageId;
-    } catch (err) {
-      return { approved: false, response: errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message) };
-    }
-    if (!questionMessageId) {
-      // The ask was swallowed (shouldn't happen with a unique clientMessageId,
-      // but a gate polling for an invisible question would hang 15 minutes).
-      return {
-        approved: false,
-        response: errorResponse(id, ERR_INTERNAL, "consent question could not be posted"),
-      };
-    }
-
-    const deadline = Date.now() + CONSENT_TIMEOUT_MS;
-    while (Date.now() < deadline) {
-      await new Promise<void>((resolve) => setTimeout(resolve, CONSENT_POLL_MS));
-      if (clientGone(res)) {
-        await runStore.releaseRunQuestion(runId, questionMessageId).catch(() => undefined);
-        return {
-          approved: false,
-          response: errorResponse(id, ERR_INTERNAL, "consent request aborted: client disconnected"),
-        };
-      }
-      const run = await runStore.getRun(runId);
-      if (!run) {
-        return {
-          approved: false,
-          response: errorResponse(id, ERR_INVALID_PARAMS, `Run vanished mid-consent: ${runId}`),
-        };
-      }
-      // Cancellation or an explicit pause always wins over a linked Allow that
-      // may have landed just before this poll tick. Never mutate automations from
-      // a consent request whose run is no longer active.
-      if (runQuestionWasAbandoned(run.status)) {
-        return {
-          approved: false,
-          response: successResponse(id, {
-            approved: false,
-            message: "The run was paused or cancelled, so this change was NOT applied.",
-          }),
-        };
-      }
-      // ONLY answers explicitly linked to THIS question count. An unlinked
-      // affirmative - the user answering some other question the model asked
-      // in the same turn, or typing a casual "ok" into the chat - must never
-      // approve a change. (Without the link, codara_ask_user("…yes/no?") fired
-      // alongside the gated call could harvest the user's "yes" - a live
-      // bypass found in adversarial review.)
-      const answer = [...run.humanMessages]
-        .reverse()
-        .find(
-          (m) =>
-            m.author === "user" &&
-            m.kind === "answer" &&
-            m.answersMessageId === questionMessageId,
-        );
-      if (answer) {
-        const normalized = answer.message.trim().toLowerCase();
-        if (CONSENT_ALLOW_ANSWERS.has(normalized)) return { approved: true };
-        // Linked but not an affirmative: Deny, Not now, or free-form typed
-        // into this question's card - all fail safe to a decline.
-        return { approved: false, response: successResponse(id, { approved: false, message: denyMessage }) };
-      }
-      if (
-        run.status !== "blocked" ||
-        run.blockedOn?.questionMessageId !== questionMessageId
-      ) {
-        return {
-          approved: false,
-          response: successResponse(id, {
-            approved: false,
-            message: "Question ownership ended before approval, so this change was NOT applied.",
-          }),
-        };
-      }
-    }
-    await runStore.releaseRunQuestion(runId, questionMessageId).catch(() => undefined);
-    return {
-      approved: false,
-      response: successResponse(id, {
-        approved: false,
-        message:
-          "No response from the user before the request timed out, so the change was NOT applied. " +
-          "Ask the user again if they still want it.",
-      }),
-    };
-  } finally {
-    pendingConsentRuns.delete(runId);
-  }
-}
-
-// ── Workflows (workflow.*) ──────────────────────────────────────────────────
-// Cora proposes a workflow script and runs it only after the user approves it
-// in the chat: workflow.run and workflow.save post the same linked consent
-// question the automation mutators use, with the dry-run estimate in it, so
-// the model cannot start agents or write files on its own say-so.
-
-let workflowDriverMod: typeof import("./orchestration/workflow-driver") | null = null;
-async function getWorkflowDriver(): Promise<typeof import("./orchestration/workflow-driver")> {
-  workflowDriverMod ??= await import("./orchestration/workflow-driver");
-  return workflowDriverMod;
-}
-
-const WORKFLOW_WAIT_DEFAULT_TIMEOUT_MS = 10 * 60_000;
-const WORKFLOW_WAIT_MAX_TIMEOUT_MS = 19 * 60_000;
-const WORKFLOW_WAIT_POLL_MS = 1_000;
-const WORKFLOW_RESULT_MAX_CHARS = 64_000;
-
-async function resolveWorkflowCallerRun(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-): Promise<{ run: RunState; cwd: string; workspaceName: string } | { error: JsonRpcResponse }> {
-  const runId = stringParam(params, "runId");
-  if (!runId) return { error: errorResponse(id, ERR_INVALID_PARAMS, "runId is required") };
-  const runStore = await getRunStore();
-  const run = await runStore.getRun(runId);
-  if (!run) return { error: errorResponse(id, ERR_INVALID_PARAMS, `Run not found: ${runId}`) };
-  if (runProjectPolicyMode(run) === "untrusted-pull-request") {
-    return { error: errorResponse(id, ERR_FORBIDDEN, "workflows are unavailable for an imported pull-request run") };
-  }
-  if (run.workflow || run.automationId) {
-    return { error: errorResponse(id, ERR_FORBIDDEN, "workflows can only be started from a Cora chat") };
-  }
-  const cwd =
-    typeof run.settingsSnapshot?.workspaceCwd === "string" ? (run.settingsSnapshot.workspaceCwd as string) : null;
-  if (!cwd) {
-    return { error: errorResponse(id, ERR_INVALID_PARAMS, "Could not resolve this chat's workspace directory.") };
-  }
-  const snapshotName =
-    typeof run.settingsSnapshot?.workspaceName === "string" ? (run.settingsSnapshot.workspaceName as string).trim() : "";
-  return { run, cwd, workspaceName: snapshotName || "workspace" };
-}
-
-async function loadWorkflowRunForCaller(
-  caller: RunState,
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-): Promise<{ run: RunState } | { error: JsonRpcResponse }> {
-  const workflowRunId = stringParam(params, "workflow_run_id");
-  if (!workflowRunId) return { error: errorResponse(id, ERR_INVALID_PARAMS, "workflow_run_id is required") };
-  const runStore = await getRunStore();
-  const run = await runStore.getRun(workflowRunId);
-  if (!run?.workflow) return { error: errorResponse(id, ERR_INVALID_PARAMS, `Not a workflow run: ${workflowRunId}`) };
-  if (run.workspaceId !== caller.workspaceId) {
-    return { error: errorResponse(id, ERR_INVALID_PARAMS, "That workflow run belongs to a different workspace.") };
-  }
-  return { run };
-}
-
-function workflowCapsParam(params: Record<string, unknown>): Partial<WorkflowCaps> {
-  const caps: Partial<WorkflowCaps> = {};
-  const maxAgents = optionalNumberParam(params, "max_agents");
-  const concurrency = optionalNumberParam(params, "concurrency");
-  const tokenCeiling = optionalNumberParam(params, "token_ceiling");
-  const usdCeiling = optionalNumberParam(params, "usd_ceiling");
-  if (maxAgents !== null) caps.maxAgents = maxAgents;
-  if (concurrency !== null) caps.concurrency = concurrency;
-  if (tokenCeiling !== null) caps.tokenCeiling = tokenCeiling;
-  if (usdCeiling !== null) caps.usdCeiling = usdCeiling;
-  return caps;
-}
-
-function compactTokenCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
-  return String(n);
-}
-
-function summarizeWorkflowTree(info: WorkflowRunInfo): Record<string, unknown> {
-  const phases = (info.tree?.phases ?? []).map((phase) => {
-    const count = (status: string) => phase.calls.filter((call) => call.status === status).length;
-    return {
-      title: phase.title,
-      agents: phase.calls.length,
-      done: count("done"),
-      running: count("running"),
-      queued: count("queued"),
-      nulls: count("null") + count("skipped") + count("error"),
-      cached: phase.calls.filter((call) => call.cached).length,
-    };
-  });
-  const problems = (info.tree?.phases ?? [])
-    .flatMap((phase) => phase.calls)
-    .filter((call) => (call.status === "null" || call.status === "error") && call.note)
-    .slice(0, 10)
-    .map((call) => ({ seq: call.seq, label: call.label, status: call.status, note: call.note }));
-  return {
-    phases,
-    problems,
-    latest_logs: (info.tree?.logs ?? []).slice(-5),
-    ...(info.tree?.memoryWait ? { waiting_for_memory: info.tree.memoryWait } : {}),
-  };
-}
-
-function workflowStatusPayload(status: WorkflowRunStatus): Record<string, unknown> {
-  const info = status.workflow;
-  let result: unknown;
-  let resultTruncated = false;
-  if (status.result !== undefined) {
-    const text = JSON.stringify(status.result ?? null);
-    if (text.length > WORKFLOW_RESULT_MAX_CHARS) {
-      result = `${text.slice(0, WORKFLOW_RESULT_MAX_CHARS)}...`;
-      resultTruncated = true;
-    } else {
-      result = status.result;
-    }
-  }
-  return {
-    workflow_run_id: status.runId,
-    name: info.name,
-    state: info.state,
-    agents: info.counts,
-    tokens: info.spent.inputTokens + info.spent.outputTokens,
-    usd: Math.round(info.spent.usd * 100) / 100,
-    ...(info.error ? { error: info.error } : {}),
-    ...summarizeWorkflowTree(info),
-    ...(result !== undefined ? { result, ...(resultTruncated ? { result_truncated: true } : {}) } : {}),
-  };
-}
-
-async function handleWorkflowList(params: Record<string, unknown>, id: JsonRpcId): Promise<JsonRpcResponse> {
-  const caller = await resolveWorkflowCallerRun(params, id);
-  if ("error" in caller) return caller.error;
-  const driver = await getWorkflowDriver();
-  const list = await driver.listWorkflows(caller.cwd);
-  return successResponse(id, {
-    workflows: list.map((entry) => ({
-      id: entry.id,
-      name: entry.name,
-      source: entry.source,
-      ...(entry.meta
-        ? {
-            description: entry.meta.description,
-            when_to_use: entry.meta.whenToUse,
-            phases: entry.meta.phases?.map((phase) => phase.title),
-            args: entry.meta.args,
-          }
-        : {}),
-      ...(entry.error ? { error: entry.error } : {}),
-      ...(entry.shadowed ? { shadowed: true } : {}),
-    })),
-  });
-}
-
-async function handleWorkflowGet(params: Record<string, unknown>, id: JsonRpcId): Promise<JsonRpcResponse> {
-  const caller = await resolveWorkflowCallerRun(params, id);
-  if ("error" in caller) return caller.error;
-  const name = stringParam(params, "name");
-  if (!name) return errorResponse(id, ERR_INVALID_PARAMS, "name is required");
-  const driver = await getWorkflowDriver();
-  const entry = await driver.getWorkflow(name, caller.cwd);
-  if (!entry) return errorResponse(id, ERR_INVALID_PARAMS, `No saved workflow named ${name}`);
-  return successResponse(id, {
-    id: entry.id,
-    name: entry.name,
-    source: entry.source,
-    meta: entry.meta ?? null,
-    ...(entry.error ? { error: entry.error } : {}),
-    source_text: entry.source_text,
-  });
-}
-
-async function handleWorkflowCheck(params: Record<string, unknown>, id: JsonRpcId): Promise<JsonRpcResponse> {
-  const caller = await resolveWorkflowCallerRun(params, id);
-  if ("error" in caller) return caller.error;
-  const name = stringParam(params, "name");
-  const source = typeof params.source === "string" ? params.source : undefined;
-  if (!name && !source) return errorResponse(id, ERR_INVALID_PARAMS, "name or source is required");
-  const driver = await getWorkflowDriver();
-  const checked = await driver.checkWorkflow({
-    workflow: name ?? undefined,
-    source,
-    args: params.args,
-    caps: workflowCapsParam(params),
-    cwd: caller.cwd,
-  });
-  return successResponse(id, checked);
-}
-
-const WORKFLOW_CONSENT_ARGS_CHARS = 600;
-
-function describeWorkflowForConsent(
-  meta: WorkflowMeta,
-  estimate: WorkflowEstimate | undefined,
-  caps: WorkflowCaps,
-  args: unknown,
-): string {
-  const lines = [`Cora wants to run the workflow "${meta.name}": ${meta.description}`];
-  // The args steer every prompt the script builds, so the user approves them
-  // too, not only the name and the description the script gives itself.
-  if (args !== undefined && args !== null) {
-    let text: string;
-    try {
-      text = JSON.stringify(args) ?? String(args);
-    } catch {
-      text = String(args);
-    }
-    lines.push(
-      `Args: ${text.length > WORKFLOW_CONSENT_ARGS_CHARS ? `${text.slice(0, WORKFLOW_CONSENT_ARGS_CHARS)}...` : text}`,
-    );
-  }
-  if (meta.phases?.length) {
-    lines.push(
-      `Phases: ${meta.phases.map((phase) => (phase.detail ? `${phase.title} (${phase.detail})` : phase.title)).join(", ")}`,
-    );
-  }
-  if (estimate) {
-    lines.push(
-      `Agents: about ${estimate.agents}${estimate.unbounded ? " or more" : ""} (stops at ${caps.maxAgents}), ` +
-        `${caps.concurrency} at a time`,
-    );
-    if (estimate.models.length > 0) {
-      lines.push(
-        `Models: ${estimate.models
-          .map((entry) => `${entry.model} ${entry.effort} x${entry.agents}${entry.connected ? "" : " (not connected)"}`)
-          .join(", ")}`,
-      );
-    }
-    if (estimate.isolated > 0) lines.push(`Isolated agents: ${estimate.isolated}, each on its own codara/wf/ branch`);
-    if (estimate.heavy > 0) lines.push(`Heavy agents (builds, full test runs): ${estimate.heavy}, one at a time`);
-    lines.push(
-      `Rough tokens: ${compactTokenCount(estimate.tokens.low)} to ${compactTokenCount(estimate.tokens.high)}` +
-        (estimate.usd.high > 0 ? ` (about $${estimate.usd.low} to $${estimate.usd.high} at API prices)` : ""),
-    );
-    for (const warning of estimate.warnings.slice(0, 4)) lines.push(`Note: ${warning}`);
-  }
-  if (caps.tokenCeiling !== null) lines.push(`Token ceiling: ${compactTokenCount(caps.tokenCeiling)}`);
-  if (caps.usdCeiling !== null) lines.push(`USD ceiling: $${caps.usdCeiling}`);
-  lines.push("", "Run this workflow?");
-  return lines.join("\n");
-}
-
-async function handleWorkflowRun(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-  res: ServerResponse,
-): Promise<JsonRpcResponse> {
-  const caller = await resolveWorkflowCallerRun(params, id);
-  if ("error" in caller) return caller.error;
-  const name = stringParam(params, "name");
-  const source = typeof params.source === "string" ? params.source : undefined;
-  if (!name && !source) return errorResponse(id, ERR_INVALID_PARAMS, "name or source is required");
-  const driver = await getWorkflowDriver();
-  const caps = workflowCapsParam(params);
-  const checked = await driver.checkWorkflow({ workflow: name ?? undefined, source, args: params.args, caps, cwd: caller.cwd });
-  if (!checked.ok || !checked.meta) {
-    return successResponse(id, {
-      approved: false,
-      started: false,
-      message: "The workflow did not pass its check, so nothing was asked or started. Fix these errors first.",
-      errors: checked.errors,
-      warnings: checked.warnings,
-    });
-  }
-  const effectiveCaps = clampWorkflowCaps(caps, {
-    concurrency: checked.meta.caps?.concurrency ?? WORKFLOW_DEFAULTS.concurrency,
-    maxAgents: checked.meta.caps?.maxAgents ?? WORKFLOW_DEFAULTS.maxAgents,
-    tokenCeiling: null,
-    usdCeiling: null,
-  });
-  const runStore = await getRunStore();
-  const consent = await requestUserConsent({
-    runStore,
-    runId: caller.run.id,
-    res,
-    id,
-    question: describeWorkflowForConsent(checked.meta, checked.estimate, effectiveCaps, params.args),
-    denyMessage:
-      `The user declined, so the workflow "${checked.meta.name}" was not started. ` +
-      "Do not retry it; ask the user how they would like to proceed.",
-    reason: "Running a workflow starts many agents and needs explicit user approval.",
-  });
-  if (!consent.approved) return consent.response;
-  try {
-    const run = await driver.startWorkflowRun({
-      workspaceId: caller.run.workspaceId,
-      workspaceName: caller.workspaceName,
-      cwd: caller.cwd,
-      workflow: name ?? undefined,
-      source,
-      args: params.args,
-      caps: effectiveCaps,
-      expectedSourceHash: checked.sourceHash,
-      launchedFromRunId: caller.run.id,
-    });
-    return successResponse(id, {
-      approved: true,
-      started: true,
-      workflow_run_id: run.id,
-      message:
-        "The user approved; the workflow is running as its own run. Wait for it with codara_workflow_wait, " +
-        "or end your turn and check later with codara_workflow_status.",
-    });
-  } catch (err) {
-    return errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message);
-  }
-}
-
-async function handleWorkflowStatus(params: Record<string, unknown>, id: JsonRpcId): Promise<JsonRpcResponse> {
-  const caller = await resolveWorkflowCallerRun(params, id);
-  if ("error" in caller) return caller.error;
-  const target = await loadWorkflowRunForCaller(caller.run, params, id);
-  if ("error" in target) return target.error;
-  const driver = await getWorkflowDriver();
-  return successResponse(id, workflowStatusPayload(await driver.workflowRunStatus(target.run.id, { includeResult: true })));
-}
-
-async function handleWorkflowWait(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-  res: ServerResponse,
-): Promise<JsonRpcResponse> {
-  const caller = await resolveWorkflowCallerRun(params, id);
-  if ("error" in caller) return caller.error;
-  const target = await loadWorkflowRunForCaller(caller.run, params, id);
-  if ("error" in target) return target.error;
-  const requested = optionalNumberParam(params, "timeout_ms");
-  const timeoutMs =
-    requested && requested > 0 ? Math.min(requested, WORKFLOW_WAIT_MAX_TIMEOUT_MS) : WORKFLOW_WAIT_DEFAULT_TIMEOUT_MS;
-  const driver = await getWorkflowDriver();
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    if (clientGone(res)) return errorResponse(id, ERR_INTERNAL, "workflow wait aborted: client disconnected");
-    const status = await driver.workflowRunStatus(target.run.id, { includeResult: true });
-    if (status.workflow.state !== "running") {
-      return successResponse(id, { reason: "settled", ...workflowStatusPayload(status) });
-    }
-    if (Date.now() >= deadline) return successResponse(id, { reason: "timeout", ...workflowStatusPayload(status) });
-    await new Promise<void>((resolve) => setTimeout(resolve, WORKFLOW_WAIT_POLL_MS));
-  }
-}
-
-async function handleWorkflowStop(params: Record<string, unknown>, id: JsonRpcId): Promise<JsonRpcResponse> {
-  const caller = await resolveWorkflowCallerRun(params, id);
-  if ("error" in caller) return caller.error;
-  const target = await loadWorkflowRunForCaller(caller.run, params, id);
-  if ("error" in target) return target.error;
-  const driver = await getWorkflowDriver();
-  await driver.stopWorkflowRun(target.run.id, "Stopped by the manager");
-  return successResponse(id, workflowStatusPayload(await driver.workflowRunStatus(target.run.id)));
-}
-
-async function handleWorkflowResume(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-  res: ServerResponse,
-): Promise<JsonRpcResponse> {
-  const caller = await resolveWorkflowCallerRun(params, id);
-  if ("error" in caller) return caller.error;
-  const target = await loadWorkflowRunForCaller(caller.run, params, id);
-  if ("error" in target) return target.error;
-  const driver = await getWorkflowDriver();
-  const useLatestScript = params.use_latest_script === true;
-  let expectedSourceHash: string | undefined;
-  if (useLatestScript) {
-    // The user approved the script the run started with. A newer saved
-    // version is code nobody approved yet (Cora can edit a project workflow
-    // with its file tools), so switching to it asks first.
-    let latest: Awaited<ReturnType<typeof driver.latestWorkflowScript>>;
-    try {
-      latest = await driver.latestWorkflowScript(target.run.id);
-    } catch (err) {
-      return errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message);
-    }
-    if (latest?.changed) {
-      const runStore = await getRunStore();
-      const consent = await requestUserConsent({
-        runStore,
-        runId: caller.run.id,
-        res,
-        id,
-        question:
-          `Cora wants to resume the workflow run "${target.run.title}" with the newer saved version of ` +
-          `"${latest.name}" and the workflows it calls: ${latest.description}\nAgents whose prompts are unchanged keep their results; ` +
-          "the rest run again under the new script.\n\nResume with the new version?",
-        denyMessage:
-          `The user declined, so the workflow run was not resumed with the new version of "${latest.name}". ` +
-          "Do not retry it; ask the user how they would like to proceed.",
-        reason: "Resuming with an edited workflow runs code the user has not approved yet.",
-      });
-      if (!consent.approved) return consent.response;
-    }
-    expectedSourceHash = latest?.sourceHash;
-  }
-  try {
-    await driver.resumeWorkflowRun(target.run.id, { useLatestScript, expectedSourceHash });
-  } catch (err) {
-    return errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message);
-  }
-  return successResponse(id, workflowStatusPayload(await driver.workflowRunStatus(target.run.id)));
-}
-
-async function handleWorkflowSave(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-  res: ServerResponse,
-): Promise<JsonRpcResponse> {
-  const caller = await resolveWorkflowCallerRun(params, id);
-  if ("error" in caller) return caller.error;
-  const source = typeof params.source === "string" ? params.source : "";
-  const scope = params.scope === "project" ? "project" : "user";
-  let meta: WorkflowMeta;
-  try {
-    meta = readWorkflowMeta(source);
-  } catch (err) {
-    return errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message);
-  }
-  const where =
-    scope === "project"
-      ? `into this repository at .codara/workflows/${meta.name}.js (it will show up in git)`
-      : "to your workflows in Codara";
-  const runStore = await getRunStore();
-  const consent = await requestUserConsent({
-    runStore,
-    runId: caller.run.id,
-    res,
-    id,
-    question:
-      `Cora wants to save the workflow "${meta.name}" ${where}` +
-      `${params.overwrite === true ? ", replacing the existing one" : ""}.\n${meta.description}\n\nSave it?`,
-    denyMessage: `The user declined, so the workflow "${meta.name}" was not saved.`,
-    reason: "Saving a workflow writes a file and needs explicit user approval.",
-  });
-  if (!consent.approved) return consent.response;
-  try {
-    const driver = await getWorkflowDriver();
-    const saved = await driver.saveWorkflow({
-      sourceText: source,
-      scope,
-      cwd: caller.cwd,
-      overwrite: params.overwrite === true,
-    });
-    return successResponse(id, { approved: true, saved: { id: saved.id, name: saved.name, source: saved.source } });
-  } catch (err) {
-    return errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message);
-  }
-}
-
-function summarizeTrigger(t: AutomationTrigger): string {
-  switch (t.kind) {
-    case "cron":
-      return `cron(${t.expr}${t.tz ? ` ${t.tz}` : ""})`;
-    case "interval":
-      return `interval(${t.everyMs}ms)`;
-    case "folder":
-      return `folder(${t.path}${t.glob ? ` ${t.glob}` : ""} [${(t.events ?? []).join(",")}])`;
-    case "manual":
-      return "manual";
-    case "continuous":
-      return "continuous";
-    case "onFinishOf":
-      return `onFinishOf(${t.automationId})`;
-    case "git":
-      return `git([${(t.events ?? []).join(",")}]${t.branch ? ` ${t.branch}` : ""})`;
-    case "onAutomationActivity":
-      return `onAutomationActivity([${(t.events ?? []).join(",")}]${t.automationId ? ` ${t.automationId}` : " any"})`;
-    case "github":
-      return `github([${(t.events ?? []).join(",")}]${t.branch ? ` ${t.branch}` : ""})`;
-    default:
-      return "unknown";
-  }
-}
-
-function summarizeLoop(l: AutomationLoop): string {
-  const caps: string[] = [];
-  const s = l.stop ?? {};
-  if (typeof s.maxIterations === "number") caps.push(`max=${s.maxIterations}`);
-  if (typeof s.budgetUsd === "number") caps.push(`budget=$${s.budgetUsd}`);
-  if (s.untilTestsPass) caps.push("untilTestsPass");
-  if (s.untilGitClean) caps.push("untilGitClean");
-  if (s.untilPhrase) caps.push(`untilPhrase="${s.untilPhrase}"`);
-  if (s.untilCommand) caps.push("untilCommand");
-  const cadence = l.kind === "cadence" && typeof l.everyMs === "number" ? ` every ${l.everyMs}ms` : "";
-  return `${l.kind}${cadence}${caps.length ? ` [${caps.join(", ")}]` : ""}`;
-}
-
-function summarizeJob(job: ScheduledJob): Record<string, unknown> {
-  const history = Array.isArray(job.history) ? job.history : [];
-  return {
-    id: job.id,
-    name: job.name,
-    enabled: job.enabled,
-    trigger: summarizeTrigger(job.trigger),
-    loop: summarizeLoop(job.loop),
-    worker: job.worker,
-    nodeCount: job.graph?.nodes?.length ?? 0,
-    edgeCount: job.graph?.edges?.length ?? 0,
-    status: job.state?.status ?? "idle",
-    iteration: job.state?.iteration ?? 0,
-    lastRunAt: job.lastRunAt ?? null,
-    history: history.slice(-3).map((h) => ({
-      iteration: h.iteration,
-      status: h.status,
-      stopReason: h.stopReason ?? null,
-      costUsd: h.costUsd ?? null,
-      ...(h.catchUp ? { caughtUpMissedRunAt: h.catchUp.scheduledFor } : {}),
-      ...(h.branchResult ? { branch: h.branchResult.branch, pullRequest: h.branchResult.prUrl ?? null } : {}),
-    })),
-    ...(precheckSummary(job.precheck) ? { precheck: precheckSummary(job.precheck) } : {}),
-    ...(missedRunsSummary(job) ? { missedRuns: missedRunsSummary(job) } : {}),
-    ...(job.ownBranch ? { ownBranch: job.ownBranch } : {}),
-    ...(job.guard ? { guard: job.guard, spentThisMonthUsd: monthSpentUsd(job, Date.now()) } : {}),
-    ...(job.autoPaused ? { pausedAfterFailures: job.autoPaused.failures } : {}),
-    ...(job.skips?.length
-      ? {
-          skipped: job.skips
-            .slice(-3)
-            .map((s) => ({ at: s.at, reason: s.reason, detail: s.detail, ...(s.repeats ? { times: s.repeats } : {}) })),
-        }
-      : {}),
-  };
-}
-
-/**
- * Structural validation of an architect-supplied graph BEFORE it reaches the
- * scheduler, so a malformed graph comes back as a fixable error message rather
- * than crashing the loop driver later. Returns null when valid, or an error
- * string the LLM can act on.
- */
-function validateGraph(graph: LoomGraph): string | null {
-  if (!graph || typeof graph !== "object") return "graph must be an object";
-  if (!Array.isArray(graph.nodes) || graph.nodes.length === 0) {
-    return "graph.nodes must be a non-empty array";
-  }
-  if (!Array.isArray(graph.edges)) return "graph.edges must be an array";
-  if (!Array.isArray(graph.entryNodeIds) || graph.entryNodeIds.length === 0) {
-    return "graph.entryNodeIds must be a non-empty array when a graph is provided";
-  }
-  const GUARD_PREDICATE_TYPES = new Set(["phrase", "tests", "gitClean", "command", "agentSignal"]);
-  const ids = new Set<string>();
-  const guardIds = new Set<string>();
-  for (const rawNode of graph.nodes) {
-    // The graph arrives from an untrusted LLM, so validate against a loose
-    // shape rather than the LoomNodeDef union (which TS would treat as already
-    // exhaustive and narrow `kind` to never after the checks below).
-    const node = rawNode as {
-      id?: unknown;
-      kind?: unknown;
-      predicate?: { type?: unknown; phrase?: unknown; command?: unknown; want?: unknown };
-      prompt?: unknown;
-      worker?: { engine?: unknown; model?: unknown; effort?: unknown };
-      access?: unknown;
-      blockedTools?: unknown;
-      collab?: unknown;
-      action?: { type?: unknown; command?: unknown; language?: unknown; code?: unknown; method?: unknown; url?: unknown; path?: unknown; content?: unknown; mode?: unknown; message?: unknown };
-    };
-    if (!node || typeof node.id !== "string" || node.id.trim().length === 0) {
-      return "every graph node needs a non-empty string id";
-    }
-    if (ids.has(node.id)) return `duplicate node id: ${node.id}`;
-    ids.add(node.id);
-    if (node.kind !== "worker" && node.kind !== "guard" && node.kind !== "merge" && node.kind !== "step") {
-      return `node ${node.id} has invalid kind '${String(node.kind)}' (expected worker|guard|merge|step)`;
-    }
-    if (node.kind === "step") {
-      // Looms v3: a deterministic action. The engine dereferences these fields
-      // directly, so require each action's payload here.
-      const a = node.action;
-      if (!a || typeof a !== "object") return `step node ${node.id} requires an action`;
-      const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
-      switch (a.type) {
-        case "command":
-          if (!nonEmpty(a.command)) return `step node ${node.id}: action 'command' requires a non-empty 'command'`;
-          break;
-        case "script":
-          if (a.language !== "bash" && a.language !== "python" && a.language !== "node") {
-            return `step node ${node.id}: action 'script' requires language bash|python|node`;
-          }
-          if (!nonEmpty(a.code)) return `step node ${node.id}: action 'script' requires non-empty 'code'`;
-          break;
-        case "http":
-          if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(String(a.method))) {
-            return `step node ${node.id}: action 'http' requires method GET|POST|PUT|PATCH|DELETE`;
-          }
-          if (!nonEmpty(a.url)) return `step node ${node.id}: action 'http' requires a non-empty 'url'`;
-          break;
-        case "writeFile":
-          if (!nonEmpty(a.path)) return `step node ${node.id}: action 'writeFile' requires a non-empty 'path'`;
-          if (typeof a.content !== "string") return `step node ${node.id}: action 'writeFile' requires 'content'`;
-          if (a.mode !== "overwrite" && a.mode !== "append") return `step node ${node.id}: action 'writeFile' requires mode overwrite|append`;
-          break;
-        case "notify":
-          if (!nonEmpty(a.message)) return `step node ${node.id}: action 'notify' requires a non-empty 'message'`;
-          break;
-        default:
-          return `step node ${node.id} has invalid action.type '${String(a.type)}' (expected command|script|http|writeFile|notify)`;
-      }
-    }
-    if (node.kind === "guard") {
-      guardIds.add(node.id);
-      if (!node.predicate || typeof node.predicate !== "object") {
-        return `guard node ${node.id} requires a predicate`;
-      }
-      const ptype = node.predicate.type;
-      if (typeof ptype !== "string" || !GUARD_PREDICATE_TYPES.has(ptype)) {
-        return `guard node ${node.id} has invalid predicate.type '${String(ptype)}' (expected phrase|tests|gitClean|command|agentSignal)`;
-      }
-      // Per-type required payload - the engine dereferences these directly, so a
-      // missing field (e.g. a "phrase" predicate with no `phrase`) crashes guard
-      // evaluation mid-pass. Catch it here as a fixable error instead.
-      if (ptype === "phrase" && (typeof node.predicate.phrase !== "string" || node.predicate.phrase.length === 0)) {
-        return `guard node ${node.id}: predicate type 'phrase' requires a non-empty 'phrase' string`;
-      }
-      if (ptype === "command" && (typeof node.predicate.command !== "string" || node.predicate.command.length === 0)) {
-        return `guard node ${node.id}: predicate type 'command' requires a non-empty 'command' string`;
-      }
-      if (ptype === "agentSignal" && node.predicate.want !== "continue" && node.predicate.want !== "done") {
-        return `guard node ${node.id}: predicate type 'agentSignal' requires want to be 'continue' or 'done'`;
-      }
-    }
-    if (node.kind === "worker") {
-      if (typeof node.prompt !== "string" || node.prompt.trim().length === 0) {
-        // Graph worker nodes run node.prompt verbatim (the job's prompt_template
-        // is NOT inherited per-node), so an empty prompt is a real defect.
-        return `worker node ${node.id} requires a non-empty prompt`;
-      }
-      // node.worker is dereferenced (n.worker.model) by advance/relaunch waves;
-      // a missing/garbage worker crashes the pass mid-flight. Require it - and
-      // require it CONCRETE (explicit model + effort): the architect must pin
-      // both per worker, a blank model/effort no longer exists.
-      const werr = validateConcreteWorker(node.worker, `worker node ${node.id}`);
-      if (werr) return werr;
-      // Optional per-worker tool access + collaboration (Looms v2.5). All absent
-      // = full access, no collaboration (the pre-feature default).
-      const aerr = validateWorkerAccessFields(node, `worker node ${node.id}`);
-      if (aerr) return aerr;
-    }
-  }
-  for (const entry of graph.entryNodeIds) {
-    if (!ids.has(entry)) return `entryNodeIds references unknown node: ${entry}`;
-  }
-  const edgeIds = new Set<string>();
-  for (const edge of graph.edges) {
-    if (!edge || typeof edge.id !== "string" || edge.id.trim().length === 0) {
-      return "every graph edge needs a non-empty string id";
-    }
-    if (edgeIds.has(edge.id)) return `duplicate edge id: ${edge.id} (back-edge visit counters key off edge id)`;
-    edgeIds.add(edge.id);
-    if (!ids.has(edge.from)) return `edge ${edge.id} 'from' references unknown node: ${edge.from}`;
-    if (!ids.has(edge.to)) return `edge ${edge.id} 'to' references unknown node: ${edge.to}`;
-    if (edge.branch !== undefined) {
-      if (edge.branch !== "pass" && edge.branch !== "fail") {
-        return `edge ${edge.id} has invalid branch '${edge.branch}' (expected pass|fail)`;
-      }
-      // A pass/fail branch is only meaningful leaving a guard node.
-      if (!guardIds.has(edge.from)) {
-        return `edge ${edge.id} sets branch '${edge.branch}' but its source node ${edge.from} is not a guard`;
-      }
-    }
-    if (edge.backEdge) {
-      if (typeof edge.visitCap !== "number" || !Number.isInteger(edge.visitCap) || edge.visitCap < 1) {
-        return `edge ${edge.id} is a backEdge and must declare a positive integer visitCap`;
-      }
-      // A back-edge leaving a guard can only ever arm on a pass/fail branch;
-      // without one it is a dead loop edge that never fires.
-      if (guardIds.has(edge.from) && edge.branch === undefined) {
-        return `edge ${edge.id} is a backEdge from guard ${edge.from} and must set branch 'pass' or 'fail'`;
-      }
-    }
-  }
-  return null;
-}
-
-// The model/effort an architect-supplied worker MUST pin. Automations run on
-// the bundled Pi runtime, so there is no engine choice: the model id alone
-// selects the provider (claude-* → anthropic, gpt-* → openai-codex). (Runtime
-// resolution still tolerates a legacy spec loaded from disk; this strictness
-// is only on the create/update path so the architect corrects itself.)
-const WORKER_EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh", "max"]);
-
-/** Reject any worker that fails to pin a non-blank claude-* or gpt-* model and
- *  a valid effort, or that still tries to pick an engine. Returns an
- *  instructive error naming the offending worker (so the architect fixes it),
- *  or null when concrete. */
-function validateConcreteWorker(
-  worker: { engine?: unknown; model?: unknown; effort?: unknown } | undefined,
-  label: string,
-): string | null {
-  if (!worker || typeof worker !== "object") {
-    return `${label} requires a worker config with an explicit model and effort`;
-  }
-  if (worker.engine !== undefined) {
-    return `${label} sets 'engine'. Use harness, model and effort.`;
-  }
-  if ("harness" in worker) return nativeWorkerProblem(worker as LoomWorkerConfig);
-  if (typeof worker.model !== "string" || worker.model.trim().length === 0) {
-    return `${label} must set an explicit model (${ALLOWED_WORKER_MODELS.join(", ")}), a blank/default model is not allowed`;
-  }
-  const trimmed = worker.model.trim();
-  if (/^gpt-/i.test(trimmed)) {
-    // Lowercase before validating AND persisting: OpenAI model ids are
-    // lowercase, so "GPT-5.6-Sol" would otherwise be stored as-is and match no
-    // picker row in NodeContextPanel. Also migrates legacy ids from a
-    // long-lived architect session onto the current Codex catalog.
-    const normalized = normalizeCodexModelId(trimmed).toLowerCase();
-    // Shape check, not an allow-list: a typo that breaks the gpt-* shape is
-    // caught while a genuinely new GPT model goes through.
-    if (!/^gpt-[a-z0-9.\-]+$/.test(normalized)) {
-      return `${label} has an invalid model '${worker.model}': expected a gpt-* id such as ${CODEX_MODEL_CATALOG.map((model) => model.id).join(", ")}`;
-    }
-    worker.model = normalized;
-  } else {
-    // Lowercase claude ids too: Pi's provider gate (validateProviderModel)
-    // does a case-SENSITIVE startsWith("claude-"), so a persisted
-    // "Claude-Opus-5" would throw at every launch and permanently brick the
-    // loom. Anthropic ids are lowercase-only, so this loses nothing.
-    const lowered = trimmed.toLowerCase();
-    if (!/^claude-[a-z0-9.\-]+$/.test(lowered)) {
-      return `${label} has an invalid model '${worker.model}': expected a claude-* or gpt-* model id (recommended: ${ALLOWED_WORKER_MODELS.join(", ")})`;
-    }
-    worker.model = lowered;
-  }
-  if (typeof worker.effort !== "string" || !WORKER_EFFORTS.has(worker.effort)) {
-    return `${label} must set an explicit effort: one of minimal, low, medium, high, xhigh, max (a blank/default effort is not allowed)`;
-  }
-  return null;
-}
-
-
-// Floor the scheduler enforces on interval/cadence (setInterval is armed with
-// Math.max(1000, ...)). We reject anything below it (or non-finite) up front so
-// a NaN everyMs can't become setInterval(fn, NaN) ≈ a 1ms hot loop persisted
-// across reboots (scheduler.ts arms `Math.max(1000, Math.floor(everyMs))`,
-// and Math.floor(NaN) is NaN, which Math.max passes straight through).
-const MIN_TRIGGER_EVERY_MS = 1000;
-
-/**
- * Structural validation of an architect-supplied trigger/loop/worker. Shared by
- * create (where all three are required) and update (where each is optional, so
- * the caller only validates the fields actually present). Async because the
- * onFinishOf check and cron-expr parse touch the scheduler. Returns null when
- * valid (or absent), or a fixable error string.
- */
-async function validateTriggerLoopWorker(opts: {
-  trigger?: AutomationTrigger;
-  loop?: AutomationLoop;
-  worker?: LoomWorkerConfig;
-}): Promise<string | null> {
-  const TRIGGER_KINDS = new Set([
-    "cron",
-    "interval",
-    "folder",
-    "manual",
-    "continuous",
-    "onFinishOf",
-    "git",
-    "onAutomationActivity",
-    "github",
-  ]);
-  const GITHUB_TRIGGER_EVENTS = new Set(["prOpened", "ciFailed"]);
-  const GIT_TRIGGER_EVENTS = new Set(["remoteUpdated", "localBranchMoved"]);
-  const ACTIVITY_TRIGGER_EVENTS = new Set(["finished", "failed"]);
-  const LOOP_KINDS = new Set(["once", "count", "cadence", "until", "continuous", "agent"]);
-  if (opts.trigger !== undefined) {
-    const t = opts.trigger as AutomationTrigger & {
-      kind?: unknown;
-      expr?: unknown;
-      everyMs?: unknown;
-      path?: unknown;
-      automationId?: unknown;
-      events?: unknown;
-      branch?: unknown;
-      includeDrafts?: unknown;
-    };
-    if (typeof t.kind !== "string" || !TRIGGER_KINDS.has(t.kind)) {
-      return `trigger.kind '${String(t.kind)}' is invalid (expected cron|interval|folder|manual|continuous|onFinishOf|git|onAutomationActivity|github)`;
-    }
-    // Per-kind required payload - the scheduler arms these directly, so a bad
-    // payload becomes a hot loop / crash at arm time rather than a fixable error.
-    if (t.kind === "interval") {
-      if (typeof t.everyMs !== "number" || !Number.isFinite(t.everyMs) || t.everyMs < MIN_TRIGGER_EVERY_MS) {
-        return `trigger kind 'interval' requires a finite numeric everyMs >= ${MIN_TRIGGER_EVERY_MS} (got ${String(t.everyMs)})`;
-      }
-    } else if (t.kind === "cron") {
-      if (typeof t.expr !== "string" || t.expr.trim().length === 0) {
-        return "trigger kind 'cron' requires a non-empty 'expr' (a cron expression)";
-      }
-      // Validate the expression actually parses with the same library the
-      // scheduler arms with (croner). An unparseable expr would throw at arm
-      // time inside scheduler.armJob's try/catch and silently never fire.
-      try {
-        const { Cron } = await import("croner");
-        // paused:true so constructing it doesn't schedule anything; we only want
-        // the parse/validation side effect.
-        new Cron(t.expr, { paused: true });
-      } catch (err) {
-        return `trigger.expr is not a valid cron expression: ${(err as Error).message}`;
-      }
-    } else if (t.kind === "folder") {
-      if (typeof t.path !== "string" || t.path.trim().length === 0) {
-        return "trigger kind 'folder' requires a non-empty 'path' to watch";
-      }
-    } else if (t.kind === "onFinishOf") {
-      if (typeof t.automationId !== "string" || t.automationId.trim().length === 0) {
-        return "trigger kind 'onFinishOf' requires an 'automationId' to chain after";
-      }
-      const { listJobs } = await getScheduler();
-      const jobs = await listJobs();
-      if (!jobs.some((j) => j.id === t.automationId)) {
-        return `trigger.automationId '${t.automationId}' does not match any existing automation (call codara_list_automations to find a valid id)`;
-      }
-    } else if (t.kind === "git") {
-      if (
-        !Array.isArray(t.events) ||
-        t.events.length === 0 ||
-        !t.events.every((e) => typeof e === "string" && GIT_TRIGGER_EVENTS.has(e))
-      ) {
-        return "trigger kind 'git' requires a non-empty 'events' array of remoteUpdated|localBranchMoved";
-      }
-      if (t.branch !== undefined && (typeof t.branch !== "string" || t.branch.trim().length === 0)) {
-        return "trigger.branch must be a non-empty branch name when provided (omit it to fire for any branch)";
-      }
-    } else if (t.kind === "github") {
-      if (
-        !Array.isArray(t.events) ||
-        t.events.length === 0 ||
-        !t.events.every((e) => typeof e === "string" && GITHUB_TRIGGER_EVENTS.has(e))
-      ) {
-        return "trigger kind 'github' requires a non-empty 'events' array of prOpened|ciFailed";
-      }
-      if (t.branch !== undefined && (typeof t.branch !== "string" || t.branch.trim().length === 0)) {
-        return "trigger.branch must be a non-empty branch name when provided (omit it for pull requests into any branch)";
-      }
-      if (t.includeDrafts !== undefined && typeof t.includeDrafts !== "boolean") {
-        return "trigger.includeDrafts must be true or false when provided";
-      }
-    } else if (t.kind === "onAutomationActivity") {
-      if (
-        !Array.isArray(t.events) ||
-        t.events.length === 0 ||
-        !t.events.every((e) => typeof e === "string" && ACTIVITY_TRIGGER_EVENTS.has(e))
-      ) {
-        return "trigger kind 'onAutomationActivity' requires a non-empty 'events' array of finished|failed";
-      }
-      if (t.automationId !== undefined) {
-        if (typeof t.automationId !== "string" || t.automationId.trim().length === 0) {
-          return "trigger.automationId must be a non-empty automation id when provided (omit it to watch ALL automations)";
-        }
-        const { listJobs } = await getScheduler();
-        const jobs = await listJobs();
-        if (!jobs.some((j) => j.id === t.automationId)) {
-          return `trigger.automationId '${t.automationId}' does not match any existing automation (call codara_list_automations to find a valid id)`;
-        }
-      }
-    }
-  }
-  if (opts.loop !== undefined) {
-    const l = opts.loop as AutomationLoop & { kind?: unknown; everyMs?: unknown };
-    if (typeof l.kind !== "string" || !LOOP_KINDS.has(l.kind)) {
-      return `loop.kind '${String(l.kind)}' is invalid (expected once|count|cadence|until|continuous|agent)`;
-    }
-    if (!l.stop || typeof l.stop !== "object") {
-      return "loop.stop is required (use {} to rely on engine defaults)";
-    }
-    // cadence floors everyMs the same way the interval trigger does.
-    if (l.kind === "cadence") {
-      if (typeof l.everyMs !== "number" || !Number.isFinite(l.everyMs) || l.everyMs < MIN_TRIGGER_EVERY_MS) {
-        return `loop kind 'cadence' requires a finite numeric everyMs >= ${MIN_TRIGGER_EVERY_MS} (got ${String(l.everyMs)})`;
-      }
-    }
-    // A count loop's iteration target IS stop.maxIterations; without it the
-    // engine's hardCap silently collapses the loop to a single pass - reject
-    // instead so the architect fixes the config rather than shipping a
-    // one-shot "loop".
-    if (l.kind === "count") {
-      const m = (l.stop as { maxIterations?: unknown }).maxIterations;
-      if (typeof m !== "number" || !Number.isFinite(m) || m < 1) {
-        return "loop kind 'count' requires stop.maxIterations >= 1 (that number IS the loop count; without it the loop would run exactly once)";
-      }
-    }
-  }
-  if (opts.worker !== undefined) {
-    const err = validateConcreteWorker(opts.worker, "worker");
-    if (err) return err;
-  }
-  return null;
-}
-
-/** Coerce the loosely-typed RPC params into a CreateScheduledJobInput field. */
-function paramTrigger(params: Record<string, unknown>): AutomationTrigger | undefined {
-  const t = params.trigger;
-  return t && typeof t === "object" ? (t as AutomationTrigger) : undefined;
-}
-function paramLoop(params: Record<string, unknown>): AutomationLoop | undefined {
-  const l = params.loop;
-  return l && typeof l === "object" ? (l as AutomationLoop) : undefined;
-}
-function paramWorker(params: Record<string, unknown>): LoomWorkerConfig | undefined {
-  const w = params.worker;
-  return w && typeof w === "object" ? (w as LoomWorkerConfig) : undefined;
-}
-function paramGraph(params: Record<string, unknown>): LoomGraph | undefined {
-  const g = params.graph;
-  return g && typeof g === "object" ? (g as LoomGraph) : undefined;
-}
-/** precheck / missed_runs: undefined = not supplied, null = remove. An empty
- *  precheck command also removes it. Any other value that does not normalize
- *  is an error, so a typo is never saved as "no precheck". */
-function paramGate(params: Record<string, unknown>):
-  | { precheck?: AutomationPrecheck | null; missedRuns?: AutomationMissedRuns | null; ownBranch?: AutomationOwnBranch | null; guard?: AutomationGuard | null }
-  | { error: string } {
-  const out: { precheck?: AutomationPrecheck | null; missedRuns?: AutomationMissedRuns | null; ownBranch?: AutomationOwnBranch | null; guard?: AutomationGuard | null } = {};
-  if (params.guard === null) out.guard = null;
-  else if (params.guard !== undefined) {
-    const raw = (params.guard ?? {}) as { monthly_cap_usd?: unknown; pause_after_failures?: unknown };
-    const guard = normalizeAutomationGuard({ monthlyCapUsd: raw.monthly_cap_usd, pauseAfterFailures: raw.pause_after_failures });
-    // A typo must not read as "no limit", and half of a pair must not silently drop.
-    const wanted = (raw.monthly_cap_usd !== undefined ? 1 : 0) + (raw.pause_after_failures !== undefined ? 1 : 0);
-    const kept = (guard?.monthlyCapUsd !== undefined ? 1 : 0) + (guard?.pauseAfterFailures !== undefined ? 1 : 0);
-    if (!guard || kept !== wanted) {
-      return { error: "guard must be { monthly_cap_usd: a number above 0, pause_after_failures: a whole number from 1 to 50 } (or null to remove them)" };
-    }
-    out.guard = guard;
-  }
-  if (params.own_branch === null) out.ownBranch = null;
-  else if (params.own_branch !== undefined) {
-    const draftPr = (params.own_branch as { draft_pr?: unknown } | undefined)?.draft_pr;
-    if (typeof draftPr !== "boolean") return { error: "own_branch must be { draft_pr: true|false } (or null to work in the workspace folder)" };
-    out.ownBranch = { draftPr };
-  }
-  const rawPrecheck = params.precheck;
-  if (rawPrecheck === null) out.precheck = null;
-  else if (rawPrecheck !== undefined) {
-    const command = typeof rawPrecheck === "object" ? (rawPrecheck as { command?: unknown }).command : undefined;
-    if (typeof rawPrecheck === "object" && (command === undefined || (typeof command === "string" && !command.trim()))) {
-      out.precheck = null;
-    } else {
-      const p = normalizeAutomationPrecheck(rawPrecheck);
-      if (!p) return { error: "precheck must be an object with a 'command' string" };
-      if (p.command.length > MAX_PRECHECK_COMMAND_CHARS) {
-        return { error: `precheck.command is longer than ${MAX_PRECHECK_COMMAND_CHARS} characters` };
-      }
-      out.precheck = p;
-    }
-  }
-  if (params.missed_runs === null) out.missedRuns = null;
-  else if (params.missed_runs !== undefined) {
-    const m = normalizeMissedRuns(params.missed_runs);
-    if (!m) return { error: "missed_runs.policy must be 'skip' or 'runOnce' (or null for the default)" };
-    out.missedRuns = m;
-  }
-  return out;
-}
-
-async function handleAutomationList(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-): Promise<JsonRpcResponse> {
-  const guard = await resolveAutomationCallerRun(params, id);
-  if ("error" in guard) return guard.error;
-  const { run } = guard;
-  try {
-    const { listJobs } = await getScheduler();
-    const jobs = await listJobs();
-    // Scope to THIS chat's workspace so the architect sees exactly the looms the
-    // Automations Hub shows (it filters on the same input.workspaceId). Returning
-    // the unfiltered cross-workspace list is what made the architect "see" looms
-    // the user had already deleted/hidden in other workspaces (phantom dupes).
-    const scoped = jobs.filter((job) => job.input?.workspaceId === run.workspaceId);
-    return successResponse(id, { automations: scoped.map(summarizeJob) });
-  } catch (err) {
-    return errorResponse(id, ERR_INTERNAL, (err as Error).message);
-  }
-}
-
-async function handleAutomationGet(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-): Promise<JsonRpcResponse> {
-  const guard = await resolveAutomationCallerRun(params, id);
-  if ("error" in guard) return guard.error;
-  const automationId = stringParam(params, "automation_id");
-  if (!automationId) return errorResponse(id, ERR_INVALID_PARAMS, "automation_id is required");
-  try {
-    const jobGuard = await loadJobForRun(automationId, guard.run, id);
-    if ("error" in jobGuard) return jobGuard.error;
-    const { job } = jobGuard;
-    // Return the full job (trigger/loop/prompt/worker/graph/state) plus the
-    // history tail so the architect can patch precisely.
-    return successResponse(id, {
-      ...job,
-      history: (Array.isArray(job.history) ? job.history : []).slice(-5),
-      ...(Array.isArray(job.skips) ? { skips: job.skips.slice(-5) } : {}),
-    });
-  } catch (err) {
-    return errorResponse(id, ERR_INTERNAL, (err as Error).message);
-  }
-}
-
-async function handleAutomationCreate(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-): Promise<JsonRpcResponse> {
-  const guard = await resolveAutomationCallerRun(params, id);
-  if ("error" in guard) return guard.error;
-  const { run } = guard;
-  const name = stringParam(params, "name");
-  if (!name) return errorResponse(id, ERR_INVALID_PARAMS, "name is required");
-  const trigger = paramTrigger(params);
-  if (!trigger) return errorResponse(id, ERR_INVALID_PARAMS, "trigger (with a 'kind') is required");
-  const loop = paramLoop(params);
-  if (!loop) return errorResponse(id, ERR_INVALID_PARAMS, "loop (with a 'kind' and 'stop') is required");
-  if (!loop.stop || typeof loop.stop !== "object") {
-    // Normalize a missing stop block to an empty cap set rather than rejecting -
-    // the scheduler treats {} as "rely on engine defaults".
-    loop.stop = {};
-  }
-  const worker = paramWorker(params);
-  if (!worker) {
-    return errorResponse(
-      id,
-      ERR_INVALID_PARAMS,
-      "worker is required. Set harness, model and effort.",
-    );
-  }
-  const tlwErr = await validateTriggerLoopWorker({ trigger, loop, worker });
-  if (tlwErr) return errorResponse(id, ERR_INVALID_PARAMS, tlwErr);
-  const graph = paramGraph(params);
-  if (graph) {
-    const graphErr = validateGraph(graph);
-    if (graphErr) return errorResponse(id, ERR_INVALID_PARAMS, `invalid graph: ${graphErr}`);
-  }
-  // Looms v3: with a graph, every worker node carries its own prompt and a
-  // steps-only graph has nothing to prompt at all; prompt_template is only
-  // required for the single-worker (no graph) shape.
-  const only = graph?.nodes.length === 1 ? graph.nodes[0] : undefined;
-  const promptTemplate = only?.kind === "worker" ? only.prompt : stringParam(params, "prompt_template") ?? "";
-  if (!promptTemplate && !graph) {
-    return errorResponse(id, ERR_INVALID_PARAMS, "prompt_template is required when no graph is given");
-  }
-  const gate = paramGate(params);
-  if ("error" in gate) return errorResponse(id, ERR_INVALID_PARAMS, gate.error);
-  // Resolve workspace binding server-side from the calling run. The architect
-  // never supplies paths - the automation runs in the same workspace as the
-  // chat that created it. Unlike the one-shot spawn_workers analog we do NOT
-  // fall back to process.cwd(): this cwd is persisted into a RECURRING job, and
-  // a guessed path (process.cwd() is "/" in a packaged macOS app) would silently
-  // bind the loom to the wrong directory. createRun always stamps
-  // settingsSnapshot.workspaceCwd, so a missing value is a real anomaly - fail
-  // loudly with a message the architect can relay.
-  const cwd =
-    typeof run.settingsSnapshot?.workspaceCwd === "string"
-      ? (run.settingsSnapshot.workspaceCwd as string)
-      : null;
-  if (!cwd) {
-    return errorResponse(
-      id,
-      ERR_INVALID_PARAMS,
-      "Could not resolve this chat's workspace directory; cannot bind an automation. The chat may be missing its workspace context.",
-    );
-  }
-  // Prefer an explicit snapshot name; otherwise strip the run-title prefix the
-  // run-store adds ("Autopilot - <ws>" / "Run - <ws>").
-  const snapshotName =
-    typeof run.settingsSnapshot?.workspaceName === "string"
-      ? (run.settingsSnapshot.workspaceName as string).trim()
-      : "";
-  const workspaceName =
-    snapshotName || run.title.replace(/^(Autopilot|Run)\s*-\s*/i, "").trim() || "workspace";
-  const createInput: CreateScheduledJobInput = {
-    name,
-    trigger,
-    loop,
-    prompt: { template: promptTemplate },
-    worker,
-    graph,
-    ...(gate.precheck ? { precheck: gate.precheck } : {}),
-    ...(gate.missedRuns ? { missedRuns: gate.missedRuns } : {}),
-    ...(gate.ownBranch ? { ownBranch: gate.ownBranch } : {}),
-    ...(gate.guard ? { guard: gate.guard } : {}),
-    input: {
-      workspaceId: run.workspaceId,
-      workspaceName,
-      cwd,
-      initialUserNote: promptTemplate,
-      ...(run.origin ? { origin: run.origin } : {}),
-      projectPolicyMode: runProjectPolicyMode(run),
-    },
-    // Record the authoring conversation whenever a real chat authored the loom,
-    // whether that was the Hub's assist chat or an ordinary auto/execute chat
-    // (the Hub's "Open chat" button follows this pointer). run.automationId being
-    // set means a loom-owned iteration run, which we don't back-link: that would
-    // point the button at a machine run rather than a conversation.
-    createdByRunId: run.automationId ? undefined : run.id,
-  };
-  try {
-    const { createAutomation } = await getScheduler();
-    const job = await createAutomation(createInput);
-    return successResponse(id, { created: summarizeJob(job) });
-  } catch (err) {
-    return errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message);
-  }
-}
-
-/**
- * Human-readable one-liners describing what an update patch changes, relative to
- * the loom's current state - fed into the consent question so the user knows
- * exactly what they're approving. Only fields the patch actually carries are
- * listed; unchanged fields are omitted.
- */
-function describeUpdate(existing: ScheduledJob, update: UpdateScheduledJobInput, workerChanges: string[]): string[] {
-  const lines: string[] = [];
-  if (update.name !== undefined && update.name !== existing.name) {
-    lines.push(`name: "${existing.name}" → "${update.name}"`);
-  }
-  if (update.trigger !== undefined) {
-    lines.push(`trigger: ${summarizeTrigger(existing.trigger)} → ${summarizeTrigger(update.trigger)}`);
-  }
-  if (update.loop !== undefined) {
-    lines.push(`loop: ${summarizeLoop(existing.loop)} → ${summarizeLoop(update.loop)}`);
-  }
-  lines.push(...workerChanges);
-  if (update.precheck !== undefined) {
-    // The command runs on the user's machine before each pass: show it whole.
-    lines.push(
-      `precheck: ${precheckSummary(existing.precheck) ?? "(none)"} → ${precheckSummary(update.precheck ?? undefined) ?? "(none)"}`,
-    );
-  }
-  if (update.missedRuns !== undefined) {
-    const next = { trigger: update.trigger ?? existing.trigger, missedRuns: update.missedRuns ?? undefined };
-    lines.push(`if a run is missed: ${missedRunsSummary(existing) ?? "skip"} → ${missedRunsSummary(next) ?? "skip"}`);
-  }
-  if (update.ownBranch !== undefined) {
-    // It pushes and opens pull requests in the user's name, so it is shown.
-    const where = (own: AutomationOwnBranch | null | undefined): string =>
-      own ? (own.draftPr ? "own branch, opening a draft pull request" : "own branch") : "workspace folder";
-    lines.push(`works in: ${where(existing.ownBranch)} → ${where(update.ownBranch)}`);
-  }
-  if (update.guard !== undefined) {
-    // A limit on the user's money: raising or removing one is always spelled out.
-    const limits = (g: AutomationGuard | null | undefined): string =>
-      [
-        g?.monthlyCapUsd !== undefined ? `$${g.monthlyCapUsd} a month` : "",
-        g?.pauseAfterFailures !== undefined ? `pause after ${g.pauseAfterFailures} failed runs` : "",
-      ]
-        .filter(Boolean)
-        .join(", ") || "none";
-    lines.push(`spending limits: ${limits(existing.guard)} → ${limits(update.guard)}`);
-  }
-  if (update.graph !== undefined) {
-    const n = update.graph.nodes?.length ?? 0;
-    const e = update.graph.edges?.length ?? 0;
-    lines.push(`graph updated (${n} node${n === 1 ? "" : "s"}, ${e} edge${e === 1 ? "" : "s"})`);
-  }
-  return lines;
-}
-
-async function handleAutomationUpdate(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-  res: ServerResponse,
-): Promise<JsonRpcResponse> {
-  const guard = await resolveAutomationCallerRun(params, id);
-  if ("error" in guard) return guard.error;
-  const { run } = guard;
-  const automationId = stringParam(params, "automation_id");
-  if (!automationId) return errorResponse(id, ERR_INVALID_PARAMS, "automation_id is required");
-  const graph = paramGraph(params);
-  if (graph) {
-    const graphErr = validateGraph(graph);
-    if (graphErr) return errorResponse(id, ERR_INVALID_PARAMS, `invalid graph: ${graphErr}`);
-  }
-  // Validate ONLY the structural fields actually supplied - update is a patch,
-  // so an omitted trigger/loop/worker keeps the existing one. This matches the
-  // strictness create applies, so a bad patch is rejected, not persisted.
-  const tlwErr = await validateTriggerLoopWorker({
-    trigger: paramTrigger(params),
-    loop: paramLoop(params),
-    worker: paramWorker(params),
-  });
-  if (tlwErr) return errorResponse(id, ERR_INVALID_PARAMS, tlwErr);
-  const name = stringParam(params, "name");
-  const promptTemplate = stringParam(params, "prompt_template");
-  const gate = paramGate(params);
-  if ("error" in gate) return errorResponse(id, ERR_INVALID_PARAMS, gate.error);
-  const patch: UpdateScheduledJobInput = {
-    id: automationId,
-    ...(gate.precheck !== undefined ? { precheck: gate.precheck } : {}),
-    ...(gate.missedRuns !== undefined ? { missedRuns: gate.missedRuns } : {}),
-    ...(gate.ownBranch !== undefined ? { ownBranch: gate.ownBranch } : {}),
-    ...(gate.guard !== undefined ? { guard: gate.guard } : {}),
-    ...(name ? { name } : {}),
-    ...(paramTrigger(params) ? { trigger: paramTrigger(params) } : {}),
-    ...(paramLoop(params) ? { loop: paramLoop(params) } : {}),
-    ...(promptTemplate ? { prompt: { template: promptTemplate } } : {}),
-    ...(paramWorker(params) ? { worker: paramWorker(params) } : {}),
-    ...(graph ? { graph } : {}),
-  };
-  // Resolve + workspace-scope the target job. loadJobForRun also gives us the
-  // pre-edit snapshot for the human-readable change summary.
-  const jobGuard = await loadJobForRun(automationId, run, id);
-  if ("error" in jobGuard) return jobGuard.error;
-  const { job: existing } = jobGuard;
-
-  // Consent gate: editing an EXISTING loom requires explicit user approval,
-  // enforced here so the model cannot bypass it.
-  const { prepareJobUpdate, describeWorkerChanges } = await getScheduler();
-  let prepared: ReturnType<typeof prepareJobUpdate>;
-  try {
-    prepared = prepareJobUpdate(existing, patch);
-  } catch (err) {
-    return errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message);
-  }
-  const changeLines = describeUpdate(existing, prepared.update, describeWorkerChanges(existing, prepared.update));
-  // Prompts and node ids are untrusted Markdown. Show them literally, in full.
-  const changeSummary = changeLines.length > 0 ? fence(changeLines.map((l) => `• ${l}`).join("\n")) : "(no field changes detected)";
-  const runStore = await getRunStore();
-  const consent = await requestUserConsent({
-    runStore,
-    runId: run.id,
-    res,
-    id,
-    question: `Cora wants to edit automation "${existing.name}". Proposed changes:\n${changeSummary}\n\nAllow this edit?`,
-    denyMessage:
-      `The user declined the edit, so automation "${existing.name}" was left unchanged. ` +
-      "Do not retry the update; ask the user how they'd like to proceed.",
-  });
-  if (!consent.approved) return consent.response;
-
-  try {
-    const job = await prepared.apply();
-    return successResponse(id, {
-      updated: summarizeJob(job),
-      approved: true,
-      message: "The user approved the edit; the changes were applied.",
-    });
-  } catch (err) {
-    return errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message);
-  }
-}
-
-async function handleAutomationRunNow(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-): Promise<JsonRpcResponse> {
-  const guard = await resolveAutomationCallerRun(params, id);
-  if ("error" in guard) return guard.error;
-  const automationId = stringParam(params, "automation_id");
-  if (!automationId) return errorResponse(id, ERR_INVALID_PARAMS, "automation_id is required");
-  const jobGuard = await loadJobForRun(automationId, guard.run, id);
-  if ("error" in jobGuard) return jobGuard.error;
-  try {
-    const { runJobNow } = await getScheduler();
-    const runState = await runJobNow(automationId);
-    return successResponse(id, { run_id: runState.id, status: runState.status });
-  } catch (err) {
-    return errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message);
-  }
-}
-
-async function handleAutomationWait(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-  res: ServerResponse,
-): Promise<JsonRpcResponse> {
-  const guard = await resolveAutomationCallerRun(params, id);
-  if ("error" in guard) return guard.error;
-  const automationId = stringParam(params, "automation_id");
-  if (!automationId) return errorResponse(id, ERR_INVALID_PARAMS, "automation_id is required");
-  const requested = optionalNumberParam(params, "timeout_ms");
-  const timeoutMs =
-    requested && requested > 0
-      ? Math.min(requested, AUTOMATION_WAIT_MAX_TIMEOUT_MS)
-      : AUTOMATION_WAIT_DEFAULT_TIMEOUT_MS;
-  const jobGuard = await loadJobForRun(automationId, guard.run, id);
-  if ("error" in jobGuard) return jobGuard.error;
-  const { getJob } = await getScheduler();
-  const deadline = Date.now() + timeoutMs;
-  const snapshot = (job: ScheduledJob, reason: string): JsonRpcResponse => {
-    const history = Array.isArray(job.history) ? job.history : [];
-    const last = history.length > 0 ? history[history.length - 1] : undefined;
-    const summary = last?.summary ?? job.state?.pendingNextPrompt ?? null;
-    return successResponse(id, {
-      automation_id: job.id,
-      reason,
-      status: job.state?.status ?? "idle",
-      stop_reason: last?.stopReason ?? job.state?.lastStopReason ?? null,
-      iteration: job.state?.iteration ?? 0,
-      cost_usd: last?.costUsd ?? job.state?.spentUsd ?? null,
-      // next_fire_at distinguishes a still-armed cadence/cron loop (the loop
-      // continues) from a fully-finalized run, and lastRunAt gives the model a
-      // concrete "did it ever run" signal.
-      next_fire_at: job.state?.nextFireAt ?? null,
-      last_run_at: job.lastRunAt ?? null,
-      last_output: typeof summary === "string" ? summary.slice(0, 2000) : null,
-    });
-  };
-  while (Date.now() < deadline) {
-    if (clientGone(res)) {
-      return errorResponse(id, ERR_INTERNAL, "wait_for_automation aborted: client disconnected");
-    }
-    const job = await getJob(automationId);
-    if (!job) return errorResponse(id, ERR_INVALID_PARAMS, `automation vanished mid-wait: ${automationId}`);
-    if (isAutomationSettled(job)) {
-      return snapshot(job, (job.state?.status ?? "idle") === "blocked" ? "blocked" : "terminal");
-    }
-    await new Promise<void>((resolve) => setTimeout(resolve, AUTOMATION_WAIT_POLL_MS));
-  }
-  const finalJob = await getJob(automationId);
-  if (!finalJob) return errorResponse(id, ERR_INVALID_PARAMS, `automation vanished mid-wait: ${automationId}`);
-  return snapshot(finalJob, "timeout");
-}
-
-async function handleAutomationSetEnabled(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-  res: ServerResponse,
-): Promise<JsonRpcResponse> {
-  const guard = await resolveAutomationCallerRun(params, id);
-  if ("error" in guard) return guard.error;
-  const automationId = stringParam(params, "automation_id");
-  if (!automationId) return errorResponse(id, ERR_INVALID_PARAMS, "automation_id is required");
-  if (typeof params.enabled !== "boolean") {
-    return errorResponse(id, ERR_INVALID_PARAMS, "enabled (boolean) is required");
-  }
-  const jobGuard = await loadJobForRun(automationId, guard.run, id);
-  if ("error" in jobGuard) return jobGuard.error;
-  // Enabling/disabling is a state change the user relies on (silently
-  // disabling a loom they depend on - or re-arming one they deliberately
-  // turned off - is a modification), so it takes the same consent gate as
-  // update/delete. No-op toggles skip the ask.
-  if (jobGuard.job.enabled !== params.enabled) {
-    const runStore = await getRunStore();
-    const verb = params.enabled ? "enable" : "disable";
-    const consent = await requestUserConsent({
-      runStore,
-      runId: guard.run.id,
-      res,
-      id,
-      question: `Cora wants to ${verb} automation "${jobGuard.job.name}". Allow?`,
-      denyMessage: `The user declined to ${verb} "${jobGuard.job.name}". Do not retry; ask the user how they'd like to proceed.`,
-    });
-    if (!consent.approved) return consent.response;
-  }
-  try {
-    const { setEnabled } = await getScheduler();
-    const job = await setEnabled(automationId, params.enabled);
-    return successResponse(id, { updated: summarizeJob(job), approved: true });
-  } catch (err) {
-    return errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message);
-  }
-}
-
-async function handleAutomationPause(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-): Promise<JsonRpcResponse> {
-  const guard = await resolveAutomationCallerRun(params, id);
-  if ("error" in guard) return guard.error;
-  const automationId = stringParam(params, "automation_id");
-  if (!automationId) return errorResponse(id, ERR_INVALID_PARAMS, "automation_id is required");
-  const jobGuard = await loadJobForRun(automationId, guard.run, id);
-  if ("error" in jobGuard) return jobGuard.error;
-  try {
-    const { pauseJob } = await getScheduler();
-    const job = await pauseJob(automationId);
-    return successResponse(id, { updated: job ? summarizeJob(job) : null });
-  } catch (err) {
-    return errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message);
-  }
-}
-
-async function handleAutomationResume(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-): Promise<JsonRpcResponse> {
-  const guard = await resolveAutomationCallerRun(params, id);
-  if ("error" in guard) return guard.error;
-  const automationId = stringParam(params, "automation_id");
-  if (!automationId) return errorResponse(id, ERR_INVALID_PARAMS, "automation_id is required");
-  const jobGuard = await loadJobForRun(automationId, guard.run, id);
-  if ("error" in jobGuard) return jobGuard.error;
-  try {
-    const { resumeJob } = await getScheduler();
-    const job = await resumeJob(automationId);
-    return successResponse(id, { updated: job ? summarizeJob(job) : null });
-  } catch (err) {
-    return errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message);
-  }
-}
-
-async function handleAutomationStop(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-): Promise<JsonRpcResponse> {
-  const guard = await resolveAutomationCallerRun(params, id);
-  if ("error" in guard) return guard.error;
-  const automationId = stringParam(params, "automation_id");
-  if (!automationId) return errorResponse(id, ERR_INVALID_PARAMS, "automation_id is required");
-  const jobGuard = await loadJobForRun(automationId, guard.run, id);
-  if ("error" in jobGuard) return jobGuard.error;
-  try {
-    const { stopJob } = await getScheduler();
-    const job = await stopJob(automationId);
-    return successResponse(id, { updated: job ? summarizeJob(job) : null });
-  } catch (err) {
-    return errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message);
-  }
-}
-
-async function handleAutomationDelete(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-  res: ServerResponse,
-): Promise<JsonRpcResponse> {
-  const guard = await resolveAutomationCallerRun(params, id);
-  if ("error" in guard) return guard.error;
-  const { run } = guard;
-  const automationId = stringParam(params, "automation_id");
-  if (!automationId) return errorResponse(id, ERR_INVALID_PARAMS, "automation_id is required");
-  const jobGuard = await loadJobForRun(automationId, run, id);
-  if ("error" in jobGuard) return jobGuard.error;
-  const { job: existing } = jobGuard;
-
-  // Consent gate: deleting an existing loom is destructive and requires explicit
-  // user approval, enforced server-side so the model cannot bypass it.
-  const runStore = await getRunStore();
-  const consent = await requestUserConsent({
-    runStore,
-    runId: run.id,
-    res,
-    id,
-    question:
-      `Cora wants to permanently delete automation "${existing.name}" (${automationId}). ` +
-      "This cannot be undone. Allow?",
-    denyMessage:
-      `The user declined the deletion, so automation "${existing.name}" was NOT deleted. ` +
-      "Do not retry the delete; ask the user how they'd like to proceed.",
-  });
-  if (!consent.approved) return consent.response;
-
-  try {
-    const { deleteJob } = await getScheduler();
-    await deleteJob(automationId);
-    return successResponse(id, {
-      deleted: true,
-      id: automationId,
-      name: existing.name,
-      approved: true,
-      message: "The user approved the deletion; the automation was removed.",
-    });
-  } catch (err) {
-    return errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message);
-  }
-}
-
-// Cap on an AI-generated chat title. The architect is asked for a 3-6 word name;
+// Cap on an AI-generated chat title. The manager is asked for a 3-6 word name;
 // this is a hard backstop so a runaway title can't bloat the tab/header label.
 const NAME_CHAT_MAX_CHARS = 60;
 
-// Sanitize a proposed chat title from a *_name_chat tool call: strip newlines /
+// Sanitize a proposed chat title from a name_chat tool call: strip newlines /
 // control chars (they would break the single-line header and history rows) and
 // truncate on CODE POINTS - a naive .slice() can bisect a surrogate pair,
 // leaving a lone "�" in the UI. renameRun trims + rejects empty as a backstop.
-// Shared by handleAutomationNameChat and handleOrchestratorNameChat so both
-// name-chat surfaces sanitize identically.
 function sanitizeChatTitle(rawTitle: string): string {
   const cleaned = rawTitle.replace(/[\r\n\t]+/g, " ").replace(/\p{C}/gu, "").trim();
   const codePoints = Array.from(cleaned);
@@ -8682,48 +6677,7 @@ function sanitizeChatTitle(rawTitle: string): string {
     : cleaned;
 }
 
-// automation.name_chat stays Automation-mode only, unlike the automation
-// MANAGEMENT verbs above: it is the architect chat's half of the naming pair and
-// orchestrator.name_chat is the auto/execute half, so an ordinary chat renaming
-// itself must keep going through that one (it is also the only name_chat the
-// execute MCP roster exposes).
-async function handleAutomationNameChat(
-  params: Record<string, unknown>,
-  id: JsonRpcId,
-): Promise<JsonRpcResponse> {
-  const guard = await resolveAutomationCallerRun(params, id);
-  if ("error" in guard) return guard.error;
-  const { run } = guard;
-  if (run.chatMode !== "automation") {
-    return errorResponse(
-      id,
-      ERR_INVALID_PARAMS,
-      `automation.name_chat is only available for automation chats (this run's chatMode is "${run.chatMode ?? "unset"}"). Auto and Execute chats use orchestrator.name_chat.`,
-    );
-  }
-  const rawTitle = stringParam(params, "title");
-  if (!rawTitle) {
-    return errorResponse(id, ERR_INVALID_PARAMS, "title is required (a short 3-6 word chat name)");
-  }
-  const title = sanitizeChatTitle(rawTitle);
-  try {
-    const runStore = await getRunStore();
-    // renameRun emits a `run.renamed` event stamped with the run's workspaceId,
-    // so AssistChat's workspace-scoped orchestration-event subscription refreshes
-    // and the new title/short-id render live.
-    const updated = await runStore.renameRun({ runId: run.id, title });
-    return successResponse(id, { ok: true, run_id: updated.id, title: updated.title });
-  } catch (err) {
-    return errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message);
-  }
-}
-
-// orchestrator.name_chat - the Execute/Auto manager's counterpart to
-// automation.name_chat: give an ordinary chat an AI-authored title. Mirrors how
-// the other orchestrator.* handlers load the run (getRun + not-found guard) and
-// restricts to execute/auto chats: an automation chat must go through
-// automation.name_chat (which enforces its own mode), and talk/plan chats have
-// no orchestrator manager to call this.
+// orchestrator.name_chat - give a Cora chat an AI-authored title.
 async function handleOrchestratorNameChat(
   params: Record<string, unknown>,
   id: JsonRpcId,
@@ -8742,13 +6696,6 @@ async function handleOrchestratorNameChat(
       id,
       ERR_FORBIDDEN,
       "workspace and global memory are unavailable for an imported pull-request run",
-    );
-  }
-  if (effectiveChatMode(run.chatMode) !== "auto") {
-    return errorResponse(
-      id,
-      ERR_INVALID_PARAMS,
-      `orchestrator.name_chat is only available for auto chats (this run's chatMode is "${run.chatMode ?? "unset"}"). Automation chats use automation.name_chat.`,
     );
   }
   const title = sanitizeChatTitle(rawTitle);
@@ -8772,8 +6719,6 @@ async function handleOrchestratorPlanUpdate(
   const runStore = await getRunStore();
   const run = await runStore.getRun(runId);
   if (!run) return errorResponse(id, ERR_INVALID_PARAMS, `Run not found: ${runId}`);
-  const blocked = rejectIfAutomationRun(run, id, "codara_plan_update");
-  if (blocked) return blocked;
   try {
     const updated = await runStore.updateManagerPlan(run.id, params);
     const plan = updated.managerPlan;
@@ -8917,9 +6862,7 @@ async function handleOrchestratorWhiteboardQuality(
 // orchestrator.board_get / board_update, the Cora Board RPCs. The board
 // belongs to the RUN: both handlers resolve the calling run's own board, so a
 // run can never reach another chat's board (cross-run access is structurally
-// impossible, not just forbidden). Available in every chat mode - a Talk-mode
-// conversation about what to do next is exactly when reading and adding cards
-// is useful - so unlike the automation RPCs there is no mode gate here.
+// impossible, not just forbidden). Available in every chat mode.
 // board_get also triggers the one-time legacy workspace-board adoption (see
 // run-store.getRunBoard).
 async function handleOrchestratorBoardGet(

@@ -28,7 +28,6 @@ import {
   type PanePath,
 } from "./paneTree";
 import type {
-  AutomationsTab,
   ChatTab,
   DiffTab,
   DockableTabKind,
@@ -36,7 +35,6 @@ import type {
   PaneNode,
   PreviewTab,
   PreviewTabView,
-  RunsTab,
   Tab,
   TabGroup,
   TabGroupColor,
@@ -336,12 +334,9 @@ function normalizeTerminalTitles(tabs: Tab[]): Tab[] {
 }
 
 // Which tab inherits the active slot when the active tab at index `idx`
-// closes: the nearest neighbor to the left, then to the right — skipping
-// run-owned tabs (worker terminal grid / Runs canvas / run previews). Those
-// surfaces are entered only by an explicit click (see isRunOwnedTab in
-// types.ts); the raw left neighbor of a closed editor is often the run's
-// worker grid, and promoting it silently dropped the user into the multi-pane
-// worker terminals when they closed a file to get back to their chat.
+// closes: the nearest neighbor to the left, then to the right, before a
+// worker terminal. Workers are entered by a click; promoting one would drop
+// the user into them when they close the file beside it.
 function nearestFreeTabId(next: Tab[], idx: number): TabId | null {
   for (let i = Math.min(idx - 1, next.length - 1); i >= 0; i -= 1) {
     if (!isRunOwnedTab(next[i])) return next[i].id;
@@ -349,7 +344,7 @@ function nearestFreeTabId(next: Tab[], idx: number): TabId | null {
   for (let i = Math.max(idx, 0); i < next.length; i += 1) {
     if (!isRunOwnedTab(next[i])) return next[i].id;
   }
-  return null;
+  return next[0]?.id ?? null;
 }
 
 function createTerminalTab(cwd?: string, autorun?: string, title = "terminals"): TerminalTab {
@@ -656,9 +651,6 @@ function loadPersisted(workspaceId: string | null, scrollbackLineLimit: number, 
     // never replay output or resume an agent after a full app relaunch.
     // Workspace switches within this app run use the live in-memory layouts and
     // mounted PTYs instead of this cold-hydration path.
-    // Runs tabs are derived from the selected chat, not durable workspace
-    // layout. Keep persisted editor/terminal/preview tabs, then recreate the
-    // Runs tab only when App selects a chat.
     // Chat tabs are now derived from the run store by the App-level sync
     // effect (syncChatTabsToRuns), so they are stripped here and rebuilt for
     // every run NOT in closedChatRunIds once the runs load. We deliberately do
@@ -671,12 +663,11 @@ function loadPersisted(workspaceId: string | null, scrollbackLineLimit: number, 
       parsed.tabs
         .filter(
           (tab) =>
-            tab.kind !== "runs" &&
-            // Automations tabs are workspace-scoped derived surfaces (like
-            // Runs), not durable layout — they re-open on demand via the "+"
-            // picker rather than restoring from a persisted blob.
-            tab.kind !== "automations" &&
-            // Usage is likewise derived, and restoring it would kick off a
+            // Layouts saved by builds that had the Runs and Automations tabs
+            // may still carry one; no stack renders them.
+            (tab.kind as string) !== "runs" &&
+            (tab.kind as string) !== "automations" &&
+            // Usage is derived, and restoring it would kick off a
             // multi-second cold transcript scan during boot for a tab the
             // user may not be coming back to. It reopens on demand.
             tab.kind !== "usage" &&
@@ -712,7 +703,6 @@ function loadPersisted(workspaceId: string | null, scrollbackLineLimit: number, 
         if (view) tab.view = view;
         else delete tab.view;
       }
-      if (tab.kind === "runs" && (tab.title === "Runs" || tab.title === "Ops")) tab.title = "Runs";
     }
     parsed.tabs = trimTabsScrollback(parsed.tabs, scrollbackLineLimit);
     return parsed;
@@ -1770,17 +1760,8 @@ export interface UseTabsApi {
   // focus:false so a preview never yanks the user off their chat — the tab
   // still appears in the workspace tab strip to click into.
   newPreviewTab: (url: string, options?: { runId?: string | null; workspaceId?: string | null; focus?: boolean; partition?: string; group?: string }) => TabId;
-  // Open (or relabel) the runs tab bound to a chat. Each chat owns exactly
-  // one runs tab. `focus` selects it too — true for explicit navigation,
-  // false for the background "ensure the active chat has a tab" effect.
-  openRunsTab: (runId: string, title: string, focus: boolean) => TabId;
-  hideRunsTabs: () => void;
-  // Focus the workspace's single Automations tab if one already exists, else
-  // append a fresh one and focus it. Singleton-ish like the Runs tab — there
-  // is only ever one Automations surface per workspace.
-  openAutomationsTab: () => TabId;
   // Focus the single Usage tab if one is open, else append a fresh one and
-  // focus it. Singleton like Automations — the analytics it shows are
+  // focus it. A singleton: the analytics it shows are
   // machine-wide, so a second copy would show the same thing twice.
   openUsageTab: () => TabId;
   // Focus the workspace's single Home tab, else append one and focus it.
@@ -1806,8 +1787,6 @@ export interface UseTabsApi {
   openCommitDiffTab: (path: string, commitHash: string, options?: { pin?: boolean }) => TabId;
   // Focus the workspace's review tab, or open it.
   openReviewTab: () => TabId;
-  // Close the runs tab bound to a chat (used when the chat is deleted).
-  closeRunsTabFor: (runId: string) => void;
   closeWorkerTerminalTabFor: (runId: string) => void;
   // run.deleted cleanup for background workspaces: purge the dead run's owned
   // tabs from the frozen live-snapshot map and the inactive-layout mirror so
@@ -1819,14 +1798,13 @@ export interface UseTabsApi {
   // in whichever workspace holds the tab: a viewer saves its last scroll as it
   // unmounts, after a workspace switch has already swapped the tab list.
   setEditorView: (id: TabId, path: string, patch: EditorViewPatch) => void;
-  // The same for a diff, review, Automations or Usage tab (tabView.ts).
+  // The same for a diff, review or Usage tab (tabView.ts).
   setTabView: (id: TabId, scope: string, patch: Record<string, unknown>) => void;
   // Promote a preview commit-diff tab to persistent (double-click its pill).
   pinDiffTab: (id: TabId) => void;
   setEditorEntry: (oldPath: string, entry: FsEntry) => void;
   closeEditorByPath: (path: string) => void;
   setActiveEditorPath: (path: string) => void;
-  setActiveRunId: (runId: string | null) => void;
   setPreviewUrl: (id: TabId, url: string) => void;
   // Saves a browser tab's zoom or device view with its record for a restart.
   setPreviewView: (id: TabId, view: PreviewTabView) => void;
@@ -2040,7 +2018,7 @@ export function useTabs(
 
   // When the workspace switches, swap tabs to that workspace's live in-memory
   // snapshot first, then fall back to its persisted layout. Persistence strips
-  // derived Runs tabs; the live snapshot keeps them so switching away from a
+  // worker terminals; the live snapshot keeps them so switching away from a
   // workspace and back restores the exact workbench tab the user was on.
   //
   // initialTabsState parses localStorage exactly once (was three reads
@@ -3390,12 +3368,7 @@ export function useTabs(
         if (dropped) {
           setActiveId((active) => {
             if (active !== targetTabId) return active;
-            // Prefer a top-strip (non-run-owned) tab so closing a worker tab's
-            // last pane doesn't strand the active id on a hidden worker/runs tab.
-            const isRunOwned = (t: Tab) =>
-              (t.kind === "terminal" && t.scope?.kind === "workers") ||
-              t.kind === "runs";
-            const topStrip = next.filter((t) => !isRunOwned(t));
+            const topStrip = next.filter((t) => !isRunOwnedTab(t));
             return topStrip[topStrip.length - 1]?.id ?? next[next.length - 1]?.id ?? null;
           });
         }
@@ -4035,40 +4008,16 @@ export function useTabs(
       // empty-workspace state. The run stays on disk and reachable via the
       // chat-history popover; the closedChatRunIds marker added above keeps
       // syncChatTabsToRuns from resurrecting the tab on the next runs refresh.
-      //
-      // Browser tabs remain workspace surfaces when their originating chat
-      // closes. Only the chat's ephemeral Runs surface goes away with it.
-      const doomedIds = new Set<TabId>(
-        curr
-          .filter(
-            (t) =>
-              (t.kind === "runs" && t.runId === runId),
-          )
-          .map((t) => t.id),
-      );
-      const next = curr.filter((t) => t.id !== runId && !doomedIds.has(t.id));
-      for (const id of doomedIds) fireDispose(id);
-      // Reroute the active selection away from anything this close just made
-      // unreachable — the closed tabs themselves, or the run's remaining
-      // worker terminals (pill-less once the owning chat is gone). NEVER fall
-      // back onto a run-owned tab either; empty state beats a stranding.
-      // Scoped to THIS run's tabs: closing an unrelated chat while viewing
-      // another (still-open) run's worker must not yank the view.
-      const ownedByClosedRun = (t: Tab) =>
-        (t.kind === "terminal" && t.scope?.kind === "workers" && t.scope.runId === runId) ||
-        (t.kind === "runs" && t.runId === runId);
+      // Browser tabs and worker terminals stay: they are workspace surfaces.
+      const next = curr.filter((t) => t.id !== runId);
       setActiveId((active) => {
-        if (!active) return active;
-        const activeTab = next.find((t) => t.id === active);
-        const stranded = !activeTab || ownedByClosedRun(activeTab);
-        if (!stranded) return active;
+        if (!active || next.some((t) => t.id === active)) return active;
         const fallbackChat = next.find((t) => t.kind === "chat");
-        const fallbackFree = next.find((t) => !isRunOwnedTab(t));
-        return fallbackChat?.id ?? fallbackFree?.id ?? null;
+        return fallbackChat?.id ?? nearestFreeTabId(next, 0);
       });
       return next;
     });
-  }, [fireDispose]);
+  }, []);
 
   const renameChatTab = useCallback((id: TabId, title: string) => {
     const trimmed = title.trim();
@@ -4122,71 +4071,9 @@ export function useTabs(
     [],
   );
 
-  // Open (or relabel) the Runs tab for the selected chat. Runs tabs are
-  // chat-scoped and ephemeral in the workbench: switching chats removes the
-  // previous chat's Runs tab from the visible tab strip.
-  const openRunsTab = useCallback(
-    (runId: string, title: string, focus: boolean): TabId => {
-      const existingId = tabsRef.current.find(
-        (t): t is RunsTab => t.kind === "runs" && t.runId === runId,
-      )?.id;
-      const resultId = existingId ?? makeId("runs");
-      setTabs((curr) => {
-        const scoped = curr.filter((t) => t.kind !== "runs" || t.runId === runId);
-        const existing = scoped.find(
-          (t): t is RunsTab => t.kind === "runs" && t.runId === runId,
-        );
-        if (existing) {
-          if (existing.title === title && scoped.length === curr.length) {
-            if (focus) setActiveId(existing.id);
-            return curr;
-          }
-          const next = scoped.map((t) => (t.id === existing.id ? { ...t, title } : t));
-          setActiveId((active) =>
-            focus || !active || !next.some((tab) => tab.id === active) ? resultId : active,
-          );
-          return next;
-        }
-        const tab: RunsTab = { id: resultId, kind: "runs", title, runId };
-        const next = [...scoped, tab];
-        setActiveId((active) =>
-          focus || !active || !next.some((item) => item.id === active) ? resultId : active,
-        );
-        return next;
-      });
-      return resultId;
-    },
-    [],
-  );
-
-  // Open the workspace's single Automations tab. Like the Runs tab it is a
-  // singleton: focus the existing one if present, otherwise append a fresh
-  // tab. The existence check + setActiveId both run INSIDE the updater so a
-  // double-click on "+ New automations" never stacks two tabs (tabsRef can be
-  // stale in the same event as a preceding tab mutation).
-  const openAutomationsTab = useCallback((): TabId => {
-    const existingId = tabsRef.current.find(
-      (t): t is AutomationsTab => t.kind === "automations",
-    )?.id;
-    const resultId = existingId ?? makeId("automations");
-    setTabs((curr) => {
-      const existing = curr.find(
-        (t): t is AutomationsTab => t.kind === "automations",
-      );
-      if (existing) {
-        setActiveId(existing.id);
-        return curr;
-      }
-      const tab: AutomationsTab = { id: resultId, kind: "automations", title: "Automations" };
-      setActiveId(resultId);
-      return [...curr, tab];
-    });
-    return resultId;
-  }, []);
-
-  // Open the single Usage tab. Same singleton shape as openAutomationsTab,
-  // including the existence check inside the updater so a double click never
-  // stacks two.
+  // Open the single Usage tab. The existence check and setActiveId run inside
+  // the updater so a double click never stacks two (tabsRef can be stale in
+  // the same event as a preceding tab mutation).
   const openUsageTab = useCallback((): TabId => {
     const existingId = tabsRef.current.find((t): t is UsageTab => t.kind === "usage")?.id;
     const resultId = existingId ?? makeId("usage");
@@ -4243,7 +4130,7 @@ export function useTabs(
 
   // Open (or focus) a changed file's diff tab. Existence check + setActiveId
   // both run INSIDE the updater (same double-click race note as
-  // openAutomationsTab above).
+  // openUsageTab above).
   // The diff tab the chat's changed-file links share (diffTabOpen.ts). Set
   // inside the updater, from the state the open really landed on.
   const chatDiffTabRef = useRef<ChatDiffTab | null>(null);
@@ -4338,7 +4225,7 @@ export function useTabs(
     [],
   );
 
-  // The review tab is a singleton per workspace, like Automations: the
+  // The review tab is a singleton per workspace: the
   // existence check runs inside the updater so a double click opens one.
   const openReviewTab = useCallback((): TabId => {
     const existingId = tabsRef.current.find((t): t is DiffTab => t.kind === "diff" && t.review === true)?.id;
@@ -4549,59 +4436,6 @@ export function useTabs(
     }
   }, []);
 
-  const hideRunsTabs = useCallback(() => {
-    setTabs((curr) => {
-      const next = curr.filter((t) => t.kind !== "runs");
-      if (next.length === curr.length) return curr;
-      if (next.length === 0) {
-        // Reseed a bare terminal, NOT defaultTabs (chat + terminal): a chat tab
-        // here could resurrect one the user deliberately closed. (Reaching this
-        // branch requires a workspace holding only runs tabs, which is rare.)
-        const seed = createTerminalTab(defaultCwdRef.current);
-        setActiveId(seed.id);
-        return [seed];
-      }
-      setActiveId((active) => {
-        if (active && next.some((tab) => tab.id === active)) return active;
-        // Prefer a chat tab when the active runs tab goes away, rather than
-        // next[0] (often a terminal/preview) which would strand the user
-        // off-chat.
-        const chat = next.find((tab) => tab.kind === "chat");
-        return chat?.id ?? next[0]?.id ?? null;
-      });
-      return next;
-    });
-  }, []);
-
-  // Close the runs tab bound to `runId` (called when a chat is deleted). If
-  // it is the only tab, seed a bare terminal tab instead — the workbench never
-  // shows an empty global Runs placeholder, but we must NOT reseed a chat tab
-  // (defaultTabs) here, which would resurrect one the user closed.
-  const closeRunsTabFor = useCallback(
-    (runId: string) => {
-      setTabs((curr) => {
-        const idx = curr.findIndex(
-          (t) => t.kind === "runs" && t.runId === runId,
-        );
-        if (idx === -1) return curr;
-        const tabId = curr[idx].id;
-        if (curr.length <= 1) {
-          const seed = createTerminalTab(defaultCwdRef.current);
-          setActiveId(seed.id);
-          fireDispose(tabId);
-          return [seed];
-        }
-        const next = curr.filter((_, i) => i !== idx);
-        setActiveId((active) =>
-          active === tabId ? nearestFreeTabId(next, idx) : active,
-        );
-        fireDispose(tabId);
-        return next;
-      });
-    },
-    [fireDispose],
-  );
-
   const closeWorkerTerminalTabFor = useCallback((runId: string) => {
     setTabs((curr) => {
       const idx = curr.findIndex(
@@ -4631,8 +4465,7 @@ export function useTabs(
   const pruneDeletedRunTabsFromInactiveWorkspaces = useCallback((runId: string) => {
     const ownedByRun = (t: Tab) =>
       (t.kind === "chat" && t.id === runId) ||
-      (t.kind === "terminal" && t.scope?.kind === "workers" && t.scope.runId === runId) ||
-      (t.kind === "runs" && t.runId === runId);
+      (t.kind === "terminal" && t.scope?.kind === "workers" && t.scope.runId === runId);
     const prune = (
       layout: { tabs: Tab[]; activeId: TabId | null },
     ): { tabs: Tab[]; activeId: TabId | null } | null => {
@@ -4642,8 +4475,7 @@ export function useTabs(
       let nextActive = layout.activeId;
       if (nextActive && doomed.some((t) => t.id === nextActive)) {
         const fallbackChat = next.find((t) => t.kind === "chat");
-        const fallbackFree = next.find((t) => !isRunOwnedTab(t));
-        nextActive = fallbackChat?.id ?? fallbackFree?.id ?? null;
+        nextActive = fallbackChat?.id ?? nearestFreeTabId(next, 0);
       }
       return { tabs: next, activeId: nextActive };
     };
@@ -4772,7 +4604,7 @@ export function useTabs(
   const setTabView = useCallback(
     (id: TabId, scope: string, patch: Record<string, unknown>) =>
       updateTabView(id, (tab) => {
-        if (tab.kind !== "diff" && tab.kind !== "automations" && tab.kind !== "usage") return tab;
+        if (tab.kind !== "diff" && tab.kind !== "usage") return tab;
         const view = mergeTabView<ScopedTabView>(tab.view, scope, patch);
         return view === tab.view ? tab : ({ ...tab, view } as Tab);
       }),
@@ -4877,16 +4709,6 @@ export function useTabs(
     }
   }, [closeTab]);
 
-  // Compatibility helper for older callers: null hides Runs entirely; an id
-  // shows the one chat-scoped Runs tab.
-  const setActiveRunId = useCallback((runId: string | null) => {
-    if (!runId) {
-      hideRunsTabs();
-      return;
-    }
-    openRunsTab(runId, "Runs", false);
-  }, [hideRunsTabs, openRunsTab]);
-
   const activeTab = tabs.find((t) => t.id === activeId) ?? null;
 
   // Memoize the public API object so its identity is STABLE across renders
@@ -4981,9 +4803,6 @@ export function useTabs(
       closeChatTabForRun,
       renameChatTab,
       newPreviewTab,
-      openRunsTab,
-      hideRunsTabs,
-      openAutomationsTab,
       openUsageTab,
       openHomeTab,
       openWorkspaceTab,
@@ -4992,7 +4811,6 @@ export function useTabs(
       openDiffTab,
       openCommitDiffTab,
       openReviewTab,
-      closeRunsTabFor,
       closeWorkerTerminalTabFor,
       pruneDeletedRunTabsFromInactiveWorkspaces,
       openEditorTab,
@@ -5003,7 +4821,6 @@ export function useTabs(
       setEditorEntry,
       closeEditorByPath,
       setActiveEditorPath,
-      setActiveRunId,
       setPreviewUrl,
       setPreviewView,
       closePreviewTab,

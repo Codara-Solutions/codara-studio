@@ -20,7 +20,6 @@ export const DOCKABLE_KINDS: ReadonlySet<string> = new Set([
   "workspace",
   "whiteboard",
   "usage",
-  "automations",
 ]);
 
 export interface DockRef {
@@ -68,11 +67,8 @@ export function buildDockIndex(tabs: Tab[]): ReadonlyMap<TabId, DockRef> {
   return index;
 }
 
-// Run-owned tabs (worker terminals and run canvases) live
-// in the chat panel's inner strip and are excluded: docking one would strand it
-// with no pill to undock from once its owning chat closes.
 export function canDockTab(tab: Tab): boolean {
-  return DOCKABLE_KINDS.has(tab.kind) && !isRunOwnedTab(tab);
+  return DOCKABLE_KINDS.has(tab.kind);
 }
 
 // Where "Open in split" should put a tab.

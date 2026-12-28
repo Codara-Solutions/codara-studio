@@ -48,6 +48,8 @@ export function sanitizeEntry(raw: unknown): NotificationCenterEntry | null {
   if (typeof e.id !== "string" || !e.id) return null;
   if (typeof e.kind !== "string" || !e.kind) return null;
   if (!e.target || typeof e.target !== "object" || typeof e.target.type !== "string") return null;
+  // Rows older builds recorded for automations lead nowhere now.
+  if ((e.target.type as string) === "automation") return null;
   if (typeof e.createdAt !== "string" || !Number.isFinite(Date.parse(e.createdAt))) return null;
   const entry: NotificationCenterEntry = {
     ...(e as NotificationCenterEntry),
@@ -122,11 +124,9 @@ export function sanitizeMutes(raw: unknown, now: number): NotificationMute[] {
   return out;
 }
 
-// The rows one source keeps folding into. A loom "Notify" step is the user's
-// own message, so only identical messages fold.
+// The rows one source keeps folding into.
 function collapseKey(entry: NotifyEvent): string {
   if (entry.approval || entry.kind === "worktree.setup-approval" || entry.kind === "session.relay") return entry.id;
-  if (entry.kind === "automation.step") return JSON.stringify([entry.sourceKey, entry.title, entry.body]);
   // A reused pane must not carry a previous conversation's messages into
   // the latest row. Keep individual plugin diagnostics inspectable too.
   if (entry.target.type === "terminal") {
@@ -351,21 +351,6 @@ export function endSource(list: NotificationCenterEntry[], sourceKey: string): b
   return changed;
 }
 
-// An automation stopped: every question one of its iterations asked can no
-// longer be answered. Iteration questions carry their run's source key, so
-// only the target's job id ties them to the loop.
-export function settleJob(list: NotificationCenterEntry[], jobId: string): boolean {
-  let changed = false;
-  for (const entry of list) {
-    if (entry.target.type !== "automation" || entry.target.jobId !== jobId) continue;
-    if (!isOpenQuestion(entry)) continue;
-    entry.settled = true;
-    entry.read = true;
-    changed = true;
-  }
-  return changed;
-}
-
 // Questions whose pane, run or workspace the renderer can no longer find.
 export function settleIds(list: NotificationCenterEntry[], ids: readonly string[]): boolean {
   const wanted = new Set(ids);
@@ -414,7 +399,7 @@ export function markViewed(list: NotificationCenterEntry[], view: NotificationVi
   let changed = false;
   for (const entry of list) {
     if (entry.read) continue;
-    if (!isTargetViewed(entry.target, view, entry.kind)) continue;
+    if (!isTargetViewed(entry.target, view)) continue;
     entry.read = true;
     changed = true;
   }

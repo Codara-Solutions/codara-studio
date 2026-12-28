@@ -33,7 +33,7 @@ const HELP = `cora: a coding agent in your terminal
   cora logout <claude|chatgpt>       remove a Cora sign-in
   cora models [search]               list the models you can use
   cora studio <command>              drive a running Codara Studio (cora studio help)
-  cora tool|task|inbox|inspect|server|workflow  Studio's tools, also under cora studio
+  cora tool|task|inbox|inspect|server  Studio's tools, also under cora studio
 
 Options
   --model NAME        sonnet, opus, terra, sol (newest you can use), or any provider/id

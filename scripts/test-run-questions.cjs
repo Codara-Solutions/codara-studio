@@ -12,24 +12,13 @@ const ROOT = path.resolve(__dirname, "..");
 const SHARED = path.join(ROOT, "src", "shared", "run-questions.ts");
 const POLICY = path.join(ROOT, "src", "main", "orchestration", "run-question-policy.ts");
 const TIMELINE = path.join(ROOT, "src", "renderer", "src", "components", "chat", "timeline.ts");
-const WORKER_INVENTORY = path.join(
-  ROOT,
-  "src",
-  "renderer",
-  "src",
-  "components",
-  "automations",
-  "useAutomationWorkers.ts",
-);
-
 async function loadContract() {
   const out = await esbuild.build({
     stdin: {
       contents:
         `export * from ${JSON.stringify(SHARED)};\n` +
         `export * from ${JSON.stringify(POLICY)};\n` +
-        `export { buildChatTimeline } from ${JSON.stringify(TIMELINE)};\n` +
-        `export { toLingeringAutomationWorker } from ${JSON.stringify(WORKER_INVENTORY)};`,
+        `export { buildChatTimeline } from ${JSON.stringify(TIMELINE)};`,
       resolveDir: ROOT,
       loader: "ts",
     },
@@ -132,27 +121,6 @@ async function main() {
     assert.equal(Q.normalizeQuestionOptionsForMessage(message, options).length, 3);
   });
 
-  test("answer draft scope changes on run, question, and external resolution", () => {
-    const current = Q.runQuestionDraftScopeKey("run-1", "q1");
-    assert.notEqual(Q.runQuestionDraftScopeKey("run-2", "q1"), current);
-    assert.notEqual(Q.runQuestionDraftScopeKey("run-1", "q2"), current);
-    assert.notEqual(Q.runQuestionDraftScopeKey("run-1", undefined), current);
-  });
-
-  test("lingering terminal workers cannot retain a resolved actionable question", () => {
-    const lingering = Q.toLingeringAutomationWorker({
-      attemptId: "attempt-owner",
-      status: "succeeded",
-      blocked: true,
-      question: "Which target?",
-      questionMessageId: "question-owner",
-    });
-    assert.equal(lingering.status, "succeeded");
-    assert.equal(lingering.blocked, false);
-    assert.equal(lingering.question, undefined);
-    assert.equal(lingering.questionMessageId, undefined);
-  });
-
   test("linked answer closes only its own question; notes close none", () => {
     const q1 = question("q1", 1);
     const q2 = question("q2", 2);
@@ -242,7 +210,7 @@ async function main() {
     assert.deepEqual(Q.unresolvedRunQuestions(notInferred).map((m) => m.id), ["q1", "q2"]);
   });
 
-  test("legacy records dedupe before inference and direct Loom notes migrate narrowly", () => {
+  test("legacy records dedupe before inference", () => {
     const duplicateOne = { ...answer("a1", undefined, "Yes", 2) };
     const duplicateTwo = { ...answer("a2", undefined, "Yes", 3) };
     delete duplicateOne.answersMessageId;
@@ -254,36 +222,6 @@ async function main() {
     ]);
     assert.deepEqual(normalized.map((m) => m.id), ["q1", "a1"]);
     assert.equal(normalized[1].answersMessageId, "q1");
-
-    const loomMessages = Q.normalizeHumanRunQuestionMessages([
-      question("lq1", 4, { message: "Which target?", loomNodeId: "A" }),
-      note("ln1", "Allow", 5),
-      question("lq2", 6, { message: "Which target?", loomNodeId: "B" }),
-      note("ln2", "Allow", 7),
-    ], { migrateLegacyDirectLoomNotes: true });
-    assert.deepEqual(
-      loomMessages
-        .filter((m) => m.author === "user")
-        .map((m) => [m.id, m.kind, m.answersMessageId, m.message]),
-      [
-        ["ln1", "answer", "lq1", "Allow"],
-        ["ln2", "answer", "lq2", "Allow"],
-      ],
-    );
-
-    const ambiguousLoom = Q.normalizeHumanRunQuestionMessages([
-      question("lq1", 4, { loomNodeId: "A" }),
-      question("lq2", 5, { loomNodeId: "B" }),
-      note("ln1", "Use config.ts", 6),
-    ], { migrateLegacyDirectLoomNotes: true });
-    assert.equal(ambiguousLoom[2].kind, "note");
-    assert.equal(ambiguousLoom[2].answersMessageId, undefined);
-
-    const currentLoom = Q.normalizeHumanRunQuestionMessages([
-      question("nq1", 8, { loomNodeId: "A", clientMessageId: "loom-question-run-1-A-att-1" }),
-      note("nn1", "Unrelated note", 9),
-    ], { migrateLegacyDirectLoomNotes: true });
-    assert.equal(currentLoom[1].kind, "note");
 
     const consentLike = Q.normalizeHumanRunQuestionMessages([
       question("cq1", 10, { questionContext: { category: "destructive_irreversible", reason: "approval", source: "consent_gate" } }),
@@ -545,16 +483,6 @@ async function main() {
     assert.equal(wrongOwner.status, "blocked");
     assert.equal(Q.releaseRunQuestionBlocker(wrongOwner, "q1", at(3)), true);
     assert.equal(wrongOwner.status, "running");
-  });
-
-  test("direct Loom report blocker stays blocked for the loop answer seam", () => {
-    const state = run([question("q1", 1)], {
-      executionMode: "direct",
-      automationId: "loom-1",
-    });
-    const applied = Q.applyRunQuestionAnswer(state, answer("a1", "q1", "continue", 2), at(2));
-    assert.equal(applied.blocker, undefined);
-    assert.equal(state.status, "blocked");
   });
 
   test("legacy managed blocker restores and requests manager scheduling", () => {

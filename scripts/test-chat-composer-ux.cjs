@@ -34,9 +34,4 @@ assert.match(
 assert.match(composer, /className="ce-round is-stop"/, "the shortcut presses this button");
 assert.doesNotMatch(app, /new CustomEvent\("spark:stop-chat"\)/);
 
-// ── OpenRouter cost in the session inspector ───────────────────────────────
-const inspector = read("src/renderer/src/components/SessionInspector.tsx");
-assert.match(inspector, /isOpenRouterModelId\(call\.model\)/);
-assert.match(inspector, /OpenRouter USD/);
-
 console.log("chat composer ux: ok");

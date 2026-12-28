@@ -4,7 +4,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import registerStudioAccounts from "./studio-accounts";
 import { activeMcpBridgeConfig, registerMcpBridge } from "./mcp-bridge";
 
-// Manager, worker and policy extensions belong to the automation runtime.
+// Manager, worker and policy extensions belong to the Cora runtime.
 export default function studioTools(pi: ExtensionAPI): void {
   const home = process.env.SPARK_HOME_DIR;
   if (!home || process.env.CODARA_PI_PROJECT_POLICY === "untrusted-pull-request") return;

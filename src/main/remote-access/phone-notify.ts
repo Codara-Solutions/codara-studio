@@ -1,6 +1,6 @@
 // Phone notification plumbing that needs nothing from the rest of the main
 // process: the per-device registration store and the Expo push transport.
-// The event-condition mirroring (which run/automation transitions notify)
+// The event-condition mirroring (which run transitions notify)
 // lives in production.ts next to the other main-process wiring.
 
 import { promises as fs } from "node:fs";
@@ -31,11 +31,11 @@ function validHistoryEntry(value: unknown): value is RemotePhoneNotification {
   if (!value || typeof value !== "object") return false;
   const entry = value as Record<string, unknown>;
   return (
-    ["blocked", "completed", "failed", "automation", "github"].includes(entry.kind as string) &&
+    ["blocked", "completed", "failed", "github"].includes(entry.kind as string) &&
     ["id", "computerId", "title", "body", "workspaceId", "createdAt"].every(
       (key) => typeof entry[key] === "string",
     ) &&
-    ["workspaceName", "runId", "automationId", "terminalPaneId"].every(
+    ["workspaceName", "runId", "terminalPaneId"].every(
       (key) => entry[key] === undefined || typeof entry[key] === "string",
     ) &&
     (entry.sourceView === undefined || entry.sourceView === "queue" || entry.sourceView === "history") &&
@@ -49,7 +49,6 @@ export function phoneNotificationKindAllowed(
 ): boolean {
   if (kind === "github") return prefs.github === true;
   if (kind === "blocked") return prefs.needsAnswer;
-  if (kind === "automation") return prefs.automations;
   return prefs.completed;
 }
 
@@ -193,7 +192,7 @@ export interface ExpoPushOutcome {
 // Every notification transiting Expo/APNs leaves the E2E-encrypted channel
 // every other byte of Remote Access uses, so the push payload carries only
 // generic per-kind copy and delivery/routing metadata, never run question
-// text, automation names, or workspace names. Live events and authenticated
+// text or workspace names. Live events and authenticated
 // history reads keep the full text inside that encrypted channel.
 const EXPO_GENERIC_COPY: Record<
   RemotePhoneNotificationKind,
@@ -203,7 +202,6 @@ const EXPO_GENERIC_COPY: Record<
   completed: { title: "Run complete", body: "A run finished." },
   failed: { title: "Run failed", body: "A run failed." },
   github: { title: "GitHub activity", body: "There is new activity in a watched repository." },
-  automation: { title: "Automation update", body: "An automation finished or stopped." },
 };
 
 /**
@@ -224,7 +222,6 @@ export async function sendExpoPushMessages(
     blocked: { title: "Terminal needs you", body: "A terminal agent is waiting for input." },
     completed: { title: "Terminal finished", body: "A terminal agent finished its turn." },
     failed: { title: "Terminal stopped", body: "A terminal agent needs attention." },
-    automation: EXPO_GENERIC_COPY.automation,
     github: EXPO_GENERIC_COPY.github,
   };
   const copy = notification.terminalPaneId ? terminalCopy[notification.kind] : EXPO_GENERIC_COPY[notification.kind];
@@ -242,7 +239,6 @@ export async function sendExpoPushMessages(
       ...(notification.sourceView ? { sourceView: notification.sourceView } : {}),
       ...(notification.terminalPaneId ? { terminalPaneId: notification.terminalPaneId } : {}),
       ...(notification.runId ? { runId: notification.runId } : {}),
-      ...(notification.automationId ? { automationId: notification.automationId } : {}),
     },
   }));
   try {

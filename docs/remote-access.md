@@ -2,7 +2,7 @@
 
 Remote access lets the Codara phone app watch and drive this computer: follow
 Cora runs and answer their questions, edit boards, browse files and git,
-manage automations, open terminals, and get notifications, on your wifi or
+open terminals, and get notifications, on your wifi or
 from anywhere. It is off until you turn it on. This page starts with how to
 use it and what a paired phone is allowed to do, then describes the security
 design for anyone reviewing or changing it. The code is in
@@ -40,7 +40,6 @@ A paired phone can:
 - read agents open in Chat (not in Terminal), send them
   messages, stop a turn and answer their approvals and questions. The computer
   side of this is ready; the phone app must add screens for it;
-- run, pause, resume and toggle automations, and use their worker terminals;
 - open, attach to and type into terminals (up to eight per device): a shell,
   or Claude Code, Codex, Grok, Pi, Oh My Pi or Antigravity (as the phone app
   offers them), new or resuming a past session of that workspace. Studio

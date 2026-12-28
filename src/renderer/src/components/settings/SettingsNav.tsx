@@ -119,12 +119,6 @@ function NavIcon({ tab }: { tab: SettingsTab }) {
           <line x1="8" y1="14" x2="16" y2="14" />
         </svg>
       );
-    case "runs":
-      return (
-        <svg {...common}>
-          <path d="M3 12h4l2.5-6 4 13 2.5-7H21" />
-        </svg>
-      );
     case "privacy":
       return (
         <svg {...common}>

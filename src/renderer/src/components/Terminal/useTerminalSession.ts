@@ -579,10 +579,8 @@ interface Options {
   readOnly?: boolean;
   // Input-only mirror: forward NO keystrokes (like readOnly) but DO send
   // pty.resize so the underlying PTY tracks this xterm's cols/rows. Used
-  // when this pane OWNS the PTY's dimensions — either the sole view (no
-  // canonical sibling pane exists) or the CANONICAL pane of a watch-only
-  // surface (the automation Workers grid; its LiveBoard mirrors are readOnly
-  // and never resize) — so resizing is safe. The alternative is the PTY
+  // when this pane OWNS the PTY's dimensions as its sole view (no canonical
+  // sibling pane exists), so resizing is safe. The alternative is the PTY
   // staying at its tiny default size while the user's xterm fills the panel,
   // leaving most of the visible area unpainted. Everything else stays
   // canonical: raw-tail replay, snapshot capture, and runtime-state reports
@@ -595,8 +593,7 @@ interface Options {
   initialExternalCols?: number;
   initialExternalRows?: number;
   // Raw-tail reattach mode. Opt-in, default off — used by the hosts that attach
-  // an xterm onto a live Ink TUI (Claude/Codex): the automation Workers panes.
-  // Such a TUI
+  // an xterm onto a live Ink TUI (Claude/Codex). Such a TUI
   // repaints with cursor-relative sequences assuming its own prior frame is on
   // screen. In this mode every re-attach is made to behave exactly like the
   // known-good FIRST attach: on unmount we call pty.detach (not pty.pause) so

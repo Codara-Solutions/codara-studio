@@ -18,7 +18,7 @@ import {
 } from "@shared/run-questions";
 import { plannedWorkerModel, type WorkerModelOptions } from "@shared/worker-model-roster";
 import { logicalWorkers, type LogicalWorker } from "../../lib/worker-identity";
-import { WORKER_ATTEMPT_CAP, workerModelLabel } from "../runs/run-format";
+import { workerModelLabel } from "../../lib/worker-model-label";
 
 // Timeline model for the chat conversation. A chat is a RunState: its
 // humanMessages are the back-and-forth, and its sparkCalls, worker attempts,
@@ -89,6 +89,9 @@ export interface ChatPendingAttempt {
   number: number;
 }
 
+// Mirrors run-store's MAX_WORKER_ATTEMPTS, which enforces the cap.
+const WORKER_ATTEMPT_CAP = 3;
+
 // The denominator every "attempt N of M" in the chat uses. Mirrors the run
 // inspector: the main-process retry cap, widened if a lineage somehow ran past
 // it, so the chat and the graph can never print different maximums.
@@ -119,20 +122,13 @@ function isDeadAttempt(attempt: WorkerAttempt): boolean {
   );
 }
 
-// Automation and direct chats pin their models; managed workers follow the
-// enabled roster. Queued labels use the same selection as the launcher.
-export function isAutomationRun(run: RunState): boolean {
-  return run.executionMode === "direct" && Boolean(run.automationId);
-}
-
 /**
  * A direct chat: one Pi worker does each turn and no manager runs. It reads
  * as a plain chat (DESIGN.md, "Direct chats"): no step cards, no rail, its
- * worker never listed beside Cora. A Loom or a workflow is direct too, but
- * keeps them.
+ * worker never listed beside Cora.
  */
 export function isDirectChatRun(run: RunState): boolean {
-  return run.executionMode === "direct" && !run.automationId && !run.workflow;
+  return run.executionMode === "direct";
 }
 
 /** A step drawn as a direct turn: a direct pass with at most its one worker
@@ -156,15 +152,13 @@ export function directTurnSearchText(workers: readonly Pick<ChatWorker, "model" 
  * A step that is one pass of a direct chat, drawn as Cora's own turn and
  * never listed as an agent. Decided per step, so a chat the manager took over
  * keeps its earlier turns: one task that is a pass's node (the run store's
- * test) on a run with no automation or workflow, and not a corrective rework,
- * which copies the node but is the manager's step. A direct chat's pass whose
+ * test), and not a corrective rework, which copies the node but is the manager's step. A direct chat's pass whose
  * worker is not created yet is one too.
  */
 export function isDirectPassStep(
-  run: Pick<RunState, "automationId" | "workflow" | "executionMode">,
+  run: Pick<RunState, "executionMode">,
   stepTasks: readonly Pick<WorkerTask, "loomNodeId" | "followUpOfTaskId">[],
 ): boolean {
-  if (run.automationId || run.workflow) return false;
   if (stepTasks.length === 0) return run.executionMode === "direct";
   return stepTasks.length === 1 && Boolean(stepTasks[0].loomNodeId) && !stepTasks[0].followUpOfTaskId;
 }
@@ -172,15 +166,6 @@ export function isDirectPassStep(
 /** The workers the chat's agents rail lists: never a direct pass's. */
 export function railWorkers(run: RunState): ChatWorker[] {
   return listChatWorkers(run, { skipDirectPasses: true });
-}
-
-/**
- * Whether a queued message offers Send now. A Loom or a workflow takes its
- * messages through its own driver, so Send now could only fail there; a
- * managed chat and a direct chat (which stops its worker) both serve it.
- */
-export function offersSendNow(run: Pick<RunState, "executionMode" | "automationId" | "workflow">): boolean {
-  return !(run.executionMode === "direct" && (Boolean(run.automationId) || Boolean(run.workflow)));
 }
 
 // A queued task has no attempt metadata yet, so derive its launch target.
@@ -595,8 +580,7 @@ export function buildChatTimeline(run: RunState): ChatTimelineItem[] {
   // spawned wave is visible in full instead of appearing one worker at a time
   // as each attempt happens to start.
   const modelOptions: WorkerModelOptions = {
-    isAutomationRun: isAutomationRun(run),
-    isDirectRun: run.executionMode === "direct" && !run.automationId,
+    isDirectRun: run.executionMode === "direct",
   };
   const workers = logicalWorkers(run);
   for (const worker of workers) {
@@ -711,8 +695,7 @@ function chatWorker(worker: LogicalWorker, modelOptions: WorkerModelOptions): Ch
 /** Every worker of the chat in step-card order: what the worker view's arrows step through. */
 export function listChatWorkers(run: RunState, options?: { skipDirectPasses?: boolean }): ChatWorker[] {
   const modelOptions: WorkerModelOptions = {
-    isAutomationRun: isAutomationRun(run),
-    isDirectRun: run.executionMode === "direct" && !run.automationId,
+    isDirectRun: run.executionMode === "direct",
   };
   const workers = logicalWorkers(run);
   return [...run.steps]
@@ -1094,8 +1077,7 @@ export function summarizeWorkerWait(
   taskIds: string[],
 ): WorkerWaitSummary | null {
   const modelOptions: WorkerModelOptions = {
-    isAutomationRun: isAutomationRun(run),
-    isDirectRun: run.executionMode === "direct" && !run.automationId,
+    isDirectRun: run.executionMode === "direct",
   };
   const workers = logicalWorkers(run);
   const byTaskId = new Map<string, LogicalWorker>();
@@ -1511,8 +1493,7 @@ export function deriveComposerWorkerActivity(
 ): ComposerWorkerActivity | null {
   if (!run) return null;
   const modelOptions: WorkerModelOptions = {
-    isAutomationRun: isAutomationRun(run),
-    isDirectRun: run.executionMode === "direct" && !run.automationId,
+    isDirectRun: run.executionMode === "direct",
   };
   const runPaused = run.status === "paused" || run.status === "blocked";
 
@@ -1657,7 +1638,7 @@ export function toneWantsAttention(
 // chat next to an older parked one would resolve to `done` on the createdAt
 // tiebreak and swallow the parked run's dot entirely.
 //
-// Caller owns which runs are eligible (App filters out automation passes that
+// Caller owns which runs are eligible (App filters out direct runs that
 // are not blocked); this owns what the surviving set means.
 export function workspaceRailTone(runs: RunState[]): ChatStatusTone | null {
   const wanting = runs.filter((run) => toneWantsAttention(describeRunStatus(run).tone));
@@ -1677,78 +1658,6 @@ export function compareRunsByAttention(a: RunState, b: RunState): number {
   const aCreated = Date.parse(a.createdAt ?? "");
   const bCreated = Date.parse(b.createdAt ?? "");
   return (Number.isFinite(bCreated) ? bCreated : 0) - (Number.isFinite(aCreated) ? aCreated : 0);
-}
-
-// Summary of attention states that changed while the user was away. Every
-// bucket retains its originating runs so navigation can prune only the run the
-// user reached while preserving unrelated entries.
-export interface AwayDigest {
-  total: number;
-  needsYou: RunState[];
-  doneUnseen: RunState[];
-  working: RunState[];
-}
-
-export type AwayAttentionState = "blocked" | "done-unseen" | "live" | null;
-export type AwayDigestBaseline = Record<string, AwayAttentionState>;
-
-function awayAttentionState(run: RunState): AwayAttentionState {
-  const tone = describeRunStatus(run).tone;
-  return tone === "blocked" || tone === "done-unseen" || tone === "live"
-    ? tone
-    : null;
-}
-
-export function captureAwayDigestBaseline(runs: RunState[]): AwayDigestBaseline {
-  return Object.fromEntries(runs.map((run) => [run.id, awayAttentionState(run)]));
-}
-
-export function buildAwayDigest(
-  runs: RunState[],
-  baseline: AwayDigestBaseline,
-  visibleRunId: string | null,
-): AwayDigest {
-  const needsYou: RunState[] = [];
-  const doneUnseen: RunState[] = [];
-  const working: RunState[] = [];
-  for (const run of runs) {
-    if (run.id === visibleRunId) continue;
-    const state = awayAttentionState(run);
-    if (state === null || baseline[run.id] === state) continue;
-    if (state === "blocked") needsYou.push(run);
-    else if (state === "done-unseen") doneUnseen.push(run);
-    else working.push(run);
-  }
-  return {
-    total: needsYou.length + doneUnseen.length,
-    needsYou,
-    doneUnseen,
-    working,
-  };
-}
-
-export function pruneAwayDigest(digest: AwayDigest, runId: string): AwayDigest | null {
-  const needsYou = digest.needsYou.filter((run) => run.id !== runId);
-  const doneUnseen = digest.doneUnseen.filter((run) => run.id !== runId);
-  const working = digest.working.filter((run) => run.id !== runId);
-  const total = needsYou.length + doneUnseen.length;
-  return total > 0 ? { total, needsYou, doneUnseen, working } : null;
-}
-
-export function stepStatusColor(status: StepStatus): string {
-  if (status === "running" || status === "planning" || status === "reviewing") {
-    return "var(--accent)";
-  }
-  if (status === "complete") return "var(--ok)";
-  // A force-landed-without-verification step is terminal but flagged — it
-  // reads as caution, not a clean complete. Mirrors run-format.ts so the same
-  // step shows the same hue in the node graph and the chat timeline, and is
-  // matched here as its own terminal beat (parallel to `complete`) so it never
-  // falls through into the running/accent branch or the muted default.
-  if (status === "completed_unverified") return "var(--warn)";
-  if (status === "failed" || status === "blocked") return "var(--danger)";
-  if (status === "skipped") return "var(--muted)";
-  return "var(--muted-2)";
 }
 
 export function workerStatusColor(status: WorkerTaskStatus): string {

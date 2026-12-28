@@ -3,12 +3,8 @@
 //   node scripts/test-fs-sandbox.cjs
 //
 // Guards the two properties that matter:
-//   * Run artifacts under <codaraHome>/runs ARE readable. The automations live
-//     feed (LiveRunHero / LiveBoard / WorkersView) and the Runs inspector tail
-//     worker stdout/raw logs and prompts through fs:readTextTail / fs:readText;
-//     when the allowlist misses the runs root, every read throws, the renderer
-//     swallows the error, and the worker pane shows "Worker starting..."
-//     forever (the bug this test pins down).
+//   * Run artifacts under <codaraHome>/runs ARE readable: worker logs, prompts
+//     and reports open through fs:readText.
 //   * The sensitive Codara-home entries STAY unreadable: the home root itself,
 //     pi-agent auth tokens, and the remote-access key material in remote/.
 //     Allowing runs/ must never widen into those.

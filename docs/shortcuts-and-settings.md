@@ -33,7 +33,6 @@ never trigger Codara's shortcuts.
 | Open settings | Mod+, | `settings.open` |
 | Open Capability Center (tools, skills, memory) | (unbound) | `capabilities.open` |
 | Clean up worktrees | (unbound) | `worktrees.cleanup` |
-| Show run details | Mod+Shift+I | `session.openInspector` |
 
 ### Navigation
 
@@ -46,7 +45,6 @@ never trigger Codara's shortcuts.
 | Switch to workspace 1 to 9 (by position in the rail) | Ctrl+Shift+1 ... Ctrl+Shift+9 on macOS, Alt+Shift+1 ... Alt+Shift+9 on Windows and Linux | `workspace.selectByIndex` |
 | Back to the previous workspace | Cmd+Option+Left on macOS, Alt+[ on Windows and Linux | `workspace.back` |
 | Forward to the next workspace | Cmd+Option+Right on macOS, Alt+] on Windows and Linux | `workspace.forward` |
-| Open Automations | Mod+Shift+A | `automations.open` |
 | Open Usage | Mod+Shift+U | `usage.open` |
 | Open Home | Mod+Shift+O | `home.open` |
 | Review changes | (unbound) | `review.open` |
@@ -354,7 +352,6 @@ The pages:
 | Machines | Whether agents on SSH machines run in tmux there so they keep working when Codara quits or the connection drops, and whether a new machine's key is confirmed first (**Keep agents running on SSH machines**, on by default, needs tmux 2.1 or newer on the machine; an agent typed by hand into a remote shell is not covered). Then this computer and every SSH host with status, CPU, memory, free disk, load, installed CLIs and running agents: Connect, Disconnect, **Add a machine**, Show an agent's pane, Stop an agent no pane shows, and **Trust the new key** when a machine's key changed. With the setting on, the Add pane menu's **Where** row starts a pane on another connected machine. |
 | Remote access | Turn phone access on, pair a device, and revoke paired devices (see [remote-access.md](./remote-access.md)). |
 | Keybindings | Rebind or unbind every command above. |
-| Runs | Every Cora run: browse, keep, delete. |
 | About | Version and links (a development build shows the nearest release tag plus the commits since it), and Diagnostics: the freezes and crashes recorded on this computer, and **Export diagnostics**. |
 
 **Open links in** chooses the browser for Markdown previews, GitHub panels,
@@ -427,10 +424,9 @@ on it picks the mode. The same choice is in Settings, General, **Sleep**
 
 - **While agents work** (the default) keeps the computer awake while
   something works: a Claude Code, Codex, Grok or Pi pane in the middle of a
-  turn, a Cora chat with a turn or a worker running, an automation or
-  workflow, or a worker. A terminal agent that has printed nothing for 30
-  minutes stops counting. Once the last one finishes, the computer can sleep
-  again.
+  turn, or a Cora chat with a turn or a worker running. A terminal agent that
+  has printed nothing for 30 minutes stops counting. Once the last one
+  finishes, the computer can sleep again.
 - **Always** keeps it awake whenever Codara is open.
 - **Off** leaves sleep to your system settings.
 
@@ -859,15 +855,15 @@ names the level.
 The bell in the title bar keeps every alert, including the ones you did not
 see because you were watching, Do Not Disturb was on, or the source was
 muted. Its badge counts the questions you have not seen yet that are still
-waiting on you (a Cora run, a terminal agent or an automation that needs you),
+waiting on you (a Cora run or a terminal agent that needs you),
 leaving out muted sources and questions whose pane or run is gone. The
 **Needs you** tab and the pinned section count exactly the same rows. When
 there are none, a dot means there are other unread alerts; teammate pushes
 and muted sources do not light it.
 
 - **Needs you** sits on top: the unseen questions, each with its action on
-  the card (**Reply in terminal**, **Open run**, **Open automation**). A
-  blocked Cora run or automation shows its answer options as buttons and a
+  the card (**Reply in terminal**, **Open workspace**). A
+  blocked Cora run shows its answer options as buttons and a
   reply field, so you can answer without leaving what you are doing. An
   answered card stays where it is, turns green and says "Answer sent" until
   you close the panel; it no longer counts toward the badge. A question you
@@ -875,7 +871,7 @@ and muted sources do not light it.
   with a **Waiting** tag and a quiet button, and the header says how many
   (for example "Needs you 6 · 9 seen"). A question stops waiting once its
   source moves on: the agent resumes, the run continues, finishes, is
-  stopped, cancelled or deleted, the automation stops, or the pane closes.
+  stopped, cancelled or deleted, or the pane closes.
   It then reads **Resolved**, or **Pane closed** when
   its pane is gone, and leaves the unread count. A terminal prompt from
   before a restart no longer counts.
@@ -891,17 +887,16 @@ and muted sources do not light it.
   pushed to the same repository.
 - Filters: **All**, **Needs you** and **Unread**. The filter and grouping are
   remembered.
-- Clicking a row opens its exact pane, run or automation and marks it read.
-  If the pane was closed or the run is no longer available, the row says so
+- Clicking a row opens its exact pane, or its run's workspace, and marks it
+  read. If the pane was closed or the run is no longer available, the row says so
   and opening it lands on its workspace instead; rows of a removed workspace
-  open nothing. Opening the pane, run or automation yourself also marks its
-  alerts read, except the messages of an automation's Notify steps.
+  open nothing. Opening the pane yourself also marks its alerts read.
 - Hover a row for **Mark read** or **Mark unread**, **Mute** and
   **Dismiss**; they take the place of the time while the pointer is there.
   The mute menu picks how long first (**1 hour** or **Until morning**, the
-  next 08:00), then what: this pane, run, automation or repository;
-  the agent everywhere (**Claude Code everywhere**, **All Cora runs**, **All
-  automations**); or everything in the workspace. A source that can never
+  next 08:00), then what: this pane, run or repository;
+  the agent everywhere (**Claude Code everywhere**, **All Cora
+  runs**); or everything in the workspace. A source that can never
   notify again, such as a closed pane or a finished run, is not offered.
   Muted sources still land in the history, silently; the footer lists active
   mutes with **Unmute**. **Clear all** removes everything except the
@@ -943,8 +938,7 @@ to fold or open it (the folding is remembered):
   question, one that stopped with an error, and Cora chats that asked you
   something or are paused. Its count is the switch's badge.
 - **Working**: terminal agents in a turn and Cora chats that are planning,
-  working or reviewing, including automation runs and board cards while they
-  work.
+  working or reviewing, including board cards while they work.
 - **Done**: terminal agents back at their prompt, and Cora chats that
   finished, failed or were cancelled in the last 12 hours.
 - **Settled**: agents you put away, one line each, folded until you open
@@ -1027,57 +1021,6 @@ Studio keeps up to 20 exchanges and up to 40 short extracts per session
 in [local storage](./on-your-machine.md).
 The panel makes no model calls. Agents can check their own notes with
 `codara_catch_up_read` and pin a short note with `codara_catch_up_pin`.
-
-### Check first and missed runs
-
-These two settings belong to each automation, not to the Settings dialog: open
-the automation in the editor and select its trigger. The cron and interval
-triggers show both; the folder, git, "Pull requests", "After automation" and
-"Automation activity" triggers show only Check first. Manual and continuous triggers show
-Check first only with a cadence loop, whose later passes it checks.
-
-**Before each run** (the **Check first command**) takes an optional shell command. It runs in the
-workspace folder before every pass that the trigger starts (and before every
-pass of a cadence loop). Exit code 0 runs the pass. Any other exit code, a
-timeout (1 to 600 seconds, 60 by default) or a command that cannot start skips
-the pass: no agent starts and no tokens are spent, and the automation's
-history shows a **skipped** row with the reason and the last lines the
-command printed. The same skip again, with no pass in between, updates that
-row and counts it ("skipped 12 times") instead of adding one, so a check that
-often says "nothing to do" does not bury the real passes. **Run now** never
-runs the check, and neither do the later passes of a loop that already started
-(a cadence loop aside). **Test check** runs the command once,
-right away, and says whether the pass would run. The command gets
-`SPARK_AUTOMATION_ID` and `CODARA_AUTOMATION_PRECHECK=1`. It runs in your login
-shell on macOS and Linux, and in Command Prompt on Windows, where a
-**PowerShell** choice is also offered. A check on several lines runs them in
-order and the last line's exit code decides. Command Prompt reads only one
-line, so Codara joins the lines the way a batch file reads them: with `&`
-between statements, a ( ) block and a `^` continuation kept whole, and `rem`
-or `::` comment lines left out. A command is at most 4000 characters. Quitting
-Codara stops a check that is still running, and that is not recorded as a
-skip.
-
-**If a run was missed** decides what happens to a scheduled time that passed
-while Codara was closed or the computer was asleep. Codara checks when it
-starts and when the computer wakes up, and never starts more than one pass to
-catch up, however many times were missed.
-
-- **Skip it** (the default) starts nothing and adds one **skipped** row that
-  says how many times were missed.
-- **Run once when back** starts one pass, marked **caught up** in the history,
-  if the latest missed time is recent enough (12 hours by default, up to 7
-  days). An older one is skipped and recorded the same way.
-
-A scheduled time that passed less than 2 minutes before the computer woke up
-is not missed: it runs as usual, and the earlier times of the same sleep are
-not reported.
-
-A paused or turned-off automation has no missed runs: turning one back on, or
-changing its schedule, starts counting from that moment. Before this setting
-existed, a cron trigger fired once, late, after the computer woke up; it now
-follows the policy above, so an automation that should run after a sleep
-needs **Run once when back**.
 
 ## The Capability Center
 

@@ -91,15 +91,11 @@ async function main() {
 
   // ── which runs are recorded ───────────────────────────────────────────────
   await runMemory.recordRunMemory(
-    makeRun("run-automation", "Loom: Release Codara Studio pass 1", { automationId: "auto-1" }),
-    readReport,
-  );
-  await runMemory.recordRunMemory(
     makeRun("run-talk", "Reply with exactly the word OK", { workerTasks: [], workerAttempts: [] }),
     readReport,
   );
   check(
-    "automation passes and worker-less chats are not recorded",
+    "worker-less chats are not recorded",
     runMemory.readWorkspaceMemory("ws-ledger") === null,
     JSON.stringify(runMemory.readWorkspaceMemory("ws-ledger")),
   );

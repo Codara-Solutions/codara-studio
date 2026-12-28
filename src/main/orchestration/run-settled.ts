@@ -89,7 +89,7 @@ export function unresolvedWorkerTasks(run: Pick<RunState, "workerTasks">): RunSt
 }
 
 export function describeRunSettlement(run: RunState): RunSettlement {
-  // Direct (loom) runs are finalized by finalizeDirectRun, never by a manager.
+  // Direct runs are finalized by finalizeDirectRun, never by a manager.
   if (run.executionMode === "direct") return { settled: false, reason: "direct_run" };
   if (["complete", "failed", "cancelled"].includes(run.status)) {
     return { settled: false, reason: "terminal_run" };

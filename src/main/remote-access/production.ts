@@ -52,13 +52,11 @@ import type {
   AppSettings,
   AppState,
   AgentEffortLevel,
-  AutomationTrigger,
   BoardCard,
   BoardCardStatus,
   RunBoard,
   RunState,
   RunStatus,
-  ScheduledJob,
   SparkEvent,
   Workspace,
   WorkspaceGroup,
@@ -83,7 +81,6 @@ import { startGitHubIssueWorkspace } from "../github-issue-workspace";
 import { startGitHubPullRequestWorkspace } from "../github-pull-request-workspace";
 import {
   addRunMessage,
-  activeWorkerInputDescriptor,
   answerRunQuestion,
   deleteRun,
   forcePauseRun,
@@ -98,7 +95,6 @@ import {
   undoToCheckpoint,
   updateChatBackend,
   updateRunBoard,
-  writeActiveWorkerInput,
 } from "../orchestration/run-store";
 import { inspectPiAccountProfileAuthStore } from "../orchestration/pi-account-auth-store";
 import { inspectPiModelCatalog } from "../orchestration/pi-model-catalog";
@@ -107,14 +103,6 @@ import { nativeCliAccounts } from "../orchestration/native-cli-accounts";
 import { BOARD_MAX_CARDS } from "../orchestration/board-store";
 import { resolveNewNativeClaudeProfile } from "../orchestration/native-claude-profile-runtime";
 import { runsRoot, subscribeToEvents } from "../orchestration/event-log";
-import {
-  getJob,
-  listJobs,
-  pauseJob,
-  resumeJob,
-  runJobNow,
-  setEnabled as setJobEnabled,
-} from "../orchestration/scheduler";
 import { isWatchingRun } from "../notify/attention";
 import {
   EXPO_RECEIPT_POLL_MS,
@@ -160,7 +148,6 @@ import {
   RemoteAccessService,
   type RemoteTerminalCreateRequest,
   type RemoteTerminalHandle,
-  type RemoteWorkerTerminalOpenRequest,
 } from "./index";
 import { StudioTerminalShareStore } from "./studio-terminal-share";
 import { createRemoteEngineChats } from "./engine-chats";
@@ -168,7 +155,6 @@ import { onChatChanged, openChats } from "../chat-engine/studio-panes";
 import {
   findRemoteCoraRetry,
   KeyedSerialQueue,
-  selectRemoteConversationRuns,
 } from "./cora-policy";
 import { repairCoraRetryFromRunWindow } from "./cora-retry-repair";
 import { CoraSendReceiptIndex } from "./cora-send-receipts";
@@ -213,11 +199,6 @@ import {
   truncateUtf8,
 } from "./local-policy";
 import type {
-  RemoteAutomationDetail,
-  RemoteAutomationInfo,
-  RemoteAutomationLiveRun,
-  RemoteAutomationRunRecord,
-  RemoteAutomationTriggerKind,
   RemoteBoard,
   RemoteBoardAction,
   RemoteBoardCard,
@@ -334,7 +315,6 @@ const MAX_CORA_MESSAGES = 200;
 const MAX_GIT_LOG_COMMITS = 100;
 const MAX_GIT_COMMIT_FILES = 500;
 const MAX_REMOTE_WORKER_SESSIONS = 40;
-const MAX_REMOTE_AUTOMATIONS = 50;
 const MAX_CORA_RUN_WORKERS = 12;
 const CORA_WORKER_ROSTER_MAX_BYTES = 16 * 1024;
 const MAX_CORA_RUN_STEPS = 12;
@@ -450,12 +430,6 @@ export function getRemoteAccessService(): RemoteAccessService {
       setOpenAiFastMode: setOpenAiFastModeForRemote,
       listWorkerSessions: listWorkerSessionsForRemote,
       deleteWorkerSession: deleteWorkerSessionForRemote,
-      listAutomations: listAutomationsForRemote,
-      getAutomation: getAutomationForRemote,
-      runAutomation: runAutomationForRemote,
-      pauseAutomation: pauseAutomationForRemote,
-      resumeAutomation: resumeAutomationForRemote,
-      setAutomationEnabled: setAutomationEnabledForRemote,
       registerNotifications: registerNotificationsForRemote,
       listNotificationHistory: (devicePublicKey) => getPhoneNotifyStore().listHistory(devicePublicKey),
       beginImageUpload: beginImageUploadForRemote,
@@ -470,7 +444,6 @@ export function getRemoteAccessService(): RemoteAccessService {
       interactPreviewTab: async (input) =>
         (await getRemotePreviewController()).interactPreviewTab(input),
       searchSessions: searchSessionsForRemote,
-      attachWorkerTerminal: attachRemoteWorkerTerminal,
       studioTerminalLeases: new StudioTerminalShareStore({
         onTerminalsChanged: scheduleTerminalsChangedPush,
         closeDesktopPane: async (input) => {
@@ -655,14 +628,13 @@ async function getFleetOverviewForRemote(): Promise<RemoteFleetOverviewProjectio
   // One read per backing collection. In particular, runs are loaded globally
   // once rather than once per workspace; the pure projector performs every
   // workspace aggregation over that one snapshot.
-  const [workspaces, runs, automations, agentCounts] = await Promise.all([
+  const [workspaces, runs, agentCounts] = await Promise.all([
     listWorkspacesForRemote(),
     listRuns(),
-    listJobs(),
     requestTerminalOp<Record<string, { total: number; working: number }>>("agentCounts", {}, { timeoutMs: 2_000 })
       .catch(() => undefined),
   ]);
-  return projectRemoteFleetOverview(workspaces, runs, automations, { agentCounts });
+  return projectRemoteFleetOverview(workspaces, runs, { agentCounts });
 }
 
 async function listSubscriptionProfilesForRemote(): Promise<
@@ -1017,13 +989,6 @@ async function resumeCoraRunForRemote(input: {
     JSON.stringify([input.workspaceId, input.runId]),
     async () => {
       const run = await requireOwnedRun(input.workspaceId, input.runId);
-      if (run.automationId) {
-        return {
-          outcome: "stale",
-          recoveryId: input.recoveryId,
-          reason: "Automation runs are resumed from Automations.",
-        };
-      }
       // The wire type still admits "native-cli" so an older phone build can
       // ask; Studio retired the claude/codex manager backends, so the only
       // answer left for that selection is incompatible.
@@ -1998,20 +1963,11 @@ async function listCoraHistoryForRemote(
 ): Promise<RemoteCoraRunSummary[]> {
   await requireLocalWorkspace(workspaceId);
   const runs = await listRuns(workspaceId);
-  // Automation passes have their own list/detail/history RPCs. Keeping them
-  // out here makes "conversation history" true at the data boundary instead
-  // of making every client download them and remember to hide them.
-  const sliced = selectRemoteConversationRuns(runs, MAX_CORA_RUNS);
-  // One job-store read joined against the whole page, only when an automation
-  // run is actually present.
-  const join = sliced.some((run) => run.automationId)
-    ? buildAutomationJoin(await listJobs().catch(() => [] as ScheduledJob[]))
-    : () => undefined;
   const candidates: RemoteCoraRunSummary[] = [];
-  for (const run of sliced) {
+  for (const run of runs.slice(0, MAX_CORA_RUNS)) {
     let summary: RemoteCoraRunSummary;
     try {
-      summary = toRemoteRunSummary(run, join(run));
+      summary = toRemoteRunSummary(run);
     } catch {
       // One hand-edited/legacy identity must not make every healthy history
       // row disappear. Detail requests for the malformed run still fail
@@ -2045,7 +2001,7 @@ async function getCoraGraphForRemote(input: {
   // Deliberately bypass the message-window projector. This route exists for
   // the graph, so sending a 400 KiB transcript after a pass tap would undo the
   // mobile data savings that the bounded step/worker projection provides.
-  return toRemoteRun(run, await automationJoinForRun(run), [], await remoteContextLimits());
+  return toRemoteRun(run, [], await remoteContextLimits());
 }
 
 // The same inputs the Pi session's limit was priced from, so the phone's pill
@@ -2062,7 +2018,7 @@ async function projectCoraRunForRemote(
   afterCursor?: string,
 ): Promise<RemoteCoraRunProjection> {
   const runId = requireRemoteCoraIdentity(run.id, "run.id");
-  const base = toRemoteRun(run, await automationJoinForRun(run), [], await remoteContextLimits());
+  const base = toRemoteRun(run, [], await remoteContextLimits());
   const sourceMessages = remoteCoraSourceMessages(run);
   return projectBoundedRemoteCoraRun({
     base,
@@ -2233,9 +2189,6 @@ async function sendCoraMessageForRemote(input: {
       });
     } else {
       existing ??= await requireOwnedRun(workspace.id, input.runId);
-      if (existing.automationId) {
-        throw new Error("Automation-owned runs cannot be continued as Cora chats.");
-      }
       if (model || input.effort) {
         existing = await updateChatBackend({
           runId: existing.id,
@@ -2276,48 +2229,6 @@ async function requireOwnedRun(
     throw new Error(`Cora run not found in this workspace: ${runId}`);
   }
   return run;
-}
-
-// Owning-automation identity resolved from the scheduler's job store — the
-// run record itself only carries the automation id.
-interface RemoteAutomationJoin {
-  name?: string;
-  iteration?: number;
-}
-
-function automationJoinFromJob(
-  job: ScheduledJob | undefined,
-  run: RunState,
-): RemoteAutomationJoin | undefined {
-  if (!job) return undefined;
-  // Latest matching record wins: iteration alone collides across loop cycles
-  // ("Run now" resets the counter while history is retained), so scan by runId
-  // and keep the newest entry.
-  let iteration: number | undefined;
-  for (const record of job.history) {
-    if (record.runId === run.id) iteration = record.iteration;
-  }
-  return { name: job.name, ...(iteration !== undefined ? { iteration } : {}) };
-}
-
-// One listJobs() pass shared by a whole history listing — a 50-run history
-// must not hit the job store once per run.
-function buildAutomationJoin(
-  jobs: ScheduledJob[],
-): (run: RunState) => RemoteAutomationJoin | undefined {
-  const byId = new Map(jobs.map((job) => [job.id, job]));
-  return (run) =>
-    run.automationId
-      ? automationJoinFromJob(byId.get(run.automationId), run)
-      : undefined;
-}
-
-async function automationJoinForRun(
-  run: RunState,
-): Promise<RemoteAutomationJoin | undefined> {
-  if (!run.automationId) return undefined;
-  const job = await getJob(run.automationId).catch(() => undefined);
-  return automationJoinFromJob(job ?? undefined, run);
 }
 
 const REMOTE_CORA_RUN_STATUSES = new Set<RemoteCoraRun["status"]>([
@@ -2385,7 +2296,6 @@ function remoteCoraRecoverySummary(
   const recovery = run.managerTurnRecovery;
   if (
     !recovery ||
-    run.automationId ||
     (recovery.failureKind !== "provider" &&
       recovery.failureKind !== "transport" &&
       recovery.failureKind !== "rate_limit") ||
@@ -2404,10 +2314,7 @@ function remoteCoraRecoverySummary(
   };
 }
 
-function toRemoteRunSummary(
-  run: RunState,
-  automation?: RemoteAutomationJoin,
-): RemoteCoraRunSummary {
+function toRemoteRunSummary(run: RunState): RemoteCoraRunSummary {
   const id = requireRemoteCoraIdentity(run.id, "run.id");
   const workspaceId = requireRemoteCoraIdentity(
     run.workspaceId,
@@ -2434,19 +2341,6 @@ function toRemoteRunSummary(
   const estimatedCostUsd = Number.isFinite(run.estimatedWorkerCostUsd)
     ? run.estimatedWorkerCostUsd
     : undefined;
-  // Model chip for automation rows: the newest attempt's resolved model wins
-  // (what actually launched), else the newest task's hint (what will launch).
-  const automationModel = run.automationId
-    ? [...run.workerAttempts].reverse().find((attempt) => attempt.model)
-        ?.model ||
-      [...run.workerTasks].reverse().find((task) => task.modelHint)?.modelHint
-    : undefined;
-  const displayedModel =
-    automationModel || (!run.automationId ? run.chatModel : undefined);
-  const automationIteration = automation?.iteration;
-  const automationId = run.automationId
-    ? requireRemoteCoraIdentity(run.automationId, "run.automationId")
-    : undefined;
   return {
     id,
     workspaceId,
@@ -2463,21 +2357,10 @@ function toRemoteRunSummary(
     ).length,
     ...(costUsd !== undefined ? { costUsd } : {}),
     ...(estimatedCostUsd ? { estimatedCostUsd } : {}),
-    ...(automationId
-      ? { automated: true, automationId }
+    ...(typeof run.chatModel === "string" && run.chatModel
+      ? { model: truncateUtf8(run.chatModel, 120) }
       : {}),
-    ...(automationId && automation?.name
-      ? { automationName: truncateUtf8(automation.name, 200) }
-      : {}),
-    ...(automationId &&
-    Number.isSafeInteger(automationIteration) &&
-    automationIteration! >= 0
-      ? { iteration: automationIteration }
-      : {}),
-    ...(typeof displayedModel === "string" && displayedModel
-      ? { model: truncateUtf8(displayedModel, 120) }
-      : {}),
-    ...(!run.automationId && run.chatEffort
+    ...(run.chatEffort
       ? { effort: run.chatEffort as RemoteCoraThinkingLevel }
       : {}),
     ...(remoteCoraRecoverySummary(run)
@@ -2810,7 +2693,6 @@ function remoteCoraUndoTarget(
 
 function toRemoteRun(
   run: RunState,
-  automation?: RemoteAutomationJoin,
   messages: RemoteCoraMessage[] = [],
   contextLimits: RemoteCoraRunContextLimits = {},
 ): RemoteCoraRun {
@@ -2852,7 +2734,7 @@ function toRemoteRun(
   const {
     recovery: _summaryRecovery,
     ...summary
-  } = toRemoteRunSummary(run, automation);
+  } = toRemoteRunSummary(run);
   const projectedBlockedMessage = blockedMessage
     ? toRemoteCoraMessage(blockedMessage)
     : undefined;
@@ -3180,7 +3062,7 @@ async function updateCoraBoardForRemote(input: {
   description?: string;
 }): Promise<RemoteBoardUpdateResult> {
   const { root } = await requireLocalWorkspace(input.workspaceId);
-  const run = await requireOwnedRun(input.workspaceId, input.runId);
+  await requireOwnedRun(input.workspaceId, input.runId);
   const current = await getRunBoard(input.runId);
   if (current.revision !== input.baseRevision) {
     return { board: toRemoteBoard(current), applied: false };
@@ -3221,15 +3103,6 @@ async function updateCoraBoardForRemote(input: {
     } else {
       if (target.status !== "idea") {
         throw new Error("Only an idea card can be queued from the phone.");
-      }
-      // The nudge deliberately ignores automation runs (nudgeBoardManager
-      // refuses any run with an automationId), so queueing on one
-      // would be a promise nothing keeps. The phone hides the action; this is
-      // the enforcement behind it.
-      if (run.automationId) {
-        throw new Error(
-          "Cards on an automation's chat cannot be queued from the phone.",
-        );
       }
       // Queueing is the go signal the chat's Cora reads on its next turn.
       const lane = cards.filter((card) => card.status === "queued");
@@ -3283,268 +3156,10 @@ async function setOpenAiFastModeForRemote(input: {
   broadcastSettingsChanged(saved);
 }
 
-/* ----------------------------------------------------------- automations */
-
-// Read-mostly automations surface for the phone. Everything below delegates
-// to the scheduler's existing exported functions; no orchestration behaviour
-// lives here.
-function formatIntervalMs(everyMs: number): string {
-  const seconds = Math.round(everyMs / 1000);
-  if (seconds < 60) return `${seconds} s`;
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h`;
-  return `${Math.round(hours / 24)} d`;
-}
-
-function describeAutomationTrigger(trigger: AutomationTrigger): {
-  kind: RemoteAutomationTriggerKind;
-  summary: string;
-} {
-  switch (trigger.kind) {
-    case "cron":
-      return {
-        kind: "cron",
-        summary: `On schedule (${truncateUtf8(trigger.expr, 60)})`,
-      };
-    case "interval":
-      return {
-        kind: "interval",
-        summary: `Every ${formatIntervalMs(trigger.everyMs)}`,
-      };
-    case "folder":
-      return {
-        kind: "folder",
-        summary: `Watches ${truncateUtf8(basename(trigger.path) || trigger.path, 80)}`,
-      };
-    case "continuous":
-      return { kind: "continuous", summary: "Runs continuously" };
-    case "onFinishOf":
-      return { kind: "chain", summary: "Runs after another automation" };
-    case "github":
-      return { kind: "manual", summary: "Runs on pull requests" };
-    default:
-      return { kind: "manual", summary: "Runs when you start it" };
-  }
-}
-
-// Round a derived USD remainder to the ledger's 6-decimal precision and clamp
-// float dust so "measured == total" reliably yields no estimated field.
-function usdRemainder(
-  total: number | undefined,
-  measured: number | undefined,
-): number {
-  if (total === undefined) return 0;
-  const remainder =
-    Math.round((total - (measured ?? 0)) * 1_000_000) / 1_000_000;
-  return remainder > 0 ? remainder : 0;
-}
-
-function toRemoteAutomation(job: ScheduledJob): RemoteAutomationInfo {
-  const trigger = describeAutomationTrigger(job.trigger);
-  const lastRecord = job.history.at(-1);
-  // Same honest split as the run payload: `spentUsd` on the wire is measured
-  // spend only; the estimate-only remainder (including everything on legacy
-  // records that never tallied a measured figure) rides in estimatedSpentUsd.
-  const measuredSpentUsd = job.state.measuredSpentUsd;
-  const estimatedSpentUsd = usdRemainder(job.state.spentUsd, measuredSpentUsd);
-  return {
-    id: job.id,
-    name: truncateUtf8(job.name, 300),
-    enabled: job.enabled,
-    status: job.state.status,
-    triggerKind: trigger.kind,
-    triggerSummary: trigger.summary,
-    iteration: job.state.iteration,
-    ...(job.state.nextFireAt ? { nextFireAt: job.state.nextFireAt } : {}),
-    ...(job.lastRunAt ? { lastRunAt: job.lastRunAt } : {}),
-    ...(lastRecord ? { lastRunStatus: lastRecord.status } : {}),
-    ...(lastRecord?.summary
-      ? { lastRunSummary: truncateUtf8(lastRecord.summary, 500) }
-      : {}),
-    ...(measuredSpentUsd ? { spentUsd: measuredSpentUsd } : {}),
-    ...(estimatedSpentUsd ? { estimatedSpentUsd } : {}),
-  };
-}
-
-async function listAutomationsForRemote(
-  workspaceId: string,
-): Promise<RemoteAutomationInfo[]> {
-  await requireLocalWorkspace(workspaceId);
-  const jobs = (await listJobs()).filter(
-    (job) => job.input.workspaceId === workspaceId,
-  );
-  const result: RemoteAutomationInfo[] = [];
-  let usedBytes = 2;
-  for (const job of jobs.slice(0, MAX_REMOTE_AUTOMATIONS)) {
-    const info = toRemoteAutomation(job);
-    const bytes = Buffer.byteLength(JSON.stringify(info), "utf8") + 1;
-    if (usedBytes + bytes > COLLECTION_BUDGET_BYTES) break;
-    result.push(info);
-    usedBytes += bytes;
-  }
-  return result;
-}
-
-const MAX_REMOTE_AUTOMATION_HISTORY = 10;
-const REMOTE_AUTOMATION_PROMPT_CHARS = 500;
-
-async function toRemoteAutomationLiveRun(
-  job: ScheduledJob,
-): Promise<RemoteAutomationLiveRun | undefined> {
-  const runId = job.state.currentRunId;
-  if (!runId) return undefined;
-  const run = await getRun(runId);
-  if (
-    !run ||
-    run.workspaceId !== job.input.workspaceId ||
-    run.automationId !== job.id
-  ) {
-    return undefined;
-  }
-  const plan = toRemoteRunSteps(run);
-  return {
-    id: run.id,
-    status: run.status,
-    workers: toRemoteRunWorkers(run).workers,
-    ...(isRemoteCoraIdentity(run.currentStepId)
-      ? { currentStepId: run.currentStepId }
-      : {}),
-    ...(plan.total > 0
-      ? {
-          steps: plan.steps,
-          stepsTotal: plan.total,
-          stepsFinished: plan.finished,
-        }
-      : {}),
-  };
-}
-
-// The loom's detail: what it is asking for, which worker runs it, and how the
-// recent passes went. Read only; authoring stays desktop-side while the bounded
-// live plan projection lets the phone render the same run relationships.
-async function getAutomationForRemote(input: {
-  workspaceId: string;
-  automationId: string;
-}): Promise<RemoteAutomationDetail> {
-  const job = await requireOwnedAutomation(
-    input.workspaceId,
-    input.automationId,
-  );
-  const template = job.prompt?.template ?? job.input.initialUserNote ?? "";
-  const prompt = template.slice(0, REMOTE_AUTOMATION_PROMPT_CHARS);
-  const liveRun = await toRemoteAutomationLiveRun(job);
-
-  const history: RemoteAutomationRunRecord[] = [];
-  let usedBytes = 2;
-  for (const record of [...job.history]
-    .reverse()
-    .slice(0, MAX_REMOTE_AUTOMATION_HISTORY)) {
-    // Per-pass honest split, mirroring toRemoteAutomation: costUsd measured
-    // only, estimatedCostUsd the estimate-only remainder.
-    const estimatedCostUsd = usdRemainder(
-      record.costUsd,
-      record.measuredCostUsd,
-    );
-    const item: RemoteAutomationRunRecord = {
-      iteration: record.iteration,
-      runId: record.runId,
-      startedAt: record.startedAt,
-      ...(record.finishedAt ? { finishedAt: record.finishedAt } : {}),
-      status: record.status,
-      ...(record.summary
-        ? { summary: truncateUtf8(record.summary, 1000) }
-        : {}),
-      ...(record.measuredCostUsd ? { costUsd: record.measuredCostUsd } : {}),
-      ...(estimatedCostUsd ? { estimatedCostUsd } : {}),
-      ...(record.stopReason ? { stopReason: record.stopReason } : {}),
-    };
-    const bytes = Buffer.byteLength(JSON.stringify(item), "utf8") + 1;
-    if (usedBytes + bytes > COLLECTION_BUDGET_BYTES) break;
-    history.push(item);
-    usedBytes += bytes;
-  }
-
-  return {
-    ...toRemoteAutomation(job),
-    ...(job.worker?.model
-      ? { model: truncateUtf8(job.worker.model, 120) }
-      : {}),
-    ...(job.worker?.effort ? { effort: job.worker.effort } : {}),
-    ...(job.worker?.timeoutMinutes !== undefined
-      ? { timeoutMinutes: job.worker.timeoutMinutes }
-      : {}),
-    ...(prompt ? { prompt } : {}),
-    ...(template.length > prompt.length ? { promptTruncated: true } : {}),
-    history,
-    ...(liveRun ? { liveRun } : {}),
-  };
-}
-
-// The phone may only touch automations pinned to a workspace it can already
-// see; the id alone never grants access to another workspace's looms.
-async function requireOwnedAutomation(
-  workspaceId: string,
-  automationId: string,
-): Promise<ScheduledJob> {
-  await requireLocalWorkspace(workspaceId);
-  const job = await getJob(automationId);
-  if (!job || job.input.workspaceId !== workspaceId) {
-    throw new Error("That automation no longer exists in this workspace.");
-  }
-  return job;
-}
-
-async function runAutomationForRemote(input: {
-  workspaceId: string;
-  automationId: string;
-}): Promise<{ automation: RemoteAutomationInfo; runId: string }> {
-  await requireOwnedAutomation(input.workspaceId, input.automationId);
-  const run = await runJobNow(input.automationId);
-  const job = await getJob(input.automationId);
-  if (!job)
-    throw new Error("That automation no longer exists in this workspace.");
-  return { automation: toRemoteAutomation(job), runId: run.id };
-}
-
-async function pauseAutomationForRemote(input: {
-  workspaceId: string;
-  automationId: string;
-}): Promise<RemoteAutomationInfo> {
-  await requireOwnedAutomation(input.workspaceId, input.automationId);
-  const job = await pauseJob(input.automationId);
-  if (!job)
-    throw new Error("That automation no longer exists in this workspace.");
-  return toRemoteAutomation(job);
-}
-
-async function resumeAutomationForRemote(input: {
-  workspaceId: string;
-  automationId: string;
-}): Promise<RemoteAutomationInfo> {
-  await requireOwnedAutomation(input.workspaceId, input.automationId);
-  const job = await resumeJob(input.automationId);
-  if (!job)
-    throw new Error("That automation no longer exists in this workspace.");
-  return toRemoteAutomation(job);
-}
-
-async function setAutomationEnabledForRemote(input: {
-  workspaceId: string;
-  automationId: string;
-  enabled: boolean;
-}): Promise<RemoteAutomationInfo> {
-  await requireOwnedAutomation(input.workspaceId, input.automationId);
-  return toRemoteAutomation(
-    await setJobEnabled(input.automationId, input.enabled),
-  );
-}
-
 /* ---------------------------------------------------- phone notifications */
 
-// Mirrors the desktop notify pipeline (src/main/notify/index.ts run adapter +
-// automation-loop's finalize alert) onto paired phones. Connected phones get
+// Mirrors the desktop notify pipeline (src/main/notify/index.ts run adapter)
+// onto paired phones. Connected phones get
 // a live cora.notify relay event; phones without a proven session fall back
 // to Expo push when they registered a token and left the kind enabled.
 // Trigger conditions and copy deliberately track the desktop's.
@@ -3604,9 +3219,7 @@ async function remoteWorkspaceName(
 }
 
 // The desktop's handleRunEvent conditions, reproduced: run-level status
-// transitions only, blocked requires a real user blocker, and loom-owned
-// iterations defer their terminal ping to the loop-level finalize (observed
-// here via the automation.iteration "stopped" journal event).
+// transitions only, and blocked requires a real user blocker.
 async function buildPhoneNotification(
   event: SparkEvent,
 ): Promise<RemotePhoneNotification | null> {
@@ -3615,7 +3228,6 @@ async function buildPhoneNotification(
       | {
           status?: unknown;
           previousStatus?: unknown;
-          automationId?: unknown;
           questionMessageId?: unknown;
           blocker?: unknown;
         }
@@ -3627,11 +3239,6 @@ async function buildPhoneNotification(
     const prevStatus =
       typeof payload?.previousStatus === "string"
         ? (payload.previousStatus as RunStatus)
-        : undefined;
-    const automationId =
-      typeof payload?.automationId === "string" &&
-      payload.automationId.length > 0
-        ? payload.automationId
         : undefined;
     const runId = event.runId;
     if (!status || !runId || prevStatus === status) return null;
@@ -3653,24 +3260,6 @@ async function buildPhoneNotification(
         (typeof payload?.blocker === "object" && payload.blocker !== null);
       if (!hasUserBlocker) return null;
       const workspaceName = await remoteWorkspaceName(event.workspaceId);
-      if (automationId) {
-        // kind "blocked", not "automation": a blocked iteration is a question
-        // for the user, so it rides the needsAnswer preference on both the
-        // push gate here and the phone's local filter. The automations pref
-        // gates only loop outcomes (the automation.iteration branch below).
-        return {
-          id: event.id,
-          kind: "blocked",
-          title: "Automation needs your answer",
-          body:
-            event.message?.trim() || "An automation is waiting on your answer.",
-          workspaceId: event.workspaceId,
-          ...(workspaceName ? { workspaceName } : {}),
-          runId,
-          automationId,
-          createdAt: event.timestamp,
-        };
-      }
       return {
         id: event.id,
         kind: "blocked",
@@ -3683,8 +3272,6 @@ async function buildPhoneNotification(
       };
     }
 
-    // Loom iterations finalize through the automation branch below.
-    if (automationId) return null;
     const ok = status === "complete";
     const workspaceName = await remoteWorkspaceName(event.workspaceId);
     return {
@@ -3697,55 +3284,6 @@ async function buildPhoneNotification(
       workspaceId: event.workspaceId,
       ...(workspaceName ? { workspaceName } : {}),
       runId,
-      createdAt: event.timestamp,
-    };
-  }
-
-  if (event.type === "automation.iteration") {
-    const payload = event.payload as
-      | { automationId?: unknown; status?: unknown; iteration?: unknown }
-      | undefined;
-    if (
-      payload?.status !== "stopped" ||
-      typeof payload.automationId !== "string"
-    ) {
-      return null;
-    }
-    if (!claimPhoneNotifyEvent(event.id)) return null;
-    if (getPreferenceCached("notificationsDnd") === true) return null;
-    // The job re-read below can race an immediate trigger-restart, which
-    // resets state between the "stopped" event and this handler. The event
-    // payload carries the finalize-time iteration count, so prefer it;
-    // lastStopReason and lastRunId have no event-payload equivalent (the
-    // finalize emit lives in read-only automation-loop.ts) and keep the small
-    // residual window: a restart cannot rewrite them, only the NEXT finalize
-    // or firing can.
-    const job = await getJob(payload.automationId);
-    if (!job) return null;
-    // The user stopped it themselves; pinging them about their own click is
-    // noise (same rule as the desktop's finalize alert).
-    const reason = job.state.lastStopReason;
-    if (reason === "user-stop") return null;
-    const failed = reason === "iteration-failed" || reason === "engine-missing";
-    const iterations =
-      typeof payload.iteration === "number" &&
-      Number.isFinite(payload.iteration)
-        ? payload.iteration
-        : job.state.iteration;
-    const passes = `${iterations} iteration${iterations === 1 ? "" : "s"}`;
-    const workspaceName = await remoteWorkspaceName(job.input.workspaceId);
-    // lastRunId is the run of the loop's final iteration — the emit itself
-    // never carries a runId for "stopped" — so a tap can deep-link the run.
-    const runId = job.lastRunId;
-    return {
-      id: event.id,
-      kind: "automation",
-      title: failed ? "Automation failed" : "Automation finished",
-      body: `"${truncateUtf8(job.name, 120)}" ${failed ? "stopped" : "finished"} after ${passes}.`,
-      workspaceId: job.input.workspaceId,
-      ...(workspaceName ? { workspaceName } : {}),
-      automationId: job.id,
-      ...(runId ? { runId } : {}),
       createdAt: event.timestamp,
     };
   }
@@ -3875,101 +3413,6 @@ function startPhoneNotificationBridge(service: RemoteAccessService): void {
     void pollExpoReceipts().catch(() => undefined);
   }, EXPO_RECEIPT_POLL_MS);
   receiptTimer.unref?.();
-}
-
-// A live automation terminal observes the exact worker PTY shown by Studio.
-// Writes and resizes are exposed only to the authenticated, process-scoped
-// worker control registry; closing the phone sheet still removes only this tap
-// and can never kill the canonical worker process.
-async function attachRemoteWorkerTerminal(
-  request: RemoteWorkerTerminalOpenRequest,
-): Promise<RemoteTerminalHandle> {
-  await requireLocalWorkspace(request.workspaceId);
-  const run = await requireOwnedRun(request.workspaceId, request.runId);
-  if (!run.automationId) {
-    throw new Error("That run is not owned by an automation.");
-  }
-  const attempt = run.workerAttempts.find(
-    (candidate) => candidate.id === request.workerId,
-  );
-  if (!attempt) {
-    throw new Error("That worker is not part of this automation pass.");
-  }
-  if (
-    !ACTIVE_WORKER_ATTEMPT_STATUSES.has(attempt.status) ||
-    !pty.exists(attempt.id)
-  ) {
-    throw new Error("That worker terminal is no longer running.");
-  }
-
-  const task = run.workerTasks.find(
-    (candidate) => candidate.id === attempt.workerTaskId,
-  );
-  const title = truncateUtf8(task?.title || "Automation worker", 240);
-  const inputDescriptor = activeWorkerInputDescriptor(attempt.id);
-  const inputCapability =
-    attempt.status === "running" && inputDescriptor?.capability === "steer"
-      ? (inputDescriptor?.capability ?? "none")
-      : "none";
-  const decoder = new StringDecoder("utf8");
-  const notifyExit = request.onExit;
-  let closed = false;
-
-  // readTail() and tap() are synchronous on the main event loop, so output
-  // cannot slip between replaying the bounded tail and subscribing live.
-  const bootstrap = pty.readTail(attempt.id, TERMINAL_BOOTSTRAP_BYTES);
-  if (bootstrap === null) {
-    throw new Error("That worker terminal is no longer running.");
-  }
-  if (bootstrap.length > 0) {
-    const text = decoder.write(bootstrap);
-    if (text) request.onData(text);
-  }
-  const untap = pty.tap(attempt.id, (chunk) => {
-    if (closed) return;
-    const text = decoder.write(chunk);
-    if (text) request.onData(text);
-  });
-  const offExit = pty.onExit(attempt.id, () => {
-    if (closed) return;
-    closed = true;
-    untap();
-    offExit();
-    const final = decoder.end();
-    if (final) request.onData(final);
-    notifyExit();
-  });
-  const close = (): void => {
-    if (closed) return;
-    closed = true;
-    untap();
-    offExit();
-    decoder.end();
-  };
-
-  return {
-    title,
-    ...(inputCapability !== "none"
-      ? {
-          controlTargetId: `automation-worker:${request.workspaceId}:${request.runId}:${attempt.id}:${inputDescriptor!.processGenerationId}`,
-          controlCapability: inputCapability,
-        }
-      : {}),
-    write: (data) => {
-      if (
-        !inputDescriptor ||
-        !writeActiveWorkerInput(
-          attempt.id,
-          inputDescriptor.processGenerationId,
-          data,
-        )
-      ) {
-        throw new Error("That automation worker no longer accepts input.");
-      }
-    },
-    resize: () => undefined,
-    close,
-  };
 }
 
 // Phone-created terminals are real renderer-owned tabs. The bridge mints the

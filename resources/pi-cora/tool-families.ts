@@ -1,15 +1,14 @@
 // Studio tool families that Cora's manager loads on demand.
 //
 // The manager roster carries about 55 bridge tools, and the browser, terminal,
-// whiteboard, board and automation families alone are roughly two thirds of
+// whiteboard and board families alone are roughly two thirds of
 // the tool schema bytes every request re-sends. Most turns use none of them,
 // so index.ts registers them all but keeps these families inactive until the
 // model asks for one through the codara_tools loader. Activation through a
 // tool result is Pi's deferred-tool signal, which keeps the cached request
 // prefix intact on providers that support deferred loading.
 //
-// The family procedures (how to build a whiteboard, how to author an
-// automation, ...) ride on the loader's result instead of the system prompt,
+// The family procedures (how to build a whiteboard, ...) ride on the loader's result instead of the system prompt,
 // so a plain chat never pays for them either.
 //
 // Pure and import-free so scripts/test-pi-cora-extension.cjs can load it
@@ -21,18 +20,14 @@ export type StudioToolFamily =
   | "terminal"
   | "whiteboard"
   | "board"
-  | "automations"
-  | "worktrees"
-  | "workflows";
+  | "worktrees";
 
 export const STUDIO_TOOL_FAMILIES: readonly StudioToolFamily[] = [
   "browser",
   "terminal",
   "whiteboard",
   "board",
-  "automations",
   "worktrees",
-  "workflows",
 ];
 
 export const STUDIO_TOOL_LOADER_NAME = "codara_tools";
@@ -43,9 +38,7 @@ export function studioToolFamily(name: string): StudioToolFamily | null {
   if (/^codara_session_(?:start|run|wait|status|message|close|interrupt)$|^codara_review_findings$/.test(name)) return "terminal";
   if (name.startsWith("codara_whiteboard_")) return "whiteboard";
   if (name.startsWith("codara_board_")) return "board";
-  if (/^codara_[a-z_]*automation/.test(name)) return "automations";
   if (name.startsWith("codara_worktree_")) return "worktrees";
-  if (name.startsWith("codara_workflow_")) return "workflows";
   return null;
 }
 
@@ -59,10 +52,7 @@ const FAMILY_SIGNALS: Record<StudioToolFamily, RegExp> = {
   terminal: /\b(?:terminal|dev server|watch(?:er)?|npm run dev|pnpm dev|yarn dev|start the (?:app|server)|run the (?:app|server))\b|codara_review_findings/i,
   whiteboard: /\b(?:whiteboard|diagram|draw|sketch|visuali[sz]e|project map|architecture map)\b/i,
   board: /\b(?:board|kanban|cards?)\b|codara_board_/i,
-  automations:
-    /\b(?:automations?|loom|schedul(?:e|ed|ing)|cron|recurring|nightly|daily|hourly|weekly|every (?:day|night|hour|morning|evening|week|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d+\s*(?:min(?:ute)?s?|hours?|days?)))\b/i,
   worktrees: /\bwork ?trees?\b|codara_worktree_/i,
-  workflows: /\bworkflows?\b|codara_workflow_/i,
 };
 
 interface BranchEntryLike {
@@ -183,26 +173,6 @@ scoped worker brief, spawn workers (independent cards in parallel), and keep
 the lanes truthful with codara_board_update (running with its workerTaskId,
 review or done once verified, blocked with a short note plus
 codara_ask_user). Never delete a card the user created.`,
-  automations: `Automations: build recurring or scheduled work with codara_create_automation
-(explicit trigger, loop policy with stop caps, and a node graph). Nodes come in
-two families: WORKERS (an AI agent with model + effort running a prompt) and
-STEPS (deterministic, no AI: 'command' runs a shell line, 'script' runs inline
-python/node/bash with an optional interpreter like "uv run python", 'http'
-calls an API/webhook, 'writeFile' writes or appends a file, 'notify' pings the
-user). Plus 'guard' (branch pass/fail on a condition) and 'merge' (join
-branches). Prefer a STEP wherever the work is mechanical (collect data, run
-tests, call a webhook, save a report) and a WORKER only where judgment is
-needed; a loom may be steps-only. Data flows along edges: each node's output
-(stdout / response body / summary) reaches the next as {{node:<id>}} or
-{{incoming}}, and shell or script steps also see it as $NODE_OUTPUT_<ID> and
-$INCOMING. Inside a JSON body use {{node:<id>|json}} (a quoted JSON string) so
-quotes and newlines in the value never break the payload; |line gives the
-first line. In a looping worker prompt, {{lastOutput}} is the previous pass's
-summary; use it (or have the worker keep a progress file it reads first and
-updates before signaling) so each pass continues instead of starting over.
-Get the user's agreement in prose before creating or enabling anything
-recurring; mutations ask for consent in chat. Never fall back to crontab,
-launchd, or schtasks.`,
   worktrees: `Worktrees: codara_worktree_create gives an isolated checkout of this
 chat's repository on its own branch, listed in the user's rail. Your cwd does
 not change: hand workers the returned path (they work there with absolute
@@ -220,23 +190,4 @@ To clean up worktrees across every repository, scan with
 codara_worktree_cleanup, explain its recommendations to the user in plain
 words, then call it with action "remove" and a one-line reason (the rule the
 user approved and what you recommend); the user approves each one in Codara.`,
-  workflows: `Workflows: a script that runs many agents. Shape:
-  export const meta = { name: "kebab-name", description: "...", phases: [{ title: "Find" }], args: {JSON Schema} };
-  phase("Find");
-  const found = await parallel(items.map((item) => () => agent("prompt", { label, schema })));
-  return { ... };
-Top-level await and return work. agent(prompt, opts) resolves to the agent's
-summary, or to its result when opts.schema (an object JSON Schema) is given;
-it resolves null when the agent fails, never throws for that. opts: label,
-phase, schema, model, effort, access ('full' | 'edits' | 'readonly'),
-agentType ('worker' | 'verifier' | 'researcher'), isolation: 'worktree' (own
-branch per agent, use for parallel writers), heavy (builds, full test
-suites: one at a time), timeoutMinutes, compactAt, envelope. parallel(thunks)
-never rejects (a throw becomes null); pipeline(items, ...stages) streams each
-item through the stages with no barrier; log(msg) narrates. The script must
-be deterministic: no Math.random, Date.now, timers, fetch or files; agents do
-all I/O. Scout the work list inline first, write prompts that stand alone,
-then codara_workflow_check until clean, then codara_workflow_run (the user
-approves its estimate in the chat). Wait with codara_workflow_wait or report
-the run id and end your turn. Saved workflows: codara_workflow_list.`,
 };

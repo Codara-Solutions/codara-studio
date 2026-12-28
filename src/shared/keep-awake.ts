@@ -27,16 +27,13 @@ export interface KeepAwakeActivity {
   terminalAgents: number;
   /** Cora chats with a manager turn or a worker running. */
   chats: number;
-  /** Automations and workflows with live work. */
-  automations: number;
-  /** Cora and automation workers running. */
+  /** Cora workers running. */
   workers: number;
 }
 
 export const NO_KEEP_AWAKE_ACTIVITY: KeepAwakeActivity = Object.freeze({
   terminalAgents: 0,
   chats: 0,
-  automations: 0,
   workers: 0,
 });
 
@@ -113,7 +110,7 @@ export interface KeepAwakeStatus {
 }
 
 export function workingCount(activity: KeepAwakeActivity): number {
-  return activity.terminalAgents + activity.chats + activity.automations + activity.workers;
+  return activity.terminalAgents + activity.chats + activity.workers;
 }
 
 export function shouldHoldAwake(mode: KeepAwakeMode, activity: KeepAwakeActivity): boolean {
@@ -131,7 +128,7 @@ export const KEEP_AWAKE_MODE_OPTIONS: ReadonlyArray<{
   {
     value: "agents",
     label: "While agents work",
-    hint: "Stay awake while an agent, plan, automation or worker is running.",
+    hint: "Stay awake while an agent, plan or worker is running.",
   },
   { value: "always", label: "Always", hint: "Stay awake whenever Codara is open." },
 ];
@@ -156,9 +153,6 @@ export function describeKeepAwakeActivity(activity: KeepAwakeActivity): string {
     parts.push(plural(activity.terminalAgents, "terminal agent", "terminal agents"));
   }
   if (activity.chats > 0) parts.push(plural(activity.chats, "plan", "plans"));
-  if (activity.automations > 0) {
-    parts.push(plural(activity.automations, "automation", "automations"));
-  }
   if (activity.workers > 0) parts.push(plural(activity.workers, "worker", "workers"));
   return joinWords(parts);
 }

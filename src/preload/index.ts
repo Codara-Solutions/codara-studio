@@ -48,7 +48,6 @@ import type { SourceRepoScan } from "@shared/source-repo";
 import type { PaneFolderAnswer } from "@shared/explorer-follow";
 import type { LaneCollisions } from "@shared/lane-collisions";
 import type { BrowserFullScreenRequest, BrowserTabMemory } from "@shared/browser-tabs";
-import type { MoneyRate } from "@shared/money";
 import type { NativeCliShellProfileLeftover } from "@shared/native-cli-shell-leftover";
 import type { ClaudeFollowStatus } from "@shared/claude-follow";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "@shared/agent-delivery";
@@ -98,14 +97,6 @@ import type { MachineAgentTools, MachineAttachment, MachineFolder, MachinesSnaps
 import type { UsageSummary, UsageSummaryInput } from "@shared/usage-analytics";
 import type { UsageDayInput, UsageDaySummary } from "@shared/usage-day";
 import type {
-  SavedWorkflow,
-  SavedWorkflowSummary,
-  StartWorkflowRunInput,
-  WorkflowCaps,
-  WorkflowCheckResult,
-  WorkflowRunStatus,
-} from "@shared/workflow";
-import type {
   AddRunMessageInput,
   AnswerRunQuestionInput,
   CancelQueuedMessageInput,
@@ -135,12 +126,6 @@ import type {
   AppPreferences,
   AppSettings,
   AppState,
-  AutomationDetail,
-  AutomationWorkerInfo,
-  LoomStepResult,
-  TestStepInput,
-  AutomationPrecheckResult,
-  TestPrecheckInput,
   RunBoard,
   RunBoardChangedPayload,
   RunBoardUpdateInput,
@@ -148,7 +133,6 @@ import type {
   CreateEntryInput,
   CreateStepInput,
   CreateRunInput,
-  CreateScheduledJobInput,
   CreateWorkerTaskInput,
   DeleteWorkerSessionInput,
   DeleteWorkerSessionResult,
@@ -228,7 +212,6 @@ import type {
   LiveWorkerActivity,
   RunState,
   RuntimeState,
-  ScheduledJob,
   SearchHit,
   SearchOptions,
   SearchSummary,
@@ -241,8 +224,6 @@ import type {
   UiAttentionSnapshot,
   UndoToCheckpointInput,
   UndoToCheckpointResult,
-  UpdateScheduledJobInput,
-  WorkerReport,
   WorkerTaskEnvelope,
   AgentWorktreeEvent,
 } from "@shared/types";
@@ -687,10 +668,6 @@ const api = {
     listFiles: (root: string): Promise<FileListResult> =>
       ipcRenderer.invoke("fs:listFiles", root),
     readText: (path: string): Promise<FsFileContent> => ipcRenderer.invoke("fs:readText", path),
-    // Trailing-window read for the live log tails, which poll a growing file
-    // and only render the last few tens of KB.
-    readTextTail: (path: string, maxBytes: number): Promise<FsFileContent> =>
-      ipcRenderer.invoke("fs:readTextTail", { path, maxBytes }),
     readEx: (path: string): Promise<FsReadResult> => ipcRenderer.invoke("fs:readEx", path),
     // Resolve a dropped File's absolute filesystem path. `File.path` was removed
     // under the sandbox in Electron 32; webUtils.getPathForFile is the supported
@@ -997,15 +974,6 @@ const api = {
       ipcRenderer.invoke("orchestration:getRun", runId),
     readWorkerPrompt: (runId: string, attemptId: string): Promise<string> =>
       ipcRenderer.invoke("orchestration:readWorkerPrompt", { runId, attemptId }),
-    readWorkerLog: (
-      runId: string,
-      attemptId: string,
-    ): Promise<{ text: string; truncated: boolean } | null> =>
-      ipcRenderer.invoke("orchestration:readWorkerLog", { runId, attemptId }),
-    stopWorkerAttempt: (runId: string, attemptId: string): Promise<RunState> =>
-      ipcRenderer.invoke("orchestration:stopWorkerAttempt", { runId, attemptId }),
-    retryWorkerTask: (runId: string, workerTaskId: string): Promise<RunState> =>
-      ipcRenderer.invoke("orchestration:retryWorkerTask", { runId, workerTaskId }),
     listRuns: (workspaceId?: string): Promise<RunState[]> =>
       ipcRenderer.invoke("orchestration:listRuns", workspaceId),
     getLiveActivity: (workspaceId: string): Promise<LiveWorkerActivity[]> =>
@@ -1046,11 +1014,8 @@ const api = {
       ipcRenderer.invoke("orchestration:prepareWorkerTask", input),
     launchWorkerAttempt: (input: LaunchWorkerAttemptInput): Promise<RunState> =>
       ipcRenderer.invoke("orchestration:launchWorkerAttempt", input),
-    readWorkerReport: (path: string): Promise<WorkerReport | null> =>
-      ipcRenderer.invoke("orchestration:readWorkerReport", path),
-    // refuseLive: refuse a run that is working or that a Loom still holds.
-    deleteRun: (runId: string, options?: { refuseLive?: boolean }): Promise<void> =>
-      ipcRenderer.invoke("orchestration:deleteRun", runId, options),
+    deleteRun: (runId: string): Promise<void> =>
+      ipcRenderer.invoke("orchestration:deleteRun", runId),
     // Main coalesces token-cadence stream events into one IPC message on
     // "orchestration:events-batch" (see event-log.ts broadcast). Fan it back out
     // one event at a time, in journal order, so subscribers keep the same
@@ -1080,74 +1045,6 @@ const api = {
       input: RunBoardUpdateInput & { workspaceCwd?: string },
     ): Promise<RunBoardUpdateResult> => ipcRenderer.invoke("board:update", input),
     onChanged: subscribe<RunBoardChangedPayload>("board:changed"),
-  },
-  // Scheduler registry: cron-style jobs that enqueue autopilot runs on a
-  // schedule. Channels registered in main (T4); backed by the scheduler
-  // registry stub in orchestration/scheduler.ts.
-  scheduler: {
-    list: (): Promise<ScheduledJob[]> => ipcRenderer.invoke("scheduler:list"),
-    create: (input: CreateScheduledJobInput): Promise<ScheduledJob> =>
-      ipcRenderer.invoke("scheduler:create", input),
-    remove: (id: string): Promise<void> => ipcRenderer.invoke("scheduler:delete", id),
-    setEnabled: (id: string, enabled: boolean): Promise<ScheduledJob> =>
-      ipcRenderer.invoke("scheduler:setEnabled", { id, enabled }),
-    runNow: (id: string): Promise<RunState> => ipcRenderer.invoke("scheduler:runNow", id),
-    // Loop-aware controls (see automation-loop.ts).
-    update: (input: UpdateScheduledJobInput): Promise<ScheduledJob> =>
-      ipcRenderer.invoke("scheduler:update", input),
-    pause: (id: string): Promise<ScheduledJob | undefined> =>
-      ipcRenderer.invoke("scheduler:pause", id),
-    resume: (id: string): Promise<ScheduledJob | undefined> =>
-      ipcRenderer.invoke("scheduler:resume", id),
-    stop: (id: string): Promise<ScheduledJob | undefined> =>
-      ipcRenderer.invoke("scheduler:stop", id),
-    // History housekeeping: remove one recorded pass (live pass refused).
-    deleteHistoryEntry: (
-      jobId: string,
-      runId: string,
-      startedAt: string,
-    ): Promise<ScheduledJob | undefined> =>
-      ipcRenderer.invoke("scheduler:deleteHistoryEntry", { jobId, runId, startedAt }),
-    getDetail: (id: string): Promise<AutomationDetail | null> =>
-      ipcRenderer.invoke("scheduler:getDetail", id),
-    // Looms v2: live direct-worker inventory for the Hub's Workers sub-tab.
-    listActiveWorkers: (): Promise<AutomationWorkerInfo[]> =>
-      ipcRenderer.invoke("automations:listActiveWorkers"),
-    testStep: (input: TestStepInput): Promise<LoomStepResult> =>
-      ipcRenderer.invoke("automations:testStep", input),
-    testPrecheck: (input: TestPrecheckInput): Promise<AutomationPrecheckResult> =>
-      ipcRenderer.invoke("automations:testPrecheck", input),
-  },
-  money: {
-    rate: (): Promise<MoneyRate> => ipcRenderer.invoke("money:rate"),
-  },
-  // Workflows: saved scripts and their runs (src/main/orchestration/workflow-driver.ts).
-  workflows: {
-    list: (cwd?: string): Promise<SavedWorkflowSummary[]> => ipcRenderer.invoke("workflows:list", cwd),
-    get: (ref: string, cwd?: string): Promise<SavedWorkflow | null> =>
-      ipcRenderer.invoke("workflows:get", { ref, cwd }),
-    check: (input: {
-      workflow?: string;
-      source?: string;
-      args?: unknown;
-      caps?: Partial<WorkflowCaps>;
-      cwd?: string;
-    }): Promise<WorkflowCheckResult> => ipcRenderer.invoke("workflows:check", input),
-    start: (input: StartWorkflowRunInput): Promise<RunState> => ipcRenderer.invoke("workflows:start", input),
-    status: (runId: string): Promise<WorkflowRunStatus> => ipcRenderer.invoke("workflows:status", runId),
-    listRuns: (workspaceId?: string): Promise<RunState[]> => ipcRenderer.invoke("workflows:listRuns", workspaceId),
-    stop: (runId: string): Promise<void> => ipcRenderer.invoke("workflows:stop", runId),
-    resume: (runId: string, useLatestScript = false): Promise<void> =>
-      ipcRenderer.invoke("workflows:resume", { runId, useLatestScript }),
-    cancel: (runId: string): Promise<void> => ipcRenderer.invoke("workflows:cancel", runId),
-    skip: (runId: string, seq: number): Promise<boolean> => ipcRenderer.invoke("workflows:skip", { runId, seq }),
-    save: (input: {
-      sourceText: string;
-      scope: "user" | "project";
-      cwd?: string;
-      overwrite?: boolean;
-    }): Promise<SavedWorkflowSummary> => ipcRenderer.invoke("workflows:save", input),
-    remove: (ref: string, cwd?: string): Promise<boolean> => ipcRenderer.invoke("workflows:delete", { ref, cwd }),
   },
   // Send to an agent of any runtime, a Cora chat, or the workspace inbox
   // (src/main/agent-delivery.ts).
@@ -1399,10 +1296,6 @@ const api = {
     setTitleBarTheme: (theme: { color: string; symbolColor: string }): Promise<void> =>
       ipcRenderer.invoke("window:setTitleBarTheme", theme),
     onStateChanged: subscribe<Parameters<WindowStateHandler>[0]>("window:state-changed"),
-    // Fired by the tray menu's "Open Automations" item and the global
-    // CommandOrControl+Shift+A accelerator so the renderer can switch to the
-    // Automations view. Returns an unsubscribe function.
-    onOpenAutomations: subscribeSignal("window:open-automations"),
     // Fired for the desktop command socket. The handler says whether the
     // command ran, which main relays to the caller outside Studio.
     onDesktopNewTerminal: (handler: () => boolean): (() => void) => {

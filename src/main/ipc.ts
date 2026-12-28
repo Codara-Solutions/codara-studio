@@ -12,7 +12,7 @@ import { readSqlitePreview } from "./sqlite-preview";
 import { kernelPath } from "./open-file";
 import { takeOpenPaths } from "./open-with";
 import { listShells, defaultShell } from "./shells";
-import { createFile, createFolder, deleteFile, deleteToStash, importEntries, listDir, listFiles, moveEntries, purgeDeleteStash, readFileBytes, readFileEx, readTextFile, readTextFileTail, renameFile, statFile, undoDeleteFromStash, writeTextFile } from "./fs-tree";
+import { createFile, createFolder, deleteFile, deleteToStash, importEntries, listDir, listFiles, moveEntries, purgeDeleteStash, readFileBytes, readFileEx, readTextFile, renameFile, statFile, undoDeleteFromStash, writeTextFile } from "./fs-tree";
 import {
   assertAllowedReadPathResolved,
   grantReadFile,
@@ -69,7 +69,7 @@ import type {
   SshConfigHostAction,
 } from "@shared/remote";
 
-// Managed orchestration (Cora chat backend, automations, autopilot,
+// Managed orchestration (Cora chat backend, autopilot,
 // checkpoints) is wired to local file side-channels — the CLI's on-disk
 // transcript, the hook queue/turn files, the checkpoint temp index — all of
 // which assume the agent runs on the same machine as the app. Those don't hold
@@ -87,7 +87,6 @@ import { cachedState, loadSettings, loadState, saveSettings, saveState } from ".
 import { workspaceAllowedRoots } from "./workspace-state-edits";
 import { loadOnboardingProgress, saveOnboardingProgress, setupService } from "./onboarding";
 import { codaraHome } from "./codara-home";
-import type { MoneyRate } from "@shared/money";
 import { logMain } from "./file-log";
 import { isTrustedOnSender, requireTrustedSender } from "./main-window-trust";
 import { getPreferenceCached, loadPreferences, onPreferenceChange, setPreference } from "./preferences-store";
@@ -107,14 +106,6 @@ import { isLoopbackPreviewServerUp } from "./preview-navigation";
 import * as fsWatcher from "./fs-watcher";
 import type { StreamGrepHandle } from "./search/grep";
 import { listEvents, subscribeToEvents } from "./orchestration/event-log";
-import type {
-  SavedWorkflow,
-  SavedWorkflowSummary,
-  StartWorkflowRunInput,
-  WorkflowCaps,
-  WorkflowCheckResult,
-  WorkflowRunStatus,
-} from "@shared/workflow";
 import {
   claudeSessionTranscriptPath,
   claudeTranscriptHasUser,
@@ -324,12 +315,6 @@ async function getRunStore(): Promise<typeof import("./orchestration/run-store")
   return runStoreMod;
 }
 
-let schedulerMod: typeof import("./orchestration/scheduler") | undefined;
-async function getScheduler(): Promise<typeof import("./orchestration/scheduler")> {
-  schedulerMod ??= await import("./orchestration/scheduler");
-  return schedulerMod;
-}
-
 
 // Remote Access (phone pairing + listener). Deferred like the git modules:
 // the hyperswarm stack only loads when the user first touches the feature.
@@ -411,13 +396,6 @@ import type {
   AgentMcpServerDraft,
   AppState,
   CreateEntryInput,
-  AutomationDetail,
-  AutomationWorkerInfo,
-  LoomStepResult,
-  TestStepInput,
-  AutomationPrecheckResult,
-  TestPrecheckInput,
-  CreateScheduledJobInput,
   CreateStepInput,
   CreateRunInput,
   CreateWorkerTaskInput,
@@ -486,7 +464,6 @@ import type {
   RenameFileInput,
   RunState,
   RuntimeState,
-  ScheduledJob,
   SearchHit,
   SearchOptions,
   SearchSummary,
@@ -501,7 +478,6 @@ import type {
   UiAttentionSnapshot,
   UndoToCheckpointInput,
   UndoToCheckpointResult,
-  UpdateScheduledJobInput,
   DeleteWorkerSessionInput,
   DeleteWorkerSessionResult,
   WorkerSessionSummary,
@@ -728,8 +704,6 @@ export function broadcastGitRemoteUpdated(cwds: string[]): void {
     if (wc.isDestroyed()) continue;
     wc.send("git:remote-updated", payload);
   }
-  // Same pass also feeds the automation scheduler's `git` triggers.
-  void import("./git-events").then((m) => m.emitGitRemoteUpdated(cwds));
 }
 
 // ── Privileged-channel sender gating ────────────────────────────────────────
@@ -832,13 +806,10 @@ function notifyViewFromIpc(
   const workspaceId = str(terminal?.workspaceId);
   const tabId = str(terminal?.tabId);
   const paneId = str(terminal?.paneId);
-  const automationWorkspaceId = str(raw.automation?.workspaceId);
-  const jobId = str(raw.automation?.jobId);
   return {
     workspaceId: str(raw.workspaceId),
     visibleRunId: str(raw.visibleRunId),
     terminal: workspaceId && tabId && paneId ? { workspaceId, tabId, paneId } : null,
-    automation: automationWorkspaceId && jobId ? { workspaceId: automationWorkspaceId, jobId } : null,
   };
 }
 
@@ -1675,14 +1646,6 @@ export function registerIpc(): void {
     await assertAllowedReadPathResolved(path);
     return readTextFile(path);
   });
-
-  handle(
-    "fs:readTextTail",
-    async (_e, args: { path: string; maxBytes: number }): Promise<FsFileContent> => {
-      await assertAllowedReadPathResolved(args.path);
-      return readTextFileTail(args.path, args.maxBytes);
-    },
-  );
 
   handle("fs:readEx", async (_e, path: string): Promise<FsReadResult> => {
     await assertAllowedReadPathResolved(path);
@@ -2653,20 +2616,6 @@ export function registerIpc(): void {
   );
 
   handle(
-    "orchestration:readWorkerLog",
-    async (
-      _e,
-      input: { runId: string; attemptId: string },
-    ): Promise<{ text: string; truncated: boolean } | null> => {
-      if (!input || typeof input.runId !== "string" || typeof input.attemptId !== "string") {
-        throw new Error("Invalid worker log request.");
-      }
-      const { readWorkerAttemptLog } = await getRunStore();
-      return readWorkerAttemptLog(input.runId, input.attemptId);
-    },
-  );
-
-  handle(
     "orchestration:readWorkerFeed",
     async (_e, input: { runId: string; attemptId: string }): Promise<WorkerFeedSnapshot> => {
       if (!input || typeof input.runId !== "string" || typeof input.attemptId !== "string") {
@@ -2704,28 +2653,6 @@ export function registerIpc(): void {
   );
 
   handle(
-    "orchestration:stopWorkerAttempt",
-    async (_e, input: { runId: string; attemptId: string }): Promise<RunState> => {
-      if (!input || typeof input.runId !== "string" || typeof input.attemptId !== "string") {
-        throw new Error("Invalid worker stop request.");
-      }
-      const { stopWorkerAttempt } = await getRunStore();
-      return stopWorkerAttempt(input.runId, input.attemptId);
-    },
-  );
-
-  handle(
-    "orchestration:retryWorkerTask",
-    async (_e, input: { runId: string; workerTaskId: string }): Promise<RunState> => {
-      if (!input || typeof input.runId !== "string" || typeof input.workerTaskId !== "string") {
-        throw new Error("Invalid worker retry request.");
-      }
-      const { retryWorkerTask } = await getRunStore();
-      return retryWorkerTask(input.runId, input.workerTaskId);
-    },
-  );
-
-  handle(
     "orchestration:getLiveActivity",
     async (_e, workspaceId: string): Promise<LiveWorkerActivity[]> => {
       if (typeof workspaceId !== "string") return [];
@@ -2746,7 +2673,7 @@ export function registerIpc(): void {
 
 
   handle("orchestration:startAutopilot", async (_e, input: StartAutopilotInput): Promise<RunState> => {
-    assertLocalWorkspace(input.cwd, "Automations and autopilot");
+    assertLocalWorkspace(input.cwd, "Autopilot");
     const { startAutopilot } = await getRunStore();
     // initialNoteTypedByUser arrives only from the chat composer's first send
     // (OrchestrationSidebar.tsx startChat); selections, plans and imports
@@ -2861,21 +2788,11 @@ export function registerIpc(): void {
     return launchWorkerAttempt(input);
   });
 
-  handle("orchestration:readWorkerReport", async (_e, path: string) => {
-    // The renderer only ever passes an attempt's recorded finalReportPath,
-    // which lives under the runs root. Gating it keeps this from doubling as an
-    // arbitrary-path existence oracle, and matches the confinement its sibling
-    // orchestration:readWorkerPrompt already enforces internally.
-    await assertAllowedReadPathResolved(path);
-    const { readWorkerReport } = await getRunStore();
-    return readWorkerReport(path);
-  });
-
-  handle("orchestration:deleteRun", async (_e, runId: unknown, options?: { refuseLive?: unknown }): Promise<void> => {
+  handle("orchestration:deleteRun", async (_e, runId: unknown): Promise<void> => {
     // The id names a folder under runs/ that is removed whole.
     if (typeof runId !== "string" || !RUN_ID_SHAPE.test(runId)) throw new Error("Not a run id.");
     const { deleteRun } = await getRunStore();
-    await deleteRun(runId, { refuseLive: options?.refuseLive === true });
+    await deleteRun(runId);
   });
 
   // ── Cora Board ──────────────────────────────────────────────────────────
@@ -2932,196 +2849,6 @@ export function registerIpc(): void {
         .catch((err: unknown) => console.warn("[board] change push failed:", err));
     });
   })().catch((err: unknown) => console.error("[board] change push wiring failed:", err));
-
-  // ── Scheduler ───────────────────────────────────────────────────────────
-  // Thin IPC over the scheduler registry stub (scheduler.ts). Cron firing is
-  // stubbed for the scaffold; these channels manage the job registry and let
-  // the renderer trigger a job immediately via runNow.
-  handle("scheduler:list", async (): Promise<ScheduledJob[]> => {
-    const { listJobs } = await getScheduler();
-    return listJobs();
-  });
-
-  handle(
-    "scheduler:create",
-    async (_e, input: CreateScheduledJobInput): Promise<ScheduledJob> => {
-      const { createAutomation } = await getScheduler();
-      return createAutomation(input);
-    },
-  );
-
-  handle("scheduler:delete", async (_e, id: string): Promise<void> => {
-    const { deleteJob } = await getScheduler();
-    await deleteJob(id);
-  });
-
-  handle(
-    "scheduler:setEnabled",
-    async (_e, input: { id: string; enabled: boolean }): Promise<ScheduledJob> => {
-      const { setEnabled } = await getScheduler();
-      return setEnabled(input.id, input.enabled);
-    },
-  );
-
-  handle("scheduler:runNow", async (_e, id: string): Promise<RunState> => {
-    const { runJobNow } = await getScheduler();
-    return runJobNow(id);
-  });
-
-  // Edit an automation's definition (name / trigger / input / loop / prompt).
-  handle(
-    "scheduler:update",
-    async (_e, input: UpdateScheduledJobInput): Promise<ScheduledJob> => {
-      const { updateJob } = await getScheduler();
-      return updateJob(input);
-    },
-  );
-
-  // Remove one recorded pass from an automation's history (live pass refused).
-  handle(
-    "scheduler:deleteHistoryEntry",
-    async (
-      _e,
-      input: { jobId: string; runId: string; startedAt: string },
-    ): Promise<ScheduledJob | undefined> => {
-      const { deleteHistoryEntry } = await getScheduler();
-      return deleteHistoryEntry(input.jobId, input.runId, input.startedAt);
-    },
-  );
-
-  // Pause an automation's loop (trigger stays armed).
-  handle("scheduler:pause", async (_e, id: string): Promise<ScheduledJob | undefined> => {
-    const { pauseJob } = await getScheduler();
-    return pauseJob(id);
-  });
-
-  // Resume a paused loop.
-  handle("scheduler:resume", async (_e, id: string): Promise<ScheduledJob | undefined> => {
-    const { resumeJob } = await getScheduler();
-    return resumeJob(id);
-  });
-
-  // Stop an automation's loop now (finalize + force-pause the live run).
-  handle("scheduler:stop", async (_e, id: string): Promise<ScheduledJob | undefined> => {
-    const { stopJob } = await getScheduler();
-    return stopJob(id);
-  });
-
-  // Resolve an automation + its live worker run for the Hub detail pane.
-  handle("scheduler:getDetail", async (_e, id: string): Promise<AutomationDetail | null> => {
-    const { getDetail } = await getScheduler();
-    return getDetail(id);
-  });
-
-  // Looms v3: run ONE step node standalone (the editor's "Run step" console).
-  // Same executor the pass engine uses, so the console shows exactly what a
-  // pass would record. Never rejects: failures come back as ok:false results.
-  handle("automations:testStep", async (_e, input: TestStepInput): Promise<LoomStepResult> => {
-    const { executeStep, sampleStepVars } = await import("./orchestration/loom-steps");
-    const nodeOutputs = input.nodeOutputs ?? {};
-    return executeStep(input.node, {
-      cwd: input.cwd,
-      vars: sampleStepVars(input.vars?.name ?? "automation", input.vars),
-      nodeOutputs,
-      incoming: Object.values(nodeOutputs),
-      env: { SPARK_NODE_ID: input.node.id, SPARK_STEP_TEST: "1" },
-    });
-  });
-
-  // The editor's "Test check": run an automation's precheck once, exactly as
-  // the loop driver would before a pass. Never rejects.
-  handle(
-    "automations:testPrecheck",
-    async (_e, input: TestPrecheckInput): Promise<AutomationPrecheckResult> => {
-      const { normalizeAutomationPrecheck } = await import("@shared/automation-catchup");
-      const precheck = normalizeAutomationPrecheck(input?.precheck);
-      if (!precheck) {
-        return { passed: false, exitCode: null, timedOut: false, durationMs: 0, outputTail: "", error: "no command" };
-      }
-      // A missing or relative folder is the runner's to report, in its words.
-      const cwd = typeof input.cwd === "string" ? input.cwd : "";
-      const { runAutomationPrecheck } = await import("./orchestration/automation-precheck");
-      return runAutomationPrecheck(precheck, { cwd, env: { CODARA_AUTOMATION_PRECHECK: "1" } });
-    },
-  );
-
-  // The euro rate behind the Automations money display (ECB, cached daily).
-  handle("money:rate", async (): Promise<MoneyRate> => {
-    const { refreshFxRate } = await import("./fx-rate");
-    return refreshFxRate(codaraHome());
-  });
-
-  // Looms v2: live direct-worker inventory for the Hub's Workers sub-tab.
-  handle("automations:listActiveWorkers", async (): Promise<AutomationWorkerInfo[]> => {
-    const { listActiveAutomationWorkers } = await import("./orchestration/direct-worker");
-    return listActiveAutomationWorkers();
-  });
-
-  // Workflows: the hub's saved workflows, run form and progress tree. Running
-  // from here is the user acting, so there is no consent card.
-  handle("workflows:list", async (_e, cwd?: string): Promise<SavedWorkflowSummary[]> => {
-    const { listWorkflows } = await import("./orchestration/workflow-driver");
-    return listWorkflows(cwd || undefined);
-  });
-  handle("workflows:get", async (_e, input: { ref: string; cwd?: string }): Promise<SavedWorkflow | null> => {
-    const { getWorkflow } = await import("./orchestration/workflow-driver");
-    return getWorkflow(input.ref, input.cwd || undefined);
-  });
-  handle(
-    "workflows:check",
-    async (
-      _e,
-      input: { workflow?: string; source?: string; args?: unknown; caps?: Partial<WorkflowCaps>; cwd?: string },
-    ): Promise<WorkflowCheckResult> => {
-      const { checkWorkflow } = await import("./orchestration/workflow-driver");
-      return checkWorkflow(input);
-    },
-  );
-  handle("workflows:start", async (_e, input: StartWorkflowRunInput): Promise<RunState> => {
-    const { startWorkflowRun } = await import("./orchestration/workflow-driver");
-    return startWorkflowRun(input);
-  });
-  handle("workflows:status", async (_e, runId: string): Promise<WorkflowRunStatus> => {
-    const { workflowRunStatus } = await import("./orchestration/workflow-driver");
-    return workflowRunStatus(runId, { includeResult: true });
-  });
-  handle("workflows:listRuns", async (_e, workspaceId?: string): Promise<RunState[]> => {
-    const { listWorkflowRuns } = await import("./orchestration/workflow-driver");
-    return listWorkflowRuns(workspaceId || undefined);
-  });
-  handle("workflows:stop", async (_e, runId: string): Promise<void> => {
-    const { stopWorkflowRun } = await import("./orchestration/workflow-driver");
-    await stopWorkflowRun(runId, "Stopped by the user");
-  });
-  handle(
-    "workflows:resume",
-    async (_e, input: { runId: string; useLatestScript?: boolean }): Promise<void> => {
-      const { resumeWorkflowRun } = await import("./orchestration/workflow-driver");
-      await resumeWorkflowRun(input.runId, { useLatestScript: input.useLatestScript === true });
-    },
-  );
-  handle("workflows:cancel", async (_e, runId: string): Promise<void> => {
-    const { cancelWorkflowRun } = await import("./orchestration/workflow-driver");
-    await cancelWorkflowRun(runId, "Cancelled by the user");
-  });
-  handle("workflows:skip", async (_e, input: { runId: string; seq: number }): Promise<boolean> => {
-    const { skipWorkflowCall } = await import("./orchestration/workflow-driver");
-    return skipWorkflowCall(input.runId, input.seq);
-  });
-  handle(
-    "workflows:save",
-    async (
-      _e,
-      input: { sourceText: string; scope: "user" | "project"; cwd?: string; overwrite?: boolean },
-    ): Promise<SavedWorkflowSummary> => {
-      const { saveWorkflow } = await import("./orchestration/workflow-driver");
-      return saveWorkflow(input);
-    },
-  );
-  handle("workflows:delete", async (_e, input: { ref: string; cwd?: string }): Promise<boolean> => {
-    const { deleteWorkflow } = await import("./orchestration/workflow-driver");
-    return deleteWorkflow(input.ref, input.cwd || undefined);
-  });
 
   const guestSessions = createGuestSessions({
     workspace: (id) => cachedState()?.workspaces.find((ws) => ws.id === id),

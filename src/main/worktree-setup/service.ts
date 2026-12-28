@@ -92,7 +92,7 @@ export class WorktreeSetupError extends Error {}
 const LIST_LIMIT = 200;
 // Finished setups kept in memory (with their log tail); older ones are read
 // back from their worktree's status file when asked for by path. Without a
-// cap, a session of automations with sandboxed workers grows without end.
+// cap, a session of sandboxed workers grows without end.
 const KEPT_FINISHED_RUNS = 100;
 const TAIL_BYTES = 64 * 1024;
 const DEFAULT_LOG_CAP = 4 * 1024 * 1024;
@@ -105,7 +105,7 @@ const CLOSED_BEFORE_APPROVAL = "Codara closed before the setup command was appro
 const NOT_APPROVED = "Stopped before its setup command was approved";
 // Triggers whose worktree is a sandbox: a link there would let what runs in
 // it write the main checkout's folder.
-const SANDBOX_TRIGGERS: ReadonlySet<WorktreeSetupTrigger> = new Set(["worker", "workflow"]);
+const SANDBOX_TRIGGERS: ReadonlySet<WorktreeSetupTrigger> = new Set(["worker"]);
 
 interface Step {
   file: string;

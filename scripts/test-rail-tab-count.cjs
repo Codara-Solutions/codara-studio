@@ -101,10 +101,9 @@ test("a split tab runs once any pane does, and counts once", ({ mod }) => {
   assert.deepEqual(mod.railTabCount(tabs, quiet), { open: 1, running: 1 });
 });
 
-test("worker and Runs tabs and docked tabs have no pill, so they do not count", ({ mod }) => {
+test("worker tabs and docked tabs have no pill, so they do not count", ({ mod }) => {
   const tabs = [
     { ...terminal("workers", leaf("w1", { worker: agent("working") })), scope: { kind: "workers", runId: "run-1" } },
-    { id: "runs", kind: "runs", title: "Runs", runId: "run-1" },
     terminal("host", split(leaf("p1"), leaf("dock_1", { content: { type: "tab", tabId: "run-1", tabKind: "chat" } }))),
     { id: "run-1", kind: "chat", title: "Cora" },
   ];

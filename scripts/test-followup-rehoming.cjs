@@ -206,9 +206,6 @@ function referenceRun(options = {}) {
       parallelTrust: "manager_batch",
       peers: true,
       peerComms: true,
-      accessHint: "edits",
-      blockedToolsHint: ["Bash"],
-      collabMailDirHint: "/runs/run-ref/mail",
       loomNodeId: "w0",
       resumeSessionId: options.warmSession ? SESSION : undefined,
       followUpOfTaskId: options.warmSession ? "task-warm-source" : undefined,
@@ -414,10 +411,7 @@ async function main() {
     assert.equal(copy.canRunParallel, true);
     assert.equal(copy.parallelTrust, "manager_batch");
     assert.equal(copy.writeScopeSource, "derived");
-    assert.equal(copy.loomNodeId, "w0", "loom identity survives the re-homing");
-    assert.equal(copy.accessHint, "edits", "the node-derived tool fence travels with the copy");
-    assert.deepEqual(copy.blockedToolsHint, ["Bash"]);
-    assert.equal(copy.collabMailDirHint, "/runs/run-ref/mail");
+    assert.equal(copy.loomNodeId, "w0", "node identity survives the re-homing");
     assert.equal(copy.verifierBrief, original.verifierBrief, "declared verification survives re-homing");
     assert.equal(copy.verifierFeedbackRounds, 1, "the rework round counter advances on the copy");
 
@@ -936,19 +930,13 @@ async function main() {
 
   // ── 8. grouping pins: no renderer change is needed ──
   {
-    const runFormat = read("src", "renderer", "src", "components", "runs", "run-format.ts");
-    assert.match(
-      runFormat,
-      /const tasks = step\.workerTaskIds/,
-      "the desktop graph groups workers by step.workerTaskIds",
-    );
     const production = read("src", "main", "remote-access", "production.ts");
     assert.match(
       production,
       /isRemoteCoraIdentity\(task\.stepId\)\s*\n?\s*\?\s*\{ stepId: task\.stepId \}/,
       "the phone roster groups workers by task.stepId",
     );
-    console.log("PASS both graphs group by fields the re-homing already sets");
+    console.log("PASS the phone groups by fields the re-homing already sets");
   }
 
   console.log("\nfollow-up re-homing: all checks passed");

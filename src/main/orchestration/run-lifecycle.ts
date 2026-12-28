@@ -45,7 +45,6 @@ export function buildRunStatusTransitionEvent(
       reason: input.causeMessage,
       causeType: input.causeType,
       causeEventId: input.causeEventId,
-      automationId: run.automationId,
       currentStepId: run.currentStepId,
       questionMessageId,
       blocker: blocker

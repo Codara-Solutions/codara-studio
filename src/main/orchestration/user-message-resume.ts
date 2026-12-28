@@ -23,7 +23,7 @@ export type ResumeCandidateRun = Pick<
  * unread until the user found the Resume button (run-msa0s2t6-sz26w1).
  *
  * The four exclusions are all "someone else owns the next move":
- *   - direct/loom runs: the loop driver decides what runs next.
+ *   - direct runs: the direct lane decides what runs next.
  *   - answers: an answered question resumes through answerRunQuestion's own
  *     continuation (schedulePendingManagerResume).
  *   - any status other than paused: a live run already has a turn to queue
