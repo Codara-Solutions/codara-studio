@@ -73,7 +73,6 @@ import { devUpdateApi } from "./areas/dev-update";
 import { agentCliUpdatesApi } from "./areas/agent-cli-updates";
 import { gitFixApi } from "./areas/git-fix";
 import { diagnosticsApi } from "./areas/diagnostics";
-import { pointApi } from "./areas/point";
 import { reviewApi } from "./areas/review";
 import { featureTipsApi } from "./areas/feature-tips";
 import { guestSessionsApi } from "./areas/guest-sessions";
@@ -681,10 +680,6 @@ const api = {
   attachments: {
     savePastedImage: (input: { dataUrl: string; name?: string }): Promise<string> =>
       ipcRenderer.invoke("attachments:savePastedImage", input),
-  },
-  drawing: {
-    save: (input: { dataUrl: string }): Promise<string> =>
-      ipcRenderer.invoke("drawing:save", input),
   },
   fs: {
     list: (dir: string): Promise<FsEntry[]> => ipcRenderer.invoke("fs:list", dir),
@@ -1764,7 +1759,6 @@ const api = {
   devUpdate: devUpdateApi,
   agentCliUpdates: agentCliUpdatesApi,
   capture: captureApi,
-  point: pointApi,
   workspaceStatus: workspaceStatusApi,
   pullRequestWatch: pullRequestWatchApi,
   cosTasks: cosTasksApi,

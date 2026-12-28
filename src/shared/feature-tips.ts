@@ -228,48 +228,6 @@ export const FEATURE_CATALOG: readonly FeatureCatalogEntry[] = [
     },
   },
   {
-    id: "browser-point",
-    name: "Point at page elements",
-    used: "An element on a browser page was picked to send to an agent.",
-    signals: {
-      clicks: ['button[title^="Point at an element"]'],
-      commands: ["browser.pickElement"],
-    },
-    tip: {
-      title: "Show an agent what you mean",
-      body: "In the browser, point at the element you want changed and send it to an agent with its markup and a screenshot.",
-      tour: [
-        {
-          target: 'button[title^="Point at an element"]:not(:disabled)',
-          title: "Point at an element",
-          body: "Click here, then click anything on the page and choose the agent to send it to. Shortcut: {shortcut:browser.pickElement}.",
-          placement: "bottom",
-        },
-      ],
-    },
-  },
-  {
-    id: "browser-comment",
-    name: "Comment on a page",
-    used: "A comment was started on a browser page.",
-    signals: {
-      clicks: ['button[title^="Comment on the page"]'],
-      commands: ["browser.comment"],
-    },
-    tip: {
-      title: "Leave comments on a page",
-      body: "Pin comments where things should change on the page, then hand them to an agent in one go.",
-      tour: [
-        {
-          target: 'button[title^="Comment on the page"]:not(:disabled)',
-          title: "Comment on the page",
-          body: "Click here, then click the page where you want a comment. Shortcut: {shortcut:browser.comment}.",
-          placement: "bottom",
-        },
-      ],
-    },
-  },
-  {
     id: "automations",
     name: "Automations",
     used: "The Automations page was opened.",

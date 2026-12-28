@@ -450,9 +450,9 @@ build).
 `test-preview-*` (auto-open, capture-paint, input-references, keyboard,
 navigation, registry, workspace, tools-routing: every tool's socket method has
 one handler, `chrome:` ids are gated, every tab tool has a Chrome handler and
-results name the tab they acted on; point: the element probe, source maps,
-source files and the workspace search, crops, regions under comments and the
-text agents receive), `test-browser-pane-webview-liveness`,
+results name the tab they acted on; point: the element probe behind
+`codara_preview_inspect`, source maps, source files and the workspace search,
+and crops), `test-browser-pane-webview-liveness`,
 `test-browser-storage-boundary`, `test-guest-popups`, `test-browser-targets`
 (tab ids and target backends), `test-browser-cdp-session` (the shared
 DevTools protocol session and its console and network recorders),
@@ -766,8 +766,7 @@ These suites bundle renderer modules without React where they can:
 `test-chat-*`, `test-composer-fast-mode`, `test-model-effort-shortcuts`,
 `test-agent-labels` (the agents you open as tabs read "<Name> agent" in both
 + menus, the commands and the status bar; "worker" stays Cora's word),
-`test-agent-destinations` (where a pick, a comment or a tab reference from a
-browser tab can be sent, and the default),
+`test-agent-destinations` (where a send to an agent can go, and the default),
 `test-review-notes` (review notes: the batch text an agent gets, the review
 tab's rows, anchors and quotes, the folder git actions run in, where a batch
 can go, the command a new agent starts with, and main's per-workspace store

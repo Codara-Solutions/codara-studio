@@ -14,16 +14,14 @@ import {
   paneDestinations,
 } from "./agent-destinations";
 import type {
-  RouteOptions,
   RouteResult,
   RoutingDestination,
-  SelectionAttachment,
   SelectionPayload,
   SelectionRoutingApi,
 } from "./SelectionRoutingContext";
 
-// The routing API App.tsx provides to browser tabs: the destination menu
-// for a send, its default, and the send itself. Kept out of App.tsx so the
+// The routing API App.tsx provides: the destination menu for a send, its
+// default, and the send itself. Kept out of App.tsx so the
 // menu rules live with their tests (scripts/test-agent-destinations.cjs).
 
 export interface SelectionRoutingInputs {
@@ -38,36 +36,6 @@ export interface SelectionRoutingInputs {
   detectedAgents: Readonly<Record<string, true>>;
   paneRuntime: { readonly current: ReadonlyMap<string, { altScreenActive?: boolean }> };
   openDraft: OpenAgentDraft;
-}
-
-// Native CLIs can read image paths. Only save new images after an agent is chosen.
-async function imageAttachmentsForChat(attachments: readonly SelectionAttachment[] | undefined) {
-  const out: string[] = [];
-  for (const attachment of attachments ?? []) {
-    if (attachment.sourcePath) {
-      out.push(attachment.sourcePath);
-      continue;
-    }
-    if (!attachment.data || !attachment.mimeType?.startsWith("image/")) {
-      throw new Error(`Could not attach ${attachment.name} to the draft.`);
-    }
-    let dataUrl = `data:${attachment.mimeType};base64,${attachment.data}`;
-    if (attachment.mimeType !== "image/png") {
-      const image = new Image();
-      await new Promise<void>((resolve, reject) => {
-        image.onload = () => resolve();
-        image.onerror = () => reject(new Error("Could not read an image to attach."));
-        image.src = dataUrl;
-      });
-      const canvas = document.createElement("canvas");
-      canvas.width = image.naturalWidth;
-      canvas.height = image.naturalHeight;
-      canvas.getContext("2d")?.drawImage(image, 0, 0);
-      dataUrl = canvas.toDataURL("image/png");
-    }
-    out.push(await window.spark.drawing.save({ dataUrl }));
-  }
-  return out;
 }
 
 function deliveryTarget(destinationId: string): AgentDeliveryTarget | null {
@@ -103,15 +71,12 @@ export function useSelectionRoutingApi(inputs: SelectionRoutingInputs): Selectio
   );
 
   const route = useCallback(
-    async (payload: SelectionPayload, destinationId: string, options: RouteOptions = {}): Promise<RouteResult> => {
+    async (payload: SelectionPayload, destinationId: string): Promise<RouteResult> => {
       const workspace = activeWorkspace;
       if (!workspace) throw new Error("Open a workspace first.");
-      const label = destinationsFor(payload.tabId ?? null).destinations.find((d) => d.id === destinationId)?.label ?? destinationId;
+      const label = destinationsFor(null).destinations.find((d) => d.id === destinationId)?.label ?? destinationId;
       if (destinationId === "chat-new") {
-        const opened = await openDraft(workspace, async () => {
-          const paths = await imageAttachmentsForChat(payload.attachments);
-          return [payload.text, ...paths.map((path) => `Attached: ${path}`)].join("\n");
-        });
+        const opened = await openDraft(workspace, async () => payload.text);
         return { outcome: opened ? "draft" : "cancelled", label };
       }
       const target = deliveryTarget(destinationId);
@@ -120,11 +85,7 @@ export function useSelectionRoutingApi(inputs: SelectionRoutingInputs): Selectio
         workspaceId: workspace.id,
         target,
         text: payload.text,
-        attachments: payload.attachments,
-        submit: options.submit === true,
-        source: payload.source === "inspect" ? "picker" : payload.source === "draw" ? "comment" : payload.source === "git" ? "git" : "tab",
-        ...(payload.tabId ? { tabId: payload.tabId } : {}),
-        ...(payload.url ? { url: payload.url } : {}),
+        source: payload.source,
       });
       return { outcome: result.outcome, label };
     },

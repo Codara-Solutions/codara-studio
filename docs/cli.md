@@ -319,7 +319,7 @@ when they parse, otherwise as text, and a flag with no value is true.
 | `tool list` | Lists the tools. |
 | `tool help <name>` | One tool's description and arguments. |
 | `tool <name> ['{"arg":1}'] [--arg value ...]` | Calls a tool. |
-| `inbox [--peek] [--limit N]` | What the user picked or commented on in a Codara browser tab and sent to the inbox, oldest first. Read items are removed unless `--peek`. Same as `tool preview_inbox`. |
+| `inbox [--peek] [--limit N]` | What the user sent to the agent inbox from Codara, oldest first. Read items are removed unless `--peek`. Same as `tool preview_inbox`. |
 | `inspect <@ref\|selector> [--tabId ID]` | Describes an element to edit it: selector, box model, styles, CSS rules, source `file:line`, and a cropped image saved as a file. `--x N --y N` names a point instead. Same as `tool preview_inspect`. |
 
 ```sh

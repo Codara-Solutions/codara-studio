@@ -268,28 +268,6 @@ export function DragHandleIcon({ size = 14 }: { size?: number }) {
   );
 }
 
-export function InspectIcon({ size = 14 }: { size?: number }) {
-  // Crosshair + corner marks: reads as "pick an element in the browser pane".
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 14 14"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M2 4.5 V2.5 H4.5" />
-      <path d="M9.5 2.5 H12 V4.5" />
-      <path d="M12 9.5 V12 H9.5" />
-      <path d="M4.5 12 H2 V9.5" />
-      <circle cx="7" cy="7" r="1.6" />
-    </svg>
-  );
-}
-
 export function DrawIcon({ size = 14 }: { size?: number }) {
   // A pencil tip with a short stroke trail — "annotate this page".
   return (
@@ -326,26 +304,6 @@ export function MoveEdgeIcon({ size = 14 }: { size?: number }) {
       <path d="M2.5 7 H11.5" />
       <path d="M7 1.5 V4.5 M5.5 3 L7 1.5 L8.5 3" />
       <path d="M7 9.5 V12.5 M5.5 11 L7 12.5 L8.5 11" />
-    </svg>
-  );
-}
-
-export function CommentIcon({ size = 14 }: { size?: number }) {
-  // A speech bubble with a box inside: "mark this part of the page and say why".
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 14 14"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M2.5 2.5 H11.5 V9.5 H6 L3.5 11.8 V9.5 H2.5 Z" />
-      <path d="M5 5 H9" />
-      <path d="M5 7 H7.5" />
     </svg>
   );
 }

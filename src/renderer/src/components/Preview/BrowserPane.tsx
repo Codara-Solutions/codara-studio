@@ -25,11 +25,6 @@ import { PaneStrip } from "./PaneStrip";
 import AddressBar, { type AddressBarHandle } from "./AddressBar";
 import CaptureActions from "./capture/CaptureActions";
 import ResponsiveView from "./capture/ResponsiveView";
-import PointPicker, { type PickedElement } from "./point/PointPicker";
-import PointComposer from "./point/PointComposer";
-import CommentOverlay from "./point/CommentOverlay";
-import type { RunInPage } from "./point/pageScripts";
-import "./point/point.css";
 import { GlobeIcon } from "../icons";
 import { MoonIcon } from "../Terminal/AgentSleepControls";
 import { browserFullScreen, setBrowserFullScreen, stepBrowserFullScreen, useBrowserFullScreen } from "./fullScreen";
@@ -46,7 +41,6 @@ import {
   wakeTab,
   watchTabActivity,
 } from "./tabs-memory/browserTabs";
-import type { PointInspection } from "@shared/point-format";
 import type { PreviewTabView } from "../../tabs/types";
 import { formatTabReference } from "@shared/point-format";
 import { useOptionalSelectionRouting } from "../../routing/SelectionRoutingContext";
@@ -155,9 +149,8 @@ export interface BrowserPaneHandle {
 
 interface Props {
   /**
-   * The id agents pass as tabId. Page dialogs open over this tab, picks and
-   * comments name it, and a recording started from the toolbar is named
-   * after it.
+   * The id agents pass as tabId. Page dialogs open over this tab, and a
+   * recording started from the toolbar is named after it.
    */
   tabId?: string;
   url: string;
@@ -168,7 +161,7 @@ interface Props {
   // Fires once the guest is dom-ready and its webContents id is known, so the
   // host can announce the tab to main (wiring console capture early).
   onReady?: (webContentsId: number) => void;
-  // Where a recording or pick details started from this pane are saved.
+  // Where a recording started from this pane is saved.
   workspaceId?: string | null;
   // The view saved with the tab, applied when the pane mounts (a restart).
   savedZoom?: number;
@@ -176,8 +169,6 @@ interface Props {
   // A change of the page zoom or the device view, saved with the tab.
   onViewChange?: (view: PreviewTabView) => void;
 }
-
-type PointMode = "pick" | "compose" | "comment";
 
 const BrowserPageFind = lazy(() => import("./BrowserPageFind"));
 const BrowserPageZoom = lazy(() => import("./BrowserPageZoom"));
@@ -207,13 +198,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   const [error, setError] = useState<string | null>(null);
   const [currentUrl, setCurrentUrl] = useState(url);
   const [responsive, setResponsive] = useState(savedResponsive);
-  const [pointMode, setPointMode] = useState<PointMode | null>(null);
-  const [picked, setPicked] = useState<PickedElement[]>([]);
-  const [inspection, setInspection] = useState<PointInspection | null>(null);
-  const [inspectError, setInspectError] = useState<string | null>(null);
-  const [inspectLoading, setInspectLoading] = useState(false);
-  const [pointNotice, setPointNotice] = useState<string | null>(null);
-  const [hostSize, setHostSize] = useState({ width: 0, height: 0 });
+  const [notice, setNotice] = useState<string | null>(null);
   const routing = useOptionalSelectionRouting();
   const tabRecord = useBrowserTab(tabId);
   const asleep = Boolean(tabRecord?.asleep);
@@ -324,7 +309,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   // Cache the inspector preload's file:// URL once at mount and feed it into
   // the webview's `preload` attribute. The path lives on disk under
   // out/preload/inspector-preload.js (electron-vite emits both preload
-  // bundles via the same config). Without this the inspect button is inert.
+  // bundles via the same config).
   const [inspectorPreloadUrl, setInspectorPreloadUrl] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -409,7 +394,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       // Must be set before the first navigation; Electron ignores a later
       // change. Any other name could be a `persist:` one that writes to disk.
       if (isFreshPartition(partition)) webview.setAttribute("partition", partition);
-      // The inspector preload reports picks and the first edit per page.
+      // The inspector preload reports the first edit per page.
       if (inspectorPreloadUrl) {
         webview.setAttribute("preload", inspectorPreloadUrl);
       }
@@ -494,7 +479,6 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       setDomReady(false);
       setCanGoBack(false);
       setCanGoForward(false);
-      setPointMode(null);
       const reason = e.details?.reason?.trim();
       setError(
         reason
@@ -555,21 +539,6 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
     }
   }, [url, domReady, getLiveWebview]);
 
-  // Page scripts for the picker and comments. Failures stay inside the page
-  // and come back as a value: a rejected executeJavaScript logs a main-process
-  // stack per call, and the picker calls on every pointer move.
-  const runInPage = useCallback<RunInPage>(
-    async (code) => {
-      const wv = getLiveWebview();
-      if (!wv?.executeJavaScript) throw new Error("The page is still loading.");
-      const wrapped = `(async () => { try { return { ok: true, value: await (${code}\n) }; } catch (err) { return { ok: false, error: String((err && err.message) || err) }; } })()`;
-      const outcome = (await wv.executeJavaScript(wrapped, false)) as { ok: boolean; value?: unknown; error?: string } | null;
-      if (!outcome?.ok) throw new Error(outcome?.error ?? "The page did not answer.");
-      return outcome.value;
-    },
-    [getLiveWebview],
-  );
-
   const capturePage = useCallback(async (): Promise<string> => {
     const wv = getLiveWebview();
     if (!wv || !wv.capturePage) throw new Error("preview tab is not ready");
@@ -577,97 +546,11 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
     return withPreviewCapturePaint(wv, () => captureFrameDataUrl(capture));
   }, [getLiveWebview]);
 
-  const startPointing = useCallback(
-    (mode: "pick" | "comment") => {
-      if (!getLiveWebview()) return;
-      // Picking and commenting work on the main page, which the responsive
-      // view hides under frames laid out at other sizes.
-      setResponsive(false);
-      setPointNotice(null);
-      setPointMode((current) => {
-        if (current === mode || (mode === "pick" && current === "compose")) return null;
-        if (mode === "pick") {
-          setPicked([]);
-          setInspection(null);
-          setInspectError(null);
-        }
-        return mode;
-      });
-    },
-    [getLiveWebview],
-  );
-
-  const stopPointing = useCallback(() => {
-    setPointMode(null);
-    setPicked([]);
-    setInspection(null);
-    setInspectError(null);
-  }, []);
-
-  // A finished pick is described by main (styles, rules, source files,
-  // crops) through the same inspection the agent tool uses.
-  const inspectPicked = useCallback(
-    async (selection: PickedElement[]) => {
-      if (!selection.length) return;
-      setPointMode("compose");
-      if (!tabId || !workspaceId) {
-        setInspectError("This browser tab is not in an open workspace.");
-        return;
-      }
-      setInspectLoading(true);
-      setInspectError(null);
-      try {
-        const result = await window.spark.point.inspect({ workspaceId, tabId, selectors: selection.map((item) => item.ref), crops: "data" });
-        setInspection(result);
-      } catch (err) {
-        setInspectError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setInspectLoading(false);
-      }
-    },
-    [tabId, workspaceId],
-  );
-
-  const removePicked = useCallback((ref: string) => {
-    setPicked((list) => list.filter((item) => item.ref !== ref));
-    setInspection((current) => current ? { ...current, elements: current.elements.filter((element) => element.ref !== ref) } : current);
-  }, []);
-
-  const finishPointing = useCallback((outcome: { message: string }) => {
-    stopPointing();
-    setPointNotice(outcome.message);
-  }, [stopPointing]);
-
   useEffect(() => {
-    if (!pointNotice) return;
-    const timer = setTimeout(() => setPointNotice(null), 3200);
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 3200);
     return () => clearTimeout(timer);
-  }, [pointNotice]);
-
-  // The Mod+Shift+E / Mod+Shift+X shortcuts name the tab they are for.
-  useEffect(() => {
-    if (!tabId) return;
-    const onPoint = (event: Event) => {
-      const detail = (event as CustomEvent<{ tabId?: string; mode?: "pick" | "comment" }>).detail;
-      if (detail?.tabId === tabId && (detail.mode === "pick" || detail.mode === "comment")) startPointing(detail.mode);
-    };
-    window.addEventListener("spark:browser-point", onPoint);
-    return () => window.removeEventListener("spark:browser-point", onPoint);
-  }, [startPointing, tabId]);
-
-  useEffect(() => {
-    if (!visible && pointMode) stopPointing();
-  }, [pointMode, stopPointing, visible]);
-
-  useEffect(() => {
-    const host = containerRef.current;
-    if (!host) return;
-    const measure = () => setHostSize({ width: host.clientWidth, height: host.clientHeight });
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(host);
-    return () => observer.disconnect();
-  }, []);
+  }, [notice]);
 
   const copyTabReference = useCallback(
     async (detail: "id" | "full") => {
@@ -682,7 +565,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
         ? tabId
         : formatTabReference({ tabId, url: currentUrl || urlRef.current, title, session: routing?.tabSession(tabId) ?? null });
       await window.spark.clipboard.writeText(text);
-      setPointNotice(detail === "id" ? `Copied ${tabId}` : `Copied ${tabId} with its URL and session`);
+      setNotice(detail === "id" ? `Copied ${tabId}` : `Copied ${tabId} with its URL and session`);
     },
     [currentUrl, getLiveWebview, routing, tabId],
   );
@@ -728,7 +611,6 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       setDomReady(false);
       setCanGoBack(false);
       setCanGoForward(false);
-      setPointMode(null);
       setResponsive(false);
       wv.remove();
     })();
@@ -982,16 +864,11 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
         url={currentUrl || url}
         canGoBack={canGoBack}
         canGoForward={canGoForward}
-        pointing={pointMode === "pick" || pointMode === "compose"}
-        commenting={pointMode === "comment"}
         tabId={tabId ?? null}
         workspaceId={workspaceId}
         responsive={responsive}
         fullScreen={fullScreen !== "off"}
-        onToggleResponsive={() => {
-          if (!responsive) stopPointing();
-          setResponsive(!responsive);
-        }}
+        onToggleResponsive={() => setResponsive(!responsive)}
         onToggleFullScreen={() => {
           if (tabId) stepBrowserFullScreen(tabId, "button");
         }}
@@ -1033,8 +910,6 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
         onOpenExternal={(target) => {
           if (target) void window.spark.openInSystemBrowser?.(target);
         }}
-        onTogglePoint={() => startPointing("pick")}
-        onToggleComment={() => startPointing("comment")}
         onCopyTabId={(detail) => void copyTabReference(detail)}
         onFind={() => openFindIn(paneRef.current)}
         zoom={zoomHandle}
@@ -1213,50 +1088,9 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
             onClose={() => setResponsive(false)}
           />
         ) : null}
-        {pointMode === "pick" || pointMode === "compose" ? (
-          <PointPicker
-            run={runInPage}
-            mode={pointMode === "pick" ? "pick" : "passive"}
-            selection={picked}
-            onSelectionChange={setPicked}
-            onFinish={(selection) => void inspectPicked(selection)}
-            onCancel={stopPointing}
-          />
-        ) : null}
-        {pointMode === "compose" && tabId ? (
-          <PointComposer
-            tabId={tabId}
-            workspaceId={workspaceId}
-            inspection={inspection}
-            loading={inspectLoading}
-            error={inspectError}
-            anchor={picked[0] ? {
-              left: picked[0].info.rect.x / (picked[0].info.scale || 1),
-              top: picked[0].info.rect.y / (picked[0].info.scale || 1),
-              width: picked[0].info.rect.width / (picked[0].info.scale || 1),
-              height: picked[0].info.rect.height / (picked[0].info.scale || 1),
-            } : null}
-            hostSize={hostSize}
-            onRemove={removePicked}
-            onAddMore={() => setPointMode("pick")}
-            onClose={stopPointing}
-            onDone={finishPointing}
-          />
-        ) : null}
-        {pointMode === "comment" && tabId ? (
-          <CommentOverlay
-            tabId={tabId}
-            workspaceId={workspaceId}
-            run={runInPage}
-            capture={capturePage}
-            onClose={stopPointing}
-            onDone={finishPointing}
-          />
-        ) : null}
-        {pointNotice ? (
-          <div className="cp-toast spark-glass--strong spark-overlay-surface" role="status" data-testid="point-notice">
-            <span className="cp-toast__dot" aria-hidden />
-            {pointNotice}
+        {notice ? (
+          <div className="bp-toast spark-overlay-surface" role="status" data-testid="preview-notice">
+            {notice}
           </div>
         ) : null}
       </div>

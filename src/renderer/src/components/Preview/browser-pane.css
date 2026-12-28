@@ -585,3 +585,23 @@
   padding: 0 8px;
   font-size: 11px;
 }
+/* What an action did ("Copied tab-3"), for a few seconds. */
+.bp-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 70;
+  max-width: calc(100% - 24px);
+  padding: 7px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--panel-2);
+  box-shadow: var(--shadow-2);
+  color: var(--ink);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}

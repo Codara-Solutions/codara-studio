@@ -9,14 +9,11 @@ import React, {
 import {
   BackIcon,
   CloseIcon,
-  CommentIcon,
   ForwardIcon,
   GlobeIcon,
-  InspectIcon,
   LockIcon,
   ReloadIcon,
 } from "../icons";
-import { IS_MAC } from "../../shortcuts/platform";
 import { buildBindingTable } from "../../shortcuts/bindings";
 import { usePreferences } from "../../preferences/usePreferences";
 import { FIND_CHORD } from "../find/find-router";
@@ -30,8 +27,6 @@ import { isLoadableUrl, normalizeUrl } from "./toolbar/address";
 import { chooseResponsiveScheme, useResponsiveScheme } from "./capture/responsiveScheme";
 import { BROWSER_MENU_Z } from "./fullScreen";
 import "./browser-pane.css";
-
-const MOD_LABEL = IS_MAC ? "Cmd" : "Ctrl";
 
 // Expands a typed "~/..."; asked once, the first time a bar mounts.
 let homeDir: string | null = null;
@@ -50,8 +45,7 @@ function askHomeDir(): void {
 
 // AddressBar is the browser pane's toolbar (DESIGN.md, "Browser pane"):
 // back, forward and reload; the address pill with the workspace's dev
-// servers at its left end; the tools used every few minutes with a word next
-// to each (Point, Comment, Record); the page's zoom chip and the View menu
+// servers at its left end; Record; the page's zoom chip and the View menu
 // every viewer has (DESIGN.md, "Viewer bar and View menu"), which holds the
 // rest, full screen included; and the tabs and memory chip. In a narrow pane
 // the words drop and the icons, tooltips and accessible names stay.
@@ -64,10 +58,6 @@ interface Props {
   url: string;
   canGoBack: boolean;
   canGoForward: boolean;
-  /** The element picker or its composer is open. */
-  pointing: boolean;
-  /** Comment mode is on. */
-  commenting: boolean;
   /** The id agents pass as tabId, or null outside a registered tab. */
   tabId: string | null;
   workspaceId: string | null;
@@ -84,15 +74,13 @@ interface Props {
   onForward: () => void;
   onOpenDevTools: () => void;
   onOpenExternal: (url: string) => void;
-  onTogglePoint: () => void;
-  onToggleComment: () => void;
   onToggleResponsive: () => void;
   onToggleFullScreen: () => void;
   /** "id" copies the bare id; "full" adds the URL, title and who drives the tab. */
   onCopyTabId: (detail: "id" | "full") => void;
   /** Chromium's find in page, as Ctrl+F opens it. */
   onFind: () => void;
-  /** The Record tool, rendered after Comment. */
+  /** The Record tool. */
   recordTool?: React.ReactNode;
   /** What keeps the page's zoom (it draws nothing on the bar). */
   zoomTool?: React.ReactNode;
@@ -109,8 +97,6 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
     url,
     canGoBack,
     canGoForward,
-    pointing,
-    commenting,
     tabId,
     workspaceId,
     responsive,
@@ -121,8 +107,6 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
     onForward,
     onOpenDevTools,
     onOpenExternal,
-    onTogglePoint,
-    onToggleComment,
     onToggleResponsive,
     onToggleFullScreen,
     onCopyTabId,
@@ -395,22 +379,6 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
         </div>
 
         {zoomTool}
-        <ToolButton
-          icon={<InspectIcon size={13} />}
-          label="Point"
-          title={pointing ? "Stop pointing (Esc)" : `Point at an element to send to an agent (${MOD_LABEL}+Shift+E)`}
-          disabled={!url}
-          active={pointing}
-          onClick={onTogglePoint}
-        />
-        <ToolButton
-          icon={<CommentIcon size={13} />}
-          label="Comment"
-          title={commenting ? "Stop commenting (Esc)" : `Comment on the page (${MOD_LABEL}+Shift+X)`}
-          disabled={!url}
-          active={commenting}
-          onClick={onToggleComment}
-        />
         {recordTool}
         {zoom ? (
           <ZoomChip
@@ -482,39 +450,6 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
   );
 });
 
-// A toolbar tool with its word next to the icon. The aria-label carries the
-// full description, so the name stays when a narrow pane drops the word.
-function ToolButton({
-  icon,
-  label,
-  title,
-  disabled,
-  active,
-  onClick,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  title: string;
-  disabled?: boolean;
-  active?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className={`bp-tool${active ? " is-active" : ""}`}
-      title={title}
-      aria-label={title}
-      aria-pressed={active ? true : undefined}
-      disabled={disabled}
-      onClick={onClick}
-    >
-      {icon}
-      <span className="bp-tool__label">{label}</span>
-    </button>
-  );
-}
-
 // Groups a small run of ChromeButtons into one bordered, recessed affordance —
 // the Safari "toolbar cluster" idiom. The cluster carries the single hairline
 // + well; the buttons inside stay transparent at rest, so the row reads as two
@@ -557,8 +492,7 @@ function ChromeButton({
   onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
   // Built on .spark-icon-btn: transparent at rest, ink-tint on hover, ink-13%
-  // on press, accent-soft fill + accent ink when .is-active. `active` marks
-  // toggle buttons (Inspect / Draw) as "on" without a border/glow stack. The
+  // on press, accent-soft fill + accent ink when .is-active. The
   // utility brings the focus-visible ring and disabled opacity for free.
   return (
     <button

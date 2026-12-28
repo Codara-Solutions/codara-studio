@@ -1,12 +1,10 @@
 import React, { createContext, useContext } from "react";
 
-// Where something the user sends from a browser tab (picked elements, a
-// comment drawn on the page, a tab reference) can land: the agent in any
-// terminal pane, a new Chat draft, or the workspace inbox that
-// any agent pulls with codara_preview_inbox. App.tsx builds the list and the
+// Where something the user sends (a review, a git problem to fix, a quick
+// command) can land: the agent in any terminal pane, a new Chat draft, or the
+// workspace inbox that any agent pulls with codara_preview_inbox. App.tsx builds the list and the
 // route; sends to a pane or inbox go through main's delivery service
-// (src/main/agent-delivery.ts), so every runtime gets the same text and
-// file paths.
+// (src/main/agent-delivery.ts), so every runtime gets the same text.
 
 export type RoutingDestinationKind = "pane" | "chat-new" | "inbox";
 
@@ -23,32 +21,12 @@ export interface RoutingDestination {
   paneId?: string;
 }
 
-export interface SelectionAttachment {
-  /** File name the agent sees. */
-  name: string;
-  mimeType?: string;
-  /** Base64 contents. */
-  data?: string;
-  /** A file under Codara's workspace data folder. */
-  sourcePath?: string;
-}
-
 export interface SelectionPayload {
-  // What produced it; the inbox lists it and the menu titles itself with it.
+  // What produced it; the inbox lists it.
   // "git" is a Fix with agent send from Source Control.
-  source: "inspect" | "draw" | "tab" | "git";
-  // The full text the agent receives. The delivery service appends one
-  // "Attached: <path>" line per attachment.
+  source: "tab" | "git";
+  // The full text the agent receives.
   text: string;
-  attachments?: SelectionAttachment[];
-  // The browser tab it came from, as the id agents pass back.
-  tabId?: string;
-  url?: string;
-}
-
-export interface RouteOptions {
-  // Press Enter after pasting into a pane. Only the explicit Send does.
-  submit?: boolean;
 }
 
 export interface RouteResult {
@@ -62,7 +40,7 @@ export interface SelectionRoutingApi {
   // The menu for a send from this browser tab: every pane, the
   // new draft option, the inbox, and the default pick.
   destinationsFor: (tabId: string | null) => { destinations: RoutingDestination[]; defaultId: string };
-  route: (payload: SelectionPayload, destinationId: string, options?: RouteOptions) => Promise<RouteResult>;
+  route: (payload: SelectionPayload, destinationId: string) => Promise<RouteResult>;
   // Who drives the tab, in words ("Codex · Terminal 2", "Archived run · Fix nav").
   tabSession: (tabId: string) => string | null;
 }

@@ -473,8 +473,8 @@ down to the agent's timeout and stays put if the user is mid-task.
 
 **Chosen:** variant A of four built on the real pane (labelled toolbar,
 command palette, bottom dock, minimal chrome), with C's Video or GIF choice
-before recording. The frequent tools sit in the toolbar with words (Point,
-Comment, Record); the rare ones moved into More (phone, tablet and desktop
+before recording. The frequent tools sit in the toolbar with words (Record;
+Point and Comment were removed in 2026-12, see below); the rare ones moved into More (phone, tablet and desktop
 sizes, full screen, copy tab id for an agent, copy id, URL and session, open
 in the system browser, developer tools). A chip at the right shows how many
 browser tabs are open and the memory they use, and opens a view of every
@@ -516,6 +516,9 @@ Simple Browser (a browser that belongs to the editor), the Vercel toolbar
   always leaves, from the toolbar or from inside the page, and so does
   switching tabs. Only the user's own keys count; an agent's Esc stays in
   the page.
+- No pointing at elements and no drawing on the page (removed 2026-12): the
+  owner takes a normal screenshot and draws on it in another app. Agents keep
+  `codara_preview_inspect` and every other page tool.
 - No dock: a bar along the bottom of the page would sit over the area the
   agent's cursor works in and split the tools between two edges.
 

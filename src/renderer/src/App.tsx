@@ -6118,8 +6118,8 @@ export default function App() {
   // the keystroke. Cross-module side-effects (focus the chat composer, ask
   // other panels to toggle) are broadcast as `spark:*` CustomEvents so
   // listeners can wire up without prop drilling.
-  // The browser tab on screen (or docked in the focused cell) starts pointing
-  // or commenting; BrowserPane listens for its own tab id.
+  // The browser tab on screen, or docked in the focused cell; BrowserPane
+  // listens for its own tab id.
   const targetBrowserTabId = useCallback((): string | null => {
     let active = visibleWorkbenchTabs.find((t) => t.id === activeVisibleTabId);
     if (active?.kind === "terminal") {
@@ -6129,14 +6129,6 @@ export default function App() {
     }
     return active?.kind === "preview" ? active.id : null;
   }, [activeVisibleTabId, visibleWorkbenchTabs]);
-  const dispatchBrowserPoint = useCallback(
-    (mode: "pick" | "comment") => {
-      const tabId = targetBrowserTabId();
-      if (!tabId) return;
-      window.dispatchEvent(new CustomEvent("spark:browser-point", { detail: { tabId, mode } }));
-    },
-    [targetBrowserTabId],
-  );
   // F11 acts on the tab already full screen, so it steps on to the display.
   const dispatchBrowserAction = useCallback(
     (action: "fullScreen" | "devTools") => {
@@ -6445,8 +6437,6 @@ export default function App() {
       "editor.toggleWordWrap": () => {
         window.dispatchEvent(new CustomEvent("spark:editor.toggleWordWrap"));
       },
-      "browser.pickElement": () => dispatchBrowserPoint("pick"),
-      "browser.comment": () => dispatchBrowserPoint("comment"),
       "browser.fullScreen": () => dispatchBrowserAction("fullScreen"),
       "browser.devTools": () => dispatchBrowserAction("devTools"),
     }),
@@ -6463,7 +6453,6 @@ export default function App() {
       handleToggleLeft,
       handleToggleRight,
       activeVisibleTabId,
-      dispatchBrowserPoint,
       dispatchBrowserAction,
       handleSelectWorkspaceByIndex,
       switchTab,

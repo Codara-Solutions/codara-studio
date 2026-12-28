@@ -179,11 +179,9 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
     const toolbar = pane(page, current).getByTestId("preview-toolbar");
 
     // Labelled tools: the word next to each icon, the full description as its name.
-    for (const word of ["Point", "Comment", "Record", "View"]) {
+    for (const word of ["Record", "View"]) {
       await expect(toolbar.locator(".bp-tool__label", { hasText: word })).toBeVisible();
     }
-    await expect(toolbar.getByRole("button", { name: /Point at an element to send to an agent/ })).toBeEnabled();
-    await expect(toolbar.getByRole("button", { name: /^Comment on the page/ })).toBeEnabled();
     // The chip counts memory as soon as the pages have loaded, not a poll later.
     await expect(toolbar.getByTestId("preview-tabs-chip")).toContainText("MB", { timeout: 5_000 });
     // Focused, the address bar is one field: the pill's ring and no second box inside it.

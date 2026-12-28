@@ -1,8 +1,7 @@
 // Socket methods behind resources/codara-studio-mcp/tools/browser-point.cjs.
-// codara_preview_inspect describes one element the way the picker does for
-// the user (selector, box model, styles, CSS rules, source file and line),
-// on a Codara tab or a shared Chrome tab. The picker and comments on the
-// page are renderer UI that sends through src/main/agent-delivery.ts.
+// codara_preview_inspect describes one element for editing it (selector, box
+// model, styles, CSS rules, source file and line), on a Codara tab or a
+// shared Chrome tab.
 
 import { elementAtPoint } from "../browser/locator";
 import { inspectPage } from "../browser/point/inspect";

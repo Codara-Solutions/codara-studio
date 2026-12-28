@@ -131,9 +131,8 @@ too.
 
 ## A browser agents can use
 
-Open your site next to the chat. Point at an element, leave a comment or record
-your steps, then send them to the agent. You can also check your page at
-different device sizes.
+Open your site next to the chat, record a tab as a video or GIF, and check your
+page at different device sizes.
 
 Agents connected to [Studio's MCP server](./docs/mcp-tools.md) can open pages,
 click, type, take screenshots and read the console and network. You see the

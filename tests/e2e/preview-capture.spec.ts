@@ -237,16 +237,6 @@ test("capture tools: screenshot options, before/after diff, sizes and recording,
     await page.keyboard.press("Escape");
     await expect(responsive).toHaveCount(0);
 
-    // Pointing works on the page itself, so it closes the side-by-side view.
-    await openSizes(page);
-    await expect(responsive).toBeVisible();
-    await page.getByRole("button", { name: /Point at an element/ }).click();
-    await expect(responsive).toHaveCount(0);
-    const picker = page.getByTestId("point-picker");
-    await expect(picker).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(picker).toHaveCount(0);
-
     // Record asks Video or GIF first; Video is preselected.
     await record.click();
     await page.getByTestId("preview-record-start").click();
