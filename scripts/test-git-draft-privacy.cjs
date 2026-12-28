@@ -140,6 +140,76 @@ async function main() {
     assert.match(prompt, /FAKE_PUBLIC_BRANCH/);
     assert.match(prompt, /FAKE_PUBLIC_STAGED/);
     assert.match(prompt, /FAKE_PUBLIC_UNSTAGED/);
+
+    // Each case starts from a commit holding a secret and an ordinary file.
+    groups = null;
+    const secret = "FAKE_PRIVATE_LINE\n".repeat(12);
+    const cases = {
+      "renamed, nothing staged"() { move(); },
+      "renamed, only the new name staged"() { move(); git("add", "settings.txt"); },
+      "renamed, new name marked with add -N"() {
+        git("config", "status.renames", "false");
+        move();
+        git("add", "-N", "settings.txt");
+      },
+      "never committed, then renamed"() {
+        write("extra.env", secret);
+        git("add", "extra.env");
+        fs.renameSync(path.join(dir, "extra.env"), path.join(dir, "settings.txt"));
+        git("add", "settings.txt");
+      },
+      "renamed in a change set over the rename limit"() {
+        git("config", "diff.renameLimit", "1");
+        move();
+        fs.appendFileSync(path.join(dir, "settings.txt"), "FAKE_PRIVATE_EDIT\n");
+        for (const n of [1, 2, 3]) {
+          fs.rmSync(path.join(dir, `old${n}.txt`));
+          write(`fresh${n}.txt`, `FAKE_FRESH_${n}`);
+        }
+        git("add", "-A");
+      },
+      "credential folders below the root"() {
+        for (const name of ["stow/.aws/config", "deploy/.docker/config.json", "x/.ssh/deploy"]) {
+          fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+          write(name, secret);
+        }
+      },
+      "a folder replaced by a file"() {
+        fs.rmSync(path.join(dir, "pkg"), { recursive: true });
+        write("pkg", "FAKE_PUBLIC_FILE");
+        return /FAKE_PUBLIC_FOLDER/;
+      },
+    };
+    function move() {
+      fs.renameSync(path.join(dir, ".env.local"), path.join(dir, "settings.txt"));
+    }
+    for (const [name, change] of Object.entries(cases)) {
+      for (const entry of fs.readdirSync(dir)) fs.rmSync(path.join(dir, entry), { recursive: true });
+      git("init", "-q", "-b", "main");
+      git("config", "user.name", "FAKE_AUTHOR");
+      git("config", "user.email", "FAKE_AUTHOR@example.invalid");
+      git("config", "diff.relative", "true");
+      fs.mkdirSync(path.join(dir, "pkg"));
+      write("pkg/foo.txt", "FAKE_PUBLIC_FOLDER");
+      write(".env.local", secret);
+      write("ordinary.txt", "FAKE_BEFORE");
+      for (const n of [1, 2, 3]) write(`old${n}.txt`, `FAKE_OLD_${n}`);
+      git("add", ".");
+      git("commit", "-qm", "FAKE_BASE");
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      write("ordinary.txt", "FAKE_PUBLIC_EDIT");
+      const expected = change() ?? /FAKE_PUBLIC_EDIT/;
+      if (git("diff", "--cached", "--name-only").length) git("add", "ordinary.txt");
+      for (const draft of ["generateCommitMessage", "planSplitCommits", "draftGitHubShare"]) {
+        await api[draft](dir);
+        try {
+          for (const text of take()) assert.match(text, expected);
+        } catch (error) {
+          error.message = `${draft}, ${name}: ${error.message}`;
+          throw error;
+        }
+      }
+    }
     console.log("Git draft privacy: ok");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
