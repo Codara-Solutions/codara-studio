@@ -1948,7 +1948,7 @@ async function main() {
     { paneId: "cl-session", tabId: "tcl-session", tabTitle: "Claude", excluded: false },
   ] });
   const approval = { session_id: "approved", cwd: "/w" };
-  const approvedRecord = { ...sessionRecord, id: "as-approved", runtime: "claude", paneId: "cl-session", promptAt: Date.now(), turnEndedAt: null, externalTurn: false };
+  const approvedRecord = { ...sessionRecord, id: "as-approved", runtime: "claude", nativeSessionId: "approved", paneId: "cl-session", promptAt: Date.now(), turnEndedAt: null, externalTurn: false };
   await store.add(approvedRecord);
   const interruptRefusal = () => {
     const evidence = mod.terminalAgentHibernationEvidence("cl-session");
