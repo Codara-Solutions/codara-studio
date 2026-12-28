@@ -231,7 +231,11 @@ async function launch() {
     "../claude-pretrust": `
       export const pretrustClaudeFolder = async (_cwd, { env }) => { globalThis.__launch.order.push("record " + env.CLAUDE_CONFIG_DIR); };
       export const isClaudeFolderTrusted = async (_cwd, env) => { globalThis.__launch.order.push("read " + env.CLAUDE_CONFIG_DIR); return globalThis.__launch.trusted; };
-      export const claudeTrustKeyForCwd = async (cwd) => (globalThis.__launch.own ? cwd : null);`,
+      export const claudeTrustKeyForCwd = async (cwd) => (globalThis.__launch.own ? cwd : null);
+      export const claudeTrustRoot = async (cwd) => cwd;
+      export const claudeProjectKey = (key) => key;
+      export const isTooBroadToTrust = async () => false;`,
+    "../codara-home": `export const codaraHome = () => ${JSON.stringify(path.join(OUT, "trust-home"))};`,
     "../orchestration/native-claude-profile-runtime": runtime("Claude", '{ CLAUDE_CONFIG_DIR: "/homes/claude" }'),
     "../orchestration/native-codex-profile-runtime": runtime("Codex", "{}"),
     "../orchestration/native-grok-profile-runtime": runtime("Grok", '{ GROK_HOME: "/homes/grok" }'),
@@ -282,7 +286,7 @@ async function launch() {
   fs.mkdirSync(path.dirname(settings), { recursive: true });
   for (const content of [null, "{", "{}", JSON.stringify({ trustedWorkspaces: [path.dirname(ROOT)] })]) {
     if (content !== null) fs.writeFileSync(settings, content);
-    await assert.rejects(prepare({ runtime: "antigravity" }), /Antigravity does not know yet.*Open in Terminal/);
+    await assert.rejects(prepare({ runtime: "antigravity" }), /Antigravity can read.*only if you trust/);
   }
   fs.writeFileSync(settings, JSON.stringify({ trustedWorkspaces: [ROOT] }));
   assert.equal((await prepare({ runtime: "antigravity" })).binary, "/tools/agy");
@@ -299,11 +303,10 @@ async function launch() {
   }
   calls.released.length = 0;
   calls.trusted = false;
-  await assert.rejects(prepare({ runtime: "claude" }), /Claude Code does not know yet.*Open in Terminal/);
+  await assert.rejects(prepare({ runtime: "claude" }), /Claude Code can read.*only if you trust/);
   assert.deepEqual(calls.released.splice(0), ["Claude", "Claude told"], "a refusal keeps no account");
-  await assert.rejects(prepare({ runtime: "claude", cwd: process.env.HOME }), /home folder.*Open in Terminal/);
   calls.own = false;
-  await assert.rejects(prepare({ runtime: "omp" }), /only in your workspaces.*Open in Terminal/);
+  await assert.rejects(prepare({ runtime: "omp" }), /Oh My Pi can read.*only if you trust/);
   assert.equal(JSON.parse((await prepare()).launchArgs[2]).trustCwd, null, "Codex is not told to trust a folder that is not the user's own");
   calls.own = true;
   const alone = await prepare({ paneId: null });
