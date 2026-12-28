@@ -171,8 +171,8 @@
 .home-library-layer { position: fixed; inset: 0; z-index: 1300; display: grid; place-items: center; padding: 24px; }
 .home-library-layer > .spark-scrim { z-index: 0; }
 .home-page.home-library { position: relative; z-index: 1; box-sizing: border-box; display: flex; flex-direction: column; width: min(760px, 100%); height: auto; max-height: 100%; padding: 14px 16px 16px; border-radius: 14px; }
-.home-library header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-.home-library header h2 { margin: 0; font: 600 14px var(--font-sans); color: var(--ink); }
+.home-library > header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.home-library > header h2 { margin: 0; font: 600 14px var(--font-sans); color: var(--ink); }
 .home-library-body { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; min-height: 0; }
 .home-library-list { display: flex; flex-direction: column; gap: 1px; min-height: 0; overflow-y: auto; }
 .home-library-row { display: flex; align-items: center; gap: 9px; flex: none; min-height: 34px; padding: 0 9px; border: 0; border-radius: 8px; background: none; color: var(--ink-dim); font: 500 13px var(--font-sans); text-align: left; }
@@ -205,8 +205,8 @@
 .home-maker textarea:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .home-maker textarea::placeholder { color: var(--ink-dim); }
 .home-maker p { margin: 0; font-size: 12px; color: var(--ink-dim); }
-.home-maker-bar.ce-root { position: static; display: flex; align-items: center; gap: 8px; width: auto; height: auto; overflow: visible; background: none; container: none; }
-.home-maker-bar .ce-picker { margin-right: auto; }
+.home-maker-bar { display: flex; align-items: center; gap: 8px; }
+.home-maker-agent.ce-root { position: static; margin-right: auto; overflow: visible; background: none; container: none; }
 @media (max-width: 640px) { .home-library-body { grid-template-columns: minmax(0, 1fr); } .home-library .home-card { display: none; } }
 
 @container home (max-width: 720px) {
