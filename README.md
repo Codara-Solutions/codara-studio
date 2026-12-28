@@ -246,9 +246,10 @@ experiments on the earlier Cora harness.
 
 ## Build from source
 
-You need Node 22 or newer (see `.nvmrc`), a C++ toolchain for the native
-modules (`node-pty`, `sodium-native`), and Python 3.8 or newer for the Claude
-Code hook script.
+You need Node 22.22.2 or newer (on Node 24, 24.15 or newer; Node 23 and 25 are
+not supported; see `.nvmrc`), a C++ toolchain for the native modules
+(`node-pty`, `sodium-native`), and Python 3.8 or newer for the Claude Code hook
+script.
 
 ```sh
 npm install              # also downloads Electron and rebuilds its native modules
