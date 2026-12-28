@@ -620,7 +620,7 @@ function chunks<T>(items: readonly T[], size = PATHS_PER_CALL): T[][] {
 
 // One listed file and nothing under it: if the file became a folder after it
 // was listed, the exclude keeps whatever is inside that folder.
-function onlyThisFile(path: string): string[] {
+export function onlyThisFile(path: string): string[] {
   return [exactPath(path), `:(top,literal,exclude)${path}/`];
 }
 
@@ -861,8 +861,7 @@ function parseDiff(relPath: string, raw: string): GitDiff {
 }
 
 // `git diff` shows nothing for untracked files, so synthesise an all-added
-// diff straight from the file's contents. Exported so the commit-message
-// module can include untracked content in its prompt.
+// diff straight from the file's contents.
 export async function readUntrackedAsDiff(cwd: string, relPath: string): Promise<GitDiff> {
   // Git reports a fully-untracked directory as a single "dir/" entry;
   // readFile() on it throws EISDIR. List its untracked files instead. The
@@ -870,28 +869,31 @@ export async function readUntrackedAsDiff(cwd: string, relPath: string): Promise
   // keys on) also holds on remote ssh:// workspaces where local fs calls don't.
   if (relPath.endsWith("/")) return listUntrackedDirAsDiff(cwd, relPath);
   try {
-    const buf = await readFile(join(cwd, relPath));
-    if (buf.includes(0)) return { path: relPath, binary: true, lines: [] };
-    const textLines = buf.toString("utf8").split(/\r?\n/);
-    // A trailing newline leaves a final empty element — drop it so the line
-    // count matches the file.
-    if (textLines.length > 0 && textLines[textLines.length - 1] === "") textLines.pop();
-    const lines: GitDiffLine[] = [
-      { kind: "hunk", text: `@@ -0,0 +1,${textLines.length} @@` },
-    ];
-    for (const line of textLines.slice(0, MAX_DIFF_LINES)) {
-      lines.push({ kind: "add", text: `+${line}` });
-    }
-    if (textLines.length > MAX_DIFF_LINES) {
-      lines.push({
-        kind: "meta",
-        text: `… ${textLines.length - MAX_DIFF_LINES} more lines`,
-      });
-    }
-    return { path: relPath, binary: false, lines };
+    return untrackedFileDiff(relPath, await readFile(join(cwd, relPath)));
   } catch (err) {
     return { path: relPath, binary: false, lines: [], error: errorText(err) };
   }
+}
+
+export function untrackedFileDiff(relPath: string, buf: Buffer): GitDiff {
+  if (buf.includes(0)) return { path: relPath, binary: true, lines: [] };
+  const textLines = buf.toString("utf8").split(/\r?\n/);
+  // A trailing newline leaves a final empty element, so drop it so the line
+  // count matches the file.
+  if (textLines.length > 0 && textLines[textLines.length - 1] === "") textLines.pop();
+  const lines: GitDiffLine[] = [
+    { kind: "hunk", text: `@@ -0,0 +1,${textLines.length} @@` },
+  ];
+  for (const line of textLines.slice(0, MAX_DIFF_LINES)) {
+    lines.push({ kind: "add", text: `+${line}` });
+  }
+  if (textLines.length > MAX_DIFF_LINES) {
+    lines.push({
+      kind: "meta",
+      text: `… ${textLines.length - MAX_DIFF_LINES} more lines`,
+    });
+  }
+  return { path: relPath, binary: false, lines };
 }
 
 // The all-added "diff" for an untracked directory entry: the names of the
