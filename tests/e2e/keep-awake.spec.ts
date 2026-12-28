@@ -28,7 +28,7 @@ interface ProbeSnapshot {
   holding: boolean | null;
 }
 
-type Activity = Partial<{ terminalAgents: number; chats: number; automations: number; workers: number }>;
+type Activity = Partial<{ terminalAgents: number; chats: number; workers: number }>;
 
 async function probe(app: ElectronApplication): Promise<ProbeSnapshot> {
   return app.evaluate(() => {
@@ -125,7 +125,7 @@ test("keep awake follows agent work, from the title bar and Settings, and ends w
     await expect(cup).toHaveAttribute("data-keep-awake-state", "off");
     await expect.poll(async () => (await probe(app!)).blocker.active).toBe(false);
     // Off ignores work.
-    await simulate(app, { automations: 1 });
+    await simulate(app, { chats: 1 });
     expect((await probe(app)).blocker.active).toBe(false);
     await simulate(app, {});
 

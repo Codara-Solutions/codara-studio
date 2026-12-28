@@ -41,7 +41,7 @@ async function main() {
   const catalog = await bundle("catalog", path.join(SHARED_DIR, "model-catalog.ts"));
   const composer = await bundle(
     "composer",
-    path.join(ROOT, "src", "renderer", "src", "components", "chat", "composer", "types.ts"),
+    path.join(ROOT, "src", "shared", "chat-models.ts"),
   );
   const prices = await bundle(
     "prices",

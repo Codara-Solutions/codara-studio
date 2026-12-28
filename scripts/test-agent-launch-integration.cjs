@@ -179,7 +179,7 @@ async function main() {
     assert.match(settings.hooks.Stop[0].hooks[0].command, /claude-hooks\/codara-hook\.py" Stop$/);
     assert.ok(fs.existsSync(path.join(CODARA, "claude-hooks", "codara-hook.py")));
     assert.ok(fs.existsSync(path.join(CODARA, "codex-hooks", "codara-codex-notify.py")));
-    for (const mode of ["studio", "execute", "automation", "worker"]) {
+    for (const mode of ["studio", "execute", "worker"]) {
       const config = JSON.parse(fs.readFileSync(path.join(dir, "claude", `mcp-${mode}.json`), "utf8"));
       const server = config.mcpServers["codara-studio"];
       assert.equal(server.type, "stdio");
@@ -315,7 +315,7 @@ async function main() {
   });
 
   await check("Claude and Codex start the same server, with the same environment, for every roster", async () => {
-    for (const mode of ["studio", "execute", "automation", "worker"]) {
+    for (const mode of ["studio", "execute", "worker"]) {
       const claude = JSON.parse(fs.readFileSync(path.join(dir, "claude", `mcp-${mode}.json`), "utf8")).mcpServers["codara-studio"];
       const codex = JSON.parse(JSON.stringify(parseToml(launch.codexStudioServerOverride(mode)).mcp_servers["codara-studio"]));
       assert.deepEqual(

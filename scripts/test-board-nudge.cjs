@@ -1,5 +1,5 @@
 // The board nudge lifecycle: queued cards on a chat's board wake that chat's
-// OWN manager, exactly once per card, never for automation runs, and never
+// OWN manager, exactly once per card, never for direct runs, and never
 // while the manager is busy. Replaces the retired test-board-engine.cjs (the
 // engine that spawned a separate run per card is gone). Drives board-nudge.ts
 // with fully injected deps, so no electron and no run-store are loaded; the
@@ -219,25 +219,18 @@ async function main() {
     JSON.stringify(nudges),
   );
 
-  // ── 7. automation runs are never nudged ──────────────────────────────────
-  runs.set("run-loom", {
-    id: "run-loom",
-    status: "idle",
-    automationId: "auto-1",
-    board: { revision: 1, cards: [card("l1", "queued")] },
-  });
+  // ── 7. direct runs are never nudged ──────────────────────────────────────
   runs.set("run-direct", {
     id: "run-direct",
     status: "idle",
     executionMode: "direct",
     board: { revision: 1, cards: [card("d1", "queued")] },
   });
-  emit({ runId: "run-loom", type: "run.board_updated" });
   emit({ runId: "run-direct", type: "run.board_updated" });
   await sleep(SETTLE_MS);
   check(
-    "automation and direct runs are never nudged",
-    !nudges.includes("run-loom") && !nudges.includes("run-direct"),
+    "direct runs are never nudged",
+    !nudges.includes("run-direct"),
     JSON.stringify(nudges),
   );
 

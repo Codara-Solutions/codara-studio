@@ -1,6 +1,6 @@
 // End-to-end runtime test for the main-process terminal-agent notifier.
 //
-// Mirrors scripts/test-automations.cjs: esbuild-bundles the REAL
+// Esbuild-bundles the REAL
 // src/main/terminal-agent-notify.ts and drives it with synthetic pty chunks,
 // stubbing electron / pty-manager / the notify pipeline so we can observe
 // alert delivery without booting the app. The ./notify stub runs the REAL

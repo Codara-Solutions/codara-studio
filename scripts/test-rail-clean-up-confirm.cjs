@@ -51,8 +51,8 @@ async function main() {
             const removing = useContext(RailRemovingContext).has(name);
             return <div data-testid="harness-row" data-name={name}>{removing ? name + ": Removing…" : name}</div>;
           }
-          import { keyInsideModal } from "./src/renderer/src/shortcuts/modal-keys";
-          window.keyInsideModal = keyInsideModal;
+          import { modalForKey } from "./src/renderer/src/shortcuts/modal-keys";
+          window.modalForKey = modalForKey;
           function Harness() {
             const [names, setNames] = useState(["widgets · feat/old", "widgets · feat/older"]);
             const [open, setOpen] = useState(false);
@@ -115,7 +115,7 @@ async function main() {
           window.boardEscapes = 0;
           window.boardOpen = false;
           window.addEventListener("keydown", (event) => {
-            if (!window.boardOpen || event.key !== "Escape" || keyInsideModal(event)) return;
+            if (!window.boardOpen || event.key !== "Escape" || modalForKey(event)) return;
             event.preventDefault();
             event.stopPropagation();
             window.boardEscapes += 1;
@@ -225,7 +225,7 @@ async function main() {
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
         let owned = null;
         const probe = (event) => {
-          owned = window.keyInsideModal(event);
+          owned = window.modalForKey(event) !== null;
         };
         window.addEventListener("keydown", probe, true);
         document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));

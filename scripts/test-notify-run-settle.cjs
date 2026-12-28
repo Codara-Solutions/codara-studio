@@ -3,7 +3,7 @@
 
 // A run whose question can no longer be answered settles it in the
 // notification center: deleted (by the user or the retention sweep), paused,
-// idle, cancelled, a finished automation iteration, or a stopped automation.
+// idle or cancelled.
 // The bell badge must never count such a question. Bundles the run adapter in src/main/notify with
 // the event log and center store stubbed.
 //
@@ -18,7 +18,7 @@ const esbuild = require("esbuild");
 async function main() {
   const root = path.resolve(__dirname, "..");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "notify-run-settle-"));
-  globalThis.__runSettle = { handlers: [], settled: [], settledJobs: [], recorded: [] };
+  globalThis.__runSettle = { handlers: [], settled: [], recorded: [] };
   const centerNames = [
     "centerSummary", "clearCenter", "flushNotificationCenter", "listCenterEntries", "loadNotificationCenter",
     "markCenterAllRead", "markCenterRead", "markCenterViewed", "muteCenterSource", "noteCenterWorkspaces",
@@ -39,14 +39,13 @@ async function main() {
       centerNames.map((name) => `export const ${name} = async () => {};`).join("\n") +
       "\nexport const isEventMuted = () => false;" +
       "\nexport const settleCenterSource = async (key) => { globalThis.__runSettle.settled.push(key); };" +
-      "\nexport const settleCenterJob = async (id) => { globalThis.__runSettle.settledJobs.push(id); };" +
       "\nexport const recordToCenter = async (event) => { globalThis.__runSettle.recorded.push(event); };",
   };
   try {
     const outfile = path.join(dir, "test.cjs");
     await esbuild.build({
       stdin: {
-        contents: 'export { settleAutomationQuestions, startNotifications } from "./src/main/notify";',
+        contents: 'export { startNotifications } from "./src/main/notify";',
         resolveDir: root,
       },
       outfile,
@@ -88,10 +87,10 @@ async function main() {
     console.log("  PASS an event without a run id settles nothing");
 
     const tick = () => new Promise((resolve) => setImmediate(resolve));
-    const blockedThen = async (runId, status, extra = {}) => {
-      emit({ type: "run.status_updated", runId, payload: { status: "blocked", previousStatus: "running", questionMessageId: "q", ...extra } });
+    const blockedThen = async (runId, status) => {
+      emit({ type: "run.status_updated", runId, payload: { status: "blocked", previousStatus: "running", questionMessageId: "q" } });
       T.settled.length = 0;
-      emit({ type: "run.status_updated", runId, payload: { status, previousStatus: "blocked", ...extra } });
+      emit({ type: "run.status_updated", runId, payload: { status, previousStatus: "blocked" } });
       await tick();
       return [...T.settled];
     };
@@ -107,22 +106,7 @@ async function main() {
     assert.equal(T.recorded.length, recordedBefore + 1, "only the blocked alert is recorded; a cancel publishes nothing");
     console.log("  PASS cancelling a blocked run settles its question without an alert");
 
-    const loomRecorded = T.recorded.length;
-    assert.deepEqual(await blockedThen("r5", "complete", { automationId: "job1" }), ["run:r5"]);
-    assert.equal(T.recorded.at(-1).kind, "automation.blocked");
-    assert.equal(T.recorded.length, loomRecorded + 1, "a loom iteration's finish publishes no run alert");
-    console.log("  PASS a finished automation iteration settles its question without a run alert");
-
-    assert.deepEqual(await blockedThen("r6", "failed", { automationId: "job1" }), ["run:r6"]);
-    console.log("  PASS a failed automation iteration settles its question");
-
-    T.settled.length = 0;
-    api.settleAutomationQuestions("job1");
-    await tick();
-    assert.deepEqual(T.settled, ["automation:job1"]);
-    assert.deepEqual(T.settledJobs, ["job1"]);
-    console.log("  PASS stopping an automation settles its own and its iterations' questions");
-    console.log("notify-run-settle: 8 checks passed");
+    console.log("notify-run-settle: 5 checks passed");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -11,10 +11,8 @@
 //   npm run build && node scripts/test-agent-socket.cjs
 //
 // Covers: handshake discovery, auth rejection, unknown-method error, headless
-// Cora chat create/send/wait, workspace auto-registration, the one-way
-// automation-mode gate (execute tools rejected on automation chats, while an
-// ordinary execute chat may manage automations), fabricated-run reads, and
-// preview op reachability (no-tab error — headless boot has no preview tab,
+// Cora chat create/send/wait, workspace auto-registration, fabricated-run reads, and preview
+// op reachability (no-tab error: headless boot has no preview tab,
 // which is itself the assertion).
 //
 // Exits non-zero on any failed assertion.
@@ -773,11 +771,8 @@ async function main() {
       runId: automationResumeRunId,
     });
     check(
-      "chat.resume never treats an automation run as a Cora conversation",
-      automationResume.result?.runId === automationResumeRunId &&
-        automationResume.result?.recoveryId === null &&
-        automationResume.result?.outcome === "stale" &&
-        /Automation runs/i.test(automationResume.result?.reason ?? ""),
+      "chat.resume does not find a run left by the removed Automations",
+      Boolean(automationResume.error) && automationResume.result === undefined,
       JSON.stringify(automationResume).slice(0, 240),
     );
 
@@ -828,7 +823,6 @@ async function main() {
       switchedResume,
       staleResume,
       noRecovery,
-      automationResume,
       nativeResume,
     ]);
     check(
@@ -928,33 +922,11 @@ async function main() {
       JSON.stringify(preview).slice(0, 140),
     );
 
-    // Automation-mode gate, side A: execute-roster tool on an automation chat.
-    // The gate is now ONE-WAY: an automation chat still may not drive workers,
-    // but an ordinary auto/execute chat MAY manage automations (side B below).
-    // orchestrator.complete validates the run before any other params, so it
-    // exercises the rejectIfAutomationRun gate directly.
-    fabricateRun("run-automation-chat", { chatMode: "automation" });
-    const gateA = await rpc(handshake, "orchestrator.complete", { runId: "run-automation-chat" });
-    check(
-      "execute tool rejected on automation chat",
-      Boolean(gateA.error) && /automation/i.test(gateA.error?.message ?? ""),
-      JSON.stringify(gateA).slice(0, 140),
-    );
-
-    // Side B: automation tool on a non-automation run. Cora manages looms from
-    // the chat the user is already in, so this must ANSWER (workspace-scoped),
-    // not reject.
     fabricateRun("run-execute-chat", { chatMode: "execute" });
-    const gateB = await rpc(handshake, "automation.list", { runId: "run-execute-chat" });
-    check(
-      "automation tool answers on execute chat",
-      Array.isArray(gateB.result?.automations),
-      JSON.stringify(gateB).slice(0, 140),
-    );
 
     // Imported PR runs are an enforceable socket policy, not merely a hidden
     // tool roster. Direct bearer-authenticated calls carrying the authoritative
-    // run id must still fail for execution, persistence, and automation APIs.
+    // run id must still fail for execution and persistence APIs.
     fabricateRun("run-untrusted-pr", {
       chatMode: "execute",
       projectPolicyMode: "untrusted-pull-request",
@@ -983,8 +955,6 @@ async function main() {
         bullets: ["poison"],
       }],
       ["orchestrator.recall", { runId: "run-untrusted-pr", query: "preferences" }],
-      ["automation.list", { runId: "run-untrusted-pr" }],
-      ["automation.create", { runId: "run-untrusted-pr" }],
       ["worktree.create", { runId: "run-untrusted-pr", callerRole: "manager" }],
       ["worktree.list", { runId: "run-untrusted-pr", callerRole: "manager" }],
       ["worktree.remove", { runId: "run-untrusted-pr", callerRole: "manager", workspaceId: "ws-x" }],
@@ -1241,135 +1211,6 @@ async function main() {
         /before any worker task exists/i.test(emptyComplete.error?.message ?? "") &&
         /reply in natural language/i.test(emptyComplete.error?.message ?? ""),
       JSON.stringify(emptyComplete).slice(0, 200),
-    );
-
-    // Automation roster on a proper automation run reaches the scheduler.
-    const list = await rpc(handshake, "automation.list", { runId: "run-automation-chat" });
-    check(
-      "automation.list answers on automation chat",
-      Boolean(list.result) || Boolean(list.error),
-      JSON.stringify(list).slice(0, 140),
-    );
-    check("automation.list returns a jobs payload", Array.isArray(list.result?.automations ?? list.result?.jobs ?? (Array.isArray(list.result) ? list.result : null)), JSON.stringify(list.result ?? list.error).slice(0, 140));
-
-    // Looms on Pi: automation.create validation. The worker is model + effort
-    // only; a supplied engine field, a missing effort, and an off-family model
-    // are each rejected with instructive errors. Validation runs before the
-    // workspace binding, so these fire even on the fabricated run.
-    const createBase = {
-      runId: "run-automation-chat",
-      name: "validation probe",
-      trigger: { kind: "manual" },
-      loop: { kind: "once", stop: {} },
-      prompt_template: "do the thing",
-    };
-    const engineRejected = await rpc(handshake, "automation.create", {
-      ...createBase,
-      worker: { engine: "claude", model: "claude-opus-5", effort: "medium" },
-    });
-    check(
-      "automation.create rejects a worker that still picks an engine",
-      Boolean(engineRejected.error) && /use harness, model and effort/i.test(engineRejected.error?.message ?? ""),
-      JSON.stringify(engineRejected.error ?? engineRejected.result).slice(0, 200),
-    );
-    const effortRejected = await rpc(handshake, "automation.create", {
-      ...createBase,
-      worker: { model: "claude-opus-5" },
-    });
-    check(
-      "automation.create rejects a worker without an effort",
-      Boolean(effortRejected.error) && /explicit effort/i.test(effortRejected.error?.message ?? ""),
-      JSON.stringify(effortRejected.error ?? effortRejected.result).slice(0, 200),
-    );
-    const modelRejected = await rpc(handshake, "automation.create", {
-      ...createBase,
-      worker: { model: "llama-3-70b", effort: "medium" },
-    });
-    check(
-      "automation.create rejects an off-family model id",
-      Boolean(modelRejected.error) && /claude-\* or gpt-\*/i.test(modelRejected.error?.message ?? ""),
-      JSON.stringify(modelRejected.error ?? modelRejected.result).slice(0, 200),
-    );
-    // A concrete model + effort worker passes validation; the fabricated run
-    // has no settingsSnapshot, so the NEXT gate (workspace binding) answers.
-    const workerAccepted = await rpc(handshake, "automation.create", {
-      ...createBase,
-      worker: { model: "claude-opus-5", effort: "medium" },
-    });
-    check(
-      "automation.create accepts model+effort (fails later on the workspace gate)",
-      Boolean(workerAccepted.error) && /workspace directory/i.test(workerAccepted.error?.message ?? ""),
-      JSON.stringify(workerAccepted.error ?? workerAccepted.result).slice(0, 200),
-    );
-    // Mixed-case claude ids are accepted and normalized, never persisted
-    // verbatim (Pi's provider gate is case-sensitive, so a verbatim
-    // "Claude-Opus-5" would brick every launch of the loom).
-    const mixedCaseAccepted = await rpc(handshake, "automation.create", {
-      ...createBase,
-      worker: { model: "Claude-Opus-5", effort: "medium" },
-    });
-    check(
-      "automation.create accepts a mixed-case claude id (validation passes to the workspace gate)",
-      Boolean(mixedCaseAccepted.error) && /workspace directory/i.test(mixedCaseAccepted.error?.message ?? ""),
-      JSON.stringify(mixedCaseAccepted.error ?? mixedCaseAccepted.result).slice(0, 200),
-    );
-
-    // Precheck and missed-run policy: a malformed value is an error, never
-    // silently saved as "none"; well-formed ones pass to the workspace gate.
-    const okWorker = { model: "claude-opus-5", effort: "medium" };
-    const precheckRejected = await rpc(handshake, "automation.create", {
-      ...createBase,
-      worker: okWorker,
-      precheck: { command: 42 },
-    });
-    check(
-      "automation.create rejects a precheck without a command string",
-      Boolean(precheckRejected.error) && /precheck must be/i.test(precheckRejected.error?.message ?? ""),
-      JSON.stringify(precheckRejected.error ?? precheckRejected.result).slice(0, 200),
-    );
-    const longRejected = await rpc(handshake, "automation.create", {
-      ...createBase,
-      worker: okWorker,
-      precheck: { command: `test -f ${"x".repeat(4100)}` },
-    });
-    check(
-      "automation.create refuses an over-long precheck command instead of cutting it",
-      Boolean(longRejected.error) && /longer than 4000 characters/i.test(longRejected.error?.message ?? ""),
-      JSON.stringify(longRejected.error ?? longRejected.result).slice(0, 200),
-    );
-    const missedRejected = await rpc(handshake, "automation.create", {
-      ...createBase,
-      worker: okWorker,
-      missed_runs: { policy: "always" },
-    });
-    check(
-      "automation.create rejects an unknown missed_runs policy",
-      Boolean(missedRejected.error) && /missed_runs\.policy/i.test(missedRejected.error?.message ?? ""),
-      JSON.stringify(missedRejected.error ?? missedRejected.result).slice(0, 200),
-    );
-    const gateAccepted = await rpc(handshake, "automation.create", {
-      ...createBase,
-      worker: okWorker,
-      precheck: { command: "test -f TODO.md", timeoutSeconds: 30 },
-      missed_runs: { policy: "runOnce", graceMinutes: 60 },
-    });
-    check(
-      "automation.create accepts a precheck and missed_runs (validation passes to the workspace gate)",
-      Boolean(gateAccepted.error) && /workspace directory/i.test(gateAccepted.error?.message ?? ""),
-      JSON.stringify(gateAccepted.error ?? gateAccepted.result).slice(0, 200),
-    );
-
-    // The agent-loop handoff lowercases nextModel for the same reason; the
-    // accepted echo proves what the loop driver will consume.
-    const handoff = await rpc(handshake, "orchestrator.request_next_iteration", {
-      runId: "run-automation-chat",
-      done: false,
-      nextModel: "Claude-Opus-5",
-    });
-    check(
-      "request_next_iteration lowercases a mixed-case nextModel",
-      handoff.result?.accepted?.nextModel === "claude-opus-5",
-      JSON.stringify(handoff.result ?? handoff.error).slice(0, 200),
     );
 
     // codara_complete guard: a coordinator must not complete a run while a

@@ -26,7 +26,7 @@
 //      even when the parent is SIGKILLed (a real process check on POSIX).
 //   5. The lid option is offered only on a Linux laptop booted with systemd.
 //   6. What counts as work: a terminal agent "working" with recent output, Cora
-//      chats, automations, workers; a workflow is not counted twice.
+//      chats, workers.
 //   7. The preferences: defaults, normalization, and the change listener the
 //      controller reacts to.
 //   8. The wiring: the blocker types, the quit and exit release, the gated
@@ -172,7 +172,7 @@ function harness(KeepAwakeController, overrides = {}) {
     mode: "agents",
     screenEnabled: false,
     lidEnabled: false,
-    activity: { terminalAgents: 0, chats: 0, automations: 0, workers: 0 },
+    activity: { terminalAgents: 0, chats: 0, workers: 0 },
     activityReads: 0,
     battery: null,
     batteryReads: 0,
@@ -211,7 +211,7 @@ function harness(KeepAwakeController, overrides = {}) {
   return { controller, blocker, screen, lid, timers, state };
 }
 
-const ZERO = { terminalAgents: 0, chats: 0, automations: 0, workers: 0 };
+const ZERO = { terminalAgents: 0, chats: 0, workers: 0 };
 
 async function main() {
   const { mod: shared } = await load("src/shared/keep-awake.ts", "shared");
@@ -260,7 +260,7 @@ async function main() {
       "Keeping this computer awake: 1 terminal agent is working.",
     );
     assert.equal(
-      shared.keepAwakeSummary(status({ activity: { terminalAgents: 2, chats: 1, automations: 0, workers: 3 } })),
+      shared.keepAwakeSummary(status({ activity: { terminalAgents: 2, chats: 1, workers: 3 } })),
       "Keeping this computer awake: 2 terminal agents, 1 plan and 3 workers are working.",
     );
     assert.equal(shared.keepAwakeSummary(status({ holding: false })), "Nothing is working, so this computer can sleep.");
@@ -1135,14 +1135,14 @@ async function main() {
     assert.equal(activityMod.countWorkingTerminalAgents(states, (id) => last[id] ?? null, now), 1);
   });
 
-  await check("a workflow with a live agent is one automation, not two", () => {
+  await check("terminal agents, chats and workers are counted apart", () => {
     assert.deepEqual(
-      activityMod.combineKeepAwakeActivity({ terminalAgents: 1, live: { chats: 2, automations: 1, workers: 3 }, activeWorkflows: 1 }),
-      { terminalAgents: 1, chats: 2, automations: 1, workers: 3 },
+      activityMod.combineKeepAwakeActivity({ terminalAgents: 1, live: { chats: 2, workers: 3 } }),
+      { terminalAgents: 1, chats: 2, workers: 3 },
     );
     assert.deepEqual(
-      activityMod.combineKeepAwakeActivity({ terminalAgents: 0, live: null, activeWorkflows: 2 }),
-      { terminalAgents: 0, chats: 0, automations: 2, workers: 0 },
+      activityMod.combineKeepAwakeActivity({ terminalAgents: 0, live: null }),
+      ZERO,
     );
   });
 

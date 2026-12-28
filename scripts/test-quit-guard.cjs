@@ -111,15 +111,15 @@ async function main() {
   check("nothing running is no live work", !qg.hasLiveWork(qg.collectLiveWork(null, null)));
   check(
     "workers alone never decide (they belong to a counted run)",
-    !qg.hasLiveWork(qg.collectLiveWork({ chats: 0, automations: 0, workers: 3 }, [])),
+    !qg.hasLiveWork(qg.collectLiveWork({ chats: 0, workers: 3 }, [])),
   );
   check("a terminal agent mid-turn is live work", qg.hasLiveWork(qg.collectLiveWork(null, [agent("codex", "web")])));
-  check("a Cora chat is live work", qg.hasLiveWork(qg.collectLiveWork({ chats: 1, automations: 0, workers: 0 }, [])));
+  check("a Cora chat is live work", qg.hasLiveWork(qg.collectLiveWork({ chats: 1, workers: 0 }, [])));
 
   // ── how it is named ──────────────────────────────────────────────────
   {
     const items = qg.liveWorkItems(
-      qg.collectLiveWork({ chats: 2, automations: 1, workers: 4 }, [
+      qg.collectLiveWork({ chats: 2, workers: 4 }, [
         agent("claude", "api"),
         agent("codex", "web"),
         agent("codex", "web"),
@@ -133,7 +133,6 @@ async function main() {
       "Pi in docs (waiting for you)",
       "Claude Code in web (working in background)",
       "Cora in 2 chats",
-      "1 automation",
     ]);
     check("items group agents per runtime and project, waiting and background apart, Cora last", true);
   }
@@ -162,7 +161,7 @@ async function main() {
     check("and says what happens to it", /puts the previous one back where it can, or tells you how/.test(quit.detail) && !/previous version is put back/.test(quit.detail), quit.detail);
   }
   {
-    const live = qg.collectLiveWork({ chats: 1, automations: 0, workers: 1 }, [agent("claude", "api")]);
+    const live = qg.collectLiveWork({ chats: 1, workers: 1 }, [agent("claude", "api")]);
     const quit = qg.quitPromptText(live, { restartingForUpdate: false, keepsTerminalOutput: true });
     check("the quit prompt names what is working", quit.message === "Still working: Claude Code in api and Cora in 1 chat.", quit.message);
     check("quit labels", quit.confirmLabel === "Quit anyway" && quit.cancelLabel === "Keep working");

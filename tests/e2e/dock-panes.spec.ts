@@ -429,7 +429,7 @@ test("a whiteboard splits like every other workspace surface", async () => {
   try {
     await openTerminalTab(page);
 
-    // Whiteboards, diffs, usage and automations were not dockable at all: the
+    // Whiteboards, diffs and usage were not dockable at all: the
     // pill's context menu simply had nothing on it. Any surface that can fill
     // the workbench can now take half of it instead.
     await expect(page.getByRole("button", { name: "New tab", exact: true })).toBeAttached();

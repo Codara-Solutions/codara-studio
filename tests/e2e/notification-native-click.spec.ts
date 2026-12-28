@@ -20,8 +20,6 @@ const WORKSPACES = [
   { id: "ws-home", name: "home", color: "#42D6C7" },
   { id: "ws-term", name: "agents", color: "#78A8FF" },
   { id: "ws-chat", name: "chat", color: "#F2B84B" },
-  { id: "ws-auto", name: "nightly", color: "#B48CFF" },
-  { id: "ws-loom", name: "docs", color: "#E0A3FF" },
   { id: "ws-git", name: "api-server", color: "#5BD38A" },
   { id: "ws-tree", name: "feature-tree", color: "#FF7A90" },
 ];
@@ -242,26 +240,6 @@ test("clicking a system notification lands on its target for every target type",
     await page.evaluate(() =>
       window.spark.preferences.set("notificationChannels", { inApp: false, native: true, sound: false, osCues: false }),
     );
-    // Two automations per workspace: the hub selects the first on its own,
-    // so landing on the second proves the click chose it.
-    const automationIn = (workspaceId: string, workspaceName: string, names: [string, string]) =>
-      page.evaluate(
-        async ({ workspaceId, workspaceName, cwd, names }) => {
-          const make = (name: string) =>
-            window.spark.scheduler.create({
-              name,
-              trigger: { kind: "manual" },
-              input: { workspaceId, workspaceName, cwd },
-              worker: { harness: "claude", model: "claude-opus-5", effort: "medium" },
-              enabled: false,
-            });
-          await make(names[0]);
-          return (await make(names[1])).id;
-        },
-        { workspaceId, workspaceName, cwd: join(root, "projects", workspaceName), names },
-      );
-    const nightlyTriage = await automationIn("ws-auto", "nightly", ["Dependency bumps", "Nightly triage"]);
-    const releaseNotes = await automationIn("ws-loom", "docs", ["Docs sync", "Release notes"]);
     await goHome(page);
 
     await test.step("an agent pane: its workspace, its tab, its split", async () => {
@@ -293,7 +271,7 @@ test("clicking a system notification lands on its target for every target type",
       await goHome(page);
     });
 
-    await test.step("a plan notification opens its workspace and run graph", async () => {
+    await test.step("a Cora run notification opens its workspace", async () => {
       await raise(home, {
         kind: "run.complete",
         title: "Codara Studio done",
@@ -304,58 +282,6 @@ test("clicking a system notification lands on its target for every target type",
       const native = await nativeNotification(app, "Codara Studio done");
       await clickAfterCollection(app, native.id);
       await expectActiveWorkspace(page, "ws-chat");
-      await expect(page.getByRole("tab", { name: /Runs/ })).toHaveAttribute("aria-selected", "true", {
-        timeout: 15_000,
-      });
-      await expectRead(page, native.id);
-      await goHome(page);
-    });
-
-    const expectAutomation = async (workspaceId: string, name: string) => {
-      await expectActiveWorkspace(page, workspaceId);
-      await expect(page.locator('[role="tab"][aria-selected="true"]', { hasText: "Automations" })).toBeVisible({
-        timeout: 15_000,
-      });
-      await expect(page.locator(".automation-row[aria-current='true']")).toContainText(name, { timeout: 15_000 });
-    };
-
-    // automation.finished names the pass that ended it, which the retention
-    // sweep may have deleted by the time the user clicks.
-    await test.step("an automation whose run is gone: its workspace, its hub, the automation", async () => {
-      await raise(home, {
-        kind: "automation.finished",
-        title: "Automation finished",
-        body: "“Nightly triage” finished after 3 iterations (done).",
-        jobId: nightlyTriage,
-        runId: "run-swept-by-retention",
-        workspaceId: "ws-auto",
-      });
-      const native = await nativeNotification(app, "Automation finished");
-      expect(native.target).toEqual({
-        type: "automation",
-        jobId: nightlyTriage,
-        runId: "run-swept-by-retention",
-        workspaceId: "ws-auto",
-      });
-      await clickAfterCollection(app, native.id);
-      await expectAutomation("ws-auto", "Nightly triage");
-      await expect(page.getByText("That run is no longer available")).toHaveCount(0);
-      await expectRead(page, native.id);
-      await goHome(page);
-    });
-
-    await test.step("an automation's Notify step: its workspace, its hub, the automation", async () => {
-      await raise(home, {
-        kind: "automation.step",
-        title: "Release notes drafted",
-        body: "Draft is in docs/releases/next.md",
-        jobId: releaseNotes,
-        workspaceId: "ws-loom",
-      });
-      const native = await nativeNotification(app, "Release notes drafted");
-      expect(native.target).toEqual({ type: "automation", jobId: releaseNotes, workspaceId: "ws-loom" });
-      await clickAfterCollection(app, native.id);
-      await expectAutomation("ws-loom", "Release notes");
       await expectRead(page, native.id);
       await goHome(page);
     });

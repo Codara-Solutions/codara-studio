@@ -187,17 +187,6 @@ test("a recent read row still folds, and the folded row is unread again", () => 
   assert.equal(list[0].count, 2);
 });
 
-test("loom Notify steps fold only when the message is the same", () => {
-  const list = [];
-  const step = (body) =>
-    event({ kind: "automation.step", sourceKey: "automation:j1", body, target: { type: "automation", jobId: "j1" } });
-  M.insertEntry(list, step("Opened 2 PRs"), { read: false }, NOW);
-  M.insertEntry(list, step("All green"), { read: false }, NOW);
-  M.insertEntry(list, step("All green"), { read: false }, NOW);
-  assert.equal(list.length, 2);
-  assert.equal(list[0].count, 2);
-});
-
 test("folding removes every earlier copy, not just the first", () => {
   const list = [row({ id: "a" }), row({ id: "b" }), row({ id: "c", sourceKey: "pane:other" })];
   M.insertEntry(list, event({ id: "d" }), { read: false }, NOW);
@@ -395,29 +384,6 @@ test("settling a source marks its questions read and settled, nothing else", () 
   assert.equal(M.settleSource(list, "run:r1"), false);
 });
 
-test("settling a stopped automation settles its iteration questions, nothing else", () => {
-  const loom = (id, jobId, fields = {}) =>
-    row({
-      id,
-      kind: "automation.blocked",
-      sourceKey: `run:${id}`,
-      target: { type: "automation", jobId, runId: id, workspaceId: "w1" },
-      ...fields,
-    });
-  const list = [
-    loom("i1", "job1"),
-    loom("i2", "job1"),
-    loom("i3", "job2"),
-    row({ id: "fin", kind: "automation.finished", sourceKey: "automation:job1", target: { type: "automation", jobId: "job1" } }),
-  ];
-  assert.equal(M.settleJob(list, "job1"), true);
-  assert.deepEqual(
-    list.map((e) => [e.id, e.settled === true, e.read]),
-    [["i1", true, true], ["i2", true, true], ["i3", false, false], ["fin", false, false]],
-  );
-  assert.equal(M.settleJob(list, "job1"), false);
-});
-
 test("terminal prompts from a previous session are settled at launch", () => {
   const list = [row({ id: "p", kind: "terminal.agent.needs-input" }), row({ id: "r", kind: "run.blocked", sourceKey: "run:r" })];
   assert.equal(M.settleTerminalQuestions(list), true);
@@ -455,7 +421,7 @@ test("leave rule (a): a row opened or whose target came into view leaves", () =>
   ];
   assert.deepEqual(current(list), ["pressed", "viewed", "failed"]);
   M.setRead(list, ["pressed"], true);
-  M.markViewed(list, { workspaceId: "w1", visibleRunId: null, terminal: { workspaceId: "w1", tabId: "t1", paneId: "p1" }, automation: null });
+  M.markViewed(list, { workspaceId: "w1", visibleRunId: null, terminal: { workspaceId: "w1", tabId: "t1", paneId: "p1" } });
   assert.deepEqual(current(list), ["failed"]);
   assert.deepEqual(ids(list), ["pressed", "viewed", "failed"], "History keeps them");
   M.setRead(list, ["pressed"], false);
@@ -465,13 +431,13 @@ test("leave rule (a): a row opened or whose target came into view leaves", () =>
 test("leave rule (b): an answered question, or a source that moved on, leaves", () => {
   const list = [
     row({ id: "q", kind: "run.blocked", sourceKey: "run:r1", target: { type: "run", runId: "r1", workspaceId: "w1" } }),
-    row({ id: "loop", kind: "automation.blocked", sourceKey: "run:r2", target: { type: "automation", jobId: "j1", runId: "r2" } }),
+    row({ id: "loop", kind: "run.blocked", sourceKey: "run:r2", target: { type: "run", runId: "r2", workspaceId: "w1" } }),
     row({ id: "relay", kind: "session.relay", sourceKey: "relay:x" }),
   ];
   M.setRead(list, ["q"], true);
   assert.deepEqual(current(list), ["q", "loop", "relay"], "a question seen but unanswered stays");
   M.settleSource(list, "run:r1");
-  M.settleJob(list, "j1");
+  M.settleSource(list, "run:r2");
   M.settleSource(list, "relay:x");
   assert.deepEqual(current(list), []);
   assert.equal(list.length, 3);
@@ -541,44 +507,25 @@ test("viewing marks exact targets read and keeps them", () => {
     row({ id: "pane" }),
     row({ id: "other-pane", target: { type: "terminal", workspaceId: "w1", tabId: "t1", paneId: "p2" } }),
     row({ id: "run", kind: "run.complete", target: { type: "run", runId: "r1", workspaceId: "w1" } }),
-    row({ id: "loom", kind: "automation.failed", target: { type: "automation", jobId: "j", workspaceId: "w1" } }),
-    row({ id: "step", kind: "automation.step", target: { type: "automation", jobId: "j", runId: "r1", workspaceId: "w1" } }),
     row({ id: "push", kind: "git.teammate-push", target: { type: "workspace", workspaceId: "w1" } }),
   ];
   const changed = M.markViewed(list, {
     workspaceId: "w1",
     visibleRunId: "r1",
     terminal: { workspaceId: "w1", tabId: "t1", paneId: "p1" },
-    automation: null,
   });
   assert.equal(changed, true);
-  assert.equal(list.length, 6);
+  assert.equal(list.length, 4);
   assert.deepEqual(list.filter((e) => e.read).map((e) => e.id), ["pane", "run"]);
-});
-
-test("viewing an automation's page marks its own alerts read, not its Notify steps", () => {
-  const list = [
-    row({ id: "finished", kind: "automation.finished", target: { type: "automation", jobId: "j", runId: "pass", workspaceId: "w1" } }),
-    row({ id: "step", kind: "automation.step", target: { type: "automation", jobId: "j", workspaceId: "w1" } }),
-    row({ id: "other", kind: "automation.finished", target: { type: "automation", jobId: "k", workspaceId: "w1" } }),
-  ];
-  const changed = M.markViewed(list, {
-    workspaceId: "w1",
-    visibleRunId: null,
-    terminal: null,
-    automation: { workspaceId: "w1", jobId: "j" },
-  });
-  assert.equal(changed, true);
-  assert.deepEqual(list.filter((e) => e.read).map((e) => e.id), ["finished"]);
 });
 
 test("a run in another workspace is not acknowledged by a stale view", () => {
   assert.equal(
-    S.isTargetViewed({ type: "run", runId: "r1", workspaceId: "w2" }, { workspaceId: "w1", visibleRunId: "r1", terminal: null, automation: null }),
+    S.isTargetViewed({ type: "run", runId: "r1", workspaceId: "w2" }, { workspaceId: "w1", visibleRunId: "r1", terminal: null }),
     false,
   );
   assert.equal(
-    S.isTargetViewed({ type: "run", runId: "r1" }, { workspaceId: "w1", visibleRunId: "r1", terminal: null, automation: null }),
+    S.isTargetViewed({ type: "run", runId: "r1" }, { workspaceId: "w1", visibleRunId: "r1", terminal: null }),
     true,
   );
 });
@@ -595,7 +542,7 @@ test("the badge counts unread open questions that are not muted", () => {
   const list = [
     row({ id: "q1", kind: "run.blocked", sourceKey: "run:r1", target: { type: "run", runId: "r1", workspaceId: "w1" } }),
     row({ id: "q2", kind: "terminal.agent.needs-input", sourceKey: "pane:p9", target: { type: "terminal", workspaceId: "w2", tabId: "t", paneId: "p9" } }),
-    { ...row({ id: "q3", kind: "automation.blocked", sourceKey: "run:r3" }), settled: true },
+    { ...row({ id: "q3", kind: "run.blocked", sourceKey: "run:r3" }), settled: true },
     { ...row({ id: "q4", kind: "run.blocked", sourceKey: "run:r4" }), read: true },
     row({ id: "push", kind: "git.teammate-push", sourceKey: "github-push:x" }),
     row({ id: "fail", kind: "run.failed", sourceKey: "run:r5" }),
@@ -623,14 +570,6 @@ test("a mute matches the event's source, workspace or agent until it lapses", ()
   assert.equal(S.mutedBy({ ...e, title: "Codex finished" }, [{ key: "agent:claude-code", label: "", until: NOW + 1 }], NOW), null);
   const run = { kind: "run.blocked", title: "Codara Studio \u2014 needs you", sourceKey: "run:r1", target: { type: "run", runId: "r1" } };
   assert.ok(S.mutedBy(run, [{ key: "agent:cora", label: "", until: NOW + 1 }], NOW));
-  const loom = {
-    kind: "automation.blocked",
-    title: "Automation \u2014 needs you",
-    sourceKey: "run:r2",
-    target: { type: "automation", jobId: "j1", runId: "r2" },
-  };
-  assert.ok(S.mutedBy(loom, [{ key: "job:j1", label: "", until: NOW + 1 }], NOW));
-  assert.ok(S.mutedBy(loom, [{ key: "agent:automations", label: "", until: NOW + 1 }], NOW));
   assert.ok(S.mutedBy(e, [{ key: "source:pane:p1", label: "", until: NOW + 1 }], NOW));
   assert.ok(S.mutedBy(e, [{ key: "workspace:w1", label: "", until: NOW + 1 }], NOW));
   assert.equal(S.mutedBy(e, [{ key: "workspace:w1", label: "", until: NOW }], NOW), null);
@@ -693,14 +632,13 @@ test("the agent behind an event, named the same across panes", () => {
   assert.equal(S.agentOf({ kind: "git.teammate-push", title: "bob pushed" }), null);
   assert.equal(S.agentOf({ kind: "run.complete", title: "" }).id, "cora");
   assert.ok(S.MUTE_KEY_PATTERN.test("agent:codex"));
-  assert.ok(S.MUTE_KEY_PATTERN.test("job:loom-1"));
   assert.ok(!S.MUTE_KEY_PATTERN.test("everything"));
 });
 
 test("state vocabulary: needs-you, failed, done, info", () => {
-  assert.equal(S.notifyState("automation.blocked"), "needs-you");
+  assert.equal(S.notifyState("run.blocked"), "needs-you");
   assert.equal(S.notifyState("terminal.agent.failed"), "failed");
-  assert.equal(S.notifyState("automation.finished"), "done");
+  assert.equal(S.notifyState("run.complete"), "done");
   assert.equal(S.notifyState("git.pull-request"), "info");
 });
 

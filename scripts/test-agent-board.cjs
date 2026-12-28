@@ -207,8 +207,6 @@ async function testBuilder() {
     }),
     run({ id: "r-failed-recent", status: "failed", completedAt: iso(NOW - 2 * HOUR) }),
     run({ id: "r-failed-old", status: "failed", completedAt: iso(NOW - 48 * HOUR), updatedAt: iso(NOW - 48 * HOUR) }),
-    run({ id: "r-loom-running", status: "running", automationId: "job-1" }),
-    run({ id: "r-loom-done", status: "complete", automationId: "job-1", completedAt: iso(NOW - MIN) }),
     run({ id: "r-board-card", status: "running", boardCardId: "card-1" }),
     run({
       id: "r-backend-park",
@@ -276,9 +274,9 @@ async function testBuilder() {
     keys(model.needsYou),
   );
   check(
-    "working holds the running chat, Loom pass, board card and terminals, latest start first",
+    "working holds the running chat, board card and terminals, latest start first",
     JSON.stringify(keys(model.working)) ===
-      JSON.stringify(["pane:p-moved", "pane:p-working", "run:r-running", "run:r-board-card", "run:r-loom-running", "pane:p-plain"]),
+      JSON.stringify(["pane:p-moved", "pane:p-working", "run:r-running", "run:r-board-card", "pane:p-plain"]),
     keys(model.working),
   );
   check(
@@ -290,7 +288,6 @@ async function testBuilder() {
   check("total counts every card", model.total === model.needsYou.length + model.working.length + model.done.length);
   check("a seen run finished days ago drops off", !find("run:r-seen-old"));
   check("a failed run outside the window drops off", !find("run:r-failed-old"));
-  check("a finished Loom pass stays in the Automations hub", !find("run:r-loom-done"));
   check("cards of a removed workspace are left out", !find("run:r-gone-ws") && !find("pane:p-elsewhere"));
   check("a working terminal card carries its step as one clean line", find("pane:p-working").step === "Editing a.ts", find("pane:p-working").step);
   check("a card waiting on the user carries no step", find("pane:p-blocked").step === undefined);
@@ -428,7 +425,7 @@ async function testBuilder() {
   check("a Cora question shows the question", coraQuestion.message === "Postgres or SQLite?");
   check("a Cora question measures from when it was asked", coraQuestion.since === NOW - 30 * MIN);
   check("a Cora card opens its chat", coraQuestion.target.type === "run" && coraQuestion.target.runId === "r-blocked");
-  check("an automation has a readable label", coraQuestion.runtime === "cora" && coraQuestion.agentLabel === "Automation");
+  check("a Cora chat is labelled Cora", coraQuestion.runtime === "cora" && coraQuestion.agentLabel === "Cora");
 
   const paused = find("run:r-paused");
   check("a paused chat takes a message", paused.reply.kind === "message" && paused.status === "Paused");
@@ -440,9 +437,6 @@ async function testBuilder() {
   check("a running chat counts its running workers", running.detail === "1 worker running");
   check("a running chat measures from the current call", running.since === NOW - 3 * MIN);
 
-  const loom = find("run:r-loom-running");
-  check("a Loom pass opens in the Automations hub", loom.target.type === "automation" && loom.target.jobId === "job-1");
-  check("a Loom pass says it is an automation", loom.detail === "Automation");
   check("a board card run opens as a chat", find("run:r-board-card").target.type === "run");
 
   const park = find("run:r-backend-park");

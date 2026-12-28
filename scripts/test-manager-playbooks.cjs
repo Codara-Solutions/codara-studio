@@ -22,10 +22,10 @@ const TASK_CLASSES = ["skeleton", "feature", "leaf", "verifier"];
 const EM_DASH = "—";
 const EN_DASH = "–";
 
-// auto and execute plan and delegate; talk and automation do not spawn coding
-// workers, so they must NOT pay tokens for the block.
+// auto and execute plan and delegate; talk does not spawn coding workers, so
+// it must NOT pay tokens for the block.
 const PLAYBOOK_MODES = ["auto", "execute"];
-const NON_PLAYBOOK_MODES = ["talk", "automation"];
+const NON_PLAYBOOK_MODES = ["talk"];
 
 /** The playbooks section runs from its header to the next blank-line+section. */
 function extractBlock(prompt) {

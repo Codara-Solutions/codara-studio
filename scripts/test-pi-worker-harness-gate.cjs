@@ -47,33 +47,26 @@ for (const gone of [
   );
 }
 
-// Only automation workers with explicit CLI selection bypass the Pi worker.
+// Every worker with a known runtime goes to the Pi worker.
 const runStore = fs.readFileSync(
   path.join(ROOT, "src", "main", "orchestration", "run-store.ts"),
   "utf8",
 );
 assert.match(
   runStore,
-  /result = nativeAutomation\s*\?\s*await runNativeAutomation\([^)]*\)\s*:\s*fakeWorkflowWorker\s*\?\s*await runFakeWorkflowWorkerSession\([^)]*\)\s*:\s*fakePiWorker\s*\?\s*await runFakePiWorkerSession\([^)]*\)\s*:\s*isPiWorker\s*\?\s*await runPiWorkerSession\(/,
+  /result = fakePiWorker\s*\?\s*await runFakePiWorkerSession\([^)]*\)\s*:\s*isPiWorker\s*\?\s*await runPiWorkerSession\(/,
   "run-store must dispatch claude/codex worker attempts straight to runPiWorkerSession",
 );
 assert.match(
   runStore,
-  /const isPiWorker =\s*\n?\s*!nativeAutomation &&\s*!fakeWorkflowWorker &&\s*\n?\s*!fakePiWorker &&\s*\n?\s*\(task\.runtimePreference === "claude" \|\|\s*\n?\s*task\.runtimePreference === "codex" \|\|\s*\n?\s*task\.runtimePreference === "grok"\);/,
-  "only an explicit automation CLI bypasses the bundled worker",
+  /const isPiWorker =\s*\n?\s*!fakePiWorker &&\s*\n?\s*\(task\.runtimePreference === "claude" \|\|\s*\n?\s*task\.runtimePreference === "codex" \|\|\s*\n?\s*task\.runtimePreference === "grok"\);/,
+  "only the e2e fake bypasses the bundled worker",
 );
-assert.match(runStore, /const nativeAutomation = isAutomationRun && task\.automationHarness !== undefined;/);
-// The e2e fakes are the only env seams: the workflow one only for workflow
-// calls, the worker view's Pi stand-in never for one.
+// The e2e fake is the only env seam.
 assert.match(
   runStore,
-  /const fakeWorkflowWorker = Boolean\(task\.workflowCall\) && process\.env\.CODARA_WORKFLOW_FAKE_WORKERS === "1";/,
-  "the fake worker seam must stay limited to workflow calls",
-);
-assert.match(
-  runStore,
-  /const fakePiWorker =\s*\n?\s*!task\.workflowCall &&\s*\n?\s*process\.env\.CODARA_FAKE_PI_WORKERS === "1" &&/,
-  "the fake Pi worker seam must be env-gated and never stand in for a workflow call",
+  /const fakePiWorker =\s*\n?\s*process\.env\.CODARA_FAKE_PI_WORKERS === "1" &&/,
+  "the fake Pi worker seam must be env-gated",
 );
 for (const legacySymbol of [
   "runStructuredWorker",

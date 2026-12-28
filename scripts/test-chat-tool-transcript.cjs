@@ -82,11 +82,4 @@ assert.equal(largeWrite?.additions, MAX_TOOL_DIFF_LINES + 3, "stats cover the fu
 assert.equal(largeWrite?.lines.length, MAX_TOOL_DIFF_LINES, "preview memory remains capped");
 assert.equal(largeWrite?.truncated, true);
 
-const inspectorSource = fs.readFileSync(
-  path.join(ROOT, "src/renderer/src/components/SessionInspector.tsx"),
-  "utf8",
-);
-assert.match(inspectorSource, /isOpenRouterModelId\(call\.model\)/);
-assert.match(inspectorSource, /OpenRouter USD/);
-
-console.log("chat tool transcript, edit preview, and live cost UI: all assertions passed");
+console.log("chat tool transcript, and edit preview: all assertions passed");

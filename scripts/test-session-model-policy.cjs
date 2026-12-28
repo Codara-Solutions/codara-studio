@@ -37,9 +37,8 @@ const ROOT = path.join(__dirname, "..");
     assert.equal(policy.managerSessionModelRefusal("fable", { messages: [...noise, note("use fable for this one")], disabled: none }), null);
     assert.equal(policy.userNamedTopTier([note("a fabled bug")]), false);
     // Only notes typed in the chat box or on the phone: a plan copied in by
-    // Run plan, automation and workflow prompts, pause notes and chat.send
-    // all arrive as user notes without the mark.
-    for (const source of ["a plan copied in", "an automation prompt", "a workflow template", "a pause reason", "chat.send"]) {
+    // A copied plan, a pause note and chat.send all arrive as user notes without the mark.
+    for (const source of ["a plan copied in", "a pause reason", "chat.send"]) {
       assert.equal(policy.userNamedTopTier([note(`Use fable for this (${source})`, { typedByUser: undefined })]), false, source);
     }
     // A request, not a mention: negations and pasted blocks do not count.

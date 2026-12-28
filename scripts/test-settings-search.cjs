@@ -84,7 +84,6 @@ const DIALOG_FUNCTION_TABS = {
   UsageSettings: "agents",
   SessionsSettings: "sessions",
   KeybindingsTab: "keybindings",
-  RunsSettings: "runs",
   AboutSettings: "about",
 };
 
@@ -420,7 +419,6 @@ async function main() {
     assert.equal(top("browser tab sleep"), "Free memory from idle browser tabs");
     assert.ok(rankOf("notifications", "In-app toast") >= 0);
     assert.ok(rankOf("accounts", "Accounts") >= 0 || searchSettings("accounts").length > 0);
-    assert.ok(searchSettings("runs").some((entry) => entry.tab === "runs"));
     assert.ok(searchSettings("keybindings").some((entry) => entry.tab === "keybindings"));
   });
 

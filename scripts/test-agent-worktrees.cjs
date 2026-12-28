@@ -536,16 +536,12 @@ async function main() {
     assert.equal((await aw.removeAgentWorktree(coordinator, { workspaceId: stubborn.workspaceId }, deps)).removed, true);
 
     // ── Who may call ───────────────────────────────────────────────────────
-    for (const role of ["worker", "automation"]) {
-      const refused = await aw.createAgentWorktree({ role, client: "cora" }, {}, deps);
-      assert.equal(refused.code, "WORKTREE_FORBIDDEN", `${role} is refused`);
-    }
+    const workerCreate = await aw.createAgentWorktree({ role: "worker", client: "cora" }, {}, deps);
+    assert.equal(workerCreate.code, "WORKTREE_FORBIDDEN", "a worker is refused");
     h.runs.set("run-live", { id: "run-live", workspaceId: "ws-repo", status: "running" });
     h.runs.set("run-done", { id: "run-done", workspaceId: "ws-repo", status: "complete" });
-    h.runs.set("run-loom", { id: "run-loom", workspaceId: "ws-repo", status: "running", automationId: "auto-1" });
     assert.equal((await aw.listAgentWorktrees({ role: "talk", client: "cora", runId: "run-live" }, {}, deps)).code, "WORKTREE_FORBIDDEN", "a chat worker inherits its run id but is no manager");
     assert.equal((await aw.listAgentWorktrees({ role: "manager", client: "cora", runId: "run-done" }, {}, deps)).code, "WORKTREE_FORBIDDEN");
-    assert.equal((await aw.listAgentWorktrees({ role: "manager", client: "cora", runId: "run-loom" }, {}, deps)).code, "WORKTREE_FORBIDDEN");
     assert.equal((await aw.listAgentWorktrees({ role: "manager", client: "cora", runId: "run-missing" }, {}, deps)).code, "WORKTREE_FORBIDDEN");
     const managerList = await aw.listAgentWorktrees({ role: "manager", client: "cora", runId: "run-live" }, {}, deps);
     assert.equal(managerList.ok, true, "a live manager is placed by its run");
