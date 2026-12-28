@@ -374,7 +374,7 @@ interface JsonRpcResponse {
 
 // Late-binding handle on run-store so the agent-socket module doesn't pull
 // the orchestrator dependency tree into cold startup. The same lazy-load
-// trick ipc.ts uses for git-ops / inline-ai.
+// trick ipc.ts uses for git-ops.
 let runStoreMod: typeof import("./orchestration/run-store") | undefined;
 async function getRunStore(): Promise<typeof import("./orchestration/run-store")> {
   runStoreMod ??= await import("./orchestration/run-store");

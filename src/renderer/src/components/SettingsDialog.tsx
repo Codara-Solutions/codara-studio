@@ -44,7 +44,6 @@ import {
   MAX_WORKSPACE_SWITCH_HUD_MS,
   GIT_AUTO_FETCH_INTERVAL_PRESETS,
   TOAST_DURATION_PRESETS,
-  INLINE_AI_DELAY_PRESETS,
 } from "@shared/types";
 import { runStatusColor } from "../lib/run-status";
 import { useTheme } from "../theme/theme-context";
@@ -1799,10 +1798,6 @@ function EditorSettings() {
   if (!hydrated) {
     return <div className="st-loading">Loading preferences…</div>;
   }
-  const currentInlineDelayMs = Math.max(
-    0,
-    Math.min(2_000, Math.round(preferences.inlineAutocompleteDelayMs)),
-  );
   const currentAutosaveDelayMs = Math.max(
     250,
     Math.min(10_000, Math.round(preferences.autosaveDelayMs)),
@@ -1877,51 +1872,6 @@ function EditorSettings() {
             />
           </Advanced>
         ) : null}
-      </SettingsSection>
-
-      <SettingsSection
-        title="Inline AI"
-        description="Ghost-text suggestions require a previously configured OpenRouter key."
-      >
-        <ToggleRow
-          title="Inline AI autocomplete"
-          desc={
-            <>
-              Suggestions as you type. <Kbd>Tab</Kbd> accepts, <Kbd>Esc</Kbd> dismisses,{" "}
-              <Kbd>Alt+\</Kbd> asks for one.
-            </>
-          }
-          {...bindToggle("inlineAutocompleteEnabled", preferences, setPreference)}
-        />
-        <SettingRow
-          title="Suggestion timing"
-          desc={presetHint(INLINE_AI_DELAY_PRESETS, currentInlineDelayMs) ?? "A custom wait."}
-          control={
-            <Segmented
-              ariaLabel="Inline AI suggestion timing"
-              options={INLINE_AI_DELAY_PRESETS}
-              value={currentInlineDelayMs}
-              onChange={(next) => void setPreference("inlineAutocompleteDelayMs", next)}
-            />
-          }
-        />
-        <Advanced name="Inline AI advanced" hint="Custom wait">
-          <SettingRow
-            title="Custom wait"
-            desc="How long a pause in typing lasts before a suggestion is requested."
-            control={
-              <RangeControl
-                ariaLabel="Inline AI wait time"
-                min={0}
-                max={2000}
-                step={50}
-                value={currentInlineDelayMs}
-                display={`${currentInlineDelayMs.toLocaleString()} ms`}
-                onChange={(next) => void setPreference("inlineAutocompleteDelayMs", next)}
-              />
-            }
-          />
-        </Advanced>
       </SettingsSection>
 
       <SettingsSection title="Opening files">

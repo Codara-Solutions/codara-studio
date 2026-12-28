@@ -8,12 +8,10 @@ import {
   DEFAULT_TOAST_DURATION_MS,
   DEFAULT_WORKSPACE_SWITCH_HUD_MS,
   MAX_WORKSPACE_SWITCH_HUD_MS,
-  DEFAULT_INLINE_AUTOCOMPLETE_DELAY_MS,
   DEFAULT_NOTIFICATION_CHANNELS,
   DEFAULT_PREFERENCES,
   EDITOR_THEME_IDS,
   EDITOR_WORD_WRAP_VALUES,
-  LEGACY_DEFAULT_INLINE_AUTOCOMPLETE_MODEL_IDS,
   LINK_OPEN_TARGETS,
   MARKDOWN_STYLES,
   READER_BACKGROUNDS,
@@ -42,8 +40,7 @@ import { writeFileAtomic } from "./fs-atomic";
 import { codaraHome } from "./codara-home";
 import { readRegularFileSync } from "./read-regular-file-sync";
 
-// Per-user UI preferences (theme + future toggles like vim mode, inline-AI
-// model id, etc.). Lives next to spark-state.json / spark-settings.json so
+// Per-user UI preferences (theme, vim mode, etc.). Lives next to spark-state.json / spark-settings.json so
 // the existing migration in spark-home.ts covers it implicitly.
 const PREFS_FILE = "spark-preferences.json";
 // The startup reads skip a pipe, a device or a runaway file (defaults instead).
@@ -166,13 +163,6 @@ function normalizeAutoFetchInterval(value: unknown): number {
   return Math.max(1, Math.min(60, Math.round(value)));
 }
 
-function normalizeInlineDelay(value: unknown): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    return DEFAULT_INLINE_AUTOCOMPLETE_DELAY_MS;
-  }
-  return Math.max(0, Math.min(2_000, Math.round(value)));
-}
-
 // Normalize the four-channel notification preferences. Reads the new
 // `notificationChannels` blob if present, otherwise falls back to the
 // legacy `notifications: { enabled, sounds }` shape from older prefs
@@ -254,13 +244,6 @@ function normalize(
   opts: { fromDisk?: boolean } = {},
 ): AppPreferences {
   const src = input && typeof input === "object" ? input : {};
-  const rawInlineModel =
-    typeof src.inlineAutocompleteModelId === "string" ? src.inlineAutocompleteModelId.trim() : "";
-  const inlineModel =
-    opts.fromDisk &&
-    (LEGACY_DEFAULT_INLINE_AUTOCOMPLETE_MODEL_IDS as readonly string[]).includes(rawInlineModel)
-      ? DEFAULT_PREFERENCES.inlineAutocompleteModelId
-      : rawInlineModel || DEFAULT_PREFERENCES.inlineAutocompleteModelId;
   return {
     theme: normalizeTheme(src.theme),
     vimMode: typeof src.vimMode === "boolean" ? src.vimMode : DEFAULT_PREFERENCES.vimMode,
@@ -275,12 +258,6 @@ function normalize(
         ? src.autosaveEnabled
         : DEFAULT_PREFERENCES.autosaveEnabled,
     autosaveDelayMs: normalizeAutosaveDelay(src.autosaveDelayMs),
-    inlineAutocompleteEnabled:
-      typeof src.inlineAutocompleteEnabled === "boolean"
-        ? src.inlineAutocompleteEnabled
-        : DEFAULT_PREFERENCES.inlineAutocompleteEnabled,
-    inlineAutocompleteDelayMs: normalizeInlineDelay(src.inlineAutocompleteDelayMs),
-    inlineAutocompleteModelId: inlineModel,
     ...(typeof src.coraChatModel === "string" && src.coraChatModel.trim()
       ? { coraChatModel: src.coraChatModel.trim() }
       : {}),

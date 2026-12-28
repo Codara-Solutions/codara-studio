@@ -35,13 +35,9 @@ import { editorZoomCompartment, useEditorZoom } from "./editor-cm/editorZoom";
 import { resolveWordWrap } from "./editor-cm/wordWrap";
 import { buildBindingTable, commandHint } from "../shortcuts/bindings";
 import { initVimGlobals, vimHandlersExtension } from "./editor-cm/vim";
-import { languageLabel, resolveLanguage } from "./editor-cm/languageResolver";
+import { resolveLanguage } from "./editor-cm/languageResolver";
 import { useDocument } from "./editor-cm/useDocument";
 import { EDITOR_REVEAL_EVENT, requestedEditorMode, revealOffset, takeEditorReveal } from "./editor-cm/reveal";
-import {
-  inlineCompletion,
-  type InlineAutocompleteStatus,
-} from "./editor-cm/autocomplete/inlineExtension";
 import { useEditorFind } from "./editor-cm/find";
 import FindBar from "./find/FindBar";
 import { seedFromSelection } from "./find/find-engine";
@@ -425,15 +421,6 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   reloadRef.current = reload;
   const flushRef = useRef(flush);
   flushRef.current = flush;
-  // The inline-AI plugin fires `onStatus` on every transition (~every 350ms
-  // while typing). We forward each status into <AIStatusFooter>, which owns
-  // the `aiStatus` useState itself, so an AI tick re-renders only the footer
-  // and never the <CodeMirror> host. The plugin captures `aiStatusRef.current`
-  // once at mount; <AIStatusFooter> installs its setter into the ref so the
-  // extensions array stays a stable identity (a new identity would make
-  // @uiw/react-codemirror reconfigure the whole state).
-  const aiStatusRef = useRef<(s: InlineAutocompleteStatus) => void>(() => undefined);
-
   // Theme is resolved asynchronously in the theme useEffect below:
   // EDITOR_THEME_EXT entries are now lazy loaders so the 6 non-active theme
   // packages stay out of the eager bundle. github-dark/github-light back the
@@ -451,14 +438,6 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   onSavedRef.current = onSaved;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  const maySecretRef = useRef(true);
-  maySecretRef.current = secret || !secretKnown || secretRechecking;
-
-  const languageLabelRef = useRef<string | null>(languageLabel(path));
-  useEffect(() => {
-    languageLabelRef.current = languageLabel(path);
-  }, [path]);
-
   const prefsRef = useRef(preferences);
   prefsRef.current = preferences;
   // F11 in the editor; null where the tab offers no full screen for it.
@@ -507,17 +486,6 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
           ? EditorView.lineWrapping
           : [],
       ),
-      inlineCompletion({
-        getPrefs: () => ({
-          // A .env or key file's text never goes to the completion model.
-          enabled: prefsRef.current.inlineAutocompleteEnabled && !maySecretRef.current,
-          modelId: prefsRef.current.inlineAutocompleteModelId,
-          delayMs: prefsRef.current.inlineAutocompleteDelayMs,
-        }),
-        getPath: () => pathRef.current,
-        getLanguage: () => languageLabelRef.current,
-        onStatus: (s) => aiStatusRef.current(s),
-      }),
       editorZoomCompartment.of([]),
       // The editor's own keys, so they act only while it has focus and never
       // reach past it: a terminal keeps Ctrl+G (an agent CLI's external
@@ -1168,10 +1136,6 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             Wrap
           </button>
         )}
-        <AIStatusFooter
-          statusRef={aiStatusRef}
-          enabled={preferences.inlineAutocompleteEnabled}
-        />
         {dirty && (
           <span
             title="Unsaved changes"
@@ -1245,84 +1209,6 @@ function EditorMessage({ text, danger = false }: { text: string; danger?: boolea
         {text}
       </div>
     </div>
-  );
-}
-
-// Dedicated footer slot that OWNS the `aiStatus` state. The inline-AI plugin
-// pushes a new status on every transition (~every 350ms while typing); by
-// keeping the useState here — instead of in EditorPane — an AI tick re-renders
-// only this small component, never the <CodeMirror> host above it.
-//
-// `statusRef` is the same ref the inline-AI plugin's `onStatus` callback
-// forwards into; we install our setter into it on mount so EditorPane's
-// stable extensions array never has to change identity.
-function AIStatusFooter({
-  statusRef,
-  enabled,
-}: {
-  statusRef: React.MutableRefObject<(s: InlineAutocompleteStatus) => void>;
-  enabled: boolean;
-}) {
-  const [aiStatus, setAiStatus] = useState<InlineAutocompleteStatus | null>(
-    null,
-  );
-  // Point the plugin's status callback at our local setter. The plugin
-  // captured `statusRef.current` once at EditorPane mount, so reassigning
-  // `.current` here re-targets it without touching the extensions array.
-  useEffect(() => {
-    statusRef.current = (s) => setAiStatus(s);
-  }, [statusRef]);
-
-  return <AIStatusBadge status={aiStatus} enabled={enabled} />;
-}
-
-function AIStatusBadge({
-  status,
-  enabled,
-}: {
-  status: InlineAutocompleteStatus | null;
-  enabled: boolean;
-}) {
-  if (!enabled) return null;
-  if (!status) return null;
-  if (status.kind === "ok" || status.kind === "disabled") return null;
-
-  let color = "var(--muted)";
-  let text: string;
-  switch (status.kind) {
-    case "no-api-key":
-      color = "var(--danger, #e06c75)";
-      text = "Inline AI needs a configured OpenRouter key";
-      break;
-    case "no-model":
-      color = "var(--danger, #e06c75)";
-      text = "AI: model needed (Settings → Editor)";
-      break;
-    case "requesting":
-      text = "AI: …";
-      break;
-    case "error": {
-      color = "var(--danger, #e06c75)";
-      const detail = status.detail.length > 80 ? status.detail.slice(0, 77) + "…" : status.detail;
-      text = `AI: ${detail}`;
-      break;
-    }
-  }
-  return (
-    <span
-      title={status.kind === "error" ? status.detail : undefined}
-      style={{
-        color,
-        fontFamily: "var(--font-mono)",
-        fontSize: 10,
-        maxWidth: 420,
-        overflow: "hidden",
-        textOverflow: "ellipsis",
-        whiteSpace: "nowrap",
-      }}
-    >
-      {text}
-    </span>
   );
 }
 

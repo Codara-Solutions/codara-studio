@@ -118,9 +118,6 @@ async function main() {
     "./storage": `module.exports = {
       loadSettings: async () => globalThis.__shareTest.settings,
     };`,
-    "./inline-ai": `module.exports = {
-      runInlineAiChatCompletion: async () => { throw new Error("not in this test"); },
-    };`,
   };
 
   try {

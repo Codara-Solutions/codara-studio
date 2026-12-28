@@ -209,10 +209,6 @@ import { forgetSessionVisuals } from "./chat-visuals/store";
 import { registerChatVisualFramesIpc } from "./chat-visuals/html-ipc";
 import { registerSessionRelayIpc } from "./session-relay";
 import type {
-  InlineAiCompletionRequest,
-  InlineAiCompletionResponse,
-} from "./inline-ai";
-import type {
   RemoteAccessStatus,
   RemotePairedDevice,
   RemotePairingSession,
@@ -319,12 +315,6 @@ async function getAgentSync(): Promise<typeof import("./agent-sync")> {
     agentSyncMod = mod;
   }
   return agentSyncMod;
-}
-
-let inlineAiMod: typeof import("./inline-ai") | undefined;
-async function getInlineAi(): Promise<typeof import("./inline-ai")> {
-  inlineAiMod ??= await import("./inline-ai");
-  return inlineAiMod;
 }
 
 let piSubscriptionAuthMod: typeof import("./orchestration/pi-subscription-auth") | undefined;
@@ -1488,23 +1478,6 @@ export function registerIpc(): void {
       return next;
     },
   );
-
-  // Inline-AI editor autocomplete proxy. Renderer-side fetch to OpenRouter
-  // hits CORS in dev; routing through main bypasses that.
-  handle(
-    "inline-ai:complete",
-    async (_e, req: InlineAiCompletionRequest): Promise<InlineAiCompletionResponse> => {
-      // The editor turns completion off for a .env or key file by its name;
-      // a link named notes.txt that points at a .env is caught here.
-      if (await isSecretFileOnDisk(req?.filename)) return { text: "", error: "Inline completion is off for files with secrets." };
-      const { runInlineAiCompletion } = await getInlineAi();
-      return runInlineAiCompletion(req);
-    },
-  );
-  handle("inline-ai:abort", async (_e, requestId: string): Promise<void> => {
-    const { abortInlineAiCompletion } = await getInlineAi();
-    abortInlineAiCompletion(requestId);
-  });
 
   handle("shells:list", async (): Promise<ShellInfo[]> => {
     return listShells();

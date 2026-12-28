@@ -91,13 +91,3 @@ export function hasLanguage(filename: string): boolean {
   const base = lower.split(/[/\\]/).pop() ?? lower;
   return Boolean(filenameOverrides[base] ?? loaders[extOf(base) ?? ""]);
 }
-
-// Used by the inline-AI prompt to label the language for the model. Prefer
-// the file extension; the model will still produce useful completions
-// without it but the system prompt mentions it when present.
-export function languageLabel(filename: string): string | null {
-  const lower = filename.toLowerCase();
-  const base = lower.split(/[/\\]/).pop() ?? lower;
-  if (filenameOverrides[base]) return "dockerfile";
-  return extOf(base);
-}

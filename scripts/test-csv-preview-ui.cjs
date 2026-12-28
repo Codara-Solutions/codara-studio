@@ -414,7 +414,7 @@ async function main() {
           window.diskText = "name,value\\nAda,1\\nBen,2";
           window.spark = {
             preferences: {
-              load: async () => ({ ...DEFAULT_PREFERENCES, inlineAutocompleteEnabled: false }),
+              load: async () => ({ ...DEFAULT_PREFERENCES }),
               set: async (key, value) => window.changePreference({ key, value }),
               onChanged: (listener) => { window.changePreference = listener; return () => {}; },
             },

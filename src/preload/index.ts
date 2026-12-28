@@ -1664,19 +1664,6 @@ const api = {
       message?: string;
     }> => ipcRenderer.invoke("updater:check"),
   },
-  inlineAi: {
-    complete: (req: {
-      prefix: string;
-      suffix: string;
-      filename: string | null;
-      language: string | null;
-      modelId: string;
-      requestId: string;
-    }): Promise<{ text: string; error: string | null }> =>
-      ipcRenderer.invoke("inline-ai:complete", req),
-    abort: (requestId: string): Promise<void> =>
-      ipcRenderer.invoke("inline-ai:abort", requestId),
-  },
   search: {
     /**
      * Start a streaming search. The promise resolves to a handle exposing

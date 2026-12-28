@@ -1355,11 +1355,6 @@ export interface AppPreferences {
   autosaveEnabled: boolean;
   // Autosave debounce in ms, clamped 250–10000.
   autosaveDelayMs: number;
-  inlineAutocompleteEnabled: boolean;
-  inlineAutocompleteDelayMs: number;
-  // OpenRouter model id used for inline ghost-text autocomplete. Free-text
-  // input — OpenRouter has hundreds of models, no dropdown.
-  inlineAutocompleteModelId: string;
   // Last model explicitly selected in Cora's manager picker. Dynamic catalog
   // ids are valid, so availability is checked when a new draft is created.
   coraChatModel?: string;
@@ -1631,40 +1626,6 @@ export interface GitRemoteUpdatedPayload {
   cwds: string[];
 }
 
-export const DEFAULT_INLINE_AUTOCOMPLETE_MODEL_ID = "google/gemini-3.5-flash";
-export const LEGACY_DEFAULT_INLINE_AUTOCOMPLETE_MODEL_IDS = [
-  "google/gemini-3.1-flash-lite",
-] as const;
-
-export const DEFAULT_INLINE_AUTOCOMPLETE_DELAY_MS = 0;
-
-export const INLINE_AI_DELAY_PRESETS: ReadonlyArray<{
-  value: number;
-  label: string;
-  hint: string;
-}> = [
-  {
-    value: 0,
-    label: "Live",
-    hint: "Predict while you type.",
-  },
-  {
-    value: 250,
-    label: "Fast",
-    hint: "Quarter-second pause.",
-  },
-  {
-    value: 900,
-    label: "Steady",
-    hint: "Wait for a short pause.",
-  },
-  {
-    value: 1500,
-    label: "After pause",
-    hint: "Wait 1.5 seconds.",
-  },
-];
-
 export const DEFAULT_AUTOSAVE_DELAY_MS = 1000;
 
 export const AUTOSAVE_DELAY_PRESETS: ReadonlyArray<{
@@ -1713,9 +1674,6 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   editorTheme: "github-dark",
   autosaveEnabled: false,
   autosaveDelayMs: DEFAULT_AUTOSAVE_DELAY_MS,
-  inlineAutocompleteEnabled: true,
-  inlineAutocompleteDelayMs: DEFAULT_INLINE_AUTOCOMPLETE_DELAY_MS,
-  inlineAutocompleteModelId: DEFAULT_INLINE_AUTOCOMPLETE_MODEL_ID,
   keybindings: {},
   closeTabsOnMiddleClick: true,
   notificationChannels: { ...DEFAULT_NOTIFICATION_CHANNELS },

@@ -57,7 +57,7 @@ async function load() {
       {
         name: "stubs",
         setup(build) {
-          build.onResolve({ filter: /git-draft$|^\.\/storage$|^\.\/inline-ai$/ }, (args) => ({
+          build.onResolve({ filter: /git-draft$|^\.\/storage$/ }, (args) => ({
             path: args.path,
             namespace: "stub",
           }));
@@ -65,7 +65,6 @@ async function load() {
             contents: `
               export const runGitDraft = async () => { throw new Error("no model in tests"); };
               export const loadSettings = async () => ({});
-              export const runInlineAiChatCompletion = async () => ({ error: "no model in tests" });
             `,
             loader: "ts",
           }));

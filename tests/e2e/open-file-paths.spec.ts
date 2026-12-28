@@ -223,22 +223,18 @@ test("a path with spaces in agent output and codara_open_file open the editor", 
     await expect(page.getByRole("tab", { name: "secrets.env" })).toBeVisible({ timeout: 10_000 });
     await expect(page.locator(".cm-content:visible")).toContainText("TOKEN=fixture-value", { timeout: 10_000 });
 
-    // Inline completion never carries a secret file's text, also through a
-    // link with an innocent name (main checks the file it points at).
+    // A secret file is known as one, also through a link with an innocent
+    // name (main checks the file it points at).
     await symlink(fixture.envFile, join(fixture.cwd, "linked-notes.txt"));
-    const completionError = (filename: string) =>
-      page.evaluate(
-        (name) => window.spark.inlineAi.complete({ prefix: "A", suffix: "", filename: name, language: null, modelId: "m", requestId: `r-${name}` }),
-        filename,
-      ).then((response) => response.error);
-    expect(await completionError(fixture.envFile)).toBe("Inline completion is off for files with secrets.");
-    expect(await completionError(join(fixture.cwd, "linked-notes.txt"))).toBe("Inline completion is off for files with secrets.");
+    const isSecret = (file: string) => page.evaluate((path) => window.spark.fs.isSecretFile(path), file);
+    expect(await isSecret(fixture.envFile)).toBe(true);
+    expect(await isSecret(join(fixture.cwd, "linked-notes.txt"))).toBe(true);
     // A chain whose middle link is the .env: notes -> .env.shared -> plain.txt.
     await writeFile(join(fixture.cwd, "plain.txt"), "SECRET=chain\n");
     await symlink(join(fixture.cwd, "plain.txt"), join(fixture.cwd, ".env.shared"));
     await symlink(join(fixture.cwd, ".env.shared"), join(fixture.cwd, "chain-notes.txt"));
-    expect(await completionError(join(fixture.cwd, "chain-notes.txt"))).toBe("Inline completion is off for files with secrets.");
-    expect(await completionError(fixture.notes)).not.toBe("Inline completion is off for files with secrets.");
+    expect(await isSecret(join(fixture.cwd, "chain-notes.txt"))).toBe(true);
+    expect(await isSecret(fixture.notes)).toBe(false);
 
     // A secret never opens in a preview: a .env named like a page, and a
     // page-named link to a .env, both open as plain text in the editor.

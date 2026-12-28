@@ -60,7 +60,6 @@ export const PREFERENCE_TOGGLES = {
   watchPullRequests: defaultOn("watchPullRequests"),
   vimMode: defaultOff("vimMode"),
   autosaveEnabled: defaultOff("autosaveEnabled"),
-  inlineAutocompleteEnabled: defaultOff("inlineAutocompleteEnabled"),
   quickOpenAnywhere: defaultOn("quickOpenAnywhere"),
   rememberFileViews: defaultOn("rememberFileViews"),
   restoreTerminalOutput: defaultOn("restoreTerminalOutput"),
