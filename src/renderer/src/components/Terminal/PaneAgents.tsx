@@ -3,6 +3,7 @@ import "./pane-agents.css";
 import type { PaneAgentChild, PaneAgentTarget } from "@shared/pane-agent";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import { DelegateForm } from "./DelegateForm";
+import { publishPaneAgents, sameChildren } from "./paneAgentsStore";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
 import SessionAgentMark from "../session-search/SessionAgentMark";
 
@@ -14,16 +15,6 @@ const labels: Record<PaneAgentChild["status"], string> = {
 
 function liveChild(row: PaneAgentChild): boolean {
   return !row.parent && (row.status === "starting" || row.status === "working" || row.status === "needs_you");
-}
-
-function sameChildren(a?: PaneAgentChild[], b?: PaneAgentChild[]): boolean {
-  return a === b || !!a && !!b && a.length === b.length && a.every((row, i) => {
-    const next = b[i];
-    return row.id === next.id && row.parent === next.parent && row.status === next.status && row.runtime === next.runtime && row.title === next.title &&
-      row.summary === next.summary && row.tabId === next.tabId && row.workspace === next.workspace &&
-      row.paneId === next.paneId && row.workspaceId === next.workspaceId && row.depth === next.depth && row.model === next.model &&
-      row.startedAt === next.startedAt && row.endedAt === next.endedAt;
-  });
 }
 
 function elapsed(start: number, end = Date.now()) {
@@ -62,6 +53,7 @@ function PaneAgents({ paneId, sessionId, runtime }: PaneAgentTarget) {
       const current = await window.spark.paneAgent.children({ paneId, sessionId, runtime, summaries: expanded }).catch(() => []);
       if (cancelled) return;
       setSessions(previous => sameChildren(previous, current) ? previous : current);
+      publishPaneAgents(paneId, current);
       // Only an untouched empty form gives way to new arrivals. Closing
       // the last agent must not reopen that form or steal keyboard focus.
       if (expanded && current.some(row => row.parent || liveChild(row))) {
@@ -72,6 +64,7 @@ function PaneAgents({ paneId, sessionId, runtime }: PaneAgentTarget) {
     void read();
     return () => { cancelled = true; clearTimeout(timer); };
   }, [paneId, runtime, sessionId, expanded]);
+  useEffect(() => () => publishPaneAgents(paneId, []), [paneId, runtime, sessionId]);
   useEffect(() => {
     if (!expanded) return;
     function leave(event: PointerEvent) {

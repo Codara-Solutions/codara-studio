@@ -83,15 +83,6 @@ test("every condition of the ask is kept: only filler is cut", ({ mod }) => {
   assert.equal(mod.catchUpAskLead("One question when you have a minute: is the oven timer OK?"), "Is the oven timer OK?");
 });
 
-test("an ask longer than its stored line shows on its row whole", ({ mod, rows }) => {
-  const long = `${QUESTION} The night builder keeps the old photos until you answer, and the tasting board waits for this rule.`;
-  assert.ok(long.length > 280);
-  const state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(message([PASSIVE, "", `Still waiting: ${long}`])), MIN);
-  assert.ok(state.questions[0].text.endsWith("…"), "the stored line is cut");
-  const [row] = rows.catchUpRowGroups([state], [], "Bakery", 2 * MIN).needs;
-  assert.equal(row.text, long);
-});
-
 test("real asks that open with a no-word still count", ({ mod }) => {
   for (const ask of [
     "Nothing new, but can I merge #41?",
@@ -253,7 +244,7 @@ test("review round 3: a watch that says what it found after 'for' is a Running l
   }
 });
 
-test("a pane stored before this still loads whole, and lists only what matters", ({ mod, store, summary, rows, temp }) => {
+test("a pane stored before this still loads whole, and lists only what matters", ({ mod, store, temp }) => {
   const file = path.join(temp, "home", "catch-up.json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const stored = {
@@ -310,21 +301,7 @@ test("a pane stored before this still loads whole, and lists only what matters",
   // The stored no-action ask is no longer listed; the other leads with its question.
   const asks = mod.catchUpListedQuestions(loaded);
   assert.equal(asks.length, 1);
-  const groups = rows.catchUpRowGroups([loaded], [], "Bakery", 3 * MIN);
-  assert.equal(groups.needs.length, 1);
-  // The row shows the ask as written, every condition, not its stored one-line text.
-  assert.equal(groups.needs[0].text, QUESTION);
-  assert.equal(groups.needs[0].ask.head, QUESTION);
-  const opened = rows.catchUpRowDetail(groups.needs[0]);
-  assert.equal(opened.body.includes("Nothing right now"), false);
-  assert.equal(mod.unseenQuestionCount([loaded]), 1);
   assert.deepEqual(Object.values(mod.catchUpOpenQuestions([loaded])), ["Is the wider photo-licence rule OK?"]);
-  // Finished: the routine results are no lines; the board ready to judge is.
-  const lines = summary.catchUpFinishedSummary([loaded]);
-  assert.deepEqual([...lines.subjects, ...lines.rest].map((subject) => subject.text), ["The tasting board is ready for you to judge."]);
-  assert.equal(lines.results, 1);
-  // Running: the monitor is routine, the builder stays.
-  assert.deepEqual(groups.running.map((row) => row.text), ["The night builder on #44"]);
 });
 
 async function build(dir, entry) {
@@ -348,12 +325,10 @@ async function build(dir, entry) {
   try {
     const mod = await build(out, path.join(ROOT, "src", "shared", "catch-up.ts"));
     const store = await build(out, path.join(ROOT, "src", "main", "catch-up.ts"));
-    const summary = await build(out, path.join(ROOT, "src", "shared", "catch-up-summary.ts"));
-    const rows = await build(out, path.join(ROOT, "src", "renderer", "src", "components", "catch-up", "catch-up-rows.ts"));
     for (const { name, fn } of TESTS) {
       const temp = fs.mkdtempSync(path.join(out, "case-"));
       try {
-        await fn({ mod, store, summary, rows, temp });
+        await fn({ mod, store, temp });
         console.log(`ok - ${name}`);
       } catch (err) {
         failed += 1;

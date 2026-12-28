@@ -1051,25 +1051,25 @@ Catch-up follows the focused session, whether you use a terminal or a chat.
 It sits under the Explorer by default. Drag its header to move it, drag
 the divider to resize it, or turn it off in **Settings, Sessions**.
 
-- The top says where the session stands: its name, its state, what it does
-  **Now**, whether it **Needs you** and what is **Left**. These rows come from
-  the agent's own task list, note, live step or report. With no such source,
-  the row is not shown.
-- **Your move** lists questions waiting for you. Reply in Chat or Terminal.
-- **Pull requests** shows each one with its state when Studio already
-  watches it. Images show as small previews. Press one to open the results.
-- The brief shows the latest update, any checks reported with it and your
-  latest request. Use **Show earlier updates** for earlier
-  entries. Select a line to find it in the session. A line outside the
-  available history may no longer be reachable.
-- Follow-ups can appear before a turn finishes. When the agent records
-  an undo, the brief follows the surviving conversation.
+- The top gives the session a short name and says whether it works, needs you
+  or is done. Under it, each part shows only when it has something to say.
+- **Needs you** is what waits for you. Reply in Chat or Terminal.
+- **Now** lists what runs: the agent's current tasks, its subagents and the
+  sessions it started.
+- **Done since you looked** has the newest results first; one that failed has
+  a red mark. Press **more from earlier** for the rest.
+- **Next** lists the open tasks of the agent's own list.
+- **Pull requests** counts them by the state Studio already knows. Press it for
+  each one. Images show as small previews that open the results.
+- **What you asked** opens your messages, and **Full thread** shows the whole
+  conversation with links and the **New since you looked** marker.
+- Press a line to find it in the session. A line outside the available
+  history may no longer be reachable. When the agent records an undo, the
+  panel follows the surviving conversation.
+- The lines come from the agent's task list, its subagents and its messages.
+  An agent that keeps no list shows only what its messages say it finished.
 - In a file, browser or plain shell, **All sessions** shows one short update
   per open session with news in this workspace. Press a row to go to it.
-- When you return after more than ten minutes, **While you were away** opens
-  with up to five results. Close it and it stays closed until your next
-  absence. Open **Turn details** for completed exchanges, links and the
-  **New since you looked** marker. **Back to brief** returns to the summary.
 - A session can pin a decision, blocker, next step or snippet. **Copy text**
   copies the literal text shown below the note, or the note itself when
   there is no separate text. Nothing runs. **Dismiss** removes the pin.

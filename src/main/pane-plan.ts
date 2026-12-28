@@ -15,7 +15,7 @@ const object = (value: unknown) => value && typeof value === "object" && !Array.
 const id = (value: unknown) => typeof value === "string" || typeof value === "number" ? String(value).slice(0, 64) : undefined;
 
 function state(value: unknown): CatchUpPlanItem["state"] | undefined {
-  return value === "completed" || value === "cancelled" ? "done" : value === "in_progress" ? "active" : value === "pending" ? "open" : undefined;
+  return value === "completed" ? "done" : value === "in_progress" ? "active" : value === "pending" ? "open" : undefined;
 }
 
 function item(value: unknown, say: (text: unknown) => string | undefined): Partial<CatchUpPlanItem> {
@@ -28,7 +28,7 @@ function item(value: unknown, say: (text: unknown) => string | undefined): Parti
 }
 
 function list(values: unknown[], at: number, say: (text: unknown) => string | undefined): PlanEvent {
-  return { type: "set", at, items: values.slice(0, MAX_ITEMS).map(value => ({ text: "", state: "open" as const, ...item(value, say) })) };
+  return { type: "set", at, items: values.filter(value => object(value)?.status !== "cancelled").slice(0, MAX_ITEMS).map(value => ({ text: "", state: "open" as const, ...item(value, say) })) };
 }
 
 /** What a tool call did to the agent's task list. */
@@ -45,7 +45,7 @@ export function planCall(name: string, input: unknown, at: number, say: (text: u
       if (args.merge !== true) return [list(values, at, say)];
       return values.slice(0, MAX_ITEMS).flatMap(value => {
         const change = item(value, say);
-        return change.id ? [{ type: "change" as const, at, item: { ...change, id: change.id } }] : [];
+        return change.id ? [{ type: "change" as const, at, item: { ...change, id: change.id }, ...(object(value)?.status === "cancelled" ? { drop: true as const } : {}) }] : [];
       });
     }
     case "taskupdate": {
@@ -64,19 +64,27 @@ export function planResult(value: unknown, at: number, say: (text: unknown) => s
   return change?.id ? [{ type: "change", at, item: { state: "open", ...change, id: change.id } }] : [];
 }
 
+function ended(before: CatchUpPlanItem | undefined, { doneAt: _, ...row }: CatchUpPlanItem, at: number): CatchUpPlanItem {
+  return row.state === "done" ? { ...row, doneAt: before?.state === "done" ? before.doneAt : at } : row;
+}
+
 /** The list after these events, oldest first, on top of what an earlier read knew. */
 export function foldPlan(before: CatchUpPlan | undefined, events: PlanEvent[]): CatchUpPlan | undefined {
   if (!events.length) return before;
   let items = before?.items ?? [];
   for (const event of events) {
     if (event.type === "set") {
-      items = event.items;
+      const same = (a: CatchUpPlanItem, b: CatchUpPlanItem) => a.id && b.id ? a.id === b.id : !!a.text && a.text === b.text;
+      const next = event.items.map(row => ended(items.find(old => same(old, row)), row, items.some(old => same(old, row)) ? event.at : 0));
+      // A list written again without what it had finished: that was still done.
+      const gone = items.filter(old => old.state === "done" && old.text && !event.items.some(row => same(old, row)));
+      items = [...gone.slice(-Math.max(0, MAX_ITEMS - next.length) || items.length), ...next];
       continue;
     }
     const known = items.find(row => row.id === event.item.id);
     if (event.drop) items = items.filter(row => row !== known);
-    else if (known) items = items.map(row => row === known ? { ...row, ...event.item } : row);
-    else if (items.length < MAX_ITEMS) items = [...items, { text: "", state: "open", ...event.item }];
+    else if (known) items = items.map(row => row === known ? ended(row, { ...row, ...event.item }, event.at) : row);
+    else if (items.length < MAX_ITEMS) items = [...items, ended(undefined, { text: "", state: "open", ...event.item }, event.at)];
   }
   return { at: events[events.length - 1].at, items };
 }

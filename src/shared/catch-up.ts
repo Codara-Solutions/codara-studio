@@ -112,7 +112,7 @@ export interface CatchUpItem {
   explainAt?: number;
   /**
    * The results (by index in `items`) a summary line's own Got it took while
-   * the report's other results stay listed (src/shared/catch-up-summary.ts).
+   * the report's other results stayed listed.
    */
   done?: number[];
 }
@@ -171,6 +171,17 @@ export interface CatchUpPlanItem {
   /** Its words while it runs ("Running the tests"), when the agent gives them. */
   active?: string;
   state: "open" | "active" | "done";
+  /** When it was marked done; 0 when the window starts after that. */
+  doneAt?: number;
+}
+
+/** A subagent that ended, and what it opened its report with. */
+export interface CatchUpAgentRun {
+  id: string;
+  title: string;
+  state: "done" | "failed";
+  detail?: string;
+  at: number;
 }
 
 export interface CatchUpPlan {
@@ -194,6 +205,8 @@ export interface CatchUpPane {
   results?: SessionResultGroup[];
   /** The agent's own task list, read from its transcript, in memory only like `results`. */
   plan?: CatchUpPlan;
+  /** The subagents that ended, oldest first, in memory only like `results`. */
+  agents?: CatchUpAgentRun[];
   /** One replaceable, session-local note, never included in the agent's read tool. */
   pin?: CatchUpPin;
   /** The session identified by the CLI or its restore pointer. */
@@ -1601,11 +1614,6 @@ export function applyCatchUpExplain(pane: CatchUpPane, key: string, at: number):
   return pane;
 }
 
-/** Whether a note shows "asked to explain": asked since its session's last report. */
-export function catchUpExplainPending(pane: Pick<CatchUpPane, "updatedAt">, note: { explainAt?: number }): boolean {
-  return note.explainAt !== undefined && note.explainAt > pane.updatedAt;
-}
-
 /**
  * The asks the panel lists: not those the user pressed their own Got it on
  * or wrote in the pane after, nor one stored before the parser knew a
@@ -1614,40 +1622,6 @@ export function catchUpExplainPending(pane: Pick<CatchUpPane, "updatedAt">, note
  */
 export function catchUpListedQuestions(pane: CatchUpPane): CatchUpQuestion[] {
   return pane.questions.filter((question) => question.gotItAt === undefined && question.answeredAt === undefined && catchUpAskLead(question.text) !== null);
-}
-
-/** The pane as the panel lists it. */
-export function catchUpListedPane(pane: CatchUpPane): CatchUpPane {
-  const listed = catchUpListedQuestions(pane);
-  return listed.length !== pane.questions.length ? { ...pane, questions: listed } : pane;
-}
-
-/** Open questions of these panes the user has not marked as read. */
-export function unseenQuestionCount(panes: readonly CatchUpPane[]): number {
-  let count = 0;
-  for (const pane of panes) for (const question of catchUpListedQuestions(pane)) if (question.seenAt === null) count += 1;
-  return count;
-}
-
-/** Items in `next` the screen showing `shown` does not have yet. */
-export function newerCatchUpCount(shown: readonly CatchUpPane[], next: readonly CatchUpPane[]): number {
-  const byPane = new Map(shown.map((pane) => [pane.paneId, pane]));
-  let count = 0;
-  for (const pane of next) {
-    const before = byPane.get(pane.paneId);
-    const questions = new Set(before?.questions.map((question) => `${question.key}\u0000${question.asked}`));
-    const finished = new Set(before?.finished.map((item) => `${item.key}\u0000${item.at}`));
-    const asked = new Set(before?.asked?.map((entry) => `${entry.key}\u0000${entry.state}\u0000${entry.prompts}`));
-    for (const question of pane.questions) if (!questions.has(`${question.key}\u0000${question.asked}`)) count += 1;
-    for (const item of pane.finished) if (!finished.has(`${item.key}\u0000${item.at}`)) count += 1;
-    for (const entry of pane.asked ?? []) if (!asked.has(`${entry.key}\u0000${entry.state}\u0000${entry.prompts}`)) count += 1;
-  }
-  return count;
-}
-
-/** Whether a pane has anything for the panel. */
-export function catchUpPaneHasItems(pane: CatchUpPane): boolean {
-  return catchUpListedQuestions(pane).length > 0 || pane.finished.length > 0 || pane.running.some((item) => !catchUpRoutineRunning(item.text)) || (pane.asked?.length ?? 0) > 0;
 }
 
 // ── While a turn runs ─────────────────────────────────────────────────────
@@ -1798,14 +1772,6 @@ export function throttleCatchUpLive(
     .map((value) => value.entry)
     .filter((entry): entry is CatchUpLive => entry !== null);
   return { memo: out, shown, wakeAt };
-}
-
-/** Live lines in `next` the screen showing `shown` does not have yet. */
-export function newerCatchUpLiveCount(shown: readonly CatchUpLive[], next: readonly CatchUpLive[]): number {
-  const before = new Map(shown.map((entry) => [entry.key, entry]));
-  let count = 0;
-  for (const entry of next) if (!sameLive(before.get(entry.key) ?? null, entry)) count += 1;
-  return count;
 }
 
 // ── For the Agents tab and the rail ───────────────────────────────────────

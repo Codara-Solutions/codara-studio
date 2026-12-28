@@ -3,6 +3,7 @@ import { applyCatchUpPrompt, catchUpExternalQuestion, FINISHED_MAX, type CatchUp
 import { catchUpAnswerBrief, catchUpRequest } from "@shared/catch-up-brief";
 import { sessionResults } from "@shared/session-results";
 import { applyCatchUpAsk, catchUpAskedAt, catchUpIsOwnPrompt } from "@shared/catch-up-asked";
+import { foldAgentRuns } from "./pane-agent-runs";
 import { foldPlan } from "./pane-plan";
 import type { IndexedMessage } from "./session-search/transcript-parsers";
 import type { PaneTranscript } from "./pane-transcript";
@@ -157,8 +158,10 @@ export function projectTranscript(
   const results = [...earlier, ...active].slice(-8).map((group, index) => ({ ...group, index }));
   const resultsChanged = JSON.stringify(before?.results ?? []) !== JSON.stringify(results);
   // A clipped read starts after some tasks were named: keep their words.
-  const plan = foldPlan(transcript.complete || rewind ? undefined : before?.plan, transcript.plan ?? []);
-  const planChanged = JSON.stringify(before?.plan) !== JSON.stringify(plan);
+  const known = transcript.complete || rewind ? undefined : before;
+  const plan = foldPlan(known?.plan, transcript.plan ?? []);
+  const agents = foldAgentRuns(known?.agents, transcript.agents ?? []);
+  const planChanged = JSON.stringify([before?.plan, before?.agents]) !== JSON.stringify([plan, agents]);
   if (!visible && unchanged && before?.highlights && !rewind && !resultsChanged && !planChanged) return null;
   // A clipped read can lose the start of a turn while tools fill the log.
   const prefix = !transcript.complete && !rewind
@@ -172,6 +175,6 @@ export function projectTranscript(
   const highlights = kept.map(({ points, ...line }, index) =>
     (points && (index >= kept.length - DETAILED || line.at === lines[opening]?.at) ? { ...line, points } : line));
   const changed = JSON.stringify(before?.highlights ?? []) !== JSON.stringify(highlights);
-  return { pane: { ...next, transcriptMarks: marks, highlights, results, plan, ...(turnChanged ? { running: [] } : {}) },
+  return { pane: { ...next, transcriptMarks: marks, highlights, results, plan, agents, ...(turnChanged ? { running: [] } : {}) },
     rewind, visible: visible || changed || resultsChanged || planChanged };
 }

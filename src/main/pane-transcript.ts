@@ -3,6 +3,7 @@ import type { PublicAgentRuntime } from "@shared/agent-patterns";
 import type { TranscriptTurn } from "@shared/session-results";
 import { boundCommandHistory, cleanText, parseCommandEvents, turnCommands, type CommandEvent } from "./pane-transcript-commands";
 import { boundEditHistory, parseEditEvents, turnFiles, type EditEvent } from "./pane-transcript-files";
+import { agentRunEvents, type AgentRunEvent } from "./pane-agent-runs";
 import { planCall, planResult, type PlanEvent } from "./pane-plan";
 import {
   LINE_PARSERS, MAX_MESSAGE_CHARS, parseCodexRecord, timestampOf, type IndexedMessage, type TranscriptState,
@@ -15,6 +16,8 @@ export interface PaneTranscript {
   turns?: TranscriptTurn[];
   /** What the active branch did to the agent's task list, oldest first. */
   plan?: PlanEvent[];
+  /** What it did to its subagents, oldest first. */
+  agents?: AgentRunEvent[];
   complete: boolean;
   removed: IndexedMessage[];
   piFinal?: boolean;
@@ -29,6 +32,7 @@ export interface TranscriptEntry {
   commandEvents?: CommandEvent[];
   editEvents?: EditEvent[];
   plan?: PlanEvent[];
+  agents?: AgentRunEvent[];
   id?: string;
   parent?: string | null;
   rollback?: number;
@@ -191,8 +195,12 @@ export function transcriptEntry(
   const plan = runtime === "claude" && row.type === "user" ? planResult(row.toolUseResult, at, say) : [];
   entry.commandEvents = parseCommandEvents(runtime, row, (name, input) => plan.push(...planCall(name, input, at, say)));
   if (plan.length) entry.plan = plan;
+  if (runtime === "claude") {
+    const agents = agentRunEvents(row, at, (text, limit = 160) => cleanText(text, limit));
+    if (agents.length) entry.agents = agents;
+  }
   entry.editEvents = parseEditEvents(runtime, row);
-  return entry.message || entry.id || entry.stop || entry.imagePrompt || entry.commandEvents || entry.editEvents || entry.plan || entry.piFinal !== undefined ? entry : null;
+  return entry.message || entry.id || entry.stop || entry.imagePrompt || entry.commandEvents || entry.editEvents || entry.plan || entry.agents || entry.piFinal !== undefined ? entry : null;
 }
 
 const MAX_MESSAGES = 120;
@@ -308,6 +316,8 @@ export function projectTurnHistory(entries: TranscriptEntry[], complete: boolean
 export function withTurns(snapshot: PaneTranscript, active: TranscriptEntry[]): PaneTranscript {
   const plan = active.flatMap(entry => entry.plan ? [entry.plan] : []).reverse().flat();
   if (plan.length) snapshot.plan = plan;
+  const agents = active.flatMap(entry => entry.agents ? [entry.agents] : []).reverse().flat();
+  if (agents.length) snapshot.agents = agents;
   snapshot.turns = groupTurnEntries(snapshot.messages, active).map(({ index, entries }) => ({
     index, commands: turnCommands(entries), files: turnFiles(entries),
   })).filter(turn => turn.commands.length || turn.files.length);
