@@ -294,7 +294,7 @@ button.ce-row:not(:disabled):hover { color: var(--ink); }
 .ce-attached > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ce-thumb { position: relative; width: 64px; height: 64px; }
 .ce-root .ce-thumb > button:first-child { box-sizing: border-box; width: 100%; height: 100%; border-radius: 8px; border: 1px solid var(--rule); overflow: hidden; background: var(--panel-3); cursor: zoom-in; }
-.ce-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.ce-thumb > button img { width: 100%; height: 100%; object-fit: cover; }
 .ce-root .ce-thumb-remove { position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; background: rgb(0 0 0 / .65); color: #fff; }
 .ce-root .ce-thumb-remove:hover { background: rgb(0 0 0 / .8); }
 .ce-root .ce-file.is-removable { padding-right: 3px; }
