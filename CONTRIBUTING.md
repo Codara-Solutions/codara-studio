@@ -49,12 +49,13 @@ Xvfb (`ci-linux.yml`: build, every unit suite and an e2e smoke set).
 same events. The app also packages for Windows (`npm run package:win`), but CI
 does not test it.
 
-**Your real data.** A dev build uses the same `~/.codarastudio` as an
-installed Codara Studio. It also writes the same hooks and MCP entries into
-the Claude Code, Codex and Grok config files
-([on-your-machine.md](./docs/on-your-machine.md) lists them). To keep a dev
-instance apart, give it its own home: see "A separate dev instance" in the
-[codebase tour](./docs/codebase-tour.md#5-run-test-debug).
+**Your real data is safe.** `npm run dev` keeps its settings, workspaces and
+logins in `~/.codarastudio-dev`, so it starts empty and runs next to an
+installed Codara Studio without touching its data. Delete that folder to start
+fresh. To run a dev build on your real `~/.codarastudio`, use
+`npm run dev -- --real-data`, or put `CODARA_DEV_REAL_DATA=1` in `.env.local`
+to make that the default for your checkout. Only one Studio can use a data
+folder at a time.
 
 ## 2. Find your way around
 

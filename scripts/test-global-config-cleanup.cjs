@@ -461,6 +461,20 @@ async function main() {
     assert.match(await mcp.globalCleanupBlockedReason(tempHomeProbe), /temporary home/);
   });
 
+  await check("a dev build on its own home leaves the user's configs alone, from an ordinary clone too", async () => {
+    const dev = { packaged: false, execPath: process.execPath, installBlockedReason: async () => null };
+    assert.equal(await mcp.globalCleanupBlockedReason(dev), null, "a dev build on the default home still cleans up");
+    process.env.CODARA_HOME_DIR = path.join(HOME, ".codarastudio-dev");
+    try {
+      // The home is read once per process, so this needs its own copy.
+      const own = await bundle("mcp-installer.ts", "mcp-dev-home");
+      assert.match(await own.globalCleanupBlockedReason(dev), /own data folder/);
+      assert.equal(await own.globalCleanupBlockedReason({ ...dev, packaged: true }), null, "an installed app on a custom home");
+    } finally {
+      process.env.CODARA_HOME_DIR = CODARA;
+    }
+  });
+
   await check("Settings says when this launch skipped the user's configs, and why", async () => {
     const original = JSON.stringify({ hooks: { Stop: [{ hooks: [hook("Stop")] }] } }, null, 2);
     const target = makeCase({ claudeSettingsPath: original });
