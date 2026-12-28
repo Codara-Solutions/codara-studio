@@ -178,7 +178,18 @@ export class ChatClient {
       return null;
     }
     this.adopt(snapshot, { opening: false });
+    if (snapshot.state === "starting") void this.joined(attempt, request);
     return this.view.snapshot;
+  }
+
+  // Someone else is opening this chat. Its events only say that it closed, so
+  // the reason, or the question to the user, is asked for here.
+  private async joined(attempt: number, request: ChatOpenRequest) {
+    const result = await openOnce(this.api, request, this.options.key).catch(() => null);
+    if (!result || result.ok || attempt !== this.attempt) return;
+    const state = this.view.snapshot?.state;
+    if (state !== "starting" && state !== "closed") return;
+    this.set({ snapshot: null, openError: result.error, needsTrust: !!result.needsTrust });
   }
 
   /** Resolves with the reason when the answer could not be kept. */

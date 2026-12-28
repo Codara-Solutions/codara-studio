@@ -197,6 +197,24 @@ async function main() {
     assert.equal(opens, 1);
   });
 
+  test("a view that joins an open another part started still gets its question", async () => {
+    let refuse;
+    const { client, emit, frame, state } = rig({
+      forPane: async () => snapshot({ state: "starting", nativeSessionId: null }), open: () => new Promise(resolve => { refuse = resolve; }),
+      trustFolder: async cwd => { state.calls.push(["trust", cwd]); return { ok: true }; },
+    });
+    await client.open(null, request);
+    assert.equal(client.getView().snapshot.state, "starting");
+    emit(1, { type: "patch", patch: { state: "closed" } });
+    refuse({ ok: false, error: "Start only if you trust it.", needsTrust: true });
+    await settle();
+    frame();
+    const { snapshot: left, needsTrust, openError } = client.getView();
+    assert.deepEqual([left, needsTrust, openError], [null, true, "Start only if you trust it."]);
+    assert.equal(await client.trust("/w"), null);
+    assert.deepEqual(state.calls.at(-1), ["trust", "/w"]);
+  });
+
   test("stopping the view hands back a message that never left", async () => {
     const { client, state } = rig({ open: () => new Promise(() => {}) });
     void client.open(null, request);
