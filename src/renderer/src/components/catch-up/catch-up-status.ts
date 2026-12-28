@@ -27,7 +27,8 @@ export interface CatchUpStatus {
 
 const LEFT_MAX = 3;
 const OWN_NAMES = new Set(["tab", "program", "program-rename"]);
-const LEFT_WORDS = String.raw`(?:what(?:'s| is) left|(?:still )?left|remaining|(?:still )?to[- ]?do|pendientes?|(?:lo que |qué )?(?:queda|falta)|por hacer)`;
+// Escaped: String.raw text stays as written in the bundle, which must be ASCII.
+const LEFT_WORDS = String.raw`(?:what(?:'s| is) left|(?:still )?left|remaining|(?:still )?to[- ]?do|pendientes?|(?:lo que |qu\u00e9 )?(?:queda|falta)|por hacer)`;
 const LEFT_RE = new RegExp(String.raw`^\s*(?:#{1,6}\s*|[-*]\s+)?(?:\*\*|__)?${LEFT_WORDS}(?:\s*:)?(?:\*\*|__)?\s*(:?)\s*(.*)$`, "iu");
 const NOTE_LEFT_RE = new RegExp(String.raw`(?:^|[;,.]\s+|\s[-\u2013\u2014]\s)${LEFT_WORDS}\s*:\s*(.+)$`, "iu");
 const NOTHING_RE = /^(?:nothing|none|n\/?a|nada|ningun[oa])\b[^,;]{0,20}$/i;

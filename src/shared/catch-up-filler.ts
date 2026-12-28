@@ -8,7 +8,8 @@ const words = (...list: string[]) => `(?:${list.join("|")})`;
 
 // The end of "let me check ...": a few words, none that adds a reason, a
 // condition or the user's part ("I'll start once you approve").
-const TAIL = String.raw`(?:\s+(?!(?:you|your|once|if|when|until|unless|because|but|why|tú|tu|tus|cuando|si|porque|pero)\b)[^\s:;]+){0,6}`;
+// String.raw text stays as written in the bundle, which must be ASCII: escape it there.
+const TAIL = String.raw`(?:\s+(?!(?:you|your|once|if|when|until|unless|because|but|why|t\u00fa|tu|tus|cuando|si|porque|pero)\b)[^\s:;]+){0,6}`;
 const REST = String.raw`(?:\s+${words(
   "now", "right now", "right away", "again", "on", "work", "working", "the work", "(?:on |with |to )?(?:it|this|that)", "(?:from )?where (?:i|we) left off",
   "ahora", "ahora mismo", "ya", "con (?:ello|eso|esto)", "a ello", "el trabajo", "(?:desde )?donde lo dejé", "trabajando",
@@ -52,7 +53,7 @@ export function catchUpWithoutFiller(markdown: string): string {
 const TRIVIAL_REQUEST_RE = new RegExp(String.raw`^(?:${words(
   "ok(?:ay)?", "sure", "y", "yes", "yep", "yeah", "go", "go on", "go ahead", "do it", "keep going", "carry on", "continue", "resume", "proceed", "next", "done", "please", "thanks", "thank you",
   "sí", "si", "vale", "dale", "claro", "sigue", "continúa", "continua", "reanuda", "retoma", "adelante", "hazlo", "venga", "listo", "gracias", "por favor",
-)}(?=[\s,.!?…]|$)|[\s,.!?…])+$`, "iu");
+)}(?=[\s,.!?\u2026]|$)|[\s,.!?\u2026])+$`, "iu");
 
 /** Whether a request only tells the agent to go on: it names no task of its own. */
 export function catchUpTrivialRequest(request: string): boolean {
