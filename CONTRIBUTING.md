@@ -4,6 +4,20 @@ Thanks for wanting to make Codara Studio better. This page gets you from a
 fresh clone to a merged pull request. The rules here apply to people and AI
 coding agents alike. Agents also follow [AGENTS.md](./AGENTS.md).
 
+**Who is behind it.** Codara, a small company, maintains Studio;
+[@Ed3scombe3s](https://github.com/Ed3scombe3s) and
+[@Jorgeherrero10](https://github.com/Jorgeherrero10) review the pull requests.
+There is no fixed reply time: if you have heard nothing after a week, leave a
+comment to remind us.
+
+**Where help is most welcome.** Issues labelled
+[good first issue](https://github.com/Codara-Solutions/codara-studio/labels/good%20first%20issue)
+are small and clear. Bug reports and fixes from Windows are valuable too,
+because CI does not test it.
+
+**For anything big, open an issue first**, so we can agree on the approach
+before you spend time on it. Small fixes can go straight to a pull request.
+
 ## 1. Set up
 
 You need:
@@ -14,9 +28,11 @@ You need:
 - **A C++ toolchain.** `npm install` builds the native modules
   (`node-pty`, `sodium-native`) for Electron.
 - **Python 3.8 or newer.** The Claude Code hook script needs it.
-- **gitleaks.** The pre-commit hook refuses to commit without it:
-  `brew install gitleaks`, `winget install Gitleaks.Gitleaks`, or a binary
-  from [its releases](https://github.com/gitleaks/gitleaks/releases) on Linux.
+- **gitleaks** (optional). With it, the pre-commit hook stops a secret before
+  it leaves your computer: `brew install gitleaks`,
+  `winget install Gitleaks.Gitleaks`, or a binary from
+  [its releases](https://github.com/gitleaks/gitleaks/releases) on Linux.
+  Without it you can still commit; GitHub scans every pull request.
 
 Then:
 
@@ -113,7 +129,7 @@ normal change.
 ### Secrets
 
 gitleaks scans twice, with the same `.gitleaks.toml`: the pre-commit hook
-scans what you stage, and the `Gitleaks` workflow scans every commit a pull
+scans what you stage if gitleaks is installed, and the `Gitleaks` workflow scans every commit a pull
 request adds. Tests often need values that look like real keys. Make them
 obviously fake so neither scan stops you:
 
@@ -143,10 +159,10 @@ allowlist its own finding anyway.
   starts them. A newer push cancels the older run. `Gitleaks` and
   `PR hygiene` run on drafts too.
 - Keep it small. `PR hygiene` (`scripts/check-pr-hygiene.cjs`) counts the
-  added and deleted lines, leaving out lockfiles and `docs/`: above 800 it
-  warns, above 2,000 it fails unless the pull request has the `large-pr`
-  label. Split big work behind a flag instead where you can.
-- Branch from the branch you merge into. `PR hygiene` also fails when your
+  added and deleted lines, leaving out lockfiles and `docs/`, and warns above
+  800. Above 2,000 a comment also suggests splitting it. Size never blocks a
+  merge. Split big work behind a flag where you can.
+- Branch from the branch you merge into. `PR hygiene` fails when your
   branch carries pull requests that are already merged (squash commits
   ending in `(#123)`), and prints the `git rebase --onto` that removes them.
 - A maintainer must approve the pull request before it merges.
