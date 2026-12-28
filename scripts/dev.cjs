@@ -20,7 +20,8 @@ const { runSwitch, switchRequest } = require("./dev-switch.cjs");
 
 const version = switchRequest(process.argv.slice(2), process.env);
 if (version !== null) {
-  runSwitch(path.resolve(__dirname, ".."), version).catch((error) => {
+  const replace = process.argv.includes("--replace") || process.env.npm_config_replace === "true";
+  runSwitch(path.resolve(__dirname, ".."), version, replace).catch((error) => {
     console.error(`[switch] ${(error.stderr || error.message).trim()}`);
     process.exitCode = 1;
   });

@@ -44,7 +44,10 @@ one you have open. `npm run dev -- --switch 714` does the same for a pull
 request, and `-- --switch some-branch` for a branch. It runs that version's
 code, so only pick one you trust. The second Studio keeps its own settings and
 data in `~/.codarastudio-test`; delete that folder to start fresh, then run
-`git worktree prune`.
+`git worktree prune`. Add `--replace` to work in that version with your real
+workspaces: it closes the open Studio, copies its data to
+`~/.codarastudio-test/backups`, and starts the other version on it. Run that
+one in a terminal outside Studio.
 
 ## 2. Find your way around
 
