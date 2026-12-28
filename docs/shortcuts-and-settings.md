@@ -1030,19 +1030,25 @@ Catch-up follows the focused session, whether you use a terminal or a chat.
 It sits under the Explorer by default. Drag its header to move it, drag
 the divider to resize it, or turn it off in **Settings, Sessions**.
 
+- The top says where the session stands: its name, its state, what it does
+  **Now**, whether it **Needs you** and what is **Left**. These rows come from
+  the agent's own task list, note, live step or report. With no such source,
+  the row is not shown.
 - **Your move** lists questions waiting for you. Reply in Chat or Terminal.
+- **Pull requests** shows each one with its state when Studio already
+  watches it. Images show as small previews. Press one to open the results.
 - The brief shows the latest update, any checks reported with it and your
-  latest request. Expand **Progress** or **Your requests** for earlier
+  latest request. Use **Show earlier updates** for earlier
   entries. Select a line to find it in the session. A line outside the
   available history may no longer be reachable.
 - Follow-ups can appear before a turn finishes. When the agent records
   an undo, the brief follows the surviving conversation.
 - In a file, browser or plain shell, **All sessions** shows one short update
   per open session with news in this workspace. Press a row to go to it.
-- When you return, counts show what arrived while you were away. Open
-  **Turn details** for completed exchanges, links and the **New since
-  you looked** marker. After more than ten minutes away, this view also
-  shows up to three highlights. **Back to brief** returns to the summary.
+- When you return after more than ten minutes, **While you were away** opens
+  with up to five results. Close it and it stays closed until your next
+  absence. Open **Turn details** for completed exchanges, links and the
+  **New since you looked** marker. **Back to brief** returns to the summary.
 - A session can pin a decision, blocker, next step or snippet. **Copy text**
   copies the literal text shown below the note, or the note itself when
   there is no separate text. Nothing runs. **Dismiss** removes the pin.

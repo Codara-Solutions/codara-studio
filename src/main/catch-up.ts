@@ -145,6 +145,7 @@ function cleanPane(pane: CatchUpPane): CatchUpPane {
   );
   if (clean.acks === undefined) delete clean.acks;
   delete clean.results;
+  delete clean.plan;
   if (clean.asked === undefined) delete clean.asked;
   else if (clean.sessionId) clean.asked = clean.asked.filter((entry) => !entry.sessionId || entry.sessionId === clean.sessionId);
   if (clean.transcriptMarks !== undefined && (!Array.isArray(clean.transcriptMarks) || clean.transcriptMarks.length > 40 ||
@@ -970,6 +971,6 @@ export class CatchUpStore {
   }
 }
 
-function forDisk({ results: _results, ...pane }: CatchUpPane): CatchUpPane {
+function forDisk({ results: _results, plan: _plan, ...pane }: CatchUpPane): CatchUpPane {
   return pane;
 }

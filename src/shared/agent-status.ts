@@ -8,6 +8,7 @@
 
 import type { AgentBoardCard, AgentBoardModel, AgentWorkOrigin } from "./agent-board";
 import { formatAgentSpan } from "./agent-board";
+import type { AgentNameSource } from "./agent-session-name";
 import type { TaskSummary } from "./cos-tasks";
 import type { NavigationTarget } from "./types";
 import type { WorkspaceStatusEntry } from "./workspace-status";
@@ -83,6 +84,8 @@ export interface AgentLine {
   fromNote: boolean;
   /** Which session it is: its card's title (for a terminal agent, its name in the Agents list). */
   task?: string;
+  /** Where that name comes from: a prompt or a default is no name of its own. */
+  taskSource?: AgentNameSource;
   /** The terminal tab the agent runs in; absent for an automation. */
   tabTitle?: string;
   /** What its newest tool call of the turn does, in words; set while it works and its hooks say. */
@@ -283,6 +286,7 @@ export function buildAgentLines(input: AgentLinesInput): Record<string, AgentLin
       text: note ?? card.message,
       fromNote: note !== null,
       task: card.title,
+      ...(card.nameSource ? { taskSource: card.nameSource } : {}),
       ...(card.tabTitle ? { tabTitle: card.tabTitle } : {}),
       ...(card.step ? { step: card.step } : {}),
       since: card.since,

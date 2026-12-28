@@ -2,7 +2,8 @@ import { labelChatImagePaths } from "@shared/pane-chat-images";
 import type { PublicAgentRuntime } from "@shared/agent-patterns";
 import { boundPaneEditHistory, parsePaneEditEvents, paneTurnFiles, type PaneEditEvent } from "./pane-chat-files";
 import type { PaneChatTurn } from "@shared/pane-chat";
-import { boundPaneActivity, paneTurnSteps, parsePaneActivity, type PaneActivity } from "./pane-chat-activity";
+import { boundPaneActivity, clean, paneTurnSteps, parsePaneActivity, type PaneActivity } from "./pane-chat-activity";
+import { planCall, planResult, type PlanEvent } from "./pane-plan";
 import {
   LINE_PARSERS, MAX_MESSAGE_CHARS, parseCodexRecord, timestampOf, type IndexedMessage, type TranscriptState,
 } from "./session-search/transcript-parsers";
@@ -12,6 +13,8 @@ export interface PaneTranscript {
   messages: IndexedMessage[];
   finalStatus?: "pending" | "retry" | "complete";
   turns?: PaneChatTurn[];
+  /** What the active branch did to the agent's task list, oldest first. */
+  plan?: PlanEvent[];
   complete: boolean;
   removed: IndexedMessage[];
   piFinal?: boolean;
@@ -27,6 +30,7 @@ export interface TranscriptEntry {
   stop?: "complete" | "retry";
   activity?: PaneActivity[];
   editEvents?: PaneEditEvent[];
+  plan?: PlanEvent[];
   id?: string;
   parent?: string | null;
   rollback?: number;
@@ -187,9 +191,13 @@ export function transcriptEntry(
   }
   // A tool result or an empty error can follow the last visible text.
   if (entry.piFinal && !entry.message) entry.piFinal = false;
-  entry.activity = parsePaneActivity(runtime, row);
+  const at = timestampOf(row.timestamp ?? row.created_at ?? (record(row.message) ? row.message.timestamp : undefined)) ?? 0;
+  const say = (text: unknown) => clean(text, 160);
+  const plan = runtime === "claude" && row.type === "user" ? planResult(row.toolUseResult, at, say) : [];
+  entry.activity = parsePaneActivity(runtime, row, (name, input) => plan.push(...planCall(name, input, at, say)));
+  if (plan.length) entry.plan = plan;
   entry.editEvents = parsePaneEditEvents(runtime, row);
-  return entry.message || entry.id || entry.stop || entry.imagePrompt || entry.activity || entry.editEvents || entry.piFinal !== undefined ? entry : null;
+  return entry.message || entry.id || entry.stop || entry.imagePrompt || entry.activity || entry.editEvents || entry.plan || entry.piFinal !== undefined ? entry : null;
 }
 
 const MAX_MESSAGES = 120;
@@ -311,6 +319,8 @@ export function projectChatHistory(entries: TranscriptEntry[], complete: boolean
 
 export function withChatTurns(snapshot: PaneTranscript, active: TranscriptEntry[]): PaneTranscript {
   const groups = groupTurnEntries(snapshot.messages, active);
+  const plan = active.flatMap(entry => entry.plan ? [entry.plan] : []).reverse().flat();
+  if (plan.length) snapshot.plan = plan;
   snapshot.turns = groups.map(({ index, entries }, i) => ({
     index, steps: paneTurnSteps(entries, index, i === groups.length - 1), files: paneTurnFiles(entries),
   })).filter(turn => turn.steps.length || turn.files?.length);

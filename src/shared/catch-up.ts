@@ -161,6 +161,22 @@ export interface CatchUpHighlight {
   checks?: string;
 }
 
+/** One task of the list an agent keeps with its own tools. */
+export interface CatchUpPlanItem {
+  id?: string;
+  /** "" for a task whose words are not in the transcript window: counted, never named. */
+  text: string;
+  /** Its words while it runs ("Running the tests"), when the agent gives them. */
+  active?: string;
+  state: "open" | "active" | "done";
+}
+
+export interface CatchUpPlan {
+  /** When the agent last touched its list. */
+  at: number;
+  items: CatchUpPlanItem[];
+}
+
 export interface CatchUpPane {
   paneId: string;
   workspaceId: string;
@@ -174,6 +190,8 @@ export interface CatchUpPane {
   highlights?: CatchUpHighlight[];
   /** References on this transcript branch, rebuilt in memory and never sent to the agent. */
   results?: SessionResultGroup[];
+  /** The agent's own task list, read from its transcript, in memory only like `results`. */
+  plan?: CatchUpPlan;
   /** One replaceable, session-local note, never included in the agent's read tool. */
   pin?: CatchUpPin;
   /** The session identified by the CLI or its restore pointer. */

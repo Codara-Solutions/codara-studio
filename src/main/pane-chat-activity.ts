@@ -36,7 +36,7 @@ function identifier(value: unknown): string | undefined {
   return typeof value === "string" && /^[\w.:|/-]{1,256}$/.test(value) ? value : undefined;
 }
 
-function clean(value: unknown, limit = 240): string | undefined {
+export function clean(value: unknown, limit = 240): string | undefined {
   if (typeof value !== "string") return;
   // Keep a margin so a cut through a key doesn't defeat the recognizer.
   const raw = plainLogText(value.slice(0, limit + 1024));
@@ -193,7 +193,9 @@ function result(id: string, at: number | undefined, row: Fields, output: unknown
   };
 }
 
-export function parsePaneActivity(runtime: FileRuntime, row: Fields): PaneActivity[] | undefined {
+export function parsePaneActivity(
+  runtime: FileRuntime, row: Fields, onCall?: (name: string, input: unknown) => void,
+): PaneActivity[] | undefined {
   const events: PaneActivity[] = [];
   const message = object(row.message);
   const at = timestampOf(row.timestamp ?? row.created_at ?? message?.timestamp) ?? undefined;
@@ -204,6 +206,7 @@ export function parsePaneActivity(runtime: FileRuntime, row: Fields): PaneActivi
   }
   const call = (id: unknown, name: unknown, input: unknown, status?: PaneChatStep["status"]) => {
     if (typeof name !== "string" || !/^[\w.:-]{1,256}$/.test(name)) return;
+    onCall?.(name, input);
     events.push({ type: "call", id: identifier(id), at, status, ...describe(name, input) });
   };
   const finish = (key: unknown, value: Fields, output: unknown) => {

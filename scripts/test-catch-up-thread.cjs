@@ -225,7 +225,7 @@ test("a working line the answer already ended is not Working; an unknown start s
   assert.deepEqual(view.running, { text: "Running the test suite", since: null, count: 1 });
 });
 
-test("While you were away: only after more than 10 minutes, at most three lines, an ask and a failure first", ({ store, away, temp }) => {
+test("While you were away: only after more than 10 minutes, at most five lines, an ask and a failure first", ({ store, away, temp }) => {
   const fx = fixture(store, temp);
   const left = fx.now.at;
   fx.ask("Ship the docs site.");
@@ -249,9 +249,20 @@ test("While you were away: only after more than 10 minutes, at most three lines,
       ["asked", "Turn on the search index for the docs site?"],
       ["failed", "The link check failed on two pages."],
       ["done", "Fixed both links and deployed again."],
+      ["done", "Deployed the docs site."],
     ],
-    "three lines: the ask, the failure, then the newest",
+    "the ask, the failure, then the newest",
   );
+  // A result named mid-turn counts, filler and a repeated line do not.
+  const at = left + 3 * MIN;
+  const update = (text) => ({ kind: "update", text, at });
+  const told = away.catchUpAway({ ...fx.pane(), questions: [], highlights: [
+    update("#712 merged."), update("Resuming."), update("Deployed the docs site."), update("Reading the config."), update("#713 merged."), update("#714 merged."),
+  ] }, left, back);
+  assert.equal(told.lines.length, 5);
+  assert.equal(new Set(told.lines.map((line) => line.text)).size, 5);
+  assert.ok(told.lines.some((line) => line.text === "#712 merged."));
+  assert.ok(!told.lines.some((line) => /Resuming|Reading/.test(line.text)));
   // What came after he was back is not "while you were away".
   assert.equal(away.catchUpAway(fx.pane(), left - 5 * MIN, left + 7 * MIN).lines.some((line) => line.text.startsWith("Turn on")), false);
   assert.equal(away.catchUpAway(fx.pane(), left, back + 3 * 60 * MIN).span, "3h 14m");
