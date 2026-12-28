@@ -30,6 +30,7 @@
 
 import { latestSessionStart } from "./agent-session-registry";
 import { agentSessions } from "./agent-session-store";
+import { sessionChatPlace } from "./chat-engine/studio-panes";
 import { paneAwaitsWorkspaceApproval } from "./cross-workspace-ipc";
 import { paneAwaitsRelayApproval } from "./session-relay";
 import { agentSessionLive, type AgentSessionRuntime } from "@shared/agent-sessions";
@@ -352,7 +353,7 @@ export function sessionWork(paneId: string, runtime: AgentHibernationRequest["ru
  * inbox address, so an answer that is unread or still to come would be lost.
  */
 export function chatAwaits(paneId: string, runtime: AgentSessionRuntime, sessionId: string | null): string | null {
-  const place = sessionId ? terminalPanePlacement(paneId) : null;
+  const place = sessionId ? terminalPanePlacement(paneId) ?? sessionChatPlace(paneId) : null;
   const children = place && sessionId
     ? agentSessions().childrenFor({ paneId, runtime, sessionId }, place.workspaceId, terminalPanePlacement, false) : [];
   const working = children.filter(child => child.status !== "available" && agentSessionLive(child.status)).map(child => child.title);

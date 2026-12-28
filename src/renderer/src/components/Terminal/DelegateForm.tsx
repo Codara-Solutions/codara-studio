@@ -83,7 +83,7 @@ export function DelegateForm({ target, chat, onEdit, close }: {
       </label>}
       <textarea autoFocus aria-label="Task for the agent" placeholder="What should this agent do?" value={brief} rows={3}
         maxLength={AGENT_SESSION_BRIEF_MAX_CHARS} onChange={event => setBrief(event.target.value)} disabled={busy} />
-      <p>Opens a tab in this workspace. {chat ? `Its answer goes to ${SESSION_SEARCH_AGENT_LABEL[target.runtime]}.` : `Results go to the ${SESSION_SEARCH_AGENT_LABEL[target.runtime]} parent’s inbox.`}</p>
+      <p>Works in the background. {chat ? `Its answer goes to ${SESSION_SEARCH_AGENT_LABEL[target.runtime]}.` : `Results go to the ${SESSION_SEARCH_AGENT_LABEL[target.runtime]} parent’s inbox.`}</p>
       {error && <p role="alert">{error}</p>}
       <footer>
         <button type="button" onClick={close} disabled={busy}>Cancel</button>

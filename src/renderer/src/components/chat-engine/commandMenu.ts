@@ -67,6 +67,7 @@ export function menuItems(trigger: Trigger, context: {
   cwd: string;
   files: readonly { path: string }[] | null;
   delegate?: boolean;
+  terminal?: boolean;
 }): MenuItem[] {
   if (trigger.kind === "file") {
     return fileSuggestions(context.cwd, context.files ?? [], trigger.query).map(file => ({
@@ -87,7 +88,7 @@ export function menuItems(trigger: Trigger, context: {
     add(!!context.delegate, "delegate", "delegate", "Give a task to another agent");
     add(true, "mcp", "mcp", "Manage MCP servers");
     add(offersReport(snapshot), "report", "report", "Ask the agent to report Studio issues to Codara");
-    add(true, "terminal", "terminal", "Continue this session in Terminal");
+    add(context.terminal !== false, "terminal", "terminal", "Continue this session in Terminal");
   }
   const taken = new Set(items.map(item => item.label));
   for (const command of snapshot?.commands ?? []) {

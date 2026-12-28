@@ -24,6 +24,7 @@ import {
   agentSessionLive,
   agentSessionSettled,
   agentSessionState,
+  type AgentSessionChat,
   type AgentSessionLive,
   type AgentSessionParent,
   type AgentSessionRecord,
@@ -69,9 +70,10 @@ export interface AgentSessionView {
   workspace: string;
   cwd: string;
   branch: string | null;
-  paneId: string;
-  tabId: string;
-  link: string;
+  /** The tab, for a session that has one. */
+  paneId: string | null;
+  tabId: string | null;
+  link: string | null;
   startedAt: string;
   promptAt: string;
   turn: number;
@@ -87,6 +89,10 @@ export interface AgentSessionTurnEnd {
   failed: boolean;
   message: string | null;
   at: number;
+  /** Stopped by someone: there is no answer to hand over. */
+  stopped?: boolean;
+  /** The agent went on by itself, after background work: this answer replaces its last. */
+  resumed?: boolean;
 }
 
 export function sessionResult(view: AgentSessionView, verbose: unknown, listed = false) {
@@ -95,7 +101,7 @@ export function sessionResult(view: AgentSessionView, verbose: unknown, listed =
   return {
     id, status, turn, ...(listed && { runtime: view.runtime, title: view.title }),
     ...(detail && { detail }), ...(finishedAt ? { finishedAt } : { promptAt }),
-    ...(status === "needs_you" ? { link: view.link } : {}),
+    ...(status === "needs_you" && view.link ? { link: view.link } : {}),
     finalMessage, ...(finalMessageAt && { finalMessageAt }), ...(finalMessageCut && { finalMessageCut }),
   };
 }
@@ -363,7 +369,7 @@ export class AgentSessions {
       }).catch(() => undefined);
     }
     for (const record of this.forPane(paneId)) {
-      if (record.closedAt !== null || runtime !== record.runtime || record.nativeSessionId === sessionId) continue;
+      if (record.chat || record.closedAt !== null || runtime !== record.runtime || record.nativeSessionId === sessionId) continue;
       const switched = source === "resume" || source === "clear";
       if (!record.nativeSessionId && record.startedAt >= this.bootAt && !switched) {
         record.nativeSessionId = sessionId;
@@ -377,7 +383,7 @@ export class AgentSessions {
 
   noteTurnStart(paneId: string, at: number, source: "input" | "prompt", studio = false): void {
     for (const record of this.forPane(paneId)) {
-      if (record.closedAt !== null || at <= record.promptAt) continue;
+      if (record.chat || record.closedAt !== null || at <= record.promptAt) continue;
       // Claude and Codex report their session once the startup questions (trust
       // this folder, trust these hooks) are answered. Until then a submit is
       // that answer, and the brief is still to come.
@@ -408,21 +414,23 @@ export class AgentSessions {
   }
 
   private applyTurnEnd(record: AgentSessionRecord, event: AgentSessionTurnEnd): void {
-    if (event.at < record.promptAt || record.closedAt !== null || record.turnEndedAt !== null) return;
+    if (event.at < record.promptAt || record.closedAt !== null) return;
+    // Only the first turn after a prompt answers it. The user's own later ones leave that answer alone.
+    if (record.turnEndedAt !== null && !(event.resumed && event.message && (record.chat?.userAt ?? 0) <= record.promptAt)) return;
     const runtime = this.deps.live(record.paneId)?.runtime;
     if (runtime && runtime !== record.runtime) return this.notePaneClosed(record.paneId);
     if (record.externalTurn) {
       record.turnEndedAt = event.at;
       return;
     }
-    const message = record.runtime === "claude" || record.runtime === "codex" ? event.message
+    const message = record.chat || record.runtime === "claude" || record.runtime === "codex" ? event.message
       : event.failed ? null : this.reports.get(record);
     this.reports.delete(record);
     record.turnEndedAt = event.at;
     record.finalMessage = message ? message.slice(0, AGENT_SESSION_MESSAGE_MAX_CHARS) : null;
     record.failure = event.failed ? (message ?? "The turn ended with an error.") : null;
     void this.removeBrief(record.id);
-    const recipient = this.recipients.get(record);
+    const recipient = event.stopped ? undefined : this.recipients.get(record);
     void this.captureReply(record).then(() => {
       if (record.turnEndedAt === event.at && record.closedAt === null) recipient?.(record);
     });
@@ -458,7 +466,7 @@ export class AgentSessions {
    * prompt in memory only, and bind the transcript to this launch and turn. */
   trackReply(record: AgentSessionRecord, read: TranscriptReply["read"], recipient?: (record: AgentSessionRecord) => void): void {
     if (recipient) this.recipients.set(record, recipient);
-    if (record.runtime !== "pi" && record.runtime !== "omp" && record.runtime !== "grok") return;
+    if (record.chat || record.runtime !== "pi" && record.runtime !== "omp" && record.runtime !== "grok") return;
     const first = agentSessionBriefPrompt(this.briefPath(record.id));
     this.replies.set(record, { first, expected: first, turn: 1, read });
   }
@@ -495,6 +503,25 @@ export class AgentSessions {
     void this.persist();
   }
 
+  /** What its chat runs with now, for the process that continues it. */
+  noteChat(id: string, now: { nativeSessionId: string | null; settings: AgentSessionChat["settings"]; accountProfileId?: string; userAt?: number }): void {
+    const record = this.records.get(id);
+    if (!record?.chat) return;
+    const chat = {
+      settings: now.settings, accountProfileId: now.accountProfileId ?? record.chat.accountProfileId, userAt: now.userAt ?? record.chat.userAt,
+    };
+    const nativeSessionId = now.nativeSessionId ?? record.nativeSessionId;
+    // The user went on with one the agent had closed.
+    const reopened = now.userAt !== undefined && record.closedAt !== null;
+    if (!reopened && nativeSessionId === record.nativeSessionId && JSON.stringify(chat) === JSON.stringify(record.chat)) return;
+    Object.assign(record, { chat, nativeSessionId, ...(reopened ? { closedAt: null } : {}) });
+    void this.persist();
+  }
+
+  chatConversations(): (string | undefined)[] {
+    return [...this.records.values()].map((record) => record.chat && record.nativeSessionId);
+  }
+
   /** A follow-up went in: whatever came before no longer answers the caller. */
   notePrompt(id: string, text?: string, externalAt?: number): void {
     const record = this.records.get(id);
@@ -514,6 +541,7 @@ export class AgentSessions {
     record.turnEndedAt = null;
     record.finalMessage = null;
     record.failure = null;
+    if (record.chat) record.closedAt = null;
     void this.persist();
   }
 
@@ -521,8 +549,16 @@ export class AgentSessions {
     return agentSessionState(record, record.closedAt === null ? this.deps.live(record.paneId) : null, this.now(), this.bootAt);
   }
 
+  /** What its starter is told: a turn of the user's own does not take back the answer. */
+  private reported(record: AgentSessionRecord): AgentSessionState {
+    const state = this.state(record);
+    if (!record.chat || record.turnEndedAt === null || !agentSessionLive(state.status)) return state;
+    return { status: record.failure ? "failed" : "finished", detail: record.failure ?? "The user is talking with it now." };
+  }
+
   view(record: AgentSessionRecord, options: { cut?: boolean } = {}): AgentSessionView {
-    const { status, detail } = this.state(record);
+    const { status, detail } = this.reported(record);
+    const tab = record.tabId !== "";
     const finishedAt = (status === "finished" || status === "failed") && record.turnEndedAt !== null &&
       record.turnEndedAt >= record.promptAt ? new Date(record.turnEndedAt).toISOString() : null;
     const finalMessage = finishedAt && !record.externalTurn ? record.finalMessage : null;
@@ -542,9 +578,9 @@ export class AgentSessions {
       workspace: record.workspaceName,
       cwd: record.cwd,
       branch: record.branch,
-      paneId: record.paneId,
-      tabId: record.tabId,
-      link: tabLink(record.workspaceId, record.tabId),
+      paneId: tab ? record.paneId : null,
+      tabId: tab ? record.tabId : null,
+      link: tab ? tabLink(record.workspaceId, record.tabId) : null,
       startedAt: new Date(record.startedAt).toISOString(),
       promptAt: new Date(record.promptAt).toISOString(),
       turn: record.turn ?? 1,
@@ -614,16 +650,17 @@ export class AgentSessions {
       if (live?.runtime && live.runtime !== record.runtime) continue;
       const { status, detail } = agentSessionState(record, live, now, this.bootAt);
       const active = agentSessionLive(status);
-      if (!live?.runtime && status !== "starting") continue;
+      if (!live?.runtime && status !== "starting" && !record.chat) continue;
       matches.push({ record, live, status, detail, active, at: record.promptAt });
     }
     matches.sort((a, b) => Number(b.active) - Number(a.active) || b.at - a.at);
     const children: PaneAgentChild[] = [];
     for (const { record, live, status, detail } of matches) {
-      const place = live ? placement(record.paneId) : null;
+      const place = live || record.chat ? placement(record.paneId) : null;
       const local = record.workspaceId === workspaceId;
-      const placed = place?.workspaceId === record.workspaceId && place.tabId === record.tabId;
-      const answer = status === "finished" && record.turnEndedAt !== null && record.turnEndedAt >= record.promptAt
+      // One opened as a tab went to the workspace the user was in.
+      const placed = record.chat ? !!place?.tabId : place?.workspaceId === record.workspaceId && place.tabId === record.tabId;
+      const answer = (status === "finished" || record.chat) && record.turnEndedAt !== null && record.turnEndedAt >= record.promptAt
         ? record.finalMessage : null;
       children.push({
         id: record.id, runtime: record.runtime, status, title: preview(record.title, AGENT_SESSION_TITLE_MAX),
@@ -632,13 +669,14 @@ export class AgentSessions {
         ...((status === "finished" || status === "failed") && record.turnEndedAt ? { endedAt: record.turnEndedAt } : {}),
         model: preview([record.model || "CLI default", record.effort].filter(Boolean).join(" "), 140),
         ...(ancestors.size > 1 ? { depth: ancestors.size - 1 } : {}),
-        ...(placed ? { tabId: record.tabId, workspaceId: record.workspaceId, paneId: record.paneId } : {}),
+        ...(record.chat && !placed ? { panel: true } : {}),
+        ...(place && placed ? { tabId: place.tabId, workspaceId: place.workspaceId, paneId: record.paneId } : {}),
         ...(!local ? { workspace: preview(record.workspaceName, AGENT_SESSION_TITLE_MAX) || "Another workspace" } : {}),
       });
       // Only descend into verified conversations within this workspace.
       // Another workspace's delegates are visible from their parent there.
       const binding = this.deps.binding?.(record.paneId);
-      if (local && placed && ancestors.size < 8 && binding && binding.runtime === record.runtime &&
+      if (local && (placed || record.chat) && ancestors.size < 8 && binding && binding.runtime === record.runtime &&
           binding.sessionId === record.nativeSessionId && binding.active !== false && !binding.restoreOnBoot) {
         children.push(...this.childrenFor(binding, workspaceId, placement, summaries, new Set([...ancestors, record.paneId])));
       }
@@ -678,6 +716,10 @@ export class AgentSessions {
 // The user typed here this recently: a paste would join their draft.
 export const AGENT_SESSION_QUIET_INPUT_MS = 20_000;
 export const AGENT_SESSION_LIST_LIMIT = 50;
+
+export function sessionCapMessage(): string {
+  return `${AGENT_SESSION_MAX_LIVE} sessions are already running; wait for one to finish or ask the user`;
+}
 
 export function sessionBusy(record: AgentSessionRecord): string {
   return `${record.id} is working since ${new Date(record.promptAt).toISOString()}. ` +

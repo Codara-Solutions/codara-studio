@@ -77,8 +77,14 @@ its name or logo. When a detail is open, use T3 Code's value.
   elapsed time. A line below names them while only they run. After the turn
   it also names commands left running, and offers Stop when the agent can.
 - A session started with another agent is a subagent row too, with that
-  agent's logo, its name and model, and what it runs now. Open leads to its
-  tab, Stop ends its turn. The answer is what the row opens to.
+  agent's logo, its name and model, and what it runs now. Open shows it
+  in the panel, or its tab if it has one. Stop ends its turn. The answer is what the row opens to.
+- The subagent panel sits right of its parent's tab, 460px wide until resized,
+  and covers the tab when both do not fit. Its body is the normal Chat. One
+  header row holds the agent, title or switcher, model, status, Stop, Open as
+  tab and close. Esc closes it.
+- Delegate shows how many subagents run, and an amber dot when one needs the
+  user.
 - A subagent that waits for the user shows an amber "Needs you" and its
   question, also while its group is closed. The line below says it again.
 - When a chat that asks first wants to start an agent that will not, the

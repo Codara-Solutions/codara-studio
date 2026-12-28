@@ -38,6 +38,8 @@ export interface AgentBoardSources {
   /** Closes one terminal pane wherever its workspace is, ending its agent. */
   closePane: ((workspaceId: string, tabId: string, paneId: string) => void) | null;
   openMachineTab?: (cwd: string, command?: string, session?: import("@shared/machines").MachineAttachment) => void;
+  /** Opens a chat as a tab. With `paneId` the tab takes over the chat that runs under that id. */
+  openChatTab?: (chat: import("@shared/chat-engine").ChatOpenRequest, title: string, paneId?: string) => void;
   /** Each copy-branch workspace's merge state and last commit, as the rail reads them. */
   worktreeStates: Readonly<Record<string, WorktreeRailState>>;
 }

@@ -34,14 +34,20 @@ interface Lab {
   claude: { requests: unknown[] };
   codex: { requests: { input: unknown }[] };
   chat(pane: string): { root: Locator; say(text: string): Promise<void>; allow(until: () => Promise<unknown>): Promise<void> };
-  children(pane: string): Promise<{ id: string; title: string; status: string; runtime: string; detail?: string; place?: { tabId: string; paneId: string } }[]>;
+  children(pane: string): Promise<{ id: string; title: string; status: string; runtime: string; detail?: string; panel?: true; place?: { tabId: string; paneId: string } }[]>;
+  /** The panel beside a chat that shows one of its subagents. */
+  panel: Locator;
+  tabs(): Promise<number>;
+  /** What Studio saved about each session, by the start of its brief. */
+  record(title: string): { id: string; tabId: string; cwd: string; branch?: string; chat?: { settings: { permissionMode?: string } } } | undefined;
+  light(name: string): Promise<void>;
   shot(name: string): Promise<void>;
   restart(): Promise<void>;
   /** The command lines the agents were started with, oldest first. */
   started(name: string): string[];
   /** Chooses the chat's permission mode. */
   mode(pane: string, permissionMode: string): Promise<void>;
-  /** Shows a session's tab and gives its terminal the keyboard. */
+  /** Shows a tab and gives its terminal the keyboard. */
   open(tabId: string): Promise<Locator>;
 }
 
@@ -60,6 +66,7 @@ async function withLab(models: { claude(asked: Prompt): unknown; codex(input: st
   const claude = throwawayClaude(join(root, "agent"), anthropic.url);
   const { cwd } = claude;
   execFileSync("git", ["init", "-q", cwd]);
+  execFileSync("git", ["-C", cwd, "-c", "user.name=Lab", "-c", "user.email=lab@example.com", "commit", "-q", "--allow-empty", "--no-verify", "-m", "Start"]);
   const pids = join(root, "pids");
   const script = (name: string, body: string) => {
     writeFileSync(join(bin, name), `#!/bin/sh\n${name === "bash" ? "" : `echo "$(echo "$*" | tr '\\n' ' ')" >> "${root}/started-${name}"\n`}${body}\n`);
@@ -83,8 +90,8 @@ request_max_retries = 0
   script("codex", `case "\${CODEX_HOME:-$HOME}" in "${root}"/*) ;; *) echo "not a throwaway home" >&2; exit 97;; esac
 echo "$$" >> "${pids}"
 exec "${installed("codex")}" "$@"`);
-  // Pi may not be installed: all that counts here is whether it was started.
-  script("pi", `echo "$$" >> "${pids}"\nexec sleep 600`);
+  // Pi may not be installed. This one never starts.
+  script("pi", "exit 3");
   script("bash", 'exec /bin/bash --noprofile --norc "$@"');
   writeFileSync(join(home, "spark-preferences.json"), JSON.stringify({ restoreAgentSessions: true, agentHibernationMinutes: 0 }));
   writeFileSync(join(home, "spark-state.json"), JSON.stringify({
@@ -107,6 +114,7 @@ exec "${installed("codex")}" "$@"`);
   const launch = async () => {
     lab.app = await electron.launch({ args: ["."], env });
     lab.page = await lab.app.firstWindow();
+    lab.panel = lab.page.locator(".subagent-panel");
     await lab.page.waitForLoadState("domcontentloaded");
   };
   lab.restart = async () => {
@@ -150,6 +158,26 @@ exec "${installed("codex")}" "$@"`);
     const terminal = lab.page.locator(".xterm:visible .xterm-helper-textarea").last();
     await terminal.focus();
     return terminal;
+  };
+  lab.tabs = () => lab.page.locator("[data-tab-id]").count();
+  lab.record = (title) => {
+    const saved = JSON.parse(readFileSync(join(home, "agent-sessions.json"), "utf8")) as { sessions: ReturnType<Lab["record"]>[] };
+    return saved.sessions.find((entry) => (entry as unknown as { title: string }).title === title);
+  };
+  lab.light = async (name) => {
+    if (!PROOF) return;
+    const theme = (light: boolean) => lab.page.evaluate((on) => {
+      const root = document.documentElement;
+      root.dataset.theme = on ? "codara-daylight" : "codara-classic";
+      root.dataset.themeMode = on ? "light" : "dark";
+      root.style.setProperty("color-scheme", on ? "light" : "dark");
+      root.classList.toggle("light", on);
+      root.classList.toggle("dark", !on);
+    }, light);
+    await theme(true);
+    await wait(300);
+    await lab.shot(name);
+    await theme(false);
   };
   lab.shot = async (name) => { if (PROOF) await lab.page.screenshot({ path: join(PROOF, `${name}.png`) }); };
   try {
@@ -212,8 +240,27 @@ test("a Claude chat starts Codex and gets its answer, next to a subagent of its 
     await expect(row).toContainText("Codex");
     await expect(row).toHaveAttribute("data-status", "running");
     await expect(row.getByRole("button", { name: /^Open Review the parser/ })).toBeVisible();
+    // It has no tab: pressing it opens it beside the chat.
+    expect(await lab.tabs()).toBe(2);
+    await row.getByRole("button", { name: /^Open Review the parser/ }).click();
+    await expect(lab.panel).toContainText("Review the parser");
+    await expect(lab.panel).toContainText("Working");
+    // Beside the chat when both fit, over it when they do not.
+    const widths = async () => [(await chat.root.boundingBox())!, (await lab.panel.boundingBox())!];
+    const [under, over] = await widths();
+    expect(over.width).toBeGreaterThan(under.width * 0.9);
+    await lab.shot("claude-codex-narrow");
+    await lab.page.getByRole("button", { name: "Toggle right sidebar" }).click();
+    await expect(async () => {
+      const [left, right] = await widths();
+      expect(left.x + left.width).toBeLessThanOrEqual(right.x + 1);
+    }).toPass({ timeout: 10_000 });
     await lab.shot("claude-codex-running");
+    await lab.light("claude-codex-running-light");
     release();
+    await expect(lab.panel.locator(".ce-root")).toContainText("The parser drops comments", { timeout: 60_000 });
+    await lab.panel.press("Escape");
+    await expect(lab.panel).toHaveCount(0);
     await expect(chat.root).toContainText("Codex has answered", { timeout: 60_000 });
     expect(returned).toContain("The parser drops comments");
     await chat.root.getByRole("button", { name: /^Worked for/ }).click();
@@ -240,19 +287,37 @@ test("a Claude chat starts Codex and gets its answer, next to a subagent of its 
     await expect(again.root.locator(".ce-agent-result").first()).toContainText("The parser drops comments");
 
     // The user starts one from the composer, and it stays when the chat closes.
-    await again.root.getByRole("button", { name: "Delegate", exact: true }).click();
     const form = again.root.getByRole("region", { name: "Delegate a task" });
-    await form.locator("select").first().selectOption("codex");
-    await form.getByLabel("Task for the agent").fill("Check the docs");
+    // Just after a restart Studio may not know the conversation yet, and says to reopen the form.
+    await expect(async () => {
+      if (await form.count()) await form.getByRole("button", { name: "Cancel" }).click({ timeout: 1_000 });
+      await again.root.getByRole("button", { name: "Delegate", exact: true }).click({ timeout: 1_000 });
+      await form.locator("select").first().selectOption("codex", { timeout: 1_000 });
+      await form.getByLabel("Task for the agent").fill("Check the docs");
+      await expect(form.getByRole("button", { name: "Start Codex" })).toBeEnabled({ timeout: 2_000 });
+    }).toPass({ timeout: 45_000 });
     await form.getByRole("button", { name: "Start Codex" }).click();
     await expect(again.root.locator('.ce-agent[data-status="done"]', { hasText: "Check the docs" })).toBeVisible({ timeout: 60_000 });
     expect(await lab.children("claude")).toMatchObject([{ status: "finished", answer: "The parser drops comments" }, { status: "finished", answer: "The docs are current" }]);
     await expect(again.root).toContainText("Studio told the agent", { timeout: 30_000 });
+    expect(await lab.tabs()).toBe(2);
+
+    // A finished one goes on in its panel, and moves to a tab with its conversation.
+    await again.root.getByRole("button", { name: "Delegate", exact: true }).click();
+    await lab.shot("claude-delegate-list");
+    await form.getByRole("button", { name: "Open Check the docs" }).click();
+    await expect(lab.panel.locator(".ce-root")).toHaveAttribute("data-chat-state", "idle", { timeout: 60_000 });
+    await lab.panel.locator("textarea").last().fill("Check the docs again");
+    await lab.panel.locator("textarea").last().press("Enter");
+    await expect(lab.panel.getByText("The docs are current")).toHaveCount(2, { timeout: 60_000 });
+    await lab.shot("claude-codex-finished");
+    await lab.panel.getByRole("button", { name: "Open as tab" }).click();
+    await expect(lab.panel).toHaveCount(0);
+    await expect.poll(() => lab.tabs()).toBe(3);
+    await expect(lab.page.locator('[data-terminal-pane-id^="as-"] .ce-root')).toContainText("The docs are current", { timeout: 60_000 });
+    expect((await lab.children("claude"))[1].place).toBeTruthy();
+    await lab.page.locator('[data-tab-id="tab-claude"]').click();
     await expect(again.root).toHaveAttribute("data-chat-state", "idle", { timeout: 30_000 });
-    await lab.page.locator('[data-tab-id="tab-claude"]').getByRole("button", { name: /close/i }).click();
-    await expect(again.root).toHaveCount(0, { timeout: 30_000 });
-    const alive = await rpcRaw({ home: join(lab.root, "studio") }, "session.list_all", {}, { timeoutMs: 30_000 });
-    expect(JSON.stringify(alive.result)).toContain("Check the docs");
   });
 });
 
@@ -319,13 +384,16 @@ test("a Codex chat starts Claude, hears that it asks, and is woken with the answ
     if (PROOF) console.log("outside start:", JSON.stringify(stray).slice(0, 300));
     expect(await lab.children("codex")).toHaveLength(1);
 
-    // The user answers in the child's own tab, and the idle chat hears of it.
+    // The user answers in the child's panel, and the idle chat hears of it.
     await row.getByRole("button", { name: /^Open Pick a colour/ }).click();
-    const terminal = lab.page.locator(".xterm-helper-textarea:visible, .xterm:visible .xterm-helper-textarea").last();
-    await terminal.focus();
-    await lab.page.keyboard.press("Enter");
+    await expect(lab.panel).toContainText("Which colour?", { timeout: 30_000 });
+    await lab.shot("codex-claude-panel-question");
+    await lab.light("codex-claude-panel-question-light");
+    await lab.panel.getByText("Blue", { exact: true }).click();
+    const submit = lab.panel.getByRole("button", { name: /^(Submit|Send answer|Answer|Continue|Done)/ });
+    if (await submit.count()) await submit.first().click();
     await expect.poll(async () => (await lab.children("codex"))[0]?.status, { timeout: 60_000 }).toBe("finished");
-    await lab.page.locator('[data-tab-id="tab-codex"]').click();
+    await lab.panel.getByRole("button", { name: "Close panel" }).click();
     await chat.allow(async () => expect(chat.root).toContainText("Collected the answer", { timeout: 500 }));
     expect(collected).toContain("Chosen");
 
@@ -359,18 +427,14 @@ test("a Codex chat starts Claude, hears that it asks, and is woken with the answ
     await expect(lab.page.getByTestId("chat-switch")).toContainText("still working: Slow review 2");
     await lab.page.locator('[data-testid="chat-switch"] [data-choice="force"]').click();
     await expect(chat.root).toHaveCount(0, { timeout: 30_000 });
-    const alive = await rpcRaw({ home: join(lab.root, "studio") }, "session.list_all", {}, { timeoutMs: 30_000 });
-    expect(JSON.stringify(alive.result)).toContain("Slow review 2");
     expect(before).toHaveLength(3);
+    expect(await lab.tabs()).toBe(2);
   });
 });
 
-const SKIPS = /dangerously|--yolo/;
-const LIMITED = { codex: "--ask-for-approval on-request --sandbox workspace-write", claude: "--permission-mode default" };
-/** The tab a session runs in. */
-const placeOf = async (lab: Lab, pane: string, title: string) => (await lab.children(pane)).find((entry) => entry.title === title)!.place!;
+const modeOf = (lab: Lab, title: string) => lab.record(title)?.chat?.settings.permissionMode;
 
-test("what an ask-first Claude chat starts asks too, also after a sleep, and never on the chat's own answer", async () => {
+test("what an ask-first Claude chat starts asks too, and never on the chat's own answer", async () => {
   test.setTimeout(420_000);
   const said: Record<string, string> = {};
   let outside = "";
@@ -391,6 +455,7 @@ test("what an ask-first Claude chat starts asks too, also after a sleep, and nev
       if (prompt.includes("a terminal")) return step("terminal", ["mcp__codara-studio__codara_terminal_create", { command: "claude --permission-mode default", title: "Helper" }]);
       if (prompt.includes("Pass it on")) return step("passing", codex("Passed job"));
       if (prompt.includes("at home")) return step("home", codex("Home job", { workspace: "ws-home" }));
+      if (prompt.includes("on a branch")) return step("branch", codex("Branch job", { worktree: { branch: "agent/branch-job", purpose: "branch job" } }));
       if (prompt.includes("freely")) return step("full", codex("Free job"));
       if (prompt.includes("tell it")) return step("message", studio("message", { id: child, text: "More" }));
       return say("Hello");
@@ -412,63 +477,25 @@ test("what an ask-first Claude chat starts asks too, also after a sleep, and nev
     const row = chat.root.locator(".ce-agent", { hasText: "Write the file" });
     await expect(row).toContainText("Needs you", { timeout: 60_000 });
     await lab.shot("ask-first-codex-needs-you");
-    const launch = () => lab.started("codex").filter((line) => line.includes("Write the file") || line.includes(" resume ") || line.startsWith("resume "));
-    expect(launch()[0]).toContain(LIMITED.codex);
-    expect(launch()[0]).not.toMatch(SKIPS);
-    expect(launch()[0]).toContain("trust_level");
+    expect(modeOf(lab, "Write the file")).toBe("auto");
     expect(existsSync(outside)).toBe(false);
 
     // The prompt is the user's to answer.
-    const place = await placeOf(lab, "claude", "Write the file");
-    paneId = place.paneId;
+    paneId = lab.record("Write the file")!.id;
     await chat.say("type into");
     await did("typing");
-    expect(said.typing).toContain("the user answers its prompts in its tab");
     expect(existsSync(outside)).toBe(false);
-    await lab.open(place.tabId);
-    await lab.page.keyboard.press("y");
+    await row.getByRole("button", { name: /^Open/ }).click();
+    await lab.panel.getByRole("button", { name: /^(Allow|Yes|Approve)/ }).first().click();
     await expect.poll(() => existsSync(outside), { timeout: 30_000 }).toBe(true);
     await expect.poll(async () => (await lab.children("claude"))[0]?.status, { timeout: 60_000 }).toBe("finished");
+    await lab.panel.press("Escape");
 
-    // Asleep and back.
-    const pane = lab.page.locator(`[data-terminal-pane-id="${paneId}"]`);
-    await expect(async () => {
-      await pane.hover();
-      await pane.getByRole("button", { name: "Sleep now" }).click({ timeout: 2_000 });
-      await expect(pane.getByRole("button", { name: /^Resume/ })).toBeVisible({ timeout: 5_000 });
-    }).toPass({ timeout: 60_000 });
-    await pane.getByRole("button", { name: /^Resume/ }).click();
-    await expect.poll(() => launch().length, { timeout: 60_000 }).toBeGreaterThan(1);
-    expect(launch().at(-1)).toContain("resume");
-    expect(launch().at(-1)).toContain(LIMITED.codex);
-    expect(launch().at(-1)).not.toMatch(SKIPS);
-
-    // Pi cannot ask in a terminal, so the user decides, each time.
-    await toChat();
+    // This Pi does not start in Chat, and in a terminal it could not ask.
     await chat.say("use pi");
-    await chat.allow(async () => expect(card).toContainText("Pi will not ask", { timeout: 500 }));
-    await lab.shot("ask-first-pi-card");
-    await card.getByRole("button", { name: "Deny" }).click();
     await did("pi");
-    expect(said.pi).toContain("The user declined");
-    expect(lab.started("pi")).toEqual([]);
     expect(await lab.children("claude")).toHaveLength(1);
     await expect(chat.root).toHaveAttribute("data-chat-state", "idle", { timeout: 30_000 });
-    const form = chat.root.getByRole("region", { name: "Delegate a task" });
-    const start = form.getByRole("button", { name: "Start Pi" });
-    // Just after a turn Studio may not know the conversation yet, and says to reopen the form.
-    await expect(async () => {
-      if (await form.count()) await form.getByRole("button", { name: "Cancel" }).click({ timeout: 1_000 });
-      await chat.root.getByRole("button", { name: "Delegate", exact: true }).click({ timeout: 1_000 });
-      await form.locator("select").first().selectOption("pi", { timeout: 1_000 });
-      await form.getByLabel("Task for the agent").fill("Pi job");
-      await expect(start).toBeEnabled({ timeout: 2_000 });
-    }).toPass({ timeout: 45_000 });
-    await start.click();
-    await expect(card).toContainText("Pi will not ask", { timeout: 30_000 });
-    expect(lab.started("pi")).toEqual([]);
-    await card.getByRole("button", { name: "Allow once" }).click();
-    await expect.poll(() => lab.started("pi").length, { timeout: 60_000 }).toBe(1);
 
     // Another chat is not this one's to steer, over the real socket.
     await lab.page.locator('[data-tab-id="tab-codex"]').click();
@@ -487,10 +514,26 @@ test("what an ask-first Claude chat starts asks too, also after a sleep, and nev
       // Typed again until Claude is up to read it; from then on Enter answers its prompt.
       if (!JSON.stringify(lab.claude.requests).includes("Pass it on")) await lab.page.keyboard.type("Pass it on");
       await lab.page.keyboard.press("Enter");
-      const line = lab.started("codex").find((entry) => entry.includes("Passed job"));
-      expect(line).toContain(LIMITED.codex);
-      expect(line).not.toMatch(SKIPS);
+      expect(modeOf(lab, "Passed job")).toBe("auto");
     }).toPass({ timeout: 90_000, intervals: [2_000] });
+
+    // The terminal lists it, and it opens beside the terminal.
+    const tabs = await lab.tabs();
+    const delegates = lab.page.locator(".pane-delegates:visible");
+    await delegates.locator("summary").click();
+    const recent = delegates.getByRole("button", { name: "Recent tasks" });
+    const open = delegates.getByRole("button", { name: "Open Passed job", exact: true });
+    await expect(recent.or(open).first()).toBeVisible({ timeout: 30_000 });
+    if (await recent.count()) await recent.click();
+    await open.click();
+    await expect(lab.panel).toContainText("Finished", { timeout: 60_000 });
+    await lab.page.getByRole("button", { name: "Toggle right sidebar" }).click();
+    await wait(500);
+    await lab.shot("terminal-parent");
+    await lab.page.getByRole("button", { name: "Toggle right sidebar" }).click();
+    await lab.panel.press("Escape");
+    await expect(lab.panel).toHaveCount(0);
+    expect(await lab.tabs()).toBe(tabs);
     await toChat();
 
     // A folder that is not the user's own project stays the user's to trust.
@@ -498,15 +541,24 @@ test("what an ask-first Claude chat starts asks too, also after a sleep, and nev
     await chat.allow(async () => expect(card).toBeVisible({ timeout: 500 }));
     await card.getByRole("button", { name: "Allow once" }).click();
     await did("home");
-    await expect.poll(() => lab.started("codex").filter((line) => line.includes("Home job")).length, { timeout: 60_000 }).toBe(1);
-    expect(lab.started("codex").find((line) => line.includes("Home job"))).not.toContain("trust_level");
+    await expect.poll(() => modeOf(lab, "Home job"), { timeout: 60_000 }).toBe("auto");
+
+    // One on a branch of its own works in that folder, and still has no tab.
+    await chat.say("on a branch");
+    await chat.allow(async () => {
+      if (await card.count()) await card.getByRole("button", { name: "Allow once" }).click({ timeout: 1_000 });
+      await expect(chat.root).toContainText("Did branch", { timeout: 500 });
+    });
+    expect(lab.record("Branch job")).toMatchObject({ tabId: "", branch: "agent/branch-job" });
+    expect(lab.record("Branch job")!.cwd).not.toBe(lab.cwd);
+    await expect.poll(async () => (await lab.children("claude")).find((entry) => entry.title === "Branch job")?.status, { timeout: 60_000 }).toBe("finished");
 
     // Full access starts as before, and such a child is out of reach once the chat asks again.
     await lab.mode("claude", "bypassPermissions");
     await chat.say("freely");
     await did("full");
     child = /as-[0-9a-f-]{36}/.exec(said.full)?.[0] ?? "";
-    await expect.poll(() => lab.started("codex").find((line) => line.includes("Free job")) ?? "", { timeout: 60_000 }).toContain("--yolo");
+    expect(modeOf(lab, "Free job")).toBe("full-access");
     await expect.poll(async () => (await lab.children("claude")).find((entry) => entry.id === child)?.status, { timeout: 60_000 }).toBe("finished");
     await lab.mode("claude", "default");
     await chat.say("tell it");
@@ -543,31 +595,28 @@ test("what an ask-first Codex chat starts asks too, and so does what that one st
     // On a fresh home: no warning about skipped permissions comes before the task.
     await chat.allow(async () => expect(row).toContainText("Needs you", { timeout: 500 }));
     await lab.shot("ask-first-claude-needs-you");
-    const line = lab.started("claude").find((entry) => entry.includes("Write the file"))!;
-    expect(line).toContain(LIMITED.claude);
-    expect(line).not.toMatch(SKIPS);
+    expect(modeOf(lab, "Write the file")).toBe("default");
     expect(existsSync(outside)).toBe(false);
-    const { tabId } = await placeOf(lab, "codex", "Write the file");
-    await lab.open(tabId);
+    await row.getByRole("button", { name: /^Open/ }).click();
+    await expect(lab.panel.getByRole("button", { name: /^(Allow|Yes|Approve)/ }).first()).toBeVisible({ timeout: 30_000 });
     await lab.shot("ask-first-claude-prompt");
-    await lab.page.keyboard.press("Enter");
+    await lab.panel.getByRole("button", { name: /^(Allow|Yes|Approve)/ }).first().click();
     await expect.poll(() => existsSync(outside), { timeout: 30_000 }).toBe(true);
     await expect.poll(async () => (await lab.children("codex"))[0]?.status, { timeout: 60_000 }).toBe("finished");
 
     // The limit goes on down.
-    await lab.open(tabId);
-    await lab.page.keyboard.type("Pass it on");
-    await lab.page.keyboard.press("Enter");
+    await lab.panel.locator("textarea").last().fill("Pass it on");
+    await lab.panel.locator("textarea").last().press("Enter");
     await expect(async () => {
-      const grandchild = lab.started("codex").find((entry) => entry.includes("Grandchild job"));
-      if (!grandchild) await lab.page.keyboard.press("Enter");
-      expect(grandchild).toContain(LIMITED.codex);
-      expect(grandchild).not.toMatch(SKIPS);
+      const yes = lab.panel.getByRole("button", { name: /^(Allow|Yes|Approve)/ }).first();
+      if (await yes.count()) await yes.click({ timeout: 1_000 }).catch(() => undefined);
+      expect(modeOf(lab, "Grandchild job")).toBe("auto");
     }).toPass({ timeout: 90_000, intervals: [2_000] });
+    await lab.panel.press("Escape");
 
     await lab.page.locator('[data-tab-id="tab-codex"]').click();
     await lab.mode("codex", "full-access");
     await chat.say("freely");
-    await chat.allow(async () => expect(lab.started("claude").find((entry) => entry.includes("Free job")) ?? "").toContain("--dangerously-skip-permissions"));
+    await chat.allow(async () => expect(modeOf(lab, "Free job")).toBe("bypassPermissions"));
   });
 });

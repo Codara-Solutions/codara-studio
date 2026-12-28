@@ -206,11 +206,13 @@ With `workspace` it opens in another workspace after the user's one-time
 approval (`cross-workspace-terminals.ts` resolves and gates the target,
 `cross-workspace-ipc.ts` shows the prompt and keeps the "Always" grants).
 
-`codara_session_start` builds on that: it opens a terminal with an agent CLI
-and its brief already submitted, and keeps a small record of it
-(`agent-sessions.ts`, `src/shared/agent-sessions.ts`). The answer comes from
-the pane's notifier (`terminal-agent-notify.ts`), so sessions add no second
-worker system: a session is a terminal with an owner and a record.
+`codara_session_start` runs an agent with its brief submitted and keeps a
+small record of it (`agent-sessions.ts`, `src/shared/agent-sessions.ts`). It
+runs on the Chat engine without a tab (`agent-session-chats.ts`), and the
+answer is the last message of the turn. When the engine cannot run it, it is a
+terminal, and the answer comes from the pane's notifier
+(`terminal-agent-notify.ts`). Either way sessions add no second worker system:
+a session is a chat or a terminal with an owner and a record.
 
 **Which Pi runs Cora.** `resolveCodaraPiRuntime` in `pi-runtime-electron.ts`
 picks the user's own Pi install (`npm install -g
@@ -693,7 +695,7 @@ Debugging:
 | Agent session search (the session picker) | `src/main/session-search/session-index.ts` (the index, no Electron) | `transcript-parsers.ts`, `session-index-worker.ts` (its thread), `service.ts` (pacing, IPC, the agent tool); `components/session-search/`; `test-session-search`, `test-session-search-kept`, `tests/e2e/session-search.spec.ts`; [agent-session-search.md](./agent-session-search.md) |
 | The home page (no tab open, or the Home tab) | `components/home/HomePage.tsx`; a widget is one entry of `WIDGETS` in `home/widgets.tsx` plus its kind in `src/shared/home-layout.ts` (the saved layouts, one per project folder, which worktrees share), `home/WidgetLibrary.tsx` (the list to pick from), `home/useCardDrag.ts` (moving a card). Widgets agents make: `src/main/home/widget-library.ts` (the files), `custom-widgets.ts` (`codara_home_widget` and its guide), `home/CustomWidget.tsx` (the sandboxed frame, shared with HTML visuals) | `src/main/home/` (service status and the week of limits: fixed hosts, timeouts, caches), `home/lights.tsx` (the light panels), `chat-engine/agentMemory.ts` (what the composer knows before a chat runs); DESIGN.md "Home"; `test-home-data`, `test-home-page`, `tests/e2e/home-page.spec.ts`, `home-custom-widgets.spec.ts` |
 | Past sessions of an SSH workspace (Home, New session) | `src/main/remote/guest-sessions.ts` (routing, checks, single-use resume and delete tickets) | `guest-session-probe.ts` (guest-side search and transcript removal), `components/session-search/GuestSessionHistory.tsx`. Nothing is indexed or saved on this computer. See `test-guest-sessions`, `test-guest-session-history-ui`, `tests/e2e/remote-agent.spec.ts` |
-| A session one agent starts for another (`codara_session_*`) | `src/shared/agent-sessions.ts` (its status) | `src/main/agent-sessions.ts` (records, the brief file, the launch command), `handleSessionStart` in `agent-socket.ts`; `test-agent-sessions`, `tests/e2e/agent-sessions.spec.ts` |
+| A session one agent starts for another (`codara_session_*`) | `src/shared/agent-sessions.ts` (its status) | `src/main/agent-sessions.ts` (records, the brief file, the launch command), `handleSessionStart` in `agent-socket.ts`; without a tab, `agent-session-chats.ts`, `agent-session-actions.ts` and `tabs/SubagentPanel.tsx`; `test-agent-sessions`, `test-agent-session-chats`, `tests/e2e/agent-sessions.spec.ts` |
 | The rail's Agents view | `src/shared/agent-board.ts` (which group a card lands in) | `components/agent-board/`; `src/main/agent-board.ts` and `terminalAgentActivitySnapshot` in `terminal-agent-notify.ts`; `test-agent-board`, `tests/e2e/agent-board.spec.ts` |
 | A workspace's status line and its agent lines in the rail | `src/shared/agent-status.ts` (each agent's state, the summary line) | `components/workspace-status/WorkspaceAgentsLine.tsx`, `agentLinesStore.ts`; `src/main/workspace-status/agent-notes.ts` and `preview-tools/workspace-status.ts` (the note an agent writes); `test-agent-status`, `test-workspace-status` |
 | Worktrees nested under their project in the rail, each agent on its row, the merged fold | `src/shared/rail-tree.ts` (which worktree nests where, which row each agent shows on, the order) | `WorkspaceFamily` and the nested `WorkspaceRow` in `components/WorkspaceRail.tsx`, `components/rail/WorkspaceChildren.tsx`, `rail/railFolds.ts`; DESIGN.md "Worktrees in the rail"; `test-rail-tree`, e2e `rail-worktrees` |

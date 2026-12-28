@@ -2,7 +2,7 @@ import {
   useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   forwardRef, type KeyboardEvent, type ReactNode,
 } from "react";
-import type { ChatParent } from "@shared/agent-sessions";
+import type { ChatChild, ChatParent } from "@shared/agent-sessions";
 import type { ChatEngineRuntime, ChatSettings, ChatSnapshot } from "@shared/chat-engine";
 import { PANE_CHAT_PICKER_EVENT } from "../../tabs/agentChordTarget";
 import LazyFileNodeIcon from "../file-icons/LazyFileNodeIcon";
@@ -15,6 +15,8 @@ import {
 } from "./composerDraft";
 import { Icon, Spinner } from "./icons";
 import { DraftPictureView } from "./pictures";
+import { isLive } from "./sessions";
+import { Subagents } from "./Subagents";
 import { currentModel, ModelPicker, PermissionPicker, UsageMeter, type AgentChoice } from "./pickers";
 
 // The composer's layout, its command menu and the choice between queue and
@@ -50,11 +52,14 @@ export const Composer = forwardRef<ComposerHandle, {
   stop(): void;
   configure(settings: ChatSettings): void;
   compact(): void;
-  openInTerminal(): void;
+  openInTerminal?(): void;
   report(message: string | null): void;
   /** This conversation as the parent of an agent the user starts, once it can be one. */
   delegate: ChatParent | null;
   delegated(): void;
+  /** The agents this conversation started, for Delegate. */
+  agents?: ChatChild[];
+  openAgent?(child: ChatChild): void;
   /** Before a chat exists (Home): which agent gets the message. There is no session yet to open in Terminal. */
   agentChoice?: AgentChoice;
   /** Where the chat will run, at the start of the strip. */
@@ -175,7 +180,7 @@ export const Composer = forwardRef<ComposerHandle, {
     return () => { current = false; };
   }, [wantsFiles, cwd]);
   const known = files?.cwd === cwd ? files : null;
-  const items = useMemo(() => trigger ? menuItems(trigger, { snapshot, cwd, files: known?.list ?? null, delegate: !!props.delegate }) : [],
+  const items = useMemo(() => trigger ? menuItems(trigger, { snapshot, cwd, files: known?.list ?? null, delegate: !!props.delegate, terminal: !!props.openInTerminal }) : [],
     [trigger, !!props.delegate, snapshot?.commands, snapshot?.capabilities, snapshot?.models, cwd, known]);
   const menuOpen = !!trigger && triggerKey !== dismissed && (items.length > 0 || trigger.kind === "file" || !draft.text.slice(0, trigger.start).trim());
   const active = Math.min(highlighted, Math.max(0, items.length - 1));
@@ -201,7 +206,7 @@ export const Composer = forwardRef<ComposerHandle, {
     else if (action === "fast") configure({ fastMode: !settings.fastMode });
     else if (action === "compact") props.compact();
     else if (action === "mcp") window.dispatchEvent(new CustomEvent("spark:open-capabilities", { detail: { tab: "mcp" } }));
-    else props.openInTerminal();
+    else props.openInTerminal?.();
   };
 
   const accept = (item: MenuItem) => {
@@ -228,7 +233,7 @@ export const Composer = forwardRef<ComposerHandle, {
     const taken = readDraft(draftKey);
     const typed = /^\/([\w-]+)$/.exec(taken.text.trim());
     const local = typed && !taken.pictures.length && !taken.files.length && !taken.skill &&
-      menuItems({ kind: "command", query: typed[1], start: 0, end: 0 }, { snapshot, cwd, files: null, delegate: !!props.delegate })
+      menuItems({ kind: "command", query: typed[1], start: 0, end: 0 }, { snapshot, cwd, files: null, delegate: !!props.delegate, terminal: !!props.openInTerminal })
         .find(item => item.type === "studio" && item.action !== "report" && item.label === "/" + typed[1]);
     const issue = props.decline ? null : reportPrompt(taken.text, snapshot);
     writeDraft(draftKey, EMPTY_DRAFT);
@@ -291,6 +296,9 @@ export const Composer = forwardRef<ComposerHandle, {
   const emptyMenu = trigger?.kind === "file" ? !known ? "Searching workspace files..." : known.error ?? "No matching files or folders."
     : trigger?.kind === "skill" ? "No skills found. Try / to browse commands." : "No matching command.";
 
+  const agentsAtWork = props.agents?.filter(isLive) ?? [];
+  const agentsWaiting = agentsAtWork.filter(child => child.status === "needs_you").length;
+
   const closeDelegate = () => {
     setOpen(null);
     props.delegated();
@@ -304,7 +312,13 @@ export const Composer = forwardRef<ComposerHandle, {
       event.stopPropagation();
       closeDelegate();
     }}>
-      <ul><li className="roster-head">Delegate task</li><DelegateForm chat target={props.delegate} close={closeDelegate} /></ul>
+      <ul>
+        {props.agents && <Subagents children={props.agents} refresh={props.delegated} open={child => {
+          setOpen(null);
+          props.openAgent?.(child);
+        }} />}
+        <li className="roster-head">Delegate task</li><DelegateForm chat target={props.delegate} close={closeDelegate} />
+      </ul>
     </section>}
     <div className="ce-composer">
       {menuOpen && <div ref={menuRef} id={menuId} className="ce-command-menu" role="listbox"
@@ -371,9 +385,11 @@ export const Composer = forwardRef<ComposerHandle, {
         open={open === "permissions"} setOpen={next => setOpen(next ? "permissions" : null)} returnFocus={textarea} />}
       {!props.place && <span className="ce-grow" />}
       {snapshot && <UsageMeter usage={snapshot.usage} compact={props.compact} canCompact={!!capabilities?.compact && !working && !props.compacting} />}
-      {props.delegate && <button type="button" className="ce-strip-btn" aria-label="Delegate" title="Give a task to another agent" aria-expanded={open === "delegate"}
-        onClick={() => setOpen(open === "delegate" ? null : "delegate")}><Icon name="subagent" size={14} /><span>Delegate</span></button>}
-      {!props.agentChoice && <button type="button" className="ce-strip-btn" aria-label="Open in Terminal" title="Open in Terminal" onClick={props.openInTerminal}><Icon name="command" size={14} /><span>Open in Terminal</span></button>}
+      {props.delegate && <button type="button" className="ce-strip-btn" aria-label="Delegate" aria-expanded={open === "delegate"}
+        title={agentsAtWork.length ? `${agentsAtWork.length} working${agentsWaiting ? `, ${agentsWaiting} waiting for you` : ""}` : "Give a task to another agent"}
+        onClick={() => setOpen(open === "delegate" ? null : "delegate")}><Icon name="subagent" size={14} />
+        <span>Delegate</span>{!!agentsAtWork.length && <b>{agentsAtWork.length}</b>}{!!agentsWaiting && <i className="ce-waiting-dot" />}</button>}
+      {!props.agentChoice && props.openInTerminal && <button type="button" className="ce-strip-btn" aria-label="Open in Terminal" title="Open in Terminal" onClick={props.openInTerminal}><Icon name="command" size={14} /><span>Open in Terminal</span></button>}
       {props.paneControls}
     </div>
   </div>;

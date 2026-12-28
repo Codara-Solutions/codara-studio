@@ -919,10 +919,15 @@ progress, with open, stop, start, restart, logs, edit and copy-id actions.
 
 ## Sessions
 
-An agent can hand work to Claude Code, Codex, Grok, Pi or Antigravity in a
-visible tab of any local workspace. The session can outlive the agent that
-started it. Open the tab in the workspace's rail to read the conversation,
-answer a permission prompt or type a message.
+An agent can hand work to Claude Code, Codex, Grok, Pi, Oh My Pi or
+Antigravity in any local workspace. The session has no tab: it is listed under
+Delegate in the chat or terminal that started it. Press Open to read the
+conversation in a panel beside it, answer a question or type a message. "Open
+as tab" moves it to a tab of its own. It can outlive the agent that started it.
+
+A session still gets a terminal tab when Chat cannot run it: the agent does
+not start in Chat, its folder waits for you to trust it, or Studio cannot tell
+which agent asked.
 
 Prefer the current harness's native subagents. Only when the user explicitly
 requests a different harness, use `codara_session_start` with
@@ -947,15 +952,15 @@ macOS. These tasks have no separate tab or Studio inbox reply.
 
 | Tool | What it does |
 |---|---|
-| `codara_session_start` | Opens a persistent tab for a `brief` and `runtime` (`claude`, `codex`, `grok`, `pi`, `omp` or `antigravity`). Optional fields include `model`, `effort`, `workspace`, `title`, `group` and `worktree` (`branch`, `base`, `purpose`). Returns the session's `id` and its tab. |
-| `codara_session_run` | Runs one `brief` and waits for the answer. Studio can infer the runtime from `model`. The same harness permission applies. With `autoClose` on by default, Studio closes the tab only after a verified answer with no further input. Check `closed` and any `closeError`. |
+| `codara_session_start` | Starts a session for a `brief` and `runtime` (`claude`, `codex`, `grok`, `pi`, `omp` or `antigravity`). Optional fields include `model`, `effort`, `workspace`, `title`, `group` and `worktree` (`branch`, `base`, `purpose`). Returns the session's `id`, and its tab if it has one. |
+| `codara_session_run` | Runs one `brief` and waits for the answer. Studio can infer the runtime from `model`. The same harness permission applies. With `autoClose` on by default, Studio closes the session only after a verified answer with no further input. Check `closed` and any `closeError`. |
 | `codara_session_wait` | Waits for any session in `ids` to finish, fail, close or need you. Set `mode: "all"` to wait for all of them. |
 | `codara_session_status` | Returns a session's current result by `id`, or lists sessions newest first with messages cut to 500 characters. A [tab link](#naming-a-session-by-its-tab), tab id or pane id also works. Sessions started elsewhere show the same details as `codara_session_list_all`. |
 | `codara_session_message` | Sends a follow-up to a session you started, as a new turn, and clears its previous answer. |
-| `codara_session_interrupt` | Requests a stop for your session's active turn by `as-` id. Wait to confirm the turn ended. The tab stays open. |
-| `codara_session_close` | Closes your verified idle session by `as-` id. Refuses active work, pending prompts, drafts or a changed conversation. |
+| `codara_session_interrupt` | Requests a stop for your session's active turn by `as-` id. Wait to confirm the turn ended. The session stays open. |
+| `codara_session_close` | Closes your idle session by `as-` id and takes it off the Delegate list. Refuses active work and pending prompts, and in a terminal also drafts or a changed conversation. |
 
-Studio checks model IDs before opening a tab. For example, it translates
+Studio checks model IDs before it starts a session. For example, it translates
 `claude-opus-5.5` to `claude-opus-5-5`. For an unknown model, use an ID
 from the error or omit `model` to use the default.
 
@@ -977,14 +982,20 @@ pane open if it is active, has changed conversations or is still needed
 for follow-up or by the user. This guidance applies only to children you
 launched, never to tabs opened by the user.
 
-A session's `status` is `starting`, `working`, `needs_you` (it stopped for you
-in its tab, and `detail` says why), `finished`, `failed` or `closed`. When a
+A session's `status` is `starting`, `working`, `needs_you` (it stopped for you,
+and `detail` says why), `finished`, `failed` or `closed`. When a
 turn ends, `finalMessage` holds up to 16,000 characters of the answer when
 available. Studio checks the Pi or Grok transcript against the initial brief
 and latest message. Pi also needs a successful final response. If the tab
 switches to another conversation, the original session keeps its last
 answer. A follow-up requires a fresh match to the original conversation.
-For Antigravity, read the answer and send follow-ups in its tab.
+For Antigravity in a terminal, read the answer and send follow-ups in its tab.
+
+A session without a tab stops its process two minutes after a turn and keeps
+its conversation. The next message, yours or the agent's, continues it. What
+you ask it yourself does not replace the answer its agent waits for. Stopping
+a chat's turn also stops the sessions it started. If Studio quits during a
+turn, the session shows as failed and can be messaged to continue.
 
 Studio stores the brief (up to 60,000 characters) in a private file until
 the first turn ends. Grok, Pi and Antigravity receive a prompt to read the
@@ -1011,7 +1022,7 @@ Rules:
   - The limit stays with the tab through sleep and a restart. It also covers
     what the session starts, what an agent starts in a terminal the chat
     opened, and what a chat starts after it moved to Terminal.
-  - Pi and Oh My Pi cannot ask in a terminal, and flags in Settings can stop
+  - In a terminal, Pi and Oh My Pi cannot ask, and flags in Settings can stop
     another agent asking. Studio then asks you about that one start. Neither
     Always nor the switch for any workspace answers it.
   - An agent under a limit cannot type into the tab of a session it started,

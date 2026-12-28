@@ -1,8 +1,9 @@
-import { AGENT_INBOX_NOTICE } from "@shared/agent-sessions";
+import { AGENT_INBOX_NOTICE, type ChatChild } from "@shared/agent-sessions";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ChatInput, ChatItem, ChatOpenRequest, ChatRequest, ChatQueued, ChatSnapshot } from "@shared/chat-engine";
 import { MarkdownWorkspaceContext } from "../chat/Markdown";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
+import { openSubagent } from "../../lib/subagentPanels";
 import { ChatClient, chatEngineApi, type ChatView } from "./chatClient";
 import { ChatRows, type ChatActions } from "./chatContext";
 import { Composer, type ComposerHandle } from "./Composer";
@@ -32,7 +33,8 @@ export interface EngineChatProps {
   active: boolean;
   paneControls?: ReactNode;
   onOpened(snapshot: ChatSnapshot): void;
-  onOpenInTerminal(): void;
+  /** Without it, the chat has no terminal to move to. */
+  onOpenInTerminal?(): void;
   /** Opens a forked session. Without it, chats offer no fork. */
   onForked?(nativeSessionId: string): void;
   draftKey: string;
@@ -132,6 +134,7 @@ function activeTasks(turns: Turn[]): TodoItem | null {
   return null;
 }
 
+const NO_CHILDREN: ChatChild[] = [];
 const NOBODY: ReadonlySet<string> = new Set();
 
 /** The subagents behind the open requests: the row that asks sits below them. */
@@ -289,6 +292,11 @@ export default function EngineChat(props: EngineChatProps) {
     composer.current?.focus();
   }, [draftKey]);
 
+  const openChild = useCallback(({ id, place }: ChatChild) => {
+    if (place) getAgentBoardSources().navigate?.({ type: "terminal", ...place });
+    else if (parent) openSubagent(parent, id);
+  }, [parent]);
+
   const actions = useMemo<ChatActions>(() => ({
     draft: text => {
       const now = readDraft(draftKey);
@@ -338,10 +346,8 @@ export default function EngineChat(props: EngineChatProps) {
       if (refusal) setError(refusal);
       refresh();
     },
-    openSession: ({ session }) => {
-      if (session?.place) getAgentBoardSources().navigate?.({ type: "terminal", ...session.place });
-    },
-  }), [client, draftKey, intoComposer, parent, refresh, send]);
+    openSession: ({ session }) => { if (session) openChild(session); },
+  }), [client, draftKey, intoComposer, openChild, parent, refresh, send]);
 
   const id = snapshot?.id ?? "";
   const canRewind = !!snapshot?.capabilities.rewind;
@@ -445,12 +451,12 @@ export default function EngineChat(props: EngineChatProps) {
           <button type="button" className="ce-ghost" aria-label="Dismiss" onClick={() => setError(null)}><Icon name="close" size={14} /></button></div>}
         {ended && view.needsTrust && <div className="ce-alert ce-banner" data-level="info" role="alert"><Icon name="info" />
           <p>{nothing ? `${label} starts once you trust this folder. Chat remembers your answer.` : view.openError}</p>
-          <button type="button" className="ce-btn" onClick={props.onOpenInTerminal}>Open in Terminal</button>
+          {props.onOpenInTerminal && <button type="button" className="ce-btn" onClick={props.onOpenInTerminal}>Open in Terminal</button>}
           <button type="button" className="ce-btn is-primary" onClick={() => void trust()}>Trust and start</button>
         </div>}
         {ended && !view.needsTrust && <div className="ce-alert ce-banner" data-level={state === "closed" ? "info" : undefined} role="alert"><Icon name={state === "closed" ? "info" : "alert"} />
           <p>{state === "closed" ? `${label} is closed. Send a message or reopen it to continue.` : view.openError ?? snapshot?.error ?? `${label} stopped unexpectedly.`}</p>
-          {state === "failed" && <button type="button" className="ce-btn" onClick={props.onOpenInTerminal}>Open in Terminal</button>}
+          {state === "failed" && props.onOpenInTerminal && <button type="button" className="ce-btn" onClick={props.onOpenInTerminal}>Open in Terminal</button>}
           <button type="button" className="ce-btn" onClick={() => void open(null, true)}>{state === "closed" ? "Reopen" : nothing ? "Try again" : "Restart"}</button>
         </div>}
         {view.opening && snapshot && <p className="ce-reconnect ce-banner" role="status"><Spinner />Reconnecting to {label}…</p>}
@@ -458,7 +464,8 @@ export default function EngineChat(props: EngineChatProps) {
         <Composer ref={composer} draftKey={draftKey} cwd={opening.cwd} label={label} runtime={opening.runtime} history={history} decline={decline} snapshot={snapshot} settings={settings}
           working={working} stopping={stopping} compacting={compacting} visible={visible} paneControls={props.paneControls}
           submit={submit} stop={stop} configure={configure} compact={compact} openInTerminal={props.onOpenInTerminal} report={setError}
-          delegate={parent && sessionId && !ended ? parent : null} delegated={refresh} />
+          delegate={parent && sessionId && !ended ? parent : null} delegated={refresh}
+          agents={children ?? NO_CHILDREN} openAgent={openChild} />
       </div>
       {dragging && <div className="ce-drop" aria-hidden="true"><Icon name="attach" />Drop files to attach</div>}
       <p className="spark-sr-only" role="status" aria-live="polite">{announcement}</p>

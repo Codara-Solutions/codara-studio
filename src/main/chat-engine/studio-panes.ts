@@ -1,4 +1,5 @@
 import { resolve, sep } from "node:path";
+import { isSessionPane } from "@shared/agent-sessions";
 import type { OpenChat } from "./engine";
 
 // Which panes hold an agent in Chat, for the parts of Studio that reach an
@@ -40,6 +41,46 @@ export function onChatChanged(listener: (chatId: string) => void): () => void {
 
 export function announceChatChanged(chatId: string): void {
   for (const listener of listeners) listener(chatId);
+}
+
+/** What happens in chats that have no tab, and so no watcher that reports it. */
+export type SessionChatEvent =
+  | { type: "user-prompt"; chat: OpenChat }
+  | {
+      type: "turn-end"; chat: OpenChat; status: "done" | "error" | "stopped"; at: number;
+      /** The answer, or what went wrong. */
+      message: string | null;
+      /** The agent began it by itself, after background work of an earlier turn. */
+      resumed: boolean;
+    };
+
+const sessionListeners = new Set<(event: SessionChatEvent) => void>();
+
+export function onSessionChat(listener: (event: SessionChatEvent) => void): () => void {
+  sessionListeners.add(listener);
+  return () => sessionListeners.delete(listener);
+}
+
+export function announceSessionChat(event: SessionChatEvent): void {
+  for (const listener of sessionListeners) listener(event);
+}
+
+const stopListeners = new Set<(chat: OpenChat) => void>();
+
+/** The user pressed Stop in a chat: nothing it started for that turn goes on without it. */
+export function onChatStopped(listener: (chat: OpenChat) => void): () => void {
+  stopListeners.add(listener);
+  return () => stopListeners.delete(listener);
+}
+
+export function announceChatStopped(chat: OpenChat | null): void {
+  if (chat) for (const listener of stopListeners) listener(chat);
+}
+
+/** Where an agent without a tab counts as: its workspace, and no tab. */
+export function sessionChatPlace(paneId: string): { workspaceId: string; tabId: string; tabTitle: string } | null {
+  const chat = isSessionPane(paneId) ? chatInPane(paneId) : null;
+  return chat?.workspaceId ? { workspaceId: chat.workspaceId, tabId: "", tabTitle: chat.current.title ?? "" } : null;
 }
 
 /** The chat whose agent speaks for this pane, or null when a terminal does. */

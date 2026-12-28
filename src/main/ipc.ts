@@ -2955,9 +2955,11 @@ export function registerIpc(): void {
     (await import("./agent-socket")).paneDelegateIdentity(target));
   handle("paneAgent:delegate", async (_e, input: PaneAgentDelegate) =>
     (await import("./agent-socket")).delegateFromPane(input));
-  handle("chatStudio:children", async (_e, parent: ChatParent) => (await import("./agent-socket")).readChatChildren(parent));
+  handle("chatStudio:children", async (_e, parent: ChatParent) => (await import("./agent-session-actions")).readChatChildren(parent));
   handle("chatStudio:stopChild", async (_e, parent: ChatParent, sessionId: string) =>
     (await import("./agent-socket")).stopChatChild(parent, sessionId));
+  handle("chatStudio:openSession", async (_e, sessionId: string) => (await import("./agent-session-actions")).openSessionForUser(sessionId));
+  handle("chatStudio:closeSession", async (_e, sessionId: string) => (await import("./agent-session-actions")).closeSessionForUser(sessionId));
   handle("paneAgent:reply", async (_e, target: PaneAgentTarget, text: string) =>
     (await paneAgent()).replyToPaneAgent(target, text));
   handle("paneAgent:remoteBrief", async (_e, target: Pick<PaneAgentTarget, "paneId" | "runtime">) =>
@@ -3245,6 +3247,10 @@ export function registerIpc(): void {
           ? await resolveFrozenNativeGrokProfile(nativeGrokProfileId)
           : null;
       for (;;) {
+        // A chat's conversation is in the same folder, and is never this terminal's.
+        for (const id of [...agentSessions().chatConversations(), ...openChats().map((chat) => chat.nativeSessionId)]) {
+          if (id) exclude.add(id.toLowerCase());
+        }
         let found: {
           sessionId: string;
           transcriptPath: string;

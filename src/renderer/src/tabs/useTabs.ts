@@ -1527,6 +1527,7 @@ export interface UseTabsApi {
       manualAgentRuntime?: TerminalAgentSession["runtime"];
       chatDraft?: string;
       engineChat?: TerminalLeafEngineChat;
+      paneId?: string;
       chatStart?: { settings: ChatSettings; message: ComposerDraft };
       replaceTab?: TabId;
     },
@@ -2514,6 +2515,8 @@ export function useTabs(
         manualAgentRuntime?: TerminalAgentSession["runtime"];
         chatDraft?: string;
         engineChat?: TerminalLeafEngineChat;
+        /** Of a chat that already runs, for the tab that shows it from now on. */
+        paneId?: string;
         /** What a new chat starts with, and the message it sends by itself. */
         chatStart?: { settings: ChatSettings; message: ComposerDraft };
         /** The Home tab this one takes the place of. */
@@ -2521,7 +2524,7 @@ export function useTabs(
       },
     ): TabId => {
       const id = makeId("term");
-      const paneId = makeId("pane");
+      const paneId = options?.paneId ?? makeId("pane");
       const root = leaf(paneId, cwd, autorun);
       if (options?.machineAttachment) root.machineAttachment = options.machineAttachment;
       if (options?.guestSession) root.guestSession = options.guestSession;
