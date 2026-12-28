@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { useContext, useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { DocumentFindContext } from "../find/useFindSession";
+import { chordMatches, mod } from "../../shortcuts/chord";
 import { fmtShortcut, IS_MAC, MOD_KEY } from "../../shortcuts/platform";
 import { Glyph } from "./icons";
 
@@ -36,6 +38,36 @@ export function EditTool({ label, keys, pressed, expanded, disabled, folds, onSe
   );
 }
 
+const SAVE_CHORD = mod("s");
+
+// Save's key for as long as Save shows, whatever part of the file has the
+// focus: a preview has no keymap, and a page in a webview hands its keys to
+// the window. The editor and the grids take the key first and prevent it.
+function useSaveKey(save: (() => void) | undefined, toolsRef: RefObject<HTMLElement>) {
+  const { active, focused, pane } = useContext(DocumentFindContext);
+  const latest = useRef(save);
+  latest.current = save;
+  const armed = active && save !== undefined;
+  useEffect(() => {
+    if (!armed) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !chordMatches(SAVE_CHORD, event)) return;
+      const at = document.activeElement;
+      // A docked pane's bar is drawn outside the pane.
+      const inside = !!at && (pane?.current?.contains(at) || toolsRef.current?.closest(".viewer-bar")?.contains(at));
+      if (!inside) {
+        if (!focused || document.querySelector("[aria-modal='true']")) return;
+        // Focus on a tab or the file list still means the focused file.
+        if (at?.closest("input, textarea, select, [contenteditable='true'], .xterm, webview, [role='dialog'], [data-dock-cell-id]")) return;
+      }
+      event.preventDefault();
+      latest.current?.();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [armed, focused, pane, toolsRef]);
+}
+
 export function EditTools({ save, undo, redo, children }: {
   /** Given only while there is something to save, so Save shows only then. */
   save?: () => void;
@@ -44,8 +76,10 @@ export function EditTools({ save, undo, redo, children }: {
   redo?: (() => void) | null;
   children?: ReactNode;
 }) {
+  const toolsRef = useRef<HTMLSpanElement>(null);
+  useSaveKey(save, toolsRef);
   return (
-    <span className="viewer-tools">
+    <span ref={toolsRef} className="viewer-tools">
       {save && (
         <button type="button" className="bp-tool viewer-tools__save" aria-label="Save" title={`Save (${fmtShortcut(MOD_KEY, "S")})`}
           onMouseDown={(event) => event.preventDefault()} onClick={save}>

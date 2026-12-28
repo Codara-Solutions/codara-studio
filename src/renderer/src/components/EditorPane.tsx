@@ -484,7 +484,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     fallbackFocus: () => cmRef.current?.view?.contentDOM ?? null,
   });
   const editorFind = useEditorFind(findSession, getView, editorHostRef, "Find in file");
-  const findContext = useMemo(() => ({ active, focused }), [active, focused]);
+  const findContext = useMemo(() => ({ active, focused, pane: paneRef }), [active, focused]);
 
   const reloadRef = useRef(reload);
   reloadRef.current = reload;

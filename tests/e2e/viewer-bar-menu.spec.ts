@@ -1,6 +1,6 @@
 import { test, expect, type ElectronApplication, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { barTool, pickZoom } from "./viewer-bar-kit";
@@ -540,6 +540,93 @@ test("two panes, each with its View: one menu at a time, and a row gives focus b
     await page.setViewportSize({ width: 2400, height: 900 });
     await expect(step).toBeVisible();
     await still(page, "docked-wide");
+  } finally {
+    await app.close();
+  }
+});
+
+test("the save key saves from every preview, asks when the file changed on disk, and leaves another pane alone", async () => {
+  test.setTimeout(180_000);
+  const svg = (text: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><text x="20" y="90">${text}</text></svg>`;
+  const { app, page, cwd, open } = await studio({ "shape.svg": svg("before"), "rows.csv": "Item,Qty\nBeans,1\n" });
+  try {
+    const save = page.locator(".viewer-tools__save:visible");
+    const disk = (name: string) => readFile(join(cwd, name), "utf8");
+    const mode = (name: string) => page.locator(".viewer-bar:visible, .spark-dock-chrome:visible").getByRole("button", { name, exact: true }).first().click();
+    const edit = async (from: string, text: string) => {
+      await mode(from);
+      await page.locator(".cm-content:visible").click();
+      await page.keyboard.press("ControlOrMeta+a");
+      await page.keyboard.insertText(text);
+      await expect(save).toBeVisible();
+    };
+    for (const [name, source, preview, text] of [
+      ["shape.svg", "Edit", "Preview", svg("after")],
+      ["page.html", "Edit", "Preview", HTML.replace("Find the needle", "Lost the needle")],
+      ["guide.md", "Source", "Preview", "# After\n"],
+      ["rows.csv", "Source", "Table", "Item,Qty\nPeas,2\n"],
+    ] as const) {
+      await open(name);
+      const before = await disk(name);
+      await edit(source, text);
+      await mode(preview);
+      await expect(save).toBeVisible();
+      expect(await disk(name)).toBe(before);
+      await page.keyboard.press("ControlOrMeta+s");
+      await expect(save).toHaveCount(0);
+      expect(await disk(name)).toBe(text);
+      // Nothing to save: the file is not written again.
+      const { mtimeMs } = await stat(join(cwd, name));
+      await page.keyboard.press("ControlOrMeta+s");
+      await page.waitForTimeout(200);
+      expect((await stat(join(cwd, name))).mtimeMs).toBe(mtimeMs);
+    }
+
+    // With the keys in the HTML page itself, its own process.
+    await open("page.html");
+    await edit("Edit", HTML.replace("Find the needle", "Keep the needle"));
+    await mode("Preview");
+    const guest = () => app.evaluate(({ webContents }) => webContents.getAllWebContents().some((w) => w.getType() === "webview" && w.getURL().includes("page.html") && !w.isLoading()));
+    await expect.poll(guest).toBe(true);
+    await app.evaluate(({ webContents }, mac) => {
+      const page = webContents.getAllWebContents().find((w) => w.getType() === "webview" && w.getURL().includes("page.html"))!;
+      page.focus();
+      page.sendInputEvent({ type: "keyDown", keyCode: "S", modifiers: [mac ? "meta" : "control"] });
+    }, process.platform === "darwin");
+    await expect(save).toHaveCount(0);
+    expect(await disk("page.html")).toContain("Keep the needle");
+
+    // Another version on disk: the key asks and writes nothing.
+    await open("shape.svg");
+    await edit("Edit", svg("mine"));
+    await mode("Preview");
+    await writeFile(join(cwd, "shape.svg"), svg("theirs, longer"));
+    await page.keyboard.press("ControlOrMeta+s");
+    const strip = page.getByRole("alert").filter({ hasText: "File changed on disk" });
+    await expect(strip).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+s");
+    await page.waitForTimeout(200);
+    expect(await disk("shape.svg")).toBe(svg("theirs, longer"));
+    await strip.getByRole("button", { name: "Keep my edits" }).click();
+    await expect.poll(() => disk("shape.svg")).toBe(svg("mine"));
+
+    // Unsaved in one pane, the focus in the other.
+    await edit("Edit", svg("unsaved"));
+    await mode("Preview");
+    await open("lines.ts");
+    const pill = page.getByRole("tab", { name: "shape.svg" });
+    const box = (await pill.boundingBox())!;
+    await pill.dispatchEvent("contextmenu", { clientX: Math.round(box.x + box.width / 2), clientY: Math.round(box.y + box.height / 2) });
+    await page.getByText("Split right", { exact: true }).dispatchEvent("click");
+    await expect(page.locator("[data-dock-cell-id]")).toHaveCount(2, { timeout: 15_000 });
+    await page.locator(".cm-content:visible").filter({ hasText: "line0" }).click();
+    await page.keyboard.press("ControlOrMeta+s");
+    await page.waitForTimeout(300);
+    expect(await disk("shape.svg")).toBe(svg("mine"));
+    await expect(save).toHaveCount(1);
+    await page.locator("[data-image-viewport]:visible").click();
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => disk("shape.svg")).toBe(svg("unsaved"));
   } finally {
     await app.close();
   }
