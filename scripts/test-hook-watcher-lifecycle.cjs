@@ -118,6 +118,7 @@ async function main() {
     platform: "node",
     format: "cjs",
     outfile: OUTFILE,
+    alias: { "@shared": path.join(ROOT, "src", "shared") },
     plugins: [lifecycleStubs()],
     logLevel: "silent",
   });
