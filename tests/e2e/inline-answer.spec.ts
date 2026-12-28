@@ -51,19 +51,26 @@ test("An inline comparison stays with its pane, beside the terminal", async () =
     await page.getByRole("button", { name: "Show comparison: Plan <img>" }).click();
     await card.getByText("Reset").click();
     await expect(card).toContainText("12 USD");
-    await card.getByRole("button", { name: "Dismiss answer" }).click();
+    await card.getByRole("button", { name: "Close", exact: true }).click();
     await expect(card).toHaveCount(0);
     expect(await screen.boundingBox()).toEqual(size);
     await send(id!);
     await card.getByRole("spinbutton").fill("7");
     await send(id!);
-    // The newest shows; dismissing it leaves the earlier one to open.
+    // The newest opens by itself. Closing keeps it, and the earlier ones, to open again.
     await expect(card).toContainText("12 USD");
     await card.getByRole("spinbutton").press("Escape");
     await expect(card).toHaveCount(0);
     await page.getByRole("button", { name: "Show comparison: Plan <img>" }).click();
+    await card.getByRole("button", { name: "Earlier visual" }).click();
     await expect(card).toContainText("28 USD");
-    await card.getByRole("button", { name: "Dismiss answer" }).click();
+    // It stays until closed: moving, clicking and typing in the terminal leave it.
+    const left = (await screen.boundingBox())!;
+    await page.mouse.move(left.x + 40, left.y + 200, { steps: 5 });
+    await page.mouse.click(left.x + 40, left.y + 200);
+    await page.keyboard.type("a");
+    await expect(panel).toBeVisible();
+    await card.getByRole("button", { name: "Close", exact: true }).click();
     await expect(card).toHaveCount(0);
     await expect(page.locator("[role=tab][data-tab-id]")).toHaveCount(1);
 

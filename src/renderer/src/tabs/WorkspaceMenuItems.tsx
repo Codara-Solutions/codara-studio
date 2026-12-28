@@ -4,6 +4,7 @@ import { WORKSPACE_VIEWS, type WorkspaceView } from "../components/catch-up/work
 export interface PaneSource { tabId: string; paneId: string }
 export const WorkspaceMenuContext = React.createContext<{
   open(view: WorkspaceView, source?: PaneSource): void;
+  browse(source: PaneSource): void;
   dock(view: WorkspaceView): void;
   resolve(tabId: string, paneId?: string): WorkspaceView | undefined;
 } | null>(null);
@@ -25,12 +26,13 @@ export function WorkspaceToolIcon({ view }: { view: WorkspaceView }) {
   </svg>;
 }
 
+/** `source` is the pane a view splits. Without one it opens as a tab. */
 export default function WorkspaceMenuItems({ close, source }: { close(): void; source?: PaneSource }) {
   const reveal = React.useContext(WorkspaceMenuContext);
   if (!reveal) return null;
-  return <div className="tab-strip-group" role="group" aria-label={source ? "Open in split" : "Workspace"}>
-    {source ? <div className="tab-strip-heading" role="presentation">Open in split</div> : <hr />}
-    {(["board", "notebook", "results", "catchUp"] as const).map(view => (
+  return <div className="tab-strip-group" role="group" aria-label="Workspace">
+    {!source && <hr />}
+    {(source ? ["catchUp"] as const : ["board", "notebook", "results", "catchUp"] as const).map(view => (
       <button type="button" className="spark-menu-item" role="menuitem" key={view}
         draggable
         onDragStart={event => {
@@ -41,7 +43,7 @@ export default function WorkspaceMenuItems({ close, source }: { close(): void; s
         onDragEnd={() => { dragging = undefined; close(); }}
         onClick={() => { close(); reveal.open(view, source); }}>
         <WorkspaceToolIcon view={view} />
-        <span>{view !== "notebook" ? WORKSPACE_VIEWS[view] : source ? "Workspace notebook" : "Notebook"}</span>
+        <span>{WORKSPACE_VIEWS[view]}</span>
       </button>
     ))}
   </div>;

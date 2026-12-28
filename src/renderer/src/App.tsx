@@ -4806,6 +4806,12 @@ export default function App() {
         if (view !== "catchUp" && readWorkspaceView(id) === view) saveWorkspaceView(id, "catchUp");
         current.openWorkspaceTab(view, source);
       },
+      browse({ tabId, paneId }: PaneSource) {
+        const current = tabsRef.current;
+        if (id !== current.tabsWorkspaceId) return;
+        current.dockTabInTerminal(current.newPreviewTab("", { focus: false }), tabId,
+          { paneId, direction: "horizontal", position: "after", mode: "split" });
+      },
       resolve(tabId: string, paneId?: string) {
         const current = tabsRef.current;
         if (id !== current.tabsWorkspaceId) return;

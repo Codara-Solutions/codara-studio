@@ -125,7 +125,6 @@ test("an SSH workspace offers only the agents its own login shell finds", async 
     await expect.poll(() => screen(fixture.host, name.slice("codara-".length)), { timeout: 15_000 }).toContain("FAKE-pi");
 
     await page.getByTitle("Add pane…").first().click();
-    await page.getByRole("menuitem", { name: "Agent", exact: true }).click();
     const grid = page.locator(".pane-agent-grid").getByRole("menuitem");
     await expect(grid).toHaveText(["Pi", "Oh My Pi"], { timeout: 20_000 });
     await captureLauncher(page, "codara-remote-agent-plus.png");
@@ -419,7 +418,6 @@ async function openClaudePane(page: Page): Promise<string> {
   await page.getByRole("tab", { name: /terminals/i }).first().click();
   const before = await paneIds(page);
   await page.getByTitle("Add pane…").first().click();
-  await page.getByRole("menuitem", { name: "Agent", exact: true }).click();
   await page.getByRole("menuitem", { name: "Claude Code", exact: true }).click();
   let added = "";
   await expect

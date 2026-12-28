@@ -102,7 +102,8 @@
   /* Tab strip */
   --tabbar-h: 36px;
   --tab-radius: 9px;
-  --tab-selected: color-mix(in oklab, var(--ink) 14%, var(--panel));
+  /* The open tab is one shape with what it shows. */
+  --tab-selected: var(--bg);
   --tab-pad-x: 9px;
   /* The drag slot and every tab keep the same hit box. */
   --tab-h: 28px;
@@ -478,7 +479,6 @@
   --hover: color-mix(in oklab, var(--ink) 4%, transparent);
   --hover-strong: color-mix(in oklab, var(--ink) 7%, transparent);
 
-  --tab-selected: #393939;
   --group-surface: var(--panel);
   --workspace-folder: #1e1e1e;
   --chat-field: #353535;
@@ -1042,6 +1042,10 @@ a { color: inherit; }
 .spark-tab:active:not(.spark-tab--active) {
   background: color-mix(in oklab, var(--ink) 14%, var(--panel));
   color: var(--ink);
+}
+
+.spark-tab[data-tab-kind="terminal"] {
+  --tab-selected: var(--terminal-bg);
 }
 
 .spark-tab--active {

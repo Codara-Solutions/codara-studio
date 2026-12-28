@@ -38,9 +38,12 @@ interface Scope {
   session?: string | null;
   runtime?: PaneAgentTarget["runtime"];
   cards: Card[];
-  update: (id: string, card: Card | null) => void;
-  mode: "auto" | "open" | "hidden";
-  modeTo: (mode: Scope["mode"]) => void;
+  update: (card: Card) => void;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  /** The card on show. */
+  card: Card;
+  show: (id: string) => void;
 }
 
 const Context = createContext<Scope | null>(null);
@@ -54,7 +57,9 @@ export function AnswerScope({ paneId, session, runtime, children }: {
   children: ReactNode;
 }) {
   const [cards, set] = useState<Card[]>([]);
-  const [mode, modeTo] = useState<Scope["mode"]>("auto");
+  const [open, setOpen] = useState(false);
+  const [shown, show] = useState<string | null>(null);
+  const card = cards.find(item => item.id === shown) ?? cards.at(-1);
   const previous = useRef({ paneId, session });
   useLayoutEffect(() => {
     // The first tool call can arrive before Studio discovers the transcript.
@@ -67,7 +72,8 @@ export function AnswerScope({ paneId, session, runtime, children }: {
       const card = toCard(event);
       if (!card) return;
       set(items => [...items.filter(item => item.id !== card.id).slice(1 - SHOWN), card]);
-      modeTo("auto");
+      show(card.id);
+      setOpen(true);
     });
     unsubscribe ??= window.spark.paneAgent?.onAnswer?.(event => listeners.get(event.paneId)?.(event));
     return () => {
@@ -87,28 +93,22 @@ export function AnswerScope({ paneId, session, runtime, children }: {
       set(items => {
         const known = new Set(items.map(item => item.id));
         const added = saved.filter(card => !known.has(card.id));
-        // The terminal opens a new card by itself. An old one waits behind its button.
-        if (added.length && !items.length) modeTo("hidden");
         return added.length ? [...items, ...added].sort((a, b) => a.received - b.received).slice(-SHOWN) : items;
       });
     }).catch(() => undefined);
     return () => { live = false; };
   }, [paneId, session]);
-  const update = (id: string, card: Card | null) => {
-    set(items => card ? items.map(c => c.id === id ? card : c) : items.filter(c => c.id !== id));
-    if (!card && cards.at(-1)?.id === id) modeTo("hidden");
-  };
-  return <Context.Provider value={cards.length ? { paneId, session, runtime, cards, update, mode, modeTo } : null}>{children}</Context.Provider>;
+  const update = (next: Card) => set(items => items.map(item => item.id === next.id ? next : item));
+  return <Context.Provider value={card ? { paneId, session, runtime, cards, update, open, setOpen, card, show } : null}>{children}</Context.Provider>;
 }
 
 export function AnswerToggle() {
   const scope = useContext(Context);
-  const card = scope?.cards.at(-1);
-  if (!scope || !card) return null;
-  const open = scope.mode === "open";
-  return <button type="button" className="answer-toggle" aria-pressed={open}
+  if (!scope) return null;
+  const { card } = scope;
+  return <button type="button" className="answer-toggle" aria-pressed={scope.open}
     aria-label={(card.answer ? "Show comparison: " : "Show visual: ") + card.title} title={card.title}
-    onClick={() => scope.modeTo(open ? "hidden" : "open")}>
+    onClick={() => scope.setOpen(!scope.open)}>
     <svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" fill="none" strokeWidth="2" aria-hidden>
       <path d="M2 3h7M2 8h12M2 13h5" />
     </svg>
@@ -118,16 +118,16 @@ export function AnswerToggle() {
 
 export function TerminalAnswers({ paneId, terminal }: { paneId: string; terminal: RefObject<Terminal | null> }) {
   const scope = useContext(Context);
-  const card = scope?.cards.at(-1);
-  if (!scope || scope.paneId !== paneId || !card || scope.mode === "hidden") return null;
-  return <TerminalAnswer key={card.id} terminal={terminal} scope={scope} card={card} />;
+  if (!scope || scope.paneId !== paneId || !scope.open) return null;
+  return <TerminalAnswer key={scope.card.id} terminal={terminal} scope={scope} card={scope.card} />;
 }
 
-// The CLI owns every cell, including its prompt. Use empty space beside the
-// output and follow scrollback without sending bytes or resizing the PTY.
+// The CLI owns every cell, including its prompt. The card floats over the
+// output it came with and never sends bytes or resizes the PTY. Moving the
+// mouse over a CLI that tracks it counts as terminal input, so only the user's
+// own close hides the card.
 function TerminalAnswer({ scope, card, terminal }: { scope: Scope; card: Card; terminal: RefObject<Terminal | null> }) {
   const ref = useRef<HTMLDivElement>(null);
-  const { mode, modeTo } = scope;
   useLayoutEffect(() => {
     const box = ref.current;
     const term = terminal.current;
@@ -148,27 +148,10 @@ function TerminalAnswer({ scope, card, terminal }: { scope: Scope; card: Card; t
       const last = Math.floor((rect.height - height) / rowHeight);
       const first = Math.max(0, Math.ceil((32 - top) / rowHeight));
       const target = marker && !marker.isDisposed ? marker.line - buffer.viewportY : buffer.cursorY;
-      let best = -1;
-      if (mode === "open") best = Math.min(last, Math.max(first, target));
-      else if (target >= 0 && target < term.rows) {
-        const col = Math.floor((box.getBoundingClientRect().left - rect.left) * term.cols / rect.width) - 2;
-        const needed = Math.ceil(height / rowHeight);
-        let blank = 0;
-        for (let i = first; i < term.rows; i++) {
-          const line = buffer.getLine(buffer.viewportY + i);
-          const cursor = buffer.baseY + buffer.cursorY === buffer.viewportY + i;
-          blank = col > 0 && !cursor && !line?.translateToString(true, col) ? blank + 1 : 0;
-          const start = i - needed + 1;
-          if (blank >= needed && (best < 0 || Math.abs(target - start) < Math.abs(target - best))) best = start;
-        }
-      }
-      const show = best >= first || mode === "open" || box.contains(document.activeElement);
-      box.style.visibility = show ? "visible" : "hidden";
-      if (show && !box.contains(document.activeElement)) box.style.top = top + Math.max(first, best) * rowHeight + "px";
+      if (!box.contains(document.activeElement)) box.style.top = top + Math.max(first, Math.min(last, target)) * rowHeight + "px";
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(place); };
-    const events = [term.onScroll(schedule), term.onResize(schedule), term.onWriteParsed(schedule),
-      term.onData(() => { if (mode === "open") modeTo("hidden"); })];
+    const events = [term.onScroll(schedule), term.onResize(schedule), term.onWriteParsed(schedule)];
     const observer = new ResizeObserver(schedule);
     observer.observe(box);
     place();
@@ -178,10 +161,8 @@ function TerminalAnswer({ scope, card, terminal }: { scope: Scope; card: Card; t
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [terminal, mode, modeTo]);
-  return <div ref={ref} className={"inline-answer-terminal" + (mode === "open" ? " is-open" : "")} onBlur={event => {
-    if (!event.currentTarget.contains(event.relatedTarget) && mode === "open") modeTo("hidden");
-  }}>
+  }, [terminal]);
+  return <div ref={ref} className="inline-answer-terminal">
     <AnswerView card={card} scope={scope} onReply={terminalReply(scope)} />
   </div>;
 }
@@ -197,35 +178,45 @@ function CloseGlyph() {
 }
 
 function AnswerView({ card, scope, onReply }: { card: Card; scope: Scope; onReply?: Reply }) {
-  const update = (next: Card | null) => scope.update(card.id, next);
-  const dismiss = () => {
-    if (card.visual) void window.spark.chatVisuals.remove(card.visual.id).catch(() => undefined);
-    update(null);
-  };
+  const { cards, show, update } = scope;
+  const close = () => scope.setOpen(false);
+  const at = cards.indexOf(card);
+  const step = (label: string, to: Card | undefined, path: string, button: string) => (
+    <button type="button" className={button} aria-label={label} title={label} disabled={!to} onClick={() => to && show(to.id)}>
+      <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.6" fill="none" aria-hidden><path d={path} /></svg>
+    </button>
+  );
+  const actions = (button: string) => <>
+    {cards.length > 1 && <>
+      {step("Earlier visual", cards[at - 1], "M10 4 6 8l4 4", button)}
+      {step("Later visual", cards[at + 1], "m6 4 4 4-4 4", button)}
+    </>}
+    <button type="button" className={button} aria-label="Close" title="Close (Esc)" onClick={close}><CloseGlyph /></button>
+  </>;
   const { answer, visual, title } = card;
   if (!answer) return visual ? <div className="chat-visual-slot" onKeyDown={event => {
     event.stopPropagation();
-    if (event.key === "Escape") scope.modeTo("hidden");
+    if (event.key === "Escape") close();
   }}>
     <Suspense fallback={null}>
       <ChatVisualView visual={visual} chatId={scope.paneId} onReply={onReply}
-        actions={<button type="button" className="chat-visual-action" aria-label="Remove visual" title="Remove from this chat" onClick={dismiss}><CloseGlyph /></button>} />
+        actions={actions("chat-visual-action")} />
     </Suspense>
   </div> : null;
   return <section className="inline-answer"
     aria-label={title} onKeyDown={event => {
       event.stopPropagation();
-      if (event.key === "Escape") update(null);
+      if (event.key === "Escape") close();
     }}>
     <header>
-      <button type="button" aria-expanded onClick={() => scope.modeTo("hidden")}>
+      <button type="button" aria-expanded onClick={close}>
         <strong>{title}</strong>
         <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" fill="none" aria-hidden>
           <path d="M4 10l4-4 4 4" />
         </svg>
       </button>
       {card.quantities && <button type="button" onClick={() => update({ ...card, quantities: answer.quantities })}>Reset</button>}
-      <button type="button" aria-label="Dismiss answer" title="Close comparison" onClick={dismiss}><CloseGlyph /></button>
+      {actions("")}
     </header>
     <NumbersCard answer={answer} state={card} onState={next => update({ ...card, ...next })} />
   </section>;

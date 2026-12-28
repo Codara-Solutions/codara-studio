@@ -9,7 +9,6 @@
 }
 .inline-answer-terminal {
   position: absolute;
-  visibility: hidden;
   right: 14px;
   top: 34px;
   width: min(clamp(360px, 32%, 520px), 100% - 28px);
@@ -17,15 +16,12 @@
   overflow: auto;
   overscroll-behavior: contain;
   box-sizing: border-box;
-  background: var(--terminal-bg);
-  padding: 8px 14px 14px;
-  border-radius: 14px;
-  z-index: 3;
-}
-.inline-answer-terminal.is-open {
   background: var(--panel-2);
   box-shadow: var(--shadow-1);
   outline: 1px solid var(--rule);
+  padding: 8px 14px 14px;
+  border-radius: 14px;
+  z-index: 3;
 }
 .spark-pane-controls .answer-toggle {
   pointer-events: auto;
@@ -72,9 +68,8 @@
   border-radius: 7px;
 }
 .inline-answer :where(header) button { display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
-.inline-answer :where(header) button[aria-label="Dismiss answer"] { padding: 7px; color: var(--ink); }
+.inline-answer :where(header) button[aria-label] { padding: 7px; color: var(--ink); }
 .inline-answer :where(header) button:hover { background: var(--hover); color: var(--ink); }
 /* The terminal's floating box is the card's face there. */
 .inline-answer-terminal:has(.chat-visual) { padding: 0; }
-.inline-answer-terminal .chat-visual { --visual-face: var(--terminal-bg); border-radius: 14px; }
-.inline-answer-terminal.is-open .chat-visual { --visual-face: var(--panel-2); border-color: transparent; }
+.inline-answer-terminal .chat-visual { --visual-face: var(--panel-2); border-color: transparent; border-radius: 14px; }

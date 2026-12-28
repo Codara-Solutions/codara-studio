@@ -424,7 +424,7 @@ test("the chat's pane menu opens on screen above its button and its items work",
     await page.keyboard.press("Enter");
     const add = page.getByRole("menu", { name: "Add terminal pane" });
     await expect(add).toBeVisible();
-    await expect(add.getByRole("menuitem", { name: "Agent" })).toBeFocused();
+    await expect(add.getByRole("menuitem", { name: "Terminal" })).toBeFocused();
     await shot(page, "menu-add-pane");
     expect(await add.evaluate((node) => {
       const box = node.getBoundingClientRect();

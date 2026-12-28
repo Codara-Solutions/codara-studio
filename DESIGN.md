@@ -41,9 +41,9 @@ The tab strip + opens workspace views as tabs. A terminal's + splits that
 pane to the right. Move a view by dragging its menu entry, tab or pane grip
 onto Catch-up. Remember only explicit drops per workspace. Closing the
 docked view restores Catch-up. Keep the header free of a second picker.
-Keep Add pane short. New shell and Agent precede the workspace shortcuts.
-Agent opens the installed agents in a compact grid with the same marks
-and Chat or Terminal preference as Home and New session. Keep command strings
+Keep Add pane to one screen: Terminal, Browser and Catch-up, then the
+installed agents in a compact grid with the same marks and Chat or Terminal
+preference as Home and New session. Every choice splits the pane to the right. Keep command strings
 out of the menu and keep the selected destination through the choice.
 Board uses layout A (2026-12-20), inspired by Tern Kanban and Studio's
 workspace groups. Keep Needs you, Ready, Working and Done in that order.
@@ -202,6 +202,11 @@ All nine palettes share the layout of soft charcoal Graphite. The two
 sidebars and tabs share one row with the desktop controls. System meters,
 Keep Awake and account usage sit in the status bar and open upward.
 A change in tone sets off the terminal.
+
+The open tab is joined to its content: it takes the surface it opens onto
+(`--terminal-bg` for a terminal, `--bg` for the rest) and runs into it with
+curved feet. The other tabs are text only (chosen 2026-12-28 over flush,
+pill and underline tabs).
 
 The tab row doubles as the window title bar. Keep the system window title
 for desktop switchers. Linux and Windows share the inline controls at the

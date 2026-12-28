@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import WorkspaceMenuItems from "./WorkspaceMenuItems";
+import WorkspaceMenuItems, { WorkspaceMenuContext } from "./WorkspaceMenuItems";
 import { isRewinding, subscribeRewindStatus } from "../components/Terminal/codexRewindStatus";
 import { isRemotePath } from "@shared/remote";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
@@ -49,7 +49,7 @@ import type {
   TerminalSplit,
   TerminalTab,
 } from "./types";
-import { BackIcon, CloseIcon, DragHandleIcon, LockIcon, PlusIcon, SplitDownIcon, SplitRightIcon, ZoomPaneIcon } from "../components/icons";
+import { BackIcon, CloseIcon, DragHandleIcon, GlobeIcon, LockIcon, PlusIcon, SplitDownIcon, SplitRightIcon, ZoomPaneIcon } from "../components/icons";
 import { workerModelLabel } from "../components/runs/run-format";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import SessionAgentMark from "../components/session-search/SessionAgentMark";
@@ -2911,88 +2911,57 @@ const AddPaneMenu = React.forwardRef<
     paneCwd?: string;
   }
 >(function AddPaneMenu({ onPick, close, position, paneCwd, source }, ref) {
-  const [choosing, setChoosing] = useState(false);
-  const agentFocused = useRef(false);
-  const back = useRef<HTMLButtonElement>(null);
-  const grid = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (!choosing) return;
-    agentFocused.current = false;
-    (grid.current?.querySelector<HTMLButtonElement>("button:enabled") ?? back.current)?.focus();
-  }, [choosing]);
-  // Disabled while the launch places are read, at first and again when they
-  // change. A disabled button takes no focus, and drops the one it had. Passed
-  // as a new ref each time, so React calls it whenever the rows change.
-  const focusAgent = (button: HTMLButtonElement | null) => {
-    if (!button || button.disabled || (agentFocused.current && document.activeElement !== document.body)) return;
-    agentFocused.current = true;
+  const tools = React.useContext(WorkspaceMenuContext);
+  const shell = useRef<HTMLButtonElement | null>(null);
+  // Reading the launch places swaps the row, and a disabled one takes no focus.
+  const focusShell = useCallback((button: HTMLButtonElement | null) => {
+    if (!button || button.disabled || (shell.current && document.activeElement !== document.body)) return;
+    shell.current = button;
     button.focus();
-  };
+  }, []);
 
-  const launchRows = (pick?: () => void, detail?: string, disabled = true) => <>
-    <button type="button" className="spark-menu-item" role="menuitem" disabled={disabled}
+  const rows = (pick?: () => void, detail?: string, disabled = true) => <>
+    <button key={String(disabled)} ref={focusShell} type="button" className="spark-menu-item" role="menuitem" disabled={disabled}
       title={detail} onClick={pick}>
       <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor"
         strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
         <path d="m2 3 5 5-5 5m6 0h6" />
       </svg>
-      <span>New shell</span>
+      <span>Terminal</span>
     </button>
-    <button type="button" ref={(button) => focusAgent(button)} disabled={!pick} className="spark-menu-item" role="menuitem"
-      onKeyDown={event => { if (event.key === "ArrowRight") setChoosing(true); }}
-      onClick={() => setChoosing(true)}>
-      <svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor"
-        strokeWidth="1.5" strokeLinecap="round" aria-hidden>
-        <rect x="2" y="5" width="14" height="10" rx="3" /><path d="M9 2v3M6.5 9v2M11.5 9v2" />
-      </svg>
-      <span>Agent</span><span aria-hidden style={{ marginLeft: "auto" }}>›</span>
-    </button>
+    {tools && <button type="button" className="spark-menu-item" role="menuitem"
+      onClick={() => { close(); tools.browse(source); }}>
+      <GlobeIcon size={15} />
+      <span>Browser</span>
+    </button>}
+    <WorkspaceMenuItems source={source} close={close} />
   </>;
-  const pending = choosing ? null : launchRows();
+  const pending = rows();
   return (
     <div
       ref={ref}
       role="menu"
       onKeyDown={event => {
-        if (event.key === "Escape" && choosing && !(event.target instanceof HTMLInputElement)) {
-          event.stopPropagation();
-          setChoosing(false);
-        }
+        const from = event.target as HTMLElement;
+        if (from.getAttribute("role") !== "menuitem" || !event.key.startsWith("Arrow")) return;
+        event.preventDefault();
+        const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:enabled'));
+        const step = from.closest(".pane-agent-grid") && /Up|Down/.test(event.key) ? 3 : 1;
+        const at = items.indexOf(from as HTMLButtonElement) + (/Down|Right/.test(event.key) ? step : -step);
+        items[Math.max(0, Math.min(items.length - 1, at))]?.focus();
       }}
       aria-label="Add terminal pane"
-      className="spark-menu tab-strip-menu"
-      style={{
-        position: "fixed",
-        top: position.top,
-        left: position.left,
-        zIndex: 50,
-        minWidth: choosing ? "min(304px, 100vw - 16px)" : 198,
-        maxHeight: "calc(100vh - 16px)",
-        overflowY: "auto",
-      }}
+      className="spark-menu tab-strip-menu pane-add-menu"
+      style={{ position: "fixed", top: position.top, left: position.left, zIndex: 50 }}
     >
       <React.Suspense fallback={pending}>
         <WhereLaunch pending={pending} key={paneCwd} paneCwd={paneCwd} onPick={onPick}>
           {({ available, loadingAgents, unread, remote, disabled, detail, pick }) => {
             const agents = SESSION_LAUNCHERS.filter(([id]) => available.includes(id));
-            if (!choosing) return launchRows(() => pick(), detail("shell"), disabled);
-            return <div className="pane-agent-picker">
-              <div className="pane-agent-heading">
-                <button ref={back} type="button" className="spark-menu-item" role="menuitem"
-                  aria-label="Back to Add pane" onClick={() => setChoosing(false)}>
-                  <span aria-hidden>‹</span> Agent
-                </button>
-                {!remote && <LaunchViewSwitch />}
-              </div>
-              <div ref={grid} className="pane-agent-grid" onKeyDown={event => {
-                const delta = { ArrowRight: 1, ArrowLeft: -1, ArrowUp: -3, ArrowDown: 3 }[event.key];
-                if (!delta) return;
-                event.preventDefault();
-                const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button"));
-                const next = buttons.indexOf(event.target as HTMLButtonElement) + delta;
-                if (next < 0) back.current?.focus();
-                else buttons[next]?.focus();
-              }}>
+            return <>
+              {rows(() => pick(), detail("shell"), disabled)}
+              <hr />
+              <div className="pane-agent-grid">
                 {agents.map(([id, command]) => (
                   <button type="button" role="menuitem" key={id} className="spark-menu-item" disabled={disabled}
                     title={detail(id)} onClick={() => pick(command)}>
@@ -3001,12 +2970,12 @@ const AddPaneMenu = React.forwardRef<
                   </button>
                 ))}
               </div>
-              {!agents.length && <div role="status">{loadingAgents ? "Loading agents…" : unread ? "Couldn’t check agents on this machine." : "No agents available here."}</div>}
-            </div>;
+              {!agents.length && <div className="pane-agent-note" role="status">{loadingAgents ? "Loading agents…" : unread ? "Couldn’t check agents on this machine." : "No agents available here."}</div>}
+              {!remote && agents.length > 0 && <LaunchViewSwitch />}
+            </>;
           }}
         </WhereLaunch>
       </React.Suspense>
-      {!choosing && <WorkspaceMenuItems source={source} close={close} />}
     </div>
   );
 });

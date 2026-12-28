@@ -114,7 +114,6 @@ test("claude conversation resumes after relaunch", async () => {
     await openTerminalsTab(page);
 
     await page.getByTitle("Add pane…").first().click();
-    await page.getByRole("menuitem", { name: "Agent", exact: true }).click();
     await page.getByRole("menuitem", { name: "Claude Code", exact: true }).click();
     const inputs = page.locator(".xterm-helper-textarea:visible");
     await expect(inputs).toHaveCount(2, { timeout: 15_000 });

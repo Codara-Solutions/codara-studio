@@ -93,7 +93,7 @@ import {
 import { serversService } from "./servers/service";
 import { defaultShell } from "./shells";
 import { startupRuntime } from "./manual-agent-startup";
-import { loadPreferences, setPreference } from "./preferences-store";
+import { getPreferenceCached, loadPreferences, setPreference } from "./preferences-store";
 import { piSessionModelRefusal } from "@shared/pi-session-account";
 import { loadSettings, loadState, saveState, updateState } from "./storage";
 import { setAllowedRoots } from "./fs-sandbox";
@@ -856,6 +856,7 @@ async function dispatch(
       case "pane.open":
         return await handlePaneOpen(params, id);
       case "agent.present": {
+        if (getPreferenceCached("agentVisuals") === false) return errorResponse(id, ERR_FORBIDDEN, VISUALS_OFF);
         const { presentCard } = await import("./chat-visuals/present");
         const result = await presentCard(params, async () => {
           const win = getTrustedMainWindow();
@@ -3218,6 +3219,8 @@ export function closeAllPaneOverlays(): void {
   paneOpener.closeAll();
 }
 
+const VISUALS_OFF = "The user turned visuals off in Settings. Answer in text.";
+
 // pane.open (the `codara-pane` helper): a terminal over the calling pane or
 // in a new tab beside it. A pane credential always names its own pane; a root
 // caller names one explicitly. See pane-open.ts.
@@ -3226,6 +3229,7 @@ async function handleHtmlVisual(
   params: Record<string, unknown>,
   id: JsonRpcId,
 ): Promise<JsonRpcResponse> {
+  if (getPreferenceCached("agentVisuals") === false) return errorResponse(id, ERR_FORBIDDEN, VISUALS_OFF);
   const { previewHtmlVisual, renderHtmlVisual } = await import("./chat-visuals/html");
   const win = getTrustedMainWindow();
   const paneId = win && !win.webContents.isDestroyed() ? await resolveCallerPaneId(params) : null;

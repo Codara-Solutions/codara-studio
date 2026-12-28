@@ -346,6 +346,7 @@ function normalize(
       typeof src.keepAgentsInYourChrome === "boolean"
         ? src.keepAgentsInYourChrome
         : DEFAULT_PREFERENCES.keepAgentsInYourChrome,
+    agentVisuals: src.agentVisuals !== false,
     chatVisualsNetwork: src.chatVisualsNetwork === "block" ? "block" : "allow",
     usageBarLimits: normalizeUsageBarLimits(src.usageBarLimits),
     homeLayouts: normalizeHomeLayouts(src.homeLayouts),

@@ -1253,6 +1253,10 @@ the Chat in a sandboxed frame with an origin of its own. It has no access to
 Studio, files, cookies or logins, and cannot navigate, open windows, download,
 nest frames or ask for permissions.
 
+- **Where it shows.** In a Chat, in the conversation. Beside a terminal, it opens
+  over the output and stays until you close it; the button with its title in the
+  pane's corner brings it back. Settings, Browser, **Let agents show visuals**
+  turns all of this off, `codara_present` included.
 - **Pages.** At most 512,000 characters of `html`, and 4 MB with images. An image
   named by its absolute path is read into the page when it is in the agent's
   folder or the temporary folder and its bytes are an image. Viewport heights

@@ -51,8 +51,8 @@ for (const [runtime, command] of SESSION_LAUNCHERS) {
 
 // ── A pane's + menu ────────────────────────────────────────────────────────
 const addPane = terminalStack.slice(terminalStack.indexOf("function AddPaneMenu("), terminalStack.indexOf("</WhereLaunch>"));
-assert.match(addPane, /New shell/);
-assert.match(addPane, /<span>Agent<\/span>/);
+assert.match(addPane, /<span>Terminal<\/span>/);
+assert.match(addPane, /<span>Browser<\/span>/);
 assert.match(addPane, /SESSION_LAUNCHERS\.filter/);
 assert.match(addPane, /<LaunchViewSwitch/);
 assert.doesNotMatch(addPane, /_LAUNCH_COMMAND|--yolo|--dangerously/);

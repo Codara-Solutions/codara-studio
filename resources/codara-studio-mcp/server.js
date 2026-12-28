@@ -2528,7 +2528,19 @@ function offersProjectContext() {
 }
 
 function projectTools() {
-  return offersProjectContext() ? [...TOOLS, annotated(PROJECT_CONTEXT_TOOL)] : TOOLS;
+  const tools = visualsOff() ? TOOLS.filter((tool) => !VISUAL_TOOL_NAMES.has(tool.name)) : TOOLS;
+  return offersProjectContext() ? [...tools, annotated(PROJECT_CONTEXT_TOOL)] : tools;
+}
+
+const VISUAL_TOOL_NAMES = new Set(["codara_present", "codara_html_preview", "codara_html_render"]);
+
+// Studio refuses the calls too; leaving the tools out saves their tokens.
+function visualsOff() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(resolveSparkHome(), "spark-preferences.json"), "utf8")).agentVisuals === false;
+  } catch {
+    return false;
+  }
 }
 
 async function listedTools() {
@@ -2576,7 +2588,7 @@ function buildInstructions() {
     );
   }
   if (listed.has("codara_html_render")) {
-    parts.push("To show a chart, diagram or mockup in the conversation: codara_html_preview, then codara_html_render.");
+    parts.push("Show, not only tell: when options, a design, a flow or numbers are easier to see than read, draw them unasked: codara_html_preview, then codara_html_render. It opens beside your reply. Plain answers stay text.");
   }
   if (listed.has("codara_home_widget")) parts.push("Asked for a widget? codara_home_widget.");
   if (listed.has("codara_session_start")) {

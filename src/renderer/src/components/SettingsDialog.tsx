@@ -1393,7 +1393,12 @@ function BrowserSettings() {
       ) : null}
 
       {hydrated ? (
-        <SettingsSection title="Visuals in Chat">
+        <SettingsSection title="Visuals from agents">
+          <ToggleRow
+            title="Let agents show visuals"
+            desc="Agents can open a chart, comparison or mockup beside their answer. Close it any time. Sessions already open keep the tools, but cannot use them."
+            {...bindToggle("agentVisuals", preferences, setPreference)}
+          />
           <ToggleRow
             title="Let visuals load from the internet"
             desc="Pages and MCP Apps that agents show in Chat may load scripts, images and data from public addresses. They never reach this computer, your network or your logins. Applies to open visuals right away."

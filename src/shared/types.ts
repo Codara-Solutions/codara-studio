@@ -1438,6 +1438,9 @@ export interface AppPreferences {
   // use the user's own Chrome through the Codara extension
   // (src/main/separate-browser-tools.ts). Applies to new sessions.
   keepAgentsInYourChrome?: boolean;
+  // Whether agents may show pages, charts and cards beside their answers. On by
+  // default. Off, their tools are not listed to new sessions and refuse a call.
+  agentVisuals?: boolean;
   // Whether visuals an agent shows in Chat (HTML pages and MCP Apps) may load
   // from public internet addresses. "allow" by default. This computer and its
   // networks stay out of reach either way (src/main/chat-visuals/html-network.ts).
@@ -1734,6 +1737,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   keepAwakeScreenOn: false,
   keepAwakeLidClosed: false,
   keepAgentsInYourChrome: true,
+  agentVisuals: true,
   chatVisualsNetwork: "allow",
   usageBarLimits: "both",
   homeLayouts: {},

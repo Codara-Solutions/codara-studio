@@ -68,6 +68,7 @@ export const PREFERENCE_TOGGLES = {
   agentHibernationSoonerWhenLow: defaultOn("agentHibernationSoonerWhenLow"),
   machinesEnabled: defaultOn("machinesEnabled"),
   keepAgentsInYourChrome: defaultOn("keepAgentsInYourChrome"),
+  agentVisuals: defaultOn("agentVisuals"),
   chatVisualsNetwork: {
     read: (preferences) => preferences.chatVisualsNetwork !== "block",
     write: (_preferences, next) => ["chatVisualsNetwork", next ? "allow" : "block"],

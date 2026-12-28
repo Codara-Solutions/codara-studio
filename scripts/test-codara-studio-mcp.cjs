@@ -329,6 +329,14 @@ function sortedEqual(actual, expected, label) {
     // the whiteboard and board, which can only fail there, are not listed.
     const studio = await listTools(undefined, {}, { protocolVersion: "2025-06-18" });
     assert.strictEqual(studio.serverName, "codara-studio", "serverInfo.name must be codara-studio");
+    const preferences = path.join(HOME, "spark-preferences.json");
+    fs.writeFileSync(preferences, JSON.stringify({ agentVisuals: false }));
+    const plain = await listTools(undefined, {}, { protocolVersion: "2025-06-18" });
+    fs.rmSync(preferences);
+    const visualTools = ["codara_present", "codara_html_preview", "codara_html_render"];
+    assert.deepEqual(studio.tools.filter((name) => !plain.tools.includes(name)).sort(), [...visualTools].sort(),
+      "visuals turned off in Settings are not offered");
+    assert.doesNotMatch(plain.init.instructions, /codara_html/);
     const projectTool = "codara_project_context";
     assert.ok(!studio.tools.includes(projectTool));
     fs.writeFileSync(path.join(HOME, "projects.json"), JSON.stringify({ version: 1, projects: [] }));

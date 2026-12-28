@@ -125,7 +125,7 @@ test("Workspace views retain tasks and notebook outputs between visits", async (
     await page.evaluate(() => {
       const observer = new MutationObserver(() => {
         const menu = document.querySelector('[aria-label="Add terminal pane"]');
-        if (menu && (!menu.textContent?.includes("New shell") || !menu.textContent.includes("Agent")
+        if (menu && (!menu.textContent?.includes("Terminal") || !menu.textContent.includes("Browser")
           || menu.textContent.includes("Checking machines"))) document.body.dataset.partialMenu = "true";
       });
       observer.observe(document.body, { childList: true, subtree: true });
@@ -135,32 +135,32 @@ test("Workspace views retain tasks and notebook outputs between visits", async (
     });
     await addPane.click();
     const paneMenu = page.getByRole("menu", { name: "Add terminal pane" });
-    await expect(paneMenu.getByRole("menuitem", { name: /New shell/ })).toBeVisible();
-    for (const name of ["Board", "Workspace notebook", "Results", "Catch-up"]) {
+    await expect(paneMenu.getByRole("menuitem", { name: "Terminal", exact: true })).toBeFocused();
+    for (const name of ["Browser", "Catch-up", "Claude Code"]) {
       await expect(paneMenu.getByRole("menuitem", { name, exact: true })).toBeVisible();
     }
     if (process.env.VIEWER_BAR_SHOTS) {
       await paneMenu.screenshot({ path: join(process.env.VIEWER_BAR_SHOTS, "pane-plus.png") });
     }
-    await expect(paneMenu.getByRole("menuitem")).toHaveCount(6);
+    await expect(paneMenu.getByRole("menuitem")).toHaveCount(9);
     await expect(paneMenu).not.toContainText(/--yolo|--dangerously/);
-    const agent = paneMenu.getByRole("menuitem", { name: "Agent", exact: true });
-    await expect(agent).toBeEnabled();
     await expect(page.locator("body")).not.toHaveAttribute("data-partial-menu", "true");
-    await agent.click();
-    await expect(paneMenu.getByRole("menuitem", { name: "Claude Code" })).toBeVisible();
     if (process.platform !== "win32") {
       const mode = paneMenu.getByRole("group", { name: "Open session in" });
       await mode.getByRole("button", { name: "Chat" }).click();
       await expect(mode.getByRole("button", { name: "Chat" })).toHaveAttribute("aria-pressed", "true");
     }
-    if (process.env.VIEWER_BAR_SHOTS) {
-      await paneMenu.screenshot({ path: join(process.env.VIEWER_BAR_SHOTS, "pane-agents.png") });
-    }
-    await page.keyboard.press("Escape");
-    await expect(agent).toBeFocused();
-    await paneMenu.getByRole("menuitem", { name: "Board", exact: true }).click();
+    await paneMenu.getByRole("menuitem", { name: "Browser", exact: true }).click();
     await expect(paneMenu).toBeHidden();
+    const chrome = page.locator(".spark-dock-chrome");
+    await expect(chrome.locator(".spark-dock-chrome__label")).toHaveText("Browser");
+    await expect(page.locator(".codara-terminal-session").first()).toBeVisible();
+    await shot("browser-split");
+    await chrome.getByRole("button", { name: /^Close/ }).click();
+    await expect(chrome).toHaveCount(0);
+    await shortcut("Board");
+    await tab("Board").click({ button: "right" });
+    await page.getByText("Open in split", { exact: true }).dispatchEvent("click");
     await expect(addPane).toHaveCount(1);
     await expect(board.getByText("Review changes")).toBeVisible();
     await expect(tab("Board")).toHaveCount(0);
@@ -176,11 +176,10 @@ test("Workspace views retain tasks and notebook outputs between visits", async (
     await shot("board-docked");
     await restore.click();
     await checkSidebar();
-    await addPane.click();
-    await paneMenu.getByRole("menuitem", { name: "Workspace notebook" }).dragTo(panel);
+    await shortcut("Notebook");
+    await tab("Notebook").dragTo(panel);
     await expect(panel.getByLabel("Note 1")).toHaveValue("Weekly review");
     await expect(notebook).toHaveCount(0);
-    await expect(paneMenu).toBeHidden();
     await page.reload();
     await expect(panel.getByLabel("Note 1")).toHaveValue("Weekly review");
     await shortcut("Notebook");
