@@ -43,7 +43,7 @@ onto Catch-up. Remember only explicit drops per workspace. Closing the
 docked view restores Catch-up. Keep the header free of a second picker.
 Keep Add pane short. New shell and Agent precede the workspace shortcuts.
 Agent opens the installed agents in a compact grid with the same marks
-and Chat or Terminal preference as Start a session. Keep command strings
+and Chat or Terminal preference as Home and New session. Keep command strings
 out of the menu and keep the selected destination through the choice.
 Board uses layout A (2026-12-20), inspired by Tern Kanban and Studio's
 workspace groups. Keep Needs you, Ready, Working and Done in that order.
@@ -1229,8 +1229,11 @@ Worktrees, Remove merged worktrees on their own** turns it off (on by default).
 
 The New session dialog uses the Resume surface and typography. Agent buttons sit above a search
 across conversation titles and messages. The scope starts at Workspace, with
-Project and All alongside it. The tab strip's plus menu opens a terminal or
-a browser. Auto opens the automation list directly.
+Project and All alongside it. Auto opens the automation list directly.
+
+The tab strip's plus menu has four groups and no headings: Home, then
+Terminal and Browser, then Board, Notebook, Results and Catch-up, then Usage.
+A thin line separates them; a group's name is for screen readers only.
 
 Chat starts under the tabs. Prompts sit on the right and replies use the open
 page. Keep work and its results with the reply. Put reports and links ahead
@@ -1244,6 +1247,30 @@ progress. Open the list to inspect a task or delegate another one. Terminal
 keeps its floating controls and visible status at the top of the pane.
 The deeper sidebar variant of Dracula keeps the blue-purple center. Use the
 workspace accent for selections and reserve status colors for information.
+
+## Home (2026-12)
+
+What a workspace shows with no tab open, and a tab of its own from the plus
+menu. One question, one message box, widgets below.
+
+- The title names the workspace. The message box is the Chat composer itself,
+  so what works in a chat works here. One quiet row under it: checkout and
+  branch on the left, permission mode on the right.
+- One static glow in the workspace accent, brightest just under the message
+  box, drawn once as dots. Nothing on the page moves by itself. Words over the
+  glow get a translucent ground of their own.
+- A card has an icon and a title at the top left, one short fact at the top
+  right, one large number, then the picture.
+- Pictures are ordered dither from `home/dither.tsx`: a solid top line, then
+  dots that thin out toward the baseline. An activity cell shows its level by
+  how many dots are lit. New pictures use the same helper and theme tokens.
+- Limits show what was recorded and stop at NOW. No forecast, no "lasts until",
+  no sum across accounts, and only limits the account reports. The next reset
+  time is a fact and may be shown.
+- Handles, sizes and remove buttons exist only while editing. Every move works
+  with the arrow keys too.
+- A widget that fails says so in its own card. Widgets read only while the page
+  is visible, and one that needs a place or a service asks for it first.
 
 ## Session picker (2026-11)
 

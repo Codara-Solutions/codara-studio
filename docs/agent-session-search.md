@@ -9,11 +9,17 @@ it stopped. For Antigravity it searches the title and preview only. The code is 
 
 ## Starting a session
 
-Choose **New session** in the tab strip or press Mod+Alt+N. An empty
-workspace already shows this launcher. Pick **Chat** or **Terminal**, then
-an agent or one of the workspace's three most recent sessions. Left and
-Right select the view. Up and Down move through agents and recent sessions.
-Enter opens the selection.
+Choose **New session** in the tab strip or press Mod+Alt+N. Pick **Chat**
+or **Terminal**, then an agent or one of the workspace's three most recent
+sessions. Left and Right select the view. Up and Down move through agents
+and recent sessions. Enter opens the selection.
+
+On the [home page](./getting-started.md#the-home-page) the same key goes to the
+message box. There the arrow keys move between the agents, and Left and Right
+change the view while **Chat** or **Terminal** has the focus. **Past sessions**
+or `/` opens a list of sessions of the workspace, its project or everywhere:
+Enter opens one the way it was last used, and Right reaches its **Chat** and
+**Terminal** buttons.
 Focus the search field or press `/` here to browse older sessions. **Workspace**
 starts with this folder. Switch to **Project** or **All** to widen the search
 without losing what you typed. Escape clears the text, then returns to the
@@ -50,7 +56,7 @@ changed stay as they are. It is there for agents that can rewind.
 In the terminal of a Claude Code, Codex or Pi session, the subagents button
 shows running tasks and recent results. **Open** goes to the child's tab.
 
-**MCP & skills** in New session shows the tools available to each CLI.
+**MCP & skills** in New session and on the home page shows the tools available to each CLI.
 Add a server to a CLI to make it available in new sessions. Pi loads
 these tools when launched by Studio. Changes to Antigravity's MCP
 settings apply to all its sessions, including those outside Studio.
@@ -111,7 +117,8 @@ stay uninstalled. Package-manager installations may require a manual upgrade.
 
 ## Finding a session on an SSH host
 
-In a connected SSH workspace, choose **New session** and **Browse sessions**.
+In a connected SSH workspace, choose **New session** and **Browse sessions**,
+or **Past sessions** on the home page.
 Select one or more agent icons to filter the list. Search and preview run
 on the host with Python 3 and cover only this workspace's folder. Studio
 saves no guest search or transcript on this computer.
@@ -127,8 +134,8 @@ automatically. Project files, backups and other copies stay on the host.
 
 ## Finding a session on this computer
 
-Use the search field in **New session** or on the empty workspace. To go
-straight to search, choose **Resume a session** or press Mod+Shift+H.
+Use the search field in **New session**, or **Past sessions** on the home
+page. To go straight to search, choose **Resume a session** or press Mod+Shift+H.
 The empty search box lists the most recent sessions.
 Type to search. Each row shows the session's title
 (the name you or the agent gave it, else its first prompt), the best

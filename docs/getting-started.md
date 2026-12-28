@@ -61,7 +61,7 @@ install over it.
 
 **Install** shows the exact command and where it comes from. Nothing runs
 until you choose **Install now**. The same row appears in Settings > Accounts
-and in New session:
+on the home page and in New session:
 
 | Tool | Installer |
 |---|---|
@@ -88,17 +88,43 @@ supplies a session extension for the MCP servers you choose in **MCP & skills**.
 
 ## Your first session
 
-1. Open a workspace and choose **New session**. Pick **Chat** or
-   **Terminal**, then choose Claude Code, Codex, Grok, Pi or Antigravity.
-   Use **Open shell** if you prefer to type the command yourself.
+1. Open a workspace. With no tab open it shows the [home page](#the-home-page):
+   type what you want built, choose an agent and press Enter. To start
+   without a message, pick **Chat** or **Terminal** and choose Claude Code,
+   Codex, Grok, Pi or Antigravity. **Open shell** gives you a plain terminal.
 2. In Chat, use Shift+Enter for another line. Type `/` for commands, `@`
    for files, and use **Delegate** to give a task to another agent. Hover
    over the pane and use the button beside the drag handle to move the
    session between Chat and Terminal.
 3. Use Terminal to sign in or to use a screen only the CLI has. Remote
    workspaces open in Terminal.
-4. Search in **New session** or open **Resume a session** to find earlier work.
+4. Choose **Past sessions** on the home page, or **Resume a session** in the
+   rail, to find earlier work.
    [Session search](./agent-session-search.md) explains what each CLI saves.
+
+### The home page
+
+A workspace with no tab open shows it. **Home** in the tab strip's **+** menu
+or Mod+Shift+O opens it as a tab beside your work, one per workspace. What
+you start there takes the tab's place.
+
+- The message box takes images, `@` files and `/` commands, and remembers the
+  last agent, model and effort. Models and commands of an agent appear once it
+  has run in Chat.
+- **Past sessions** (or `/`) lists what you did before. Enter opens a session
+  the way you last used it; each row also has **Chat** and **Terminal**.
+- In an SSH workspace agents open in Terminal, so there is no message box.
+
+Below are widgets: the limits of each connected account with the past week,
+your activity, tokens and cost, the weather, and whether Claude, OpenAI and
+GitHub are up. **Edit widgets** adds, removes, resizes and moves them. Drag a
+widget by its header, or focus the header and use the arrow keys. **Reset**
+brings the first set back.
+
+The weather asks open-meteo.com for the city you typed, and nothing before you
+choose one. Studio never looks up where you are. The status widget reads the
+public status pages of the services you keep selected. Both are read while the
+page is visible.
 
 ### Catch up on a session
 

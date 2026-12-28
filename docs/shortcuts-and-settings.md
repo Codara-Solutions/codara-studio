@@ -48,6 +48,7 @@ never trigger Codara's shortcuts.
 | Forward to the next workspace | Cmd+Option+Right on macOS, Alt+] on Windows and Linux | `workspace.forward` |
 | Open Automations | Mod+Shift+A | `automations.open` |
 | Open Usage | Mod+Shift+U | `usage.open` |
+| Open Home | Mod+Shift+O | `home.open` |
 | Review changes | (unbound) | `review.open` |
 | Focus chat composer | Mod+L | `composer.focus` |
 | Search in files | Mod+Shift+F | `search.open` |
@@ -266,8 +267,7 @@ one, Shift+Enter edits it.
 "New ... agent pane" starts a fresh session right away. "Open ... agent
 sessions" shows that agent's past sessions first, as its row in a pane's + menu does,
 and Enter there starts a fresh one. To find an earlier session, press `/` in
-**New session** or search from an empty workspace. Mod+Shift+H opens history
-directly. The rail's **Resume a session** button starts in the current
+**New session** or on the home page. Mod+Shift+H opens history directly. The rail's **Resume a session** button starts in the current
 workspace. The jump palette also offers **Search agent sessions** (see
 [Agent session search](agent-session-search.md)). The agent pane actions below
 have no default chord. Settings lists them in the Agent group.
