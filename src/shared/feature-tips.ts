@@ -1,465 +1,128 @@
-// Feature tips: which Codara features this person has used, kept on this
-// computer only (feature-tips.json in the Codara home, never uploaded), and
-// at most one gentle tip at a time about a useful feature they have not
-// tried. A tip can start a short tour that points at the real control.
+// Feature tips: a few short pointers, each offered at the moment it helps and
+// never twice. What was used and shown is kept on this computer only
+// (feature-tips.json in the Codara home, never uploaded).
 //
-// The catalog is the one place a feature is described. Each entry has a
-// stable id (persisted: never rename one), the signals that mean "used",
-// and optionally the tip. Signals are read from the live window by
-// src/renderer/src/components/feature-tips/, so most features need no code
-// of their own: a click on a control, a keyboard command, a dialog that is
-// open, a window event or a preference that is on. Any element carrying
-// data-feature-tip="<id>" is both a click signal and a tip target, which is
-// how a new control joins without touching this file again. Code that has
-// no such control calls recordFeatureUse(id) or dispatches
-// FEATURE_USED_EVENT with { id }.
+// The catalog is the one place a tip is described. `when` names the moment
+// (tip-moments.ts in the renderer works it out from what the app already
+// knows) and `target` the real control the card points at. A click on
+// [data-feature-tip="<id>"], a listed command or recordFeatureUse(id) means
+// the feature is known, and its tip never comes.
 
-import { COMMAND_RAN_EVENT, FEATURE_TIP_ATTRIBUTE, FEATURE_USED_EVENT } from "./feature-tip-events";
-import type { AppPreferences } from "./types";
+import { FEATURE_TIP_ATTRIBUTE } from "./feature-tip-events";
 
 export type FeatureTipPlacement = "top" | "bottom" | "left" | "right";
 
-export interface FeatureTourStep {
-  /** CSS selector of the real control this step points at. */
-  target: string;
-  title: string;
-  /** May name a shortcut as {shortcut:<command id>}. */
-  body: string;
-  placement?: FeatureTipPlacement;
-}
-
-type BooleanPreferenceKey = {
-  [K in keyof AppPreferences]-?: NonNullable<AppPreferences[K]> extends boolean ? K : never;
-}[keyof AppPreferences];
-
-export interface FeatureSignals {
-  /** A click on, or inside, an element matching one of these selectors. */
-  clicks?: readonly string[];
-  /** A command of the keyboard registry (shortcuts/commands.ts) ran. */
-  commands?: readonly string[];
-  /** The feature's own surface is on screen: its dialog or page. */
-  visible?: readonly string[];
-  /** A window CustomEvent the app dispatches when the feature is used. */
-  events?: readonly string[];
-  /** A preference that is only on when the person turned the feature on. */
-  preferences?: readonly BooleanPreferenceKey[];
-}
+export type TipMoment =
+  | "waiting" // an agent waits for an answer in a tab that is not in front
+  | "together" // two agents work in the same project folder
+  | "finished" // an agent finished in a tab that is not in front
+  | "working" // an agent is working
+  | "many-tabs"
+  | "many-worktrees"
+  | "any"; // whenever its control is on screen
 
 export interface FeatureTip {
+  /** Persisted: never rename or reuse one. */
+  id: string;
   title: string;
   /** May name a shortcut as {shortcut:<command id>}. */
   body: string;
-  /**
-   * The tip is offered only while this selector is on screen. A tip with a
-   * tour also needs its first step's target on screen, so it never offers a
-   * tour of a control that is not there.
-   */
-  when?: string;
-  /** How many elements matching `when` must be on screen (default 1). */
-  whenAtLeast?: number;
-  /** "Show me": a short tour over the real controls. */
-  tour?: readonly FeatureTourStep[];
+  when: TipMoment;
+  /** The control the card points at; the tip waits until it is on screen. */
+  target?: string;
+  placement?: FeatureTipPlacement;
+  /** Keyboard commands that count as using the feature. */
+  commands?: readonly string[];
   /** For a feature without a control on screen: a button that opens it. */
-  open?: { label: string; event: string; detail?: Record<string, string> };
-  /** A new feature: offered before the older ones. */
-  fresh?: boolean;
+  open?: { label: string; event: string };
 }
 
-export interface FeatureCatalogEntry {
-  /** Persisted: never rename. */
-  id: string;
-  name: string;
-  /** What counts as having used the feature, in words. */
-  used: string;
-  signals: FeatureSignals;
-  tip?: FeatureTip;
-  /**
-   * Built on another branch: its control does not exist here yet. The tip
-   * stays dormant until an element with data-feature-tip="<id>" is on
-   * screen; usage arrives from clicks on that element or recordFeatureUse.
-   */
-  awaitsControl?: boolean;
-}
+const control = (id: string): string => `[${FEATURE_TIP_ATTRIBUTE}="${id}"]`;
 
-export { COMMAND_RAN_EVENT, FEATURE_TIP_ATTRIBUTE, FEATURE_USED_EVENT };
-
-export function featureTipTargetSelector(id: string): string {
-  return `[${FEATURE_TIP_ATTRIBUTE}="${id}"]`;
-}
-
-// Order is the offer order within each group (fresh first, then the rest).
-export const FEATURE_CATALOG: readonly FeatureCatalogEntry[] = [
-  // ── New this round: offered before the older features. ──
-  {
-    id: "keep-awake",
-    name: "Keep awake",
-    used: "The keep-awake control in the title bar was opened or its mode changed.",
-    signals: {},
-    tip: {
-      title: "Keep the computer awake while agents work",
-      body: "A long run does not stop halfway because the computer went to sleep.",
-      fresh: true,
-      tour: [
-        {
-          target: featureTipTargetSelector("keep-awake"),
-          title: "Keep awake",
-          body: "Choose While agents work and the computer stays awake until the last agent finishes.",
-          placement: "bottom",
-        },
-      ],
-    },
-  },
-  {
-    id: "jump-palette",
-    name: "Jump palette",
-    used: "The jump palette was opened.",
-    signals: {
-      commands: ["jump.open"],
-      visible: ['[role="dialog"][aria-label="Jump to a workspace, tab or agent"]'],
-    },
-    tip: {
-      title: "Jump anywhere from the keyboard",
-      body: "Press {shortcut:jump.open} and type a few letters of a workspace, tab or agent to go straight there.",
-      fresh: true,
-    },
-  },
+/** In offer order. */
+export const FEATURE_TIPS: readonly FeatureTip[] = [
   {
     id: "agent-board",
-    name: "Agents tab",
-    used: "The Agents tab in the workspace rail was opened.",
-    signals: {},
-    tip: {
-      title: "See every agent at a glance",
-      body: "The Agents tab lists the agents that are working, waiting for you or done, in every workspace.",
-      fresh: true,
-      tour: [
-        {
-          target: featureTipTargetSelector("agent-board"),
-          title: "The Agents tab",
-          body: "Open it to see each agent's state and jump to the one that needs you.",
-          placement: "right",
-        },
-      ],
-    },
-  },
-  {
-    id: "worktree-cleanup",
-    name: "Clean up worktrees",
-    used: "Clean up worktrees was opened or used.",
-    signals: {
-      commands: ["worktrees.cleanup"],
-      events: ["spark:open-worktree-cleanup"],
-      visible: [".wtc-dialog"],
-    },
-    tip: {
-      title: "Clean up worktrees",
-      body: "See every worktree, how much space it takes and whether it is merged, and remove the ones you are done with.",
-      fresh: true,
-      // Only someone with a few worktrees in the rail has anything to clean.
-      when: "[data-copy-branch]",
-      whenAtLeast: 2,
-      open: { label: "Clean up worktrees", event: "spark:open-worktree-cleanup" },
-    },
-  },
-
-  // ── Features that ship today. ──
-  {
-    id: "split-panes",
-    name: "Split terminal panes",
-    used: "A terminal pane was split, from the pane toolbar or a shortcut.",
-    signals: {
-      clicks: ['button[title^="Split right"]', 'button[title^="Split down"]'],
-      commands: ["terminal.splitRight", "terminal.splitDown", "terminal.newBalancedPane"],
-    },
-    tip: {
-      title: "Run things side by side",
-      body: "Split a terminal to keep a dev server, tests and an agent in one tab. Shortcut: {shortcut:terminal.splitRight}.",
-      tour: [
-        {
-          target: 'button[title^="Split right"]',
-          title: "Split a pane",
-          body: "Hover a pane to show its toolbar. These buttons split it right or down, and the new pane opens in the same folder.",
-          placement: "bottom",
-        },
-      ],
-    },
-  },
-  {
-    id: "notification-center",
-    name: "Notification center",
-    used: "The notification center was opened.",
-    signals: {
-      clicks: ["button.nc-bell"],
-      visible: [".nc-panel"],
-    },
-    tip: {
-      title: "Catch up on what agents did",
-      body: "The bell keeps every agent alert, finished run and question for you, by day or by workspace.",
-      tour: [
-        {
-          target: "button.nc-bell",
-          title: "Your notifications",
-          body: "Open the bell to answer questions, jump to a finished run or turn on Do Not Disturb.",
-          placement: "bottom",
-        },
-      ],
-    },
-  },
-  {
-    id: "catch-up-panel",
-    name: "Catch-up panel",
-    used: "The Catch-up thread, or a question waiting in it, was pressed.",
-    signals: {
-      clicks: [".catch-up__thread", ".catch-up__moves"],
-    },
-    tip: {
-      title: "See what your agent answered while you were away",
-      body: "Catch-up, under the file tree, follows the tab you are in: your prompts, one short answer to each, and what the agent still waits on you for.",
-      tour: [
-        {
-          target: '[data-testid="catch-up-panel"]',
-          title: "Catch-up",
-          body: "It only reads: nothing to dismiss. Press a line to see it in the terminal. Fold it from its header, drag the line above it to resize it, or drag its header to move it.",
-          placement: "top",
-        },
-      ],
-    },
-  },
-  {
-    id: "usage-panel",
-    name: "Usage and limits",
-    used: "The usage panel or the Usage page was opened.",
-    signals: {
-      clicks: ["[data-usage-meter]"],
-      commands: ["usage.open"],
-      visible: ["[data-usage-page]"],
-    },
-    tip: {
-      title: "See how much of your plan is left",
-      body: "Usage shows each agent's limits and when they reset, so a long run does not stop by surprise.",
-      tour: [
-        {
-          target: ".usage-meters",
-          title: "Usage",
-          body: "Each mark is a plan with how much of its limits is used. Click it for when they reset, or open the Usage page with {shortcut:usage.open}.",
-          placement: "bottom",
-        },
-      ],
-    },
-  },
-  {
-    id: "capability-center",
-    name: "Capability Center",
-    used: "The Capability Center was opened.",
-    signals: {
-      commands: ["capabilities.open"],
-      events: ["spark:open-capabilities"],
-      visible: ['[role="dialog"][aria-label="Capability Center"]'],
-    },
-    tip: {
-      title: "Give your agents more tools",
-      body: "Use the Capability Center to set up MCP servers and skills for your agents.",
-      open: { event: "spark:open-capabilities", label: "Open Capability Center" },
-    },
+    title: "An agent is waiting for you",
+    body: "Agents lists every agent in all your projects. Press the one that needs you to go straight to it.",
+    when: "waiting",
+    target: control("agent-board"),
+    placement: "right",
   },
   {
     id: "isolated-worktree",
-    name: "Isolated worktrees",
-    used: "The isolated worktree dialog was opened.",
-    signals: {
-      visible: [".create-copy-scrim"],
-    },
-    tip: {
-      title: "Try an idea without touching your branch",
-      body: "An isolated worktree is a copy of the project on its own branch. Agents work there while your folder stays as it is.",
-      when: '[title^="On branch "]',
-      tour: [
-        {
-          // The actions of a workspace on a git branch: a plain folder has no
-          // branch to copy.
-          target: '[data-workspace-id]:has([title^="On branch "]) button[title="Workspace actions"]',
-          title: "Create an isolated worktree",
-          body: "Open a workspace's actions and choose Create isolated worktree. It shows up under the workspace.",
-          placement: "right",
-        },
-      ],
-    },
+    title: "Two agents, one folder",
+    body: "They can overwrite each other's work. To give one its own copy, open the ⋯ menu of the project on the left and choose Create isolated worktree.",
+    when: "together",
+    target: '[data-workspace-id][data-active="true"]',
+    placement: "right",
   },
   {
-    id: "run-switcher",
-    name: "Session switcher",
-    used: "The session switcher was opened.",
-    signals: {
-      commands: ["runSwitcher.open"],
-      visible: ['[role="dialog"][aria-label="Resume a session"]'],
-    },
-    tip: {
-      title: "Switch agent sessions",
-      body: "Press {shortcut:runSwitcher.open} to search sessions across workspaces.",
-    },
+    id: "catch-up-panel",
+    title: "An agent finished while you were elsewhere",
+    body: "Open its tab, then read Catch-up. It shows what got done, what is next and anything it still needs from you.",
+    when: "finished",
+    target: '[data-testid="catch-up-panel"]',
+    placement: "top",
   },
   {
-    id: "quick-open",
-    name: "Quick Open",
-    used: "A file was searched for by name.",
-    signals: {
-      commands: ["tab.newEditor"],
-      visible: ['[role="dialog"][aria-label="Open file"]'],
-    },
-    tip: {
-      title: "Open any file by name",
-      body: "Press {shortcut:tab.newEditor} and type part of a file name to open it in the editor.",
-    },
+    id: "worktree-cleanup",
+    title: "Tidy up old copies",
+    body: "You have several worktrees. See which ones are merged and how much space they take, then remove what you no longer need.",
+    when: "many-worktrees",
+    commands: ["worktrees.cleanup"],
+    open: { label: "Clean up worktrees", event: "spark:open-worktree-cleanup" },
   },
   {
-    id: "search-files",
-    name: "Search in files",
-    used: "The project-wide search was opened.",
-    signals: {
-      commands: ["search.open"],
-      events: ["spark:open-search"],
-      visible: ['[role="dialog"][aria-label="Search in files"]'],
-    },
-    tip: {
-      title: "Search the whole project",
-      body: "Press {shortcut:search.open} to search every file in the workspace, with regex and whole word options.",
-    },
+    id: "delegate",
+    title: "Hand a side job to another agent",
+    body: "Delegate starts a second agent on a task you write. This one gets the answer when it is done.",
+    when: "working",
+    target: control("delegate"),
+    placement: "top",
   },
   {
-    id: "keyboard-shortcuts",
-    name: "Keyboard shortcuts",
-    used: "The keyboard shortcuts sheet was opened.",
-    signals: {
-      commands: ["shortcuts.open"],
-      visible: ['[role="dialog"][aria-label="Keyboard shortcuts"]'],
-    },
-    tip: {
-      title: "Every shortcut on one page",
-      body: "Press {shortcut:shortcuts.open} to see all keyboard shortcuts. You can change any of them in Settings.",
-    },
+    id: "chat-terminal",
+    title: "Prefer a chat window?",
+    body: "Open this same conversation in Chat. You can switch back to the terminal whenever you like.",
+    when: "any",
+    target: control("chat-terminal"),
+    placement: "bottom",
   },
   {
-    id: "zoom-pane",
-    name: "Zoom a pane",
-    used: "A terminal pane was zoomed.",
-    signals: {
-      clicks: ['button[title^="Zoom pane"]'],
-      commands: ["terminal.toggleZoom"],
-    },
-    tip: {
-      title: "Give one pane the whole tab",
-      body: "Zoom a pane to read it full size, then zoom back to see the others. Shortcut: {shortcut:terminal.toggleZoom}.",
-      // Zoom only means something with another pane beside it.
-      when: 'button[title^="Zoom pane"]',
-      whenAtLeast: 2,
-      tour: [
-        {
-          target: 'button[title^="Zoom pane"]',
-          title: "Zoom a pane",
-          body: "This button zooms the pane. Press it again to bring the other panes back.",
-          placement: "bottom",
-        },
-      ],
-    },
+    id: "jump-palette",
+    title: "Lots of tabs open?",
+    body: "Press {shortcut:jump.open} and type part of a name to go straight to a tab, project or agent.",
+    when: "many-tabs",
+    commands: ["jump.open"],
   },
   {
-    id: "status-chip",
-    name: "Servers and sessions",
-    used: "The status bar's list of servers and sessions was opened.",
-    signals: {
-      clicks: ["button.status-chip"],
-    },
-    tip: {
-      title: "Everything running, in one place",
-      body: "The status bar lists the dev servers, agent sessions, browser tabs and recordings of this workspace.",
-      tour: [
-        {
-          target: "button.status-chip",
-          title: "What is running",
-          body: "Open it to jump to a server or session, or to stop one.",
-          placement: "top",
-        },
-      ],
-    },
+    id: "home-widget",
+    title: "Make Home yours",
+    body: "Edit widgets adds, moves or removes what Home shows. You can also ask an agent to make a new one.",
+    when: "any",
+    target: control("home-widget"),
+    placement: "top",
   },
   {
-    id: "workspace-folders",
-    name: "Workspace folders",
-    used: "A workspace folder exists in the rail.",
-    signals: {
-      visible: [".spark-workspace-folder"],
-    },
-    tip: {
-      title: "Group workspaces into folders",
-      body: "With many projects open, put related workspaces in a folder you can collapse and color.",
-      when: "[data-workspace-id]",
-      whenAtLeast: 3,
-      tour: [
-        {
-          target: 'button[title="New…"]',
-          title: "New folder",
-          body: "Choose New folder here, then drag workspaces into it.",
-          placement: "right",
-        },
-      ],
-    },
-  },
-  {
-    id: "remote-access",
-    name: "Remote access",
-    used: "Remote access to this computer was turned on.",
-    signals: {
-      preferences: ["remoteAccessEnabled"],
-    },
-    tip: {
-      title: "Follow your agents from your phone",
-      body: "Pair the Codara phone app to follow runs, answer questions and get alerts while you are away from this computer.",
-      open: { label: "Open Settings", event: "spark:open-settings", detail: { section: "remote-access" } },
-    },
+    id: "keep-awake",
+    title: "Leaving the computer for a while?",
+    body: "Keep it awake while agents work, so a long task does not stop when it goes to sleep.",
+    when: "working",
+    target: control("keep-awake"),
+    placement: "bottom",
   },
 ];
 
-const ENTRY_BY_ID = new Map(FEATURE_CATALOG.map((entry) => [entry.id, entry]));
+const IDS = new Set(FEATURE_TIPS.map((tip) => tip.id));
 
-export function featureEntry(id: string): FeatureCatalogEntry | undefined {
-  return ENTRY_BY_ID.get(id);
-}
-
-export function isCatalogFeatureId(value: unknown): value is string {
-  return typeof value === "string" && ENTRY_BY_ID.has(value);
-}
-
-/** The selectors that must be on screen for a tip to be offered. */
-export function tipConditions(entry: FeatureCatalogEntry): { selector: string; atLeast: number }[] {
-  const tip = entry.tip;
-  if (!tip) return [];
-  const out: { selector: string; atLeast: number }[] = [];
-  if (tip.when) out.push({ selector: tip.when, atLeast: Math.max(1, tip.whenAtLeast ?? 1) });
-  const first = tip.tour?.[0]?.target;
-  if (first) out.push({ selector: first, atLeast: 1 });
-  return out;
-}
-
-/** Every click selector of an entry, the data-feature-tip one included. */
-export function clickSelectors(entry: FeatureCatalogEntry): string[] {
-  return [...(entry.signals.clicks ?? []), featureTipTargetSelector(entry.id)];
+export function isFeatureTipId(id: unknown): id is string {
+  return typeof id === "string" && IDS.has(id);
 }
 
 // ── Shortcut tokens ─────────────────────────────────────────────────────────
 
 const SHORTCUT_TOKEN = /\{shortcut:([\w.]+)\}/g;
-
-/** Commands a text names as {shortcut:<id>}. */
-export function shortcutCommands(text: string): string[] {
-  return [...text.matchAll(SHORTCUT_TOKEN)].map((match) => match[1]);
-}
-
-/** Every command a tip names, in its body and its tour. */
-export function tipShortcutCommands(entry: FeatureCatalogEntry): string[] {
-  if (!entry.tip) return [];
-  const texts = [entry.tip.title, entry.tip.body, ...(entry.tip.tour ?? []).map((step) => step.body)];
-  return [...new Set(texts.flatMap(shortcutCommands))];
-}
 
 /**
  * Replaces each {shortcut:<id>} with the live chord. Null when a named
@@ -478,26 +141,17 @@ export function renderTipText(text: string, chordFor: (command: string) => strin
 
 // ── Persisted state ─────────────────────────────────────────────────────────
 
-export type FeatureTipOutcome = "shown" | "dismissed" | "toured" | "opened" | "turned-off";
-const OUTCOMES: readonly FeatureTipOutcome[] = ["shown", "dismissed", "toured", "opened", "turned-off"];
-
-export interface FeatureTipRecord {
-  shownAt: number;
-  outcome: FeatureTipOutcome;
-}
-
 export interface FeatureTipsState {
   version: 1;
-  /** Off once the person chose "Don't show tips". Usage is still tracked. */
   enabled: boolean;
   /** Feature id → first time it was used (ms). */
   used: Record<string, number>;
-  /** Feature id → the tip about it that was shown. A tip is shown once. */
-  tips: Record<string, FeatureTipRecord>;
+  /** Tip id → when it was shown. A tip is shown once. */
+  tips: Record<string, { shownAt: number }>;
   lastTipAt: number | null;
 }
 
-// Ids from a newer build survive a downgrade, but the file stays bounded.
+// Ids of removed tips and of a newer build stay in the file, but it stays bounded.
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_IDS = 256;
 
@@ -505,76 +159,41 @@ function isTime(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
-export function emptyFeatureTipsState(): FeatureTipsState {
-  return { version: 1, enabled: true, used: {}, tips: {}, lastTipAt: null };
+function entriesOf(value: unknown): [string, unknown][] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+  return Object.entries(value).filter(([id]) => ID_PATTERN.test(id));
 }
 
 export function normalizeFeatureTipsState(value: unknown): FeatureTipsState {
-  const state = emptyFeatureTipsState();
-  if (!value || typeof value !== "object" || Array.isArray(value)) return state;
-  const input = value as Record<string, unknown>;
-  if (input.version !== 1) return state;
-  state.enabled = input.enabled !== false;
-  if (input.used && typeof input.used === "object" && !Array.isArray(input.used)) {
-    for (const [id, at] of Object.entries(input.used as Record<string, unknown>)) {
-      if (Object.keys(state.used).length >= MAX_IDS) break;
-      if (ID_PATTERN.test(id) && isTime(at)) state.used[id] = at;
-    }
-  }
-  if (input.tips && typeof input.tips === "object" && !Array.isArray(input.tips)) {
-    for (const [id, raw] of Object.entries(input.tips as Record<string, unknown>)) {
-      if (Object.keys(state.tips).length >= MAX_IDS) break;
-      if (!ID_PATTERN.test(id) || !raw || typeof raw !== "object") continue;
-      const record = raw as Record<string, unknown>;
-      if (!isTime(record.shownAt)) continue;
-      const outcome = OUTCOMES.includes(record.outcome as FeatureTipOutcome)
-        ? (record.outcome as FeatureTipOutcome)
-        : "shown";
-      state.tips[id] = { shownAt: record.shownAt, outcome };
-    }
-  }
-  state.lastTipAt = isTime(input.lastTipAt) ? input.lastTipAt : null;
-  return state;
+  const input = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  if (input.version !== 1) return { version: 1, enabled: true, used: {}, tips: {}, lastTipAt: null };
+  const used = entriesOf(input.used).filter((entry): entry is [string, number] => isTime(entry[1]));
+  const tips = entriesOf(input.tips).flatMap(([id, record]) => {
+    const shownAt = (record as { shownAt?: unknown } | null)?.shownAt;
+    return isTime(shownAt) ? [[id, { shownAt }] as const] : [];
+  });
+  return {
+    version: 1,
+    enabled: input.enabled !== false,
+    used: Object.fromEntries(used.slice(0, MAX_IDS)),
+    tips: Object.fromEntries(tips.slice(0, MAX_IDS)),
+    lastTipAt: isTime(input.lastTipAt) ? input.lastTipAt : null,
+  };
 }
 
-/** Records first uses. Unknown ids and repeat uses change nothing. */
-export function withFeaturesUsed(state: FeatureTipsState, ids: readonly unknown[], now: number): FeatureTipsState {
-  const fresh = [...new Set(ids)].filter(
-    (id): id is string => isCatalogFeatureId(id) && state.used[id] === undefined,
-  );
-  if (fresh.length === 0) return state;
-  const used = { ...state.used };
-  for (const id of fresh) used[id] = now;
-  return { ...state, used };
+/** Records a first use. Unknown ids and repeat uses change nothing. */
+export function withFeatureUsed(state: FeatureTipsState, id: unknown, now: number): FeatureTipsState {
+  if (!isFeatureTipId(id) || state.used[id] !== undefined) return state;
+  return { ...state, used: { ...state.used, [id]: now } };
 }
 
 export function withTipShown(state: FeatureTipsState, id: unknown, now: number): FeatureTipsState {
-  if (!isCatalogFeatureId(id) || !featureEntry(id)?.tip) return state;
-  return {
-    ...state,
-    tips: { ...state.tips, [id]: { shownAt: now, outcome: "shown" } },
-    lastTipAt: now,
-  };
-}
-
-export function withTipOutcome(state: FeatureTipsState, id: unknown, outcome: unknown, now: number): FeatureTipsState {
-  if (!isCatalogFeatureId(id) || !OUTCOMES.includes(outcome as FeatureTipOutcome)) return state;
-  const shownAt = state.tips[id]?.shownAt ?? now;
-  const next: FeatureTipsState = {
-    ...state,
-    tips: { ...state.tips, [id]: { shownAt, outcome: outcome as FeatureTipOutcome } },
-  };
-  if (outcome === "turned-off") next.enabled = false;
-  return next;
+  if (!isFeatureTipId(id)) return state;
+  return { ...state, tips: { ...state.tips, [id]: { shownAt: now } }, lastTipAt: now };
 }
 
 export function withTipsEnabled(state: FeatureTipsState, enabled: unknown): FeatureTipsState {
   return { ...state, enabled: enabled === true };
-}
-
-/** Tips already shown may come back. What was used stays used. */
-export function withTipsReset(state: FeatureTipsState): FeatureTipsState {
-  return { ...state, enabled: true, tips: {}, lastTipAt: null };
 }
 
 // ── When a tip may appear ───────────────────────────────────────────────────
@@ -582,31 +201,27 @@ export function withTipsReset(state: FeatureTipsState): FeatureTipsState {
 export interface FeatureTipsTiming {
   /** Quiet time after the app opens before any tip. */
   settleMs: number;
-  /** No key pressed for this long: not typing. */
-  idleKeyMs: number;
-  /** No pointer move, click or scroll for this long. */
-  idlePointerMs: number;
+  /** Quiet time after the first-run guide closes. */
+  afterGuideMs: number;
+  /** No key, click, scroll or pointer move for this long. */
+  idleMs: number;
   /** At least this long between two tips. */
   gapMs: number;
-  /** How often a calm moment is looked for while a tip is due. */
-  pollMs: number;
 }
 
 export const FEATURE_TIPS_TIMING: FeatureTipsTiming = {
   settleMs: 3 * 60_000,
-  idleKeyMs: 10_000,
-  idlePointerMs: 3_000,
-  gapMs: 20 * 60 * 60_000,
-  pollMs: 5_000,
+  afterGuideMs: 15 * 60_000,
+  idleMs: 8_000,
+  gapMs: 2 * 60 * 60_000,
 };
 
 /** Timing for an e2e spec that asked for tips (CODARA_E2E_FEATURE_TIPS=1). */
 export const FEATURE_TIPS_TEST_TIMING: FeatureTipsTiming = {
   settleMs: 1_000,
-  idleKeyMs: 1_200,
-  idlePointerMs: 800,
-  gapMs: 0,
-  pollMs: 200,
+  afterGuideMs: 60_000,
+  idleMs: 1_000,
+  gapMs: 2_000,
 };
 
 export interface FeatureTipsBoot {
@@ -624,63 +239,31 @@ export interface FeatureTipsBoot {
  */
 export function featureTipsMode(env: Record<string, string | undefined>): Omit<FeatureTipsBoot, "state"> {
   if (env.CODARA_E2E_FEATURE_TIPS === "1") return { autoTips: true, timing: FEATURE_TIPS_TEST_TIMING };
-  if (env.SPARK_E2E_BACKGROUND !== undefined) return { autoTips: false, timing: FEATURE_TIPS_TIMING };
-  return { autoTips: true, timing: FEATURE_TIPS_TIMING };
+  return { autoTips: env.SPARK_E2E_BACKGROUND === undefined, timing: FEATURE_TIPS_TIMING };
 }
 
-export interface CalmInput {
-  now: number;
-  startedAt: number;
-  lastKeyAt: number;
-  lastPointerAt: number;
-  timing: FeatureTipsTiming;
-}
-
-/** Settled in, not typing, not mid-click. The DOM checks are the caller's. */
-export function isCalmMoment(input: CalmInput): boolean {
-  return (
-    input.now - input.startedAt >= input.timing.settleMs &&
-    input.now - input.lastKeyAt >= input.timing.idleKeyMs &&
-    input.now - input.lastPointerAt >= input.timing.idlePointerMs
+/** Tips not shown yet, about features not used yet, whose moment is now. */
+export function dueTips(state: FeatureTipsState, moments: ReadonlySet<TipMoment>): FeatureTip[] {
+  if (!state.enabled) return [];
+  return FEATURE_TIPS.filter(
+    (tip) => moments.has(tip.when) && state.used[tip.id] === undefined && state.tips[tip.id] === undefined,
   );
-}
-
-/** A tip is due: tips are on, none yet this session, and the gap has passed. */
-export function tipDue(state: FeatureTipsState, now: number, timing: FeatureTipsTiming, shownThisSession: boolean): boolean {
-  if (!state.enabled || shownThisSession) return false;
-  return state.lastTipAt === null || now - state.lastTipAt >= timing.gapMs;
 }
 
 /**
- * How long until a tip can be due: the app has settled and the gap since the
- * last tip has passed. The host looks for a calm moment only after that, so a
- * session does not wake every few seconds through a whole day for nothing.
- * Never longer than one full wait, so a clock set back (a last tip in the
- * future) cannot push it out of a timer's range.
+ * How long to wait before the next look for a calm moment. Capped at one full
+ * wait, so a clock set back cannot push it out of a timer's range.
  */
-export function tipCheckDelay(state: FeatureTipsState, now: number, startedAt: number, timing: FeatureTipsTiming): number {
-  const settled = startedAt + timing.settleMs;
-  const gapEnds = state.lastTipAt === null ? 0 : state.lastTipAt + timing.gapMs;
-  return Math.min(Math.max(0, Math.max(settled, gapEnds) - now), timing.settleMs + timing.gapMs);
-}
-
-/** Tips not yet shown about features not yet used, in offer order. */
-export function pendingTips(state: FeatureTipsState): FeatureCatalogEntry[] {
-  const pending = FEATURE_CATALOG.filter(
-    (entry) => entry.tip && state.used[entry.id] === undefined && state.tips[entry.id] === undefined,
-  );
-  return [...pending.filter((entry) => entry.tip?.fresh), ...pending.filter((entry) => !entry.tip?.fresh)];
-}
-
-/** The next tip to offer, the first pending one whose control is on screen. */
-export function pickNextTip(
+export function tipWait(
   state: FeatureTipsState,
-  isOffered: (entry: FeatureCatalogEntry) => boolean,
-): FeatureCatalogEntry | null {
-  for (const entry of pendingTips(state)) {
-    if (isOffered(entry)) return entry;
-  }
-  return null;
+  now: number,
+  quietUntil: number,
+  lastInputAt: number,
+  timing: FeatureTipsTiming,
+): number {
+  const gapEnds = state.lastTipAt === null ? 0 : state.lastTipAt + timing.gapMs;
+  const wait = Math.max(quietUntil, lastInputAt + timing.idleMs, gapEnds) - now;
+  return Math.min(Math.max(0, wait), timing.afterGuideMs + timing.gapMs);
 }
 
 // ── Where a card goes ───────────────────────────────────────────────────────

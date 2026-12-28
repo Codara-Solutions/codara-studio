@@ -2574,7 +2574,7 @@ function PaneToolbar({
   }, [visible]);
 
   const switchButton = viewSwitch?.toggle && (
-    <span role="group" aria-label="Agent view" className="pane-view-switch" style={{ display: "flex", alignItems: "center" }}>
+    <span role="group" aria-label="Agent view" data-feature-tip="chat-terminal" className="pane-view-switch" style={{ display: "flex", alignItems: "center" }}>
       <ToolbarButton
         title={viewSwitch.busy ? "Switching…" : "Open in Chat"}
         onClick={viewSwitch.busy ? () => undefined : viewSwitch.toggle}

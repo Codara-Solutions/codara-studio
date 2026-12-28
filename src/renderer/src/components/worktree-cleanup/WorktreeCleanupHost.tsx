@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { WorktreeCleanupApprovalRequest } from "@shared/worktree-cleanup-agent";
+import { recordFeatureUse } from "../feature-tips/feature-usage";
 import { OPEN_WORKTREE_CLEANUP_EVENT, type OpenWorktreeCleanupDetail } from "./open-worktree-cleanup";
 
 // Always mounted, a few bytes: the screen itself loads on first open, and
@@ -27,6 +28,7 @@ export default function WorktreeCleanupHost(): React.ReactElement | null {
 
   useEffect(() => {
     const onOpen = (event: Event): void => {
+      recordFeatureUse("worktree-cleanup");
       const detail = (event as CustomEvent<Partial<OpenWorktreeCleanupDetail> | undefined>).detail;
       // A second open while the screen is up keeps what the user is doing.
       setOpen((current) => current ?? { workspaceId: detail?.workspaceId ?? null });

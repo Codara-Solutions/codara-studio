@@ -121,7 +121,7 @@ function PaneAgents({ paneId, sessionId, runtime }: PaneAgentTarget) {
           event.currentTarget.querySelector("summary")?.focus();
         }
       }}>
-      <summary aria-label={label} title={roster.map(row => row.title + " · " + (row.parent ? "Parent" : labels[row.status])).join("\n") || label}>
+      <summary data-feature-tip="delegate" aria-label={label} title={roster.map(row => row.title + " · " + (row.parent ? "Parent" : labels[row.status])).join("\n") || label}>
         <svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" fill="none" strokeWidth="1.25" aria-hidden>
           <circle cx="4" cy="3" r="2" /><circle cx="12" cy="8" r="2" /><circle cx="4" cy="13" r="2" />
           <path d="M4 5v6M4 6q0 2 3 2h3" />

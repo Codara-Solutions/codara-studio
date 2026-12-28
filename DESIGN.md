@@ -12,11 +12,10 @@ the model).
 ## Reporting consent
 
 One question, "When an agent finds a problem in Studio", with three choices:
-Never send, Ask me every time, Send automatically. Ask is the default, and
-continuing setup without answering keeps it. Draw it as radio rows
+Never send, Ask me every time, Send automatically. Ask is the default. Draw it as radio rows
 (`RadioRows`), so what each choice does is readable before choosing. No
-choice refers to another, and one line says what a report holds. Welcome and
-Settings > Privacy share the words and the preference. Feedback an agent
+choice refers to another, and one line says what a report holds. It lives in
+Settings > Privacy; the first run does not ask. Feedback an agent
 writes is always reviewed, so it has a note and no control.
 
 ## Workspace menu and delegated tabs
@@ -319,8 +318,7 @@ cursors in Figma for the name tag beside the arrow.
 
 **Chosen:** variant I of two from the same options page (a guided card, one
 step at a time; a live checklist with both browsers side by side): a card in
-Settings > Browser and in the first-run guide's tools step (optional there)
-that shows only the current step, Add, Pair, Share a tab, and moves on by
+Settings > Browser that shows only the current step, Add, Pair, Share a tab, and moves on by
 itself.
 
 **Why:** loading the extension meant reading four steps and then finding
@@ -2884,9 +2882,21 @@ Use the one-list layout (A) in Settings > Accounts. Each row pairs the
 agent’s mark and name with the account it uses. Choosing a row opens just
 that sign-in. Keep other providers and settings folded until requested,
 including by Settings search. Show existing accounts, local login offers
-and account read failures on the full management page. Keep guided onboarding
-focused on Claude and ChatGPT, plus Grok and Google once their agents are
-installed.
+and account read failures on the full management page.
+
+## First run and feature tips (2026-12-28)
+
+The first run is one small dialog with two parts, an agent and a folder, both
+in view and both skippable. It asks for nothing that can wait: reporting, the
+browser extension and other accounts live in Settings. Once an agent is ready,
+the ones that are not installed step back. What comes next is shown in place,
+on Home's message box, not explained in the dialog.
+
+A tip is a card beside the real control with a ring around it (`PointerCard`,
+shared with the first run). It answers something that just happened, says it in
+two short sentences, and never comes twice. It takes no focus and lies under
+menus and dialogs. Before adding one, ask what moment it answers; a control
+that explains itself needs no tip. Keep the list at ten or fewer.
 
 ## Installing an agent (2026-12-27)
 
@@ -2902,7 +2912,9 @@ failure open inside the row, so the list never jumps to a separate panel.
 - An installed agent's button is its next step: Sign in, or Start.
 - An agent that is there but fails its version check says Not starting and
   where it is, with the official guide and no Install.
-- Pi and Oh My Pi stay folded under "Optional: more agents" in the guide.
+- In the guide the row also carries the account: Ready and its email, once
+  nothing is left to do. Pi, Oh My Pi and the project tools stay folded under
+  "More agents and tools".
 
 ## Connected accounts (2026-12-27)
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { SETUP_TOOLS, type SetupToolId } from "@shared/onboarding";
+import { SETUP_TOOLS, type SetupTool, type SetupToolId } from "@shared/onboarding";
 import { agentBrandColor } from "../../lib/agent-brand";
 import { RuntimeMark } from "../BrandMarks";
 import { Disclosure, StatusGlyph } from "../settings/SettingsPrimitives";
@@ -11,11 +11,14 @@ export interface AgentInstallNext {
   /** Said once the install is done; defaults to the account to sign in with. */
   hint?: string;
   run: () => void;
+  disabled?: boolean;
 }
 
 /** One tool from "not installed" to its next step: review, progress, result. */
-export function AgentInstall({ id, next, anchor }: {
+export function AgentInstall({ id, next, account, anchor }: {
   id: SetupToolId;
+  /** The login it is ready to use, shown in place of its version. */
+  account?: string;
   next?: AgentInstallNext;
   /** The name Settings search scrolls to. */
   anchor?: string;
@@ -81,7 +84,7 @@ export function AgentInstall({ id, next, anchor }: {
           <span className="agent-install__name">
             {tool.label}
             <span className={`agent-install__state${status?.installed ? " is-ok" : ""}`} role="status">
-              {status?.installed ? <><StatusGlyph tone="ok" />Installed{version ? ` · ${version}` : ""}</>
+              {status?.installed ? <><StatusGlyph tone="ok" />{account ? `Ready · ${account}` : "Installed"}{version && !account ? ` · ${version}` : ""}</>
                 : running ? "Installing"
                 : status?.notStarting ? "Not starting" : status ? "Not installed" : unavailable ? "Unknown" : "Checking…"}
             </span>
@@ -92,7 +95,7 @@ export function AgentInstall({ id, next, anchor }: {
         </span>
         <span className="agent-install__actions">
           {status?.installed ? next && (
-            <button type="button" className={`spark-btn${fresh ? " is-primary" : ""}`} onClick={next.run}>{next.label}</button>
+            <button type="button" className={`spark-btn${fresh ? " is-primary" : ""}`} disabled={next.disabled} onClick={next.run}>{next.label}</button>
           ) : running || failed || review ? null : status?.installCommand ? (
             <button ref={action} type="button" className="spark-btn" aria-label={`Install ${tool.label}`} disabled={busy}
               title={busy ? "Another install is running" : undefined} onClick={() => setReviewing(true)}>
@@ -138,7 +141,7 @@ export function AgentInstall({ id, next, anchor }: {
         </div>
       )}
 
-      {fresh && tool.group !== "project" && (
+      {fresh && !account && tool.group !== "project" && (
         <span className="agent-install__next">
           {next?.hint ?? (next && tool.account ? `One more step: sign in with your ${tool.account} account.`
             : "Ready. Start it from New session.")}
@@ -157,13 +160,16 @@ export function MissingAgentInstall({ id, next }: { id: SetupToolId; next?: Agen
   return missing || seen ? <div className="agent-install-list"><AgentInstall id={id} next={next} /></div> : null;
 }
 
-export function AgentInstallList({ group, next }: {
-  group: "agent" | "more" | "project";
+export function AgentInstallList({ group, ids, next, account }: {
+  group?: SetupTool["group"];
+  /** These tools instead of a whole group. */
+  ids?: readonly SetupToolId[];
+  account?: (id: SetupToolId) => string | undefined;
   next?: (id: SetupToolId) => AgentInstallNext | undefined;
 }) {
   return (
     <div className="agent-install-list">
-      {SETUP_TOOLS.filter((tool) => tool.group === group).map(({ id }) => <AgentInstall key={id} id={id} next={next?.(id)} />)}
+      {SETUP_TOOLS.filter((tool) => ids ? ids.includes(tool.id) : tool.group === group).map(({ id }) => <AgentInstall key={id} id={id} next={next?.(id)} account={account?.(id)} />)}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useState } from "react";
+import { Suspense, lazy, useRef, useState } from "react";
 import { useSessionSearchStatus } from "./useSessionSearchStatus";
 
 // Shows the one-time intro once main says it is due, and only when nothing
@@ -16,7 +16,10 @@ export default function SessionSearchIntroHost({
   const { status } = useSessionSearchStatus();
   const [open, setOpen] = useState(false);
   const [closed, setClosed] = useState(false);
-  if (!open && !closed && status.introPending && !onboardingOpen && hasWorkspaces) setOpen(true);
+  // One introduction a session: whoever just saw the first-run guide gets this one next time.
+  const guideSeen = useRef(false);
+  if (onboardingOpen) guideSeen.current = true;
+  if (!open && !closed && status.introPending && !guideSeen.current && hasWorkspaces) setOpen(true);
   if (!open) return null;
   return (
     <Suspense fallback={null}>

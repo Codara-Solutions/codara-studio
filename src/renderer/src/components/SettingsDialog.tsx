@@ -48,9 +48,13 @@ import { useTheme } from "../theme/theme-context";
 import { usePreferences } from "../preferences/usePreferences";
 import { PiSessionAccount, useAntigravityAccount } from "./settings/SessionAccounts";
 import { AgentToolsSection } from "./agent-cli-updates/AgentToolsSection";
+import { AgentInstallList, type AgentInstallNext } from "./agent-install/AgentInstall";
 import { useSetupTools } from "./agent-install/setupToolsStore";
 import SessionSearchSettings from "./session-search/SessionSearchSettings";
-import { useFeatureTipsSetting } from "./feature-tips/useFeatureTipsSetting";
+import { useChordHint, useFeatureTipsEnabled } from "./feature-tips/useFeatureTips";
+import { FEATURE_TIPS, renderTipText } from "@shared/feature-tips";
+import { SETUP_TOOLS, type SetupToolId } from "@shared/onboarding";
+import "./feature-tips/feature-tips.css";
 import KeybindingsSection, { ChordChips } from "../shortcuts/KeybindingsSection";
 import { buildBindingTable, commandHint } from "../shortcuts/bindings";
 import { IS_MAC } from "../shortcuts/platform";
@@ -942,49 +946,41 @@ function presetHint<T extends { value: number; hint: string }>(
 function GeneralSettings() {
   const { preferences, hydrated, setPreference } = usePreferences();
   const hudMs = preferences.workspaceSwitchHudMs ?? DEFAULT_WORKSPACE_SWITCH_HUD_MS;
-  const featureTips = useFeatureTipsSetting();
+  const [tipsEnabled, setTipsEnabled] = useFeatureTipsEnabled();
+  const chordFor = useChordHint();
   return (
     <>
       <SettingsSection title="Getting started">
         <SettingRow
-          title="Setup and guided tour"
-          desc="Set up local tools, connect an agent account and tour the studio."
+          title="Setup guide"
+          desc="Install or sign in to an agent and pick a folder."
           control={
             <button
               type="button"
               className="spark-btn"
-              aria-label="Open setup and guided tour"
+              aria-label="Open the setup guide"
               onClick={() => window.dispatchEvent(new CustomEvent("spark:open-onboarding"))}
             >
-              Open guide
+              Open
             </button>
           }
         />
-        {featureTips.hydrated ? (
+        {tipsEnabled === null ? null : (
           <ToggleRow
             title="Feature tips"
-            desc="Now and then, a short tip about a feature you have not tried. What you use is noted on this computer only."
-            checked={featureTips.enabled}
-            onChange={featureTips.setEnabled}
+            desc="A short tip when a feature could help. Each one shows once."
+            checked={tipsEnabled}
+            onChange={setTipsEnabled}
           />
-        ) : null}
-        {featureTips.hydrated ? (
-          <SettingRow
-            title="Tips you have seen"
-            desc="Let the tips you already saw come back, one at a time."
-            control={
-              <button
-                type="button"
-                className="spark-btn"
-                onClick={featureTips.reset}
-                disabled={featureTips.seen === 0}
-                title={featureTips.seen === 0 ? "No tips shown yet" : undefined}
-              >
-                Show them again
-              </button>
-            }
-          />
-        ) : null}
+        )}
+        <Advanced name="All tips" label="All tips">
+          <dl className="st-tips">
+            {FEATURE_TIPS.map((tip) => {
+              const body = renderTipText(tip.body, chordFor);
+              return body && <React.Fragment key={tip.id}><dt>{tip.title}</dt><dd>{body}</dd></React.Fragment>;
+            })}
+          </dl>
+        </Advanced>
       </SettingsSection>
 
       {hydrated ? (
@@ -1881,10 +1877,12 @@ interface PiInstallView {
  * profile) that the main process pairs and keeps in step, for Anthropic,
  * OpenAI and xAI alike; the card shows one account and one Use action.
  */
-export function AccountsSettings({ guided = false, onBusyChange, children, anchor }: {
+export function AccountsSettings({ guided = false, onReady, children, anchor }: {
   anchor?: string;
+  /** The first-run guide: one row per agent, from install to signed in. */
   guided?: boolean;
-  onBusyChange?: (busy: boolean) => void;
+  /** Guided only: whether an agent can start right now. */
+  onReady?: (ready: boolean) => void;
   children?: React.ReactNode;
 } = {}) {
   const [overview, setOverview] = useState<PiSubscriptionOverview | null>(null);
@@ -1894,19 +1892,24 @@ export function AccountsSettings({ guided = false, onBusyChange, children, ancho
   const [overviewSettled, setOverviewSettled] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [login, setLogin] = useState<PiLoginView | null>(null);
-  const setupTools = useSetupTools().snapshot?.tools;
+  const setup = useSetupTools();
+  const setupTools = setup.snapshot?.tools;
   const has = (id: string) => setupTools?.some((tool) => tool.id === id && tool.installed) ?? false;
   const guidedGoogle = guided && has("antigravity");
   const antigravity = useAntigravityAccount(!guided || guidedGoogle);
-  const antigravityBusy = guided && !!antigravity.busy;
+  const [showAllTools, setShowAllTools] = useState(false);
   const guidedLoginRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (guided && login) guidedLoginRef.current?.scrollIntoView({ block: "nearest" });
   }, [guided, login?.status, login?.promptId]);
-  useEffect(() => {
-    onBusyChange?.(login?.status === "running" || antigravityBusy);
-    return () => onBusyChange?.(false);
-  }, [login?.status, antigravityBusy, onBusyChange]);
+  // Nobody could finish a sign-in once its panel is gone, and a waiting one
+  // would hold up the next.
+  const cancelSignIn = useRef(() => {});
+  cancelSignIn.current = () => {
+    if (login?.status === "running") void window.spark.piSubscriptions.cancel(login.requestId === "starting" ? undefined : login.requestId);
+    if (antigravity.busy === "login") void window.spark.antigravity.changeLogin({ kind: "cancel" }).catch(() => undefined);
+  };
+  useEffect(() => guided ? () => cancelSignIn.current() : undefined, [guided]);
   const [promptValue, setPromptValue] = useState("");
   const [howSwitchingOpen, setHowSwitchingOpen] = useState(false);
   const [install, setInstall] = useState<PiInstallView | null>(null);
@@ -2450,13 +2453,46 @@ export function AccountsSettings({ guided = false, onBusyChange, children, ancho
     previousForm.current = googleForm;
   }, [googleForm]);
 
-  if (guided) return (
-    <div style={{ display: "grid", gap: 14 }}>
-      {overview && !overview.runtimeInstalled && (
-        <div>
-          <p style={{ color: "var(--muted)", fontSize: 12 }}>
-            Studio needs Pi to manage provider sign-ins. Install it below or connect later.
-          </p>
+  const guidedAccount = (id: SetupToolId): string | undefined => {
+    if (id === "antigravity") {
+      return antigravity.account?.state === "signed-in" ? antigravity.account.email || "Google" : undefined;
+    }
+    const view = providerViews.find((entry) => entry.descriptor.runtime === id);
+    const card = view?.cards.find(accountCardReady);
+    if (card) return card.email || card.label;
+    return view?.systemOffer ? view.systemOffer.email || "signed in on this computer" : undefined;
+  };
+  // Pi and Oh My Pi ask for their own provider when they start.
+  const agentReady = guided && SETUP_TOOLS.some(({ id, group }) =>
+    has(id) && (group === "more" || (group === "agent" && !!guidedAccount(id))));
+  useEffect(() => onReady?.(agentReady), [agentReady, onReady]);
+
+  if (guided) {
+    if (!setup.unavailable && (!setup.snapshot || !storesReady)) return <p role="status">Looking for agents on this computer…</p>;
+    const signIn = (id: SetupToolId): AgentInstallNext | undefined => {
+      if (guidedAccount(id)) return undefined;
+      if (id === "antigravity") {
+        return antigravity.busy
+          ? { label: "Cancel sign-in", run: () => cancelSignIn.current() }
+          : { label: "Sign in", disabled: antigravity.checking, run: () => void antigravity.change("login") };
+      }
+      const view = providerViews.find((entry) => entry.descriptor.runtime === id);
+      return view && { label: "Sign in", disabled: view.disabled || view.busy, run: () => addAccount(view.descriptor.provider, "") };
+    };
+    // A sign-in under way shows only its agent, with the panel right below.
+    const signingIn = login?.status === "running" && providerViews.find((view) => view.descriptor.provider === login.provider)?.descriptor.runtime;
+    const ids = signingIn ? [signingIn] : SETUP_TOOLS.filter(({ id, group }) => showAllTools || setup.snapshot?.install?.tool === id ||
+      (group === "agent" && !agentReady) || (group !== "project" && has(id))).map(({ id }) => id);
+    return (
+      <>
+        <AgentInstallList ids={ids} next={signIn} account={guidedAccount} />
+        {!signingIn && <Disclosure open={showAllTools} onToggle={() => setShowAllTools((open) => !open)}>
+          {showAllTools ? "Fewer" : "More agents and tools"}
+        </Disclosure>}
+        {has("claude") && !guidedAccount("claude") && (
+          <p>Signing in to Claude here also signs in <code>claude</code> in your other terminals. You can change that in Settings, Accounts.</p>
+        )}
+        {overview && !overview.runtimeInstalled && !agentReady && (
           <PiRuntimeInstallRow
             expectedVersion={overview.runtimeExpectedVersion}
             runtimeError={overview.runtimeError}
@@ -2464,51 +2500,16 @@ export function AccountsSettings({ guided = false, onBusyChange, children, ancho
             install={install}
             onInstall={installRuntime}
           />
-        </div>
-      )}
-      {!overview && loading && <p role="status">Checking account setup…</p>}
-      <div className="onboarding-provider-grid">
-        {providerViews.filter((view) => view.descriptor.runtime !== "grok" || has("grok")).map((view) => {
-          const connected = overview?.profiles?.find((profile) => profile.provider === view.descriptor.provider && profile.connected && (!profile.expired || profile.canRefresh));
-          const { runtime, cliLabel } = view.descriptor;
-          const label = runtime === "codex" ? "ChatGPT" : runtime === "grok" ? "Grok" : "Claude";
-          return (
-            <div className="onboarding-card" key={view.descriptor.provider}>
-              <RuntimeMark runtime={view.descriptor.runtime} size={28} />
-              <h3>{label}</h3>
-              <p>Use your {label} account{runtime === "grok" ? "" : ` with ${cliLabel}`}.</p>
-              {connected && <p role="status" style={{ color: "var(--accent)" }}>Connected: {connected.email || connected.label}</p>}
-              <button className="spark-btn" disabled={view.disabled || view.busy || login?.status === "running"} onClick={() => addAccount(view.descriptor.provider, "")}>
-                Sign in with {label}
-              </button>
-            </div>
-          );
-        })}
-        {guidedGoogle && (
-          <div className="onboarding-card">
-            <RuntimeMark runtime="antigravity" size={28} />
-            <h3>Google</h3>
-            <p>Use your Google account with Antigravity.</p>
-            {antigravity.account?.state === "signed-in"
-              ? <p role="status" style={{ color: "var(--accent)" }}>Connected: {antigravity.account.email || "Google"}</p>
-              : antigravity.busy
-                ? <button className="spark-btn" onClick={() => void window.spark.antigravity.changeLogin({ kind: "cancel" }).catch(() => undefined)}>Cancel sign-in</button>
-                : <button className="spark-btn" disabled={antigravity.checking} onClick={() => void antigravity.change("login")}>Sign in with Google</button>}
-            {antigravity.error && <p role="alert" style={{ color: "var(--danger)" }}>{antigravity.error}</p>}
-          </div>
         )}
-      </div>
-      {login && <div ref={guidedLoginRef}><PiLoginPanel login={login} promptValue={promptValue} onPromptValue={setPromptValue} onSubmitPrompt={submitPrompt} onCancel={() => {
-        if (login.status === "running") {
-          void window.spark.piSubscriptions.cancel(login.requestId === "starting" ? undefined : login.requestId);
-          return;
-        }
-        setLogin(null);
-      }} /></div>}
-      {error && <p role="alert" style={{ color: "var(--danger)", fontSize: 12 }}>{error}</p>}
-      {cliError && <p role="alert" style={{ color: "var(--danger)", fontSize: 12 }}>{cliError}</p>}
-    </div>
-  );
+        {login && login.status !== "completed" && <div ref={guidedLoginRef}><PiLoginPanel login={login} promptValue={promptValue} onPromptValue={setPromptValue} onSubmitPrompt={submitPrompt} onCancel={() => {
+          if (login.status === "running") cancelSignIn.current();
+          else setLogin(null);
+        }} /></div>}
+        {[setup.error, error, cliError, antigravity.error].map((message, index) => message &&
+          <p key={index} role="alert" className="onboarding-error">{message}</p>)}
+      </>
+    );
+  }
 
   // An existing local login can be used without opening a browser. Keep its
   // offer and any failed account reads on the full management page.

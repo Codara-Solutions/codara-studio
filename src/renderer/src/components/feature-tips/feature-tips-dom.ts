@@ -1,15 +1,14 @@
 // What feature tips read from the live window: whether a control is really
 // on screen, whether something the person is busy with is open, and which
 // boxes a tip must never cover. Every read here is a handful of
-// querySelectorAll calls, made at a calm moment or right after an input
-// event, never on a timer of its own.
+// querySelectorAll calls, made at a calm moment or while a card is up.
 
 import type { Box } from "@shared/feature-tips";
 
-/** Marks the tip and tour layer, which every read here looks through. */
+/** Marks a pointer card's layer, which every read here looks through. */
 export const TIPS_LAYER_ATTRIBUTE = "data-feature-tips-layer";
-/** Set on a tour's current target, so CSS can reveal a hover-only toolbar. */
-export const TOUR_TARGET_ATTRIBUTE = "data-feature-tour-target";
+/** Set on the control a card points at, so CSS can reveal a hover-only toolbar. */
+export const POINTER_TARGET_ATTRIBUTE = "data-pointer-target";
 
 // Open surfaces that mean the person is in the middle of something: tips
 // wait, and a tip already up gets out of the way. Every floating layer wears
@@ -24,23 +23,21 @@ const BLOCKING = [
   ".spark-menu",
   ".spark-overlay-surface",
   ".spark-scrim",
-  ".onboarding-dialog",
-  ".onboarding-coach",
 ].join(", ");
 
-// Boxes a tip or tour card never covers, on top of the blocking surfaces.
-const AVOIDED = [".composer-shell", ".ce-dock", ".spark-toast"].join(", ");
+// Boxes a card never covers, on top of the blocking surfaces.
+const AVOIDED = [".ce-dock", ".ce-composer", ".spark-toast"].join(", ");
 
 function inLayer(element: Element): boolean {
   return element.closest(`[${TIPS_LAYER_ATTRIBUTE}]`) !== null;
 }
 
-function boxOf(element: Element): Box {
+export function boxOf(element: Element): Box {
   const rect = element.getBoundingClientRect();
   return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
 }
 
-function hasArea(element: Element): boolean {
+export function hasArea(element: Element): boolean {
   const rect = element.getBoundingClientRect();
   return rect.width > 0 && rect.height > 0;
 }
@@ -52,7 +49,7 @@ function intersectsViewport(rect: DOMRect): boolean {
 /**
  * On screen: laid out, inside the window, not hidden by CSS, and not covered
  * by something else at its center. Opacity is not checked on purpose: the
- * pane toolbar is see-through until hovered, and a tour reveals it.
+ * pane toolbar is see-through until hovered, and a card reveals it.
  */
 export function isOnScreen(element: Element): boolean {
   const rect = element.getBoundingClientRect();
@@ -81,35 +78,20 @@ export function firstOnScreen(selector: string): HTMLElement | null {
   return null;
 }
 
-/**
- * At least `atLeast` elements matching the selector are on screen. Elements
- * in hidden tabs or other workspaces stay in the DOM, so they do not count:
- * two panes in a background tab are not two panes the person can see.
- */
-export function conditionMet(selector: string, atLeast: number): boolean {
-  const matches = safeQueryAll(selector).filter((element) => !inLayer(element));
-  if (matches.length < atLeast) return false;
-  let onScreen = 0;
-  for (const element of matches) {
-    if (isOnScreen(element) && ++onScreen >= atLeast) return true;
-  }
-  return false;
-}
-
-/** Any element matching the selector is laid out (a dialog, a page). */
-export function anyLaidOut(selector: string): boolean {
-  return safeQueryAll(selector).some((element) => !inLayer(element) && hasArea(element));
-}
-
-/** A dialog, menu or the onboarding guide is open. */
+/** A dialog, menu or the first-run guide is open. */
 export function blockingSurfaceOpen(): boolean {
-  return anyLaidOut(BLOCKING);
+  return safeQueryAll(BLOCKING).some((element) => !inLayer(element) && hasArea(element));
 }
 
-/** Boxes a card must stay clear of: the composer, toasts and open surfaces. */
-export function avoidedBoxes(): Box[] {
+/**
+ * Boxes a card must stay clear of: the composer, toasts and open surfaces.
+ * With `overEmptyHome`, not Home's big message box while it is empty
+ * (typing into it moves the card away).
+ */
+export function avoidedBoxes(overEmptyHome = false): Box[] {
   return safeQueryAll(`${AVOIDED}, ${BLOCKING}`)
     .filter((element) => !inLayer(element) && hasArea(element))
+    .filter((element) => !(overEmptyHome && element.matches(".home-composer .ce-composer") && element.querySelector("textarea")?.value === ""))
     .map(boxOf);
 }
 
@@ -133,10 +115,6 @@ export function mayBeTyping(): boolean {
     return textual && active.value.trim().length > 0;
   }
   return false;
-}
-
-export function elementBox(element: Element): Box {
-  return boxOf(element);
 }
 
 /** The window's title bar and status bar, which a corner card stays clear of. */
