@@ -16,9 +16,10 @@ dashboard and the harness benchmark.
 
 ## The standalone agent
 
-It needs Node 22.19 or newer. It runs from a clone of this repository, so keep the
-folder: `npm install -g .` links to it. Run `npm ci` first, because linking a folder
-does not install its dependencies.
+It needs Node 22.19 or newer (building Studio itself needs 22.22.2, see
+[CONTRIBUTING.md](../CONTRIBUTING.md)). It runs from a clone of this repository, so
+keep the folder: `npm install -g .` links to it. Run `npm ci` first, because linking a
+folder does not install its dependencies.
 
 ```sh
 git clone --depth 1 https://github.com/Codara-Solutions/codara-studio
