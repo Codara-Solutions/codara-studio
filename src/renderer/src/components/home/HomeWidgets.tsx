@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import {
-  defaultHomeItems, HOME_LIMIT_PROVIDERS, MAX_HOME_WIDGETS, moveHomeItem, newHomeItemId, normalizeHomeLayout,
+  defaultHomeItems, HOME_LIMIT_PROVIDERS, homeWeather, MAX_HOME_WIDGETS, moveHomeItem, newHomeItemId, normalizeHomeLayouts, withHomeLayout,
   type HomeLayout, type HomeWidget, type HomeWidgetSettings,
 } from "@shared/home-layout";
 import { usePreferences } from "../../preferences/usePreferences";
-import AnchoredMenu from "../chat/composer/AnchoredMenu";
 import { WidgetBoundary } from "./boundary";
 import { Card, Quiet, WidgetIcon } from "./card";
 import { LimitsContext, UsageContext, useLimitsFeed, useUsageFeed, type UsageFeed } from "./feeds";
-import { widgetOffers, WIDGETS, type WidgetOffer } from "./widgets";
+import { widgetLibrary, WIDGETS, type LibraryEntry } from "./widgets";
+import WidgetLibrary from "./WidgetLibrary";
 
 function UsageReader({ wide, onFeed }: { wide: boolean; onFeed: (feed: UsageFeed) => void }) {
   const { days, error, retry } = useUsageFeed(wide);
@@ -30,10 +30,11 @@ const sizeIcon = "M2.5 4.5h11v7h-11zM8 4.5v7";
 const Glyph = ({ d }: { d: string }) => <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
   strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;
 
-export default function HomeWidgets({ workspaceCwd }: { workspaceCwd: string | null }) {
+export default function HomeWidgets({ page, workspaceCwd }: { page: string; workspaceCwd: string | null }) {
   const { preferences, hydrated, setPreference } = usePreferences();
   const limits = useLimitsFeed();
-  const saved = useMemo(() => normalizeHomeLayout(preferences.homeLayout), [preferences.homeLayout]);
+  const layouts = useMemo(() => normalizeHomeLayouts(preferences.homeLayouts), [preferences.homeLayouts]);
+  const saved = layouts[page] ?? null;
   // The echo of one change can arrive after the next was made here, and would
   // undo it on screen until its own echo.
   const [pending, setPending] = useState<{ layout: HomeLayout | null } | null>(null);
@@ -50,7 +51,7 @@ export default function HomeWidgets({ workspaceCwd }: { workspaceCwd: string | n
   // All providers are in the layout, and those not connected stay out of
   // sight: one connected later finds its card where it belongs.
   const layout = pending ? pending.layout : saved;
-  const items = drag?.items ?? layout?.items ?? defaultHomeItems(HOME_LIMIT_PROVIDERS);
+  const items = drag?.items ?? layout?.items ?? defaultHomeItems(HOME_LIMIT_PROVIDERS, homeWeather(layouts));
   const visible = (item: HomeWidget) => item.kind !== "limits" || limits.connected.includes(item.settings?.provider ?? "anthropic");
   const shown = items.filter(visible);
   const titleOf = (item: HomeWidget) => WIDGETS[item.kind].title(item);
@@ -58,7 +59,7 @@ export default function HomeWidgets({ workspaceCwd }: { workspaceCwd: string | n
   const write = (next: HomeLayout | null) => {
     const turn = ++writes.current;
     setPending({ layout: next });
-    void setPreference("homeLayout", next).finally(() => { if (turn === writes.current) setPending(null); });
+    void setPreference("homeLayouts", withHomeLayout(layouts, page, next)).finally(() => { if (turn === writes.current) setPending(null); });
   };
   const save = (next: HomeWidget[]) => write({ version: 1, items: next });
   const place = (list: HomeWidget[], id: string, to: number) => {
@@ -119,21 +120,23 @@ export default function HomeWidgets({ workspaceCwd }: { workspaceCwd: string | n
   }, [drag]);
 
   const change = (id: string, next: Partial<HomeWidget>) => save(items.map((item) => (item.id === id ? { ...item, ...next } : item)));
-  const add = (offer: WidgetOffer) => {
-    const item: HomeWidget = { id: newHomeItemId(items, offer.base), kind: offer.kind, size: "small", ...(offer.settings ? { settings: offer.settings } : {}) };
+  const add = ({ base, kind, settings }: LibraryEntry) => {
+    const item: HomeWidget = { id: newHomeItemId(items, base), kind, size: "small", ...(settings ? { settings } : {}) };
     // A limits card of this provider may still be there, out of sight.
     save([...items.filter((entry) => entry.id !== item.id), item]);
-    setAdding(false);
-    refocus.current = item.id;
     setSaid(`${titleOf(item)} added`);
+  };
+  const takeOff = (item: HomeWidget) => {
+    save(items.filter((entry) => entry.id !== item.id));
+    setSaid(`${titleOf(item)} removed`);
   };
   const remove = (item: HomeWidget) => {
     const at = shown.indexOf(item);
     refocus.current = shown[at + 1]?.id ?? shown[at - 1]?.id ?? null;
     if (!refocus.current) addButton.current?.focus();
-    save(items.filter((entry) => entry.id !== item.id));
-    setSaid(`${titleOf(item)} removed`);
+    takeOff(item);
   };
+  const closeLibrary = useCallback(() => setAdding(false), []);
   const finish = () => {
     setEditing(false);
     setSettingsOf(null);
@@ -141,7 +144,6 @@ export default function HomeWidgets({ workspaceCwd }: { workspaceCwd: string | n
   };
 
   if (!hydrated) return null;
-  const offers = widgetOffers(shown, limits.connected);
   return <LimitsContext.Provider value={limits}><SharedUsage wide={shown.some((item) => item.kind === "activity" && item.size === "wide")}>
     <section className={`home-widgets${editing ? " is-editing" : ""}`} aria-label="Widgets" onKeyDown={(event) => {
       if (event.key !== "Escape" || event.defaultPrevented || (!editing && !settingsOf)) return;
@@ -187,17 +189,13 @@ export default function HomeWidgets({ workspaceCwd }: { workspaceCwd: string | n
       </div>
       <footer className="home-edit">
         {editing ? <>
-          <button ref={addButton} type="button" className="spark-btn" aria-haspopup="menu" aria-expanded={adding}
-            disabled={offers.length === 0 || items.length >= MAX_HOME_WIDGETS} onClick={() => setAdding(!adding)}>Add widget</button>
+          <button ref={addButton} type="button" className="spark-btn" aria-haspopup="dialog" onClick={() => setAdding(true)}>Add widget</button>
           <button type="button" className="spark-btn" onClick={() => { setSettingsOf(null); write(null); setSaid("Widgets reset"); }}>Reset</button>
           <button type="button" className="spark-btn spark-btn--primary" onClick={finish}>Done</button>
-          <AnchoredMenu anchorRef={addButton} open={adding} className="spark-menu home-add" role="menu" ariaLabel="Add widget" placement="above" menuItems
-            onClose={(reason) => { setAdding(false); if (reason === "escape") addButton.current?.focus(); }}>
-            {offers.map((offer) => <button key={offer.base} type="button" role="menuitem" className="spark-menu-item" onClick={() => add(offer)}>
-              <WidgetIcon name={WIDGETS[offer.kind].icon} />{titleOf({ id: offer.base, size: "small", ...offer })}</button>)}
-          </AnchoredMenu>
         </> : <button type="button" className="home-link" onClick={() => setEditing(true)}>Edit widgets</button>}
       </footer>
+      {adding && <WidgetLibrary entries={widgetLibrary(shown, limits.connected, homeWeather(layouts))} workspaceCwd={workspaceCwd}
+        full={items.length >= MAX_HOME_WIDGETS} onClose={closeLibrary} onToggle={(entry) => (entry.shown ? takeOff(entry.shown) : add(entry))} />}
       <p className="spark-sr-only" role="status" aria-live="polite">{said}</p>
     </section>
   </SharedUsage></LimitsContext.Provider>;

@@ -32,6 +32,8 @@ export interface HomeApp {
 interface Options {
   /** No account connected, no usage and no agents. */
   empty?: boolean;
+  /** A second workspace, docs-site, and a worktree of the first. */
+  second?: boolean;
   theme?: "light" | "dark";
   size?: { width: number; height: number };
 }
@@ -176,13 +178,30 @@ export async function launchHome(options: Options = {}): Promise<HomeApp> {
   // The branch is only read once it has a commit.
   execFileSync("git", ["init", "-q", "-b", "feat/coupons", cwd]);
   execFileSync("git", ["-C", cwd, "-c", "user.name=Sample", "-c", "user.email=sample@example.com", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "Start"]);
+  const docs = join(root, "docs-site");
+  const tree = join(root, "shop-fix");
+  if (options.second) {
+    await mkdir(docs);
+    execFileSync("git", ["-C", cwd, "worktree", "add", "-q", "-b", "fix/tax", tree]);
+    // Without work of its own the rail folds it away as merged.
+    await writeFile(join(tree, "tax.ts"), "export const tax = 0.2;\n");
+    execFileSync("git", ["-C", tree, "add", "tax.ts"]);
+    execFileSync("git", ["-C", tree, "-c", "user.name=Sample", "-c", "user.email=sample@example.com", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "Fix tax"]);
+  }
   await writeSessions(home, cwd);
   for (const name of ["claude", "codex"]) {
     await writeFile(join(bin, name), "#!/bin/sh\necho 1.0.0\n");
     await chmod(join(bin, name), 0o755);
   }
   await writeFile(join(data, "spark-state.json"), JSON.stringify({
-    workspaces: [{ id: "ws-home", name: "sample-shop", cwd, color: "#4F7CFF", workers: [] }], activeWorkspaceId: "ws-home",
+    workspaces: [
+      { id: "ws-home", name: "sample-shop", cwd, color: "#4F7CFF", workers: [] },
+      ...(options.second ? [{ id: "ws-docs", name: "docs-site", cwd: docs, color: "#3FB37F", workers: [] }, {
+        id: "ws-tree", name: "shop-fix", cwd: tree, color: "#4F7CFF", workers: [],
+        copyBranch: { repoCwd: cwd, branch: "fix/tax", baseBranch: "feat/coupons", city: "shop-fix", createdAt: new Date().toISOString() },
+      }] : []),
+    ],
+    activeWorkspaceId: "ws-home",
   }));
   await writeFile(join(data, "spark-preferences.json"), JSON.stringify({ theme: options.theme ?? "dark", sessionSearch: { enabled: true, introSeen: true } }));
 

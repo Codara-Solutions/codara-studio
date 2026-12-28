@@ -5,9 +5,9 @@ import type { GlanceLimit } from "../usage/usage-glance";
 import { PROVIDER_COLOR } from "../usage/usage-look";
 import { RuntimeMark } from "../BrandMarks";
 import { Card, Figure, Quiet } from "./card";
-import { column, Dither, type Field } from "./dither";
 import { LimitsContext, useLimitWeek } from "./feeds";
 import { dayMarks, seriesFor, weekColumns } from "./limit-chart";
+import { column, Lights, rowsFor, type Panel } from "./lights";
 
 export const LIMIT_NAMES: Record<HomeLimitProvider, string> = {
   anthropic: "Claude", "openai-codex": "Codex", xai: "Grok", antigravity: "Antigravity",
@@ -35,13 +35,13 @@ const left = (limit: GlanceLimit) => `${Math.round(100 - limit.usedPercent)}%`;
 function Week({ provider, limit }: { provider: HomeLimitProvider; limit: GlanceLimit }) {
   const { week, failed } = useLimitWeek();
   const series = week ? seriesFor(week.series, provider, limit.windowId) : undefined;
-  const draw = useCallback((field: Field) => {
+  const draw = useCallback((panel: Panel) => {
     if (!week) return;
-    let previous: number | null = null;
-    weekColumns(series, week.fromMs, week.toMs, field.width).forEach((value, x) => {
-      const top = value === null ? null : Math.round((1 - value / 100) * (field.height - 2));
-      if (top !== null) column(field, x, top, field.height, 0, previous, 1);
-      previous = top;
+    // What came before the last reset is over: it stays dimmer.
+    const reset = series?.resets.length ? Math.max(...series.resets) : week.fromMs;
+    const current = Math.floor((reset - week.fromMs) / (week.toMs - week.fromMs) * panel.width);
+    weekColumns(series, week.fromMs, week.toMs, panel.width).forEach((value, x) => {
+      if (value !== null) column(panel, x, 0, rowsFor(value / 100, panel.height), x < current ? 1 : 0);
     });
   }, [week, series]);
   if (!week) return <div className="home-chart">{failed && <Quiet>Could not read the past week.</Quiet>}</div>;
@@ -53,7 +53,7 @@ function Week({ provider, limit }: { provider: HomeLimitProvider; limit: GlanceL
   return <>
     <div className="home-chart" role="img"
       aria-label={`${limit.title} limit over the past 7 days: ${left(limit)} left now, ${resets === 0 ? "no resets" : resets === 1 ? "1 reset" : `${resets} resets`}`}>
-      <Dither tones={[color, `color-mix(in oklab, ${color} 72%, var(--ink))`]} draw={draw} />
+      <Lights tones={[color, `color-mix(in oklab, ${color} 66%, var(--bg))`]} draw={draw} />
       {series.resets.map((at) => <i key={at} className="home-reset" style={{ left: `${(at - week.fromMs) / span * 100}%` }}
         title={`Reset ${new Date(at).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" })}`} />)}
     </div>

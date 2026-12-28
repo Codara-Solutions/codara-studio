@@ -2,7 +2,7 @@
 "use strict";
 
 // The home page's own rules without a screen: a week of a limit as chart
-// columns, the dither pattern, what the composer remembers of each agent, how
+// columns, the light panel, what the composer remembers of each agent, how
 // a past session is opened again, and which widgets can be added.
 
 const assert = require("node:assert/strict");
@@ -22,8 +22,8 @@ const { outputFiles } = esbuild.buildSync({
   stdin: {
     contents: `
       export * from "./src/renderer/src/components/home/limit-chart";
-      export { lit } from "./src/renderer/src/components/home/dither";
-      export { WIDGETS, widgetOffers } from "./src/renderer/src/components/home/widgets";
+      export { column, rowsFor } from "./src/renderer/src/components/home/lights";
+      export { WIDGETS, widgetLibrary } from "./src/renderer/src/components/home/widgets";
       export * from "./src/renderer/src/components/chat-engine/agentMemory";
       export * from "./src/renderer/src/components/chat-engine/firstMessage";
       export * from "./src/renderer/src/components/session-search/last-view";
@@ -65,13 +65,15 @@ test("the days of the axis are midnights inside the week", () => {
   assert.ok(marks.every((mark) => mark.at > 0 && mark.at < 1));
 });
 
-test("the dither lights as many dots as the strength asks for", () => {
-  const share = (strength) => {
-    let count = 0;
-    for (let y = 0; y < 8; y += 1) for (let x = 0; x < 8; x += 1) count += home.lit(x, y, strength) ? 1 : 0;
-    return count;
-  };
-  assert.deepEqual([0, 0.25, 0.5, 1].map(share), [0, 16, 32, 64]);
+test("a column of lights is as tall as its share, brightest at the top", () => {
+  assert.deepEqual([0, 0.01, 0.5, 1, 1.2].map((share) => home.rowsFor(share, 12)), [1, 1, 6, 12, 12]);
+  const lights = [];
+  home.column({ width: 1, height: 12, put: (...light) => lights.push(light) }, 0, 2, 7, 1);
+  assert.deepEqual(lights.map(([x, row, tone]) => [x, row, tone]), [2, 3, 4, 5, 6].map((row) => [0, row, 1]));
+  const strengths = lights.map((light) => light[3]);
+  assert.equal(strengths[4], 1);
+  assert.deepEqual(strengths, [...strengths].sort((a, b) => a - b));
+  assert.ok(strengths[0] > 0.2, "the lowest light still reads as on");
 });
 
 const caps = (more) => ({ images: true, files: true, steer: true, fork: true, rewind: true, compact: true, fastMode: true, modelChange: true, effortChange: true, permissionModes: [{ id: "x", label: "X" }], mcpApps: false, ...more });
@@ -122,11 +124,18 @@ test("a session opens again the way it was last shown", () => {
   assert.match(store.get("codara.sessions.lastView"), /claude:one/);
 });
 
-test("every kind has a widget, and the menu offers what is not shown", () => {
+test("the library lists every widget in one order and marks what the page shows", () => {
   assert.deepEqual(Object.keys(home.WIDGETS).sort(), [...home.HOME_WIDGET_KINDS].sort());
-  const shown = [{ id: "limits-anthropic", kind: "limits", size: "small", settings: { provider: "anthropic" } }, { id: "usage", kind: "usage", size: "wide" }, { id: "weather", kind: "weather", size: "small" }];
-  const offers = home.widgetOffers(shown, ["anthropic", "openai-codex"]).map((offer) => offer.base);
-  assert.deepEqual(offers, ["limits-openai-codex", "activity", "weather", "status", "sessions", "agents"]);
+  const usage = { id: "usage", kind: "usage", size: "wide" };
+  const city = { place: { name: "Lyon", latitude: 45, longitude: 4 } };
+  const list = (shown) => home.widgetLibrary(shown, ["anthropic", "openai-codex"], city);
+  const shown = [usage, { id: "weather", kind: "weather", size: "small" }, { id: "limits-anthropic", kind: "limits", size: "small", settings: { provider: "anthropic" } }];
+  assert.deepEqual(list(shown).map((entry) => [entry.key, !!entry.shown]), [
+    ["limits-anthropic", true], ["limits-openai-codex", false], ["add-activity", false], ["usage", true],
+    ["weather", true], ["add-weather", false], ["add-status", false], ["add-sessions", false], ["add-agents", false],
+  ]);
+  assert.equal(list(shown).find((entry) => entry.key === "add-weather").settings, undefined, "a second one is for another city");
+  assert.equal(list([]).find((entry) => entry.key === "add-weather").settings, city);
 });
 
 console.log(`${passed} home page checks passed`);

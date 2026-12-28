@@ -1289,9 +1289,17 @@ menu. One question, one message box, widgets below.
   behind the message box or the cards. Nothing on the page moves by itself.
 - A card has an icon and a title at the top left, one short fact at the top
   right, one large number, then the picture.
-- Pictures are ordered dither from `home/dither.tsx`: a solid top line, then
-  dots that thin out toward the baseline. An activity cell shows its level by
-  how many dots are lit. New pictures use the same helper and theme tokens.
+- Pictures are light panels from `home/lights.tsx`: a grid of small round
+  lights, always faintly there, that the data turns on. The top light of a
+  column is full and those below dim towards the bottom. What came before the
+  last reset of a limit is dimmer. An activity day is one light. No square
+  pixels anywhere: it must not look like a video game. New pictures use the
+  same helper and theme tokens.
+- One library lists every widget for all of Studio, by name, with a live
+  picture of the one under the pointer. Each project picks from it: its own
+  widgets, order and sizes. A worktree shows, and edits, the page of the project
+  it came from. A page never changed is the default one, with the city chosen
+  last elsewhere. Reset touches only the page on screen.
 - Limits show what was recorded and stop at NOW. No forecast, no "lasts until",
   no sum across accounts, and only limits the account reports. The next reset
   time is a fact and may be shown.

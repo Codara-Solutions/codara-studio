@@ -4,8 +4,8 @@ import { busiestDay, PROVIDER_ORDER, type DayTotals } from "../usage/usage-deriv
 import { formatDayShort, formatTokens } from "../usage/usage-format";
 import { costText, niceScale, PROVIDER_COLOR, PROVIDER_LABEL } from "../usage/usage-look";
 import { Card, Quiet } from "./card";
-import { Dither, lit, type Field } from "./dither";
 import { SMALL_WEEKS, useSharedUsage, WIDE_WEEKS } from "./feeds";
+import { column, Lights, rowsFor, type Panel } from "./lights";
 
 const weekday = (day: string) => new Date(`${day}T12:00:00`).getDay();
 const month = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString("en-US", { month: "short" });
@@ -49,42 +49,31 @@ const DAYS = 30;
 function UsageChart({ days }: { days: DayTotals[] }) {
   const providers = useMemo(() => PROVIDER_ORDER.filter((provider) => days.some((day) => (day.byProvider.get(provider)?.tokens ?? 0) > 0)), [days]);
   const { max, ticks } = niceScale(days.reduce((most, day) => Math.max(most, day.tokens), 0), 3);
-  const draw = useCallback((field: Field) => {
+  const draw = useCallback((panel: Panel) => {
     if (max <= 0) return;
-    const { width, height } = field;
-    const scale = (height - 1) / max;
-    let before: number[] = [];
-    for (let x = 0; x < width; x += 1) {
+    for (let x = 0; x < panel.width; x += 1) {
       // A line from day to day: each day's own value sits in its middle.
-      const at = Math.min(days.length - 1, Math.max(0, (x + 0.5) / width * days.length - 0.5));
+      const at = Math.min(days.length - 1, Math.max(0, (x + 0.5) / panel.width * days.length - 0.5));
       const from = days[Math.floor(at)];
       const to = days[Math.ceil(at)];
-      let base = height;
+      let base = 0;
       let sum = 0;
-      const tops: number[] = [];
       providers.forEach((provider, tone) => {
         const tokens = from.byProvider.get(provider)?.tokens ?? 0;
-        sum += tokens + ((to.byProvider.get(provider)?.tokens ?? 0) - tokens) * (at % 1);
-        const top = Math.round(height - sum * scale);
-        const tall = base - top;
-        for (let y = top; y < base; y += 1) {
-          if (lit(x, y, 0.86 * (1 - (y - top) / Math.max(1, tall)) + 0.12)) field.put(x, y, tone, 0.9);
-        }
-        if (tall > 0) {
-          const last = before[tone] ?? top;
-          for (let y = Math.min(top, last); y <= Math.min(height - 1, Math.max(top, last)); y += 1) field.put(x, y, tone);
-        }
-        tops.push(top);
+        const here = tokens + ((to.byProvider.get(provider)?.tokens ?? 0) - tokens) * (at % 1);
+        if (here <= 0) return;
+        sum += here;
+        const top = Math.max(base + 1, rowsFor(sum / max, panel.height));
+        column(panel, x, base, top, tone);
         base = top;
       });
-      before = tops;
     }
   }, [days, providers, max]);
   const marks = [0, Math.floor(days.length / 2), days.length - 1];
   return <div className="home-usage">
     <div className="home-usage-scale" aria-hidden>{[...ticks].reverse().map((tick) => <span key={tick} style={{ bottom: `${tick / (max || 1) * 100}%` }}>{formatTokens(tick)}</span>)}</div>
     <div className="home-chart" role="img" aria-label={`Tokens per day over ${days.length} days, ${providers.map((id) => PROVIDER_LABEL[id]).join(" and ")}`}>
-      <Dither tones={providers.length ? providers.map((provider) => PROVIDER_COLOR[provider]) : ["var(--muted)"]} draw={draw} />
+      <Lights tones={providers.length ? providers.map((provider) => PROVIDER_COLOR[provider]) : ["var(--muted)"]} draw={draw} />
       <div className="home-usage-days" aria-hidden>{days.map((day) => <i key={day.day}
         title={`${formatDayShort(day.day)}: ${formatTokens(day.tokens)} tokens, ${costText(day.costUsd, day.hasUnpriced)}`} />)}</div>
     </div>

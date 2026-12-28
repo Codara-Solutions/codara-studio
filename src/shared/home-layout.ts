@@ -1,5 +1,5 @@
-// The home page's widgets as saved per user (AppPreferences.homeLayout). Pure:
-// main normalizes what is saved and the page normalizes what it reads.
+// The home page's widgets, saved for each project on its own
+// (AppPreferences.homeLayouts). Pure: main normalizes what is saved and the page normalizes what it reads.
 
 export const HOME_WIDGET_KINDS = ["limits", "activity", "usage", "weather", "status", "sessions", "agents", "custom"] as const;
 export type HomeWidgetKind = (typeof HOME_WIDGET_KINDS)[number];
@@ -45,7 +45,12 @@ export interface HomeLayout {
   items: HomeWidget[];
 }
 
+/** By homePageKey. A page that is not in it was never changed. */
+export type HomeLayouts = Record<string, HomeLayout>;
+
 export const MAX_HOME_WIDGETS = 40;
+/** Past this the pages changed longest ago go: a removed workspace leaves its page behind. */
+export const MAX_HOME_LAYOUTS = 200;
 const MAX_CUSTOM_HTML = 200_000;
 const MAX_CUSTOM_HOSTS = 20;
 const ID = /^[a-z0-9][a-z0-9:_-]{0,79}$/i;
@@ -97,7 +102,7 @@ function settingsFor(kind: HomeWidgetKind, value: unknown): HomeWidgetSettings |
   return {};
 }
 
-/** Null means the user never changed the page, so it follows the accounts that are connected. */
+/** Null means the user never changed this page, so it follows the accounts that are connected. */
 export function normalizeHomeLayout(value: unknown): HomeLayout | null {
   if (!value || typeof value !== "object" || !Array.isArray((value as Partial<HomeLayout>).items)) return null;
   const seen = new Set<string>();
@@ -119,13 +124,39 @@ export function normalizeHomeLayout(value: unknown): HomeLayout | null {
   return { version: 1, items };
 }
 
-export function defaultHomeItems(connected: readonly HomeLimitProvider[]): HomeWidget[] {
+/** Whose page a workspace shows: its folder's, and for a worktree that of the project it came from. */
+export function homePageKey(workspace: { cwd: string; copyBranch?: { repoCwd: string } } | null): string {
+  const folder = workspace?.copyBranch?.repoCwd ?? workspace?.cwd ?? "";
+  return (folder.length > 1 ? folder.replace(/[\\/]+$/, "") : folder) || "/";
+}
+
+export function normalizeHomeLayouts(value: unknown): HomeLayouts {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).flatMap(([key, saved]): [string, HomeLayout][] => {
+    const layout = key.length > 0 && key.length <= 4096 ? normalizeHomeLayout(saved) : null;
+    return layout ? [[key, layout]] : [];
+  }).slice(-MAX_HOME_LAYOUTS));
+}
+
+/** With one page changed, or back to the default for null. The latest change is last. */
+export function withHomeLayout(layouts: HomeLayouts, key: string, layout: HomeLayout | null): HomeLayouts {
+  const { [key]: _before, ...others } = layouts;
+  return layout ? { ...others, [key]: layout } : others;
+}
+
+/** The city chosen last on any page, so a new workspace does not ask for it again. */
+export function homeWeather(layouts: HomeLayouts): HomeWidgetSettings | undefined {
+  return Object.values(layouts).flatMap(({ items }) => items)
+    .filter((item) => item.kind === "weather" && item.settings?.place).pop()?.settings;
+}
+
+export function defaultHomeItems(connected: readonly HomeLimitProvider[], weather?: HomeWidgetSettings): HomeWidget[] {
   return [
     ...HOME_LIMIT_PROVIDERS.filter((provider) => connected.includes(provider))
       .map((provider): HomeWidget => ({ id: `limits-${provider}`, kind: "limits", size: "small", settings: { provider } })),
     { id: "activity", kind: "activity", size: "small" },
     { id: "usage", kind: "usage", size: "small" },
-    { id: "weather", kind: "weather", size: "small" },
+    { id: "weather", kind: "weather", size: "small", ...(weather ? { settings: weather } : {}) },
     { id: "status", kind: "status", size: "small" },
   ];
 }

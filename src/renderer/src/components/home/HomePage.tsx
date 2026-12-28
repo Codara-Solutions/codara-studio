@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSP
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import type { ChatSettings } from "@shared/chat-engine";
 import type { GuestSessionAgent } from "@shared/guest-sessions";
+import { homePageKey } from "@shared/home-layout";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import type { Workspace } from "@shared/types";
 import { agentBrandColor } from "../../lib/agent-brand";
@@ -175,7 +176,7 @@ export default function HomePage({ workspace, hints, onStart, onGuestResume, onS
           </div>
         </section>
         {idle && <WidgetBoundary fallback={<p className="home-quiet">The widgets could not be loaded.</p>}>
-          <Suspense fallback={null}><HomeWidgets workspaceCwd={cwd} /></Suspense></WidgetBoundary>}
+          <Suspense fallback={null}><HomeWidgets page={homePageKey(workspace)} workspaceCwd={cwd} /></Suspense></WidgetBoundary>}
       </div>
     </div>
   </div>;

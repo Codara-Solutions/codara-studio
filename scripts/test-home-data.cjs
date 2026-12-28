@@ -62,6 +62,35 @@ test("a saved layout keeps order, size and settings and drops what is damaged", 
   assert.equal(home.normalizeHomeLayout({ items: Array.from({ length: 90 }, (_, i) => ({ id: `u${i}`, kind: "usage" })) }).items.length, home.MAX_HOME_WIDGETS);
 });
 
+test("each project keeps a page of its own", () => {
+  const page = (...kinds) => ({ version: 1, items: kinds.map((kind) => ({ id: kind, kind, size: "small" })) });
+  let pages = home.normalizeHomeLayouts({ a: page("usage"), b: { items: "x" }, "": page("usage"), c: null });
+  assert.deepEqual(pages, { a: page("usage") });
+  for (const broken of [undefined, null, [], "x"]) assert.deepEqual(home.normalizeHomeLayouts(broken), {});
+  pages = home.withHomeLayout(pages, "b", page("status"));
+  assert.deepEqual(pages, { a: page("usage"), b: page("status") });
+  assert.deepEqual(Object.keys(home.withHomeLayout(pages, "a", page())), ["b", "a"], "the latest change is last");
+  assert.deepEqual(home.withHomeLayout(pages, "a", null), { b: page("status") }, "a reset leaves the others alone");
+  const many = home.normalizeHomeLayouts(Object.fromEntries(Array.from({ length: 230 }, (_, i) => [`w${i}`, page()])));
+  assert.equal(Object.keys(many).length, home.MAX_HOME_LAYOUTS);
+  assert.ok(many.w229 && !many.w0);
+});
+
+test("a worktree shows the page of the project it came from", () => {
+  assert.equal(home.homePageKey({ cwd: "/code/shop/" }), "/code/shop");
+  assert.equal(home.homePageKey({ cwd: "/trees/shop-fix", copyBranch: { repoCwd: "/code/shop" } }), "/code/shop");
+  assert.equal(home.homePageKey({ cwd: "/" }), "/");
+  assert.equal(home.homePageKey(null), "/");
+});
+
+test("a new page starts with the city chosen last", () => {
+  const weather = (name) => ({ version: 1, items: [{ id: "weather", kind: "weather", size: "small", settings: { place: { name, latitude: 1, longitude: 2 } } }] });
+  const settings = home.homeWeather({ a: weather("Lyon"), b: weather("Oslo"), c: { version: 1, items: [] } });
+  assert.equal(settings.place.name, "Oslo");
+  assert.deepEqual(home.defaultHomeItems([], settings).find((item) => item.kind === "weather").settings, settings);
+  assert.equal(home.homeWeather({}), undefined);
+});
+
 test("a custom widget keeps its page and only real host names", () => {
   const [item] = home.normalizeHomeLayout({ items: [{ id: "c1", kind: "custom", size: "wide", settings: {
     title: "Trains", html: "<p>hi</p>", hosts: ["API.example.com", "api.example.com", "https://x.com/a", "localhost", "*.com", 4],

@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { HomeAnswer, Weather, WeatherLook } from "@shared/home-data";
 import type { HomePlace, HomeWidget, HomeWidgetSettings } from "@shared/home-layout";
 import { Card, Figure, Quiet } from "./card";
-import { column, Dither, type Field } from "./dither";
 import { useWhileVisible } from "./feeds";
+import { column, Lights, rowsFor, type Panel } from "./lights";
 
 const FAHRENHEIT = new Set(["US", "BS", "BZ", "KY", "PW", "LR", "FM", "MH"]);
 
@@ -15,24 +15,28 @@ function localUnit(): "celsius" | "fahrenheit" {
   }
 }
 
-const SUN = ["......y.....", "..y......y..", ".....yyy....", "....yyyyy...", "y...yyyyy..y", "....yyyyy...", ".....yyy....", "..y......y..", "......y....."];
-const MOON = ["............", "....mmm.....", "...mmm......", "..mmm.......", "..mmm.......", "..mmmm...m..", "...mmmmmm...", "....mmmm....", "............"];
-const CLOUD = ["............", "....www.....", "...wwwwww...", "..wwwwwwww..", ".wwwwwwwwww.", ".wwwwwwwwww.", ".ssssssssss.", "............", "............"];
-const PARTLY = [".......y....", "...y.yyy.y..", "....yyyyy...", "...wwyyyy.y.", "..wwwwyyy...", ".wwwwwwww...", ".wwwwwwwww..", ".sssssssss..", "............"];
-const PARTLY_NIGHT = [".......mm...", "......mm....", ".....mmm....", "...wwmmmmm..", "..wwwwmmm...", ".wwwwwwww...", ".wwwwwwwww..", ".sssssssss..", "............"];
-const FOG = ["............", "..wwwwwww...", "............", ".sssssssss..", "............", "...wwwwwwww.", "............", ".ssssssss...", "............"];
-const under = (...rows: string[]) => [...CLOUD.slice(1, 7), ...rows];
-const PICTURES: Record<WeatherLook, string[]> = {
-  clear: SUN, partly: PARTLY, cloudy: CLOUD, fog: FOG,
-  rain: under("..r..r..r...", "...r..r..r..", "............"),
-  snow: under("..x...x...x.", "....x...x...", "............"),
-  storm: under(".....yy.....", "....yy......", "...yy......."),
-};
+const CLOUD = "M7.2 15.5a3.7 3.7 0 0 1-.5-7.37 5.1 5.1 0 0 1 9.8-1.05A4.25 4.25 0 0 1 16.6 15.5Z";
+const RAYS = Array.from({ length: 8 }, (_, index) => index * 45);
+
+function Sun({ x, y, r }: { x: number; y: number; r: number }) {
+  return <g data-tone="sun" transform={`translate(${x} ${y})`}><circle r={r} />
+    {RAYS.map((angle) => <path key={angle} d={`M0 ${-r - 1.5}v-1.6`} transform={`rotate(${angle})`} />)}</g>;
+}
+const Moon = ({ x, y, size }: { x: number; y: number; size: number }) => <path data-tone="moon"
+  transform={`translate(${x} ${y}) scale(${size})`} d="M5.6 1.9A6 6 0 1 1-1.4-5.8 4.9 4.9 0 0 0 5.6 1.9Z" />;
 
 function Sky({ look, night }: { look: WeatherLook; night: boolean }) {
-  const rows = night && look === "clear" ? MOON : night && look === "partly" ? PARTLY_NIGHT : PICTURES[look];
-  return <svg className="home-sky" viewBox="0 0 12 9" shapeRendering="crispEdges" aria-hidden>
-    {rows.flatMap((row, y) => [...row].map((tone, x) => (tone === "." ? null : <rect key={`${x},${y}`} data-tone={tone} x={x} y={y} width="1" height="1" />)))}
+  // What falls needs room under the cloud.
+  const falls = look === "rain" || look === "snow" || look === "storm";
+  return <svg className="home-sky" viewBox="0 0 24 20" aria-hidden>
+    {look === "clear" && (night ? <Moon x={12} y={10} size={1.05} /> : <Sun x={12} y={10} r={3.9} />)}
+    {look === "partly" && (night ? <Moon x={16.5} y={6.6} size={0.72} /> : <Sun x={16.2} y={6.6} r={2.9} />)}
+    {look === "fog" && <path data-tone="fog" d="M5 5.5h11M8 9h12M4 12.5h12M8 16h9" />}
+    {look !== "clear" && look !== "fog" && <path data-tone="cloud" d={CLOUD}
+      transform={falls ? "translate(0 -2.4)" : look === "partly" ? "translate(-1.4 2.1)" : "translate(0 .6)"} />}
+    {look === "rain" && <path data-tone="rain" d="M8.4 15.6l-1 2.8M12.4 15.6l-1 2.8M16.4 15.6l-1 2.8" />}
+    {look === "snow" && <path data-tone="snow" d="M8 16v.01M12 18v.01M16 16v.01" />}
+    {look === "storm" && <path data-tone="bolt" d="M13 11.6 9.8 15.8h2.3L10.9 19.4 15 14.7h-2.4Z" />}
   </svg>;
 }
 
@@ -46,16 +50,13 @@ function Hours({ weather, count }: { weather: Weather; count: number }) {
   const hours = useMemo(() => weather.hours.filter((_, index) => index % 2 === 0).slice(0, count), [weather, count]);
   const low = Math.min(...hours.map((hour) => hour.temperature));
   const span = Math.max(1, Math.max(...hours.map((hour) => hour.temperature)) - low);
-  const draw = useCallback((field: Field) => {
-    let previous: number | null = null;
-    for (let x = 0; x < field.width; x += 1) {
-      const at = Math.min(hours.length - 1, Math.max(0, x / field.width * hours.length - 0.5));
+  const draw = useCallback((panel: Panel) => {
+    for (let x = 0; x < panel.width; x += 1) {
+      const at = Math.min(hours.length - 1, Math.max(0, (x + 0.5) / panel.width * hours.length - 0.5));
       const from = hours[Math.floor(at)].temperature;
-      const to = hours[Math.min(hours.length - 1, Math.ceil(at))].temperature;
+      const to = hours[Math.ceil(at)].temperature;
       const value = from + (to - from) * (at % 1);
-      const top = Math.round((1 - (0.25 + 0.75 * (value - low) / span)) * (field.height - 2));
-      column(field, x, top, field.height, 0, previous);
-      previous = top;
+      column(panel, x, 0, rowsFor(0.25 + 0.75 * (value - low) / span, panel.height), 0);
     }
   }, [hours, low, span]);
   if (hours.length === 0) return null;
@@ -64,7 +65,7 @@ function Hours({ weather, count }: { weather: Weather; count: number }) {
       {hours.map((hour) => <li key={hour.time} title={clock(hour.time)}><Sky look={hour.look} night={hour.night} />
         <b>{degrees(hour.temperature)}</b><small>{clock(hour.time)}</small></li>)}
     </ol>
-    <div className="home-chart home-warmth" aria-hidden><Dither tones={["var(--accent)"]} draw={draw} /></div>
+    <div className="home-chart home-warmth" aria-hidden><Lights tones={["var(--accent)"]} draw={draw} /></div>
   </>;
 }
 

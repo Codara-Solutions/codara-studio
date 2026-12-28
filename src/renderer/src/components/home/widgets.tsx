@@ -49,14 +49,29 @@ export const WIDGETS: Record<HomeWidgetKind, WidgetKind> = {
   custom: { title: (item) => item.settings?.title ?? "Widget", icon: "custom", component: CustomWidget },
 };
 
-export interface WidgetOffer { base: string; kind: HomeWidgetKind; settings?: HomeWidgetSettings }
+export interface LibraryEntry {
+  key: string;
+  /** What adding it puts on the page. */
+  base: string;
+  kind: HomeWidgetKind;
+  settings?: HomeWidgetSettings;
+  /** Its card, when it is on the page. */
+  shown?: HomeWidget;
+}
 
-/** What the add menu lists: whatever is not on the page yet. */
-export function widgetOffers(shown: readonly HomeWidget[], connected: readonly HomeLimitProvider[]): WidgetOffer[] {
-  const offers: WidgetOffer[] = [
-    ...connected.map((provider): WidgetOffer => ({ base: `limits-${provider}`, kind: "limits", settings: { provider } })),
-    ...(["activity", "usage", "weather", "status", "sessions", "agents"] as const).map((kind): WidgetOffer => ({ base: kind, kind })),
+/** Every widget there is, in one order for all pages, with what this page shows marked. */
+export function widgetLibrary(shown: readonly HomeWidget[], connected: readonly HomeLimitProvider[], weather?: HomeWidgetSettings): LibraryEntry[] {
+  const entry = (kind: HomeWidgetKind): LibraryEntry[] => {
+    const cards = shown.filter((item) => item.kind === kind).map((item): LibraryEntry => ({ key: item.id, base: item.id, kind, settings: item.settings, shown: item }));
+    if (cards.length > 0 && !WIDGETS[kind].many) return cards;
+    return [...cards, { key: `add-${kind}`, base: kind, kind, ...(kind === "weather" && weather && cards.length === 0 ? { settings: weather } : {}) }];
+  };
+  return [
+    ...connected.map((provider): LibraryEntry => {
+      const card = shown.find((item) => item.kind === "limits" && item.settings?.provider === provider);
+      return { key: `limits-${provider}`, base: `limits-${provider}`, kind: "limits", settings: { provider }, ...(card ? { shown: card } : {}) };
+    }),
+    ...(["activity", "usage", "weather", "status", "sessions", "agents"] as const).flatMap(entry),
+    ...shown.filter((item) => item.kind === "custom").map((item): LibraryEntry => ({ key: item.id, base: item.id, kind: "custom", settings: item.settings, shown: item })),
   ];
-  return offers.filter((offer) => WIDGETS[offer.kind].many || !shown.some((item) => item.kind === offer.kind
-    && (item.kind !== "limits" || item.settings?.provider === offer.settings?.provider)));
 }

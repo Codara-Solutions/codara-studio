@@ -168,7 +168,17 @@ test("widgets are added, removed, moved and resized, and stay so after a restart
     expect(await order(page)).toEqual(["limits-openai-codex", "limits-anthropic", "usage", "activity", "weather"]);
 
     await widgets(page).getByRole("button", { name: "Add widget" }).click();
-    await page.getByRole("menuitem", { name: "Recent sessions" }).click();
+    const library = page.getByRole("dialog", { name: "Widget library" });
+    await library.getByRole("button", { name: "Usage" }).hover();
+    await expect(library.locator('.home-card[data-kind="usage"] canvas')).toBeVisible();
+    await shot(page, "home-library");
+    await library.getByRole("button", { name: "Recent sessions" }).click();
+    await expect(library.getByRole("button", { name: "Recent sessions" })).toHaveAttribute("aria-pressed", "true");
+    await library.getByRole("button", { name: "Running agents" }).click();
+    await library.getByRole("button", { name: "Running agents" }).click();
+    await expect(library.getByRole("button", { name: "Running agents" })).toHaveAttribute("aria-pressed", "false");
+    await library.getByRole("button", { name: "Done" }).click();
+    await expect(library).toHaveCount(0);
     await expect(card(page, "Recent sessions").getByRole("button", { name: /Checkout rollout plan/ })).toBeVisible({ timeout: 30_000 });
     await shot(page, "home-edit");
     await widgets(page).getByRole("button", { name: "Done" }).click();
@@ -184,6 +194,44 @@ test("widgets are added, removed, moved and resized, and stay so after a restart
     await widgets(page).getByRole("button", { name: "Edit widgets" }).click();
     await widgets(page).getByRole("button", { name: "Reset" }).click();
     expect(await order(page)).toEqual(["limits-anthropic", "limits-openai-codex", "activity", "usage", "weather", "status"]);
+  } finally {
+    await home.close();
+  }
+});
+
+test("each workspace has its own widgets, and a worktree shows its project's", async () => {
+  test.setTimeout(150_000);
+  const home = await launchHome({ second: true });
+  const show = (id: string) => home.page.locator(`[data-workspace-id="${id}"]`).click();
+  const title = (name: string) => expect(start(home.page).getByRole("heading")).toHaveText(`What should we build in ${name}?`);
+  const all = ["limits-anthropic", "limits-openai-codex", "activity", "usage", "weather", "status"];
+  try {
+    await ready(home.page);
+    await widgets(home.page).getByRole("button", { name: "Edit widgets" }).click();
+    for (const name of ["Status", "Activity"]) await card(home.page, name).getByRole("button", { name: `Remove ${name}` }).click();
+    const own = all.filter((id) => id !== "status" && id !== "activity");
+    await expect.poll(() => order(home.page)).toEqual(own);
+
+    await show("ws-docs");
+    await title("docs-site");
+    await expect.poll(() => order(home.page)).toEqual(all);
+    await widgets(home.page).getByRole("button", { name: "Edit widgets" }).click();
+    await card(home.page, "Usage").getByRole("button", { name: "Remove Usage" }).click();
+    await show("ws-tree");
+    await title("shop-fix");
+    await expect.poll(() => order(home.page)).toEqual(own);
+    await home.page.waitForTimeout(1_000);
+
+    await home.restart();
+    await show("ws-docs");
+    await title("docs-site");
+    await expect.poll(() => order(home.page), { timeout: 30_000 }).toEqual(all.filter((id) => id !== "usage"));
+    await widgets(home.page).getByRole("button", { name: "Edit widgets" }).click();
+    await widgets(home.page).getByRole("button", { name: "Reset" }).click();
+    await expect.poll(() => order(home.page)).toEqual(all);
+    await show("ws-home");
+    await title("sample-shop");
+    await expect.poll(() => order(home.page)).toEqual(own);
   } finally {
     await home.close();
   }
