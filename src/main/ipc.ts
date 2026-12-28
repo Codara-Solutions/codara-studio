@@ -10,7 +10,7 @@ import { readSqlitePreview } from "./sqlite-preview";
 import { kernelPath } from "./open-file";
 import { takeOpenPaths } from "./open-with";
 import { listShells, defaultShell } from "./shells";
-import { createFile, createFolder, deleteFile, deleteToStash, importEntries, listDir, listFiles, moveEntries, purgeDeleteStash, readFileBytes, readFileEx, readTextFile, readTextFileTail, renameFile, statFile, undoDeleteFromStash, writeTextFile } from "./fs-tree";
+import { createFile, createFolder, deleteFile, deleteToStash, importEntries, listDir, listFiles, moveEntries, purgeDeleteStash, readFileBytes, readFileEx, readTextFile, readTextFileTail, renameFile, statFile, undoDeleteFromStash, writeFileBytes, writeTextFile } from "./fs-tree";
 import {
   assertAllowedReadPathResolved,
   grantReadFile,
@@ -1868,6 +1868,18 @@ export function registerIpc(): void {
       return writeTextFile(
         args.path,
         args.content,
+        typeof args.expectedMtimeMs === "number" ? { expectedMtimeMs: args.expectedMtimeMs } : undefined,
+      );
+    },
+  );
+
+  handle(
+    "fs:writeBytes",
+    async (_event, args: { path: string; bytes: Uint8Array; expectedMtimeMs?: number }): Promise<FsWriteResult> => {
+      if (!(args?.bytes instanceof Uint8Array)) throw new Error("Invalid write request.");
+      return writeFileBytes(
+        args.path,
+        args.bytes,
         typeof args.expectedMtimeMs === "number" ? { expectedMtimeMs: args.expectedMtimeMs } : undefined,
       );
     },

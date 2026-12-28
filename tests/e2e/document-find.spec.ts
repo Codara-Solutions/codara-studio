@@ -79,7 +79,7 @@ async function activeDescription(page: Page): Promise<string> {
     if (el.closest(".cm-content")) return "editor";
     if (el.classList.contains("spark-markdown")) return "markdown";
     if (el.closest("[data-pdf-page]") || el.querySelector("[data-pdf-page]")) return "pdf";
-    if (el.closest(".csv-grid")) return "csv";
+    if (el.closest(".grid-view")) return "csv";
     return el.tagName.toLowerCase();
   });
 }
@@ -299,14 +299,14 @@ test("Ctrl+F finds in the editor, Markdown preview, PDF, CSV and whiteboard view
 
     // CSV: every cell is searched, off-screen rows included.
     await open("people.csv");
-    const firstCell = page.locator('.csv-grid td[data-cell="0:0"]');
+    const firstCell = page.locator('.grid-view [data-cell="0:0"]');
     await expect(firstCell).toBeVisible({ timeout: 15_000 });
     await firstCell.click();
     await page.keyboard.press("Control+f");
     await expect(bar).toHaveAttribute("aria-label", "Find in table");
     await field.fill("needle park");
     await expect(count).toHaveText("1 of 1");
-    await expect(page.locator('.csv-grid td[data-cell="349:1"]')).toBeInViewport();
+    await expect(page.locator('.grid-view [data-cell="349:1"]')).toBeInViewport();
     await field.fill("lisbon");
     await expect(count).toHaveText(/ of 399$/);
     await page.keyboard.press("Escape");

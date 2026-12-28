@@ -246,8 +246,7 @@ async function main() {
       "src/renderer/src/components/file-preview/PptxPreview.tsx": /useDomFind\(/,
       "src/renderer/src/components/file-preview/PdfPreview.tsx": /usePdfFind\(/,
       "src/renderer/src/components/file-preview/HtmlPreview.tsx": /useWebviewFind\(/,
-      "src/renderer/src/components/file-preview/CsvPreview.tsx": /useGridFind\(/,
-      "src/renderer/src/components/file-preview/SpreadsheetPreview.tsx": /useGridFind\(/,
+      "src/renderer/src/components/file-preview/SheetGrid.tsx": /useGridFind\(/,
     };
     for (const [file, hook] of Object.entries(surfaces)) {
       const source = read(file);

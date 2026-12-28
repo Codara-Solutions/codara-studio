@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PreviewKind } from "./previewKind";
 import { pathToFileUrl } from "../../lib/pathToFileUrl";
 import { isRemotePath } from "@shared/remote";
@@ -45,6 +45,11 @@ export default function FilePreview({
 }: Props) {
   const [stat, setStat] = useState<{ size: number; mtimeMs: number } | null>(null);
   const [missing, setMissing] = useState(false);
+  const sheetDirty = useRef(false);
+  const onSheetDirty = useCallback((dirty: boolean) => {
+    sheetDirty.current = dirty;
+    onWhiteboardDirtyChange?.(dirty);
+  }, [onWhiteboardDirtyChange]);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   // In a file tab, an image, a player and a board draw the tab's bar and
@@ -72,6 +77,7 @@ export default function FilePreview({
     let cancelled = false;
     setStat(null);
     setMissing(false);
+    sheetDirty.current = false;
     setBlobUrl(null);
     setLoadFailed(false);
 
@@ -156,7 +162,8 @@ export default function FilePreview({
     );
   }
 
-  if (missing) {
+  // A workbook with unsaved edits stays too; its save says the file is gone.
+  if (missing && !sheetDirty.current) {
     return (
       <div style={hostStyle}>
         <div style={{ margin: "auto", textAlign: "center", color: "var(--muted)", fontSize: 12 }}>
@@ -311,7 +318,8 @@ export default function FilePreview({
             </div>
           }
         >
-          <SpreadsheetPreview key={path} path={path} sqlite={kind === "sqlite"} mtimeMs={stat?.mtimeMs ?? 0} />
+          <SpreadsheetPreview key={path} path={path} sqlite={kind === "sqlite"} mtimeMs={stat?.mtimeMs ?? 0}
+            onDirtyChange={onSheetDirty} onSaved={onWhiteboardSaved} />
         </Suspense>
       </div>
     );

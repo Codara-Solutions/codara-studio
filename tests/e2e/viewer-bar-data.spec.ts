@@ -6,7 +6,7 @@ import { bar, clipboardText, fullScreen, hiddenTabClosesMenu, narrowPane, shots,
 // The viewer bar and its View menu on the data files: a CSV table and a
 // workbook. Every action the old toolbar and View settings panel had is a row
 // and still works: the table's view and data settings, Fit columns, zoom
-// (the chip resets), full screen, copy path, find; the sheet picker and the
+// (the chip resets), full screen, copy path, find; the sheet tabs and the
 // rows count of a workbook. Each type also walks the menu by keyboard, loses
 // it with its hidden tab, and gives focus back to the viewer after a row.
 // With VIEWER_BAR_SHOTS set to a folder, it saves the bar and the open menu
@@ -55,9 +55,8 @@ test("CSV: Table and Source, the chip, and every View and Data row, by keyboard 
     const b = bar(page);
     await open("notes.md");
     await open("people.csv");
-    const cell = (row: number, column: number) => page.locator(`.csv-grid:visible td[data-cell="${row}:${column}"]`);
-    const grid = page.locator(".csv-grid:visible");
-    const view = page.locator(".csv-view:visible");
+    const cell = (row: number, column: number) => page.locator(`.grid-view:visible [data-cell="${row}:${column}"]`);
+    const grid = page.locator(".grid-view:visible");
     await expect(cell(0, 0)).toHaveText("Ada", { timeout: 15_000 });
     // The panel and its button are gone; the bar holds Table / Source, the chip and View.
     await expect(page.getByRole("button", { name: "View settings" })).toHaveCount(0);
@@ -80,7 +79,7 @@ test("CSV: Table and Source, the chip, and every View and Data row, by keyboard 
       "Freeze first column",
       "Row density, Regular",
       "Fit columns",
-      "Background, Paper",
+      "Background, Theme",
       "Full screen",
       "First row is a header",
       "Separator, Auto",
@@ -92,14 +91,14 @@ test("CSV: Table and Source, the chip, and every View and Data row, by keyboard 
       "Find",
       "Reset view settings",
     ]);
-    await expect(b.menu).toContainText("Background applies to all Markdown and table previews.");
+    await expect(b.menu).toContainText("Background applies to all tables.");
     await b.walkTo("Wrap cell text");
     await page.keyboard.press("Enter");
     await expect(b.toggle("Wrap cell text")).toHaveAttribute("aria-checked", "true");
     await expect(b.menu).toBeVisible();
-    await expect(grid).toHaveClass(/csv-wrapped/);
+    await expect(page.locator(".grid-view:visible .is-wrapped").first()).toBeVisible();
     await page.keyboard.press("Enter");
-    await expect(grid).not.toHaveClass(/csv-wrapped/);
+    await expect(page.locator(".grid-view:visible .is-wrapped")).toHaveCount(0);
     // A list opens with the right arrow, on its chosen option.
     await b.walkTo("Separator, Auto");
     await page.keyboard.press("ArrowRight");
@@ -126,23 +125,31 @@ test("CSV: Table and Source, the chip, and every View and Data row, by keyboard 
     // The view rows, each seen in the table.
     await b.open();
     await b.toggle("Row numbers").click();
-    await expect(page.locator(".csv-grid:visible th.csv-row-number")).toHaveCount(0);
+    await expect(page.locator(".grid-view:visible .grid-body .grid-gutter")).toHaveCount(0);
     await b.toggle("Row numbers").click();
     await b.toggle("Alternating row colors").click();
-    await expect(grid).not.toHaveClass(/csv-striped/);
+    await expect(page.locator(".grid-view:visible .is-striped").first()).toBeVisible();
     await b.toggle("Alternating row colors").click();
-    await expect(grid).toHaveClass(/csv-striped/);
+    await expect(page.locator(".grid-view:visible .is-striped")).toHaveCount(0);
     await b.toggle("Freeze first column").click();
-    await expect(page.locator(".csv-grid:visible .csv-frozen").first()).toBeVisible();
+    await b.close();
+    await narrowPane(page);
+    const names = async () => Math.round((await cell(0, 0).boundingBox())!.x);
+    const pinned = await names();
+    await page.locator(".grid-scroll:visible").evaluate((el) => { (el.querySelector(".grid-body") as HTMLElement).style.minWidth = "2000px"; el.scrollLeft = 120; });
+    expect(await names()).toBe(pinned);
+    await page.locator(".grid-scroll:visible").evaluate((el) => { el.scrollLeft = 0; (el.querySelector(".grid-body") as HTMLElement).style.minWidth = ""; });
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await b.open();
     await b.toggle("Freeze first column").click();
-    await expect(page.locator(".csv-grid:visible .csv-frozen")).toHaveCount(0);
+    const rowHeight = () => cell(0, 0).evaluate((el) => (el as HTMLElement).offsetHeight);
     await b.row("Row density, Regular").click();
     await b.sub("Row density").getByRole("menuitemradio", { name: "Roomy" }).click();
-    await expect(view).toHaveAttribute("style", /--csv-row-height: 47px/);
+    await expect.poll(rowHeight).toBe(34);
     await b.open();
     await b.row("Row density, Roomy").click();
     await b.sub("Row density").getByRole("menuitemradio", { name: "Regular" }).click();
-    await expect(view).toHaveAttribute("style", /--csv-row-height: 37px/);
+    await expect.poll(rowHeight).toBe(26);
 
     // The data rows: the header, and the columns shown (a list that stays open).
     await b.open();
@@ -176,22 +183,22 @@ test("CSV: Table and Source, the chip, and every View and Data row, by keyboard 
     await expect(resize).toHaveAttribute("aria-valuenow", String(before));
     await expect(resize).toBeFocused();
 
-    // Zoom is the text size: the chip shows it against the 12 px it opens at.
+    // Zoom is the text size: the chip shows it against the size it opens at.
     const fontSize = () => cell(0, 0).evaluate((el) => getComputedStyle(el).fontSize);
     await cell(0, 0).click();
     await b.open();
     await b.row("Zoom in").click();
-    await expect(b.chip).toHaveText("108%");
-    await expect.poll(fontSize).toBe("13px");
+    await expect(b.chip).toHaveText("110%");
+    await expect.poll(fontSize).toBe("14.3px");
     // After a zoom step, Escape gives the keys back to the table.
     await page.keyboard.press("Escape");
     await expect(b.menu).toHaveCount(0);
-    await expect(view.locator(":focus")).toHaveCount(1);
-    await page.keyboard.press("Control+=");
-    await expect(b.chip).toHaveText("117%");
+    await expect(grid.locator(":focus")).toHaveCount(1);
+    await page.keyboard.press("ControlOrMeta+=");
+    await expect(b.chip).toHaveText("125%");
     await b.chip.click();
     await expect(b.chip).toHaveText("100%");
-    await expect.poll(fontSize).toBe("12px");
+    await expect.poll(fontSize).toBe("13px");
 
     await fullScreen(page);
 
@@ -201,7 +208,7 @@ test("CSV: Table and Source, the chip, and every View and Data row, by keyboard 
     await expect(b.view).toContainText("Copied");
     await b.open();
     await expect(b.row(/^Reveal in /)).toBeEnabled();
-    await b.row("Find").click();
+    await b.row(/^Find$/).click();
     await expect(page.locator(".codara-find:visible")).toHaveAttribute("aria-label", "Find in table");
     await page.keyboard.press("Escape");
 
@@ -230,24 +237,23 @@ test("CSV: Table and Source, the chip, and every View and Data row, by keyboard 
   }
 });
 
-test("spreadsheet: rows and columns, the sheet picker, the chip and every View row, by keyboard too", async () => {
+test("spreadsheet: rows and columns, the sheet tabs, the chip and every View row, by keyboard too", async () => {
   test.setTimeout(180_000);
   const { app, page, cwd, open } = await studio(await FILES());
   try {
     const b = bar(page);
     await open("notes.md");
     await open("numbers.xlsx");
-    const sheetCell = page.locator('td[data-cell="0:0"]:visible');
+    const sheetCell = page.locator('[data-cell="0:0"]:visible');
     await expect(sheetCell).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator(".viewer-bar__facts:visible")).toHaveText("700 rows · 2 columns");
+    await expect(page.locator(".grid-facts:visible")).toHaveText("700 rows · 2 columns");
     await expect(b.chip).toHaveText("100%");
-    // The sheet picker is the type control, left of the chip.
-    const picker = page.getByLabel("Spreadsheet sheet");
-    await expect(picker).toHaveValue("0");
-    expect((await picker.boundingBox())!.x).toBeLessThan((await b.chip.boundingBox())!.x);
+    // The sheets are tabs under the grid.
+    const sheets = page.getByRole("tablist", { name: "Sheets" });
+    await expect(sheets.getByRole("tab", { name: "Numbers" })).toHaveAttribute("aria-selected", "true");
     await shots(page, "sheet");
-    await picker.selectOption("1");
-    await expect(picker).toHaveValue("1");
+    await sheets.getByRole("tab", { name: "More" }).click();
+    await expect(sheets.getByRole("tab", { name: "More" })).toHaveAttribute("aria-selected", "true");
     await expect(sheetCell).toBeVisible();
 
     // By keyboard, and focus back on the sheet after a zoom step.
@@ -260,7 +266,7 @@ test("spreadsheet: rows and columns, the sheet picker, the chip and every View r
       "Zoom 100%, reset",
       "Zoom in",
       "Freeze top row",
-      "Background, Paper",
+      "Background, Theme",
       "Full screen",
       "Copy as Markdown table",
       "Copy path",
@@ -274,7 +280,7 @@ test("spreadsheet: rows and columns, the sheet picker, the chip and every View r
     await page.keyboard.press("Escape");
     await expect(b.menu).toHaveCount(0);
     await expect(b.view).not.toBeFocused();
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect(b.chip).toHaveText("125%");
     await b.chip.click();
     await expect(b.chip).toHaveText("100%");
@@ -286,7 +292,7 @@ test("spreadsheet: rows and columns, the sheet picker, the chip and every View r
     await expect.poll(() => clipboardText(app)).toBe(join(cwd, "numbers.xlsx"));
     await b.open();
     await expect(b.row(/^Reveal in /)).toBeEnabled();
-    await b.row("Find").click();
+    await b.row(/^Find$/).click();
     await expect(page.locator(".codara-find:visible")).toHaveAttribute("aria-label", "Find in spreadsheet");
     await page.keyboard.press("Escape");
 
