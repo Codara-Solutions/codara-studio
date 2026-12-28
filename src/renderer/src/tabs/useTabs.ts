@@ -65,6 +65,7 @@ import { keepFirstMessage } from "../components/chat-engine/firstMessage";
 import { openEditor, type OpenEditorOptions } from "./openEditor";
 import { moveTabInList } from "./tabReorder";
 import {
+  applyGroupDrop,
   applyStripDrop,
   findTabGroupByName,
   insertTabInNamedGroup,
@@ -1505,6 +1506,7 @@ export interface UseTabsApi {
   // Tab groups of the strip on screen (rules in tabGroups.ts). A drop from
   // the strip moves a tab and sets its group in one step.
   moveTabInStrip: (tabId: TabId, drop: StripDrop) => void;
+  moveGroupInStrip: (drop: StripDrop) => void;
   // A new, unnamed group holding this tab; returns its id.
   createTabGroup: (tabId: TabId) => string;
   addTabToGroup: (tabId: TabId, groupId: string) => void;
@@ -2359,6 +2361,13 @@ export function useTabs(
   const moveTabInStrip = useCallback((tabId: TabId, drop: StripDrop) => {
     setTabs((curr) => {
       const next = applyStripDrop(curr, tabId, drop);
+      return next === curr ? curr : normalizeTerminalTitles(next);
+    });
+  }, []);
+
+  const moveGroupInStrip = useCallback((drop: StripDrop) => {
+    setTabs((curr) => {
+      const next = applyGroupDrop(curr, drop);
       return next === curr ? curr : normalizeTerminalTitles(next);
     });
   }, []);
@@ -4926,6 +4935,7 @@ export function useTabs(
       selectByIndex,
       reorderTab,
       moveTabInStrip,
+      moveGroupInStrip,
       createTabGroup,
       addTabToGroup,
       removeTabFromGroup,

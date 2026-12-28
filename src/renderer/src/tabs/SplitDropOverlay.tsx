@@ -1,10 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Tab } from "./types";
 import { canSplitDrop, type SplitDropPlacement, type SplitDropSource } from "./splitDrop";
 import {
-  endTabDockDrag, endTabReorderDrag, endTerminalPaneDrag,
-  peekTabReorderDrag, peekTerminalPaneDrag,
-  subscribeTabReorderDrag, subscribeTerminalPaneDrag,
+  endTabDrag, endTerminalPaneDrag, peekTabDrag, peekTerminalPaneDrag, subscribeTabDrag, subscribeTerminalPaneDrag,
 } from "./terminalDrag";
 
 interface Props {
@@ -21,41 +19,40 @@ export default function SplitDropOverlay({ tabs, activeId, onDrop }: Props) {
   callbacks.current = { tabs, activeId, onDrop };
 
   useEffect(() => {
-    const update = () => {
-      setSource(peekTerminalPaneDrag() ?? peekTabReorderDrag());
-      setPlacement(null);
-    };
-    const offTab = subscribeTabReorderDrag(update);
+    const offTab = subscribeTabDrag((state, released) => {
+      if (state && released) {
+        if (commit(state.payload, state)) endTabDrag();
+        return;
+      }
+      setSource(state?.payload ?? peekTerminalPaneDrag());
+      updatePlacement(state ? atPoint(state) : null);
+    });
     // Pane notifications also carry movement; don't reset the preview on
     // every move, since pointer capture keeps those events on the handle.
     const offPane = subscribeTerminalPaneDrag((state) => {
-      setSource(state?.payload ?? peekTabReorderDrag());
-      if (!state) setPlacement(null);
+      if (state) setSource(state.payload);
+      else {
+        setSource(null);
+        setPlacement(null);
+      }
     });
     const pointerMove = (event: PointerEvent) => {
       if (peekTerminalPaneDrag()) updatePlacement(atPoint(event));
     };
     const pointerUp = (event: PointerEvent) => {
       const payload = peekTerminalPaneDrag();
-      if (payload) commit(payload, event);
+      if (payload && commit(payload, event)) endTerminalPaneDrag();
     };
     const cancel = () => {
       endTerminalPaneDrag();
-      endTabDockDrag();
-      endTabReorderDrag();
       setPlacement(null);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") cancel();
     };
-    const pointerCancel = () => {
-      // Chromium cancels the pointer stream when a native tab drag starts.
-      // Only pointer-driven pane drags should end on that event.
-      if (peekTerminalPaneDrag()) cancel();
-    };
     window.addEventListener("pointermove", pointerMove, true);
     window.addEventListener("pointerup", pointerUp, true);
-    window.addEventListener("pointercancel", pointerCancel, true);
+    window.addEventListener("pointercancel", cancel, true);
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("blur", cancel);
     return () => {
@@ -63,11 +60,19 @@ export default function SplitDropOverlay({ tabs, activeId, onDrop }: Props) {
       offPane();
       window.removeEventListener("pointermove", pointerMove, true);
       window.removeEventListener("pointerup", pointerUp, true);
-      window.removeEventListener("pointercancel", pointerCancel, true);
+      window.removeEventListener("pointercancel", cancel, true);
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("blur", cancel);
     };
   }, []);
+
+  const open = Boolean(source && activeId && canSplitDrop(tabs, source, activeId));
+  // The overlay measures itself, and the pointer may already be at rest by
+  // the time it is on screen.
+  useLayoutEffect(() => {
+    const drag = peekTabDrag();
+    if (open && drag) updatePlacement(atPoint(drag));
+  }, [open]);
 
   function updatePlacement(next: SplitDropPlacement | null) {
     setPlacement((current) => current?.direction === next?.direction && current?.position === next?.position ? current : next);
@@ -86,42 +91,22 @@ export default function SplitDropOverlay({ tabs, activeId, onDrop }: Props) {
     };
   }
 
-  function commit(payload: SplitDropSource, point: { clientX: number; clientY: number }) {
+  function commit(payload: SplitDropSource, point: { clientX: number; clientY: number }): boolean {
     const next = atPoint(point);
     const current = callbacks.current;
-    if (!next || !current.activeId || !canSplitDrop(current.tabs, payload, current.activeId)) return;
+    if (!next || !current.activeId || !canSplitDrop(current.tabs, payload, current.activeId)) return false;
     current.onDrop(payload, current.activeId, next);
-    endTerminalPaneDrag();
-    endTabDockDrag();
-    endTabReorderDrag();
     setPlacement(null);
+    return true;
   }
 
-  if (!source || !activeId || !canSplitDrop(tabs, source, activeId)) return null;
+  if (!open) return null;
   const horizontal = placement?.direction === "horizontal";
   const before = placement?.position === "before";
   return (
     <div
       ref={overlayRef}
       data-split-drop-overlay
-      onDragOver={(event) => {
-        if (!peekTabReorderDrag()) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "move";
-        updatePlacement(atPoint(event));
-      }}
-      onDragLeave={(event) => {
-        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setPlacement(null);
-      }}
-      onDrop={(event) => {
-        const payload = peekTabReorderDrag();
-        if (!payload) return;
-        event.preventDefault();
-        event.stopPropagation();
-        commit(payload, event);
-      }}
-      // The webview is a separate guest and swallows host drag events unless
-      // a real hit target covers it for the duration of the gesture.
       style={{ position: "absolute", inset: 0, zIndex: 10 }}
     >
       {placement && (

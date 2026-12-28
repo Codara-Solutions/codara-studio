@@ -926,7 +926,7 @@ a { color: inherit; }
 }
 
 .spark-tabbar--drop-active .window-drag,
-.spark-tabbar:has(.spark-tabbar-scroll--reordering) .window-drag {
+.spark-tabbar:has([data-reordering]) .window-drag {
   -webkit-app-region: no-drag;
 }
 
@@ -962,8 +962,9 @@ a { color: inherit; }
   margin: 0 -8px calc(-1 * var(--tab-reach));
   scroll-padding-inline: 10px;
   align-self: stretch;
-  /* Containing block for the reorder ghost slot, which is positioned in strip
-     CONTENT coordinates so it scrolls with the tabs. */
+  /* A drag would otherwise select the labels it starts on. */
+  user-select: none;
+  /* Tabs and group lines measure their offsetLeft against it. */
   position: relative;
   /* The open tab reaches over the gap and focus outline (z 20) of the pane
      below. On the bar itself this would put the tab menus under the panes. */
@@ -1081,14 +1082,53 @@ a { color: inherit; }
   background: color-mix(in oklab, var(--ink) 23%, transparent);
 }
 
-.spark-tab--dragging {
+/* The tab in hand passes over its neighbours, so it is never see-through. */
+[data-dragging="strip"] {
+  z-index: 3;
+  box-shadow: 0 1px 5px rgb(0 0 0 / 0.28);
+}
+
+.spark-tab[data-dragging="strip"]:not(.spark-tab--active) {
+  background: color-mix(in oklab, var(--ink) 9%, var(--panel));
+  color: var(--ink);
+}
+
+.spark-tab[data-dragging="strip"]:not(.spark-tab--active)::after {
+  content: none;
+}
+
+.spark-tab-group-chip[data-dragging="strip"] {
+  background: color-mix(in oklab, var(--tab-group-color) 14%, var(--panel));
+}
+
+[data-dragging="out"] {
   opacity: 0.45;
 }
 
-/* Once another item takes the original space, only the native drag
-   image should show the source. Keep its layout box for hit testing. */
-.spark-tab-reorder-ghost--visible ~ .spark-tab--dragging {
-  opacity: 0;
+/* What the pointer carries once a tab leaves the strip. */
+[data-tab-held] :is(webview, iframe) {
+  pointer-events: none !important;
+}
+
+.spark-tab-drag-chip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 10000;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  height: var(--tab-h);
+  padding: 0 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--accent-edge);
+  border-radius: var(--tab-radius);
+  background: var(--panel-2);
+  box-shadow: var(--shadow-1);
+  color: var(--ink);
+  font: 500 12px var(--font-sans);
+  pointer-events: none;
 }
 
 .spark-tab--drop-target {
@@ -1104,10 +1144,7 @@ a { color: inherit; }
   border-radius: 2px;
   background: color-mix(in oklab, var(--tab-group-color) 76%, var(--panel));
   pointer-events: none;
-  transition: opacity var(--motion-fast) var(--ease-out);
-}
-.spark-tabbar-scroll--reordering .spark-tab-group-line {
-  opacity: 0;
+  transform-origin: left;
 }
 .spark-tab[data-tab-group][data-group-last="true"],
 .spark-tab-group-chip[data-collapsed="true"] {
@@ -1210,12 +1247,6 @@ a { color: inherit; }
   flex: 0 0 auto;
   opacity: 0.7;
   font-variant-numeric: tabular-nums;
-}
-
-/* A tab landing in a group shows the group's color in its slot. */
-.spark-tab-reorder-ghost[data-group-color] {
-  border-color: var(--tab-group-color);
-  background: color-mix(in oklab, var(--tab-group-color) 18%, transparent);
 }
 
 .spark-tab-group-dot {
@@ -1354,69 +1385,19 @@ a { color: inherit; }
   contain-intrinsic-size: auto 720px;
 }
 
-/* Reorder ghost slot: the macOS-style drop preview. A placeholder chip the
-   exact size and shape of the tab in flight, sitting in the hole its
-   neighbours slid apart to open — the destination is shown as a SLOT the tab
-   drops into, not as a line between two things. One per strip, owned by the
-   strip, so there is never a choice to make between "after tab N" and "before
-   tab N+1" for what is one destination.
-   Width + x come from the plan (inline, content-space); it is kept mounted for
-   the whole gesture and merely faded out on a home drop, so it glides between
-   destinations instead of blinking. Painted first in DOM order, so the sliding
-   tabs pass over it. */
-.spark-tab-reorder-ghost {
-  position: absolute;
-  /* Centred on the scroller exactly the way flexbox centres the chips — the
-     inline transform carries the matching translateY(-50%). Deriving the inset
-     arithmetically instead would land half a pixel high, because the bar's 1px
-     bottom border makes the content box an odd height. */
-  top: calc(50% - var(--tab-reach) / 2);
-  left: 0;
-  height: var(--tab-h);
-  border: 1px solid var(--accent-edge);
-  border-radius: var(--tab-radius);
-  background: var(--accent-soft);
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    opacity var(--motion-fast) var(--ease-out),
-    transform var(--motion) var(--ease-out-fast);
-}
-
-.spark-tab-reorder-ghost--visible {
-  opacity: 1;
-}
-
-/* Remove the preview transforms in the same commit as the reorder.
-   useReorderMotion bridges the remaining distance with translate. */
-.spark-tabbar-scroll--reordering .spark-tab-group-chip,
-.spark-tabbar-scroll--reordering .spark-tab {
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out),
-    box-shadow var(--motion-fast) var(--ease-out),
-    opacity var(--motion-fast) var(--ease-out),
-    transform var(--motion) var(--ease-out-fast);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spark-tabbar-scroll--reordering .spark-tab-group-chip,
-  .spark-tabbar-scroll--reordering .spark-tab {
+/* While a tab is dragged its neighbours slide by transform; the tab in hand
+   follows the pointer with no lag. The transforms clear in the same frame as
+   the order commits, and useTabDrag bridges what distance is left. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-reordering] :is(.spark-tab, .spark-tab-group-chip, .spark-tab-group-line):not([data-dragging]) {
     transition:
       background var(--motion-fast) var(--ease-out),
       color var(--motion-fast) var(--ease-out),
-      box-shadow var(--motion-fast) var(--ease-out),
-      opacity var(--motion-fast) var(--ease-out);
-  }
-
-  /* The ghost still fades — only its travel is dropped. */
-  .spark-tab-reorder-ghost {
-    transition: opacity var(--motion-fast) var(--ease-out);
+      transform var(--motion) var(--ease-out-fast);
   }
 }
 
-/* Workspace rail reorder ghost: the vertical twin of the tab strip's slot
-   above. A placeholder the exact height of the row or folder card in flight,
+/* Workspace rail reorder ghost: a placeholder the exact height of the row or folder card in flight,
    sitting in the hole its neighbours slid apart to open. Full-bleed across its
    list, rounded at the surface rung so it reads as the same kind of object as
    the rows it sits among.
@@ -1998,12 +1979,11 @@ a { color: inherit; }
 
   /* The slot and its neighbours track quick changes of direction
      without overshooting. The spring belongs to the release. */
-  .spark-tabbar-scroll--reordering,
+  [data-reordering],
   .spark-workspace-list--reordering {
     --motion: 165ms;
     --ease-out-fast: cubic-bezier(.18, .72, .24, 1);
   }
-  .spark-tab-reorder-ghost--visible,
   .spark-workspace-reorder-ghost--visible {
     animation: studio-slot var(--motion-lift) var(--ease-lift);
   }

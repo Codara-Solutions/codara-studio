@@ -8020,6 +8020,7 @@ const Workspace = React.memo(function Workspace({
     setLeafKeepAwake,
     flushWorkspaceScrollbackNow,
     moveTabInStrip,
+    moveGroupInStrip,
     createTabGroup,
     addTabToGroup,
     removeTabFromGroup,
@@ -8153,6 +8154,7 @@ const Workspace = React.memo(function Workspace({
   const tabGroupActions = useMemo<TabGroupActions>(
     () => ({
       moveTab: moveTabInStrip,
+      moveGroup: moveGroupInStrip,
       create: createTabGroup,
       add: addTabToGroup,
       remove: removeTabFromGroup,
@@ -8184,6 +8186,7 @@ const Workspace = React.memo(function Workspace({
     }),
     [
       moveTabInStrip,
+      moveGroupInStrip,
       createTabGroup,
       addTabToGroup,
       removeTabFromGroup,

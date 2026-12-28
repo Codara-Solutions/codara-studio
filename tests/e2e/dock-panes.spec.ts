@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { dispatchDrag, settle } from "./drag";
+import { dragTab, settle } from "./drag";
 import { takeScreenshot } from "./screenshot";
 
 // Docking a non-terminal tab into a terminal tab's split grid. The invariant
@@ -107,7 +107,7 @@ async function dockBrowserPane(page: Page, url: string): Promise<void> {
   await address.press("Enter");
   await expect(page.locator("webview")).toHaveCount(1, { timeout: 20_000 });
   await terminalTabPill(page).dispatchEvent("click");
-  await dispatchDrag(page, `[data-tab-id="${browserId}"]`, {
+  await dragTab(page, `[data-tab-id="${browserId}"]`, {
     selector: '.spark-terminal-tab[aria-hidden="false"]', fx: 0.9,
   });
   await expect(page.locator("[data-dock-cell-id]")).toHaveCount(1, { timeout: 20_000 });
@@ -490,12 +490,9 @@ test("a terminal tab splits an active browser at every edge without restarting e
     ]) {
       await page.getByTitle("Undock to tab", { exact: true }).dispatchEvent("click");
       await expect(page.locator("[data-dock-cell-id]")).toHaveCount(0);
-      const release = await dispatchDrag(page, `[data-tab-id="${terminalId}"]`, {
-        selector: "[data-split-drop-overlay]", fx: edge.fx, fy: edge.fy,
+      const release = await dragTab(page, `[data-tab-id="${terminalId}"]`, {
+        selector: ".spark-terminal-tab", fx: edge.fx, fy: edge.fy,
       }, { hold: true });
-      // Starting Chromium's native drag loop cancels the pointer stream.
-      // The HTML5 tab drag must remain live until drop or dragend.
-      await page.locator(`[data-tab-id="${terminalId}"]`).dispatchEvent("pointercancel", { pointerId: 1 });
       await expect(page.locator(`[data-split-drop-preview="${edge.preview}"]`)).toBeVisible();
       await release();
       await expect(page.locator("[data-dock-cell-id]")).toHaveCount(1);

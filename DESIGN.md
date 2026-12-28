@@ -140,6 +140,14 @@ menu stays under the pointer. While dragging, neighbours glide to make room.
 On release the moved item settles into that space. The terminal, editor
 and conversation stay still.
 
+A dragged tab follows the pointer inside the strip, held where it was
+grabbed, and keeps its own look with a light shadow. A neighbour gives way
+when the dragged tab's leading edge passes its middle. A group's line covers
+the tabs it would hold, and a group moves whole by its label. Pulled down out
+of the strip, the tab goes back faded and the pointer carries a chip with its
+icon and title; the tab on screen then shows the nearest tab it can split
+with. Release, Escape and return all travel, none jumps.
+
 Use the shared motion tokens for controls and popovers. Drawers enter from
 their own side and menus open from their trigger. With reduced motion,
 selection and positioning are immediate and the drop slot stays visible.
