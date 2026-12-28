@@ -22,7 +22,6 @@ const MODES = [
   { SPARK_RUN_ID: "run-1" },
   { SPARK_RUN_ID: "run-1", CODARA_PI_DIRECT_TASK: "1" },
   { SPARK_MCP_MODE: "execute", SPARK_RUN_ID: "run-1" },
-  { SPARK_MCP_MODE: "worker", SPARK_RUN_ID: "run-1" },
 ];
 
 function listedTools(env, withProjects = false) {

@@ -170,7 +170,6 @@ is left, so text from a page can never end the paste and run as keystrokes.
 |---|---|---|
 | unset (studio) | a CLI you run yourself, and Cora's chat workers (the worker extension narrows it further, `worker-policy.ts`) | preview, terminals, board; a CLI outside a Cora chat also gets the worktree tools |
 | `execute` | Cora's manager in a chat | the studio tools plus orchestration (spawn and wait for workers, ask the user, complete) and the worktree tools |
-| `worker` | nothing Studio launches today; kept as the restricted roster | the studio tools without board writes, plus `codara_ask_user` |
 
 The full list is in [mcp-tools.md](./mcp-tools.md). `cli/cora.cjs` speaks
 the same JSON-RPC (`cli/lib/rpc.cjs`). When the app is closed, it reads run
@@ -187,9 +186,9 @@ fakes, against real throwaway repositories.
 Who is asking comes from the launch environment only. The MCP server stamps
 `runId` (from `SPARK_RUN_ID`), the caller's pane and pid, the client name from
 `initialize`, and a role from its mode: `manager` for `execute` and a direct
-Cora chat, `worker`, `talk` for any other process with a run id,
-and `studio` otherwise. The socket refuses workers, and accepts
-a run id only from a manager whose run is active.
+Cora chat, `talk` for any other process with a run id (a chat's workers
+included), and `studio` otherwise. The socket refuses `talk`, and accepts a
+run id only from a manager whose run is active.
 The repository is the caller's: its run's workspace, or the workspace of the
 pane it runs in, resolved to the repository root (a caller inside an agent
 worktree acts on the same repository). Imported pull-request runs are refused

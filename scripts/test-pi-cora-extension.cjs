@@ -481,7 +481,7 @@ const noInput = {};
     const result = policy.fenceDecision("codara_browser_use", { code: "await tab.cdp.send('Runtime.evaluate', { expression: '1' })" }, policy.fencedToolNames(env), env);
     assert.equal(result?.block, true, `blocking ${tool} blocks the DevTools commands of codara_browser_use`);
   }
-  process.env.SPARK_MCP_MODE = "worker";
+  process.env.SPARK_MCP_MODE = "talk";
   delete require.cache[require.resolve(studioBridgePath)];
   const workerBridge = require(studioBridgePath);
   const workerRoster = new Set(workerBridge.listTools().map((tool) => tool.name));
@@ -583,10 +583,10 @@ const noInput = {};
 }
 
 // Roster vs fence cross-check: a fenced worker's blocked bridge tools must be
-// REAL names from the worker-mode roster (no dead entries), and the shell set
+// REAL names from a worker's roster (no dead entries), and the shell set
 // must actually cover the terminal tools the roster offers.
 {
-  process.env.SPARK_MCP_MODE = "worker";
+  process.env.SPARK_MCP_MODE = "talk";
   delete require.cache[require.resolve(studioBridgePath)];
   const workerBridge = require(studioBridgePath);
   delete process.env.SPARK_MCP_MODE;

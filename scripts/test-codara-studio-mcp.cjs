@@ -144,7 +144,7 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // One-shot sessions, owner controls, model hints and verbose fields add 2,600 to studio and execute.
 // The two HTML visual tools add 2,250 to studio, 1,650 of it beyond the room codara_present left: their page and theme rules are what makes a page fit the chat.
 // The home widget tool adds 800 to studio: its guide comes with action list instead.
-const LIST_BUDGET = { studio: 48_300, run: 39_000, worker: 35_000, execute: 76_300 };
+const LIST_BUDGET = { studio: 48_300, run: 39_000, execute: 76_300 };
 const EXECUTE_TOOLS = [
   "codara_spawn_terminals",
   "codara_spawn_workers",
@@ -311,7 +311,7 @@ function sortedEqual(actual, expected, label) {
     fs.writeFileSync(path.join(HOME, "projects.json"), JSON.stringify({ version: 1, projects: [] }));
     for (const [mode, env, offered] of [
       [undefined, {}, ["linux", "darwin"].includes(process.platform)], ["execute", RUN, false], ["talk", { ...RUN, CODARA_PI_DIRECT_TASK: "1" }, false],
-      ["worker", RUN, false], ["talk", RUN, false],
+      ["talk", RUN, false],
       ["execute", { ...RUN, CODARA_PI_PROJECT_POLICY: "untrusted-pull-request" }, false],
     ]) {
       const { definitions } = await listTools(mode, env);
@@ -571,21 +571,20 @@ function sortedEqual(actual, expected, label) {
       "untrusted PRs cannot create or remove worktrees",
     );
 
-    // Worker mode: workers must NOT be able to write memory. The manager is the
-    // only writer, which is what makes "copy the line into the description"
+    // A chat worker must NOT be able to write memory. The manager is the only
+    // writer, which is what makes "copy the line into the description"
     // load-bearing rather than a convenience.
-    const worker = await listTools("worker", RUN);
     assert.ok(
-      !worker.tools.includes("codara_remember"),
-      "worker roster must not expose codara_remember",
+      !runStudio.tools.includes("codara_remember"),
+      "the chat worker roster must not expose codara_remember",
     );
     assert.ok(
-      !worker.tools.some((name) => name.startsWith("codara_worktree_")),
+      !runStudio.tools.some((name) => name.startsWith("codara_worktree_")),
       "workers never manage worktrees",
     );
     // Every roster stays inside its tools/list budget, every tool carries MCP
     // annotations, and no schema lets the model pick the chat.
-    const rosters = { studio, run: runStudio, worker, execute };
+    const rosters = { studio, run: runStudio, execute };
     for (const [label, roster] of Object.entries(rosters)) {
       assert.ok(
         roster.listChars <= LIST_BUDGET[label],
@@ -1513,7 +1512,6 @@ function sortedEqual(actual, expected, label) {
     console.log("PASS: codara-studio MCP roster matrix");
     console.log(`  studio:     ${studio.tools.length} tools`);
     console.log(`  execute:    ${execute.tools.length} tools`);
-    console.log(`  worker:     ${worker.tools.length} tools`);
   } catch (err) {
     console.error("FAIL:", err.message);
     process.exitCode = 1;

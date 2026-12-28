@@ -4062,9 +4062,9 @@ export interface HumanRunMessage {
   /** Marks the durable auto-compaction summary used for backend replay. The
    *  renderer hides its body and shows the matching call as maintenance. */
   compaction?: true;
-  /** Marks the synthetic note the board nudge injects when queued cards are
-   *  waiting for this chat's manager. Informational, like
-   *  `compaction` — the note's header labels it in the timeline. */
+  /** Marks the note about queued board cards that older versions put into a
+   *  chat. Nothing writes one now; a saved run may still hold some, and they
+   *  are not the user's own words. */
   boardNote?: true;
   /** Marks the synthetic note a paused resume injects to tell the manager which
    *  worker attempts the pause interrupted (see resumeRun). Authored "user"

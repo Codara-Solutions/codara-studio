@@ -11,7 +11,7 @@
 // nothing is written into the user's own CLI configs. The per-CLI switch in
 // the Capability Center decides whether a CLI gets it (builtin-mcp.json keeps
 // the CLIs it is off for). The server's roster is chosen by SPARK_MCP_MODE:
-// studio for panes, execute / worker for orchestration.
+// studio for panes, execute for orchestration.
 //
 // The rest of this file is the opt-in "Codara tools in other apps"
 // (studioToolsInOtherApps): only while the user has it on does Codara add the
@@ -285,7 +285,7 @@ export async function repairSparkBuiltinEntries(
   return { claude: claude.changed, codex: codex.changed, grok: grok.changed };
 }
 
-export type SparkMcpMode = "studio" | "execute" | "worker";
+export type SparkMcpMode = "studio" | "execute";
 
 /** The server as a launch passes it: command, argv and environment. */
 export function codaraStudioServerSpec(mode: SparkMcpMode): {

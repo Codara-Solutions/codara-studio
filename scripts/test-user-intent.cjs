@@ -1,6 +1,6 @@
 // What run-store's plan rewriters read as the user's own words
-// (src/main/orchestration/user-intent.ts), against the synthetic note about
-// queued board cards.
+// (src/main/orchestration/user-intent.ts), against the notes about queued
+// board cards in runs saved by older versions.
 //
 //   node scripts/test-user-intent.cjs
 
@@ -42,27 +42,18 @@ function check(name, condition, detail) {
   }
 }
 
-function card(id, status) {
-  const now = new Date().toISOString();
-  return { id, title: `Card ${id}`, status, order: 0, createdAt: now, updatedAt: now };
-}
-
 async function main() {
   // Under node_modules so the bundle's external packages resolve.
   const bundleDir = path.join(ROOT, "node_modules", `.codara-user-intent-test-${process.pid}`);
   fs.mkdirSync(bundleDir, { recursive: true });
 
-  // The synthetic note is delivered as user-authored text; pin that (a) its
-  // wording never trips hasExplicitParallelAgentIntent (the canned staging
-  // plan rewriter's trigger), and (b) the last-user-text heuristic skips
-  // boardNote messages entirely, so even a hostile card title cannot arm it.
+  // Runs saved by older versions hold board notes: user-authored text the user
+  // never typed. The last-user-text heuristic skips them entirely, so no card
+  // title in one can arm hasExplicitParallelAgentIntent.
   const heurEntry = path.join(bundleDir, "entry-heuristics.ts");
   fs.writeFileSync(
     heurEntry,
     [
-      `export { composeBoardNudgeMessage } from ${JSON.stringify(
-        path.join(ROOT, "src", "main", "orchestration", "board-store.ts"),
-      )};`,
       `export { hasExplicitParallelAgentIntent, isHeuristicUserMessage, latestUserRunMessageText } from ${JSON.stringify(
         path.join(ROOT, "src", "main", "orchestration", "user-intent.ts"),
       )};`,
@@ -87,16 +78,6 @@ async function main() {
     heur.hasExplicitParallelAgentIntent(
       "please spawn two workers in parallel and combine the results",
     ) === true,
-  );
-  const note = heur.composeBoardNudgeMessage([
-    card("n1", "queued"),
-    card("n2", "queued"),
-    card("n3", "queued"),
-  ]);
-  check(
-    "the composed nudge note never trips the parallel-agent trigger",
-    heur.hasExplicitParallelAgentIntent(note) === false,
-    note,
   );
   const boardNoteMessage = {
     id: "m2",

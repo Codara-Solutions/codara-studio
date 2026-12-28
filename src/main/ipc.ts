@@ -54,7 +54,7 @@ import { isRemotePath } from "@shared/remote";
 import { RUN_ID_SHAPE } from "@shared/run-delete-guard";
 import type { LaneChanges } from "@shared/source-lanes";
 import type { SourceRepoScan } from "@shared/source-repo";
-import type { WorkerActivity, WorkerFeedSnapshot } from "@shared/worker-feed";
+import type { WorkerFeedSnapshot } from "@shared/worker-feed";
 import { MUTE_KEY_PATTERN } from "@shared/notify-center";
 import type { UsageSummaryInput } from "@shared/usage-analytics";
 import type { UsageDayInput } from "@shared/usage-day";
@@ -2548,12 +2548,6 @@ export function registerIpc(): void {
       return readWorkerAttemptFeed(input.runId, input.attemptId);
     },
   );
-
-  handle("orchestration:readWorkerActivity", async (_e, runId: unknown): Promise<WorkerActivity[]> => {
-    if (typeof runId !== "string" || !runId || runId.length > 200) throw new Error("Invalid worker activity request.");
-    const { readRunWorkerActivity } = await getRunStore();
-    return readRunWorkerActivity(runId);
-  });
 
   handle(
     "orchestration:messageWorker",

@@ -7,13 +7,11 @@
 // calls to the running Codara app via its agent socket (loopback HTTP +
 // bearer token). Codara's renderer/main make the calls real.
 //
-// One server, three rosters, selected ONCE at startup by SPARK_MCP_MODE:
+// One server, two rosters, selected ONCE at startup by SPARK_MCP_MODE:
 //   - unset / "studio" (the GLOBAL user-scope entry): the preview tool set
 //     (drive the live <preview> tab) + the terminal tool set (open and drive
 //     agent-owned terminal tabs). This is what any claude/codex sub-agent,
 //     worker, or verifier sees.
-//   - "worker": the studio roster minus board writes and codara_tab, plus
-//     codara_ask_user; never the manager orchestration tools.
 //   - "execute": the studio roster + the Execute worker-orchestration tools
 //     (spawn/steer Cora workers, ask the user, complete the run). Written by
 //     the Claude/Codex backends into a per-run config for the manager CLI.
@@ -44,12 +42,11 @@ const { PREVIEW_WAIT_MAX_MS } = require("./tools/lib/limits.cjs");
 const HANDSHAKE_FILE = "agent-socket.json";
 const DEFAULT_SPARK_HOME = path.join(os.homedir(), ".codarastudio");
 
-// Roster gating. Chosen once, at startup. Anything other than "execute" /
-// "worker" (unset, "studio", empty) means the global studio
-// roster, preview + terminal only.
+// Roster gating. Chosen once, at startup. Anything other than "execute"
+// (unset, "studio", empty) means the global studio roster, preview + terminal
+// only.
 const SPARK_MCP_MODE = (process.env.SPARK_MCP_MODE || "").trim().toLowerCase();
 const IS_EXECUTE_MODE = SPARK_MCP_MODE === "execute";
-const IS_WORKER_MODE = SPARK_MCP_MODE === "worker";
 const IS_UNTRUSTED_PULL_REQUEST =
   (process.env.CODARA_PI_PROJECT_POLICY || "").trim() === "untrusted-pull-request";
 const UNTRUSTED_PULL_REQUEST_TOOL_NAMES = new Set([
@@ -1524,23 +1521,6 @@ const DIRECT_MEMORY_TOOL = {
   },
 };
 
-// Worker mode: the studio surface a worker may drive (the board
-// stays read-only: it is the calling chat's own kanban and its edits are
-// the manager's call; codara_tab acts on the user's tabs) plus codara_ask_user.
-// Deliberately NO manager orchestration tools, a worker never spawns, steers,
-// messages, or completes.
-const WORKER_READ_ONLY_STUDIO_TOOL_NAMES = ["codara_board_update", "codara_tab"];
-const WORKER_LIFECYCLE_TOOL_NAMES = ["codara_ask_user"];
-const WORKER_TOOLS = [
-  ...STUDIO_TOOLS.filter((tool) => !WORKER_READ_ONLY_STUDIO_TOOL_NAMES.includes(tool.name)),
-  ...EXECUTE_TOOLS.filter((tool) => WORKER_LIFECYCLE_TOOL_NAMES.includes(tool.name)),
-];
-const WORKER_TOOL_TO_RPC = Object.fromEntries(
-  WORKER_TOOLS
-    .filter((tool) => tool.name !== "codara_preview_run")
-    .map((tool) => [tool.name, STUDIO_TOOL_TO_RPC[tool.name] ?? EXECUTE_TOOL_TO_RPC[tool.name]]),
-);
-
 let TOOLS;
 let TOOL_TO_RPC;
 // Whether tools/list may add the feedback admin tools (a user's own terminal
@@ -1567,9 +1547,6 @@ if (IS_EXECUTE_MODE) {
     codara_open_file: "file.open",
     codara_feedback_send: "feedback.send",
   };
-} else if (IS_WORKER_MODE) {
-  TOOLS = WORKER_TOOLS;
-  TOOL_TO_RPC = WORKER_TOOL_TO_RPC;
 } else if (process.env.CODARA_PI_DIRECT_TASK === "1") {
   TOOLS = [...STUDIO_TOOLS, DIRECT_MEMORY_TOOL, RECALL_TOOL, ...WORKTREE_TOOLS, ...SESSION_TOOLS, OPEN_FILE_TOOL];
   TOOL_TO_RPC = {
@@ -2035,9 +2012,7 @@ function injectRunIdForStudioOwnership(rpc, args) {
 // Who is asking, for the worktree RPCs. Codara decides from these fields
 // alone which repository a call acts on and whether this session may change
 // it, so every one comes from the launch environment and none from tool JSON.
-// Worker comes first: a direct-task process launched as a worker is still one.
 function worktreeCallerRole() {
-  if (IS_WORKER_MODE) return "worker";
   if (IS_EXECUTE_MODE || process.env.CODARA_PI_DIRECT_TASK === "1") return "manager";
   if (STARTUP_RUN_ID) return "talk";
   return "studio";

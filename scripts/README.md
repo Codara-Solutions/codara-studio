@@ -272,7 +272,6 @@ calls.
 |---|---|
 | `test-worker-*` (access, cleanup-safety, diff, independence, model-hint, pane-harness-gate, prompt-budget, session-memory-options, session-reuse, sessions) | Worker prompts, tool access, sessions, diffs, and the pane a worker runs in. |
 | `test-worker-feed`, `test-worker-feed-session` | A worker's own conversation as records (`src/shared/worker-feed.ts`, `worker-feed.ts`): bounds, the cap, the file read back after a restart, and the real run-store writing it from a scripted Pi session, with a message sent to the running worker. |
-| `test-worker-activity` | What each live Cora worker is doing now: the feed writer pushes only changes (`main/orchestration/worker-feed.ts`). |
 | `test-spawn-batch-guard`, `test-parallel-wave`, `test-autopilot-wave`, `test-peer-comms-opt-in`, `test-verifier-scoping`, `test-direct-worker` | How workers are batched and scheduled (`src/shared/parallel-wave.ts`, `autopilot-wave.ts`), and verifiers. |
 | `test-agent-session-chats` | Sessions that run in Chat without a tab (`agent-session-chats.ts`): the answer and its delivery, questions, follow-ups by agent and user, stop, close, idle, a restart mid-turn, limits and folder trust, with a fake agent. |
 | `test-agent-sessions` | Sessions one agent starts for another (`agent-sessions.ts`, `src/shared/agent-sessions.ts`): statuses, the live cap, waits, the launch command, and a brief passed whole through real bash, sh and zsh. |

@@ -131,7 +131,6 @@ import {
 import { CODEX_MODEL_BY_TIER, loomRuntimeForModel } from "@shared/model-catalog";
 import {
   applyUserBoardUpdate,
-  composeBoardNudgeMessage,
   emptyRunBoard,
   markLegacyBoardAdopted,
   normalizeBoardCards,
@@ -184,11 +183,10 @@ import { decideWorkerReport, readWorkerReport, readWorkerReportWithProblem } fro
 import {
   createWorkerFeedWriter,
   liveWorkerFeedSnapshot,
-  readWorkerActivity,
   readWorkerFeedFile,
   type WorkerFeedWriter,
 } from "./worker-feed";
-import { WORKER_FEED_FILE, WORKER_FEED_LIMITS, type WorkerActivity, type WorkerFeedSnapshot } from "@shared/worker-feed";
+import { WORKER_FEED_FILE, WORKER_FEED_LIMITS, type WorkerFeedSnapshot } from "@shared/worker-feed";
 import { evaluateWorkerSessionReuse } from "./worker-session-reuse";
 import { classifyWorkerFailure, planWorkerFailureRetry } from "./failure-taxonomy";
 import {
@@ -1101,15 +1099,6 @@ export async function readWorkerAttemptPrompt(
     throw new Error("Worker prompt path is outside its run artifacts.");
   }
   return fs.readFile(promptPath, "utf8");
-}
-
-/**
- * What each live worker of a run is doing now, for the chat's agents rail:
- * from memory only, one short entry per running Pi worker. Workers without a
- * feed (shell, Claude Code, Codex) have none and show their state alone.
- */
-export function readRunWorkerActivity(runId: string): WorkerActivity[] {
-  return readWorkerActivity(runId);
 }
 
 /**
@@ -10382,11 +10371,10 @@ function interruptedAttemptsForResume(run: RunState): ResumeInterruptedAttempt[]
 }
 
 /**
- * The manager turn a paused resume dispatches gets its context the same way the
- * board nudge does: one synthetic queued user note (the house pattern for
- * synthetic conversation input — see nudgeBoardManager). Anything else would
- * have to travel through the prompt builder, which is a pure function of the
- * run plus its queued input.
+ * The manager turn a paused resume dispatches gets its context as one synthetic
+ * queued user note (the house pattern for synthetic conversation input).
+ * Anything else would have to travel through the prompt builder, which is a
+ * pure function of the run plus its queued input.
  */
 function composeResumeInterruptedNote(rows: ResumeInterruptedAttempt[]): string {
   const listed = rows.slice(0, RESUME_INTERRUPTED_NOTE_LIMIT);
@@ -10576,8 +10564,7 @@ export async function resumeRun(input: ResumeRunInput): Promise<RunState> {
   // it is the one driver that can relaunch the interrupted work, and it owns
   // the retry bookkeeping.
   //
-  // Two shapes keep the old signal path, matching nudgeBoardManager's
-  // eligibility rules for the same synthetic-note-plus-chat-turn move:
+  // Two shapes keep the old signal path:
   //   - direct runs: their manager calls are deliberately suppressed, so a
   //     chat turn drives nothing;
   //   - a run paused with a manager turn STILL in flight (the soft pauseRun
@@ -12329,108 +12316,6 @@ export async function updateRunBoardFromAgent(input: {
     },
   });
   return updated.board ?? emptyRunBoard();
-}
-
-// ── Board nudge ─────────────────────────────────────────────────────────────
-// When cards are queued on a run's board and that run's manager is idle, this
-// hands the queued cards to the manager: it injects one synthetic queued user note describing them (the
-// house pattern for synthetic conversation input; flagged boardNote so the
-// renderer can label it) and schedules a chat decision, exactly like the
-// terminal-revive path in addRunMessage. It never interrupts an active
-// manager.
-
-export type BoardNudgeOutcome = "nudged" | "busy" | "no_queued" | "ineligible";
-
-export async function nudgeBoardManager(runId: string): Promise<BoardNudgeOutcome> {
-  const run = await getRun(runId);
-  if (!run) return "ineligible";
-  if (run.executionMode === "direct") return "ineligible";
-  // paused/blocked wait for the user; cancelled is terminal-by-choice. All
-  // three come back through the nudge module's pending set when the run's
-  // status next changes.
-  if (run.status === "blocked" || run.status === "paused" || run.status === "cancelled") {
-    return "busy";
-  }
-  const queued = (run.board?.cards ?? []).filter((card) => card.status === "queued");
-  if (queued.length === 0) return "no_queued";
-  if (
-    isRunMidAutoCompaction(runId) ||
-    activeManagerCall(run) ||
-    activeWorkersForRun(runId).length > 0 ||
-    activeAutopilotPlans.has(runId) ||
-    activeAutopilotReviews.has(runId) ||
-    [...activeAutopilotCycles.keys()].some((key) => key.startsWith(`${runId}:`))
-  ) {
-    // The manager (or its workers) is mid-flight; it will either read the
-    // board itself or get nudged when the run settles.
-    return "busy";
-  }
-
-  const noteId = makeId("msg");
-  let injected = false;
-  let alreadyPending = false;
-  const updated = await commitRunChange(run, {
-    type: "run.board_nudged",
-    message: `Cora Board: ${queued.length} queued card(s) handed to the manager`,
-    payload: { noteMessageId: noteId, cardIds: queued.map((card) => card.id) },
-    mutate: (draft, timestamp) => {
-      // Re-check everything the pre-read validated: the commit runs behind
-      // whatever else was in the mutation queue.
-      if (draft.executionMode === "direct") return false;
-      if (draft.status === "blocked" || draft.status === "paused" || draft.status === "cancelled") {
-        return false;
-      }
-      const stillQueued = (draft.board?.cards ?? []).filter((card) => card.status === "queued");
-      if (stillQueued.length === 0) return false;
-      // One undelivered nudge at a time: if an earlier board note is still
-      // queued in this conversation epoch, the manager will see the board
-      // anyway — stacking a second note would double-prompt the same work.
-      const epoch = draft.conversationEpoch ?? 0;
-      const undeliveredNudge = draft.humanMessages.some(
-        (message) =>
-          message.boardNote === true &&
-          message.deliveryState === "queued" &&
-          (message.conversationEpoch ?? 0) === epoch,
-      );
-      if (undeliveredNudge) {
-        alreadyPending = true;
-        return false;
-      }
-      draft.humanMessages.push({
-        id: noteId,
-        runId: draft.id,
-        author: "user",
-        kind: "note",
-        boardNote: true,
-        message: composeBoardNudgeMessage(stillQueued),
-        intent: "turn",
-        // "queued" (not acknowledged) is what makes the next manager turn
-        // consume this as its new input (see queuedManagerInputMessages).
-        deliveryState: "queued",
-        conversationEpoch: draft.conversationEpoch ?? 0,
-        createdAt: timestamp,
-      });
-      if (draft.status === "idle" || draft.status === "complete" || draft.status === "failed") {
-        // Mirror the terminal-revive path: flip to planning so surfaces show
-        // the manager is about to act.
-        draft.status = "planning";
-        if (draft.autopilot) {
-          draft.autopilot.lastAction = "board_nudge";
-          draft.autopilot.updatedAt = timestamp;
-        }
-      }
-      draft.updatedAt = timestamp;
-      injected = true;
-    },
-  });
-  if (injected) {
-    scheduleInitialChatDecision(updated.id, autopilotInputFromRun(updated), { afterCurrent: true });
-    return "nudged";
-  }
-  // An earlier note is still queued: the cards are already handed over, so
-  // report "nudged" (the caller's ledger marks them) without stacking a
-  // second note or a second decision.
-  return alreadyPending ? "nudged" : "busy";
 }
 
 /** Stored-response outcome for the call-scoped codara_complete application. */

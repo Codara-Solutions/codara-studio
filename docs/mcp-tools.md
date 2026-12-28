@@ -97,7 +97,6 @@ environment variable that Codara sets for the agent:
 | Set | Who sees it | What it adds |
 |---|---|---|
 | `studio` (default) | Agents you run yourself in any terminal | Browser, terminals, sessions, `codara_tab`, `codara_notify_user`, `codara_workspace_status`, `codara_workspace` in a Studio pane, the task list tools, `codara_session_search`, `codara_catch_up_read`, `codara_catch_up_pin`, `codara_open_file`, `codara_feedback_send` and the worktree tools. The board is available inside a Cora chat. |
-| `worker` | No agent Studio launches today; the restricted set | `studio` with the board read-only and without `codara_tab` or the session tools, plus `codara_ask_user` |
 | `execute` | A Cora chat that orchestrates work | `studio`, plus orchestration, the task list tools, `codara_session_search`, the worktree tools, `codara_open_file` and `codara_feedback_send` |
 
 A Cora chat that answers directly, without workers, gets `studio` plus
@@ -1816,7 +1815,7 @@ so the tools check revisions and never overwrite your edits.
 | Tool | What it does | Sets |
 |---|---|---|
 | `codara_board_get` | Reads the chat's board: cards, lanes and revision. | all |
-| `codara_board_update` | Creates, moves and edits cards. Cards you wrote can only be deleted by you. | not `worker` |
+| `codara_board_update` | Creates, moves and edits cards. Cards you wrote can only be deleted by you. | all |
 
 Updates answer with the new revision and counts, not the whole
 board; call the get tool to read it back.
@@ -1832,7 +1831,7 @@ Only in `execute`, except where noted.
 | `codara_get_worker_status` | A one-off status check of one worker. |
 | `codara_message_workers` | Sends a message to one worker or all of them. |
 | `codara_check_messages` | Reads messages workers sent to Cora. |
-| `codara_ask_user` | Asks you a question, with options, when Cora cannot decide safely. Also in `worker`. |
+| `codara_ask_user` | Asks you a question, with options, when Cora cannot decide safely. |
 | `codara_complete` | Marks the run complete once workers finished and their work was verified. With `accept_unverified` (a reason and the task ids of every blocking verifier), Cora can overrule a verdict she judged out of contract; the run lands as completed but unverified and the reason is added to the summary you see. |
 | `codara_plan_update` | Records Cora's plan for multi-phase work: your request, milestones with status, decisions and next steps. The plan survives compaction and restarts, and `codara_complete` is refused while a milestone is still open. |
 | `codara_name_chat` | Gives the chat a better title when the one derived from your first message is wrong or the topic shifts. |
