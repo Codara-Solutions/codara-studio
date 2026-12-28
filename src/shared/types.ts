@@ -9,7 +9,7 @@ import type { WorkflowCallMarker, WorkflowRunInfo } from "./workflow";
 import type { QuickCommand, TerminalRightClickPref } from "./quick-commands";
 import type { SessionSearchPreferences } from "./session-search";
 import type { AgentReportMode } from "./agent-reports";
-import type { ForecastIdeas } from "./usage-forecast";
+import type { UsageBarLimits } from "./usage-bar";
 import type { BrowserDefaultZoom, BrowserZoomScope } from "./browser-zoom";
 
 export type ShellId = string;
@@ -1437,17 +1437,8 @@ export interface AppPreferences {
   // use the user's own Chrome through the Codara extension
   // (src/main/separate-browser-tools.ts). Applies to new sessions.
   keepAgentsInYourChrome?: boolean;
-  // Forecast when each subscription window runs out
-  // (src/main/usage-forecast.ts). On by default; while off nothing is
-  // recorded and the usage panel shows only what is used now. Only a choice
-  // the user made (usageForecastChosen) overrides the default.
-  usageForecast?: boolean;
-  // Set once the user switches the forecast on or off. Builds where it was a
-  // Labs switch saved `usageForecast: false` for everyone; without this flag
-  // that value is not a choice.
-  usageForecastChosen?: boolean;
-  // Which of the forecast's extra hints are shown, each on its own toggle.
-  usageForecastIdeas?: ForecastIdeas;
+  // Which of a plan's limits each provider shows in the status bar.
+  usageBarLimits?: UsageBarLimits;
   // When true, a localhost dev URL sniffed from any terminal pane's stdout
   // auto-opens a preview tab. Default false: the detected-URL chip still shows
   // so the user can click to open, but Codara never yanks a tab open on its own
@@ -1740,7 +1731,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   keepAwakeScreenOn: false,
   keepAwakeLidClosed: false,
   keepAgentsInYourChrome: true,
-  usageForecast: true,
+  usageBarLimits: "both",
   autoOpenPreview: false,
   linkOpenTarget: "system",
   browserDefaultZoom: 1,

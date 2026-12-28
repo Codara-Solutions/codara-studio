@@ -81,7 +81,7 @@ const DIALOG_FUNCTION_TABS = {
   ClaudeAccountSwitchSetting: "agents",
   PiRuntimeInstallRow: "agents",
   PiLoginPanel: "agents",
-  UsageForecastSettings: "agents",
+  UsageSettings: "agents",
   SessionsSettings: "sessions",
   KeybindingsTab: "keybindings",
   RunsSettings: "runs",

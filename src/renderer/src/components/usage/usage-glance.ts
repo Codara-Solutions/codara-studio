@@ -1,67 +1,43 @@
-// What the title bar's hairlines and the usage panel say about each limit:
-// used now, where the forecast says it ends at the reset (or when it runs
-// out first), which account to switch to when one runs out, and which banked
-// ChatGPT reset to spend. Pure, so scripts/test-usage-glance.cjs pins the
-// rules without a renderer. The words follow the mock-up Etienne picked
-// (DESIGN.md, "Usage in the title bar").
+// What the status bar's meters and the usage panel say about each limit: used
+// now and when it resets, which limits the bar shows, which account to switch
+// to when one is nearly used up, and which banked ChatGPT reset to spend.
+// Pure, so scripts/test-usage-glance.cjs pins the rules without a renderer.
+// DESIGN.md, "Usage in the status bar".
 
 import type { AntigravityAccount } from "@shared/antigravity-account";
 import { isPiResetCreditId, type PiUsageProfile, type PiUsageResetCredit, type PiUsageWindow } from "@shared/types";
-import { formatClock, type UsageForecastReport, type WindowForecastView } from "@shared/usage-forecast";
-import { formatResetDuration, orderWindows, type RosterAccount, type RosterProvider } from "./usage-roster";
+import type { UsageBarLimits } from "@shared/usage-bar";
+import { formatClock } from "./format-clock";
+import { orderWindows, type RosterAccount, type RosterProvider } from "./usage-roster";
 
-/** Where a limit is heading by its reset. */
-export type LimitOutlook =
-  /** The forecast is off: only what is used now is shown. */
-  | { kind: "off" }
-  /** Too little history to forecast this window honestly. */
-  | { kind: "no-history" }
-  /** Already at 100%. */
-  | { kind: "used-up" }
-  /** Runs out before the reset. */
-  | { kind: "out"; atMs: number; earlyMs: number }
-  /** Lasts until the reset, ending around this percent. */
-  | { kind: "end"; endPercent: number };
+/** How much of a limit is gone: "near" from 90%, "full" at 100%. */
+export type LimitLevel = "ok" | "near" | "full";
 
 export interface GlanceLimit {
   windowId: string;
   /** "5-hour", "Week", "Fable week". */
   title: string;
+  /** The window's length in the status bar: "5h", "7d". Empty when unknown. */
+  span: string;
+  /** A window shorter than a day. */
+  short: boolean;
+  /** A plan-wide window rather than one model's cap. */
+  general: boolean;
   usedPercent: number;
   resetsAtMs: number | null;
-  outlook: LimitOutlook;
-  /** Runs out before the reset, or already has. The only state drawn red. */
-  risk: boolean;
+  level: LimitLevel;
 }
 
-/** A forecast whose more-likely-than-not answer is "runs out" counts as risk. */
-const RUN_OUT_ODDS = 0.5;
+/** Where Cora stops preferring a provider too (TIGHT_HEADROOM_PERCENT). */
+const NEAR_LIMIT_PERCENT = 90;
+
+export function limitLevel(usedPercent: number): LimitLevel {
+  if (usedPercent >= 100) return "full";
+  return usedPercent >= NEAR_LIMIT_PERCENT ? "near" : "ok";
+}
 
 function clampPercent(value: number): number {
   return Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 0;
-}
-
-/**
- * The forecast for one window, in display terms. A window the report has no
- * view for, or whose replays found no past day like today, has too little
- * history: it says so rather than drawing a guess.
- */
-export function limitOutlook(
-  view: WindowForecastView | null | undefined,
-  usedPercent: number,
-  forecastOn: boolean,
-): LimitOutlook {
-  if (clampPercent(usedPercent) >= 100) return { kind: "used-up" };
-  if (!forecastOn) return { kind: "off" };
-  if (!view) return { kind: "no-history" };
-  const { result } = view;
-  if (result.inUse && result.analogDays <= 0) return { kind: "no-history" };
-  const hit = result.hitAt.p50;
-  if (result.inUse && result.hitProbability >= RUN_OUT_ODDS && hit !== null && hit < result.resetsAtMs) {
-    return { kind: "out", atMs: hit, earlyMs: Math.max(0, result.resetsAtMs - hit) };
-  }
-  const end = Math.round(Math.max(clampPercent(usedPercent), clampPercent(result.endPercent.p50)));
-  return { kind: "end", endPercent: end };
 }
 
 /** "5-hour", "Week", "Fable week": short enough for one line in the panel. */
@@ -81,76 +57,68 @@ export function glanceWindows(usage: PiUsageProfile | null | undefined): PiUsage
   });
 }
 
-export function glanceLimits(
-  usage: PiUsageProfile | null | undefined,
-  report: UsageForecastReport | null,
-  forecastOn: boolean,
-): GlanceLimit[] {
+const LENGTH = /(\d+)-(minute|hour|day)$/;
+
+export function glanceLimits(usage: PiUsageProfile | null | undefined): GlanceLimit[] {
   return glanceWindows(usage).map((window) => {
-    const view =
-      report?.windows.find((entry) => entry.profileId === usage?.profileId && entry.windowId === window.id) ?? null;
     const usedPercent = clampPercent(window.usedPercent);
-    const outlook = limitOutlook(view, usedPercent, forecastOn);
     const resetsAtMs = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
+    const [, amount, unit] = LENGTH.exec(window.label.trim()) ?? [];
     return {
       windowId: window.id,
       title: limitTitle(window),
+      span: amount && unit ? `${amount}${unit[0]}` : "",
+      short: unit === "minute" || unit === "hour",
+      general: (window.scope?.kind ?? "general") === "general",
       usedPercent,
       resetsAtMs: Number.isFinite(resetsAtMs) ? resetsAtMs : null,
-      outlook,
-      risk: outlook.kind === "out" || outlook.kind === "used-up",
+      level: limitLevel(usedPercent),
     };
   });
 }
 
-interface AntigravityLimit extends GlanceLimit {
-  group: string;
-}
-
-/** Antigravity reports remaining fractions per model group, with no forecast. */
-export function antigravityLimits(account: AntigravityAccount | null, nowMs: number): AntigravityLimit[] {
+/** Antigravity reports remaining fractions per model group. */
+export function antigravityLimits(account: AntigravityAccount | null, nowMs: number): GlanceLimit[] {
   if (account?.state !== "signed-in") return [];
-  return account.quotas.flatMap((quota, index): AntigravityLimit[] => {
+  return account.quotas.flatMap((quota, index): GlanceLimit[] => {
     if (quota.resetAt !== undefined && quota.resetAt <= nowMs) return [];
     const usedPercent = 100 - quota.remaining * 100;
+    const short = quota.window === "five-hour";
     return [{
-      group: quota.group,
       windowId: `${quota.group}-${quota.window}-${index}`,
-      title: `${quota.group} ${quota.window === "weekly" ? "week" : "5-hour"}`,
+      title: `${quota.group.replace(/ models$/i, "")} ${short ? "5-hour" : "week"}`,
+      span: short ? "5h" : "7d",
+      short,
+      general: true,
       usedPercent,
       resetsAtMs: quota.resetAt ?? null,
-      outlook: limitOutlook(null, usedPercent, false),
-      risk: quota.remaining === 0,
+      level: limitLevel(usedPercent),
     }];
-  });
+  }).sort((a, b) => Number(b.short) - Number(a.short));
 }
 
-/** Other model groups can run out while Gemini still has room. */
-export function antigravityHairline(limits: readonly AntigravityLimit[]): GlanceLimit | null {
-  const gemini = limits.filter((limit) => /\bgemini\b/i.test(limit.group));
-  return hairlineLimit(gemini.length ? gemini : limits);
-}
-
-/** Where a limit is drawn to: the forecast end, the full track when it runs
- * out, or nothing past the used part when there is no forecast. */
-export function outlookEnd(limit: GlanceLimit): number | null {
-  if (limit.risk) return 100;
-  return limit.outlook.kind === "end" ? limit.outlook.endPercent : null;
+/** The limit closest to 100%; the first of equals. */
+export function closestLimit(limits: readonly GlanceLimit[]): GlanceLimit | null {
+  return limits.reduce<GlanceLimit | null>(
+    (best, limit) => (best === null || limit.usedPercent > best.usedPercent ? limit : best),
+    null,
+  );
 }
 
 /**
- * The one limit a provider's hairline draws: the one that runs out first,
- * else the one forecast to end highest (or used most, without a forecast).
- * Plan-wide windows win over a model's cap, which leaves other models usable.
+ * The limits the status bar shows, shortest window first. A provider without
+ * the chosen one shows the one it has. Model caps count only when nothing
+ * plan-wide was reported: reaching one leaves every other model usable.
  */
-export function hairlineLimit(limits: readonly GlanceLimit[]): GlanceLimit | null {
-  if (limits.length === 0) return null;
-  const outAt = (limit: GlanceLimit) =>
-    limit.outlook.kind === "used-up" ? -Infinity : limit.outlook.kind === "out" ? limit.outlook.atMs : Infinity;
-  const risky = limits.filter((limit) => limit.risk).sort((a, b) => outAt(a) - outAt(b));
-  if (risky.length > 0) return risky[0]!;
-  const height = (limit: GlanceLimit) => outlookEnd(limit) ?? limit.usedPercent;
-  return limits.reduce((best, limit) => (height(limit) > height(best) ? limit : best));
+export function barLimits(limits: readonly GlanceLimit[], choice: UsageBarLimits): GlanceLimit[] {
+  const general = limits.filter((limit) => limit.general);
+  const pool = general.length > 0 ? general : limits;
+  const short = closestLimit(pool.filter((limit) => limit.short));
+  const long = closestLimit(pool.filter((limit) => !limit.short));
+  const both = [short, long].filter((limit) => limit !== null);
+  if (choice === "both") return both;
+  const one = choice === "closest" ? closestLimit(both) : choice === "weekly" ? (long ?? short) : (short ?? long);
+  return one ? [one] : [];
 }
 
 export function percentText(value: number): string {
@@ -159,27 +127,16 @@ export function percentText(value: number): string {
   return `${Math.round(value)}%`;
 }
 
-/** The hairline's tooltip and accessible name: one plain sentence. */
-export function hairlineSentence(who: string, limit: GlanceLimit, nowMs: number): string {
-  const name = limit.title.toLowerCase() === "week" ? "weekly" : limit.title;
-  const reset = limit.resetsAtMs !== null ? formatClock(limit.resetsAtMs, nowMs) : null;
-  const used = percentText(limit.usedPercent);
-  switch (limit.outlook.kind) {
-    case "used-up":
-      return reset
-        ? `${who}: the ${name} limit is used up until ${reset}.`
-        : `${who}: the ${name} limit is used up.`;
-    case "out":
-      return `${who} runs out at ${formatClock(limit.outlook.atMs, nowMs)}, ${formatResetDuration(limit.outlook.earlyMs)} before the ${name} limit resets.`;
-    case "end":
-      return reset
-        ? `${who}: ${limit.title} at ${used}, ends around ${limit.outlook.endPercent}% when it resets at ${reset}.`
-        : `${who}: ${limit.title} at ${used}, ends around ${limit.outlook.endPercent}% at reset.`;
-    case "no-history":
-      return `${who}: ${limit.title} at ${used}${reset ? ` until ${reset}` : ""}, not enough history yet to forecast.`;
-    default:
-      return `${who}: ${limit.title} at ${used}${reset ? `, resets ${reset}` : ""}.`;
-  }
+/** A meter's tooltip and accessible name: every limit of the plan, whichever
+ * ones the bar shows. */
+export function limitsSentence(who: string, limits: readonly GlanceLimit[], nowMs: number): string {
+  const parts = limits.map((limit) => {
+    const reset = limit.resetsAtMs !== null ? formatClock(limit.resetsAtMs, nowMs) : null;
+    if (limit.level === "full") return `${limit.title} used up${reset ? ` until ${reset}` : ""}`;
+    const near = limit.level === "near" ? ", almost used up" : "";
+    return `${limit.title} ${percentText(limit.usedPercent)} used${near}${reset ? `, resets ${reset}` : ""}`;
+  });
+  return `${who}: ${parts.join("; ")}.`;
 }
 
 /* ── Switching when a limit runs out ─────────────────────────────────────── */
@@ -195,14 +152,14 @@ const MIN_ROOM = 25;
 
 /**
  * The account to move new sessions to, shown only while one of the active
- * account's limits runs out before its reset: the switchable account with
+ * account's limits is nearly or fully used: the switchable account with
  * the most room, when that room is real and beats the active account's.
  */
 export function switchSuggestion(
   entry: RosterProvider,
   limits: readonly GlanceLimit[],
 ): SwitchSuggestion | null {
-  if (!limits.some((limit) => limit.risk)) return null;
+  if (!limits.some((limit) => limit.level !== "ok")) return null;
   const left = (account: RosterAccount): number | null => {
     const general = account.chips.filter((chip) => chip.general);
     const pool = general.length > 0 ? general : account.chips;

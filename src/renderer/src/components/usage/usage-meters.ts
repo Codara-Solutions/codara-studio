@@ -1,10 +1,12 @@
 // Which providers the status bar gives a meter, and what each one says when
 // it has no live number. Pure, so scripts/test-usage-glance.cjs pins the rules
-// without a renderer. DESIGN.md, "Usage in the title bar".
+// without a renderer. DESIGN.md, "Usage in the status bar".
 
 import type { PiSubscriptionOverview, PiUsageOverview, PiUsageProfile } from "@shared/types";
-import { formatClock, type UsageForecastReport } from "@shared/usage-forecast";
-import { glanceLimits, hairlineLimit, hairlineSentence, type GlanceLimit } from "./usage-glance";
+import type { UsageBarLimits } from "@shared/usage-bar";
+import { ACCOUNT_PROVIDER_DESCRIPTORS } from "../../lib/account-provider-descriptors";
+import { formatClock } from "./format-clock";
+import { barLimits, glanceLimits, limitsSentence, type GlanceLimit } from "./usage-glance";
 import type { RosterProvider } from "./usage-roster";
 
 function keepReading(
@@ -84,83 +86,84 @@ export function usageReadFailed(overview: PiUsageOverview): boolean {
 }
 
 export type MeterState =
-  | { kind: "limit"; limit: GlanceLimit; stale: boolean; sentence: string }
+  | { kind: "limits"; limits: GlanceLimit[]; stale: boolean; sentence: string }
   /** No number: the word in its place, and why. */
-  | { kind: "loading" | "retrying" | "reconnect" | "connect" | "none"; word: string; sentence: string };
+  | { kind: "loading" | "unread" | "reconnect"; word: string; sentence: string };
 
-const WORDS = {
-  loading: "…",
-  retrying: "retrying",
-  reconnect: "reconnect",
-  connect: "connect",
-  none: "n/a",
-} as const;
+const WORDS = { loading: "…", unread: "n/a", reconnect: "reconnect" } as const;
 
 export function wordState(kind: keyof typeof WORDS, sentence: string): MeterState {
   return { kind, word: WORDS[kind], sentence };
 }
 
+/** The meter for limits that were read, or null when there are none. */
+export function limitsState(
+  who: string,
+  limits: readonly GlanceLimit[],
+  choice: UsageBarLimits,
+  nowMs: number,
+  stale?: { readAtMs: number; reason: string },
+): MeterState | null {
+  const shown = barLimits(limits, choice);
+  if (shown.length === 0) return null;
+  const sentence = limitsSentence(who, limits, nowMs);
+  return {
+    kind: "limits",
+    limits: shown,
+    stale: stale !== undefined,
+    sentence: stale ? `${sentence} Read at ${formatClock(stale.readAtMs, nowMs)}. ${stale.reason}` : sentence,
+  };
+}
+
 /**
- * The meter for one provider, or null when nobody is signed in to it. The
- * account list decides who is signed in; until it arrives only accounts with
- * a reading are known.
+ * The meter for one provider, or null when it has no place in the bar: no
+ * account connected to Studio, or a provider that publishes no limits. A
+ * connected account keeps its place while its limits cannot be read. Until
+ * the account list arrives only accounts with a reading are known.
  */
 export function providerMeter(
   entry: RosterProvider,
   name: string,
   inputs: {
     accounts: PiSubscriptionOverview | null;
-    report: UsageForecastReport | null;
-    forecastOn: boolean;
+    choice: UsageBarLimits;
     nowMs: number;
     /** Until the first usage read settles. */
     loading: boolean;
   },
 ): MeterState | null {
-  const { accounts, nowMs, loading } = inputs;
-  const { active } = entry;
-  const { usage } = entry;
+  const { accounts, choice, nowMs, loading } = inputs;
+  const { active, usage } = entry;
   const who = active?.profileId ? `${name} · ${active.label}` : name;
-  const staleReason = usage?.staleReason;
-  const stale = staleReason !== undefined;
-  const limit = hairlineLimit(glanceLimits(usage, inputs.report, inputs.forecastOn && !stale));
-  if (limit) {
-    const sentence = hairlineSentence(who, limit, nowMs);
-    return {
-      kind: "limit",
-      limit,
-      stale,
-      sentence: stale
-        ? `${sentence} Read at ${formatClock(Date.parse(usage!.checkedAt), nowMs)}. ${staleReason}`
-        : sentence,
-    };
-  }
+  const read = limitsState(
+    who,
+    glanceLimits(usage),
+    choice,
+    nowMs,
+    usage?.staleReason !== undefined
+      ? { readAtMs: Date.parse(usage.checkedAt), reason: usage.staleReason }
+      : undefined,
+  );
+  if (read) return read;
+  if (!ACCOUNT_PROVIDER_DESCRIPTORS.find((row) => row.provider === entry.provider)?.reportsUsage) return null;
   if (usage?.status === "expired") {
     return wordState("reconnect", `${who}: the sign-in expired. Reconnect it in Accounts.`);
   }
-  if (usage?.status === "ok") {
-    return wordState("none", `${who}: ${entry.detail ?? "no limits reported."}`);
+  if (usage?.status === "ok" || usage?.status === "error") {
+    return wordState("unread", `${who}: ${entry.detail ?? "could not read the limits."}`);
   }
-  if (usage?.status === "error") {
-    return wordState("retrying", `${who}: ${entry.detail ?? "could not read the limits."}`);
-  }
-  if (!accounts) return null;
-  const rows = (accounts.profiles ?? []).filter((row) => row.provider === entry.provider);
-  // The CLI's own login without a row. No offer means it was dismissed in
-  // Accounts, and an API key has no plan limits to connect.
-  const offer = accounts.systemOffers?.[entry.provider];
-  const ownLogin = offer !== undefined && !offer.apiKey;
-  if (!ownLogin && !rows.some((row) => row.connected || row.terminal?.connected)) return null;
+  const rows = (accounts?.profiles ?? []).filter((row) => row.provider === entry.provider);
+  if (!rows.some((row) => row.connected)) return null;
   const row = rows.find((candidate) => candidate.id === active?.profileId);
   if (row?.connected) {
     return loading
       ? wordState("loading", `${who}: checking limits.`)
-      : wordState("retrying", `${who}: could not read the limits yet.`);
+      : wordState("unread", `${who}: could not read the limits yet.`);
   }
-  // Another login still works, so the provider keeps its place and says that
-  // the account new sessions use does not.
+  // Another account still works, so the provider keeps its place and says that
+  // the one new sessions use does not.
   if (row && !row.terminal?.connected) {
     return wordState("reconnect", `${who}: this account is signed out. Reconnect it or choose another in Accounts.`);
   }
-  return wordState("connect", `${who}: ${entry.detail ?? "limits appear once Studio is connected."}`);
+  return wordState("unread", `${who}: ${entry.detail ?? "limits appear once Studio is connected."}`);
 }

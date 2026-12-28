@@ -471,109 +471,79 @@ Simple Browser (a browser that belongs to the editor), the Vercel toolbar
 - No dock: a bar along the bottom of the page would sit over the area the
   agent's cursor works in and split the tools between two edges.
 
-## Usage in the title bar (2026-10)
+## Usage in the status bar (2026-12)
 
-**Chosen:** title bar option 3, hairlines, with popover option C, now → at
-reset. Each provider in the status bar is its glyph and one thin 26px line:
-the solid part is what the active account has used of the limit that matters
-most, the faint part is where the forecast says it ends at the reset. Clicking
-one opens a single panel where every limit reads "NOW 82% → AT RESET out
-17:40 · 2h 50m early" (or "35% at reset") over a dot-and-circle track: the
-dot is now, the circle is the forecast end. Etienne picked it from round 2 of
-the usage mock-up (title bars: rings, one glyph, hairlines; popovers: big
-number with bar, rings, now → at reset), after rejecting round 1 (the Orca
-style roster with its flyout, lanes, a table and a sheet). It replaces the
-text chips ("Main 5h 82% · wk 34%"), the "Usage · all agents" roster and its
-per-provider flyout, and the Labs forecast styles (projection, sentence,
-title-bar mark) that were never on by default.
+**Chosen:** each connected account is its mark and its percentages, "5h 42%
+7d 18%", with no name and no bar. Clicking one opens a panel with a plain row
+per limit: name, reset time, percent, and a thin meter under it. It replaces
+the hairlines (a name and a percent over a 26px line, with a faint part for
+where a forecast said the limit would end) and the panel's "now, at reset"
+track.
 
-**Why:** his words: the top part "super minimalistic", and when pressed
-"informative but simple to understand and nice looking", showing "where it
-thinks our usage will be based on predictions: are we going to finish it
-before it resets?". The chips said how much was used but not whether it would
-last, and the forecast that answers that was a Labs switch nobody had on. For
-ChatGPT he wanted the banked resets usable from there: how many, and when
-each expires.
+**Why:** the owner's words: "the ones that are not connected should not
+appear", "remove the bar and the name keep the logo and the %", and on the
+forecast, "that sucks! so remove the prediction". The number is the whole
+message; a guess beside it made people check which of the two was true.
 
-**Changed (2026-12):** the bar says the name and the percent. "We need to find
-a better way to show it": a glyph with an unlabelled grey line did not say
-which provider it was or how much was used, and 2% looked the same as no
-reading. A provider whose read failed also vanished until the next poll five
-minutes later, leaving Antigravity alone in the bar. The line now runs under
-"Claude 62%", and every signed-in provider keeps its place.
-
-**References:** the mock-up (round 2, `usage-variants/index.html`, with
-`round1.html` for what was rejected), built on Studio's own dark tokens.
-Orca's usage roster (github.com/stablyai/orca) still shapes the account model
-behind the Switch menu. t3code (github.com/pingdotgg/t3code) for how a reset
-is spent: the credit id is sent, and the request id is derived from the
-account and the credit.
+**References:** Orca's usage roster (github.com/stablyai/orca) still shapes
+the account model behind the Switch menu. t3code (github.com/pingdotgg/t3code)
+for how a reset is spent: the credit id is sent, and the request id is derived
+from the account and the credit.
 
 **Rules:**
 
-- Colour only for risk. The hairline and its glyph are ink-dim while fine and
-  turn danger only when the forecast says a limit runs out before it resets
-  (or it is used up). In the panel the "now" number is ink, warn past 70%
-  used, danger when it runs out. No green anywhere: fine is the quiet state.
-- The forecast is never shown alone: the faint part and the circle always
-  come with the "at reset" number or the run-out time and how early, and the
-  hairline's tooltip and accessible name say it in one plain sentence.
-- Each meter reads without pointing at it: glyph, name, percent used, and the
-  line under both. In a window of 1240px or less the name goes and the glyph,
-  percent and line stay. The percent is ink; the rest is ink-dim.
-- Every provider someone is signed in to has a meter, from the moment the
-  account list is known. Without a number a word takes its place: "…" before
-  the first read, "retrying" after a failed one, "reconnect" for an expired
-  or signed-out active account (the only one in warn), "connect" for a login Studio cannot read
-  (the CLI's own), "n/a" for a provider that publishes no limits (Grok). Its
-  panel says why and holds the one action: Try again, Connect.
-- A solid empty track is a real 0%. A dashed line means there is no reading.
-- A failed check keeps the last good number, dimmed and without its forecast,
-  until its window resets; the tooltip and the panel say when it was read and
-  why the check failed. Banked resets are never offered from an old reading.
-  A failed read is tried again after 12s, 30s, then every minute
+- Only what is used now and when it resets. Nothing says where a limit will
+  end.
+- Every number carries its window, "5h" or "7d", small and muted, whatever the
+  setting shows, so it reads without pointing at it. The 5-hour limit comes
+  first. The provider's name, the account, every limit and its reset are in
+  the tooltip and accessible name.
+- Settings, Accounts, "Usage in the status bar" picks Both limits (the default),
+  5-hour, Weekly, or Closest to the limit (the fuller of the two). A provider
+  without the chosen limit shows the one it has. One model's cap (Fable's
+  week) is in the panel and tooltip, not in the bar.
+- Grey while there is room. From 90% used that number alone turns warn, and
+  danger once it is used up, always with a small alert mark beside it and the
+  words "almost used up" or "used up" in the tooltip and panel: colour is
+  never the only sign.
+- A provider has a meter when an account of it is connected to Studio. Not
+  connected means no meter: nobody signed in, only the CLI's own login or an
+  API key, or a provider that publishes no limits (Grok). With nobody
+  connected the bar shows nothing; Settings, Accounts and the session picker
+  offer to connect one, and Usage opens with its shortcut.
+- A connected account keeps its place when its limits cannot be read. The last
+  good numbers stay, dimmed, until their window resets; the tooltip and the
+  panel say when they were read and why the check failed. Without any a word
+  takes their place: "…" before the first read, "n/a" after a failed one,
+  "reconnect" (in warn) for an expired or signed-out account. The panel says
+  why and holds the one action: Try again or Connect. Banked resets are never
+  offered from an old reading.
+- A failed read is tried again after 12s, 30s, then every minute
   (Antigravity: every minute), for the accounts that failed only. A throttled
   check waits as long as the provider asked, and a refused one (403) waits for
   the ordinary poll.
-- Nothing shows for a provider nobody is signed in to, an own login the user
-  dismissed in Accounts, or an API key, which has no plan limits.
-- A hairline draws the limit that runs out first, else the one forecast to
-  end highest; plan-wide windows before a model's cap.
-- Running out is said only when it is more likely than not (the forecast's
-  odds at or above one in two).
-- Never a made-up number: a window the forecast has no history for (no view,
-  or no past day like today) says "not enough history yet" and draws no
-  circle. With the forecast turned off, the panel shows only "now" and the
-  reset time.
-- The forecast is on by default. Settings, Agents, Usage has the switch; only
-  the user's own choice turns it off (usageForecastChosen), since the Labs
-  builds saved `usageForecast: false` for everyone.
-- Clicking a hairline opens only that provider's panel. Antigravity's line
-  shows the fullest live Gemini quota when available, otherwise the fullest
-  reported quota. Its panel keeps all live model groups. An open panel stays
-  when the number goes (own login, failed read) and says why; it closes
-  by itself only when the provider is gone.
-- Each panel shows the glyph, name, the active account (or the
-  plan when there is no one else to switch to) and, on the right, "Switch"
-  when there is another account to move new sessions to, else the email.
-  The Switch menu lists every account, the active one checked; switching is
-  the same request Accounts makes.
+- Antigravity shows only its Gemini limits, everywhere. The limits it has for
+  Claude and GPT models are dropped where the quota is read.
+- Clicking a meter opens only that provider's panel. An open panel stays when
+  the number goes and says why; it closes by itself only when the provider is
+  gone.
+- Each panel shows the glyph, name, the active account (or the plan when there
+  is no one else to switch to) and, on the right, "Switch" when there is
+  another account to move new sessions to, else the email. The Switch menu
+  lists every account, the active one checked; switching is the same request
+  Accounts makes.
 - "<Account> has 98% left · Switch" appears only while one of the active
-  account's limits runs out and another switchable account has at least 25%
-  room and more than the active one. Nothing nudges while things are fine.
+  account's limits is at 90% or more and another switchable account has at
+  least 25% room and more than the active one.
 - ChatGPT's banked resets list each reset with its expiry, absolute and
   relative, soonest first; one expiring within a day gets a warn dot. "Use a
   reset" spends the one that expires first, by its credit id, after a confirm
   that names it ("The reset expiring today 19:48 goes first. This can't be
   undone."). When ChatGPT says none applies (applicable 0), or nothing is used
   yet, the button is off and a sentence says why.
-- A provider with nothing to draw is one line ("Grok: limits appear once Cora
-  is signed in · Connect"). Plain words for the private own login: "Claude
-  Code keeps these private".
-- Providers keep the Accounts order (Claude, ChatGPT, Grok) whatever the
-  numbers say, so nothing jumps place between two looks.
-- The footer has two links, "Usage details" and "Accounts". The separate Usage
-  opener in the status bar shows only when there is no hairline to click.
+- Providers keep the Accounts order (Claude, ChatGPT, Antigravity) whatever
+  the numbers say, so nothing jumps place between two looks.
+- The panel's footer has two links, "Usage details" and "Accounts".
 
 ## System activity (Studio Next preview, 2026-12-14)
 
@@ -2826,8 +2796,7 @@ Etienne delegated the layout choice. We chose A, Overview, from the three
 Usage studies. Put the date range above the daily chart and the current
 account limits beside it. Use the same quota readings and agent marks as
 the status bar. The breakdown starts with agents and switches to models,
-projects or days. Keep forecast history, accuracy and local paths collapsed
-until requested. Label API equivalents separately from plan charges, and
+projects or days. Keep local paths collapsed until requested. Label API equivalents separately from plan charges, and
 distinguish missing prices from zero.
 
 ## First account (2026-12-27)

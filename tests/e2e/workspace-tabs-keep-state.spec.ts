@@ -259,7 +259,7 @@ test("Usage keeps its window across a workspace switch", async () => {
   const s = await studio();
   try {
     const { page } = s;
-    await page.getByRole("button", { name: "Usage analytics" }).first().click();
+    await page.keyboard.press("ControlOrMeta+Shift+U");
     const windows = page.getByRole("group", { name: "Usage window" });
     await expect(windows).toBeVisible({ timeout: 15_000 });
     await windows.getByRole("button", { name: "1y" }).click();

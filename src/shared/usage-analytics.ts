@@ -6,7 +6,7 @@
 // share one implementation. Each CLI has its own double-counting hazards.
 
 export const USAGE_AGENTS = ["claude", "codex", "grok", "pi", "omp", "antigravity"] as const;
-// Legacy Cora records still feed the subscription forecast.
+// "cora" rows are only in scans saved by older builds.
 export type UsageProviderKind = (typeof USAGE_AGENTS)[number] | "cora";
 
 export interface UsageTokenTotals {

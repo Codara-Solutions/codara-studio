@@ -424,6 +424,12 @@ async function main() {
     typeof neutral === "string" && !/Prefer /.test(neutral) && neutral.split("\n").length === 1,
     String(neutral),
   );
+  const allTight = describeHeadroomForPrompt(mk(6, 9));
+  check(
+    "with every provider nearly used up it asks for fewer workers",
+    /Claude and Codex are nearly used up .*dispatch fewer workers/.test(allTight ?? ""),
+    String(allTight),
+  );
   const limitLine = describeHeadroomForPrompt(mk(50, 40, { claude: { limitReached: true } }));
   check(
     "limit-reached renders as such rather than as a percentage",

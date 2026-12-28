@@ -69,7 +69,6 @@ export const PREFERENCE_TOGGLES = {
   agentHibernationSoonerWhenLow: defaultOn("agentHibernationSoonerWhenLow"),
   machinesEnabled: defaultOn("machinesEnabled"),
   keepAgentsInYourChrome: defaultOn("keepAgentsInYourChrome"),
-  usageForecast: defaultOn("usageForecast"),
   agentCliAutoUpdate: defaultOn("agentCliAutoUpdate"),
 } satisfies Record<string, PreferenceToggle>;
 

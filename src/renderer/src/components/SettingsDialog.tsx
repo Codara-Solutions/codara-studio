@@ -59,6 +59,7 @@ import { buildBindingTable, commandHint } from "../shortcuts/bindings";
 import { IS_MAC } from "../shortcuts/platform";
 import { isRecording } from "../shortcuts/recording";
 import { useOpenAiFastMode } from "../lib/useOpenAiFastMode";
+import { normalizeUsageBarLimits } from "@shared/usage-bar";
 import { FAST_MODE_COST_NOTE } from "@shared/fast-mode";
 import { AGENT_REPORT_CONTENTS, AGENT_REPORT_OPTIONS, DEFAULT_AGENT_REPORT_MODE } from "@shared/agent-reports";
 import { BROWSER_DEFAULT_ZOOMS, normalizeBrowserDefaultZoom, normalizeBrowserZoomScope } from "@shared/browser-zoom";
@@ -2954,14 +2955,23 @@ function FastModeRow() {
   );
 }
 
-function UsageForecastSettings() {
+function UsageSettings() {
   const { preferences, setPreference } = usePreferences();
   return (
     <SettingsSection title="Usage">
-      <ToggleRow
-        title="Usage forecast"
-        desc="Learns how you use each subscription from the transcripts on this computer and shows, in the title bar, the usage panel and the Usage tab, where each limit will be when it resets and whether it runs out first. Nothing leaves this computer. While off, nothing is recorded and only today's usage is shown."
-        {...bindToggle("usageForecast", preferences, setPreference)}
+      <SelectRow
+        title="Usage in the status bar"
+        desc="Which limits each connected account shows. An account without the chosen limit shows the one it has."
+        setting="usage-bar-limits"
+        width={190}
+        value={normalizeUsageBarLimits(preferences.usageBarLimits)}
+        options={[
+          { value: "both", label: "Both limits" },
+          { value: "five-hour", label: "5-hour" },
+          { value: "weekly", label: "Weekly" },
+          { value: "closest", label: "Closest to the limit" },
+        ]}
+        onChange={(next) => void setPreference("usageBarLimits", normalizeUsageBarLimits(next))}
       />
     </SettingsSection>
   );
@@ -2994,7 +3004,7 @@ function AgentsSettings({ onClose, anchor }: { onClose: () => void; anchor?: str
         </SettingRow>
       </SettingsSection>
 
-      <UsageForecastSettings />
+      <UsageSettings />
 
       <SettingsSection title="Tools">
         <SettingRow
