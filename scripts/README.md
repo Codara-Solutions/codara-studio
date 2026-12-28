@@ -18,7 +18,7 @@ The code map for the rest of the repository is
 | Command | What it does |
 |---|---|
 | `npm test` | Runs every `scripts/test-*.cjs` and `test-*.mjs`, a few at a time (see below). About 2 minutes. |
-| `npm test -- <regex>` | Runs only the files whose name matches the regex, for example `npm test -- loom-steps` or `npm test -- "^test-(claude\|codex)-"`. A filter matching no files exits with code 2. |
+| `npm test -- <regex>` | Runs only the files whose name matches the regex, for example `npm test -- step-lifecycle` or `npm test -- "^test-(claude\|codex)-"`. A filter matching no files exits with code 2. |
 | `npm run test:changed` | Runs only the suites that can see a file changed since the merge base with `origin/main`, committed or not. `npm run test:changed -- <ref>` picks another base, and `-- --list` prints the selection without running it. Use it in the inner loop; `npm test` stays the gate before landing. |
 | `CODARA_TEST_JOBS=1 npm test` | The old behavior: one suite at a time, in name order, with the name printed before it runs. |
 | `node scripts/test-notify-policy.cjs` | Runs one suite directly. Suites find the repository from their own file location, so you do not need to `cd` first. |
@@ -47,8 +47,7 @@ How `scripts/run-all-tests.cjs` works:
     with nothing else running. Today that is `test-cora-harness.mjs` (its
     timing checks), `test-app-exit-electron.cjs` (Chromium's exit time on a
     loaded macOS runner), `test-renderer-chunks.mjs` (a
-    production Vite build, about 3 GB) and `test-workflow-sandbox.cjs` (its
-    heap-limit case grows QuickJS's WebAssembly memory to 2 GB) and
+    production Vite build, about 3 GB) and
     `test-clipboard-files.cjs` (the real macOS pasteboard through
     osascript, with the app's 3 s limit per call) and
     `test-diagnostics-hang-watchdog.cjs` (a busy loop's CPU share, and an
@@ -262,7 +261,7 @@ calls.
 | `test-cora-stuck-turns` | Chats that used to end stuck or aborted, on the real run-store, Pi backend and RPC client with a fake Pi process and the fake clock: a message sent mid-turn, Send now in a direct chat, Pi refusing a prompt as already processing, and a worker wait whose result never comes back. |
 | `test-followup-rehoming`, `test-force-pause-resume`, `test-run-resume-guard`, `test-run-recovery-contracts`, `test-wedged-run-recovery`, `test-late-failure-preservation`, `test-manager-turn-recovery` | Regression cases, most from real runs (the file header names the run id): pause, resume, stuck runs, late failures. |
 | `test-manager-turn-policy`, `test-manager-call-settlement`, `test-manager-prompt-cache`, `test-manager-playbooks`, `test-run-manager-session-cleanup`, `test-run-runtime-shutdown` | The manager turn: failure policy, settling tool calls, prompt-cache layout, the playbooks in the system prompt, cleanup. |
-| `test-completion-tail`, `test-codara-complete-application`, `test-result-manifest`, `test-run-verdict`, `test-run-questions`, `test-autonomous-question-policy`, `test-manual-review` | Completion and results: the `codara_complete` outbox, the result manifest, verdicts, questions to the user. |
+| `test-completion-tail`, `test-codara-complete-application`, `test-result-manifest`, `test-run-questions`, `test-autonomous-question-policy`, `test-manual-review` | Completion and results: the `codara_complete` outbox, the result manifest, questions to the user. |
 | `test-lifecycle-events`, `test-buffered-events`, `test-run-retention-sandbox-safety` | The event journal (`event-log.ts`) and run retention. |
 | `test-agent-liveness`, `test-orchestration-timeout-margin`, `test-failure-taxonomy` | Liveness timers, deadlines between the MCP client and the socket, classifying worker failures. |
 | `test-direct-conversation`, `test-cora-evidence-rules`, `test-prompt-punctuation`, `test-autocompaction`, `test-cora-model-preference`, `test-gpt56-catalog` | Direct conversations, prompt rules, compaction, the remembered manager model, the model catalog. |
@@ -271,7 +270,7 @@ calls.
 
 | Suites | Covers |
 |---|---|
-| `test-worker-*` (access, cleanup-safety, diff, independence, model-hint, pane-harness-gate, prompt-budget, session-memory-options, session-reuse, sessions; `test-worker-terminal-controls` belongs to remote access) | Worker prompts, tool access, sessions, diffs, and the pane a worker runs in. |
+| `test-worker-*` (access, cleanup-safety, diff, independence, model-hint, pane-harness-gate, prompt-budget, session-memory-options, session-reuse, sessions) | Worker prompts, tool access, sessions, diffs, and the pane a worker runs in. |
 | `test-worker-feed`, `test-worker-feed-session` | A worker's own conversation as records (`src/shared/worker-feed.ts`, `worker-feed.ts`): bounds, the cap, the file read back after a restart, and the real run-store writing it from a scripted Pi session, with a message sent to the running worker. |
 | `test-worker-activity` | What each live Cora worker is doing now, for the agents rail: the feed writer pushes only changes (`main/orchestration/worker-feed.ts`), the renderer keeps the newer copy (`lib/useWorkerActivity.ts`), and the rail's marks, "+N", groups and labels (`components/chat/agents-rail.ts`). |
 | `test-worker-view` | Going inside a Cora worker (`components/chat/worker-view.ts`): its state, its feed as chat rows, what folds once it finished, and the bar's arrows. |
@@ -332,19 +331,11 @@ the same drivers (`pi=/path` and `omp=/path` add those), in a throwaway HOME
 with a model server on this machine. It needs no account. It also continues
 each conversation with the CLI's own terminal command and reads it back.
 
-### Automations, looms and the board
+### The board
 
 | Suites | Covers |
 |---|---|
-| `test-automations`, `test-automation-loop` | `scheduler.ts` (triggers) and `automation-loop.ts` (runs one iteration after another). |
-| `test-automation-precheck`, `test-automation-catchup` | The precheck command (exit codes, output tail, timeout kills the process tree, the Windows and PowerShell invocations), and missed-run catch-up: which cron and interval times were missed, one catch-up pass or one skip at start and wake, the precheck gating trigger and cadence passes but never Run now, and concurrent job writes. |
-| `test-loom-graph`, `test-loom-predicates`, `test-loom-steps`, `test-step-live-stream`, `test-loom-model` | Loom graphs, guard nodes, fixed step nodes, and the flow editor's model. |
-| `test-flow-form-hooks-order` | The flow editor's worker and step forms call every hook before an early return (read from the syntax tree). |
 | `test-board-store`, `test-board-agent-writes`, `test-board-nudge` | The board of each chat (`board-store.ts`, `board-nudge.ts`). |
-| `test-workflow-sandbox`, `test-workflow-runtime`, `test-workflow-prelude`, `test-workflow-meta`, `test-workflow-schema` | The workflow script sandbox (no escape), the script API, journal replay and resume caching, and schema checks. |
-| `test-workflow-driver`, `test-workflow-admission`, `test-workflow-registry`, `test-workflow-worktree`, `test-pi-worker-workflow-result` | Workflow runs (`workflow-driver.ts`): caps, a failed agent as `null`, stop, resume and restart recovery, saved workflows, worktree isolation, and the result a worker reports. |
-| `test-workflow-agent-memory` | Workflow agents and automation workers run on their prompt alone: no saved Cora memory is pinned into them. |
-| `test-workflow-mcp-roster` | Who may run workflows: the `codara_workflow_*` roster, the socket's untrusted and mid-compaction guards, and consent before `workflow.run` and `workflow.save`. |
 
 ### Chat engine
 
@@ -642,7 +633,7 @@ it proves Crashpad starts early), Settings, About and the export.
 | `test-remote-port-forward` | SSH port forwarding: terminal URL and port-listing parsers (ss, netstat, lsof, /proc), local port choice, and the forward lifecycle against an in-process ssh2 server. |
 | `test-remote-access`, `test-remote-access-hostile.mjs`, `test-remote-relay-client`, `test-mutation-ledger` | `src/main/remote-access/`: pairing, the protocol, the relay, idempotent writes, attacks before sign-in. |
 | `test-remote-cora-contract`, `test-cora-history-interop`, `test-cora-run-interop`, `test-cora-run-message-window` | The exact data the phone app receives for Cora chats. |
-| `test-terminal-leases`, `test-studio-terminal-share`, `test-phone-terminal-spawn`, `test-worker-terminal-controls`, `test-remote-access-terminal-launch` | Terminals used from the phone, and that they run the desktop's own launch commands. |
+| `test-terminal-leases`, `test-studio-terminal-share`, `test-phone-terminal-spawn`, `test-remote-access-terminal-launch` | Terminals used from the phone, and that they run the desktop's own launch commands. |
 | `test-remote-access-workspace-roots`, `test-remote-access-cora-send-rate`, `test-remote-access-preview`, `test-remote-access-mobile-v2` | What a phone may not do: add the home folder or a credentials folder as a workspace, send Cora messages faster than its budget, bypass remote Browser Preview URL, rate, frame, open/close, and lifecycle guards, or break remote workspace tree, session search, resume, and desktop close bounds. |
 | `test-remote-access-chats` | The phone's `chats.*` methods over the real RPC session: unknown where there are no chats, checked fields, the per-phone message limit, and change events. |
 | `test-phone-notify`, `test-terminal-phone-notify` | Notifications sent to the phone. |
@@ -756,7 +747,7 @@ summary push), `test-notify-center-model` (folding, eviction, age limits,
 settling, the badge count), `test-notify-center-view` (the bell panel's
 sections, stacks, times, that the badge, tab and pinned header agree, and
 what a click on a gone target does), `test-notify-run-settle` (a run that
-is deleted, stopped, cancelled or ends its automation settles its question),
+is deleted, stopped or cancelled settles its question),
 `test-toast-lifecycle`, `test-auto-updater` (packaged and development checks
 with a simulated clock), `test-sse-client` (stream framing and `notify-release.cjs`).
 
@@ -849,7 +840,7 @@ through a reload, and Escape while the file is read ends it for good),
 `test-browser-view-menu` (the browser pane's View menu: every action of its
 old More menu, bar and keys as a row, rows that wait for a page, bound keys
 only; `tests/e2e/browser-view-menu.spec.ts` runs it in the built app),
-`test-run-graph-layout`, `test-overlay-performance`,
+`test-overlay-performance`,
 `test-renderer-boot-ready`, `test-onboarding`, `test-usage-analytics`,
 `test-usage-roster` (who is behind each provider in the status bar's usage
 panel: provider order, every account with its email, what a switch does),

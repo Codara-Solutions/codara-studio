@@ -1030,8 +1030,8 @@ work is open.
 **Rules:**
 
 - A tab is one the tab bar shows for that workspace: terminals, agent tabs,
-  browsers, editors, diffs, Cora chats. Worker and Runs tabs (they live in
-  the chat panel) and docked tabs (inside their host's grid) are not.
+  browsers, editors, diffs, Cora chats. Worker tabs and docked tabs
+  (inside their host's grid) are not.
 - A tab runs while a Cora chat's run is live, or a terminal has, in any
   pane, an agent working (mid-turn, in the background, quiet or starting) or
   a shell running a command (shell integration's OSC 133/633 C, until D).
@@ -1263,7 +1263,7 @@ Worktrees, Remove merged worktrees on their own** turns it off (on by default).
 
 The New session dialog uses the Resume surface and typography. Agent buttons sit above a search
 across conversation titles and messages. The scope starts at Workspace, with
-Project and All alongside it. Auto opens the automation list directly.
+Project and All alongside it.
 
 The tab strip's plus menu has four groups and no headings: Home, then
 Terminal and Browser, then Board, Notebook, Results and Catch-up, then Usage.
@@ -1458,7 +1458,7 @@ the worker view reuses.
   after the worker) or Esc returns to the worker's chat, and the next one to
   Main. It is the worker's output read back, refreshed every 2 s while it
   runs; it takes no input. The live pane stays in the run's terminal tab, and
-  the board, Runs and terminal agents outside the chat keep their terminals.
+  the board and terminal agents outside the chat keep their terminals.
 - Main stays mounted underneath while you are inside a worker, so Back or Esc
   returns to exactly where you were, and focus goes back to the row you opened.
 - One slim bar says where you are: Main, the worker, its model, its state and
@@ -1495,7 +1495,7 @@ UI interface of PI basically! made better but light weight".
 - Inside a turn only the user's messages are bubbles; Studio's own word to
   the worker is a quiet "Codara:" note.
 - The direct worker is not an agent beside Cora: no agents rail, no worker
-  count under the composer. A Loom run is direct too but keeps both.
+  count under the composer.
 - A chat the manager took over keeps its earlier turns as they were, still
   not listed as agents; the rail appears with the manager's first worker.
 - A turn reads "Waiting for your answer" only while its question is open.
@@ -1503,7 +1503,7 @@ UI interface of PI basically! made better but light weight".
 - A message sent mid-turn queues. Send now stops the turn and starts the next
   one with every queued message, each sent once; without it, the queue goes
   on its own when the turn ends. A control that can only fail is not offered.
-- A turn is named after its message, wherever a name shows (Runs, the worker
+- A turn is named after its message, wherever a name shows (such as the worker
   bar).
 - The chat's changed files share one diff tab, the shared preview slot.
   Only pinning it (a double-click, or docking it in a split) or turning it
@@ -1548,82 +1548,6 @@ rest.
 - What a worker is doing now comes from a short summary the main process keeps
   for each live worker and pushes when it changes. The rail never reads a
   worker's feed.
-
-## New automation (Studio Next preview, 2026-12)
-
-Keep the prompt and its model in one composer. Show next runs under the
-schedule and estimated spend under the limits. Both stay in the same reading
-column on a narrow screen. A Pi model is identified by its provider and ID.
-The picker searches both, including when two providers use the same name.
-
-## Automations (2026-11)
-
-**Chosen:** variant A, inbox and run history, from four variants built with the
-real tokens and sample content (A inbox, B the day on a timeline, C cards and
-templates, D a When, do, then builder). Etienne picked A for the page and D's
-builder for the New automation screen, which comes in a later change. The rail
-has shelves in the order Needs you, Failed, Running, Scheduled, Paused. The
-page opens on one plain sentence, then the last result, the bar of recent runs
-with the month so far, the runs, how it runs, and the details.
-
-**Why:** the old page answered "how is this wired?" when the reader asked "did
-it work, and what did it do?". A row said `cron 0 2 * * 1-5 · once` and `armed`;
-the page led with the flow, and the outcome sat in a card that spoke in passes
-and iterations. A failed automation looked like any other.
-
-**References:** the Agents tab's inbox in this repo (shelves, rows with no box,
-a status word at the end of the row, the word giving way to an action on hover)
-and GitHub Actions' row of recent results for the bar of ticks.
-
-**Rules:**
-
-- Colour is for state only: danger for needs you and failed, info for running.
-  A run that went fine is a neutral tick, not a green one, so a failure stands
-  out in a row of them. Tone text mixes in ink to read at 4.5:1 on every theme.
-- Plain words on this page: run, not pass or iteration. Paused and Turn on, not
-  armed. A schedule is a phrase ("Every weekday at 02:00"); the raw expression
-  stays in Details, and a cron shape the phrase cannot read shows the expression
-  rather than a guess.
-- In the sentence, only the model, the folder and money are strong: they are
-  what a reader checks first.
-- A switched-off automation sits on Paused even if its last run failed: it has
-  been looked at. A question outranks the switch and stays on Needs you.
-- Month totals come from the kept history, which holds the last 50 runs. When
-  that cannot cover the whole month the numbers carry a `+` and a tooltip that
-  says so. Never show a floor as if it were the total.
-- Spending limits sit with the other caps in the Loop panel, with one line under
-  them saying the worst case for a month in euros. That line is danger only when
-  nothing bounds the spend, so it stays quiet once a limit is set. An automation
-  held back by a limit sits on Needs you, because it stopped doing its job and
-  will not say so again.
-- The forecast says "about" and says limits are checked between runs. Never show a
-  ceiling firmer than the engine enforces.
-- New automation opens on a sentence (When, Do, Stop, Then) with what will happen
-  beside it, from variant D. It only ever makes one worker, so it maps one way, and
-  anything else is the flow editor's: "Open in flow editor" carries the sentence
-  over. Edit always opens the flow editor. Every choice is a plain native select,
-  so a keyboard and a screen reader work without new widgets.
-- The sentence starts with a 2 euro budget filled in, and no monthly cap. Clearing the
-  budget is one keystroke, and the cost line turns red when nothing bounds the spend.
-- Money is euros first with the dollars in small, muted print beside it
-  ("≈€1.72 $2.00"), picked by Etienne. Spend and caps stay stored in USD; a cap is
-  typed in euros, stored at the day's rate, and the dollars sit under the field.
-  The rate is the ECB daily reference rate (src/main/fx-rate.ts: one request a
-  day, cached in Studio's home, then the last cached rate, then a built-in
-  constant), and the tooltip on the dollars names it. "≈" shows on amounts that are
-  converted, except in a line that already says "about" or "est.".
-- Delete sits at the bottom of Details, well away from Run now.
-- "Fix with Cora" fills a new chat's message box and sends nothing. The user
-  reads it first.
-- Narrow window: the rail gives up width first (264px), then the run rows drop
-  their stop badge. The dot and the summary still carry the result.
-- Pull request triggers read as a sentence too ("When CI fails on a pull request
-  into main") and use the existing check and field controls. Trouble reaching
-  GitHub, or a pull request at its daily limit, is a "not started" row in Runs,
-  not a new surface.
-- An automation on its own branch says so in the sentence. The result card points
-  to the draft pull request when there is one, and otherwise says in one line
-  where the work is. The switch is in the Loop panel, off by default.
 
 ## Notification sounds (2026-11)
 
@@ -1684,18 +1608,18 @@ file written by an older build reads the same and nothing new is persisted).
 **Leave rules** (`isCurrent` in `src/shared/notify-center.ts`). A row leaves
 the main list when:
 
-- **(a) it was opened:** the row was pressed, its page opened, or its pane,
-  run or automation page came into view (`isTargetViewed`).
+- **(a) it was opened:** the row was pressed, its page opened, or its pane
+  came into view (`isTargetViewed`).
 - **(b) it was answered, or its source moved on:** a reply, an approval given
   or refused, a setup run or stopped, an agent or run that resumed
-  (`settleSource`, `settleJob`).
+  (`settleSource`).
 - **(c) a newer event from the same source replaced it:** it folds into the
   newer row (`insertEntry`).
 - **(d) what it points at is gone:** pane closed, run deleted, workspace or
   worktree removed (its rows end, `endWorkspaces`), pull request merged or
   closed (its CI and "opened" rows end, `endSource`).
 - **(e) it is a notice a day old:** finished work, a push, a pull request
-  opened, green checks, a loom's own message or a phone answer that nobody
+  opened, green checks or a phone answer that nobody
   opened, 24 hours after it arrived (`NOTICE_MAX_AGE_MS`).
 
 **Rules it implies:**
@@ -2411,7 +2335,7 @@ workspace colours stay the default and the neutral palette is a choice.
   from the panel's edges so the text keeps its place; the first slice rounds
   the top and the last the bottom.
 - A marker never bends around a corner. A status marker on a card (a
-  toast's status, a failed automation result) is a short straight bar with
+  toast's status) is a short straight bar with
   round ends, inset from the edge and from the top and bottom: `.edge-mark`
   with `--mark-color`, `--mark-inset`, `--mark-width` and `--mark-left`. No
   inset left stripe on anything with rounded corners, in any row position.

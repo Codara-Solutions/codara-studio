@@ -137,15 +137,12 @@ Each session has room for one pin. The local thread works without an
 extra model call. [Studio tools](./mcp-tools.md) describes the pin and
 how agents can leave each other short notes in a workspace.
 
-### Undo and automations
+### Undo
 
 In an idle session with an empty draft, **Undo** opens the agent's own
 history controls. Codex can restore the most recent prompt directly in
 supported Linux sessions. For the other agents, finish choosing the message
 in Terminal. Choose the conversation-only option to leave files alone.
-
-**Auto** opens Automations. Each automation has its own harness, model
-and effort settings.
 
 Keyboard shortcuts are in
 [shortcuts-and-settings.md](./shortcuts-and-settings.md), and

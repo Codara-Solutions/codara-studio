@@ -299,8 +299,7 @@ more, see below.
 
 The first time Studio opens an older index, it removes run transcripts and
 any kept copies of them from the index. Native sessions and their kept copies
-stay available. You can still find automation and workflow history in
-**Automations**.
+stay available.
 
 ## Sessions the agent removed
 

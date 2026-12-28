@@ -17,7 +17,7 @@ a `spark-` prefix keep the product's old name for compatibility.
 | `spark-state.json`, `spark-settings.json`, `spark-preferences.json` | Workspaces and tabs, settings, and UI preferences. The OpenRouter key in the settings file is encrypted by the operating system (Keychain on macOS, DPAPI on Windows, libsecret or KWallet on Linux). Where no encryption is available, as on Linux without a keyring, it stays in plain text and the file is readable only by you. |
 | `runs/<id>/run.json`, `runs/<id>/events.jsonl` | Every Cora run: transcript, workers, board, whiteboard, and an event journal. |
 | `memory/` | Cora's memory, global and per workspace, as plain markdown you can edit. Lines Cora saves with `codara_remember` (tagged `[cora ...]`) stay until you or Cora remove them; lessons it records on its own (tagged `[auto ...]`) expire after 30 days. |
-| `scheduler.json` | Automations: triggers, loop state, history, the passes a precheck or a missed time skipped (the last 30), and when each schedule was last checked. Triggers fire only while the app is open; a time missed while it was closed follows the automation's missed-run setting. |
+| `scheduler.json` | Left by older versions: the automations you had saved. Codara no longer reads or runs them, and does not delete the file. |
 | `workspace-status.json` | The status and one-line note you set on a workspace yourself, with its five latest checkpoints. A workspace's entry is dropped when you delete the workspace. Agents' own notes are kept in memory only and go with their tab. |
 | `cos/<workspace>/` | Each workspace's task list: `tasks.jsonl`, the log of every change, `TASKS.md`, the list as you and agents read it, and `verify/`, the output of each check the verify gate ran. `cos/workspace-origins.json` holds each workspace's `origin` URL as it was when you added the workspace; the verify gate fetches from nothing else. Credentials typed into a task or inbox item are replaced by `[redacted]` before they are written. |
 | `notifications.json`, `notification-mutes.json` | The notification center's history (at most 200 rows; read rows are dropped after 7 days, any row after 30) and the sources you muted. A history file that cannot be read is kept beside it as `notifications.json.corrupt-<time>`. |
@@ -207,7 +207,7 @@ CLIs, hooks and the MCP server, and keep the legacy `SPARK_` prefix.
 | `SPARK_PANE_ID`, `SPARK_AGENT_PANE_ID` | The Codara pane the process runs in. The hook script tags its events with it. |
 | `SPARK_HOOK_URL`, `SPARK_HOOK_TOKEN` | Where agents in the pane report hook events. |
 | `SPARK_HOME_DIR` | The Codara home, for hooks and MCP children (the same folder as `CODARA_HOME_DIR`). |
-| `SPARK_MCP_MODE`, `SPARK_RUN_ID`, `SPARK_NODE_ID`, `SPARK_AUTOMATION_ID` | In worker panes: which MCP tool set to expose, and which run, node or automation the worker belongs to. |
+| `SPARK_MCP_MODE`, `SPARK_RUN_ID` | In worker panes: which MCP tool set to expose, and which run the worker belongs to. |
 | `SPARK_TERMINAL` | Marks a Studio terminal. |
 | `SPARK_NO_SHELL_INTEGRATION`, `SPARK_USER_ZDOTDIR`, `SPARK_FOLLOW_ACTIVE_ACCOUNT` | Shell integration controls. |
 | `SPARK_AGENT_ARGS_DIR` | Where the pane's `claude` and `codex` functions find the arguments Codara adds (`~/.codarastudio/integrations`). |

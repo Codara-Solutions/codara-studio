@@ -5,7 +5,7 @@ then keep it open as a map.
 
 - For **why** things work the way they do (design choices, rules, security
   boundaries), read [architecture.md](./architecture.md).
-- For the words the code uses (run, step, worker, loom, account), read
+- For the words the code uses (run, step, worker, account), read
   [glossary.md](./glossary.md).
 
 File names below are real. Where a function name is given, search for it: line
@@ -16,7 +16,7 @@ numbers change too often to be worth listing.
 | Path | What is there |
 |---|---|
 | `src/main/` | The Electron main process (Node.js). Windows, IPC, terminals, the agent socket, notifications, git and GitHub, remote access. |
-| `src/main/orchestration/` | Cora and everything around her: runs, steps, workers, the Pi runtime, automations and looms, accounts. Nearly half of the main-process code. |
+| `src/main/orchestration/` | Cora and everything around her: runs, steps, workers, the Pi runtime, accounts. Nearly half of the main-process code. |
 | `src/preload/` | `index.ts` is the bridge the UI calls (`window.spark`). `inspector-preload.ts` runs inside pages shown in the preview browser. |
 | `src/renderer/` | The React UI. `index.html` loads `src/main.tsx`, which renders `src/App.tsx`. |
 | `src/shared/` | Types and pure helpers used by both main and renderer, imported as `@shared/...`. `types.ts` holds most data shapes (`RunState`, `AppSettings`, ...). |
@@ -151,8 +151,7 @@ by that check, by `worker-sessions.ts` and by `run-store.ts`.
 5. **Cora's tools.** Pi loads `resources/pi-cora/index.ts`. The extension adds
    Cora's system prompt (`prompt.ts`) and loads
    `resources/codara-studio-mcp/server.js` in-process as a library. Every tool
-   of the `execute` roster (`SPARK_MCP_MODE=execute`, or `automation` for
-   automation chats) becomes a Pi tool that calls the agent socket.
+   of the `execute` roster (`SPARK_MCP_MODE=execute`) becomes a Pi tool that calls the agent socket.
 6. **Spawning workers.** `codara_spawn_workers` reaches
    `handleOrchestratorSpawnWorkers` in `agent-socket.ts`. It checks the batch
    (`spawn-batch-guard.ts`), then creates a step and worker tasks in the run
@@ -196,12 +195,7 @@ by that check, by `worker-sessions.ts` and by `run-store.ts`.
    message (`completion-summary.ts`).
 10. **Back to the UI.** Every change is an event appended by `event-log.ts`
     and broadcast as `orchestration:event` (or `orchestration:events-batch`).
-    `components/chat/ChatConversation.tsx` builds the chat timeline from
-    them (`lib/useRunExecutionRecord.ts`). The Runs view is
-    `components/RunsView.tsx` and `components/runs/`. Its worker inspector
-    can stop one worker, retry a failed or stopped one as a new attempt, and
-    read a worker's log from disk after its terminal is gone
-    (`stopWorkerAttempt`, `retryWorkerTask`, `readWorkerAttemptLog`).
+    `components/chat/timeline.ts` builds the chat timeline from them.
 
 Cora can also open real terminals. `codara_spawn_terminals` opens
 interactive Claude Code, Codex, Grok or Pi sessions for you to drive
@@ -250,23 +244,6 @@ backup and rolls them back, and `claude-plugin-skills.ts` lists the skills of
 enabled Claude Code plugins. `skill-updates-ipc.ts` registers the `skills:*`
 channels; the UI is `capabilities/SkillOrigin.tsx`,
 `capabilities/PluginSkillsList.tsx` and `capabilities/useSkillOrigins.ts`.
-
-**Automations and looms** start runs without a chat message: `scheduler.ts`
-arms triggers (cron, interval, folder, git and others),
-`automation-loop.ts` starts one iteration after another, and
-`loom-graph.ts`, `loom-resolve.ts` and `loom-steps.ts` walk a loom's graph.
-`automation-precheck.ts` runs a pass's optional shell check, and
-`automation-catchup.ts` works out which scheduled times were missed while the
-app was closed or the computer slept. The UI is `components/automations/`
-(the trigger panel's precheck and missed-run fields are
-`flow/TriggerGateFields.tsx`).
-
-**Workflows** run a script that fans work out to agents.
-`workflow-driver.ts` owns workflow runs and launches each agent as a worker;
-`workflow-sandbox.ts` and `workflow-runtime.ts` run the script in a separate
-process and journal its calls for resume. The socket's `workflow.*` handlers
-serve Cora's `codara_workflow_*` tools and `cora workflow`, and the UI is
-`components/workflows/`, shown in the Automations hub's Workflows tab.
 
 ### 3.3 Accounts: switching and keeping logins in sync
 
@@ -622,7 +599,6 @@ owns each file:
 | `pi-agent/` (Cora's logins, Pi sessions) | `pi-account-auth-store.ts`, `pi-runtime-electron.ts` (`codaraPiPaths`) |
 | `memory/` (Cora's memory) | `cora-memory.ts`, `cora-profiles.ts` |
 | `memory/learned/items.json`, `memory/profiles/<id>/learned/items.json` (what Cora learned by itself), `memory/learning.json` (its switches) | `memory-items.ts`, `memory-learning.ts` |
-| `scheduler.json` (armed automation triggers) | `scheduler.ts` |
 | `workspace-status.json` (the status you set on each workspace, note and checkpoints; agents' own notes stay in memory, `workspace-status/agent-notes.ts`) | `workspace-status/` |
 | `cos/<workspaceId>/tasks.jsonl`, `TASKS.md`, `verify/<task>/<run>/*.log` (the workspace's task list, its rendered view and the verify gate's logs) | `cos/task-store.ts`, `cos/verify-gate.ts` |
 | `session-index/sessions.sqlite` (the agent session search index) | `session-search/` |
@@ -722,9 +698,7 @@ Debugging:
 | A workspace's status line and its agent lines in the rail | `src/shared/agent-status.ts` (each agent's state, the summary line) | `components/workspace-status/WorkspaceAgentsLine.tsx`, `agentLinesStore.ts`; `src/main/workspace-status/agent-notes.ts` and `preview-tools/workspace-status.ts` (the note an agent writes); `test-agent-status`, `test-workspace-status` |
 | Worktrees nested under their project in the rail, each agent on its row, the merged fold | `src/shared/rail-tree.ts` (which worktree nests where, which row each agent shows on, the order) | `WorkspaceFamily` and the nested `WorkspaceRow` in `components/WorkspaceRail.tsx`, `components/rail/WorkspaceChildren.tsx`, `rail/railFolds.ts`; DESIGN.md "Worktrees in the rail"; `test-rail-tree`, e2e `rail-worktrees` |
 | The preview browser | `components/Preview/previewRpc.ts` (DOM actions) or `src/main/preview-input.ts` (trusted input) | The socket handlers in `src/main/preview-tools/` (one table per area, merged in `index.ts`); `test-preview-tools-routing` |
-| The chat UI | `components/chat/` | `lib/useRunExecutionRecord.ts`, `chat/timeline.ts` |
-| Automations and looms | `scheduler.ts`, `automation-loop.ts`, `loom-*.ts` | `components/automations/` |
-| Workflows | `workflow-driver.ts` (runs), `workflow-runtime.ts` (script API, journal) | `components/workflows/`; `test-workflow-*`, `tests/e2e/workflow-run.spec.ts` |
+| The chat UI | `components/chat/` | `chat/timeline.ts` |
 | Git or GitHub features | `src/main/git-*.ts`, `src/main/github-*.ts` | `components/git/` |
 | Restore discarded changes from a local Git guard | `src/main/git-discard-checkpoints.ts` (optional user-owned `~/.local/bin/discard-checkpoint` on macOS and Linux) | `components/git/DiscardRecovery.tsx`, `test-git-discard-checkpoints`, `tests/e2e/git-discard-checkpoints.spec.ts`. Studio lists checkpoints on request and rechecks them before restore. Its own Discard actions do not create checkpoints. |
 | Source Control's agent lanes | `src/shared/source-lanes.ts` (order and next step), `src/main/git-lanes.ts` (what each checkout changed) | `components/git/lanes/` |

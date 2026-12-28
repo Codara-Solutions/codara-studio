@@ -75,7 +75,7 @@ Read these first, in this order:
 1. [docs/codebase-tour.md](./docs/codebase-tour.md): where things are, the
    main flows traced through real files, and a "where do I start" table.
 2. [docs/architecture.md](./docs/architecture.md): how the parts fit and why.
-3. [docs/glossary.md](./docs/glossary.md): what run, step, worker, loom and
+3. [docs/glossary.md](./docs/glossary.md): what run, step, worker and
    account mean in this code.
 4. [scripts/README.md](./scripts/README.md): how the tests work and which
    suites cover what.
@@ -107,7 +107,7 @@ npm run typecheck           # node, web, e2e and pi-cora projects; CI runs all f
 npm test -- <regex>         # the suites for the area you touched
 ```
 
-For example, `npm test -- loom-steps` covers automation steps and
+For example, `npm test -- direct-worker` covers direct Cora turns and
 `npm test -- terminal-agent-notify` covers the terminal notifier. `npm test`
 with no filter runs everything and takes a while. If your change is visible
 in the app, try it in `npm run dev`. `npm run test:e2e` builds the app and

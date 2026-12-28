@@ -2,7 +2,7 @@
 
 Codara Studio ships one MCP server, `codara-studio`, that lets agents use the
 app: drive the built-in browser, open and read terminals, edit a chat's board
-and whiteboard, and, for Cora, run workers and automations. This page explains
+and whiteboard, and, for Cora, run workers. This page explains
 who gets the server, which tool set each kind of agent sees, and what every
 tool does. The tool definitions are the source of truth: browser tools live
 in per-area modules under `resources/codara-studio-mcp/tools/`, the rest in
@@ -97,14 +97,13 @@ environment variable that Codara sets for the agent:
 | Set | Who sees it | What it adds |
 |---|---|---|
 | `studio` (default) | Agents you run yourself in any terminal | Browser, terminals, sessions, `codara_tab`, `codara_notify_user`, `codara_workspace_status`, `codara_workspace` in a Studio pane, the task list tools, `codara_session_search`, `codara_catch_up_read`, `codara_catch_up_pin`, `codara_open_file`, `codara_feedback_send` and the worktree tools. Whiteboard and board are available inside a Cora chat. |
-| `worker` | Workers in automation passes | `studio` with the whiteboard and board read-only and without `codara_tab` or the session tools, plus `codara_ask_user` and `codara_request_next_iteration` |
-| `execute` | A Cora chat that orchestrates work | `studio`, plus orchestration, automation management, the task list tools, `codara_session_search`, the worktree tools, `codara_open_file` and `codara_feedback_send` |
-| `automation` | The chat that designs automations | `studio`, plus automation management, `codara_ask_user` and `codara_name_chat` |
+| `worker` | No agent Studio launches today; the restricted set | `studio` with the whiteboard and board read-only and without `codara_tab` or the session tools, plus `codara_ask_user` |
+| `execute` | A Cora chat that orchestrates work | `studio`, plus orchestration, the task list tools, `codara_session_search`, the worktree tools, `codara_open_file` and `codara_feedback_send` |
 
 A Cora chat that answers directly, without workers, gets `studio` plus
 `codara_remember`, `codara_open_file` and the worktree tools, with the whiteboard and board
 read-only. Cora's chat workers and Talk chats do not get the worktree tools. Requests to draw
-on the whiteboard, change the board or schedule work therefore go to the
+on the whiteboard or change the board therefore go to the
 orchestrating chat, and a direct chat hands over to it when a follow-up needs
 those tools. The whiteboard and board belong to a chat, so they are only
 listed when Codara started the agent for one (`SPARK_RUN_ID` is set); an
@@ -112,10 +111,10 @@ agent you run yourself does not see them, and a call without a chat fails
 with "only works inside a Cora chat". When Cora works on an imported pull request from an
 untrusted source, it only gets the orchestration tools that spawn, wait for,
 and message workers, ask you, name the chat and complete the run: no browser,
-terminal, memory or automation tools.
+terminal or memory tools.
 
-Inside Cora's own runtime (Pi), the browser, terminal, whiteboard, board,
-automation and worktree tools start inactive in the orchestrating chat and are loaded on
+Inside Cora's own runtime (Pi), the browser, terminal, whiteboard, board
+and worktree tools start inactive in the orchestrating chat and are loaded on
 demand with `codara_tools`, which also returns how to use them. A request that
 plainly needs a family loads it on the first turn. This keeps every request
 smaller. Cora and her workers also have `fetch_url`, which reads one web page
@@ -845,7 +844,7 @@ card or a stored grant approves: a pasted link or an agent saying the user
 agreed does not. A tab in another workspace is refused unless the user
 already allowed this workspace's agents there for terminals (see [Terminals in
 another workspace](#terminals-in-another-workspace)). Imported pull request
-runs and automation workers never get the tool.
+runs never get the tool.
 
 Ownership of a terminal an agent created survives a restart: the pane saves
 which run, or which agent CLI session in which workspace, opened it. After a
@@ -1026,7 +1025,7 @@ Rules:
 - A session keeps running when its caller ends. Verified parents can receive
   replies in the session inbox. Use short `codara_session_wait` calls with
   the returned id and tell the user when a child needs their input.
-- Workers, Talk chats, automations and agents in an imported pull request
+- Workers, Talk chats and agents in an imported pull request
   cannot start sessions, and a session cannot start on a remote workspace or
   inside an imported pull request.
 
@@ -1455,7 +1454,7 @@ line. An unsaved edit stays in the editor.
 ## Feedback to Codara
 
 In `studio` outside a Cora chat and in `execute`. Never for workers,
-automations, a Cora chat that answers directly (its worker filters Studio
+a Cora chat that answers directly (its worker filters Studio
 tools) or an imported pull request. In Cora, Stop withdraws the card.
 
 | Tool | What it does |
@@ -1822,78 +1821,8 @@ Only in `execute`, except where noted.
 | `codara_get_worker_status` | A one-off status check of one worker. |
 | `codara_message_workers` | Sends a message to one worker or all of them. |
 | `codara_check_messages` | Reads messages workers sent to Cora. |
-| `codara_ask_user` | Asks you a question, with options, when Cora cannot decide safely. Also in `worker` and `automation`. |
+| `codara_ask_user` | Asks you a question, with options, when Cora cannot decide safely. Also in `worker`. |
 | `codara_complete` | Marks the run complete once workers finished and their work was verified. With `accept_unverified` (a reason and the task ids of every blocking verifier), Cora can overrule a verdict she judged out of contract; the run lands as completed but unverified and the reason is added to the summary you see. |
 | `codara_plan_update` | Records Cora's plan for multi-phase work: your request, milestones with status, decisions and next steps. The plan survives compaction and restarts, and `codara_complete` is refused while a milestone is still open. |
-| `codara_name_chat` | Gives the chat a better title when the one derived from your first message is wrong or the topic shifts. Also in `automation`. |
-| `codara_remember` | Saves a lasting fact to Cora's memory, for you or for this workspace. Workers in chat runs get a read-only copy of the memory; automation workers do not. |
-| `codara_request_next_iteration` | In an automation loop, decides whether another pass runs. Also in `worker`. |
-
-## Automations
-
-In `execute` and `automation`. Changes that enable, edit or delete an
-automation are shown to you for approval in the chat first.
-
-| Tool | What it does |
-|---|---|
-| `codara_list_automations` | Lists the workspace's automations and their state. |
-| `codara_get_automation` | Reads one automation's full definition. |
-| `codara_create_automation` | Creates an automation in this chat's workspace. |
-| `codara_update_automation` | Changes an automation (asks you first). |
-| `codara_run_automation` | Runs an automation now. |
-| `codara_wait_for_automation` | Waits for an automation's current pass to finish. |
-| `codara_set_automation_enabled` | Turns an automation's trigger on or off (asks you first). |
-| `codara_pause_automation` | Pauses a running automation loop. |
-| `codara_resume_automation` | Resumes a paused loop. |
-| `codara_stop_automation` | Stops the current loop; the automation stays. |
-| `codara_delete_automation` | Deletes an automation (asks you first). |
-
-`codara_create_automation` and `codara_update_automation` also take
-`precheck` (`{command, timeoutSeconds, shell}`: a shell command of at most
-4000 characters that must exit 0 for a trigger or cadence pass to run) and `missed_runs` (`{policy: "skip" |
-"runOnce", graceMinutes}`: what happens to a cron or interval time missed while
-Codara was closed or the computer slept). In an update, an empty command or
-`null` removes the precheck, and `null` restores the default policy, skip. The
-approval shows the full precheck command, since it runs on your machine.
-`codara_list_automations` and `codara_get_automation` report both, with the
-latest skipped passes.
-
-`own_branch` (`{draft_pr}`, `null` to remove) makes an automation work on a new
-branch in a separate copy of the repository, starting from the default branch.
-With `draft_pr` it also pushes that branch and opens a draft pull request when a
-run goes well. Off by default, and the approval shows the change.
-
-`guard` (`{monthly_cap_usd, pause_after_failures}`, `null` to remove) sets
-spending limits. Once a calendar month's spend reaches the cap, no new run starts
-until next month or until the cap is raised, including Run now. After that many
-failed runs in a row the automation pauses until it is resumed or run by hand.
-Limits are checked between runs, so a run already going can finish over the cap,
-estimates count as spend, and a run counts in the month it started. Off by default,
-and the approval shows any change.
-`codara_list_automations` and `codara_get_automation` report the limits with
-`spentThisMonthUsd`.
-
-The `github` trigger takes `events` (`prOpened`, `ciFailed`), an optional
-`branch` the pull request must target, and an optional `includeDrafts`. It reads
-the repository behind the workspace's origin remote with your `gh` sign-in, while
-Codara is open. Only authors who are owners, members or collaborators of that
-repository count, and one pull request starts at most 3 runs in 24 hours. Prompts
-and steps can use `{{pr_number}}`, `{{pr_url}}` and `{{pr_head}}`.
-
-## Workflows
-
-Only in `execute`, and never for an imported pull request. A workflow is a
-script that fans work out to many agents; see Workflows in
-[architecture.md](architecture.md#orchestration-cora).
-
-| Tool | What it does |
-|---|---|
-| `codara_workflow_list` | Lists saved workflows. |
-| `codara_workflow_get` | Reads one saved workflow's source. |
-| `codara_workflow_check` | Checks a script without running it: syntax, `meta`, and an estimate of agents and tokens. |
-| `codara_workflow_run` | Runs a saved workflow or an inline script, with optional caps. Asks you first. |
-| `codara_workflow_status` | A workflow run's progress tree, and its result once it finished. |
-| `codara_workflow_wait` | Waits until a workflow run finishes, stops or needs you. |
-| `codara_workflow_stop` | Stops a workflow run; it can be resumed. |
-| `codara_workflow_resume` | Resumes it; agents that finished are answered from the journal. Switching the run to an edited saved script asks you first. |
-| `codara_workflow_save` | Saves a script for you or the project. Asks you first. |
+| `codara_name_chat` | Gives the chat a better title when the one derived from your first message is wrong or the topic shifts. |
+| `codara_remember` | Saves a lasting fact to Cora's memory, for you or for this workspace. Workers get a read-only copy of the memory. |
