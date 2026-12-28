@@ -2,7 +2,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { execFileSync } = require("node:child_process");
+const { execFileSync, spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -12,7 +12,7 @@ process.on("exit", () => fs.rmSync(tmp, { recursive: true, force: true }));
 // Before the module reads it: versions are checked out under the home folder.
 process.env.HOME = process.env.USERPROFILE = path.join(tmp, "home");
 fs.mkdirSync(process.env.HOME);
-const { switchRequest, separateEnv, otherVersions, resolveVersion, TEST_HOME } = require("./dev-switch.cjs");
+const { switchRequest, separateEnv, otherVersions, resolveVersion, dataFolders, openStudio, closeStudio, backUp, TEST_HOME } = require("./dev-switch.cjs");
 assert.ok(TEST_HOME.startsWith(tmp));
 
 // Plain `npm run dev` never switches.
@@ -93,3 +93,42 @@ assert.throws(() => resolveVersion(root, "nothing-here"), /no branch, pull reque
 assert.equal(git(root, "rev-parse", "HEAD"), before);
 assert.equal(git(root, "status", "--porcelain"), "");
 console.log("PASS a branch works too, and the calling checkout stays as it was");
+
+(async () => {
+  assert.deepEqual(dataFolders({}, "darwin", "/me"), {
+    home: path.join("/me", ".codarastudio"), app: path.join("/me", "Library", "Application Support", "Codara Studio"),
+  });
+  assert.deepEqual(dataFolders({ SPARK_HOME_DIR: "/a", SPARK_USER_DATA_DIR: "/b" }, "linux", "/me"), { home: "/a", app: "/b" });
+
+  const home = path.join(tmp, "data-home");
+  const app = path.join(tmp, "data-app");
+  for (const file of [[home, "spark-state.json"], [home, "worktrees", "big"], [app, "Local Storage", "db"], [app, "Cache", "junk"]]) {
+    fs.mkdirSync(path.join(...file.slice(0, -1)), { recursive: true });
+    fs.writeFileSync(path.join(...file), "x");
+  }
+  const to = path.join(tmp, "backup");
+  backUp({ home, app }, to);
+  assert.ok(fs.existsSync(path.join(to, "home", "spark-state.json")));
+  assert.ok(fs.existsSync(path.join(to, "app", "Local Storage", "db")));
+  assert.ok(!fs.existsSync(path.join(to, "home", "worktrees")) && !fs.existsSync(path.join(to, "app", "Cache")));
+  if (process.platform !== "win32") {
+    assert.equal(fs.statSync(to).mode & 0o077, 0, "it holds sign-ins, so only the user may read it");
+    const lock = path.join(app, "SingletonLock");
+    assert.equal(openStudio(app), null);
+    // A crashed Studio's pid now belongs to something else.
+    const other = spawn("sleep", ["30"]);
+    fs.symlinkSync(`host-name-${other.pid}`, lock);
+    assert.equal(openStudio(app), null);
+    other.kill();
+    fs.rmSync(lock);
+    const studio = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "codara-stand-in"], { stdio: "ignore" });
+    fs.symlinkSync(`host-name-${studio.pid}`, lock);
+    assert.equal(openStudio(app), studio.pid);
+    await closeStudio(studio.pid);
+    assert.equal(openStudio(app), null);
+  }
+  console.log("PASS --replace finds the open Studio, closes it, and copies its data without caches or worktrees");
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

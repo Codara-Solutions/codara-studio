@@ -3,7 +3,8 @@
 // `npm run dev -- --switch [branch | pull request | folder]`: run another
 // version of Studio next to the one that is open. It gets a home of its own,
 // so neither instance reads or writes the other's data, and the checkout this
-// is called from is never touched. See CONTRIBUTING.md.
+// is called from is never touched. With `--replace` it takes the open one's
+// place instead, on the same data. See CONTRIBUTING.md.
 const { execFileSync, spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -165,14 +166,110 @@ function installIfNeeded(dir, env) {
   if (status !== 0) throw new Error(`npm ci failed in ${dir}`);
 }
 
-async function runSwitch(root, wanted) {
+/** Where Studio keeps its data when nothing overrides it: its home and Electron's folder. */
+function dataFolders(env, platform = process.platform, userHome = os.homedir()) {
+  const settings = {
+    darwin: path.join(userHome, "Library", "Application Support"),
+    win32: env.APPDATA || path.join(userHome, "AppData", "Roaming"),
+  }[platform] ?? (env.XDG_CONFIG_HOME || path.join(userHome, ".config"));
+  return {
+    home: env.CODARA_HOME_DIR ?? env.SPARK_HOME_DIR ?? env.SPARK_USER_DATA_DIR ?? path.join(userHome, ".codarastudio"),
+    app: env.SPARK_USER_DATA_DIR ?? path.join(settings, "Codara Studio"),
+  };
+}
+
+function isRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+/** The process that holds Chromium's lock on `app`, or null. A crash leaves the lock behind, and its pid may be anyone's by now. */
+function openStudio(app) {
+  let lock;
+  try {
+    lock = fs.readlinkSync(path.join(app, "SingletonLock"));
+  } catch {
+    return null;
+  }
+  const pid = Number(lock.slice(lock.lastIndexOf("-") + 1));
+  if (!Number.isInteger(pid) || pid <= 1 || !isRunning(pid)) return null;
+  const { stdout } = spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
+  return /electron|codara/i.test(stdout ?? "") ? pid : null;
+}
+
+async function closeStudio(pid, waitMs = 180_000) {
+  process.kill(pid, "SIGTERM");
+  const until = Date.now() + waitMs;
+  while (isRunning(pid)) {
+    if (Date.now() > until) throw new Error("Studio is still open, so nothing was changed. Close it, then run this again.");
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
+/** Copies the data aside: the other version may save it in a way this one cannot read. */
+function backUp({ home, app }, to) {
+  fs.mkdirSync(to, { recursive: true, mode: 0o700 });
+  const caches = new Set(["Cache", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache"]);
+  const copy = (from, name, skip) => {
+    if (!fs.existsSync(from)) return;
+    fs.cpSync(from, path.join(to, name), {
+      recursive: true,
+      verbatimSymlinks: true,
+      preserveTimestamps: true,
+      // Takes no space until either side changes, where the disk can do that.
+      mode: fs.constants.COPYFILE_FICLONE,
+      filter: (source) => {
+        if (skip(path.relative(from, source))) return false;
+        const stat = fs.lstatSync(source);
+        return stat.isFile() || stat.isDirectory() || stat.isSymbolicLink();
+      },
+    });
+  };
+  copy(home, "home", (relative) => relative === "worktrees");
+  copy(app, "app", (relative) => caches.has(path.basename(relative)) || relative.startsWith("Singleton"));
+}
+
+async function replaceOpen(dir) {
+  if (process.platform === "win32") throw new Error("--replace does not work on Windows. Close Studio, then run npm run dev in " + dir);
+  if (process.env.SPARK_PANE_ID) throw new Error("Run this in a terminal outside Studio: closing Studio closes its own terminals.");
+  const env = { ...process.env };
+  delete env.npm_config_switch;
+  delete env.npm_config_replace;
+  installIfNeeded(dir, env);
+  const folders = dataFolders(env);
+  const pid = openStudio(folders.app);
+  if (pid) {
+    console.log("[switch] Closing the open Studio. If it asks about agents still working, answer there.");
+    await closeStudio(pid);
+  }
+  const backup = path.join(TEST_HOME, "backups", new Date().toISOString().replace(/[:.]/g, "-"));
+  backUp(folders, backup);
+  console.log(`[switch] Your data was copied to ${backup}`);
+  return env;
+}
+
+async function runSwitch(root, wanted, replace = false) {
   const dir = wanted ? resolveVersion(root, wanted) : await pick(root);
   if (!dir) return;
+  if (replace) {
+    const env = await replaceOpen(dir);
+    console.log(`[switch] Starting ${tryGit(dir, "log", "-1", "--format=%h %s") ?? dir} with your workspaces.`);
+    console.log("[switch] To go back: Ctrl+C here, then start your usual Studio.");
+    return launch(dir, env);
+  }
   const env = separateEnv(process.env, TEST_HOME);
   installIfNeeded(dir, env);
   console.log(`[switch] Starting ${tryGit(dir, "log", "-1", "--format=%h %s") ?? dir}`);
   console.log(`[switch] A second Studio opens with its own settings and data (${TEST_HOME}).`);
   console.log("[switch] Your open Studio is not affected. Ctrl+C here closes the test one.");
+  launch(dir, env);
+}
+
+function launch(dir, env) {
   const child = spawn(NPM, ["run", "dev"], { cwd: dir, env, stdio: "inherit", shell: process.platform === "win32" });
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
   child.on("error", (error) => {
@@ -184,4 +281,4 @@ async function runSwitch(root, wanted) {
   });
 }
 
-module.exports = { switchRequest, separateEnv, parseWorktrees, otherVersions, resolveVersion, runSwitch, TEST_HOME };
+module.exports = { switchRequest, separateEnv, parseWorktrees, otherVersions, resolveVersion, dataFolders, openStudio, closeStudio, backUp, runSwitch, TEST_HOME };
