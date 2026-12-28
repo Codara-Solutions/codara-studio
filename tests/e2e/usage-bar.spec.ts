@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { AntigravityAccount } from "../../src/shared/antigravity-account";
@@ -147,6 +148,52 @@ test("the meters stay readable in a light theme and fit a narrow window", async 
     await shoot(page, "popover-light-claude", panel);
     await page.keyboard.press("Escape");
     await shoot(page, "statusbar-light", page.locator(".usage-meters"));
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("the bar's groups keep the workspace and branch readable as the window narrows", async () => {
+  const fixture = await launchUsageBarApp("busy", { antigravity: GEMINI });
+  const { page } = fixture;
+  try {
+    const cwd = join((await fixture.app.evaluate(() => process.env.SPARK_USER_DATA_DIR))!, "workspace");
+    execFileSync("git", ["init", "-q", "-b", "feat/simple-usage-bar", cwd]);
+    await page.reload();
+    const field = (name: string) => page.locator(`[data-status-field="${name}"]`);
+    await expect(field("BRANCH")).toHaveText("feat/simple-usage-bar", { timeout: 30_000 });
+    await expect(page.locator("[data-usage-meter]")).toHaveCount(3, { timeout: 30_000 });
+    await expect(field("WORKSPACE")).toHaveAttribute("title", /^Workspace: Usage\nPath: .+\nShell: .+\nOS: \w+$/);
+    await expect(page.getByRole("button", { name: /^Status: 0 servers · 0 agents$/ })).toBeVisible();
+
+    const ink = (provider: string) =>
+      page.locator(`[data-usage-meter][data-provider="${provider}"]`).evaluate((meter) => {
+        return getComputedStyle(meter.querySelector(".usage-meter__mark")!).color;
+      });
+    const [claude, chatgpt, antigravity] = await Promise.all(["anthropic", "openai-codex", "antigravity"].map(ink));
+    expect(new Set([claude, chatgpt, antigravity]).size, "each mark has its own colour").toBe(3);
+
+    for (const width of [2560, 1920, 1440, 1200, 900]) {
+      await page.setViewportSize({ width, height: 700 });
+      await page.waitForTimeout(200);
+      const layout = await page.locator(".studio-status").evaluate((bar) => {
+        const edge = bar.getBoundingClientRect();
+        const cut = (name: string) => {
+          const text = bar.querySelector(`[data-status-field="${name}"] .studio-status__text`)!;
+          return text.scrollWidth > text.clientWidth;
+        };
+        const groups = Array.from(bar.children).map((group) => group.getBoundingClientRect());
+        return {
+          overflow: bar.scrollWidth - bar.clientWidth,
+          cut: cut("WORKSPACE") || cut("BRANCH"),
+          pathShown: bar.querySelector('[data-status-field="PATH"]')!.getBoundingClientRect().top < edge.bottom,
+          overlap: groups.some((group, index) => index > 0 && group.left < groups[index - 1].right - 0.5),
+          end: edge.right - groups[groups.length - 1].right,
+        };
+      });
+      expect(layout, `${width}px`).toMatchObject({ overflow: 0, cut: false, overlap: false, pathShown: width >= 1200 });
+      expect(layout.end, `${width}px`).toBeGreaterThanOrEqual(0);
+    }
   } finally {
     await fixture.close();
   }

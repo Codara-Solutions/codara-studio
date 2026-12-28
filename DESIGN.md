@@ -471,6 +471,35 @@ Simple Browser (a browser that belongs to the editor), the Vercel toolbar
 - No dock: a bar along the bottom of the page would sit over the area the
   agent's cursor works in and split the tools between two edges.
 
+## Status bar (2026-12)
+
+**Chosen:** four groups with one thin divider before each: the place
+(workspace, branch, path), the machine (CPU, GPU, RAM, swap, Keep Awake),
+usage limits (one mark and its numbers per provider), and activity (servers,
+agents, and the ports and update chips when there are any). It replaces a row
+of uppercase labels, capsules and uneven gaps that cut the workspace name to
+one letter.
+
+**Why:** the owner's words: "somewhat group them? or add dashes between where
+something ends and begins? instead of huge spaces?".
+
+**Rules:**
+
+- The divider is the only line in the bar. Nothing in a group has a border or
+  a capsule; a control shows its shape on hover, focus and while open. Items of
+  one group sit close, and the only flexible space is after the place.
+- No label where the icon or the value says it. The full path, shell and OS
+  are in the workspace's tooltip. The status chip counts agents once; its
+  tooltip adds how many Studio started.
+- Provider marks carry their own colour: Claude `--agent-claude`, Antigravity
+  `--agent-antigravity`. ChatGPT's and Grok's marks are monochrome, so they
+  stay in ink. The numbers beside them stay grey (below).
+- A narrow window drops the least important first: the path shortens, then
+  goes; GPU goes at 1240px, swap at 1040px (the popover any meter opens still
+  has both); at 760px the meters are rings and activity is one word. A long
+  branch shortens before the workspace name, and neither goes under nine
+  letters while there is room for them. Nothing is cut at the right edge.
+
 ## Usage in the status bar (2026-12)
 
 **Chosen:** each connected account is its mark and its percentages, "5h 42%

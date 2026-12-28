@@ -76,8 +76,12 @@ for (const [, label] of commands.matchAll(/label: "([^"]+)"/g)) {
 }
 
 // ── Status bar counter and the messages that point at the + menu ───────────
-assert.match(statusBar, /\{ l: "AGENTS", v: String\(workerCount\)/);
-assert.doesNotMatch(statusBar, /"WORKERS"/);
+const statusChip = read("src/renderer/src/components/status/StatusChip.tsx");
+assert.match(statusBar, /<StatusChip [^>]*workerCount=\{workerCount\}/);
+assert.match(statusChip, /\$\{agents\} agent\$\{/, "the status chip counts agents");
+for (const source of [statusBar, statusChip]) {
+  assert.doesNotMatch(source, /"WORKERS"|\bworkers?\b(?=[^\n]*<\/span>)/, "the status bar calls agents workers");
+}
 assert.match(sessionResume, /reopen the conversation from Sessions\./);
 assert.match(launchCommands, /find it in Sessions\./);
 for (const source of [sessionResume, launchCommands]) {
