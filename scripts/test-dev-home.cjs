@@ -77,8 +77,18 @@ for (const base of [{}, pane]) {
   }
   assert.deepEqual(homes(plan({ ...base, SPARK_USER_DATA_DIR: mine }).env), [mine, mine, mine]);
   const all = { ...base, CODARA_HOME_DIR: mine, SPARK_HOME_DIR: mine, SPARK_USER_DATA_DIR: path.join(mine, "p") };
-  assert.deepEqual(plan(all).env, all);
+  assert.deepEqual(homes(plan(all).env), homes(all));
 }
+const namedInPane = plan({ ...pane, CODARA_HOME_DIR: mine, SPARK_SKIP_LEGACY_MIGRATION: "1" }).env;
+assert.ok(!JSON.stringify(namedInPane).includes(real + path.sep));
+assert.equal(namedInPane.SPARK_SKIP_LEGACY_MIGRATION, "1");
+// The real folder keeps the profile, and with it the lock, of the installed app.
+assert.deepEqual(plan({ CODARA_HOME_DIR: real }).env, { CODARA_HOME_DIR: real });
+fs.mkdirSync(mine);
+fs.writeFileSync(path.join(mine, "spark-state.json"), "{}");
+assert.throws(() => plan({ CODARA_HOME_DIR: mine }), /already holds/);
+fs.mkdirSync(path.join(mine, "app"));
+assert.equal(plan({ CODARA_HOME_DIR: mine }).env.SPARK_USER_DATA_DIR, path.join(mine, "app"));
 assert.deepEqual(plan({ CODARA_HOME_DIR: mine }, ["--real-data"]).env, { CODARA_HOME_DIR: mine });
 
 // Studio would drop a profile inside a repository and use the installed one.

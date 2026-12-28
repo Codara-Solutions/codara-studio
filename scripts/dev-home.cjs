@@ -80,7 +80,8 @@ function planDevHome({ env, args, root, userHome = os.homedir() }) {
   const named = namedHomes(env);
   const namedHome = named.CODARA_HOME_DIR ?? named.SPARK_HOME_DIR ?? named.SPARK_USER_DATA_DIR;
 
-  if (rest.length !== args.length || asksForRealData(env, root)) {
+  const namesRealHome = namedHome !== undefined && path.resolve(namedHome) === path.join(userHome, ".codarastudio");
+  if (rest.length !== args.length || asksForRealData(env, root) || namesRealHome) {
     // From a terminal of the dev Studio, whose home is not the real one.
     const fromDev = !namedHome && terminalHome(env) === devHome;
     return {
@@ -94,6 +95,11 @@ function planDevHome({ env, args, root, userHome = os.homedir() }) {
   // Without a profile of its own, Studio shares the installed app's logins and
   // single-instance lock.
   const profile = named.SPARK_USER_DATA_DIR ?? path.join(home, "app");
+  // The lock belongs to the profile, not the home: with a new profile on data an
+  // installed app uses through its default one, both would write it at once.
+  if (!named.SPARK_USER_DATA_DIR && fs.existsSync(path.join(home, "spark-state.json")) && !fs.existsSync(profile)) {
+    throw new Error(`${home} already holds a Studio's data. To use it: npm run dev -- ${REAL_DATA_FLAG}. Otherwise set CODARA_HOME_DIR to another folder.`);
+  }
   // Studio refuses a profile inside a repository and would fall back to the
   // installed app's (src/main/private-user-data.ts).
   if (isInsideGitRepository(profile)) {
@@ -103,7 +109,10 @@ function planDevHome({ env, args, root, userHome = os.homedir() }) {
     );
   }
   const homeEnv = { CODARA_HOME_DIR: home, SPARK_HOME_DIR: home, SPARK_USER_DATA_DIR: profile };
-  if (namedHome) return { env: { ...env, ...homeEnv }, args: rest, message: `Using the data folder your environment names: ${home}` };
+  if (namedHome) {
+    const skip = env.SPARK_SKIP_LEGACY_MIGRATION;
+    return { env: { ...withoutStudio(env), ...homeEnv, ...(skip ? { SPARK_SKIP_LEGACY_MIGRATION: skip } : {}) }, args: rest, message: `Using the data folder your environment names: ${home}` };
+  }
   return {
     // Without the last one the first start copies an older install's data in here.
     env: { ...withoutStudio(env), ...homeEnv, SPARK_SKIP_LEGACY_MIGRATION: "1" },
