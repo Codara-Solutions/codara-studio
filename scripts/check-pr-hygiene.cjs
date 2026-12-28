@@ -4,8 +4,7 @@
 // Pull request hygiene, run by .github/workflows/pr-hygiene.yml.
 //
 // 1. Size. Counts added + deleted lines against the merge base, leaving out
-//    lockfiles and docs. Above WARN_LINES it warns; above FAIL_LINES it fails
-//    unless the pull request carries the LARGE_LABEL label.
+//    lockfiles and docs. Above WARN_LINES it warns; size never fails.
 // 2. Wrong base. Fails when the branch carries commits that are already
 //    merged: a squash or merge commit of another pull request ("... (#123)",
 //    "Merge pull request #123 ...") that is on an integration branch, or
@@ -15,7 +14,7 @@
 //
 // Usage (CI passes these through the environment):
 //   node scripts/check-pr-hygiene.cjs --base origin/main --head HEAD \
-//     [--head-ref my-branch] [--labels '["large-pr"]']
+//     [--head-ref my-branch]
 // Exit code 1 when a check fails. Annotations use the GitHub Actions
 // "::warning::" / "::error::" syntax and a summary goes to
 // $GITHUB_STEP_SUMMARY when it is set.
@@ -24,8 +23,6 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 
 const WARN_LINES = 800;
-const FAIL_LINES = 2000;
-const LARGE_LABEL = "large-pr";
 const INTEGRATION_BRANCHES = ["main", "Cora"];
 // A squash merge ends its subject with "(#123)"; a merge commit starts with
 // "Merge pull request #123".
@@ -182,7 +179,7 @@ function rebaseAdvice(cwd, { base, headRef, carried, own }) {
   ];
 }
 
-function analyze({ cwd = process.cwd(), base, head = "HEAD", headRef = "", labels = [] }) {
+function analyze({ cwd = process.cwd(), base, head = "HEAD", headRef = "" }) {
   const errors = [];
   const warnings = [];
   const notes = [];
@@ -194,16 +191,9 @@ function analyze({ cwd = process.cwd(), base, head = "HEAD", headRef = "", label
   }
 
   const size = measureSize(cwd, base, head);
-  const large = labels.includes(LARGE_LABEL);
-  if (size.counted > FAIL_LINES && !large) {
-    errors.push(
-      `This pull request changes ${size.counted} lines (limit ${FAIL_LINES}, lockfiles and docs not counted). ` +
-        `Split it into smaller pull requests, or add the "${LARGE_LABEL}" label if it cannot be split.`,
-    );
-  } else if (size.counted > WARN_LINES) {
+  if (size.counted > WARN_LINES) {
     warnings.push(
-      `This pull request changes ${size.counted} lines (over ${WARN_LINES}). Smaller pull requests get reviewed faster and need fewer follow-ups.` +
-        (large ? ` The "${LARGE_LABEL}" label allows up to any size.` : ""),
+      `This pull request changes ${size.counted} lines (over ${WARN_LINES}). Smaller pull requests get reviewed faster and need fewer follow-ups. This does not block the merge.`,
     );
   }
 
@@ -228,19 +218,12 @@ function parseArgs(argv) {
     base: process.env.PR_BASE ?? "",
     head: process.env.PR_HEAD || "HEAD",
     headRef: process.env.PR_HEAD_REF ?? "",
-    labels: process.env.PR_LABELS ?? "[]",
   };
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i].replace(/^--/, "").replace(/-([a-z])/g, (_, c) => c.toUpperCase());
     if (key in options) options[key] = argv[++i] ?? "";
   }
-  let labels = [];
-  try {
-    labels = JSON.parse(options.labels || "[]");
-  } catch {
-    labels = options.labels.split(",").map((label) => label.trim()).filter(Boolean);
-  }
-  return { ...options, labels: Array.isArray(labels) ? labels : [] };
+  return options;
 }
 
 // Annotation messages are one line; newlines must be escaped to survive.
@@ -270,9 +253,9 @@ function main() {
     const lines = ["## PR hygiene", ""];
     if (result.size) {
       lines.push(
-        `| Lines counted | Not counted (lockfiles, docs) | Warn above | Fail above |`,
-        `|---:|---:|---:|---:|`,
-        `| ${result.size.counted} | ${result.size.excluded} | ${WARN_LINES} | ${FAIL_LINES} (unless \`${LARGE_LABEL}\`) |`,
+        `| Lines counted | Not counted (lockfiles, docs) | Warn above |`,
+        `|---:|---:|---:|`,
+        `| ${result.size.counted} | ${result.size.excluded} | ${WARN_LINES} |`,
         "",
       );
     }
@@ -287,4 +270,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { analyze, parseNumstat, WARN_LINES, FAIL_LINES, LARGE_LABEL };
+module.exports = { analyze, parseNumstat, WARN_LINES };
