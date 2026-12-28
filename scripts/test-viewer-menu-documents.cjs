@@ -67,7 +67,7 @@ async function main() {
     ...over,
   });
   const ids = (spec) => ({
-    zoom: spec.zoom ? spec.zoom.text : null,
+    zoom: spec.zoom ? `${Math.round(spec.zoom.level * 100)}%` : null,
     view: (spec.view ?? []).map((r) => r.id),
     extra: spec.extra ? spec.extra.rows.map((r) => r.id) : [],
     share: (spec.share ?? []).map((r) => r.id),
@@ -100,15 +100,9 @@ async function main() {
     assert.deepEqual(ids(M.documentViewMenu(remote)).share, ["copy-path"]);
   });
 
-  test("the zoom row waits for the document; the chip's reset is the zoom's own", () => {
+  test("the zoom waits for the document, then is the viewer's own", () => {
     assert.equal(M.documentViewMenu(input({ zoom: null })).zoom, null);
-    const calls = [];
-    const spec = M.documentViewMenu(input({ zoom: { level: 1, apply: (a) => calls.push(a), focus: noop } }));
-    assert.equal(spec.zoom.text, "100%");
-    spec.zoom.onZoomIn();
-    spec.zoom.onZoomOut();
-    spec.zoom.onReset();
-    assert.deepEqual(calls, ["in", "out", "reset"]);
+    assert.equal(M.documentViewMenu(input({})).zoom, zoom);
   });
 
   test("full screen shows no key to enter and Esc to leave, as on the other files", () => {
@@ -137,20 +131,9 @@ async function main() {
   });
 
   const handle = (over) => ({
-    wholePage: false,
-    toggleWholePage: noop,
     copyText: async () => "Page 1",
     ...over,
   });
-  test("Outline heads View only for a PDF that has one", () => {
-    let toggled = 0;
-    const spec = M.documentViewMenu(input({ document: handle({ outline: { shown: true, toggle: () => (toggled += 1) } }) }));
-    assert.deepEqual(ids(spec).view, ["outline", "whole-page", "fullscreen"]);
-    assert.equal(spec.view[0].checked, true);
-    spec.view[0].onSelect();
-    assert.equal(toggled, 1);
-  });
-
   test("a PDF link opens a web or mail address and nothing else", () => {
     assert.equal(M.safeLink("https://example.com/a"), "https://example.com/a");
     assert.equal(M.safeLink("MAILTO:a@example.com"), "MAILTO:a@example.com");
@@ -168,32 +151,21 @@ async function main() {
     assert.deepEqual(M.fileNoticeText("C:\\w\\a.constructor"), { name: "a.constructor", facts: "CONSTRUCTOR", hint: "" });
   });
 
-  test("a PDF's rows: Whole page first in View, Copy text first in Share", () => {
+  test("a PDF's rows: Copy text first in Share", () => {
     const spec = M.documentViewMenu(input({ document: handle({}) }));
     assert.deepEqual(ids(spec), {
       zoom: "110%",
-      view: ["whole-page", "fullscreen"],
+      view: ["fullscreen"],
       extra: [],
       share: ["copy-text", "copy-path", "reveal"],
       tools: ["find"],
     });
-    assert.equal(spec.view[0].label, "Whole page");
-    assert.equal(spec.view[0].chord, undefined, "no key is bound to Whole page");
     assert.equal(spec.share[0].label, "Copy text");
   });
 
   test("a Word document's rows add Copy as Markdown after Copy text", () => {
     const spec = M.documentViewMenu(input({ document: handle({ copyMarkdown: async () => "# Memo" }) }));
     assert.deepEqual(spec.share.map((r) => r.label), ["Copy text", "Copy as Markdown", "Copy path", "Reveal in File Manager"]);
-  });
-
-  test("Whole page is a toggle: checked while the page fits, and its row runs the viewer's toggle", () => {
-    let toggled = 0;
-    const off = M.documentViewMenu(input({ document: handle({ toggleWholePage: () => (toggled += 1) }) })).view[0];
-    assert.equal(off.checked, false);
-    off.onSelect();
-    assert.equal(toggled, 1);
-    assert.equal(M.documentViewMenu(input({ document: handle({ wholePage: true }) })).view[0].checked, true);
   });
 
   const copied = [];

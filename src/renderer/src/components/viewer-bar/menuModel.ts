@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
 import { chordToAria, chordToDisplay, type Chord } from "../../shortcuts/chord";
 import { IS_MAC } from "../../shortcuts/platform";
+import type { ViewerZoomHandle } from "./viewerControls";
 
 // The View menu of every viewer, as data (DESIGN.md, "Viewer bar and View
 // menu"). A viewer lists its rows by section; the order of the sections is
-// fixed here, so it is the same in every type: the zoom row (or a media
-// viewer's playback rows), View, the type's own section (Data, Present),
+// fixed here, so it is the same in every type: a media viewer's playback
+// rows, View, the type's own section (Data, Present),
 // Share, Tools.
 
 export interface MenuOption {
@@ -58,28 +59,10 @@ export interface MenuCustomRow {
 
 export type MenuRow = MenuItemRow | MenuCustomRow;
 
-export interface ZoomRowSpec {
-  /** The level as shown, as "125%". */
-  text: string;
-  onZoomOut: () => void;
-  onZoomIn: () => void;
-  /** Back to how the file opened. */
-  onReset: () => void;
-  /** What a click on the level does, for its tooltip; a browser tab says "Click to reset to 100%". */
-  resetHint?: string;
-  /**
-   * Gives the zoomed viewer focus. Called as the menu closes after a step, so
-   * the zoom keys reach the document and not the whole window.
-   */
-  focus?: () => void;
-}
-
-/** What a click on a file's zoom level does: the chip's and the zoom row's tooltip. */
-export const RESET_TO_OPENED = "Click to go back to how the file opened";
-
 export interface ViewMenuSpec {
-  zoom?: ZoomRowSpec | null;
-  /** Video and audio: the speed and volume sliders, in place of the zoom row. */
+  /** Drawn on the bar (ZoomControl), never in the menu. */
+  zoom?: ViewerZoomHandle | null;
+  /** Video and audio: the speed and volume sliders, first in the menu. */
   playback?: MenuRow[];
   view?: MenuRow[];
   /** The type's own section, between View and Share. */
@@ -91,19 +74,30 @@ export interface ViewMenuSpec {
 }
 
 export type MenuSection =
-  | { id: "zoom"; zoom: ZoomRowSpec }
-  | { id: "playback" | "view" | "extra" | "share" | "tools"; title: string | null; rows: MenuRow[] };
+  { id: "playback" | "view" | "extra" | "share" | "tools"; title: string | null; rows: MenuRow[] };
 
 /** The sections to draw, in the one order every menu follows; empty ones drop. */
 export function menuSections(spec: ViewMenuSpec): MenuSection[] {
   const sections: MenuSection[] = [];
-  if (spec.zoom) sections.push({ id: "zoom", zoom: spec.zoom });
-  else if (spec.playback?.length) sections.push({ id: "playback", title: "Playback", rows: spec.playback });
+  if (spec.playback?.length) sections.push({ id: "playback", title: "Playback", rows: spec.playback });
   if (spec.view?.length) sections.push({ id: "view", title: "View", rows: spec.view });
   if (spec.extra?.rows.length) sections.push({ id: "extra", title: spec.extra.title, rows: spec.extra.rows });
   if (spec.share?.length) sections.push({ id: "share", title: "Share", rows: spec.share });
   if (spec.tools?.length) sections.push({ id: "tools", title: "Tools", rows: spec.tools });
   return sections;
+}
+
+/** Find and Full screen, which the viewer bar shows as icons, and the menu without them. */
+export function liftBarRows(spec: ViewMenuSpec): { menu: ViewMenuSpec; rows: MenuItemRow[] } {
+  const rows: MenuItemRow[] = [];
+  const rest = (list?: MenuRow[]) =>
+    list?.filter((row) => {
+      if (row.kind === "custom" || (row.id !== "find" && row.id !== "fullscreen")) return true;
+      rows.push(row);
+      return false;
+    });
+  const menu = { ...spec, tools: rest(spec.tools), view: rest(spec.view) };
+  return { menu, rows };
 }
 
 export interface Box {

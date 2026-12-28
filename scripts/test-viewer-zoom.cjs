@@ -113,6 +113,27 @@ function node(parent = null) {
     assert.equal(zoom.zoomPercent(2.5), "250%");
   });
 
+  await test("the level says Fit while fitted, and its list always ticks what is shown", () => {
+    const ran = [];
+    const fit = (on) => [{ id: "width", label: "Fit width", on, run: () => ran.push("width") }];
+    const at = (over) => ({ level: 1.18, apply: (level) => ran.push(level), ...over });
+    const ticked = (it) => zoom.zoomChoices(it).filter((choice) => choice.selected).map((choice) => choice.label);
+    assert.equal(zoom.zoomText(at({ fits: fit(true) })), "Fit");
+    assert.equal(zoom.zoomText(at({ fits: fit(true), level: 1 })), "100%");
+    assert.equal(zoom.zoomText(at({ fits: fit(false) })), "118%");
+    assert.deepEqual(ticked(at({ fits: fit(true), level: 1 })), ["Fit width"]);
+    // A level between the usual ones joins the list in its place.
+    const odd = zoom.zoomChoices(at({ fits: fit(false) }));
+    assert.deepEqual(odd.map((choice) => choice.label), ["Fit width", "50%", "75%", "100%", "118%", "125%", "150%", "200%"]);
+    assert.deepEqual(ticked(at({ fits: fit(false) })), ["118%"]);
+    odd[0].run();
+    odd[6].run();
+    assert.deepEqual(ran, ["width", 1.5]);
+    // A viewer with a few sizes offers those; a browser's default level is offered too.
+    assert.deepEqual(zoom.zoomChoices(at({ level: 1, levels: [1, 1.25] })).map((choice) => choice.label), ["100%", "125%"]);
+    assert.deepEqual(zoom.zoomChoices(at({ level: 1, resetTo: 1.1 })).map((choice) => choice.label), ["50%", "75%", "100%", "110%", "125%", "150%", "200%"]);
+  });
+
   await test("the focused viewer takes the zoom keys; anywhere else the window does", () => {
     const body = node();
     global.document = { body, documentElement: node() };

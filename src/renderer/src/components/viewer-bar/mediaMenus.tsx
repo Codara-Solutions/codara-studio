@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
 import { RangeControl } from "../settings/SettingsPrimitives";
-import { copyMarkdownRow, copyPathRow, fileShareRows, findRow, fullscreenRow, revealRow, zoomRow, type FileTabBar } from "./fileTabBar";
+import { copyMarkdownRow, copyPathRow, fileShareRows, findRow, fullscreenRow, revealRow, type FileTabBar } from "./fileTabBar";
 import type { MenuCustomRow, MenuItemRow, ViewMenuSpec } from "./menuModel";
 import type { ViewerZoomHandle } from "./viewerControls";
 import type { ImageBackground } from "../../tabs/editorView";
 
 // The View menus of the media viewers and the board: an image, a video, a
 // sound and a .coraboard. Each holds what the viewer could already do (an
-// image's actual pixels, its double-click; a player's volume, picture in
+// player's volume, picture in
 // picture and full screen, from its own controls and the old floating button;
 // a board's zoom, its plus, minus and fit buttons) and the rows added since:
 // an image's Background and Copy image, a player's Speed and Loop.
@@ -62,14 +62,12 @@ const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
 export function imageViewMenu({
   zoom,
-  actualPixels,
   background,
   setBackground,
   copyImage,
   tab,
 }: {
   zoom: ViewerZoomHandle | null;
-  actualPixels: () => void;
   background: ImageBackground;
   setBackground: (next: ImageBackground) => void;
   /** Null until the image has loaded. */
@@ -77,15 +75,8 @@ export function imageViewMenu({
   tab: FileTabBar;
 }): ViewMenuSpec {
   return {
-    zoom: zoomRow(zoom),
+    zoom,
     view: [
-      {
-        id: "actual-pixels",
-        icon: <ActualPixelsIcon />,
-        label: "Actual pixels",
-        title: "One image pixel per screen pixel. A double-click on the image does it too",
-        onSelect: actualPixels,
-      },
       {
         id: "background",
         icon: <BackgroundIcon />,
@@ -173,7 +164,7 @@ export function boardViewMenu({
   markdown: () => string;
 }): ViewMenuSpec {
   return {
-    zoom: zoomRow(zoom),
+    zoom,
     view: [fullscreenRow(tab.fullscreen, tab.toggleFullscreen)],
     share: [
       {
@@ -196,7 +187,7 @@ export function SpeedChip({ rate, onReset }: { rate: number; onReset: () => void
       type="button"
       className="bp-chip viewer-bar__chip"
       data-testid="viewer-speed"
-      title="Playback speed (View, Speed sets it). Click to go back to 1×"
+      title="Playback speed (the menu sets it). Click to go back to 1×"
       aria-label={`Speed ${text}, reset`}
       onClick={onReset}
     >
@@ -275,17 +266,6 @@ function Glyph({ children }: { children: ReactNode }) {
     >
       {children}
     </svg>
-  );
-}
-
-function ActualPixelsIcon() {
-  return (
-    <Glyph>
-      <path d="M3 4.4 L4.6 3.2 V10.8" />
-      <circle cx="7" cy="5.6" r="0.75" fill="currentColor" stroke="none" />
-      <circle cx="7" cy="8.6" r="0.75" fill="currentColor" stroke="none" />
-      <path d="M9.4 4.4 L11 3.2 V10.8" />
-    </Glyph>
   );
 }
 

@@ -1,24 +1,25 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import AnchoredMenu from "../chat/composer/AnchoredMenu";
-import { CheckIcon, ChevronDownIcon } from "../Preview/toolbar/icons";
+import { CheckIcon } from "../Preview/toolbar/icons";
 import { DockablePaneBar } from "../../tabs/dockChromeSlot";
-import { ViewIcon, ZoomIcon } from "./icons";
+import ZoomControl from "../zoom/ZoomControl";
+import { MoreIcon } from "./icons";
 import ViewMenu from "./ViewMenu";
-import { focusToReturn, RESET_TO_OPENED, type ViewMenuSpec } from "./menuModel";
+import { focusToReturn, liftBarRows, rowShortcut, type MenuItemRow, type ViewMenuSpec } from "./menuModel";
 import "../Preview/browser-pane.css";
 import "./viewer-bar.css";
 
-/** A word the View button shows for a moment after a row ran: "Copied", or "Copy failed". */
+/** A word the "..." button shows for a moment after a row ran: "Copied", or "Copy failed". */
 export interface BarNotice {
   text: string;
-  /** Whether the row did what it said; only then does View show a check mark. */
+  /** Whether the row did what it said; only then does it show a check mark. */
   ok: boolean;
 }
 
 // The one bar every viewer has (DESIGN.md, "Viewer bar and View menu"):
-// what the file is on the left, then on the right the type's own control,
-// the zoom chip and View, which opens the View menu. 32px, one line. Docked,
-// its controls move into the pane's chrome band like any pane bar.
+// what the file is on the left, then on the right the type's own control, the
+// zoom, Find, Full screen and "...", which opens the View menu. 32px, one line.
+// Docked, its controls move into the pane's chrome band like any pane bar.
 
 export default function ViewerBar({
   left,
@@ -50,14 +51,24 @@ export default function ViewerBar({
    */
   shown: boolean;
 }) {
+  const { menu: rest, rows } = liftBarRows(menu);
   return (
-    <DockablePaneBar className="viewer-bar" style={{ gap: 6, padding: "0 6px 0 10px" }} forceLocal={forceLocal}>
+    <DockablePaneBar
+      className="viewer-bar"
+      // The open tab above has the file's own ground and runs straight into the bar.
+      style={{ gap: 4, padding: "0 6px 0 8px", background: "var(--bg)", borderBottom: "1px solid var(--rule)" }}
+      forceLocal={forceLocal}
+    >
       {left}
       <span className="viewer-bar__spacer" />
       {control}
       {chip}
+      {menu.zoom ? <ZoomControl zoom={menu.zoom} shown={shown} menuZIndex={menuZIndex} /> : null}
+      {rows.map((row) => (
+        <BarTool key={row.id} row={row} />
+      ))}
       <ViewMenuButton
-        menu={menu}
+        menu={rest}
         viewButtonRef={viewButtonRef}
         boundsRef={boundsRef}
         notice={notice}
@@ -68,8 +79,28 @@ export default function ViewerBar({
   );
 }
 
+/** Find or Full screen, as an icon. A press leaves focus in the file, so typing and its keys still land there. */
+function BarTool({ row }: { row: MenuItemRow }) {
+  const keys = row.chord ? rowShortcut(row.chord) : null;
+  return (
+    <button
+      type="button"
+      className="bp-tool bp-tool--icon viewer-bar__tool"
+      data-bar-tool={row.id}
+      aria-label={row.label}
+      aria-keyshortcuts={keys?.aria}
+      title={keys ? `${row.label} (${keys.caps.join(" ")})` : row.label}
+      disabled={row.disabled}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={row.onSelect}
+    >
+      {row.icon}
+    </button>
+  );
+}
+
 /**
- * View and the View menu it opens. The viewer bar ends with it; the browser
+ * The "..." button and the View menu it opens. The viewer bar ends with it; the browser
  * pane, which keeps its own address bar, puts it among its tools.
  */
 export function ViewMenuButton({
@@ -98,26 +129,8 @@ export function ViewMenuButton({
   // Where focus was before View took it: the editor or the page. A row that
   // ran gives it back there, so typing and the zoom keys still land.
   const returnRef = useRef<Element | null>(null);
-  // A zoom step from the menu ran while it was open. As it closes, focus goes
-  // to the zoomed viewer, so the next zoom key zooms the document and not the
-  // window (the old toolbar's steps did the same).
-  const zoomedRef = useRef(false);
-  const zoom = menu.zoom;
-  const step = (run: () => void) => () => {
-    zoomedRef.current = true;
-    run();
-  };
-  const spec: ViewMenuSpec = zoom
-    ? { ...menu, zoom: { ...zoom, onZoomOut: step(zoom.onZoomOut), onZoomIn: step(zoom.onZoomIn), onReset: step(zoom.onReset) } }
-    : menu;
-  const focusZoomed = () => {
-    if (!zoomedRef.current || !zoom?.focus) return false;
-    zoom.focus();
-    return true;
-  };
   const done = () => {
     setOpen(false);
-    if (focusZoomed()) return;
     const back = returnRef.current;
     const target = back instanceof HTMLElement && back.isConnected && back !== document.body ? back : anchorRef.current;
     target?.focus({ preventScroll: true });
@@ -127,11 +140,11 @@ export function ViewMenuButton({
       <button
         ref={anchorRef}
         type="button"
-        className="bp-tool viewer-bar__view"
+        className={`bp-tool viewer-bar__view${notice ? "" : " bp-tool--icon"}`}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="View"
-        title="Zoom, view, share and tools"
+        title="View, copy and more"
         onMouseDown={(event) => {
           if (open) return;
           returnRef.current = focusToReturn(document.activeElement);
@@ -144,13 +157,11 @@ export function ViewMenuButton({
           if (!open && (event.key === "Enter" || event.key === " ")) returnRef.current = event.currentTarget;
         }}
         onClick={() => {
-          if (!open) zoomedRef.current = false;
           setOpen(!open);
         }}
       >
-        {notice?.ok ? <CheckIcon size={13} /> : <ViewIcon size={13} />}
-        <span className="bp-tool__label">{notice?.text ?? "View"}</span>
-        <ChevronDownIcon size={10} />
+        {notice?.ok ? <CheckIcon size={13} /> : <MoreIcon />}
+        {notice ? <span className="bp-tool__label">{notice.text}</span> : null}
       </button>
       <span className="spark-sr-only" aria-live="polite">
         {notice?.text ?? ""}
@@ -159,12 +170,11 @@ export function ViewMenuButton({
         anchorRef={anchorRef}
         open={open && shown}
         onClose={(reason) => {
-          // Escape: a keyboard user lands back on View, or on the viewer after
-          // a zoom step. A click elsewhere (another pane's View too) leaves
+          // Escape: a keyboard user lands back on the button. A click elsewhere (another pane's View too) leaves
           // focus where that click puts it.
           const inside = menuRef.current?.contains(document.activeElement) ?? false;
           setOpen(false);
-          if (inside && reason === "escape" && !focusZoomed()) anchorRef.current?.focus();
+          if (inside && reason === "escape") anchorRef.current?.focus();
         }}
         className="spark-menu bp-menu"
         role="menu"
@@ -175,38 +185,9 @@ export function ViewMenuButton({
         menuItems
       >
         <div ref={menuRef}>
-          <ViewMenu spec={spec} boundsRef={boundsRef} onDone={done} />
+          <ViewMenu spec={menu} boundsRef={boundsRef} onDone={done} />
         </div>
       </AnchoredMenu>
     </>
-  );
-}
-
-/**
- * The zoom level, always shown, 100% too. A click goes back to how the file
- * opened; minus and plus are in the View menu and on the keys.
- */
-export function ZoomChip({
-  text,
-  onReset,
-  resetHint = RESET_TO_OPENED,
-}: {
-  text: string;
-  onReset: () => void;
-  /** What the click does, for the tooltip; a browser tab says "Click to reset to 100%". */
-  resetHint?: string;
-}) {
-  return (
-    <button
-      type="button"
-      className="bp-chip viewer-bar__chip"
-      data-testid="viewer-zoom-level"
-      title={`Zoom. Ctrl + wheel, Ctrl + and Ctrl −. ${resetHint}`}
-      aria-label={`Zoom ${text}, reset`}
-      onClick={onReset}
-    >
-      <ZoomIcon size={12} />
-      <span>{text}</span>
-    </button>
   );
 }

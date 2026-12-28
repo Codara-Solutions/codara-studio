@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { DockablePaneBar } from "../../tabs/dockChromeSlot";
 import { useViewerZoom } from "../zoom/useViewerZoom";
 import ZoomControl from "../zoom/ZoomControl";
-import { FileTabViewerBar, zoomChip, type FileTabBar } from "../viewer-bar/fileTabBar";
+import { FileTabViewerBar, type FileTabBar } from "../viewer-bar/fileTabBar";
 import { imageViewMenu } from "../viewer-bar/mediaMenus";
 import type { ViewerZoomHandle } from "../viewer-bar/viewerControls";
 import { useViewerMemory } from "../viewerMemory";
@@ -97,7 +97,7 @@ export default function ImagePreview({ src, alt, onError, toolbarAction, forceLo
       ? Math.min(1, (viewport.w - PADDING * 2) / natural.w, (viewport.h - PADDING * 2) / natural.h)
       : 1;
   const safeFit = Math.max(0.01, fitZoom);
-  const { zoom, fitted, zoomTo, fit, apply, controls } = useViewerZoom({
+  const { zoom, fitted, zoomTo, fit, apply } = useViewerZoom({
     rootRef,
     scrollerRef,
     contentRef: imageRef,
@@ -114,8 +114,8 @@ export default function ImagePreview({ src, alt, onError, toolbarAction, forceLo
     if (scroller && !scroller.contains(document.activeElement)) scroller.focus({ preventScroll: true });
   }, []);
   const zoomHandle = useMemo<ViewerZoomHandle | null>(
-    () => (natural ? { level: zoom, apply, focus: focusImage } : null),
-    [natural, zoom, apply, focusImage],
+    () => (natural ? { level: zoom, apply, focus: focusImage, fits: [{ id: "width", label: "Fit", on: fitted, run: fit }] } : null),
+    [natural, zoom, apply, focusImage, fitted, fit],
   );
 
   const pannable =
@@ -179,14 +179,8 @@ export default function ImagePreview({ src, alt, onError, toolbarAction, forceLo
               {[natural ? `${natural.w} × ${natural.h}` : "", facts].filter(Boolean).join(" · ")}
             </span>
           }
-          chip={zoomChip(zoomHandle)}
           menu={imageViewMenu({
             zoom: zoomHandle,
-            // Exactly 100%, from the middle, as the double-click does from the pointer.
-            actualPixels: () => {
-              zoomTo(1);
-              focusImage();
-            },
             background,
             setBackground,
             copyImage: natural ? copyImage : null,
@@ -205,10 +199,7 @@ export default function ImagePreview({ src, alt, onError, toolbarAction, forceLo
           >
             {natural ? `${natural.w} × ${natural.h}` : ""}
           </span>
-          <ZoomControl
-            {...controls}
-            fitTitle="Fit to view (double-click the image toggles 100%, one image pixel per CSS pixel)"
-          />
+          {zoomHandle ? <ZoomControl zoom={zoomHandle} /> : null}
           {toolbarAction}
         </DockablePaneBar>
       )}

@@ -171,27 +171,26 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     setRecoverNonce((n) => n + 1);
   }, []);
 
-  // 1 is the slide's width fitted to the pane; Whole slide fits all of it,
-  // once the deck has drawn a slide and so given its height.
+  // 1 is a wide slide's own size (13.33 inches). A deck opens fitted to the
+  // pane's width; Whole slide fits all of it, once a slide has been drawn.
   const drawn = slideCount > 0;
   const fit = slideFit(pane, { width: BASE_WIDTH, height: drawn ? slideHeight : 0 }, PAD);
+  const whole = fit.whole === undefined ? undefined : fit.whole * fit.scale;
   const viewerZoom = useViewerZoom({
     rootRef,
     scrollerRef: scrollRef,
     contentRef: hostRef,
-    // A slide in a narrow, short pane fits below 50%; zooming out stops there.
-    min: Math.min(0.5, fit.whole ?? 0.5),
-    max: 3,
-    pageZoom: fit.whole,
+    // A slide in a small pane fits below 25%; zooming out stops there.
+    min: Math.min(0.25, fit.scale, whole ?? 1),
+    max: Math.max(4, fit.scale),
+    fitZoom: fit.scale,
+    widthZoom: fit.scale,
+    pageZoom: whole,
     // The saved scroll comes back once there are slides to scroll: a deck
     // still parsing has none, and the restore would give up before it ends.
     enabled: error === null && drawn,
   });
-  const { zoom, apply, focus, stopScrollRestore } = viewerZoom;
-  usePublishViewerControl(
-    "zoom",
-    useMemo(() => (error === null ? { level: zoom, apply, focus } : undefined), [error, zoom, apply, focus]),
-  );
+  const { zoom, stopScrollRestore } = viewerZoom;
 
   const ready = !loading && error === null && slideCount > 0;
   const stripOn = view.strip ?? false;
@@ -243,7 +242,7 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     selector: SLIDE_SELECTOR,
     unit: "slide",
     ready: ready && !strip,
-    layout: zoom * fit.scale,
+    layout: zoom,
     stopScrollRestore,
     pick,
   });
@@ -255,7 +254,7 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
   const pagerRef = useRef(pager);
   pagerRef.current = pager;
   const rowsPager = strip ? { page: current, go: pickSlide } : { page: leaving.current ?? pager.page, go: pager.go };
-  usePublishDocumentRows({ ready: ready && fit.whole !== undefined, zoom: viewerZoom, pager: rowsPager, unit: "slide" });
+  usePublishDocumentRows({ enabled: error === null, ready: ready && fit.whole !== undefined, zoom: viewerZoom, pager: rowsPager, unit: "slide" });
 
   // The strip gone, the pane is wider: measured now, so the slides take their
   // new size before the next frame, which then shows the slide picked.
@@ -391,7 +390,7 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
             background: "var(--bg)",
           }}
         >
-          <div style={{ width: BASE_WIDTH, margin: "0 auto", zoom: fit.scale * zoom }}>
+          <div style={{ width: BASE_WIDTH, margin: "0 auto", zoom }}>
             <div ref={hostRef} />
           </div>
         </div>

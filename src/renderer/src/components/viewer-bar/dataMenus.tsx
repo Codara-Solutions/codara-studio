@@ -7,8 +7,7 @@ import {
   fileShareRows,
   findRow,
   fullscreenRow,
-  zoomChip,
-  zoomRow,
+ 
   useFileTabBar,
   type FileTabBar,
 } from "./fileTabBar";
@@ -143,7 +142,7 @@ export function csvViewMenu({ table, csv, zoom, tab, wrap, toggleWrap }: CsvMenu
     data.push({ id: "show-columns", icon: <ColumnsIcon />, label: "Show all columns", disabled: csv.editing, onSelect: csv.showAllColumns });
   }
   return {
-    zoom: zoomRow(zoom),
+    zoom,
     view: [
       flag("wrap", <WrapIcon />, "Wrap cell text"),
       flag("rowNumbers", <RowNumbersIcon />, "Row numbers"),
@@ -199,7 +198,6 @@ export function CsvBar({
     <FileTabViewerBar
       tab={tab}
       control={control}
-      chip={zoomChip(shownZoom)}
       menu={csvViewMenu({ table, csv, zoom: shownZoom, tab, wrap: table ? null : wrap, toggleWrap })}
     />
   );
@@ -255,7 +253,7 @@ export function sheetViewMenu({ zoom, tab, table }: SheetMenuInput): ViewMenuSpe
   const share: MenuItemRow[] = table ? [copyTableRow(table.rows, () => tab.copyText(table.markdown()))] : [];
   share.push(...fileShareRows(tab));
   return {
-    zoom: zoomRow(zoom),
+    zoom,
     view,
     share,
     tools: [findRow(tab.find)],
@@ -314,7 +312,6 @@ export function SheetBar({
       tab={tab}
       left={<span className="viewer-bar__facts">{left}</span>}
       control={control}
-      chip={zoomChip(zoom)}
       menu={sheetViewMenu({ zoom, tab, table })}
     />
   );

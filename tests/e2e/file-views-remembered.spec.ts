@@ -3,6 +3,7 @@ import { _electron as electron } from "playwright";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pickZoom } from "./viewer-bar-kit";
 
 // Settings, Editor, "Remember the view per file": a file whose tab was closed
 // opens again with the mode and zoom it was left with, in the same workspace,
@@ -136,8 +137,8 @@ async function zoomMarkdownIn(s: Studio): Promise<void> {
   const preview = s.page.locator(".spark-markdown:visible");
   await expect(preview).toBeVisible({ timeout: 15_000 });
   await preview.click({ position: { x: 20, y: 20 } });
-  await s.page.keyboard.press("Control+=");
-  await s.page.keyboard.press("Control+=");
+  await s.page.keyboard.press("ControlOrMeta+=");
+  await s.page.keyboard.press("ControlOrMeta+=");
   await expect(s.level()).toHaveText("125%");
 }
 
@@ -163,9 +164,10 @@ test("a closed Markdown file and PDF open again as they were left, in another wo
     await s.open("pages.pdf");
     const pdfPage = s.page.locator('[data-pdf-page="1"]:visible');
     await expect(pdfPage).toBeVisible({ timeout: 15_000 });
+    await pickZoom(s.page, "100%");
     await expect(s.level()).toHaveText("100%");
     await pdfPage.locator("..").click({ position: { x: 10, y: 10 } });
-    await s.page.keyboard.press("Control+=");
+    await s.page.keyboard.press("ControlOrMeta+=");
     await expect(s.level()).toHaveText("110%");
     await s.close("pages.pdf");
     await s.open("pages.pdf");

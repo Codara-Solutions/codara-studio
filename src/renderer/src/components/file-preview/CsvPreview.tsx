@@ -43,6 +43,8 @@ const defaults: ViewSettings = {
   delimiter: "auto", header: true, density: "comfortable", fontSize: 12,
   wrap: false, stripes: true, rowNumbers: true, freeze: false, hidden: [], widths: {},
 };
+/** The table's text sizes, 11 to 16 px, as the zoom list names them. */
+const TEXT_LEVELS = [11, 12, 13, 14, 15, 16].map((size) => size / defaults.fontSize);
 const STORAGE_KEY = "spark.csv.views.v1";
 const separators = CSV_SEPARATORS;
 
@@ -219,7 +221,7 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave, backgr
     setSettings((current) => ({ ...current, fontSize: Math.min(16, Math.max(11, next(current.fontSize))) }));
   }, []);
   const applyZoom = useCallback(
-    (action: ZoomAction) => setFontSize((size) => (action === "reset" ? defaults.fontSize : size + (action === "in" ? 1 : -1))),
+    (action: ZoomAction) => setFontSize((size) => (typeof action === "number" ? Math.round(defaults.fontSize * action) : action === "reset" ? defaults.fontSize : size + (action === "in" ? 1 : -1))),
     [setFontSize],
   );
   const focusTable = useCallback(() => {
@@ -227,7 +229,7 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave, backgr
   }, []);
   usePublishViewerControl(
     "zoom",
-    useMemo(() => ({ level: settings.fontSize / defaults.fontSize, apply: applyZoom, focus: focusTable }), [settings.fontSize, applyZoom, focusTable]),
+    useMemo(() => ({ level: settings.fontSize / defaults.fontSize, levels: TEXT_LEVELS, apply: applyZoom, focus: focusTable }), [settings.fontSize, applyZoom, focusTable]),
   );
 
   useEffect(() => {

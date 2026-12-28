@@ -268,15 +268,19 @@ async function main() {
     await run('Fit columns');
     await flag('Alternating row colors', true);
     await closeView();
-    // The zoom chip shows the text size against the 12 px it opens at; a click goes back.
-    const chip = page.getByRole('button', { name: /^Zoom \d+%, reset$/ });
+    // The level shows the text size against the 12 px it opens at.
+    const chip = page.getByRole('button', { name: /^Zoom \d+%$/ });
+    const zoomIn = page.getByRole('button', { name: 'Zoom in', exact: true });
+    const to100 = async () => {
+      await chip.click();
+      await page.getByRole('menuitemradio', { name: '100%', exact: true }).click();
+    };
     await expect(chip).toHaveText('100%');
-    await openView();
-    await viewMenu.getByRole('menuitem', { name: 'Zoom in', exact: true }).click();
+    await zoomIn.click();
     await expect(page.locator('.csv-view')).toHaveAttribute('style', /--csv-font-size: 13px/);
     await closeView();
     await expect(chip).toHaveText('108%');
-    await chip.click();
+    await to100();
     await expect(page.locator('.csv-view')).toHaveAttribute('style', /--csv-font-size: 12px/);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const screenshots = process.env.CSV_PREVIEW_SCREENSHOTS;
@@ -589,12 +593,11 @@ async function main() {
     await page.mouse.move(2, 2);
     if (screenshots) await page.screenshot({ path: path.join(screenshots, 'sheet-theme.png') });
     await pick('Background', 'Paper');
-    await openView();
-    await viewMenu.getByRole('menuitem', { name: 'Zoom in', exact: true }).click();
+    await zoomIn.click();
     await closeView();
     await expect(notes).toHaveCSS('width', '213px');
     await expect(surface.locator('.sheet-value')).toHaveText(note);
-    await chip.click();
+    await to100();
     const picker = page.getByLabel('Spreadsheet sheet');
     await picker.selectOption('1');
     await expect(surface.locator('.sheet-value')).toHaveCount(0);
@@ -614,8 +617,6 @@ async function main() {
     await expect(surface.locator('.sheet-selected')).toBeInViewport();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 820);
     await page.setViewportSize({ width: 440, height: 310 });
-    await openView();
-    const zoomIn = viewMenu.getByRole('menuitem', { name: 'Zoom in', exact: true });
     await zoomIn.click();
     await zoomIn.click();
     await closeView();
@@ -626,7 +627,7 @@ async function main() {
     }), 'large cell scrolls inside the inspector on a small screen');
     // Finish navigating before the remounted list can measure the viewport.
     await whileFramesHeld(async () => {
-      await chip.click();
+      await to100();
       await page.setViewportSize({ width: 820, height: 490 });
       await surface.focus();
       for (let i = 0; i < 30; i++) await page.keyboard.press('ArrowDown');
@@ -659,7 +660,7 @@ async function main() {
     await nextFrames(10);
     await expect(surface.locator('[data-cell="1:7"]')).toBeInViewport();
     await expect(surface.locator('.sheet-inspector strong')).toHaveText('H61');
-    await chip.click();
+    await to100();
     await picker.selectOption('0');
     await expect(notes).toHaveCSS('width', '194px');
     await handle.dblclick();

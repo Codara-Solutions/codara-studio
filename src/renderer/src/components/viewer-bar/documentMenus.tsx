@@ -1,8 +1,7 @@
 import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
-import { zoomPercent } from "../zoom/zoom-math";
 import type { Chord } from "../../shortcuts/chord";
 import { openInAppRow, revealLabel } from "./fileMenus";
-import { FolderIcon, Glyph, LinkIcon, OutlineIcon, SearchIcon, WholeSlideIcon } from "./icons";
+import { FolderIcon, Glyph, LinkIcon, SearchIcon } from "./icons";
 import { ESCAPE, type MenuItemRow, type ViewMenuSpec } from "./menuModel";
 import { slidesMenuRows, type SlidesViewHandle } from "./slidesMenus";
 import type { ViewerZoomHandle } from "./viewerControls";
@@ -22,14 +21,8 @@ export function documentKind(previewKind: string | null): DocumentKind | null {
 
 /** What a PDF, Word or slides viewer hands up for its own rows. */
 export interface DocumentViewHandle {
-  /** What the row fits: a page, or a deck's slide (Whole slide). */
-  unit?: "page" | "slide";
-  /** The zoom shows the whole page and follows the pane. */
-  wholePage: boolean;
-  /** Fits the whole page; when it already does, back to the width the file opened at. */
-  toggleWholePage: () => void;
-  /** A PDF's outline (its chapters) beside the pages; left out for a file without one. */
-  outline?: { shown: boolean; toggle: () => void };
+  /** A PDF's pages and chapters beside the document, which the bar's left end opens. */
+  side?: { shown: boolean; toggle: () => void };
   /** The whole document's text; a deck has none here (its Copy text is in slidesMenus.tsx). */
   copyText?: () => Promise<string>;
   /** The document as Markdown (Word): headings, lists, tables, bold and links. */
@@ -75,17 +68,6 @@ export function documentViewMenu(input: DocumentMenuInput): ViewMenuSpec {
   ];
   const share: MenuItemRow[] = [];
   if (doc) {
-    const slide = doc.unit === "slide";
-    view.unshift({
-      id: slide ? "whole-slide" : "whole-page",
-      icon: slide ? <WholeSlideIcon /> : <WholePageIcon />,
-      label: slide ? "Whole slide" : "Whole page",
-      checked: doc.wholePage,
-      onSelect: doc.toggleWholePage,
-    });
-    if (doc.outline) {
-      view.unshift({ id: "outline", icon: <OutlineIcon />, label: "Outline", checked: doc.outline.shown, onSelect: doc.outline.toggle });
-    }
     // A scanned PDF or a Word file of pictures has no text: the clipboard keeps
     // what it held rather than being emptied under a Copied.
     const copyFrom = (make: () => Promise<string>) => () =>
@@ -103,38 +85,18 @@ export function documentViewMenu(input: DocumentMenuInput): ViewMenuSpec {
   // A deck with no text keeps the clipboard as it was, as a PDF does.
   const slides = input.slides ? slidesMenuRows(input.slides, (text) => (text ? run.copy(text) : run.noText())) : null;
   if (slides) {
-    // Above Whole slide: Slide strip, then Whole slide, then Full screen.
-    view.unshift(...slides.view);
     share.unshift(...slides.share);
   }
   const tools: MenuItemRow[] = [
     { id: "find", icon: <SearchIcon />, label: "Find", chord: input.findChord, onSelect: run.find },
   ];
   return {
-    zoom: zoom
-      ? {
-          text: zoomPercent(zoom.level),
-          onZoomOut: () => zoom.apply("out"),
-          onZoomIn: () => zoom.apply("in"),
-          onReset: () => zoom.apply("reset"),
-          focus: zoom.focus,
-        }
-      : null,
+    zoom,
     view,
     extra: slides ? { title: "Present", rows: slides.present } : undefined,
     share,
     tools,
   };
-}
-
-/** A page inside the pane's corners. */
-function WholePageIcon() {
-  return (
-    <Glyph>
-      <rect x="4.5" y="3.5" width="5" height="7" rx="0.7" />
-      <path d="M1.5 3.6 V1.5 H3.6 M10.4 1.5 H12.5 V3.6 M12.5 10.4 V12.5 H10.4 M3.6 12.5 H1.5 V10.4" />
-    </Glyph>
-  );
 }
 
 /** The Markdown mark: an M and a down arrow in a box. */

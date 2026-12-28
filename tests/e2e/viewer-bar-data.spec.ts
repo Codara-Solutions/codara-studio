@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { join } from "node:path";
 import JSZip from "jszip";
-import { bar, clipboardText, fullScreen, hiddenTabClosesMenu, narrowPane, shots, studio } from "./viewer-bar-kit";
+import { bar, clipboardText, fullScreen, hiddenTabClosesMenu, narrowPane, shots, studio, pickZoom } from "./viewer-bar-kit";
 
 // The viewer bar and its View menu on the data files: a CSV table and a
 // workbook. Every action the old toolbar and View settings panel had is a row
@@ -71,9 +71,6 @@ test("CSV: Table and Source, the chip, and every View and Data row, by keyboard 
     await page.keyboard.press("Enter");
     await expect(b.menu).toBeVisible();
     expect(await b.rows()).toEqual([
-      "Zoom out",
-      "Zoom 100%, reset",
-      "Zoom in",
       "Wrap cell text",
       "Row numbers",
       "Alternating row colors",
@@ -81,7 +78,6 @@ test("CSV: Table and Source, the chip, and every View and Data row, by keyboard 
       "Row density, Regular",
       "Fit columns",
       "Background, Paper",
-      "Full screen",
       "First row is a header",
       "Separator, Auto",
       "Columns, 3 of 3",
@@ -89,7 +85,6 @@ test("CSV: Table and Source, the chip, and every View and Data row, by keyboard 
       "Copy path",
       "Open in default app",
       expect.stringMatching(/^Reveal in /),
-      "Find",
       "Reset view settings",
     ]);
     await expect(b.menu).toContainText("Background applies to all Markdown and table previews.");
@@ -179,17 +174,16 @@ test("CSV: Table and Source, the chip, and every View and Data row, by keyboard 
     // Zoom is the text size: the chip shows it against the 12 px it opens at.
     const fontSize = () => cell(0, 0).evaluate((el) => getComputedStyle(el).fontSize);
     await cell(0, 0).click();
-    await b.open();
-    await b.row("Zoom in").click();
+    await b.tool("Zoom in").click();
     await expect(b.chip).toHaveText("108%");
     await expect.poll(fontSize).toBe("13px");
     // After a zoom step, Escape gives the keys back to the table.
     await page.keyboard.press("Escape");
     await expect(b.menu).toHaveCount(0);
     await expect(view.locator(":focus")).toHaveCount(1);
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect(b.chip).toHaveText("117%");
-    await b.chip.click();
+    await pickZoom(page, "100%");
     await expect(b.chip).toHaveText("100%");
     await expect.poll(fontSize).toBe("12px");
 
@@ -201,7 +195,7 @@ test("CSV: Table and Source, the chip, and every View and Data row, by keyboard 
     await expect(b.view).toContainText("Copied");
     await b.open();
     await expect(b.row(/^Reveal in /)).toBeEnabled();
-    await b.row("Find").click();
+    await b.tool("Find").click();
     await expect(page.locator(".codara-find:visible")).toHaveAttribute("aria-label", "Find in table");
     await page.keyboard.press("Escape");
 
@@ -219,7 +213,7 @@ test("CSV: Table and Source, the chip, and every View and Data row, by keyboard 
     await expect(b.chip).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^Word wrap/ })).toHaveCount(0);
     await b.open();
-    expect(await b.rows()).toEqual(["Word wrap", "Copy path", "Open in default app", expect.stringMatching(/^Reveal in /), "Find"]);
+    expect(await b.rows()).toEqual(["Word wrap", "Copy path", "Open in default app", expect.stringMatching(/^Reveal in /)]);
     await b.close();
     await page.getByRole("button", { name: "Table", exact: true }).click();
     await expect(cell(0, 0)).toBeVisible();
@@ -256,27 +250,22 @@ test("spreadsheet: rows and columns, the sheet picker, the chip and every View r
     await page.keyboard.press("Enter");
     await expect(b.menu).toBeVisible();
     expect(await b.rows()).toEqual([
-      "Zoom out",
-      "Zoom 100%, reset",
-      "Zoom in",
       "Freeze top row",
       "Background, Paper",
-      "Full screen",
       "Copy as Markdown table",
       "Copy path",
       "Open in default app",
       expect.stringMatching(/^Reveal in /),
-      "Find",
     ]);
-    await b.walkTo("Zoom in");
-    await page.keyboard.press("Enter");
+    await b.close();
+    await b.tool("Zoom in").click();
     await expect(b.chip).toHaveText("110%");
     await page.keyboard.press("Escape");
     await expect(b.menu).toHaveCount(0);
     await expect(b.view).not.toBeFocused();
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect(b.chip).toHaveText("125%");
-    await b.chip.click();
+    await pickZoom(page, "100%");
     await expect(b.chip).toHaveText("100%");
 
     await fullScreen(page);
@@ -286,7 +275,7 @@ test("spreadsheet: rows and columns, the sheet picker, the chip and every View r
     await expect.poll(() => clipboardText(app)).toBe(join(cwd, "numbers.xlsx"));
     await b.open();
     await expect(b.row(/^Reveal in /)).toBeEnabled();
-    await b.row("Find").click();
+    await b.tool("Find").click();
     await expect(page.locator(".codara-find:visible")).toHaveAttribute("aria-label", "Find in spreadsheet");
     await page.keyboard.press("Escape");
 

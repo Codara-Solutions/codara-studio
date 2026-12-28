@@ -82,10 +82,6 @@
   background: color-mix(in oklch, var(--accent) 18%, transparent);
 }
 .codara-pdf-links a:focus-visible,
-.codara-pdf-outline button:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
 /* On the page, which is white in both themes. */
 .codara-pdf-page-note {
   position: absolute;
@@ -96,14 +92,57 @@
   font-size: 12px;
 }
 
-.codara-pdf-outline {
-  flex: 0 0 clamp(140px, 26%, 240px);
-  overflow-y: auto;
-  padding: 12px 8px;
+/* The pages, or the chapters, beside the document. */
+.pdf-side {
+  flex: 0 0 168px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   border-right: 1px solid var(--rule);
-  background: var(--panel-2);
+  background: var(--bg);
 }
-.codara-pdf-outline button {
+.pdf-side__tabs {
+  display: flex;
+  gap: 2px;
+  padding: 6px 8px 0;
+}
+.pdf-side__tabs [aria-pressed="true"] {
+  background: var(--hover-strong);
+  color: var(--ink);
+}
+.pdf-side__list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 8px;
+}
+.pdf-side__page {
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.pdf-side__page canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.pdf-side__page .slide-strip__number {
+  width: auto;
+  padding: 0;
+}
+.pdf-side__page[aria-current] .slide-strip__number {
+  color: var(--ink);
+}
+.pdf-side__page[aria-current] .slide-strip__frame {
+  box-shadow: 0 0 0 2px var(--accent-edge);
+}
+.pdf-side__chapter {
   display: block;
   width: 100%;
   padding: 5px 8px;
@@ -118,7 +157,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.codara-pdf-outline button:hover {
-  background: color-mix(in oklab, var(--ink) 8%, transparent);
+.pdf-side__chapter:hover {
+  background: var(--hover);
   color: var(--ink);
+}
+.pdf-side__page:focus-visible,
+.pdf-side__chapter:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }

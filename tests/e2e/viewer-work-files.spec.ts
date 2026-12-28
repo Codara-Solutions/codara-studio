@@ -26,13 +26,12 @@ test("a PDF opens centred with its links, outline, turned text and scans", async
     const first = await box(1);
     expect(Math.abs(first.x + first.width / 2 - (pane.x + pane.width / 2))).toBeLessThan(12);
 
-    // Outline: in View, remembered on the tab, and it goes to its page.
-    const b = bar(page);
-    await b.open();
-    await b.toggle("Outline").click();
-    await b.close();
-    const outline = page.getByRole("navigation", { name: "Outline" });
-    await expect(outline.getByRole("button")).toHaveText(["Summary", "Wide table", "Scan"]);
+    // Beside the pages: the chapters and the thumbnails, remembered on the tab; a chapter goes to its page.
+    const pagesButton = page.locator(".viewer-bar__tool:visible").and(page.getByRole("button", { name: "Pages" }));
+    await pagesButton.click();
+    await expect(pagesButton).toHaveAttribute("aria-pressed", "true");
+    const outline = page.getByRole("navigation", { name: "Pages" });
+    await expect(outline.locator(".pdf-side__chapter")).toHaveText(["Summary", "Wide table", "Scan"]);
     await eachLook(page, async (folder, look) => {
       await page.waitForTimeout(500);
       await takeScreenshot(page, { path: join(folder, `pdf-outline-${look}.png`) });
@@ -41,6 +40,15 @@ test("a PDF opens centred with its links, outline, turned text and scans", async
     await expect.poll(() => scroller.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
     const field = page.getByRole("textbox", { name: /page/i });
     await outline.getByRole("button", { name: "Scan" }).click();
+    await expect(field).toHaveValue("4");
+    // The page pictures are drawn, the page read is marked, and one goes to its page.
+    await outline.getByRole("button", { name: "Pages", exact: true }).click();
+    const thumb = (n: number) => outline.getByRole("button", { name: `Page ${n}`, exact: true });
+    await expect(thumb(4)).toHaveAttribute("aria-current", "page");
+    await expect(thumb(1).locator("canvas")).toHaveCount(1);
+    await thumb(1).click();
+    await expect(field).toHaveValue("1");
+    await thumb(4).click();
     await expect(field).toHaveValue("4");
     // The JPEG 2000 scan is drawn: dark in the middle of the page.
     await expect

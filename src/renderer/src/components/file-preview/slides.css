@@ -76,3 +76,8 @@
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
+
+/* The library paints black between the slides, inline. */
+.pptx-preview-wrapper {
+  background: none !important;
+}

@@ -2,7 +2,6 @@ import { MARKDOWN_STYLES, READER_BACKGROUNDS, type MarkdownStyle, type ReaderBac
 import { DevToolsIcon, ExternalLinkIcon, ReloadIcon } from "../icons";
 import { DevicesIcon } from "../Preview/capture/icons";
 import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
-import { zoomPercent } from "../zoom/zoom-math";
 import { ctrl, type Chord } from "../../shortcuts/chord";
 import { FolderIcon, GoToLineIcon, LinkIcon, OutlineIcon, RichTextIcon, SearchIcon, ShareIcon, WrapIcon } from "./icons";
 import { ESCAPE, type MenuItemRow, type ViewMenuSpec } from "./menuModel";
@@ -220,15 +219,7 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
 
   const zoom = input.preview || editor ? input.zoom : null;
   return {
-    zoom: zoom
-      ? {
-          text: zoomPercent(zoom.level),
-          onZoomOut: () => zoom.apply("out"),
-          onZoomIn: () => zoom.apply("in"),
-          onReset: () => zoom.apply("reset"),
-          focus: zoom.focus,
-        }
-      : null,
+    zoom,
     view,
     share,
     tools,

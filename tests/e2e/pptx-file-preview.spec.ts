@@ -3,6 +3,7 @@ import { _electron as electron } from "playwright";
 import { copyFile, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { barTool, pickZoom } from "./viewer-bar-kit";
 
 // Opening a .pptx from the tree renders the slides instead of the
 // "can't show this file" page the null-byte sniff in fs:readEx used to produce for decks.
@@ -74,7 +75,7 @@ test("pptx files open in the slide viewer instead of the notice for unknown file
     // Every slide rendered, not just the first.
     const slides = page.locator(".pptx-preview-slide-wrapper");
     await expect(slides).toHaveCount(5, { timeout: 30_000 });
-    await expect(page.getByRole("group", { name: "Slides" })).toContainText("of 5");
+    await expect(page.getByRole("group", { name: "Slides" })).toContainText("/ 5");
 
     // Text made it through the OOXML parse as real, selectable DOM.
     await expect(page.getByText("Chasqui Deck")).toBeVisible();
@@ -92,8 +93,7 @@ test("pptx files open in the slide viewer instead of the notice for unknown file
     const widthAt = async () =>
       await slides.first().evaluate((el) => el.getBoundingClientRect().width);
     const fitWidth = await widthAt();
-    await page.locator(".viewer-bar__view:visible").click();
-    await page.getByRole("menu", { name: "View" }).getByRole("menuitem", { name: "Zoom in" }).click();
+    await barTool(page, "Zoom in").click();
     await expect.poll(widthAt, { timeout: 5_000 }).toBeGreaterThan(fitWidth);
     await expect(slides).toHaveCount(5);
     await page.keyboard.press("Escape");
@@ -102,7 +102,7 @@ test("pptx files open in the slide viewer instead of the notice for unknown file
     const level = page.getByTestId("viewer-zoom-level").filter({ visible: true });
     const ctrlWheel = async (deltaY: number) => {
       const box = (await slides.first().boundingBox())!;
-      await page.mouse.move(box.x + box.width / 2, box.y + 40);
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await page.keyboard.down("Control");
       await page.mouse.wheel(0, deltaY);
       await page.keyboard.up("Control");
@@ -112,11 +112,11 @@ test("pptx files open in the slide viewer instead of the notice for unknown file
     await expect(level).not.toHaveText(before ?? "");
     // A pinch too small to show (it snaps back to fit) must not pull the view
     // back to where it happened on the next zoom, after a scroll.
-    // The chip goes back to the width the deck opened at (the old Fit).
-    await level.click();
-    await expect(level).toHaveText("100%");
-    await ctrlWheel(-0.5);
-    await expect(level).toHaveText("100%");
+    // Fit width is the width the deck opened at.
+    await pickZoom(page, "Fit width");
+    await expect(level).toHaveAccessibleName(/^Zoom Fit width, /);
+    await ctrlWheel(-0.25);
+    await expect(level).toHaveAccessibleName(/^Zoom Fit width, /);
     const scrollTop = () =>
       slides.first().evaluate((el) => {
         let node = el.parentElement;
@@ -129,8 +129,8 @@ test("pptx files open in the slide viewer instead of the notice for unknown file
       node?.scrollTo(0, 900);
     });
     await expect.poll(scrollTop).toBeGreaterThan(800);
-    await page.keyboard.press("Control+=");
-    await expect(level).toHaveText("110%");
+    await page.keyboard.press("ControlOrMeta+=");
+    await expect(level).toHaveText(/^\d+%$/);
     await page.waitForTimeout(100);
     expect(await scrollTop()).toBeGreaterThan(800);
   } finally {

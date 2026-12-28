@@ -65,7 +65,7 @@ import { isRemotePath } from "@shared/remote";
 import { isSecretFilePath } from "@shared/secret-files";
 import { shareableKind } from "@shared/share";
 import { SharePrompt, useSharePrompt } from "./share/ShareButton";
-import ViewerBar, { ZoomChip, type BarNotice } from "./viewer-bar/ViewerBar";
+import ViewerBar, { type BarNotice } from "./viewer-bar/ViewerBar";
 import { fileBarShown, fileViewMenu, type FileMenuInput, type FileMenuKind } from "./viewer-bar/fileMenus";
 import { FileTabBarContext, type FileTabBar } from "./viewer-bar/fileTabBar";
 import { CsvBar } from "./viewer-bar/dataMenus";
@@ -77,7 +77,6 @@ import {
   ViewerControlsContext,
   type ViewerControlsStore,
 } from "./viewer-bar/viewerControls";
-import { zoomPercent } from "./zoom/zoom-math";
 import { pathToFileUrl } from "../lib/pathToFileUrl";
 import { useScrollMemory, ViewerMemoryContext, type ViewerMemory } from "./viewerMemory";
 import {
@@ -1388,17 +1387,6 @@ function FileBar({
   return (
     <ViewerBar
       control={control}
-      chip={
-        zoom ? (
-          <ZoomChip
-            text={zoomPercent(zoom.level)}
-            onReset={() => {
-              zoom.apply("reset");
-              zoom.focus();
-            }}
-          />
-        ) : null
-      }
       menu={fileViewMenu({ ...menu, zoom: zoom ?? null, reload: controls.reload, devTools: controls.devTools })}
       viewButtonRef={viewButtonRef}
       boundsRef={boundsRef}

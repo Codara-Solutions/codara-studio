@@ -101,8 +101,8 @@ async function main() {
 
   test("a table: Zoom, View, Data, Share, Tools, with the panel's settings as rows and its note", () => {
     const spec = M.csvViewMenu({ table: true, csv: csv([]), zoom, tab: tab([]), wrap: null, toggleWrap: noop });
-    assert.deepEqual(M.menuSections(spec).map((section) => section.title ?? section.id), ["zoom", "View", "Data", "Share", "Tools"]);
-    assert.equal(spec.zoom.text, "108%");
+    assert.deepEqual(M.menuSections(spec).map((section) => section.title ?? section.id), ["View", "Data", "Share", "Tools"]);
+    assert.equal(spec.zoom, zoom);
     assert.deepEqual(ids(spec.view), ["wrap", "rowNumbers", "stripes", "freeze", "density", "fit-columns", "background", "fullscreen"]);
     assert.deepEqual(ids(spec.extra.rows), ["header", "separator", "columns"]);
     assert.deepEqual(ids(spec.share), ["copy-markdown-table", "copy-path", "reveal"]);
@@ -218,7 +218,7 @@ async function main() {
 
   test("a workbook: Zoom, Full screen, Copy path, Reveal, Find; and what the sheet holds", () => {
     const spec = M.sheetViewMenu({ zoom: { level: 1.1, apply: noop, focus: noop }, tab: tab([]), table: null });
-    assert.equal(spec.zoom.text, "110%");
+    assert.equal(spec.zoom.level, 1.1);
     assert.deepEqual(ids(spec.view), ["fullscreen"]);
     assert.deepEqual(ids(spec.share), ["copy-path", "reveal"]);
     assert.deepEqual(ids(spec.tools), ["find"]);

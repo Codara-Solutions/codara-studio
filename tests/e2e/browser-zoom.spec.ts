@@ -4,6 +4,7 @@ import { createServer, type Server } from "node:http";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pickZoom } from "./viewer-bar-kit";
 
 // Zoom in a browser tab, per tab as in a browser: Ctrl+= / Ctrl+- / Ctrl+0
 // typed in the page or with focus in the address bar, and Ctrl+wheel in the
@@ -253,8 +254,7 @@ test("a browser tab zooms on its own and keeps its level across navigations", as
     await expect.poll(windowWidth).toBe(baseWidth);
     await expect.poll(() => guestZoom(app, "Zoom one")).toBe(1.25);
 
-    // The chip resets the tab.
-    await level.click();
+    await pickZoom(page, "100%");
     await expect(level).toHaveText("100%");
     await expect.poll(() => guestZoom(app, "Zoom one")).toBe(1);
     await pageKey(app, "Zoom one", "-");

@@ -20,10 +20,10 @@ import { IS_MAC } from "../../shortcuts/platform";
 import { buildBindingTable } from "../../shortcuts/bindings";
 import { usePreferences } from "../../preferences/usePreferences";
 import { FIND_CHORD } from "../find/find-router";
-import { ViewMenuButton, ZoomChip } from "../viewer-bar/ViewerBar";
-import { browserResetHint, browserViewMenu } from "../viewer-bar/browserMenu";
+import { ViewMenuButton } from "../viewer-bar/ViewerBar";
+import ZoomControl from "../zoom/ZoomControl";
+import { browserViewMenu } from "../viewer-bar/browserMenu";
 import type { ViewerZoomHandle } from "../viewer-bar/viewerControls";
-import { zoomPercent } from "../zoom/zoom-math";
 import ServerChip from "./toolbar/ServerChip";
 import TabsChip from "./tabs-memory/TabsChip";
 import { isLoadableUrl, normalizeUrl } from "./toolbar/address";
@@ -412,17 +412,7 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
           onClick={onToggleComment}
         />
         {recordTool}
-        {zoom ? (
-          <ZoomChip
-            text={zoomPercent(zoom.level)}
-            resetHint={browserResetHint(zoom.resetTo)}
-            onReset={() => {
-              zoom.apply("reset");
-              // Back to the page, so the zoom keys still reach this tab.
-              zoom.focus();
-            }}
-          />
-        ) : null}
+        {zoom ? <ZoomControl zoom={zoom} shown={shown} menuZIndex={BROWSER_MENU_Z} /> : null}
         <ViewMenuButton menu={menu} boundsRef={boundsRef} menuZIndex={BROWSER_MENU_Z} shown={shown} />
         <span className="bp-sep" aria-hidden />
         <TabsChip tabId={tabId} workspaceId={workspaceId} />

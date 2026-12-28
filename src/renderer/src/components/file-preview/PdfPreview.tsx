@@ -11,11 +11,10 @@ import FindBar from "../find/FindBar";
 import { usePdfFind } from "./usePdfFind";
 import { useViewerZoom } from "../zoom/useViewerZoom";
 import { usePublishDocumentPager, usePublishDocumentRows } from "../viewer-bar/documentPager";
-import { usePublishViewerControl } from "../viewer-bar/viewerControls";
 import { useViewerMemory } from "../viewerMemory";
 import { joinPages, pdfPageText } from "./documentText";
 import FileNotice from "./FileNotice";
-import PdfOutline from "./PdfOutline";
+import PdfSidebar from "./PdfSidebar";
 import { drawPageLinks, loadOutline, pdfAssets, readPageSizes, resolveDest, type OutlineItem, type PageSize, type PdfDest } from "./pdfParts";
 import "./pdf-text-layer.css";
 
@@ -32,9 +31,11 @@ interface Props {
 // The scroller's padding, both sides together: the fits leave it free.
 const PAD_X = 48;
 const PAD_Y = 32;
-// The widest a page opens, in CSS px per point: past this a letter page in a
-// wide pane shows a few lines at the size of a poster. Zoom goes on from it.
-const MAX_FIT_SCALE = 1.6;
+// CSS px per PDF point.
+const PT = 96 / 72;
+// The largest a page opens: past this a letter page in a wide pane shows a few
+// lines at the size of a poster. Fit width goes on from it.
+const MAX_OPEN_ZOOM = 1.2;
 // A canvas past this many pixels fails to draw (a poster zoomed in): fewer
 // pixels per CSS px instead.
 const MAX_CANVAS_PIXELS = 2 ** 25;
@@ -85,30 +86,29 @@ export default function PdfPreview({ path, mtimeMs }: Props) {
     [doc],
   );
   const find = usePdfFind({ doc, hostRef: findHostRef, scrollerRef: containerRef, getTextContent });
-  // 1 is the page width fitted to the pane; pdf.js repaints every page on a
-  // change, so the wheel moves in steps. Whole page is page 1's height fitted
-  // to the pane too, as a share of the width fit, and never wider than it.
-  const fitScale =
-    baseSize && containerWidth > 0 ? Math.min(MAX_FIT_SCALE, Math.max(0.1, (containerWidth - PAD_X) / baseSize.w)) : 1;
+  // 1 is the paper's own size, as print and Word have it. The file opens
+  // fitted to the pane's width, up to MAX_OPEN_ZOOM; pdf.js repaints every
+  // page on a change, so the wheel moves in steps.
+  const widthZoom =
+    baseSize && containerWidth > 0 ? Math.max(0.05, (containerWidth - PAD_X) / (baseSize.w * PT)) : undefined;
   const pageZoom =
-    baseSize && containerWidth > 0 && containerHeight > 0
-      ? Math.min(1, (containerHeight - PAD_Y) / baseSize.h / fitScale)
+    baseSize && widthZoom && containerHeight > 0
+      ? Math.max(0.05, Math.min(widthZoom, (containerHeight - PAD_Y) / (baseSize.h * PT)))
       : undefined;
+  const fitZoom = Math.min(MAX_OPEN_ZOOM, widthZoom ?? 1);
   const viewerZoom = useViewerZoom({
     rootRef,
     scrollerRef: containerRef,
-    // A tall page in a wide pane fits below 50%; zooming out stops there.
-    min: Math.min(0.5, pageZoom ?? 0.5),
-    max: 3,
+    // A tall page in a small pane fits below 25%; zooming out stops there.
+    min: Math.min(0.25, fitZoom, pageZoom ?? 1),
+    max: Math.max(4, widthZoom ?? 1),
     wheel: "steps",
+    fitZoom,
+    widthZoom,
     pageZoom,
     enabled: doc !== null && baseWidth !== null,
   });
-  const { zoom, apply, focus, stopScrollRestore } = viewerZoom;
-  usePublishViewerControl(
-    "zoom",
-    useMemo(() => (doc && baseWidth !== null ? { level: zoom, apply, focus } : undefined), [doc, baseWidth, zoom, apply, focus]),
-  );
+  const { zoom, stopScrollRestore } = viewerZoom;
 
   useEffect(() => {
     let cancelled = false;
@@ -202,7 +202,7 @@ export default function PdfPreview({ path, mtimeMs }: Props) {
   }, [doc, getTextContent]);
   const memory = useViewerMemory();
   const [chapters, setChapters] = useState<OutlineItem[]>([]);
-  const [outlineShown, setOutlineShown] = useState(() => memory?.read()?.outline === true);
+  const [sideShown, setSideShown] = useState(() => memory?.read()?.outline === true);
   useEffect(() => {
     let cancelled = false;
     setChapters([]);
@@ -211,20 +211,28 @@ export default function PdfPreview({ path, mtimeMs }: Props) {
       cancelled = true;
     };
   }, [doc]);
-  const outline = useMemo(
+  const hasSide = doc !== null && doc.numPages > 1;
+  const side = useMemo(
     () =>
-      chapters.length === 0
-        ? undefined
-        : {
-            shown: outlineShown,
+      hasSide
+        ? {
+            shown: sideShown,
             toggle: () => {
-              setOutlineShown(!outlineShown);
-              memory?.save({ outline: !outlineShown });
+              setSideShown(!sideShown);
+              memory?.save({ outline: !sideShown });
             },
-          },
-    [chapters, outlineShown, memory],
+          }
+        : undefined,
+    [hasSide, sideShown, memory],
   );
-  usePublishDocumentRows({ ready: doc !== null && pageZoom !== undefined, zoom: viewerZoom, pager, copyText, outline });
+  usePublishDocumentRows({
+    enabled: doc !== null && baseWidth !== null,
+    ready: doc !== null && pageZoom !== undefined,
+    zoom: viewerZoom,
+    pager,
+    copyText,
+    side,
+  });
 
   // A link inside the document, or a chapter: its page, at the height it names.
   const goTo = async (dest: PdfDest) => {
@@ -243,16 +251,25 @@ export default function PdfPreview({ path, mtimeMs }: Props) {
     return <div style={{ margin: "auto", color: "var(--muted)", fontSize: 12 }}>Loading PDF…</div>;
   }
 
-  // Page 1's width fitted to the pane (less the padding), scaled by the zoom.
-  const scale = fitScale * zoom;
+  const scale = zoom * PT;
   // A wider page among narrower ones is drawn smaller, to fill the pane as
   // page 1 may: it would otherwise push every page off centre.
-  const widest = containerWidth > 0 ? Math.max(baseSize.w, (containerWidth - PAD_X) / fitScale) : baseSize.w;
+  const widest = Math.max(baseSize.w, (containerWidth - PAD_X) / ((viewerZoom.fitsWidth ? zoom : fitZoom) * PT));
 
   return (
     <div ref={rootRef} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
       <div ref={findHostRef} className="codara-find-host" onKeyDown={find.onKeyDown} style={{ flexDirection: "row" }}>
-        {outlineShown && chapters.length > 0 && <PdfOutline items={chapters} onOpen={(dest) => void goTo(dest)} />}
+        {sideShown && hasSide && (
+          <PdfSidebar
+            doc={doc}
+            first={baseSize}
+            sizes={sizes}
+            current={pager.page}
+            chapters={chapters}
+            onPage={pager.go}
+            onChapter={(dest) => void goTo(dest)}
+          />
+        )}
         <div
           ref={containerRef}
           className="codara-find-scroller"

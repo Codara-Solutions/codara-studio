@@ -7,7 +7,7 @@ import {
   whiteboardFileName,
 } from "@shared/cora-whiteboard-file";
 import CoraWhiteboardCanvas from "../whiteboard/CoraWhiteboardCanvas";
-import { FileTabViewerBar, useFileTabBar, zoomChip } from "../viewer-bar/fileTabBar";
+import { FileTabViewerBar, useFileTabBar } from "../viewer-bar/fileTabBar";
 import { boardMarkdown } from "../viewer-bar/markdownCopy";
 import { boardViewMenu } from "../viewer-bar/mediaMenus";
 import { useViewerControls, ViewerControlsContext } from "../viewer-bar/viewerControls";
@@ -245,7 +245,6 @@ export default function WhiteboardFilePreview({
               </button>
             ) : null
           }
-          chip={zoomChip(zoom)}
           menu={boardViewMenu({ zoom, tab, markdown: () => (boardRef.current ? boardMarkdown(boardRef.current) : "") })}
         />
       ) : (

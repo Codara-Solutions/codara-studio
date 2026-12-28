@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import JSZip from "jszip";
+import { barTool, pickZoom } from "./viewer-bar-kit";
 
 // Zoom in the other previews. The Markdown preview zooms with the zoom keys,
 // Ctrl+wheel and its toolbar row, and its text reflows in the same column;
@@ -134,7 +135,7 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
     const headingHeight = async () => (await heading.boundingBox())!.height;
     const before = await headingHeight();
     await preview.click({ position: { x: 20, y: 20 } });
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect(level).toHaveText("110%");
     const box = (await preview.boundingBox())!;
     await ctrlWheel(page, box.x + box.width / 2, box.y + 200, -100);
@@ -156,7 +157,7 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
       await page.setViewportSize(size);
       await setTheme(page, "dark");
     }
-    // One zoom chip on the bar; minus and plus are in the View menu.
+    // One zoom control on the bar: minus, the level and plus.
     const toolbar = page.locator('[aria-label="File view mode"]:visible').locator("..");
     if (SHOTS) {
       await page.mouse.move(0, 0);
@@ -176,23 +177,17 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
       await capture("markdown-toolbar-percent-hover.png");
       await page.mouse.move(0, 0);
     }
-    await expect(toolbar.getByRole("button", { name: "100%", exact: true })).toHaveCount(0);
-    await expect(toolbar.getByRole("button", { name: /^Zoom (in|out)$/ })).toHaveCount(0);
-    await expect(level).toHaveAccessibleName(/^Zoom \d+%, reset$/);
-    await toolbar.getByRole("button", { name: "View", exact: true }).click();
-    const menu = page.getByRole("menu", { name: "View" });
-    await expect(menu.getByRole("menuitem", { name: /^Zoom (in|out)$/ })).toHaveCount(2);
-    await page.keyboard.press("Escape");
+    await expect(toolbar.getByRole("button", { name: /^Zoom (in|out)$/ })).toHaveCount(2);
+    await expect(level).toHaveAccessibleName(/^Zoom \d+%$/);
     // Ctrl+F still finds in the zoomed preview.
     await preview.click({ position: { x: 20, y: 20 } });
-    await page.keyboard.press("Control+f");
+    await page.keyboard.press("ControlOrMeta+f");
     const bar = page.locator(".codara-find:visible");
     await expect(bar).toHaveAttribute("aria-label", "Find in Markdown preview");
     await bar.getByRole("textbox", { name: "Find", exact: true }).fill("needle");
     await expect(bar.getByRole("status")).toHaveText(/ of 2$/);
     await page.keyboard.press("Escape");
-    // The percent is the reset.
-    await level.click();
+    await pickZoom(page, "100%");
     await expect(level).toHaveText("100%");
 
     // ── CSV: the zoom steps its Text size.
@@ -202,23 +197,23 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
     const fontSize = () => firstCell.evaluate((el) => getComputedStyle(el).fontSize);
     expect(await fontSize()).toBe("12px");
     await firstCell.click();
-    await page.keyboard.press("Control+=");
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect.poll(fontSize).toBe("14px");
     const cellBox = (await firstCell.boundingBox())!;
     await ctrlWheel(page, cellBox.x + 20, cellBox.y + 10, 100);
     await expect.poll(fontSize).toBe("13px");
-    await page.keyboard.press("Control+0");
+    await page.keyboard.press("ControlOrMeta+0");
     await expect.poll(fontSize).toBe("12px");
     // Far down the table, a zoom keeps the same rows on screen.
     await page.locator(".csv-grid [data-virtuoso-scroller]").evaluate((el) => el.scrollTo(0, 300 * 37));
     const deepCell = page.locator('.csv-grid td[data-cell="305:0"]');
     await expect(deepCell).toBeInViewport();
     await deepCell.click();
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect.poll(() => deepCell.evaluate((el) => getComputedStyle(el).fontSize)).toBe("13px");
     await expect(deepCell).toBeInViewport();
-    await page.keyboard.press("Control+0");
+    await page.keyboard.press("ControlOrMeta+0");
     expect(await windowWidth()).toBe(baseWidth);
 
     // ── Spreadsheet: its cells and rows scale, and the list stays whole.
@@ -232,22 +227,19 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
       });
     expect(await cellStyle()).toBe("13px 36px");
     await sheetCell.click();
-    await page.keyboard.press("Control+=");
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect(level).toHaveText("125%");
     await expect.poll(cellStyle).toBe("16px 45px");
     const sheetBox = (await page.locator("table:visible").first().boundingBox())!;
     await ctrlWheel(page, sheetBox.x + 60, sheetBox.y + 80, 100);
     await expect(level).not.toHaveText("125%");
-    // The zoom steps are in the View menu; Escape after a step goes back to the sheet.
-    await page.locator(".viewer-bar__view:visible").click();
-    await page.getByRole("menu", { name: "View" }).getByRole("menuitem", { name: "Zoom out" }).click();
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("menu", { name: "View" })).toHaveCount(0);
-    await page.keyboard.press("Control+0");
+    // A step on the bar gives the keys back to the sheet.
+    await barTool(page, "Zoom out").click();
+    await page.keyboard.press("ControlOrMeta+0");
     await expect(level).toHaveText("100%");
     // The last row is still reachable at a zoomed row height.
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect(level).toHaveText("110%");
     // The list remounts at the new row height and is whole: 700 rows of 40 px.
     const list = page.locator("[data-virtuoso-scroller]:visible");
@@ -256,7 +248,7 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
       await list.evaluate((el) => el.scrollTo(0, el.scrollHeight));
       await expect(page.locator('td[data-cell="699:0"]:visible')).toBeInViewport({ timeout: 500 });
     }).toPass({ timeout: 5_000 });
-    await page.keyboard.press("Control+0");
+    await page.keyboard.press("ControlOrMeta+0");
     await expect(level).toHaveText("100%");
     // Far down the sheet, the row under the pointer stays under it.
     const row500 = page.locator('td[data-cell="505:0"]:visible');
@@ -274,7 +266,7 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
         return box !== null && box.y <= pointer.y && pointer.y <= box.y + box.height;
       })
       .toBe(true);
-    await page.keyboard.press("Control+0");
+    await page.keyboard.press("ControlOrMeta+0");
     await expect(level).toHaveText("100%");
     // Another sheet remounts the list; Ctrl+wheel still zooms it.
     await page.getByLabel("Spreadsheet sheet").selectOption("1");
@@ -282,21 +274,21 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
     const cellBox2 = (await sheetCell.boundingBox())!;
     await ctrlWheel(page, cellBox2.x + 20, cellBox2.y + 10, -100);
     await expect(level).not.toHaveText("100%");
-    await page.keyboard.press("Control+0");
+    await page.keyboard.press("ControlOrMeta+0");
     expect(await windowWidth()).toBe(baseWidth);
 
     // ── Whiteboard: the zoom keys zoom the board.
-    await page.keyboard.press("Control+Shift+W");
+    await page.keyboard.press("ControlOrMeta+Shift+W");
     const board = page.getByTestId("cora-whiteboard-file-editor");
     await expect(board).toBeVisible();
     await board.locator(".cora-board-editor__empty").click({ position: { x: 4, y: 4 } });
     const scale = () =>
       board.locator(".react-flow__viewport").evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).a);
     const start = await scale();
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect.poll(scale).toBeGreaterThan(start * 1.1);
-    await page.keyboard.press("Control+-");
-    await page.keyboard.press("Control+-");
+    await page.keyboard.press("ControlOrMeta+-");
+    await page.keyboard.press("ControlOrMeta+-");
     await expect.poll(scale).toBeLessThan(start);
     expect(await windowWidth()).toBe(baseWidth);
   } finally {

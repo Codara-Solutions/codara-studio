@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
+import { pickZoom } from "./viewer-bar-kit";
 
 // The view a person sets in a file tab stays when they go to another
 // workspace and come back, which unmounts the viewer: Markdown in Preview,
@@ -193,8 +194,8 @@ test("Markdown keeps Preview, its zoom and its scroll across a workspace switch 
     const preview = () => s.page.locator(".spark-markdown:visible");
     await expect(preview()).toBeVisible({ timeout: 15_000 });
     await preview().click({ position: { x: 20, y: 20 } });
-    await s.page.keyboard.press("Control+=");
-    await s.page.keyboard.press("Control+=");
+    await s.page.keyboard.press("ControlOrMeta+=");
+    await s.page.keyboard.press("ControlOrMeta+=");
     await expect(level()).toHaveText("125%");
     await scrollTo(preview(), 900);
     const scrolled = await scrollOf(preview());
@@ -306,8 +307,8 @@ test("a PDF keeps its zoom and the page it was scrolled to across a workspace sw
     await s.open("pages.pdf");
     const scroller = () => s.page.locator('[data-pdf-page="1"]:visible').locator("..");
     await expect(scroller()).toBeVisible({ timeout: 15_000 });
-    await scroller().click({ position: { x: 10, y: 10 } });
-    await s.page.keyboard.press("Control+=");
+    await pickZoom(s.page, "100%");
+    await s.page.keyboard.press("ControlOrMeta+=");
     await expect(s.level()).toHaveText("110%");
     await scrollTo(scroller(), 2500);
     const scrolled = await scrollOf(scroller());
