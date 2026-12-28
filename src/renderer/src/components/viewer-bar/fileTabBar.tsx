@@ -63,7 +63,7 @@ export function copyPathRow(copy: () => void): MenuItemRow {
   return { id: "copy-path", icon: <LinkIcon />, label: "Copy path", onSelect: copy };
 }
 
-/** Copy as Markdown and Copy as Markdown table, first in Share. */
+/** Copy as Markdown table, first in Share. */
 export function copyMarkdownRow(id: string, label: string, copy: () => void): MenuItemRow {
   return { id, icon: <CopyIcon size={13} />, label, onSelect: copy };
 }

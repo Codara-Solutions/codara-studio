@@ -48,7 +48,7 @@ const managerExtensionSource = fs.readFileSync(
 assert.match(managerExtensionSource, /tool_call.*studioBrowserOnlyDecision/);
 process.env.SPARK_MCP_MODE = "talk";
 // Pi always launches with its run id; without one the bridge drops the
-// chat-owned whiteboard and board tools.
+// chat-owned board tools.
 process.env.SPARK_RUN_ID = "run-pi-extension-test";
 const studioBridge = require(path.join(
   __dirname,
@@ -125,12 +125,12 @@ assert.match(automation, /Do not spawn coding workers/);
 assert.doesNotMatch(automation, /Call codara_complete/);
 assert.match(deep, /Deep execution policy/);
 assert.match(deep, /actively seek a counterexample/);
-assert.match(execute, /codara_whiteboard_update/);
+assert.match(execute, /codara_board_update/);
 assert.match(execute, /Codara Studio's Browser tabs and the tabs\s+the user shared from their own browser \(ids like chrome:123 or firefox:123;/);
 assert.match(execute, /codara_preview_\*/);
 const studioToolNames = new Set(studioBridge.listTools().map((tool) => tool.name));
-assert.equal(studioToolNames.has("codara_whiteboard_get"), true);
-assert.equal(studioToolNames.has("codara_whiteboard_update"), true);
+assert.equal(studioToolNames.has("codara_board_get"), true);
+assert.equal(studioToolNames.has("codara_board_update"), true);
 assert.equal(policies.normalizeCoraExecutionPolicy("deep"), "deep");
 // Retired frontier policy values migrate to deep on read.
 assert.equal(policies.normalizeCoraExecutionPolicy("frontier"), "deep");
@@ -281,13 +281,11 @@ assert.equal(policy.isAutomationWorker({}), false);
 assert.equal(policy.isAutomationWorker({ SPARK_AUTOMATION_ID: "  " }), false);
 assert.equal(policy.isAutomationWorker({ SPARK_AUTOMATION_ID: "job-1" }), true);
 
-// Chat worker roster: studio surface only (whiteboard + board reads are
+// Chat worker roster: studio surface only (board reads are
 // harmless context, scoped to the calling run), no lifecycle tools.
 assert.equal(policy.isWorkerSafeBridgeTool("codara_preview_snapshot", false), true);
 assert.equal(policy.isWorkerSafeBridgeTool("codara_terminal_create", false), true);
 assert.equal(policy.isWorkerSafeBridgeTool("codara_terminal_close", false), true);
-assert.equal(policy.isWorkerSafeBridgeTool("codara_whiteboard_get", false), true);
-assert.equal(policy.isWorkerSafeBridgeTool("codara_whiteboard_update", false), false);
 assert.equal(policy.isWorkerSafeBridgeTool("codara_ask_user", false), false);
 assert.equal(policy.isWorkerSafeBridgeTool("codara_request_next_iteration", false), false);
 assert.equal(policy.isWorkerSafeBridgeTool("codara_board_get", false), true);
@@ -323,12 +321,11 @@ assert.equal(policy.isWorkerSafeBridgeTool("codara_recall", false, {}), false, "
 assert.equal(policy.isWorkerSafeBridgeTool("codara_recall", true, { CODARA_PI_DIRECT_TASK: "1" }), false);
 
 // Automation worker roster: lifecycle pair + board read appear; manager
-// orchestration and mutating board/whiteboard tools stay out.
+// orchestration and mutating board tools stay out.
 assert.equal(policy.isWorkerSafeBridgeTool("codara_ask_user", true), true);
 assert.equal(policy.isWorkerSafeBridgeTool("codara_request_next_iteration", true), true);
 assert.equal(policy.isWorkerSafeBridgeTool("codara_board_get", true), true);
 assert.equal(policy.isWorkerSafeBridgeTool("codara_board_update", true), false);
-assert.equal(policy.isWorkerSafeBridgeTool("codara_whiteboard_update", true), false);
 assert.equal(policy.isWorkerSafeBridgeTool("codara_spawn_workers", true), false);
 assert.equal(policy.isWorkerSafeBridgeTool("codara_complete", true), false);
 assert.equal(
@@ -1458,7 +1455,7 @@ const noInput = {};
   assert.match(families.toolPromptSnippet("x ".repeat(200)), /\.\.\.$/);
 
   assert.deepEqual(families.familiesForRequest("hi, what does run-store.ts do?"), []);
-  assert.deepEqual(families.familiesForRequest("draw me a diagram of the auth flow"), ["whiteboard"]);
+  assert.deepEqual(families.familiesForRequest("draw me a diagram of the auth flow"), []);
   assert.deepEqual(families.familiesForRequest("start the dev server and check localhost:5173"), ["browser", "terminal"]);
   assert.deepEqual(families.familiesForRequest("every monday summarize open PRs"), ["automations"]);
   assert.deepEqual(families.familiesForRequest("move the card to done on the board"), ["board"]);
@@ -1472,7 +1469,7 @@ const noInput = {};
     },
     {
       type: "message",
-      message: { role: "toolResult", toolName: "codara_tools", addedToolNames: ["codara_whiteboard_get"] },
+      message: { role: "toolResult", toolName: "codara_tools", addedToolNames: ["codara_terminal_list"] },
     },
     {
       type: "message",
@@ -1480,7 +1477,7 @@ const noInput = {};
     },
     { type: "custom", message: { role: "assistant", content: [{ type: "toolCall", name: "codara_board_get" }] } },
   ];
-  assert.deepEqual([...families.familiesUsedInBranch(branch)].sort(), ["browser", "whiteboard"]);
+  assert.deepEqual([...families.familiesUsedInBranch(branch)].sort(), ["browser", "terminal"]);
   assert.equal(families.branchHasAssistantTurn(branch), true);
   assert.equal(families.branchHasAssistantTurn(branch.slice(0, 1)), false);
 

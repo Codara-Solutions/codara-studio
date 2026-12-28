@@ -12,7 +12,7 @@
 //     (drive the live <preview> tab) + the terminal tool set (open and drive
 //     agent-owned terminal tabs). This is what any claude/codex sub-agent,
 //     worker, or verifier sees.
-//   - "worker": the studio roster minus whiteboard writes and codara_tab, plus the two
+//   - "worker": the studio roster minus board writes and codara_tab, plus the two
 //     run-lifecycle tools a headless automation pass needs (codara_ask_user,
 //     codara_request_next_iteration). Automation workers run on the bundled Pi
 //     runtime, which loads this module in-process as the bridge with this
@@ -1083,121 +1083,6 @@ const WORKFLOW_TOOL_TO_RPC = {
   codara_workflow_save: "workflow.save",
 };
 
-// A run-owned visual explanation surface available in every Cora mode. It is
-// part of the studio roster (rather than Execute-only orchestration) because a
-// Talk-mode explanation can be the best use of a whiteboard too.
-const WHITEBOARD_TOOLS = [
-  {
-    name: "codara_whiteboard_get",
-    description:
-      "Read this Cora chat's current editable whiteboard, including its revision and the user's latest manual edits. Returns null when no board exists. Always call this immediately before changing a board: the human can move, rewrite, connect, add, or delete items at any time.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  },
-  {
-    name: "codara_whiteboard_update",
-    description:
-      "Create, replace, extend, or clear this chat's persisted infinite whiteboard. First call codara_whiteboard_get, preserve the user's edits, and pass its revision as baseRevision so a concurrent human edit cannot be overwritten. Every edit creates a draft. Inspect the rendered revision with codara_whiteboard_inspect, correct issues, then call codara_whiteboard_review before finishing. Coordinates are unbounded logical canvas positions. " +
-      "Design for legibility, not density: lay nodes out left-to-right in stages (columns roughly 380px apart, ~40px vertical gaps, card widths 240-320). Cluster related nodes inside a 'group' node drawn behind them (give the group generous width/height and place members fully inside its bounds) instead of connecting everything with edges. Keep titles under ~6 words and bodies to 1-2 short sentences. Prefer few, meaningful edges over exhaustive wiring; label an edge only when the relationship is not obvious; use style 'dashed' for soft/optional relations. Model if/case decisions with a condition node and clearly labeled outgoing edges.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        action: {
-          type: "string",
-          enum: ["replace", "merge", "clear"],
-          description: "replace rebuilds the board, merge upserts by id (fields omitted from a merged node/edge keep their existing values), clear removes it. Defaults to replace.",
-        },
-        baseRevision: {
-          type: "number",
-          minimum: 0,
-          description: "Revision returned by the immediately preceding whiteboard_get. The update is rejected if the board changed meanwhile.",
-        },
-        title: { type: "string", description: "Short whiteboard title." },
-        summary: { type: "string", description: "One concise sentence explaining what the board shows." },
-        nodes: {
-          type: "array",
-          maxItems: 500,
-          items: {
-            type: "object",
-            required: ["id"],
-            properties: {
-              sources: { type: "array", maxItems: 8, items: { type: "string" }, description: "Repository-relative path:line references supporting this card or connection, for example src/main/ipc.ts:120." },
-              confidence: { type: "string", enum: ["confirmed", "inferred"], description: "confirmed requires inspected source evidence; inferred means a hypothesis, not an established dependency." },
-              id: { type: "string", description: "Stable node id. New cards need kind, title, x, and y; merge updates may omit fields to preserve them." },
-              kind: {
-                type: "string",
-                enum: ["topic", "group", "file", "symbol", "flow", "condition", "decision", "risk", "note"],
-                description:
-                  "Semantic role, rendered as a color-coded card: topic=major subject, group=large background container that visually clusters the nodes placed inside its bounds (use one per module/area), file=document or artifact, symbol=code entity, flow=process or action, condition=branch point, decision=resolved choice, risk=warning or blocker, note=annotation.",
-              },
-              title: { type: "string" },
-              body: { type: "string", description: "Compact supporting detail; avoid long prose." },
-              x: { type: "number", minimum: -100000, maximum: 100000 },
-              y: { type: "number", minimum: -100000, maximum: 100000 },
-              width: { type: "number", minimum: 180, maximum: 2400, description: "Cards clamp to 180-520; group nodes clamp to 220-2400." },
-              height: { type: "number", minimum: 96, maximum: 1600, description: "Cards clamp to 96-520; group nodes clamp to 140-1600." },
-              tone: {
-                type: "string",
-                enum: ["default", "accent", "success", "warning", "danger"],
-                description: "Optional status accent overriding the kind color, e.g. success on a completed flow node.",
-              },
-            },
-            additionalProperties: false,
-          },
-        },
-        edges: {
-          type: "array",
-          maxItems: 1000,
-          items: {
-            type: "object",
-            required: ["id"],
-            properties: {
-              sources: { type: "array", maxItems: 8, items: { type: "string" }, description: "Repository-relative path:line references supporting this card or connection, for example src/main/ipc.ts:120." },
-              confidence: { type: "string", enum: ["confirmed", "inferred"], description: "confirmed requires inspected source evidence; inferred means a hypothesis, not an established dependency." },
-              id: { type: "string" },
-              from: { type: "string", description: "Source node id, required for a new connection; omitted merge fields are preserved." },
-              to: { type: "string", description: "Target node id." },
-              label: { type: "string" },
-              tone: { type: "string", enum: ["default", "accent", "success", "warning", "danger"] },
-              style: {
-                type: "string",
-                enum: ["solid", "dashed"],
-                description: "dashed marks soft/optional relations; default is solid.",
-              },
-            },
-            additionalProperties: false,
-          },
-        },
-        removeNodeIds: { type: "array", items: { type: "string" } },
-        removeEdgeIds: { type: "array", items: { type: "string" } },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "codara_whiteboard_arrange",
-    description: "Arrange the current board with a directed graph layout engine. Keeps card text and connections, lays out modules separately, and preserves existing geometric group membership. Moves cards, so use only for a new draft or when the user asks for layout improvements; preserve intentional manual placement. Inspect the new revision afterward.",
-    inputSchema: { type: "object", required: ["baseRevision"], properties: {
-      baseRevision: { type: "integer", minimum: 0 },
-    }, additionalProperties: false },
-  },
-  {
-    name: "codara_whiteboard_inspect",
-    description: "Render this chat's current whiteboard with the real canvas and return a PNG image plus overlap, text clipping, connection, and source-reference diagnostics. Works while the board is closed or in a background workspace. Pass nodeIds for readable detail crops when detailNeeded is true. Read the image, verify semantic connections against source code, fix problems, and inspect again. File existence alone does not prove a claim.",
-    inputSchema: { type: "object", required: ["baseRevision"], properties: {
-      baseRevision: { type: "integer", minimum: 0 },
-      nodeIds: { type: "array", maxItems: 50, items: { type: "string" }, description: "Optional card/group IDs to frame a detail crop. Omit for an overview." },
-    }, additionalProperties: false },
-  },
-  {
-    name: "codara_whiteboard_review",
-    description: "Record Cora's review of the exact inspected revision. Requires a recent readable image inspection covering all cards, no overlap/clipping errors, and a summary of the source and visual checks actually performed. Record unresolved warnings or uncertain connections in limitations. Any later edit invalidates the review. This is your assessment, not automatic proof of correctness.",
-    inputSchema: { type: "object", required: ["baseRevision", "summary"], properties: {
-      baseRevision: { type: "integer", minimum: 0 },
-      summary: { type: "string", maxLength: 700 }, limitations: { type: "array", maxItems: 20, items: { type: "string", maxLength: 400 } },
-    }, additionalProperties: false },
-  },
-];
-
 // THIS CHAT's kanban board of task cards. The board belongs to the run, and
 // the run's own manager is the one who works it: the user drops terse idea
 // cards (sometimes just an image) and queues the ones they want done; the app
@@ -2174,14 +2059,6 @@ const EXECUTE_TOOL_TO_RPC = {
   codara_check_messages: "orchestrator.check_messages",
 };
 
-const WHITEBOARD_TOOL_TO_RPC = {
-  codara_whiteboard_get: "orchestrator.whiteboard_get",
-  codara_whiteboard_update: "orchestrator.whiteboard_update",
-  codara_whiteboard_arrange: "orchestrator.whiteboard_arrange",
-  codara_whiteboard_inspect: "orchestrator.whiteboard_inspect",
-  codara_whiteboard_review: "orchestrator.whiteboard_review",
-};
-
 const BOARD_TOOL_TO_RPC = {
   codara_board_get: "orchestrator.board_get",
   codara_board_update: "orchestrator.board_update",
@@ -2208,19 +2085,18 @@ const AUTOMATION_TOOL_TO_RPC = {
 // SPARK_RUN_ID. The preview + terminal tools are always present; the mode only
 // adds the orchestration layer on top.
 // ===========================================================================
-// The whiteboard and board belong to a Cora chat. A terminal the user opened
-// has no SPARK_RUN_ID, so there they could only ever fail with "runId is
+// The board belongs to a Cora chat. A terminal the user opened has no
+// SPARK_RUN_ID, so there its tools could only ever fail with "runId is
 // required"; their RPCs stay mapped so a stale call gets a clear answer.
 const STARTUP_RUN_ID = (process.env.SPARK_RUN_ID || "").trim();
 const STUDIO_TOOLS = [
   ...PREVIEW_TOOLS,
   ...TERMINAL_TOOLS,
-  ...(STARTUP_RUN_ID ? [...WHITEBOARD_TOOLS, ...BOARD_TOOLS] : []),
+  ...(STARTUP_RUN_ID ? BOARD_TOOLS : []),
 ];
 const STUDIO_TOOL_TO_RPC = {
   ...PREVIEW_TOOL_TO_RPC,
   ...TERMINAL_TOOL_TO_RPC,
-  ...WHITEBOARD_TOOL_TO_RPC,
   ...BOARD_TOOL_TO_RPC,
 };
 
@@ -2248,7 +2124,7 @@ const DIRECT_MEMORY_TOOL = {
 };
 
 // Worker mode: the studio surface a headless automation worker may drive
-// (whiteboard and board stay read-only; the board is the calling chat's own
+// (the board stays read-only: it is the calling chat's own
 // kanban and its edits are the manager's call; codara_tab acts on the user's
 // tabs, which no unattended pass may do) plus
 // the two run-lifecycle tools its loop prompt references: codara_ask_user
@@ -2256,7 +2132,7 @@ const DIRECT_MEMORY_TOOL = {
 // (agent-loop continuation). Deliberately NO manager orchestration tools, a
 // worker never spawns, steers, messages, or completes.
 
-const WORKER_READ_ONLY_STUDIO_TOOL_NAMES = ["codara_whiteboard_update", "codara_whiteboard_arrange", "codara_whiteboard_review", "codara_board_update", "codara_tab"];
+const WORKER_READ_ONLY_STUDIO_TOOL_NAMES = ["codara_board_update", "codara_tab"];
 const WORKER_LIFECYCLE_TOOL_NAMES = ["codara_ask_user", "codara_request_next_iteration"];
 const WORKER_TOOLS = [
   ...STUDIO_TOOLS.filter((tool) => !WORKER_READ_ONLY_STUDIO_TOOL_NAMES.includes(tool.name)),
@@ -2407,8 +2283,6 @@ const READ_ONLY_TOOL_NAMES = new Set([
   "codara_project_context",
   "codara_terminal_read",
   "codara_terminal_list",
-  "codara_whiteboard_get",
-  "codara_whiteboard_inspect",
   "codara_board_get",
   "codara_get_worker_status",
   "codara_wait_for_workers",
@@ -2446,7 +2320,6 @@ const DESTRUCTIVE_TOOL_NAMES = new Set([
   "codara_session_close",
   "codara_session_interrupt",
   "codara_session_message",
-  "codara_whiteboard_update",
   "codara_board_update",
   "codara_delete_automation",
   "codara_remember",
@@ -2643,9 +2516,9 @@ function buildInstructions() {
       "Worktrees: use codara_worktree_create; for another repository, or one you hand to a background subagent, pass workspace (the user approves once) instead of running git worktree add. Use absolute paths or git -C. Wait for setup via codara_worktree_setup with wait:true before building. Linked folders are shared with the main checkout: never install into or delete them. Setup awaiting-approval waits for the user to approve its commands; never run them, or the terminal commands in .codara/worktree.json, yourself. After merge use codara_worktree_cleanup action mine with paths for this terminal's own worktrees. codara_worktree_remove can also remove the merged local branch. Respect refusals.",
     );
   }
-  if (listed.has("codara_whiteboard_get") || listed.has("codara_board_get")) {
+  if (listed.has("codara_board_get")) {
     parts.push(
-      "Whiteboard and board belong to this chat and the user edits them too: call the get tool right before an update, pass its revision as baseRevision, and after a revision conflict read again and re-apply instead of resending the same payload.",
+      "The board belongs to this chat and the user edits it too: call the get tool right before an update, pass its revision as baseRevision, and after a revision conflict read again and re-apply instead of resending the same payload.",
     );
   }
   if (listed.has("codara_feedback_send")) {
@@ -2991,7 +2864,7 @@ async function readHandshake() {
 // oversized payload is refused here with a reason instead of being sent.
 const MAX_RPC_BODY_BYTES = 64 * 1024;
 const MAX_LARGE_RPC_BODY_BYTES = 1024 * 1024;
-const LARGE_BODY_RPCS = new Set(["orchestrator.whiteboard_update", "orchestrator.board_update"]);
+const LARGE_BODY_RPCS = new Set(["orchestrator.board_update"]);
 
 const SOCKET_ERROR_LABELS = {
   [-32601]: "this Codara version does not support the call; update Codara",
@@ -3495,7 +3368,7 @@ async function callRunBatch(args, ctx = {}) {
   };
 }
 
-const IMAGE_RESULT_FIELDS = ["tabId", "title", "path", "viewport", "imageSize", "scale", "revision", "run_id", "bounds", "nodeIds", "issues", "detailNeeded", "next"];
+const IMAGE_RESULT_FIELDS = ["tabId", "title", "path", "viewport", "imageSize", "scale"];
 
 // The text that travels with an image result. A browser tool's result keeps
 // every field but the image (a diff's changed regions, an element's box), so
@@ -3588,7 +3461,6 @@ function toolManifest() {
     files: names(offersProjectContext() ? [OPEN_FILE_TOOL, PROJECT_CONTEXT_TOOL] : [OPEN_FILE_TOOL]),
     feedback: names([FEEDBACK_TOOL]),
     worktree: names(WORKTREE_TOOLS),
-    whiteboard: names(WHITEBOARD_TOOLS),
     board: names(BOARD_TOOLS),
     memory: names([DIRECT_MEMORY_TOOL, RECALL_TOOL]),
     orchestration: names(EXECUTE_TOOLS),

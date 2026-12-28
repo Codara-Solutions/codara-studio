@@ -6,10 +6,10 @@ import { join } from "node:path";
 import JSZip from "jszip";
 import { bar, clipboardText, narrowPane, setTheme, shots, SHOTS } from "./viewer-bar-kit";
 
-// The new rows of the data and board View menus, in the built app: Copy as
+// The new rows of the data View menus, in the built app: Copy as
 // Markdown table on a CSV table (the columns, search and sort shown) and on a
 // sheet (the cap shown on the row), Freeze top row on a sheet, kept across a
-// tab switch and a workspace switch, and Copy as Markdown on a board. Each
+// tab switch and a workspace switch. Each
 // copy says Copied on the bar. With VIEWER_BAR_SHOTS set to a folder, it also
 // saves each menu and each result (the copy pasted into a Markdown preview,
 // the frozen row), dark and light, at the default width and a 480 px pane.
@@ -22,38 +22,6 @@ const CSV_MARKDOWN = [
   "| Ben | line one<br>line two | Platform |",
   "|  |  |  |",
   "| Chloe | plain | Core |",
-  "",
-].join("\n");
-
-const BOARD = JSON.stringify({
-  format: "codara.whiteboard",
-  version: 1,
-  board: {
-    version: 1,
-    title: "Release plan",
-    nodes: [
-      { id: "a", kind: "topic", title: "Ship the bar", x: 0, y: 0 },
-      { id: "b", kind: "note", title: "Write the tests", body: "Unit and e2e", x: 320, y: 0 },
-      { id: "c", kind: "note", title: "Take the pictures", x: 160, y: 220 },
-      { id: "d", kind: "risk", title: "Ask design", x: 0, y: 440 },
-    ],
-    edges: [
-      { id: "ab", from: "a", to: "b", label: "needs" },
-      { id: "bc", from: "b", to: "c" },
-    ],
-  },
-});
-const BOARD_MARKDOWN = [
-  "# Release plan",
-  "",
-  "- **Ship the bar** (topic)",
-  "  - Links to **Write the tests**: needs",
-  "- **Write the tests** (note)",
-  "",
-  "  Unit and e2e",
-  "  - Links to **Take the pictures**",
-  "- **Take the pictures** (note)",
-  "- **Ask design** (risk)",
   "",
 ].join("\n");
 
@@ -109,7 +77,6 @@ async function studio(): Promise<Studio> {
     "people.csv": CSV,
     "long.csv": LONG_CSV,
     "items.xlsx": await workbook(),
-    "plan.coraboard": BOARD,
   };
   for (const [name, body] of Object.entries(files)) await writeFile(join(cwd, name), body);
   await writeFile(join(beta, "other.txt"), "the other workspace\n");
@@ -373,37 +340,6 @@ test("spreadsheet: Freeze top row keeps the first row in view, across a tab and 
 
     const head = lines.slice(0, 12).join("\n") + "\n\n" + lines.at(-1) + "\n";
     await pastedShots(s, "sheet-copy", head, "items.xlsx");
-  } finally {
-    await app.close();
-  }
-});
-
-test("board: Copy as Markdown copies its cards and links as an outline, and the bar says Copied", async () => {
-  test.setTimeout(180_000);
-  const s = await studio();
-  const { app, page } = s;
-  try {
-    const b = bar(page);
-    await s.open("notes.md");
-    await s.open("plan.coraboard");
-    await expect(page.getByText("Ship the bar", { exact: true })).toBeVisible({ timeout: 15_000 });
-    await b.open();
-    const rows = await b.rows();
-    expect(rows.slice(rows.indexOf("Full screen") + 1)).toEqual([
-      "Copy as Markdown",
-      "Copy path",
-      expect.stringMatching(/^Reveal in /),
-      "Find",
-    ]);
-    await b.close();
-    await shots(page, "board-copy");
-
-    await b.open();
-    await b.row("Copy as Markdown").click();
-    await expect.poll(() => clipboardText(app)).toBe(BOARD_MARKDOWN);
-    await expect(b.view).toContainText("Copied");
-    await copiedShot(page, "board-copy");
-    await pastedShots(s, "board-copy", BOARD_MARKDOWN, "plan.coraboard");
   } finally {
     await app.close();
   }

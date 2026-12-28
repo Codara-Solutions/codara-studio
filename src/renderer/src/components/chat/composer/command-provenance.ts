@@ -1,8 +1,8 @@
 // Only a slash command the user typed in the composer may run a skill
 // (src/shared/user-commands.ts). Text can also land in the composer from
 // elsewhere: Unqueue restores a queued message an agent may have sent, Undo
-// restores an earlier one, and the whiteboard and a worker's view hand over
-// text a model wrote. A command that arrived that way stays text when it is
+// restores an earlier one, and a worker's view hands over text
+// a model wrote. A command that arrived that way stays text when it is
 // sent unchanged; the user has to retype it (or remove and type it again)
 // for it to count as theirs.
 //

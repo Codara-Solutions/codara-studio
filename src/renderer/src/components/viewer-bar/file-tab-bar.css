@@ -79,23 +79,3 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-
-/* A board's title, then whether it is saved and what it holds. */
-.viewer-bar__board {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: 12px;
-  white-space: nowrap;
-}
-.viewer-bar__board strong {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--ink);
-  font-weight: 600;
-  text-overflow: ellipsis;
-}
-.viewer-bar__board .cora-whiteboard-header__state {
-  color: var(--ink-dim);
-}

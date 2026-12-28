@@ -280,11 +280,9 @@ async function main() {
       }
     });
 
-    await test("absent on HTML, on a board, on a remote file and where the tab does not offer it", async () => {
+    await test("absent on HTML, on a remote file and where the tab does not offer it", async () => {
       assert.ok(!ids(textMenu("html", noop).share).includes("open-in-app"), "HTML");
       assert.ok(!ids(textMenu("code", noop, { remote: true }).share).includes("open-in-app"), "remote");
-      const board = M.boardViewMenu({ zoom: null, tab: tab(noop), markdown: () => "" });
-      assert.deepEqual(ids(board.share), ["copy-markdown", "copy-path", "reveal"], "board");
       const image = M.imageViewMenu({ zoom: null, actualPixels: noop, background: "checker", setBackground: noop, copyImage: null, tab: tab(null) });
       assert.deepEqual(ids(image.share), ["copy-image", "copy-path", "reveal"], "a tab that offers none");
     });

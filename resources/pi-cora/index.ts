@@ -20,7 +20,6 @@ import {
   waitForSessionsInChunks,
   withSessionDefaults,
 } from "./session-tools";
-import { createWhiteboardReviewGuard } from "./whiteboard-review-policy";
 import {
   buildCoraPiSystemPrompt,
   CORA_BROWSER_WORKFLOW,
@@ -158,8 +157,6 @@ export default function codaraPiExtension(pi: ExtensionAPI) {
   const bridge = loadBridge();
   const untrustedPullRequest = isUntrustedPullRequest();
   let mcp: McpBridgeHandle | null = null;
-  const whiteboardReview = createWhiteboardReviewGuard();
-  pi.on("input", () => { whiteboardReview.reset(); });
   // A skill the user types runs even when it is hidden from the model
   // (disable-model-invocation). Studio's command header is always removed;
   // an imported pull request runs no skills.
@@ -175,12 +172,6 @@ export default function codaraPiExtension(pi: ExtensionAPI) {
   // Read once per process: a file that changed mid-chat would rewrite the
   // cached system prompt on every turn.
   const userRules = untrustedPullRequest ? "" : loadUserRulesSection();
-  pi.on("agent_end", (event) => {
-    const last = event.messages.at(-1) as { stopReason?: string } | undefined;
-    if (last?.stopReason === "aborted" || last?.stopReason === "error") return;
-    const content = whiteboardReview.followUp();
-    if (content) pi.sendMessage({ customType: "whiteboard-review", content, display: false }, { triggerTurn: true, deliverAs: "followUp" });
-  });
 
   // Studio renews the Claude login; this process never spends its refresh token.
   const renewalAccount = codaraAnthropicRenewalAccount();
@@ -252,10 +243,6 @@ ${mcp?.promptSuffix() ?? ""}${userRules ? `\n\n${userRules}` : ""}`,
         : { promptSnippet: toolPromptSnippet(description) }),
       parameters: (sessionWait ? managerSessionWaitSchema(tool.inputSchema) : tool.inputSchema) as never,
       async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-        if (tool.name === "codara_complete") {
-          const reason = whiteboardReview.completionBlock();
-          if (reason) throw new Error(reason);
-        }
         const abandonable = ABANDONABLE_BRIDGE_TOOLS.has(tool.name) ? signal : undefined;
         const args = tool.name === "codara_session_run" || tool.name === "codara_session_start" ? withSessionDefaults(params) : params;
         // Which session models are allowed is decided by Studio
@@ -275,7 +262,6 @@ ${mcp?.promptSuffix() ?? ""}${userRules ? `\n\n${userRules}` : ""}`,
         if (result.isError === true) {
           throw new Error(bridgeErrorMessage(result, `${tool.name} failed`));
         }
-        whiteboardReview.observe(tool.name, result);
         return {
           content: (result.content ?? [{ type: "text", text: "null" }]) as never,
           details: result.details,
@@ -340,7 +326,7 @@ ${mcp?.promptSuffix() ?? ""}${userRules ? `\n\n${userRules}` : ""}`,
       description:
         `Load Codara Studio tool families for this chat before their first use. Families: ${loadableFamilies.join(", ")}. ` +
         "browser drives Codara's Browser tabs and the user's shared Chrome tabs (codara_preview_*); terminal opens terminal tabs for servers and commands the user watches (codara_terminal_*); " +
-        "whiteboard builds visual explanations (codara_whiteboard_*); board manages this chat's task cards (codara_board_*); " +
+        "board manages this chat's task cards (codara_board_*); " +
         "automations creates, runs, and manages recurring automations; worktrees creates isolated worktrees and removes merged ones; " +
         "workflows checks, runs and saves scripts that fan work out to many agents. Returns the activated tools and how to use them.",
       promptSnippet: `Load Studio tool families: ${loadableFamilies.join(", ")}`,

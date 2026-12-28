@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A slash command only counts as typed by the user when it was typed in the
 // composer. Text another surface puts there (Unqueue of a queued message an
-// agent sent, Undo, a worker's or the whiteboard's "Ask Cora", a paste) stays
+// agent sent, Undo, a worker's "Ask Cora", a paste) stays
 // text when sent unchanged. Drives the pure rules in
 // src/renderer/src/components/chat/composer/command-provenance.ts.
 //

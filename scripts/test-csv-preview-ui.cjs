@@ -451,7 +451,7 @@ async function main() {
       bundle: true, platform: "browser", format: "iife", outfile: path.join(directory, "editor.js"),
       jsx: "automatic", logLevel: "silent", define: { "process.env.NODE_ENV": '\"production\"' },
       plugins: [{ name: 'unused-previewers', setup(build) {
-        build.onResolve({ filter: /\/(Pdf|Html|Docx|Pptx|WhiteboardFile|Image|Media)Preview$/ }, (args) => ({ path: args.path, namespace: 'unused-preview' }));
+        build.onResolve({ filter: /\/(Pdf|Html|Docx|Pptx|Image|Media)Preview$/ }, (args) => ({ path: args.path, namespace: 'unused-preview' }));
         build.onResolve({ filter: /^read-excel-file\/browser$/ }, () => ({ path: 'sheet', namespace: 'sheet' }));
         build.onLoad({ filter: /.*/, namespace: 'sheet' }, () => ({ contents: 'export default async () => window.sheets', loader: 'js' }));
         build.onLoad({ filter: /.*/, namespace: 'unused-preview' }, () => ({ contents: 'export default function UnusedPreview() { return null; }', loader: 'js' }));

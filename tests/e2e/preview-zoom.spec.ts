@@ -7,8 +7,7 @@ import JSZip from "jszip";
 
 // Zoom in the other previews. The Markdown preview zooms with the zoom keys,
 // Ctrl+wheel and its toolbar row, and its text reflows in the same column;
-// Ctrl+F still finds in it. A CSV table's zoom is its Text size setting. A
-// whiteboard takes the zoom keys while focused. None of them moves the
+// Ctrl+F still finds in it. A CSV table's zoom is its Text size setting. None of them moves the
 // window's zoom.
 //
 // SPARK_ZOOM_SHOTS=<dir> also saves screenshots of the zoomed Markdown
@@ -77,7 +76,7 @@ async function setTheme(page: Page, mode: "light" | "dark"): Promise<void> {
   );
 }
 
-test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", async () => {
+test("Markdown, CSV and spreadsheet previews zoom on their own", async () => {
   test.setTimeout(180_000);
   const root = await mkdtemp(join(tmpdir(), "codara-preview-zoom-"));
   const home = join(root, "home");
@@ -283,21 +282,6 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
     await ctrlWheel(page, cellBox2.x + 20, cellBox2.y + 10, -100);
     await expect(level).not.toHaveText("100%");
     await page.keyboard.press("Control+0");
-    expect(await windowWidth()).toBe(baseWidth);
-
-    // ── Whiteboard: the zoom keys zoom the board.
-    await page.keyboard.press("Control+Shift+W");
-    const board = page.getByTestId("cora-whiteboard-file-editor");
-    await expect(board).toBeVisible();
-    await board.locator(".cora-board-editor__empty").click({ position: { x: 4, y: 4 } });
-    const scale = () =>
-      board.locator(".react-flow__viewport").evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).a);
-    const start = await scale();
-    await page.keyboard.press("Control+=");
-    await expect.poll(scale).toBeGreaterThan(start * 1.1);
-    await page.keyboard.press("Control+-");
-    await page.keyboard.press("Control+-");
-    await expect.poll(scale).toBeLessThan(start);
     expect(await windowWidth()).toBe(baseWidth);
   } finally {
     await app.close();

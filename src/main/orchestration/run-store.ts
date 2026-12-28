@@ -16,8 +16,6 @@ import type {
   AutopilotStatus,
   AgentRuntimeDiagnostic,
   Checkpoint,
-  CoraWhiteboardEdge,
-  CoraWhiteboardNode,
   UndoToCheckpointInput,
   UndoToCheckpointResult,
   AgentRuntimeModel,
@@ -37,7 +35,6 @@ import type {
   PauseRunInput,
   RenameRunInput,
   UpdateChatBackendInput,
-  UpdateCoraWhiteboardInput,
   CancelRunInput,
   ResumeRunInput,
   CreateStepInput,
@@ -135,11 +132,6 @@ import {
   resolveProjectPolicyMode,
   runProjectPolicyMode,
 } from "./project-policy";
-import {
-  CORA_WHITEBOARD_NODE_DEFAULT_SIZES,
-  whiteboardNodeSizeLimits,
-  normalizeWhiteboardEvidence,
-} from "@shared/cora-whiteboard-file";
 import { CODEX_MODEL_BY_TIER, loomRuntimeForModel } from "@shared/model-catalog";
 import {
   applyUserBoardUpdate,
@@ -14078,149 +14070,8 @@ export async function updateRunStatus(input: UpdateRunStatusInput): Promise<RunS
   });
 }
 
-const WHITEBOARD_MAX_NODES = 500;
-const WHITEBOARD_MAX_EDGES = 1_000;
-const WHITEBOARD_COORDINATE_LIMIT = 100_000;
-
-/** Persist the visual model Cora and the renderer share for one chat. */
-export async function updateCoraWhiteboard(
-  input: UpdateCoraWhiteboardInput,
-): Promise<RunState> {
-  const run = await requireRun(input.runId);
-  const action = input.action ?? "replace";
-  if (action !== "replace" && action !== "merge" && action !== "clear") {
-    throw new Error(`Unsupported whiteboard action: ${String(action)}`);
-  }
-
-  return commitRunChange(run, {
-    type: "run.whiteboard_updated",
-    message: action === "clear" ? "Cleared Cora whiteboard" : "Updated Cora whiteboard",
-    payload: {
-      action,
-      editor: input.editor ?? "cora",
-      baseRevision: input.baseRevision,
-      nodeCount: input.nodes?.length ?? 0,
-      edgeCount: input.edges?.length ?? 0,
-    },
-    mutate: (draft, timestamp) => {
-      const currentRevision = draft.whiteboard?.revision ?? 0;
-      if (
-        input.baseRevision !== undefined &&
-        Math.max(0, Math.floor(input.baseRevision)) !== currentRevision
-      ) {
-        throw new Error(
-          `Whiteboard changed since revision ${input.baseRevision}. Read it again and apply the update to revision ${currentRevision}.`,
-        );
-      }
-      if (action === "clear") {
-        if (!draft.whiteboard) return false;
-        delete draft.whiteboard;
-        draft.updatedAt = timestamp;
-        return;
-      }
-
-      const prior = action === "merge" ? draft.whiteboard : undefined;
-      const removedNodes = new Set((input.removeNodeIds ?? []).map(sanitizeWhiteboardId).filter(Boolean));
-      const removedEdges = new Set((input.removeEdgeIds ?? []).map(sanitizeWhiteboardId).filter(Boolean));
-      const nodesById = new Map<string, CoraWhiteboardNode>();
-      const edgesById = new Map<string, CoraWhiteboardEdge>();
-      // Sanitization maps distinct raw ids like "step 1"/"step-1" to the same
-      // id; silently upserting one over the other would lose a card, so two
-      // different raw ids colliding is an input error.
-      const rawIdBySanitized = new Map<string, string>();
-      const guardIdCollision = (sanitized: string, raw: unknown, what: "node" | "edge") => {
-        const rawId = typeof raw === "string" ? raw.trim() : "";
-        const existing = rawIdBySanitized.get(`${what}:${sanitized}`);
-        if (existing !== undefined && existing !== rawId) {
-          throw new Error(
-            `Whiteboard ${what} ids "${existing}" and "${rawId}" both normalize to "${sanitized}". Use ids made of letters, digits, and . _ : - so they stay distinct.`,
-          );
-        }
-        rawIdBySanitized.set(`${what}:${sanitized}`, rawId);
-      };
-
-      for (const node of prior?.nodes ?? []) {
-        if (!removedNodes.has(node.id)) nodesById.set(node.id, node);
-      }
-      for (const node of input.nodes ?? []) {
-        // Merge upserts by id: fields omitted from the payload keep the prior
-        // node's values instead of silently resetting to defaults.
-        const priorNode = prior ? nodesById.get(sanitizeWhiteboardId(node?.id)) : undefined;
-        const normalized = normalizeWhiteboardNode(node, priorNode);
-        guardIdCollision(normalized.id, node?.id, "node");
-        if (removedNodes.has(normalized.id)) continue;
-        nodesById.set(normalized.id, normalized);
-      }
-      if (nodesById.size > WHITEBOARD_MAX_NODES) {
-        throw new Error(
-          `The whiteboard would hold ${nodesById.size} nodes; the limit is ${WHITEBOARD_MAX_NODES}. Remove nodes or rebuild a smaller board.`,
-        );
-      }
-      const nodes = Array.from(nodesById.values());
-      const validNodeIds = new Set(nodes.map((node) => node.id));
-
-      for (const edge of prior?.edges ?? []) {
-        if (!removedEdges.has(edge.id) && validNodeIds.has(edge.from) && validNodeIds.has(edge.to)) {
-          edgesById.set(edge.id, edge);
-        }
-      }
-      for (const edge of input.edges ?? []) {
-        const priorEdge = prior ? edgesById.get(sanitizeWhiteboardId(edge?.id)) : undefined;
-        const normalized = normalizeWhiteboardEdge(edge, priorEdge);
-        guardIdCollision(normalized.id, edge?.id, "edge");
-        if (removedEdges.has(normalized.id)) continue;
-        if (!validNodeIds.has(normalized.from) || !validNodeIds.has(normalized.to)) {
-          throw new Error(`Whiteboard edge ${normalized.id} references a missing node.`);
-        }
-        edgesById.set(normalized.id, normalized);
-      }
-      if (edgesById.size > WHITEBOARD_MAX_EDGES) {
-        throw new Error(
-          `The whiteboard would hold ${edgesById.size} edges; the limit is ${WHITEBOARD_MAX_EDGES}. Remove edges or rebuild a smaller board.`,
-        );
-      }
-
-      const title = sanitizeWhiteboardText(input.title ?? prior?.title ?? "Cora whiteboard", 100);
-      const summary = sanitizeWhiteboardText(input.summary ?? prior?.summary ?? "", 700) || undefined;
-      draft.whiteboard = {
-        version: 1,
-        revision: currentRevision + 1,
-        lastEditedBy: input.editor ?? "cora",
-        title: title || "Cora whiteboard",
-        summary,
-        nodes,
-        edges: Array.from(edgesById.values()),
-        updatedAt: timestamp,
-      };
-      draft.updatedAt = timestamp;
-    },
-  });
-}
-
-export async function reviewCoraWhiteboard(input: {
-  runId: string; baseRevision: number; summary: string; limitations: string[];
-}): Promise<RunState> {
-  const run = await requireRun(input.runId);
-  return commitRunChange(run, {
-    type: "run.whiteboard_updated",
-    message: "Reviewed Cora whiteboard",
-    mutate: (draft, timestamp) => {
-      if (!draft.whiteboard || (draft.whiteboard.revision ?? 0) !== input.baseRevision) {
-        throw new Error("Whiteboard changed during review. Read and inspect the current revision again.");
-      }
-      draft.whiteboard.review = {
-        revision: input.baseRevision,
-        reviewedAt: timestamp,
-        summary: sanitizeWhiteboardText(input.summary, 700),
-        limitations: input.limitations.slice(0, 20).map((value) => sanitizeWhiteboardText(value, 400)),
-      };
-      draft.updatedAt = timestamp;
-    },
-  });
-}
-
 // ── Cora Board (the per-chat kanban) ────────────────────────────────────────
-// Persisted on RunState.board exactly like the whiteboard: every write is one
+// Persisted on RunState.board: every write is one
 // commitRunChange with the baseRevision guard evaluated inside the mutate (so
 // it validates against the state at the head of the per-run mutation queue,
 // not the caller's snapshot). The card model itself lives in board-store.ts.
@@ -14520,106 +14371,6 @@ export async function nudgeBoardManager(runId: string): Promise<BoardNudgeOutcom
   // report "nudged" (the caller's ledger marks them) without stacking a
   // second note or a second decision.
   return alreadyPending ? "nudged" : "busy";
-}
-
-function sanitizeWhiteboardId(value: unknown): string {
-  if (typeof value !== "string") return "";
-  return value.trim().replace(/[^a-zA-Z0-9._:-]+/g, "-").slice(0, 80);
-}
-
-function sanitizeWhiteboardText(value: unknown, maxLength: number): string {
-  if (typeof value !== "string") return "";
-  return value.replace(/\r\n/g, "\n").trim().slice(0, maxLength);
-}
-
-function finiteWhiteboardNumber(value: unknown, fallback: number, min: number, max: number): number {
-  const number = typeof value === "number" ? value : Number(value);
-  // The fallback is clamped too: a merge that changes a node's kind inherits
-  // the prior size, which may sit outside the new kind's limits.
-  const chosen = Number.isFinite(number) ? number : fallback;
-  return Math.max(min, Math.min(max, Math.round(chosen)));
-}
-
-const WHITEBOARD_TONES: readonly NonNullable<CoraWhiteboardEdge["tone"]>[] = [
-  "default", "accent", "success", "warning", "danger",
-];
-
-/**
- * Sanitize one node. When `prior` is present (a merge upsert over an existing
- * node), omitted fields inherit the prior value; explicitly provided empty
- * strings still clear a field.
- */
-function normalizeWhiteboardNode(
-  node: Pick<CoraWhiteboardNode, "id"> & Partial<CoraWhiteboardNode>,
-  prior?: CoraWhiteboardNode,
-): CoraWhiteboardNode {
-  const id = sanitizeWhiteboardId(node?.id);
-  const title = sanitizeWhiteboardText(node?.title, 120) || prior?.title || "";
-  if (!id || !title) throw new Error("Every whiteboard node needs a non-empty id and title.");
-  const allowedKinds: CoraWhiteboardNode["kind"][] = [
-    "topic", "group", "file", "symbol", "flow", "condition", "decision", "risk", "note",
-  ];
-  const kind = node.kind && allowedKinds.includes(node.kind) ? node.kind : prior?.kind ?? "note";
-  const defaultSize = CORA_WHITEBOARD_NODE_DEFAULT_SIZES[kind];
-  const limits = whiteboardNodeSizeLimits(kind);
-  const body = node.body === undefined
-    ? prior?.body
-    : sanitizeWhiteboardText(node.body, 900) || undefined;
-  const tone = node.tone === undefined
-    ? prior?.tone
-    : WHITEBOARD_TONES.includes(node.tone) ? node.tone : undefined;
-  return {
-    ...normalizeWhiteboardEvidence({ ...prior, ...node }),
-    id,
-    kind,
-    title,
-    body,
-    x: finiteWhiteboardNumber(
-      node.x,
-      prior?.x ?? 80,
-      -WHITEBOARD_COORDINATE_LIMIT,
-      WHITEBOARD_COORDINATE_LIMIT,
-    ),
-    y: finiteWhiteboardNumber(
-      node.y,
-      prior?.y ?? 80,
-      -WHITEBOARD_COORDINATE_LIMIT,
-      WHITEBOARD_COORDINATE_LIMIT,
-    ),
-    width: finiteWhiteboardNumber(
-      node.width,
-      prior?.width ?? defaultSize.width,
-      limits.minWidth,
-      limits.maxWidth,
-    ),
-    height: finiteWhiteboardNumber(
-      node.height,
-      prior?.height ?? defaultSize.height,
-      limits.minHeight,
-      limits.maxHeight,
-    ),
-    tone,
-  };
-}
-
-function normalizeWhiteboardEdge(
-  edge: Pick<CoraWhiteboardEdge, "id"> & Partial<CoraWhiteboardEdge>,
-  prior?: CoraWhiteboardEdge,
-): CoraWhiteboardEdge {
-  const id = sanitizeWhiteboardId(edge?.id);
-  const from = sanitizeWhiteboardId(edge?.from ?? prior?.from);
-  const to = sanitizeWhiteboardId(edge?.to ?? prior?.to);
-  if (!id || !from || !to) throw new Error("Every whiteboard edge needs id, from, and to fields.");
-  const label = edge.label === undefined
-    ? prior?.label
-    : sanitizeWhiteboardText(edge.label, 100) || undefined;
-  const tone = edge.tone === undefined
-    ? prior?.tone
-    : WHITEBOARD_TONES.includes(edge.tone) ? edge.tone : undefined;
-  const style = edge.style === undefined
-    ? prior?.style
-    : edge.style === "dashed" ? "dashed" : undefined;
-  return { ...normalizeWhiteboardEvidence({ ...prior, ...edge }), id, from, to, label, tone, style };
 }
 
 /** Stored-response outcome for the call-scoped codara_complete application. */
@@ -19332,50 +19083,8 @@ function normalizeRun(run: RunState): RunState {
     run.chatSessionUuid = undefined;
     run.chatSessionMode = undefined;
   }
-  if (run.whiteboard) {
-    const normalizedNodes: CoraWhiteboardNode[] = [];
-    for (const node of run.whiteboard.nodes ?? []) {
-      try {
-        normalizedNodes.push(normalizeWhiteboardNode(node));
-      } catch {
-        /* discard malformed legacy/external nodes instead of losing the run */
-      }
-    }
-    const nodes = normalizedNodes.slice(0, WHITEBOARD_MAX_NODES);
-    const nodeIds = new Set(nodes.map((node) => node.id));
-    const edges: CoraWhiteboardEdge[] = [];
-    for (const edge of run.whiteboard.edges ?? []) {
-      try {
-        const normalized = normalizeWhiteboardEdge(edge);
-        if (nodeIds.has(normalized.from) && nodeIds.has(normalized.to)) edges.push(normalized);
-      } catch {
-        /* discard malformed legacy/external edges */
-      }
-    }
-    run.whiteboard = {
-      version: 1,
-      revision: Math.max(0, Math.floor(run.whiteboard.revision ?? 0)),
-      review: run.whiteboard.review?.revision === (run.whiteboard.revision ?? 0)
-        && typeof run.whiteboard.review.summary === "string"
-        && typeof run.whiteboard.review.reviewedAt === "string"
-        && Array.isArray(run.whiteboard.review.limitations)
-        ? { ...run.whiteboard.review, limitations: run.whiteboard.review.limitations.filter((value): value is string => typeof value === "string").slice(0, 20) }
-        : undefined,
-      lastEditedBy:
-        run.whiteboard.lastEditedBy === "user" ||
-        run.whiteboard.lastEditedBy === "import" ||
-        run.whiteboard.lastEditedBy === "cora"
-          ? run.whiteboard.lastEditedBy
-          : "cora",
-      title: sanitizeWhiteboardText(run.whiteboard.title, 100) || "Cora whiteboard",
-      summary: sanitizeWhiteboardText(run.whiteboard.summary, 700) || undefined,
-      nodes,
-      edges: edges.slice(0, WHITEBOARD_MAX_EDGES),
-      updatedAt: run.whiteboard.updatedAt || run.updatedAt,
-    };
-  }
   if (run.board !== undefined) {
-    // Same defensive rebuild as the whiteboard: a hand-edited or older-build
+    // A defensive rebuild: a hand-edited or older-build
     // board degrades card by card instead of losing the run.
     const board = normalizeStoredRunBoard(run.board);
     if (board) run.board = board;
@@ -21735,7 +21444,6 @@ function piWorkerToolLabel(value: unknown): string {
     codara_preview_screenshot: "Inspect preview",
     codara_preview_navigate: "Open preview",
     codara_preview_close: "Close browser tab",
-    codara_whiteboard_update: "Update whiteboard",
   };
   return known[normalized] ?? normalized
     .replace(/^codara_/, "")

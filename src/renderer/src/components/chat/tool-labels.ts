@@ -16,8 +16,6 @@ export function toolDisplayName(toolName: string): string {
     codara_complete: "Complete run",
     codara_ask_user: "Ask for a decision",
     codara_remember: "Save to memory",
-    codara_whiteboard_get: "Read whiteboard",
-    codara_whiteboard_update: "Update whiteboard",
     codara_board_get: "Read board",
     codara_board_update: "Update board",
     codara_list_automations: "List automations",
@@ -70,13 +68,6 @@ export function toolInputSummary(toolName: string, input: unknown): string {
     if (value.action === "replace") return `${scope} · consolidated`;
     const notes = Array.isArray(value.bullets) ? value.bullets.length : 0;
     return `${scope}${notes ? ` · ${notes} ${notes === 1 ? "note" : "notes"}` : ""}`;
-  }
-  if (normalized === "codara_whiteboard_get") return "Read the current visual explanation";
-  if (normalized === "codara_whiteboard_update") {
-    const nodes = Array.isArray(value.nodes) ? value.nodes.length : 0;
-    const edges = Array.isArray(value.edges) ? value.edges.length : 0;
-    const verb = value.action === "merge" ? "Extend" : value.action === "clear" ? "Clear" : "Build";
-    return `${verb} board${nodes ? ` · ${nodes} cards` : ""}${edges ? ` · ${edges} links` : ""}`;
   }
   if ((normalized === "Shell" || normalized === "Bash") && typeof value.command === "string") {
     const command = value.command;

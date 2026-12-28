@@ -103,7 +103,7 @@ async function main() {
   const [beforeStart] = pi.handlers.get("before_agent_start");
   const { systemPrompt } = await beforeStart({ systemPrompt: "BASE" });
   assert.match(systemPrompt, /shown to the user verbatim as Cora's whole reply/);
-  assert.match(systemPrompt, /cannot edit the whiteboard or board, create or change\s+automations/);
+  assert.match(systemPrompt, /cannot edit the board, create or change\s+automations/);
   assert.match(systemPrompt, /never fall back\s+to crontab, launchd, schtasks/);
   assert.match(systemPrompt, /fetch_url/);
   assert.doesNotMatch(systemPrompt, /codara_terminal_create/, "no terminal promise without terminal tools");

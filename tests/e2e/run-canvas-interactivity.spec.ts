@@ -133,7 +133,7 @@ async function seedWorkbenchRun(page: Page, cwd: string): Promise<string> {
 
 async function graphTransform(page: Page): Promise<string> {
   return page.evaluate(() => {
-    // Target the Runs viewport by id: other canvases (the whiteboard's React
+    // Target the Runs viewport by id: other canvases (a loom's React
     // Flow pane) also carry a grab cursor, and a cursor scan can find those
     // first even while they are hidden.
     const viewport = document.querySelector('[data-testid="run-canvas-viewport"]');

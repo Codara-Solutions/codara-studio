@@ -229,9 +229,6 @@ import type {
   RemoteCoraRunSummary,
   RemoteCoraStep,
   RemoteCoraWorker,
-  RemoteWhiteboard,
-  RemoteWhiteboardEdge,
-  RemoteWhiteboardNode,
   RemoteNotificationRegistration,
   RemotePhoneNotification,
   RemoteDirectoryListing,
@@ -345,8 +342,6 @@ const MAX_REMOTE_BOARD_CARDS = 100;
 const REMOTE_BOARD_TITLE_MAX_BYTES = 300;
 const REMOTE_BOARD_DESCRIPTION_MAX_BYTES = 2000;
 const REMOTE_BOARD_ERROR_MAX_BYTES = 500;
-const MAX_REMOTE_WHITEBOARD_NODES = 200;
-const MAX_REMOTE_WHITEBOARD_EDGES = 300;
 const GIT_COMMIT_BODY_MAX_BYTES = 32 * 1024;
 const TERMINAL_SPAWN_WAIT_MS = 10_000;
 const TERMINAL_SPAWN_SETTLE_MS = 150;
@@ -443,7 +438,6 @@ export function getRemoteAccessService(): RemoteAccessService {
       forcePauseCoraRun: forcePauseCoraRunForRemote,
       resumePausedCoraRun: resumePausedCoraRunForRemote,
       undoCoraRun: undoCoraRunForRemote,
-      getCoraWhiteboard: getCoraWhiteboardForRemote,
       getCoraBoard: getCoraBoardForRemote,
       updateCoraBoard: updateCoraBoardForRemote,
       getOpenAiFastMode: getOpenAiFastModeForRemote,
@@ -2818,7 +2812,6 @@ function toRemoteRun(
   const workers = workerProjection.workers;
   const plan = toRemoteRunSteps(run);
   const boardCards = run.board?.cards.length ?? 0;
-  const whiteboardNodes = run.whiteboard?.nodes.length ?? 0;
   const blockedMessage = run.blockedOn
     ? run.humanMessages.find(
         (message) => message.id === run.blockedOn?.questionMessageId,
@@ -2903,7 +2896,6 @@ function toRemoteRun(
         }
       : {}),
     ...(boardCards > 0 ? { boardCards } : {}),
-    ...(whiteboardNodes > 0 ? { whiteboardNodes } : {}),
     ...(context ? { context } : {}),
     ...(undo ? { undo } : {}),
     ...(run.blockedOn && projectedBlockedMessage
@@ -3002,80 +2994,6 @@ async function deleteWorkerSessionForRemote(input: {
       };
     },
   );
-}
-
-/* ------------------------------------------------------ Cora whiteboard */
-
-// A phone reads the whiteboard as a grouped list, so the canvas geometry is
-// dropped at the boundary and only the semantic content crosses.
-async function getCoraWhiteboardForRemote(input: {
-  workspaceId: string;
-  runId: string;
-}): Promise<RemoteWhiteboard | null> {
-  await requireLocalWorkspace(input.workspaceId);
-  const run = await requireOwnedRun(input.workspaceId, input.runId);
-  const board = run.whiteboard;
-  if (!board) return null;
-
-  let usedBytes = 2;
-  let truncated = false;
-  const nodes: RemoteWhiteboardNode[] = [];
-  for (const node of board.nodes.slice(0, MAX_REMOTE_WHITEBOARD_NODES)) {
-    const item: RemoteWhiteboardNode = {
-      id: node.id,
-      kind: node.kind,
-      title: truncateUtf8(node.title, 300),
-      ...(node.body ? { body: truncateUtf8(node.body, 2000) } : {}),
-      ...(node.tone ? { tone: node.tone } : {}),
-    };
-    const bytes = Buffer.byteLength(JSON.stringify(item), "utf8") + 1;
-    if (usedBytes + bytes > COLLECTION_BUDGET_BYTES) {
-      truncated = true;
-      break;
-    }
-    nodes.push(item);
-    usedBytes += bytes;
-  }
-  if (nodes.length < board.nodes.length) truncated = true;
-
-  // Only edges whose endpoints both survived the node cap are sent; an edge
-  // pointing at a node the phone never received would render as a dangling row.
-  const keptNodeIds = new Set(nodes.map((node) => node.id));
-  const edges: RemoteWhiteboardEdge[] = [];
-  for (const edge of board.edges) {
-    if (!keptNodeIds.has(edge.from) || !keptNodeIds.has(edge.to)) {
-      truncated = true;
-      continue;
-    }
-    if (edges.length >= MAX_REMOTE_WHITEBOARD_EDGES) {
-      truncated = true;
-      break;
-    }
-    const item: RemoteWhiteboardEdge = {
-      id: edge.id,
-      from: edge.from,
-      to: edge.to,
-      ...(edge.label ? { label: truncateUtf8(edge.label, 300) } : {}),
-      ...(edge.tone ? { tone: edge.tone } : {}),
-      ...(edge.style ? { style: edge.style } : {}),
-    };
-    const bytes = Buffer.byteLength(JSON.stringify(item), "utf8") + 1;
-    if (usedBytes + bytes > COLLECTION_BUDGET_BYTES) {
-      truncated = true;
-      break;
-    }
-    edges.push(item);
-    usedBytes += bytes;
-  }
-
-  return {
-    title: truncateUtf8(board.title, 300),
-    ...(board.summary ? { summary: truncateUtf8(board.summary, 700) } : {}),
-    nodes,
-    edges,
-    updatedAt: board.updatedAt,
-    ...(truncated ? { truncated: true } : {}),
-  };
 }
 
 /* ----------------------------------------------------------- Cora Board */

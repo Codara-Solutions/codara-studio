@@ -29,7 +29,6 @@ import { getTrustedMainWindow, isTrustedOnSender } from "./main-window-trust";
 import { holdUntilRendererReady, isRendererReady, isStartingUp } from "./renderer-readiness";
 
 export type PreviewOpName =
-  | "whiteboard_inspect"
   | "activity"
   | "list"
   | "navigate"

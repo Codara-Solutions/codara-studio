@@ -1,7 +1,5 @@
 import type { RunState } from "@shared/types";
 
-export type CoraView = "chat" | "terminal" | "whiteboard" | "board";
-
 /**
  * True for a run that exists but has never had a conversation: created by the
  * board's draft-promotion path (a card on a draft chat mints the run without

@@ -262,14 +262,12 @@ forms are gone; `cora` points you to `auth add`, `auth login`, `auth use` or
 | `agent spawn <run> <prompt> [--title T] [--runtime claude \| codex \| grok] [--effort E]` | Adds a worker to a run. |
 | `agent message <run> <all \| task-id> <message>` | Messages one worker, or all of them. |
 
-### Boards, whiteboards and automations
+### Boards and automations
 
 | Command | What it does |
 |---|---|
 | `board <run>` | Prints the run's kanban board. |
 | `board <run> add <title> [--desc TEXT]` | Adds a card to the Idea lane. |
-| `whiteboard <run>` | Prints the run's whiteboard. |
-| `whiteboard <run> set <markdown>` | Replaces the whiteboard's content. |
 | `auto list [--run RUN]` | Lists the automations of a workspace. |
 | `auto run \| pause \| resume \| on \| off <automation-id> [--run RUN]` | Runs, pauses, resumes, enables or disables an automation. |
 

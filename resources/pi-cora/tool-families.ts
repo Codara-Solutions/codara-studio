@@ -1,14 +1,14 @@
 // Studio tool families that Cora's manager loads on demand.
 //
 // The manager roster carries about 55 bridge tools, and the browser, terminal,
-// whiteboard, board and automation families alone are roughly two thirds of
+// board and automation families alone are roughly half of
 // the tool schema bytes every request re-sends. Most turns use none of them,
 // so index.ts registers them all but keeps these families inactive until the
 // model asks for one through the codara_tools loader. Activation through a
 // tool result is Pi's deferred-tool signal, which keeps the cached request
 // prefix intact on providers that support deferred loading.
 //
-// The family procedures (how to build a whiteboard, how to author an
+// The family procedures (how to work the board, how to author an
 // automation, ...) ride on the loader's result instead of the system prompt,
 // so a plain chat never pays for them either.
 //
@@ -19,7 +19,6 @@
 export type StudioToolFamily =
   | "browser"
   | "terminal"
-  | "whiteboard"
   | "board"
   | "automations"
   | "worktrees"
@@ -28,7 +27,6 @@ export type StudioToolFamily =
 export const STUDIO_TOOL_FAMILIES: readonly StudioToolFamily[] = [
   "browser",
   "terminal",
-  "whiteboard",
   "board",
   "automations",
   "worktrees",
@@ -41,7 +39,6 @@ export function studioToolFamily(name: string): StudioToolFamily | null {
   if (name.startsWith("codara_preview_") || name === "codara_browser_use") return "browser";
   if (name.startsWith("codara_terminal_")) return "terminal";
   if (/^codara_session_(?:start|run|wait|status|message|close|interrupt)$|^codara_review_findings$/.test(name)) return "terminal";
-  if (name.startsWith("codara_whiteboard_")) return "whiteboard";
   if (name.startsWith("codara_board_")) return "board";
   if (/^codara_[a-z_]*automation/.test(name)) return "automations";
   if (name.startsWith("codara_worktree_")) return "worktrees";
@@ -57,7 +54,6 @@ const FAMILY_SIGNALS: Record<StudioToolFamily, RegExp> = {
   browser:
     /\b(?:browser|preview|localhost|website|web ?page|web ?site|screenshot|homepage|landing page|click|https?:\/\/\S+)/i,
   terminal: /\b(?:terminal|dev server|watch(?:er)?|npm run dev|pnpm dev|yarn dev|start the (?:app|server)|run the (?:app|server))\b|codara_review_findings/i,
-  whiteboard: /\b(?:whiteboard|diagram|draw|sketch|visuali[sz]e|project map|architecture map)\b/i,
   board: /\b(?:board|kanban|cards?)\b|codara_board_/i,
   automations:
     /\b(?:automations?|loom|schedul(?:e|ed|ing)|cron|recurring|nightly|daily|hourly|weekly|every (?:day|night|hour|morning|evening|week|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d+\s*(?:min(?:ute)?s?|hours?|days?)))\b/i,
@@ -149,33 +145,6 @@ tabs you started with codara_session_close. Prefer codara_spawn_workers for work
 Pi workers are the default, and Codara shows their tool calls, model and
 usage. Claude defaults to Opus at high effort. Other agents use their own model.
 Wait with one long codara_session_wait (up to 1200 s), never a polling loop.`,
-  whiteboard: `Whiteboard: build an explanation through investigation, draft, inspection,
-and revision. A single write is not a finished board. First read with
-codara_whiteboard_get, preserve human edits, and pass baseRevision to
-codara_whiteboard_update.
-For a project map, inspect entry points, module boundaries, imports/calls,
-storage and external interfaces. Trace at least one end-to-end path. Add
-repository path:line sources to file/symbol cards and confirmed connections;
-mark hypotheses as inferred instead of inventing links from file names.
-Name inspected areas and unexplored boundaries; a partial map is not exhaustive.
-Where this mode permits workers and a large map has independent areas, use
-2-3 bounded leaf researchers in one batch on enabled economical models at
-low effort, each with its own notes file and no source edits. Ask for entry
-points, callers/callees, source references, and unresolved links. Read their
-evidence and reconcile cross-module connections yourself. Small maps and
-modes without workers use your own reading tools. Respect the model allowlist
-and any user limit; do not spawn workers just for layout.
-Start with a readable overview (roughly 8-20 cards), then add focused detail.
-Keep titles terse and branches labeled, cluster related modules, and use
-codara_whiteboard_arrange for new drafts or requested layout improvements.
-After writing, call codara_whiteboard_inspect: actually examine its image
-and diagnostics. If detailNeeded, inspect nodeIds crops until all cards are
-readable. Check arrow direction, missing dependencies, source accuracy,
-overlap, clipped labels, and whether the board answers the user's question.
-Correct problems with merge, re-read after conflicts, then inspect the new
-revision. Call codara_whiteboard_review with the checks performed and honest
-limitations. Never call a draft verified. If rendering is unavailable,
-disclose that the visual review is incomplete instead of retrying in a loop.`,
   board: `Board: this chat has a Cora Board of task cards (codara_board_get). The user
 drops idea cards and drags the ones they want done to Queued. When you can
 spawn workers, work the board actively: enrich each queued card into a well

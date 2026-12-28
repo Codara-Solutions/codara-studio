@@ -182,7 +182,6 @@ Hover a tab to see its shortcut. Ctrl+Tab moves between terminal panes.
 | New terminal tab | Mod+T (works from a focused terminal too; does nothing while a modal dialog such as Settings is open) | `tab.newTerminal` |
 | Quick Open file | Mod+P | `tab.newEditor` |
 | New browser tab | Mod+E | `tab.newPreview` |
-| New whiteboard | Mod+Shift+W | `tab.newWhiteboard` |
 | Close active tab | Mod+W | `tab.close` |
 | Close other tabs | Mod+Alt+T | `tab.closeOthers` |
 | Next tab in this workspace | Ctrl+PageDown | `tab.cycleNext` |

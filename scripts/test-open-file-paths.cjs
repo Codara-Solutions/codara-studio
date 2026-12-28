@@ -371,7 +371,6 @@ async function main() {
     pptx: Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0, 0, 0, 0x08, 0]),
     sqlite: Buffer.from("SQLite format 3\0"),
     spreadsheet: Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0, 0, 0, 0x08, 0]),
-    whiteboard: Buffer.from('{"version":1,"items":[]}\n'),
     html: Buffer.from("<!doctype html><p>hello</p>\n"),
   };
   const shared = await bundle("src/shared/preview-kind.ts", "preview-kind");
@@ -392,9 +391,13 @@ async function main() {
         assert.equal((await checkOpenFile(upper)).ok, true, `.${ext.toUpperCase()} opens`);
       }
     }
-    for (const name of ["notes.txt", "Makefile", ".env", "a.doc", "a.xls", "a.ppt", "a.tar.gz"]) {
+    for (const name of ["notes.txt", "Makefile", ".env", "a.doc", "a.xls", "a.ppt", "a.tar.gz", "plan.coraboard"]) {
       assert.equal(tabs.previewKindForPath(name), null, `${name} is not previewed`);
     }
+    // A board an older version saved is JSON, so it opens as text.
+    const board = path.join(views, "plan.coraboard");
+    fs.writeFileSync(board, '{"format":"codara.whiteboard","version":1}\n');
+    assert.deepEqual(await checkOpenFile(board), { ok: true, path: board, real: board });
   });
 
   await check("one table: the tabs read the open check's, and nothing else defines one", () => {

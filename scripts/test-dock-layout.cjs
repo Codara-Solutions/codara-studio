@@ -259,7 +259,7 @@ async function main() {
   // The complement of this set is deliberate: terminal tabs ARE the grid, and
   // run-owned kinds live in the chat panel's inner strip (canDockTab screens
   // those out separately).
-  for (const kind of ["preview", "editor", "chat", "diff", "whiteboard", "usage", "automations"]) {
+  for (const kind of ["preview", "editor", "chat", "diff", "usage", "automations"]) {
     check(`${kind} tabs are dockable`, DOCKABLE_KINDS.has(kind));
   }
   check("terminal tabs stay undockable", !DOCKABLE_KINDS.has("terminal"));

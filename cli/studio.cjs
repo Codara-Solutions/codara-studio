@@ -56,7 +56,6 @@ ${c.bold("TASKS")}  the workspace's one task list and inbox (TASKS.md), shared w
 
 ${c.bold("SURFACES")}
   board <run>                  the run's kanban board
-  whiteboard <run>             the run's whiteboard markdown
   auto list                    automations in the workspace
   auto run|pause|resume|on|off <automation-id>
   workflow list|show|check|run|status|wait|stop|resume|save
@@ -165,8 +164,6 @@ async function main(argv) {
 
     case "board":
       return require("./commands/board.cjs").board(args, flags);
-    case "whiteboard":
-      return require("./commands/board.cjs").whiteboard(args, flags);
 
     case "auto":
       return require("./commands/automations.cjs").auto(args, flags);

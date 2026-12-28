@@ -198,10 +198,6 @@ import type {
   NotificationSoundKind,
   NotifyEvent,
   UpdateChatBackendInput,
-  UpdateCoraWhiteboardInput,
-  ExportCoraWhiteboardFileInput,
-  ExportFileDialogInput,
-  ImportedCoraWhiteboardFile,
   WorkerSessionSummary,
   PiSubscriptionAddAccountInput,
   PiRuntimeInstallEvent,
@@ -668,15 +664,6 @@ const api = {
   dialog: {
     openDirectory: (defaultPath?: string): Promise<string | null> =>
       ipcRenderer.invoke("dialog:openDirectory", defaultPath),    openSshKey: (): Promise<string | null> => ipcRenderer.invoke("dialog:openSshKey"),
-    exportWhiteboard: (input: ExportCoraWhiteboardFileInput): Promise<string | null> =>
-      ipcRenderer.invoke("dialog:exportWhiteboard", input),
-    importWhiteboard: (defaultPath?: string): Promise<ImportedCoraWhiteboardFile | null> =>
-      ipcRenderer.invoke("dialog:importWhiteboard", defaultPath),
-    // Generic dialog-based export for renderer-produced artifacts (board
-    // images, …): prompts for a destination and writes utf8 text or base64
-    // bytes. See dialog:exportFile in ipc.ts.
-    exportFile: (input: ExportFileDialogInput): Promise<string | null> =>
-      ipcRenderer.invoke("dialog:exportFile", input),
   },
   attachments: {
     savePastedImage: (input: { dataUrl: string; name?: string }): Promise<string> =>
@@ -1044,8 +1031,6 @@ const api = {
       ipcRenderer.invoke("orchestration:markRunSeen", input),
     renameRun: (input: RenameRunInput): Promise<RunState> =>
       ipcRenderer.invoke("orchestration:renameRun", input),
-    updateWhiteboard: (input: UpdateCoraWhiteboardInput): Promise<RunState> =>
-      ipcRenderer.invoke("orchestration:updateWhiteboard", input),
     updateChatBackend: (input: UpdateChatBackendInput): Promise<RunState> =>
       ipcRenderer.invoke("orchestration:updateChatBackend", input),
     createStep: (input: CreateStepInput): Promise<RunState> =>

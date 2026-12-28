@@ -104,8 +104,8 @@ of suites by area). `CONTRIBUTING.md` covers setup and pull requests.
 - The React UI is `src/renderer/src/`: `App.tsx` composes everything, tabs in
   `tabs/`, terminals in `components/Terminal/`, Cora chat in
   `components/chat/`, the automations hub in `components/automations/`, runs
-  in `components/runs/`, the board and whiteboard in `components/board/` and
-  `components/whiteboard/`, keybindings in `shortcuts/`.
+  in `components/runs/`, the board in `components/board/`,
+  keybindings in `shortcuts/`.
 - Shipped resources: the MCP server `resources/codara-studio-mcp/server.js`,
   the Claude hook `resources/claude-hooks/codara-hook.py`, the Pi extension
   that implements Cora in `resources/pi-cora/`, shell integration in

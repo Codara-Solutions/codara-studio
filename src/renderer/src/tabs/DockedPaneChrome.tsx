@@ -28,7 +28,6 @@ const KIND_LABEL: Record<DockableTabKind, string> = {
   chat: "Chat",
   diff: "Diff",
   workspace: "Workspace",
-  whiteboard: "Whiteboard",
   usage: "Usage",
   automations: "Automations",
 };

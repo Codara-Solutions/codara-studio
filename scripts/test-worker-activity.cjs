@@ -247,8 +247,8 @@ function model(rail) {
   check("writing and listing keep their own verbs", label("write", "new.ts") === "Write · new.ts" && label("ls", "src") === "List · src" && label("edit", "a.ts") === "Edit · a.ts");
   check(
     "other tools keep their own names",
-    label("codara_spawn_workers") === "Delegate workers" && label("mcp__codara-studio__codara_whiteboard_get") === "Read whiteboard",
-    `${label("codara_spawn_workers")} | ${label("mcp__codara-studio__codara_whiteboard_get")}`,
+    label("codara_spawn_workers") === "Delegate workers" && label("mcp__codara-studio__codara_board_get") === "Read board",
+    `${label("codara_spawn_workers")} | ${label("mcp__codara-studio__codara_board_get")}`,
   );
   check("a reply and thinking have their own words", rail.workerActivityLabel({ kind: "reply" }) === "Writing a reply" && rail.workerActivityLabel({ kind: "thinking" }) === "Thinking");
   check("an ended worker has no step", rail.workerActivityLabel(null) === null);

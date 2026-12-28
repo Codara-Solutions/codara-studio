@@ -35,7 +35,6 @@ const STUBS = {
   isolatedTabs: `export async function openIsolatedTab() {} export async function closeIsolatedTab() {}`,
   pageDialogs: `export function showPageDialog() {} export function closePageDialog() {}`,
   tabGroupBridge: `export function assignTabToGroup() { return null; } export function tabGroupNameOf() { return null; }`,
-  "whiteboard/inspect-whiteboard": `export function inspectWhiteboard() { return null; }`,
 };
 
 async function load() {

@@ -2077,27 +2077,6 @@ function KindIcon({ tab, agents }: { tab: Tab; agents: TabAgents | null }) {
   }
   if (tab.kind === "home") return <span className="tab-home-icon"><HomeIcon size={13} /></span>;
   if (tab.kind === "workspace") return <WorkspaceToolIcon view={tab.tool} />;
-  if (tab.kind === "whiteboard") {
-    return (
-      <span style={{ display: "inline-flex", flex: "0 0 14px", color: "var(--accent-text)" }}>
-        <svg
-          aria-hidden
-          width="12"
-          height="12"
-          viewBox="0 0 14 14"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <rect x="1.5" y="2.5" width="11" height="9" rx="1.5" />
-          <rect x="3.5" y="4.5" width="3" height="2.4" rx="0.6" />
-          <path d="M6.5 5.7h2.2M8.7 5.7v2.2M7 7.9h1.7" />
-        </svg>
-      </span>
-    );
-  }
   if (tab.kind === "diff") return <GlyphIcon glyph="±" color="var(--accent-text)" />;
   return <GlyphIcon glyph="◆" color="var(--accent-text)" />;
 }

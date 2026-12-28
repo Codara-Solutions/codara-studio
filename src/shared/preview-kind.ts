@@ -17,7 +17,6 @@ export type PreviewKind =
   | "pptx"
   | "spreadsheet"
   | "sqlite"
-  | "whiteboard"
   | "html";
 
 export const PREVIEW_EXTENSIONS: Readonly<Record<PreviewKind, readonly string[]>> = {
@@ -40,7 +39,6 @@ export const PREVIEW_EXTENSIONS: Readonly<Record<PreviewKind, readonly string[]>
   // other parsers.
   spreadsheet: ["xlsx", "xlsm", "xltx", "xltm"],
   sqlite: ["sqlite", "sqlite3", "db"],
-  whiteboard: ["coraboard"],
   // HTML keeps the document flow (real markup, editable in CodeMirror) and
   // gets a rendered view, the same toggle as SVG.
   html: ["html", "htm"],
@@ -69,10 +67,10 @@ export function previewLoadsBytes(kind: PreviewKind): boolean {
 
 /**
  * Kinds whose file is text the editor reads too (SVG and HTML toggle to the
- * editor; a board is saved as JSON), so the editor's text limits apply.
+ * editor), so the editor's text limits apply.
  */
 export function previewReadsText(kind: PreviewKind): boolean {
-  return kind === "svg" || kind === "html" || kind === "whiteboard";
+  return kind === "svg" || kind === "html";
 }
 
 export const SQLITE_PREVIEW_BYTES = 32 * 1024 * 1024;

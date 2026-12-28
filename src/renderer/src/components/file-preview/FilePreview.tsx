@@ -13,7 +13,6 @@ const HtmlPreview = lazy(() => import("./HtmlPreview"));
 const DocxPreview = lazy(() => import("./DocxPreview"));
 const PptxPreview = lazy(() => import("./PptxPreview"));
 const SpreadsheetPreview = lazy(() => import("./SpreadsheetPreview"));
-const WhiteboardFilePreview = lazy(() => import("./WhiteboardFilePreview"));
 const ImagePreview = lazy(() => import("./ImagePreview"));
 
 interface Props {
@@ -21,11 +20,6 @@ interface Props {
   kind: PreviewKind;
   toolbarAction?: ReactNode;
   forceLocalToolbar?: boolean;
-  // Whiteboard-only (kind === "whiteboard"): the .coraboard surface is an
-  // editable board, so it reports dirty/saved state up to the hosting editor
-  // tab (dirty dot in the strip, git refresh on save).
-  onWhiteboardDirtyChange?: (dirty: boolean) => void;
-  onWhiteboardSaved?: (path: string) => void;
   // HTML-only: the page at phone, tablet and desktop widths, while set.
   htmlResponsive?: { onClose: () => void };
 }
@@ -39,15 +33,13 @@ export default function FilePreview({
   kind,
   toolbarAction,
   forceLocalToolbar,
-  onWhiteboardDirtyChange,
-  onWhiteboardSaved,
   htmlResponsive,
 }: Props) {
   const [stat, setStat] = useState<{ size: number; mtimeMs: number } | null>(null);
   const [missing, setMissing] = useState(false);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  // In a file tab, an image, a player and a board draw the tab's bar and
+  // In a file tab, an image and a player draw the tab's bar and
   // View menu, which holds full screen: no floating button over them.
   const tab = useFileTabBar();
   const floatingAction = tab ? null : toolbarAction;
@@ -90,7 +82,7 @@ export default function FilePreview({
     };
     refreshStat();
     // Remote native media has no file:// form, so load it into a blob URL.
-    // Document/board/spreadsheet viewers already read their own bytes over
+    // Document/spreadsheet viewers already read their own bytes over
     // IPC; creating another whole-file blob for them only doubles memory.
     if (
       isRemotePath(path) &&
@@ -131,30 +123,6 @@ export default function FilePreview({
     return stat ? `${base}?t=${Math.round(stat.mtimeMs)}` : base;
   }, [path, stat]);
   const src = blobUrl ?? fileUrl;
-
-  // Whiteboard first — before the `missing` branch. The board surface is an
-  // EDITOR, so an external delete must not unmount it and drop unsaved edits;
-  // the next Ctrl+S simply recreates the file (last write wins).
-  if (kind === "whiteboard") {
-    return (
-      <div style={{ ...hostStyle, overflow: "hidden" }}>
-        {floatingAction && <FloatingPreviewAction>{floatingAction}</FloatingPreviewAction>}
-        <Suspense
-          fallback={
-            <div style={{ margin: "auto", color: "var(--muted)", fontSize: 12 }}>
-              Loading whiteboard…
-            </div>
-          }
-        >
-          <WhiteboardFilePreview
-            path={path}
-            onDirtyChange={onWhiteboardDirtyChange}
-            onSaved={onWhiteboardSaved}
-          />
-        </Suspense>
-      </div>
-    );
-  }
 
   if (missing) {
     return (

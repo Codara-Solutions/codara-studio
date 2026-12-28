@@ -1021,9 +1021,8 @@ export default function FileTree({
 
   // Ctrl/Cmd+Z restores the most recent Explorer delete. Registered by the
   // primary tree only (one per window) so external-folder trees never race it;
-  // the shared stack still covers their deletes. Editors, terminals, inline
-  // inputs, and the whiteboard keep their own undo — those targets are all
-  // editable or covered by the board guard below.
+  // the shared stack still covers their deletes. Editors, terminals and inline
+  // inputs keep their own undo: those targets are all editable.
   useEffect(() => {
     if (variant === "external") return;
     const onKey = (e: KeyboardEvent) => {
@@ -1036,7 +1035,6 @@ export default function FileTree({
       ) {
         return;
       }
-      if (document.activeElement?.closest(".cora-board-editor")) return;
       if (deleteUndoStack.length === 0) return;
       e.preventDefault();
       void undoLastDelete();
@@ -1408,9 +1406,6 @@ export default function FileTree({
       // native text editing.
       const inTree = listViewportRef.current?.contains(document.activeElement) ?? false;
       if (!inTree && explorerListHasFocus()) return;
-      // A whiteboard canvas holding focus owns these chords (board-card
-      // clipboard) — a lingering tree selection must not also act on files.
-      if (!inTree && document.activeElement?.closest(".cora-board-editor")) return;
       const targetIsTreeInput =
         !!target &&
         target.tagName === "INPUT" &&
@@ -2286,8 +2281,6 @@ export default function FileTree({
           openLabel={
             contextMenuEntries.length > 1
               ? `Open ${contextMenuEntries.length} files`
-              : contextMenu.entry.name.toLowerCase().endsWith(".coraboard")
-                ? "Open Whiteboard"
               : "Open"
           }
           onNewFile={() => {

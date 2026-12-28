@@ -132,7 +132,7 @@ function test(name, run) {
     assert.equal(toolActivityKind("write"), "edit");
     assert.equal(toolActivityKind("WebFetch"), "web");
     assert.equal(toolActivityKind("mcp__codara-studio__codara_spawn_workers"), "worker");
-    assert.equal(toolActivityKind("codara_whiteboard_get"), "other");
+    assert.equal(toolActivityKind("codara_board_get"), "other");
   });
 
   console.log(`\n${passed} passed`);

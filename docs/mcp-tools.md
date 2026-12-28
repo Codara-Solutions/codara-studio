@@ -1,8 +1,8 @@
 # MCP tools
 
 Codara Studio ships one MCP server, `codara-studio`, that lets agents use the
-app: drive the built-in browser, open and read terminals, edit a chat's board
-and whiteboard, and, for Cora, run workers and automations. This page explains
+app: drive the built-in browser, open and read terminals, edit a chat's board,
+and, for Cora, run workers and automations. This page explains
 who gets the server, which tool set each kind of agent sees, and what every
 tool does. The tool definitions are the source of truth: browser tools live
 in per-area modules under `resources/codara-studio-mcp/tools/`, the rest in
@@ -83,7 +83,7 @@ credentials" rather than a bare HTTP 401.
   wait, a terminal run) and the call gets no reply. Long calls with a
   `progressToken` send a progress heartbeat every 10 seconds;
   `codara_preview_run` reports each step.
-- A request body is limited to 64 KB, or 1 MB for whiteboard and board
+- A request body is limited to 64 KB, or 1 MB for board
   updates. The server refuses a larger call before sending it, and the socket
   answers an oversized one with a JSON-RPC error rather than a reset.
 - Tools never take a `runId`. The chat comes from the environment Codara
@@ -96,17 +96,17 @@ environment variable that Codara sets for the agent:
 
 | Set | Who sees it | What it adds |
 |---|---|---|
-| `studio` (default) | Agents you run yourself in any terminal | Browser, terminals, sessions, `codara_tab`, `codara_notify_user`, `codara_workspace_status`, `codara_workspace` in a Studio pane, the task list tools, `codara_session_search`, `codara_catch_up_read`, `codara_catch_up_pin`, `codara_open_file`, `codara_feedback_send` and the worktree tools. Whiteboard and board are available inside a Cora chat. |
-| `worker` | Workers in automation passes | `studio` with the whiteboard and board read-only and without `codara_tab` or the session tools, plus `codara_ask_user` and `codara_request_next_iteration` |
+| `studio` (default) | Agents you run yourself in any terminal | Browser, terminals, sessions, `codara_tab`, `codara_notify_user`, `codara_workspace_status`, `codara_workspace` in a Studio pane, the task list tools, `codara_session_search`, `codara_catch_up_read`, `codara_catch_up_pin`, `codara_open_file`, `codara_feedback_send` and the worktree tools. The board is available inside a Cora chat. |
+| `worker` | Workers in automation passes | `studio` with the board read-only and without `codara_tab` or the session tools, plus `codara_ask_user` and `codara_request_next_iteration` |
 | `execute` | A Cora chat that orchestrates work | `studio`, plus orchestration, automation management, the task list tools, `codara_session_search`, the worktree tools, `codara_open_file` and `codara_feedback_send` |
 | `automation` | The chat that designs automations | `studio`, plus automation management, `codara_ask_user` and `codara_name_chat` |
 
 A Cora chat that answers directly, without workers, gets `studio` plus
-`codara_remember`, `codara_open_file` and the worktree tools, with the whiteboard and board
-read-only. Cora's chat workers and Talk chats do not get the worktree tools. Requests to draw
-on the whiteboard, change the board or schedule work therefore go to the
+`codara_remember`, `codara_open_file` and the worktree tools, with the board
+read-only. Cora's chat workers and Talk chats do not get the worktree tools. Requests to
+change the board or schedule work therefore go to the
 orchestrating chat, and a direct chat hands over to it when a follow-up needs
-those tools. The whiteboard and board belong to a chat, so they are only
+those tools. The board belongs to a chat, so its tools are only
 listed when Codara started the agent for one (`SPARK_RUN_ID` is set); an
 agent you run yourself does not see them, and a call without a chat fails
 with "only works inside a Cora chat". When Cora works on an imported pull request from an
@@ -114,7 +114,7 @@ untrusted source, it only gets the orchestration tools that spawn, wait for,
 and message workers, ask you, name the chat and complete the run: no browser,
 terminal, memory or automation tools.
 
-Inside Cora's own runtime (Pi), the browser, terminal, whiteboard, board,
+Inside Cora's own runtime (Pi), the browser, terminal, board,
 automation and worktree tools start inactive in the orchestrating chat and are loaded on
 demand with `codara_tools`, which also returns how to use them. A request that
 plainly needs a family loads it on the first turn. This keeps every request
@@ -1791,24 +1791,17 @@ something running in a worktree it made. A worktree it gave up (pushed, its
 pull request closed) it can also remove itself with `codara_worktree_remove`,
 without asking.
 
-## Whiteboard and board
+## Board
 
-Every Cora chat has a whiteboard (a free-form canvas) and a board (a kanban of
-task cards). Both are shared with you, so the tools check revisions and never
-overwrite your edits. [whiteboard-review.md](./whiteboard-review.md) explains
-the review workflow.
+Every Cora chat has a board (a kanban of task cards). It is shared with you,
+so the tools check revisions and never overwrite your edits.
 
 | Tool | What it does | Sets |
 |---|---|---|
-| `codara_whiteboard_get` | Reads the chat's whiteboard, its revision and your latest edits. | all |
-| `codara_whiteboard_update` | Creates, replaces, extends or clears the whiteboard. Every edit is a draft. | not `worker` |
-| `codara_whiteboard_arrange` | Lays the cards out automatically. | not `worker` |
-| `codara_whiteboard_inspect` | Renders the whiteboard to a PNG with layout and source-reference checks. | all |
-| `codara_whiteboard_review` | Records Cora's review of the exact revision it inspected. | not `worker` |
 | `codara_board_get` | Reads the chat's board: cards, lanes and revision. | all |
 | `codara_board_update` | Creates, moves and edits cards. Cards you wrote can only be deleted by you. | not `worker` |
 
-Updates answer with the new revision and counts, not the whole graph or
+Updates answer with the new revision and counts, not the whole
 board; call the get tool to read it back.
 
 ## Orchestration

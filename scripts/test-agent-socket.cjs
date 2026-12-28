@@ -1197,40 +1197,6 @@ async function main() {
       JSON.stringify(unknownStanding).slice(0, 180),
     );
 
-    // Cora's visual explanation is a first-class run artifact. Exercise the
-    // exact RPC path used by the bundled Pi/Claude/Codex bridge, then read it
-    // back from durable run state rather than trusting the update response.
-    const whiteboardUpdated = await rpc(handshake, "orchestrator.whiteboard_update", {
-      runId: "run-execute-chat",
-      action: "replace",
-      title: "Socket architecture map",
-      summary: "A durable manager-authored board.",
-      nodes: [
-        { id: "manager", kind: "topic", title: "Cora", x: 80, y: 100 },
-        { id: "worker", kind: "flow", title: "Pi worker", x: 420, y: 100 },
-      ],
-      edges: [
-        { id: "delegates", from: "manager", to: "worker", label: "delegates", tone: "accent" },
-      ],
-    });
-    // The write answers with a summary, not the whole graph the agent sent.
-    check(
-      "whiteboard update reaches durable run state",
-      whiteboardUpdated.result?.whiteboard?.title === "Socket architecture map" &&
-        whiteboardUpdated.result?.whiteboard?.nodeCount === 2 &&
-        whiteboardUpdated.result?.whiteboard?.nodes === undefined,
-      JSON.stringify(whiteboardUpdated).slice(0, 220),
-    );
-    const whiteboardRead = await rpc(handshake, "orchestrator.whiteboard_get", {
-      runId: "run-execute-chat",
-    });
-    check(
-      "whiteboard read returns the persisted graph",
-      whiteboardRead.result?.whiteboard?.edges?.[0]?.from === "manager" &&
-        whiteboardRead.result?.whiteboard?.edges?.[0]?.to === "worker",
-      JSON.stringify(whiteboardRead).slice(0, 220),
-    );
-
     const emptyComplete = await rpc(handshake, "orchestrator.complete", {
       runId: "run-execute-chat",
       summary: "spawning workers",
@@ -2371,18 +2337,17 @@ async function main() {
       bigBody?.id === 7 && /request too large: 71 KB is over the 64 KB limit/.test(bigBody?.error?.message ?? ""),
       JSON.stringify(big).slice(0, 200),
     );
-    const bigWhiteboard = await rpc(handshake, "orchestrator.whiteboard_update", {
+    // baseRevision -1 never matches, so the write is refused for that and the
+    // chat's board stays as it is.
+    const bigBoard = await rpc(handshake, "orchestrator.board_update", {
       runId: "run-execute-chat",
-      action: "replace",
-      title: "Large map",
-      summary: "s".repeat(70 * 1024),
-      nodes: [{ id: "only", kind: "topic", title: "Only", x: 0, y: 0 }],
-      edges: [],
+      baseRevision: -1,
+      cards: [{ id: "only", title: "Only", status: "idea", order: 0, description: "d".repeat(70 * 1024) }],
     });
     check(
-      "a whiteboard write over 64 KB is not refused for its size",
-      !/request too large/.test(bigWhiteboard.error?.message ?? "") && !bigWhiteboard.parseError,
-      JSON.stringify(bigWhiteboard).slice(0, 200),
+      "a board write over 64 KB is not refused for its size",
+      !/request too large/.test(bigBoard.error?.message ?? "") && !bigBoard.parseError,
+      JSON.stringify(bigBoard).slice(0, 200),
     );
   } catch (error) {
     // A reset connection alone does not say whether the app died or only

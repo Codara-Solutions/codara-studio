@@ -76,7 +76,7 @@ async function main() {
     assert.equal(M.documentKind("pdf"), "pdf");
     assert.equal(M.documentKind("docx"), "docx");
     assert.equal(M.documentKind("pptx"), "pptx");
-    for (const other of ["html", "image", "svg", "video", "audio", "spreadsheet", "whiteboard", null]) {
+    for (const other of ["html", "image", "svg", "video", "audio", "spreadsheet", null]) {
       assert.equal(M.documentKind(other), null, String(other));
     }
   });

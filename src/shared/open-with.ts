@@ -65,7 +65,6 @@ export const OPEN_WITH_TYPES: readonly OpenWithType[] = [
   { ext: "sqlite", uti: "dyn.ah62d4rv4ge81g6pqrf4gn" },
   { ext: "sqlite3", uti: "dyn.ah62d4rv4ge81g6pqrf4gnq2" },
   { ext: "db", uti: "dyn.ah62d4rv4ge80k2u" },
-  { ext: "coraboard", uti: "dyn.ah62d4rv4ge80g55wqfvg82pwqu" },
 ];
 
 // Marks a launch made only to hand files to a running Studio. Packaged builds

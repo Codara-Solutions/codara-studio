@@ -60,7 +60,6 @@ const TERMINAL_TOOLS = [
   "codara_terminal_list",
   "codara_terminal_close",
 ];
-const WHITEBOARD_TOOLS = ["codara_whiteboard_get", "codara_whiteboard_update", "codara_whiteboard_arrange", "codara_whiteboard_inspect", "codara_whiteboard_review"];
 const BOARD_TOOLS = ["codara_board_get", "codara_board_update"];
 const SESSION_TOOLS = [
   "codara_session_start", "codara_session_run", "codara_session_wait", "codara_session_status",
@@ -84,10 +83,10 @@ const WORKFLOW_TOOLS = [
   "codara_workflow_resume",
   "codara_workflow_save",
 ];
-// A Cora chat (SPARK_RUN_ID set) also gets its whiteboard and board; a user's
+// A Cora chat (SPARK_RUN_ID set) also gets its board; a user's
 // own terminal agent gets the explicit notification, the workspace status and
 // the worktree tools instead.
-const STUDIO_TOOLS = [...PREVIEW_TOOLS, ...TERMINAL_TOOLS, ...WHITEBOARD_TOOLS, ...BOARD_TOOLS];
+const STUDIO_TOOLS = [...PREVIEW_TOOLS, ...TERMINAL_TOOLS, ...BOARD_TOOLS];
 // The workspace's task list and inbox: a terminal agent and Cora's manager
 // file into it; chat workers report to their manager instead.
 const TASK_TOOLS = ["codara_task_add", "codara_task_update", "codara_task_list", "codara_inbox_add"];
@@ -326,7 +325,7 @@ function sortedEqual(actual, expected, label) {
     delete process.env.SPARK_AGENT_TOKEN;
     delete process.env.SPARK_AGENT_CAPABILITY;
     // Studio mode (unset): a terminal the user opened has no Cora chat, so
-    // the whiteboard and board, which can only fail there, are not listed.
+    // the board, which can only fail there, is not listed.
     const studio = await listTools(undefined, {}, { protocolVersion: "2025-06-18" });
     assert.strictEqual(studio.serverName, "codara-studio", "serverInfo.name must be codara-studio");
     const preferences = path.join(HOME, "spark-preferences.json");
@@ -1081,7 +1080,7 @@ function sortedEqual(actual, expected, label) {
       ["codara_remember", { scope: "workspace", action: "add", bullets: ["x"], runId: "run-spoofed" }],
       ["codara_terminal_close", { paneId: "pane-owned", runId: "run-spoofed" }],
       ["codara_terminal_write", { paneId: "pane-owned", text: "pwd", runId: "run-spoofed" }],
-      ["codara_whiteboard_get", { runId: "run-spoofed" }],
+      ["codara_board_get", { runId: "run-spoofed" }],
     ]) {
       const refused = await directMemoryBridge.callToolByName(tool, args);
       assert.strictEqual(refused.isError, true, `${tool} refuses a foreign runId`);
@@ -1219,7 +1218,7 @@ function sortedEqual(actual, expected, label) {
     ] });
     assert.deepEqual(received.slice(-3).map(item => item.method), ["preview.mouse", "preview.key", "preview.key"]);
     assert.equal(received.at(-3).params.action, "dblclick");
-    const noChat = await directBridge.callToolByName("codara_whiteboard_get", {});
+    const noChat = await directBridge.callToolByName("codara_board_get", {});
     assert.strictEqual(noChat.isError, true);
     assert.match(noChat.content[0].text, /only works inside a Cora chat/);
     delete require.cache[require.resolve(SERVER)];
@@ -1437,21 +1436,6 @@ function sortedEqual(actual, expected, label) {
     assert.strictEqual(imageStep.content[0].type, "image", "any step's image goes out as image content, never as text");
     assert.doesNotMatch(imageStep.content[1].text, /cGl4ZWxz/);
 
-    mockResult = { dataUrl: "data:image/png;base64,cGl4ZWxz", revision: 4, imageSize: { width: 900, height: 600 }, nodeIds: ["entry"], issues: [{ code: "missing-source" }], detailNeeded: false };
-    process.env.SPARK_RUN_ID = "run-map";
-    const whiteboardImage = await directBridge.callToolByName("codara_whiteboard_inspect", { baseRevision: 4 });
-    delete process.env.SPARK_RUN_ID;
-    assert.strictEqual(received.at(-1).method, "orchestrator.whiteboard_inspect");
-    assert.strictEqual(received.at(-1).params.runId, "run-map");
-    assert.strictEqual(whiteboardImage.content[0].type, "image");
-    assert.strictEqual(JSON.parse(whiteboardImage.content[1].text).revision, 4);
-    assert.deepStrictEqual(JSON.parse(whiteboardImage.content[1].text).issues, [{ code: "missing-source" }]);
-    mockResult = { dataUrl: "data:image/png;base64,cGl4ZWxz", revision: 5, layout: { nodes: ["large"] } };
-    process.env.SPARK_RUN_ID = "run-map";
-    const listedOnly = await directBridge.callToolByName("codara_whiteboard_inspect", { baseRevision: 5 });
-    delete process.env.SPARK_RUN_ID;
-    assert.deepStrictEqual(JSON.parse(listedOnly.content[1].text), { url: null, revision: 5 }, "other image results keep only the listed fields");
-
     mockResult = { ok: false, error: "selector did not become visible" };
     const failedSingle = await directBridge.callToolByName("codara_preview_wait_for", { selector: "#missing" });
     assert.strictEqual(failedSingle.isError, true, "DOM failures must become tool errors");
@@ -1484,7 +1468,7 @@ function sortedEqual(actual, expected, label) {
     mockResult = { ok: true };
 
     // An oversized payload is refused with a reason before it is sent; the
-    // board and whiteboard writes get the larger cap the socket allows them.
+    // board writes get the larger cap the socket allows them.
     const beforeOversize = received.length;
     const oversized = await directBridge.callToolByName("codara_preview_evaluate", { code: "x".repeat(70 * 1024) });
     assert.strictEqual(oversized.isError, true);

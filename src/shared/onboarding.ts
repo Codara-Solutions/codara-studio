@@ -147,8 +147,7 @@ export type StudioTourFeature =
   | "terminal"
   | "browser"
   | "files"
-  | "automations"
-  | "whiteboard";
+  | "automations";
 export const STUDIO_TOUR: ReadonlyArray<{
   id: StudioTourFeature;
   label: string;
@@ -194,14 +193,6 @@ export const STUDIO_TOUR: ReadonlyArray<{
     title: "Good work, on repeat",
     detail:
       "Save repeatable workflows and run them manually, on a schedule, or from Git events. Runs let you follow progress and inspect the result.",
-    task: "Open Automations and look around. Start with a manual workflow before enabling a schedule. Agent work uses your connected account and its limits.",
-  },
-  {
-    id: "whiteboard",
-    label: "Whiteboard",
-    title: "Give your ideas some space",
-    detail:
-      "Use a whiteboard to sketch a flow or organize an idea alongside your code and conversations. Tabs and split panes let you arrange the studio around your task.",
-    task: "Open a whiteboard and sketch your first idea. You can return to this guide anytime from Settings > General.",
+    task: "Open Automations and look around. Start with a manual workflow before enabling a schedule. Agent work uses your connected account and its limits. You can return to this guide anytime from Settings > General.",
   },
 ];

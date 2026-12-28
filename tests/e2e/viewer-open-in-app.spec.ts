@@ -9,7 +9,7 @@ import { takeScreenshot } from "./screenshot";
 // The system's open call is replaced in the main process, so nothing opens on
 // the machine running the test; what it was handed is checked instead. On the
 // ten types the row sits between Copy path and the reveal row and hands over
-// the tab's file; HTML and a board have no row. A file main refuses (an
+// the tab's file; HTML has no row. A file main refuses (an
 // executable bit) and a type with no app say so on the View button. With
 // VIEWER_BAR_SHOTS set, it saves the menu and the refusal in each look.
 
@@ -74,12 +74,6 @@ const xlsx = () =>
     "xl/worksheets/sheet1.xml": xml(`<worksheet ${SHEET_NS}><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>10</v></c></row></sheetData></worksheet>`),
   });
 
-const BOARD = JSON.stringify({
-  format: "codara.whiteboard",
-  version: 1,
-  board: { version: 1, title: "Plan", nodes: [{ id: "a", kind: "topic", title: "One card", x: 0, y: 0 }], edges: [] },
-});
-
 /** The system's open call, replaced: it records the path and answers `answer` ("" is opened). */
 async function stubOpen(app: ElectronApplication, answer = ""): Promise<void> {
   // Right after boot a main-process evaluate can fail although its body ran
@@ -114,7 +108,7 @@ async function pathRows(page: Page): Promise<string[]> {
   return rows.slice(at, at + 3);
 }
 
-test("the ten file types open in the system's app, HTML and a board have no row, a refusal is said", async () => {
+test("the ten file types open in the system's app, HTML has no row, a refusal is said", async () => {
   test.setTimeout(300_000);
   const files: Record<string, string | Buffer> = {
     "notes.md": "# Notes\n\nA page to open.\n",
@@ -128,7 +122,6 @@ test("the ten file types open in the system's app, HTML and a board have no row,
     "clip.webm": await readFile(join(__dirname, "fixtures", "sample-clip.webm")),
     "tone.wav": wav(),
     "page.html": "<!doctype html><title>Page</title><p>A page.</p>",
-    "plan.coraboard": BOARD,
     "runnable.txt": "words, but with an executable bit\n",
   };
   const { app, page, cwd, open } = await studio(files);
@@ -150,8 +143,8 @@ test("the ten file types open in the system's app, HTML and a board have no row,
       await expect.poll(() => openedPaths(app), name).toEqual(expected);
     }
 
-    // HTML opens in a browser and a board is Studio's own: no row on either.
-    for (const name of ["page.html", "plan.coraboard"]) {
+    // HTML opens in a browser: no row.
+    for (const name of ["page.html"]) {
       await open(name);
       await expect(b.view).toBeVisible({ timeout: 20_000 });
       await b.open();
